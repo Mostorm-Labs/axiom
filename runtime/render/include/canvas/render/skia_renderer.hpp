@@ -19,11 +19,14 @@
 #include <vector>
 #include <map>
 
+#include <mutex>
+
 class SkCanvas;
+namespace canvas::interaction { class CanvasEditingRuntime; }
 
 namespace canvas::render {
 namespace internal {struct TransientDisplaySurface;class SkiaRenderCache;class SkiaNavigationTiles;class SourceRetentionPool;class PreparedGeometryCache;class GpuResourceRetirement;class EraseMaskPathCache;}
-namespace internal {struct ObjectInteractionWork;class ReferenceValidationCache;}
+namespace internal {struct ObjectInteractionWork;class ReferenceValidationCache;class MaterialPreviewCache;struct MaterialPreviewFrame;}
 namespace internal {class LocalExactJob;class LocalExactCache;
 enum class LocalExactStatus {kPending,kNeedPiece,kNeedFull,kHit,kMiss,kInvalid};}
 
@@ -102,7 +105,7 @@ class SkiaRenderer final {
     [[nodiscard]] std::uint64_t rasterizationCount() const noexcept { return rasterizations_; }
     struct CompactWork final {std::uint64_t generatedKnots=0,retainedBytes=0,temporaryBytes=0;};
     [[nodiscard]] CompactWork compactWork()const noexcept{return compactWork_;}
-    void clearCompactCache() noexcept {compactCache_.reset();compactWork_.retainedBytes=0;compactWork_.temporaryBytes=0;}
+    void clearCompactCache() noexcept;
     void setRenderCacheOptions(RenderCacheOptions options);
     void clearRenderCache() noexcept;
     [[nodiscard]] RenderCacheWork renderCacheWork() const noexcept;
@@ -167,7 +170,7 @@ class SkiaRenderer final {
 
   private:
     bool drawPreviewContours(SkiaSurfaceProvider&, SkSurface&, const PreviewGeometry&,
-                            const PreviewStyleOverride&, bool soleV4);
+                            const PreviewStyleOverride&, bool soleV4, const internal::MaterialPreviewFrame&);
     internal::ReferenceValidationCache* validationService() const noexcept;
     mutable std::shared_ptr<internal::ReferenceValidationCache> validationProofs_;
     std::shared_ptr<internal::GpuResourceRetirement> gpuRetirements_;
@@ -198,6 +201,25 @@ class SkiaRenderer final {
     std::uint64_t submissions_ = 0;
     std::uint64_t rasterizations_ = 0;
     RenderCacheWork executionWork_;
+    friend class PreviewSurfaceController;
+    friend class canvas::interaction::CanvasEditingRuntime;
+    friend struct HidpiPreviewQualification;
+    void invalidateCompactSession(std::uint64_t) noexcept;
+    bool applyCompactInvalidations(const SkiaSurfaceProvider*, const void* context) noexcept;
+    void serviceCompactRetirements() noexcept;
+    void pollGpuRetirements() noexcept;
+    bool releaseRetiredCompactResources(SkiaSurfaceProvider&) noexcept;
+    bool compactReleasePending() const noexcept;
+    void closeCompactResources(bool acquireProvider = true) noexcept;
+    void updateCompactWork() noexcept;
+
+    // The input owner can invalidate a session while the render pump is drawing.
+    // Only the provider owner applies these requests to actual Skia resources.
+    mutable std::mutex compactInvalidationMutex_;
+    std::array<std::uint64_t, 8> compactInvalidSessions_{};
+    std::size_t compactInvalidCount_ = 0;
+    bool compactInvalidAll_ = false;
+    std::shared_ptr<internal::MaterialPreviewCache> materialCache_;
     struct CompactCache;
     std::shared_ptr<CompactCache> compactCache_;
     CompactWork compactWork_{};

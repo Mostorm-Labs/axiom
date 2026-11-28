@@ -376,7 +376,7 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
             canvas.clipIRect(shaded);
         }
         if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
-        canvas.setMatrix(matrix);compositeCompactCoverageToSkCanvas(canvas,*tile->makeImageSnapshot(),config,seed,x,y);canvas.restore();
+        canvas.setMatrix(matrix);compositeCompactCoverageToSkCanvas(canvas,*allocationOwner->sample(*tile),config,seed,x,y);canvas.restore();
     }
 }
 

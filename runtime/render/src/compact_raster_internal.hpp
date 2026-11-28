@@ -16,7 +16,8 @@
 namespace canvas::render::internal {
 // Render-owner temporary resources only. Eight slots cover GPU/CPU full/edge
 // tile extents (up to 2 MiB before backend COW/driver residency);
-// snapshots keep Skia's copy-on-write semantics, never borrowed mutable pixels.
+// Canonical callers use copy-on-write snapshots. A preview may sample its own
+// scratch inside the same ordered GPU command stream.
 class CompactCoverageTargets final {
  public:
     std::shared_ptr<resources::ResourceBudgetManager> budget;
@@ -28,9 +29,19 @@ class CompactCoverageTargets final {
         ExecutionReason reason=ExecutionReason::kInvalidGeometry;
     };
     Allocation acquire(SkCanvas&,int,int,const ExecutionDecision&,CompactRasterWork*,bool scalar=false);
+    std::size_t residentBytes() const noexcept {
+        std::size_t bytes = 0;
+        for (const auto& slot : slots_) if (slot.surface) bytes += slot.surface->imageInfo().computeMinByteSize();
+        return bytes;
+    }
+    void useOrderedPreviewReads() noexcept { orderedPreviewReads_ = true; }
+    sk_sp<SkImage> sample(SkSurface& target) const {
+        return orderedPreviewReads_ ? target.makeTemporaryImage() : target.makeImageSnapshot();
+    }
     void clear() noexcept {for(auto& slot:slots_)slot=Slot{};}
  private:
     struct Slot {sk_sp<SkSurface> surface;resources::ResourceLease lease;bool scalar=false;const void* context=nullptr;ExecutionBasis basis{};std::uint64_t used=0;};
+    bool orderedPreviewReads_ = false;
     std::array<Slot,8> slots_{};
     ValidationPressure pressure_;
     std::uint64_t tick_=0;

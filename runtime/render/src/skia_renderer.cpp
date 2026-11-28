@@ -11,6 +11,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "render_execution.hpp"
 #include "render_memory_budget.hpp"
 #include "compact_preview_coverage.hpp"
+#include "material_preview_cache.hpp"
 #include "include/core/SkColorSpace.h"
 
 #include "canvas/render/skia_brush_renderer.hpp"
@@ -101,6 +102,7 @@ internal::ReferenceValidationCache* SkiaRenderer::validationService()const noexc
 }
 
 SkiaRenderer::~SkiaRenderer(){
+    closeCompactResources(false);
     feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();localExact_.reset();cpuPathHandoffs_.clear();eraseQueries_.reset();
     // Seal quota before old contexts can abandon their completion callbacks.
     if(resourceBudget_)resourceBudget_->close();
@@ -110,9 +112,13 @@ void SkiaRenderer::serviceResourceRetirements(ResourceServiceMode mode)noexcept 
     if(mode!=ResourceServiceMode::kOwnerOpportunity&&validationProofs_)validationProofs_->clear();
     if(mode==ResourceServiceMode::kBeginSurfaceTransition)preserveWorldPreparation_=true;
     if(mode==ResourceServiceMode::kEndSurfaceTransition)preserveWorldPreparation_=false;
+    serviceCompactRetirements();
+    pollGpuRetirements();
+}
+void SkiaRenderer::pollGpuRetirements() noexcept {
     if(gpuRetirements_)gpuRetirements_->service();
 }
-bool SkiaRenderer::resourceRetirementPending()const noexcept {return gpuRetirements_&&gpuRetirements_->pending();}
+bool SkiaRenderer::resourceRetirementPending()const noexcept {return compactReleasePending() || (gpuRetirements_ && gpuRetirements_->pending());}
 
 // Constant-size validity only. Pixels remain owned by the qualified target;
 // canonical source records and mask-prefix validation stay in RenderGroupManager.
@@ -195,13 +201,14 @@ struct SkiaRenderer::CompactCache final {
     // Budget all active sessions before allocating this frame's temporary.
     // Raster and GPU material brushes need their existing full-view temporary
     // planes; vector contours share the remaining space for immutable tiles.
-    void prepare(const PreviewGeometry& geometry, std::uint64_t planeBytes, std::uint64_t vectorScratchBytes) {
+    void prepare(const PreviewGeometry& geometry, const SkSurface& target, std::uint64_t planeBytes,
+                 std::uint64_t vectorScratchBytes, std::uint64_t available) {
         constexpr std::uint64_t mib = 1024 * 1024;
-        constexpr std::uint64_t limit = 32 * mib;
+        const auto limit = std::min(32 * mib, available);
         std::size_t vectorCount = 0, legacyCount = 0;
         bool gpu = false, cpu = false, direct = false;
         for (const auto& c : geometry.contours) {
-            if (!c.compactConfig || !c.compactChunks) continue;
+            if (!c.compactConfig || !c.compactChunks || internal::isGpuMaterialContour(c, target)) continue;
             const auto version = c.compactConfig->algorithmVersion;
             if (version == 4) { ++vectorCount; continue; }
             const bool gpuMaterial = version == 5 || version == 6;
@@ -213,7 +220,7 @@ struct SkiaRenderer::CompactCache final {
         const auto active = [&](std::uint64_t session, bool vector) {
             return std::any_of(geometry.contours.begin(), geometry.contours.end(), [&](const auto& c) {
                 return c.session == session && c.compactConfig && c.compactChunks &&
-                       (c.compactConfig->algorithmVersion == 4) == vector;
+                       !internal::isGpuMaterialContour(c, target) && (c.compactConfig->algorithmVersion == 4) == vector;
             });
         };
         std::erase_if(entries, [&](const auto& entry) { return !active(entry.first, false); });
@@ -232,7 +239,8 @@ struct SkiaRenderer::CompactCache final {
         if (!gpu) scratch.reset();
         while (entries.size() > legacySlots) entries.erase(entries.begin());
 
-        const auto tileSpace = limit - temporaryBytes - planeBytes * legacySlots;
+        const auto used = temporaryBytes + planeBytes * legacySlots;
+        const auto tileSpace = limit - std::min(limit, used);
         const auto perSession = vectorCount ? std::min(24 * mib, tileSpace) / vectorCount : 0;
         for (const auto& c : geometry.contours) {
             if (c.compactConfig && c.compactConfig->algorithmVersion == 4 && c.compactChunks)
@@ -245,6 +253,105 @@ struct SkiaRenderer::CompactCache final {
         return bytes;
     }
 };
+void SkiaRenderer::clearCompactCache() noexcept {
+    std::lock_guard lock(compactInvalidationMutex_);
+    compactInvalidAll_ = true;
+    compactInvalidCount_ = 0;
+}
+
+void SkiaRenderer::invalidateCompactSession(std::uint64_t session) noexcept {
+    std::lock_guard lock(compactInvalidationMutex_);
+    const auto end = compactInvalidSessions_.begin() + compactInvalidCount_;
+    if (compactInvalidAll_ || std::find(compactInvalidSessions_.begin(), end, session) != end) return;
+    if (compactInvalidCount_ == compactInvalidSessions_.size()) {
+        compactInvalidAll_ = true;
+        compactInvalidCount_ = 0;
+    } else {
+        compactInvalidSessions_[compactInvalidCount_++] = session;
+    }
+}
+
+bool SkiaRenderer::compactReleasePending() const noexcept {
+    std::lock_guard lock(compactInvalidationMutex_);
+    return compactInvalidAll_ || compactInvalidCount_ != 0;
+}
+
+void SkiaRenderer::updateCompactWork() noexcept {
+    compactWork_.retainedBytes = materialCache_ ? materialCache_->retainedBytes() : 0;
+    compactWork_.temporaryBytes = materialCache_ ? materialCache_->temporaryBytes() : 0;
+    if (compactCache_) {
+        const auto planeBytes = std::uint64_t(compactCache_->width) * compactCache_->height * 4;
+        compactWork_.retainedBytes += compactCache_->retainedBytes(planeBytes);
+        compactWork_.temporaryBytes += compactCache_->temporaryBytes;
+    }
+}
+
+bool SkiaRenderer::applyCompactInvalidations(const SkiaSurfaceProvider* provider, const void* context) noexcept {
+    std::lock_guard lock(compactInvalidationMutex_);
+    if (!compactInvalidAll_ && !compactInvalidCount_) return true;
+    const auto sessions = std::span(compactInvalidSessions_).first(compactInvalidCount_);
+    if (compactInvalidAll_) {
+        compactCache_.reset();
+    } else if (compactCache_) {
+        for (const auto session : sessions) {
+            compactCache_->v4.erase(session);
+            compactCache_->entries.erase(session);
+        }
+        if (compactCache_->entries.empty() && compactCache_->v4.empty()) compactCache_.reset();
+    }
+    if (materialCache_) {
+        const bool affected = compactInvalidAll_ || std::any_of(sessions.begin(), sessions.end(),
+            [&](auto session) { return materialCache_->contains(session); });
+        if (affected) {
+            if (!materialCache_->context->abandoned() &&
+                (&materialCache_->provider != provider || materialCache_->context.get() != context)) {
+                updateCompactWork();
+                return false;
+            }
+            if (!compactInvalidAll_) for (auto session : sessions) materialCache_->erase(session);
+            if (compactInvalidAll_ || materialCache_->empty()) materialCache_.reset();
+        }
+    }
+    compactInvalidAll_ = false;
+    compactInvalidCount_ = 0;
+    updateCompactWork();
+    return true;
+}
+
+bool SkiaRenderer::releaseRetiredCompactResources(SkiaSurfaceProvider& provider) noexcept {
+    if (applyCompactInvalidations(nullptr, nullptr)) return true;
+    if (&materialCache_->provider != &provider) return false;
+    const auto acquired = provider.acquire();
+    if (acquired.code != SkiaSurfaceAcquireCode::kAcquired || !acquired.frame.surface) return false;
+    const auto released = applyCompactInvalidations(&provider, acquired.frame.surface->recordingContext());
+    if (gpuRetirements_) gpuRetirements_->service();
+    provider.release();
+    return released;
+}
+
+void SkiaRenderer::serviceCompactRetirements() noexcept {
+    if (!applyCompactInvalidations(nullptr, nullptr))
+        (void)releaseRetiredCompactResources(materialCache_->provider);
+}
+
+void SkiaRenderer::closeCompactResources(bool acquireProvider) noexcept {
+    clearCompactCache();
+    if (acquireProvider) serviceCompactRetirements();
+    if (!materialCache_) {
+        (void)applyCompactInvalidations(nullptr, nullptr);
+        return;
+    }
+    // Only OpenGL requires a thread-current context to delete textures.
+    // If a closing owner has lost access to it, no future frame can reuse
+    // this budget or qualify the abandoned commands as completed.
+    if (materialCache_->context->backend() == GrBackendApi::kOpenGL && !materialCache_->context->abandoned()) {
+        if (gpuRetirements_) gpuRetirements_->abandonOwner();
+        if (resourceBudget_) resourceBudget_->close();
+        materialCache_->context->abandonContext();
+    }
+    (void)applyCompactInvalidations(&materialCache_->provider, materialCache_->context.get());
+}
+
 namespace {
 // One connected mesh, including its edge fringe and end caps. Adjacent samples
 // share coverage: per-segment round caps would accumulate alpha into dark dots.
@@ -496,7 +603,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     // These objects may release GPU surfaces. Select the owning provider's
     // context before dropping the previous disposable frame or polling leases.
     partialEraseFrame_.reset();transientDisplay_.reset();
-    serviceResourceRetirements();
+    pollGpuRetirements();
     if (plan.referenceDrawList.frame.surfaceGeneration != plan.frame.surfaceGeneration ||
         plan.referenceDrawList.frame.frameId != plan.frame.frameId ||
         plan.referenceDrawList.frame.sceneGeneration != plan.frame.sceneGeneration) {
@@ -731,7 +838,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         provider.release();return BackendSubmissionResult::rejected("stale navigation surface");
     }
     transientDisplay_.reset();
-    serviceResourceRetirements();
+    pollGpuRetirements();
     if(!gpuRetirements_)gpuRetirements_=std::make_shared<internal::GpuResourceRetirement>();
     internal::SkiaGpuLifetime gpu(*gpuRetirements_,resourceBudget_,provider,
         GrAsDirectContext(acquired.frame.surface->recordingContext()),resources::kPixelResourceClasses,
@@ -801,7 +908,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         preparationTarget.active=true;
     }
     transientDisplay_.reset();
-    serviceResourceRetirements();
+    pollGpuRetirements();
     if(!resourceBudget_)resourceBudget_=std::make_shared<resources::ResourceBudgetManager>(
         resources::BudgetLimits{renderCacheOptions_.maxBytes,renderCacheOptions_.sharedMaxBytes});
     if(!sourceRetention_)sourceRetention_=std::make_shared<internal::SourceRetentionPool>();
@@ -992,6 +1099,15 @@ void SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
     // An isolated executor still owns capacity in this budget. Never issue a
     // replacement manager while its permit could remain in use.
     if(!cpuGrants_.empty())return;
+    clearCompactCache();
+    serviceCompactRetirements();
+    if (compactReleasePending()) return;
+    // Reconfiguration starts a new budget. An old material plane can still be
+    // charged to a finished callback or a held epoch after its owner is gone.
+    pollGpuRetirements();
+    if (resourceBudget_ &&
+        (resourceBudget_->snapshot(resources::ResourceClass::kRaster).pendingRelease ||
+         resourceBudget_->snapshot(resources::ResourceClass::kScratch).pendingRelease)) return;
     feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();localExact_.reset();cpuPathHandoffs_.clear();eraseQueries_.reset();clearRenderCache();if(resourceBudget_)resourceBudget_->close();gpuRetirements_.reset();resourceBudget_.reset();sourceRetention_.reset();preparedGeometry_.reset();renderCacheOptions_=options;
 }
 void SkiaRenderer::clearRenderCache() noexcept {if(validationProofs_)validationProofs_->clear();feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();if(!cpuPendingPreparation_)localExact_.reset();if(gpuRetirements_)gpuRetirements_->invalidateDisplays();if(!preserveWorldPreparation_&&!cpuPendingPreparation_)eraseQueries_.reset();partialEraseFrame_.reset();transientDisplay_.reset();pendingNavigation_.reset();navigationTiles_.reset();navigationCache_.reset();navigationFallback_.reset();if(renderCache_)renderCache_->clear();if(preparedGeometry_&&!preserveWorldPreparation_)preparedGeometry_->clear();}
@@ -1377,7 +1493,7 @@ AXIOM_IF_EVENT("ien_reuse reason=%s canonical=%u camera=%llu",reason,unsigned(ca
     const auto acquired=provider.acquire();if(acquired.code!=SkiaSurfaceAcquireCode::kAcquired||!acquired.frame.surface)return false;
     if(acquired.frame.generation!=current.surfaceGeneration.value()||cache->context!=acquired.frame.surface->recordingContext()||
        acquired.frame.surface->width()!=int(current.metrics.physicalWidth)||acquired.frame.surface->height()!=int(current.metrics.physicalHeight)){provider.release();return false;}
-    serviceResourceRetirements();
+    pollGpuRetirements();
     if(!gpuRetirements_)gpuRetirements_=std::make_shared<internal::GpuResourceRetirement>();
     internal::SkiaGpuLifetime gpu(*gpuRetirements_,resourceBudget_,provider,GrAsDirectContext(acquired.frame.surface->recordingContext()),resources::kPixelResourceClasses,resources::kPixelResourceClasses,internal::validationPressure(validationProofs_,resourceBudget_));
     gpu.bindFrame(current,resourceEpoch_);if(!gpu.ready()){provider.release();return false;}
@@ -1436,7 +1552,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     internal::PreparationAllowance allowance;
     if(cpuPendingOpportunity_)allowance.start=*cpuPendingOpportunity_;
     const auto previousErase=partialEraseFrame_;
-    serviceResourceRetirements();
+    pollGpuRetirements();
     if (selectionOverlay == nullptr) {
         return clearPreview(provider, SurfaceGeneration{provider.generation()});
     }
@@ -1819,18 +1935,6 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
 }
 
 namespace {
-foundation::InkBrushConfig previewCompactConfig(foundation::InkBrushConfig config,
-                                                 const PreviewStyleOverride& style) {
-    if (!style.preferCapturedPaint) {
-        if (style.overrideColor) config.color = {style.red, style.green, style.blue, 1.0};
-        if (style.overrideOpacity) {
-            config.color[3] = 1.0;
-            config.opacity = std::clamp(style.opacityMultiplier, 0.0F, 1.0F);
-        }
-    }
-    return config;
-}
-
 bool drawSingleRoundCap(SkCanvas& canvas, const PreviewGeometry::Contour& contour,
                         const PreviewStyleOverride& style) {
     const auto& config = *contour.compactConfig;
@@ -1848,7 +1952,7 @@ bool drawSingleRoundCap(SkCanvas& canvas, const PreviewGeometry::Contour& contou
     // Limit direct cold drawing to a small cap including its AA fringe.
     if (!device.isFinite() || device.width()+4 > 64 || device.height()+4 > 64) return false;
     if (auto* cs = canvas.imageInfo().colorSpace(); cs && !cs->isSRGB()) return false;
-    const auto effective = previewCompactConfig(config, style);
+    const auto effective = internal::previewCompactConfig(config, style);
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setColor4f({float(effective.color[0]), float(effective.color[1]), float(effective.color[2]),
@@ -1874,6 +1978,11 @@ BackendSubmissionResult SkiaRenderer::renderPreview(
         provider.generation() != geometry.surfaceGeneration.value()) {
         return BackendSubmissionResult::rejected("invalid preview geometry or surface generation");
     }
+    if (materialCache_ && &materialCache_->provider != &provider) {
+        clearCompactCache();
+        serviceCompactRetirements();
+        if (materialCache_) return BackendSubmissionResult::retry("previous preview context unavailable");
+    }
     const auto acquired = provider.acquire();
     if (acquired.code != SkiaSurfaceAcquireCode::kAcquired || acquired.frame.surface == nullptr) {
         return acquired.code == SkiaSurfaceAcquireCode::kUnavailable
@@ -1884,13 +1993,55 @@ BackendSubmissionResult SkiaRenderer::renderPreview(
         provider.release();
         return BackendSubmissionResult::rejected("stale preview surface generation");
     }
-    serviceResourceRetirements();
+    auto& surface = *acquired.frame.surface;
+    const bool hasMaterials = std::any_of(geometry.contours.begin(), geometry.contours.end(),
+        [&](const auto& c) { return internal::isGpuMaterialContour(c, surface); });
+    if (materialCache_ && (!hasMaterials || !materialCache_->matches(surface, geometry))) {
+        if (materialCache_->context.get() == surface.recordingContext() || materialCache_->context->abandoned())
+            materialCache_.reset();
+        else
+            clearCompactCache();
+    }
+    if (!applyCompactInvalidations(&provider, surface.recordingContext())) {
+        provider.release();
+        return BackendSubmissionResult::retry("preview context retirement pending");
+    }
+    pollGpuRetirements();
     try{
         if(!resourceBudget_)resourceBudget_=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{renderCacheOptions_.maxBytes,renderCacheOptions_.sharedMaxBytes});
         if(!gpuRetirements_)gpuRetirements_=std::make_shared<internal::GpuResourceRetirement>();
     }catch(const std::bad_alloc&){provider.release();return BackendSubmissionResult::retry("preview completion metadata unavailable");}
     internal::SkiaGpuLifetime gpu(*gpuRetirements_,resourceBudget_,provider,GrAsDirectContext(acquired.frame.surface->recordingContext()),resources::kPixelResourceClasses,resources::kPixelResourceClasses,internal::validationPressure(validationProofs_,resourceBudget_));
     if(!gpu.ready()){provider.release();return BackendSubmissionResult::rejected("preview GPU completion unavailable");}
+    internal::MaterialPreviewFrame materialFrame;
+    if (hasMaterials) {
+        try {
+            if (!materialCache_) materialCache_ = std::make_shared<internal::MaterialPreviewCache>(provider, surface, geometry);
+            // A mixed frame may also need the v4 local scratch and a legacy
+            // Direct tile. Leave room for that work when admitting full-view planes.
+            auto matrix = surface.getCanvas()->getTotalMatrix();
+            matrix.preScale(geometry.logicalToPhysicalX, geometry.logicalToPhysicalY);
+            matrix.preTranslate(geometry.viewport.translationX, geometry.viewport.translationY);
+            matrix.preScale(geometry.viewport.scale, geometry.viewport.scale);
+            const auto scratch = internal::CompactPreviewCoverage::scratchSize(
+                geometry, matrix, surface.getCanvas()->getDeviceClipBounds());
+            const bool legacy = std::any_of(geometry.contours.begin(), geometry.contours.end(), [&](const auto& c) {
+                return c.compactChunks && c.compactConfig && c.compactConfig->algorithmVersion != 4 &&
+                       !internal::isGpuMaterialContour(c, surface);
+            });
+            const auto otherScratch = std::size_t(scratch.width()) * scratch.height() * 4 + (legacy ? 256*256*4 : 0);
+            const auto admission = materialCache_->prepare(surface, geometry, style, renderCacheOptions_, resourceBudget_,
+                                                            otherScratch, materialFrame);
+            updateCompactWork();
+            if (admission.code != BackendSubmissionCode::kAccepted) {
+                provider.release();
+                return admission;
+            }
+        } catch (const std::bad_alloc&) {
+            provider.release();
+            return BackendSubmissionResult::retry("material preview preparation unavailable");
+        }
+    }
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::preview,true,geometry.documentEpoch,geometry.session,geometry.sessionGeneration,geometry.revision,geometry.surfaceGeneration.value(),resourceEpoch_,g5::bits(geometry.viewport.scale),g5::bits(geometry.viewport.translationX),g5::bits(geometry.viewport.translationY),static_cast<std::uint64_t>(acquired.frame.surface->width()),static_cast<std::uint64_t>(acquired.frame.surface->height()),g5::bits(geometry.logicalToPhysicalX),g5::bits(geometry.logicalToPhysicalY));
     gpu.touch();
     G5_TARGET(acquired.frame.surface,true);
@@ -1905,9 +2056,10 @@ BackendSubmissionResult SkiaRenderer::renderPreview(
     if (direct) {
         // The direct frame has no coverage-cache display witness. A following
         // curve must replace it through the regular complete-geometry path.
-        clearCompactCache();
+        compactCache_.reset();
+        updateCompactWork();
         compactWork_.generatedKnots += geometry.contours.front().compactChunks->knots.size();
-    } else if (!drawPreviewContours(provider, *acquired.frame.surface, geometry, style, soleV4)) {
+    } else if (!drawPreviewContours(provider, *acquired.frame.surface, geometry, style, soleV4, materialFrame)) {
         canvas->restore();
         provider.release();
         return BackendSubmissionResult::retry("preview coverage unavailable");
@@ -1926,14 +2078,14 @@ BackendSubmissionResult SkiaRenderer::renderPreview(
 
 bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface& surface,
                                        const PreviewGeometry& geometry, const PreviewStyleOverride& style,
-                                       bool soleV4) {
+                                       bool soleV4, const internal::MaterialPreviewFrame& materialFrame) {
     auto* canvas = surface.getCanvas();
     const auto scratchSize = internal::CompactPreviewCoverage::scratchSize(
         geometry, canvas->getTotalMatrix(), canvas->getDeviceClipBounds());
     const auto info = surface.imageInfo();
     const auto planeBytes = std::uint64_t(info.width()) * info.height() * 4;
     const bool hasCompact = std::any_of(geometry.contours.begin(), geometry.contours.end(),
-        [](const auto& c) { return c.compactConfig && c.compactChunks; });
+        [&](const auto& c) { return c.compactConfig && c.compactChunks && !internal::isGpuMaterialContour(c, surface); });
     if (hasCompact) {
         if (!compactCache_ || compactCache_->generation != geometry.surfaceGeneration.value() ||
             compactCache_->scale != geometry.viewport.scale || compactCache_->x != geometry.viewport.translationX ||
@@ -1950,9 +2102,12 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
             compactCache_->width = info.width();
             compactCache_->height = info.height();
         }
-        compactCache_->prepare(geometry, planeBytes, std::uint64_t(scratchSize.width()) * scratchSize.height() * 4);
+        const auto capacity = std::min(renderCacheOptions_.maxBytes, renderCacheOptions_.sharedMaxBytes);
+        const auto materialBytes = materialCache_ ? materialCache_->retainedBytes() + materialCache_->temporaryBytes() : 0;
+        compactCache_->prepare(geometry, surface, planeBytes, std::uint64_t(scratchSize.width()) * scratchSize.height() * 4,
+                               capacity - std::min(capacity, materialBytes));
     } else {
-        clearCompactCache();
+        compactCache_.reset();
     }
     sk_sp<SkSurface> v4Scratch;
     if (!scratchSize.isEmpty()) {
@@ -2007,9 +2162,14 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
             }
         }
     };
+    std::size_t materialIndex = 0;
     auto drawContour = [&](const PreviewGeometry::Contour& contour) {
         if(contour.compactConfig&&contour.compactChunks){
-            const auto config = previewCompactConfig(*contour.compactConfig, style);
+            const auto config = internal::previewCompactConfig(*contour.compactConfig, style);
+            if (internal::isGpuMaterialContour(contour, surface)) {
+                compactWork_.generatedKnots += materialCache_->draw(*canvas, geometry, contour, config, materialFrame.contours[materialIndex++]);
+                return;
+            }
             auto& cache = *compactCache_;
             if (config.algorithmVersion == 4) {
                 auto& coverage = cache.v4.at(contour.session);
@@ -2104,10 +2264,7 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
         if (geometry.dabs.empty()) drawOutline(geometry.outline, paint);
         else drawDabs(geometry.dabs, paint);
     }
-    if (compactCache_) {
-        compactWork_.retainedBytes = compactCache_->retainedBytes(planeBytes);
-        compactWork_.temporaryBytes = compactCache_->temporaryBytes;
-    }
+    updateCompactWork();
     return true;
 }
 
@@ -2124,7 +2281,7 @@ BackendSubmissionResult SkiaRenderer::clearPreview(
         provider.release();
         return BackendSubmissionResult::rejected("stale preview clear surface generation");
     }
-    serviceResourceRetirements();
+    pollGpuRetirements();
     try{
         if(!resourceBudget_)resourceBudget_=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{renderCacheOptions_.maxBytes,renderCacheOptions_.sharedMaxBytes});
         if(!gpuRetirements_)gpuRetirements_=std::make_shared<internal::GpuResourceRetirement>();
@@ -2138,7 +2295,10 @@ BackendSubmissionResult SkiaRenderer::clearPreview(
     ++submissions_;
     ++rasterizations_;
     auto result = provider.present();
-    if (result.code == BackendSubmissionCode::kAccepted) clearCompactCache();
+    if (result.code == BackendSubmissionCode::kAccepted) {
+        clearCompactCache();
+        (void)releaseRetiredCompactResources(provider);
+    }
     return result;
 }
 
