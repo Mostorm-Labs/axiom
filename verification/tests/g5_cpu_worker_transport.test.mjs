@@ -10,7 +10,7 @@ async function fixture(mode='normal'){
  const build=new vm.SyntheticModule(['kernelId','limits'],function(){this.setExport('kernelId',kernelId);this.setExport('limits',limits);},{context});await build.link(()=>{});await build.evaluate();
  const m=new vm.SourceTextModule(clientSource,{context});await m.link(name=>name.includes('owner')?ownerModule:build);await m.evaluate();
  const request=(id,executor='1',runtimeId='1')=>{const b=new ArrayBuffer(128),v=new DataView(b);v.setUint32(0,0x31575043,true);v.setUint32(4,1,true);new Uint8Array(b,16,16).fill(170);[''+runtimeId,'1','2','0',executor,String(id),'1','1'].forEach((x,i)=>v.setBigUint64(32+i*8,BigInt(x),true));return b;};
- return{create:()=>m.namespace.createCpuWorker(runtime),request,owner,workers,get used(){return used;},get worker(){return lastWorker;},get terminated(){return terminated;}};
+ return{create:()=>m.namespace.createCpuWorker(runtime),request,owner,workers,context,get used(){return used;},get worker(){return lastWorker;},get terminated(){return terminated;}};
 }
 test('real client code enforces owner identity, monotonic jobs, queue and cancellation',async()=>{
  const f=await fixture(),c=await f.create();assert.equal(f.used,67108864);assert.throws(()=>c.submit(f.request(1,'1','9')),/STALE/);const tasks=[];for(let i=1;i<=7;++i)tasks.push(c.submit(f.request(i)));assert.throws(()=>c.submit(f.request(8)),/TRANSPORT_BOUND/);assert(c.cancel(tasks[1].key));assert.equal((await tasks[1].result).status,'Cancelled');await c.close();assert.equal(f.used,0);assert.equal(f.workers.size,0);assert.equal(f.terminated,1);
@@ -24,4 +24,13 @@ test('startup postMessage failure releases quota and same owner can retry genera
 test('unknown terminal is failure; error closes existing ready buffers before releasing grants',async()=>{
  const f=await fixture(),c=await f.create(),a=c.submit(f.request(1));
  const output=f.request(1),v=new DataView(output);v.setUint32(0,0x31525043,true);v.setUint32(100,2,true);f.worker.onmessage({data:{type:'terminal',key:a.key,status:'Ready',bytes:output}});const ready=await a.result;assert.equal(ready.status,'Ready');assert(f.used>67108864);const b=c.submit(f.request(2));f.worker.onmessage({data:{type:'terminal',key:b.key,status:'Bogus'}});assert.equal((await b.result).status,'Failed');assert.equal(output.byteLength,0);assert.equal(f.used,0);await c.close();
+});
+test('actual client cheap status never traverses retained ledger; detailed observation remains copied on demand',async()=>{
+ const f=await fixture(),c=await f.create();
+ for(let i=1;i<=64;++i){const t=c.submit(f.request(i));f.worker.onmessage({data:{type:'terminal',key:t.key,status:'Cancelled'}});await t.result;}
+ vm.runInContext('globalThis.iteratorReads=0;const iterator=Array.prototype[Symbol.iterator];Array.prototype[Symbol.iterator]=function(...args){++iteratorReads;return iterator.apply(this,args);};',f.context);
+ for(let i=0;i<100;++i){const s=c.status();assert.equal(s.executor,'1');assert.equal(s.closed,false);assert.deepEqual(Object.keys(s).sort(),['closed','executor']);}
+ assert.equal(f.context.iteratorReads,0);const detailed=c.observation();assert.equal(detailed.ledger.length,64);assert.equal(detailed.terminals,64);assert(f.context.iteratorReads>0);
+ detailed.ledger.length=0;detailed.cleanupErrors.push('foreign');const again=c.observation();assert.equal(again.ledger.length,64);assert.equal(again.cleanupErrors.length,0);assert.equal(again.ledger[0].status,'Cancelled');assert.equal(again.ledger[63].status,'Cancelled');
+ await c.close();assert.equal(c.status().closed,true);assert.equal(f.used,0);
 });
