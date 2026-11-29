@@ -4,6 +4,7 @@ import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import ssl
 
 
 class DemoHandler(SimpleHTTPRequestHandler):
@@ -19,17 +20,31 @@ class DemoHandler(SimpleHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument('--host', default='127.0.0.1', help='Bind address (0.0.0.0 for LAN access)')
     parser.add_argument('--port', type=int, default=4186)
+    parser.add_argument('--tls-cert', type=Path, help='PEM certificate for HTTPS')
+    parser.add_argument('--tls-key', type=Path, help='PEM private key for HTTPS')
     args = parser.parse_args()
+    if (args.tls_cert is None) != (args.tls_key is None):
+        parser.error('--tls-cert and --tls-key must be provided together')
     directory = args.directory.resolve(strict=True)
     if not directory.is_dir():
         parser.error('directory must exist')
     entry = 'index.html' if (directory / 'index.html').is_file() else 'example.html'
     if not (directory / entry).is_file():
         parser.error('directory must contain index.html or example.html')
-    with ThreadingHTTPServer(('127.0.0.1', args.port), partial(DemoHandler, directory=str(directory))) as server:
+    tls_context = None
+    if args.tls_cert is not None:
+        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_context.load_cert_chain(args.tls_cert, args.tls_key)
+    with ThreadingHTTPServer((args.host, args.port), partial(DemoHandler, directory=str(directory))) as server:
+        scheme = 'http'
+        if tls_context is not None:
+            server.socket = tls_context.wrap_socket(server.socket, server_side=True)
+            scheme = 'https'
+        url_host = '127.0.0.1' if args.host == '0.0.0.0' else args.host
         suffix = '' if entry == 'index.html' else entry
-        print(f'http://127.0.0.1:{server.server_port}/{suffix}', flush=True)
+        print(f'{scheme}://{url_host}:{server.server_port}/{suffix}', flush=True)
         server.serve_forever()
 
 

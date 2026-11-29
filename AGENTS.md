@@ -94,6 +94,25 @@ For the current local development workflow, use the Web/WASM SDK demo as the pri
 interactive verification path. Shared Runtime behavior belongs in the shared owner;
 a Web pass alone does not establish another platform's ABI or packaging correctness.
 
+### Share interactive Web demos on the LAN
+
+Whenever you start an interactive Web/WASM SDK demo, bind the server to `0.0.0.0`
+or the selected LAN interface so other computers can use it. Serve the built SDK
+directory with its matching JS, WASM, and resources. Use HTTPS for the LAN URL
+because the demo needs a browser secure context to create a document.
+
+```bash
+python3 verification/sdk_web_external/consumer/serve.py \
+  --directory "$AXIOM_WEB_DEMO_DIR" --host 0.0.0.0 --port 4186 \
+  --tls-cert "$AXIOM_DEMO_TLS_CERT" --tls-key "$AXIOM_DEMO_TLS_KEY"
+```
+
+Use a test certificate that covers the advertised LAN address or hostname and
+keep its private key outside the served directory. Open the LAN URL and verify
+that the demo initializes before sharing `https://<LAN-address>:<port>/example.html`
+with the user. Tell the user if the development certificate needs site-specific
+browser approval.
+
 ## Dependency policy: consume published SDKs first
 
 Axiom has accepted, locked prebuilt dependencies. Ordinary development and CI must
