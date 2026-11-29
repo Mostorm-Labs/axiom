@@ -132,7 +132,7 @@ void appendSceneMaskStamp(std::ostream& out,const semantic::EraseMaskRecord& mas
 }
 
 template<class Record>
-std::string sceneContentStamp(const Record& record,bool includeMasks=true) {
+std::string sceneContentBody(const Record& record) {
   std::ostringstream out;
   out.precision(17);
   out << record.referenceGeometryDigest << '|';
@@ -187,20 +187,7 @@ std::string sceneContentStamp(const Record& record,bool includeMasks=true) {
     }, entry.value);
     out << '|';
   }
-  if(includeMasks)for (const auto& mask : record.eraseMasks) appendSceneMaskStamp(out,mask);
   return out.str();
-}
-
-template<class Record>
-std::uint32_t sceneContentGeneration(const Record& record) {
-  constexpr std::uint32_t kOffset = 2166136261U;
-  constexpr std::uint32_t kPrime = 16777619U;
-  auto hash = kOffset;
-  for (const auto byte : sceneContentStamp(record)) {
-    hash ^= static_cast<std::uint8_t>(byte);
-    hash *= kPrime;
-  }
-  return hash == 0U ? 1U : hash;
 }
 
 bool isInkKind(semantic::ObjectKind kind) noexcept {
@@ -254,13 +241,13 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
  public:
   foundation::Result<canvas::CompiledSceneSnapshot> compileFull(
       const semantic::SemanticReadView& view) const override {
-    const auto projection = canvas::scene::FullSceneCompiler::compile(view, nullptr, true);
+    auto projection = canvas::scene::FullSceneCompiler::compile(view, nullptr, true);
     if (!projection) return foundation::Result<canvas::CompiledSceneSnapshot>::failure(projection.error());
-    return compileRecords(std::span<const canvas::scene::InspectionRecord>(projection.value().records), view.generation(), true);
+    return compileRecords(std::span(projection.value().records), view.generation(), true);
   }
   template<class Record>
   foundation::Result<canvas::CompiledSceneSnapshot> compileRecords(
-      std::span<const Record> records, semantic::SemanticGeneration generation, bool prune) const {
+      std::span<Record> records, semantic::SemanticGeneration generation, bool prune) const {
     canvas::CompiledSceneSnapshot result{canvas::SceneRevision(generation.value()), {}};
     result.records.reserve(records.size());
     std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> activeIds;
@@ -287,7 +274,7 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     };
     const bool hierarchical=std::any_of(records.begin(),records.end(),[](const auto& r){return r.kind==semantic::ObjectKind::kSection||r.kind==semantic::ObjectKind::kGroup;});
     std::uint64_t traversalOrdinal=0;
-    for (const auto& record : records) {
+    for (auto& record : records) {
       ++traversalOrdinal;
       if(record.kind==semantic::ObjectKind::kGroup)continue;
       canvas::SceneObjectKind kind = canvas::SceneObjectKind::kShape;
@@ -308,10 +295,7 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
           (propertyBool(record.properties, 2U, false) ? static_cast<std::uint32_t>(canvas::SceneRecordFlags::kLocked) : 0U));
       std::uint64_t slot = 1469598103934665603ULL;
       for (const auto byte : record.objectId.bytes) { slot ^= byte; slot *= 1099511628211ULL; }
-      const auto contentGeneration = [&]{
-        if constexpr(std::is_same_v<Record,canvas::RuntimeSceneRecord>)return memoizedContentGeneration(record,generation);
-        else return sceneContentGeneration(record); // Independent full compiler stays original.
-      }();
+      const auto contentGeneration = memoizedContentGeneration(record, generation);
       auto order = canvas::SceneOrderKey(record.placement.order_key.bytes());
       if(hierarchical) {
         std::array<std::uint8_t,8> bytes{};
@@ -360,7 +344,7 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
       PendingSceneStampPreparation::Job& job,std::size_t maxSteps,std::uint64_t micros){
     const auto& item=std::get<semantic::AddEraseMasksOp>(operation->payload).items[itemIndex];
     if(!job.operation){
-      job.operation=operation;job.before=before;job.body=sceneContentStamp(before,false);
+      job.operation=operation;job.before=before;job.body=sceneContentBody(before);
       for(const auto& mask:before.eraseMasks)job.masks.push_back(&mask);
       for(const auto& mask:item.masks)job.masks.push_back(&mask);
       std::sort(job.masks.begin(),job.masks.end(),[](auto a,auto b){return a->id<b->id;});
@@ -398,17 +382,39 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     std::string body;
     canvas::scene::SharedVector<semantic::EraseMaskRecord> masks;
     std::vector<std::uint32_t> hashAfterMask;
+    bool fromPreparedJob = false;
   };
   mutable std::unordered_map<foundation::ObjectId,StampMetadata,foundation::ObjectIdHash> stampMetadata_;
-  std::uint32_t memoizedContentGeneration(const canvas::RuntimeSceneRecord& record,semantic::SemanticGeneration generation)const {
-    auto& memo=stampMetadata_[record.objectId];const auto body=sceneContentStamp(record,false);
+  template<class Record>
+  std::uint32_t memoizedContentGeneration(Record& record, semantic::SemanticGeneration generation) const {
+    constexpr bool fullProjection = std::is_same_v<Record, canvas::scene::InspectionRecord>;
+    auto body = sceneContentBody(record);
     const auto hashBytes=[](std::uint32_t hash,std::string_view text){for(unsigned char byte:text){hash^=byte;hash*=16777619U;}return hash;};
+    if constexpr (fullProjection) {
+      if (record.eraseMasks.empty()) {
+        stampMetadata_.erase(record.objectId);
+        const auto hash = hashBytes(2166136261U, body);
+        return hash ? hash : 1U;
+      }
+    }
+    auto& memo = stampMetadata_[record.objectId];
     [[maybe_unused]]std::uint64_t compared=0,primitives=0,serialized=0,bytes=0;
     std::size_t prefix=0;
-    const auto storage=record.eraseMasks.storage(),known=memo.masks.storage();
-    if(memo.body==body){
-      if(storage.get()==known.get()&&!storage.owner_before(known)&&!known.owner_before(storage))prefix=record.eraseMasks.size();
-      else while(prefix<std::min(memo.masks.size(),record.eraseMasks.size())){
+    const auto storage = [&] {
+      if constexpr (fullProjection) return decltype(memo.masks.storage()){};
+      else return record.eraseMasks.storage();
+    }();
+    // Full recovery can reuse hashes from the same canonical fields. Keep
+    // the full hash independent of the separately sliced preparation path.
+    if (memo.body == body && (!fullProjection || !memo.fromPreparedJob)) {
+      if constexpr (!fullProjection) {
+        const auto known = memo.masks.storage();
+        if (storage.get() == known.get() && !storage.owner_before(known) &&
+            !known.owner_before(storage)) {
+          prefix = record.eraseMasks.size();
+        }
+      }
+      while (prefix < std::min(memo.masks.size(), record.eraseMasks.size())) {
         ++compared;const auto& old=std::as_const(memo.masks)[prefix];const auto& next=record.eraseMasks[prefix];
         if(old.id!=next.id||old.geometry.index()!=next.geometry.index())break;
         const bool equal=std::visit([&](const auto& a){using T=std::decay_t<decltype(a)>;const auto& b=std::get<T>(next.geometry);
@@ -417,16 +423,49 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
         },old.geometry);if(!equal)break;++prefix;
       }
     }
-    if(const auto prepared=preparedStamps_.find(record.objectId);prepared!=preparedStamps_.end()){
-      const auto job=prepared->second.lock();preparedStamps_.erase(prepared);
-      if(job&&job->ready&&job->body==body&&job->masks.size()==record.eraseMasks.size()){
-        bool equal=true;for(std::size_t i=0;i<job->masks.size();++i)if(*job->masks[i]!=record.eraseMasks[i]){equal=false;break;}
-        if(equal){memo.body=body;memo.masks=record.eraseMasks;memo.hashAfterMask=job->hashes;return job->hash?job->hash:1U;}
+    if constexpr (!fullProjection) {
+      if(const auto prepared=preparedStamps_.find(record.objectId);prepared!=preparedStamps_.end()){
+        const auto job=prepared->second.lock();preparedStamps_.erase(prepared);
+        if(job&&job->ready&&job->body==body&&job->masks.size()==record.eraseMasks.size()){
+          bool equal=true;for(std::size_t i=0;i<job->masks.size();++i)if(*job->masks[i]!=record.eraseMasks[i]){equal=false;break;}
+          if (equal) {
+            memo = {std::move(body), record.eraseMasks, job->hashes, true};
+            return job->hash ? job->hash : 1U;
+          }
+        }
       }
     }
-    memo.hashAfterMask.resize(prefix);auto hash=prefix?memo.hashAfterMask.back():hashBytes(2166136261U,body);
-    for(std::size_t i=prefix;i<record.eraseMasks.size();++i){std::ostringstream out;out.precision(17);appendSceneMaskStamp(out,record.eraseMasks[i]);const auto text=out.str();bytes+=text.size();++serialized;hash=hashBytes(hash,text);memo.hashAfterMask.push_back(hash);}
-    memo.body=body;memo.masks=record.eraseMasks;
+    const auto maskCount = record.eraseMasks.size();
+    auto hash = prefix ? memo.hashAfterMask[prefix - 1] : hashBytes(2166136261U, body);
+    std::vector<std::uint32_t> updatedHashes;
+    if (prefix < maskCount) {
+      updatedHashes.reserve(maskCount);
+      updatedHashes.insert(updatedHashes.end(), memo.hashAfterMask.begin(),
+                           memo.hashAfterMask.begin() + prefix);
+      for (std::size_t i = prefix; i < maskCount; ++i) {
+        std::ostringstream out;
+        out.precision(17);
+        appendSceneMaskStamp(out, record.eraseMasks[i]);
+        const auto text = out.str();
+        bytes += text.size();
+        ++serialized;
+        hash = hashBytes(hash, text);
+        updatedHashes.push_back(hash);
+      }
+    }
+    const auto retainedMasks = [&] {
+      if constexpr (fullProjection) {
+        if (prefix == maskCount && memo.masks.size() == maskCount) return memo.masks;
+        return canvas::scene::SharedVector(std::move(record.eraseMasks));
+      } else {
+        return record.eraseMasks;
+      }
+    }();
+    if (prefix < maskCount) memo.hashAfterMask = std::move(updatedHashes);
+    else memo.hashAfterMask.resize(prefix);
+    memo.body = std::move(body);
+    memo.fromPreparedJob = prefix != 0 && memo.fromPreparedJob;
+    memo.masks = retainedMasks;
     G5_OBSERVE(g5::Kind::Counter,g5::Tag::mask_scene,false,3,g5::word(record.objectId,0),g5::word(record.objectId,1),generation.value(),
       reinterpret_cast<std::uintptr_t>(storage.get()),prefix,compared,primitives,serialized,bytes,hash);
     (void)generation;return hash?hash:1U;
