@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
@@ -9,11 +10,16 @@ namespace canvas::semantic { struct Operation; }
 namespace canvas::runtime {
 class RuntimeComposition;
 class RuntimeCompositionCore;
+struct DiagnosticCacheLimits final {
+  std::uint32_t optionalMiB, sharedMiB, entryMiB;
+};
 
 // Transitional internal bridge for platform migration. It never owns a core.
 class RuntimePlatformAccess final {
  public:
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
+  [[nodiscard]] static std::optional<DiagnosticCacheLimits> configureDiagnosticCache(
+      RuntimeComposition&, std::uint32_t profile) noexcept;
   using PreparedEncodedPublication=bool(*)(void*,const semantic::Operation&,std::span<const std::uint8_t>)noexcept;
   static bool setPreparedEncodedPublication(RuntimeComposition&,PreparedEncodedPublication)noexcept;
   static void failCpuPendingExecutor(RuntimeComposition&)noexcept;

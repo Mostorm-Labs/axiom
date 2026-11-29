@@ -226,6 +226,7 @@ bool CanvasEditingRuntime::updateCreationHover(float x,float y) {
         if(next.preview.primary.id.isZero())return clearCreationHover();
         const auto world=viewportController_->viewToContent(x,y);
         next.preview.primary.transform.tx=world.first;next.preview.primary.transform.ty=world.second;
+        next.preview.guides=alignCreationPlacement(next.preview.primary);
     } else {
         const bool ports=selectionMode_&&selectionAcquisitionMode_==runtime::CanvasSelectionMode::kPoint;
         if(!ports||selection_.primary().isZero()||!textWritable(selection_.primary()))return clearCreationHover();

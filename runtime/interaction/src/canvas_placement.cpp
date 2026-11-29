@@ -36,8 +36,14 @@ bool CanvasEditingRuntime::placementPointer(const input::PointerKey& key,
     draft.preview.active=true;draft.preview.valid=true;draft.preview.preset=creationPreset_;
     draft.preview.start={point.first,point.second};draft.preview.end=draft.preview.start;
     if(creationPreset_==CreationPreset::kTable) {
-      draft.preview.record=validCreationHover(true)&&creationHover_->source.isZero()
+      const bool useHover=validCreationHover(true)&&creationHover_->source.isZero();
+      draft.preview.record=useHover
           ?creationHover_->preview.primary:makeCreationPrototype(CreationPreset::kTable);
+      if (!useHover || creationHover_->x != x || creationHover_->y != y) {
+        draft.preview.record.transform.tx = point.first;
+        draft.preview.record.transform.ty = point.second;
+        if (useHover) (void)alignCreationPlacement(draft.preview.record);
+      }
       if(const auto* table=std::get_if<semantic::TableContent>(&draft.preview.record.content)) {
         for(const auto& row:table->rows)draft.rows.push_back(row.id);
         for(const auto& column:table->columns)draft.columns.push_back(column.id);
@@ -90,8 +96,10 @@ bool CanvasEditingRuntime::placementPointer(const input::PointerKey& key,
     if(draft.dragged){width=std::max(24.0,double(std::abs(dx)));height=std::max(24.0,double(std::abs(dy)));}
     record.content=semantic::SectionContent{{0,0,width,height},"Section",16,32};
   }
-  record.transform.tx=draft.preview.start.x-(draft.dragged&&dx<0?width:0);
-  record.transform.ty=draft.preview.start.y-(draft.dragged&&dy<0?height:0);
+  if (draft.dragged || creationPreset_ != CreationPreset::kTable) {
+    record.transform.tx=draft.preview.start.x-(draft.dragged&&dx<0?width:0);
+    record.transform.ty=draft.preview.start.y-(draft.dragged&&dy<0?height:0);
+  }
   draft.preview.end={point.first,point.second};
   canonicalPresentationDirty_=true;
   if (!terminal) {

@@ -353,6 +353,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     operationNamespace_ = origin; operationNamespaceBound_ = true; return true;
   }
   [[nodiscard]] bool snapshotCaptureReady() const noexcept { return textReady(); }
+  // Startup-only diagnostic policy for the owned canonical and preview renderers.
+  [[nodiscard]] bool configureInitialRenderCache(const render::RenderCacheOptions&) noexcept;
   [[nodiscard]] runtime::ImageExportResult exportImage(const runtime::ImageExportOptions&) noexcept;
   [[nodiscard]] foundation::DocumentBackground documentBackground() const noexcept { return semanticObjects_.documentBackground(); }
   [[nodiscard]] bool setDocumentBackground(const foundation::DocumentBackground&);
@@ -1182,6 +1184,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unordered_map<input::PointerKey,render::ScreenPoint,input::PointerKeyHash> creationClickOrigins_;
   std::unordered_map<input::PointerKey,semantic::ObjectRecord,input::PointerKeyHash> creationSiblingPrototypes_;
   semantic::ObjectRecord makeCreationPrototype(CreationPreset,bool linked=false);
+  [[nodiscard]] std::vector<render::SnapGuideGeometry> alignCreationPlacement(semantic::ObjectRecord&) const;
   semantic::ObjectRecord makeConnectorSibling(semantic::ObjectId,std::uint32_t,foundation::WorldPoint,semantic::ObjectRecord={});
   std::optional<scene::ConnectorGeometry> layoutConnectorSibling(
       const semantic::ObjectRecord&, semantic::ObjectRecord& sibling, std::uint32_t targetPort,

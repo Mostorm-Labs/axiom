@@ -2235,6 +2235,50 @@ TEST(CreationHover, ReusesStyleSeedObjectAndTableAxesThroughMovementAndClick) {
         EXPECT_EQ(h.runtime.semanticObjectCount(),1U);
     }
 }
+TEST(CreationHover, AlignsTheDefaultShapeAndCommitsThePreviewedPosition) {
+    Host h(true);
+    auto neighbour = labelShape();
+    neighbour.content = semantic::ShapeContent{1, 60, 52};
+    neighbour.transform.tx = 24;
+    neighbour.transform.ty = 45;
+    seedShape(h, neighbour);
+    runtime::CanvasControlRequest tool;
+    tool.clientId = 6012; tool.requestId = 1;
+    tool.target = h.facade.mountedCanvasTargets().front();
+    tool.payload.kind = runtime::CanvasControlPayloadKind::kSelectCreationPreset;
+    tool.payload.creationPreset = runtime::CanvasCreationPreset::kRectangle;
+    ASSERT_EQ(h.facade.submitCanvasControl(tool).state, runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(h.runtime.ownerPump());
+    ASSERT_TRUE(h.runtime.hoverSelectionAtViewPoint(104, 49));
+    const auto* overlay = h.runtime.qualificationRuntime().selectionOverlay();
+    ASSERT_NE(overlay, nullptr);
+    ASSERT_TRUE(overlay->creationHover());
+    ASSERT_EQ(overlay->guides().size(), 1U);
+    EXPECT_EQ(overlay->guides()[0].axis, render::SnapGuideAxis::kHorizontal);
+    EXPECT_FLOAT_EQ(overlay->guides()[0].start.y, 45);
+    EXPECT_FLOAT_EQ(overlay->guides()[0].end.y, 45);
+    EXPECT_LE(overlay->guides()[0].start.x, 24);
+    EXPECT_GE(overlay->guides()[0].end.x, 224);
+    const auto preview = overlay->creationHover()->primary;
+    EXPECT_DOUBLE_EQ(preview.transform.tx, 104);
+    EXPECT_DOUBLE_EQ(preview.transform.ty, 45);
+    EXPECT_EQ(h.runtime.semanticObjectCount(), 1U);
+    EXPECT_EQ(h.runtime.qualificationRuntime().submittedOperationCount(), 0U);
+
+    ASSERT_TRUE(h.runtime.registerSource(6012));
+    for (auto phase : {input::PointerPhase::kDown, input::PointerPhase::kUp}) {
+        input::PlatformPointerSample p;
+        p.source = 6012; p.pointer = 1; p.sequence = phase == input::PointerPhase::kDown ? 1 : 2;
+        p.timestampNs = p.sequence * 1000; p.phase = phase; p.x = 104; p.y = 49;
+        input::PlatformPointerBatch batch; batch.samples = {p};
+        ASSERT_TRUE(h.runtime.submit(batch));
+    }
+    const auto* placed = h.runtime.qualificationRuntime().qualificationObjectRecord(preview.id);
+    ASSERT_NE(placed, nullptr);
+    EXPECT_EQ(placed->transform, preview.transform);
+    EXPECT_EQ(placed->content, preview.content);
+    EXPECT_EQ(h.runtime.qualificationRuntime().submittedOperationCount(), 1U);
+}
 TEST(CreationHover, FreeDefaultComesBeforeAnEstablishedWorldAxisOutsideTheViewport) {
     for(const unsigned port:{1U,2U,3U,4U}) {
         SCOPED_TRACE(port);

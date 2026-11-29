@@ -83,6 +83,20 @@ bool RuntimePlatformAccess::releaseCpuWorkerGrant(RuntimeComposition& o,std::uin
 std::size_t RuntimePlatformAccess::cpuWorkerGrantBytes(RuntimeComposition& o)noexcept{return o.impl_->core.cpuWorkerGrantBytes();}
 
 RuntimeComposition::RuntimeComposition(std::uint64_t viewId) : impl_(std::make_unique<Impl>(viewId)) {}
+std::optional<DiagnosticCacheLimits> RuntimePlatformAccess::configureDiagnosticCache(
+    RuntimeComposition& owner, std::uint32_t profile) noexcept {
+  constexpr std::array profiles{DiagnosticCacheLimits{32, 96, 8}, DiagnosticCacheLimits{128, 256, 32},
+                                DiagnosticCacheLimits{256, 512, 64}};
+  if (!profile || profile > profiles.size()) return std::nullopt;
+  const auto limits = profiles[profile - 1];
+  constexpr std::size_t mib = 1024U * 1024U;
+  render::RenderCacheOptions options;
+  options.maxBytes = limits.optionalMiB * mib;
+  options.sharedMaxBytes = limits.sharedMiB * mib;
+  options.maxEntryBytes = limits.entryMiB * mib;
+  if (!owner.impl_->core.configureDiagnosticCache(options)) return std::nullopt;
+  return limits;
+}
 RuntimeComposition::~RuntimeComposition() = default;
 bool RuntimeComposition::open() noexcept { return impl_->core.open(); }
 bool RuntimeComposition::openDocument(foundation::ObjectId id) noexcept {

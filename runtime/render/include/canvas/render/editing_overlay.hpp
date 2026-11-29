@@ -90,6 +90,7 @@ struct CreationHoverPreview final {
     semantic::ObjectRecord primary;
     std::optional<semantic::ObjectRecord> sibling;
     std::optional<scene::ConnectorGeometry> route;
+    std::vector<SnapGuideGeometry> guides{};
 };
 
 class EditingOverlay final {
@@ -146,7 +147,7 @@ class EditingOverlay final {
         return outline_;
     }
     [[nodiscard]] const std::vector<SnapGuideGeometry>& guides() const noexcept {
-        return guides_;
+        return creationHover_ && !creationHover_->guides.empty() ? creationHover_->guides : guides_;
     }
     [[nodiscard]] const std::vector<AttachmentPointGeometry>& attachmentPoints() const noexcept {
         return attachmentPoints_;

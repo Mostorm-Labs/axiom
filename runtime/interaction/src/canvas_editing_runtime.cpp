@@ -86,6 +86,7 @@ bool usesDerivedAppearance(const semantic::PropertyBag& bag) {
   for(const auto& p:bag.entries){if(p.field_id==0x102U||p.field_id==0x103U)return true;if(const auto* fill=std::get_if<semantic::FillStyleValue>(&p.value);fill&&std::holds_alternative<semantic::PatternFillV1>(*fill))return true;}return false;
 }
 constexpr float kAttachmentPortGap = 28.0F;
+constexpr float kLayoutSnapReachLogicalPx = 160.0F;
 semantic::PropertyBag appearanceProperties(const runtime::CanvasAppearance& a,bool shape) {
   const auto color=[](runtime::RgbaColor c){return semantic::ColorValue{c.r,c.g,c.b,c.a};};
   semantic::PropertyBag bag;
@@ -1285,6 +1286,53 @@ semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPrese
   return record;
 }
 
+std::vector<render::SnapGuideGeometry> CanvasEditingRuntime::alignCreationPlacement(
+    semantic::ObjectRecord& prototype) const {
+  const auto bounds = scene::computeBounds(prototype);
+  if (!bounds.finite || !sceneCoordinator_ || !runtimeSceneHost_) return {};
+  const auto source = transformedBounds(bounds.geometry, prototype.transform);
+  const auto viewport = viewportController_->state();
+  const float reach = kLayoutSnapReachLogicalPx / viewport.scale;
+  const foundation::WorldRect neighbourhood{source.left - reach, source.top - reach,
+                                             source.right + reach, source.bottom + reach};
+  const auto query = runtimeSceneHost_->query(canvas::SceneQuery{neighbourhood});
+  if (!query) return {};
+  std::vector<interaction::SnapTarget> targets;
+  targets.reserve(query.value().backToFront.size());
+  for (const auto id : query.value().backToFront) {
+    const auto* record = sceneCoordinator_->runtimeScene().find(id);
+    if (!record) continue;
+    const auto target = transformedBounds(record->geometryBounds, record->transform);
+    targets.push_back({id, viewBounds(target, viewport), false,
+                       transformOverrides_.find(id) != nullptr, isInkKind(record->kind)});
+  }
+  interaction::SnapResolver resolver;
+  const auto snap = resolver.resolve({viewBounds(source, viewport)}, targets);
+  std::vector<render::SnapGuideGeometry> guides;
+  if (snap.x && snap.xGuide) {
+    prototype.transform.tx += snap.x->correction / viewport.scale;
+    const auto& guide = *snap.xGuide;
+    guides.push_back({render::SnapGuideAxis::kVertical, {guide.position, guide.spanStart},
+                      {guide.position, guide.spanEnd}});
+  }
+  if (snap.y && snap.yGuide) {
+    prototype.transform.ty += snap.y->correction / viewport.scale;
+    const auto& guide = *snap.yGuide;
+    guides.push_back({render::SnapGuideAxis::kHorizontal, {guide.spanStart, guide.position},
+                      {guide.spanEnd, guide.position}});
+  }
+  return guides;
+}
+
+bool CanvasEditingRuntime::configureInitialRenderCache(const render::RenderCacheOptions& options) noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || closed_ || surface_.available) return false;
+  try {
+    return skiaRenderer_.setRenderCacheOptions(options) && previewRenderer_.setRenderCacheOptions(options);
+  } catch (...) {
+    return false;
+  }
+}
+
 bool CanvasEditingRuntime::selectCreationPreset(CreationPreset preset) noexcept {
   if (preset>CreationPreset::kSection) return false;
   if (closed_ || !brushSessions_.empty() || !eraserTraces_.empty() || !keyedStrokeIds_.empty() ||
@@ -1373,9 +1421,17 @@ bool CanvasEditingRuntime::creationPointer(const input::PointerKey& key, input::
       *creation.startAttachment()==semantic::AttachedEndpoint{creationHover_->source,semantic::StablePortAnchor{creationHover_->port}};
     auto prototype=(normalHover||linkedHover)?creationHover_->preview.primary:makeCreationPrototype(creationPreset_);
     if(linkedHover&&creationHover_->preview.sibling)creationSiblingPrototypes_[key]=*creationHover_->preview.sibling;
+    foundation::WorldPoint start{content.first,content.second};
+    if (normalHover) {
+      if (creationHover_->x != x || creationHover_->y != y) {
+        prototype.transform.tx = start.x;
+        prototype.transform.ty = start.y;
+        (void)alignCreationPlacement(prototype);
+      }
+      start = {static_cast<float>(prototype.transform.tx), static_cast<float>(prototype.transform.ty)};
+    }
     (void)clearCreationHover();
     const auto seed=++creationSerial_+(std::uint64_t{1}<<48U);
-    foundation::WorldPoint start{content.first,content.second};
     if(quick) {
       const auto anchor=fixedAttachmentPosition(quickConnectorStarts_.at(key));
       if(!anchor){cancelPendingLocal(key);eraseSession();return false;}
@@ -1388,7 +1444,8 @@ bool CanvasEditingRuntime::creationPointer(const input::PointerKey& key, input::
     if(box) {
       const float width=creationPreset_==CreationPreset::kSticky?200.0F:120.0F;
       const float height=creationPreset_==CreationPreset::kSticky?200.0F:80.0F;
-      (void)creation.move(key,{content.first+width,content.second+height});
+      creation.setSnapTargets({});
+      (void)creation.move(key,{start.x+width,start.y+height});
     }
   canonicalPresentationDirty_ = true;
     // A zero-size box has no transient geometry yet. Do not repaint the
@@ -3036,8 +3093,7 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
       const bool layoutMove = editingHandle_ == H::kNone && selectedObject && !isInkKind(selectedObject->kind);
       // Look across the gap between neighbouring objects. The resolver still
       // engages only when the two edge or centre coordinates are within 6 px.
-      constexpr float neighbourReachLogicalPx = 160.0F;
-      const float snapWorldRadius = (layoutMove ? neighbourReachLogicalPx :
+      const float snapWorldRadius = (layoutMove ? kLayoutSnapReachLogicalPx :
           interaction::SnapResolver::kEngageThresholdLogicalPx) / zoom;
       const canvas::foundation::WorldRect queryBounds{
           sourceWorld.left - snapWorldRadius,

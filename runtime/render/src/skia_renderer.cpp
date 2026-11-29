@@ -1095,20 +1095,21 @@ void SkiaRenderer::cancelNavigationWork() noexcept {if(navigationTiles_)navigati
 NavigationWork SkiaRenderer::navigationWork() const noexcept {
     return navigationTiles_?navigationTiles_->work:NavigationWork{};
 }
-void SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
+bool SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
     // An isolated executor still owns capacity in this budget. Never issue a
     // replacement manager while its permit could remain in use.
-    if(!cpuGrants_.empty())return;
+    if(!cpuGrants_.empty())return false;
     clearCompactCache();
     serviceCompactRetirements();
-    if (compactReleasePending()) return;
+    if (compactReleasePending()) return false;
     // Reconfiguration starts a new budget. An old material plane can still be
     // charged to a finished callback or a held epoch after its owner is gone.
     pollGpuRetirements();
     if (resourceBudget_ &&
         (resourceBudget_->snapshot(resources::ResourceClass::kRaster).pendingRelease ||
-         resourceBudget_->snapshot(resources::ResourceClass::kScratch).pendingRelease)) return;
+         resourceBudget_->snapshot(resources::ResourceClass::kScratch).pendingRelease)) return false;
     feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();localExact_.reset();cpuPathHandoffs_.clear();eraseQueries_.reset();clearRenderCache();if(resourceBudget_)resourceBudget_->close();gpuRetirements_.reset();resourceBudget_.reset();sourceRetention_.reset();preparedGeometry_.reset();renderCacheOptions_=options;
+    return true;
 }
 void SkiaRenderer::clearRenderCache() noexcept {if(validationProofs_)validationProofs_->clear();feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();if(!cpuPendingPreparation_)localExact_.reset();if(gpuRetirements_)gpuRetirements_->invalidateDisplays();if(!preserveWorldPreparation_&&!cpuPendingPreparation_)eraseQueries_.reset();partialEraseFrame_.reset();transientDisplay_.reset();pendingNavigation_.reset();navigationTiles_.reset();navigationCache_.reset();navigationFallback_.reset();if(renderCache_)renderCache_->clear();if(preparedGeometry_&&!preserveWorldPreparation_)preparedGeometry_->clear();}
 void SkiaRenderer::clearCpuLocalSelection()noexcept{localSelection_.clear();}

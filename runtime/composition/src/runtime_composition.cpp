@@ -113,6 +113,11 @@ bool RuntimeCompositionCore::openDocument(semantic::DocumentId id) noexcept {
       !runtime_->setInitialDocumentId(id)) return false;
   return open();
 }
+bool RuntimeCompositionCore::configureDiagnosticCache(const render::RenderCacheOptions& options) noexcept {
+  return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kBound &&
+         runtime_->configureInitialRenderCache(options);
+}
+
 semantic::DocumentId RuntimeCompositionCore::documentId() const noexcept {
   return runtime_->documentId();
 }

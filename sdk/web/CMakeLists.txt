@@ -20,6 +20,12 @@ set(_axiom_web_exports "'_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_ma
 if(AXIOM_G5_UR0_DIAGNOSTICS)
   string(APPEND _axiom_web_exports ",'_axiom_g5_trace_control','_axiom_g5_trace_bytes','_axiom_g5_trace_size'")
 endif()
+set(_axiom_engine_directory "${CMAKE_CURRENT_BINARY_DIR}/internal")
+if(AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO)
+  set(_axiom_engine_directory "${_axiom_engine_directory}/diagnostic-engine")
+  target_compile_definitions(axiom_js_runtime PRIVATE AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO=1)
+  string(APPEND _axiom_web_exports ",'_axiom_diagnostic_set_cache_profile'")
+endif()
 target_link_options(axiom_js_runtime PRIVATE
   -fexceptions
   --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web
@@ -30,11 +36,11 @@ target_link_options(axiom_js_runtime PRIVATE
   "SHELL:--preload-file \"${PROJECT_SOURCE_DIR}/assets/fonts/imported/catalog.json@/fonts/catalog.json\""
   "SHELL:--preload-file \"${PROJECT_SOURCE_DIR}/assets/fonts/imported/Excalifont@/fonts/Excalifont\"")
 set_target_properties(axiom_js_runtime PROPERTIES OUTPUT_NAME axiom SUFFIX .mjs
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/internal")
+  RUNTIME_OUTPUT_DIRECTORY "${_axiom_engine_directory}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cpu-worker.cmake")
 add_custom_command(TARGET axiom_js_runtime POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/internal/axiom.wasm" "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/internal/axiom.data" "${CMAKE_CURRENT_BINARY_DIR}/axiom.data")
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_axiom_engine_directory}/axiom.wasm" "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_axiom_engine_directory}/axiom.data" "${CMAKE_CURRENT_BINARY_DIR}/axiom.data")
 set(_api_source "${PROJECT_SOURCE_DIR}/sdk/api")
 file(GLOB _api_internal RELATIVE "${_api_source}" CONFIGURE_DEPENDS
   "${_api_source}/internal/*.mjs" "${_api_source}/internal/*.mts")
@@ -58,6 +64,24 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/release/version_identity.py"
   --repo "${PROJECT_SOURCE_DIR}" --output "${CMAKE_CURRENT_BINARY_DIR}" --build-number "${AXIOM_BUILD_NUMBER}"
   COMMAND_ERROR_IS_FATAL ANY OUTPUT_QUIET)
+if(AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO)
+  set(_diagnostic_source "${PROJECT_SOURCE_DIR}/verification/sdk_web_diagnostic")
+  set(_diagnostic_output "${CMAKE_CURRENT_BINARY_DIR}/diagnostics")
+  file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/package.json")
+  foreach(file board-file.mjs cache-profile.mjs demo-runtime.mjs panel.mjs)
+    configure_file("${_diagnostic_source}/${file}" "${_diagnostic_output}/${file}" COPYONLY)
+  endforeach()
+  configure_file("${_diagnostic_source}/diagnostic.html" "${CMAKE_CURRENT_BINARY_DIR}/diagnostic.html" COPYONLY)
+  configure_file("${_diagnostic_source}/diagnostic-loader.mjs" "${CMAKE_CURRENT_BINARY_DIR}/internal/axiom.mjs" COPYONLY)
+  file(READ "${CMAKE_CURRENT_BINARY_DIR}/example.html" _example_html)
+  string(REPLACE "import {createRuntime, createAnchorLayer} from './axiom.mjs';"
+    "import {createRuntime, createAnchorLayer} from './diagnostics/demo-runtime.mjs';"
+    _diagnostic_example "${_example_html}")
+  if(_diagnostic_example STREQUAL _example_html)
+    message(FATAL_ERROR "The diagnostic demo could not find the standard example Runtime entry")
+  endif()
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/example.html" "${_diagnostic_example}")
+endif()
 configure_file("${PROJECT_SOURCE_DIR}/verification/sdk_web_external/consumer/pointer_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/pointer_input.mjs" COPYONLY)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/text_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/text_input.mjs" COPYONLY)
 configure_file("${PROJECT_SOURCE_DIR}/verification/sdk_web_external/consumer/serve.py" "${CMAKE_CURRENT_BINARY_DIR}/serve.py" COPYONLY)

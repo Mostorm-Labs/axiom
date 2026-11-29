@@ -106,7 +106,7 @@ class SkiaRenderer final {
     struct CompactWork final {std::uint64_t generatedKnots=0,retainedBytes=0,temporaryBytes=0;};
     [[nodiscard]] CompactWork compactWork()const noexcept{return compactWork_;}
     void clearCompactCache() noexcept;
-    void setRenderCacheOptions(RenderCacheOptions options);
+    bool setRenderCacheOptions(RenderCacheOptions options);
     void clearRenderCache() noexcept;
     [[nodiscard]] RenderCacheWork renderCacheWork() const noexcept;
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)

@@ -8,6 +8,12 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include <stdexcept>
+#if defined(AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO)
+#include <canvas/runtime/internal/runtime_platform_access.hpp>
+EM_JS(void, reportDiagnosticCache, (unsigned int optionalMiB, unsigned int sharedMiB, unsigned int entryMiB), {
+    Module.onDiagnosticCache ?.(optionalMiB, sharedMiB, entryMiB);
+});
+#endif
 
 EM_JS(void, notifyOperation, (const std::uint8_t* bytes, std::size_t size), {
     Module.onLocalOperation ?.(HEAPU8.slice(bytes, bytes + size));
@@ -26,7 +32,15 @@ class WebPlatform final : public sdk::SessionPlatform {
     ~WebPlatform() override {
         release();
     }
+#if defined(AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO)
+    std::uint32_t diagnosticCacheProfile = 0;
+#endif
     sdk::Json open(runtime::RuntimeComposition& owner, const sdk::Json& j) override {
+#if defined(AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO)
+        const auto limits = runtime::RuntimePlatformAccess::configureDiagnosticCache(owner, diagnosticCacheProfile);
+        if (!limits) return {{"ok", false}, {"code", "DIAGNOSTIC_CACHE_REJECTED"}};
+        reportDiagnosticCache(limits->optionalMiB, limits->sharedMiB, limits->entryMiB);
+#endif
         EmscriptenWebGLContextAttributes attr;
         emscripten_webgl_init_context_attributes(&attr);
         attr.majorVersion = 2;
@@ -120,6 +134,14 @@ sdk::Session session(std::make_unique<WebPlatform>(),
                       [](void*) noexcept { notifyDeliveryFailure(); }});
 } // namespace
 extern "C" {
+#if defined(AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO)
+EMSCRIPTEN_KEEPALIVE int axiom_diagnostic_set_cache_profile(std::uint32_t profile) {
+    auto& host = static_cast<WebPlatform&>(session.platform());
+    if (session.composition() || host.diagnosticCacheProfile || profile < 1 || profile > 3) return 0;
+    host.diagnosticCacheProfile = profile;
+    return 1;
+}
+#endif
 EMSCRIPTEN_KEEPALIVE const std::uint8_t* axiom_js_bytes() {
     return session.bytes().data();
 }

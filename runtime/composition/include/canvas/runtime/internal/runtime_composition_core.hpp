@@ -131,6 +131,7 @@ class RuntimeCompositionCore final {
 
   [[nodiscard]] bool open() noexcept;
   [[nodiscard]] bool openDocument(semantic::DocumentId id) noexcept;
+  [[nodiscard]] bool configureDiagnosticCache(const render::RenderCacheOptions&) noexcept;
   [[nodiscard]] semantic::DocumentId documentId() const noexcept;
   [[nodiscard]] bool setLocalOperationSink(interaction::LocalOperationSink* sink) noexcept;
   [[nodiscard]] semantic::CanonicalCommitStamp canonicalCommitFence() const noexcept;
