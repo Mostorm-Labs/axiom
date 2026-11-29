@@ -354,6 +354,9 @@ void RuntimeScene::reusePayloads(RuntimeSceneProjection& projection) const {
         const auto* previous=find(record.objectId);
         if(previous){
             if(previous->content==record.content){if(previous->content.shared()!=record.content.shared())++_work.payloadReuses;record.content=previous->content;}
+            // Navigation indexes and replays erase history by immutable storage identity.
+            if (!record.eraseMasks.empty() && previous->eraseMasks == record.eraseMasks)
+                record.eraseMasks = previous->eraseMasks;
             if(previous->geometryChunks==record.geometryChunks)record.geometryChunks=previous->geometryChunks;
             if(previous->geometryIndex&&previous->geometryIndex->matches(record))record.geometryIndex=previous->geometryIndex;
         }

@@ -75,6 +75,46 @@ void reuse(bool mixed){
  // A false flags hint never proves changed config/geometry/placement/properties.
  for(unsigned kind=0;kind<5;++kind){auto object=*f.store.find(ObjectId::fromUint64(1));if(kind==0)std::get<semantic::CompactStrokeContent>(object.content).stroke.knots[12].y+=1;if(kind==1)std::get<semantic::CompactStrokeContent>(object.content).stroke.seed++;if(kind==2)object.transform.tx+=1;if(kind==3)object.properties.entries.push_back({3U,.6F});if(kind==4)object.placement.order_key=semantic::OrderKey({27});const auto before=f.coordinator.runtimeScene().publicationWork();require(bool(f.update(std::move(object))),"conservative changed-body fallback failed");f.parity();require(f.coordinator.runtimeScene().publicationWork().maskOnlyHits==before.maskOnlyHits,"forged mask-only flags trusted body");}
 }
+void reuseMasksAfterNodeCreation() {
+ Fixture f(true);
+ const auto ink = ObjectId::fromUint64(1);
+ auto masked = *f.store.find(ink);
+ masked.erase_masks = {mask(1), mask(2)};
+ require(bool(f.update(masked)), "add erase masks before node creation");
+ const auto& runtime = f.coordinator.runtimeScene();
+ const auto originalMasks = runtime.find(ink)->eraseMasks.storage();
+
+ const auto hub = ObjectId::fromUint64(2);
+ auto node = *f.store.find(hub);
+ node.id = ObjectId::fromUint64(6);
+ node.transform.tx -= 160;
+ node.placement.order_key = semantic::OrderKey({6});
+ semantic::ObjectRecord connector;
+ connector.id = ObjectId::fromUint64(7);
+ connector.kind = semantic::ObjectKind::kConnector;
+ connector.kind_version = 1;
+ connector.placement.order_key = semantic::OrderKey({7});
+ semantic::ConnectorContent route;
+ route.start.value = semantic::AttachedEndpoint{hub, semantic::StablePortAnchor{4}};
+ route.end.value = semantic::AttachedEndpoint{node.id, semantic::StablePortAnchor{2}};
+ connector.content = route;
+ require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, node), "insert next node");
+ require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, connector), "insert connecting line");
+ const auto recover = [&] {
+  const auto view = semantic::SemanticReadView(f.store, semantic::SemanticGeneration{++f.generation});
+  require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(view.generation(), view))), "full recovery");
+  f.parity();
+ };
+ recover();
+ require(runtime.find(ink)->eraseMasks.storage() == originalMasks,
+         "full node creation discarded unchanged erase mask storage");
+
+ std::get<semantic::SweptCircleMask>(masked.erase_masks.front().geometry).segments.front().p0.radius += 1;
+ require(semantic::internal::ObjectStoreMutator::replaceExisting(f.store, masked), "modify mask geometry");
+ recover();
+ require(runtime.find(ink)->eraseMasks.storage() != originalMasks, "changed masks reused old storage");
+ require(originalMasks->front() == mask(1), "old mask storage was mutated");
+}
 void atomic(){
  for(unsigned cp=0;cp<9;++cp){Fixture f(true);const auto old=f.coordinator.runtimeScene().records();const auto before=f.scene.revision();auto object=*f.store.find(ObjectId::fromUint64(1));object.erase_masks.push_back(mask(1));
   IncrementalRuntimeTestAccess::failAt(f.coordinator,static_cast<RuntimeCheckpoint>(cp));auto result=f.update(object);IncrementalRuntimeTestAccess::clear(f.coordinator);
@@ -86,4 +126,4 @@ void atomic(){
  std::cout<<"{\"mask_only_checkpoint_sweep\":9,\"canonical_mutations_preserved\":true,\"old_snapshots_immutable\":true}\n";
 }
 }
-int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--atomic")atomic();else reuse(argc>1&&std::string_view(argv[1])=="--mixed");return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--atomic")atomic();else if(argc>1&&std::string_view(argv[1])=="--mixed"){reuseMasksAfterNodeCreation();reuse(true);}else reuse(false);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
