@@ -16,12 +16,42 @@
 
 namespace canvas::sdk {
 namespace {
+class MetalCompletion final : public render::GpuCompletionService {
+public:
+ explicit MetalCompletion(sk_sp<GrDirectContext> context) : context_(std::move(context)) {}
+
+ ~MetalCompletion() override {
+  state_->abandoned = true;
+  context_->releaseResourcesAndAbandonContext();
+ }
+
+ GrDirectContext* context() const noexcept { return context_.get(); }
+ std::shared_ptr<const render::GpuCompletionState> state() const noexcept override { return state_; }
+
+ void service() noexcept override {
+  if (std::this_thread::get_id() != thread_ || state_->abandoned.load()) return;
+  if (context_->isDeviceLost()) {
+   state_->physicalLost = true;
+   state_->abandoned = true;
+  } else if (context_->abandoned()) {
+   state_->abandoned = true;
+  } else {
+   context_->checkAsyncWorkCompletion();
+  }
+ }
+
+private:
+ const sk_sp<GrDirectContext> context_;
+ const std::shared_ptr<render::GpuCompletionState> state_ = std::make_shared<render::GpuCompletionState>();
+ const std::thread::id thread_ = std::this_thread::get_id();
+};
+
 class Surface final:public render::SkiaSurfaceProvider {
  CAMetalLayer* layer_;
  id<MTLDevice> device_;
  id<MTLCommandQueue> queue_;
  id<MTLTexture> texture_;
- sk_sp<GrDirectContext> context_;
+ std::shared_ptr<MetalCompletion> completion_;
  sk_sp<SkSurface> surface_;
  NativeView view_;
  std::string profile_;
@@ -34,29 +64,37 @@ class Surface final:public render::SkiaSurfaceProvider {
   texture_=[device_ newTextureWithDescriptor:desc];if(!texture_)return false;
   GrMtlTextureInfo info;info.fTexture=sk_ret_cfp((__bridge GrMTLHandle)texture_);
   const auto target=GrBackendRenderTargets::MakeMtl(static_cast<int>(w),static_cast<int>(h),info);
-  surface_=SkSurfaces::WrapBackendRenderTarget(context_.get(),target,kTopLeft_GrSurfaceOrigin,kBGRA_8888_SkColorType,SkColorSpace::MakeSRGB(),nullptr);
+  surface_=SkSurfaces::WrapBackendRenderTarget(completion_->context(),target,kTopLeft_GrSurfaceOrigin,kBGRA_8888_SkColorType,SkColorSpace::MakeSRGB(),nullptr);
   return bool(surface_);
  }
 public:
  Surface(CAMetalLayer* layer,NativeView view,bool overlay):layer_(layer),view_(view),profile_(overlay?"native-metal-preview":"native-metal-canonical"),overlay_(overlay){
   device_=MTLCreateSystemDefaultDevice();queue_=[device_ newCommandQueue];if(!device_||!queue_||!layer_)return;
   layer_.device=device_;layer_.pixelFormat=MTLPixelFormatBGRA8Unorm;layer_.framebufferOnly=NO;layer_.opaque=!overlay;layer_.drawableSize=CGSizeMake(std::round(view.width*view.dpr),std::round(view.height*view.dpr));
-  GrMtlBackendContext backend;backend.fDevice=sk_ret_cfp((__bridge GrMTLHandle)device_);backend.fQueue=sk_ret_cfp((__bridge GrMTLHandle)queue_);context_=GrDirectContexts::MakeMetal(backend);
-  if(context_)create(static_cast<unsigned>(layer_.drawableSize.width),static_cast<unsigned>(layer_.drawableSize.height));
+  GrMtlBackendContext backend;backend.fDevice=sk_ret_cfp((__bridge GrMTLHandle)device_);backend.fQueue=sk_ret_cfp((__bridge GrMTLHandle)queue_);
+  if(auto context=GrDirectContexts::MakeMetal(backend)){
+   completion_=std::make_shared<MetalCompletion>(std::move(context));
+   create(static_cast<unsigned>(layer_.drawableSize.width),static_cast<unsigned>(layer_.drawableSize.height));
+  }
  }
- ~Surface()override{surface_.reset();if(context_)context_->releaseResourcesAndAbandonContext();}
  bool ready()const{return bool(surface_);}
+ std::shared_ptr<render::GpuCompletionService> gpuCompletionService()const noexcept override{return completion_;}
  render::RenderTargetInfo describe()const noexcept override{return {profile_,render::RenderTargetKind::kGpuWindow,render::RenderTargetBackend::kMetal,render::RenderTargetFormat::kBgra8888,{view_.width,view_.height,static_cast<unsigned>(std::round(view_.width*view_.dpr)),static_cast<unsigned>(std::round(view_.height*view_.dpr)),view_.dpr,1},{true,false,false,true,true,true}};}
  render::SkiaSurfaceAcquireResult acquire()noexcept override{
   if(std::this_thread::get_id()!=thread_||!surface_||lost_)return render::SkiaSurfaceAcquireResult::rejected(render::SkiaSurfaceAcquireCode::kLost,"Metal binding unavailable");
   return render::SkiaSurfaceAcquireResult::acquired({surface_.get(),generation_});
  }
  void release()noexcept override{}
- render::BackendSubmissionResult lose()noexcept override{lost_=true;surface_.reset();texture_=nil;if(context_)context_->releaseResourcesAndAbandonContext();context_.reset();layer_.hidden=YES;return render::BackendSubmissionResult::accepted();}
+ render::BackendSubmissionResult lose()noexcept override{
+  lost_=true;surface_.reset();texture_=nil;
+  // Retired GPU work can still hold the old completion service after resize.
+  completion_.reset();
+  layer_.hidden=YES;return render::BackendSubmissionResult::accepted();
+ }
  render::BackendSubmissionResult present()noexcept override{@autoreleasepool{
   if(std::this_thread::get_id()!=thread_||lost_||!surface_)return render::BackendSubmissionResult::rejected("Metal surface lost");
   id<CAMetalDrawable> drawable=[layer_ nextDrawable];if(!drawable)return render::BackendSubmissionResult::retry("Metal drawable unavailable");
-  context_->flushAndSubmit(surface_.get(),GrSyncCpu::kNo);
+  completion_->context()->flushAndSubmit(surface_.get(),GrSyncCpu::kNo);
   id<MTLCommandBuffer> command=[queue_ commandBuffer];id<MTLBlitCommandEncoder> blit=[command blitCommandEncoder];
   [blit copyFromTexture:texture_ sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(texture_.width,texture_.height,1) toTexture:drawable.texture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[blit endEncoding];[command presentDrawable:drawable];[command commit];[command waitUntilCompleted];
   if(command.status!=MTLCommandBufferStatusCompleted)return render::BackendSubmissionResult::rejected("Metal presentation failed");++presents_;return render::BackendSubmissionResult::accepted();

@@ -129,7 +129,7 @@
 
 <script type="module">
 import {createRuntime, createAnchorLayer} from './axiom.mjs';
-import {DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_BOARD_ACTIONS, DEMO_PRESSURE_SOURCES, DEMO_SHAPES, DEMO_SELECTION_MODES, DEMO_ERASER_MODES, createDemoCreationAppearance, resolveDemoBrushChoices} from './api/demo-controls.mjs';
+import {DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_BOARD_ACTIONS, DEMO_PRESSURE_SOURCES, DEMO_SHAPES, DEMO_SELECTION_MODES, DEMO_ERASER_MODES, DEMO_PAPER_BACKGROUNDS, createDemoCreationAppearance, positionDemoShapeToolbar, resolveDemoBrushChoices} from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
 const status = $('status'), tools = $('tools');
 let sdk, syncContext = () => {}, syncBackground = () => {}, scheduleShapeToolbar = () => {};
@@ -697,24 +697,16 @@ try {
     shapeFrame = 0;
     const transform = shapeBounds && anchors.readTransform();
     if (!transform) { shapeToolbar.hidden = true; return; }
-    const [a,b,c,d,tx,ty] = transform;
-    const [left,top,right,bottom] = shapeBounds;
-    const points = [[left,top],[right,top],[right,bottom],[left,bottom]];
-    const xs = points.map(([x,y]) => a*x+c*y+tx), ys = points.map(([x,y]) => b*x+d*y+ty);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const stage = workspace.getBoundingClientRect(), margin = 8;
     const topEdge = Math.max(0,tools.getBoundingClientRect().bottom-stage.top)+margin;
     const bottomEdge = Math.min(stage.height,status.getBoundingClientRect().top-stage.top)-margin;
-    shapeToolbar.hidden = x1 < 0 || x0 > stage.width || y1 < topEdge || y0 > bottomEdge;
-    if (shapeToolbar.hidden) return;
+    shapeToolbar.hidden = false;
     const w = shapeToolbar.offsetWidth, h = shapeToolbar.offsetHeight;
-    // Allow room for the rotation grip above the selected shape and the port below it.
-    const aboveY = y0-42-h, belowY = y1+24;
-    const above = aboveY-topEdge, below = bottomEdge-belowY-h;
-    const placeAbove = above >= 0 || (below < 0 && above >= below);
-    const x = clamp((x0+x1-w)/2,margin,stage.width-w-margin);
-    const y = clamp(placeAbove ? aboveY : belowY,topEdge,bottomEdge-h);
-    shapeToolbar.dataset.placement = placeAbove ? 'above' : 'below';
+    const position = positionDemoShapeToolbar(shapeBounds, transform, [margin, topEdge, stage.width-margin, bottomEdge], [w,h]);
+    if (!position) { shapeToolbar.hidden = true; return; }
+    const {x,y,placement,selection:[x0,,x1]} = position;
+    const placeAbove = placement === 'above';
+    shapeToolbar.dataset.placement = placement;
     shapeToolbar.style.left = `${x}px`; shapeToolbar.style.top = `${y}px`;
     if (!shapeMenu) return;
     const {panel,trigger} = shapeMenus[shapeMenu], separation = 6;
@@ -1072,10 +1064,6 @@ try {
   };
 
   const backgroundMode = $('background-mode'), backgroundColor = $('background-color'), patternColor = $('background-pattern-color');
-  const paperColors = {
-    parchment: {color: '#f3dfb5', patternColor: '#88552b', opacity: .52},
-    notebook: {color: '#fffefd', patternColor: '#779ec7', opacity: .48},
-  };
   let backgroundDirty = false, backgroundDraft = sdk.readBackground();
   const previewDraft = () => {
     const channels = backgroundDraft.patternColor.slice(0, 3).map(n => Math.round(n * 255)).join(' ');
@@ -1095,7 +1083,7 @@ try {
     backgroundDirty = true;
     if (input === backgroundMode) {
       backgroundDraft.mode = input.value;
-      const preset = paperColors[input.value];
+      const preset = DEMO_PAPER_BACKGROUNDS[input.value];
       if (preset) {
         backgroundColor.value = preset.color;
         patternColor.value = preset.patternColor;

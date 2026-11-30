@@ -17,6 +17,15 @@ export const DEMO_PRESSURE_SOURCES: readonly DemoPressureSource[];
 export const DEMO_SHAPES: readonly DemoChoice[];
 export const DEMO_SELECTION_MODES: readonly DemoChoice[];
 export const DEMO_ERASER_MODES: readonly DemoChoice[];
+export const DEMO_PAPER_BACKGROUNDS: Readonly<Record<'parchment' | 'notebook', Readonly<{
+  color: string; patternColor: string; opacity: number;
+}>>>;
+export function positionDemoShapeToolbar(
+  bounds: readonly [number, number, number, number],
+  transform: readonly [number, number, number, number, number, number],
+  viewport: readonly [number, number, number, number],
+  size: readonly [number, number],
+): {x: number; y: number; placement: 'above' | 'below'; selection: [number, number, number, number]} | null;
 export function resolveDemoBrushChoices(available?: readonly {profileId:string;revision:number}[]): DemoBrush[];
 export function createDemoCreationAppearance(appearance: Pick<AppearanceAPI | Controller['appearance'], 'readDefaults' | 'setDefaults'>): {
   select(shape?: Parameters<Controller['selectShape']>[0]): Promise<void>;

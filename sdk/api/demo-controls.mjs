@@ -55,6 +55,36 @@ export const DEMO_ERASER_MODES = Object.freeze([
   Object.freeze({id: 'partialEraser', label: '局部擦除'}),
 ]);
 
+export const DEMO_PAPER_BACKGROUNDS = Object.freeze({
+  parchment: Object.freeze({color: '#f3dfb5', patternColor: '#88552b', opacity: 0.52}),
+  notebook: Object.freeze({color: '#fffefd', patternColor: '#779ec7', opacity: 0.48}),
+});
+
+export function positionDemoShapeToolbar(bounds, transform, viewport, size) {
+  const [left, top, right, bottom] = bounds;
+  const [a, b, c, d, tx, ty] = transform;
+  const [minX, minY, maxX, maxY] = viewport;
+  const [width, height] = size;
+  if (width > maxX - minX || height > maxY - minY) return null;
+  const corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
+  const xs = corners.map(([x, y]) => a * x + c * y + tx);
+  const ys = corners.map(([x, y]) => b * x + d * y + ty);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (x1 < minX || x0 > maxX || y1 < minY || y0 > maxY) return null;
+  // Leave room for the rotation grip above and the port below the selection.
+  const aboveY = y0 - 42 - height, belowY = y1 + 24;
+  const above = aboveY - minY, below = maxY - belowY - height;
+  const placeAbove = above >= 0 || (below < 0 && above >= below);
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+  return {
+    x: clamp((x0 + x1 - width) / 2, minX, maxX - width),
+    y: clamp(placeAbove ? aboveY : belowY, minY, maxY - height),
+    placement: placeAbove ? 'above' : 'below',
+    selection: [x0, y0, x1, y1],
+  };
+}
+
 export function resolveDemoBrushChoices(available = DEMO_BRUSHES) {
   const revisions = new Map();
   for (const preset of available ?? []) {

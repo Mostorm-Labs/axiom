@@ -87,3 +87,15 @@ test('Web demo consumes the same shape, selection and eraser vocabularies', asyn
     'DEMO_SHAPES.forEach', 'DEMO_SELECTION_MODES.map', 'DEMO_ERASER_MODES.map',
   ]) assert.match(source, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
+
+test('shared shape toolbar follows camera projection and moves below a shape near the top', async () => {
+  const {positionDemoShapeToolbar} = await import('../../sdk/api/demo-controls.mjs');
+  const matrix = [2, 0, 0, 2, 5, 10];
+  const viewport = [8, 8, 492, 392];
+  const toolbar = [200, 44];
+  assert.deepEqual(positionDemoShapeToolbar([50, 80, 150, 120], matrix, viewport, toolbar),
+    {x: 105, y: 84, placement: 'above', selection: [105, 170, 305, 250]});
+  assert.deepEqual(positionDemoShapeToolbar([0, 0, 80, 31], matrix, viewport, toolbar),
+    {x: 8, y: 96, placement: 'below', selection: [5, 10, 165, 72]});
+  assert.equal(positionDemoShapeToolbar([50, -100, 150, -30], matrix, viewport, toolbar), null);
+});

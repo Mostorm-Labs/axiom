@@ -95,3 +95,24 @@ Metro `watchFolders` and the app's `node_modules` to `resolver.nodeModulesPaths`
 On Apple Silicon simulator builds, request `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`;
 the development XCFramework does not contain an x86_64 simulator slice. Set both
 Podfile and the application target to iOS 17 or newer.
+
+## Running the iPad Demo
+
+Use an external React Native 0.83.10 iOS consumer with a UIKit scene and matching
+staged common and iOS packages. Copy `example.tsx` to the consumer's `App.tsx`.
+Add `demo/ios/AxiomDemoFiles.mm` to the application target's Compile Sources.
+This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
+sheet for exported images. Its import picker accepts files up to 32 MB.
+
+Build the consumer in Release configuration with a development signing team and
+iPad in the target's supported device families. Release bundles JavaScript and
+assets into the app. Install it on a paired iPad with Developer Mode enabled.
+
+```sh
+xcrun devicectl device install app --device <iPad> <path-to-app>
+xcrun devicectl device process launch --device <iPad> <bundle-id>
+```
+
+Unlock the iPad before launching. The Demo's keyboard dialog places text and
+applies formatting through the existing Controller text session. The canvas host
+continues to use its existing drawing and touch adapter.
