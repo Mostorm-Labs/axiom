@@ -159,6 +159,14 @@ snap the object. Dragging, resize handles, connector ports, Shift/multiple selec
 Group scope and viewport navigation retain their existing priority. A browser
 double-click does not restart an editor already opened by the pointer gesture.
 
+`text.read().hasText` reports whether the active editor projection contains text,
+or whether the selected Shape label contains text when the editor is closed.
+`text.format` uses `formatObject` to apply formatting to the selected label
+when the editor is closed. Active editing keeps its existing formatting scope.
+The Demo uses the flag
+to show text controls in the selected Shape toolbar. The Shell positions the
+toolbar using `readSelection().bounds` and the submitted AnchorLayer transform.
+
 Creation tools show a translucent default object under the mouse before pressing:
 rectangles, ellipses and triangles use 120×80 world units, Sticky uses 200×200,
 and Table uses 2×2 cells. Click creates that default; drag specifies custom size

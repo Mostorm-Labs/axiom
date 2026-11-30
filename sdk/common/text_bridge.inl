@@ -63,7 +63,7 @@ TextJson jsonFont(const runtime::FontCatalogEntry& f) {
 extern "C" {
 EMSCRIPTEN_KEEPALIVE const char* axiom_web_text_snapshot(std::uintptr_t h){static thread_local std::string result;auto* v=instance(h);if(!v)return "{}";auto& f=v->lifecycle.composition().controlFacade();const auto s=f.readTextEditor();const auto g=f.readTextGeometry();
  TextJson j={{"phase",s.phase},{"token",jsonToken(s.token)},{"sequence",std::to_string(s.nextInputSequence)},{"composition",std::to_string(s.composition)},{"effect",std::to_string(s.finishEffect)},{"exit",s.exitStatus},{"selection",{s.selection.start,s.selection.length}},{"replacement",{s.replacement.start,s.replacement.length}},{"width",s.width},{"projection",std::vector<std::uint16_t>(s.projection.begin(),s.projection.end())},{"preedit",std::vector<std::uint16_t>(s.preedit.begin(),s.preedit.end())},{"geometry",{{"diagnostics",g.diagnostics},{"available",g.available},{"caret",g.caret},{"layout",g.token.layout},{"camera",std::to_string(g.token.camera)}}}};
- j["format"] = jsonFormat(s.format); j["formatObject"] = hexId(s.formatObject); j["mixedFormat"] = s.mixedFormat;
+ j["format"] = jsonFormat(s.format); j["formatObject"] = hexId(s.formatObject); j["mixedFormat"] = s.mixedFormat; j["hasText"] = s.hasText;
  j["projectionLimit"] = s.projectionLimit; j["fonts"] = TextJson::array();
  for (const auto& font : s.fonts) j["fonts"].push_back({{"id",hexId(font.id)},{"name",font.name}});
  j["preeditSelection"] = s.preeditSelection ? TextJson{ s.preeditSelection->start, s.preeditSelection->length } : TextJson(nullptr);

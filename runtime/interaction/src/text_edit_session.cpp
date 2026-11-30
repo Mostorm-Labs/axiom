@@ -277,6 +277,7 @@ void TextEditSession::refresh() {
 runtime::TextEditorSnapshot TextEditSession::read() {
     refresh();
     auto out=state_;
+    out.hasText = state_.phase != TextPhase::kClosed && !out.projection.empty();
     auto selectedStyle=style_; auto paragraph=paragraphStyle_;
     if(base_ && !typingStyle_) {
         const auto& content=*richContent(*base_);
@@ -339,6 +340,8 @@ runtime::TextEditorSnapshot TextEditSession::read() {
         record && shapeLabelTarget(*record) && !state_.composition) {
         out.formatObject = formatTarget;
         if (const auto* label = richContent(*record); label && !label->document.paragraphs.empty()) {
+            const bool selected = state_.phase == TextPhase::kClosed;
+            if (selected) out.hasText = label->document.paragraphs.size() > 1;
             const auto& first = label->document.paragraphs.front();
             if (!first.runs.empty()) {
                 const auto& style = first.runs.front().style;
@@ -351,6 +354,7 @@ runtime::TextEditorSnapshot TextEditSession::read() {
             for (const auto& p : label->document.paragraphs) {
                 bullet = bullet || p.style.bulleted;
                 for (const auto& r : p.runs) {
+                    if (selected && !r.text.empty()) out.hasText = true;
                     bold = bold || r.style.weight >= 700; italic = italic || r.style.italic;
                     underline = underline || r.style.underline; strike = strike || r.style.strikethrough;
                 }

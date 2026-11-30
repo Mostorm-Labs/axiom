@@ -14,6 +14,7 @@ try {
  const read=()=>page.evaluate(()=>({state:sdk.readState(),selection:sdk.readSelection(),text:sdk.text.read(),style:sdk.appearance.read()}));
  const draw=async(x=200,y=230,right=420,bottom=390)=>{await page.evaluate(()=>sdk.selectShape('rectangle'));await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(right,bottom,{steps:6});await page.mouse.up();await pause();};
  const clickIf=async id=>{if(!await page.locator('#'+id).count())return false;await page.locator('#'+id).click();await pause();return true;};
+ const more=()=>page.locator('#shape-more-toggle[aria-expanded=false]').click();
  await open();result.observations.primaryTools=await page.locator('#drawing-tools button').allTextContents();result.checks.primaryToolbarFits=await page.evaluate(()=>{const row=document.getElementById('drawing-tools');return row.scrollWidth<=row.clientWidth+1;});
  result.checks.shapeSecondaryChoiceWorks=false;
  if(await clickIf('shape-tool')){await page.locator('[data-tool="shape:1"]').click();await pause();result.checks.shapeSecondaryChoiceWorks=(await read()).state.shape===1;}
@@ -23,24 +24,28 @@ try {
  result.checks.selectionSecondaryChoiceWorks=false;await page.locator('[data-tool="tool:1"]').click();if(await page.locator('[data-selection="lasso"]').count()){await page.locator('[data-selection="lasso"]').click();await pause();result.checks.selectionSecondaryChoiceWorks=(await read()).state.selectionMode===2&&await page.locator('[data-selection="lasso"]').getAttribute('aria-pressed')==='true';}
  await open();await draw();const created=await read();result.checks.editOpensExistingText=false;
  await page.screenshot({path:output.replace(/\.json$/,'-object.png')});
- if(await clickIf('object-edit')){await page.keyboard.insertText('ab');await page.keyboard.press('Backspace');await pause();let a=await read();result.checks.editOpensExistingText=a.text.phase===1&&a.text.token.object===created.state.primary&&String.fromCharCode(...a.text.projection)==='a';result.checks.textBackspaceDoesNotDeleteObject=a.state.objects===1;await page.keyboard.press('Control+Enter');await pause();}
+ await page.mouse.click(310,310);await page.waitForFunction(()=>sdk.text.read().phase===1);
+ await page.keyboard.insertText('ab');await page.keyboard.press('Backspace');await pause();result.checks.textBackspaceDoesNotDeleteObject=(await read()).state.objects===1;
+ await page.keyboard.press('Control+Enter');await pause();await more();await clickIf('object-edit');
+ const edited=await read();result.checks.editOpensExistingText=edited.text.phase===1&&edited.text.token.object===created.state.primary&&String.fromCharCode(...edited.text.projection)==='a';
  await open();await draw();result.checks.lockShowsOnlyUnlock=false;
- if(await clickIf('object-lock')) {
+ await more();if(await clickIf('object-lock')) {
+  await more();
   const locked=await read();const names=await page.locator('#object-actions button:visible').allTextContents();result.observations.lockedActions=names;result.checks.lockShowsOnlyUnlock=names.length===1&&names[0]==='解锁';
   await page.screenshot({path:output.replace(/\.json$/,'-locked.png')});
   await page.evaluate(()=>sdk.canvas.focus());await page.keyboard.press('Backspace');await pause();result.checks.lockedBackspaceDoesNotDelete=(await read()).state.objects===1;
   const rejected=await page.evaluate(async()=>{const out=[];for(const f of [()=>sdk.deleteSelection(),()=>sdk.orderSelection(true),()=>sdk.text.edit(sdk.readState().primary),()=>sdk.setAppearance({strokeWidth:5})]){try{await f();out.push(false);}catch{out.push(true);}}return out;});result.checks.runtimeRejectsLockedMutations=rejected.every(Boolean);
   await page.mouse.move(300,300);await page.mouse.down();await page.mouse.move(380,340,{steps:6});await page.mouse.up();await pause();
   result.checks.lockPreservesPose=JSON.stringify((await read()).selection.transform)===JSON.stringify(locked.selection.transform);
-  await clickIf('object-unlock');result.checks.unlockRestoresActions=await page.locator('#object-edit').isVisible()&&await page.locator('#object-delete').isEnabled();
+  await more();await clickIf('object-unlock');await more();result.checks.unlockRestoresActions=await page.locator('#shape-stroke-toggle').isVisible()&&await page.locator('#object-delete').isEnabled();
  }
  await open();await draw();await page.evaluate(()=>sdk.canvas.focus());await page.keyboard.press('Backspace');await pause();result.checks.backspaceDeletesSelectedObject=(await read()).state.objects===0;
  if(result.checks.backspaceDeletesSelectedObject){await page.locator('#undo').click();await pause();result.checks.deleteIsUndoable=(await read()).state.objects===1;}
- await open();await draw();await page.locator('#object-width').focus();await page.keyboard.press('Backspace');await pause();result.checks.inputBackspaceDoesNotDeleteObject=(await read()).state.objects===1;
+ await open();await draw();await more();await page.locator('#object-width').focus();await page.keyboard.press('Backspace');await pause();result.checks.inputBackspaceDoesNotDeleteObject=(await read()).state.objects===1;
  await open();await draw();await page.locator('#background-open').click();await page.keyboard.press('Backspace');await pause();result.checks.modalBackspaceDoesNotDeleteObject=(await read()).state.objects===1;await page.locator('#background-cancel').click();
  await open();await draw();const first=(await read()).state.primary;await draw(300,280,500,440);const second=(await read()).state.primary;
- await page.locator('#object-back').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.sendToBackChangesHitOrder=(await read()).state.primary===first;
- await page.mouse.click(470,420);await pause();await page.locator('#object-front').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.bringToFrontChangesHitOrder=(await read()).state.primary===second;
+ await more();await page.locator('#object-back').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.sendToBackChangesHitOrder=(await read()).state.primary===first;
+ await page.mouse.click(470,420);await pause();await more();await page.locator('#object-front').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.bringToFrontChangesHitOrder=(await read()).state.primary===second;
  for(const shape of ['sticky','table']){await open();await page.evaluate(shape=>sdk.selectShape(shape),shape);await page.mouse.click(250,250);await pause();await page.keyboard.press('Control+Enter');await pause();await page.locator('#object-edit').click();await pause();result.checks[shape+'ActionOpensTextEditor']=(await read()).text.phase===1;}
  await open();await draw();await page.evaluate(()=>sdk.selectShape('ellipse'));await pause();const before=await read();await page.locator('#sketch-roughness').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});await pause();const after=await read();result.checks.creationDefaultsDoNotEditOldSelection=after.state.generation===before.state.generation&&after.style.values.roughness===before.style.values.roughness&&await page.evaluate(()=>sdk.appearance.readDefaults().values.roughness===2);
  await page.screenshot({path:output.replace(/\.json$/,'-desktop.png')});

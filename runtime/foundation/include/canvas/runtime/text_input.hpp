@@ -130,6 +130,7 @@ struct TextEditorSnapshot final {
     foundation::ObjectId formatObject{};
     std::vector<TextFontOption> fonts;
     bool mixedFormat = false;
+    bool hasText = false;
 };
 struct TextGeometryToken final {
     TextSessionToken session{};

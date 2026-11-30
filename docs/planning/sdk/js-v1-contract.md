@@ -129,3 +129,9 @@ The JS facade and the Windows Session advertise `paperBackground: 1` and use the
 existing background commands and DTO fields. The shared renderer owns the fixed
 world-space grain and rules. The demo owns the initial palettes, and export's
 `includePattern` controls paper grain and ruling together.
+
+Selected Shape toolbar readback adds `TextSnapshot.hasText` on the existing
+text snapshot and token lifetime. It reports the active editor projection, or
+the selected Shape label when the editor is closed. The Shell projects the
+existing world selection bounds with the submitted viewport transform. Style
+and text commands keep their existing selection stamps, scopes and receipts.

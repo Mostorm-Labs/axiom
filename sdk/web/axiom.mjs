@@ -420,7 +420,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
         select:(start,length)=>enqueue(()=>{const s=text.snapshot();return call('textEdit',{kind:5,token:s.token,range:[start,length]});},false),
         selectAll:()=>textIntent(12),backspace:()=>textIntent(8),delete:()=>textIntent(9),moveLeft:()=>textIntent(10),moveRight:()=>textIntent(11),
         escape:()=>textIntent(4),insertParagraph:()=>textIntent(3),setWidth:width=>textIntent(5,{width}),resync:()=>textIntent(7),retry:()=>textIntent(6),
-        format:patch=>enqueue(async()=>{await text.intent(15,{format:patch});if(text.error())throw new AxiomError('TEXT_REJECTED',text.error());},false),
+        format:async patch=>{
+          if(closed)throw new AxiomError('CLOSED');
+          const {phase,hasText,formatObject:object}=text.snapshot();
+          await textIntent(15,{format:patch,...(phase===0&&hasText?{object}:{})});
+        },
         finish:()=>enqueue(()=>text.finish(),false),completeComposition:()=>enqueue(()=>text.complete(),false)},
       multi:{read:()=>{const p=call('multi',{action:'read'}).value;p.stamp={owner:id,token:p.stamp};return p;},
         readValues:(field,stamp,eligible)=>call('multi',{action:'values',field,stamp:owned(stamp).token,eligible}).value,

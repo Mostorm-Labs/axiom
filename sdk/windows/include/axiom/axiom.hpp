@@ -538,6 +538,8 @@ class Runtime final {
     }
     Json textIntent(unsigned kind, Json args = Json::object()) {
         const auto s = textSnapshot();
+        if (kind == 15 && !args.contains("object") && s.at("phase") == 0 && s.value("hasText", false))
+            args["object"] = s.at("formatObject");
         args["kind"] = kind;
         args["clientId"] = "1096304961";
         args["requestId"] = std::to_string(++textRequest_);

@@ -40,7 +40,12 @@ export function createTransportController(port) {
     const basis=await read('multi',{action:'read'});
     return enqueue('clipboard',{...options,action,stamp:basis.stamp},bytes);
   };
-  const textIntent=(kind,options={})=>run(async()=>{const s=await read('text',{action:'snapshot'});await request('text',{action:'intent',intent:{kind,clientId:'16515592',requestId:String(++textSequence),target:s.target,token:s.token,...options}});return read('text',{action:'snapshot'});});
+  const textIntent=(kind,options={})=>run(async()=>{
+    const s=await read('text',{action:'snapshot'});
+    const scope=kind===15&&s.phase===0&&s.hasText?{object:s.formatObject}:{};
+    await request('text',{action:'intent',intent:{kind,clientId:'16515592',requestId:String(++textSequence),target:s.target,token:s.token,...scope,...options}});
+    return read('text',{action:'snapshot'});
+  });
   const api={version:port.version,
     readBuildInfo:()=>request('version'),readState:()=>read('state'),readSelection:()=>read('selection'),
     readBackground:()=>read('background'),setBackground:value=>control({kind:'background',value}),

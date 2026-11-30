@@ -20,6 +20,8 @@ Point selection also supports single-click text entry on an already selected
 Shape, RichText, Sticky or Table cell. The shared Runtime opens editing on
 release, preserving drags, handles, Group scope and navigation. This behavior
 uses existing native pointer input and does not introduce a consumer API.
+The shared `textSnapshot()` readback includes `hasText`. It describes the active
+editor projection or the selected Shape label when the editor is closed.
 Mouse movement also feeds shared creation hover previews for Shape, Sticky,
 Table and selected attachment points. Mouse leave/focus loss clears presentation.
 Default click sizes and derived styles share the Runtime creation factories.

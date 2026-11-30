@@ -39,6 +39,7 @@ await sdk.selectShape('unregistered-preset');
 const projection=sdk.multi.read(), property=projection.properties['3'];
 await sdk.multi.setProperty(3,{type:'float',value:.5},projection.stamp,property.eligible);
 const color:Color=[0,0,1,1];await sdk.text.format({color,bold:true});
+const textPresent:boolean=sdk.text.read().hasText;void textPresent;
 await sdk.setBackground({mode:'dots',color:[1,1,1,1],patternColor:[0,0,0,.5]});
 const exported=await sdk.exportImage({format:'jpg',scale:2,background:[1,1,1,1],generation:sdk.readState().generation});
 exported.bytes.slice();exported.mimeType;exported.bounds[3];exported.generation;
