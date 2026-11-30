@@ -16,3 +16,15 @@ ContentIsland within its layout rectangle so native pointer input can reach it.
 These integration fixes do not change the public C ABI or protocol. Drawing and
 preview remain pending physical revalidation; SDK 0.4.3 remains NOT_QUALIFIED
 until the release evidence contract is complete.
+
+For the local Windows demo, generate the RNW `cpp-app` host with name and
+namespace `AxiomRNPhysical`. Use [the demo entry point](../demo/windows/AxiomRNPhysical.cpp)
+in its native project and [the shared demo](../example.tsx) as its `App.tsx`.
+The demo opens maximized with its native title bar hidden. Press Alt+F4 to
+close it. The host registers the demo's file picker for PNG, JPEG, and WebP files
+up to 16 MiB.
+
+The RNW canvas forwards mouse hover and leave through the generation-checked
+`axiom_native_hover` host call. It consumes view-local DIPs on the UI thread.
+The shared Runtime owns placement previews, snapping, and alignment guides.
+Select an image to open its crop controls in the Demo's properties panel.

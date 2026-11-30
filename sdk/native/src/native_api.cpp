@@ -55,6 +55,13 @@ int axiom_native_attach(const char* s,const axiom_native_view* view,uint64_t* ge
 int axiom_native_detach(const char* s,uint64_t g){return safe([&]() -> int {if(const int status=check())return status;if(!token(s))return AXIOM_NATIVE_INVALID_ARGUMENT;return registry->detach(s,g)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;});}
 int axiom_native_resize(const char* s,uint64_t g,float w,float h,float d){return safe([&]() -> int {if(const int status=check())return status;if(!token(s))return AXIOM_NATIVE_INVALID_ARGUMENT;return registry->resize(s,g,w,h,d)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;});}
 int axiom_native_frame(const char* s,uint64_t g){return safe([&]() -> int {if(const int status=check())return status;if(!token(s))return AXIOM_NATIVE_INVALID_ARGUMENT;return registry->frame(s,g)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;});}
+int axiom_native_hover(const char* session, uint64_t generation, float x, float y) {
+ return safe([&]() -> int {
+  if (const int status = check()) return status;
+  if (!token(session) || !std::isfinite(x) || !std::isfinite(y)) return AXIOM_NATIVE_INVALID_ARGUMENT;
+  return registry->hover(session, generation, x, y) ? AXIOM_NATIVE_OK : AXIOM_NATIVE_REJECTED;
+ });
+}
 int axiom_native_navigation(const char* s,uint64_t g,const axiom_native_navigation_sample* sample){return safe([&]() -> int {
  if(const int status=check())return status;
  if(!token(s)||!sample||sample->size!=sizeof(*sample)||sample->abi_version!=AXIOM_NATIVE_ABI_VERSION||

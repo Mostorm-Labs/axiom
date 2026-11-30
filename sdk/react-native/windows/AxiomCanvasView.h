@@ -12,12 +12,21 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
  std::string token_;
  std::uint64_t generation_=0;
  float width_=0,height_=0,dpr_=1;
+ bool trackingMouseLeave_=false;
+ void hover(float x,float y) noexcept {
+  if(generation_)axiom_native_hover(token_.c_str(),generation_,x,y);
+ }
  static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   auto* self=reinterpret_cast<AxiomCanvasView*>(GetWindowLongPtrW(window,GWLP_USERDATA));
   if(message==WM_NCCREATE){self=static_cast<AxiomCanvasView*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}
   if(self){try{
    if(message==WM_TIMER){if(self->generation_)axiom_native_frame(self->token_.c_str(),self->generation_);return 0;}
    if(message==WM_ERASEBKGND)return 1;
+   if(message==WM_MOUSELEAVE){
+    self->trackingMouseLeave_=false;
+    self->hover(-1,-1);
+    return 0;
+   }
    if(message==WM_POINTERDOWN||message==WM_POINTERUPDATE||message==WM_POINTERUP){
     const auto pointer=GET_POINTERID_WPARAM(w);POINTER_INPUT_TYPE type=PT_POINTER;GetPointerType(pointer,&type);
     std::vector<axiom_native_sample> samples;
@@ -30,13 +39,22 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
    if(message==WM_LBUTTONDOWN||message==WM_MOUSEMOVE||message==WM_LBUTTONUP){
     // Promoted WM_POINTER mouse packets are not a second input sequence.
     if((GetMessageExtraInfo()&0xFFFFFF80)==0xFF515700)return 0;
-    if(message==WM_MOUSEMOVE&&!(w&MK_LBUTTON))return 0;
+    if(message==WM_MOUSEMOVE&&!(w&MK_LBUTTON)){
+     if(!(w&(MK_RBUTTON|MK_MBUTTON|MK_XBUTTON1|MK_XBUTTON2))){
+      if(!self->trackingMouseLeave_){
+       TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT),TME_LEAVE,window,0};
+       self->trackingMouseLeave_=TrackMouseEvent(&tracking)!=FALSE;
+      }
+      self->hover(GET_X_LPARAM(l)/self->dpr_,GET_Y_LPARAM(l)/self->dpr_);
+     }
+     return 0;
+    }
     if(message==WM_LBUTTONDOWN)SetCapture(window);
     axiom_native_sample s{1,1,GetTickCount64()*1000000,GET_X_LPARAM(l)/self->dpr_,GET_Y_LPARAM(l)/self->dpr_,0,0,0,message==WM_LBUTTONDOWN?0U:message==WM_LBUTTONUP?2U:1U,0,0,0};
     if(self->generation_)axiom_native_input(self->token_.c_str(),self->generation_,&s,1);
     if(message==WM_LBUTTONUP)ReleaseCapture();return 0;
    }
-   if(message==WM_KILLFOCUS||message==WM_CANCELMODE){self->detach();self->attach();}
+   if(message==WM_KILLFOCUS||message==WM_CANCELMODE){self->hover(-1,-1);self->detach();self->attach();}
   }catch(...){return 0;}}
   return DefWindowProcW(window,message,w,l);
  }

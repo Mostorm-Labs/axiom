@@ -1,8 +1,7 @@
 /**
  * Shared product-demo control vocabulary.
  *
- * This module contains labels, ordering and stable action IDs only. Runtime
- * state and command execution remain owned by the SDK Controller.
+ * Runtime state and command execution remain owned by the SDK Controller.
  */
 export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: '圆头笔', profileId: 'round-handdrawn', revision: 4}),
@@ -66,4 +65,56 @@ export function resolveDemoBrushChoices(available = DEMO_BRUSHES) {
   return DEMO_BRUSHES
     .filter(brush => revisions.has(brush.profileId))
     .map(brush => Object.freeze({...brush, revision: revisions.get(brush.profileId)}));
+}
+
+function shapeOutlineColor(fill, alpha = 1) {
+  const rgb = fill.slice(0, 3);
+  const lightness = (Math.min(...rgb) + Math.max(...rgb)) / 2;
+  const target = lightness < 0.25 ? lightness + 0.18 : lightness * 0.65;
+  // Preserve hue as lightness changes. Limit saturation gain for near-white tints.
+  const range = Math.min(lightness, 1 - lightness);
+  const gain = range ? Math.min(4, 0.8 * Math.min(target, 1 - target) / range) : 0;
+  return [...rgb.map(c => Math.round((target + (c - lightness) * gain) * 255) / 255), alpha];
+}
+
+export function createDemoCreationAppearance({readDefaults, setDefaults}) {
+  let palettes;
+  let active = 'other';
+  let matchShapeOutline = true;
+  let tail = Promise.resolve();
+  const enqueue = action => {
+    const result = tail.then(action);
+    tail = result.catch(() => {});
+    return result;
+  };
+  return {
+    select: shape => enqueue(async () => {
+      const next = ['rectangle', 'ellipse', 'triangle'].includes(shape) ? 'shape'
+        : shape === 'sticky' ? 'sticky' : 'other';
+      if (next === active) return;
+      const {fill, fillKind, stroke, strokeEnabled} = (await readDefaults()).values;
+      const current = {fill, fillKind, stroke, strokeEnabled};
+      if (!palettes) {
+        const shapeFill = [228 / 255, 239 / 255, 250 / 255, 1];
+        palettes = {
+          other: current,
+          shape: {fill: shapeFill, fillKind: 'solid', stroke: shapeOutlineColor(shapeFill), strokeEnabled: true},
+          sticky: {...current, fill: [1, 235 / 255, 173 / 255, 1], fillKind: 'solid', strokeEnabled: false},
+        };
+      }
+      await setDefaults(palettes[next]);
+      palettes[active] = current;
+      active = next;
+    }),
+    patch: patch => enqueue(async () => {
+      const manualOutline = active === 'shape' && patch.stroke !== undefined;
+      if (active === 'shape' && matchShapeOutline && patch.fill && !manualOutline) {
+        const {stroke} = (await readDefaults()).values;
+        patch = {...patch, stroke: shapeOutlineColor(patch.fill, stroke[3])};
+      }
+      const result = await setDefaults(patch);
+      if (manualOutline) matchShapeOutline = false;
+      return result;
+    }),
+  };
 }
