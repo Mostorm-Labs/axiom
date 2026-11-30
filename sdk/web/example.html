@@ -89,9 +89,12 @@
 <dialog id="background-panel" aria-labelledby="background-title">
   <h2 id="background-title">画板背景</h2>
   <div class="settings">
-    <label>背景样式<select id="background-mode"><option value="plain">纯色</option><option value="dots">点阵</option><option value="grid">方格线</option></select></label>
+    <label>背景样式<select id="background-mode">
+      <option value="plain">纯色</option><option value="dots">点阵</option><option value="grid">方格线</option>
+      <option value="parchment">复古羊皮纸</option><option value="notebook">白色笔记纸</option>
+    </select></label>
     <label>底色<input id="background-color" type="color" aria-label="底色"></label>
-    <label>点线颜色<input id="background-pattern-color" type="color" aria-label="点线颜色"></label>
+    <label>图案颜色<input id="background-pattern-color" type="color" aria-label="图案颜色"></label>
     <span id="background-preview" aria-label="背景预览"></span>
   </div>
   <div class="dialog-actions"><button id="background-cancel" type="button">取消更改</button><button id="background-apply" type="button" class="primary">应用背景</button></div>
@@ -102,7 +105,7 @@
     <label>图片格式<select id="export-format"><option value="png">PNG</option><option value="jpg">JPG</option><option value="jpeg">JPEG</option></select></label>
     <label>导出倍率<select id="export-scale"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
     <label>透明背景<input id="export-transparent" type="checkbox"></label>
-    <label>包含点线<input id="export-pattern" type="checkbox" checked></label>
+    <label>包含背景图案<input id="export-pattern" type="checkbox" checked></label>
     <span class="hint">导出画板全部内容，包含屏幕外的对象。</span>
   </div>
   <div class="dialog-actions"><button id="export-cancel" type="button">取消</button><button id="export-image" type="button" class="primary">导出图片</button></div>
@@ -946,16 +949,37 @@ try {
   };
 
   const backgroundMode = $('background-mode'), backgroundColor = $('background-color'), patternColor = $('background-pattern-color');
+  const paperColors = {
+    parchment: {color: '#f3dfb5', patternColor: '#88552b', opacity: .52},
+    notebook: {color: '#fffefd', patternColor: '#779ec7', opacity: .48},
+  };
   let backgroundDirty = false, backgroundDraft = sdk.readBackground();
   const previewDraft = () => {
-    const ink = `rgba(${backgroundDraft.patternColor.slice(0, 3).map(n => Math.round(n * 255)).join(',')},${backgroundDraft.patternColor[3]})`;
-    const preview = $('background-preview'); preview.style.backgroundColor = backgroundColor.value; preview.style.backgroundSize = '12px 12px';
-    preview.style.backgroundImage = backgroundMode.value === 'dots' ? `radial-gradient(circle,${ink} 1px,transparent 1.5px)` : backgroundMode.value === 'grid' ? `linear-gradient(${ink} 1px,transparent 1px),linear-gradient(90deg,${ink} 1px,transparent 1px)` : 'none';
+    const channels = backgroundDraft.patternColor.slice(0, 3).map(n => Math.round(n * 255)).join(' ');
+    const tint = amount => `rgb(${channels} / ${backgroundDraft.patternColor[3] * amount})`;
+    const ink = tint(1), preview = $('background-preview');
+    preview.style.backgroundColor = backgroundColor.value;
+    const swatches = {
+      plain: ['none', 'auto'],
+      dots: [`radial-gradient(circle,${ink} 1px,transparent 1.5px)`, '12px 12px'],
+      grid: [`linear-gradient(${ink} 1px,transparent 1px),linear-gradient(90deg,${ink} 1px,transparent 1px)`, '12px 12px'],
+      parchment: [`radial-gradient(ellipse at 22% 35%,${tint(.55)},transparent 70%),radial-gradient(ellipse at 94% 90%,${tint(.44)},${tint(.1)} 60%)`, '100% 100%'],
+      notebook: [`linear-gradient(transparent 17px,${ink} 17px)`, '100% 18px'],
+    };
+    [preview.style.backgroundImage, preview.style.backgroundSize] = swatches[backgroundDraft.mode];
   };
   for (const input of [backgroundMode, backgroundColor, patternColor]) input.oninput = () => {
     backgroundDirty = true;
-    if (input === backgroundMode) backgroundDraft.mode = input.value;
-    else if (input === backgroundColor) backgroundDraft.color = rgba(input.value);
+    if (input === backgroundMode) {
+      backgroundDraft.mode = input.value;
+      const preset = paperColors[input.value];
+      if (preset) {
+        backgroundColor.value = preset.color;
+        patternColor.value = preset.patternColor;
+        backgroundDraft.color = rgba(preset.color);
+        backgroundDraft.patternColor = rgba(preset.patternColor, preset.opacity);
+      }
+    } else if (input === backgroundColor) backgroundDraft.color = rgba(input.value);
     else backgroundDraft.patternColor = rgba(input.value, backgroundDraft.patternColor[3]);
     previewDraft();
   };
@@ -965,7 +989,9 @@ try {
     backgroundColor.value = hex(backgroundDraft.color); patternColor.value = hex(backgroundDraft.patternColor); previewDraft();
   };
   $('background-apply').onclick = () => run(async () => { await sdk.setBackground(backgroundDraft); backgroundDirty = false; $('background-panel').close(); });
-  $('background-cancel').onclick = () => { backgroundDirty = false; syncBackground(); $('background-panel').close(); };
+  const discardBackground = () => { backgroundDirty = false; syncBackground(); };
+  $('background-panel').oncancel = discardBackground;
+  $('background-cancel').onclick = () => { discardBackground(); $('background-panel').close(); };
 
   const exportFormat = $('export-format'), transparent = $('export-transparent');
   exportFormat.onchange = () => { transparent.disabled = exportFormat.value !== 'png'; if (transparent.disabled) transparent.checked = false; };

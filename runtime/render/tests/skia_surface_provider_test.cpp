@@ -76,5 +76,16 @@ int main() {
     renderBackground(); assert(red(24,24) > 100 && red(12,12) == 0 && red(24,12) == 0);
     background.mode = canvas::foundation::BackgroundMode::kGrid;
     renderBackground(); assert(red(24,12) > 0 && red(12,12) == 0);
+
+    background.color = {1,1,1,1};
+    background.patternColor = {0,0,0,1};
+    background.mode = canvas::foundation::BackgroundMode::kParchment;
+    renderBackground();
+    const auto parchment = backgroundPixels;
+    assert(red(12,12) < 255 && red(12,12) != red(48,12));
+    renderBackground(); assert(backgroundPixels == parchment);
+    background.mode = canvas::foundation::BackgroundMode::kNotebook;
+    renderBackground();
+    assert(red(12,12) > 200 && red(12,24)+30 < red(12,12) && red(48,24)+30 < red(48,12));
     return 0;
 }

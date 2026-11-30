@@ -6,7 +6,13 @@
 
 namespace canvas::foundation {
 
-enum class BackgroundMode : std::uint8_t { kPlain = 1, kDots = 2, kGrid = 3 };
+enum class BackgroundMode : std::uint8_t {
+    kPlain = 1, kDots = 2, kGrid = 3, kParchment = 4, kNotebook = 5,
+};
+
+[[nodiscard]] inline bool isPaperBackground(BackgroundMode mode) noexcept {
+    return mode == BackgroundMode::kParchment || mode == BackgroundMode::kNotebook;
+}
 
 // Renderer-neutral document value. No surface, storage or Runtime ownership.
 struct DocumentBackground final {
@@ -18,7 +24,7 @@ struct DocumentBackground final {
 
 [[nodiscard]] inline bool validDocumentBackground(const DocumentBackground& value) noexcept {
     if (value.mode != BackgroundMode::kPlain && value.mode != BackgroundMode::kDots &&
-        value.mode != BackgroundMode::kGrid) return false;
+        value.mode != BackgroundMode::kGrid && !isPaperBackground(value.mode)) return false;
     for (const auto& color : {value.color, value.patternColor})
         for (const float component : color)
             if (!std::isfinite(component) || component < 0 || component > 1) return false;

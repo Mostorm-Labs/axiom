@@ -163,6 +163,23 @@ int main() {
   tampered.background.color = {1,0,0,1};
   assert(!semantic::SnapshotCodec::encode(tampered, semantic::SnapshotCapability::kAllWithBackgroundV1).ok());
   assert(facade.readCanvasControlSnapshot(facade.mountedCanvasTargets().front()).semanticGeneration > generation);
+
+  auto paper = grid;
+  paper.mode = foundation::BackgroundMode::kParchment;
+  assert(set(owner, paper, 11) && facade.readBackground() == paper);
+  const auto paperOperation = semantic::SemanticCodec::encodeProtobufOperation(recorder.operations.back());
+  assert(paperOperation.ok());
+  const auto paperReplay = semantic::SemanticCodec::decodeProtobufOperation(paperOperation.bytes);
+  assert(paperReplay.ok());
+  assert(remote.applyRemoteOperation(paperReplay.operation).disposition == semantic::ApplyDisposition::kApplied);
+  assert(remote.controlFacade().readBackground() == paper);
+  request.expectedSemanticGeneration = facade.readCanvasControlSnapshot(facade.mountedCanvasTargets().front()).semanticGeneration;
+  const auto paperSnapshot = owner.captureDocumentSnapshot(request);
+  assert(paperSnapshot.status == runtime::DocumentSnapshotStatus::kCaptured);
+  assert(semantic::SnapshotCodec::decode(paperSnapshot.bytes, semantic::SnapshotCapability::kAllWithCompactStrokeV1).error ==
+         semantic::SemanticError::kUnsupportedVersion);
+  const auto paperRead = semantic::SnapshotCodec::decode(paperSnapshot.bytes, semantic::SnapshotCapability::kAllWithPaperBackgroundV1);
+  assert(paperRead.ok() && paperRead.snapshot->background == paper);
   assert(remote.close() && reopened.close() && owner.close());
   assert(!facade.readBackground());
 }

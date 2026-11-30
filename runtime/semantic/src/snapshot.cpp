@@ -55,11 +55,12 @@ std::optional<std::array<std::uint8_t, 32>> snapshotDigest(const auditoryworks::
     return internal::sha256(framed);
 }
 
-struct SnapshotFeatures final { bool triangle=false,text=false,formatting=false,section=false,label=false,connector=false,background=false,table=false,sketch=false,pattern=false,extendedSketch=false,corners=false,fontFallback=false,compact=false; };
+struct SnapshotFeatures final { bool triangle=false,text=false,formatting=false,section=false,label=false,connector=false,background=false,table=false,sketch=false,pattern=false,extendedSketch=false,corners=false,fontFallback=false,compact=false,paperBackground=false; };
 SnapshotFeatures snapshotFeatures(const SemanticSnapshot& snapshot) {
     SnapshotFeatures result;
     for(const auto& entry:snapshot.manifest.entries)result.fontFallback=result.fontFallback||(entry.resource_kind==ResourceKind::kFont&&entry.layout_version==2);
     result.background = snapshot.background != foundation::DocumentBackground{};
+    result.paperBackground = foundation::isPaperBackground(snapshot.background.mode);
     for(const auto& object:snapshot.objects) {
         result.compact=result.compact||std::holds_alternative<CompactStrokeContent>(object.content);
         if(object.kind==ObjectKind::kShape && (object.kind_version==2 || object.kind_version==3)) {
@@ -107,11 +108,13 @@ std::vector<std::string> requiredCapabilities(const SnapshotFeatures& features) 
     if(features.corners)result.push_back("rounded-corners-v1");
     if(features.fontFallback)result.push_back("font-fallback-v2");
     if(features.extendedSketch)result.push_back("extended-sketch-v1");
+    if (features.paperBackground) result.push_back("paper-background-v1");
     return result;
 }
 bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reader) {
     const auto bits=static_cast<unsigned>(reader);
-    if(bits>4095U || !foundation::validDocumentBackground(snapshot.background)) return false;
+    if (bits > static_cast<unsigned>(SnapshotCapability::kCurrent) ||
+        !foundation::validDocumentBackground(snapshot.background)) return false;
     const auto features=snapshotFeatures(snapshot);
     if(features.compact&&((bits&2048U)==0||snapshot.schema_version!=3U))return false;
     if(features.corners&&((bits&512U)==0||snapshot.schema_version<3U))return false;
@@ -120,6 +123,8 @@ bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reade
     if((features.sketch||features.pattern) && ((bits&128U)==0 || snapshot.schema_version<3U))return false;
     if(features.table && ((bits&64U)==0 || snapshot.schema_version<3U))return false;
     if (features.background && ((bits & 32U) == 0 || snapshot.schema_version < 3U)) return false;
+    if (features.paperBackground && (bits & static_cast<unsigned>(SnapshotCapability::kPaperBackgroundV1)) == 0)
+        return false;
     if((features.triangle && (bits&1U)==0) || (features.text && ((bits&2U)==0 || snapshot.schema_version<3))) return false;
     if(features.formatting && (bits&4U)==0)return false;
     if(features.section && ((bits&16U)==0 || snapshot.schema_version<3))return false;

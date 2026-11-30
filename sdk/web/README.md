@@ -191,9 +191,9 @@ Document backgrounds use complete value DTOs:
 
 ```js
 await runtime.setBackground({
-  mode: 'dots', // 'plain', 'dots', or 'grid'
-  color: [1, 1, 1, 1],
-  patternColor: [0.7, 0.75, 0.8, 0.55],
+  mode: 'parchment', // 'plain', 'dots', 'grid', 'parchment', or 'notebook'
+  color: [0.95, 0.875, 0.714, 1],
+  patternColor: [0.53, 0.33, 0.17, 0.52],
 });
 const background = runtime.readBackground();
 ```
@@ -206,9 +206,17 @@ background edit conflicts with the captured intention. Snapshots and Operation
 replay retain the settings; external Data/Axis still owns actual persistence and
 network delivery. Non-default settings require `document-background-v1` reader
 support; older snapshots retain their white background and legacy encoding.
-The pattern is anchored at world origin with 24-world-unit spacing, adaptively
-thinned at low zoom. It is not an object and does not affect content bounds,
-selection or erasing. The demo applies draft controls only when Apply is pressed.
+`readBuildInfo().features.paperBackground === 1` supports `parchment` (mottled
+paper) and `notebook` (fine grain and horizontal ruling). The caller supplies
+the base and pattern colors. `patternColor` tints the grain and ruling, and
+alpha `0` makes either paper mode appear as solid color. The demo supplies a
+warm parchment palette and a white notebook palette, both adjustable before Apply.
+
+Patterns are anchored at the world origin. Dots, grid and notebook rules have a
+24-world-unit step, thinned at low zoom. Paper grain uses a fixed repeating
+texture filtered with zoom. Neither changes content bounds, selection or erasing.
+Paper snapshots additionally require `paper-background-v1`. Older readers reject
+paper snapshots and operations. Existing background modes retain their wire format.
 
 The Product Shell / Axis bridge adds `subscribeOperations`, `subscribeState` and
 their returned disposers. Operation subscription attaches volatile custody;
@@ -374,7 +382,8 @@ are used. Dimensions round up. Returned `bounds` include padding and rounding;
 `generation` rejects a stale query with `STALE_TARGET`.
 
 `background` is `document` (default), `transparent` (PNG only), or an opaque RGBA
-`Color` for a solid override. `includePattern: false` suppresses document dots/grid.
+`Color` for a solid override. `includePattern: false` keeps the document base
+color and suppresses its dots, grid, paper grain and ruling.
 Transparency excludes all background pixels. Transparent JPEG requests reject.
 Object erase masks reveal the selected background, without transparent holes or
 black JPEG patches in opaque exports.

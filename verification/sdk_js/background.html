@@ -24,6 +24,18 @@ async function pixels(runtime){
 }
 function countRed(bytes){let count=0;for(let i=0;i<bytes.length;i+=4)if(bytes[i]>60&&bytes[i+2]<230)++count;return count;}
 function hash(bytes){let result=2166136261;for(const x of bytes)result=Math.imul(result^x,16777619);return result>>>0;}
+function channelRange(bytes,channel){
+  let min=255,max=0;
+  for(let i=channel;i<bytes.length;i+=4){min=Math.min(min,bytes[i]);max=Math.max(max,bytes[i]);}
+  return max-min;
+}
+async function exportPixels(runtime,options={}){
+  const image=await runtime.exportImage({bounds:[0,0,120,120],padding:0,...options});
+  const bitmap=await createImageBitmap(new Blob([image.bytes],{type:image.mimeType}));
+  const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+  const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+  return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+}
 window.probe={errors,ready:null,legacyBytes:null,
   info:()=>owners[0].readBuildInfo(),
   run:async()=>{
@@ -57,9 +69,32 @@ window.probe={errors,ready:null,legacyBytes:null,
     checks.gridPixels=gridCount>dotsCount;
     await a.undo();checks.undo=a.readBackground().mode==='dots';
     await a.redo();checks.redo=a.readBackground().mode==='grid';
+    const notebook={mode:'notebook',color:[1,1,1,1],patternColor:[.46,.6,.76,.55]};
+    await a.setBackground(notebook);
+    const ruled=await exportPixels(a);
+    const row=(x,y)=>ruled[(y*120+x)*4];
+    checks.notebookRules=row(12,24)<row(12,12)-12&&row(91,24)<row(91,12)-12&&
+      row(12,48)<row(12,36)-12;
+    checks.notebookGrain=new Set(Array.from({length:90},(_,x)=>row(x,12))).size>1;
+    const parchment={mode:'parchment',color:[.95,.875,.714,1],patternColor:[.53,.33,.17,.52]};
+    await a.setBackground(parchment);
+    const grain=await pixels(a);
+    checks.parchmentGrain=channelRange(grain,2)>6;
+    await a.panBy(8,0);const shiftedGrain=await pixels(a);await a.panBy(-8,0);
+    const aLine=240*256*4;
+    checks.paperTracksCamera=grain.subarray(aLine+8*4,aLine+248*4).every((n,i)=>Math.abs(n-shiftedGrain[aLine+i])<=2)&&
+      hash(grain)!==hash(shiftedGrain);
+    const paper=await exportPixels(a), solid=await exportPixels(a,{includePattern:false});
+    checks.exportPaper=channelRange(paper,2)>6&&channelRange(solid,2)===0;
+    const transparent=await exportPixels(a,{background:'transparent'});
+    checks.exportTransparent=transparent.every(n=>n===0);
+    await a.undo();checks.undoPaper=a.readBackground().mode==='notebook';
+    await a.redo();checks.redoPaper=a.readBackground().mode==='parchment';
+    checks.paperCapability=a.readBuildInfo().features.paperBackground===1;
     const committed=a.readBackground();
     const saved=await snapshot(a);const c=await create('c',saved.restore);
     checks.snapshotRestore=same(c.readBackground(),committed)&&c.readState().objects===0;
+    checks.paperExportAfterRestore=hash(await exportPixels(c))===hash(paper);
     await c.setBackground(values);await c.undo();checks.editAfterRestore=same(c.readBackground(),committed);
     const b=await create('b');
     let next=null,previous=null,applied=0;

@@ -21,6 +21,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
@@ -29,6 +30,13 @@ namespace g5 = canvas::foundation::internal::g5;
 #endif
 using namespace canvas;
 namespace {
+using BackgroundMode = foundation::BackgroundMode;
+constexpr std::pair<BackgroundMode, std::string_view> kBackgroundModes[] = {
+    {BackgroundMode::kPlain, "plain"}, {BackgroundMode::kDots, "dots"},
+    {BackgroundMode::kGrid, "grid"}, {BackgroundMode::kParchment, "parchment"},
+    {BackgroundMode::kNotebook, "notebook"},
+};
+
 struct Lifecycle {
     runtime::RuntimeComposition* owner = nullptr;
     runtime::RuntimeComposition& composition() {
@@ -542,7 +550,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             return {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"imageExport", 1}, {"table", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -881,9 +889,10 @@ class Session::Impl {
         if (command == "background") {
             const auto value = facade().readBackground();
             if (!value) return error("NOT_READY");
-            const char* mode = value->mode == foundation::BackgroundMode::kPlain ? "plain" :
-                value->mode == foundation::BackgroundMode::kDots ? "dots" : "grid";
-            return {{"ok", true}, {"value", {{"mode", mode}, {"color", value->color},
+            const auto mode = std::ranges::find(kBackgroundModes, value->mode,
+                &std::pair<BackgroundMode, std::string_view>::first);
+            if (mode == std::end(kBackgroundModes)) return error("UNSUPPORTED");
+            return {{"ok", true}, {"value", {{"mode", mode->second}, {"color", value->color},
                                             {"patternColor", value->patternColor}}}};
         }
         if (command == "selection") {
@@ -1392,11 +1401,10 @@ class Session::Impl {
                 if (!value.is_object() || value.size() != 3 || !value.contains("mode") ||
                     !value.contains("color") || !value.contains("patternColor"))
                     throw std::invalid_argument("background fields");
-                const auto mode = value.at("mode").get<std::string>();
-                if (mode == "plain") p.background.mode = foundation::BackgroundMode::kPlain;
-                else if (mode == "dots") p.background.mode = foundation::BackgroundMode::kDots;
-                else if (mode == "grid") p.background.mode = foundation::BackgroundMode::kGrid;
-                else throw std::invalid_argument("background mode");
+                const auto mode = std::ranges::find(kBackgroundModes, value.at("mode").get<std::string>(),
+                    &std::pair<BackgroundMode, std::string_view>::second);
+                if (mode == std::end(kBackgroundModes)) throw std::invalid_argument("background mode");
+                p.background.mode = mode->first;
                 const auto color = [](const J& input) {
                     if (!input.is_array() || input.size() != 4) throw std::invalid_argument("background color");
                     std::array<float,4> output{};
@@ -1722,10 +1730,7 @@ class Session::Impl {
                 if (!fence) return error("SNAPSHOT_FENCE_UNAVAILABLE");
                 result["throughCommit"] = {{"runtimeEpoch", std::to_string(fence->runtime_epoch.value())},
                                            {"ordinal", std::to_string(fence->ordinal.value())}};
-                auto decoded = semantic::SnapshotCodec::decode(
-                    outputBytes,
-                    semantic::SnapshotCapability::
-                        kAllWithCompactStrokeV1);
+                auto decoded = semantic::SnapshotCodec::decode(outputBytes, semantic::SnapshotCapability::kCurrent);
                 if (!decoded.ok())
                     return error("SNAPSHOT_DECODE_FAILED");
                 result["checkpointDigest"] = decoded.snapshot->checkpoint_digest;

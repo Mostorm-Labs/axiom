@@ -117,3 +117,15 @@ Release integration 0.5.0: the preceding 0.4.3.0 candidate build note is histori
 Current SDK identity follows sdk/VERSIONING.md and the 0.4.4 version metadata contract.
 Private pending CPU editing remains build-profile controlled; the 0.5.0 Web
 release explicitly enables it. Native platform release profiles retain OFF. PendingLocalState is an additive read-only DTO.
+
+Paper background increment adds `parchment` (mode 4) and `notebook` (mode 5)
+to `DocumentBackgroundV1`. Color validation, complete replacement, owner-thread
+admission, receipts, History and remote conflict checks follow
+`background-v1-contract.json`. Operation payload 19 and Snapshot field 11 keep
+their encodings. Paper snapshots require `document-background-v1` and
+`paper-background-v1` (reader bit 4096). A reader without paper mode support
+rejects those Snapshots and Operations. Modes 1–3 retain their wire semantics.
+The JS facade and the Windows Session advertise `paperBackground: 1` and use the
+existing background commands and DTO fields. The shared renderer owns the fixed
+world-space grain and rules. The demo owns the initial palettes, and export's
+`includePattern` controls paper grain and ruling together.

@@ -19,6 +19,12 @@ await sdk.pasteObjects([1,2,3]);
 await sdk.duplicateSelection({parentId:'bad'});
 const imageExportVersion:1=sdk.readBuildInfo().features.imageExport;
 void imageExportVersion;
+const paperVersion:1=sdk.readBuildInfo().features.paperBackground;
+void paperVersion;
+await sdk.setBackground({...sdk.readBackground(),mode:'parchment'});
+await sdk.setBackground({...sdk.readBackground(),mode:'notebook'});
+// @ts-expect-error background modes use the documented vocabulary
+await sdk.setBackground({...sdk.readBackground(),mode:'unknown'});
 await sdk.selectTool('objectEraser');
 await sdk.selectShape('triangle');
 await sdk.selectShape('table');

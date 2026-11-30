@@ -122,6 +122,13 @@ filenames belong to the caller. Response buffers retain the existing C ABI
 copy/release ownership; no new DLL symbol or rendering handle is exposed. Automated Windows DLL and external-consumer verification runs in release CI;
 physical device qualification remains separate.
 
+Paper backgrounds (`paperBackground: 1`) use the existing `read_background()`
+and `set_background(Json)` methods. The shared Session accepts `parchment` and
+`notebook` with the same opaque `color` and RGBA `patternColor` as the Web SDK.
+The modes survive Snapshot and Operation replay and use the same renderer for
+live display and export. Paper snapshots require the `paper-background-v1`
+reader capability.
+
 Table/1 shares the Session `table` command vocabulary with Web (see the Web README).
 The caller-side wrapper provides `table(Json)` and `readTable(id)`; command calls
 must include the generation observed from readback. No new DLL export, internal

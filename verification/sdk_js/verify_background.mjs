@@ -17,6 +17,9 @@ try {
     await fs.cp(path.resolve(process.argv[2], name), path.join(files, name), {recursive: true});
     if (!['internal', 'api'].includes(name)) hashes[name] = createHash('sha256').update(await fs.readFile(path.join(files, name))).digest('hex');
   }
+  const diagnostics = path.resolve(process.argv[2], 'diagnostics');
+  if (await fs.stat(diagnostics, {throwIfNoEntry: false}))
+    await fs.cp(diagnostics, path.join(files, 'diagnostics'), {recursive: true});
   hashes['internal/axiom.mjs'] = createHash('sha256').update(await fs.readFile(path.join(files, 'internal/axiom.mjs'))).digest('hex');
   observation.files = hashes;
   await fs.copyFile(new URL('./background.html', import.meta.url), path.join(files, 'index.html'));

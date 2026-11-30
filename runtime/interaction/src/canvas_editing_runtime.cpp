@@ -4470,7 +4470,7 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
       snapshot.document_id != documentId_ || sceneCoordinator_ == nullptr || sceneCompiler_ == nullptr) return SnapshotRestoreOutcome::kInvalid;
   try {
     auto state = semantic::DocumentRuntimeState::kLoading;
-    constexpr auto capability = semantic::SnapshotCapability::kAllWithCompactStrokeV1;
+    constexpr auto capability = semantic::SnapshotCapability::kCurrent;
     const auto restored = semantic::SnapshotBootstrapper::restore(snapshot, capability, state,
         semanticObjects_, manifest, semanticGeneration_, binding);
     if (!restored.restored) return SnapshotRestoreOutcome::kInvalid;

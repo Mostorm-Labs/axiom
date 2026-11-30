@@ -185,7 +185,13 @@ try {
   await waitForObjects(4);
 
   await board.locator('#background-open').click();
-  await board.locator('#background-mode').selectOption('dots');
+  await board.locator('#background-mode').selectOption('notebook');
+  assert.equal(await board.locator('#background-color').inputValue(), '#fffefd');
+  await board.locator('#background-cancel').click();
+  await board.locator('#background-open').click();
+  assert.equal(await board.locator('#background-mode').inputValue(), 'plain');
+  await board.locator('#background-mode').selectOption('parchment');
+  assert.equal(await board.locator('#background-color').inputValue(), '#f3dfb5');
   await board.locator('#background-apply').click();
   await board.locator('#background-panel[open]').waitFor({state: 'hidden'});
   await page.mouse.move(x + 736, y + 605);
@@ -218,6 +224,10 @@ try {
   });
   await fresh.locator('#diagnostic-status').filter({hasText: '画板已从诊断文件恢复'}).waitFor({timeout: 45000});
   await newBoard.locator('#status').filter({hasText: /^4 objects/}).waitFor();
+  await newBoard.locator('#background-open').click();
+  assert.equal(await newBoard.locator('#background-mode').inputValue(), 'parchment');
+  assert.equal(await newBoard.locator('#background-color').inputValue(), '#f3dfb5');
+  await newBoard.locator('#background-cancel').click();
   const freshExport = fresh.waitForEvent('download');
   await fresh.locator('#debug-export').click();
   assert.deepEqual(await contents(await fs.readFile(await (await freshExport).path())), original);
@@ -237,7 +247,8 @@ try {
     imageExportSha256: picture, sameSnapshotAndResourcesAcrossPresets: true,
     imageExportMatchesAfterRestore: true, secondBrowserContextAtDifferentDpr: true,
     corruptResourcePreservedOpenBoard: true, creationAlignmentGuideVisible: true,
-    laserTrailLengthAndLifetimeTuned: true, sparseLaserTurnRounded: true};
+    laserTrailLengthAndLifetimeTuned: true, sparseLaserTurnRounded: true,
+    paperBackgroundRestored: true};
   await fs.writeFile(path.join(output, 'browser.json'), JSON.stringify(observation, null, 2) + '\n');
   console.log(JSON.stringify(observation, null, 2));
 } finally {

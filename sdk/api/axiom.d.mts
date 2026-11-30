@@ -21,7 +21,7 @@ export interface DataStatus {attached:boolean;closing:boolean;fault:boolean;pend
 export interface Stamp {readonly owner:string;readonly token:[Revision,Revision,Revision,Revision,Revision,Revision,Revision,Revision];}
 export type Color = [number,number,number,number];
 export interface InkBrushConfig {version?:1|2;family:1|2|3|4|5|6;roundMode?:1|2;pressureSource?:1|2;size?:number;opacity?:number;color?:Color;markerAngle?:number;markerFlatness?:number;density?:number;textureScale?:number;deposition?:number;wetEdge?:number;laserFadeMs?:number;laserTailLength?:number;thinning?:number;streamline?:number;smoothing?:number;easing?:1|2|3|4;pressureModel?:1|2;startTaper?:number;endTaper?:number;startCap?:boolean;endCap?:boolean;}
-export interface DocumentBackground {mode:'plain'|'dots'|'grid';color:Color;patternColor:Color;}
+export interface DocumentBackground {mode:'plain'|'dots'|'grid'|'parchment'|'notebook';color:Color;patternColor:Color;}
 export type PropertyValue = {type:'boolean';value:boolean}|{type:'float';value:number}|{type:'color';value:Color}|{type:'fill';value:Color|null}|{type:'patternFill';value:{version:1;color:Color;kind:1|2;angle:number;gap:number;width:number}}|{type:'blend'|'decoration';value:number}|{type:'stroke';value:Stroke|null};
 export interface Stroke {color:Color;width:number;cap:1|2|3;join:{kind:'miter';limit:number}|{kind:'round'|'bevel'};dash:{segments:number[];offset:number}|null;}
 export interface MultiProperty {total:number;eligible:Id128[];excluded:{objectId:Id128;reason:number}[];mixed:boolean;partial:boolean;available:boolean;availability:number;strokeWidthAvailable:boolean;uniformValue:PropertyValue|null;}
@@ -84,7 +84,7 @@ interface ControlMethods {
   table:TableAPI;
   appearance:AppearanceAPI;
   readonly version:'1.0.0.0';
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;imageExport:1;table:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   readBackground():DocumentBackground;
   /** Read-only committed content; owned bytes. Default complete visible content, 16px padding. */

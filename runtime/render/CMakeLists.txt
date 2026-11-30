@@ -688,7 +688,7 @@ if(CANVAS_RENDER_BUILD_TESTS AND BUILD_TESTING)
           PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
       else()
         target_compile_options(axiom_render_skia_surface_provider_tests
-          PRIVATE -Wall -Wextra -Wpedantic -Werror)
+          PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
       endif()
       add_test(NAME G3SkiaSurfaceProvider COMMAND axiom_render_skia_surface_provider_tests)
 

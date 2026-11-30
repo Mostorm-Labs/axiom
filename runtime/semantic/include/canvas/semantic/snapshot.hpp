@@ -30,6 +30,9 @@ enum class SnapshotCapability : std::uint16_t {
     kAllWithRoundedV1 = 1023,
     kAllWithRoundedAndFontFallbackV1 = 2047,
     kAllWithCompactStrokeV1 = 4095,
+    kPaperBackgroundV1 = 4096,
+    kAllWithPaperBackgroundV1 = 8191,
+    kCurrent = kAllWithPaperBackgroundV1,
 };
 
 struct SemanticSnapshot final {

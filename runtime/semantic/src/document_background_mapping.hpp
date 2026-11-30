@@ -18,7 +18,8 @@ inline void toProtobufBackground(const foundation::DocumentBackground& value,
 }
 inline bool fromProtobufBackground(const auditoryworks::axiom::v1::DocumentBackgroundV1& wire,
     foundation::DocumentBackground& value) {
-    if (!wire.has_version() || wire.version() != 1 || !wire.has_mode() || wire.mode() > 3 ||
+    if (!wire.has_version() || wire.version() != 1 || !wire.has_mode() ||
+        wire.mode() > static_cast<std::uint32_t>(foundation::BackgroundMode::kNotebook) ||
         !wire.has_color() || !wire.has_pattern_color()) return false;
     const auto color = [](const auto& input, auto& output) {
         if (!input.has_r() || !input.has_g() || !input.has_b() || !input.has_a()) return false;

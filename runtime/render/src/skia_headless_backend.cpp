@@ -21,6 +21,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/scene/bounds_system.hpp"
 #include "canvas/scene/derived_geometry.hpp"
 
+#include "include/core/SkBitmap.h"
 #include "include/core/SkBlendMode.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
@@ -28,7 +29,10 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
 #include "include/core/SkPathBuilder.h"
+#include "include/core/SkSamplingOptions.h"
+#include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
+#include "include/core/SkTileMode.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "include/effects/SkGradient.h"
 #include "skia_render_cache_internal.hpp"
@@ -899,6 +903,60 @@ bool shouldIsolateInkEntry(const ReferenceTraversalEntry& entry,
            (isBrushReferenceEntry(entry) && !hasNonIdentityTransform(entry));
 }
 
+constexpr unsigned kPaperTileSize = 512;
+
+float paperSample(std::uint32_t x, std::uint32_t y) noexcept {
+    std::uint32_t value = x * 0x9e3779b9U ^ y * 0x85ebca77U;
+    value ^= value >> 16;
+    value *= 0x7feb352dU;
+    value ^= value >> 15;
+    value *= 0x846ca68bU;
+    value ^= value >> 16;
+    return static_cast<float>(value & 0xffffU) / 65535.0F;
+}
+
+float paperNoise(unsigned x, unsigned y, unsigned pitch) noexcept {
+    const unsigned period = kPaperTileSize / pitch;
+    const unsigned left = x / pitch, top = y / pitch;
+    const unsigned right = (left + 1) % period, bottom = (top + 1) % period;
+    const auto smooth = [](float t) { return t * t * (3 - 2 * t); };
+    const float u = smooth(static_cast<float>(x % pitch) / pitch);
+    const float v = smooth(static_cast<float>(y % pitch) / pitch);
+    return std::lerp(std::lerp(paperSample(left + pitch, top), paperSample(right + pitch, top), u),
+        std::lerp(paperSample(left + pitch, bottom), paperSample(right + pitch, bottom), u), v);
+}
+
+sk_sp<SkImage> makePaperGrain(bool parchment) {
+    SkBitmap tile;
+    if (!tile.tryAllocPixels(SkImageInfo::MakeA8(kPaperTileSize, kPaperTileSize))) return nullptr;
+    for (unsigned y = 0; y < kPaperTileSize; ++y) {
+        auto* row = tile.getAddr8(0, y);
+        for (unsigned x = 0; x < kPaperTileSize; ++x) {
+            const float grain = paperSample(x + kPaperTileSize, y);
+            const float fiber = paperNoise(x, y, 8);
+            float alpha = .012F + .07F * grain + .04F * fiber;
+            if (parchment) {
+                const float wash = .56F * paperNoise(x, y, 128) + .30F * paperNoise(x, y, 32) + .14F * fiber;
+                alpha = .022F + .58F * std::max(0.0F, wash - .20F) + .075F * grain;
+            }
+            row[x] = static_cast<std::uint8_t>(alpha * 255 + .5F);
+        }
+    }
+    tile.setImmutable();
+    auto image = tile.asImage();
+    return image ? image->withDefaultMipmaps() : nullptr;
+}
+
+const sk_sp<SkImage>& paperGrain(foundation::BackgroundMode mode) {
+    // The paper-background-v1 textures stay fixed in world space across hosts.
+    if (mode == foundation::BackgroundMode::kParchment) {
+        static const auto parchment = makePaperGrain(true);
+        return parchment;
+    }
+    static const auto notebook = makePaperGrain(false);
+    return notebook;
+}
+
 void drawDocumentBackground(SkCanvas& canvas, const FramePlan& plan) {
     if (plan.transparentBackground) { canvas.clear(SK_ColorTRANSPARENT); return; }
     const auto& background = plan.background;
@@ -916,6 +974,26 @@ void drawDocumentBackground(SkCanvas& canvas, const FramePlan& plan) {
     const double scale = std::hypot(plan.referenceDrawList.worldToView.a,
                                     plan.referenceDrawList.worldToView.b);
     if (!world.isFinite() || !std::isfinite(scale) || scale <= 0) return;
+    SkAutoCanvasRestore restore(&canvas, true);
+    scaleToDevice(canvas, plan.frame.metrics);
+    canvas.clipRect(clip);
+    canvas.concat(transform);
+    using foundation::BackgroundMode;
+    if (foundation::isPaperBackground(background.mode)) {
+        const auto& grain = paperGrain(background.mode);
+        if (grain) {
+            const float size = background.mode == BackgroundMode::kParchment ? 1.5F : 1.0F;
+            auto shader = grain->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
+                SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear), SkMatrix::Scale(size, size));
+            if (shader) {
+                SkPaint paper;
+                paper.setColor4f(color(background.patternColor), nullptr);
+                paper.setShader(std::move(shader));
+                canvas.drawRect(world, paper);
+            }
+        }
+        if (background.mode == BackgroundMode::kParchment) return;
+    }
     double step = 24;
     // Density is view-derived. The document retains the same world origin and
     // pattern at every zoom; skip subdivisions rather than moving the grid.
@@ -930,23 +1008,22 @@ void drawDocumentBackground(SkCanvas& canvas, const FramePlan& plan) {
     SkPaint paint;
     paint.setAntiAlias(true); paint.setColor4f(color(background.patternColor), nullptr);
     paint.setStrokeWidth(static_cast<float>(1/scale));
-    canvas.save(); scaleToDevice(canvas, plan.frame.metrics);
-    canvas.clipRect(clip); canvas.concat(transform);
-    if (background.mode == foundation::BackgroundMode::kDots) {
+    if (background.mode == BackgroundMode::kDots) {
         for (unsigned x=0;x<columns;++x) for (unsigned y=0;y<rows;++y)
             canvas.drawCircle(static_cast<float>(firstX+x*step), static_cast<float>(firstY+y*step),
                               static_cast<float>(1.2/scale), paint);
     } else {
-        for (unsigned x=0;x<columns;++x) {
-            const auto position = static_cast<float>(firstX+x*step);
-            canvas.drawLine(position,world.top(),position,world.bottom(),paint);
+        if (background.mode == BackgroundMode::kGrid) {
+            for (unsigned x=0;x<columns;++x) {
+                const auto position = static_cast<float>(firstX+x*step);
+                canvas.drawLine(position,world.top(),position,world.bottom(),paint);
+            }
         }
         for (unsigned y=0;y<rows;++y) {
             const auto position = static_cast<float>(firstY+y*step);
             canvas.drawLine(world.left(),position,world.right(),position,paint);
         }
     }
-    canvas.restore();
 }
 
 std::string digest(const std::vector<std::uint8_t>& bytes) {
