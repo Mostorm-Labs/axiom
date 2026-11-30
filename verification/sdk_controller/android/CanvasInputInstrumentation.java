@@ -48,6 +48,21 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     return result[0];
   }
   private JSONObject state() throws Exception { return request("{\"command\":\"state\"}").getJSONObject("value"); }
+  private void resize(float width,float height,float density) throws Exception {
+    Field generation=AxiomCanvasView.class.getDeclaredField("generation");
+    generation.setAccessible(true);
+    Method resize=AxiomCanvasView.class.getDeclaredMethod("resize",String.class,long.class,float.class,float.class,float.class);
+    resize.setAccessible(true);
+    Throwable[] failure={null};
+    runOnMainSync(()->{
+      try {
+        // The live SurfaceViews keep the same windows across this resize.
+        if(!(Boolean)resize.invoke(canvas,token,generation.getLong(canvas),width,height,density))
+          throw new AssertionError("Android canvas rejected resize of its attached windows");
+      }catch(Throwable ex){failure[0]=ex;}
+    });
+    if(failure[0]!=null)throw new AssertionError(failure[0]);
+  }
   private void touch(int action,long down,long time,float x,float y) {
     Throwable[] failure={null};
     runOnMainSync(()->{
@@ -96,6 +111,13 @@ public final class CanvasInputInstrumentation extends Instrumentation {
       JSONObject after=state();
       if(after.getInt("activeContacts")!=0||after.getInt("objects")!=before+1)
         throw new AssertionError("Single-finger stroke did not commit: "+after);
+      String committed=after.getString("generation");
+      for(int retry=0;retry<100&&!committed.equals(after.getJSONObject("lastCommit").getString("presentedGeneration"));++retry) {
+        SystemClock.sleep(30);
+        after=state();
+      }
+      if(!committed.equals(after.getJSONObject("lastCommit").getString("presentedGeneration")))
+        throw new AssertionError("Android committed the stroke without presenting it: "+after);
       request("{\"command\":\"control\",\"kind\":\"undo\"}");
       if(state().getInt("objects")!=before)throw new AssertionError("Undo lost stroke identity");
       request("{\"command\":\"control\",\"kind\":\"redo\"}");
@@ -106,7 +128,18 @@ public final class CanvasInputInstrumentation extends Instrumentation {
       JSONObject cancelled=state();
       if(cancelled.getInt("activeContacts")!=0||cancelled.getInt("objects")!=before+1)
         throw new AssertionError("Cancel mutated document or retained contact");
-      result.putString("state",cancelled.toString());
+      JSONObject surface=cancelled.getJSONObject("surface");
+      JSONObject camera=cancelled.getJSONObject("camera");
+      float width=(float)surface.getDouble("width"),height=(float)surface.getDouble("height");
+      for(float newHeight:new float[]{height*.7f,height}) {
+        resize(width,newHeight,d);
+        JSONObject resized=state(),resizedSurface=resized.getJSONObject("surface"),resizedCamera=resized.getJSONObject("camera");
+        if(!resizedSurface.getBoolean("available")||Math.abs(resizedSurface.getDouble("height")-newHeight)>.01||
+           resized.getInt("objects")!=before+1||resizedCamera.getDouble("scale")!=camera.getDouble("scale")||
+           resizedCamera.getDouble("x")!=camera.getDouble("x")||resizedCamera.getDouble("y")!=camera.getDouble("y"))
+          throw new AssertionError("Resize lost the surface, camera, or document: "+resized);
+      }
+      result.putString("state",state().toString());
       result.putString("status","SYNTHETIC_VIEW_JNI_RUNTIME_PASSED");finish(Activity.RESULT_OK,result);
     }catch(Throwable ex){
       result.putString("status","FAILED");result.putString("error",ex.toString());finish(Activity.RESULT_CANCELED,result);

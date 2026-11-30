@@ -5,7 +5,9 @@ using the matching staged Axiom package. It finds the actual Fabric canvas and
 dispatches Android `MotionEvent`s through its real View/JNI/Runtime path.
 Single-finger `MotionEvent.obtain` uses Android pointer ID 0. Runtime reserves
 zero as invalid, so omitting the Host's identity mapping must fail the first
-contact assertion. It also checks commit, Undo/Redo, cancellation and ID reuse.
+contact assertion. It checks the stroke commit and its presentation receipt,
+Undo/Redo, cancellation, and ID reuse. Resizing the attached canvas twice with
+the same Android windows must preserve the camera and document.
 
 This is synthetic on-device regression evidence. It does not establish physical
 touch, visible preview/canonical pixels, latency, IME or platform qualification.
