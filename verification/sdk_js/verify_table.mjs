@@ -102,7 +102,7 @@ try {
   observation.checks.cleanClose=true;
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/example.html`});
   for(let n=0;!await evaluate("document.getElementById('tools')?.getAttribute('aria-busy')==='false'");++n){if(n>300)throw Error('Demo failed to initialize');await delay(50);}
-  await evaluate("document.getElementById('table-open').click()");await delay(200);
+  await evaluate("document.getElementById('insert-toggle').click();document.getElementById('table-open').click()");await delay(200);
   const placement=await evaluate("(()=>{const r=document.querySelector('#canvas canvas').getBoundingClientRect();return {x:r.left+120,y:r.top+220};})()");await click(placement);await delay(200);
   observation.checks.demoTableControls=await evaluate("!document.getElementById('shape-toolbar').hidden&&document.getElementById('shape-toolbar-buttons').contains(document.getElementById('table-add-row'))");
   observation.checks.demoAutoEditor=await evaluate("document.activeElement?.id.endsWith('-ime')");
@@ -111,7 +111,7 @@ try {
   await evaluate("document.getElementById('shape-more-toggle').click()");await delay(100);
   await evaluate("const h=document.getElementById('table-row-height');h.value='64';h.dispatchEvent(new Event('change',{bubbles:true}))");await delay(150);
   observation.checks.demoResize=await evaluate("document.getElementById('table-row-height').value==='64'&&document.getElementById('status').dataset.error==='false'");
-  await evaluate("document.getElementById('undo').click()");await delay(150);observation.checks.demoUndo=await evaluate("document.getElementById('table-row-height').value==='48'");
+  await evaluate("document.getElementById('board-toggle').click();document.getElementById('undo').click()");await delay(150);observation.checks.demoUndo=await evaluate("document.getElementById('table-row-height').value==='48'");
   const demoScreenshot=await send('Page.captureScreenshot',{format:'png'});if(process.argv[4])await fs.writeFile(path.resolve(process.argv[4]).replace(/\.json$/,'-demo.png'),Buffer.from(demoScreenshot.data,'base64'));
 
   observation.checks.noUncaughtExceptions=observation.exceptions.length===0;

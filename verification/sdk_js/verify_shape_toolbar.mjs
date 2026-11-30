@@ -62,15 +62,19 @@ try {
   assert.equal(await control('shape-text-toggle').isVisible(), false, 'empty shape omits text controls');
   assert.equal(await control('properties').isVisible(), false, 'shape controls move into the contextual toolbar');
 
-  await page.evaluate(() => sdk.panBy(0,140));
+  const panToDock = await page.evaluate(() => {
+    const {camera} = sdk.readState();
+    const selectionTop = sdk.readSelection().bounds[1] * camera.scale + camera.y;
+    return selectionTop - document.getElementById('tools').getBoundingClientRect().bottom - 24;
+  });
+  await page.evaluate(dy => sdk.panBy(0,dy),panToDock);
   await assertPlacement('below');
   await openPanel('more');
   assert(await control('object-duplicate').isVisible() && await control('corner-radius-value').isVisible());
   await page.keyboard.press('Escape');
   assert.equal(await control('shape-more-panel').isVisible(), false);
-  await page.evaluate(() => sdk.panBy(0,-350));
+  await page.evaluate(dy => sdk.panBy(0,-dy),panToDock);
   await assertPlacement('above');
-  await page.evaluate(() => sdk.panBy(0,210));
   const toolbarWidth = (await toolbar.boundingBox()).width;
   await page.evaluate(() => sdk.zoomAt(450,420,1.3));
   await waitFor(() => {
@@ -162,7 +166,8 @@ try {
   await waitFor(() => sdk.readState().objects === 2);
 
   await openDemo();
-  await page.locator('#drawing-tools [data-tool="shape:5"]').click();
+  await control('insert-toggle').click();
+  await page.locator('#insert-tools [data-tool="shape:5"]').click();
   await page.mouse.click(390,340);
   await waitFor(() => sdk.readState().objects === 1);
   await page.evaluate(() => sdk.text.finish());

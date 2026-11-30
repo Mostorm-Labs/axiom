@@ -46,12 +46,12 @@ try{
   await open();await arm('section');await down(600,400);await page.mouse.move(250,220,{steps:8});await pause();result.checks.sectionPreviewIsTransient=(await read()).state.objects===0;await page.mouse.up();await pause();a=await read();result.observations.dragSection=a.section;result.checks.sectionDragCustomRange=a.section.available&&Math.abs(a.section.boundary[2]-350)<.1&&Math.abs(a.section.boundary[3]-180)<.1&&point(a.state);
   await open();await arm('section');await down();await page.mouse.move(600,400);await page.evaluate(()=>sdk.canvas.dispatchEvent(new PointerEvent('pointercancel',{pointerId:1,pointerType:'mouse',bubbles:true})));await page.mouse.up();await pause();result.checks.cancelSectionLeavesNoObject=(await read()).state.objects===0;
  }
- await open('/example.html');await page.waitForFunction(()=>document.getElementById('status').textContent.includes('0 objects'));await page.locator('#table-open').click();await pause();result.checks.demoTableButtonArmsTool=await page.evaluate(()=>sdk.readState().creationMode&&sdk.readState().shape===6);await page.mouse.click(180,240);await pause();a=await read();result.checks.demoTableClickCreatesMinimum=a.table.available&&a.table.rows.length===2&&a.table.columns.length===2&&a.text.phase===1;
- await page.keyboard.press('Control+Enter');await page.keyboard.press('Escape');await page.locator('#section-create').click();await pause();result.checks.demoSectionButtonArmsTool=await page.evaluate(()=>sdk.readState().creationMode&&sdk.readState().shape===7);await down(650,200);await up(950,400);a=await read();result.checks.demoSectionDragCreatesCustom=a.section.available&&a.section.boundary[2]===300&&a.section.boundary[3]===200;await page.screenshot({path:output.replace(/\.json$/,'-demo.png')});
+ await open('/example.html');await page.waitForFunction(()=>document.getElementById('status').textContent.includes('0 objects'));await page.locator('#insert-toggle').click();await page.locator('#table-open').click();await pause();result.checks.demoTableButtonArmsTool=await page.evaluate(()=>sdk.readState().creationMode&&sdk.readState().shape===6);await page.mouse.click(180,240);await pause();a=await read();result.checks.demoTableClickCreatesMinimum=a.table.available&&a.table.rows.length===2&&a.table.columns.length===2&&a.text.phase===1;
+ await page.keyboard.press('Control+Enter');await page.keyboard.press('Escape');await page.locator('#insert-toggle').click();await page.locator('#section-create').click();await pause();result.checks.demoSectionButtonArmsTool=await page.evaluate(()=>sdk.readState().creationMode&&sdk.readState().shape===7);await down(650,200);await up(950,400);a=await read();result.checks.demoSectionDragCreatesCustom=a.section.available&&a.section.boundary[2]===300&&a.section.boundary[3]===200;await page.screenshot({path:output.replace(/\.json$/,'-demo.png')});
  // The inline editor owns the visible caption. Its text origin follows the Section,
  // while the selected perimeter remains visible and the transform handles disappear.
  await open('/example.html');
- await page.locator('#section-create').click();await down(300,330);await up(630,510);
+ await page.locator('#insert-toggle').click();await page.locator('#section-create').click();await down(300,330);await up(630,510);
  const beforeEdit=await read(),sectionId=beforeEdit.section.objectId;
  const sectionChrome = async () => {
    const png=await page.screenshot({clip:{x:295,y:270,width:378,height:69}});
@@ -111,7 +111,7 @@ try{
  result.checks.deselectSectionClearsGrips=idleAfterDeselect.rotation===0 && idleAfterDeselect.corner===0;
  await page.evaluate(id=>sdk.selectSection(id),sectionId);await pause();
  result.checks.sectionEscapePreservesTitle=await page.evaluate(({id,generation})=>sdk.readSection(id).title==='Section' && sdk.readState().generation===generation,{id:sectionId,generation:beforeEdit.state.generation});
- await page.locator('#section-title').focus();await pause();const panelChrome=await sectionChrome();
+ await page.locator('#parameters-toggle').click();await page.locator('#section-title').focus();await pause();const panelChrome=await sectionChrome();
  result.checks.sectionPanelHidesGrips=panelChrome.corner===0 && panelChrome.rotation===0 && panelChrome.edge===idleChrome.edge;
  await page.keyboard.press('Escape');await pause();
  result.checks.sectionEditorRejectsInvalidOpens=await page.evaluate(async id=>{
@@ -132,7 +132,7 @@ try{
  await page.evaluate(()=>sdk.undo());await pause();
  result.checks.inlineSectionRenameIsOneUndo=await page.evaluate(id=>sdk.readSection(id).title==='Section',sectionId);
  // The title fits the Section even while selected; only its single-line editor expands.
- await open('/example.html');await page.locator('#section-create').click();await down(320,370);await up(435,535);
+ await open('/example.html');await page.locator('#insert-toggle').click();await page.locator('#section-create').click();await down(320,370);await up(435,535);
  const titleId=(await read()).section.objectId;
  const longTitle='项目评审：'+'甲乙丙丁'.repeat(8)+' END';
  await page.evaluate(([id,title])=>sdk.renameSection(id,title),[titleId,longTitle]);await pause();

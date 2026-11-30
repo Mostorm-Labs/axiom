@@ -40,9 +40,9 @@ try {
   await more();await clickIf('object-unlock');await more();result.checks.unlockRestoresActions=await page.locator('#shape-stroke-toggle').isVisible()&&await page.locator('#object-delete').isEnabled();
  }
  await open();await draw();await page.evaluate(()=>sdk.canvas.focus());await page.keyboard.press('Backspace');await pause();result.checks.backspaceDeletesSelectedObject=(await read()).state.objects===0;
- if(result.checks.backspaceDeletesSelectedObject){await page.locator('#undo').click();await pause();result.checks.deleteIsUndoable=(await read()).state.objects===1;}
+ if(result.checks.backspaceDeletesSelectedObject){await clickIf('board-toggle');await page.locator('#undo').click();await pause();result.checks.deleteIsUndoable=(await read()).state.objects===1;}
  await open();await draw();await more();await page.locator('#object-width').focus();await page.keyboard.press('Backspace');await pause();result.checks.inputBackspaceDoesNotDeleteObject=(await read()).state.objects===1;
- await open();await draw();await page.locator('#background-open').click();await page.keyboard.press('Backspace');await pause();result.checks.modalBackspaceDoesNotDeleteObject=(await read()).state.objects===1;await page.locator('#background-cancel').click();
+ await open();await draw();await clickIf('board-toggle');await page.locator('#background-open').click();await page.keyboard.press('Backspace');await pause();result.checks.modalBackspaceDoesNotDeleteObject=(await read()).state.objects===1;await page.locator('#background-cancel').click();
  await open();await draw();const first=(await read()).state.primary;await draw(300,280,500,440);const second=(await read()).state.primary;
  await more();await page.locator('#object-back').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.sendToBackChangesHitOrder=(await read()).state.primary===first;
  await page.mouse.click(470,420);await pause();await more();await page.locator('#object-front').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.bringToFrontChangesHitOrder=(await read()).state.primary===second;
@@ -53,7 +53,7 @@ try {
   await page.locator(shape==='table'?'#table-edit':'#object-edit').click();await pause();
   result.checks[shape+'ActionOpensTextEditor']=(await read()).text.phase===1;
  }
- await open();await draw();await page.evaluate(()=>sdk.selectShape('ellipse'));await pause();const before=await read();await page.locator('#sketch-roughness').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});await pause();const after=await read();result.checks.creationDefaultsDoNotEditOldSelection=after.state.generation===before.state.generation&&after.style.values.roughness===before.style.values.roughness&&await page.evaluate(()=>sdk.appearance.readDefaults().values.roughness===2);
+ await open();await draw();await page.evaluate(()=>sdk.selectShape('ellipse'));await clickIf('parameters-toggle');const before=await read();await page.locator('#sketch-roughness').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});await pause();const after=await read();result.checks.creationDefaultsDoNotEditOldSelection=after.state.generation===before.state.generation&&after.style.values.roughness===before.style.values.roughness&&await page.evaluate(()=>sdk.appearance.readDefaults().values.roughness===2);
  await page.screenshot({path:output.replace(/\.json$/,'-desktop.png')});
  // Creation colours are preferences for the active tool family.
  await open();
@@ -62,6 +62,7 @@ try {
  const changeColor=async(id,color)=>{await page.locator(id).fill(color);await pause();};
  const otherStroke=rgb((await palette()).stroke);
  await clickIf('shape-tool');
+ await clickIf('parameters-toggle');
  const blue=await palette();
  result.checks.defaultShapeOutlineIsTonal=rgb(blue.fill)==='228,239,250' && rgb(blue.stroke)==='111,155,199' && blue.strokeEnabled;
  await changeColor('#sketch-fill-color','#d8f0e0');
@@ -73,9 +74,9 @@ try {
    }
  });await pause();
  result.checks.manualShapeStrokeWins=rgb((await palette()).stroke)==='121,69,134';
- await page.locator('[data-tool="shape:3"]').click();await pause();
+ await clickIf('shape-tool');await page.locator('[data-tool="shape:3"]').click();await pause();
  result.checks.connectorKeepsOwnStroke=rgb((await palette()).stroke)===otherStroke;
- await page.locator('[data-tool="shape:5"]').click();await pause();
+ await clickIf('insert-toggle');await page.locator('[data-tool="shape:5"]').click();await pause();
  const sticky=await palette();
  result.checks.stickyKeepsOwnPalette=!sticky.strokeEnabled && rgb(sticky.fill)==='255,235,173' && rgb(sticky.stroke)===otherStroke;
  await clickIf('shape-tool');await page.locator('[data-tool="shape:2"]').click();await pause();
@@ -83,6 +84,6 @@ try {
  result.checks.shapeRemembersCustomPair=rgb(recalled.fill)==='252,234,212' && rgb(recalled.stroke)==='121,69,134';
  result.checks.paletteDoesNotCreateHistory=!(await read()).state.canUndo;
  await page.setViewportSize({width:600,height:800});await open();result.checks.primaryToolbarFitsNarrow=await page.evaluate(()=>{const row=document.getElementById('drawing-tools');return row.scrollWidth<=row.clientWidth+1;});await page.screenshot({path:output.replace(/\.json$/,'-narrow.png')});
- await page.setViewportSize({width:360,height:800});await page.locator('#shape-tool').click();await page.locator('#path-curve').scrollIntoViewIfNeeded();result.checks.secondaryOverflowScrolls=await page.evaluate(()=>{const row=document.getElementById('tool-options');return row.scrollWidth>row.clientWidth&&row.scrollLeft>0;});await page.locator('#path-curve').click();await pause();result.checks.overflowChoiceIsReachable=(await read()).state.objects===1;await page.screenshot({path:output.replace(/\.json$/,'-overflow.png')});
+ await page.setViewportSize({width:360,height:800});await page.locator('#shape-tool').click();const option=await page.locator('#path-curve').boundingBox();result.checks.secondaryOptionsFitNarrow=Boolean(option&&option.x>=0&&option.x+option.width<=360);await page.locator('#path-curve').click();await pause();result.checks.overflowChoiceIsReachable=(await read()).state.objects===1;await page.screenshot({path:output.replace(/\.json$/,'-overflow.png')});
  result.status=result.errors.length===0&&Object.values(result.checks).every(Boolean)?'PASS':'FAIL';if(result.status!=='PASS')process.exitCode=1;
 }catch(e){result.status='ERROR';result.error=String(e.stack??e);process.exitCode=1;}finally{if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});await fs.writeFile(output,JSON.stringify(result,null,2));console.log(JSON.stringify(result));}

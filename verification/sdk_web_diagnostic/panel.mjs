@@ -1,6 +1,8 @@
 import {readBoardFile} from './board-file.mjs';
 
 const boardContainer = document.getElementById('debug-board');
+const toggle = document.getElementById('debug-toggle');
+const tools = document.getElementById('diagnostic-tools');
 const profile = document.getElementById('cache-profile');
 const applyButton = document.getElementById('apply-cache');
 const exportButton = document.getElementById('debug-export');
@@ -9,6 +11,17 @@ const file = document.getElementById('debug-file');
 const status = document.getElementById('diagnostic-status');
 const limits = document.getElementById('limits');
 let current;
+
+function showTools(open) {
+  tools.hidden = !open;
+  toggle.setAttribute('aria-expanded',String(open));
+}
+toggle.onclick = () => showTools(tools.hidden);
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || tools.hidden) return;
+  showTools(false);
+  toggle.focus();
+});
 
 function lock(locked) {
   if (current) current.frame.inert = locked;

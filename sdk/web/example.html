@@ -14,22 +14,24 @@
   button:disabled { opacity: .4; cursor: default; }
   :focus-visible { outline: 2px solid #3978cf; outline-offset: 2px; }
   [hidden] { display: none !important; }
-  #tools { position: fixed; z-index: 3; top: 12px; left: 16px; right: 16px; overflow: hidden; border: 1px solid #d7dee8; border-radius: 12px; background: #fffffff2; box-shadow: 0 5px 24px #172c4c1a; }
-  .toolbar-row { display: flex; align-items: center; height: 52px; flex: none; padding: 0 16px; border-bottom: 1px solid #edf0f5; }
-  .toolbar-row:last-child { border: 0; background: #f8fafc; }
-  .row-label { flex: 0 0 44px; color: #7b8798; font-size: 12px; }
-  .row-content { min-width: 0; flex: 1; display: flex; align-items: center; gap: 16px; overflow-x: auto; padding: 8px 2px; scrollbar-width: thin; }
   .group { display: flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; }
-  #drawing-tools button { padding: 5px 8px; }
+  #tools, .dock-panel { position: fixed; border: 1px solid #d7dee8; border-radius: 12px; background: #fff; box-shadow: 0 5px 24px #172c4c1a; }
+  #tools { z-index: 6; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 16px); overflow: hidden; }
+  #drawing-tools { display: flex; gap: 4px; padding: 5px; overflow-x: auto; scrollbar-width: thin; }
+  #drawing-tools button { flex: none; padding: 5px 9px; border-color: transparent; }
+  #drawing-tools button[aria-pressed=true], #drawing-tools button[aria-expanded=true] { background: #e7f0ff; color: #174c99; }
+  #drawing-tools #board-toggle { margin-left: 4px; border-left-color: #d7dee8; }
+  .dock-panel { z-index: 5; width: max-content; max-width: min(620px, calc(100% - 16px)); padding: 10px; overflow: auto; }
+  .panel-content { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .dock-panel .group { flex: 0 1 auto; flex-wrap: wrap; white-space: normal; }
+  .dock-panel .hint { white-space: normal; }
+  #properties { width: min(540px, calc(100% - 16px)); }
+  #detail-tools:not(:empty) { margin-top: 8px; }
+  #board-tools .group + .group { border-top: 1px solid #edf0f5; padding-top: 8px; }
+  #board-tools { display: grid; align-items: start; }
   #workspace { position: fixed; inset: 0; overflow: hidden; }
-  #properties { position: absolute; z-index: 2; bottom: 44px; left: 16px; right: 16px; max-height: min(38vh, 260px); overflow: auto; border: 1px solid #d7dee8; border-radius: 12px; background: #fffffff2; box-shadow: 0 5px 24px #172c4c1a; }
-  #properties .toolbar-row { height: auto; min-height: 48px; }
-  #properties .row-content { flex-wrap: wrap; overflow: visible; gap: 10px; }
-  #properties .group { flex-wrap: wrap; gap: 6px; max-width: 100%; padding: 0; border: 0; }
-  #properties .group + .group { border-left: 1px solid #e1e6ee; padding-left: 12px; }
   #ink-parameters { flex-wrap: wrap; white-space: normal; row-gap: 10px; }
   #ink-parameters output { min-width: 30px; font-variant-numeric: tabular-nums; }
-  .group + .group { border-left: 1px solid #e1e6ee; padding-left: 16px; }
   label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   input[type=color] { width: 30px; height: 30px; padding: 2px; border: 1px solid #d7dee8; border-radius: 6px; background: white; cursor: pointer; }
   input[type=number] { width: 68px; padding: 4px 6px; }
@@ -85,22 +87,22 @@
   .primary { color: white; background: #2866ba; border-color: #2866ba; }
   .primary:hover:not(:disabled) { color: white; background: #1f55a0; }
   #background-preview { display: block; height: 80px; border: 1px solid #d7dee8; border-radius: 6px; }
-  @media (max-width: 600px) { .toolbar-row { padding: 0 8px; } .row-label { flex-basis: 34px; } .row-content { gap: 10px; } .group + .group { padding-left: 10px; } }
 </style>
 <header id="tools" aria-busy="true" inert>
-  <nav class="toolbar-row" aria-label="绘制工具"><span class="row-label">工具</span><div id="drawing-tools" class="row-content"></div></nav>
-  <nav id="tool-options-row" class="toolbar-row" aria-label="工具选项"><span class="row-label">选项</span><div id="tool-options" class="row-content"></div></nav>
-  <nav class="toolbar-row" aria-label="画板操作"><span class="row-label">画板</span><div id="board-tools" class="row-content"></div></nav>
+  <nav id="drawing-tools" aria-label="画板主工具"></nav>
 </header>
+<nav id="tool-options-row" class="dock-panel" aria-label="工具选项" hidden><div id="tool-options" class="panel-content"></div></nav>
+<nav id="insert-tools" class="dock-panel panel-content" aria-label="插入对象" hidden></nav>
+<nav id="board-tools" class="dock-panel panel-content" aria-label="画板操作" hidden></nav>
+<aside id="properties" class="dock-panel" aria-label="工具与对象属性" hidden>
+  <div id="context-tools" class="panel-content"><span id="context-title"></span></div>
+  <div id="detail-tools" class="panel-content"></div>
+</aside>
 <main id="workspace">
   <div id="canvas"></div>
   <div id="shape-toolbar" hidden>
     <div id="shape-toolbar-buttons" role="toolbar" aria-label="图形工具栏"></div>
   </div>
-  <aside id="properties" aria-label="工具与对象属性" aria-busy="true" inert>
-    <div class="toolbar-row"><span class="row-label">参数</span><div id="context-tools" class="row-content"><span id="context-title"></span></div></div>
-    <div class="toolbar-row"><span class="row-label">属性</span><div id="detail-tools" class="row-content"></div></div>
-  </aside>
 </main>
 <output id="status" role="status">Loading SDK…</output>
 <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -151,7 +153,8 @@ const run = async action => { try { await action(); show(); } catch (error) { fa
 const button = (parent, label, action, id) => {
   const element = document.createElement('button'); element.type = 'button'; element.textContent = label;
   if (id) element.id = id;
-  element.onclick = () => run(action); parent.append(element); return element;
+  if (action) element.onclick = () => run(action);
+  parent.append(element); return element;
 };
 const group = (parent, id) => {
   const element = document.createElement('div'); element.className = 'group';
@@ -184,37 +187,108 @@ try {
   document.title = `Axiom SDK ${sdk.version}`;
   const drawing = $('drawing-tools'), toolOptions = $('tool-options'), context = $('context-tools'), details = $('detail-tools'), board = $('board-tools');
   const toolbarButtons = $('shape-toolbar-buttons');
-  const drawingGroup = group(drawing);
+  const optionsPanel = $('tool-options-row'), insertPanel = $('insert-tools'), properties = $('properties');
+  let dockPanel, dockTrigger;
+  function positionDockPanel() {
+    if (!dockPanel) return;
+    const top = tools.getBoundingClientRect().bottom + 8;
+    dockPanel.style.top = `${top}px`;
+    dockPanel.style.maxHeight = `${Math.max(0,status.getBoundingClientRect().top - top - 8)}px`;
+    dockPanel.style.left = `${Math.max(8,Math.min(dockTrigger.getBoundingClientRect().left,innerWidth - dockPanel.offsetWidth - 8))}px`;
+  }
+  const dockResize = new ResizeObserver(positionDockPanel);
+  dockResize.observe(tools);
+  drawing.addEventListener('scroll',positionDockPanel,{passive:true});
+  window.addEventListener('resize',positionDockPanel);
+  function closeDockPanel() {
+    if (!dockPanel) return;
+    dockResize.unobserve(dockPanel);
+    dockPanel.hidden = true;
+    dockTrigger.setAttribute('aria-expanded','false');
+    dockPanel = dockTrigger = undefined;
+  }
+  function toggleDockPanel(panel, trigger) {
+    const close = dockPanel === panel && dockTrigger === trigger;
+    closeDockPanel();
+    if (close) return;
+    dockPanel = panel;
+    dockTrigger = trigger;
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded','true');
+    dockResize.observe(panel);
+    positionDockPanel();
+  }
+  const bindPanel = (trigger, panel, action) => {
+    trigger.setAttribute('aria-controls',panel.id);
+    trigger.setAttribute('aria-expanded','false');
+    trigger.onclick = () => run(() => {
+      toggleDockPanel(panel,trigger);
+      return action?.();
+    });
+    return trigger;
+  };
+  document.addEventListener('pointerdown',event => {
+    if (dockPanel && !dockPanel.contains(event.target) && !drawing.contains(event.target) && !event.target.closest?.('dialog[open]')) {
+      closeDockPanel();
+    }
+  },true);
+  document.addEventListener('keydown',event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !dockPanel || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    const trigger = dockTrigger;
+    closeDockPanel();
+    trigger.focus({preventScroll:true});
+  });
   const toolButtons = [];
-  const addTool = (label, key, action, parent = drawingGroup) => {
-    const element = button(parent, label, action); element.dataset.tool = key;
+  const addTool = (label, key, action, parent = drawing) => {
+    const element = button(parent, label, () => { closeDockPanel(); return action(); }); element.dataset.tool = key;
     element.setAttribute('aria-pressed', 'false'); toolButtons.push(element);
     return element;
   };
-  const addNamedTool = id => { const tool = DEMO_DRAWING_TOOLS.find(tool => tool.id === id); return addTool(tool.label, `tool:${tool.toolCode}`, () => sdk.selectTool(tool.runtimeTool)); };
-  addNamedTool('select'); addNamedTool('ink');
-  addTool('橡皮擦', 'tool:2', () => sdk.selectTool(sdk.readState().eraserMode === 1 ? 'objectEraser' : 'partialEraser')).id = 'eraser-tool';
+  const addNamedTool = (id, withOptions = false) => {
+    const tool = DEMO_DRAWING_TOOLS.find(tool => tool.id === id);
+    const activate = () => sdk.selectTool(tool.runtimeTool);
+    const trigger = addTool(tool.label,`tool:${tool.toolCode}`,activate);
+    if (withOptions) bindPanel(trigger,optionsPanel,activate);
+  };
+  addNamedTool('select',true); addNamedTool('ink',true);
+  const selectEraser = () => sdk.selectTool(sdk.readState().eraserMode === 1 ? 'objectEraser' : 'partialEraser');
+  const eraserTool = addTool('橡皮擦','tool:2',selectEraser);
+  eraserTool.id = 'eraser-tool';
+  bindPanel(eraserTool,optionsPanel,selectEraser);
   const creationAppearance = createDemoCreationAppearance(sdk.appearance);
   const selectCreationTool = async name => {
     await sdk.selectShape(name);
     await creationAppearance.select(name);
   };
   let preferredShape = 'rectangle';
-  const shapeTool = button(drawingGroup, '图形', () => selectCreationTool(preferredShape), 'shape-tool');
+  const activateShape = () => selectCreationTool(preferredShape);
+  const shapeTool = bindPanel(button(drawing,'图形',activateShape,'shape-tool'),optionsPanel,activateShape);
   shapeTool.setAttribute('aria-pressed', 'false');
   addNamedTool('text');
-  addTool('便签', 'shape:5', () => selectCreationTool('sticky'));
-  addTool('表格', 'shape:6', () => selectCreationTool('table')).id = 'table-open';
-  button(drawingGroup, '图片', () => chooseImage(false), 'image-import');
-  addTool('分区', 'shape:7', () => selectCreationTool('section')).id = 'section-create';
+  const insertToggle = bindPanel(button(drawing,'插入',null,'insert-toggle'),insertPanel);
+  addTool('便签','shape:5',() => selectCreationTool('sticky'),insertPanel);
+  addTool('表格','shape:6',() => selectCreationTool('table'),insertPanel).id = 'table-open';
+  button(insertPanel,'图片',() => { closeDockPanel(); chooseImage(false); },'image-import');
+  addTool('分区','shape:7',() => selectCreationTool('section'),insertPanel).id = 'section-create';
   addNamedTool('hand');
+  const parametersToggle = button(drawing,'参数',() => {
+    if (shapeBounds) {
+      closeDockPanel();
+      openShapeMenu(shapeMenu === 'more' ? null : 'more');
+    } else toggleDockPanel(properties,parametersToggle);
+  },'parameters-toggle');
+  parametersToggle.setAttribute('aria-controls',properties.id);
+  parametersToggle.setAttribute('aria-expanded','false');
+  parametersToggle.onpointerdown = event => { if (sdk.text.read().phase !== 0) event.preventDefault(); };
+  bindPanel(button(drawing,'画板',null,'board-toggle'),board);
   const shapeOptions = group(toolOptions, 'shape-options');
   DEMO_SHAPES.forEach((shape, code) => { if (code >= 5) return; addTool(shape.label, `shape:${code}`, () => { preferredShape = shape.id; return selectCreationTool(shape.id); }, shapeOptions); });
   const pathSamples={
     hole:[{op:'move',point:[0,0]},{op:'line',point:[160,0]},{op:'line',point:[160,160]},{op:'line',point:[0,160]},{op:'close'},{op:'move',point:[40,40]},{op:'line',point:[120,40]},{op:'line',point:[120,120]},{op:'line',point:[40,120]},{op:'close'}],
     curve:[{op:'move',point:[0,50]},{op:'quad',control:[50,-20],point:[100,50]},{op:'cubic',control1:[130,110],control2:[165,-10],point:[200,50]}]
   };
-  const addPath=kind=>run(async()=>{await sdk.text.finish();await sdk.selectTool('select');await creationAppearance.select();const camera=sdk.readState().camera,rect=sdk.canvas.getBoundingClientRect();await sdk.createVectorPath({commands:pathSamples[kind],fillRule:kind==='hole'?'evenodd':'nonzero',x:(rect.width/2-camera.x)/camera.scale-80,y:(rect.height/2-camera.y)/camera.scale-80});});
+  const addPath=kind=>run(async()=>{closeDockPanel();await sdk.text.finish();await sdk.selectTool('select');await creationAppearance.select();const camera=sdk.readState().camera,rect=sdk.canvas.getBoundingClientRect();await sdk.createVectorPath({commands:pathSamples[kind],fillRule:kind==='hole'?'evenodd':'nonzero',x:(rect.width/2-camera.x)/camera.scale-80,y:(rect.height/2-camera.y)/camera.scale-80});});
   button(shapeOptions,'带孔路径',()=>addPath('hole'),'path-hole');
   button(shapeOptions,'开放曲线',()=>addPath('curve'),'path-curve');
   const file = $('file'); let replacementTarget;
@@ -246,7 +320,7 @@ try {
   const brushChoices = resolveDemoBrushChoices(presets);
   const brushFamilies = {round: 1, marker: 2, chalk: 3, crayon: 4, watercolor: 5, laser: 6};
   const brushButtons = brushChoices.map(preset => {
-    const element = button(inkChoices, preset.label, async () => { await sdk.selectBrush(preset.profileId, preset.revision); await sdk.selectTool('ink'); syncBrush(); });
+    const element = button(inkChoices, preset.label, async () => { closeDockPanel(); await sdk.selectBrush(preset.profileId, preset.revision); await sdk.selectTool('ink'); syncBrush(); });
     element.dataset.brush = preset.profileId; element.setAttribute('aria-pressed', 'false');
     return [preset, element];
   });
@@ -306,12 +380,12 @@ try {
 
   const selectionGroup = group(toolOptions, 'selection-parameters');
   const selectionButtons = DEMO_SELECTION_MODES.map((mode, code) => {
-    const element = button(selectionGroup, mode.label, () => sdk.setSelectionMode(mode.id));
+    const element = button(selectionGroup, mode.label, () => { closeDockPanel(); return sdk.setSelectionMode(mode.id); });
     element.dataset.selection = mode.id; element.setAttribute('aria-pressed', 'false'); return [code, element];
   });
   const eraserGroup = group(toolOptions, 'eraser-parameters');
   const eraserButtons = DEMO_ERASER_MODES.map(mode => {
-    const element = button(eraserGroup, mode.label, () => sdk.selectTool(mode.id));
+    const element = button(eraserGroup, mode.label, () => { closeDockPanel(); return sdk.selectTool(mode.id); });
     element.dataset.eraser = mode.id; element.setAttribute('aria-pressed', 'false'); return [mode.id, element];
   });
 
@@ -743,11 +817,13 @@ try {
   let toolbarKind = null, shapeMenu = null, shapeBounds = null, shapeTarget = null, shapeFrame = 0;
   function openShapeMenu(name) {
     if (shapeMenu === name) return;
+    if (name) closeDockPanel();
     shapeMenu = name;
     for (const [key,{panel,trigger}] of Object.entries(shapeMenus)) {
       panel.hidden = key !== name;
       trigger.setAttribute('aria-expanded',String(key === name));
     }
+    if (toolbarKind) parametersToggle.setAttribute('aria-expanded',String(name === 'more'));
     scheduleShapeToolbar();
   }
   for (const [name,{trigger}] of Object.entries(shapeMenus)) {
@@ -757,10 +833,10 @@ try {
     if (sdk.text.read().phase !== 0) event.preventDefault();
   };
   document.addEventListener('pointerdown', event => {
-    if (shapeMenu && !shapeToolbar.contains(event.target)) openShapeMenu(null);
+    if (shapeMenu && !shapeToolbar.contains(event.target) && event.target !== parametersToggle && !event.target.closest?.('dialog[open]')) openShapeMenu(null);
   }, true);
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || !shapeMenu) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !shapeMenu || document.querySelector('dialog[open]')) return;
     event.preventDefault();
     const {trigger,panel} = shapeMenus[shapeMenu];
     const restoreFocus = panel.contains(document.activeElement);
@@ -816,7 +892,7 @@ try {
           if (kind) panel.append(control);
           else slot.after(control);
         }
-        $('properties').hidden = Boolean(kind);
+        if (kind && dockPanel === properties) closeDockPanel();
       }
       toolbarKind = kind;
       if (needsTextEditor(kind)) shapeMenus.text.panel.prepend(editButton);
@@ -827,6 +903,9 @@ try {
     if (target !== shapeTarget || state.activeContacts) openShapeMenu(null);
     shapeTarget = target;
     shapeBounds = kind && state.surface.available && !state.activeContacts ? selected.bounds : null;
+    parametersToggle.disabled = cropActive;
+    parametersToggle.setAttribute('aria-controls',shapeBounds ? shapeMenus.more.panel.id : properties.id);
+    parametersToggle.setAttribute('aria-expanded',String(shapeBounds ? shapeMenu === 'more' : dockPanel === properties));
     if (!shapeBounds) { shapeToolbar.hidden = true; return; }
     toolbarButtons.setAttribute('aria-label',cropActive ? '图片裁剪工具栏' : toolbarLabels[kind]);
     for (const [key,enabled,paint] of [
@@ -861,7 +940,7 @@ try {
     if (!view) throw Error('画布尚在准备，请稍后添加锚点');
     const {width, height, top} = sdk.canvas.getBoundingClientRect();
     const viewTop = tools.getBoundingClientRect().bottom - top;
-    const viewBottom = Math.min(height, $('properties').getBoundingClientRect().top - top);
+    const viewBottom = Math.min(height, status.getBoundingClientRect().top - top);
     const available = Math.max(1, viewBottom - viewTop - 24);
     const ratio = video ? playerWidth / playerHeight : 3.8;
     const cssWidth = Math.max(1, Math.min(video ? playerWidth : 128, width - 32, available * ratio));
@@ -1066,6 +1145,7 @@ try {
     const activeKey = state.creationMode ? `shape:${state.shape}` : `tool:${state.tool}`;
     for (const element of toolButtons) element.setAttribute('aria-pressed', String(element.dataset.tool === activeKey));
     shapeTool.setAttribute('aria-pressed', String(state.creationMode && state.shape <= 4));
+    insertToggle.setAttribute('aria-pressed',String(state.creationMode && state.shape >= 5));
     if (state.creationMode && state.shape <= 4) preferredShape = DEMO_SHAPES[state.shape].id;
     const toolName = toolButtons.find(element => element.dataset.tool === activeKey)?.textContent || '工具';
     $('context-title').textContent = objectContext ? `已选 ${selected.count} 个对象${locked ? ' · 已锁定' : ''}` : toolName;
@@ -1073,7 +1153,6 @@ try {
     shapeOptions.hidden = !state.creationMode || state.shape > 4;
     selectionGroup.hidden = state.creationMode || state.tool !== 1;
     eraserGroup.hidden = state.creationMode || state.tool !== 2;
-    $('tool-options-row').hidden = Array.from(toolOptions.children).every(element => element.hidden);
     for (const [code, element] of selectionButtons) element.setAttribute('aria-pressed', String(code === state.selectionMode));
     for (const [id, element] of eraserButtons) element.setAttribute('aria-pressed', String(id === (state.eraserMode === 1 ? 'objectEraser' : 'partialEraser')));
     const connectorTool=state.creationMode && (state.shape===3 || state.shape===4);
@@ -1232,8 +1311,9 @@ try {
       throw error;
     } finally { exportButton.disabled = false; }
   });
-  tools.inert = false; tools.setAttribute('aria-busy', 'false'); $('properties').inert = false; $('properties').setAttribute('aria-busy', 'false'); show();
+  tools.inert = false; tools.setAttribute('aria-busy', 'false'); show();
   window.addEventListener('pagehide', () => {
+    dockResize.disconnect();
     shapeResize.disconnect(); cancelAnimationFrame(shapeFrame); shapeBounds = null;
     void sdk.close().catch(fail);
   }, {once: true});

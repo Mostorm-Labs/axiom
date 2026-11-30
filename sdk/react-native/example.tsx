@@ -113,7 +113,11 @@ type Selection = Awaited<ReturnType<NativeController['readSelection']>>;
 type Table = Extract<Awaited<ReturnType<NativeController['table']['read']>>, {available: true}>;
 type ConnectorStyle = Awaited<ReturnType<NativeController['readConnectorDefaults']>>;
 type ShapeMenu = 'stroke' | 'fill' | 'text' | 'more';
+type DockMenu = 'select' | 'ink' | 'eraser' | 'shape' | 'insert' | 'properties' | 'board';
 type ExportFormat = NonNullable<ImageExportOptions['format']>;
+const dockTop = 12;
+const dockHeight = ui(46);
+const panelTop = dockTop + dockHeight + 8;
 
 const selectionAction = {delete: 1, lock: 2, unlock: 3, order: 4, transform: 5, size: 6, group: 9, ungroup: 10};
 const shapeMenuLabels: Record<ShapeMenu, string> = {stroke: '边框', fill: '填充', text: '文字', more: '更多'};
@@ -223,30 +227,8 @@ function DemoButton({label, active, disabled, primary, onPress}: {
   );
 }
 
-function ToolbarRow({label, compact, last, properties, children}: {
-  label: string;
-  compact: boolean;
-  last?: boolean;
-  properties?: boolean;
-  children?: ReactNode;
-}) {
-  const height = ui(properties ? (compact ? 36 : 48) : (compact ? 38 : 52));
-  return (
-    <View style={[styles.row, compact && styles.compactRow, last && styles.lastRow, {height}]}>
-      <Text style={[styles.rowLabel, compact && styles.compactLabel]}>{label}</Text>
-      <ScrollView
-        horizontal
-        keyboardShouldPersistTaps="handled"
-        style={styles.rowScroll}
-        contentContainerStyle={[styles.rowContent, (compact || properties) && styles.compactContent]}>
-        {children}
-      </ScrollView>
-    </View>
-  );
-}
-
 function Field({label, children}: {label: string; children: ReactNode}) {
-  return <View style={styles.group}><Text style={styles.text}>{label}</Text>{children}</View>;
+  return <View style={styles.wrappingGroup}><Text style={styles.text}>{label}</Text>{children}</View>;
 }
 
 function ValueInput({label, value, onCommit, numeric, color, disabled}: {
@@ -632,7 +614,7 @@ function SelectionToolbar({selection, camera, width, height, menus, editsObjectT
   const [size, setSize] = useState<[number, number]>();
   const {scale, x, y} = camera;
   const position = selection.bounds && size && positionDemoShapeToolbar(
-    selection.bounds, [scale, 0, 0, scale, x, y], [8, 8, width - 8, height - 8], size,
+    selection.bounds, [scale, 0, 0, scale, x, y], [8, panelTop, width - 8, height - 42], size,
   );
   return (
     <View
@@ -751,6 +733,7 @@ function CanvasDemo({controller, error, setError}: {
   setError: (error: string) => void;
 }) {
   const [compact, setCompact] = useState(true);
+  const [dockMenu, setDockMenu] = useState<DockMenu>();
   const [state, setState] = useState<RuntimeState>();
   const [viewMounted, setViewMounted] = useState(true);
   const [importing, setImporting] = useState(false);
@@ -934,6 +917,14 @@ function CanvasDemo({controller, error, setError}: {
         setError(errorMessage(error));
       }
     });
+  };
+  const toggleDock = (menu: DockMenu, activate?: () => void) => {
+    setDockMenu(open => open === menu ? undefined : menu);
+    activate?.();
+  };
+  const choose = (action: () => void) => {
+    setDockMenu(undefined);
+    action();
   };
   const selectTool = (name: Tool) => run(() => controller.selectTool(name));
   const selectShape = (name: Shape) => run(async () => {
@@ -1126,71 +1117,7 @@ function CanvasDemo({controller, error, setError}: {
 
   return (
     <View style={styles.root} onLayout={({nativeEvent: {layout}}) => setCompact(layout.width <= 600 || layout.height < 480)}>
-      <View style={[styles.panel, compact && styles.compactPanel, styles.tools]}>
-        <ToolbarRow label="工具" compact={compact}>
-          <View style={styles.group}>
-            <DemoButton label={tools.select.label} active={selecting} disabled={!ready} onPress={() => selectTool('select')} />
-            <DemoButton label={tools.ink.label} active={ink} disabled={!ready} onPress={() => selectTool('ink')} />
-            <DemoButton label="橡皮擦" active={erasing} disabled={!ready} onPress={() => selectTool(eraser)} />
-            <DemoButton label="图形" active={shapeOptions} disabled={!ready} onPress={() => selectShape(preferredShape)} />
-            <DemoButton label={tools.text.label} active={!creating && tool === tools.text.toolCode} disabled={!ready} onPress={() => selectTool('text')} />
-            {shapes.slice(5, 7).map((shape, index) => (
-              <DemoButton key={shape.id} label={shape.label} active={creating && state?.shape === index + 5}
-                disabled={!ready} onPress={() => selectShape(shape.id as Shape)} />
-            ))}
-            <DemoButton label="图片" disabled={!ready || !imagePicker || importing} onPress={() => importImage()} />
-            <DemoButton label="分区" active={creating && state?.shape === 7} disabled={!ready} onPress={() => selectShape('section')} />
-            <DemoButton label={tools.hand.label} active={!creating && tool === tools.hand.toolCode} disabled={!ready} onPress={() => selectTool('hand')} />
-          </View>
-        </ToolbarRow>
-        {/* A fixed options row keeps tool switches from resizing the native canvas. */}
-        <ToolbarRow label="选项" compact={compact}>
-          <View style={styles.group}>
-            {ink && brushes.map(preset => (
-              <DemoButton key={preset.id} label={preset.label} active={brush?.family === brushFamilies[preset.id]}
-                disabled={!ready} onPress={() => selectBrush(preset)} />
-            ))}
-            {ink && brush && (
-              <Text style={styles.hint}>
-                {brush.family === 1 && brush.thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[brush.family]}
-              </Text>
-            )}
-            {selecting && DEMO_SELECTION_MODES.map(mode => (
-              <DemoButton key={mode.id} label={mode.label} active={selectionMode === mode.id} disabled={!ready}
-                onPress={() => run(() => controller.setSelectionMode(mode.id as SelectionMode))} />
-            ))}
-            {erasing && DEMO_ERASER_MODES.map(mode => (
-              <DemoButton key={mode.id} label={mode.label} active={eraser === mode.id} disabled={!ready}
-                onPress={() => selectTool(mode.id as Tool)} />
-            ))}
-            {shapeOptions && shapeChoices.map((shape, index) => (
-              <DemoButton key={shape.id} label={shape.label} active={state?.shape === index} disabled={!ready}
-                onPress={() => selectShape(shape.id as Shape)} />
-            ))}
-          </View>
-        </ToolbarRow>
-        <ToolbarRow label="画板" compact={compact} last>
-          <View style={styles.group}>
-            <DemoButton label={board.undo} disabled={!ready || !state?.canUndo} onPress={() => run(() => controller.undo())} />
-            <DemoButton label={board.redo} disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
-            <DemoButton label={board.fit} disabled={!ready} onPress={() => run(() => controller.fitContent())} />
-          </View>
-          <View style={styles.dividedGroup}>
-            <DemoButton label="缩小" disabled={!ready} onPress={() => zoom(.8)} />
-            <DemoButton label="放大" disabled={!ready} onPress={() => zoom(1.25)} />
-          </View>
-          <View style={styles.dividedGroup}>
-            <DemoButton label={board.background} disabled={!ready} onPress={() => run(async () => setBackground(await controller.readBackground()))} />
-            <DemoButton label={board.export} disabled={!ready || !demoFiles} onPress={() => setExporting(true)} />
-            {isIOS && clipboard && (
-              <DemoButton label="粘贴" disabled={!ready} onPress={() => run(() => controller.pasteObjects(clipboard))} />
-            )}
-            <DemoButton label={viewMounted ? board.detach : '重新挂载'} onPress={() => setViewMounted(current => !current)} />
-          </View>
-        </ToolbarRow>
-      </View>
-
-      <View style={styles.workspace} testID="canvas-workspace"
+      <View style={styles.workspace} testID="canvas-workspace" onTouchStart={() => setDockMenu(undefined)}
         onLayout={({nativeEvent: {layout}}) => setViewport({width: layout.width, height: layout.height})}>
         {viewMounted && <AxiomCanvasView style={styles.canvas} sessionToken={controller.sessionToken} />}
         {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession && (
@@ -1228,82 +1155,181 @@ function CanvasDemo({controller, error, setError}: {
         )}
       </View>
 
-      {!floatingKind && <View style={[styles.panel, compact && styles.compactPanel]}>
-        <ToolbarRow label="参数" compact={compact} properties>
-          <Text style={styles.contextTitle}>{contextTitle}</Text>
-          {ink && brush ? (
-            <View style={styles.group}>
-              {brush.family !== 6 && (
-                <Field label="压力来源">
-                  {DEMO_PRESSURE_SOURCES.map(source => (
-                    <DemoButton key={source.id} label={source.label} active={brush.pressureSource === source.id} disabled={!ready}
-                      onPress={() => changeBrush(() => ({pressureSource: source.id}))} />
+      <View pointerEvents="box-none" style={[styles.dockFrame, styles.primaryFrame]}>
+        <View style={[styles.panel, styles.primaryDock]} testID="demo-dock">
+          <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
+            <DemoButton label={tools.select.label} active={selecting} disabled={!ready}
+              onPress={() => toggleDock('select', () => selectTool('select'))} />
+            <DemoButton label={tools.ink.label} active={ink} disabled={!ready}
+              onPress={() => toggleDock('ink', () => selectTool('ink'))} />
+            <DemoButton label="橡皮擦" active={erasing} disabled={!ready}
+              onPress={() => toggleDock('eraser', () => selectTool(eraser))} />
+            <DemoButton label="图形" active={shapeOptions} disabled={!ready}
+              onPress={() => toggleDock('shape', () => selectShape(preferredShape))} />
+            <DemoButton label={tools.text.label} active={!creating && tool === tools.text.toolCode} disabled={!ready}
+              onPress={() => choose(() => selectTool('text'))} />
+            <DemoButton label="插入" active={dockMenu === 'insert' || creating && state.shape >= 5} disabled={!ready}
+              onPress={() => toggleDock('insert')} />
+            <DemoButton label={tools.hand.label} active={!creating && tool === tools.hand.toolCode} disabled={!ready}
+              onPress={() => choose(() => selectTool('hand'))} />
+            <DemoButton label="参数" active={dockMenu === 'properties' || activeShapeMenu === 'more'} disabled={!ready || !!crop}
+              onPress={() => {
+                if (floatingKind && shapeTargetKey) choose(() => setShapeMenu({key: shapeTargetKey, name: 'more'}));
+                else toggleDock('properties');
+              }} />
+            <DemoButton label="画板" active={dockMenu === 'board'} onPress={() => toggleDock('board')} />
+          </ScrollView>
+        </View>
+      </View>
+
+      {dockMenu && (
+        <View pointerEvents="box-none" style={[styles.dockFrame, styles.panelFrame]}>
+          <View style={[styles.panel, styles.dockPanel, {maxHeight: Math.max(0, viewport.height - panelTop - 42)}]} testID="demo-dock-panel">
+            <ScrollView style={styles.dialogScroll} contentContainerStyle={styles.dockPanelContent} keyboardShouldPersistTaps="handled">
+              {dockMenu === 'ink' && (
+                <View style={styles.wrappingGroup}>
+                  {brushes.map(preset => (
+                    <DemoButton key={preset.id} label={preset.label} active={brush?.family === brushFamilies[preset.id]}
+                      disabled={!ready} onPress={() => choose(() => selectBrush(preset))} />
                   ))}
-                </Field>
+                  {ink && brush && (
+                    <Text style={styles.hint}>
+                      {brush.family === 1 && brush.thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[brush.family]}
+                    </Text>
+                  )}
+                </View>
               )}
-              <ColorField label="笔迹颜色" value={brush.color} disabled={!ready}
-                onCommit={value => changeBrush(config => ({color: parseColor(value, config.color[3])}))} />
-              {brushField('size')}
-              {brushField('opacity')}
-            </View>
-          ) : style?.writable ? (
-            <View style={styles.group}>
-              <DemoButton label="手绘" active={style.values.enabled} onPress={() => changeAppearance({enabled: !style.values.enabled})} />
-              <RangeField range={['程度', 0, 3, .01]} value={style.values.roughness}
-                onCommit={roughness => changeAppearance({enabled: true, roughness})} />
-              {fillAvailable && (
+              {dockMenu === 'select' && (
+                <View style={styles.wrappingGroup}>
+                  {DEMO_SELECTION_MODES.map(mode => (
+                    <DemoButton key={mode.id} label={mode.label} active={selectionMode === mode.id} disabled={!ready}
+                      onPress={() => choose(() => run(() => controller.setSelectionMode(mode.id as SelectionMode)))} />
+                  ))}
+                </View>
+              )}
+              {dockMenu === 'eraser' && (
+                <View style={styles.wrappingGroup}>
+                  {DEMO_ERASER_MODES.map(mode => (
+                    <DemoButton key={mode.id} label={mode.label} active={eraser === mode.id} disabled={!ready}
+                      onPress={() => choose(() => selectTool(mode.id as Tool))} />
+                  ))}
+                </View>
+              )}
+              {dockMenu === 'shape' && (
+                <View style={styles.wrappingGroup}>
+                  {shapeChoices.map((shape, index) => (
+                    <DemoButton key={shape.id} label={shape.label} active={creating && state.shape === index} disabled={!ready}
+                      onPress={() => choose(() => selectShape(shape.id as Shape))} />
+                  ))}
+                </View>
+              )}
+              {dockMenu === 'insert' && (
+                <View style={styles.wrappingGroup}>
+                  {shapes.slice(5, 7).map((shape, index) => (
+                    <DemoButton key={shape.id} label={shape.label} active={creating && state.shape === index + 5}
+                      disabled={!ready} onPress={() => choose(() => selectShape(shape.id as Shape))} />
+                  ))}
+                  <DemoButton label="图片" disabled={!ready || !imagePicker || importing} onPress={() => choose(() => importImage())} />
+                  <DemoButton label="分区" active={creating && state.shape === 7} disabled={!ready}
+                    onPress={() => choose(() => selectShape('section'))} />
+                </View>
+              )}
+              {dockMenu === 'board' && (
+                <View style={styles.wrappingGroup}>
+                  <DemoButton label={board.undo} disabled={!ready || !state?.canUndo} onPress={() => run(() => controller.undo())} />
+                  <DemoButton label={board.redo} disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
+                  <DemoButton label={board.fit} disabled={!ready} onPress={() => run(() => controller.fitContent())} />
+                  <DemoButton label="缩小" disabled={!ready} onPress={() => zoom(.8)} />
+                  <DemoButton label="放大" disabled={!ready} onPress={() => zoom(1.25)} />
+                  <DemoButton label={board.background} disabled={!ready} onPress={() => run(async () => setBackground(await controller.readBackground()))} />
+                  <DemoButton label={board.export} disabled={!ready || !demoFiles} onPress={() => setExporting(true)} />
+                  {isIOS && clipboard && (
+                    <DemoButton label="粘贴" disabled={!ready} onPress={() => run(() => controller.pasteObjects(clipboard))} />
+                  )}
+                  <DemoButton label={viewMounted ? board.detach : '重新挂载'} onPress={() => choose(() => setViewMounted(current => !current))} />
+                </View>
+              )}
+              {dockMenu === 'properties' && (
                 <>
-                  <Field label="填充">
-                    {fillModes.map(mode => (
-                      <DemoButton key={mode.id} label={mode.label} active={style.values.fillKind === mode.id}
-                        onPress={() => changeAppearance({fillKind: mode.id})} />
-                    ))}
-                  </Field>
-                  <ColorField label="填充色" value={style.values.fill} disabled={style.values.fillKind === 'none'}
-                    onCommit={value => changeAppearance(({fill}) => ({fill: parseColor(value, fill[3])}))} />
+                  <Text style={styles.contextTitle}>{contextTitle}</Text>
+                  {ink && brush ? (
+                    <View style={styles.wrappingGroup}>
+                      {brush.family !== 6 && (
+                        <Field label="压力来源">
+                          {DEMO_PRESSURE_SOURCES.map(source => (
+                            <DemoButton key={source.id} label={source.label} active={brush.pressureSource === source.id} disabled={!ready}
+                              onPress={() => changeBrush(() => ({pressureSource: source.id}))} />
+                          ))}
+                        </Field>
+                      )}
+                      <ColorField label="笔迹颜色" value={brush.color} disabled={!ready}
+                        onCommit={value => changeBrush(config => ({color: parseColor(value, config.color[3])}))} />
+                      {brushField('size')}
+                      {brushField('opacity')}
+                    </View>
+                  ) : style?.writable ? (
+                    <View style={styles.wrappingGroup}>
+                      <DemoButton label="手绘" active={style.values.enabled} onPress={() => changeAppearance({enabled: !style.values.enabled})} />
+                      <RangeField range={['程度', 0, 3, .01]} value={style.values.roughness}
+                        onCommit={roughness => changeAppearance({enabled: true, roughness})} />
+                      {fillAvailable && (
+                        <>
+                          <Field label="填充">
+                            {fillModes.map(mode => (
+                              <DemoButton key={mode.id} label={mode.label} active={style.values.fillKind === mode.id}
+                                onPress={() => changeAppearance({fillKind: mode.id})} />
+                            ))}
+                          </Field>
+                          <ColorField label="填充色" value={style.values.fill} disabled={style.values.fillKind === 'none'}
+                            onCommit={value => changeAppearance(({fill}) => ({fill: parseColor(value, fill[3])}))} />
+                        </>
+                      )}
+                      {strokeAvailable && (
+                        <>
+                          <DemoButton label="描边" active={style.values.strokeEnabled}
+                            onPress={() => changeAppearance({strokeEnabled: !style.values.strokeEnabled})} />
+                          <ColorField label="描边色" value={style.values.stroke}
+                            onCommit={value => changeAppearance(({stroke}) => ({stroke: parseColor(value, stroke[3]), strokeEnabled: true}))} />
+                        </>
+                      )}
+                    </View>
+                  ) : (
+                    <Text style={styles.hint}>{creating ? '点击按默认大小创建，拖动可自定范围' : tool === tools.hand.toolCode ? '拖动画板移动视角' : '选择工具或对象以调整参数'}</Text>
+                  )}
+
+                  {!crop && selection && !textSession && objectActions}
+                  {connectors && !textSession && (
+                    <ConnectorFields value={connectors}
+                      setRouting={routing => changeConnector(target => controller.setConnectorRouting({...target, routing}))}
+                      setArrows={(startArrow, endArrow) => changeConnector(target => controller.setConnectorDecoration({...target, startArrow, endArrow}))} />
+                  )}
+                  {!crop && !textSession && can('transform') && selection && [4, 8].includes(selection.kind) && (
+                    <DemoButton label="编辑文字" onPress={editSelectedText} />
+                  )}
+                  {ink && brush && <View style={styles.wrappingGroup}>{detailFields[brush.family].map(brushField)}</View>}
+                  {!crop && !ink && style?.writable && (
+                    <View style={styles.wrappingGroup}>
+                      {strokeAvailable && (
+                        <RangeField range={['线宽', .1, 1024, .5]} value={style.values.strokeWidth}
+                          onCommit={strokeWidth => changeAppearance({strokeWidth, strokeEnabled: true})} />
+                      )}
+                      <RangeField range={['透明度', 0, 1, .05]} value={style.values.opacity}
+                        onCommit={opacity => changeAppearance({opacity})} />
+                      {(creating ? state.shape !== 1 && state.shape !== 5 : style.radiusEligible.length > 0) && (
+                        <RangeField range={['圆角', 0, Math.max(128, style.values.cornerRadius), .5]} value={style.values.cornerRadius}
+                          onCommit={cornerRadius => changeAppearance({cornerRadius})} />
+                      )}
+                    </View>
+                  )}
                 </>
               )}
-              {strokeAvailable && (
-                <>
-                  <DemoButton label="描边" active={style.values.strokeEnabled}
-                    onPress={() => changeAppearance({strokeEnabled: !style.values.strokeEnabled})} />
-                  <ColorField label="描边色" value={style.values.stroke}
-                    onCommit={value => changeAppearance(({stroke}) => ({stroke: parseColor(value, stroke[3]), strokeEnabled: true}))} />
-                </>
-              )}
-            </View>
-          ) : (
-            <Text style={styles.hint}>{creating ? '点击按默认大小创建，拖动可自定范围' : tool === tools.hand.toolCode ? '拖动画板移动视角' : '选择工具或对象以调整参数'}</Text>
-          )}
-        </ToolbarRow>
-        <ToolbarRow label="属性" compact={compact} properties last>
-          {!crop && selection && !textSession && objectActions}
-          {connectors && !textSession && (
-            <ConnectorFields value={connectors}
-              setRouting={routing => changeConnector(target => controller.setConnectorRouting({...target, routing}))}
-              setArrows={(startArrow, endArrow) => changeConnector(target => controller.setConnectorDecoration({...target, startArrow, endArrow}))} />
-          )}
-          {!crop && !textSession && can('transform') && selection && [4, 8].includes(selection.kind) && (
-            <DemoButton label="编辑文字" onPress={editSelectedText} />
-          )}
-          {ink && brush && <View style={styles.group}>{detailFields[brush.family].map(brushField)}</View>}
-          {!crop && !ink && style?.writable && (
-            <View style={styles.group}>
-              {strokeAvailable && (
-                <RangeField range={['线宽', .1, 1024, .5]} value={style.values.strokeWidth}
-                  onCommit={strokeWidth => changeAppearance({strokeWidth, strokeEnabled: true})} />
-              )}
-              <RangeField range={['透明度', 0, 1, .05]} value={style.values.opacity}
-                onCommit={opacity => changeAppearance({opacity})} />
-              {(creating ? state.shape !== 1 && state.shape !== 5 : style.radiusEligible.length > 0) && (
-                <RangeField range={['圆角', 0, Math.max(128, style.values.cornerRadius), .5]} value={style.values.cornerRadius}
-                  onCommit={cornerRadius => changeAppearance({cornerRadius})} />
-              )}
-            </View>
-          )}
-        </ToolbarRow>
-      </View>}
-      <Status text={status} error={error} compact={compact} />
+            </ScrollView>
+          </View>
+        </View>
+      )}
+      <View pointerEvents="none" style={styles.statusPosition}>
+        <Status text={status} error={error} compact={compact} />
+      </View>
       {background && (
         <BackgroundDialog value={background} onCancel={() => setBackground(undefined)}
           onApply={async value => {
@@ -1388,36 +1414,26 @@ function Status({text, error, compact}: {text: string; error: string; compact?: 
 
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: '#fff'},
-  workspace: {flex: 1, minHeight: 0, marginVertical: 8},
+  workspace: {flex: 1, minHeight: 0},
   canvas: {flex: 1},
   panel: {
     flexShrink: 0, marginHorizontal: 16, borderWidth: 1, borderColor: '#d7dee8',
     borderRadius: 12, backgroundColor: '#fff', overflow: 'hidden',
     boxShadow: '0px 5px 24px rgba(23, 44, 76, 0.10)',
   },
-  compactPanel: {marginHorizontal: 8},
-  tools: {marginTop: 12},
-  row: {
-    flexDirection: 'row', alignItems: 'center', flexShrink: 0,
-    paddingHorizontal: ui(16), borderBottomWidth: 1, borderColor: '#edf0f5',
-  },
-  compactRow: {paddingHorizontal: 8},
-  lastRow: {borderBottomWidth: 0, backgroundColor: '#f8fafc'},
-  rowLabel: {width: ui(44), flexShrink: 0, color: '#7b8798', fontSize: ui(12)},
-  compactLabel: {width: ui(34)},
-  rowScroll: {flex: 1, minWidth: 0, alignSelf: 'stretch'},
-  rowContent: {alignItems: 'center', gap: 16, paddingHorizontal: 2},
-  compactContent: {gap: 10},
+  dockFrame: {position: 'absolute', left: 8, right: 8, alignItems: 'center'},
+  primaryFrame: {top: dockTop, zIndex: 6},
+  primaryDock: {height: dockHeight, maxWidth: '100%', marginHorizontal: 0},
+  dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
+  panelFrame: {top: panelTop, zIndex: 5},
+  dockPanel: {width: '100%', maxWidth: ui(520), marginHorizontal: 0},
+  dockPanelContent: {padding: 10, gap: 8},
   group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},
   wrappingGroup: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ui(6)},
   shapeToolbar: {
     position: 'absolute', zIndex: 2, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: 6,
     borderWidth: 1, borderColor: '#d7dee8', borderRadius: 10, backgroundColor: '#fff',
     boxShadow: '0px 3px 14px rgba(23, 44, 76, 0.17)',
-  },
-  dividedGroup: {
-    flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6),
-    paddingLeft: 16, borderLeftWidth: 1, borderColor: '#e1e6ee',
   },
   button: {
     minHeight: ui(32), paddingHorizontal: ui(10), paddingVertical: ui(5), justifyContent: 'center',
@@ -1444,6 +1460,7 @@ const styles = StyleSheet.create({
   rangeTrack: {height: 4, borderRadius: 2, backgroundColor: '#dce4ef'},
   rangeFill: {height: 4, borderRadius: 2, backgroundColor: '#3978cf'},
   rangeThumb: {position: 'absolute', top: 2 - ui(6), width: ui(12), height: ui(12), borderRadius: ui(6), backgroundColor: '#3978cf'},
+  statusPosition: {position: 'absolute', zIndex: 3, left: 0, bottom: 0, maxWidth: '100%'},
   status: {
     height: ui(28), alignSelf: 'flex-start', flexShrink: 0, marginHorizontal: 16,
     marginTop: 8, marginBottom: 8, paddingHorizontal: 12, justifyContent: 'center',

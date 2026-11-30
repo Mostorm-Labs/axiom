@@ -46,8 +46,15 @@ try {
   }
 
   async function exportPicture() {
+    await showBoardMenu();
     await board.locator('#export-open').click();
     return download('#export-image', board);
+  }
+  async function showBoardMenu(container = board) {
+    if (!await container.locator('#board-tools').isVisible()) await container.locator('#board-toggle').click();
+  }
+  async function showParameters() {
+    if (!await board.locator('#properties').isVisible()) await board.locator('#parameters-toggle').click();
   }
 
   async function contents(bytes) {
@@ -81,13 +88,20 @@ try {
   await page.goto(url);
   await awaitLimits('缓存 256 MiB · 共享上限 512 MiB · 单项 64 MiB');
   await waitForObjects(0);
-  const {x, y} = await board.locator('#canvas').boundingBox();
+  const canvas = board.locator('#canvas');
+  const geometry = await canvas.boundingBox();
+  const {x, y} = geometry;
+  assert.equal(await page.locator('#cache-profile').isVisible(),false);
+  await page.locator('#debug-toggle').click();
+  assert(await page.locator('#cache-profile').isVisible());
+  assert.deepEqual(await canvas.boundingBox(),geometry);
 
   const tailLength = board.locator('#ink-laserTailLength');
   const lifetime = board.locator('#ink-laserFadeMs');
   assert(!await tailLength.isVisible() && !await lifetime.isVisible(), 'laser controls only belong to the laser brush');
   await board.locator('[data-tool="tool:0"]').click();
   await board.locator('[data-brush="laser-transient"]').click();
+  await showParameters();
   await tailLength.waitFor({timeout: 3000});
   await lifetime.waitFor({timeout: 3000});
   assert.equal(await tailLength.inputValue(), '300');
@@ -103,20 +117,24 @@ try {
   await drawLaser(320);
   assert(await hasLaserAt(x + 632, y + 320), 'short tail must still draw near its tip');
   assert(!await hasLaserAt(x + 440, y + 320), 'short tail must drop the older part of the stroke');
+  await showParameters();
   await tailLength.fill('600');
   await drawLaser(385);
   assert(await hasLaserAt(x + 440, y + 385), 'long tail must keep more of the stroke visible');
 
+  await showParameters();
   await lifetime.fill('100');
   await drawLaser(450);
   await page.waitForTimeout(250);
   assert(!await hasLaserAt(x + 632, y + 450), 'short lifetime must fade the trail');
+  await showParameters();
   await lifetime.fill('1200');
   await drawLaser(515);
   await page.waitForTimeout(250);
   assert(await hasLaserAt(x + 632, y + 515), 'long lifetime must retain the trail for the same pause');
 
   // Send three sparse confirmed observations, leaving the turn to the renderer.
+  await showParameters();
   await board.locator('#ink-size').fill('9');
   await lifetime.fill('3000');
   await page.mouse.move(x + 840, y + 330);
@@ -129,7 +147,9 @@ try {
   assert(await hasLaserAt(x + 1030, y + 520), 'the laser tip must reach the last pointer sample');
 
   await waitForObjects(0);
+  await showBoardMenu();
   assert(await board.locator('#undo').isDisabled(), 'laser tuning and drawing must not create undo entries');
+  await board.locator('[data-tool="tool:0"]').click();
   await board.locator('[data-brush="round-handdrawn"]').click();
   await tailLength.waitFor({state: 'hidden'});
   await lifetime.waitFor({state: 'hidden'});
@@ -184,6 +204,7 @@ try {
   await board.locator('#file').setInputFiles({name: 'fixture.png', mimeType: 'image/png', buffer: png});
   await waitForObjects(4);
 
+  await showBoardMenu();
   await board.locator('#background-open').click();
   await board.locator('#background-mode').selectOption('notebook');
   assert.equal(await board.locator('#background-color').inputValue(), '#fffefd');
@@ -219,11 +240,13 @@ try {
   await fresh.goto(url);
   const newBoard = fresh.frameLocator('#debug-board iframe:not([data-loading])');
   await newBoard.locator('#status').filter({hasText: /^0 objects/}).waitFor();
+  await fresh.locator('#debug-toggle').click();
   await fresh.locator('#debug-file').setInputFiles({
     name: 'shared.axiom-debug', mimeType: 'application/octet-stream', buffer: boardBytes,
   });
   await fresh.locator('#diagnostic-status').filter({hasText: '画板已从诊断文件恢复'}).waitFor({timeout: 45000});
   await newBoard.locator('#status').filter({hasText: /^4 objects/}).waitFor();
+  await showBoardMenu(newBoard);
   await newBoard.locator('#background-open').click();
   assert.equal(await newBoard.locator('#background-mode').inputValue(), 'parchment');
   assert.equal(await newBoard.locator('#background-color').inputValue(), '#f3dfb5');
@@ -247,7 +270,7 @@ try {
     imageExportSha256: picture, sameSnapshotAndResourcesAcrossPresets: true,
     imageExportMatchesAfterRestore: true, secondBrowserContextAtDifferentDpr: true,
     corruptResourcePreservedOpenBoard: true, creationAlignmentGuideVisible: true,
-    laserTrailLengthAndLifetimeTuned: true, sparseLaserTurnRounded: true,
+    laserTrailLengthAndLifetimeTuned: true, sparseLaserTurnRounded: true, diagnosticPanelKeepsCanvasSize: true,
     paperBackgroundRestored: true};
   await fs.writeFile(path.join(output, 'browser.json'), JSON.stringify(observation, null, 2) + '\n');
   console.log(JSON.stringify(observation, null, 2));

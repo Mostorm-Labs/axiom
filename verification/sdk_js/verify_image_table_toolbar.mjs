@@ -31,7 +31,10 @@ try {
     ctx.fillStyle = '#f38770'; ctx.fillRect(120,0,120,160);
     return canvas.toDataURL().split(',')[1];
   }));
-  await control('file').setInputFiles({name:'first.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});
+  await click('insert-toggle');
+  const importing = page.waitForEvent('filechooser',{timeout:5000});
+  await click('image-import');
+  await (await importing).setFiles({name:'first.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});
   await bar('图片工具栏').waitFor({timeout:5000});
   assert(await bar('图片工具栏').getByRole('button',{name:'替换图片'}).isVisible());
   const original = await page.evaluate(() => sdk.readSelectedImage());
@@ -82,6 +85,7 @@ try {
   await assert.rejects(page.evaluate(({expected,image}) => sdk.replaceImage(Uint8Array.from(atob(image),c=>c.charCodeAt(0)),'image/png',expected),
     {expected,image}),/STALE_SELECTION/);
 
+  await click('insert-toggle');
   await click('table-open');
   await page.mouse.click(185,335);
   await bar('表格工具栏').waitFor({timeout:5000});
@@ -112,6 +116,7 @@ try {
   await click('shape-more-toggle');
   await click('table-clear-content');
   await wait(() => sdk.table.read().cells.every(cell => !cell.text));
+  await click('board-toggle');
   await click('undo');
   await wait(() => sdk.table.read().cells[0].text === '单元格文字' && sdk.table.read().cells[0].format.fontSize === 24);
   await page.evaluate(() => sdk.lockSelection(true));
