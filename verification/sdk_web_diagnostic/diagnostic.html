@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Axiom Debug Demo</title>
+<title>Axiom Web Demo</title>
 <style>
   :root { font: 14px/1.4 system-ui, sans-serif; color: #20283b; background: #fff; }
   body { margin: 0; }
@@ -12,14 +12,16 @@
   button:disabled, select:disabled { opacity: .55; }
   label { display: flex; align-items: center; gap: 7px; }
   [hidden] { display: none !important; }
-  #debug-toggle { position: fixed; z-index: 1; right: 12px; bottom: 8px; }
   #diagnostic-tools {
-    position: fixed; z-index: 1; right: 12px; bottom: 48px; box-sizing: border-box;
-    width: min(400px, calc(100% - 24px)); max-height: calc(100dvh - 64px); overflow: auto;
-    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px;
+    box-sizing: border-box; color: inherit; width: min(410px, calc(100% - 24px));
+    max-height: calc(100dvh - 32px); overflow: auto; padding: 18px;
     border: 1px solid #d7deea; border-radius: 12px; background: #fff; box-shadow: 0 5px 24px #172c4c1a;
   }
-  #diagnostic-tools output { flex-basis: 100%; }
+  #diagnostic-tools::backdrop { background: #15243a35; }
+  #diagnostic-title { font-size: 17px; margin: 0 0 12px; }
+  .diagnostic-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .diagnostic-footer { display: flex; justify-content: flex-end; margin-top: 12px; }
+  #diagnostic-tools output { display: block; }
   #limits { color: #4a576e; }
   #diagnostic-status { color: #52637c; }
   #diagnostic-status[data-error="true"] { color: #a92518; }
@@ -30,22 +32,27 @@
 </style>
 </head>
 <body>
-<button id="debug-toggle" type="button" aria-controls="diagnostic-tools" aria-expanded="false">诊断</button>
-<aside id="diagnostic-tools" aria-label="画板诊断" hidden>
-  <button id="debug-export" type="button" disabled>导出诊断文件</button>
-  <button id="debug-import" type="button" disabled>导入诊断文件</button>
-  <input id="debug-file" type="file" accept=".axiom-debug" hidden>
-  <label>缓存档位
-    <select id="cache-profile" disabled>
-      <option value="low">低</option>
-      <option value="medium">中</option>
-      <option value="high" selected>高</option>
-    </select>
-  </label>
-  <button id="apply-cache" type="button" title="用当前画板打开新实例，撤销历史重新开始" disabled>应用并重开</button>
+<dialog id="diagnostic-tools" aria-labelledby="diagnostic-title">
+  <h1 id="diagnostic-title">画板诊断</h1>
+  <div class="diagnostic-row">
+    <button id="debug-export" type="button" disabled>导出诊断文件</button>
+    <button id="debug-import" type="button" disabled>导入诊断文件</button>
+    <input id="debug-file" type="file" accept=".axiom-debug" hidden>
+  </div>
+  <div class="diagnostic-row">
+    <label>缓存档位
+      <select id="cache-profile" disabled>
+        <option value="low">低</option>
+        <option value="medium">中</option>
+        <option value="high" selected>高</option>
+      </select>
+    </label>
+    <button id="apply-cache" type="button" title="用当前画板打开新实例，撤销历史重新开始" disabled>应用并重开</button>
+  </div>
   <output id="limits"></output>
   <output id="diagnostic-status" role="status">正在载入画板…</output>
-</aside>
+  <div class="diagnostic-footer"><button id="diagnostic-close" type="button">关闭</button></div>
+</dialog>
 <main id="debug-board"></main>
 <script type="module" src="./diagnostics/panel.mjs"></script>
 </body>

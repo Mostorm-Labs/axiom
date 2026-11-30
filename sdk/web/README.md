@@ -286,10 +286,13 @@ rectangles, and content references alongside your document ID when persisting.
 Canvas erasers affect canvas objects only. Canvas History, Snapshots, Operation
 packets, fitting, and image export use the canvas document.
 
-In the Demo's 画板 toolbar, use `插入 YouTube` or `添加评论标记`. The `移动`
-handle repositions the video, and the lower-right handle resizes it. Use
-`缩小` or `放大` to zoom the canvas with its anchors. Turn off `视频交互` to
-pass gestures and eraser input through the video to the canvas.
+In the Demo's 插入 menu, use `插入 YouTube` or `添加评论标记`. Click the canvas
+to place the comment marker, then drag it from anywhere on the marker. Drag
+the video from anywhere on its surface and resize it with the lower-right
+handle or the toolbar's − and + buttons. The video toolbar offers `更换链接`
+and `操作视频` to access playback controls. Choose `移动视频` to resume dragging,
+or `穿透视频` in the 插入 menu to send gestures through to the canvas. Zoom the
+whole canvas and its anchors using `缩小` and `放大` in the 画板 menu.
 
 | Area | Public methods |
 |---|---|

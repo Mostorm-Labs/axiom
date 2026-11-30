@@ -33,6 +33,7 @@ try {
   }
 
   async function changeProfile(value, expected) {
+    await showDiagnostics();
     await page.locator('#cache-profile').selectOption(value);
     await page.locator('#apply-cache').click();
     await awaitLimits(expected);
@@ -46,12 +47,26 @@ try {
   }
 
   async function exportPicture() {
+    await closeDiagnostics();
     await showBoardMenu();
     await board.locator('#export-open').click();
     return download('#export-image', board);
   }
   async function showBoardMenu(container = board) {
     if (!await container.locator('#board-tools').isVisible()) await container.locator('#board-toggle').click();
+  }
+  async function showDiagnostics(host = page, container = board) {
+    if (await host.locator('#diagnostic-tools').isVisible()) return;
+    await showBoardMenu(container);
+    await container.locator('#diagnostic-open').click({timeout:5000});
+    await host.locator('#diagnostic-tools[open]').waitFor();
+  }
+  async function closeDiagnostics(host = page) {
+    if (await host.locator('#diagnostic-tools').isVisible()) await host.locator('#diagnostic-close').click();
+  }
+  async function downloadBoard() {
+    await showDiagnostics();
+    return download('#debug-export');
   }
   async function showParameters() {
     if (!await board.locator('#properties').isVisible()) await board.locator('#parameters-toggle').click();
@@ -92,9 +107,10 @@ try {
   const geometry = await canvas.boundingBox();
   const {x, y} = geometry;
   assert.equal(await page.locator('#cache-profile').isVisible(),false);
-  await page.locator('#debug-toggle').click();
+  await showDiagnostics();
   assert(await page.locator('#cache-profile').isVisible());
   assert.deepEqual(await canvas.boundingBox(),geometry);
+  await closeDiagnostics();
 
   const tailLength = board.locator('#ink-laserTailLength');
   const lifetime = board.locator('#ink-laserFadeMs');
@@ -219,7 +235,7 @@ try {
   await page.mouse.wheel(65, -35);
 
   const picture = hash(await exportPicture());
-  const boardBytes = await download('#debug-export');
+  const boardBytes = await downloadBoard();
   await fs.mkdir(output, {recursive: true});
   await fs.writeFile(path.join(output, 'shared.axiom-debug'), boardBytes);
   const original = await contents(boardBytes);
@@ -228,10 +244,10 @@ try {
   assert.deepEqual(original.camera, {scale: 1, x: -65, y: 35});
 
   await changeProfile('low', '缓存 32 MiB · 共享上限 96 MiB · 单项 8 MiB');
-  assert.deepEqual(await contents(await download('#debug-export')), original);
+  assert.deepEqual(await contents(await downloadBoard()), original);
   assert.equal(hash(await exportPicture()), picture);
   await changeProfile('medium', '缓存 128 MiB · 共享上限 256 MiB · 单项 32 MiB');
-  assert.deepEqual(await contents(await download('#debug-export')), original);
+  assert.deepEqual(await contents(await downloadBoard()), original);
   assert.equal(hash(await exportPicture()), picture);
 
   const fresh = await browser.newPage({viewport: {width: 1150, height: 790}, acceptDownloads: true,
@@ -240,29 +256,32 @@ try {
   await fresh.goto(url);
   const newBoard = fresh.frameLocator('#debug-board iframe:not([data-loading])');
   await newBoard.locator('#status').filter({hasText: /^0 objects/}).waitFor();
-  await fresh.locator('#debug-toggle').click();
+  await showDiagnostics(fresh,newBoard);
   await fresh.locator('#debug-file').setInputFiles({
     name: 'shared.axiom-debug', mimeType: 'application/octet-stream', buffer: boardBytes,
   });
   await fresh.locator('#diagnostic-status').filter({hasText: '画板已从诊断文件恢复'}).waitFor({timeout: 45000});
   await newBoard.locator('#status').filter({hasText: /^4 objects/}).waitFor();
+  await closeDiagnostics(fresh);
   await showBoardMenu(newBoard);
   await newBoard.locator('#background-open').click();
   assert.equal(await newBoard.locator('#background-mode').inputValue(), 'parchment');
   assert.equal(await newBoard.locator('#background-color').inputValue(), '#f3dfb5');
   await newBoard.locator('#background-cancel').click();
+  await showDiagnostics(fresh,newBoard);
   const freshExport = fresh.waitForEvent('download');
   await fresh.locator('#debug-export').click();
   assert.deepEqual(await contents(await fs.readFile(await (await freshExport).path())), original);
 
   const corrupt = Buffer.from(boardBytes);
   corrupt[corrupt.length - 1] ^= 0xff;
+  await showDiagnostics();
   await page.locator('#debug-file').setInputFiles({
     name: 'damaged.axiom-debug', mimeType: 'application/octet-stream', buffer: corrupt,
   });
   await page.locator('#diagnostic-status[data-error="true"]').waitFor({timeout: 45000});
   await waitForObjects(4);
-  assert.deepEqual(await contents(await download('#debug-export')), original);
+  assert.deepEqual(await contents(await downloadBoard()), original);
   assert.deepEqual(errors, []);
 
   const observation = {url, chrome: browser.version(), fileBytes: boardBytes.byteLength,

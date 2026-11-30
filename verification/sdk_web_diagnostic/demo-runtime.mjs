@@ -28,6 +28,11 @@ export async function createRuntime(options) {
       await restoreBoardView(runtime, board.header);
     }
     options.mount.setAttribute('data-axiom-diagnostics', '');
+    const entry = document.getElementById('diagnostic-open');
+    if (request?.showTools && entry) {
+      entry.hidden = false;
+      entry.onclick = request.showTools;
+    }
     request?.ready(Object.freeze({
       limits: readCacheLimits(options.mount),
       capture: () => captureBoardFile(runtime, profile),

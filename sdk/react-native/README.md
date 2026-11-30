@@ -96,10 +96,33 @@ On Apple Silicon simulator builds, request `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`;
 the development XCFramework does not contain an x86_64 simulator slice. Set both
 Podfile and the application target to iOS 17 or newer.
 
+## Shared Demo
+
+All four RN hosts can use the same `App.tsx`.
+
+```tsx
+export {default} from '@mostorm/axiom-react-native/demo';
+```
+
+Use the named `AxiomDemo` component from the same entry point to put the Demo
+controls around an existing `NativeController`. Pass the controller,
+`error`, and `setError` from the host. Mount one canvas per controller and let
+the host own the controller's lifetime.
+
+The Demo accepts optional `files` callbacks. `pickImage()` returns image bytes
+and the PNG, JPEG, or WebP MIME type, or `null` on cancellation.
+`shareImage(filename, bytes)` saves or shares an image with the platform's
+file UI. The iOS Demo module supplies both callbacks. The Windows sample
+supplies the image picker. Other RN hosts can provide their own callbacks.
+The relevant buttons are enabled when the host provides the capability.
+
+Windows keeps the primary and selection controls in fixed bands around its
+native canvas window. The shared menus open in RN Windows dialogs.
+
 ## Running the iPad Demo
 
 Use an external React Native 0.83.10 iOS consumer with a UIKit scene and matching
-staged common and iOS packages. Copy `example.tsx` to the consumer's `App.tsx`.
+staged common and iOS packages. Use the shared Demo entry in the consumer's `App.tsx`.
 Add `demo/ios/AxiomDemoFiles.mm` to the application target's Compile Sources.
 This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
 sheet for exported images. Its import picker accepts files up to 32 MB.

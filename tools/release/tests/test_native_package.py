@@ -63,6 +63,9 @@ class NativePackageTest(unittest.TestCase):
             self.assertFalse(metadata.get('private',False))
             self.assertTrue((package/'api/axiom.mjs').is_file())
             self.assertTrue((package/'src/controller.ts').is_file())
+            demo = metadata['exports']['./demo']
+            self.assertEqual(demo['react-native'], './example.tsx')
+            self.assertTrue((package/demo['default']).is_file())
             self.assertFalse((package/'native').exists())
             self.assertFalse((package/'windows').exists())
 
@@ -145,7 +148,7 @@ class NativePackageTest(unittest.TestCase):
             self.assertNotIn('../../api/', source)
             metadata = json.loads((package / 'package.json').read_text())
             self.assertEqual(metadata['version']+'.'+str(metadata['buildNumber']), result['sdk_version'])
-            self.assertEqual(set(metadata['exports']), {'.'})
+            self.assertEqual(set(metadata['exports']), {'.','./demo'})
             self.assertTrue(metadata['private'])
             self.assertFalse(list(package.rglob('*.a')))
             self.assertFalse((package / 'native/android/include/session.hpp').exists())

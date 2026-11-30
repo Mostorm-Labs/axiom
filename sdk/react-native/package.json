@@ -15,6 +15,11 @@
       "types": "./src/index.ts",
       "react-native": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./demo": {
+      "types": "./example.tsx",
+      "react-native": "./example.tsx",
+      "default": "./example.tsx"
     }
   },
   "peerDependencies": {

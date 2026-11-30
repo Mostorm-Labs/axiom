@@ -19,7 +19,12 @@ until the release evidence contract is complete.
 
 For the local Windows demo, generate the RNW `cpp-app` host with name and
 namespace `AxiomRNPhysical`. Use [the demo entry point](../demo/windows/AxiomRNPhysical.cpp)
-in its native project and [the shared demo](../example.tsx) as its `App.tsx`.
+in its native project and re-export the shared Demo in `App.tsx`.
+
+```tsx
+export {default} from '@mostorm/axiom-react-native/demo';
+```
+
 The demo opens maximized with its native title bar hidden. Press Alt+F4 to
 close it. The host registers the demo's file picker for PNG, JPEG, and WebP files
 up to 16 MiB.

@@ -146,8 +146,6 @@ def _stage_react_native(repo, installs, output, revision):
     render_sdk_files(repo, output, build['buildNumber'], api_only=True)
     package.update({'main': './src/index.ts', 'types': './src/index.ts',
                     'react-native': './src/index.ts',
-                    'exports': {'.': {'types': './src/index.ts', 'react-native': './src/index.ts',
-                                      'default': './src/index.ts'}},
                     'files': ['src/**', 'api/**', 'apple/**', 'android/**', 'windows/**',
                               'native/**', '*.podspec', 'react-native.config.cjs', 'README.md', 'example.tsx', 'manifest.json']})
     # Kept only for existing development fixtures. The publishable path is the

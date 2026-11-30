@@ -4,7 +4,8 @@
 `-DAXIOM_BUILD_WEB_DIAGNOSTIC_DEMO=ON`。构建 `axiom_js_runtime` 后，
 可用 `verification/sdk_web_external/consumer/serve.py` 加载
 `<build>/diagnostic-web`，按 AGENTS.md 的局域网 HTTPS 方式打开
-`/diagnostic.html`。此构建供仓库内诊断使用。
+`/example.html`，在 **画板 → 诊断** 使用功能。`/diagnostic.html` 是同一页面的兼容入口。
+此构建供仓库内诊断使用。
 
 - **导出诊断文件**保存已提交的画板快照、清单中的图片和字体等原始资源、视口、
   画板尺寸、DPR 和构建信息。手势和文本编辑结束后即可导出。

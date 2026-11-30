@@ -1,7 +1,6 @@
 import {readBoardFile} from './board-file.mjs';
 
 const boardContainer = document.getElementById('debug-board');
-const toggle = document.getElementById('debug-toggle');
 const tools = document.getElementById('diagnostic-tools');
 const profile = document.getElementById('cache-profile');
 const applyButton = document.getElementById('apply-cache');
@@ -12,16 +11,10 @@ const status = document.getElementById('diagnostic-status');
 const limits = document.getElementById('limits');
 let current;
 
-function showTools(open) {
-  tools.hidden = !open;
-  toggle.setAttribute('aria-expanded',String(open));
+function showTools() {
+  if (!tools.open) tools.showModal();
 }
-toggle.onclick = () => showTools(tools.hidden);
-document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.defaultPrevented || tools.hidden) return;
-  showTools(false);
-  toggle.focus();
-});
+document.getElementById('diagnostic-close').onclick = () => tools.close();
 
 function lock(locked) {
   if (current) current.frame.inert = locked;
@@ -32,6 +25,7 @@ function lock(locked) {
 function report(message, error = false) {
   status.textContent = message;
   status.dataset.error = String(error);
+  if (error && !current) showTools();
 }
 
 async function run(message, action) {
@@ -61,10 +55,10 @@ async function openBoard(nextProfile, board) {
         callback(value);
       };
       const fail = finish(reject);
-      frame.axiomDiagnosticRequest = {profile: nextProfile, board, ready: finish(resolve), fail};
+      frame.axiomDiagnosticRequest = {profile: nextProfile, board, ready: finish(resolve), fail, showTools};
       timeout = setTimeout(() => fail(new Error('画板加载超时。')), 45000);
     });
-    frame.src = './example.html';
+    frame.src = './diagnostic-board.html';
     boardContainer.append(frame);
     diagnostics = await ready;
     if (current) {
