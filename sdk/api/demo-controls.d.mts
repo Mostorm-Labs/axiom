@@ -1,3 +1,5 @@
+import type {AppearanceAPI, Controller} from './axiom.mjs';
+
 export interface DemoBrush {
   readonly id: 'round'|'marker'|'chalk'|'crayon'|'watercolor'|'laser';
   readonly label: string;
@@ -16,3 +18,7 @@ export const DEMO_SHAPES: readonly DemoChoice[];
 export const DEMO_SELECTION_MODES: readonly DemoChoice[];
 export const DEMO_ERASER_MODES: readonly DemoChoice[];
 export function resolveDemoBrushChoices(available?: readonly {profileId:string;revision:number}[]): DemoBrush[];
+export function createDemoCreationAppearance(appearance: Pick<AppearanceAPI | Controller['appearance'], 'readDefaults' | 'setDefaults'>): {
+  select(shape?: Parameters<Controller['selectShape']>[0]): Promise<void>;
+  patch: AppearanceAPI['setDefaults'];
+};

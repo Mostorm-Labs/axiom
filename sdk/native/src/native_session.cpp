@@ -71,6 +71,15 @@ bool NativeSessions::frame(const std::string& token,std::uint64_t generation){
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);return e&&e->attached&&e->generation==generation&&Json::parse(e->session->call(R"({"command":"frame"})")).value("ok",false);
 }
+bool NativeSessions::hover(const std::string& token, std::uint64_t generation, float x, float y) {
+ if (std::this_thread::get_id() != thread_ || !std::isfinite(x) || !std::isfinite(y)) return false;
+ auto* entry = find(token);
+ if (!entry || entry->busy || !entry->attached || entry->generation != generation) return false;
+ entry->busy = true;
+ struct Reset { bool& busy; ~Reset() { busy = false; } } reset{entry->busy};
+ (void)entry->session->composition()->hoverSelectionAtViewPoint(x, y);
+ return true;
+}
 bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,
                              const interaction::ViewportNavigationSample& sample){
  if(std::this_thread::get_id()!=thread_)return false;
