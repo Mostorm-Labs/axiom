@@ -6,5 +6,11 @@ struct FadingTrailPoint final {
     double x=0,y=0;
     float width=0,opacity=0;
 };
-struct FadingTrailPreview final {std::vector<FadingTrailPoint> points;};
+struct FadingTrailPreview final {
+    std::vector<FadingTrailPoint> points;
+    double cornerReach = 0;
+};
+
+[[nodiscard]] std::vector<FadingTrailPoint> tessellateFadingTrail(
+    const FadingTrailPreview& trail, double pixelsPerUnit);
 }

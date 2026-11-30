@@ -246,15 +246,37 @@ try {
   const pressureMode=select(inkGroup,'压力来源','ink-pressure',DEMO_PRESSURE_SOURCES.map(source=>[String(source.id),source.label]));
   const inkColor=field(inkGroup,'笔迹颜色','color','ink-color');
   inkColor.onchange=()=>run(async()=>{const c=sdk.readBrushConfig();if(c)await sdk.setBrushConfig({...c,color:rgba(inkColor.value,c.color[3])});});
+  const brushRanges = [
+    ['size', '笔宽', 1, 128, 1],
+    ['opacity', '透明度', 0, 1, .05],
+    ['thinning', '粗细变化 Thinning', -1, 1, .01],
+    ['streamline', '轨迹稳定 Streamline', 0, 1, .01],
+    ['smoothing', '曲线平滑 Smoothing', 0, 1, .01],
+    ['startTaper', '起笔收尖（世界单位）', 0, 128, 1],
+    ['endTaper', '收笔收尖（世界单位）', 0, 128, 1],
+    ['markerAngle', '笔头角度', -3.14, 3.14, .05],
+    ['markerFlatness', '扁率', .05, 1, .05],
+    ['density', '粉笔覆盖率', 0, 1, .05],
+    ['textureScale', '纸纹尺度', .25, 32, .25],
+    ['deposition', '蜡笔沉积', 0, 1, .05],
+    ['wetEdge', '水彩湿边', 0, 1, .05],
+  ];
+  if ($('canvas').hasAttribute('data-axiom-diagnostics')) {
+    brushRanges.push(
+      ['laserTailLength', '拖尾长度（画板单位）', 1, 10000, 1],
+      ['laserFadeMs', '停留时长（毫秒）', 50, 10000, 1],
+    );
+  }
   const inkControls={};
-  for(const [key,label,min,max,step] of [['size','笔宽',1,128,1],['opacity','透明度',0,1,.05],['thinning','粗细变化 Thinning',-1,1,.01],['streamline','轨迹稳定 Streamline',0,1,.01],['smoothing','曲线平滑 Smoothing',0,1,.01],['startTaper','起笔收尖（世界单位）',0,128,1],['endTaper','收笔收尖（世界单位）',0,128,1],['markerAngle','笔头角度',-3.14,3.14,.05],['markerFlatness','扁率',.05,1,.05],['density','粉笔覆盖率',0,1,.05],['textureScale','纸纹尺度',.25,32,.25],['deposition','蜡笔沉积',0,1,.05],['wetEdge','水彩湿边',0,1,.05]]){
+  for (const [key, label, min, max, step] of brushRanges) {
     const control=field(inkGroup,label,'range','ink-'+key);control.min=min;control.max=max;control.step=step;inkControls[key]=control;
     const value=document.createElement('output');value.textContent=control.value;control.parentElement.append(value);
     control.oninput=()=>{value.textContent=control.value;};
     control.onchange=()=>run(async()=>{const c=sdk.readBrushConfig();if(c){await sdk.setBrushConfig({...c,[key]:Number(control.value)});syncBrush();}});
   }
+  if (inkControls.laserFadeMs) inkControls.laserFadeMs.title = '光迹从画出到完全淡出的时间';
   const vectorControls=['thinning','streamline','smoothing','startTaper','endTaper'];
-  const familyControls={1:['size','opacity',...vectorControls],2:['size','opacity','markerAngle','markerFlatness',...vectorControls],3:['size','opacity','density','textureScale','thinning','streamline','startTaper','endTaper'],4:['size','opacity','deposition','textureScale','thinning','streamline','startTaper','endTaper'],5:['size','opacity','wetEdge','textureScale','thinning','streamline','startTaper','endTaper'],6:['size','opacity']};
+  const familyControls={1:['size','opacity',...vectorControls],2:['size','opacity','markerAngle','markerFlatness',...vectorControls],3:['size','opacity','density','textureScale','thinning','streamline','startTaper','endTaper'],4:['size','opacity','deposition','textureScale','thinning','streamline','startTaper','endTaper'],5:['size','opacity','wetEdge','textureScale','thinning','streamline','startTaper','endTaper'],6:['size','opacity','laserTailLength','laserFadeMs']};
   const easingMode=select(inkGroup,'粗细响应 Easing','ink-easing',[['1','Linear'],['2','Ease in'],['3','Ease out'],['4','Smoothstep']]);
   const pressureModel=select(inkGroup,'模拟压力算法','ink-pressure-model',[['2','点间距（perfect-freehand 风格）'],['1','速度 / 时间']]);
   const startCap=field(inkGroup,'起笔圆头 Cap','checkbox','ink-start-cap');

@@ -62,11 +62,80 @@ try {
     };
   }
 
+  async function hasLaserAt(x, y) {
+    const clip = {x: Math.round(x) - 2, y: Math.round(y) - 2, width: 5, height: 5};
+    const png = await page.screenshot({clip});
+    return page.evaluate(async bytes => {
+      const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], {type: 'image/png'}));
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      image.close();
+      const {data} = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] - data[i + 1] > 40 && data[i] - data[i + 2] > 40) return true;
+      }
+      return false;
+    }, Array.from(png));
+  }
+
   await page.goto(url);
   await awaitLimits('缓存 256 MiB · 共享上限 512 MiB · 单项 64 MiB');
   await waitForObjects(0);
-  await board.locator('#shape-tool').click();
   const {x, y} = await board.locator('#canvas').boundingBox();
+
+  const tailLength = board.locator('#ink-laserTailLength');
+  const lifetime = board.locator('#ink-laserFadeMs');
+  assert(!await tailLength.isVisible() && !await lifetime.isVisible(), 'laser controls only belong to the laser brush');
+  await board.locator('[data-tool="tool:0"]').click();
+  await board.locator('[data-brush="laser-transient"]').click();
+  await tailLength.waitFor({timeout: 3000});
+  await lifetime.waitFor({timeout: 3000});
+  assert.equal(await tailLength.inputValue(), '300');
+  assert.equal(await lifetime.inputValue(), '1000');
+  const drawLaser = async row => {
+    await page.mouse.move(x + 320, y + row);
+    await page.mouse.down();
+    await page.mouse.move(x + 640, y + row, {steps: 16});
+    await page.mouse.up();
+  };
+  await lifetime.fill('3000');
+  await tailLength.fill('80');
+  await drawLaser(320);
+  assert(await hasLaserAt(x + 632, y + 320), 'short tail must still draw near its tip');
+  assert(!await hasLaserAt(x + 440, y + 320), 'short tail must drop the older part of the stroke');
+  await tailLength.fill('600');
+  await drawLaser(385);
+  assert(await hasLaserAt(x + 440, y + 385), 'long tail must keep more of the stroke visible');
+
+  await lifetime.fill('100');
+  await drawLaser(450);
+  await page.waitForTimeout(250);
+  assert(!await hasLaserAt(x + 632, y + 450), 'short lifetime must fade the trail');
+  await lifetime.fill('1200');
+  await drawLaser(515);
+  await page.waitForTimeout(250);
+  assert(await hasLaserAt(x + 632, y + 515), 'long lifetime must retain the trail for the same pause');
+
+  // Send three sparse confirmed observations, leaving the turn to the renderer.
+  await board.locator('#ink-size').fill('9');
+  await lifetime.fill('3000');
+  await page.mouse.move(x + 840, y + 330);
+  await page.mouse.down();
+  await page.mouse.move(x + 1030, y + 330);
+  await page.mouse.move(x + 1030, y + 520);
+  await page.mouse.up();
+  assert(await hasLaserAt(x + 1016, y + 344), 'sparse turn should draw through the rounded bend');
+  assert(!await hasLaserAt(x + 1030, y + 330), 'the sharp corner of the sampled polyline should be rounded away');
+  assert(await hasLaserAt(x + 1030, y + 520), 'the laser tip must reach the last pointer sample');
+
+  await waitForObjects(0);
+  assert(await board.locator('#undo').isDisabled(), 'laser tuning and drawing must not create undo entries');
+  await board.locator('[data-brush="round-handdrawn"]').click();
+  await tailLength.waitFor({state: 'hidden'});
+  await lifetime.waitFor({state: 'hidden'});
+  assert.equal(await board.locator('#status').getAttribute('data-error'), 'false');
+
+  await board.locator('#shape-tool').click();
   await page.mouse.move(x + 200, y + 250);
   await page.mouse.down();
   await page.mouse.move(x + 260, y + 302, {steps: 10});
@@ -167,7 +236,8 @@ try {
     resourceCount: original.resources.length, canonicalSha256: original.canonical,
     imageExportSha256: picture, sameSnapshotAndResourcesAcrossPresets: true,
     imageExportMatchesAfterRestore: true, secondBrowserContextAtDifferentDpr: true,
-    corruptResourcePreservedOpenBoard: true, creationAlignmentGuideVisible: true};
+    corruptResourcePreservedOpenBoard: true, creationAlignmentGuideVisible: true,
+    laserTrailLengthAndLifetimeTuned: true, sparseLaserTurnRounded: true};
   await fs.writeFile(path.join(output, 'browser.json'), JSON.stringify(observation, null, 2) + '\n');
   console.log(JSON.stringify(observation, null, 2));
 } finally {

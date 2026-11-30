@@ -7,14 +7,20 @@
 
 namespace canvas::ink {
 // One bounded temporal owner shared by laser and object-eraser presentation.
-// InkBrushConfig supplies captured paint/width/lifetime only; nothing is committed.
+// The trail captures paint, width and lifetime for its temporary presentation.
 class TransientTrails final {
 public:
     struct Point final {double x,y;std::uint64_t time;};
-    struct Trail final {foundation::InkBrushConfig config;std::deque<Point> points;bool contactActive=true;};
-    bool begin(std::uint64_t id,const foundation::InkBrushConfig& config) {
+    struct Trail final {
+        foundation::InkBrushConfig config;
+        std::deque<Point> points;
+        double cornerReach = 0;
+        bool contactActive = true;
+    };
+    bool begin(std::uint64_t id,const foundation::InkBrushConfig& config,bool roundCorners=true) {
         if(!id||trails_.contains(id)||trails_.size()>=16||!foundation::validInkBrushConfig(config)||config.family!=foundation::InkFamily::kLaser)return false;
-        trails_.emplace(id,Trail{config,{}});return true;
+        // Use the configured width so the curve stays fixed as the trail fades.
+        trails_.emplace(id,Trail{config,{},roundCorners ? config.size * 6.0 : 0.0});return true;
     }
     bool append(std::uint64_t id,double x,double y,std::uint64_t time) {
         const auto it=trails_.find(id);
@@ -48,6 +54,7 @@ public:
         const auto& t=it->second;const auto fade=std::uint64_t(t.config.laserFadeMs)*1'000'000;
         if(t.points.empty()||!fade)return out;
         const auto cutoff=time>fade?time-fade:0;
+        out.cornerReach=t.cornerReach;
         out.points.reserve(t.points.size());double distance=0;
         for(std::size_t i=t.points.size();i>0;--i){auto p=t.points[i-1];
             if(i<t.points.size())distance+=std::hypot(p.x-t.points[i].x,p.y-t.points[i].y);

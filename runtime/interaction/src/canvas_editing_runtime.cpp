@@ -3533,7 +3533,7 @@ bool CanvasEditingRuntime::eraserBegin(std::uint64_t pointerId) noexcept {
     const auto zoom=viewportController_->state().scale;
     trail.color={.45,.45,.45,1};trail.size=6.0/zoom;trail.opacity=.65;
     trail.laserFadeMs=240;trail.laserTailLength=110.0/zoom;
-    if(!transientTrails_.begin(pointerId,trail)){(void)eraserCancel(pointerId);return false;}
+    if(!transientTrails_.begin(pointerId,trail, /*roundCorners=*/false)){(void)eraserCancel(pointerId);return false;}
     objectEraseCandidates_[pointerId]={};
   }
   return true;

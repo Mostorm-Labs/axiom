@@ -18,6 +18,7 @@ add_library(canvas_runtime_ink STATIC
   src/compact_brush_session.cpp
   src/compact_brush_quality.cpp
   src/compact_contour.cpp
+  src/transient_trail_geometry.cpp
     src/brush_preview_handoff.cpp
   src/legacy_v1_readonly.cpp)
 target_sources(canvas_runtime_ink PRIVATE src/vector_stroke_reference.cpp)

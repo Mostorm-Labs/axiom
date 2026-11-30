@@ -356,11 +356,8 @@ namespace {
 // One connected mesh, including its edge fringe and end caps. Adjacent samples
 // share coverage: per-segment round caps would accumulate alpha into dark dots.
 void drawFadingTrail(SkCanvas& canvas,const ink::FadingTrailPreview& input,SkColor4f paintColor){
-    std::vector<ink::FadingTrailPoint> points;points.reserve(input.points.size());
-    for(const auto& point:input.points){
-        if(!points.empty()&&std::hypot(point.x-points.back().x,point.y-points.back().y)<1e-5)points.back()=point;
-        else points.push_back(point);
-    }
+    const float pixelsPerUnit = std::max(1e-5F, canvas.getTotalMatrix().getMaxScale());
+    const auto points = ink::tessellateFadingTrail(input, pixelsPerUnit);
     if(points.empty())return;
     const auto colorAt=[&](float opacity){auto color=paintColor;color.fA*=std::clamp(opacity,0.0F,1.0F);return color.toSkColor();};
     SkPaint paint;paint.setAntiAlias(true);paint.setColor(SK_ColorWHITE);
@@ -371,7 +368,7 @@ void drawFadingTrail(SkCanvas& canvas,const ink::FadingTrailPreview& input,SkCol
     const auto triangle=[&](Vertex a,Vertex b,Vertex c){for(const auto v:{a,b,c}){positions.push_back(v.position);colors.push_back(v.color);}};
     const auto quad=[&](Vertex a,Vertex b,Vertex c,Vertex d){triangle(a,b,c);triangle(b,d,c);};
     const auto direction=[&](std::size_t from,std::size_t to){const auto dx=float(points[to].x-points[from].x),dy=float(points[to].y-points[from].y);const auto length=std::hypot(dx,dy);return SkPoint::Make(dx/length,dy/length);};
-    const float fringe=1.0F/std::max(1e-5F,canvas.getTotalMatrix().getMaxScale());
+    const float fringe=1.0F/pixelsPerUnit;
     std::vector<std::array<Vertex,4>> sections;sections.reserve(points.size());
     for(std::size_t i=0;i<points.size();++i){
         const auto previous=direction(i?i-1:i,i?i:i+1);

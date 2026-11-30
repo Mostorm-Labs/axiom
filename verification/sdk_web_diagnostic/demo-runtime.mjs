@@ -27,6 +27,7 @@ export async function createRuntime(options) {
       await restoreBoardResources(runtime, board);
       await restoreBoardView(runtime, board.header);
     }
+    options.mount.setAttribute('data-axiom-diagnostics', '');
     request?.ready(Object.freeze({
       limits: readCacheLimits(options.mount),
       capture: () => captureBoardFile(runtime, profile),
