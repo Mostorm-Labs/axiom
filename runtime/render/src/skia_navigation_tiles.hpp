@@ -1,4 +1,5 @@
 #pragma once
+#include "canvas/foundation/document_background.hpp"
 #include "canvas/render/navigation_sources.hpp"
 #include "canvas/render/render_cache.hpp"
 #include "canvas/ink/compact_contour.hpp"
@@ -23,6 +24,7 @@
 #include <array>
 
 class SkCanvas;
+namespace canvas::render { struct FramePlan; }
 namespace canvas::render::internal {
 class ReferenceValidationCache;
 // Invocation-scoped display source, validated by the renderer against the full
@@ -47,7 +49,8 @@ class SkiaNavigationTiles final {
         const RenderCacheOptions&,std::shared_ptr<resources::ResourceBudgetManager>,bool allowPrewarm=false,
         const RetainedNavigationSource* retained=nullptr, SkiaTextResources* textResources=nullptr,
         ImageResourceResolver* images=nullptr,
-        const std::function<void(SkCanvas&)>& drawOverlay={},std::shared_ptr<SourceRetentionPool> sourcePool={},std::shared_ptr<GpuResourceRetirement> retirements={},std::shared_ptr<PreparedGeometryCache> prepared={},std::uint32_t background=0xffffffffU,std::shared_ptr<ReferenceValidationCache> validation={},bool opaquePlainBackground=false,std::shared_ptr<SkiaInkLayers> sharedBodies={},const NavigationBackgroundQuery& backgroundOnly={},std::shared_ptr<EraseMaskPathCache> masks={});
+        const std::function<void(SkCanvas&)>& drawOverlay={},std::shared_ptr<SourceRetentionPool> sourcePool={},std::shared_ptr<GpuResourceRetirement> retirements={},std::shared_ptr<PreparedGeometryCache> prepared={},std::uint32_t background=0xffffffffU,std::shared_ptr<ReferenceValidationCache> validation={},bool opaqueBackground=false,std::shared_ptr<SkiaInkLayers> sharedBodies={},const NavigationBackgroundQuery& backgroundOnly={},std::shared_ptr<EraseMaskPathCache> masks={},
+        const FramePlan* patternedBackdrop=nullptr);
  private:
     using ValidRegions=NavigationRegions;
     struct Sources {
@@ -70,7 +73,7 @@ class SkiaNavigationTiles final {
         std::uint64_t used=0,checkedScene=0;
         resources::ResourceLease lease;
         ValidRegions valid;
-        bool plainBackground=false;
+        bool backgroundOnly=false;
     };
     struct Job {
         TileKey key;
@@ -115,6 +118,7 @@ class SkiaNavigationTiles final {
     CanonicalViewportTransform camera_{};
     std::uint64_t scene_=0;
     std::uint32_t background_=0xffffffffU;
+    std::optional<foundation::DocumentBackground> backgroundPattern_;
     bool dirty_=true;
     std::uint64_t lastDisplayPresentCount_=0;
     // Private bounded scheduling state; no per-camera task queue.
@@ -144,10 +148,10 @@ class SkiaNavigationTiles final {
     std::optional<int> level_;
     std::size_t warmed_=0;
     std::shared_ptr<GpuResourceRetirement> gpuRetirements_;
-    struct Patch {TileKey source;foundation::WorldRect area;double density=0;const RetainedNavigationSource* retained=nullptr;bool plainBackground=false;};
+    struct Patch {TileKey source;foundation::WorldRect area;double density=0;const RetainedNavigationSource* retained=nullptr;bool backgroundOnly=false;};
     bool coverage(const foundation::WorldRect&,std::uint64_t scene,std::vector<Patch>&,
         const RetainedNavigationSource*,std::vector<foundation::WorldRect>* missing=nullptr);
-    void compose(SkCanvas&,std::span<const Patch>,const CanonicalViewportTransform&,const FrameState&);
+    void compose(SkCanvas&,std::span<const Patch>,const CanonicalViewportTransform&,const FrameState&,const FramePlan* patternedBackdrop);
     void cancel();
     void cancelJob(std::unique_ptr<Job>&);
 };

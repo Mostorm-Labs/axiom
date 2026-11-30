@@ -48,7 +48,18 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <type_traits>
 
 namespace canvas::render {
-namespace {bool feedbackBare(const EditingOverlay*);}
+namespace {
+bool feedbackBare(const EditingOverlay*);
+
+SkColor backgroundColor(const foundation::DocumentBackground& background) noexcept {
+    const auto& c = background.color;
+    return SkColor4f{c[0], c[1], c[2], c[3]}.toSkColor();
+}
+
+bool hasBackgroundPattern(const foundation::DocumentBackground& background) noexcept {
+    return background.mode != foundation::BackgroundMode::kPlain && background.patternColor[3] != 0;
+}
+}
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
 namespace {
 struct PostworkerRenderObservation final {
@@ -155,7 +166,7 @@ struct SkiaRenderer::NavigationCache final {
     WorldToViewAffine transform;
     resources::ResourceLease lease;
     std::shared_ptr<const internal::PreparedFrameImage> prepared;
-    SkColor background=SK_ColorWHITE;
+    foundation::DocumentBackground background{};
     std::shared_ptr<const internal::NavigationSourceSnapshot> sources;
     internal::NavigationRegions valid;
     std::uint64_t proofSemantic=0,proofScene=0,resource=0;
@@ -741,8 +752,10 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
         AXIOM_FRAME_TIMING_SCOPE(snapshotTiming,navigation_snapshot);
         try {
             const auto bytes=std::uint64_t(metrics.physicalWidth)*metrics.physicalHeight*4;
+            const bool fullViewport = plan.referenceDrawList.viewportClip ==
+                foundation::WorldRect{0,0,metrics.logicalWidth,metrics.logicalHeight};
             if(cachedGpuSafe && resourceBudget_ && renderCacheOptions_.enabled && (!selectionOverlay || (!selectionOverlay->creationPreview() && !selectionOverlay->textCaret)) &&
-               plan.background.mode==foundation::BackgroundMode::kPlain && !plan.transparentBackground){
+               !plan.transparentBackground && (!hasBackgroundPattern(plan.background) || fullViewport)){
                 const auto previous=navigationCache_;
                 navigationCache_.reset();
                 const auto shared=(preparation&&cache)?cache->completedFrame():nullptr;
@@ -757,12 +770,11 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                     candidate->provider=&provider;candidate->image=shared?shared->image:acquired.frame.surface->makeImageSnapshot();
                     candidate->frame=std::make_unique<FrameState>(plan.frame);
                     candidate->transform=plan.referenceDrawList.worldToView;
-                    const auto& color=plan.background.color;
-                    candidate->background=SkColor4f{color[0],color[1],color[2],color[3]}.toSkColor();
+                    candidate->background=plan.background;
                     candidate->valid.reset(candidate->worldBounds());
                     candidate->proofSemantic=plan.frame.sceneGeneration.value();candidate->proofScene=plan.frame.sceneReadToken.value();
                     candidate->resource=resourceEpoch_;candidate->isolate=plan.isolateEraseMasks;
-                    if(SkColorGetA(candidate->background)==255&&plan.referenceDrawList.viewportClip==foundation::WorldRect{0,0,metrics.logicalWidth,metrics.logicalHeight})
+                    if(fullViewport)
                         candidate->sources=internal::NavigationSourceSnapshot::capture(plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_);
                     // Keep one previous qualified plane for a resumed gesture.
                     // A narrow sharp zoom-in must not erase all wider coverage.
@@ -820,7 +832,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,current.viewId.value(),current.sceneGeneration.value(),current.sceneReadToken.value(),current.surfaceGeneration.value(),current.metricsGeneration.value(),resourceEpoch_,g5::bits(camera.scale),g5::bits(camera.translationX),g5::bits(camera.translationY));
 
     const auto cache=navigationCache_;
-    if(!cache || !cache->image || cache->provider!=&provider || !cache->frame ||
+    if(!cache || !cache->image || cache->provider!=&provider || !cache->frame || hasBackgroundPattern(cache->background) ||
        cache->frame->viewId!=current.viewId || cache->frame->sceneGeneration!=current.sceneGeneration ||
        cache->frame->sceneReadToken!=current.sceneReadToken || cache->frame->metrics!=current.metrics ||
        cache->frame->metricsGeneration!=current.metricsGeneration ||
@@ -853,7 +865,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     const float sy=current.metrics.physicalHeight/current.metrics.logicalHeight;
     G5_TARGET(acquired.frame.surface,true);
     auto* canvas=acquired.frame.surface->getCanvas();
-    canvas->save();canvas->resetMatrix();canvas->clear(cache->background);
+    canvas->save();canvas->resetMatrix();canvas->clear(backgroundColor(cache->background));
     canvas->translate(static_cast<SkScalar>((camera.translationX-ratio*old.tx)*sx),static_cast<SkScalar>((camera.translationY-ratio*old.ty)*sy));
     canvas->scale(ratio,ratio);
     if(cache->prepared)cache->prepared->markGpuUse();
@@ -915,20 +927,29 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     if(!navigationTiles_)navigationTiles_=std::make_shared<internal::SkiaNavigationTiles>();
     // Composition authority is a validated current plan, independent of cached
     // exact pixels. Unknown policy cannot authorize regional reuse.
-    SkColor background=SK_ColorWHITE;bool isolation=false;
+    foundation::DocumentBackground background{};
+    bool isolation=false;
     if(currentComposition){
         const auto& p=*currentComposition;
         if(p.frame!=current||provider.generation()!=current.surfaceGeneration.value()||
            internal::validateNavigationReferencePlan(p,validationService()).code!=BackendSubmissionCode::kAccepted||
-           p.background.mode!=foundation::BackgroundMode::kPlain||p.transparentBackground||
+           p.transparentBackground||
            p.background.color[3]!=1.0F||p.referenceDrawList.viewportClip!=foundation::WorldRect{0,0,current.metrics.logicalWidth,current.metrics.logicalHeight})
             return BackendSubmissionResult::retry("current navigation composition unproven");
-        const auto& color=p.background.color;
-        background=SkColor4f{color[0],color[1],color[2],color[3]}.toSkColor();isolation=p.isolateEraseMasks;
-        G5_OBSERVE(g5::Kind::Basis,g5::Tag::composition_proof,true,current.viewId.value(),current.sceneGeneration.value(),current.sceneReadToken.value(),current.camera.generation.value(),current.surfaceGeneration.value(),current.metricsGeneration.value(),resourceEpoch_,background,isolation);
+        background=p.background;isolation=p.isolateEraseMasks;
+        G5_OBSERVE(g5::Kind::Basis,g5::Tag::composition_proof,true,current.viewId.value(),current.sceneGeneration.value(),current.sceneReadToken.value(),current.camera.generation.value(),current.surfaceGeneration.value(),current.metricsGeneration.value(),resourceEpoch_,backgroundColor(background),isolation);
     }else if(navigationCache_&&navigationCache_->matches(&provider,current)){
+        if(hasBackgroundPattern(navigationCache_->background))
+            return BackendSubmissionResult::retry("navigation pattern requires a current frame plan");
         background=navigationCache_->background;isolation=navigationCache_->isolate;
     }
+    const bool patterned=hasBackgroundPattern(background);
+    const auto compatibleBackdrop=[&](const std::shared_ptr<NavigationCache>& cache){
+        // A retained frame contains the pattern at its original zoom. A zoom
+        // change uses transparent world tiles over the current background.
+        return cache && cache->background==background && cache->isolate==isolation &&
+            (!patterned || cache->transform.a==camera.scale);
+    };
     // Keep same-demand exact work;discard only obsolete offscreen preparation.
     // Its leases still wait for actual GPU completion before becoming reusable.
     if(renderCache_)renderCache_->releaseIdleWorkBuffers(current,
@@ -953,13 +974,12 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     const auto proofStart=navigationStarted;
     bool invalidQueryBinding=false;
     const auto revalidate=[&](const std::shared_ptr<NavigationCache>& cache){
-        if(!cache||!cache->sameTarget(&provider,current)||cache->resource!=resourceEpoch_)return;
+        if(!compatibleBackdrop(cache)||!cache->sameTarget(&provider,current)||cache->resource!=resourceEpoch_)return;
         if(cache->matches(&provider,current))return;
         // FrameState-only compatibility callers still need a current plane.
         // New callers supply the independently validated current FramePlan.
         const auto basis=navigationCache_;
-        if(currentComposition){if(background!=cache->background||isolation!=cache->isolate)return;}
-        else if(!basis||!basis->matches(&provider,current)||basis->background!=cache->background||basis->isolate!=cache->isolate)return;
+        if(!currentComposition&&(!basis||!basis->matches(&provider,current)))return;
         if(!cache->sources||cache->proofSemantic>current.sceneGeneration.value()||cache->proofScene>current.sceneReadToken.value()||
            !query||!options.navigationMaxQueries||
            PC_NAV_NOW()-proofStart>=std::chrono::microseconds(renderCacheOptions_.navigationMicroseconds))return;
@@ -996,7 +1016,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     // The current complete plane has first claim on this opportunity's query
     // allowance. An optional older fallback must not consume the fourth strip
     // proof on every settled zoom-out before visible coverage is considered.
-    if(!currentComposition||!backgroundOnly||!navigationCache_||!navigationCache_->matches(&provider,current)||!navigationCache_->valid.full(navigationCache_->worldBounds()))revalidate(navigationFallback_);
+    if(!currentComposition||!backgroundOnly||!compatibleBackdrop(navigationCache_)||!navigationCache_->matches(&provider,current)||!navigationCache_->valid.full(navigationCache_->worldBounds()))revalidate(navigationFallback_);
     // A rejected cross-Scene query cannot authorize new tiles under this
     // invocation either. Keep earlier prepared work private until a current
     // query binds it; a faster complete job must not bypass this admission.
@@ -1006,7 +1026,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     options.navigationMicroseconds=proofUs>=std::int64_t(options.navigationMicroseconds)?0:options.navigationMicroseconds-proofUs;
     navigationTiles_->work.retainedValidRegions=0;
     const auto bindRetained=[&](const std::shared_ptr<NavigationCache>& cache,internal::RetainedNavigationSource& retained){
-      if(cache&&cache->matches(&provider,current)){
+      if(compatibleBackdrop(cache)&&cache->matches(&provider,current)){
         const auto& old=cache->transform;
         retained.bounds={float(-old.tx/old.a),float(-old.ty/old.a),
             float((cache->frame->metrics.logicalWidth-old.tx)/old.a),float((cache->frame->metrics.logicalHeight-old.ty)/old.a)};
@@ -1024,7 +1044,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         const double right=x+cache->frame->metrics.logicalWidth*ratio,bottom=y+cache->frame->metrics.logicalHeight*ratio;
         if(x>0||y>0||right<width||bottom<height){
             if(!backgroundOnly||cache->backgroundProofRejected)return false;
-            // Exact retained pixels plus Scene-proven plain background cover
+            // Exact retained pixels plus Scene-proven background cover
             // the entire demand. Unknown exposure never certifies feedback.
             const auto left=std::clamp(x,0.,width),top=std::clamp(y,0.,height);
             const auto r=std::clamp(right,0.,width),b=std::clamp(bottom,0.,height);
@@ -1046,7 +1066,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         }
             return true;
         };
-        retained.draw=[cache,camera,current](SkCanvas& canvas,const foundation::WorldRect& area){
+        retained.draw=[cache,camera,current,patterned](SkCanvas& canvas,const foundation::WorldRect& area){
             if(cache->prepared)cache->prepared->markGpuUse();
             (void)cache->lease.markGpuUse();
             const auto& old=cache->transform;const float ratio=float(camera.scale/old.a);
@@ -1056,7 +1076,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             canvas.clipRect(SkRect::MakeLTRB(float((area.left*camera.scale+camera.translationX)*sx),
                 float((area.top*camera.scale+camera.translationY)*sy),float((area.right*camera.scale+camera.translationX)*sx),
                 float((area.bottom*camera.scale+camera.translationY)*sy)));
-            canvas.drawColor(cache->background,SkBlendMode::kSrc);
+            if(!patterned)canvas.drawColor(backgroundColor(cache->background),SkBlendMode::kSrc);
             canvas.translate(float((camera.translationX-ratio*old.tx)*sx),float((camera.translationY-ratio*old.ty)*sy));
             canvas.scale(ratio,ratio);canvas.drawImage(cache->image,0,0,SkSamplingOptions(SkFilterMode::kLinear));canvas.restore();
         };
@@ -1083,7 +1103,11 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         provider.release();preparationTarget.active=false;
         (void)validationService();
         if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();eraseQueries_->setRetentionPool(sourceRetention_);
-        const auto result=navigationTiles_->render(provider,camera,current,query,resourceEpoch_,options,resourceBudget_,allowPrewarm,retained.draw?&retained:nullptr,&textResources_,images_,drawOverlay,sourceRetention_,gpuRetirements_,preparedGeometry_,background,validationProofs_,currentComposition&&currentComposition->background.mode==foundation::BackgroundMode::kPlain&&!currentComposition->transparentBackground&&currentComposition->background.color[3]==1.0F,renderCache_?renderCache_->navigationBodies():nullptr,backgroundOnly,eraseQueries_);
+        const auto result=navigationTiles_->render(provider,camera,current,query,resourceEpoch_,options,
+            resourceBudget_,allowPrewarm,retained.draw?&retained:nullptr,&textResources_,images_,drawOverlay,
+            sourceRetention_,gpuRetirements_,preparedGeometry_,backgroundColor(background),validationProofs_,
+            currentComposition!=nullptr,renderCache_?renderCache_->navigationBodies():nullptr,backgroundOnly,
+            eraseQueries_,patterned?currentComposition:nullptr);
         if(result.code==BackendSubmissionCode::kRejected)navigationTiles_.reset();
         return result;
     }catch(const std::bad_alloc&){return BackendSubmissionResult::retry("world navigation allocation failure");}
@@ -1450,8 +1474,7 @@ AXIOM_IF_EVENT("ien_reuse reason=%s canonical=%u camera=%llu",reason,unsigned(ca
     if(!cache||!cache->sameTarget(&provider,current)||cache->resource!=resourceEpoch_||
        !cache->display||plan.background.mode!=foundation::BackgroundMode::kPlain||plan.transparentBackground||
        plan.background.color[3]!=1||plan.isolateEraseMasks!=cache->isolate)return declined("basis");
-    const auto& color=plan.background.color;
-    if(SkColor4f{color[0],color[1],color[2],color[3]}.toSkColor()!=cache->background)return declined("background");
+    if(plan.background!=cache->background)return declined("background");
     if(canonical){
         const auto& entries=plan.referenceDrawList.entries;
         const bool qualified=cache->committedSources&&cache->committedSources->entries.size()==entries.size()&&std::equal(entries.begin(),entries.end(),cache->committedSources->entries.begin(),[](const auto& a,const auto& b){return feedbackBodyEqual(a,b)&&a.record.eraseMasks.storage()==b.record.eraseMasks.storage()&&!a.presentationEraseActive&&a.presentationEraseMasks.empty();});
@@ -1497,7 +1520,7 @@ AXIOM_IF_EVENT("ien_reuse reason=%s canonical=%u camera=%llu",reason,unsigned(ca
     gpu.bindFrame(current,resourceEpoch_);if(!gpu.ready()){provider.release();return false;}
     gpu.touch();cache->display->pixels.markGpuUse();cache->display->epoch=gpu.epoch();
     auto* canvas=acquired.frame.surface->getCanvas();G5_TARGET(acquired.frame.surface,true);
-    {SkAutoCanvasRestore restore(canvas,true);canvas->resetMatrix();canvas->clear(cache->background);
+    {SkAutoCanvasRestore restore(canvas,true);canvas->resetMatrix();canvas->clear(backgroundColor(cache->background));
       canvas->translate(float(x*current.metrics.physicalWidth/width),float(y*current.metrics.physicalHeight/height));canvas->scale(float(ratio),float(ratio));
       canvas->drawImage(cache->image,0,0,SkSamplingOptions(SkFilterMode::kLinear));}
     provider.release();if(!gpu.finish())return false;
@@ -1861,7 +1884,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
             const auto token=resourceBudget_->reserve(resources::ResourceClass::kRecorded,bytes,true);if(!token)return BackendSubmissionResult::retry("pending feedback witness quota");
             resources::ResourceLease metadata(resourceBudget_,*token);auto hold=std::make_shared<NavigationCache>();hold->feedbackMetadata=std::move(metadata);
             for(const auto& e:plan.referenceDrawList.entries){auto pins=sourceRetention_->get(e,resourceBudget_,true);if(!pins)return BackendSubmissionResult::retry("pending feedback payload quota");hold->feedbackPayloads.insert(hold->feedbackPayloads.end(),pins->begin(),pins->end());}
-            hold->provider=&provider;hold->display=transientDisplay_;hold->image=completed;hold->context=acquired.frame.surface->recordingContext();hold->frame=std::make_unique<FrameState>(plan.frame);hold->transform=plan.referenceDrawList.worldToView;hold->presentation=identity;hold->resource=resourceEpoch_;hold->proofSemantic=plan.frame.sceneGeneration.value();hold->proofScene=plan.frame.sceneReadToken.value();hold->isolate=plan.isolateEraseMasks;const auto& color=plan.background.color;hold->background=SkColor4f{color[0],color[1],color[2],color[3]}.toSkColor();hold->feedbackSources=plan.referenceDrawList.entries;pendingNavigation_=std::move(hold);
+            hold->provider=&provider;hold->display=transientDisplay_;hold->image=completed;hold->context=acquired.frame.surface->recordingContext();hold->frame=std::make_unique<FrameState>(plan.frame);hold->transform=plan.referenceDrawList.worldToView;hold->presentation=identity;hold->resource=resourceEpoch_;hold->proofSemantic=plan.frame.sceneGeneration.value();hold->proofScene=plan.frame.sceneReadToken.value();hold->isolate=plan.isolateEraseMasks;hold->background=plan.background;hold->feedbackSources=plan.referenceDrawList.entries;pendingNavigation_=std::move(hold);
             if(cache)cache->acknowledgeTransient();
             return BackendSubmissionResult::accepted();
         }catch(const std::bad_alloc&){return BackendSubmissionResult::retry("pending feedback witness allocation");}
@@ -1917,7 +1940,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
                 resources::ResourceLease metadata(resourceBudget_,*token);
                 auto hold=std::make_shared<NavigationCache>();hold->feedbackMetadata=std::move(metadata);bool retained=true;
                 for(const auto& e:plan.referenceDrawList.entries){auto pins=sourceRetention_->get(e,resourceBudget_,true);if(!pins){retained=false;break;}hold->feedbackPayloads.insert(hold->feedbackPayloads.end(),pins->begin(),pins->end());}
-                if(retained){hold->provider=&provider;hold->display=transientDisplay_;hold->image=completed;hold->context=acquired.frame.surface->recordingContext();hold->frame=std::make_unique<FrameState>(plan.frame);hold->transform=plan.referenceDrawList.worldToView;hold->presentation=identity;hold->resource=resourceEpoch_;hold->proofSemantic=plan.frame.sceneGeneration.value();hold->proofScene=plan.frame.sceneReadToken.value();hold->isolate=plan.isolateEraseMasks;const auto& c=plan.background.color;hold->background=SkColor4f{c[0],c[1],c[2],c[3]}.toSkColor();hold->feedbackSources=plan.referenceDrawList.entries;pendingNavigation_=std::move(hold);}
+                if(retained){hold->provider=&provider;hold->display=transientDisplay_;hold->image=completed;hold->context=acquired.frame.surface->recordingContext();hold->frame=std::make_unique<FrameState>(plan.frame);hold->transform=plan.referenceDrawList.worldToView;hold->presentation=identity;hold->resource=resourceEpoch_;hold->proofSemantic=plan.frame.sceneGeneration.value();hold->proofScene=plan.frame.sceneReadToken.value();hold->isolate=plan.isolateEraseMasks;hold->background=plan.background;hold->feedbackSources=plan.referenceDrawList.entries;pendingNavigation_=std::move(hold);}
             }
         }catch(const std::bad_alloc&){} // Optional feedback; dirty exact retry remains.
         if(candidate)candidate->presents=provider.presentCount();partialEraseFrame_=std::move(candidate);

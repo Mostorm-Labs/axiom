@@ -2,6 +2,7 @@
 #include "canvas/render/skia_surface_provider.hpp"
 
 #include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <vector>
 
@@ -87,5 +88,68 @@ int main() {
     background.mode = canvas::foundation::BackgroundMode::kNotebook;
     renderBackground();
     assert(red(12,12) > 200 && red(12,24)+30 < red(12,12) && red(48,24)+30 < red(48,12));
+
+    const auto navigationPlan = [&](float zoom,float x,float y,std::uint64_t sequence) {
+        const canvas::foundation::WorldRect world{-x/zoom,-y/zoom,(64-x)/zoom,(64-y)/zoom};
+        const FrameState current{
+            backgroundFrame.viewId, CameraState{{(32-x)/zoom,(32-y)/zoom},zoom,0,CameraGeneration{sequence}},
+            world, backgroundFrame.metrics, backgroundFrame.sceneGeneration, backgroundFrame.sceneReadToken,
+            backgroundFrame.surfaceGeneration, backgroundFrame.metricsGeneration, FrameId{sequence}};
+        const ReferenceDrawList list{
+            current, world, 0U, 0U, WorldToViewAffine{zoom,0,0,zoom,x,y},
+            canvas::foundation::WorldRect{0,0,64,64}, {}, ReferenceTraversalDiagnostics{},
+            ReferenceDrawList::kCanonicalEncodingVersion, CanonicalByteOrder::kLittleEndian, {}, {}};
+        return FramePlanBuilder::build(current,list,background);
+    };
+    // A small pan of a complete plane needs only a Scene-empty strip proof.
+    // It must present the new pattern phase even with no tile-source work.
+    const NavigationSourceQuery noTiles = [](const auto&, auto&, auto&) { return false; };
+    const NavigationBackgroundQuery emptyStrips = [](const auto&) { return true; };
+    using canvas::foundation::BackgroundMode;
+    for (const auto mode : {BackgroundMode::kDots, BackgroundMode::kGrid, BackgroundMode::kNotebook, BackgroundMode::kParchment}) {
+        background.mode = mode;
+        renderBackground();
+        const auto panned = navigationPlan(1,6,5,2);
+        const auto canonical = renderer.submissionCount();
+        const auto presents = provider.presentCount();
+        assert(panned && renderer.renderNavigation(provider,{1,6,5},panned.value().frame,noTiles,false,nullptr,emptyStrips,&panned.value()).code ==
+                         BackendSubmissionCode::kAccepted);
+        assert(renderer.navigationWork().presented && provider.presentCount() == presents+1 && renderer.submissionCount() == canonical);
+        assert(provider.readbackRgba(backgroundPixels).code == BackendSubmissionCode::kAccepted);
+        const auto feedback = backgroundPixels;
+        assert(renderer.renderFrame(provider,panned.value()).code == BackendSubmissionCode::kAccepted);
+        assert(provider.readbackRgba(backgroundPixels).code == BackendSubmissionCode::kAccepted);
+        for (std::size_t i=0;i<feedback.size();++i) {
+            // The exposed strips are painted at the current camera. Retained
+            // parchment can differ by one channel value from shader rounding.
+            const bool retainedGrain = mode==BackgroundMode::kParchment && i/4%64 >= 6 && i/4/64 >= 5;
+            assert(std::abs(int(feedback[i])-int(backgroundPixels[i])) <= (retainedGrain ? 1 : 0));
+        }
+    }
+
+    background.mode = BackgroundMode::kGrid;
+    renderBackground();
+    const auto zoomed = navigationPlan(2,-32,-32,3);
+    assert(zoomed);
+    const auto& current = zoomed.value().frame;
+    const NavigationSourceQuery emptyTiles = [&](const auto& region, auto&, auto& diagnostics) {
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = current.sceneGeneration.value();
+        diagnostics.sceneRevision = current.sceneReadToken.value();
+        diagnostics.sceneEmptyProof = NavigationSceneEmptyProof{region,diagnostics.semanticGeneration,
+            diagnostics.sceneRevision,current.viewId.value(),current.surfaceGeneration.value(),current.metricsGeneration.value()};
+        return true;
+    };
+    for (unsigned attempt=0;attempt<16;++attempt) {
+        assert(renderer.renderNavigation(provider,{2,-32,-32},current,emptyTiles,false,nullptr,emptyStrips,&zoomed.value()).code ==
+               BackendSubmissionCode::kAccepted);
+        if (renderer.navigationWork().presented) break;
+    }
+    assert(renderer.navigationWork().presented && renderer.navigationWork().retainedFraction == 0);
+    assert(provider.readbackRgba(backgroundPixels).code == BackendSubmissionCode::kAccepted);
+    const auto zoomFeedback = backgroundPixels;
+    assert(renderer.renderFrame(provider,zoomed.value()).code == BackendSubmissionCode::kAccepted);
+    assert(provider.readbackRgba(backgroundPixels).code == BackendSubmissionCode::kAccepted);
+    assert(zoomFeedback == backgroundPixels);
     return 0;
 }

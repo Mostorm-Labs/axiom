@@ -15,7 +15,7 @@ using nlohmann::json;
 namespace canvas::render::internal {
 struct ContinuousZoomProbe {
  static json job(const SkiaNavigationTiles& n){if(!n.job_)return {};const auto&j=*n.job_;return {{"id",j.id},{"source",j.source},{"body",j.bodyComplete},{"ordinal",j.maskReplay.ordinal},{"initialized",j.sourceInitialized}};}
- static json counts(const SkiaNavigationTiles&n){unsigned proof=0,texture=0;for(const auto&[key,t]:n.tiles_){(void)key;proof+=t.plainBackground;texture+=bool(t.image);}return{{"proofs",proof},{"textures",texture},{"sources",n.sources_.size()}};}
+ static json counts(const SkiaNavigationTiles&n){unsigned proof=0,texture=0;for(const auto&[key,t]:n.tiles_){(void)key;proof+=t.backgroundOnly;texture+=bool(t.image);}return{{"proofs",proof},{"textures",texture},{"sources",n.sources_.size()}};}
 };
 }
 namespace {

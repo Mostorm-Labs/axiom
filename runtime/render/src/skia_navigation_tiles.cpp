@@ -174,11 +174,11 @@ bool SkiaNavigationTiles::coverage(const foundation::WorldRect& visible,std::uin
     DiagnosticTiming partitionTiming(work.partitionNanoseconds);
 #endif
     NS_SCOPE(nsPartition,Partition);
-    struct Candidate {TileKey key;foundation::WorldRect bounds;double density;const RetainedNavigationSource* retained;bool plainBackground=false;};
+    struct Candidate {TileKey key;foundation::WorldRect bounds;double density;const RetainedNavigationSource* retained;bool backgroundOnly=false;};
     std::vector<Candidate> candidates;candidates.reserve(tiles_.size()+1);
-    for(const auto& [key,tile]:tiles_)if((tile.image||tile.plainBackground)&&tile.checkedScene==scene)
+    for(const auto& [key,tile]:tiles_)if((tile.image||tile.backgroundOnly)&&tile.checkedScene==scene)
         for(std::size_t i=0;i<tile.valid.count;++i)if(intersects(tile.valid.areas[i],visible))
-            candidates.push_back({key,tile.valid.areas[i],std::ldexp(1.,key.scale),nullptr,tile.plainBackground});
+            candidates.push_back({key,tile.valid.areas[i],std::ldexp(1.,key.scale),nullptr,tile.backgroundOnly});
     // At most two qualified canonical planes. Each keeps its own density and
     // world bounds; the normal disjoint partition still picks sharper pixels.
     auto* source=retained;
@@ -188,7 +188,7 @@ bool SkiaNavigationTiles::coverage(const foundation::WorldRect& visible,std::uin
             else for(const auto& r:source->regions)if(intersects(r,visible))candidates.push_back({{},r,source->density,source});
         }
     std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){
-        return a.plainBackground!=b.plainBackground?a.plainBackground:(a.density!=b.density?a.density>b.density:a.retained&&!b.retained);});
+        return a.backgroundOnly!=b.backgroundOnly?a.backgroundOnly:(a.density!=b.density?a.density>b.density:a.retained&&!b.retained);});
     std::vector<foundation::WorldRect> holes{visible};patches.clear();
     for(const auto& candidate:candidates){
         std::vector<foundation::WorldRect> next;
@@ -196,7 +196,7 @@ bool SkiaNavigationTiles::coverage(const foundation::WorldRect& visible,std::uin
             const foundation::WorldRect overlap{std::max(region.left,candidate.bounds.left),std::max(region.top,candidate.bounds.top),
                 std::min(region.right,candidate.bounds.right),std::min(region.bottom,candidate.bounds.bottom)};
             if(overlap.right<=overlap.left||overlap.bottom<=overlap.top){next.push_back(region);continue;}
-            patches.push_back({candidate.key,overlap,candidate.density,candidate.retained,candidate.plainBackground});
+            patches.push_back({candidate.key,overlap,candidate.density,candidate.retained,candidate.backgroundOnly});
             if(!candidate.retained&&candidate.key.scale<level_.value_or(candidate.key.scale))++work.fallbackUses;
             const auto add=[&](float l,float t,float r,float b){if(r>l&&b>t)next.push_back({l,t,r,b});};
             add(region.left,region.top,overlap.left,region.bottom);add(overlap.right,region.top,region.right,region.bottom);
@@ -211,15 +211,17 @@ bool SkiaNavigationTiles::coverage(const foundation::WorldRect& visible,std::uin
     return holes.empty();
 }
 void SkiaNavigationTiles::compose(SkCanvas& canvas,std::span<const Patch> patches,
-    const CanonicalViewportTransform& camera,const FrameState& frame){
+    const CanonicalViewportTransform& camera,const FrameState& frame,const FramePlan* patternedBackdrop){
     NS_SCOPE(nsCompose,Compose);
-    ZQ_BEGIN();canvas.save();canvas.resetMatrix();canvas.clear(background_);
+    ZQ_BEGIN();canvas.save();canvas.resetMatrix();
+    if(patternedBackdrop)drawReferenceBackgroundToSkCanvas(canvas,*patternedBackdrop);
+    else canvas.clear(background_);
     double total=0,low=0,retainedArea=0;work.maximumUpscale=0;
     const double sx=frame.metrics.physicalWidth/frame.metrics.logicalWidth;
     const double sy=frame.metrics.physicalHeight/frame.metrics.logicalHeight;
     for(const auto& patch:patches){
         const double area=double(patch.area.right-patch.area.left)*(patch.area.bottom-patch.area.top);
-        if(patch.plainBackground){ZQ_PATCH(area,1.);total+=area;continue;}
+        if(patch.backgroundOnly){ZQ_PATCH(area,1.);total+=area;continue;}
         const double upscale=camera.scale*std::max(sx,sy)/patch.density;
         ZQ_PATCH(area,upscale);ZQ_CONTENT_PATCH(patch.area,upscale);total+=area;if(upscale>1.25)low+=area;if(patch.retained)retainedArea+=area;
         work.maximumUpscale=std::max(work.maximumUpscale,upscale);
@@ -240,7 +242,8 @@ BackendSubmissionResult SkiaNavigationTiles::render(SkiaSurfaceProvider& provide
     const CanonicalViewportTransform& camera,const FrameState& frame,const NavigationSourceQuery& query,
     std::uint64_t resourceEpoch,const RenderCacheOptions& options,
     std::shared_ptr<resources::ResourceBudgetManager> budget,bool allowPrewarm,const RetainedNavigationSource* retainedSource, SkiaTextResources* textResources, ImageResourceResolver* images,
-    const std::function<void(SkCanvas&)>& drawOverlay,std::shared_ptr<SourceRetentionPool> sourcePool,std::shared_ptr<GpuResourceRetirement> retirements,std::shared_ptr<PreparedGeometryCache> prepared,std::uint32_t background,std::shared_ptr<ReferenceValidationCache> validation,bool opaquePlainBackground,std::shared_ptr<SkiaInkLayers> sharedBodies,const NavigationBackgroundQuery& backgroundOnly,std::shared_ptr<EraseMaskPathCache> masks){
+    const std::function<void(SkCanvas&)>& drawOverlay,std::shared_ptr<SourceRetentionPool> sourcePool,std::shared_ptr<GpuResourceRetirement> retirements,std::shared_ptr<PreparedGeometryCache> prepared,std::uint32_t background,std::shared_ptr<ReferenceValidationCache> validation,bool opaqueBackground,std::shared_ptr<SkiaInkLayers> sharedBodies,const NavigationBackgroundQuery& backgroundOnly,std::shared_ptr<EraseMaskPathCache> masks,
+    const FramePlan* patternedBackdrop){
 NM_INVOCATION(navigationMasks);
 #if defined(AXIOM_MASK_PRIMITIVE_OBSERVATION)
  mps::Invocation mpsInvocation({frame.viewId.value(),frame.sceneGeneration.value(),frame.sceneReadToken.value(),frame.camera.generation.value(),frame.frameId.value(),frame.surfaceGeneration.value(),frame.metricsGeneration.value(),resourceEpoch},&provider);
@@ -341,11 +344,13 @@ NM_INVOCATION(navigationMasks);
         cancel();if(!externalBodies)bodyLayers_->clear();tiles_.clear();sources_.clear();qualityDemands_.clear();nonemptyParents_.clear();schedulingLease_.reset();schedulingAdmitted_=false;displayEstimateValid_=false;checkpointCosts_={};legacyCompactCosts_={};legacyRefresh_={};displayCosts_={};qualityAge_=0;work.retainedBytes=0;last_.reset();fallbackFocus_.reset();dirty_=true;level_.reset();
         background_=background;budgetOwner_=budget;provider_=&provider;surface_=frame.surfaceGeneration.value();resource_=resourceEpoch;
     }
+    const auto pattern=patternedBackdrop?std::optional{patternedBackdrop->background}:std::nullopt;
+    if(backgroundPattern_!=pattern){backgroundPattern_=pattern;dirty_=true;}
     if(!schedulingAdmitted_){const auto token=budget->reserve(resources::ResourceClass::kRecorded,sizeof(checkpointCosts_)+sizeof(displayCosts_)+sizeof(streamingCursor_)+64*(sizeof(TileKey)+sizeof(NavigationRegions)+sizeof(double)*2+64)+256,true);if(!token)return ns::result(BackendSubmissionResult::retry("navigation scheduling metadata unavailable"));schedulingLease_=resources::ResourceLease(budget,*token);schedulingAdmitted_=true;}
     std::optional<ns::Scope> nsPlan;NS_IF(nsPlan.emplace(ns::Planning));
-    opaquePlainBackground=opaquePlainBackground&&SkColorGetA(background)==255;
-    if(!opaquePlainBackground||(last_&&last_->sceneGeneration!=frame.sceneGeneration)){
-        for(auto it=tiles_.begin();it!=tiles_.end();){if(it->second.plainBackground){sources_.erase(it->first);it=tiles_.erase(it);dirty_=true;}else++it;}
+    opaqueBackground=opaqueBackground&&SkColorGetA(background)==255;
+    if(!opaqueBackground||(last_&&last_->sceneGeneration!=frame.sceneGeneration)){
+        for(auto it=tiles_.begin();it!=tiles_.end();){if(it->second.backgroundOnly){sources_.erase(it->first);it=tiles_.erase(it);dirty_=true;}else++it;}
         for(auto it=sources_.begin();it!=sources_.end();){if(it->second->emptyProof)it=sources_.erase(it);else++it;}
     }
     const auto scene=frame.sceneReadToken.value();
@@ -434,7 +439,7 @@ NM_INVOCATION(navigationMasks);
     work.coverageComplete=coverage(visible,scene,patches,retained,&missing);
     if(!work.coverageComplete&&retained&&retained->extend&&retained->extend()){
         // The callback has proved the entire extended rectangle, including
-        // plain-background exposure. Drop the old invocation-scoped region
+        // background exposure. Drop the old invocation-scoped region
         // restriction too; otherwise the proven strips still remain holes.
         // A plane with mask holes never has an extend callback.
         retainedValue.bounds=visible;retainedValue.regions={};
@@ -442,12 +447,12 @@ NM_INVOCATION(navigationMasks);
     }
     // Reserve mandatorydisplaycost under theoneoriginaldeadline. Safe
     // preparation canpublishbeforeouronlylatest-camera present below.
-    const auto ready=[&](TileKey key){auto it=tiles_.find(key);return it!=tiles_.end()&&(it->second.image||it->second.plainBackground)&&it->second.checkedScene==scene&&it->second.valid.full(grid_.bounds(key));};
+    const auto ready=[&](TileKey key){auto it=tiles_.find(key);return it!=tiles_.end()&&(it->second.image||it->second.backgroundOnly)&&it->second.checkedScene==scene&&it->second.valid.full(grid_.bounds(key));};
     // Age still-applicable demands once per owner opportunity, even when a
     // time gate prevents selection. Camera/LOD changes alone do not reset age.
     for(auto it=qualityDemands_.begin();it!=qualityDemands_.end();){
         bool applicable=false;const auto bounds=grid_.bounds(it->first);
-        for(const auto&p:patches)if(!p.plainBackground&&intersects(p.area,bounds)&&scale/p.density>1.25){applicable=true;break;}
+        for(const auto&p:patches)if(!p.backgroundOnly&&intersects(p.area,bounds)&&scale/p.density>1.25){applicable=true;break;}
         if(!applicable){it=qualityDemands_.erase(it);continue;}
         it->second.age=std::min(12U,it->second.age+1);++it;
     }
@@ -535,7 +540,7 @@ NM_INVOCATION(navigationMasks);
             const auto bytes=sizeof(Sources)+entries.size()*(sizeof(ReferenceTraversalEntry)+sizeof(std::shared_ptr<const PreparedNavigationGeometry>)+sizeof(std::shared_ptr<NavigationMaskPlan>)+128);
             auto token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);if(!token&&validation_){validation_->reclaimFor(budget);token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);}if(!token){deferred=true;return false;}
             source=std::make_shared<Sources>();source->scene=scene;source->entries=std::move(entries);source->lease=resources::ResourceLease(budget,*token);source->admittedBytes=bytes;source->stamped=diagnostics.sceneStamped;source->queried=region;
-            if(opaquePlainBackground&&diagnostics.sceneStamped&&diagnostics.sceneEmptyProof){const auto&p=*diagnostics.sceneEmptyProof;if(p.region==region&&p.semanticGeneration==frame.sceneGeneration.value()&&p.sceneRevision==frame.sceneReadToken.value()&&p.view==frame.viewId.value()&&p.surface==frame.surfaceGeneration.value()&&p.metrics==frame.metricsGeneration.value()&&source->entries.empty())source->emptyProof=p;}
+            if(opaqueBackground&&diagnostics.sceneStamped&&diagnostics.sceneEmptyProof){const auto&p=*diagnostics.sceneEmptyProof;if(p.region==region&&p.semanticGeneration==frame.sceneGeneration.value()&&p.sceneRevision==frame.sceneReadToken.value()&&p.view==frame.viewId.value()&&p.surface==frame.surfaceGeneration.value()&&p.metrics==frame.metricsGeneration.value()&&source->entries.empty())source->emptyProof=p;}
             source->masks.resize(source->entries.size());source->geometry.reserve(source->entries.size());
             if(sources_.size()>=maximumTiles){auto it=std::find_if(sources_.begin(),sources_.end(),[](const auto& item){return item.second.use_count()==1;});if(it==sources_.end()){deferred=true;return false;}sources_.erase(it);}
             sources_.insert_or_assign(key,source);
@@ -567,7 +572,7 @@ NM_INVOCATION(navigationMasks);
         if(it->second.checkedScene==scene||!intersects(grid_.bounds(it->first),visible)){++it;continue;}
         if(!load(it->first)){if(deferred)break;return ns::result(BackendSubmissionResult::retry("world navigation revalidation failed"));}
         auto& tile=it->second;const auto& fresh=desired.at(it->first);
-        if(tile.plainBackground){if(!fresh->emptyProof){it=tiles_.erase(it);dirty_=true;partitionInvalidated=true;continue;}tile.sources=fresh;tile.checkedScene=scene;++it;continue;}
+        if(tile.backgroundOnly){if(!fresh->emptyProof){it=tiles_.erase(it);dirty_=true;partitionInvalidated=true;continue;}tile.sources=fresh;tile.checkedScene=scene;++it;continue;}
         auto validity=tile.valid;
         const auto difference=maskPixelDifference(tile.sources->entries,fresh->entries);
         bool qualified=difference.compatible;
@@ -599,13 +604,13 @@ NM_INVOCATION(navigationMasks);
         if(victim==tiles_.end())return false;
         tiles_.erase(victim);++work.evictions;return true;
     };
-    bool qualityDemand=false;for(const auto&p:patches)qualityDemand|=!p.plainBackground&&scale/p.density>1.25;
+    bool qualityDemand=false;for(const auto&p:patches)qualityDemand|=!p.backgroundOnly&&scale/p.density>1.25;
     if(!qualityDemand)qualityAge_=0;else qualityAge_=std::min(qualityAge_+1,12U);
     const auto usefulBefore=work.knotSteps+work.sourceSteps+work.tilesBuilt;
     [[maybe_unused]] const auto needsFine=[&](TileKey key){
         const auto bounds=grid_.bounds(key);const double density=std::ldexp(1.,key.scale);
         return std::any_of(missing.begin(),missing.end(),[&](const auto& area){return intersects(area,bounds);})||
-            std::any_of(patches.begin(),patches.end(),[&](const auto& patch){return !patch.plainBackground&&patch.density<density&&intersects(patch.area,bounds);});
+            std::any_of(patches.begin(),patches.end(),[&](const auto& patch){return !patch.backgroundOnly&&patch.density<density&&intersects(patch.area,bounds);});
     };
 
     NS_IF(ns::state.row->maxGpu=gpuLimit;ns::state.row->actualPreparationTickets=gpuRetirements_->preparationCount());
@@ -614,11 +619,11 @@ NM_INVOCATION(navigationMasks);
     {NS_SCOPE(nsProbe,ProbeOnly);
     NS_IF(auto&r=*ns::state.row;r.maxGpu=gpuLimit;r.level=level;r.visibleArea=double(visible.right-visible.left)*(visible.bottom-visible.top);r.missingCount=missing.size();r.missingHash=1469598103934665603ULL;
       for(const auto&h:missing){r.missingArea+=double(h.right-h.left)*(h.bottom-h.top);if(r.missingCopied<r.holes.size())r.holes[r.missingCopied++]=ns::rect(h);for(float f:{h.left,h.top,h.right,h.bottom})r.missingHash=(r.missingHash^std::bit_cast<std::uint32_t>(f))*1099511628211ULL;}
-      for(const auto&p:patches){if(p.plainBackground)continue;double a=double(p.area.right-p.area.left)*(p.area.bottom-p.area.top),u=scale/p.density,ca=ns::contentArea(ns::rect(p.area));r.contentSupportArea+=ca;r.lowArea+=u>1.25?a:0;r.severeArea+=u>4?a:0;r.debtArea+=a*std::max(0.,u/1.25-1);r.contentLowArea+=u>1.25?ca:0;r.contentSevereArea+=u>4?ca:0;r.contentDebtArea+=ca*std::max(0.,u/1.25-1);}
-      const auto role=[&](const Job*j){unsigned a=0;if(!j)return a;if(j->prewarm)return 8U;for(const auto&h:missing)if(intersects(h,j->demand)){a|=1U;break;}for(const auto&p:patches)if(!p.plainBackground&&p.density<std::ldexp(1.,j->key.scale)&&intersects(p.area,j->demand)){a|=2U;break;}return a;};r.afterJobs[0].role=role(job_.get());r.afterJobs[1].role=role(refinement_.get());
+      for(const auto&p:patches){if(p.backgroundOnly)continue;double a=double(p.area.right-p.area.left)*(p.area.bottom-p.area.top),u=scale/p.density,ca=ns::contentArea(ns::rect(p.area));r.contentSupportArea+=ca;r.lowArea+=u>1.25?a:0;r.severeArea+=u>4?a:0;r.debtArea+=a*std::max(0.,u/1.25-1);r.contentLowArea+=u>1.25?ca:0;r.contentSevereArea+=u>4?ca:0;r.contentDebtArea+=ca*std::max(0.,u/1.25-1);}
+      const auto role=[&](const Job*j){unsigned a=0;if(!j)return a;if(j->prewarm)return 8U;for(const auto&h:missing)if(intersects(h,j->demand)){a|=1U;break;}for(const auto&p:patches)if(!p.backgroundOnly&&p.density<std::ldexp(1.,j->key.scale)&&intersects(p.area,j->demand)){a|=2U;break;}return a;};r.afterJobs[0].role=role(job_.get());r.afterJobs[1].role=role(refinement_.get());
       auto nsCandidates=keys;
       for(const auto&k:parents)nsCandidates.push_back(k);
-      for(const auto&k:nsCandidates){if(ready(k)||!needsFine(k))continue;ns::Candidate c;c.x=k.x;c.y=k.y;c.scale=k.scale;c.region=k.region;c.targetDensity=std::ldexp(1.,k.scale);const auto bounds=ns::rect(grid_.bounds(k));for(const auto&h:missing)c.missing+=ns::intersection(bounds,ns::rect(h));for(const auto&p:patches)if(!p.plainBackground&&p.density<c.targetDensity){const auto a=ns::intersection(bounds,ns::rect(p.area));c.quality+=a;c.currentDensity=std::max(c.currentDensity,p.density);c.benefit+=a*std::max(0.,scale/p.density-scale/c.targetDensity);}c.role=(c.missing>0?1U:0U)|(c.quality>0?2U:0U);r.frontierCandidates+=c.missing>0;r.qualityCandidates+=c.quality>0;for(auto&top:r.candidates)if(c.benefit+c.missing>top.benefit+top.missing)std::swap(c,top);}
+      for(const auto&k:nsCandidates){if(ready(k)||!needsFine(k))continue;ns::Candidate c;c.x=k.x;c.y=k.y;c.scale=k.scale;c.region=k.region;c.targetDensity=std::ldexp(1.,k.scale);const auto bounds=ns::rect(grid_.bounds(k));for(const auto&h:missing)c.missing+=ns::intersection(bounds,ns::rect(h));for(const auto&p:patches)if(!p.backgroundOnly&&p.density<c.targetDensity){const auto a=ns::intersection(bounds,ns::rect(p.area));c.quality+=a;c.currentDensity=std::max(c.currentDensity,p.density);c.benefit+=a*std::max(0.,scale/p.density-scale/c.targetDensity);}c.role=(c.missing>0?1U:0U)|(c.quality>0?2U:0U);r.frontierCandidates+=c.missing>0;r.qualityCandidates+=c.quality>0;for(auto&top:r.candidates)if(c.benefit+c.missing>top.benefit+top.missing)std::swap(c,top);}
     );}
     }};
     struct QualityChoice {
@@ -639,7 +644,7 @@ NM_INVOCATION(navigationMasks);
     if(displayKnown){
                 std::map<TileKey,double> choices;
                 for(const auto& patch:patches){
-                    if(patch.plainBackground||scale/patch.density<=1.25)continue;
+                    if(patch.backgroundOnly||scale/patch.density<=1.25)continue;
                     const auto bridge=std::min(level,std::clamp(int(std::ceil(std::log2(std::max(2*patch.density,scale/2)))),-16,16));
                     const auto consider=[&](foundation::WorldRect content){
                         const auto overlap=foundation::WorldRect{std::max({patch.area.left,visible.left,content.left}),std::max({patch.area.top,visible.top,content.top}),std::min({patch.area.right,visible.right,content.right}),std::min({patch.area.bottom,visible.bottom,content.bottom})};
@@ -732,14 +737,14 @@ NM_INVOCATION(navigationMasks);
                 for(const auto key:near)if(!ready(key)){next=key;prewarm=true;break;}
             }
             if(!next){
-                const bool remainingQuality=std::any_of(patches.begin(),patches.end(),[&](const auto&p){return !p.plainBackground&&scale/p.density>1.25;});
+                const bool remainingQuality=std::any_of(patches.begin(),patches.end(),[&](const auto&p){return !p.backgroundOnly&&scale/p.density>1.25;});
                 if(qualityOutsideWorkset||remainingQuality){NS_GATE(BoundedWorksetYield);deferred=true;}
                 else NS_GATE(NoEligible);
                 break;
             }
             NS_IF(auto&c=ns::state.row->selected;c.x=next->x;c.y=next->y;c.scale=next->scale;c.region=next->region;c.targetDensity=std::ldexp(1.,next->scale);c.role=prewarm?8U:(!work.coverageComplete?1U:2U));
             if(initializations>=initializationLimit){NS_GATE(InitCap,queries,initializations,steps,gpuPrimitives);deferred=true;break;}
-            if(next->region&&opaquePlainBackground&&backgroundOnly){
+            if(next->region&&opaqueBackground&&backgroundOnly){
                 auto parent=*next;parent.region=0;
                 const auto known=sources_.find(parent);
                 if(known!=sources_.end()&&known->second->scene==scene&&known->second->emptyProof)next=parent;
@@ -762,7 +767,7 @@ NM_INVOCATION(navigationMasks);
             }
             if(!load(*next)){if(deferred)break;return ns::result(BackendSubmissionResult::retry("world navigation unsupported sources"));}
             if(expired(Checkpoint::Setup)){NS_GATE(TimeAfterSetup,queries,initializations,steps,gpuPrimitives);deferred=true;break;}
-            if(desired.at(*next)->emptyProof&&opaquePlainBackground){
+            if(desired.at(*next)->emptyProof&&opaqueBackground){
                 const auto bytes=sizeof(Tile)+sizeof(TileKey)+128;const auto token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);
                 if(!token){NS_GATE(MetadataDenied);deferred=true;break;}
                 resources::ResourceLease metadata(budget,*token);if(tiles_.size()>=maximumTiles&&!evict(prewarm)){NS_GATE(ProtectedOrResident);deferred=true;break;}
@@ -987,7 +992,7 @@ NM_INVOCATION(navigationMasks);
         const auto quantumBefore=work.knotSteps+work.sourceSteps+work.tilesBuilt+work.contourPrimitivesDrawn;
         const auto maskBefore=job.maskReplay.ordinal;
         bool quantumQuality=false;[[maybe_unused]] bool quantumFrontier=false;const auto quantumBounds=grid_.bounds(job.key);
-        for(const auto&p:patches)if(!p.plainBackground&&p.density<std::ldexp(1.,job.key.scale)&&intersects(p.area,quantumBounds))
+        for(const auto&p:patches)if(!p.backgroundOnly&&p.density<std::ldexp(1.,job.key.scale)&&intersects(p.area,quantumBounds))
             for(const auto&e:job.sources->entries)quantumQuality|=intersects(e.record.worldBounds,p.area)&&intersects(e.record.worldBounds,job.demand);
         for(const auto&h:missing)quantumFrontier|=intersects(h,quantumBounds);
         auto quantumRecord=ns::Exit{[&]{if(work.knotSteps+work.sourceSteps+work.tilesBuilt+work.contourPrimitivesDrawn>quantumBefore||(job_&&job_->maskReplay.ordinal>maskBefore)){usefulQualityThisCall|=quantumQuality;NS_IF(ns::state.row->qualityAdvances+=quantumQuality;ns::state.row->frontierAdvances+=quantumFrontier);const double us=std::chrono::duration<double,std::micro>(PC_NAV_NOW()-quantumStarted).count();auto& cost=quantumLegacy?*quantumLegacy:checkpointCosts_[unsigned(quantumClass)];cost.observe(us);quantumEwmaUs_=cost.ewma;const auto found=qualityDemands_.find(quantumKey);if(found!=qualityDemands_.end()){found->second.age=0;found->second.costUs=found->second.costUs>0?.75*found->second.costUs+.25*us:us;}}}};
@@ -1164,13 +1169,13 @@ NM_INVOCATION(navigationMasks);
     // one feedback present per call, including refinements completed above.
     // Publications already updated the partition; do not recompute unchanged dependencies.
     work.pending=bool(job_)||bool(refinement_)||!work.coverageComplete||qualityOutsideWorkset;
-    for(const auto&p:patches)if(!p.plainBackground&&scale/p.density>1.25)work.pending=true;
+    for(const auto&p:patches)if(!p.backgroundOnly&&scale/p.density>1.25)work.pending=true;
     if(dirty_&&work.coverageComplete&&!work.presented){
         const auto displayStarted=PC_NAV_NOW();
         gpu.touch();
         G5_ROUTE(g5NavCompose,g5::Route::nav_retained);
         G5_TARGET(acquired.frame.surface,true);
-        compose(*target,patches,camera,frame);
+        compose(*target,patches,camera,frame,patternedBackdrop);
         if(drawOverlay)drawOverlay(*target);
         provider.release();release.active=false;
         if(![&]{NS_SCOPE(nsFlush,FlushSubmit);return gpu.finish();}())return ns::result(BackendSubmissionResult::rejected("world navigation GPU submission failed"));
