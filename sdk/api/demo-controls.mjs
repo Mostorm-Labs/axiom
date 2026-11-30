@@ -60,6 +60,12 @@ export const DEMO_PAPER_BACKGROUNDS = Object.freeze({
   notebook: Object.freeze({color: '#fffefd', patternColor: '#779ec7', opacity: 0.48}),
 });
 
+const selectionToolbarKinds = {1: 'shape', 4: 'text', 5: 'ink', 6: 'ink', 8: 'sticky'};
+
+export function resolveDemoSelectionToolbar({count, kind}) {
+  return count === 1 ? selectionToolbarKinds[kind] ?? null : null;
+}
+
 export function positionDemoShapeToolbar(bounds, transform, viewport, size) {
   const [left, top, right, bottom] = bounds;
   const [a, b, c, d, tx, ty] = transform;

@@ -118,13 +118,8 @@ StatefulResult requireKindVersion(
 
 StatefulResult requirePropertyApplicability(
     const ObjectRecord& record, std::uint32_t field_id, const PropertyValue* value) {
-    const bool shape_v2 = record.kind == ObjectKind::kShape && record.kind_version == 2U &&
-                          std::holds_alternative<ShapeContent>(record.content);
-    const bool shape_v3 = record.kind == ObjectKind::kShape && record.kind_version == 3U &&
-                          std::holds_alternative<ShapeContent>(record.content);
-    if (!isKnownObjectKind(record.kind) || (record.kind_version != 1U && !shape_v2 && !shape_v3 && !(record.kind==ObjectKind::kRichText && (record.kind_version==2U || record.kind_version==3U)))) {
-        return invalid(StatefulIssue::kInvalidKindVersion);
-    }
+    const auto validRecord = validateRecordStateForOperation(record, StateRule::kEditExisting);
+    if (!validRecord.ok()) return validRecord;
     if(field_id==0x103U&&record.kind==ObjectKind::kShape){const auto* shape=std::get_if<ShapeContent>(&record.content);if(!shape||(shape->shape_kind!=1&&shape->shape_kind!=3))return invalid(StatefulIssue::kInvalidApplicability);}
     if (!supportsField(record.kind, field_id)) {
         return invalid(StatefulIssue::kInvalidApplicability);

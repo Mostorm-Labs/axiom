@@ -27,6 +27,7 @@ import {
   DEMO_SHAPES,
   positionDemoShapeToolbar,
   resolveDemoBrushChoices,
+  resolveDemoSelectionToolbar,
   type AppearancePatch,
   type AppearanceSnapshot,
   type AppearanceValues,
@@ -623,12 +624,13 @@ function ExportDialog({onClose, onExport}: {
   );
 }
 
-function ShapeToolbar({selection, camera, width, height, menus, onOpen}: {
+function SelectionToolbar({selection, camera, width, height, menus, editsObjectText, onOpen}: {
   selection: Selection;
   camera: RuntimeState['camera'];
   width: number;
   height: number;
   menus: ShapeMenu[];
+  editsObjectText: boolean;
   onOpen: (menu: ShapeMenu) => void;
 }) {
   const [size, setSize] = useState<[number, number]>();
@@ -644,7 +646,8 @@ function ShapeToolbar({selection, camera, width, height, menus, onOpen}: {
       onLayout={({nativeEvent: {layout}}) => setSize([layout.width, layout.height])}
       style={[styles.shapeToolbar, position ? {top: position.y, left: position.x} : {opacity: 0, top: 0, left: 0}]}>
       {menus.map(menu => (
-        <DemoButton key={menu} label={shapeMenuLabels[menu]} onPress={() => onOpen(menu)} />
+        <DemoButton key={menu} label={menu === 'text' && editsObjectText ? '编辑文字' : shapeMenuLabels[menu]}
+          onPress={() => onOpen(menu)} />
       ))}
     </View>
   );
@@ -815,7 +818,8 @@ function CanvasDemo({controller, error, setError}: {
   const selectionMode = DEMO_SELECTION_MODES[state?.selectionMode ?? 0]?.id;
   const viewBasis = state ? [state.target.viewEpoch, state.target.attachmentEpoch].join(':') : '';
   const appearanceKey = ready && state && (creating || (selecting && selectedCount > 0))
-    ? (creating ? `shape:${state.shape}:${viewBasis}` : `selection:${state.selectionRevision}:${state.generation}:${viewBasis}`)
+    ? (creating ? `shape:${state.shape}:${viewBasis}`
+      : `selection:${state.selectionRevision}:${state.generation}:${viewBasis}:${state.text.phase}`)
     : undefined;
   const imageKey = ready && state && selecting && selectedCount === 1
     ? `${state.primary}:${state.selectionRevision}:${state.generation}:${state.target.attachmentEpoch}`
@@ -829,10 +833,11 @@ function CanvasDemo({controller, error, setError}: {
   const inspected = selectionKey && selectionContext?.selection.primary === state?.primary &&
     selectionContext?.selection.selectionRevision === state?.selectionRevision ? selectionContext : undefined;
   const selection = inspected?.selection;
-  const floatingShape = selection?.count === 1 && selection.kind === 1 && !textSession;
+  const floatingKind = selection ? resolveDemoSelectionToolbar(selection) : null;
   const can = (action: keyof typeof selectionAction) => selection?.actions[selectionAction[action]]?.available === true;
-  const hasShapeText = floatingShape && can('transform') && inspected?.text.hasText &&
-    inspected.text.formatObject === selection.primary;
+  const hasShapeText = floatingKind === 'shape' && inspected?.text.hasText &&
+    inspected.text.formatObject === selection?.primary;
+  const editsObjectText = floatingKind === 'sticky' || floatingKind === 'text';
   const tableKey = selection?.kind === 11 && state
     ? [selectionKey, state.table.rowId, state.table.columnId].join(':') : undefined;
   const table = tableContext?.key === tableKey ? tableContext?.value : undefined;
@@ -1057,9 +1062,10 @@ function CanvasDemo({controller, error, setError}: {
   const menus: ShapeMenu[] = [];
   if (strokeAvailable) menus.push('stroke');
   if (fillAvailable) menus.push('fill');
-  if (hasShapeText) menus.push('text');
+  if (can('transform') && (hasShapeText || editsObjectText)) menus.push('text');
   menus.push('more');
-  const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingShape ? shapeMenu.name : undefined;
+  const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingKind && !textSession
+    ? shapeMenu.name : undefined;
   const copy = (cut: boolean) => actOnSelection(async () => {
     const copied = await controller.copySelection();
     if (cut) await controller.cutSelection(copied.stamp);
@@ -1171,13 +1177,16 @@ function CanvasDemo({controller, error, setError}: {
       <View style={styles.workspace} testID="canvas-workspace"
         onLayout={({nativeEvent: {layout}}) => setViewport({width: layout.width, height: layout.height})}>
         {viewMounted && <AxiomCanvasView style={styles.canvas} sessionToken={controller.sessionToken} />}
-        {floatingShape && shapeTargetKey && state && selection.bounds && !activeContacts && (
-          <ShapeToolbar selection={selection} camera={state.camera} width={viewport.width} height={viewport.height}
-            menus={menus} onOpen={name => setShapeMenu({key: shapeTargetKey, name})} />
+        {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession && (
+          <SelectionToolbar selection={selection} camera={state.camera} width={viewport.width} height={viewport.height}
+            menus={menus} editsObjectText={editsObjectText} onOpen={name => {
+              if (name === 'text' && editsObjectText) editSelectedText();
+              else setShapeMenu({key: shapeTargetKey, name});
+            }} />
         )}
       </View>
 
-      {!floatingShape && <View style={[styles.panel, compact && styles.compactPanel]}>
+      {!floatingKind && <View style={[styles.panel, compact && styles.compactPanel]}>
         <ToolbarRow label="参数" compact={compact} properties>
           <Text style={styles.contextTitle}>{contextTitle}</Text>
           {crop ? (

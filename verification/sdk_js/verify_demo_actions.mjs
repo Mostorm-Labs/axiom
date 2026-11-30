@@ -46,7 +46,13 @@ try {
  await open();await draw();const first=(await read()).state.primary;await draw(300,280,500,440);const second=(await read()).state.primary;
  await more();await page.locator('#object-back').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.sendToBackChangesHitOrder=(await read()).state.primary===first;
  await page.mouse.click(470,420);await pause();await more();await page.locator('#object-front').click();await page.mouse.click(750,230);await page.mouse.click(350,330);await pause();result.checks.bringToFrontChangesHitOrder=(await read()).state.primary===second;
- for(const shape of ['sticky','table']){await open();await page.evaluate(shape=>sdk.selectShape(shape),shape);await page.mouse.click(250,250);await pause();await page.keyboard.press('Control+Enter');await pause();await page.locator('#object-edit').click();await pause();result.checks[shape+'ActionOpensTextEditor']=(await read()).text.phase===1;}
+ for(const shape of ['sticky','table']){
+  await open();await page.evaluate(shape=>sdk.selectShape(shape),shape);await page.mouse.click(250,250);await pause();
+  await page.keyboard.press('Control+Enter');await pause();
+  if(shape==='sticky') await page.locator('#shape-text-toggle').click();
+  await page.locator('#object-edit').click();await pause();
+  result.checks[shape+'ActionOpensTextEditor']=(await read()).text.phase===1;
+ }
  await open();await draw();await page.evaluate(()=>sdk.selectShape('ellipse'));await pause();const before=await read();await page.locator('#sketch-roughness').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});await pause();const after=await read();result.checks.creationDefaultsDoNotEditOldSelection=after.state.generation===before.state.generation&&after.style.values.roughness===before.style.values.roughness&&await page.evaluate(()=>sdk.appearance.readDefaults().values.roughness===2);
  await page.screenshot({path:output.replace(/\.json$/,'-desktop.png')});
  // Creation colours are preferences for the active tool family.

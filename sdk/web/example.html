@@ -129,7 +129,7 @@
 
 <script type="module">
 import {createRuntime, createAnchorLayer} from './axiom.mjs';
-import {DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_BOARD_ACTIONS, DEMO_PRESSURE_SOURCES, DEMO_SHAPES, DEMO_SELECTION_MODES, DEMO_ERASER_MODES, DEMO_PAPER_BACKGROUNDS, createDemoCreationAppearance, positionDemoShapeToolbar, resolveDemoBrushChoices} from './api/demo-controls.mjs';
+import {DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_BOARD_ACTIONS, DEMO_PRESSURE_SOURCES, DEMO_SHAPES, DEMO_SELECTION_MODES, DEMO_ERASER_MODES, DEMO_PAPER_BACKGROUNDS, createDemoCreationAppearance, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoSelectionToolbar} from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
 const status = $('status'), tools = $('tools');
 let sdk, syncContext = () => {}, syncBackground = () => {}, scheduleShapeToolbar = () => {};
@@ -602,10 +602,18 @@ try {
     input.focus({preventScroll:true}); input.select();
   }, true);
   const objectGroup = group(details, 'object-actions');
-  const editButton = button(objectGroup, '编辑', () => {
+  const needsTextEditor = kind => kind === 'sticky' || kind === 'text';
+  const editButton = button(objectGroup, '编辑', async () => {
+    const selected = sdk.readSelection();
     sdk.canvas.focus({preventScroll: true});
-    return sdk.table.read().available ? sdk.table.edit(tableTarget()) : sdk.text.edit(sdk.readSelection().primary);
+    if (sdk.table.read().available) return sdk.table.edit(tableTarget());
+    const editor = await sdk.text.edit(selected.primary);
+    if (needsTextEditor(resolveDemoSelectionToolbar(selected)) && editor.projection.length) {
+      await sdk.text.selectAll();
+    }
   }, 'object-edit');
+  const editSlot = document.createComment('object edit');
+  editButton.before(editSlot);
   const clipboardMime = 'application/x-axiom-objects', clipboardPrefix = 'AXIOM_OBJECTS_V1\n';
   const clipboardText = bytes => {
     const chunks=[];for(let i=0;i<bytes.length;i+=32768)chunks.push(String.fromCharCode(...bytes.subarray(i,i+32768)));
@@ -635,7 +643,8 @@ try {
   const deleteButton = button(objectGroup, '删除', () => sdk.deleteSelection(), 'object-delete');
   deleteButton.title = '删除选中对象（Backspace / Delete）';
 
-  const shapeToolbar = $('shape-toolbar'), workspace = $('workspace');
+  const shapeToolbar = $('shape-toolbar'), toolbarButtons = $('shape-toolbar-buttons'), workspace = $('workspace');
+  const toolbarLabels = {shape:'图形工具栏',ink:'笔迹工具栏',sticky:'便签工具栏',text:'文本工具栏'};
   const shapeMenus = Object.fromEntries(Object.entries({stroke:'边框',fill:'填充',text:'文字',more:'更多'}).map(([key,label]) => {
     const trigger = document.createElement('button');
     trigger.type = 'button'; trigger.id = `shape-${key}-toggle`; trigger.textContent = label;
@@ -643,7 +652,7 @@ try {
     panel.id = `shape-${key}-panel`; panel.className = 'shape-panel'; panel.hidden = true;
     panel.setAttribute('role','group'); panel.setAttribute('aria-labelledby',trigger.id);
     trigger.setAttribute('aria-controls',panel.id); trigger.setAttribute('aria-expanded','false');
-    $('shape-toolbar-buttons').append(trigger); shapeToolbar.append(panel);
+    toolbarButtons.append(trigger); shapeToolbar.append(panel);
     const swatch = key === 'stroke' || key === 'fill' ? document.createElement('span') : null;
     if (swatch) {
       swatch.className = 'shape-swatch'; swatch.setAttribute('aria-hidden','true'); trigger.prepend(swatch);
@@ -662,7 +671,7 @@ try {
     control.before(slot);
     return {control,slot,panel:shapeMenus[name].panel};
   }));
-  let floatingControls = false, shapeMenu = null, shapeBounds = null, shapeTarget = null, shapeFrame = 0;
+  let toolbarKind = null, shapeMenu = null, shapeBounds = null, shapeTarget = null, shapeFrame = 0;
   function openShapeMenu(name) {
     if (shapeMenu === name) return;
     shapeMenu = name;
@@ -690,7 +699,7 @@ try {
     if (restoreFocus) trigger.focus({preventScroll:true});
   });
   objectGroup.addEventListener('click', event => {
-    if (floatingControls && event.target.closest('button')) openShapeMenu(null);
+    if (toolbarKind && event.target.closest('button')) openShapeMenu(null);
   });
   const clamp = (value,min,max) => Math.min(Math.max(value,min),Math.max(min,max));
   const positionShapeToolbar = () => {
@@ -719,7 +728,7 @@ try {
     const panelWidth = panel.offsetWidth, maxX = stage.width-panelWidth-margin;
     let panelX = clamp(target.left-stage.left+(target.width-panelWidth)/2,margin,maxX);
     if (panelAbove !== placeAbove) {
-      // Keep the edited shape visible when the menu opens toward it.
+      // Keep the selected object visible when the menu opens toward it.
       const leftOfShape = x0-panelWidth-separation, rightOfShape = x1+separation;
       const side = [leftOfShape,rightOfShape].filter(value => value >= margin && value <= maxX);
       if (side.length) panelX = side.reduce((best,value) => Math.abs(value-panelX) < Math.abs(best-panelX) ? value : best);
@@ -731,20 +740,25 @@ try {
   };
   const shapeResize = new ResizeObserver(scheduleShapeToolbar);
   shapeResize.observe(workspace); shapeResize.observe(tools);
-  function syncShapeToolbar(selected,state,style,hasText) {
-    const floating = selected !== null;
-    if (floating !== floatingControls) {
-      floatingControls = floating;
-      for (const {control,slot,panel} of shapeSlots) {
-        if (floating) panel.append(control);
-        else slot.after(control);
+  function syncShapeToolbar(kind,selected,state,style,hasText) {
+    if (kind !== toolbarKind) {
+      if (Boolean(kind) !== Boolean(toolbarKind)) {
+        for (const {control,slot,panel} of shapeSlots) {
+          if (kind) panel.append(control);
+          else slot.after(control);
+        }
+        $('properties').hidden = Boolean(kind);
       }
-      $('properties').hidden = floating;
+      toolbarKind = kind;
+      if (kind) toolbarButtons.setAttribute('aria-label',toolbarLabels[kind]);
+      if (needsTextEditor(kind)) shapeMenus.text.panel.prepend(editButton);
+      else editSlot.after(editButton);
+      editButton.textContent = needsTextEditor(kind) ? '编辑文字' : '编辑';
     }
-    const target = floating ? selected.primary : null;
+    const target = kind ? selected.primary : null;
     if (target !== shapeTarget || state.activeContacts) openShapeMenu(null);
     shapeTarget = target;
-    shapeBounds = floating && state.surface.available && !state.activeContacts ? selected.bounds : null;
+    shapeBounds = kind && state.surface.available && !state.activeContacts ? selected.bounds : null;
     if (!shapeBounds) { shapeToolbar.hidden = true; return; }
     for (const [key,enabled,paint] of [
       ['stroke',style.values.strokeEnabled,style.values.stroke],['fill',style.values.fillKind !== 'none',style.values.fill],
@@ -939,8 +953,9 @@ try {
     const capability = action => selected.actions[actionIndex[action]]?.available === true;
     const objectContext = !state.creationMode && state.tool === 1 && selected.count > 0;
     const locked = objectContext && (capability('unlock') || selected.actions[actionIndex.transform]?.reason === 10);
-    const floatingShape = objectContext && selected.count === 1 && selected.kind === 1;
-    const hasShapeText = floatingShape && !locked && text.hasText &&
+    const floatingKind = objectContext ? resolveDemoSelectionToolbar(selected) : null;
+    const objectText = needsTextEditor(floatingKind);
+    const hasShapeText = floatingKind === 'shape' && !locked && text.hasText &&
       (text.phase === 0 ? text.formatObject === selected.primary : text.token.object === selected.primary);
     const section = objectContext && !locked && selected.count === 1 && selected.kind === 10 ? sdk.readSection() : null;
     if (titleDraft && (!section?.available || !state.surface.available || (titleDraft.anchor && state.selectionMode !== 0) ||
@@ -1014,16 +1029,19 @@ try {
       for(const input of [styleFill,styleColor])input.parentElement.hidden=!fillAvailable;
       if(!defaults&&!strokeAvailable&&styleState.eligible.length){styleScope.textContent='网格笔触';styleScope.hidden=false;}
       styleFill.disabled=!styleState.writable||!fillAvailable;
-      styleColor.disabled=styleFill.disabled||(floatingShape&&v.fillKind==='none');
+      styleColor.disabled=styleFill.disabled||(Boolean(floatingKind)&&v.fillKind==='none');
       for(const input of [hatchGap,hatchWidth,hatchAngle]){input.parentElement.hidden=!['hachure','crosshatch'].includes(v.fillKind);input.disabled=!styleState.writable||!fillAvailable;}
       for(const [input,key] of [[styleFill,'fillKind'],[styleColor,'fill'],[styleStroke,'stroke'],[styleWidth,'strokeWidth'],[styleOpacity,'opacity'],[hatchGap,'gap'],[hatchWidth,'hatchWidth'],[hatchAngle,'angle']]){input.title=mixed.has(key)?'多个对象的值不同':'';input.parentElement.dataset.mixed=String(mixed.has(key));}
       appearanceGroup.hidden=true;
     }
     sizeGroup.hidden = !objectContext || locked || selected.count !== 1 || !capability('size');
     if (!sizeGroup.hidden) { setValue(width, Number(selected.width.toFixed(2))); setValue(height, Number(selected.height.toFixed(2))); }
-    textGroup.hidden = floatingShape ? !hasShapeText : locked || !(state.tool === 4 || text.phase !== 0 || objectContext && selected.kind === 4);
+    const editingObjectText = objectText && !locked && text.phase !== 0 &&
+      (floatingKind === 'sticky' || text.token.object === selected.primary);
+    textGroup.hidden = floatingKind ? !(hasShapeText || editingObjectText)
+      : locked || !(state.tool === 4 || text.phase !== 0 || objectContext && selected.kind === 4);
     textDetails.hidden=textGroup.hidden;
-    shapeTextColor.parentElement.hidden = shapeTextAlign.parentElement.hidden = !floatingShape;
+    shapeTextColor.parentElement.hidden = shapeTextAlign.parentElement.hidden = !floatingKind;
     if (!textGroup.hidden) {
       setValue(fontFamily,text.format.font??'');fontFamily.disabled=text.phase===0&&(!text.formatObject||/^0+$/.test(text.formatObject));
       fontHint.textContent=fontFamily.disabled?'点击画板开始输入，再选择字体':'中文使用 Noto Sans CJK SC';
@@ -1046,7 +1064,8 @@ try {
       cropZoom.setAttribute('aria-valuetext', cropZoomValue.value);
     }
     objectGroup.hidden = !objectContext || text.phase !== 0 || cropping.active;
-    editButton.hidden = locked || selected.count !== 1 || ![1, 4, 8, 11].includes(selected.kind) || floatingShape && !hasShapeText;
+    editButton.hidden = locked || selected.count !== 1 || ![1, 4, 8, 11].includes(selected.kind) ||
+      floatingKind === 'shape' && !hasShapeText || objectText && text.phase !== 0;
     editButton.disabled = !capability('transform') || table.available && !table.editable;
     for (const element of [frontButton, backButton]) { element.hidden = locked; element.disabled = !capability('order'); }
     lockButton.hidden = locked; lockButton.disabled = !capability('lock');
@@ -1059,8 +1078,9 @@ try {
     undo.disabled = !state.canUndo; redo.disabled = !state.canRedo;
     contextHint.hidden = Array.from(context.children).some(element => element.classList.contains('group') && !element.hidden);
     contextHint.textContent = locked ? '解锁后可编辑对象' : state.creationMode ? '点击按默认大小创建，拖动可自定范围' : state.tool === 3 ? '拖动画板移动视角' : '选择工具或对象以调整参数';
-    shapeAppearance = floatingShape && styleState.writable ? styleState : null;
-    syncShapeToolbar(floatingShape ? selected : null,state,styleState,hasShapeText);
+    shapeAppearance = floatingKind && styleState.writable ? styleState : null;
+    const showTextMenu = hasShapeText || editingObjectText || objectText && !locked && capability('transform');
+    syncShapeToolbar(floatingKind,selected,state,styleState,showTextMenu);
   };
 
   const backgroundMode = $('background-mode'), backgroundColor = $('background-color'), patternColor = $('background-pattern-color');

@@ -25,6 +25,16 @@ try {
     await control(`shape-${name}-toggle`).click();
     await control(`shape-${name}-panel`).waitFor({timeout:5000});
   };
+  const openDemo = async () => {
+    await page.goto(url);
+    await page.locator('#tools[aria-busy="false"]').waitFor();
+  };
+  const selectObject = async (kind, x, y) => {
+    if (await page.evaluate(kind => sdk.readState().tool === 1 && sdk.readSelection().kind === kind, kind)) return;
+    await page.locator('#drawing-tools [data-tool="tool:1"]').click();
+    await page.mouse.click(x,y);
+    await waitFor(kind => sdk.readSelection().count === 1 && sdk.readSelection().kind === kind, kind);
+  };
   const setValue = async (id, value) => {
     await control(id).fill(value);
     await control(id).press('Tab');
@@ -43,8 +53,7 @@ try {
     assert(expected === 'above' ? result.bottom < result.selectionTop : result.top > result.selectionBottom);
   };
 
-  await page.goto(url);
-  await page.locator('#tools[aria-busy="false"]').waitFor();
+  await openDemo();
   await control('shape-tool').click();
   await page.mouse.move(330,350); await page.mouse.down();
   await page.mouse.move(570,495,{steps:10}); await page.mouse.up();
@@ -131,8 +140,71 @@ try {
   await page.mouse.click(950,710);
   await toolbar.waitFor({state:'hidden'});
   assert.equal(await control('status').getAttribute('data-error'), 'false');
+
+  await openDemo();
+  await page.locator('#drawing-tools [data-tool="tool:0"]').click();
+  await page.mouse.move(340,360); await page.mouse.down();
+  await page.mouse.move(520,360,{steps:16}); await page.mouse.up();
+  await waitFor(() => sdk.readState().objects === 1);
+  await selectObject(5,430,360);
+  await page.getByRole('toolbar',{name:'笔迹工具栏'}).waitFor({timeout:5000});
+  await assertPlacement('above');
+  for (const name of ['stroke','fill','text']) assert.equal(await control(`shape-${name}-toggle`).isVisible(), false);
+  await openPanel('more');
+  await control('object-lock').click();
+  await waitFor(() => sdk.readSelection().actions[3].available);
+  await openPanel('more');
+  assert(await control('object-unlock').isEnabled());
+  assert.equal(await control('object-delete').isVisible(), false);
+  await control('object-unlock').click();
+  await openPanel('more');
+  await control('object-duplicate').click();
+  await waitFor(() => sdk.readState().objects === 2);
+
+  await openDemo();
+  await page.locator('#drawing-tools [data-tool="shape:5"]').click();
+  await page.mouse.click(390,340);
+  await waitFor(() => sdk.readState().objects === 1);
+  await page.evaluate(() => sdk.text.finish());
+  await selectObject(8,390,340);
+  await page.getByRole('toolbar',{name:'便签工具栏'}).waitFor({timeout:5000});
+  await openPanel('fill');
+  await control('sketch-fill-color').fill('#f7ca8b');
+  await waitFor(() => Math.abs(sdk.appearance.read().values.fill[1]*255-202)<1);
+  await openPanel('text');
+  await control('shape-text-panel').getByRole('button',{name:'编辑文字'}).click();
+  await waitFor(() => sdk.text.read().phase === 1);
+  await page.keyboard.insertText('便签文字');
+  await waitFor(() => sdk.text.read().projection.length === 4);
+  await page.evaluate(() => sdk.text.selectAll());
+  await control('text-size').selectOption('24');
+  await waitFor(() => sdk.text.read().format.fontSize === 24);
+  await page.evaluate(() => sdk.text.finish());
+  assert.equal(await control('status').getAttribute('data-error'), 'false');
+  if (output) await page.screenshot({path:path.join(output,'sticky-toolbar.png')});
+
+  await openDemo();
+  await page.locator('#drawing-tools [data-tool="tool:4"]').click();
+  await page.mouse.click(390,350);
+  await waitFor(() => sdk.text.read().phase === 1);
+  await page.keyboard.insertText('画板文本');
+  await page.keyboard.press('Control+Enter');
+  await waitFor(() => sdk.readState().objects === 1 && sdk.text.read().phase === 0);
+  await selectObject(4,410,358);
+  await page.getByRole('toolbar',{name:'文本工具栏'}).waitFor({timeout:5000});
+  assert.equal(await control('shape-stroke-toggle').isVisible(), false);
+  assert.equal(await control('shape-fill-toggle').isVisible(), false);
+  await openPanel('text');
+  await control('shape-text-panel').getByRole('button',{name:'编辑文字'}).click();
+  await waitFor(() => sdk.text.read().phase === 1 && sdk.text.read().selection[1] === 4);
+  await control('shape-text-panel').getByRole('button',{name:'bold',exact:true}).click();
+  await waitFor(() => sdk.text.read().format.bold === true);
+  await page.evaluate(() => sdk.text.finish());
+  await page.mouse.click(950,710);
+  await toolbar.waitFor({state:'hidden'});
+  assert.equal(await control('status').getAttribute('data-error'), 'false');
   assert.deepEqual(errors,[]);
-  console.log('Shape toolbar: placement, stroke, fill, text visibility and formatting, and object menu passed.');
+  console.log('Selection toolbar: shape placement and styling, ink actions, sticky fill and text editing, and standalone text formatting passed.');
 } finally {
   await browser.close();
 }
