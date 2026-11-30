@@ -60,10 +60,24 @@ export const DEMO_PAPER_BACKGROUNDS = Object.freeze({
   notebook: Object.freeze({color: '#fffefd', patternColor: '#779ec7', opacity: 0.48}),
 });
 
-const selectionToolbarKinds = {1: 'shape', 4: 'text', 5: 'ink', 6: 'ink', 8: 'sticky'};
+const selectionToolbarKinds = {1: 'shape', 2: 'image', 4: 'text', 5: 'ink', 6: 'ink', 8: 'sticky', 11: 'table'};
 
 export function resolveDemoSelectionToolbar({count, kind}) {
   return count === 1 ? selectionToolbarKinds[kind] ?? null : null;
+}
+
+export function describeDemoImage(bytes) {
+  if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => bytes[i] === byte)) {
+    return {filename: 'axiom-image.png', mimeType: 'image/png'};
+  }
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
+    return {filename: 'axiom-image.jpg', mimeType: 'image/jpeg'};
+  }
+  if ([82, 73, 70, 70].every((byte, i) => bytes[i] === byte) &&
+      [87, 69, 66, 80].every((byte, i) => bytes[i + 8] === byte)) {
+    return {filename: 'axiom-image.webp', mimeType: 'image/webp'};
+  }
+  return null;
 }
 
 export function positionDemoShapeToolbar(bounds, transform, viewport, size) {

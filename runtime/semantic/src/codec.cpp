@@ -1685,7 +1685,7 @@ DecodedOperation SemanticCodec::decodeProtobufOperation(const std::vector<std::u
             break;
         case auditoryworks::axiom::v1::OperationPayload::kEditTable: {
             EditTableOp value;const auto& item=decoded.payload().edit_table();
-            payload_ok=item.has_object_id()&&mapId(item.object_id(),value.object_id)&&item.has_action()&&item.action()>=1&&item.action()<=6&&item.has_expected()&&item.has_replacement()&&internal::fromProtobufTableContent(item.expected(),value.expected)&&internal::fromProtobufTableContent(item.replacement(),value.replacement);
+            payload_ok=item.has_object_id()&&mapId(item.object_id(),value.object_id)&&item.has_action()&&isKnownTableEditKind(item.action())&&item.has_expected()&&item.has_replacement()&&internal::fromProtobufTableContent(item.expected(),value.expected)&&internal::fromProtobufTableContent(item.replacement(),value.replacement);
             value.action=static_cast<TableEditKind>(item.action());operation.payload=std::move(value);break;
         }
         case auditoryworks::axiom::v1::OperationPayload::kSetDocumentBackground: {

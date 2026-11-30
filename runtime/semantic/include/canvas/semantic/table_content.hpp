@@ -17,6 +17,7 @@ inline std::array<double,4> tableCellRect(const TableContent& t,std::size_t inde
   return {x,y,x+t.columns[c].size,y+t.rows[r].size};
 }
 [[nodiscard]] bool prepareTableTextDelta(const TableContent&,ObjectId row,ObjectId column,const RichTextDelta&,TableContent&);
+void clearTableCellText(RichTextContent&);
 // A derived layout value only: never inserted into ObjectStore or given a
 // separate canonical identity. The text session retains table/row/column IDs.
 inline ObjectRecord tableTextView(const ObjectRecord& record,std::size_t index) {

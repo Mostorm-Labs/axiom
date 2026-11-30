@@ -35,6 +35,7 @@ export interface FontEntry {id:Id128;family:string;revision:Revision;contentHash
 export interface FontCatalog {entries:FontEntry[];manifestRevision:Revision;bindingGeneration:Revision;}
 export type Endpoint = {point:[number,number]}|{objectId:Id128;port:1|2|3|4;hint?:never}|{objectId:Id128;port?:never;hint?:[number,number]};
 export interface ImageContent {resourceId:Id128;width:number;height:number;intrinsicWidth:number;intrinsicHeight:number;sourceRect:[number,number,number,number];}
+export interface ImageReplaceTarget {objectId:Id128;generation:Revision;selectionRevision:Revision;}
 export interface CommandResult {ok:true;requestId?:Revision;revision?:Revision;section?:{objectId:Id128;operationId:Id128;generation:Revision;canonical:number;projection:number;failure:number};}
 export interface PendingLocalState {
  readonly revision:Revision;
@@ -74,6 +75,8 @@ export interface TableAPI {
  setRowHeight(options:{objectId:Id128;rowId:Id128;size:number;generation?:Revision}):Promise<CommandResult>;setColumnWidth(options:{objectId:Id128;columnId:Id128;size:number;generation?:Revision}):Promise<CommandResult>;
  setCellStyle(options:TableTarget&{fill?:Color;format?:Pick<TextFormat,'color'|'fontSize'|'font'|'bold'|'alignment'>}):Promise<CommandResult>;
  setGridStyle(options:{objectId:Id128;color?:Color;width?:number;generation?:Revision}):Promise<CommandResult>;
+ setFill(options:{objectId:Id128;generation:Revision;fill:Color}):Promise<CommandResult&{objectId:Id128;generation:Revision}>;
+ clearContent(options:{objectId:Id128;generation:Revision}):Promise<CommandResult&{objectId:Id128;generation:Revision}>;
 }
 export type VectorPathCommand = {op:'move'|'line';point:[number,number]}|{op:'quad';control:[number,number];point:[number,number]}|{op:'cubic';control1:[number,number];control2:[number,number];point:[number,number]}|{op:'close'};
 export interface VectorPathOptions {objectId?:Id128;commands:VectorPathCommand[];fillRule?:'nonzero'|'evenodd';x?:number;y?:number;}
@@ -84,7 +87,7 @@ interface ControlMethods {
   table:TableAPI;
   appearance:AppearanceAPI;
   readonly version:'1.0.0.0';
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   readBackground():DocumentBackground;
   /** Read-only committed content; owned bytes. Default complete visible content, 16px padding. */
@@ -129,7 +132,7 @@ interface ControlMethods {
   multi:{read():MultiProjection;readValues(field:number,stamp:Stamp,eligible:Id128[]):{objectId:Id128;value:PropertyValue}[];setPermission(mode:'unconfigured'|'localSingleUser'|'contextUnavailable'):Promise<CommandResult>;setProperty(field:number,value:PropertyValue,stamp:Stamp,eligible:Id128[]):Promise<CommandResult>;setStrokeWidth(width:number,stamp:Stamp,eligible:Id128[]):Promise<CommandResult>};
   resources:{list():ResourceCatalog;readBytes(token:ResourceToken):Uint8Array;token(id:Id128):ResourceToken|null;receipt(id:Id128):{token:ResourceToken;state:number;byteLength:number;changed:boolean}|null;publish(token:ResourceToken,bytes:Uint8Array):Promise<CommandResult>};
   importImage(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp'):Promise<{objectId:Id128}>;
-  replaceImage(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp'):Promise<{objectId:Id128}>;
+  replaceImage(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp',target?:ImageReplaceTarget):Promise<{objectId:Id128}>;
   readSelectedImage():{available:boolean;editable:boolean;objectId:Id128;content:ImageContent};readCrop():{active:boolean;token:Revision;objectId:Id128;scale:number;content:ImageContent};
   resizeImage(id:Id128,width:number,height:number,freeStretch?:boolean):Promise<CommandResult>;
   beginCrop(id:Id128):Promise<{cropToken:Revision}>;updateCrop(options:{token:Revision;sourceRect:[number,number,number,number];width:number;height:number;scale?:number}):Promise<CommandResult>;

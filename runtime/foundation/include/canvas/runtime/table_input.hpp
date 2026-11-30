@@ -1,7 +1,7 @@
 #pragma once
 #include "canvas/runtime/text_input.hpp"
 namespace canvas::runtime {
-enum class TableAction : std::uint8_t { kCreate,kSelect,kInsertRow,kInsertColumn,kRemoveRow,kRemoveColumn,kRowHeight,kColumnWidth,kCellStyle,kGridStyle,kNextCell,kPreviousCell };
+enum class TableAction : std::uint8_t { kCreate,kSelect,kInsertRow,kInsertColumn,kRemoveRow,kRemoveColumn,kRowHeight,kColumnWidth,kCellStyle,kGridStyle,kNextCell,kPreviousCell,kFill,kClearContent };
 struct TableRequest final {
   TableAction action=TableAction::kCreate;
   foundation::ObjectId object{},row{},column{};

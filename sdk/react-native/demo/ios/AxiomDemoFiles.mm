@@ -77,7 +77,8 @@ RCT_EXPORT_METHOD(shareImage:(NSString *)filename
                   base64:(NSString *)base64
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject) {
-  if (![@[@"axiom-board.png", @"axiom-board.jpg", @"axiom-board.jpeg"] containsObject:filename]) {
+  if (![@[@"axiom-board.png", @"axiom-board.jpg", @"axiom-board.jpeg",
+          @"axiom-image.png", @"axiom-image.jpg", @"axiom-image.webp"] containsObject:filename]) {
     reject(@"INVALID_FILENAME", @"图片文件名无效", nil);
     return;
   }

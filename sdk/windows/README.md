@@ -137,6 +137,16 @@ must include the generation observed from readback. No new DLL export, internal
 object handle or dependency header is required. Windows device/IME acceptance is
 separate from the local Web and native tests.
 
+`image(Json, bytes)` accepts `action: "replace"`, `mime`, and optional
+`target: {objectId, generation, selectionRevision}` from the current selection.
+Session rejects an outdated target with `STALE_SELECTION` before publishing a
+resource or modifying the image. The same consumer buffer rules apply.
+
+With `features.tableBulkEdit: 1`, `table(Json)` accepts `action: "fill"`
+with `objectId`, `generation`, and RGBA `fill`, or `action: "clearContent"`
+with `objectId` and `generation`. Read the generation after finishing any text
+session. These calls use the same preimage, undo, and validation as Web.
+
 
 Sketch appearance v1 uses the shared Session `appearance` vocabulary. The caller-side
 wrapper has `appearanceCommand(Json)` and `readAppearance(defaults=false)`; no new DLL export,

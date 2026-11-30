@@ -90,7 +90,16 @@ if(table.available){
  await sdk.table.edit(cell);await sdk.text.replace('cell');await sdk.text.finish();
  await sdk.table.setCellStyle({...cell,fill:[1,1,1,1],format:{bold:true,alignment:2}});
  await sdk.table.setColumnWidth({objectId:table.objectId,columnId:cell.columnId,size:160});
+ const fill=await sdk.table.setFill({objectId:table.objectId,generation:table.generation,fill:[1,1,1,1]});
+ await sdk.table.clearContent({objectId:fill.objectId,generation:fill.generation});
+ // @ts-expect-error clear requires a generation observed on the target
+ await sdk.table.clearContent({objectId:table.objectId});
 }
+const selectedImage=sdk.readSelectedImage();
+const {generation,selectionRevision}=sdk.readSelection();
+await sdk.replaceImage(new Uint8Array(),'image/png',{objectId:selectedImage.objectId,generation,selectionRevision});
+// @ts-expect-error a chooser target includes the selection revision as well as the generation
+await sdk.replaceImage(new Uint8Array(),'image/png',{objectId:selectedImage.objectId,generation});
 await sdk.table.navigate(1);
 // @ts-expect-error Runtime owns row and column identity allocation
 await sdk.table.create({rowIds:['internal']});

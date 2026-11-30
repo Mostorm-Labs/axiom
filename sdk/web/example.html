@@ -43,8 +43,9 @@
   #canvas { position: absolute; z-index: 0; inset: 0; overflow: hidden; background: white; }
   #shape-toolbar { position: absolute; z-index: 4; width: max-content; max-width: calc(100% - 16px); }
   #shape-toolbar-buttons { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px; border: 1px solid #d7dee8; border-radius: 10px; background: white; box-shadow: 0 4px 16px #24324626; }
-  #shape-toolbar-buttons > button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; border: 0; padding: 4px 8px; }
+  #shape-toolbar-buttons button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; border: 0; padding: 4px 8px; }
   #shape-toolbar-buttons > button[aria-expanded=true] { color: #174c99; background: #e7f0ff; }
+  #crop-zoom-parameters output { min-width: 4ch; font-variant-numeric: tabular-nums; }
   .shape-swatch { width: 13px; height: 13px; border-radius: 4px; background: var(--paint); border: 1px solid #25364a40; }
   #shape-stroke-toggle .shape-swatch { background: white; border: 2px solid var(--paint); }
   #shape-toolbar .shape-swatch[data-none=true] { background: linear-gradient(-45deg, white 43%, #a7b5c5 45% 55%, white 57%); border: 1px solid #a7b5c5; }
@@ -53,6 +54,7 @@
   #shape-text-panel, #shape-more-panel { width: min(310px, calc(100vw - 16px)); }
   #shape-toolbar .group { flex-wrap: wrap; gap: 8px; white-space: normal; }
   #shape-toolbar .group + .group { border: 0; border-top: 1px solid #edf0f5; margin-top: 8px; padding: 8px 0 0; }
+  #shape-toolbar-buttons > .group, #shape-toolbar-buttons > .group + .group { padding: 0; margin: 0; border: 0; gap: 3px; }
   #shape-toolbar #object-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-title-anchor { transform-origin: 0 0; }
   .section-title-editor {
@@ -129,7 +131,7 @@
 
 <script type="module">
 import {createRuntime, createAnchorLayer} from './axiom.mjs';
-import {DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_BOARD_ACTIONS, DEMO_PRESSURE_SOURCES, DEMO_SHAPES, DEMO_SELECTION_MODES, DEMO_ERASER_MODES, DEMO_PAPER_BACKGROUNDS, createDemoCreationAppearance, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoSelectionToolbar} from './api/demo-controls.mjs';
+import {DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_BOARD_ACTIONS, DEMO_PRESSURE_SOURCES, DEMO_SHAPES, DEMO_SELECTION_MODES, DEMO_ERASER_MODES, DEMO_PAPER_BACKGROUNDS, createDemoCreationAppearance, describeDemoImage, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoSelectionToolbar} from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
 const status = $('status'), tools = $('tools');
 let sdk, syncContext = () => {}, syncBackground = () => {}, scheduleShapeToolbar = () => {};
@@ -170,11 +172,18 @@ const select = (parent, label, id, choices) => {
 const hex = color => '#' + color.slice(0, 3).map(n => Math.round(n * 255).toString(16).padStart(2, '0')).join('');
 const rgba = (value, alpha = 1) => [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16) / 255).concat(alpha);
 const setValue = (input, value) => { if (document.activeElement !== input) input.value = value; };
+const download = (bytes, mimeType, filename) => {
+  const url = URL.createObjectURL(new Blob([bytes], {type: mimeType}));
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+};
 try {
   sdk = await createRuntime({mount: $('canvas'), permission: 'localSingleUser', onError: fail, onChange: show, onFrame: () => scheduleShapeToolbar()});
   const anchors = createAnchorLayer({runtime: sdk});
   document.title = `Axiom SDK ${sdk.version}`;
   const drawing = $('drawing-tools'), toolOptions = $('tool-options'), context = $('context-tools'), details = $('detail-tools'), board = $('board-tools');
+  const toolbarButtons = $('shape-toolbar-buttons');
   const drawingGroup = group(drawing);
   const toolButtons = [];
   const addTool = (label, key, action, parent = drawingGroup) => {
@@ -208,12 +217,23 @@ try {
   const addPath=kind=>run(async()=>{await sdk.text.finish();await sdk.selectTool('select');await creationAppearance.select();const camera=sdk.readState().camera,rect=sdk.canvas.getBoundingClientRect();await sdk.createVectorPath({commands:pathSamples[kind],fillRule:kind==='hole'?'evenodd':'nonzero',x:(rect.width/2-camera.x)/camera.scale-80,y:(rect.height/2-camera.y)/camera.scale-80});});
   button(shapeOptions,'带孔路径',()=>addPath('hole'),'path-hole');
   button(shapeOptions,'开放曲线',()=>addPath('curve'),'path-curve');
-  const file = $('file'); let replaceImage = false;
-  const chooseImage = replace => { replaceImage = replace; file.value = ''; file.click(); };
+  const file = $('file'); let replacementTarget;
+  const chooseImage = replace => {
+    replacementTarget = undefined;
+    if (replace) {
+      const image = sdk.readSelectedImage();
+      if (!image.editable) return;
+      const {generation, selectionRevision} = sdk.readSelection();
+      replacementTarget = {objectId: image.objectId, generation, selectionRevision};
+    }
+    file.value = ''; file.click();
+  };
   file.onchange = () => run(async () => {
+    const target = replacementTarget;
+    replacementTarget = undefined;
     const image = file.files?.[0]; if (!image) return;
     const bytes = new Uint8Array(await image.arrayBuffer());
-    if (replaceImage) await sdk.replaceImage(bytes, image.type); else await sdk.importImage(bytes, image.type);
+    if (target) await sdk.replaceImage(bytes, image.type, target); else await sdk.importImage(bytes, image.type);
   });
 
   const inkGroup = group(context, 'ink-parameters');
@@ -407,32 +427,82 @@ try {
   }
   textGroup.onpointerdown = textDetails.onpointerdown = () => { void sdk.text.completeComposition().catch(fail); };
 
-  const tableGroup=group(details,'table-parameters');
-  const cellName=document.createElement('span');tableGroup.append(cellName);
-  const tableTarget=()=>{const t=sdk.table.read();return {objectId:t.objectId,rowId:t.rowId,columnId:t.columnId,generation:t.generation};};
-  button(tableGroup,'编辑文字',()=>sdk.table.edit(tableTarget()),'table-edit');
-  for(const axis of ['Row','Column']){
-    const label=axis==='Row'?'行':'列';
-    button(tableGroup,`+ ${label}`,()=>{const t=sdk.table.read(),axes=axis==='Row'?t.rows:t.columns,key=axis==='Row'?t.rowId:t.columnId;return sdk.table[`insert${axis}`]({objectId:t.objectId,index:axes.findIndex(a=>a.id===key)+1,generation:t.generation});},`table-add-${axis.toLowerCase()}`);
+  const tableQuick = group(toolbarButtons,'table-quick');
+  const tableGroup = group(details,'table-parameters');
+  const tableTextGroup = group(details,'table-text-parameters');
+  const cellName = document.createElement('span'); tableGroup.append(cellName);
+  const tableTarget = (t = sdk.table.read()) => ({objectId:t.objectId,rowId:t.rowId,columnId:t.columnId,generation:t.generation});
+  const tableCell = t => t.cells[t.rows.findIndex(a => a.id === t.rowId) * t.columns.length + t.columns.findIndex(a => a.id === t.columnId)];
+  const isTableEditor = (t, text) => text.phase !== 0 && text.token.object === t.objectId &&
+    text.token.row === t.rowId && text.token.column === t.columnId;
+  const updateTable = async action => {
+    const original = sdk.table.read();
+    if (!original.editable) return;
+    if (sdk.text.read().phase !== 0 && !await sdk.text.finish()) throw Error('请先完成文字编辑');
+    const t = sdk.table.read();
+    if (!t.editable || t.objectId !== original.objectId || t.rowId !== original.rowId || t.columnId !== original.columnId) {
+      throw Error('选中的表格单元格已改变');
+    }
+    return action(t);
+  };
+  for (const [axis,label,axes,key] of [['Row','行','rows','rowId'],['Column','列','columns','columnId']]) {
+    const add = button(tableQuick,`+ ${label}`,() => updateTable(t => sdk.table[`insert${axis}`]({
+      objectId:t.objectId,index:t[axes].findIndex(a => a.id === t[key])+1,generation:t.generation
+    })),`table-add-${axis.toLowerCase()}`);
+    add.setAttribute('aria-label',`添加${label}`);
     button(tableGroup,`删${label}`,()=>{const t=tableTarget();return sdk.table[`remove${axis}`](t);},`table-remove-${axis.toLowerCase()}`);
   }
+  const tableFill = field(tableQuick,'表格填充','color','table-fill');
+  tableFill.onchange = () => run(() => {
+    const fill = rgba(tableFill.value);
+    return updateTable(({objectId,generation}) => sdk.table.setFill({objectId,generation,fill}));
+  });
+  const tableEdit = button(tableQuick,'编辑文字',() => sdk.table.edit(tableTarget()),'table-edit');
+  const tableClear = button(tableGroup,'清空表格文字',() => updateTable(({objectId,generation}) =>
+    sdk.table.clearContent({objectId,generation})),'table-clear-content');
   const rowHeight=field(tableGroup,'行高','number','table-row-height'),columnWidth=field(tableGroup,'列宽','number','table-column-width');
   for(const input of [rowHeight,columnWidth]){input.min='24';input.max='16384';input.step='1';}
   rowHeight.onchange=()=>run(()=>sdk.table.setRowHeight({...tableTarget(),size:Number(rowHeight.value)}));
   columnWidth.onchange=()=>run(()=>sdk.table.setColumnWidth({...tableTarget(),size:Number(columnWidth.value)}));
-  const cellFill=field(tableGroup,'底色','color','table-cell-fill'),cellText=field(tableGroup,'文字','color','table-cell-color'),cellSize=field(tableGroup,'字号','number','table-cell-size');cellSize.min='1';cellSize.max='512';
+  const cellFill=field(tableGroup,'单元格底色','color','table-cell-fill'),cellText=field(tableTextGroup,'文字颜色','color','table-cell-color'),cellSize=field(tableTextGroup,'字号','number','table-cell-size');cellSize.min='1';cellSize.max='512';
   cellFill.onchange=()=>run(()=>sdk.table.setCellStyle({...tableTarget(),fill:rgba(cellFill.value)}));
-  cellText.onchange=()=>run(()=>sdk.table.setCellStyle({...tableTarget(),format:{color:rgba(cellText.value)}}));
-  cellSize.onchange=()=>run(()=>sdk.table.setCellStyle({...tableTarget(),format:{fontSize:Number(cellSize.value)}}));
-  const cellBold=button(tableGroup,'B',()=>{const t=sdk.table.read(),i=t.rows.findIndex(a=>a.id===t.rowId)*t.columns.length+t.columns.findIndex(a=>a.id===t.columnId);return sdk.table.setCellStyle({...tableTarget(),format:{bold:!t.cells[i].format.bold}});},'table-cell-bold');
-  const cellFont=select(tableGroup,'字体','table-cell-font',fontChoices);cellFont.onchange=()=>{if(cellFont.value)void run(()=>sdk.table.setCellStyle({...tableTarget(),format:{font:cellFont.value}}));};
-  const cellAlign=select(tableGroup,'对齐','table-cell-align',[['1','左'],['2','中'],['3','右']]);cellAlign.onchange=()=>run(()=>sdk.table.setCellStyle({...tableTarget(),format:{alignment:Number(cellAlign.value)}}));
+  const formatCell = patch => {
+    const t = sdk.table.read(), text = sdk.text.read();
+    if (!t.editable) return;
+    const active = isTableEditor(t,text);
+    const format = typeof patch === 'function' ? patch(active ? text.format : tableCell(t).format) : patch;
+    return active ? sdk.text.format(format) : sdk.table.setCellStyle({...tableTarget(t),format});
+  };
+  tableTextGroup.onpointerdown = () => { void sdk.text.completeComposition().catch(fail); };
+  cellText.onchange=()=>run(()=>formatCell({color:rgba(cellText.value)}));
+  cellSize.onchange=()=>run(()=>formatCell({fontSize:Number(cellSize.value)}));
+  const cellBold=button(tableTextGroup,'粗体',()=>formatCell(format=>({bold:!format.bold})),'table-cell-bold');
+  const cellFont=select(tableTextGroup,'字体','table-cell-font',fontChoices);cellFont.onchange=()=>{if(cellFont.value)void run(()=>formatCell({font:cellFont.value}));};
+  const cellAlign=select(tableTextGroup,'对齐','table-cell-align',[['1','左'],['2','中'],['3','右']]);cellAlign.onchange=()=>run(()=>formatCell({alignment:Number(cellAlign.value)}));
   const gridColor=field(tableGroup,'网格','color','table-grid-color'),gridWidth=field(tableGroup,'线宽','number','table-grid-width');gridWidth.min='0';gridWidth.max='16';gridWidth.step='.5';
   const applyGrid=()=>sdk.table.setGridStyle({objectId:sdk.table.read().objectId,color:rgba(gridColor.value),width:Number(gridWidth.value)});gridColor.onchange=gridWidth.onchange=()=>run(applyGrid);
-  const imageGroup = group(details, 'image-parameters');
-  button(imageGroup, '替换图片', () => chooseImage(true), 'image-replace');
+  const imageGroup = group(toolbarButtons, 'image-parameters');
+  const replace = button(imageGroup, '替换图片', () => chooseImage(true), 'image-replace');
   const crop = button(imageGroup, '裁剪', () => sdk.beginCrop(sdk.readSelectedImage().objectId), 'image-crop');
-  const cropZoomGroup = group(context, 'crop-zoom-parameters');
+  button(imageGroup, '下载原图', () => {
+    const token = sdk.resources.token(sdk.readSelectedImage().content.resourceId);
+    if (!token) throw Error('原图资源不可用');
+    const bytes = sdk.resources.readBytes(token), file = describeDemoImage(bytes);
+    if (!file) throw Error('暂不支持下载此图片格式');
+    download(bytes, file.mimeType, file.filename);
+  }, 'image-download');
+  const imageSizeGroup = group(details, 'image-size-parameters');
+  const imageWidth = field(imageSizeGroup,'图片宽度','number','image-width');
+  const imageHeight = field(imageSizeGroup,'图片高度','number','image-height');
+  for (const input of [imageWidth,imageHeight]) {
+    input.min = '.1'; input.step = 'any';
+    input.onchange = () => run(() => {
+      const {objectId,content} = sdk.readSelectedImage();
+      const width = input === imageWidth ? Number(input.value) : Number(input.value) * content.width / content.height;
+      return sdk.resizeImage(objectId,width,content.height);
+    });
+  }
+  const cropZoomGroup = group(toolbarButtons, 'crop-zoom-parameters');
   const cropZoom = field(cropZoomGroup, '图片缩放', 'range', 'crop-zoom');
   cropZoom.max = '400'; cropZoom.step = '1';
   const cropZoomValue = document.createElement('output');
@@ -446,9 +516,8 @@ try {
     void run(() => sdk.updateCrop({token, sourceRect: content.sourceRect,
       width: content.width, height: content.height, scale: percent / 100}));
   };
-  const cropGroup = group(details, 'crop-parameters');
-  button(cropGroup, '完成裁剪', () => sdk.commitCrop(sdk.readCrop().token), 'crop-done');
-  button(cropGroup, '取消裁剪', () => sdk.cancelCrop(sdk.readCrop().token), 'crop-cancel');
+  button(cropZoomGroup, '完成裁剪', () => sdk.commitCrop(sdk.readCrop().token), 'crop-done');
+  button(cropZoomGroup, '取消裁剪', () => sdk.cancelCrop(sdk.readCrop().token), 'crop-cancel');
   const sectionGroup = group(context, 'section-parameters');
   const sectionTitle = field(sectionGroup, '分区标题', 'text', 'section-title');
   let titleDraft, titleFont;
@@ -643,8 +712,8 @@ try {
   const deleteButton = button(objectGroup, '删除', () => sdk.deleteSelection(), 'object-delete');
   deleteButton.title = '删除选中对象（Backspace / Delete）';
 
-  const shapeToolbar = $('shape-toolbar'), toolbarButtons = $('shape-toolbar-buttons'), workspace = $('workspace');
-  const toolbarLabels = {shape:'图形工具栏',ink:'笔迹工具栏',sticky:'便签工具栏',text:'文本工具栏'};
+  const shapeToolbar = $('shape-toolbar'), workspace = $('workspace');
+  const toolbarLabels = {shape:'图形工具栏',ink:'笔迹工具栏',sticky:'便签工具栏',text:'文本工具栏',image:'图片工具栏',table:'表格工具栏'};
   const shapeMenus = Object.fromEntries(Object.entries({stroke:'边框',fill:'填充',text:'文字',more:'更多'}).map(([key,label]) => {
     const trigger = document.createElement('button');
     trigger.type = 'button'; trigger.id = `shape-${key}-toggle`; trigger.textContent = label;
@@ -659,12 +728,12 @@ try {
     }
     return [key,{trigger,panel,swatch}];
   }));
-  // Move the same inputs and actions between the fixed panel and shape popovers.
+  // Move the same inputs and actions between the fixed panel and selection popovers.
   const shapeControls = {
     stroke: [styleStrokeEnabled,styleStroke,styleWidth,styleDash].map(input => input.parentElement),
     fill: [styleFill,styleColor,hatchGap,hatchWidth,hatchAngle].map(input => input.parentElement),
-    text: [textGroup,textDetails],
-    more: [sketchGroup,sketchDetails,sizeGroup,objectGroup],
+    text: [textGroup,textDetails,tableTextGroup],
+    more: [sketchGroup,sketchDetails,sizeGroup,imageSizeGroup,tableGroup,objectGroup],
   };
   const shapeSlots = Object.entries(shapeControls).flatMap(([name,nodes]) => nodes.map(control => {
     const slot = document.createComment('fixed properties');
@@ -740,7 +809,7 @@ try {
   };
   const shapeResize = new ResizeObserver(scheduleShapeToolbar);
   shapeResize.observe(workspace); shapeResize.observe(tools);
-  function syncShapeToolbar(kind,selected,state,style,hasText) {
+  function syncShapeToolbar(kind,selected,state,style,hasText,cropActive) {
     if (kind !== toolbarKind) {
       if (Boolean(kind) !== Boolean(toolbarKind)) {
         for (const {control,slot,panel} of shapeSlots) {
@@ -750,7 +819,6 @@ try {
         $('properties').hidden = Boolean(kind);
       }
       toolbarKind = kind;
-      if (kind) toolbarButtons.setAttribute('aria-label',toolbarLabels[kind]);
       if (needsTextEditor(kind)) shapeMenus.text.panel.prepend(editButton);
       else editSlot.after(editButton);
       editButton.textContent = needsTextEditor(kind) ? '编辑文字' : '编辑';
@@ -760,15 +828,17 @@ try {
     shapeTarget = target;
     shapeBounds = kind && state.surface.available && !state.activeContacts ? selected.bounds : null;
     if (!shapeBounds) { shapeToolbar.hidden = true; return; }
+    toolbarButtons.setAttribute('aria-label',cropActive ? '图片裁剪工具栏' : toolbarLabels[kind]);
     for (const [key,enabled,paint] of [
       ['stroke',style.values.strokeEnabled,style.values.stroke],['fill',style.values.fillKind !== 'none',style.values.fill],
     ]) {
       const {trigger,swatch} = shapeMenus[key];
-      trigger.hidden = !style.writable || !style[`${key}Eligible`].includes(target);
+      trigger.hidden = cropActive || !style.writable || !style[`${key}Eligible`].includes(target);
       swatch.dataset.none = String(!enabled);
       swatch.style.setProperty('--paint',hex(paint));
     }
     shapeMenus.text.trigger.hidden = !hasText;
+    shapeMenus.more.trigger.hidden = cropActive;
     if (shapeMenu && shapeMenus[shapeMenu].trigger.hidden) openShapeMenu(null);
     scheduleShapeToolbar();
   }
@@ -967,13 +1037,31 @@ try {
     if (titleDraft?.anchor) placeTitleEditor(titleDraft, section.titleFrame);
     sectionGroup.hidden = !section?.available || Boolean(titleDraft?.anchor);
     if (!sectionGroup.hidden) setValue(sectionTitle, titleLine(section.title));
-    const table=sdk.table.read();tableGroup.hidden=!objectContext||locked||!table.available;
-    if(table.available){const r=table.rows.findIndex(a=>a.id===table.rowId),c=table.columns.findIndex(a=>a.id===table.columnId),cell=table.cells[r*table.columns.length+c];
-      setValue(cellFont,cell.format.font??'');
-      cellName.textContent=`单元格 ${r+1} 行 ${c+1} 列`;
-      setValue(rowHeight,table.rows[r].size);setValue(columnWidth,table.columns[c].size);setValue(cellFill,hex(cell.fill));setValue(cellText,hex(cell.format.color??[0,0,0,1]));setValue(cellSize,cell.format.fontSize??16);setValue(cellAlign,cell.format.alignment??1);cellBold.setAttribute('aria-pressed',String(Boolean(cell.format.bold)));setValue(gridColor,hex(table.grid.color));setValue(gridWidth,table.grid.width);
-      for(const input of tableGroup.querySelectorAll('button,input,select'))input.disabled=!table.editable;
-      $('table-remove-row').disabled=!table.editable||table.rows.length===1;$('table-remove-column').disabled=!table.editable||table.columns.length===1;
+    const table = floatingKind === 'table' ? sdk.table.read() : {available:false};
+    const activeCellEditor = table.available && isTableEditor(table,text);
+    const hasCellText = table.editable && (activeCellEditor ? text.projection.length > 0 : Boolean(tableCell(table).text));
+    tableQuick.hidden = tableGroup.hidden = !table.editable;
+    tableTextGroup.hidden = !hasCellText;
+    if (table.editable) {
+      const {rows,columns} = table;
+      const r = rows.findIndex(a=>a.id===table.rowId), c = columns.findIndex(a=>a.id===table.columnId);
+      const cell = tableCell(table), format = activeCellEditor ? text.format : cell.format;
+      cellName.textContent = `单元格 ${r+1} 行 ${c+1} 列`;
+      setValue(rowHeight,rows[r].size); setValue(columnWidth,columns[c].size);
+      setValue(cellFill,hex(cell.fill));
+      setValue(cellFont,format.font??''); setValue(cellText,hex(format.color??[0,0,0,1]));
+      setValue(cellSize,format.fontSize??16); setValue(cellAlign,format.alignment??1);
+      cellBold.setAttribute('aria-pressed',String(Boolean(format.bold)));
+      setValue(gridColor,hex(table.grid.color)); setValue(gridWidth,table.grid.width);
+      const fill = table.cells[0].fill;
+      setValue(tableFill,hex(fill));
+      tableFill.parentElement.dataset.mixed = String(table.cells.some(cell => cell.fill.some((n, i) => n !== fill[i])));
+      tableEdit.hidden = activeCellEditor;
+      tableClear.disabled = !(table.cells.some(cell => cell.text) || hasCellText);
+      $('table-add-row').disabled = rows.length >= 64 || (rows.length+1)*columns.length > 1024;
+      $('table-add-column').disabled = columns.length >= 64 || rows.length*(columns.length+1) > 1024;
+      $('table-remove-row').disabled = rows.length === 1;
+      $('table-remove-column').disabled = columns.length === 1;
     }
     const activeKey = state.creationMode ? `shape:${state.shape}` : `tool:${state.tool}`;
     for (const element of toolButtons) element.setAttribute('aria-pressed', String(element.dataset.tool === activeKey));
@@ -1034,7 +1122,7 @@ try {
       for(const [input,key] of [[styleFill,'fillKind'],[styleColor,'fill'],[styleStroke,'stroke'],[styleWidth,'strokeWidth'],[styleOpacity,'opacity'],[hatchGap,'gap'],[hatchWidth,'hatchWidth'],[hatchAngle,'angle']]){input.title=mixed.has(key)?'多个对象的值不同':'';input.parentElement.dataset.mixed=String(mixed.has(key));}
       appearanceGroup.hidden=true;
     }
-    sizeGroup.hidden = !objectContext || locked || selected.count !== 1 || !capability('size');
+    sizeGroup.hidden = !objectContext || locked || selected.count !== 1 || floatingKind === 'image' || !capability('size');
     if (!sizeGroup.hidden) { setValue(width, Number(selected.width.toFixed(2))); setValue(height, Number(selected.height.toFixed(2))); }
     const editingObjectText = objectText && !locked && text.phase !== 0 &&
       (floatingKind === 'sticky' || text.token.object === selected.primary);
@@ -1053,8 +1141,14 @@ try {
       setValue(shapeTextAlign,text.format.alignment??2);
       for (const [name, element] of textButtons) element.setAttribute('aria-pressed', String(Boolean(text.format[name])));
     }
-    imageGroup.hidden = !objectContext || locked || !image.available; crop.disabled = !image.editable || cropping.active;
-    cropGroup.hidden = cropZoomGroup.hidden = !cropping.active;
+    imageGroup.hidden = floatingKind !== 'image' || !image.available || cropping.active;
+    crop.disabled = replace.disabled = !image.editable;
+    imageSizeGroup.hidden = imageGroup.hidden || !image.editable;
+    if (!imageSizeGroup.hidden) {
+      setValue(imageWidth,Number(image.content.width.toFixed(2)));
+      setValue(imageHeight,Number(image.content.height.toFixed(2)));
+    }
+    cropZoomGroup.hidden = !cropping.active;
     if (cropping.active) {
       const [, , w, h] = cropping.content.sourceRect;
       const minimum = Math.max(25, Math.ceil(100 * cropping.scale * Math.max(w, h) - 1e-8));
@@ -1064,9 +1158,9 @@ try {
       cropZoom.setAttribute('aria-valuetext', cropZoomValue.value);
     }
     objectGroup.hidden = !objectContext || text.phase !== 0 || cropping.active;
-    editButton.hidden = locked || selected.count !== 1 || ![1, 4, 8, 11].includes(selected.kind) ||
+    editButton.hidden = locked || selected.count !== 1 || ![1, 4, 8].includes(selected.kind) ||
       floatingKind === 'shape' && !hasShapeText || objectText && text.phase !== 0;
-    editButton.disabled = !capability('transform') || table.available && !table.editable;
+    editButton.disabled = !capability('transform');
     for (const element of [frontButton, backButton]) { element.hidden = locked; element.disabled = !capability('order'); }
     lockButton.hidden = locked; lockButton.disabled = !capability('lock');
     for(const element of [copyButton,duplicateButton,cutButton]){element.hidden=locked;element.disabled=!capability('delete');}
@@ -1079,8 +1173,8 @@ try {
     contextHint.hidden = Array.from(context.children).some(element => element.classList.contains('group') && !element.hidden);
     contextHint.textContent = locked ? '解锁后可编辑对象' : state.creationMode ? '点击按默认大小创建，拖动可自定范围' : state.tool === 3 ? '拖动画板移动视角' : '选择工具或对象以调整参数';
     shapeAppearance = floatingKind && styleState.writable ? styleState : null;
-    const showTextMenu = hasShapeText || editingObjectText || objectText && !locked && capability('transform');
-    syncShapeToolbar(floatingKind,selected,state,styleState,showTextMenu);
+    const showTextMenu = hasCellText || hasShapeText || editingObjectText || objectText && !locked && capability('transform');
+    syncShapeToolbar(floatingKind,selected,state,styleState,showTextMenu,cropping.active);
   };
 
   const backgroundMode = $('background-mode'), backgroundColor = $('background-color'), patternColor = $('background-pattern-color');
@@ -1132,9 +1226,7 @@ try {
     try {
       const format = exportFormat.value;
       const image = await sdk.exportImage({format, scale: Number($('export-scale').value), background: transparent.checked ? 'transparent' : 'document', includePattern: $('export-pattern').checked});
-      const url = URL.createObjectURL(new Blob([image.bytes], {type: image.mimeType})), link = document.createElement('a');
-      link.href = url; link.download = `axiom-board.${format}`; document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000); $('export-panel').close();
+      download(image.bytes,image.mimeType,`axiom-board.${format}`); $('export-panel').close();
     } catch (error) {
       if (error.code === 'EXPORT_TOO_LARGE') error.message = '图片尺寸过大，请降低导出倍率或缩小画板内容范围';
       throw error;

@@ -304,6 +304,14 @@ pass gestures and eraser input through the video to the canvas.
 | Document and resources | `captureSnapshot`, `applyRemoteOperation`, `resources.token`, `resources.publish`, `resources.receipt`; startup `restore` and `initialResources` options |
 | Lifetime and events | `close`; `onOperation`, `onError`, `onChange`, `onFrame` options |
 
+For an asynchronous file chooser, capture the selected image's `objectId` and
+`readSelection()`'s decimal `generation` and `selectionRevision` before opening
+it. Pass those three fields as the optional third argument to
+`replaceImage(bytes, mime, target)` on the same controller. The SDK copies the
+bytes and target at submission. Session validates them before admitting the
+replacement and returns `STALE_SELECTION` if the selection or generation has
+changed. Successful replacement retains the object ID and returns it.
+
 Section creation, wrapping and renaming accept a single line of up to 50 Unicode code points.
 Read the limit from `readSection(id).titleMaxCharacters`. Invalid SDK requests reject before publishing
 an Operation. Existing Section/1 snapshots and history keep their original metadata. The Demo converts
@@ -438,6 +446,18 @@ RichText or scene objects. `read()` without an ID reads the single selected tabl
 Commands accept an optional exact decimal `generation`; an omitted generation is
 captured at submission, before entering the command queue. Refresh after stale or
 conflicting results. `TABLE_REJECTED` preserves canonical state and History.
+
+`readBuildInfo().features.tableBulkEdit === 1` indicates
+`table.setFill({objectId, generation, fill})` and
+`table.clearContent({objectId, generation})`. Pass the exact decimal generation
+from `table.read()` and finish any active text edit before reading it. The fill
+sets all cell colors from one RGBA value. Clearing removes text from every
+cell, preserving its size, fill, and initial typing style. Each changed request
+publishes one conditional EditTable operation and one undo entry. An unchanged
+request succeeds without publication. Both commands resolve with `objectId` and
+the resulting decimal `generation`. Operation action IDs 7 (fill) and 8
+(clear content) use the existing Table/1 payload and preimage. Older operation
+readers reject these action IDs. Table Snapshot encoding is unchanged.
 
 Methods: `create`, `read`, `select`, `edit`, `navigate(1|-1)`, `insertRow`,
 `insertColumn`, `removeRow`, `removeColumn`, `setRowHeight`, `setColumnWidth`,

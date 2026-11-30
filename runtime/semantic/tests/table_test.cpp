@@ -57,6 +57,38 @@ TEST(TableV1, TextAndPaintOperationsCannotSmuggleStructuralChanges){
   for(auto kind:{TableEditKind::kText,TableEditKind::kCellStyle,TableEditKind::kGridStyle})
     EXPECT_FALSE(SemanticCodec::encodeProtobufOperation(operation(4,EditTableOp{object.id,kind,before,after})).ok());
 }
+TEST(TableV1, BulkEditsValidateBothDirectionsWithoutChangingUnrelatedFields) {
+  const auto object = fixture();
+  auto before = std::get<TableContent>(object.content);
+  const TextStyle style{ResourceId{id(200)}, 20, 700, false, false, {0, 0, 0, 1}};
+  const ParagraphStyle paragraph{ParagraphAlignment::kLeft, 1, 0, 0};
+  before.cells[0].fill = {1, 0, 0, 1};
+  before.cells[0].text.document.paragraphs = {{id(101), paragraph, {{"first", style}}}};
+  before.cells[3].text.document.paragraphs = {{id(102), paragraph, {{"last", style}}}};
+  auto filled = before;
+  for (auto& cell : filled.cells) cell.fill = {0, 0, 1, 1};
+  auto cleared = before;
+  cleared.cells[0].text.document.paragraphs[0].runs[0].text.clear();
+  cleared.cells[3].text.document.paragraphs[0].runs[0].text.clear();
+  const auto encode = [&](TableEditKind kind, const TableContent& from, const TableContent& to) {
+    return SemanticCodec::encodeProtobufOperation(operation(3, EditTableOp{object.id, kind, from, to}));
+  };
+  for (auto kind : {TableEditKind::kFill, TableEditKind::kClearContent}) {
+    const auto& result = kind == TableEditKind::kFill ? filled : cleared;
+    for (const auto& bytes : {encode(kind, before, result), encode(kind, result, before)}) {
+      ASSERT_TRUE(bytes.ok());
+      EXPECT_TRUE(SemanticCodec::decodeProtobufOperation(bytes.bytes).ok());
+    }
+  }
+  EXPECT_FALSE(encode(TableEditKind::kFill, before, cleared).ok());
+  EXPECT_FALSE(encode(TableEditKind::kClearContent, before, filled).ok());
+  auto rewritten = cleared;
+  rewritten.cells[3].text.document.paragraphs[0].runs[0].text = "replacement";
+  EXPECT_FALSE(encode(TableEditKind::kClearContent, before, rewritten).ok());
+  rewritten = filled;
+  rewritten.rows[0].size += 24;
+  EXPECT_FALSE(encode(TableEditKind::kFill, before, rewritten).ok());
+}
 TEST(TableV1, PreparedTableIntentIsAtomicAndDoesNotPublishDuringPrepare){
   IndexedObjectStore store;AppliedOperationLedger ledger;SemanticGenerationState generation;
   CanonicalCommitClock clock{RuntimeEpoch{1}};OperationEngine engine;ResourceManifest manifest;

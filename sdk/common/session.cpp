@@ -550,7 +550,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             return {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -1115,7 +1115,7 @@ class Session::Impl {
         }
         if(command=="table"){
             const auto action=j.at("action").get<std::string>();
-            const std::map<std::string,runtime::TableAction> actions{{"create",runtime::TableAction::kCreate},{"select",runtime::TableAction::kSelect},{"insertRow",runtime::TableAction::kInsertRow},{"insertColumn",runtime::TableAction::kInsertColumn},{"removeRow",runtime::TableAction::kRemoveRow},{"removeColumn",runtime::TableAction::kRemoveColumn},{"rowHeight",runtime::TableAction::kRowHeight},{"columnWidth",runtime::TableAction::kColumnWidth},{"cellStyle",runtime::TableAction::kCellStyle},{"gridStyle",runtime::TableAction::kGridStyle},{"next",runtime::TableAction::kNextCell},{"previous",runtime::TableAction::kPreviousCell}};
+            const std::map<std::string,runtime::TableAction> actions{{"create",runtime::TableAction::kCreate},{"select",runtime::TableAction::kSelect},{"insertRow",runtime::TableAction::kInsertRow},{"insertColumn",runtime::TableAction::kInsertColumn},{"removeRow",runtime::TableAction::kRemoveRow},{"removeColumn",runtime::TableAction::kRemoveColumn},{"rowHeight",runtime::TableAction::kRowHeight},{"columnWidth",runtime::TableAction::kColumnWidth},{"cellStyle",runtime::TableAction::kCellStyle},{"gridStyle",runtime::TableAction::kGridStyle},{"next",runtime::TableAction::kNextCell},{"previous",runtime::TableAction::kPreviousCell},{"fill",runtime::TableAction::kFill},{"clearContent",runtime::TableAction::kClearContent}};
             const auto id=j.contains("objectId")?rawId(j.at("objectId")):foundation::ObjectId{};
             if(j.contains("objectId")&&(id.isZero()||action=="create"))throw std::invalid_argument("table object identity");
             if(action!="create"&&action!="read"&&action!="next"&&action!="previous"&&!j.contains("objectId"))throw std::invalid_argument("table object identity");
@@ -1131,13 +1131,18 @@ class Session::Impl {
                 return {{"ok",true},{"value",{{"available",true},{"editable",s.editable},{"objectId",hexId(s.object)},{"rowId",hexId(s.row)},{"columnId",hexId(s.column)},{"rows",rows},{"columns",columns},{"cells",cells},{"grid",{{"version",s.content.grid.version},{"color",{s.content.grid.color.r,s.content.grid.color.g,s.content.grid.color.b,s.content.grid.color.a}},{"width",s.content.grid.width}}},{"generation",std::to_string(s.generation)}}}};
             }
             const auto it=actions.find(action);if(it==actions.end())throw std::invalid_argument("table action");
+            if (action == "fill" || action == "clearContent") {
+                const bool fill = action == "fill";
+                if (!j.contains("generation") || j.size() != (fill ? 5U : 4U) ||
+                    (fill && !j.contains("fill"))) throw std::invalid_argument("table bulk edit fields");
+            }
             const std::set<std::string> allowed{"command","action","objectId","rowId","columnId","generation","rows","columns","index","x","y","size","fill","format","color","width"};for(const auto& field:j.items())if(!allowed.contains(field.key()))throw std::invalid_argument("table field");
             const auto number=[](const J& v){if(!v.is_number())throw std::invalid_argument("table number");const auto n=v.get<double>();if(!std::isfinite(n))throw std::invalid_argument("table number");return n;};
             runtime::TableRequest r;r.action=it->second;r.object=id;r.generation=decimal(j.at("generation"));
             if(j.contains("rowId"))r.row=rawId(j.at("rowId"));if(j.contains("columnId"))r.column=rawId(j.at("columnId"));
             if(j.contains("rows"))r.rows=unsignedValue(j.at("rows"),64);if(j.contains("columns"))r.columns=unsignedValue(j.at("columns"),64);if(j.contains("index"))r.index=unsignedValue(j.at("index"),64);
             if(j.contains("x"))r.x=number(j.at("x"));if(j.contains("y"))r.y=number(j.at("y"));if(j.contains("size"))r.size=number(j.at("size"));
-            const auto color=[](const J& v){const auto c=v.get<std::array<float,4>>();for(auto n:c)if(!std::isfinite(n)||n<0||n>1)throw std::invalid_argument("table color");return c;};
+            const auto color=[](const J& v){if(!v.is_array()||v.size()!=4||!std::all_of(v.begin(),v.end(),[](const auto& n){return n.is_number();}))throw std::invalid_argument("table color");const auto c=v.get<std::array<float,4>>();for(auto n:c)if(!std::isfinite(n)||n<0||n>1)throw std::invalid_argument("table color");return c;};
             if(j.contains("fill"))r.fill=color(j.at("fill"));if(j.contains("color"))r.gridColor=color(j.at("color"));if(j.contains("width"))r.gridWidth=number(j.at("width"));if(j.contains("format"))r.format=parseFormat(j.at("format"));
             const auto result=facade().tableCommand(r);if(result.pending)return {{"ok",true},{"pendingToken",pendingTicket(result.pendingSerial)},{"objectId",hexId(result.object)}};return {{"ok",result.applied},{"code","TABLE_REJECTED"},{"objectId",hexId(result.object)},{"generation",std::to_string(result.generation)}};
         }
@@ -1609,6 +1614,19 @@ class Session::Impl {
                 result = f.importImage(r);
             } else if (action == "replace") {
                 const auto s = f.readSelectedImage();
+                if (j.contains("target")) {
+                    const auto& target = j.at("target");
+                    if (!target.is_object() || target.size() != 3 || !target.contains("objectId") ||
+                        !target.contains("generation") || !target.contains("selectionRevision"))
+                        throw std::invalid_argument("image replacement target");
+                    const auto id = rawId(target.at("objectId"));
+                    if (id.isZero()) throw std::invalid_argument("image replacement identity");
+                    const auto generation = decimal(target.at("generation"));
+                    const auto selectionRevision = decimal(target.at("selectionRevision"));
+                    const auto selection = f.readSelectionSummary();
+                    if (!s.available || id != s.objectId || generation != selection.semanticGeneration ||
+                        selectionRevision != selection.selectionRevision) return error("STALE_SELECTION");
+                }
                 runtime::ImageReplaceRequest r;
                 r.objectId = s.objectId;
                 r.content = s.content;

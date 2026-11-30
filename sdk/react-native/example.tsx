@@ -18,6 +18,7 @@ import {
   AxiomCanvasView,
   createDemoCreationAppearance,
   createNativeController,
+  describeDemoImage,
   DEMO_BOARD_ACTIONS,
   DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES,
@@ -105,6 +106,7 @@ type Shape = Parameters<NativeController['selectShape']>[0];
 type SelectionMode = Parameters<NativeController['setSelectionMode']>[0];
 type BrushConfig = Required<InkBrushConfig>;
 type ImageMime = Parameters<NativeController['importImage']>[1];
+type ImageReplaceTarget = NonNullable<Parameters<NativeController['replaceImage']>[2]>;
 type SelectedImage = Awaited<ReturnType<NativeController['readSelectedImage']>>;
 type ImageCrop = Awaited<ReturnType<NativeController['readCrop']>>;
 type Selection = Awaited<ReturnType<NativeController['readSelection']>>;
@@ -490,12 +492,10 @@ function TextFields({value, fonts, onFormat, cell}: {
   );
 }
 
-function TableFields({table, controller, fonts, apply, onEdit}: {
+function TableFields({table, controller, apply}: {
   table: Table;
   controller: NativeController['table'];
-  fonts: FontEntry[];
   apply: (action: () => Promise<unknown>) => void;
-  onEdit: (action: () => Promise<unknown>) => void;
 }) {
   const {objectId, rowId, columnId, generation, rows, columns, grid} = table;
   const target = {objectId, rowId, columnId, generation};
@@ -510,11 +510,6 @@ function TableFields({table, controller, fonts, apply, onEdit}: {
       <View style={styles.wrappingGroup}>
         <DemoButton label="上一格" onPress={() => apply(() => controller.navigate(-1))} />
         <DemoButton label="下一格" onPress={() => apply(() => controller.navigate(1))} />
-        <DemoButton label="编辑文字" onPress={() => onEdit(() => controller.edit(target))} />
-      </View>
-      <View style={styles.wrappingGroup}>
-        <DemoButton label="添加行" onPress={() => apply(() => controller.insertRow({...position, index: row + 1}))} />
-        <DemoButton label="添加列" onPress={() => apply(() => controller.insertColumn({...position, index: column + 1}))} />
         <DemoButton label="删除行" disabled={rows.length <= 1} onPress={() => apply(() => controller.removeRow(target))} />
         <DemoButton label="删除列" disabled={columns.length <= 1} onPress={() => apply(() => controller.removeColumn(target))} />
       </View>
@@ -529,8 +524,6 @@ function TableFields({table, controller, fonts, apply, onEdit}: {
           onCommit={color => apply(() => controller.setGridStyle({...position, color: parseColor(color, grid.color[3])}))} />
         <NumberField label="网格线宽" value={grid.width} onCommit={width => apply(() => controller.setGridStyle({...position, width}))} />
       </View>
-      <TextFields cell value={cell.format} fonts={fonts}
-        onFormat={patch => apply(() => controller.setCellStyle({...target, format: typeof patch === 'function' ? patch() : patch}))} />
     </>
   );
 }
@@ -559,6 +552,7 @@ function TextEditDialog({snapshot, fonts, onFormat, onApply, onCancel}: {
 }) {
   const [draft, setDraft] = useState(() => projectionText(snapshot.projection));
   const [format, showFormat] = useState(false);
+  const cell = !/^0+$/.test(snapshot.token.row);
   return (
     <DemoDialog title="编辑文字" onClose={onCancel}>
       <TextInput
@@ -570,9 +564,10 @@ function TextEditDialog({snapshot, fonts, onFormat, onApply, onCancel}: {
         onChangeText={setDraft}
         style={styles.textEditor}
       />
-      {format && <TextFields value={snapshot.format} fonts={fonts} onFormat={onFormat} />}
+      {format && (!cell || draft.length > 0) && <TextFields cell={cell} value={snapshot.format} fonts={fonts} onFormat={onFormat} />}
       <View style={styles.dialogActions}>
-        <DemoButton label="文字样式" active={format} onPress={() => showFormat(!format)} />
+        {(!cell || draft.length > 0) &&
+          <DemoButton label="文字样式" active={format} onPress={() => showFormat(!format)} />}
         <DemoButton label="取消" onPress={onCancel} />
         <DemoButton label="完成" primary onPress={() => onApply(draft)} />
       </View>
@@ -624,7 +619,7 @@ function ExportDialog({onClose, onExport}: {
   );
 }
 
-function SelectionToolbar({selection, camera, width, height, menus, editsObjectText, onOpen}: {
+function SelectionToolbar({selection, camera, width, height, menus, editsObjectText, onOpen, children}: {
   selection: Selection;
   camera: RuntimeState['camera'];
   width: number;
@@ -632,6 +627,7 @@ function SelectionToolbar({selection, camera, width, height, menus, editsObjectT
   menus: ShapeMenu[];
   editsObjectText: boolean;
   onOpen: (menu: ShapeMenu) => void;
+  children?: ReactNode;
 }) {
   const [size, setSize] = useState<[number, number]>();
   const {scale, x, y} = camera;
@@ -644,7 +640,8 @@ function SelectionToolbar({selection, camera, width, height, menus, editsObjectT
       accessibilityElementsHidden={!position}
       pointerEvents={position ? 'auto' : 'none'}
       onLayout={({nativeEvent: {layout}}) => setSize([layout.width, layout.height])}
-      style={[styles.shapeToolbar, position ? {top: position.y, left: position.x} : {opacity: 0, top: 0, left: 0}]}>
+      style={[styles.shapeToolbar, {maxWidth: Math.max(0,width-16)}, position ? {top: position.y, left: position.x} : {opacity: 0, top: 0, left: 0}]}>
+      {children}
       {menus.map(menu => (
         <DemoButton key={menu} label={menu === 'text' && editsObjectText ? '编辑文字' : shapeMenuLabels[menu]}
           onPress={() => onOpen(menu)} />
@@ -764,7 +761,6 @@ function CanvasDemo({controller, error, setError}: {
   const [exporting, setExporting] = useState(false);
   const [selectionContext, setSelectionContext] = useState<{key: string; selection: Selection; text: TextSnapshot}>();
   const [shapeMenu, setShapeMenu] = useState<{key: string; name: ShapeMenu}>();
-  const [tableMenu, setTableMenu] = useState<string>();
   const [tableContext, setTableContext] = useState<{key: string; value: Table}>();
   const [connectorStyle, setConnectorStyle] = useState<{key: string; value: ConnectorStyle}>();
   const [editor, setEditor] = useState<TextSnapshot>();
@@ -841,6 +837,12 @@ function CanvasDemo({controller, error, setError}: {
   const tableKey = selection?.kind === 11 && state
     ? [selectionKey, state.table.rowId, state.table.columnId].join(':') : undefined;
   const table = tableContext?.key === tableKey ? tableContext?.value : undefined;
+  const tableRow = table?.rows.findIndex(row => row.id === table.rowId) ?? -1;
+  const tableColumn = table?.columns.findIndex(column => column.id === table.columnId) ?? -1;
+  const selectedCell = table && tableRow >= 0 && tableColumn >= 0
+    ? table.cells[tableRow * table.columns.length + tableColumn] : undefined;
+  const tableTarget = table && {objectId: table.objectId, generation: table.generation};
+  const cellTarget = table && tableTarget && {...tableTarget, rowId: table.rowId, columnId: table.columnId};
   const connectorTool = isIOS && ready && creating && (state.shape === 3 || state.shape === 4);
   const connectorKey = connectorTool ? 'creation:' + state.shape
     : selection?.kind === 7 && can('transform') ? selectionKey : undefined;
@@ -955,14 +957,17 @@ function CanvasDemo({controller, error, setError}: {
     const {camera, surface} = await controller.readState();
     await controller.zoomAt(surface.width / 2, surface.height / 2, camera.scale * factor);
   });
-  const importImage = () => {
+  const importImage = (target?: ImageReplaceTarget) => {
     if (!imagePicker || imageImportInProgress.current) return;
     imageImportInProgress.current = true;
     setImporting(true);
     run(async () => {
       try {
         const image = await imagePicker.pickImage();
-        if (image) await controller.importImage(decodeImageBytes(image.base64), image.mime);
+        if (!image) return;
+        const bytes = decodeImageBytes(image.base64);
+        if (target) await controller.replaceImage(bytes,image.mime,target);
+        else await controller.importImage(bytes,image.mime);
       } finally {
         imageImportInProgress.current = false;
         setImporting(false);
@@ -1012,6 +1017,17 @@ function CanvasDemo({controller, error, setError}: {
   const editSelectedText = () => {
     if (selection) actOnSelection(() => controller.text.edit(selection.primary), true);
   };
+  const downloadSelectedImage = () => {
+    if (!demoFiles || !selectedImage?.available) return;
+    actOnSelection(async () => {
+      const token = await controller.resources.token(selectedImage.content.resourceId);
+      if (!token) throw new Error('原图资源不可用');
+      const bytes = await controller.resources.readBytes(token);
+      const file = describeDemoImage(bytes);
+      if (!file) throw new Error('暂不支持下载此图片格式');
+      await demoFiles.shareImage(file.filename, encodeImageBytes(bytes));
+    });
+  };
   const changeConnector = (action: (target: {objectId?: string; generation?: string}) => Promise<unknown>) => {
     if (connectorTool) {
       run(async () => {
@@ -1060,9 +1076,9 @@ function CanvasDemo({controller, error, setError}: {
   const fillAvailable = style?.writable && (creating || style.fillEligible.length > 0);
   const strokeAvailable = style?.writable && (creating || style.strokeEligible.length > 0);
   const menus: ShapeMenu[] = [];
-  if (strokeAvailable) menus.push('stroke');
-  if (fillAvailable) menus.push('fill');
-  if (can('transform') && (hasShapeText || editsObjectText)) menus.push('text');
+  if (strokeAvailable && floatingKind !== 'table') menus.push('stroke');
+  if (fillAvailable || (floatingKind === 'table' && table?.editable)) menus.push('fill');
+  if ((can('transform') && (hasShapeText || editsObjectText)) || (table?.editable && selectedCell?.text)) menus.push('text');
   menus.push('more');
   const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingKind && !textSession
     ? shapeMenu.name : undefined;
@@ -1073,7 +1089,7 @@ function CanvasDemo({controller, error, setError}: {
   }, true);
   const objectActions = (
     <View style={styles.wrappingGroup}>
-      {can('size') && selection?.count === 1 && (
+      {can('size') && selection?.count === 1 && floatingKind !== 'image' && (
         <>
           <NumberField label="宽" value={selection.width}
             onCommit={width => actOnSelection(() => controller.resizeSelection(width, selection.height))} />
@@ -1122,7 +1138,7 @@ function CanvasDemo({controller, error, setError}: {
               <DemoButton key={shape.id} label={shape.label} active={creating && state?.shape === index + 5}
                 disabled={!ready} onPress={() => selectShape(shape.id as Shape)} />
             ))}
-            <DemoButton label="图片" disabled={!ready || !imagePicker || importing} onPress={importImage} />
+            <DemoButton label="图片" disabled={!ready || !imagePicker || importing} onPress={() => importImage()} />
             <DemoButton label="分区" active={creating && state?.shape === 7} disabled={!ready} onPress={() => selectShape('section')} />
             <DemoButton label={tools.hand.label} active={!creating && tool === tools.hand.toolCode} disabled={!ready} onPress={() => selectTool('hand')} />
           </View>
@@ -1179,23 +1195,43 @@ function CanvasDemo({controller, error, setError}: {
         {viewMounted && <AxiomCanvasView style={styles.canvas} sessionToken={controller.sessionToken} />}
         {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession && (
           <SelectionToolbar selection={selection} camera={state.camera} width={viewport.width} height={viewport.height}
-            menus={menus} editsObjectText={editsObjectText} onOpen={name => {
+            menus={crop ? [] : menus} editsObjectText={editsObjectText} onOpen={name => {
               if (name === 'text' && editsObjectText) editSelectedText();
               else setShapeMenu({key: shapeTargetKey, name});
-            }} />
+            }}>
+            {crop && (
+              <>
+                <RangeField key={crop.token} range={['图片缩放 (%)', cropMinimum, 400, 1]} value={Math.round(crop.scale * 100)}
+                  disabled={cropMinimum >= 400} onCommit={percent => zoomCrop(crop.token, percent)} />
+                <DemoButton label="完成裁剪" primary onPress={() => runCropAction(() => controller.commitCrop(crop.token))} />
+                <DemoButton label="取消裁剪" onPress={() => runCropAction(() => controller.cancelCrop(crop.token))} />
+              </>
+            )}
+            {!crop && floatingKind === 'image' && selectedImage?.available && (
+              <>
+                <DemoButton label="替换图片" disabled={!selectedImage.editable || !imagePicker || importing}
+                  onPress={() => importImage({objectId: selectedImage.objectId, generation: selection.generation, selectionRevision: selection.selectionRevision})} />
+                <DemoButton label="裁剪" disabled={!selectedImage.editable} onPress={() => startCrop(selectedImage.objectId)} />
+                <DemoButton label="下载原图" disabled={!demoFiles} onPress={downloadSelectedImage} />
+              </>
+            )}
+            {floatingKind === 'table' && table?.editable && tableTarget && cellTarget && (
+              <>
+                <DemoButton label="添加行" disabled={table.rows.length >= 64 || (table.rows.length+1)*table.columns.length > 1024}
+                  onPress={() => actOnSelection(() => controller.table.insertRow({...tableTarget, index: tableRow + 1}))} />
+                <DemoButton label="添加列" disabled={table.columns.length >= 64 || table.rows.length*(table.columns.length+1) > 1024}
+                  onPress={() => actOnSelection(() => controller.table.insertColumn({...tableTarget, index: tableColumn + 1}))} />
+                <DemoButton label="编辑文字" onPress={() => actOnSelection(() => controller.table.edit(cellTarget))} />
+              </>
+            )}
+          </SelectionToolbar>
         )}
       </View>
 
       {!floatingKind && <View style={[styles.panel, compact && styles.compactPanel]}>
         <ToolbarRow label="参数" compact={compact} properties>
           <Text style={styles.contextTitle}>{contextTitle}</Text>
-          {crop ? (
-            <View style={styles.group}>
-              <RangeField key={crop.token} range={['图片缩放 (%)', cropMinimum, 400, 1]} value={Math.round(crop.scale * 100)}
-                disabled={cropMinimum >= 400} onCommit={percent => zoomCrop(crop.token, percent)} />
-              <Text style={styles.hint}>拖动图片或裁剪框边缘</Text>
-            </View>
-          ) : ink && brush ? (
+          {ink && brush ? (
             <View style={styles.group}>
               {brush.family !== 6 && (
                 <Field label="压力来源">
@@ -1241,19 +1277,7 @@ function CanvasDemo({controller, error, setError}: {
           )}
         </ToolbarRow>
         <ToolbarRow label="属性" compact={compact} properties last>
-          {crop && (
-            <View style={styles.group}>
-              <DemoButton label="完成裁剪" primary onPress={() => runCropAction(() => controller.commitCrop(crop.token))} />
-              <DemoButton label="取消裁剪" onPress={() => runCropAction(() => controller.cancelCrop(crop.token))} />
-            </View>
-          )}
-          {!crop && selectedImage?.available && (
-            <DemoButton label="裁剪" disabled={!selectedImage.editable} onPress={() => startCrop(selectedImage.objectId)} />
-          )}
           {!crop && selection && !textSession && objectActions}
-          {table?.editable && !textSession && (
-            <DemoButton label="表格属性" onPress={() => setTableMenu(shapeTargetKey)} />
-          )}
           {connectors && !textSession && (
             <ConnectorFields value={connectors}
               setRouting={routing => changeConnector(target => controller.setConnectorRouting({...target, routing}))}
@@ -1296,32 +1320,47 @@ function CanvasDemo({controller, error, setError}: {
       )}
       {activeShapeMenu && (
         <DemoDialog title={shapeMenuLabels[activeShapeMenu]} onClose={() => setShapeMenu(undefined)}>
-          {style?.writable && <ShapeFields menu={activeShapeMenu} appearance={style} change={changeAppearance} />}
-          {activeShapeMenu === 'text' && inspected && (
+          {style?.writable && (floatingKind !== 'table' || activeShapeMenu === 'more') &&
+            <ShapeFields menu={activeShapeMenu} appearance={style} change={changeAppearance} />}
+          {activeShapeMenu === 'text' && inspected && floatingKind !== 'table' && (
             <>
               <TextFields value={inspected.text.format} fonts={fonts} onFormat={formatSelectedText} />
               <DemoButton label="编辑文字" onPress={editSelectedText} />
             </>
           )}
+          {floatingKind === 'table' && table?.editable && tableTarget && cellTarget && (
+            <>
+              {activeShapeMenu === 'fill' &&
+                <ColorField label="表格填充" value={table.cells[0].fill}
+                  onCommit={color => actOnSelection(() => controller.table.setFill({...tableTarget, fill: parseColor(color, 1)}))} />}
+              {activeShapeMenu === 'text' && selectedCell?.text && (
+                <TextFields cell value={selectedCell.format} fonts={fonts}
+                  onFormat={patch => actOnSelection(() => controller.table.setCellStyle({
+                    ...cellTarget, format: typeof patch === 'function' ? patch() : patch,
+                  }))} />
+              )}
+              {activeShapeMenu === 'more' && (
+                <>
+                  <TableFields table={table} controller={controller.table} apply={action => actOnSelection(action)} />
+                  <DemoButton label="清空表格文字" disabled={!table.cells.some(cell => cell.text)}
+                    onPress={() => actOnSelection(() => controller.table.clearContent(tableTarget), true)} />
+                </>
+              )}
+            </>
+          )}
+          {activeShapeMenu === 'more' && floatingKind === 'image' && selectedImage?.editable && (
+            <View style={styles.wrappingGroup}>
+              <NumberField label="图片宽度" value={selectedImage.content.width}
+                onCommit={width => actOnSelection(() => controller.resizeImage(selectedImage.objectId,width,selectedImage.content.height))} />
+              <NumberField label="图片高度" value={selectedImage.content.height}
+                onCommit={height => actOnSelection(() => controller.resizeImage(selectedImage.objectId,
+                  height * selectedImage.content.width / selectedImage.content.height,height))} />
+            </View>
+          )}
           {activeShapeMenu === 'more' && objectActions}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <View style={styles.dialogActions}>
             <DemoButton label="完成" primary onPress={() => setShapeMenu(undefined)} />
-          </View>
-        </DemoDialog>
-      )}
-      {tableMenu && tableMenu === shapeTargetKey && !textSession && (
-        <DemoDialog title="表格属性" onClose={() => setTableMenu(undefined)}>
-          {table?.editable && (
-            <TableFields table={table} controller={controller.table} fonts={fonts}
-              apply={action => actOnSelection(action)} onEdit={action => {
-                setTableMenu(undefined);
-                actOnSelection(action);
-              }} />
-          )}
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
-          <View style={styles.dialogActions}>
-            <DemoButton label="完成" primary onPress={() => setTableMenu(undefined)} />
           </View>
         </DemoDialog>
       )}
@@ -1372,7 +1411,7 @@ const styles = StyleSheet.create({
   group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},
   wrappingGroup: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ui(6)},
   shapeToolbar: {
-    position: 'absolute', zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6,
+    position: 'absolute', zIndex: 2, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: 6,
     borderWidth: 1, borderColor: '#d7dee8', borderRadius: 10, backgroundColor: '#fff',
     boxShadow: '0px 3px 14px rgba(23, 44, 76, 0.17)',
   },

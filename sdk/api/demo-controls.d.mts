@@ -20,7 +20,8 @@ export const DEMO_ERASER_MODES: readonly DemoChoice[];
 export const DEMO_PAPER_BACKGROUNDS: Readonly<Record<'parchment' | 'notebook', Readonly<{
   color: string; patternColor: string; opacity: number;
 }>>>;
-export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'text' | 'ink' | 'sticky' | null;
+export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;
+export function describeDemoImage(bytes: Uint8Array): {filename: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'} | null;
 export function positionDemoShapeToolbar(
   bounds: readonly [number, number, number, number],
   transform: readonly [number, number, number, number, number, number],

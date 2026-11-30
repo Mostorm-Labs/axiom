@@ -28,8 +28,25 @@ window.probe={ready:(async()=>{sdk=await create('a');})(),info:()=>sdk.readBuild
   await sdk.table.removeColumn({objectId,columnId:s.columns[1].id});s=sdk.table.read(objectId);check(s.cells[2].text==='表格 ABC','columnDeletePreservesText');
   await sdk.table.setRowHeight({objectId,rowId:row,size:80});await sdk.table.setColumnWidth({objectId,columnId:column,size:160});s=sdk.table.read(objectId);check(s.rows[1].size===80&&s.columns[0].size===160,'axisSizes');
   const before=content(s);await sdk.table.setGridStyle({objectId,color:[0,0,1,1],width:2});const after=content(sdk.table.read(objectId));await sdk.undo();check(same(content(sdk.table.read(objectId)),before),'undoGrid');await sdk.redo();check(same(content(sdk.table.read(objectId)),after),'redoGrid');
+  const second={objectId,rowId:row,columnId:s.columns[1].id};
+  await sdk.table.edit(second);await sdk.text.replace('保留\n样式');await sdk.text.finish();
+  const original=sdk.table.read(objectId), fill=[0.25,0.5,0.75,1];
+  await sdk.table.setFill({objectId,generation:original.generation,fill});
+  const filled=sdk.table.read(objectId);
+  check(filled.cells.every(c=>same(c.fill,fill))&&same(filled.cells.map(c=>c.text),original.cells.map(c=>c.text)),'fillWholeTable');
+  await sdk.undo();check(same(content(sdk.table.read(objectId)),content(original)),'undoFillRestoresIndividualColors');
+  await sdk.redo();check(same(content(sdk.table.read(objectId)),content(filled)),'redoFill');
+  const current=sdk.table.read(objectId);
+  await sdk.table.clearContent({objectId,generation:current.generation});
+  const cleared=sdk.table.read(objectId);
+  check(cleared.cells.every(c=>c.text==='')&&same(content(cleared),{...content(current),cells:current.cells.map(c=>({...c,text:''}))}),'clearOnlyText');
+  await sdk.table.clearContent({objectId,generation:cleared.generation});
+  check(sdk.table.read(objectId).generation===cleared.generation,'clearEmptyTableIsNoOp');
+  await sdk.undo();check(same(content(sdk.table.read(objectId)),content(current)),'singleUndoOfClear');
+  await sdk.redo();check(same(content(sdk.table.read(objectId)),content(cleared)),'redoClear');
+  await sdk.undo();
   const generation=sdk.readState().generation;
-  for(const call of [()=>sdk.table.create({rows:0}),()=>sdk.table.setGridStyle({objectId,rowId:row,action:'removeRow'}),()=>sdk.table.create({objectId}),()=>sdk.table.select({objectId:'00000000000000000000000000000000',rowId:row,columnId:column}),()=>sdk.table.create({rows:1.5}),()=>sdk.table.create({rows:64,columns:64}),()=>sdk.table.setRowHeight({objectId,rowId:row,size:NaN}),()=>sdk.table.setCellStyle({objectId,rowId:row,columnId:column,fill:[2,0,0,1]}),()=>sdk.table.setGridStyle({objectId,version:2}),()=>sdk.table.removeRow({objectId,rowId:'11111111111111111111111111111111'}),()=>sdk.table.setRowHeight({objectId,rowId:row,size:70,generation:'0'})]){
+  for(const call of [()=>sdk.table.create({rows:0}),()=>sdk.table.setGridStyle({objectId,rowId:row,action:'removeRow'}),()=>sdk.table.create({objectId}),()=>sdk.table.select({objectId:'00000000000000000000000000000000',rowId:row,columnId:column}),()=>sdk.table.create({rows:1.5}),()=>sdk.table.create({rows:64,columns:64}),()=>sdk.table.setRowHeight({objectId,rowId:row,size:NaN}),()=>sdk.table.setCellStyle({objectId,rowId:row,columnId:column,fill:[2,0,0,1]}),()=>sdk.table.setGridStyle({objectId,version:2}),()=>sdk.table.removeRow({objectId,rowId:'11111111111111111111111111111111'}),()=>sdk.table.setRowHeight({objectId,rowId:row,size:70,generation:'0'}),()=>sdk.table.clearContent({objectId,generation:cleared.generation}),()=>sdk.table.clearContent({objectId}),()=>sdk.table.setFill({objectId,generation,fill:[0,0,1]}),()=>sdk.table.clearContent({objectId,generation,rowId:row})]){
     let rejected=false;try{await call();}catch{rejected=true;}check(rejected,'invalidArgument'+Object.keys(checks).length);check(sdk.readState().generation===generation,'rejectionAtomic'+Object.keys(checks).length);
   }
   const image=await sdk.exportImage({format:'jpeg'});check(image.bytes[0]===255&&image.bytes[1]===216,'jpegExport');

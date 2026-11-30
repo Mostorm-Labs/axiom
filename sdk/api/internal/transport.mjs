@@ -29,7 +29,14 @@ export function createTransportController(port) {
     const r=await enqueue('appearance',{action,...(patch===undefined?{}:{patch}),...(observation?{stamp:observation.stamp.token,eligible:observation.eligible}:{}),...(token?{token:{stamp:token.stamp,serial:token.serial}}:{})});
     return r.token?{...r,token:{...r.token,owner:port.owner}}:r;
   };
-  const table=async(action,options={})=>enqueue('table',{...options,action,generation:options.generation??(await read('state')).generation});
+  const table=async(action,options={})=>{
+    if(action==='fill'||action==='clearContent'){
+      const allowed=action==='fill'?['objectId','generation','fill']:['objectId','generation'];
+      if(!options||typeof options!=='object'||Array.isArray(options)||typeof options.generation!=='string'||
+        Object.keys(options).some(key=>!allowed.includes(key)))throw new AxiomError('INVALID_ARGUMENT');
+    }
+    return enqueue('table',{...options,action,generation:options.generation??(await read('state')).generation});
+  };
   const section=(action,options={})=>enqueue('section',{...options,action});
   const clipboard=async(action,options={},bytes)=>{
     if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='offset')||
@@ -78,7 +85,7 @@ export function createTransportController(port) {
     setConnectorDecoration:options=>enqueue('connector',{...options,action:'decoration'}),
     createConnector:options=>enqueue('connector',{action:'create',...options}),setConnectorRouting:options=>enqueue('connector',{action:'routing',...options}),readConnector:objectId=>read('connector',{action:'read',...(objectId?{objectId}:{})}),
     createSticky:options=>enqueue('sticky',{action:'create',...options}),readSelectedSticky:()=>read('sticky',{action:'read'}),
-    importImage:(bytes,mime)=>enqueue('image',{action:'import',mime},bytes),replaceImage:(bytes,mime)=>enqueue('image',{action:'replace',mime},bytes),readSelectedImage:()=>read('image',{action:'read'}),readCrop:()=>read('image',{action:'readCrop'}),
+    importImage:(bytes,mime)=>enqueue('image',{action:'import',mime},bytes),replaceImage:(bytes,mime,target)=>enqueue('image',{action:'replace',mime,...(target===undefined?{}:{target})},bytes),readSelectedImage:()=>read('image',{action:'read'}),readCrop:()=>read('image',{action:'readCrop'}),
     resizeImage:(objectId,width,height,freeStretch=false)=>enqueue('image',{action:'resize',objectId,width,height,freeStretch}),beginCrop:objectId=>enqueue('image',{action:'crop',objectId}),updateCrop:options=>enqueue('image',{action:'update',...options}),commitCrop:token=>enqueue('image',{action:'done',token}),cancelCrop:token=>enqueue('image',{action:'cancel',token}),
     captureSnapshot:metadata=>enqueue('snapshot',metadata),applyRemoteOperation:bytes=>enqueue('remote',{},bytes),applyReplayOperation:bytes=>enqueue('replay',{},bytes),
     applyRemoteOperations:packets=>enqueue('remoteBatch',{packets:packets.map(p=>({operationId:p.operationId,bytes:Array.from(p.bytes)}))}).then(r=>r.value),
@@ -90,7 +97,8 @@ export function createTransportController(port) {
       patch:async(p,o)=>appearance('patch',p,o??await api.appearance.read()),setDefaults:p=>appearance('defaults',p),begin:async o=>appearance('begin',undefined,o??await api.appearance.read()),
       updatePreview:(t,p)=>appearance('preview',p,undefined,t),commit:t=>appearance('commit',undefined,undefined,t),cancel:t=>appearance('cancel',undefined,undefined,t)},
     table:{create:o=>table('create',o),read:objectId=>read('table',{action:'read',...(objectId?{objectId}:{})}),select:o=>table('select',o),edit:o=>table('select',o).then(r=>textIntent(1,{object:r.objectId,row:o.rowId,column:o.columnId})),
-      navigate:async d=>table(enumValue({'1':'next','-1':'previous'},String(d))),insertRow:o=>table('insertRow',o),insertColumn:o=>table('insertColumn',o),removeRow:o=>table('removeRow',o),removeColumn:o=>table('removeColumn',o),setRowHeight:o=>table('rowHeight',o),setColumnWidth:o=>table('columnWidth',o),setCellStyle:o=>table('cellStyle',o),setGridStyle:o=>table('gridStyle',o)},
+      navigate:async d=>table(enumValue({'1':'next','-1':'previous'},String(d))),insertRow:o=>table('insertRow',o),insertColumn:o=>table('insertColumn',o),removeRow:o=>table('removeRow',o),removeColumn:o=>table('removeColumn',o),setRowHeight:o=>table('rowHeight',o),setColumnWidth:o=>table('columnWidth',o),setCellStyle:o=>table('cellStyle',o),setGridStyle:o=>table('gridStyle',o),
+      setFill:o=>table('fill',o),clearContent:o=>table('clearContent',o)},
     multi:{read:()=>read('multi',{action:'read'}).then(p=>({...p,stamp:{owner:port.owner,token:p.stamp}})),
       readValues:async(field,stamp,eligible)=>read('multi',{action:'values',field,stamp:own(stamp).token,eligible}),setPermission:async mode=>enqueue('multi',{action:'permission',mode:enumValue({unconfigured:0,localSingleUser:1,contextUnavailable:2},mode)}),
       setProperty:async(field,value,stamp,eligible)=>enqueue('multi',{action:'set',field,value,stamp:own(stamp).token,eligible}),setStrokeWidth:async(width,stamp,eligible)=>enqueue('multi',{action:'width',width,stamp:own(stamp).token,eligible})},

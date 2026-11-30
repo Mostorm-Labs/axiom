@@ -763,6 +763,27 @@ bool validTableEditChange(const EditTableOp& edit) {
     if(before.rows!=after.rows||before.columns!=after.columns)return false;
     if(edit.action==TableEditKind::kGridStyle)return before.cells==after.cells;
     if(before.grid!=after.grid)return false;
+    if (edit.action == TableEditKind::kFill) {
+        const auto uniform = [](const TableContent& table) {
+            return std::all_of(table.cells.begin(), table.cells.end(),
+                [&](const auto& cell) { return cell.fill == table.cells.front().fill; });
+        };
+        return (uniform(before) || uniform(after)) &&
+            std::equal(before.cells.begin(), before.cells.end(), after.cells.begin(),
+                [](const auto& a, const auto& b) { return a.text == b.text; });
+    }
+    if (edit.action == TableEditKind::kClearContent) {
+        const auto isCleared = [](const TableContent& original, const TableContent& cleared) {
+            return std::equal(original.cells.begin(), original.cells.end(), cleared.cells.begin(),
+                [](const auto& a, const auto& b) {
+                    if (a.fill != b.fill || a.text.layout != b.text.layout) return false;
+                    auto blank = a.text;
+                    clearTableCellText(blank);
+                    return blank == b.text;
+                });
+        };
+        return isCleared(before, after) || isCleared(after, before);
+    }
     std::size_t changes=0;
     const auto plain=[](const RichTextContent& t){std::string text;bool first=true;for(const auto& p:t.document.paragraphs){if(!first)text+='\n';first=false;for(const auto& r:p.runs)text+=r.text;}return text;};
     for(std::size_t i=0;i<before.cells.size();++i){const auto& a=before.cells[i];const auto& b=after.cells[i];if(a==b)continue;if(++changes>1||a.text.layout!=b.text.layout)return false;
@@ -937,7 +958,7 @@ ValidationResult validatePayloadStructure(const Operation& operation) noexcept t
                     if (!validConnector(payload.content)) return {ValidationIssue::kInvalidLeaf};
                 }
             } else if constexpr (std::is_same_v<Payload, EditTableOp>) {
-                if(!validId(payload.object_id)||static_cast<unsigned>(payload.action)<1||static_cast<unsigned>(payload.action)>6||!internal::validateTableContent(payload.expected)||!internal::validateTableContent(payload.replacement)||!validTableEditChange(payload))return {ValidationIssue::kInvalidLeaf};
+                if(!validId(payload.object_id)||!isKnownTableEditKind(static_cast<unsigned>(payload.action))||!internal::validateTableContent(payload.expected)||!internal::validateTableContent(payload.replacement)||!validTableEditChange(payload))return {ValidationIssue::kInvalidLeaf};
             } else if constexpr (std::is_same_v<Payload, SetDocumentBackgroundOp>) {
                 if (!foundation::validDocumentBackground(payload.value)) return {ValidationIssue::kInvalidLeaf};
             } else if constexpr (std::is_same_v<Payload, SetSectionContentOp> || std::is_same_v<Payload, EditContainerTopologyOp>) {

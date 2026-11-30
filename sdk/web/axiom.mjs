@@ -300,8 +300,9 @@ export async function createRuntime({mount, documentId, restore, initialResource
       },false);
     };
     const tableOptions=(action,options={})=>{
-      const fields={create:['rows','columns','x','y'],select:['objectId','rowId','columnId'],insertRow:['objectId','index'],insertColumn:['objectId','index'],removeRow:['objectId','rowId','columnId'],removeColumn:['objectId','rowId','columnId'],rowHeight:['objectId','rowId','columnId','size'],columnWidth:['objectId','rowId','columnId','size'],cellStyle:['objectId','rowId','columnId','fill','format'],gridStyle:['objectId','color','width'],next:[],previous:[]}[action];
+      const fields={create:['rows','columns','x','y'],select:['objectId','rowId','columnId'],insertRow:['objectId','index'],insertColumn:['objectId','index'],removeRow:['objectId','rowId','columnId'],removeColumn:['objectId','rowId','columnId'],rowHeight:['objectId','rowId','columnId','size'],columnWidth:['objectId','rowId','columnId','size'],cellStyle:['objectId','rowId','columnId','fill','format'],gridStyle:['objectId','color','width'],fill:['objectId','fill'],clearContent:['objectId'],next:[],previous:[]}[action];
       if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='generation'&&!fields.includes(k)))throw new AxiomError('INVALID_ARGUMENT');
+      if ((action==='fill'||action==='clearContent') && typeof options.generation!=='string')throw new AxiomError('INVALID_ARGUMENT');
       const request={...options};for(const key of ['fill','color'])if(Array.isArray(request[key]))request[key]=[...request[key]];
       if(request.format&&typeof request.format==='object'){request.format={...request.format};if(Array.isArray(request.format.color))request.format.color=[...request.format.color];}
       return request;
@@ -312,7 +313,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
         // Runtime owns editor entry. The adapter only gives that local editor
         // its native input focus, including programmatic Table creation.
         if(action==='create'&&text.snapshot().phase!==0){canonical.focus({preventScroll:true});text.sync();}
-        return result;});
+        return result;}, action!=='fill'&&action!=='clearContent');
     };
     const tableEdit=options=>{
       let request;try{request=tableOptions('select',options);request.generation??=call('state').value.generation;}catch(error){return Promise.reject(error);}
@@ -413,7 +414,8 @@ export async function createRuntime({mount, documentId, restore, initialResource
         insertRow:options=>tableCommand('insertRow',options),insertColumn:options=>tableCommand('insertColumn',options),
         removeRow:options=>tableCommand('removeRow',options),removeColumn:options=>tableCommand('removeColumn',options),
         setRowHeight:options=>tableCommand('rowHeight',options),setColumnWidth:options=>tableCommand('columnWidth',options),
-        setCellStyle:options=>tableCommand('cellStyle',options),setGridStyle:options=>tableCommand('gridStyle',options)},
+        setCellStyle:options=>tableCommand('cellStyle',options),setGridStyle:options=>tableCommand('gridStyle',options),
+        setFill:options=>tableCommand('fill',options),clearContent:options=>tableCommand('clearContent',options)},
       text:{read:()=>{if(closed)throw new AxiomError('CLOSED');return text.snapshot();},fonts:()=>{if(closed)throw new AxiomError('CLOSED');return text.fontCatalog();},fontStatus:id=>{if(closed)throw new AxiomError('CLOSED');return text.fontStatus(id);},
         create:(x,y,width=320)=>textIntent(0,{x,y,width}),edit:object=>textIntent(1,{object}),editAtPoint:(x,y)=>textIntent(13,{x,y}),
         replace:(value,range)=>{if(typeof value!=='string'||value.length>65536)return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue(()=>{const s=text.snapshot();return call('textEdit',{kind:4,token:s.token,range:range??s.selection,units:Array.from({length:value.length},(_,i)=>value.charCodeAt(i))});},false);},
@@ -438,7 +440,15 @@ export async function createRuntime({mount, documentId, restore, initialResource
         publish:(token,bytes)=>enqueue(()=>call('resource',{action:'publish',token:owned(token)},bytes),false)},
       importImage:(bytes,mime)=>enqueue(()=>call('image',{action:'import',mime},bytes)),
       readSelectedImage:()=>call('image',{action:'read'}).value,readCrop:()=>call('image',{action:'readCrop'}).value,
-      replaceImage:(bytes,mime)=>enqueue(()=>call('image',{action:'replace',mime},bytes)),
+      replaceImage:(bytes,mime,target)=>{
+        if(target===undefined)return enqueue(()=>call('image',{action:'replace',mime},bytes));
+        if(Object.prototype.toString.call(bytes)!=='[object Uint8Array]'||bytes.byteLength>134217728)
+          return Promise.reject(new AxiomError('INVALID_ARGUMENT'));
+        let expected,captured;
+        try{expected=structuredClone(target);captured=new Uint8Array(bytes);}
+        catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}
+        return enqueue(()=>call('image',{action:'replace',mime,target:expected},captured),false);
+      },
       resizeImage:(objectId,width,height,freeStretch=false)=>enqueue(()=>call('image',{action:'resize',objectId,width,height,freeStretch})),
       beginCrop:objectId=>enqueue(()=>call('image',{action:'crop',objectId})),
       updateCrop:options=>enqueue(()=>call('image',{action:'update',...options})),

@@ -50,7 +50,7 @@ try {
   await open();await page.evaluate(shape=>sdk.selectShape(shape),shape);await page.mouse.click(250,250);await pause();
   await page.keyboard.press('Control+Enter');await pause();
   if(shape==='sticky') await page.locator('#shape-text-toggle').click();
-  await page.locator('#object-edit').click();await pause();
+  await page.locator(shape==='table'?'#table-edit':'#object-edit').click();await pause();
   result.checks[shape+'ActionOpensTextEditor']=(await read()).text.phase===1;
  }
  await open();await draw();await page.evaluate(()=>sdk.selectShape('ellipse'));await pause();const before=await read();await page.locator('#sketch-roughness').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});await pause();const after=await read();result.checks.creationDefaultsDoNotEditOldSelection=after.state.generation===before.state.generation&&after.style.values.roughness===before.style.values.roughness&&await page.evaluate(()=>sdk.appearance.readDefaults().values.roughness===2);

@@ -46,7 +46,14 @@ struct EditRichTextOp final { ObjectId object_id{}; RichTextDelta delta{}; bool 
 struct SetConnectorContentOp final { ObjectId object_id{}; ConnectorContent content{}; bool operator==(const SetConnectorContentOp&) const = default; };
 struct SetDocumentBackgroundOp final { foundation::DocumentBackground value{}; bool operator==(const SetDocumentBackgroundOp&) const = default; };
 
-enum class TableEditKind : std::uint8_t { kInsert=1, kRemove=2, kResize=3, kCellStyle=4, kGridStyle=5, kText=6 };
+enum class TableEditKind : std::uint8_t {
+    kInsert=1, kRemove=2, kResize=3, kCellStyle=4, kGridStyle=5, kText=6,
+    kFill=7, kClearContent=8,
+};
+constexpr bool isKnownTableEditKind(std::uint32_t value) noexcept {
+    return value >= static_cast<std::uint32_t>(TableEditKind::kInsert) &&
+           value <= static_cast<std::uint32_t>(TableEditKind::kClearContent);
+}
 struct EditTableOp final {
     ObjectId object_id{};
     TableEditKind action = TableEditKind::kText;

@@ -89,7 +89,10 @@ runtime::TableResult CanvasEditingRuntime::tableCommand(const runtime::TableRequ
   const auto failure=runtime::TableResult{};
   if(std::this_thread::get_id()!=ownerThread_||closed_||!historySceneReady()||!canonicalWriteAdmission())return failure;
   if(tableResize_||selectionTransformActive()||dispatchRuntime_.activeCount()!=0||creationActive()||request.generation!=semanticGeneration_.current().value())return failure;
+  const bool bulkEdit = request.action == A::kFill || request.action == A::kClearContent;
+  if (bulkEdit && request.object.isZero()) return failure;
   if(auto* editor=interaction_->textSession();editor&&editor->read().phase!=runtime::TextPhase::kClosed){
+    if (bulkEdit) return failure;
     const auto finish=editor->finish();if(finish==runtime::TextStatus::kBusy||finish==runtime::TextStatus::kRejected||editor->read().phase!=runtime::TextPhase::kClosed)return failure;
   }
   if(request.action==A::kCreate)return createTableObject(request);
@@ -114,6 +117,14 @@ runtime::TableResult CanvasEditingRuntime::tableCommand(const runtime::TableRequ
     const auto found=std::find_if(axes.begin(),axes.end(),[&](const auto& a){return a.id==target;});if(found==axes.end())return failure;found->size=request.size;widths(next);action=TableEditKind::kResize;
   }else if(request.action==A::kGridStyle){
     if(request.gridColor){const auto& c=*request.gridColor;next.grid.color={c[0],c[1],c[2],c[3]};}if(request.gridWidth)next.grid.width=*request.gridWidth;action=TableEditKind::kGridStyle;
+  } else if (request.action == A::kFill) {
+    if (!request.fill) return failure;
+    const auto& c = *request.fill;
+    for (auto& cell : next.cells) cell.fill = {c[0], c[1], c[2], c[3]};
+    action = TableEditKind::kFill;
+  } else if (request.action == A::kClearContent) {
+    for (auto& cell : next.cells) clearTableCellText(cell.text);
+    action = TableEditKind::kClearContent;
   }else if(request.action==A::kCellStyle){
     if(!index)return failure;auto& cell=next.cells[*index];if(request.fill){const auto& c=*request.fill;cell.fill={c[0],c[1],c[2],c[3]};}
     const auto& patch=request.format;if(patch.italic||patch.underline||patch.strikethrough||patch.bulleted)return failure;
