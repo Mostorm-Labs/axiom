@@ -83,6 +83,7 @@ class SkiaRenderCache final {
     void acknowledgeTransient() noexcept {pendingErase_={};hasPendingErase_=false;}
     bool acquireTransientSurface(SkCanvas& canvas,sk_sp<SkSurface>& surface,resources::ResourceLease& lease){return acquireWorkSurface(canvas,surface,lease,true,resources::ResourceClass::kCanonicalFrame);}
     [[nodiscard]] std::uint64_t frameSequence()const noexcept{return tick_;}
+    [[nodiscard]] bool scenePixelsUnchanged() const noexcept { return scenePixelsUnchanged_; }
     bool prepareEraseDamage(SkCanvas& canvas,bool mandatory=false){return (sourceAdmission_||mandatory)&&ensureScratch(canvas,mandatory);}
     enum class InkDraw {kSkipped,kDrawn,kRetry};
     InkDraw drawDamagedInk(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
@@ -100,6 +101,7 @@ class SkiaRenderCache final {
         const void* target,std::uint64_t resourceEpoch)noexcept;
     void noteDirect() noexcept {++work.directGroups;++work.rasterizedGroups;}
   private:
+    bool scenePixelsUnchanged_ = false;
     struct StaticSceneStamp final {
         foundation::ObjectId id{};
         RenderGroupRevisions revisions{};

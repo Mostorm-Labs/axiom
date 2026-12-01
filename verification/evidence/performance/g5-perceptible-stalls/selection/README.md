@@ -28,3 +28,7 @@ node "$suite/marquee.mjs" "$AXIOM_DEMO_URL" "$fixture" medium 2 out/perceptible/
 TRACE_BRIDGE=1 node "$suite/marquee.mjs" "$AXIOM_DEMO_URL" "$fixture" large 1 out/perceptible/bridge.json
 WARM_REPEAT=1 TRACE_BRIDGE=1 node "$suite/marquee.mjs" "$AXIOM_DEMO_URL" "$fixture" large 1 out/perceptible/repeat.json
 ```
+
+## 修复后复测
+
+从修复版本构建正常 Web SDK 后，将 `AXIOM_EXPECTED_REVISION` 指向该构建的提交。用 `CHECK_OVERLAY=1 WARM_REPEAT=1` 跑上面的 `large` 用例。这会在同一画板上连续框选两次，核对选中数量、隐藏预览画布在松手时的 WebGL 调用，以及松手到状态文字更新的时间。原生用例 `G5MarqueeSceneReuse` 核对拖动和松手时的像素，以及场景内容变化时的缓存失效。

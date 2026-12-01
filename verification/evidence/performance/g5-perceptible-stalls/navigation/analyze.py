@@ -101,12 +101,28 @@ def analyze(folder):
                         'maxRafGapMs':round(max(b-a for a,b in zip([0]+raf,raf)),2),
                         'longerThan100msRafGaps':sum(b-a>100 for a,b in zip([0]+raf,raf)),
                         'unchangedGenerationAndCount':r['unchanged']})
-    return {k:report[k] for k in ('init','fixtureSha256','gesture','dpr','browser','revision','errors')}|{'runs':results}
+    return {k:report[k] for k in ('init','fixtureSha256','gesture','dpr','browser','revision','errors')} | {
+        'idleBeforeZoomMs': report.get('idleBeforeZoomMs', 1200), 'runs': results,
+    }
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('input',type=Path)
     p.add_argument('output',type=Path)
+    p.add_argument('--check-first-zoom', action='store_true',
+                   help='Check that the first zoom gesture displays intermediate views')
     args=p.parse_args()
-    args.output.write_text(json.dumps(analyze(args.input),indent=2)+'\n')
+    result = analyze(args.input)
+    args.output.write_text(json.dumps(result,indent=2)+'\n')
+    if args.check_first_zoom:
+        assert result['gesture'] == 'zoomOut'
+        first = result['runs'][0]
+        intermediate_images = [
+            capture for capture in first['compositorFrames']
+            if 0 < capture['ms'] < first['lastInputDoneMs']
+            and capture['changedFromPrevious'] >= first['changedPixelsThreshold']
+        ]
+        assert len(intermediate_images) >= 2, (
+            f"First zoom showed {len(intermediate_images)} intermediate images before the final input"
+        )

@@ -35,3 +35,5 @@ node "$evidence/measure.mjs" "$SDK_URL" "$BOARD_FILE" verification/sdk_web_diagn
   "$PLAYWRIGHT" "$CHROME" "$capture" 4 zoomOut 2 6500
 python3 "$evidence/analyze.py" "$capture" "$capture/results.json"
 ```
+
+For a repair build, set `AXIOM_EXPECTED_REVISION` to the matching source revision and pass `--check-first-zoom` to the analyzer. The check requires at least two significant compositor image changes before the last wheel input. Set `AXIOM_IDLE_BEFORE_ZOOM_MS` to vary the idle time after restoration. The native `G5ColdZoomConnector` test verifies that idle preparation leaves the displayed frame alone and that the first navigation frame includes a connector newly exposed by zooming out.

@@ -111,6 +111,43 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+void checkMarqueeSceneReuse() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "marquee target");
+    SkiaRenderer renderer;
+    const auto original = plan(1, {stroke(4801)});
+    require(renderer.renderFrame(target, original).code == BackendSubmissionCode::kAccepted,
+            "marquee initial scene");
+    const auto base = pixels(target);
+    const auto rasterizations = renderer.rasterizationCount();
+    const auto nextPlan = [&](std::uint64_t id, const ReferenceTraversalEntry& entry) {
+        const auto& previous = original.frame;
+        const FrameState frame{previous.viewId, previous.camera, previous.worldViewport, previous.metrics,
+            previous.sceneGeneration, previous.sceneReadToken, previous.surfaceGeneration,
+            previous.metricsGeneration, FrameId{id}, previous.viewportClip};
+        ReferenceDrawList draw{frame};
+        draw.viewportClip = original.referenceDrawList.viewportClip;
+        draw.worldToView = original.referenceDrawList.worldToView;
+        draw.entries = {entry};
+        return FramePlan{frame, std::move(draw)};
+    };
+    const auto drag = nextPlan(2, original.referenceDrawList.entries.front());
+    EditingOverlay marquee{drag.frame};
+    marquee.acquisitionOutline = {{40, 20}, {140, 20}, {140, 75}, {40, 75}};
+    require(renderer.renderTransientOverlay(target, drag, &marquee).code == BackendSubmissionCode::kAccepted,
+            "draw acquisition outline over retained scene");
+    require(pixels(target) != base, "acquisition outline was not presented");
+    require(renderer.rasterizationCount() == rasterizations, "marquee rebuilt the unchanged scene");
+    const auto released = nextPlan(3, original.referenceDrawList.entries.front());
+    require(renderer.renderFrame(target, released).code == BackendSubmissionCode::kAccepted,
+            "remove acquisition outline");
+    require(pixels(target) == base && renderer.rasterizationCount() == rasterizations,
+            "release must restore the exact scene without rebuilding it");
+    const auto changed = nextPlan(4, stroke(4801, 65));
+    require(renderer.renderTransientOverlay(target, changed, &marquee).code == BackendSubmissionCode::kAccepted &&
+            renderer.rasterizationCount() > rasterizations,
+            "a different painted source must invalidate marquee pixel reuse");
+}
 // Real browser GPU completion requires an event-loop turn between owner ticks.
 // Keep that yield in the private harness; production never sleeps or waits.
 template<class... Args>
@@ -2141,6 +2178,10 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        if(argc>1&&std::string_view(argv[1])=="--marquee-scene-only"){
+            checkMarqueeSceneReuse();
+            return finishNative(0);
+        }
 #if defined(G5_TEST_WEBGL)
         if(argc>1&&std::string_view(argv[1])=="--v4-blend-only"){checkWhiteCoverageBlend();return finishNative(0);}
 #endif

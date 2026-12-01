@@ -64,6 +64,7 @@ bool supported(const ReferenceTraversalEntry& e){
     if(v&&v->content.get().stroke.snapshot.material_mode==1)return identity;
     return std::holds_alternative<ShapeReferenceCommand>(e.command) ||
         std::holds_alternative<ImageReferenceCommand>(e.command) ||
+        std::holds_alternative<ConnectorReferenceCommand>(e.command) ||
         std::holds_alternative<StickyReferenceCommand>(e.command) ||
         std::holds_alternative<TableReferenceCommand>(e.command) ||
         std::holds_alternative<RichTextReferenceCommand>(e.command);
@@ -243,7 +244,7 @@ BackendSubmissionResult SkiaNavigationTiles::render(SkiaSurfaceProvider& provide
     std::uint64_t resourceEpoch,const RenderCacheOptions& options,
     std::shared_ptr<resources::ResourceBudgetManager> budget,bool allowPrewarm,const RetainedNavigationSource* retainedSource, SkiaTextResources* textResources, ImageResourceResolver* images,
     const std::function<void(SkCanvas&)>& drawOverlay,std::shared_ptr<SourceRetentionPool> sourcePool,std::shared_ptr<GpuResourceRetirement> retirements,std::shared_ptr<PreparedGeometryCache> prepared,std::uint32_t background,std::shared_ptr<ReferenceValidationCache> validation,bool opaqueBackground,std::shared_ptr<SkiaInkLayers> sharedBodies,const NavigationBackgroundQuery& backgroundOnly,std::shared_ptr<EraseMaskPathCache> masks,
-    const FramePlan* patternedBackdrop){
+    const FramePlan* patternedBackdrop,bool prepareOnly){
 NM_INVOCATION(navigationMasks);
 #if defined(AXIOM_MASK_PRIMITIVE_OBSERVATION)
  mps::Invocation mpsInvocation({frame.viewId.value(),frame.sceneGeneration.value(),frame.sceneReadToken.value(),frame.camera.generation.value(),frame.frameId.value(),frame.surfaceGeneration.value(),frame.metricsGeneration.value(),resourceEpoch},&provider);
@@ -712,7 +713,7 @@ NM_INVOCATION(navigationMasks);
     }
     std::optional<ns::Scope> nsPreparation;NS_IF(nsPreparation.emplace(ns::Preparation));
     const auto nsExpired=[&]{const bool value=expired(checkpoint(job_.get()));if(value)NS_IF(ns::gate(work.presented?ns::TimeAfterDisplay:ns::TimeBeforePrepare,queries,initializations,steps,gpuPrimitives));return value;};
-    while((!work.coverageComplete||displayKnown)&&!deferred&&!gpuBlocked&&gpuPrimitives<gpuLimit&&steps<options.navigationMaxSteps&&!nsExpired()){
+    while((!work.coverageComplete||(!prepareOnly&&displayKnown))&&!deferred&&!gpuBlocked&&gpuPrimitives<gpuLimit&&steps<options.navigationMaxSteps&&!nsExpired()){
         if(!job_&&work.coverageComplete&&refinement_){job_=std::move(refinement_);++work.resumedRefinements;}
         if(!job_){
             bestQuality=selectQuality();
@@ -1170,7 +1171,7 @@ NM_INVOCATION(navigationMasks);
     // Publications already updated the partition; do not recompute unchanged dependencies.
     work.pending=bool(job_)||bool(refinement_)||!work.coverageComplete||qualityOutsideWorkset;
     for(const auto&p:patches)if(!p.backgroundOnly&&scale/p.density>1.25)work.pending=true;
-    if(dirty_&&work.coverageComplete&&!work.presented){
+    if(!prepareOnly&&dirty_&&work.coverageComplete&&!work.presented){
         const auto displayStarted=PC_NAV_NOW();
         gpu.touch();
         G5_ROUTE(g5NavCompose,g5::Route::nav_retained);

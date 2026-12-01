@@ -14,7 +14,8 @@ assert.equal(createHash('sha256').update(bytes).digest('hex'),meta.snapshot_sha2
 const {documentRevision,recoveryFrontier,checkpointDigest,resourceBinding}=meta;
 const browser=await chromium.launch({executablePath:process.env.CHROME_EXECUTABLE,headless:true,
   args:['--no-proxy-server','--use-angle=metal','--disable-renderer-backgrounding','--disable-background-timer-throttling']});
-const report={bridgeTiming:process.env.TRACE_BRIDGE==='1',warmRepeat:process.env.WARM_REPEAT==='1',revision:'39259d71d20b1048e0e4d86ccda1aa2a4b350abf',browser:browser.version(),fixture:meta.snapshot_sha256,size,rows:[]};
+const checkOverlay = process.env.CHECK_OVERLAY === '1';
+const report={bridgeTiming:checkOverlay||process.env.TRACE_BRIDGE==='1',warmRepeat:process.env.WARM_REPEAT==='1',revision:process.env.AXIOM_EXPECTED_REVISION||'39259d71d20b1048e0e4d86ccda1aa2a4b350abf',browser:browser.version(),fixture:meta.snapshot_sha256,size,rows:[]};
 try {
   for(let i=0;i<Number(n);i++){
     const ctx=await browser.newContext({viewport:{width:1000,height:650},deviceScaleFactor:2,ignoreHTTPSErrors:true});
@@ -34,7 +35,7 @@ try {
         'if(window.trace && performance.now()-start >= 8) trace.calls.push({command,phase:args.phase,start,end:performance.now()});')});
     });
     await page.addInitScript(()=>{
-      window.trace={raf:[],tasks:[],inputs:[],status:[],calls:[]};
+      window.trace={raf:[],tasks:[],inputs:[],status:[],calls:[],previewDuringUp:[]};
       const raf=()=>{trace.raf.push(performance.now());requestAnimationFrame(raf);};requestAnimationFrame(raf);
       new PerformanceObserver(list=>{for(const e of list.getEntries())trace.tasks.push([e.startTime,e.duration]);}).observe({type:'longtask'});
       addEventListener('pointerup',e=>{
@@ -47,10 +48,11 @@ try {
     });
     if(report.bridgeTiming) await page.addInitScript(()=>{
       const proto=WebGL2RenderingContext.prototype;
-      for(const name of ['flush','finish','getParameter','clientWaitSync','readPixels','deleteTexture','fenceSync','getBufferSubData']){
+      for(const name of ['flush','finish','getParameter','clientWaitSync','readPixels','deleteTexture','fenceSync','getBufferSubData','clear','clearBufferfv','drawElements','drawArrays','blitFramebuffer']){
         const original=proto[name];
         proto[name]=function(...args){
           if(!window.trace?.inUp)return original.apply(this,args);
+          if(this.canvas.id.endsWith('-preview'))trace.previewDuringUp.push(name);
           const at=performance.now(),result=original.apply(this,args),ms=performance.now()-at;
           if(ms>=5)(trace.slowGL??=[]).push({name,ms,parameter:name==='getParameter'?args[0]:undefined,plane:this.canvas.id.split('-').at(-1),stack:new Error().stack});
           return result;
@@ -66,7 +68,8 @@ try {
       const m=anchors.readTransform();await sdk.panBy(m[4]-205,m[5]-220);
       return {build,objects:state.objects,camera:state.camera};
     });
-    assert.equal(initial.build.sourceRevision,report.revision);assert.equal(initial.build.dirty,false);
+    assert.equal(initial.build.sourceRevision,report.revision);
+    assert.equal(initial.build.dirty,process.env.AXIOM_EXPECT_DIRTY === '1');
     await page.waitForFunction(()=>Math.abs(probe.anchors.readTransform()?.[4]-205)<1);
     await page.waitForTimeout(350);
     for(let attempt=1; attempt<=(report.warmRepeat?2:1); attempt++){
@@ -79,9 +82,12 @@ try {
         return {start,end,unobstructed:[start,end].every(xy=>document.elementFromPoint(...xy)===sdk.canvas)};
       },extents[area]);
       assert(coords.unobstructed,JSON.stringify(coords));
-      await page.evaluate(()=>{trace.slowGL=[];});
+      await page.evaluate(()=>{trace.slowGL=[];trace.previewDuringUp=[];});
       await page.mouse.move(...coords.start);await page.mouse.down();
-      await page.mouse.move(...coords.end,{steps:12});await page.waitForTimeout(80);await page.mouse.up();
+      await page.mouse.move(...coords.end,{steps:12});await page.waitForTimeout(80);
+      const previewHidden = await page.evaluate(()=>
+        getComputedStyle(document.querySelector('#canvas canvas[id$="-preview"]')).visibility==='hidden');
+      await page.mouse.up();
       await page.waitForFunction(prefix=>document.querySelector('#status').textContent.startsWith(prefix),initial.objects+' objects · '+expected+' selected',{timeout:12000});
       // Give the browser a paint opportunity before any observer reads SDK state.
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -98,13 +104,22 @@ try {
       assert(change,JSON.stringify(status));
       const end=raf.find(t=>t>=change[0]);assert(end);
       const gaps=raf.slice(1).map((t,i)=>[raf[i],t]).filter(([a,b])=>a<end&&b>up);
-      const selection={inputToDomMs:change[0]-up,inputToNextRafMs:end-up,
+      const selection={inputToDomMs:change[0]-up,inputToNextRafMs:end-up,previewHidden,
+        previewDuringUp:traces.previewDuringUp,
+        nearbyRafMs:raf.filter(t=>t>=up-600&&t<=end+100).map(t=>t-up),
         maxRafGapMs:Math.max(...gaps.map(([a,b])=>b-a)),longTasksMs:tasks.filter(([t,d])=>t<end&&t+d>up).map(x=>x[1]),
         slowGL:traces.slowGL??[],slowBridgeCalls:calls.filter(c=>c.start<end&&c.end>up).map(c=>({command:c.command,phase:c.phase,duration:c.end-c.start}))};
       report.rows.push({initial,attempt,area,coords,selection,selected,objects:traces.objects,errors});
       assert.equal(traces.objects,initial.objects);assert.deepEqual(errors,[]);
       console.log(i,selected,JSON.stringify(selection));
       await fs.writeFile(output,JSON.stringify(report,null,2)+'\n');
+      if(checkOverlay){
+        assert(previewHidden,'the marquee should be drawn on the canonical target');
+        assert.deepEqual(traces.previewDuringUp,[],'marquee Up must not submit work to the hidden preview canvas');
+        assert(!selection.slowBridgeCalls.some(call => call.command === 'pointer' && call.phase === 2 && call.duration >= 50),
+          'marquee Up must return without blocking the input thread');
+        assert(selection.inputToDomMs < 200, 'the selection UI must update promptly after marquee Up');
+      }
     }
     await ctx.close();
   }

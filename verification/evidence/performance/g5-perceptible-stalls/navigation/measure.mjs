@@ -7,7 +7,9 @@ import {pathToFileURL} from 'node:url';
 const [base, boardPath, boardHelper, playwrightPath, chrome, out, dprArg, gesture, repeatsArg, durationArg] = process.argv.slice(2);
 const {chromium} = await import(pathToFileURL(path.resolve(playwrightPath)));
 const dpr = Number(dprArg), repeats = Number(repeatsArg || 2), duration = Number(durationArg || 9000);
+const idleBeforeZoomMs = Number(process.env.AXIOM_IDLE_BEFORE_ZOOM_MS ?? 1200);
 assert(['pan','zoomOut','zoomIn'].includes(gesture));
+assert(Number.isFinite(idleBeforeZoomMs) && idleBeforeZoomMs >= 0);
 const board = await fs.readFile(boardPath);
 const sha = data => createHash('sha256').update(data).digest('hex');
 const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--use-angle=metal','--no-proxy-server']});
@@ -16,7 +18,8 @@ try {
   const context = await browser.newContext({viewport:{width:1000,height:800},deviceScaleFactor:dpr,ignoreHTTPSErrors:true});
   const page = await context.newPage(), cdp = await context.newCDPSession(page), errors=[];
   page.on('pageerror', e=>errors.push(String(e)));
-  const report = {fixtureSha256:sha(board),revision:'39259d71d20b1048e0e4d86ccda1aa2a4b350abf',gesture,dpr,browser:browser.version(),runs:[],errors};
+  const revision = process.env.AXIOM_EXPECTED_REVISION || '39259d71d20b1048e0e4d86ccda1aa2a4b350abf';
+  const report = {fixtureSha256:sha(board),revision,gesture,dpr,idleBeforeZoomMs,browser:browser.version(),runs:[],errors};
   await page.route('**/nav-probe.html', r=>r.fulfill({contentType:'text/html',body:'<style>*{margin:0}#mount{position:absolute;inset:0}</style><div id="mount"></div>'}));
   await page.route('**/probe-board-helper.mjs', r=>r.fulfill({contentType:'text/javascript',path:boardHelper}));
   await page.route('**/probe-test-board', r=>r.fulfill({contentType:'application/octet-stream',body:board}));
@@ -59,7 +62,7 @@ try {
   });
   console.log('restored',gesture,dpr,report.init.objects);
   assert.equal(report.init.build.sourceRevision,report.revision);
-  assert.equal(report.init.build.dirty,false);
+  assert.equal(report.init.build.dirty,process.env.AXIOM_EXPECT_DIRTY==='1');
   assert.equal(report.init.surface.dpr,dpr);
   assert.equal(report.init.surface.width,1000*dpr);
   assert.equal(report.init.surface.height,800*dpr);
@@ -67,7 +70,7 @@ try {
 
   for(let pass=0;pass<repeats;++pass){
     if(pass) await page.evaluate(async()=>{await resetCamera();await waitReady();});
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(idleBeforeZoomMs);
     const shots=[];
     let inflight=[];
     const frame=({data,metadata,sessionId})=>{
