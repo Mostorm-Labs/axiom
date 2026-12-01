@@ -171,6 +171,8 @@ struct SkiaRenderer::NavigationCache final {
     internal::NavigationRegions valid;
     std::uint64_t proofSemantic=0,proofScene=0,resource=0;
     bool isolate=false;
+    std::uint64_t sceneCacheFrame = 0;
+    bool usedForAcquisition = false;
     std::shared_ptr<const internal::NavigationSourceSnapshot> committedSources;
     std::shared_ptr<internal::TransientDisplaySurface> display;
     TransientDisplayIdentity presentation;
@@ -190,6 +192,25 @@ struct SkiaRenderer::NavigationCache final {
     }
     bool matches(const void* target,const FrameState& current)const noexcept {
         return sameTarget(target,current)&&valid.count&&proofSemantic==current.sceneGeneration.value()&&proofScene==current.sceneReadToken.value();
+    }
+    bool matchesScenePixels(const SkiaSurfaceProvider& target, const FramePlan& plan,
+                            const internal::SkiaRenderCache& cache, std::uint64_t epoch) const noexcept {
+        const auto& metrics = plan.frame.metrics;
+        return sceneCacheFrame != 0 && cache.scenePixelsUnchanged() && cache.frameSequence() - 1 == sceneCacheFrame &&
+            matches(&target, plan.frame) && resource == epoch && frame->camera == plan.frame.camera &&
+            transform == plan.referenceDrawList.worldToView && background == plan.background &&
+            isolate == plan.isolateEraseMasks && !plan.transparentBackground &&
+            plan.referenceDrawList.viewportClip == foundation::WorldRect{0, 0, metrics.logicalWidth, metrics.logicalHeight} &&
+            valid.full(worldBounds());
+    }
+    void drawScenePixels(SkCanvas& canvas) const {
+        if (prepared) prepared->markGpuUse();
+        (void)lease.markGpuUse();
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.resetMatrix();
+        SkPaint copy;
+        copy.setBlendMode(SkBlendMode::kSrc);
+        canvas.drawImage(image, 0, 0, SkSamplingOptions{}, &copy);
     }
     foundation::WorldRect worldBounds()const noexcept {
         return {float(-transform.tx/transform.a),float(-transform.ty/transform.a),
@@ -673,17 +694,22 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
        std::any_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& e){const auto* c=std::get_if<CompactStrokeReferenceCommand>(&e.command);return c&&c->content.get().stroke.config.algorithmVersion==4;})){
         provider.release();return BackendSubmissionResult::retry("canonical prepared owner unavailable");
     }
+    // An acquisition frame replays the exact body under the selection
+    // chrome. The release can reuse that body if the paint inputs agree.
+    const auto retainedAcquisition = cache && navigationCache_ && navigationCache_->usedForAcquisition &&
+        navigationCache_->matchesScenePixels(provider, plan, *cache, resourceEpoch_)
+        ? navigationCache_ : nullptr;
     AXIOM_PREPARED_TRACE(preparedTrace,preparedGeometry_,"canonical");
     internal::PreparationAllowance allowance(preparation?*preparation:RenderPreparationBudget{});
     if(cpuPendingOpportunity_)allowance.start=*cpuPendingOpportunity_;
-    if(cache){
+    if(cache&&!retainedAcquisition){
         const auto bodies=cache->prepareBodies(*acquired.frame.surface->getCanvas(),plan,allowance);
         AXIOM_IF_EVENT("nc_prepare role=canonical phase=bodies code=%u steps=%llu max_groups=%llu elapsed_us=%llu",unsigned(bodies),(unsigned long long)allowance.steps,(unsigned long long)allowance.limits.maxGroups,(unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-allowance.start).count());
         if(bodies!=internal::SkiaRenderCache::Preparation::kReady){
             provider.release();return bodies==internal::SkiaRenderCache::Preparation::kRejected?BackendSubmissionResult::rejected("canonical body cannot fit preparation capacity"):BackendSubmissionResult::retry("canonical body preparation pending");
         }
     }
-    if(cache&&cache->stagedBodies()){
+    if(cache&&cache->stagedBodies()&&!retainedAcquisition){
         // The provider owns the last successful display. This obsolete
         // disposable attempt is not an input to staged composition. Dropping
         // it before admission avoids a third full plane; its lease remains
@@ -694,7 +720,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
             provider.release();return staged==internal::SkiaRenderCache::Preparation::kRejected?BackendSubmissionResult::rejected("canonical working set cannot fit staging capacity"):BackendSubmissionResult::retry("canonical working set pending");
         }
     }
-    if(preparation && cache&&!cache->stagedBodies()){
+    if(preparation && cache&&!cache->stagedBodies()&&!retainedAcquisition){
         auto* target=acquired.frame.surface->getCanvas();target->save();
         target->scale(metrics.physicalWidth/metrics.logicalWidth,metrics.physicalHeight/metrics.logicalHeight);
         const auto& clip=plan.referenceDrawList.viewportClip;
@@ -741,14 +767,16 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     const auto beforeRaster=cache?cache->work.rasterizedGroups:0;
     AXIOM_FRAME_TIMING_SCOPE(sceneTiming,scene_draw);
     if(gpu.ready())gpu.touch();
-    const auto result = (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(*acquired.frame.surface->getCanvas()))
+    auto& sceneCanvas = *acquired.frame.surface->getCanvas();
+    if (retainedAcquisition) retainedAcquisition->drawScenePixels(sceneCanvas);
+    const auto result = (retainedAcquisition || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)))
         ? BackendSubmissionResult::accepted() : internal::drawReferencePlanToSkCanvas(
-        *acquired.frame.surface->getCanvas(), plan, images_, &textResources_,true,cache,nullptr,validationProofs_.get());
+        sceneCanvas, plan, images_, &textResources_,true,cache,nullptr,validationProofs_.get());
     AXIOM_FRAME_TIMING_END(sceneTiming);
     if(execution.pending()||execution.rejected()){
         provider.release();return execution.rejected()?BackendSubmissionResult::rejected("execution target rejected"):BackendSubmissionResult::retry("coverage target pending");
     }
-    if(result.code==BackendSubmissionCode::kAccepted){
+    if(result.code==BackendSubmissionCode::kAccepted && !retainedAcquisition){
         AXIOM_FRAME_TIMING_SCOPE(snapshotTiming,navigation_snapshot);
         try {
             const auto bytes=std::uint64_t(metrics.physicalWidth)*metrics.physicalHeight*4;
@@ -774,6 +802,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                     candidate->valid.reset(candidate->worldBounds());
                     candidate->proofSemantic=plan.frame.sceneGeneration.value();candidate->proofScene=plan.frame.sceneReadToken.value();
                     candidate->resource=resourceEpoch_;candidate->isolate=plan.isolateEraseMasks;
+                    if (cache) candidate->sceneCacheFrame = cache->frameSequence();
                     if(fullViewport)
                         candidate->sources=internal::NavigationSourceSnapshot::capture(plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_);
                     // Keep one previous qualified plane for a resumed gesture.
@@ -821,7 +850,13 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     G5_OBSERVE(g5::Kind::Submit,g5::Tag::provider,true,plan.frame.viewId.value(),plan.frame.frameId.value(),plan.frame.sceneGeneration.value(),plan.frame.sceneReadToken.value(),plan.frame.surfaceGeneration.value(),plan.frame.metricsGeneration.value(),static_cast<unsigned>(presented.code));
     AXIOM_FRAME_TIMING_END(presentTiming);
     if(presented.code!=BackendSubmissionCode::kAccepted)clearRenderCache();
-    else {pendingNavigation_.reset();feedbackMisses_.clear();feedbackMissMetadata_.reset();}
+    else {
+        if (retainedAcquisition) {
+            retainedAcquisition->sceneCacheFrame = cache->frameSequence();
+            retainedAcquisition->usedForAcquisition = false;
+        }
+        pendingNavigation_.reset();feedbackMisses_.clear();feedbackMissMetadata_.reset();
+    }
     return presented;
 }
 
@@ -890,7 +925,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
 }
 BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& provider,
     const CanonicalViewportTransform& camera,const FrameState& current,const NavigationSourceQuery& query,bool allowPrewarm,
-    const EditingOverlay* selectionOverlay,const NavigationBackgroundQuery& backgroundOnly,const FramePlan* currentComposition){
+    const EditingOverlay* selectionOverlay,const NavigationBackgroundQuery& backgroundOnly,const FramePlan* currentComposition,
+    bool prepareOnly){
     const auto navigationStarted=PC_NAV_NOW();
     G5_ROUTE(g5NavRoute,g5::Route::nav_unprepared);
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,current.viewId.value(),current.sceneGeneration.value(),current.sceneReadToken.value(),current.surfaceGeneration.value(),current.metricsGeneration.value(),resourceEpoch_,g5::bits(camera.scale),g5::bits(camera.translationX),g5::bits(camera.translationY));
@@ -908,7 +944,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         SkiaSurfaceProvider& provider;bool active=true;
         ~PreparationTargetRelease(){if(active)provider.release();}
     } preparationTarget{provider};
-    if(currentComposition&&pendingNavigation_&&(!selectionOverlay||feedbackBare(selectionOverlay))){
+    if(!prepareOnly&&currentComposition&&pendingNavigation_&&(!selectionOverlay||feedbackBare(selectionOverlay))){
         provider.release();preparationTarget.active=false;
         if(!navigationTiles_)navigationTiles_=std::make_shared<internal::SkiaNavigationTiles>();
         navigationTiles_->work.presented=false;
@@ -955,13 +991,16 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     if(renderCache_)renderCache_->releaseIdleWorkBuffers(current,
         {camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},&provider,resourceEpoch_);
     auto options=renderCacheOptions_;
+    // Idle preparation yields to normal work in the frame pump. It can use
+    // a larger slice because it has no navigation frame to compose or submit.
+    if (prepareOnly) options.navigationMicroseconds = 8000;
     if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();
     eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(options).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(options).exact:internal::maskResidencyPolicy(options).drawing);eraseQueries_->setRetentionPool(sourceRetention_);
     std::size_t maskSteps=0;
     const auto historiesReady=[&](std::span<const ReferenceTraversalEntry> entries){
         for(const auto& e:entries)if(!e.record.eraseMasks.empty()){
             if(maskSteps>=renderCacheOptions_.navigationMaxSteps||
-               PC_NAV_NOW()-navigationStarted>=std::chrono::microseconds(renderCacheOptions_.navigationMicroseconds))return false;
+               PC_NAV_NOW()-navigationStarted>=std::chrono::microseconds(options.navigationMicroseconds))return false;
             const auto history=eraseQueries_->requestNavigationHistory(e.record.eraseMasks,resourceBudget_,std::min(options.maxEntryBytes,options.maxBytes/4));
             if(!history)return false;
             if(history->ready)continue;
@@ -982,7 +1021,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         if(!currentComposition&&(!basis||!basis->matches(&provider,current)))return;
         if(!cache->sources||cache->proofSemantic>current.sceneGeneration.value()||cache->proofScene>current.sceneReadToken.value()||
            !query||!options.navigationMaxQueries||
-           PC_NAV_NOW()-proofStart>=std::chrono::microseconds(renderCacheOptions_.navigationMicroseconds))return;
+           PC_NAV_NOW()-proofStart>=std::chrono::microseconds(options.navigationMicroseconds))return;
         --options.navigationMaxQueries;++navigationTiles_->work.queries;++navigationTiles_->work.regionalPlaneQueries;
         try{
         std::vector<ReferenceTraversalEntry> entries;NavigationSourceDiagnostics diagnostics;
@@ -1107,7 +1146,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             resourceBudget_,allowPrewarm,retained.draw?&retained:nullptr,&textResources_,images_,drawOverlay,
             sourceRetention_,gpuRetirements_,preparedGeometry_,backgroundColor(background),validationProofs_,
             currentComposition!=nullptr,renderCache_?renderCache_->navigationBodies():nullptr,backgroundOnly,
-            eraseQueries_,patterned?currentComposition:nullptr);
+            eraseQueries_,patterned?currentComposition:nullptr,prepareOnly);
         if(result.code==BackendSubmissionCode::kRejected)navigationTiles_.reset();
         return result;
     }catch(const std::bad_alloc&){return BackendSubmissionResult::retry("world navigation allocation failure");}
@@ -1683,6 +1722,35 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     if(!cache&&renderCacheOptions_.enabled&&renderCacheOptions_.gpuCoverageCandidate&&gpuContext&&
        std::any_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& e){const auto* c=std::get_if<CompactStrokeReferenceCommand>(&e.command);return c&&c->content.get().stroke.config.algorithmVersion==4;})){
         provider.release();return BackendSubmissionResult::retry("transient prepared owner unavailable");
+    }
+    if (publish && cache && identity.contributionCount == 0 && !selectionOverlay->acquisitionOutline.empty() &&
+        !selectionOverlay->creationPreview() && navigationCache_ &&
+        navigationCache_->matchesScenePixels(provider, plan, *cache, resourceEpoch_)) {
+        const auto completion = provider.gpuCompletionService();
+        if (provider.generation() != acquired.frame.generation ||
+            (completion && completion->state() && completion->state()->abandoned.load())) {
+            provider.release();
+            return BackendSubmissionResult::rejected("transient target changed before publication");
+        }
+        if (internal::transientPublicationRefused() || visibleContents != acquired.frame.surface->generationID() ||
+            visiblePresents != provider.presentCount()) {
+            provider.release();
+            return BackendSubmissionResult::retry("transient display changed during preparation");
+        }
+        partialEraseFrame_.reset();
+        gpu.touch();
+        navigationCache_->drawScenePixels(*canvas);
+        internal::drawTransientChrome(*canvas, plan, *selectionOverlay);
+        provider.release();
+        if (!gpu.finish()) return BackendSubmissionResult::rejected("transient GPU submission failed");
+        const auto result = provider.present();
+        if (result.code == BackendSubmissionCode::kAccepted) {
+            navigationCache_->sceneCacheFrame = cache->frameSequence();
+            navigationCache_->usedForAcquisition = true;
+            cache->acknowledgeTransient();
+            ++submissions_;
+        }
+        return result;
     }
     AXIOM_PREPARED_TRACE(preparedTrace,preparedGeometry_,"edit");
     AXIOM_FRAME_TIMING_SCOPE(feedbackPrepareTiming,feedback_prepare);

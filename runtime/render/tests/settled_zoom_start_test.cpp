@@ -41,6 +41,62 @@ void runStartup(SkiaSurfaceProvider& target,unsigned dpr,unsigned count,bool mas
 }
 std::vector<std::uint8_t> readAll(SkiaSurfaceProvider& target,unsigned dpr){std::vector<std::uint8_t> bytes(1200*800*dpr*dpr*4);require(target.readbackRgba(bytes).code==BackendSubmissionCode::kAccepted,"full navigation pixels");return bytes;}
 
+void zoomRevealsConnector(SkiaSurfaceProvider& target, unsigned dpr) {
+    require(target.resize(1200 * dpr, 800 * dpr).code == BackendSubmissionCode::kAccepted,
+            "connector zoom surface");
+    semantic::ObjectRecord connector;
+    connector.id = ObjectId::fromUint64(851);
+    connector.kind = semantic::ObjectKind::kConnector;
+    connector.kind_version = 1;
+    semantic::ConnectorContent path;
+    path.start.value = semantic::FreePointEndpoint{{1240, 400}};
+    path.end.value = semantic::FreePointEndpoint{{1350, 400}};
+    connector.content = path;
+    connector.properties.entries = {{0x101U, semantic::StrokeStyleValue{
+        semantic::SolidStroke{{.2F, .3F, .7F, 1}, 24}}}};
+    auto projected = projectRuntimeScene({&connector, 1}, semantic::SemanticGeneration{1});
+    const ReferenceTraversalEntry entry{projected.records.front(), true, ConnectorReferenceCommand{path}};
+    require(entry.record.worldBounds.left > 1200, "connector must start outside the retained view");
+
+    SkiaRenderer renderer;
+    const auto settled = startupPlan(target, {}, dpr);
+    require(renderer.renderFrame(target, settled).code == BackendSubmissionCode::kAccepted,
+            "settle before exposing connector");
+    const auto canonical = renderer.submissionCount();
+    const auto presents = target.presentCount();
+    const NavigationSourceQuery query = [&](const foundation::WorldRect& region,
+                                            std::vector<ReferenceTraversalEntry>& entries,
+                                            NavigationSourceDiagnostics& diagnostics) {
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = 1;
+        diagnostics.sceneRevision = 1;
+        if (entry.record.worldBounds.intersects(region)) entries.push_back(entry);
+        return true;
+    };
+    const CanonicalViewportTransform zoomOut{.75F, 150, 100};
+    for (unsigned attempt = 0; attempt < 64 && !renderer.navigationWork().coverageComplete; ++attempt) {
+        const auto result = renderer.renderNavigation(target, zoomOut, settled.frame, query,
+                                                       false, nullptr, {}, nullptr, true);
+        require(result.code == BackendSubmissionCode::kAccepted,
+                "navigation declined a visible connector on cold zoom");
+        require(target.presentCount() == presents && !renderer.navigationWork().presented,
+                "preparing navigation must not change the displayed frame");
+    }
+    require(renderer.navigationWork().coverageComplete, "prewarm must cover the newly exposed connector");
+    require(renderer.renderNavigation(target, zoomOut, settled.frame, query).code == BackendSubmissionCode::kAccepted,
+            "submit prepared connector navigation");
+    const auto work = renderer.navigationWork();
+    require(work.presented && work.coverageComplete, "connector must appear in complete navigation feedback");
+    require(renderer.submissionCount() == canonical, "connector feedback must not publish a canonical receipt");
+    const auto pixels = readAll(target, dpr);
+    const auto channelAt = [&](unsigned x, unsigned y, unsigned channel) {
+        return pixels[((y * dpr) * 1200 * dpr + x * dpr) * 4 + channel];
+    };
+    require(channelAt(1120, 400, 0) < 130 && channelAt(1120, 400, 2) > 150,
+            "connector shaft missing from newly exposed pixels");
+    require(channelAt(1120, 436, 0) == 255, "connector painted past its support");
+}
+
 sk_sp<SkSurface> coldCoarseReference(SkiaSurfaceProvider& provider,const std::vector<ReferenceTraversalEntry>& entries,
     const CanonicalViewportTransform& camera,unsigned dpr,const sk_sp<SkImage>& retained){
  auto acquired=provider.acquire();require(acquired.code==SkiaSurfaceAcquireCode::kAcquired,"oracle target context");
@@ -99,6 +155,7 @@ void pixelGuards(SkiaSurfaceProvider& target,SkiaSurfaceProvider& cold,SkiaSurfa
 
 }
 int main(int argc,char** argv){try{nlohmann::json rows=nlohmann::json::array();
+ if(argc==2&&std::string_view(argv[1])=="--connector"){RasterSkiaSurfaceProvider target;zoomRevealsConnector(target,1);return 0;}
 #if defined(__APPLE__)
  const auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"Metal context");NativeMetalTarget target(completion);
  runStartup(target,2,1,false,rows);runStartup(target,2,3,true,rows);NativeMetalTarget cold(completion),reference(completion);for(unsigned dpr:{1U,2U,4U})pixelGuards(target,cold,reference,dpr,true);(void)pool;

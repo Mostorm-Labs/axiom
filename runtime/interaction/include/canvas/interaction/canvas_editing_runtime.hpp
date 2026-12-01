@@ -623,7 +623,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   // Shared owner frame opportunity; true holds exact work until navigation settles.
   void serviceResourceRetirements(render::ResourceServiceMode mode=render::ResourceServiceMode::kOwnerOpportunity)noexcept;
   [[nodiscard]] bool resourceRetirementPending() const noexcept;
-  bool serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented) noexcept;
+  bool serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented,
+                                      bool prepareRestoredView = false) noexcept;
   bool serviceConnectorRouting() noexcept;
   [[nodiscard]] bool connectorPreviewRoutingPending() const noexcept;
   scene::ConnectorGeometry previewConnectorGeometry(const semantic::ObjectRecord&);
@@ -1002,6 +1003,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::chrono::steady_clock::time_point navigationChangedAt_{};
   bool navigationActive_=false, navigationExactPreparation_=false;
   bool navigationRequested_=false;
+  unsigned restoredNavigationOpportunities_ = 0;
   std::shared_ptr<const render::FramePlan> exactDemand_;
   const render::SkiaSurfaceProvider* exactDemandProvider_=nullptr;
   semantic::DocumentId exactDemandDocument_{};

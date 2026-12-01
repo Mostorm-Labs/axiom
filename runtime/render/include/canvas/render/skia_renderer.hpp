@@ -67,12 +67,14 @@ class SkiaRenderer final {
     [[nodiscard]] BackendSubmissionResult renderNavigation(
         SkiaSurfaceProvider&, const CanonicalViewportTransform&, const FrameState&,
         const EditingOverlay* selectionOverlay=nullptr);
+    // Idle preparation can admit complete world tiles without presenting.
     [[nodiscard]] BackendSubmissionResult renderNavigation(
         SkiaSurfaceProvider&, const CanonicalViewportTransform&, const FrameState&,
         const NavigationSourceQuery&, bool allowPrewarm=false,
         const EditingOverlay* selectionOverlay=nullptr,
         const NavigationBackgroundQuery& backgroundOnly={},
-        const FramePlan* currentComposition=nullptr);
+        const FramePlan* currentComposition=nullptr,
+        bool prepareOnly=false);
     [[nodiscard]] NavigationWork navigationWork() const noexcept;
     void cancelNavigationWork() noexcept;
     [[nodiscard]] BackendSubmissionResult renderTransientOverlay(

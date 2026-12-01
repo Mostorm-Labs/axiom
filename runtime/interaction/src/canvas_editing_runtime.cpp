@@ -4477,6 +4477,9 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
     const semantic::SemanticReadView view(semanticObjects_, semanticGeneration_.current(), &manifest);
     const canvas::SceneCommitInput input(semanticGeneration_.current(), view);
     if (!sceneCoordinator_->recover(*sceneCompiler_, input)) return SnapshotRestoreOutcome::kSceneFailed;
+    // A restored board often starts at a tightly framed view. Use a finite
+    // number of idle opportunities to prepare its first wider viewport.
+    restoredNavigationOpportunities_ = semanticObjects_.size() != 0 ? 48U : 0U;
     canonicalPresentationDirty_ = true;
     return SnapshotRestoreOutcome::kRestored;
   } catch (...) { return SnapshotRestoreOutcome::kSceneFailed; }
@@ -4849,7 +4852,8 @@ bool CanvasEditingRuntime::previewActive() const noexcept {
   return previewController_ != nullptr && previewController_->active();
 }
 
-bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented) noexcept {
+bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented,
+                                                         bool prepareRestoredView) noexcept {
   G5_SCOPE(g5Scope,g5::Tag::navigation,g5::Purpose::navigation);
 
   presented=false;
@@ -4866,22 +4870,42 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   }
 #endif
 
-  // A live preview or its seal changes navigation eligibility, not the cost
-  // of rebuilding this camera. Keep exact preparation cooperative until a
-  // replacement is submitted, including when input interrupts the settle.
-  navigationExactPreparation_=platformPresentationDeferred_ && exact &&
-      surface_.available && exact->surfaceGeneration.value()==surface_.generation &&
-      exact->metricsGeneration.value()==surface_.metricsGeneration &&
-      exact->camera.generation.value()!=cameraGeneration();
-  if((!navigationRequested_&&!coordinator_->viewportClaimed())||!surface_.available||!activeSurfaceProvider()||!canonicalPresentationDirty_||!recoverHistoryScene()||
-      creationActive()||selectionTransformActive()||regionSelectionActive()||
-      (selectionOverlay()&&!panTool_&&!coordinator_->viewportClaimed()&&!navigationExactPreparation_)){
-    skiaRenderer_.cancelNavigationWork();navigationActive_=false;return false;
+  auto* target = activeSurfaceProvider();
+  if (prepareRestoredView) {
+    if (!restoredNavigationOpportunities_ || !platformPresentationDeferred_ || !surface_.available ||
+        !target || target->describe().backend != render::RenderTargetBackend::kWebGL2 ||
+        !exact || exact->surfaceGeneration.value() != surface_.generation ||
+        exact->metricsGeneration.value() != surface_.metricsGeneration ||
+        exact->sceneReadToken.value() != sceneRevision() ||
+        exact->camera.generation.value() != cameraGeneration() || canonicalPresentationDirty() ||
+        pendingViewportGesture() || coordinator_->viewportClaimed() || previewActive() ||
+        !brushSessions_.empty() || selectionOverlay() || !historySceneReady())
+        return false;
+    --restoredNavigationOpportunities_;
+  } else {
+    // A live preview or its seal changes navigation eligibility, not the cost
+    // of rebuilding this camera. Keep exact preparation cooperative until a
+    // replacement is submitted, including when input interrupts the settle.
+    navigationExactPreparation_=platformPresentationDeferred_ && exact &&
+        surface_.available && exact->surfaceGeneration.value()==surface_.generation &&
+        exact->metricsGeneration.value()==surface_.metricsGeneration &&
+        exact->camera.generation.value()!=cameraGeneration();
+    if((!navigationRequested_&&!coordinator_->viewportClaimed())||!surface_.available||!target||!canonicalPresentationDirty_||!recoverHistoryScene()||
+        creationActive()||selectionTransformActive()||regionSelectionActive()||
+        (selectionOverlay()&&!panTool_&&!coordinator_->viewportClaimed()&&!navigationExactPreparation_)){
+      skiaRenderer_.cancelNavigationWork();navigationActive_=false;return false;
+    }
+    if(!brushSessions_.empty()){
+      skiaRenderer_.cancelNavigationWork();navigationActive_=false;return navigationExactPreparation_;
+    }
   }
-  if(!brushSessions_.empty()){
-    skiaRenderer_.cancelNavigationWork();navigationActive_=false;return navigationExactPreparation_;
+  auto camera=viewportController_->state();
+  if (prepareRestoredView) {
+    constexpr float prewarmScale = .35F;
+    camera.scale *= prewarmScale;
+    camera.translationX = camera.translationX * prewarmScale + surface_.logicalWidth * .5F * (1 - prewarmScale);
+    camera.translationY = camera.translationY * prewarmScale + surface_.logicalHeight * .5F * (1 - prewarmScale);
   }
-  const auto& camera=viewportController_->state();
   const auto zoom=camera.scale;
   const render::FrameState compositionFrame{viewId_,
       {{(surface_.logicalWidth*.5F-camera.translationX)/zoom,(surface_.logicalHeight*.5F-camera.translationY)/zoom},zoom,0,
@@ -4899,24 +4923,24 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   if(!composition)return false;
   G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   const auto generation=cameraGeneration();
-  if(navigationCameraGeneration_!=generation){
+  if(!prepareRestoredView&&navigationCameraGeneration_!=generation){
       navigationCameraGeneration_=generation;navigationChangedAt_=now;navigationActive_=true;
   }
-  if(!navigationActive_)return false;
+  if(!prepareRestoredView&&!navigationActive_)return false;
   // Once navigation is quiet, exact preparation owns convergence. A missing
   // disposable coarse tile must not hold a warm canonical target behind dozens
   // of feedback opportunities. Exact preparation remains cooperative and no
   // incomplete feedback pixels or canonical receipts are published here.
-  if(!coordinator_->viewportClaimed() && now-navigationChangedAt_>=std::chrono::milliseconds(100)){
+  if(!prepareRestoredView&&!coordinator_->viewportClaimed() && now-navigationChangedAt_>=std::chrono::milliseconds(100)){
       // Pause feedback while exact preparation converges. Keep admitted world
       // progress for the next gesture; Render may reclaim it if exact buffers
       // actually need the space. Invalid scene/surface/source guards still
       // cancel, and no incomplete navigation pixels or receipts are published.
       navigationActive_=false;navigationExactPreparation_=true;return false;
   }
-  const bool idlePrewarm=!coordinator_->viewportClaimed()&&
+  const bool idlePrewarm=!prepareRestoredView&&!coordinator_->viewportClaimed()&&
       now-navigationChangedAt_>=std::chrono::milliseconds(40);
-  if(navigationSubmittedGeneration_==generation && !skiaRenderer_.navigationWork().pending && !idlePrewarm)return true;
+  if(!prepareRestoredView && navigationSubmittedGeneration_==generation && !skiaRenderer_.navigationWork().pending && !idlePrewarm)return true;
   if (selectionOverlay() != nullptr) (void)renderSelectionOverlay();
   // Runtime owns the Scene query and ordered immutable commands. Render asks
   // for whole world tile regions, including its filter gutter.
@@ -4955,18 +4979,31 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
       const auto visibility=render::VisibilityResolver::resolve(queryFrame,*runtimeSceneHost_);
       return visibility&&visibility.value().backToFront.empty();
   };
-  auto& provider = *activeSurfaceProvider();
+  auto& provider = *target;
   const auto presentsBefore = provider.presentCount();
   const auto result=skiaRenderer_.renderNavigation(provider,
-      {camera.scale,camera.translationX,camera.translationY},compositionFrame,query,idlePrewarm,selectionOverlay(),backgroundOnly,&composition.value());
+      {camera.scale,camera.translationX,camera.translationY},compositionFrame,query,idlePrewarm,
+      selectionOverlay(),backgroundOnly,&composition.value(),prepareRestoredView);
+  if (prepareRestoredView) {
+    if (result.code != render::BackendSubmissionCode::kAccepted || skiaRenderer_.navigationWork().coverageComplete)
+      restoredNavigationOpportunities_ = 0;
+    return restoredNavigationOpportunities_ != 0;
+  }
   if (provider.presentCount() != presentsBefore)
     submittedViewport_ = render::WorldToViewAffine{camera.scale, 0, 0, camera.scale,
         camera.translationX, camera.translationY};
   AXIOM_IF_EVENT("nc_render role=navigation semantic=%llu scene=%llu camera=%llu code=%u presented=%u pending=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),unsigned(result.code),unsigned(skiaRenderer_.navigationWork().presented),unsigned(skiaRenderer_.navigationWork().pending),result.message.c_str());
   if(result.code!=render::BackendSubmissionCode::kAccepted){navigationActive_=false;return false;}
-  navigationSubmittedGeneration_=generation;presented=skiaRenderer_.navigationWork().presented;
-  G5_OBSERVE(g5::Kind::Terminal,g5::Tag::navigation,true,generation,presented,skiaRenderer_.navigationWork().pending);
-  return true;
+  const auto work = skiaRenderer_.navigationWork();
+  navigationSubmittedGeneration_=generation;presented=work.presented;
+  G5_OBSERVE(g5::Kind::Terminal,g5::Tag::navigation,true,generation,presented,work.pending);
+  // A wheel gesture can arrive before the restored view has had an idle
+  // frame. Until feedback covers the new view, let cooperative exact work
+  // advance in the same owner opportunity.
+  const bool waitingForRestoredTiles = restoredNavigationOpportunities_ != 0 && navigationExactPreparation_ &&
+      zoom < exact->camera.zoom && !coordinator_->viewportClaimed() && !work.coverageComplete &&
+      provider.describe().backend == render::RenderTargetBackend::kWebGL2;
+  return !waitingForRestoredTiles;
 }
 
 bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
@@ -5770,9 +5807,12 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
         parent.b * child.tx + parent.d * child.ty + parent.ty};
   };
   const auto selectedTransform = transformOverrides_.find(selection_.primary());
+  const bool acquiringRegion = regionSelectionActive();
   for (auto& entry : references.value().entries) {
     const auto* transform = transformOverrides_.find(entry.record.objectId);
-    const bool selected = entry.record.objectId == selection_.primary();
+    // Region acquisition adds outlines without adding the primary shape's
+    // single-object text affordance to an existing multi-selection.
+    const bool selected = !acquiringRegion && entry.record.objectId == selection_.primary();
     if (transform) entry.record.transform = *transform;
     if(transform)G5_OBSERVE(g5::Kind::Basis,g5::Tag::transient,true,g5::word(entry.record.objectId,0),g5::word(entry.record.objectId,1),frameId,cameraGeneration(),g5::bits(transform->a),g5::bits(transform->b),g5::bits(transform->c),g5::bits(transform->d),g5::bits(transform->tx),g5::bits(transform->ty),sceneRevision(),semanticGeneration_.current().value());
     if (!transform && !editingMultiInitial_.empty()) {
@@ -5971,13 +6011,18 @@ bool CanvasEditingRuntime::clearTransientOverlay() noexcept {
     return false;
   }
   if(previewActive()){ previewDisplayDirty_=true;return true; }
+  selectionView_.reset();
+  // With deferred Web presentation, transient edits are drawn on the
+  // canonical canvas. A hidden preview needs no empty GPU submission.
+  if (platformPresentationDeferred_ && !previewProvider_->overlayVisible() &&
+      previewProvider_->describe().backend == render::RenderTargetBackend::kWebGL2) {
+    previewRenderer_.clearCompactCache();
+    return true;
+  }
   // DirectComposition may present the previous swap-chain buffer while the
   // transparent clear is queued. Hide first so the stale frame cannot flash
   // during a shape move or eraser handoff.
   previewProvider_->setOverlayVisible(false);
-  if (!previewActive() && !selectionTransformActive() && !creationActive() && !regionSelectionActive()) {
-    selectionView_.reset();
-  }
   const auto result = previewRenderer_.clearPreview(
       *previewProvider_, render::SurfaceGeneration{previewProvider_->generation()});
   if (result.code != render::BackendSubmissionCode::kAccepted) return false;
