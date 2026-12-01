@@ -60,6 +60,97 @@ export const DEMO_PAPER_BACKGROUNDS = Object.freeze({
   notebook: Object.freeze({color: '#fffefd', patternColor: '#779ec7', opacity: 0.48}),
 });
 
+const choices = entries => Object.freeze(entries.map(([id, label]) => Object.freeze({id, label})));
+const toolLabels = Object.fromEntries(DEMO_DRAWING_TOOLS.map(({id, label}) => [id, label]));
+export const DEMO_DOCK_ITEMS = choices([
+  ['hand', toolLabels.hand], ['select', toolLabels.select], ['ink', toolLabels.ink],
+  ['eraser', '橡皮擦'], ['shape', '图形'], ['text', toolLabels.text], ['insert', '插入'],
+  ['board', '画板'], ['properties', '参数'],
+]);
+export const DEMO_INSERT_ITEMS = Object.freeze([
+  Object.freeze({id: 'sticky', label: DEMO_SHAPES.find(({id}) => id === 'sticky').label, shapeCode: 5}),
+  Object.freeze({id: 'table', label: '表格', shapeCode: 6}),
+  Object.freeze({id: 'image', label: '图片', shapeCode: null}),
+  Object.freeze({id: 'section', label: '分区', shapeCode: 7}),
+]);
+export const DEMO_BOARD_ZOOM = Object.freeze([
+  Object.freeze({id: 'out', label: '缩小', factor: .8}),
+  Object.freeze({id: 'in', label: '放大', factor: 1.25}),
+]);
+export const DEMO_BACKGROUND_MODES = choices([
+  ['plain', '纯色'], ['dots', '点阵'], ['grid', '方格线'],
+  ['parchment', '复古羊皮纸'], ['notebook', '白色笔记纸'],
+]);
+export const DEMO_FILL_MODES = choices([
+  ['none', '无'], ['solid', '纯色'], ['hachure', '斜线'], ['crosshatch', '交叉线'],
+]);
+
+export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, chalk: 3, crayon: 4, watercolor: 5, laser: 6});
+export const DEMO_BRUSH_RANGES = Object.freeze({
+  size: Object.freeze(['笔宽', 1, 128, 1]),
+  opacity: Object.freeze(['透明度', 0, 1, .05]),
+  thinning: Object.freeze(['粗细变化 Thinning', -1, 1, .01]),
+  streamline: Object.freeze(['轨迹稳定 Streamline', 0, 1, .01]),
+  smoothing: Object.freeze(['曲线平滑 Smoothing', 0, 1, .01]),
+  startTaper: Object.freeze(['起笔收尖（世界单位）', 0, 128, 1]),
+  endTaper: Object.freeze(['收笔收尖（世界单位）', 0, 128, 1]),
+  markerAngle: Object.freeze(['笔头角度', -3.14, 3.14, .05]),
+  markerFlatness: Object.freeze(['扁率', .05, 1, .05]),
+  density: Object.freeze(['粉笔覆盖率', 0, 1, .05]),
+  textureScale: Object.freeze(['纸纹尺度', .25, 32, .25]),
+  deposition: Object.freeze(['蜡笔沉积', 0, 1, .05]),
+  wetEdge: Object.freeze(['水彩湿边', 0, 1, .05]),
+  laserTailLength: Object.freeze(['拖尾长度（画板单位）', 1, 10000, 1]),
+  laserFadeMs: Object.freeze(['停留时长（毫秒）', 50, 10000, 1]),
+});
+export const DEMO_BRUSH_OPTION_FIELDS = Object.freeze([
+  Object.freeze({key: 'easing', label: '粗细响应 Easing', choices: choices([
+    [1, 'Linear'], [2, 'Ease in'], [3, 'Ease out'], [4, 'Smoothstep'],
+  ])}),
+  Object.freeze({key: 'pressureModel', label: '模拟压力算法', choices: choices([
+    [2, '点间距（perfect-freehand 风格）'], [1, '速度 / 时间'],
+  ])}),
+  Object.freeze({key: 'startCap', label: '起笔圆头 Cap'}),
+  Object.freeze({key: 'endCap', label: '收笔圆头 Cap'}),
+]);
+const baseRanges = ['size', 'opacity'];
+const taperRanges = ['thinning', 'streamline', 'startTaper', 'endTaper'];
+const vectorRanges = ['thinning', 'streamline', 'smoothing', 'startTaper', 'endTaper'];
+const brushRangesByFamily = Object.freeze({
+  1: Object.freeze([...baseRanges, ...vectorRanges]),
+  2: Object.freeze([...baseRanges, 'markerAngle', 'markerFlatness', ...vectorRanges]),
+  3: Object.freeze([...baseRanges, 'density', 'textureScale', ...taperRanges]),
+  4: Object.freeze([...baseRanges, 'deposition', 'textureScale', ...taperRanges]),
+  5: Object.freeze([...baseRanges, 'wetEdge', 'textureScale', ...taperRanges]),
+  6: Object.freeze([...baseRanges, 'laserTailLength', 'laserFadeMs']),
+});
+const brushHints = {
+  1: '平滑圆头 · 速度模拟粗细', 2: '斜切扁头 · 半透明叠色', 3: '粉笔颗粒 · 压力控制纸纹覆盖',
+  4: '柔边蜡笔 · 压力控制出墨与纸纹', 5: '柔和色洗 · 压力控制浓淡与纸纹', 6: '临时光迹 · 自动消退',
+};
+
+export function resolveDemoBrushControls(config) {
+  const {family, version, pressureSource, thinning} = config ?? {};
+  const vector = family === 1 || family === 2 || ([3, 4, 5].includes(family) && version === 2);
+  return {
+    pressure: !!config && family !== 6,
+    ranges: brushRangesByFamily[family] ?? [],
+    options: vector ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || pressureSource === 1) : [],
+    hint: family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
+  };
+}
+
+export const DEMO_APPEARANCE_RANGES = Object.freeze({
+  strokeWidth: Object.freeze(['线宽', .1, 1024, .5]),
+  opacity: Object.freeze(['透明度', 0, 1, .05]),
+  roughness: Object.freeze(['程度', 0, 3, .01]),
+  cornerRadius: Object.freeze(['圆角', 0, 128, .5]),
+  cornerRadiusValue: Object.freeze(['半径', 0, 16384, .5]),
+  gap: Object.freeze(['间距', 2, 1024, 1]),
+  hatchWidth: Object.freeze(['排线宽', .1, 64, .1]),
+  angle: Object.freeze(['角度', -180, 180, 5]),
+});
+
 const selectionToolbarKinds = {1: 'shape', 2: 'image', 4: 'text', 5: 'ink', 6: 'ink', 8: 'sticky', 11: 'table'};
 
 export function resolveDemoSelectionToolbar({count, kind}) {

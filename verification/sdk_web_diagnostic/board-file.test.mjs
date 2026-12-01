@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {captureBoardFile, readBoardFile, restoreBoardResources} from './board-file.mjs';
+import * as boardFiles from './board-file.mjs';
 
 const documentId = '0123456789abcdef0123456789abcdef';
 const imageId = 'fedcba9876543210fedcba9876543210';
@@ -49,6 +50,30 @@ test('round-trip preserves lossless identity, camera, Snapshot and binary resour
   owner.resources.publish = async (binding, bytes) => { delivered = {binding, bytes}; };
   await restoreBoardResources(owner, board);
   assert.deepEqual(delivered, {binding: token, bytes: imageBytes});
+});
+
+test('an async RN Controller exports the same container Web can read and imports Web files', async () => {
+  const native = runtime();
+  native.readState = async () => state;
+  native.readBuildInfo = async () => ({sdkVersion: '1.0.0.0', sourceRevision: 'b'.repeat(40), platform: '原生', dirty: true});
+  native.resources.list = async () => runtime().resources.list();
+  native.resources.readBytes = async () => imageBytes;
+  const bytes = await boardFiles.captureBoardBytes(native, 'medium', 2);
+  const webBoard = await readBoardFile(new Blob([bytes]));
+  assert.equal(webBoard.header.source.platform, '原生');
+  assert.equal(webBoard.header.surface.dpr, 2);
+  assert.equal(webBoard.header.cacheProfile, 'medium');
+  assert.deepEqual(new Uint8Array(await webBoard.snapshot.arrayBuffer()), snapshotBytes);
+  const webFile = await captureBoardFile(runtime());
+  const nativeBoard = await boardFiles.readBoardBytes(new Uint8Array(await webFile.arrayBuffer()));
+  assert.equal(nativeBoard.header.documentId, documentId);
+  assert.deepEqual(new Uint8Array(await nativeBoard.resources.get(imageId).arrayBuffer()), imageBytes);
+  let delivered;
+  native.resources.token = async id => ({resourceId: id});
+  native.resources.publish = async (token, bytes) => {delivered = {token, bytes};};
+  await restoreBoardResources(native, nativeBoard);
+  assert.deepEqual(delivered, {token: {resourceId: imageId}, bytes: imageBytes});
+  await assert.rejects(boardFiles.readBoardBytes(bytes.subarray(0, bytes.length - 1)), {code: 'INVALID_DEBUG_FILE'});
 });
 
 test('rejects truncated files and resource manifests with omitted binary parts', async () => {

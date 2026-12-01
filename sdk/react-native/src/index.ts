@@ -3,4 +3,11 @@ export type {NativeController} from './controller';
 export {default as AxiomCanvasView} from './specs/AxiomCanvasViewNativeComponent';
 export type {NativeProps as AxiomCanvasViewProps} from './specs/AxiomCanvasViewNativeComponent';
 export * from '../../api/axiom.mjs';
-export * from '../../api/demo-controls.mjs';
+// Keep the existing Demo exports compatible. Further Demo controls use the ./demo entry.
+export {
+  DEMO_BOARD_ACTIONS, DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_ERASER_MODES,
+  DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES, DEMO_SELECTION_MODES, DEMO_SHAPES,
+  createDemoCreationAppearance, describeDemoImage, positionDemoShapeToolbar,
+  resolveDemoBrushChoices, resolveDemoSelectionToolbar,
+} from '../../api/demo-controls.mjs';
+export type {DemoBoardAction, DemoBrush, DemoChoice, DemoPressureSource, DemoTool} from '../../api/demo-controls.mjs';

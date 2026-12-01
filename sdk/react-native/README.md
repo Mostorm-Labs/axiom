@@ -149,3 +149,8 @@ xcrun devicectl device process launch --device <iPad> <bundle-id>
 Unlock the iPad before launching. The Demo's keyboard dialog places text and
 applies formatting through the existing Controller text session. The canvas host
 continues to use its existing drawing and touch adapter.
+
+The [iPad diagnostic Demo](../../verification/sdk_rn_diagnostic/README.md) adds
+画板 → 诊断 in a development build. It shares the Web Demo's diagnostic file
+format and cache presets. `AxiomDemo` accepts an optional
+`onOpenDiagnostics` callback from that host.

@@ -133,10 +133,7 @@
 <dialog id="background-panel" aria-labelledby="background-title">
   <h2 id="background-title">画板背景</h2>
   <div class="settings">
-    <label>背景样式<select id="background-mode">
-      <option value="plain">纯色</option><option value="dots">点阵</option><option value="grid">方格线</option>
-      <option value="parchment">复古羊皮纸</option><option value="notebook">白色笔记纸</option>
-    </select></label>
+    <label>背景样式<select id="background-mode"></select></label>
     <label>底色<input id="background-color" type="color" aria-label="底色"></label>
     <label>图案颜色<input id="background-pattern-color" type="color" aria-label="图案颜色"></label>
     <span id="background-preview" aria-label="背景预览"></span>
@@ -165,7 +162,13 @@
 
 <script type="module">
 import {createRuntime, createAnchorLayer} from './axiom.mjs';
-import {DEMO_BRUSHES, DEMO_DRAWING_TOOLS, DEMO_BOARD_ACTIONS, DEMO_PRESSURE_SOURCES, DEMO_SHAPES, DEMO_SELECTION_MODES, DEMO_ERASER_MODES, DEMO_PAPER_BACKGROUNDS, createDemoCreationAppearance, describeDemoImage, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoSelectionToolbar} from './api/demo-controls.mjs';
+import {
+  DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_ZOOM,
+  DEMO_BRUSH_FAMILIES, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_DOCK_ITEMS, DEMO_DRAWING_TOOLS,
+  DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
+  DEMO_SELECTION_MODES, DEMO_SHAPES, createDemoCreationAppearance, describeDemoImage,
+  positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoSelectionToolbar,
+} from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
 const status = $('status'), tools = $('tools');
 let sdk, syncContext = () => {}, syncBackground = () => {}, scheduleShapeToolbar = () => {}, scheduleVideoToolbar = () => {};
@@ -197,6 +200,13 @@ const field = (parent, label, type, id) => {
   const wrapper = document.createElement('label'); wrapper.textContent = label;
   const input = document.createElement('input'); input.type = type; input.id = id;
   input.setAttribute('aria-label', label); wrapper.append(input); parent.append(wrapper); return input;
+};
+const numericField = (parent, [label, min, max, step], type, id) => {
+  const input = field(parent, label, type, id);
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  return input;
 };
 const select = (parent, label, id, choices) => {
   const wrapper = document.createElement('label'); wrapper.textContent = label;
@@ -281,18 +291,14 @@ try {
     element.setAttribute('aria-pressed', 'false'); toolButtons.push(element);
     return element;
   };
-  const addNamedTool = (id, withOptions = false) => {
+  const addNamedTool = (id, label, withOptions = false) => {
     const tool = DEMO_DRAWING_TOOLS.find(tool => tool.id === id);
     const activate = () => sdk.selectTool(tool.runtimeTool);
-    const trigger = addTool(tool.label,`tool:${tool.toolCode}`,activate);
+    const trigger = addTool(label,`tool:${tool.toolCode}`,activate);
     if (withOptions) bindPanel(trigger,optionsPanel,activate);
+    return trigger;
   };
-  addNamedTool('hand');
-  addNamedTool('select',true); addNamedTool('ink',true);
   const selectEraser = () => sdk.selectTool(sdk.readState().eraserMode === 1 ? 'objectEraser' : 'partialEraser');
-  const eraserTool = addTool('橡皮擦','tool:2',selectEraser);
-  eraserTool.id = 'eraser-tool';
-  bindPanel(eraserTool,optionsPanel,selectEraser);
   const creationAppearance = createDemoCreationAppearance(sdk.appearance);
   const selectCreationTool = async name => {
     await sdk.selectShape(name);
@@ -300,17 +306,7 @@ try {
   };
   let preferredShape = 'rectangle';
   const activateShape = () => selectCreationTool(preferredShape);
-  const shapeTool = bindPanel(button(drawing,'图形',activateShape,'shape-tool'),optionsPanel,activateShape);
-  shapeTool.setAttribute('aria-pressed', 'false');
-  addNamedTool('text');
-  const insertToggle = bindPanel(button(drawing,'插入',null,'insert-toggle'),insertPanel);
-  const insertObjects = group(insertPanel);
-  addTool('便签','shape:5',() => selectCreationTool('sticky'),insertObjects);
-  addTool('表格','shape:6',() => selectCreationTool('table'),insertObjects).id = 'table-open';
-  button(insertObjects,'图片',() => { closeDockPanel(); chooseImage(false); },'image-import');
-  addTool('分区','shape:7',() => selectCreationTool('section'),insertObjects).id = 'section-create';
-  bindPanel(button(drawing,'画板',null,'board-toggle'),board);
-  const parametersToggle = button(group(drawing,'parameters-entry'),'参数',() => {
+  const toggleParameters = () => {
     if (shapeBounds) {
       openShapeMenu(null);
       toggleDockPanel(shapeMenus.more.panel,parametersToggle,panel => {
@@ -325,10 +321,38 @@ try {
         };
       });
     } else toggleDockPanel(properties,parametersToggle);
-  },'parameters-toggle');
+  };
+  const dockItems = {
+    hand: label => addNamedTool('hand',label),
+    select: label => addNamedTool('select',label,true),
+    ink: label => addNamedTool('ink',label,true),
+    eraser: label => {
+      const trigger = addTool(label,'tool:2',selectEraser);
+      trigger.id = 'eraser-tool';
+      return bindPanel(trigger,optionsPanel,selectEraser);
+    },
+    shape: label => bindPanel(button(drawing,label,activateShape,'shape-tool'),optionsPanel,activateShape),
+    text: label => addNamedTool('text',label),
+    insert: label => bindPanel(button(drawing,label,null,'insert-toggle'),insertPanel),
+    board: label => bindPanel(button(drawing,label,null,'board-toggle'),board),
+    properties: label => button(group(drawing,'parameters-entry'),label,toggleParameters,'parameters-toggle'),
+  };
+  const {shape: shapeTool, insert: insertToggle, properties: parametersToggle} =
+    Object.fromEntries(DEMO_DOCK_ITEMS.map(({id, label}) => [id, dockItems[id](label)]));
+  shapeTool.setAttribute('aria-pressed', 'false');
   parametersToggle.setAttribute('aria-controls',properties.id);
   parametersToggle.setAttribute('aria-expanded','false');
   parametersToggle.onpointerdown = event => { if (sdk.text.read().phase !== 0) event.preventDefault(); };
+  const insertObjects = group(insertPanel);
+  const insertButtonIds = {table: 'table-open', section: 'section-create'};
+  for (const {id, label, shapeCode} of DEMO_INSERT_ITEMS) {
+    if (shapeCode === null) {
+      button(insertObjects,label,() => { closeDockPanel(); chooseImage(false); },'image-import');
+    } else {
+      const trigger = addTool(label,`shape:${shapeCode}`,() => selectCreationTool(id),insertObjects);
+      if (insertButtonIds[id]) trigger.id = insertButtonIds[id];
+    }
+  }
   const shapeOptions = group(toolOptions, 'shape-options');
   DEMO_SHAPES.forEach((shape, code) => { if (code >= 5) return; addTool(shape.label, `shape:${code}`, () => { preferredShape = shape.id; return selectCreationTool(shape.id); }, shapeOptions); });
   const pathSamples={
@@ -365,7 +389,6 @@ try {
     return map;
   },new Map()).values()];
   const brushChoices = resolveDemoBrushChoices(presets);
-  const brushFamilies = {round: 1, marker: 2, chalk: 3, crayon: 4, watercolor: 5, laser: 6};
   const brushButtons = brushChoices.map(preset => {
     const element = button(inkChoices, preset.label, async () => { closeDockPanel(); await sdk.selectBrush(preset.profileId, preset.revision); await sdk.selectTool('ink'); syncBrush(); });
     element.dataset.brush = preset.profileId; element.setAttribute('aria-pressed', 'false');
@@ -376,51 +399,60 @@ try {
   const pressureMode=select(inkGroup,'压力来源','ink-pressure',DEMO_PRESSURE_SOURCES.map(source=>[String(source.id),source.label]));
   const inkColor=field(inkGroup,'笔迹颜色','color','ink-color');
   inkColor.onchange=()=>run(async()=>{const c=sdk.readBrushConfig();if(c)await sdk.setBrushConfig({...c,color:rgba(inkColor.value,c.color[3])});});
-  const brushRanges = [
-    ['size', '笔宽', 1, 128, 1],
-    ['opacity', '透明度', 0, 1, .05],
-    ['thinning', '粗细变化 Thinning', -1, 1, .01],
-    ['streamline', '轨迹稳定 Streamline', 0, 1, .01],
-    ['smoothing', '曲线平滑 Smoothing', 0, 1, .01],
-    ['startTaper', '起笔收尖（世界单位）', 0, 128, 1],
-    ['endTaper', '收笔收尖（世界单位）', 0, 128, 1],
-    ['markerAngle', '笔头角度', -3.14, 3.14, .05],
-    ['markerFlatness', '扁率', .05, 1, .05],
-    ['density', '粉笔覆盖率', 0, 1, .05],
-    ['textureScale', '纸纹尺度', .25, 32, .25],
-    ['deposition', '蜡笔沉积', 0, 1, .05],
-    ['wetEdge', '水彩湿边', 0, 1, .05],
-  ];
-  if ($('canvas').hasAttribute('data-axiom-diagnostics')) {
-    brushRanges.push(
-      ['laserTailLength', '拖尾长度（画板单位）', 1, 10000, 1],
-      ['laserFadeMs', '停留时长（毫秒）', 50, 10000, 1],
-    );
+  const diagnosticBrushControls = $('canvas').hasAttribute('data-axiom-diagnostics');
+  const updateBrush = (key, value) => run(async () => {
+    const config = sdk.readBrushConfig();
+    if (!config) return;
+    await sdk.setBrushConfig({...config, [key]: value});
+    syncBrush();
+  });
+  const inkControls = {};
+  for (const [key, range] of Object.entries(DEMO_BRUSH_RANGES)) {
+    if (key.startsWith('laser') && !diagnosticBrushControls) continue;
+    const input = numericField(inkGroup, range, 'range', 'ink-'+key);
+    const output = document.createElement('output');
+    input.parentElement.append(output);
+    input.oninput = () => { output.textContent = input.value; };
+    input.onchange = () => updateBrush(key, Number(input.value));
+    inkControls[key] = {input, output};
   }
-  const inkControls={};
-  for (const [key, label, min, max, step] of brushRanges) {
-    const control=field(inkGroup,label,'range','ink-'+key);control.min=min;control.max=max;control.step=step;inkControls[key]=control;
-    const value=document.createElement('output');value.textContent=control.value;control.parentElement.append(value);
-    control.oninput=()=>{value.textContent=control.value;};
-    control.onchange=()=>run(async()=>{const c=sdk.readBrushConfig();if(c){await sdk.setBrushConfig({...c,[key]:Number(control.value)});syncBrush();}});
-  }
-  if (inkControls.laserFadeMs) inkControls.laserFadeMs.title = '光迹从画出到完全淡出的时间';
-  const vectorControls=['thinning','streamline','smoothing','startTaper','endTaper'];
-  const familyControls={1:['size','opacity',...vectorControls],2:['size','opacity','markerAngle','markerFlatness',...vectorControls],3:['size','opacity','density','textureScale','thinning','streamline','startTaper','endTaper'],4:['size','opacity','deposition','textureScale','thinning','streamline','startTaper','endTaper'],5:['size','opacity','wetEdge','textureScale','thinning','streamline','startTaper','endTaper'],6:['size','opacity','laserTailLength','laserFadeMs']};
-  const easingMode=select(inkGroup,'粗细响应 Easing','ink-easing',[['1','Linear'],['2','Ease in'],['3','Ease out'],['4','Smoothstep']]);
-  const pressureModel=select(inkGroup,'模拟压力算法','ink-pressure-model',[['2','点间距（perfect-freehand 风格）'],['1','速度 / 时间']]);
-  const startCap=field(inkGroup,'起笔圆头 Cap','checkbox','ink-start-cap');
-  const endCap=field(inkGroup,'收笔圆头 Cap','checkbox','ink-end-cap');
-  for(const [control,key] of [[easingMode,'easing'],[pressureModel,'pressureModel'],[startCap,'startCap'],[endCap,'endCap']]){
-    control.onchange=()=>run(async()=>{const c=sdk.readBrushConfig();if(c){await sdk.setBrushConfig({...c,[key]:control.type==='checkbox'?control.checked:Number(control.value)});syncBrush();}});
-  }
-  const familyHints={1:'平滑圆头 · 速度模拟粗细',2:'斜切扁头 · 半透明叠色',3:'粉笔颗粒 · 压力控制纸纹覆盖',4:'柔边蜡笔 · 压力控制出墨与纸纹',5:'柔和色洗 · 压力控制浓淡与纸纹',6:'临时光迹 · 自动消退'};
-  const syncBrush=()=>{const c=sdk.readBrushConfig();for(const [key,control] of Object.entries(inkControls)){control.disabled=!c;control.parentElement.hidden=!!c&&!familyControls[c.family]?.includes(key);if(c)control.value=c[key];const output=control.parentElement.querySelector('output');if(output)output.textContent=control.value;}const vector=!!c&&(c.family===1||c.family===2||([3,4,5].includes(c.family)&&c.version===2));
-    for (const [preset, element] of brushButtons) element.setAttribute('aria-pressed', String(brushFamilies[preset.id] === c?.family));
-    for(const [control,key] of [[easingMode,'easing'],[pressureModel,'pressureModel'],[startCap,'startCap'],[endCap,'endCap']]){control.parentElement.hidden=!vector;control.disabled=!vector;if(c){if(control.type==='checkbox')control.checked=c[key];else control.value=String(c[key]);}}
-    pressureModel.parentElement.hidden=!vector||c?.pressureSource!==1;
-    pressureMode.disabled=!c;pressureMode.parentElement.hidden=c?.family===6;inkColor.disabled=!c;if(c){pressureMode.value=String(c.pressureSource);inkColor.value=hex(c.color);}brushHint.textContent=c?(c.family===1&&c.thinning===0?'平滑圆头 · 固定笔宽':familyHints[c.family]):'兼容笔刷';};
-  pressureMode.onchange=()=>run(async()=>{const c=sdk.readBrushConfig();if(c){await sdk.setBrushConfig({...c,pressureSource:Number(pressureMode.value)});syncBrush();}});
+  if (inkControls.laserFadeMs) inkControls.laserFadeMs.input.title = '光迹从画出到完全淡出的时间';
+  const optionIds = {easing: 'ink-easing', pressureModel: 'ink-pressure-model', startCap: 'ink-start-cap', endCap: 'ink-end-cap'};
+  const inkOptions = DEMO_BRUSH_OPTION_FIELDS.map(({key, label, choices}) => {
+    const input = choices
+      ? select(inkGroup, label, optionIds[key], choices.map(({id, label}) => [String(id), label]))
+      : field(inkGroup, label, 'checkbox', optionIds[key]);
+    input.onchange = () => updateBrush(key, choices ? Number(input.value) : input.checked);
+    return {key, input, choices};
+  });
+  const syncBrush = () => {
+    const config = sdk.readBrushConfig();
+    const controls = resolveDemoBrushControls(config);
+    for (const [key, {input, output}] of Object.entries(inkControls)) {
+      const available = controls.ranges.includes(key);
+      input.disabled = input.parentElement.hidden = !available;
+      if (available) input.value = config[key];
+      output.textContent = input.value;
+    }
+    for (const [preset, element] of brushButtons) {
+      element.setAttribute('aria-pressed', String(DEMO_BRUSH_FAMILIES[preset.id] === config?.family));
+    }
+    for (const {key, input, choices} of inkOptions) {
+      const available = controls.options.some(option => option.key === key);
+      input.disabled = input.parentElement.hidden = !available;
+      if (!available) continue;
+      if (choices) input.value = String(config[key]);
+      else input.checked = config[key];
+    }
+    pressureMode.disabled = pressureMode.parentElement.hidden = !controls.pressure;
+    inkColor.disabled = !config;
+    if (config) {
+      pressureMode.value = String(config.pressureSource);
+      inkColor.value = hex(config.color);
+    }
+    brushHint.textContent = controls.hint;
+  };
+  pressureMode.onchange = () => updateBrush('pressureSource', Number(pressureMode.value));
   const initialBrush=new URLSearchParams(location.search).get('brush');
   const initialPreset=brushChoices.find(p=>p.profileId===({crayon:'crayon-wax-v1',chalk:'chalk-compact-v1',watercolor:'watercolor-lite-v1'}[initialBrush]||'round-handdrawn'))||brushChoices[0];
   await sdk.selectBrush(initialPreset.profileId,initialPreset.revision);syncBrush();
@@ -456,7 +488,7 @@ try {
   const fill = field(appearanceGroup, '填充色', 'color', 'object-fill');
   const strokeEnabled = field(appearanceGroup, '描边', 'checkbox', 'object-stroke-enabled');
   const stroke = field(appearanceGroup, '描边色', 'color', 'object-stroke');
-  const strokeWidth = field(appearanceGroup, '线宽', 'number', 'object-stroke-width'); strokeWidth.min = '.1'; strokeWidth.step = '.5';
+  const strokeWidth = numericField(appearanceGroup, DEMO_APPEARANCE_RANGES.strokeWidth, 'number', 'object-stroke-width');
   fillEnabled.onchange = () => run(() => sdk.setAppearance({fillEnabled: fillEnabled.checked}));
   strokeEnabled.onchange = () => run(() => sdk.setAppearance({strokeEnabled: strokeEnabled.checked}));
   fill.onchange = () => run(() => sdk.setAppearance({fill: rgba(fill.value, sdk.readSelection().appearance.fill[3])}));
@@ -465,21 +497,22 @@ try {
   const sketchGroup=group(context,'sketch-parameters');
   const styleScope=document.createElement('span');styleScope.className='hint';sketchGroup.append(styleScope);
   const sketchEnabled=field(sketchGroup,'手绘','checkbox','sketch-enabled');
-  const roughness=field(sketchGroup,'程度','range','sketch-roughness');roughness.min='0';roughness.max='3';roughness.step='.01';
+  const roughness=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.roughness,'range','sketch-roughness');
   const roughLabel=document.createElement('output');roughLabel.id='sketch-degree';roughLabel.style.minWidth='30px';sketchGroup.append(roughLabel);
   const quickStyle=select(sketchGroup,'快选','sketch-preset',[['','自定义'],['0','规则'],['1','轻微'],['2','明显']]);
-  const styleFill=select(sketchGroup,'填充','sketch-fill-kind',[['none','无'],['solid','纯色'],['hachure','斜线'],['crosshatch','交叉线']]);
+  const styleFill=select(sketchGroup,'填充','sketch-fill-kind',DEMO_FILL_MODES.map(({id, label}) => [id, label]));
   const styleColor=field(sketchGroup,'填充色','color','sketch-fill-color');
   const styleStrokeEnabled=field(sketchGroup,'描边','checkbox','sketch-stroke-enabled');
   const styleStroke=field(sketchGroup,'描边色','color','sketch-stroke-color');
-  const styleWidth=field(sketchGroup,'线宽','number','sketch-stroke-width');styleWidth.min='.1';styleWidth.max='1024';styleWidth.step='.5';
-  const styleOpacity=field(sketchGroup,'透明度','number','sketch-opacity');styleOpacity.min='0';styleOpacity.max='1';styleOpacity.step='.05';
+  const styleWidth=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.strokeWidth,'number','sketch-stroke-width');
+  const styleOpacity=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.opacity,'number','sketch-opacity');
   const styleDash=select(sketchGroup,'线型','sketch-dash',[['solid','实线'],['dash','虚线']]);
-  const hatchGap=field(sketchGroup,'间距','number','sketch-gap');hatchGap.min='2';hatchGap.max='1024';hatchGap.step='1';
-  const hatchWidth=field(sketchGroup,'排线宽','number','sketch-hatch-width');hatchWidth.min='.1';hatchWidth.max='64';hatchWidth.step='.1';
-  const hatchAngle=field(sketchGroup,'角度','number','sketch-angle');hatchAngle.min='-180';hatchAngle.max='180';hatchAngle.step='5';
-  const radius=field(sketchGroup,'圆角','range','corner-radius');radius.min='0';radius.max='128';radius.step='.5';
-  const radiusValue=field(sketchGroup,'半径','number','corner-radius-value');radiusValue.min='0';radiusValue.max='16384';radiusValue.step='.5';radiusValue.title='对象本地单位；按形状与线段尺寸限制实际圆角';
+  const hatchGap=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.gap,'number','sketch-gap');
+  const hatchWidth=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.hatchWidth,'number','sketch-hatch-width');
+  const hatchAngle=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.angle,'number','sketch-angle');
+  const radius=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.cornerRadius,'range','corner-radius');
+  const radiusValue=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.cornerRadiusValue,'number','corner-radius-value');
+  radiusValue.title='对象本地单位；按形状与线段尺寸限制实际圆角';
   const sketchDetails=group(details,'sketch-details');
   for(const input of [styleOpacity,styleDash,hatchGap,hatchWidth,hatchAngle])sketchDetails.append(input.parentElement);
   const styleInputs=[sketchEnabled,roughness,quickStyle,styleFill,styleColor,styleStrokeEnabled,styleStroke,styleWidth,styleOpacity,styleDash,hatchGap,hatchWidth,hatchAngle,radius,radiusValue];
@@ -1228,8 +1261,9 @@ try {
     const {camera, surface} = sdk.readState();
     return sdk.zoomAt(surface.width / 2, surface.height / 2, camera.scale * factor);
   };
-  button(viewGroup, '缩小', () => zoomBoard(0.8), 'anchor-zoom-out');
-  button(viewGroup, '放大', () => zoomBoard(1.25), 'anchor-zoom-in');
+  for (const {id, label, factor} of DEMO_BOARD_ZOOM) {
+    button(viewGroup, label, () => zoomBoard(factor), 'anchor-zoom-'+id);
+  }
   const boardGroup = group(board);
   button(boardGroup, boardLabels.background, () => $('background-panel').showModal(), 'background-open');
   button(boardGroup, boardLabels.export, () => $('export-panel').showModal(), 'export-open');
@@ -1371,7 +1405,7 @@ try {
       for(const input of styleInputs)input.disabled=!styleState.writable;
       const radiusAvailable=defaults?state.creationMode&&![1,5].includes(state.shape):styleState.radiusEligible.length>0;
       for(const input of [radius,radiusValue]){input.parentElement.hidden=!radiusAvailable;input.disabled=!styleState.writable||!radiusAvailable;input.parentElement.dataset.mixed=String(mixed.has('cornerRadius'));}
-      if(!styleDrag){radius.max=String(Math.max(128,v.cornerRadius));setValue(radius,v.cornerRadius);setValue(radiusValue,v.cornerRadius);}
+      if(!styleDrag){radius.max=String(Math.max(DEMO_APPEARANCE_RANGES.cornerRadius[2],v.cornerRadius));setValue(radius,v.cornerRadius);setValue(radiusValue,v.cornerRadius);}
       const fillAvailable=defaults||styleState.fillEligible.length>0;
       const strokeAvailable=defaults||styleState.strokeEligible.length>0;
       for(const input of [styleStrokeEnabled,styleStroke,styleWidth,styleDash]){input.disabled=!styleState.writable||!strokeAvailable;input.parentElement.hidden=!strokeAvailable;}
@@ -1450,6 +1484,7 @@ try {
   };
 
   const backgroundMode = $('background-mode'), backgroundColor = $('background-color'), patternColor = $('background-pattern-color');
+  for (const {id, label} of DEMO_BACKGROUND_MODES) backgroundMode.add(new Option(label, id));
   let backgroundDirty = false, backgroundDraft = sdk.readBackground();
   const previewDraft = () => {
     const channels = backgroundDraft.patternColor.slice(0, 3).map(n => Math.round(n * 255)).join(' ');

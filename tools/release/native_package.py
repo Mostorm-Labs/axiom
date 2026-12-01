@@ -115,6 +115,11 @@ def _copy_published_assets(source, destination, *, include_icudtl=False):
         _copy_tree(source / 'assets/icudtl.dat', destination / 'icudtl.dat')
 
 
+def _stage_react_native_demo(repo, output):
+    source = (repo / 'sdk/react-native/example.tsx').read_text()
+    (output / 'example.tsx').write_text(source.replace("'../api/", "'./api/"))
+
+
 def _stage_react_native(repo, installs, output, revision):
     repo, output = Path(repo), Path(output)
     if output.exists() or output.is_symlink() or not installs or not re.fullmatch('[0-9a-f]{40}', revision):
@@ -142,6 +147,7 @@ def _stage_react_native(repo, installs, output, revision):
     shutil.copytree(repo / 'sdk/api', output / 'api')
     for path in (output / 'src').rglob('*.ts'):
         path.write_text(path.read_text().replace("'../../api/", "'../api/"))
+    _stage_react_native_demo(repo, output)
     package['buildNumber'] = build['buildNumber']
     render_sdk_files(repo, output, build['buildNumber'], api_only=True)
     package.update({'main': './src/index.ts', 'types': './src/index.ts',
@@ -276,7 +282,7 @@ def _stage_react_native_common(repo, output, revision):
     for path in (output / 'src').rglob('*.ts'):
         path.write_text(path.read_text().replace("'../../api/", "'../api/"))
     shutil.copy2(repo / 'sdk/react-native/README.md', output / 'README.md')
-    shutil.copy2(repo / 'sdk/react-native/example.tsx', output / 'example.tsx')
+    _stage_react_native_demo(repo, output)
     package['buildNumber'] = build['buildNumber']
     render_sdk_files(repo, output, build['buildNumber'], api_only=True)
     package['files'] = ['src/**', 'api/**', 'README.md', 'example.tsx', 'manifest.json', 'package.json']

@@ -66,6 +66,9 @@ class NativePackageTest(unittest.TestCase):
             demo = metadata['exports']['./demo']
             self.assertEqual(demo['react-native'], './example.tsx')
             self.assertTrue((package/demo['default']).is_file())
+            self.assertIn("from './api/demo-controls.mjs'", (package/demo['default']).read_text())
+            self.assertTrue((package/'api/demo-controls.d.mts').is_file())
+            self.assertNotIn("export * from '../api/demo-controls.mjs'", (package/'src/index.ts').read_text())
             self.assertFalse((package/'native').exists())
             self.assertFalse((package/'windows').exists())
 

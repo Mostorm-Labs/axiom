@@ -52,7 +52,7 @@ try {
   await load();
   const baseline = await geometry();
   const primary = await page.locator('#drawing-tools button').allTextContents();
-  assert.deepEqual([primary[0],primary[1],...primary.slice(-2)],['平移','选择','画板','参数']);
+  assert.deepEqual(primary, ['平移','选择','画笔','橡皮擦','图形','文字','插入','画板','参数']);
   for (const id of ['undo','background-open','table-open','ink-options','properties','shape-toolbar']) {
     assert.equal(await control(id).isVisible(),false,`${id} stays behind its entry on startup`);
   }
@@ -68,6 +68,17 @@ try {
   await control('ink-size').waitFor();
   await expectCentered('properties');
   await expectGeometry(baseline);
+  const brush = await page.evaluate(() => sdk.readBrushConfig());
+  await control('ink-easing').selectOption('4');
+  await waitFor(() => sdk.readBrushConfig().easing === 4);
+  await control('ink-pressure-model').selectOption(brush.pressureModel === 1 ? '2' : '1');
+  await waitFor(previous => sdk.readBrushConfig().pressureModel !== previous, brush.pressureModel);
+  await control('ink-start-cap').setChecked(!brush.startCap);
+  await waitFor(previous => sdk.readBrushConfig().startCap !== previous, brush.startCap);
+  await control('ink-pressure').selectOption('2');
+  await control('ink-pressure-model').waitFor({state:'hidden'});
+  await control('ink-pressure').selectOption('1');
+  await control('ink-pressure-model').waitFor();
   await open('board-toggle');
   await control('background-open').waitFor();
   await expectCentered('board-tools');
@@ -80,6 +91,8 @@ try {
   await expectGeometry(baseline);
   await open('background-open');
   await control('background-panel').waitFor();
+  assert.deepEqual(await control('background-mode').locator('option').evaluateAll(options => options.map(option => option.value)),
+    ['plain', 'dots', 'grid', 'parchment', 'notebook']);
   await expectGeometry(baseline);
   await open('background-cancel');
   await control('background-open').waitFor();

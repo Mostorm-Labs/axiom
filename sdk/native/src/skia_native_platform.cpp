@@ -20,7 +20,15 @@ class Platform final:public NativeSessionPlatform {
  runtime::RuntimeCompositionCore& core(){return runtime::RuntimePlatformAccess::core(*owner_);}
 public:
  Platform(NativeView view,NativeSurfaceFactory factory,std::filesystem::path assets):initial_(view),factory_(std::move(factory)),assets_(std::move(assets)){}
- Json open(runtime::RuntimeComposition& owner,const Json&)override{owner_=&owner;return {{"ok",attach(initial_)},{"code","SURFACE_REJECTED"}};}
+ Json open(runtime::RuntimeComposition& owner,[[maybe_unused]] const Json& options)override{
+#if defined(AXIOM_BUILD_RN_DIAGNOSTIC_DEMO)
+  if(const auto profile=options.find("diagnosticCacheProfile");profile!=options.end()&&
+     !runtime::RuntimePlatformAccess::configureDiagnosticCache(owner,profile->get<std::uint32_t>()))
+   return {{"ok",false},{"code","DIAGNOSTIC_CACHE_REJECTED"}};
+#endif
+  owner_=&owner;
+  return {{"ok",attach(initial_)},{"code","SURFACE_REJECTED"}};
+ }
  bool attach(const NativeView& view)override{
   if(!owner_)return false;
   try{

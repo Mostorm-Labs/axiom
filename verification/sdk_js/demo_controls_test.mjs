@@ -27,6 +27,33 @@ test('shared demo control model exposes the same six brushes and tool actions', 
   assert.deepEqual(DEMO_ERASER_MODES.map(({id}) => id), ['objectEraser', 'partialEraser']);
 });
 
+test('both hosts can render the same dock and insertion choices in order', async () => {
+  const {DEMO_DOCK_ITEMS, DEMO_INSERT_ITEMS, DEMO_BACKGROUND_MODES, DEMO_FILL_MODES} =
+    await import('../../sdk/api/demo-controls.mjs');
+  assert.deepEqual(DEMO_DOCK_ITEMS?.map(({id}) => id), [
+    'hand', 'select', 'ink', 'eraser', 'shape', 'text', 'insert', 'board', 'properties',
+  ]);
+  assert.deepEqual(DEMO_INSERT_ITEMS.map(({id}) => id), ['sticky', 'table', 'image', 'section']);
+  assert.deepEqual(DEMO_BACKGROUND_MODES.map(({id}) => id), ['plain', 'dots', 'grid', 'parchment', 'notebook']);
+  assert.deepEqual(DEMO_FILL_MODES.map(({id}) => id), ['none', 'solid', 'hachure', 'crosshatch']);
+});
+
+test('shared brush controls distinguish family, version and pressure source', async () => {
+  const {DEMO_BRUSH_RANGES, resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
+  const marker = resolveDemoBrushControls({family: 2, version: 2, pressureSource: 1});
+  assert.ok(marker.ranges.includes('markerAngle'));
+  assert.deepEqual(marker.options.map(({key}) => key), ['easing', 'pressureModel', 'startCap', 'endCap']);
+  const chalk = resolveDemoBrushControls({family: 3, version: 2, pressureSource: 2});
+  assert.ok(chalk.ranges.includes('density'));
+  assert.deepEqual(chalk.options.map(({key}) => key), ['easing', 'startCap', 'endCap']);
+  assert.deepEqual(resolveDemoBrushControls({family: 3, version: 1, pressureSource: 1}).options, []);
+  const laser = resolveDemoBrushControls({family: 6, pressureSource: 1});
+  assert.equal(laser.pressure, false);
+  assert.deepEqual(laser.ranges, ['size', 'opacity', 'laserTailLength', 'laserFadeMs']);
+  assert.deepEqual(laser.options, []);
+  assert.deepEqual(DEMO_BRUSH_RANGES.laserFadeMs.slice(1), [50, 10000, 1]);
+});
+
 test('brush choices select the highest available package revision deterministically', () => {
   const choices = resolveDemoBrushChoices([
     {profileId: 'crayon-wax-v1', revision: 2},

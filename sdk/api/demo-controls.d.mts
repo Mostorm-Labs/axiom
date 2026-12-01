@@ -1,4 +1,4 @@
-import type {AppearanceAPI, Controller} from './axiom.mjs';
+import type {AppearanceAPI, AppearanceValues, Controller, DocumentBackground, InkBrushConfig} from './axiom.mjs';
 
 export interface DemoBrush {
   readonly id: 'round'|'marker'|'chalk'|'crayon'|'watercolor'|'laser';
@@ -20,6 +20,37 @@ export const DEMO_ERASER_MODES: readonly DemoChoice[];
 export const DEMO_PAPER_BACKGROUNDS: Readonly<Record<'parchment' | 'notebook', Readonly<{
   color: string; patternColor: string; opacity: number;
 }>>>;
+type Choice<Id> = {readonly id: Id; readonly label: string};
+type Range = readonly [label: string, min: number, max: number, step: number];
+export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'text' | 'insert' | 'board' | 'properties';
+export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
+export const DEMO_INSERT_ITEMS: readonly Readonly<
+  | (Choice<'sticky' | 'table' | 'section'> & {shapeCode: 5 | 6 | 7})
+  | (Choice<'image'> & {shapeCode: null})
+>[];
+export const DEMO_BOARD_ZOOM: readonly Readonly<Choice<'out' | 'in'> & {factor: number}>[];
+export const DEMO_BACKGROUND_MODES: readonly Choice<DocumentBackground['mode']>[];
+export const DEMO_FILL_MODES: readonly Choice<AppearanceValues['fillKind']>[];
+export const DEMO_BRUSH_FAMILIES: Readonly<Record<DemoBrush['id'], InkBrushConfig['family']>>;
+export type DemoBrushRange = 'size' | 'opacity' | 'thinning' | 'streamline' | 'smoothing'
+  | 'startTaper' | 'endTaper' | 'markerAngle' | 'markerFlatness' | 'density' | 'textureScale'
+  | 'deposition' | 'wetEdge' | 'laserTailLength' | 'laserFadeMs';
+type DemoBrushOption = Readonly<
+  | {key: 'easing'; label: string; choices: readonly Choice<NonNullable<InkBrushConfig['easing']>>[]}
+  | {key: 'pressureModel'; label: string; choices: readonly Choice<NonNullable<InkBrushConfig['pressureModel']>>[]}
+  | {key: 'startCap' | 'endCap'; label: string}
+>;
+export const DEMO_BRUSH_RANGES: Readonly<Record<DemoBrushRange, Range>>;
+export const DEMO_BRUSH_OPTION_FIELDS: readonly DemoBrushOption[];
+export function resolveDemoBrushControls(config?: InkBrushConfig | null): {
+  pressure: boolean;
+  ranges: readonly DemoBrushRange[];
+  options: readonly DemoBrushOption[];
+  hint: string;
+};
+export const DEMO_APPEARANCE_RANGES: Readonly<Record<
+  'strokeWidth' | 'opacity' | 'roughness' | 'cornerRadius' | 'cornerRadiusValue' | 'gap' | 'hatchWidth' | 'angle', Range
+>>;
 export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;
 export function describeDemoImage(bytes: Uint8Array): {filename: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'} | null;
 export function positionDemoShapeToolbar(

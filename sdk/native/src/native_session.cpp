@@ -36,6 +36,14 @@ std::string NativeSessions::create(std::string_view json,std::span<const std::ui
  if(std::this_thread::get_id()!=thread_)throw std::runtime_error("WRONG_THREAD");
  if(json.size()>1048576||bytes.size()>134217728||sessions_.size()>=32)throw std::runtime_error("CAPACITY");
  const auto options=Json::parse(json);
+ if(const auto profile=options.find("diagnosticCacheProfile");profile!=options.end()){
+#if defined(AXIOM_BUILD_RN_DIAGNOSTIC_DEMO)
+  if(!profile->is_number_unsigned()||*profile<1U||*profile>3U)
+   throw std::invalid_argument("diagnostic cache profile");
+#else
+  throw std::invalid_argument("diagnostic cache is unavailable");
+#endif
+ }
  const auto id=options.at("documentId").get<std::string>();
  if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos||id.find_first_not_of('0')==std::string::npos)throw std::invalid_argument("documentId");
  auto entry=std::make_unique<Entry>();entry->options=options;entry->snapshot={bytes.begin(),bytes.end()};

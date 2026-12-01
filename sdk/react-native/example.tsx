@@ -8,6 +8,7 @@ import {
   Pressable,
   SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -19,24 +20,11 @@ import {
 } from 'react-native';
 import {
   AxiomCanvasView,
-  createDemoCreationAppearance,
   createNativeController,
-  describeDemoImage,
-  DEMO_BOARD_ACTIONS,
-  DEMO_DRAWING_TOOLS,
-  DEMO_ERASER_MODES,
-  DEMO_PAPER_BACKGROUNDS,
-  DEMO_PRESSURE_SOURCES,
-  DEMO_SELECTION_MODES,
-  DEMO_SHAPES,
-  positionDemoShapeToolbar,
-  resolveDemoBrushChoices,
-  resolveDemoSelectionToolbar,
   type AppearancePatch,
   type AppearanceSnapshot,
   type AppearanceValues,
   type Color,
-  type DemoBrush,
   type DocumentBackground,
   type FontEntry,
   type ImageExportOptions,
@@ -46,6 +34,32 @@ import {
   type TextFormat,
   type TextSnapshot,
 } from '@mostorm/axiom-react-native';
+import {
+  createDemoCreationAppearance,
+  DEMO_APPEARANCE_RANGES,
+  DEMO_BACKGROUND_MODES,
+  DEMO_BOARD_ACTIONS,
+  DEMO_BOARD_ZOOM,
+  DEMO_BRUSH_FAMILIES,
+  DEMO_BRUSH_RANGES,
+  DEMO_DOCK_ITEMS,
+  DEMO_DRAWING_TOOLS,
+  DEMO_ERASER_MODES,
+  DEMO_FILL_MODES,
+  DEMO_INSERT_ITEMS,
+  DEMO_PAPER_BACKGROUNDS,
+  DEMO_PRESSURE_SOURCES,
+  DEMO_SELECTION_MODES,
+  DEMO_SHAPES,
+  describeDemoImage,
+  positionDemoShapeToolbar,
+  resolveDemoBrushChoices,
+  resolveDemoBrushControls,
+  resolveDemoSelectionToolbar,
+  type DemoBrush,
+  type DemoBrushRange,
+  type DemoDockItem,
+} from '../api/demo-controls.mjs';
 
 const DOCUMENT_ID = '0123456789abcdef0123456789abcdef';
 const isIOS = Platform.OS === 'ios';
@@ -55,55 +69,12 @@ const windowsUiScale = isWindows ? 1.2 : 1;
 const ui = (size: number) => Math.round(size * windowsUiScale);
 const tools = Object.fromEntries(DEMO_DRAWING_TOOLS.map(tool => [tool.id, tool]));
 const board = Object.fromEntries(DEMO_BOARD_ACTIONS.map(action => [action.id, action.label]));
-const shapes = [...DEMO_SHAPES, {id: 'table', label: '表格'}, {id: 'section', label: '分区'}];
+const shapes = Object.fromEntries([
+  ...DEMO_SHAPES.map((shape, index) => [index, shape.label]),
+  ...DEMO_INSERT_ITEMS.flatMap(({shapeCode, label}) => shapeCode === null ? [] : [[shapeCode, label]]),
+]);
 const shapeChoices = DEMO_SHAPES.filter(shape => shape.id !== 'sticky');
-const brushFamilies = {round: 1, marker: 2, chalk: 3, crayon: 4, watercolor: 5, laser: 6};
-const brushHints = [
-  '', '平滑圆头 · 速度模拟粗细', '斜切扁头 · 半透明叠色', '粉笔颗粒 · 压力控制纸纹覆盖',
-  '柔边蜡笔 · 压力控制出墨与纸纹', '柔和色洗 · 压力控制浓淡与纸纹', '临时光迹 · 自动消退',
-];
-const backgroundModes = [
-  {id: 'plain', label: '纯色'},
-  {id: 'dots', label: '点阵'},
-  {id: 'grid', label: '方格线'},
-  {id: 'parchment', label: '复古羊皮纸'},
-  {id: 'notebook', label: '白色笔记纸'},
-] as const;
-const fillModes = [
-  {id: 'none', label: '无'},
-  {id: 'solid', label: '纯色'},
-  {id: 'hachure', label: '斜线'},
-  {id: 'crosshatch', label: '交叉线'},
-] as const;
-
-const brushRanges = {
-  size: ['笔宽', 1, 128, 1],
-  opacity: ['透明度', 0, 1, .05],
-  thinning: ['粗细变化 Thinning', -1, 1, .01],
-  streamline: ['轨迹稳定 Streamline', 0, 1, .01],
-  smoothing: ['曲线平滑 Smoothing', 0, 1, .01],
-  startTaper: ['起笔收尖', 0, 128, 1],
-  endTaper: ['收笔收尖', 0, 128, 1],
-  markerAngle: ['笔头角度', -3.14, 3.14, .05],
-  markerFlatness: ['扁率', .05, 1, .05],
-  density: ['粉笔覆盖率', 0, 1, .05],
-  textureScale: ['纸纹尺度', .25, 32, .25],
-  deposition: ['蜡笔沉积', 0, 1, .05],
-  wetEdge: ['水彩湿边', 0, 1, .05],
-  laserTailLength: ['拖尾长度（画板单位）', 1, 10000, 1],
-  laserFadeMs: ['停留时长（毫秒）', 50, 10000, 1],
-} as const;
-type BrushRange = keyof typeof brushRanges;
-const taperFields = ['thinning', 'streamline', 'startTaper', 'endTaper'] as const;
-const vectorFields = ['thinning', 'streamline', 'smoothing', 'startTaper', 'endTaper'] as const;
-const detailFields: Record<InkBrushConfig['family'], readonly BrushRange[]> = {
-  1: vectorFields,
-  2: ['markerAngle', 'markerFlatness', ...vectorFields],
-  3: ['density', 'textureScale', ...taperFields],
-  4: ['deposition', 'textureScale', ...taperFields],
-  5: ['wetEdge', 'textureScale', ...taperFields],
-  6: ['laserTailLength', 'laserFadeMs'],
-};
+const dockLabels = Object.fromEntries(DEMO_DOCK_ITEMS.map(({id, label}) => [id, label]));
 
 type Tool = Parameters<NativeController['selectTool']>[0];
 type Shape = Parameters<NativeController['selectShape']>[0];
@@ -117,7 +88,7 @@ type Selection = Awaited<ReturnType<NativeController['readSelection']>>;
 type Table = Extract<Awaited<ReturnType<NativeController['table']['read']>>, {available: true}>;
 type ConnectorStyle = Awaited<ReturnType<NativeController['readConnectorDefaults']>>;
 type ShapeMenu = 'stroke' | 'fill' | 'text' | 'more';
-type DockMenu = 'select' | 'ink' | 'eraser' | 'shape' | 'insert' | 'properties' | 'board';
+type DockMenu = Exclude<DemoDockItem, 'hand' | 'text'>;
 type ExportFormat = NonNullable<ImageExportOptions['format']>;
 const dockTop = 12;
 const dockHeight = ui(46);
@@ -127,9 +98,6 @@ const statusHeight = ui(40);
 
 const selectionAction = {delete: 1, lock: 2, unlock: 3, order: 4, transform: 5, size: 6, group: 9, ungroup: 10};
 const shapeMenuLabels: Record<ShapeMenu, string> = {stroke: '边框', fill: '填充', text: '文字', more: '更多'};
-const dockLabels: Record<DockMenu, string> = {
-  select: '选择方式', ink: '画笔', eraser: '橡皮擦', shape: '图形', insert: '插入', properties: '参数', board: '画板',
-};
 
 interface DemoImagePicker extends TurboModule {
   pickImage(): Promise<{base64: string; mime: ImageMime} | null>;
@@ -310,11 +278,12 @@ function ColorField({label, value, onCommit, disabled}: {
 
 const TRACK_WIDTH = ui(100);
 
-function RangeField({range, value, onCommit, disabled}: {
+function RangeField({range, value, onCommit, disabled, inputMax}: {
   range: readonly [string, number, number, number];
   value: number;
   onCommit: (value: number) => void;
   disabled?: boolean;
+  inputMax?: number;
 }) {
   const [label, min, max, step] = range;
   const [draft, setDraft] = useState<number>();
@@ -363,7 +332,7 @@ function RangeField({range, value, onCommit, disabled}: {
         disabled={disabled}
         onCommit={text => {
           const number = Number(text);
-          if (text && Number.isFinite(number)) commit(normalize(number));
+          if (text && Number.isFinite(number)) commit(Math.max(min, Math.min(inputMax ?? max, rounded(number))));
         }}
       />
     </Field>
@@ -408,7 +377,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
     <DemoDialog title="画板背景" onClose={saving ? () => {} : onCancel}>
       <Text style={styles.text}>背景样式</Text>
       <View style={styles.wrappingGroup}>
-        {backgroundModes.map(mode => (
+        {DEMO_BACKGROUND_MODES.map(mode => (
           <DemoButton key={mode.id} label={mode.label} active={mode.id === draft.mode}
             onPress={() => changeMode(mode.id)} />
         ))}
@@ -688,7 +657,8 @@ function ShapeFields({menu, appearance, change}: {
           <DemoButton label="描边" active={values.strokeEnabled} onPress={() => change({strokeEnabled: !values.strokeEnabled})} />
           <ColorField label="颜色" value={values.stroke}
             onCommit={color => change(({stroke}) => ({stroke: parseColor(color, stroke[3]), strokeEnabled: true}))} />
-          <NumberField label="线宽" value={values.strokeWidth} onCommit={strokeWidth => change({strokeWidth, strokeEnabled: true})} />
+          <NumberField label={DEMO_APPEARANCE_RANGES.strokeWidth[0]} value={values.strokeWidth}
+            onCommit={strokeWidth => change({strokeWidth, strokeEnabled: true})} />
         </View>
         <Field label="线型">
           <DemoButton label="实线" active={!dashed} onPress={() => change({dash: [], dashOffset: 0})} />
@@ -702,7 +672,7 @@ function ShapeFields({menu, appearance, change}: {
     return (
       <>
         <View style={styles.wrappingGroup}>
-          {fillModes.map(mode => (
+          {DEMO_FILL_MODES.map(mode => (
             <DemoButton key={mode.id} label={mode.label} active={values.fillKind === mode.id}
               onPress={() => change({fillKind: mode.id})} />
           ))}
@@ -711,9 +681,9 @@ function ShapeFields({menu, appearance, change}: {
           onCommit={color => change(({fill}) => ({fill: parseColor(color, fill[3])}))} />
         {(values.fillKind === 'hachure' || values.fillKind === 'crosshatch') && (
           <View style={styles.wrappingGroup}>
-            <NumberField label="间距" value={values.gap} onCommit={gap => change({gap})} />
-            <NumberField label="排线宽" value={values.hatchWidth} onCommit={hatchWidth => change({hatchWidth})} />
-            <NumberField label="角度" value={values.angle} onCommit={angle => change({angle})} />
+            <NumberField label={DEMO_APPEARANCE_RANGES.gap[0]} value={values.gap} onCommit={gap => change({gap})} />
+            <NumberField label={DEMO_APPEARANCE_RANGES.hatchWidth[0]} value={values.hatchWidth} onCommit={hatchWidth => change({hatchWidth})} />
+            <NumberField label={DEMO_APPEARANCE_RANGES.angle[0]} value={values.angle} onCommit={angle => change({angle})} />
           </View>
         )}
       </>
@@ -724,9 +694,9 @@ function ShapeFields({menu, appearance, change}: {
     <>
       <View style={styles.wrappingGroup}>
         <DemoButton label="手绘" active={values.enabled} onPress={() => change({enabled: !values.enabled})} />
-        <RangeField range={['程度', 0, 3, .01]} value={values.roughness}
+        <RangeField range={DEMO_APPEARANCE_RANGES.roughness} value={values.roughness}
           onCommit={roughness => change({enabled: true, roughness})} />
-        <RangeField range={['透明度', 0, 1, .05]} value={values.opacity} onCommit={opacity => change({opacity})} />
+        <RangeField range={DEMO_APPEARANCE_RANGES.opacity} value={values.opacity} onCommit={opacity => change({opacity})} />
       </View>
       {appearance.radiusEligible.length > 0 && (
         <NumberField label="圆角" value={values.cornerRadius} onCommit={cornerRadius => change({cornerRadius})} />
@@ -735,7 +705,9 @@ function ShapeFields({menu, appearance, change}: {
   );
 }
 
-export default function App({files}: {files?: DemoFileHost} = {}) {
+export default function App({files}: {
+  files?: DemoFileHost;
+} = {}) {
   const [controller, setController] = useState<NativeController>();
   const [error, setError] = useState('');
 
@@ -761,19 +733,22 @@ export default function App({files}: {files?: DemoFileHost} = {}) {
   }, []);
 
   const Root = isIOS ? SafeAreaView : View;
+  // Android 15+ places the Demo window behind the status bar on current RN targets.
+  const extendsBehindStatusBar = Platform.OS === 'android' && Number(Platform.Version) >= 35;
   return (
-    <Root style={styles.root}>
+    <Root style={[styles.root, extendsBehindStatusBar && {paddingTop: StatusBar.currentHeight ?? 0}]}>
       {controller ? <AxiomDemo controller={controller} files={files} error={error} setError={setError} />
         : <Status text="正在创建会话…" error={error} />}
     </Root>
   );
 }
 
-export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
+export function AxiomDemo({controller, files = defaultFiles, error, setError, onOpenDiagnostics}: {
   controller: NativeController;
   files?: DemoFileHost;
   error: string;
   setError: (error: string) => void;
+  onOpenDiagnostics?: () => void;
 }) {
   const shareImage = files.shareImage;
   const [compact, setCompact] = useState(true);
@@ -1104,13 +1079,15 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
     }
     if (!await controller.text.finish()) throw new Error('文字尚未提交，请重试');
   });
-  const brushField = (field: BrushRange) => brush && (
-    <RangeField key={field} range={brushRanges[field]} value={brush[field]} disabled={!ready}
+  const brushControls = resolveDemoBrushControls(brush);
+  const brushField = (field: DemoBrushRange) => brush && (
+    <RangeField key={field} range={DEMO_BRUSH_RANGES[field]} value={brush[field]} disabled={!ready}
       onCommit={value => changeBrush(() => ({[field]: value}))} />
   );
+  const [radiusLabel, radiusMin, radiusMax, radiusStep] = DEMO_APPEARANCE_RANGES.cornerRadius;
   const toolName = creating
-    ? shapes[state?.shape ?? -1]?.label
-    : erasing ? '橡皮擦' : DEMO_DRAWING_TOOLS.find(choice => choice.toolCode === tool)?.label;
+    ? shapes[state?.shape ?? -1]
+    : erasing ? dockLabels.eraser : DEMO_DRAWING_TOOLS.find(choice => choice.toolCode === tool)?.label;
   const fillAvailable = style?.writable && (creating || style.fillEligible.length > 0);
   const strokeAvailable = style?.writable && (creating || style.strokeEligible.length > 0);
   const menus: ShapeMenu[] = [];
@@ -1126,7 +1103,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
     if (cut) await controller.cutSelection(copied.stamp);
   }, true);
   const objectsSelected = Boolean(selection?.count);
-  const roundInkPreview = ready && ink && brush?.family === brushFamilies.round &&
+  const roundInkPreview = ready && ink && brush?.family === DEMO_BRUSH_FAMILIES.round &&
     brush.opacity > 0 && brush.color[3] > 0 && !dockMenu && !activeShapeMenu &&
     !textSession && !crop && !background && !exporting && !importing;
   // Leave the sides of the amber outline visible beneath the preview.
@@ -1190,12 +1167,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
       {dockMenu === 'ink' && (
         <View style={styles.wrappingGroup}>
           {brushes.map(preset => (
-            <DemoButton key={preset.id} label={preset.label} active={brush?.family === brushFamilies[preset.id]}
+            <DemoButton key={preset.id} label={preset.label} active={brush?.family === DEMO_BRUSH_FAMILIES[preset.id]}
               disabled={!ready} onPress={() => choose(() => selectBrush(preset))} />
           ))}
           {ink && brush && (
             <Text style={styles.hint}>
-              {brush.family === 1 && brush.thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[brush.family]}
+              {brushControls.hint}
             </Text>
           )}
         </View>
@@ -1226,13 +1203,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
       )}
       {dockMenu === 'insert' && (
         <View style={styles.wrappingGroup}>
-          {shapes.slice(5, 7).map((shape, index) => (
-            <DemoButton key={shape.id} label={shape.label} active={creating && state.shape === index + 5}
-              disabled={!ready} onPress={() => choose(() => selectShape(shape.id as Shape))} />
+          {DEMO_INSERT_ITEMS.map(({id, label, shapeCode}) => shapeCode === null ? (
+            <DemoButton key={id} label={label} disabled={!ready || !files.pickImage || importing}
+              onPress={() => choose(() => importImage())} />
+          ) : (
+            <DemoButton key={id} label={label} active={creating && state.shape === shapeCode}
+              disabled={!ready} onPress={() => choose(() => selectShape(id))} />
           ))}
-          <DemoButton label="图片" disabled={!ready || !files.pickImage || importing} onPress={() => choose(() => importImage())} />
-          <DemoButton label="分区" active={creating && state.shape === 7} disabled={!ready}
-            onPress={() => choose(() => selectShape('section'))} />
         </View>
       )}
       {dockMenu === 'board' && (
@@ -1241,14 +1218,16 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
             <DemoButton label={board.undo} disabled={!ready || !state?.canUndo} onPress={() => run(() => controller.undo())} />
             <DemoButton label={board.redo} disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
           </View>
-          <View style={styles.wrappingGroup}>
+          <View style={[styles.wrappingGroup, styles.boardRowDivider]}>
             <DemoButton label={board.fit} disabled={!ready} onPress={() => run(() => controller.fitContent())} />
-            <DemoButton label="缩小" disabled={!ready} onPress={() => zoom(.8)} />
-            <DemoButton label="放大" disabled={!ready} onPress={() => zoom(1.25)} />
+            {DEMO_BOARD_ZOOM.map(({id, label, factor}) => (
+              <DemoButton key={id} label={label} disabled={!ready} onPress={() => zoom(factor)} />
+            ))}
           </View>
-          <View style={styles.wrappingGroup}>
+          <View style={[styles.wrappingGroup, styles.boardRowDivider]}>
             <DemoButton label={board.background} disabled={!ready} onPress={() => run(async () => setBackground(await controller.readBackground()))} />
             <DemoButton label={board.export} disabled={!ready || !shareImage} onPress={() => setExporting(true)} />
+            {onOpenDiagnostics && <DemoButton label="诊断" disabled={!ready} onPress={() => choose(onOpenDiagnostics)} />}
             <DemoButton label={viewMounted ? board.detach : '重新挂载'} onPress={() => choose(() => setViewMounted(current => !current))} />
           </View>
         </>
@@ -1258,11 +1237,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
           <Text style={styles.contextTitle}>{contextTitle}</Text>
           {ink && brush ? (
             <View style={styles.wrappingGroup}>
-              {s65Preview && brush.family === brushFamilies.round && (
+              {s65Preview && brush.family === DEMO_BRUSH_FAMILIES.round && (
                 <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} disabled={!ready}
                   onPress={() => choose(() => setS65PreviewEnabled(value => !value))} />
               )}
-              {brush.family !== 6 && (
+              {brushControls.pressure && (
                 <Field label="压力来源">
                   {DEMO_PRESSURE_SOURCES.map(source => (
                     <DemoButton key={source.id} label={source.label} active={brush.pressureSource === source.id} disabled={!ready}
@@ -1272,18 +1251,28 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
               )}
               <ColorField label="笔迹颜色" value={brush.color} disabled={!ready}
                 onCommit={value => changeBrush(config => ({color: parseColor(value, config.color[3])}))} />
-              {brushField('size')}
-              {brushField('opacity')}
+              {brushControls.ranges.map(brushField)}
+              {brushControls.options.map(option => 'choices' in option ? (
+                <Field key={option.key} label={option.label}>
+                  {option.choices.map(choice => (
+                    <DemoButton key={choice.id} label={choice.label} active={brush[option.key] === choice.id} disabled={!ready}
+                      onPress={() => changeBrush(() => ({[option.key]: choice.id}))} />
+                  ))}
+                </Field>
+              ) : (
+                <DemoButton key={option.key} label={option.label} active={brush[option.key]} disabled={!ready}
+                  onPress={() => changeBrush(config => ({[option.key]: !config[option.key]}))} />
+              ))}
             </View>
           ) : style?.writable ? (
             <View style={styles.wrappingGroup}>
               <DemoButton label="手绘" active={style.values.enabled} onPress={() => changeAppearance({enabled: !style.values.enabled})} />
-              <RangeField range={['程度', 0, 3, .01]} value={style.values.roughness}
+              <RangeField range={DEMO_APPEARANCE_RANGES.roughness} value={style.values.roughness}
                 onCommit={roughness => changeAppearance({enabled: true, roughness})} />
               {fillAvailable && (
                 <>
                   <Field label="填充">
-                    {fillModes.map(mode => (
+                    {DEMO_FILL_MODES.map(mode => (
                       <DemoButton key={mode.id} label={mode.label} active={style.values.fillKind === mode.id}
                         onPress={() => changeAppearance({fillKind: mode.id})} />
                     ))}
@@ -1314,17 +1303,17 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
           {!crop && !textSession && can('transform') && selection && [4, 8].includes(selection.kind) && (
             <DemoButton label="编辑文字" onPress={editSelectedText} />
           )}
-          {ink && brush && <View style={styles.wrappingGroup}>{detailFields[brush.family].map(brushField)}</View>}
           {!crop && !ink && style?.writable && (
             <View style={styles.wrappingGroup}>
               {strokeAvailable && (
-                <RangeField range={['线宽', .1, 1024, .5]} value={style.values.strokeWidth}
+                <RangeField range={DEMO_APPEARANCE_RANGES.strokeWidth} value={style.values.strokeWidth}
                   onCommit={strokeWidth => changeAppearance({strokeWidth, strokeEnabled: true})} />
               )}
-              <RangeField range={['透明度', 0, 1, .05]} value={style.values.opacity}
+              <RangeField range={DEMO_APPEARANCE_RANGES.opacity} value={style.values.opacity}
                 onCommit={opacity => changeAppearance({opacity})} />
               {(creating ? state.shape !== 1 && state.shape !== 5 : style.radiusEligible.length > 0) && (
-                <RangeField range={['圆角', 0, Math.max(128, style.values.cornerRadius), .5]} value={style.values.cornerRadius}
+                <RangeField range={[radiusLabel, radiusMin, Math.max(radiusMax, style.values.cornerRadius), radiusStep]}
+                  value={style.values.cornerRadius} inputMax={DEMO_APPEARANCE_RANGES.cornerRadiusValue[2]}
                   onCommit={cornerRadius => changeAppearance({cornerRadius})} />
               )}
             </View>
@@ -1333,6 +1322,24 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
       )}
     </>
   );
+
+  const dockItems = {
+    hand: {active: !creating && tool === tools.hand.toolCode, onPress: () => choose(() => selectTool('hand'))},
+    select: {active: selecting, onPress: () => toggleDock('select', () => selectTool('select'))},
+    ink: {active: ink, onPress: () => toggleDock('ink', () => selectTool('ink'))},
+    eraser: {active: erasing, onPress: () => toggleDock('eraser', () => selectTool(eraser))},
+    shape: {active: shapeOptions, onPress: () => toggleDock('shape', () => selectShape(preferredShape))},
+    text: {active: !creating && tool === tools.text.toolCode, onPress: () => choose(() => selectTool('text'))},
+    insert: {active: dockMenu === 'insert' || creating && state.shape >= 5, onPress: () => toggleDock('insert')},
+    board: {active: dockMenu === 'board', onPress: () => toggleDock('board')},
+    properties: {
+      active: dockMenu === 'properties' || activeShapeMenu === 'more',
+      onPress: () => {
+        if (floatingKind && shapeTargetKey) choose(() => setShapeMenu({key: shapeTargetKey, name: 'more'}));
+        else toggleDock('properties');
+      },
+    },
+  } satisfies Record<DemoDockItem, {active: boolean; onPress: () => void}>;
 
   return (
     <View style={styles.root} onLayout={({nativeEvent: {layout}}) => setCompact(layout.width <= 600 || layout.height < 480)}>
@@ -1378,33 +1385,18 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
       <View pointerEvents="box-none" style={[styles.dockFrame, styles.primaryFrame]}>
         <View style={[styles.panel, styles.primaryDock]} testID="demo-dock">
           <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
-            <DemoButton label={tools.select.label} active={selecting} disabled={!ready}
-              onPress={() => toggleDock('select', () => selectTool('select'))} />
-            <DemoButton label={tools.ink.label} active={ink} disabled={!ready}
-              onPress={() => toggleDock('ink', () => selectTool('ink'))} />
-            <DemoButton label="橡皮擦" active={erasing} disabled={!ready}
-              onPress={() => toggleDock('eraser', () => selectTool(eraser))} />
-            <DemoButton label="图形" active={shapeOptions} disabled={!ready}
-              onPress={() => toggleDock('shape', () => selectShape(preferredShape))} />
-            <DemoButton label={tools.text.label} active={!creating && tool === tools.text.toolCode} disabled={!ready}
-              onPress={() => choose(() => selectTool('text'))} />
-            <DemoButton label="插入" active={dockMenu === 'insert' || creating && state.shape >= 5} disabled={!ready}
-              onPress={() => toggleDock('insert')} />
-            <DemoButton label={tools.hand.label} active={!creating && tool === tools.hand.toolCode} disabled={!ready}
-              onPress={() => choose(() => selectTool('hand'))} />
-            <DemoButton label="参数" active={dockMenu === 'properties' || activeShapeMenu === 'more'} disabled={!ready || !!crop}
-              onPress={() => {
-                if (floatingKind && shapeTargetKey) choose(() => setShapeMenu({key: shapeTargetKey, name: 'more'}));
-                else toggleDock('properties');
-              }} />
-            <DemoButton label="画板" active={dockMenu === 'board'} onPress={() => toggleDock('board')} />
+            {DEMO_DOCK_ITEMS.map(({id, label}) => {
+              const button = <DemoButton key={id} label={label} {...dockItems[id]}
+                disabled={(id !== 'board' && !ready) || (id === 'properties' && !!crop)} />;
+              return id === 'properties' ? <View key={id} style={styles.parametersEntry}>{button}</View> : button;
+            })}
           </ScrollView>
         </View>
       </View>
 
       {dockMenu && (isWindows
         ? !background && !exporting && !activeShapeMenu && !textSession && (
-          <DemoDialog title={dockLabels[dockMenu]} onClose={() => setDockMenu(undefined)}>
+          <DemoDialog title={dockMenu === 'select' ? '选择方式' : dockLabels[dockMenu]} onClose={() => setDockMenu(undefined)}>
             {dockContents}
             <View style={styles.dialogActions}>
               <DemoButton label="关闭" onPress={() => setDockMenu(undefined)} />
@@ -1412,7 +1404,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
           </DemoDialog>
         ) : (
           <View pointerEvents="box-none" style={[styles.dockFrame, styles.panelFrame]}>
-            <View style={[styles.panel, styles.dockPanel, {
+            <View style={[styles.panel, styles.dockPanel, dockMenu === 'properties' && styles.dockProperties, {
+              maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 16)),
               maxHeight: Math.max(0, viewport.height - panelTop - statusHeight - (footerVisible ? footerHeight : 0)),
             }]} testID="demo-dock-panel">
               <ScrollView style={styles.dialogScroll} contentContainerStyle={styles.dockPanelContent} keyboardShouldPersistTaps="handled">
@@ -1531,9 +1524,12 @@ const styles = StyleSheet.create({
   primaryFrame: {top: dockTop, zIndex: 6},
   primaryDock: {height: dockHeight, maxWidth: '100%', marginHorizontal: 0},
   dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
+  parametersEntry: {flexShrink: 0, marginLeft: 3, paddingLeft: 5, borderLeftWidth: 1, borderLeftColor: '#d7dee8'},
   panelFrame: {top: panelTop, zIndex: 5},
-  dockPanel: {width: '100%', maxWidth: ui(520), marginHorizontal: 0},
+  dockPanel: {marginHorizontal: 0},
+  dockProperties: {width: '100%'},
   dockPanelContent: {padding: 10, gap: 8},
+  boardRowDivider: {borderTopWidth: 1, borderTopColor: '#edf0f5', paddingTop: 8},
   actionFrame: {bottom: statusHeight, zIndex: 4},
   actionDock: {height: footerHeight, maxWidth: '100%', marginHorizontal: 0},
   group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},

@@ -11,7 +11,14 @@ try{
  await c.selectShape('rectangle');
  const canvas=document.querySelector('canvas');const rect=canvas.getBoundingClientRect();canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
  for(const [phase,x,y]of [['pointerdown',40,40],['pointermove',140,100],['pointerup',140,100]]){canvas.dispatchEvent(new PointerEvent(phase,{pointerId:1,pointerType:'mouse',clientX:rect.left+x,clientY:rect.top+y,buttons:phase==='pointerup'?0:1,bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,50));}
- assert((await c.readState()).objects===1,'native browser input reaches shared Runtime');
+ // Pointer delivery and canonical apply are serviced on different turns.
+ const commitDeadline=performance.now()+5000;
+ let committed=await c.readState();
+ while(committed.objects===0&&performance.now()<commitDeadline){
+   await new Promise(requestAnimationFrame);
+   committed=await c.readState();
+ }
+ assert(committed.objects===1,'native browser input reaches shared Runtime');
  await c.undo();assert((await c.readState()).objects===0,'Controller Undo');await c.redo();assert((await c.readState()).objects===1,'Controller Redo');
  for(const profile of ['round-handdrawn','marker-compact-v1','chalk-compact-v1','crayon-wax-v1','watercolor-lite-v1']){await c.selectBrush(profile,profile==='round-handdrawn'?2:3);assert(!!await c.readBrushConfig(),profile+' readback');}
  await c.selectTool('partialEraser');assert((await c.readState()).eraserMode===2,'partial eraser mode');
