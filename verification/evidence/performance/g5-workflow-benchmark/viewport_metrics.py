@@ -41,6 +41,7 @@ def metrics(row, folder, camera_only):
     while_dragging = [t for t in times if t <= end]
     return {
         'run': row['run'] + 1,
+        **({'visit': row['visit']} if row.get('visit') else {}),
         'pixelStatus': 'camera-only' if camera_only else ('verified' if changed_from_baseline and times else 'inconclusive'),
         'firstVisualMs': round(times[0] - start, 1) if times else None,
         'finalSubmittedCameraMs': round(anchor_time - start, 1),
@@ -67,8 +68,9 @@ def main():
     report = json.loads((folder / 'capture.json').read_text())
     report['rows'] = [metrics(row, folder, report.get('cameraOnly', False)) for row in report['rows']]
     (folder / 'result.json').write_text(json.dumps(report, indent=2)+'\n')
-    print(report['fixture'], report['gesture'], [(r['firstVisualMs'], r['maxVisualGapDuringDragMs'])
-                                                 for r in report['rows']])
+    print(report['fixture'], report['gesture'],
+          [(r['firstVisualMs'], r['maxVisualGapDuringDragMs']) if 'visit' not in r else
+           (r['visit'], r['firstVisualMs'], r['maxVisualGapDuringDragMs']) for r in report['rows']])
     if any(r['pixelStatus'] == 'inconclusive' for r in report['rows']):
         raise SystemExit('No verified image change from baseline; inspect capture.json and retry')
 

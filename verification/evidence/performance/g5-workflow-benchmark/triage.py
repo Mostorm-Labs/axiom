@@ -27,6 +27,8 @@ def inspect(path, samples, errors):
         if 'pixelStatus' in row or 'firstVisualMs' in row:
             suite = 'viewport'
             name = (row.get('fixture') or data['fixture'], row.get('gesture') or data['gesture'])
+            if row.get('visit'):
+                name += (row['visit'],)
         elif 'type' in row and 'fixture' in row:
             suite = 'objects'
             name = (row['fixture'], row['type'])

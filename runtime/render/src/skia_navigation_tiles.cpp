@@ -749,11 +749,13 @@ NM_INVOCATION(navigationMasks);
                 auto parent=*next;parent.region=0;
                 const auto known=sources_.find(parent);
                 if(known!=sources_.end()&&known->second->scene==scene&&known->second->emptyProof)next=parent;
-                else if((!nonemptyParents_.contains(parent)||nonemptyParents_.at(parent).scene!=scene)&&queries<queryLimit&&!expired(Checkpoint::Query)){
+                else if((!nonemptyParents_.contains(parent)||nonemptyParents_.at(parent).scene!=scene)&&queries<queryLimit&&!expired(Checkpoint::ParentProbe)){
                     const auto region=expanded(grid_.bounds(parent),std::ldexp(double(gutter),-parent.scale));
                     ++queries;++work.queries;const auto t=PC_NAV_NOW();
                     const bool empty=backgroundOnly(region);
-                    checkpointCosts_[unsigned(Checkpoint::Query)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-t).count());
+                    // This optional query spans a much larger area than the
+                    // required child. Its cost must not block child queries.
+                    checkpointCosts_[unsigned(Checkpoint::ParentProbe)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-t).count());
                     if(empty){
                         const auto bytes=sizeof(Sources)+128;auto token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);
                         if(token){auto source=std::make_shared<Sources>();source->scene=scene;source->lease=resources::ResourceLease(budget,*token);source->admittedBytes=bytes;source->stamped=true;source->ready=true;source->queried=region;source->emptyProof=NavigationSceneEmptyProof{region,frame.sceneGeneration.value(),scene,frame.viewId.value(),frame.surfaceGeneration.value(),frame.metricsGeneration.value()};

@@ -23,6 +23,14 @@ python3 "$suite/triage.py" out/workflow-matrix/index.json --threshold-ms 250
 
 可用 `--suites ink viewport objects` 的子集选择复测范围。`--out` 指向新的输出目录，`index.json` 记录每组结果路径和退出状态。仓库随附 100、1,000 和 10,000 对象的混合板，默认直接使用，也可用 `--mixed-fixture` 选择其他同格式目录。密集矩形、稀疏矩形、长笔迹和百万笔点快照复用已有数据。
 
+对比首次补绘和同一区域的复用，可在同一次打开的画板内测两次相同缩小。运行器在两次测量之间用反向捏合回到原相机，核对两次结束相机一致，分别记录 `first` 和 `revisit`。
+
+```sh
+node "$suite/viewport.mjs" --base "$SDK_URL" --revision "$REVISION" \
+  --fixture "$suite/fixtures/mixed-10000" --gesture pinch-out \
+  --return-and-repeat --repeats 2 --out out/workflow-zoom-revisit
+```
+
 ## 读数
 
 - **首个可见变化**从第一条导航或移动输入算到首次有意义的画面变化。写后导航追踪色标。视口用 240 × 150 的合成采样，至少 0.1% 的像素有一个通道变化超过 8 级才计为一帧。对象测试用图像差分，轮廓和对象本体均计入。

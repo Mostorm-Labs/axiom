@@ -16,6 +16,7 @@
 #include <type_traits>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #if defined(G5_TEST_WEBGL)
 #include "exact_contour_replay_oracle.hpp"
 #include "navigation_alpha_mask_oracle.hpp"
@@ -249,6 +250,63 @@ void checkRetainedViewportEdge() {
                     pixels(target) == pixels(reference), "viewport edge zoom changed pixels");
         }
     }
+}
+
+void checkParentProbeDoesNotBlockNavigation() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "parent probe target");
+    SkiaRenderer renderer;
+    RenderCacheOptions options;
+    options.navigationMicroseconds = 50'000;
+    renderer.setRenderCacheOptions(options);
+
+    semantic::ObjectRecord shape;
+    shape.id = ObjectId::fromUint64(82502);
+    shape.kind = semantic::ObjectKind::kShape;
+    shape.kind_version = 1;
+    shape.content = semantic::ShapeContent{1, 32, 32};
+    shape.transform.tx = 272;
+    shape.transform.ty = 36;
+    const auto projected = projectRuntimeScene({&shape, 1}, semantic::SemanticGeneration{1});
+    const ReferenceTraversalEntry entry{projected.records.front(), true,
+        ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}};
+    const auto exact = plan(827, {entry}, target.generation());
+    require(renderer.renderFrame(target, exact).code == BackendSubmissionCode::kAccepted,
+            "parent probe retained viewport");
+    const auto presents = target.presentCount();
+
+    unsigned parentProbes = 0, sourceQueries = 0;
+    const NavigationBackgroundQuery backgroundOnly = [&](const auto& region) {
+        if (region.right - region.left > 400) {
+            ++parentProbes;
+            // Force the optional coarse-parent probe to overrun its slice.
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        }
+        return !region.intersects(entry.record.worldBounds);
+    };
+    const NavigationSourceQuery source = [&](const auto& region, auto& entries, auto& diagnostics) {
+        ++sourceQueries;
+        if (region.intersects(entry.record.worldBounds)) entries.push_back(entry);
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = exact.frame.sceneGeneration.value();
+        diagnostics.sceneRevision = exact.frame.sceneReadToken.value();
+        return true;
+    };
+    for (unsigned attempt = 0; attempt < 16 && target.presentCount() == presents; ++attempt) {
+        require(renderer.renderNavigation(target, {.8F, 0, 0}, exact.frame, source, false,
+                    nullptr, backgroundOnly, &exact).code == BackendSubmissionCode::kAccepted,
+                "parent probe navigation request");
+        if (attempt == 0) {
+            require(parentProbes == 1 && sourceQueries == 0 && target.presentCount() == presents,
+                    "test must exhaust the first slice in the background probe");
+        }
+    }
+    require(sourceQueries > 0 && renderer.navigationWork().coverageComplete &&
+            target.presentCount() == presents + 1, "slow parent probe starved the visible tile queries");
+    const auto rgba = pixels(target);
+    const auto inside = (38 * 256 + 230) * 4;
+    require(rgba[inside] > 240 && rgba[inside + 1] < 16 && rgba[inside + 2] < 16,
+            "first complete feedback lost a newly visible shape");
 }
 
 void checkExactCachePressure(TestSurface& target,TestSurface& reference){
@@ -2291,6 +2349,10 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        if (argc > 1 && std::string_view(argv[1]) == "--navigation-parent-probe") {
+            checkParentProbeDoesNotBlockNavigation();
+            return finishNative(0);
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--retained-viewport-edge") {
             checkRetainedViewportEdge();
             return finishNative(0);
