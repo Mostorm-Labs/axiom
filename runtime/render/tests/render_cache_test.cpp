@@ -208,6 +208,49 @@ void checkRetainedBackground(TestSurface& target,TestSurface& reference){
     }
     require(failures==1,"failed exposure proof repeated and starved coverage");
 }
+
+void checkRetainedViewportEdge() {
+    for (const auto crossesEdge : {false, true}) {
+        RasterSkiaSurfaceProvider target, reference;
+        require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted &&
+                reference.resize(256, 128).code == BackendSubmissionCode::kAccepted,
+                "retained viewport edge targets");
+        SkiaRenderer renderer, direct;
+        auto entry = ReferenceTraversalEntry{};
+        const semantic::ShapeContent rectangle{1, 60, 40};
+        entry.record.objectId = ObjectId::fromUint64(82501);
+        entry.record.kind = semantic::ObjectKind::kShape;
+        entry.record.kindVersion = 1;
+        entry.record.content = rectangle;
+        entry.record.geometryBounds = entry.record.visualBounds = {0, 0, 60, 40};
+        const float left = crossesEdge ? -4.0F : 0.0F;
+        entry.record.transform.tx = left;
+        entry.record.worldBounds = {left, 0, left + 60, 40};
+        entry.command = ShapeReferenceCommand{rectangle};
+        entry.contributesPixels = true;
+        const auto exact = plan(825, {entry}, target.generation());
+        require(renderer.renderFrame(target, exact).code == BackendSubmissionCode::kAccepted,
+                "retained viewport edge source");
+        const auto initial = target.presentCount();
+        const NavigationSourceQuery noTiles = [](const auto&, auto&, auto&) { return false; };
+        const NavigationBackgroundQuery empty = [&](const auto& region) {
+            return !region.intersects(entry.record.worldBounds);
+        };
+        const auto result = renderer.renderNavigation(target, {.5F, 64, 32}, exact.frame,
+            noTiles, false, nullptr, empty);
+        if (crossesEdge) {
+            require(target.presentCount() == initial, "uncovered shape was replaced with background");
+        } else {
+            require(result.code == BackendSubmissionCode::kAccepted &&
+                    target.presentCount() == initial + 1 && renderer.navigationWork().coverageComplete,
+                    "geometry inside the retained viewport prevented empty border proof");
+            const auto zoomed = plan(826, {entry}, reference.generation(), {.5, 0, 0, .5, 64, 32});
+            require(direct.renderFrame(reference, zoomed).code == BackendSubmissionCode::kAccepted &&
+                    pixels(target) == pixels(reference), "viewport edge zoom changed pixels");
+        }
+    }
+}
+
 void checkExactCachePressure(TestSurface& target,TestSurface& reference){
     auto entry=stroke(8391);const auto frame=plan(839,{entry});
     SkiaRenderer cached,direct;RenderCacheOptions options;
@@ -2020,6 +2063,76 @@ void checkWhiteCoverageBlend() {
     std::cout<<"white v4 coverage uses fixed-function SrcOver PASS\n";
 }
 #endif
+void checkOpaqueObjectLayers() {
+    class LayerCounter final : public SkNoDrawCanvas {
+    public:
+        LayerCounter() : SkNoDrawCanvas(256, 128) {}
+        unsigned layers = 0;
+
+    protected:
+        SaveLayerStrategy getSaveLayerStrategy(const SaveLayerRec& rec) override {
+            ++layers;
+            return SkNoDrawCanvas::getSaveLayerStrategy(rec);
+        }
+    };
+
+    ReferenceTraversalEntry entry;
+    entry.contributesPixels = true;
+    entry.record.kind = semantic::ObjectKind::kShape;
+    entry.record.properties.entries = {
+        {0x100U, semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}},
+        {0x101U, semantic::StrokeStyleValue{semantic::SolidStroke{{0, 0, 1, 1}, 8}}},
+    };
+    entry.record.transform.tx = 8;
+    entry.record.transform.ty = 8;
+    const auto countLayers = [](const ReferenceTraversalEntry& object, unsigned expected) {
+        LayerCounter canvas;
+        const auto frame = plan(1, {object});
+        internal::drawValidatedReferenceRangeToSkCanvas(canvas, frame, 0, 1, nullptr, nullptr);
+        require(canvas.layers == expected, "unexpected object opacity layers");
+    };
+    const auto opaque = entry.record.properties.entries;
+    for (const auto kind : {1U, 2U, 3U}) {
+        const semantic::ShapeContent shape{kind, 56, 44};
+        entry.record.content = shape;
+        entry.command = ShapeReferenceCommand{shape};
+        entry.record.properties.entries = opaque;
+        countLayers(entry, 0);
+        entry.record.properties.entries.push_back({3U, .5F});
+        countLayers(entry, 1);
+        if (kind == 1U) {
+            auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256, 128));
+            auto* canvas = surface->getCanvas();
+            canvas->clear(SK_ColorWHITE);
+            const auto frame = plan(1, {entry});
+            internal::drawValidatedReferenceRangeToSkCanvas(*canvas, frame, 0, 1, nullptr, nullptr);
+            SkPixmap pixels;
+            require(surface->peekPixels(&pixels), "shape opacity pixel readback");
+            // The outline replaces the fill inside the group. Its opacity
+            // must affect the filled side and the outside equally.
+            const auto outside = pixels.getColor(6, 26);
+            const auto overlap = pixels.getColor(9, 26);
+            require(overlap == outside &&
+                    std::abs(int(SkColorGetR(outside)) - 127) <= 2 &&
+                    std::abs(int(SkColorGetG(outside)) - 127) <= 2 &&
+                    SkColorGetB(outside) == 255 && SkColorGetA(outside) == 255,
+                    "shape fill and stroke lost group opacity");
+        }
+    }
+
+    semantic::TableContent table;
+    table.rows = {{ObjectId::fromUint64(11), 32}};
+    table.columns = {{ObjectId::fromUint64(12), 40}};
+    table.cells.resize(1);
+    entry.record.kind = semantic::ObjectKind::kTable;
+    entry.record.content = table;
+    entry.command = TableReferenceCommand{table};
+    entry.record.properties.entries.clear();
+    countLayers(entry, 0);
+    entry.record.properties.entries.push_back({3U, .5F});
+    countLayers(entry, 1);
+}
+
 void checkCpuCoverageStillExact() {
     const auto config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
     std::vector<foundation::InkKnot> knots;
@@ -2178,6 +2291,14 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        if (argc > 1 && std::string_view(argv[1]) == "--retained-viewport-edge") {
+            checkRetainedViewportEdge();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--opaque-object-layers") {
+            checkOpaqueObjectLayers();
+            return finishNative(0);
+        }
         if(argc>1&&std::string_view(argv[1])=="--marquee-scene-only"){
             checkMarqueeSceneReuse();
             return finishNative(0);

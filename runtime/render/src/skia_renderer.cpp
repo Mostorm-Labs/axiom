@@ -1067,42 +1067,46 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     const auto bindRetained=[&](const std::shared_ptr<NavigationCache>& cache,internal::RetainedNavigationSource& retained){
       if(compatibleBackdrop(cache)&&cache->matches(&provider,current)){
         const auto& old=cache->transform;
-        retained.bounds={float(-old.tx/old.a),float(-old.ty/old.a),
-            float((cache->frame->metrics.logicalWidth-old.tx)/old.a),float((cache->frame->metrics.logicalHeight-old.ty)/old.a)};
+        const auto covered = cache->worldBounds();
+        retained.bounds = covered;
         retained.regions={cache->valid.areas.data(),cache->valid.count};
         navigationTiles_->work.retainedValidRegions+=cache->valid.count;
         retained.density=old.a*std::min(current.metrics.physicalWidth/current.metrics.logicalWidth,
             current.metrics.physicalHeight/current.metrics.logicalHeight);
-        if(cache->valid.full(cache->worldBounds()))retained.extend=[&,cache]{
-            const auto& old=cache->transform;
-        const double ratio=camera.scale/old.a;
-        const double x=camera.translationX-ratio*old.tx,y=camera.translationY-ratio*old.ty;
-        if(!std::isfinite(ratio)||ratio<=0||
-           !std::isfinite(x)||!std::isfinite(y))return false;
-        const double width=current.metrics.logicalWidth,height=current.metrics.logicalHeight;
-        const double right=x+cache->frame->metrics.logicalWidth*ratio,bottom=y+cache->frame->metrics.logicalHeight*ratio;
-        if(x>0||y>0||right<width||bottom<height){
-            if(!backgroundOnly||cache->backgroundProofRejected)return false;
-            // Exact retained pixels plus Scene-proven background cover
-            // the entire demand. Unknown exposure never certifies feedback.
-            const auto left=std::clamp(x,0.,width),top=std::clamp(y,0.,height);
-            const auto r=std::clamp(right,0.,width),b=std::clamp(bottom,0.,height);
-            std::vector<foundation::WorldRect> exposed;
-            const auto add=[&](double l,double t,double r,double b){if(r>l&&b>t)exposed.push_back({float(l),float(t),float(r),float(b)});};
-            if(r<=left||b<=top)add(0,0,width,height);
-            else{add(0,0,left,height);add(r,0,width,height);add(left,0,r,top);add(left,b,r,height);}
-            if(exposed.size()>options.navigationMaxQueries)return false;
-            const double pad=2*width/current.metrics.physicalWidth;
-            for(const auto& e:exposed){
-                const foundation::WorldRect world{float((e.left-pad-camera.translationX)/camera.scale),
-                    float((e.top-pad-camera.translationY)/camera.scale),float((e.right+pad-camera.translationX)/camera.scale),
-                    float((e.bottom+pad-camera.translationY)/camera.scale)};
-                --options.navigationMaxQueries;++navigationTiles_->work.queries;
-                const auto started=std::chrono::steady_clock::now();const bool empty=backgroundOnly(world);
-                navigationTiles_->work.queryNanoseconds+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-started).count();
-                if(!empty){cache->backgroundProofRejected=true;return false;}
+        if(cache->valid.full(covered))retained.extend=[&,cache,covered]{
+            const auto& metrics = current.metrics;
+            const foundation::WorldRect visible{
+                -camera.translationX / camera.scale, -camera.translationY / camera.scale,
+                (metrics.logicalWidth - camera.translationX) / camera.scale,
+                (metrics.logicalHeight - camera.translationY) / camera.scale};
+            internal::NavigationRegions exposed;
+            exposed.reset(visible);
+            if (!visible.isFiniteAndOrdered() || !exposed.subtract(covered)) return false;
+            if (!exposed.count) return true;
+            if (!backgroundOnly || cache->backgroundProofRejected ||
+                exposed.count > options.navigationMaxQueries) return false;
+            const float gutter = 2 * std::max(metrics.logicalWidth / metrics.physicalWidth,
+                                              metrics.logicalHeight / metrics.physicalHeight) / camera.scale;
+            for (std::size_t i = 0; i < exposed.count; ++i) {
+                const auto& strip = exposed.areas[i];
+                // Keep the filter gutter on the exposed side of every edge
+                // where this strip meets the already proven retained plane.
+                const foundation::WorldRect queryRegion{
+                    strip.left >= covered.right ? std::max(covered.right, strip.left - gutter) : strip.left - gutter,
+                    strip.top >= covered.bottom ? std::max(covered.bottom, strip.top - gutter) : strip.top - gutter,
+                    strip.right <= covered.left ? std::min(covered.left, strip.right + gutter) : strip.right + gutter,
+                    strip.bottom <= covered.top ? std::min(covered.top, strip.bottom + gutter) : strip.bottom + gutter};
+                --options.navigationMaxQueries;
+                ++navigationTiles_->work.queries;
+                const auto started = std::chrono::steady_clock::now();
+                const bool empty = backgroundOnly(queryRegion);
+                navigationTiles_->work.queryNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+                if (!empty) {
+                    cache->backgroundProofRejected = true;
+                    return false;
+                }
             }
-        }
             return true;
         };
         retained.draw=[cache,camera,current,patterned](SkCanvas& canvas,const foundation::WorldRect& area){

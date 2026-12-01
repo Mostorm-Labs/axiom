@@ -467,7 +467,9 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
         using T = std::decay_t<decltype(command)>;
         if constexpr (std::is_same_v<T, TableReferenceCommand>) {
             const auto& table=command.content.get();
-            SkPaint layer;layer.setAlphaf(objectOpacity(record));canvas.saveLayer(nullptr,&layer);
+            SkAutoCanvasRestore restore(&canvas, false);
+            if (const float opacity = objectOpacity(record); opacity != 1.0F)
+                canvas.saveLayerAlphaf(nullptr, opacity);
             for(std::size_t i=0;i<table.cells.size();++i){const auto r=semantic::tableCellRect(table,i);SkPaint fill;fill.setColor4f(color(table.cells[i].fill));canvas.drawRect(SkRect::MakeLTRB(skScalar(r[0]),skScalar(r[1]),skScalar(r[2]),skScalar(r[3])),fill);}
             if(table.grid.width>0){SkPaint gridPaint;gridPaint.setAntiAlias(true);gridPaint.setColor4f(color(table.grid.color));gridPaint.setStyle(SkPaint::kStroke_Style);
                 const auto sketch=scene::sketchGeometry(record.content,record.properties);gridPaint.setStrokeWidth(skScalar(table.grid.width*(sketch?sketch->outlineWidthScale:1)));
@@ -478,7 +480,6 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             for(std::size_t i=0;i<table.cells.size();++i)if(textResources&&command.layout&&i<command.layout->tableCells.size()&&command.layout->tableCells[i]){
                 const auto r=semantic::tableCellRect(table,i);canvas.save();canvas.clipRect(SkRect::MakeLTRB(skScalar(r[0]),skScalar(r[1]),skScalar(r[2]),skScalar(r[3])));canvas.translate(skScalar(r[0]+6),skScalar(r[1]+6));textResources->draw(canvas,*command.layout->tableCells[i]);canvas.restore();}
             if(command.activeCell&&*command.activeCell<table.cells.size()){const auto r=semantic::tableCellRect(table,*command.activeCell);SkPaint outline;outline.setAntiAlias(true);outline.setStyle(SkPaint::kStroke_Style);outline.setColor(SkColorSetRGB(45,109,218));outline.setStrokeWidth(2);canvas.drawRect(SkRect::MakeLTRB(skScalar(r[0]+1),skScalar(r[1]+1),skScalar(r[2]-1),skScalar(r[3]-1)),outline);}
-            canvas.restore();
         } else if constexpr (std::is_same_v<T, ShapeReferenceCommand>) {
             const auto drawLabel = [&] {
                 if (textResources == nullptr || !command.labelLayout) return;
@@ -528,22 +529,32 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             };
             if(drawSketchAppearance(canvas,record)){drawLabel();return;}
             const auto fill = propertyColor(record, 0x00000100U, {1.0F, 0.0F, 0.0F, 1.0F});
+            const auto drawShape = [&](semantic::ColorValue fillColor, const auto& drawGeometry) {
+                // Fill and outline use SrcOver. Only group opacity requires an
+                // intermediate target for these primitives.
+                SkAutoCanvasRestore restore(&canvas, false);
+                if (const float opacity = objectOpacity(record); opacity != 1.0F)
+                    canvas.saveLayerAlphaf(nullptr, opacity);
+                if (fillColor.a > 0.0F) {
+                    SkPaint paint;
+                    paint.setAntiAlias(true);
+                    paint.setColor4f(color(fillColor));
+                    drawGeometry(paint);
+                }
+                if (const auto* stroke = objectStroke(record);
+                    stroke && stroke->width > 0.0 && stroke->color.a > 0.0F) {
+                    drawGeometry(strokePaint(*stroke));
+                }
+            };
             if (command.content.get().shape_kind == 3U) {
                 SkPathBuilder path;
                 path.moveTo(skScalar(command.content.get().width * 0.5), 0.0F);
                 path.lineTo(skScalar(command.content.get().width), skScalar(command.content.get().height));
                 path.lineTo(0.0F, skScalar(command.content.get().height));
                 path.close();
-                const auto geometry=path.detach();
-                SkPaint layer;layer.setAlphaf(objectOpacity(record));canvas.saveLayer(nullptr,&layer);
-                const auto triangleFill=propertyColor(record,0x100U,{0,0,0,0});
-                if(triangleFill.a>0) {
-                    SkPaint paint;paint.setAntiAlias(true);paint.setColor4f(color(triangleFill));
-                    paint.setStyle(SkPaint::kFill_Style);canvas.drawPath(geometry,paint);
-                }
-                if(const auto* stroke=objectStroke(record);stroke && stroke->width>0 && stroke->color.a>0)
-                    canvas.drawPath(geometry,strokePaint(*stroke));
-                canvas.restore();
+                const auto geometry = path.detach();
+                drawShape(propertyColor(record, 0x100U, {0, 0, 0, 0}),
+                          [&](const SkPaint& paint) { canvas.drawPath(geometry, paint); });
             } else if (command.content.get().shape_kind == 2U) {
                 // Shape geometry is local to the record transform.  Using
                 // visualBounds here turns an ellipse into a transformed
@@ -552,41 +563,12 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 const auto oval = SkRect::MakeXYWH(
                     0.0F, 0.0F, skScalar(command.content.get().width),
                     skScalar(command.content.get().height));
-                SkPaint layer;
-                layer.setAlphaf(objectOpacity(record));
-                canvas.saveLayer(nullptr, &layer);
-                const auto ellipseFill = propertyColor(record, 0x100U, fill);
-                if (ellipseFill.a > 0.0F) {
-                    SkPaint paint;
-                    paint.setAntiAlias(true);
-                    paint.setColor4f(color(ellipseFill));
-                    paint.setStyle(SkPaint::kFill_Style);
-                    canvas.drawOval(oval, paint);
-                }
-                if (const auto* stroke = objectStroke(record);
-                    stroke != nullptr && stroke->width > 0.0 && stroke->color.a > 0.0F) {
-                    canvas.drawOval(oval, strokePaint(*stroke));
-                }
-                canvas.restore();
+                drawShape(fill, [&](const SkPaint& paint) { canvas.drawOval(oval, paint); });
             } else if (command.content.get().shape_kind == 1U && !legacyHeadlessGolden) {
                 const auto rectangle = SkRect::MakeXYWH(
                     0.0F, 0.0F, skScalar(command.content.get().width),
                     skScalar(command.content.get().height));
-                SkPaint layer;
-                layer.setAlphaf(objectOpacity(record));
-                canvas.saveLayer(nullptr, &layer);
-                if (fill.a > 0.0F) {
-                    SkPaint paint;
-                    paint.setAntiAlias(true);
-                    paint.setColor4f(color(propertyColor(record, 0x100U, fill)));
-                    paint.setStyle(SkPaint::kFill_Style);
-                    canvas.drawRect(rectangle, paint);
-                }
-                if (const auto* stroke = objectStroke(record);
-                    stroke != nullptr && stroke->width > 0.0 && stroke->color.a > 0.0F) {
-                    canvas.drawRect(rectangle, strokePaint(*stroke));
-                }
-                canvas.restore();
+                drawShape(fill, [&](const SkPaint& paint) { canvas.drawRect(rectangle, paint); });
             } else if (fill.a > 0.0F) {
                 drawSolidRect(canvas, record.visualBounds, fill);
             }
