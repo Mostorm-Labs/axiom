@@ -1,0 +1,337 @@
+{
+  "revision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+  "browser": "158.0.8127.38",
+  "input": {
+    "width": 1000,
+    "height": 650,
+    "brushSize": 32,
+    "moves": 40,
+    "note": "CDP mouse at 17 CSS pixel X increments, 24px sine amplitude. Per move waits two requestAnimationFrame callbacks. Instrumented frame call duration is synchronous browser-side wall time around the WASM call/response decode; neither GPU completion nor input-to-photon."
+  },
+  "rows": [
+    {
+      "brush": "chalk",
+      "dpr": 2,
+      "presetRevision": 3,
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+      "canvas": [
+        2000,
+        1300
+      ],
+      "firstFrameAfterMoveWasm": {
+        "count": 120,
+        "p50_ms": 0.7,
+        "p95_ms": 1.2,
+        "max_ms": 44.9
+      },
+      "moveWasm": {
+        "count": 120,
+        "p50_ms": 0.2,
+        "p95_ms": 0.3,
+        "max_ms": 0.6
+      },
+      "activeFrameWasm": {
+        "count": 364,
+        "p50_ms": 0.1,
+        "p95_ms": 1.0,
+        "max_ms": 44.9
+      },
+      "firstFrameAfterUpWasmMs": [
+        17.7,
+        5.8,
+        2.0
+      ],
+      "upWasmMs": [
+        11.8,
+        1.1,
+        0.5
+      ],
+      "movePlusTwoRaf": {
+        "count": 120,
+        "p50_ms": 49.96,
+        "p95_ms": 51.85,
+        "max_ms": 158.31
+      },
+      "upPlusTwoRafMs": [
+        63.99,
+        31.65,
+        34.09
+      ],
+      "activeFrameCallCounts": [
+        122,
+        120,
+        122
+      ]
+    },
+    {
+      "brush": "crayon",
+      "dpr": 2,
+      "presetRevision": 3,
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+      "canvas": [
+        2000,
+        1300
+      ],
+      "firstFrameAfterMoveWasm": {
+        "count": 120,
+        "p50_ms": 0.4,
+        "p95_ms": 0.7,
+        "max_ms": 43.9
+      },
+      "moveWasm": {
+        "count": 120,
+        "p50_ms": 0.1,
+        "p95_ms": 0.2,
+        "max_ms": 0.4
+      },
+      "activeFrameWasm": {
+        "count": 364,
+        "p50_ms": 0.1,
+        "p95_ms": 0.5,
+        "max_ms": 43.9
+      },
+      "firstFrameAfterUpWasmMs": [
+        18.1,
+        3.4,
+        1.8
+      ],
+      "upWasmMs": [
+        11.5,
+        0.5,
+        0.5
+      ],
+      "movePlusTwoRaf": {
+        "count": 120,
+        "p50_ms": 49.99,
+        "p95_ms": 51.78,
+        "max_ms": 118.71
+      },
+      "upPlusTwoRafMs": [
+        39.5,
+        33.97,
+        34.54
+      ],
+      "activeFrameCallCounts": [
+        123,
+        120,
+        121
+      ]
+    },
+    {
+      "brush": "round",
+      "dpr": 2,
+      "presetRevision": 4,
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+      "canvas": [
+        2000,
+        1300
+      ],
+      "firstFrameAfterMoveWasm": {
+        "count": 120,
+        "p50_ms": 2.6,
+        "p95_ms": 6.5,
+        "max_ms": 7.1
+      },
+      "moveWasm": {
+        "count": 120,
+        "p50_ms": 0.2,
+        "p95_ms": 0.3,
+        "max_ms": 0.6
+      },
+      "activeFrameWasm": {
+        "count": 364,
+        "p50_ms": 0.1,
+        "p95_ms": 4.7,
+        "max_ms": 41.0
+      },
+      "firstFrameAfterUpWasmMs": [
+        14.2,
+        6.2,
+        4.9
+      ],
+      "upWasmMs": [
+        15.7,
+        0.5,
+        0.4
+      ],
+      "movePlusTwoRaf": {
+        "count": 120,
+        "p50_ms": 49.95,
+        "p95_ms": 51.06,
+        "max_ms": 163.12
+      },
+      "upPlusTwoRafMs": [
+        88.95,
+        35.66,
+        35.56
+      ],
+      "activeFrameCallCounts": [
+        124,
+        120,
+        120
+      ]
+    },
+    {
+      "brush": "chalk",
+      "dpr": 4,
+      "presetRevision": 3,
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+      "canvas": [
+        4000,
+        2600
+      ],
+      "firstFrameAfterMoveWasm": {
+        "count": 120,
+        "p50_ms": 1.1,
+        "p95_ms": 2.4,
+        "max_ms": 39.6
+      },
+      "moveWasm": {
+        "count": 120,
+        "p50_ms": 0.1,
+        "p95_ms": 0.2,
+        "max_ms": 0.3
+      },
+      "activeFrameWasm": {
+        "count": 369,
+        "p50_ms": 0.1,
+        "p95_ms": 2.0,
+        "max_ms": 39.6
+      },
+      "firstFrameAfterUpWasmMs": [
+        12.2,
+        5.9,
+        4.5
+      ],
+      "upWasmMs": [
+        11.3,
+        0.4,
+        0.5
+      ],
+      "movePlusTwoRaf": {
+        "count": 120,
+        "p50_ms": 50.01,
+        "p95_ms": 55.59,
+        "max_ms": 112.32
+      },
+      "upPlusTwoRafMs": [
+        78.48,
+        33.51,
+        33.57
+      ],
+      "activeFrameCallCounts": [
+        128,
+        121,
+        120
+      ]
+    },
+    {
+      "brush": "crayon",
+      "dpr": 4,
+      "presetRevision": 3,
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+      "canvas": [
+        4000,
+        2600
+      ],
+      "firstFrameAfterMoveWasm": {
+        "count": 120,
+        "p50_ms": 1.6,
+        "p95_ms": 3.6,
+        "max_ms": 37.8
+      },
+      "moveWasm": {
+        "count": 120,
+        "p50_ms": 0.1,
+        "p95_ms": 0.3,
+        "max_ms": 0.4
+      },
+      "activeFrameWasm": {
+        "count": 361,
+        "p50_ms": 0.1,
+        "p95_ms": 2.7,
+        "max_ms": 37.8
+      },
+      "firstFrameAfterUpWasmMs": [
+        11,
+        4.2,
+        5.3
+      ],
+      "upWasmMs": [
+        11.1,
+        0.6,
+        0.6
+      ],
+      "movePlusTwoRaf": {
+        "count": 120,
+        "p50_ms": 49.97,
+        "p95_ms": 50.89,
+        "max_ms": 109.37
+      },
+      "upPlusTwoRafMs": [
+        33.54,
+        33.19,
+        33.5
+      ],
+      "activeFrameCallCounts": [
+        121,
+        120,
+        120
+      ]
+    },
+    {
+      "brush": "round",
+      "dpr": 4,
+      "presetRevision": 4,
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+      "canvas": [
+        4000,
+        2600
+      ],
+      "firstFrameAfterMoveWasm": {
+        "count": 120,
+        "p50_ms": 7.1,
+        "p95_ms": 10.5,
+        "max_ms": 12.2
+      },
+      "moveWasm": {
+        "count": 120,
+        "p50_ms": 0.1,
+        "p95_ms": 0.2,
+        "max_ms": 0.4
+      },
+      "activeFrameWasm": {
+        "count": 367,
+        "p50_ms": 0.1,
+        "p95_ms": 8.1,
+        "max_ms": 35.3
+      },
+      "firstFrameAfterUpWasmMs": [
+        16.8,
+        12.7,
+        12.3
+      ],
+      "upWasmMs": [
+        11.0,
+        0.4,
+        0.5
+      ],
+      "movePlusTwoRaf": {
+        "count": 120,
+        "p50_ms": 49.96,
+        "p95_ms": 51.02,
+        "max_ms": 175.62
+      },
+      "upPlusTwoRafMs": [
+        35.55,
+        33.9,
+        33.9
+      ],
+      "activeFrameCallCounts": [
+        124,
+        120,
+        123
+      ]
+    }
+  ]
+}

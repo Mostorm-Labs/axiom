@@ -74,7 +74,10 @@ public:
     }
 };
 
-Run measure(std::shared_ptr<NativeMetalCompletion> completion, const char* profile, bool crop, bool directJoins) {
+enum class Budget { configured, localRetained, localTiled };
+
+Run measure(std::shared_ptr<NativeMetalCompletion> completion, const char* profile, bool crop,
+            bool directJoins, Budget budget = Budget::configured) {
     Run result;
     NativeMetalTarget output(completion);
     LocalTarget local(completion, output);
@@ -87,6 +90,13 @@ Run measure(std::shared_ptr<NativeMetalCompletion> completion, const char* profi
     ink::BrushSession session(1, ink::resolveBrushState(brush, 42));
     require(bool(session.begin()), "stroke begin");
     SkiaRenderer renderer;
+    if (budget != Budget::configured) {
+        RenderCacheOptions options;
+        options.maxBytes = 256U * 1024 * 1024;
+        options.sharedMaxBytes = 512U * 1024 * 1024;
+        options.maxEntryBytes = budget == Budget::localTiled ? 256U * 256 * 4 : 64U * 1024 * 1024;
+        require(renderer.setRenderCacheOptions(options), "set local comparison budget");
+    }
     PreviewSurfaceController controller(renderer, target);
     PreviewStyleOverride style;
     style.preferCapturedPaint = true;
@@ -111,7 +121,11 @@ Run measure(std::shared_ptr<NativeMetalCompletion> completion, const char* profi
     }
     require(output.presentCount() == count, "expected one GPU present per update");
     const auto work = renderer.compactWork();
-    result.metrics = {{"route",crop ? (directJoins ? "local-with-joins" : "local") : "full"},{"framesMs",durations},{"drawKnots",work.generatedKnots},
+    if (budget != Budget::configured)
+        require((work.retainedBytes != 0) == (budget == Budget::localRetained), "unexpected local cache route");
+    const char* route = crop ? (directJoins ? "local-with-joins" : "local") : "full";
+    if (budget == Budget::localTiled) route = "local-tiled-with-joins";
+    result.metrics = {{"route",route},{"framesMs",durations},{"drawKnots",work.generatedKnots},
                       {"retainedBytes",work.retainedBytes},{"temporaryBytes",work.temporaryBytes}};
     return result;
 }
@@ -138,8 +152,10 @@ Json compare(const Run& base, const Run& candidate) {
 }
 
 int main(int argc, char** argv) try {
-    require(argc == 2 || (argc == 3 && std::string_view(argv[2]) == "--direct-joins"),
-            "provide output JSON and optionally --direct-joins");
+    const std::string_view mode = argc == 3 ? argv[2] : "";
+    const bool localRoutes = mode == "--local-routes";
+    require(argc == 2 || (argc == 3 && (mode == "--direct-joins" || localRoutes)),
+            "provide output JSON and optionally --direct-joins or --local-routes");
     const bool directJoins = argc == 3;
     auto pool = message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")), "alloc"), "init");
     {
@@ -152,8 +168,14 @@ int main(int argc, char** argv) try {
         Json rows = Json::array();
         for (const char* profile : {"crayon-wax-v1","chalk-compact-v1"}) {
             for (bool localFirst : {false, true}) {
-                auto first = measure(completion, profile, localFirst, directJoins);
-                auto second = measure(completion, profile, !localFirst, directJoins);
+                const auto run = [&](bool retained) {
+                    if (localRoutes)
+                        return measure(completion, profile, true, true,
+                                       retained ? Budget::localRetained : Budget::localTiled);
+                    return measure(completion, profile, retained, directJoins);
+                };
+                auto first = run(localFirst);
+                auto second = run(!localFirst);
                 auto pixels = localFirst ? compare(second, first) : compare(first, second);
                 rows.push_back({{"profile",profile},{"first",first.metrics},{"second",second.metrics},{"pixels",pixels}});
                 std::ofstream stream(argv[1]);

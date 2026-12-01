@@ -1,0 +1,153 @@
+{
+  "browser": "158.0.8127.38",
+  "setup": {
+    "build": {
+      "apiVersion": 1,
+      "buildNumber": 0,
+      "dirty": false,
+      "features": {
+        "appearancePreview": 1,
+        "compactStroke": 1,
+        "devicePressure": 1,
+        "documentBackground": 1,
+        "fontFallback": 2,
+        "imageExport": 1,
+        "inkV2": 1,
+        "laserTransient": 1,
+        "livePartialErase": 1,
+        "materialInk": 1,
+        "objectClipboard": 1,
+        "paperBackground": 1,
+        "patternFill": 1,
+        "resourceCustody": 1,
+        "roundedCorners": 1,
+        "shellAxis": 1,
+        "simulatedPressure": 1,
+        "sketchExtended": 1,
+        "sketchStyle": 1,
+        "table": 1,
+        "tableBulkEdit": 1,
+        "vectorPath": 1
+      },
+      "ok": true,
+      "platform": "web",
+      "sdkSemver": "1.0.0",
+      "sdkVersion": "1.0.0.0",
+      "sourceRevision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+      "version": "1.0.0"
+    },
+    "brush": {
+      "color": [
+        0.05000000074505806,
+        0.10000000149011612,
+        0.20000000298023224,
+        1
+      ],
+      "density": 0.65,
+      "deposition": 0.75,
+      "easing": 1,
+      "endCap": true,
+      "endTaper": 0,
+      "family": 4,
+      "laserFadeMs": 1000,
+      "laserTailLength": 300,
+      "markerAngle": 0.7853981633974483,
+      "markerFlatness": 0.25,
+      "opacity": 1,
+      "pressureModel": 2,
+      "pressureSource": 1,
+      "roundMode": 2,
+      "size": 32,
+      "smoothing": 0.5,
+      "startCap": true,
+      "startTaper": 0,
+      "streamline": 0.25,
+      "textureScale": 6,
+      "thinning": 0.65,
+      "version": 2,
+      "wetEdge": 0.4
+    },
+    "dpr": 4
+  },
+  "strokes": [
+    {
+      "writing": [
+        {
+          "name": "onChange",
+          "begin": 1352.4000000953674,
+          "end": 1353.4000000953674
+        }
+      ],
+      "release": [
+        {
+          "name": "onChange",
+          "begin": 3382.4000000953674,
+          "end": 3383.600000023842
+        },
+        {
+          "name": "onChange",
+          "begin": 3447.600000023842,
+          "end": 3448.600000023842
+        },
+        {
+          "name": "onFrame",
+          "begin": 3448.8000000715256,
+          "end": 3448.8000000715256
+        }
+      ]
+    },
+    {
+      "writing": [
+        {
+          "name": "onChange",
+          "begin": 3481.3000000715256,
+          "end": 3482.2000000476837
+        }
+      ],
+      "release": [
+        {
+          "name": "onChange",
+          "begin": 5487.100000023842,
+          "end": 5488.5
+        },
+        {
+          "name": "onChange",
+          "begin": 5530.800000071526,
+          "end": 5531.900000095367
+        },
+        {
+          "name": "onFrame",
+          "begin": 5532.200000047684,
+          "end": 5532.200000047684
+        }
+      ]
+    },
+    {
+      "writing": [
+        {
+          "name": "onChange",
+          "begin": 5564.800000071526,
+          "end": 5566
+        }
+      ],
+      "release": [
+        {
+          "name": "onChange",
+          "begin": 7567.100000023842,
+          "end": 7568
+        },
+        {
+          "name": "onChange",
+          "begin": 7614.100000023842,
+          "end": 7614.900000095367
+        },
+        {
+          "name": "onFrame",
+          "begin": 7615.100000023842,
+          "end": 7615.100000023842
+        }
+      ]
+    }
+  ],
+  "errors": []
+}
