@@ -1,0 +1,1354 @@
+{
+  "pan4": {
+    "init": {
+      "objects": 42,
+      "camera": {
+        "scale": 0.6387342214584351,
+        "x": -162.06451416015625,
+        "y": -50.51203918457031
+      },
+      "surface": {
+        "width": 4000,
+        "height": 3200,
+        "dpr": 4
+      },
+      "build": {
+        "apiVersion": 1,
+        "buildNumber": 0,
+        "dirty": false,
+        "features": {
+          "appearancePreview": 1,
+          "compactStroke": 1,
+          "devicePressure": 1,
+          "documentBackground": 1,
+          "fontFallback": 2,
+          "imageExport": 1,
+          "inkV2": 1,
+          "laserTransient": 1,
+          "livePartialErase": 1,
+          "materialInk": 1,
+          "objectClipboard": 1,
+          "paperBackground": 1,
+          "patternFill": 1,
+          "resourceCustody": 1,
+          "roundedCorners": 1,
+          "shellAxis": 1,
+          "simulatedPressure": 1,
+          "sketchExtended": 1,
+          "sketchStyle": 1,
+          "table": 1,
+          "tableBulkEdit": 1,
+          "vectorPath": 1
+        },
+        "ok": true,
+        "platform": "web",
+        "sdkSemver": "1.0.0",
+        "sdkVersion": "1.0.0.0",
+        "sourceRevision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+        "version": "1.0.0"
+      },
+      "resources": 2,
+      "fixture": {
+        "snapshotBytes": 1784817,
+        "savedCacheProfile": "high",
+        "resourceBytes": [
+          16437364,
+          190652
+        ]
+      }
+    },
+    "fixtureSha256": "f8e92abb38411bf889ad07f77a8afcf1b0bfa1b76ddb4b6d9d16e8d7721d049b",
+    "gesture": "pan",
+    "dpr": 4,
+    "browser": "158.0.8127.38",
+    "revision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+    "errors": [],
+    "runs": [
+      {
+        "pass": 1,
+        "inputs": [
+          {
+            "ms": 0,
+            "durationMs": 1,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -186.06451416015625,
+              "y": -62.51203918457031
+            }
+          },
+          {
+            "ms": 40.2,
+            "durationMs": 0.5,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -210.06451416015625,
+              "y": -74.51203918457031
+            }
+          },
+          {
+            "ms": 81.3,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -234.06451416015625,
+              "y": -86.51203918457031
+            }
+          },
+          {
+            "ms": 122.9,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -258.06451416015625,
+              "y": -98.51203918457031
+            }
+          },
+          {
+            "ms": 160.6,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -282.06451416015625,
+              "y": -110.51203918457031
+            }
+          },
+          {
+            "ms": 202.3,
+            "durationMs": 0.9,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -306.06451416015625,
+              "y": -122.51203918457031
+            }
+          }
+        ],
+        "pixels": 46080,
+        "changedPixelsThreshold": 47,
+        "baselinePngSha256": "e8f0675170cba0fa848fed3ffb0dadd2555a9b8c40c5f775b54f2bbf3228482f",
+        "baselineMs": -29.08,
+        "baselineWhitePixels": 38543,
+        "compositorFrames": [
+          {
+            "ms": 6.01,
+            "changedFromBase": 7666,
+            "changedFromPrevious": 7666,
+            "pngSha256": "b83346fb4e3f2c37a39d2746d97d3cf80b51bdad990656ba1adab4736602ac13"
+          },
+          {
+            "ms": 72.67,
+            "changedFromBase": 8639,
+            "changedFromPrevious": 7370,
+            "pngSha256": "5f7f09cce76dfb69c685e977d3764278d404d40e8910ec811dfab9bf8198e908"
+          },
+          {
+            "ms": 106.01,
+            "changedFromBase": 9395,
+            "changedFromPrevious": 6914,
+            "pngSha256": "c465e2efe57f5e4fef70ed9d7cd2e23c60ce274f8de83f9f446d9a1708ca9cf2"
+          },
+          {
+            "ms": 139.34,
+            "changedFromBase": 9726,
+            "changedFromPrevious": 6457,
+            "pngSha256": "92e975979bf0f8069830d936b84c3e11a7bd4bdeabb57a5fa912cf7b262ef8a9"
+          },
+          {
+            "ms": 189.33,
+            "changedFromBase": 9545,
+            "changedFromPrevious": 6093,
+            "pngSha256": "8516444c8e3aa234bc39e284845680dd88cea705222d49603df959eed8200eb7"
+          },
+          {
+            "ms": 222.67,
+            "changedFromBase": 9272,
+            "changedFromPrevious": 5486,
+            "pngSha256": "c3acf10428ca584278cd52c38ef99fea0676b765703d835025f1eb9cc1046d65"
+          },
+          {
+            "ms": 405.99,
+            "changedFromBase": 9272,
+            "changedFromPrevious": 0,
+            "pngSha256": "b8f1c2905413d22ef3c1ec0fca540f516e64301dc1440d8038a002e5b4ebc4d2"
+          }
+        ],
+        "anchorChanges": [
+          {
+            "ms": 8.1,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -186.06451416015625,
+              -62.51203918457031
+            ]
+          },
+          {
+            "ms": 73,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -210.06451416015625,
+              -74.51203918457031
+            ]
+          },
+          {
+            "ms": 106.4,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -234.06451416015625,
+              -86.51203918457031
+            ]
+          },
+          {
+            "ms": 139.7,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -258.06451416015625,
+              -98.51203918457031
+            ]
+          },
+          {
+            "ms": 189.7,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -282.06451416015625,
+              -110.51203918457031
+            ]
+          },
+          {
+            "ms": 223,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -306.06451416015625,
+              -122.51203918457031
+            ]
+          },
+          {
+            "ms": 408.2,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -306.0644983277889,
+              -122.51203876407817
+            ]
+          }
+        ],
+        "firstChangedImageMs": 6.01,
+        "significantImageChanges": 6,
+        "finalViewAnchorMs": 223,
+        "lastInputDoneMs": 203.2,
+        "lastSignificantImageChangeMs": 222.67,
+        "observationEndMs": 6689.7,
+        "maxRafGapMs": 18.6,
+        "longerThan100msRafGaps": 0,
+        "unchangedGenerationAndCount": true
+      },
+      {
+        "pass": 2,
+        "inputs": [
+          {
+            "ms": 0.0,
+            "durationMs": 0.9,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -186.06451416015625,
+              "y": -62.51203918457031
+            }
+          },
+          {
+            "ms": 41.1,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -210.06451416015625,
+              "y": -74.51203918457031
+            }
+          },
+          {
+            "ms": 81.9,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -234.06451416015625,
+              "y": -86.51203918457031
+            }
+          },
+          {
+            "ms": 123.1,
+            "durationMs": 0.8,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -258.06451416015625,
+              "y": -98.51203918457031
+            }
+          },
+          {
+            "ms": 161.4,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -282.06451416015625,
+              "y": -110.51203918457031
+            }
+          },
+          {
+            "ms": 201.8,
+            "durationMs": 1.0,
+            "camera": {
+              "scale": 0.6387342214584351,
+              "x": -306.06451416015625,
+              "y": -122.51203918457031
+            }
+          }
+        ],
+        "pixels": 46080,
+        "changedPixelsThreshold": 47,
+        "baselinePngSha256": "cdd68263c753ed2e7ace629e5afbd2f2f8fceceb44a6754d592bace98db8c307",
+        "baselineMs": -30.48,
+        "baselineWhitePixels": 38543,
+        "compositorFrames": [
+          {
+            "ms": 21.58,
+            "changedFromBase": 7666,
+            "changedFromPrevious": 7666,
+            "pngSha256": "917595974c8e7659e613fab96dd70249d95880cdbf571350dc339a835d005ffa"
+          },
+          {
+            "ms": 71.58,
+            "changedFromBase": 8639,
+            "changedFromPrevious": 7370,
+            "pngSha256": "5f7f09cce76dfb69c685e977d3764278d404d40e8910ec811dfab9bf8198e908"
+          },
+          {
+            "ms": 104.91,
+            "changedFromBase": 9395,
+            "changedFromPrevious": 6914,
+            "pngSha256": "c465e2efe57f5e4fef70ed9d7cd2e23c60ce274f8de83f9f446d9a1708ca9cf2"
+          },
+          {
+            "ms": 154.91,
+            "changedFromBase": 9726,
+            "changedFromPrevious": 6457,
+            "pngSha256": "9a5ef4c199ec2b8cc6cf680a4d0386fe0a51077e49121c79526f7fb6bf432a9c"
+          },
+          {
+            "ms": 188.24,
+            "changedFromBase": 9545,
+            "changedFromPrevious": 6093,
+            "pngSha256": "8516444c8e3aa234bc39e284845680dd88cea705222d49603df959eed8200eb7"
+          },
+          {
+            "ms": 221.57,
+            "changedFromBase": 9272,
+            "changedFromPrevious": 5486,
+            "pngSha256": "c3acf10428ca584278cd52c38ef99fea0676b765703d835025f1eb9cc1046d65"
+          },
+          {
+            "ms": 354.9,
+            "changedFromBase": 9272,
+            "changedFromPrevious": 0,
+            "pngSha256": "fed8b5339ad964a7315fd012d27dd847280b2b937938a41ad572d29362bda06a"
+          }
+        ],
+        "anchorChanges": [
+          {
+            "ms": 8.8,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -186.06451416015625,
+              -62.51203918457031
+            ]
+          },
+          {
+            "ms": 72.2,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -210.06451416015625,
+              -74.51203918457031
+            ]
+          },
+          {
+            "ms": 105.5,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -234.06451416015625,
+              -86.51203918457031
+            ]
+          },
+          {
+            "ms": 155.5,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -258.06451416015625,
+              -98.51203918457031
+            ]
+          },
+          {
+            "ms": 188.9,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -282.06451416015625,
+              -110.51203918457031
+            ]
+          },
+          {
+            "ms": 222.2,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -306.06451416015625,
+              -122.51203918457031
+            ]
+          },
+          {
+            "ms": 355.5,
+            "view": [
+              0.6387342214584351,
+              0,
+              0,
+              0.6387342214584351,
+              -306.0644983277889,
+              -122.51203876407817
+            ]
+          }
+        ],
+        "firstChangedImageMs": 21.58,
+        "significantImageChanges": 6,
+        "finalViewAnchorMs": 222.2,
+        "lastInputDoneMs": 202.8,
+        "lastSignificantImageChangeMs": 221.57,
+        "observationEndMs": 6688.7,
+        "maxRafGapMs": 18.4,
+        "longerThan100msRafGaps": 0,
+        "unchangedGenerationAndCount": true
+      }
+    ]
+  },
+  "zoom4": {
+    "init": {
+      "objects": 42,
+      "camera": {
+        "scale": 0.6387342214584351,
+        "x": -162.06451416015625,
+        "y": -50.51203918457031
+      },
+      "surface": {
+        "width": 4000,
+        "height": 3200,
+        "dpr": 4
+      },
+      "build": {
+        "apiVersion": 1,
+        "buildNumber": 0,
+        "dirty": false,
+        "features": {
+          "appearancePreview": 1,
+          "compactStroke": 1,
+          "devicePressure": 1,
+          "documentBackground": 1,
+          "fontFallback": 2,
+          "imageExport": 1,
+          "inkV2": 1,
+          "laserTransient": 1,
+          "livePartialErase": 1,
+          "materialInk": 1,
+          "objectClipboard": 1,
+          "paperBackground": 1,
+          "patternFill": 1,
+          "resourceCustody": 1,
+          "roundedCorners": 1,
+          "shellAxis": 1,
+          "simulatedPressure": 1,
+          "sketchExtended": 1,
+          "sketchStyle": 1,
+          "table": 1,
+          "tableBulkEdit": 1,
+          "vectorPath": 1
+        },
+        "ok": true,
+        "platform": "web",
+        "sdkSemver": "1.0.0",
+        "sdkVersion": "1.0.0.0",
+        "sourceRevision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+        "version": "1.0.0"
+      },
+      "resources": 2,
+      "fixture": {
+        "snapshotBytes": 1784817,
+        "savedCacheProfile": "high",
+        "resourceBytes": [
+          16437364,
+          190652
+        ]
+      }
+    },
+    "fixtureSha256": "f8e92abb38411bf889ad07f77a8afcf1b0bfa1b76ddb4b6d9d16e8d7721d049b",
+    "gesture": "zoomOut",
+    "dpr": 4,
+    "browser": "158.0.8127.38",
+    "revision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+    "errors": [],
+    "runs": [
+      {
+        "pass": 1,
+        "inputs": [
+          {
+            "ms": 0,
+            "durationMs": 1.7,
+            "camera": {
+              "scale": 0.5442934036254883,
+              "x": -64.1741714477539,
+              "y": 16.098960876464844
+            }
+          },
+          {
+            "ms": 43.7,
+            "durationMs": 1.0,
+            "camera": {
+              "scale": 0.46381625533103943,
+              "x": 19.24247169494629,
+              "y": 72.8611068725586
+            }
+          },
+          {
+            "ms": 83.2,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.39523813128471375,
+              "x": 90.32546997070312,
+              "y": 121.23062896728516
+            }
+          },
+          {
+            "ms": 120.7,
+            "durationMs": 0.9,
+            "camera": {
+              "scale": 0.3367997109889984,
+              "x": 150.89840698242188,
+              "y": 162.4484100341797
+            }
+          },
+          {
+            "ms": 170.8,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.2870017886161804,
+              "x": 202.51524353027344,
+              "y": 197.57188415527344
+            }
+          },
+          {
+            "ms": 202.1,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.24456679821014404,
+              "x": 246.5001983642578,
+              "y": 227.50213623046875
+            }
+          }
+        ],
+        "pixels": 46080,
+        "changedPixelsThreshold": 47,
+        "baselinePngSha256": "496d35795e048ec07bae060a903f77a5dd872370da0cd4244c82eeec4cae2566",
+        "baselineMs": -37.06,
+        "baselineWhitePixels": 38543,
+        "compositorFrames": [
+          {
+            "ms": 340.5,
+            "changedFromBase": 7819,
+            "changedFromPrevious": 7819,
+            "pngSha256": "2d453e0a37cd20e4c96ad56b546fd1a40f2309467f006bd518dd078880dfedf5"
+          }
+        ],
+        "anchorChanges": [
+          {
+            "ms": 341.5,
+            "view": [
+              0.24456679821014404,
+              0,
+              0,
+              0.24456679821014404,
+              246.50018453394296,
+              227.50212916798773
+            ]
+          }
+        ],
+        "firstChangedImageMs": 340.5,
+        "significantImageChanges": 1,
+        "finalViewAnchorMs": 341.5,
+        "lastInputDoneMs": 202.8,
+        "lastSignificantImageChangeMs": 340.5,
+        "observationEndMs": 6691.7,
+        "maxRafGapMs": 18.7,
+        "longerThan100msRafGaps": 0,
+        "unchangedGenerationAndCount": true
+      }
+    ]
+  },
+  "zoom4-repeat": {
+    "init": {
+      "objects": 42,
+      "camera": {
+        "scale": 0.6387342214584351,
+        "x": -162.06451416015625,
+        "y": -50.51203918457031
+      },
+      "surface": {
+        "width": 4000,
+        "height": 3200,
+        "dpr": 4
+      },
+      "build": {
+        "apiVersion": 1,
+        "buildNumber": 0,
+        "dirty": false,
+        "features": {
+          "appearancePreview": 1,
+          "compactStroke": 1,
+          "devicePressure": 1,
+          "documentBackground": 1,
+          "fontFallback": 2,
+          "imageExport": 1,
+          "inkV2": 1,
+          "laserTransient": 1,
+          "livePartialErase": 1,
+          "materialInk": 1,
+          "objectClipboard": 1,
+          "paperBackground": 1,
+          "patternFill": 1,
+          "resourceCustody": 1,
+          "roundedCorners": 1,
+          "shellAxis": 1,
+          "simulatedPressure": 1,
+          "sketchExtended": 1,
+          "sketchStyle": 1,
+          "table": 1,
+          "tableBulkEdit": 1,
+          "vectorPath": 1
+        },
+        "ok": true,
+        "platform": "web",
+        "sdkSemver": "1.0.0",
+        "sdkVersion": "1.0.0.0",
+        "sourceRevision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+        "version": "1.0.0"
+      },
+      "resources": 2,
+      "fixture": {
+        "snapshotBytes": 1784817,
+        "savedCacheProfile": "high",
+        "resourceBytes": [
+          16437364,
+          190652
+        ]
+      }
+    },
+    "fixtureSha256": "f8e92abb38411bf889ad07f77a8afcf1b0bfa1b76ddb4b6d9d16e8d7721d049b",
+    "gesture": "zoomOut",
+    "dpr": 4,
+    "browser": "158.0.8127.38",
+    "revision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+    "errors": [],
+    "runs": [
+      {
+        "pass": 1,
+        "inputs": [
+          {
+            "ms": 0.0,
+            "durationMs": 1.5,
+            "camera": {
+              "scale": 0.5442934036254883,
+              "x": -64.1741714477539,
+              "y": 16.098960876464844
+            }
+          },
+          {
+            "ms": 41.9,
+            "durationMs": 1.1,
+            "camera": {
+              "scale": 0.46381625533103943,
+              "x": 19.24247169494629,
+              "y": 72.8611068725586
+            }
+          },
+          {
+            "ms": 86.7,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.39523813128471375,
+              "x": 90.32546997070312,
+              "y": 121.23062896728516
+            }
+          },
+          {
+            "ms": 120.0,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.3367997109889984,
+              "x": 150.89840698242188,
+              "y": 162.4484100341797
+            }
+          },
+          {
+            "ms": 169.9,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.2870017886161804,
+              "x": 202.51524353027344,
+              "y": 197.57188415527344
+            }
+          },
+          {
+            "ms": 203.7,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.24456679821014404,
+              "x": 246.5001983642578,
+              "y": 227.50213623046875
+            }
+          }
+        ],
+        "pixels": 46080,
+        "changedPixelsThreshold": 47,
+        "baselinePngSha256": "496d35795e048ec07bae060a903f77a5dd872370da0cd4244c82eeec4cae2566",
+        "baselineMs": -31.14,
+        "baselineWhitePixels": 38543,
+        "compositorFrames": [
+          {
+            "ms": 324.99,
+            "changedFromBase": 7819,
+            "changedFromPrevious": 7819,
+            "pngSha256": "2d453e0a37cd20e4c96ad56b546fd1a40f2309467f006bd518dd078880dfedf5"
+          }
+        ],
+        "anchorChanges": [
+          {
+            "ms": 326.1,
+            "view": [
+              0.24456679821014404,
+              0,
+              0,
+              0.24456679821014404,
+              246.50018453394296,
+              227.50212916798773
+            ]
+          }
+        ],
+        "firstChangedImageMs": 324.99,
+        "significantImageChanges": 1,
+        "finalViewAnchorMs": 326.1,
+        "lastInputDoneMs": 204.3,
+        "lastSignificantImageChangeMs": 324.99,
+        "observationEndMs": 6692.8,
+        "maxRafGapMs": 17.4,
+        "longerThan100msRafGaps": 0,
+        "unchangedGenerationAndCount": true
+      },
+      {
+        "pass": 2,
+        "inputs": [
+          {
+            "ms": 0.0,
+            "durationMs": 1.1,
+            "camera": {
+              "scale": 0.5442934036254883,
+              "x": -64.1741714477539,
+              "y": 16.098974227905273
+            }
+          },
+          {
+            "ms": 41.5,
+            "durationMs": 0.8,
+            "camera": {
+              "scale": 0.46381625533103943,
+              "x": 19.24247169494629,
+              "y": 72.86111450195312
+            }
+          },
+          {
+            "ms": 81.5,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.39523813128471375,
+              "x": 90.32546997070312,
+              "y": 121.23063659667969
+            }
+          },
+          {
+            "ms": 121.1,
+            "durationMs": 0.9,
+            "camera": {
+              "scale": 0.3367997109889984,
+              "x": 150.89840698242188,
+              "y": 162.44842529296875
+            }
+          },
+          {
+            "ms": 162.4,
+            "durationMs": 1.0,
+            "camera": {
+              "scale": 0.2870017886161804,
+              "x": 202.51524353027344,
+              "y": 197.5718994140625
+            }
+          },
+          {
+            "ms": 200.5,
+            "durationMs": 1.3,
+            "camera": {
+              "scale": 0.24456679821014404,
+              "x": 246.5001983642578,
+              "y": 227.5021514892578
+            }
+          }
+        ],
+        "pixels": 46080,
+        "changedPixelsThreshold": 47,
+        "baselinePngSha256": "adcd16fff5e5d4552fded5413f0acbfd93488ebc647647208c611745d9db8d36",
+        "baselineMs": -30.77,
+        "baselineWhitePixels": 38543,
+        "compositorFrames": [
+          {
+            "ms": 11.53,
+            "changedFromBase": 6894,
+            "changedFromPrevious": 6894,
+            "pngSha256": "9b21fcb9c64610dbeeeefeae45e9f3baa63326c1c2c4249d861f8be057369964"
+          },
+          {
+            "ms": 61.53,
+            "changedFromBase": 7397,
+            "changedFromPrevious": 5719,
+            "pngSha256": "bc7250981fb663984c5349529c6d7d4ac8216f38d9ede8f1d37d9099cc850a1b"
+          },
+          {
+            "ms": 78.19,
+            "changedFromBase": 7398,
+            "changedFromPrevious": 2,
+            "pngSha256": "7ac3a019912e8b064c9b235acb94ac5392d48e801d174f89578e228d002fb933"
+          },
+          {
+            "ms": 111.52,
+            "changedFromBase": 7410,
+            "changedFromPrevious": 4247,
+            "pngSha256": "5e15545c846396cabc5f947b4cc14aa35cdf7254e9dc258a0baf76293d259116"
+          },
+          {
+            "ms": 144.86,
+            "changedFromBase": 7720,
+            "changedFromPrevious": 3177,
+            "pngSha256": "300112e8a148a6c1e394ccdf498767425ef22c0f30cbe1591f05dfc3713cd1b7"
+          },
+          {
+            "ms": 178.19,
+            "changedFromBase": 7758,
+            "changedFromPrevious": 2468,
+            "pngSha256": "84070251c2a0a28e29082e8c1241793d35efeeac1adf0f26e694a0c337965064"
+          },
+          {
+            "ms": 228.19,
+            "changedFromBase": 7818,
+            "changedFromPrevious": 1841,
+            "pngSha256": "d2114c585e4e799d3fa7a3c948b5623d5b905506edd495ebf41819e9f3a27ee3"
+          },
+          {
+            "ms": 394.85,
+            "changedFromBase": 7819,
+            "changedFromPrevious": 5,
+            "pngSha256": "3a43e2078ed6d4473e51515a3f30bd7fa07dc308992c5d6a76a6f67f8880a8ac"
+          }
+        ],
+        "anchorChanges": [
+          {
+            "ms": 12.9,
+            "view": [
+              0.5442934036254883,
+              0,
+              0,
+              0.5442934036254883,
+              -64.1741714477539,
+              16.098974227905273
+            ]
+          },
+          {
+            "ms": 62.9,
+            "view": [
+              0.46381625533103943,
+              0,
+              0,
+              0.46381625533103943,
+              19.24247169494629,
+              72.86111450195312
+            ]
+          },
+          {
+            "ms": 112.9,
+            "view": [
+              0.39523813128471375,
+              0,
+              0,
+              0.39523813128471375,
+              90.32546997070312,
+              121.23063659667969
+            ]
+          },
+          {
+            "ms": 146.3,
+            "view": [
+              0.3367997109889984,
+              0,
+              0,
+              0.3367997109889984,
+              150.89840698242188,
+              162.44842529296875
+            ]
+          },
+          {
+            "ms": 179.6,
+            "view": [
+              0.2870017886161804,
+              0,
+              0,
+              0.2870017886161804,
+              202.51524353027344,
+              197.5718994140625
+            ]
+          },
+          {
+            "ms": 229.6,
+            "view": [
+              0.24456679821014404,
+              0,
+              0,
+              0.24456679821014404,
+              246.5001983642578,
+              227.5021514892578
+            ]
+          },
+          {
+            "ms": 396.3,
+            "view": [
+              0.24456679821014404,
+              0,
+              0,
+              0.24456679821014404,
+              246.50018453394296,
+              227.50214409516047
+            ]
+          }
+        ],
+        "firstChangedImageMs": 11.53,
+        "significantImageChanges": 6,
+        "finalViewAnchorMs": 229.6,
+        "lastInputDoneMs": 201.8,
+        "lastSignificantImageChangeMs": 228.19,
+        "observationEndMs": 6696.4,
+        "maxRafGapMs": 17.2,
+        "longerThan100msRafGaps": 0,
+        "unchangedGenerationAndCount": true
+      }
+    ]
+  },
+  "zoom2": {
+    "init": {
+      "objects": 42,
+      "camera": {
+        "scale": 0.6387342214584351,
+        "x": -162.06451416015625,
+        "y": -50.51203918457031
+      },
+      "surface": {
+        "width": 2000,
+        "height": 1600,
+        "dpr": 2
+      },
+      "build": {
+        "apiVersion": 1,
+        "buildNumber": 0,
+        "dirty": false,
+        "features": {
+          "appearancePreview": 1,
+          "compactStroke": 1,
+          "devicePressure": 1,
+          "documentBackground": 1,
+          "fontFallback": 2,
+          "imageExport": 1,
+          "inkV2": 1,
+          "laserTransient": 1,
+          "livePartialErase": 1,
+          "materialInk": 1,
+          "objectClipboard": 1,
+          "paperBackground": 1,
+          "patternFill": 1,
+          "resourceCustody": 1,
+          "roundedCorners": 1,
+          "shellAxis": 1,
+          "simulatedPressure": 1,
+          "sketchExtended": 1,
+          "sketchStyle": 1,
+          "table": 1,
+          "tableBulkEdit": 1,
+          "vectorPath": 1
+        },
+        "ok": true,
+        "platform": "web",
+        "sdkSemver": "1.0.0",
+        "sdkVersion": "1.0.0.0",
+        "sourceRevision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+        "version": "1.0.0"
+      },
+      "resources": 2,
+      "fixture": {
+        "snapshotBytes": 1784817,
+        "savedCacheProfile": "high",
+        "resourceBytes": [
+          16437364,
+          190652
+        ]
+      }
+    },
+    "fixtureSha256": "f8e92abb38411bf889ad07f77a8afcf1b0bfa1b76ddb4b6d9d16e8d7721d049b",
+    "gesture": "zoomOut",
+    "dpr": 2,
+    "browser": "158.0.8127.38",
+    "revision": "39259d71d20b1048e0e4d86ccda1aa2a4b350abf",
+    "errors": [],
+    "runs": [
+      {
+        "pass": 1,
+        "inputs": [
+          {
+            "ms": 0.0,
+            "durationMs": 1.6,
+            "camera": {
+              "scale": 0.5442934036254883,
+              "x": -64.1741714477539,
+              "y": 16.098960876464844
+            }
+          },
+          {
+            "ms": 40.6,
+            "durationMs": 1.0,
+            "camera": {
+              "scale": 0.46381625533103943,
+              "x": 19.24247169494629,
+              "y": 72.8611068725586
+            }
+          },
+          {
+            "ms": 80.0,
+            "durationMs": 0.8,
+            "camera": {
+              "scale": 0.39523813128471375,
+              "x": 90.32546997070312,
+              "y": 121.23062896728516
+            }
+          },
+          {
+            "ms": 128.7,
+            "durationMs": 0.6,
+            "camera": {
+              "scale": 0.3367997109889984,
+              "x": 150.89840698242188,
+              "y": 162.4484100341797
+            }
+          },
+          {
+            "ms": 162.1,
+            "durationMs": 0.5,
+            "camera": {
+              "scale": 0.2870017886161804,
+              "x": 202.51524353027344,
+              "y": 197.57188415527344
+            }
+          },
+          {
+            "ms": 201.4,
+            "durationMs": 0.5,
+            "camera": {
+              "scale": 0.24456679821014404,
+              "x": 246.5001983642578,
+              "y": 227.50213623046875
+            }
+          }
+        ],
+        "pixels": 46080,
+        "changedPixelsThreshold": 47,
+        "baselinePngSha256": "9c811120e90d91b0a11af97aa569339fb7c54c7f2273eede4c3935a987ffa562",
+        "baselineMs": -32.29,
+        "baselineWhitePixels": 38484,
+        "compositorFrames": [
+          {
+            "ms": 350.62,
+            "changedFromBase": 7860,
+            "changedFromPrevious": 7860,
+            "pngSha256": "f699a3feedd2f7a71376d3f7fd8206f8cd13d807958b450b26b49e9c5ad03e40"
+          }
+        ],
+        "anchorChanges": [
+          {
+            "ms": 342.9,
+            "view": [
+              0.24456679821014404,
+              0,
+              0,
+              0.24456679821014404,
+              246.50018453394296,
+              227.50212916798773
+            ]
+          }
+        ],
+        "firstChangedImageMs": 350.62,
+        "significantImageChanges": 1,
+        "finalViewAnchorMs": 342.9,
+        "lastInputDoneMs": 201.9,
+        "lastSignificantImageChangeMs": 350.62,
+        "observationEndMs": 6701.2,
+        "maxRafGapMs": 57.4,
+        "longerThan100msRafGaps": 0,
+        "unchangedGenerationAndCount": true
+      },
+      {
+        "pass": 2,
+        "inputs": [
+          {
+            "ms": 0.0,
+            "durationMs": 0.9,
+            "camera": {
+              "scale": 0.5442934036254883,
+              "x": -64.1741714477539,
+              "y": 16.098974227905273
+            }
+          },
+          {
+            "ms": 41.0,
+            "durationMs": 0.8,
+            "camera": {
+              "scale": 0.46381625533103943,
+              "x": 19.24247169494629,
+              "y": 72.86111450195312
+            }
+          },
+          {
+            "ms": 80.9,
+            "durationMs": 0.7,
+            "camera": {
+              "scale": 0.39523813128471375,
+              "x": 90.32546997070312,
+              "y": 121.23063659667969
+            }
+          },
+          {
+            "ms": 120.6,
+            "durationMs": 0.9,
+            "camera": {
+              "scale": 0.3367997109889984,
+              "x": 150.89840698242188,
+              "y": 162.44842529296875
+            }
+          },
+          {
+            "ms": 160.9,
+            "durationMs": 0.8,
+            "camera": {
+              "scale": 0.2870017886161804,
+              "x": 202.51524353027344,
+              "y": 197.5718994140625
+            }
+          },
+          {
+            "ms": 200.0,
+            "durationMs": 1.1,
+            "camera": {
+              "scale": 0.24456679821014404,
+              "x": 246.5001983642578,
+              "y": 227.5021514892578
+            }
+          }
+        ],
+        "pixels": 46080,
+        "changedPixelsThreshold": 47,
+        "baselinePngSha256": "add0ad4aa4018ee463621ee713cfde91b781021a973bc69af17aff4ba458ac96",
+        "baselineMs": -29.02,
+        "baselineWhitePixels": 38484,
+        "compositorFrames": [
+          {
+            "ms": 14.1,
+            "changedFromBase": 7009,
+            "changedFromPrevious": 7009,
+            "pngSha256": "509b75bd66378a7f4b0a98611a9a7ecb3adda8ddc6f90d4143bd0b310d705831"
+          },
+          {
+            "ms": 64.09,
+            "changedFromBase": 7447,
+            "changedFromPrevious": 5846,
+            "pngSha256": "0e0136f591f6bc58b19761b0197ee053108900bc4b94d9f1f41a6383b2645610"
+          },
+          {
+            "ms": 97.43,
+            "changedFromBase": 7588,
+            "changedFromPrevious": 4387,
+            "pngSha256": "c2239aaa63dbeca408214ea4a0bc9bcd5b69a3c3a7b932ce13e106ef7f9f1391"
+          },
+          {
+            "ms": 130.76,
+            "changedFromBase": 7587,
+            "changedFromPrevious": 15,
+            "pngSha256": "ebd8d9fd51fe3307890656d44a3ab0f5f2f3ddb4a33d047a98433fc8c6467915"
+          },
+          {
+            "ms": 147.42,
+            "changedFromBase": 7687,
+            "changedFromPrevious": 3212,
+            "pngSha256": "09d33d7e67b307a8f6c847a1e440b8072e7d2033d84afd3202c924d91f80f408"
+          },
+          {
+            "ms": 164.09,
+            "changedFromBase": 7687,
+            "changedFromPrevious": 0,
+            "pngSha256": "ac243774624bdc82b4fce3b67e51399ac2522d16b0ffb1aa86c544d011cb299c"
+          },
+          {
+            "ms": 180.76,
+            "changedFromBase": 7789,
+            "changedFromPrevious": 2426,
+            "pngSha256": "449962325c99f960e17804dd63d025d14bd38e5529da7d26ddcbb925df38df7f"
+          },
+          {
+            "ms": 230.76,
+            "changedFromBase": 7843,
+            "changedFromPrevious": 1807,
+            "pngSha256": "796cfed588159fda1bdccf3222c5c7502f64945d8191b18fb249e330f67372f6"
+          },
+          {
+            "ms": 364.08,
+            "changedFromBase": 7860,
+            "changedFromPrevious": 58,
+            "pngSha256": "9e8018b344ed5c120cf890f0bdf203fa185a051db695bb50be2aa4b7ec57fa2c"
+          }
+        ],
+        "anchorChanges": [
+          {
+            "ms": 14.9,
+            "view": [
+              0.5442934036254883,
+              0,
+              0,
+              0.5442934036254883,
+              -64.1741714477539,
+              16.098974227905273
+            ]
+          },
+          {
+            "ms": 64.9,
+            "view": [
+              0.46381625533103943,
+              0,
+              0,
+              0.46381625533103943,
+              19.24247169494629,
+              72.86111450195312
+            ]
+          },
+          {
+            "ms": 98.3,
+            "view": [
+              0.39523813128471375,
+              0,
+              0,
+              0.39523813128471375,
+              90.32546997070312,
+              121.23063659667969
+            ]
+          },
+          {
+            "ms": 148.3,
+            "view": [
+              0.3367997109889984,
+              0,
+              0,
+              0.3367997109889984,
+              150.89840698242188,
+              162.44842529296875
+            ]
+          },
+          {
+            "ms": 181.6,
+            "view": [
+              0.2870017886161804,
+              0,
+              0,
+              0.2870017886161804,
+              202.51524353027344,
+              197.5718994140625
+            ]
+          },
+          {
+            "ms": 231.6,
+            "view": [
+              0.24456679821014404,
+              0,
+              0,
+              0.24456679821014404,
+              246.5001983642578,
+              227.5021514892578
+            ]
+          },
+          {
+            "ms": 364.9,
+            "view": [
+              0.24456679821014404,
+              0,
+              0,
+              0.24456679821014404,
+              246.50018453394296,
+              227.50214409516047
+            ]
+          }
+        ],
+        "firstChangedImageMs": 14.1,
+        "significantImageChanges": 7,
+        "finalViewAnchorMs": 231.6,
+        "lastInputDoneMs": 201.1,
+        "lastSignificantImageChangeMs": 364.08,
+        "observationEndMs": 6698.2,
+        "maxRafGapMs": 17.2,
+        "longerThan100msRafGaps": 0,
+        "unchangedGenerationAndCount": true
+      }
+    ]
+  }
+}
