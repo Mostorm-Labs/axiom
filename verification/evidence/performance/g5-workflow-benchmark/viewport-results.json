@@ -1,0 +1,3167 @@
+{
+  "suite": "viewport",
+  "revision": "d9ef21e8ae78e1d4bae9932b53410ac9ece7b47e",
+  "browser": "158.0.8127.38",
+  "viewport": [
+    800,
+    500
+  ],
+  "dpr": 2,
+  "machine": "Apple M2, 24 GiB, macOS 27.2.1",
+  "rows": [
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 48.8,
+      "finalSubmittedCameraMs": 299.9,
+      "duringInputChanges": 10,
+      "gestureMs": 283.9,
+      "maxVisualGapDuringDragMs": 48.8,
+      "lastChangeAfterReleaseMs": 181.6,
+      "maxRafGapMs": 58.9,
+      "maxInputAckMs": 68,
+      "sendAckOffsetsMs": [
+        [
+          -10.1,
+          57.9
+        ],
+        [
+          59.9,
+          68.9
+        ],
+        [
+          69.9,
+          84.9
+        ],
+        [
+          85.9,
+          101.9
+        ],
+        [
+          117.9,
+          134.9
+        ],
+        [
+          149.9,
+          166.9
+        ],
+        [
+          180.9,
+          185.9
+        ],
+        [
+          213.9,
+          217.9
+        ],
+        [
+          245.9,
+          250.9
+        ],
+        [
+          277.9,
+          283.9
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        48.8,
+        65.5,
+        82.1,
+        98.8,
+        115.5,
+        148.8,
+        182.1,
+        198.8,
+        232.1,
+        265.5,
+        298.8,
+        465.5
+      ],
+      "fixture": "document-total",
+      "sha256": "f2158c83afca90be2477edc3c99d1dee864841eca1dd291f084bb771d7999e9b",
+      "objects": 10,
+      "points": 1000000,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "document-total-hand-reverseformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.5,
+      "finalSubmittedCameraMs": 316,
+      "duringInputChanges": 10,
+      "gestureMs": 285,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 213.8,
+      "maxRafGapMs": 18.1,
+      "maxInputAckMs": 21,
+      "sendAckOffsetsMs": [
+        [
+          -20,
+          1
+        ],
+        [
+          11,
+          17
+        ],
+        [
+          43,
+          49
+        ],
+        [
+          76,
+          83
+        ],
+        [
+          107,
+          123
+        ],
+        [
+          139,
+          153
+        ],
+        [
+          171,
+          183
+        ],
+        [
+          204,
+          216
+        ],
+        [
+          236,
+          251
+        ],
+        [
+          268,
+          285
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1.7999999523162842,
+        "x": -303.9999694824219,
+        "y": -179.99998474121094
+      },
+      "frameChangeMs": [
+        15.5,
+        48.8,
+        82.2,
+        115.5,
+        148.8,
+        165.5,
+        182.2,
+        215.5,
+        248.8,
+        282.2,
+        298.8,
+        315.5,
+        332.2,
+        348.8,
+        365.5,
+        382.2,
+        398.8,
+        415.5,
+        498.8
+      ],
+      "fixture": "document-total",
+      "sha256": "f2158c83afca90be2477edc3c99d1dee864841eca1dd291f084bb771d7999e9b",
+      "objects": 10,
+      "points": 1000000,
+      "gesture": "pinch-in",
+      "dpr": 2,
+      "sample": "document-total-pinch-informal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.4,
+      "finalSubmittedCameraMs": 316.6,
+      "duringInputChanges": 10,
+      "gestureMs": 283.7,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 198.3,
+      "maxRafGapMs": 17.9,
+      "maxInputAckMs": 20,
+      "sendAckOffsetsMs": [
+        [
+          -19.3,
+          0.7
+        ],
+        [
+          11.7,
+          16.7
+        ],
+        [
+          44.7,
+          49.7
+        ],
+        [
+          76.7,
+          83.7
+        ],
+        [
+          106.7,
+          116.7
+        ],
+        [
+          138.7,
+          150.7
+        ],
+        [
+          172.7,
+          185.7
+        ],
+        [
+          204.7,
+          218.7
+        ],
+        [
+          236.7,
+          250.7
+        ],
+        [
+          268.7,
+          283.7
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        15.4,
+        48.7,
+        82.0,
+        115.3,
+        148.7,
+        182.0,
+        198.7,
+        215.3,
+        248.7,
+        282.0,
+        315.3,
+        332.0,
+        482.0
+      ],
+      "fixture": "document-total",
+      "sha256": "f2158c83afca90be2477edc3c99d1dee864841eca1dd291f084bb771d7999e9b",
+      "objects": 10,
+      "points": 1000000,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "document-total-pinch-outconfirm/1"
+    },
+    {
+      "run": 2,
+      "pixelStatus": "verified",
+      "firstVisualMs": 16.0,
+      "finalSubmittedCameraMs": 316.6,
+      "duringInputChanges": 11,
+      "gestureMs": 284,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 215.3,
+      "maxRafGapMs": 18.1,
+      "maxInputAckMs": 21,
+      "sendAckOffsetsMs": [
+        [
+          -20,
+          1
+        ],
+        [
+          12,
+          17
+        ],
+        [
+          44,
+          51
+        ],
+        [
+          74,
+          84
+        ],
+        [
+          106,
+          117
+        ],
+        [
+          140,
+          152
+        ],
+        [
+          172,
+          186
+        ],
+        [
+          205,
+          219
+        ],
+        [
+          237,
+          252
+        ],
+        [
+          269,
+          284
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        16.0,
+        49.3,
+        82.6,
+        116.0,
+        149.3,
+        182.6,
+        199.3,
+        216.0,
+        249.3,
+        266.0,
+        282.6,
+        299.3,
+        316.0,
+        349.3,
+        382.6,
+        499.3
+      ],
+      "fixture": "document-total",
+      "sha256": "f2158c83afca90be2477edc3c99d1dee864841eca1dd291f084bb771d7999e9b",
+      "objects": 10,
+      "points": 1000000,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "document-total-pinch-outconfirm/2"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 16.5,
+      "finalSubmittedCameraMs": 316.5,
+      "duringInputChanges": 12,
+      "gestureMs": 283.7,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 216.1,
+      "maxRafGapMs": 18.1,
+      "maxInputAckMs": 19,
+      "sendAckOffsetsMs": [
+        [
+          -18.3,
+          0.7
+        ],
+        [
+          13.7,
+          17.7
+        ],
+        [
+          45.7,
+          50.7
+        ],
+        [
+          77.7,
+          84.7
+        ],
+        [
+          109.7,
+          117.7
+        ],
+        [
+          140.7,
+          152.7
+        ],
+        [
+          173.7,
+          187.7
+        ],
+        [
+          204.7,
+          219.7
+        ],
+        [
+          237.7,
+          251.7
+        ],
+        [
+          269.7,
+          283.7
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        16.5,
+        49.8,
+        83.2,
+        116.5,
+        149.8,
+        166.5,
+        183.2,
+        199.8,
+        216.5,
+        233.2,
+        249.8,
+        283.2,
+        299.8,
+        316.5,
+        499.8
+      ],
+      "fixture": "document-total",
+      "sha256": "f2158c83afca90be2477edc3c99d1dee864841eca1dd291f084bb771d7999e9b",
+      "objects": 10,
+      "points": 1000000,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "document-total-pinch-outformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.5,
+      "finalSubmittedCameraMs": 299.2,
+      "duringInputChanges": 9,
+      "gestureMs": 268.4,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 30.4,
+      "maxRafGapMs": 18.4,
+      "maxInputAckMs": 24,
+      "sendAckOffsetsMs": [
+        [
+          -23.6,
+          0.4
+        ],
+        [
+          7.4,
+          18.4
+        ],
+        [
+          40.4,
+          52.4
+        ],
+        [
+          72.4,
+          83.4
+        ],
+        [
+          103.4,
+          116.4
+        ],
+        [
+          136.4,
+          149.4
+        ],
+        [
+          168.4,
+          183.4
+        ],
+        [
+          200.4,
+          216.4
+        ],
+        [
+          232.4,
+          249.4
+        ],
+        [
+          264.4,
+          268.4
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [
+        15.5,
+        48.8,
+        65.5,
+        82.2,
+        115.5,
+        148.8,
+        182.2,
+        215.5,
+        248.8,
+        282.2,
+        298.8
+      ],
+      "fixture": "document-total",
+      "sha256": "f2158c83afca90be2477edc3c99d1dee864841eca1dd291f084bb771d7999e9b",
+      "objects": 10,
+      "points": 1000000,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "document-total-two-finger-panformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 33.1,
+      "finalSubmittedCameraMs": 299.9,
+      "duringInputChanges": 9,
+      "gestureMs": 285.6,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 14.2,
+      "maxRafGapMs": 43.7,
+      "maxInputAckMs": 44,
+      "sendAckOffsetsMs": [
+        [
+          -10.4,
+          33.6
+        ],
+        [
+          35.6,
+          59.6
+        ],
+        [
+          61.6,
+          70.6
+        ],
+        [
+          83.6,
+          103.6
+        ],
+        [
+          116.6,
+          136.6
+        ],
+        [
+          148.6,
+          153.6
+        ],
+        [
+          180.6,
+          186.6
+        ],
+        [
+          212.6,
+          218.6
+        ],
+        [
+          243.6,
+          252.6
+        ],
+        [
+          276.6,
+          285.6
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        33.1,
+        66.4,
+        83.1,
+        116.4,
+        149.8,
+        166.4,
+        199.8,
+        233.1,
+        266.4,
+        299.8
+      ],
+      "fixture": "mixed-1000",
+      "sha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "objects": 1000,
+      "points": null,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "mixed-1000-hand-reverseformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.9,
+      "finalSubmittedCameraMs": 316.1,
+      "duringInputChanges": 8,
+      "gestureMs": 288.6,
+      "maxVisualGapDuringDragMs": 39.4,
+      "lastChangeAfterReleaseMs": 27.3,
+      "maxRafGapMs": 17.8,
+      "maxInputAckMs": 33,
+      "sendAckOffsetsMs": [
+        [
+          -19.4,
+          0.6
+        ],
+        [
+          10.6,
+          19.6
+        ],
+        [
+          43.6,
+          51.6
+        ],
+        [
+          74.6,
+          85.6
+        ],
+        [
+          106.6,
+          118.6
+        ],
+        [
+          138.6,
+          151.6
+        ],
+        [
+          171.6,
+          185.6
+        ],
+        [
+          203.6,
+          227.6
+        ],
+        [
+          235.6,
+          268.6
+        ],
+        [
+          269.6,
+          288.6
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [
+        15.9,
+        49.2,
+        82.6,
+        115.9,
+        149.2,
+        182.6,
+        215.9,
+        249.2,
+        299.2,
+        315.9
+      ],
+      "fixture": "mixed-1000",
+      "sha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "objects": 1000,
+      "points": null,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "mixed-1000-two-finger-panformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 16.1,
+      "finalSubmittedCameraMs": 316.5,
+      "duringInputChanges": 9,
+      "gestureMs": 284.7,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 164.7,
+      "maxRafGapMs": 17.5,
+      "maxInputAckMs": 21,
+      "sendAckOffsetsMs": [
+        [
+          -20.3,
+          0.7
+        ],
+        [
+          11.7,
+          17.7
+        ],
+        [
+          42.7,
+          50.7
+        ],
+        [
+          75.7,
+          84.7
+        ],
+        [
+          106.7,
+          118.7
+        ],
+        [
+          139.7,
+          151.7
+        ],
+        [
+          170.7,
+          184.7
+        ],
+        [
+          203.7,
+          217.7
+        ],
+        [
+          235.7,
+          251.7
+        ],
+        [
+          266.7,
+          284.7
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1.7999999523162842,
+        "x": -303.9999694824219,
+        "y": -179.99998474121094
+      },
+      "frameChangeMs": [
+        16.1,
+        49.5,
+        82.8,
+        116.1,
+        149.4,
+        182.8,
+        216.1,
+        249.4,
+        282.8,
+        316.1,
+        449.4
+      ],
+      "fixture": "mixed-10000",
+      "sha256": "fc74052a25f583862b7e5278cf6c898ca53808d73d3e1e212c564a3c62ddd0d2",
+      "objects": 10000,
+      "points": null,
+      "gesture": "pinch-in",
+      "dpr": 2,
+      "sample": "mixed-10000-pinch-informal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 982.7,
+      "finalSubmittedCameraMs": 972.1,
+      "duringInputChanges": 0,
+      "gestureMs": 287.5,
+      "maxVisualGapDuringDragMs": 287.5,
+      "lastChangeAfterReleaseMs": 695.2,
+      "maxRafGapMs": 17.8,
+      "maxInputAckMs": 20,
+      "sendAckOffsetsMs": [
+        [
+          -19.5,
+          0.5
+        ],
+        [
+          12.5,
+          18.5
+        ],
+        [
+          44.5,
+          52.5
+        ],
+        [
+          76.5,
+          86.5
+        ],
+        [
+          108.5,
+          120.5
+        ],
+        [
+          140.5,
+          153.5
+        ],
+        [
+          172.5,
+          186.5
+        ],
+        [
+          204.5,
+          223.5
+        ],
+        [
+          253.5,
+          271.5
+        ],
+        [
+          273.5,
+          287.5
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        982.7
+      ],
+      "fixture": "mixed-10000",
+      "sha256": "fc74052a25f583862b7e5278cf6c898ca53808d73d3e1e212c564a3c62ddd0d2",
+      "objects": 10000,
+      "points": null,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "mixed-10000-pinch-outformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 48.7,
+      "finalSubmittedCameraMs": 299.6,
+      "duringInputChanges": 10,
+      "gestureMs": 286.4,
+      "maxVisualGapDuringDragMs": 50.0,
+      "lastChangeAfterReleaseMs": 12.3,
+      "maxRafGapMs": 51.5,
+      "maxInputAckMs": 64,
+      "sendAckOffsetsMs": [
+        [
+          -10.6,
+          53.4
+        ],
+        [
+          54.4,
+          70.4
+        ],
+        [
+          71.4,
+          88.4
+        ],
+        [
+          89.4,
+          105.4
+        ],
+        [
+          118.4,
+          137.4
+        ],
+        [
+          150.4,
+          169.4
+        ],
+        [
+          181.4,
+          186.4
+        ],
+        [
+          213.4,
+          220.4
+        ],
+        [
+          245.4,
+          253.4
+        ],
+        [
+          277.4,
+          286.4
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        48.7,
+        98.7,
+        115.3,
+        132.0,
+        148.7,
+        165.3,
+        182.0,
+        198.7,
+        232.0,
+        265.3,
+        298.7
+      ],
+      "fixture": "objects-1000-dense",
+      "sha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "objects": 1000,
+      "points": 0,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "objects-1000-dense-hand-reverseformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 16.1,
+      "finalSubmittedCameraMs": 317.2,
+      "duringInputChanges": 9,
+      "gestureMs": 284.6,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 31.5,
+      "maxRafGapMs": 17.5,
+      "maxInputAckMs": 22,
+      "sendAckOffsetsMs": [
+        [
+          -21.4,
+          0.6
+        ],
+        [
+          9.6,
+          19.6
+        ],
+        [
+          40.6,
+          52.6
+        ],
+        [
+          72.6,
+          85.6
+        ],
+        [
+          105.6,
+          119.6
+        ],
+        [
+          137.6,
+          151.6
+        ],
+        [
+          171.6,
+          184.6
+        ],
+        [
+          203.6,
+          218.6
+        ],
+        [
+          233.6,
+          250.6
+        ],
+        [
+          265.6,
+          284.6
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1.7999999523162842,
+        "x": -303.9999694824219,
+        "y": -179.99998474121094
+      },
+      "frameChangeMs": [
+        16.1,
+        49.4,
+        82.8,
+        116.1,
+        149.4,
+        182.7,
+        216.1,
+        249.4,
+        282.7,
+        316.1
+      ],
+      "fixture": "objects-1000-dense",
+      "sha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "objects": 1000,
+      "points": 0,
+      "gesture": "pinch-in",
+      "dpr": 2,
+      "sample": "objects-1000-dense-pinch-informal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.8,
+      "finalSubmittedCameraMs": 316.7,
+      "duringInputChanges": 10,
+      "gestureMs": 287.4,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 28.4,
+      "maxRafGapMs": 18.2,
+      "maxInputAckMs": 20,
+      "sendAckOffsetsMs": [
+        [
+          -19.6,
+          0.4
+        ],
+        [
+          12.4,
+          21.4
+        ],
+        [
+          43.4,
+          55.4
+        ],
+        [
+          76.4,
+          87.4
+        ],
+        [
+          107.4,
+          120.4
+        ],
+        [
+          140.4,
+          154.4
+        ],
+        [
+          172.4,
+          185.4
+        ],
+        [
+          204.4,
+          220.4
+        ],
+        [
+          236.4,
+          253.4
+        ],
+        [
+          268.4,
+          287.4
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        15.8,
+        49.1,
+        82.4,
+        99.1,
+        115.8,
+        149.1,
+        182.4,
+        215.8,
+        249.1,
+        282.4,
+        315.8
+      ],
+      "fixture": "objects-1000-dense",
+      "sha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "objects": 1000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-1000-dense-pinch-outformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.5,
+      "finalSubmittedCameraMs": 316.6,
+      "duringInputChanges": 11,
+      "gestureMs": 286.8,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 28.7,
+      "maxRafGapMs": 17.6,
+      "maxInputAckMs": 20,
+      "sendAckOffsetsMs": [
+        [
+          -19.2,
+          0.8
+        ],
+        [
+          11.8,
+          20.8
+        ],
+        [
+          44.8,
+          55.8
+        ],
+        [
+          76.8,
+          87.8
+        ],
+        [
+          108.8,
+          119.8
+        ],
+        [
+          139.8,
+          152.8
+        ],
+        [
+          172.8,
+          186.8
+        ],
+        [
+          204.8,
+          219.8
+        ],
+        [
+          236.8,
+          253.8
+        ],
+        [
+          268.8,
+          286.8
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [
+        15.5,
+        48.8,
+        65.5,
+        82.2,
+        98.8,
+        115.5,
+        148.8,
+        182.2,
+        215.5,
+        248.8,
+        282.2,
+        315.5
+      ],
+      "fixture": "objects-1000-dense",
+      "sha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "objects": 1000,
+      "points": 0,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "objects-1000-dense-two-finger-panformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 82.7,
+      "finalSubmittedCameraMs": 7408.8,
+      "duringInputChanges": 2,
+      "gestureMs": 3051.2,
+      "maxVisualGapDuringDragMs": 2833.3,
+      "lastChangeAfterReleaseMs": 0,
+      "maxRafGapMs": 2790.0,
+      "maxInputAckMs": 2795,
+      "sendAckOffsetsMs": [
+        [
+          -9.8,
+          123.2
+        ],
+        [
+          124.2,
+          2919.2
+        ],
+        [
+          2920.2,
+          2935.2
+        ],
+        [
+          2936.2,
+          2952.2
+        ],
+        [
+          2952.2,
+          2968.2
+        ],
+        [
+          2969.2,
+          2984.2
+        ],
+        [
+          2986.2,
+          3001.2
+        ],
+        [
+          3002.2,
+          3018.2
+        ],
+        [
+          3019.2,
+          3035.2
+        ],
+        [
+          3036.2,
+          3051.2
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        82.7,
+        2915.9
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "objects-10000-dense-hand-reverseconfirm/1"
+    },
+    {
+      "run": 2,
+      "pixelStatus": "verified",
+      "firstVisualMs": 65.6,
+      "finalSubmittedCameraMs": 6994.9,
+      "duringInputChanges": 2,
+      "gestureMs": 2850.6,
+      "maxVisualGapDuringDragMs": 2666.6,
+      "lastChangeAfterReleaseMs": 0,
+      "maxRafGapMs": 2608.5,
+      "maxInputAckMs": 2639,
+      "sendAckOffsetsMs": [
+        [
+          -11.4,
+          83.6
+        ],
+        [
+          85.6,
+          2724.6
+        ],
+        [
+          2725.6,
+          2733.6
+        ],
+        [
+          2734.6,
+          2750.6
+        ],
+        [
+          2751.6,
+          2766.6
+        ],
+        [
+          2768.6,
+          2784.6
+        ],
+        [
+          2785.6,
+          2800.6
+        ],
+        [
+          2801.6,
+          2817.6
+        ],
+        [
+          2818.6,
+          2833.6
+        ],
+        [
+          2834.6,
+          2850.6
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        65.6,
+        2732.2
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "objects-10000-dense-hand-reverseconfirm/2"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 66.2,
+      "finalSubmittedCameraMs": 7185.4,
+      "duringInputChanges": 2,
+      "gestureMs": 2917.3,
+      "maxVisualGapDuringDragMs": 2699.9,
+      "lastChangeAfterReleaseMs": 0,
+      "maxRafGapMs": 2646.1,
+      "maxInputAckMs": 2664,
+      "sendAckOffsetsMs": [
+        [
+          -10.7,
+          120.3
+        ],
+        [
+          121.3,
+          2785.3
+        ],
+        [
+          2786.3,
+          2801.3
+        ],
+        [
+          2802.3,
+          2817.3
+        ],
+        [
+          2818.3,
+          2834.3
+        ],
+        [
+          2835.3,
+          2850.3
+        ],
+        [
+          2852.3,
+          2867.3
+        ],
+        [
+          2868.3,
+          2884.3
+        ],
+        [
+          2886.3,
+          2901.3
+        ],
+        [
+          2902.3,
+          2917.3
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        66.2,
+        2766.1
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "objects-10000-dense-hand-reverseformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "camera-only",
+      "firstVisualMs": null,
+      "finalSubmittedCameraMs": 7485.5,
+      "duringInputChanges": null,
+      "gestureMs": 3200.2,
+      "maxVisualGapDuringDragMs": null,
+      "lastChangeAfterReleaseMs": null,
+      "maxRafGapMs": 2678.2,
+      "maxInputAckMs": 2731,
+      "sendAckOffsetsMs": [
+        [
+          -10.8,
+          32.2
+        ],
+        [
+          33.2,
+          308.2
+        ],
+        [
+          310.2,
+          318.2
+        ],
+        [
+          319.2,
+          386.2
+        ],
+        [
+          388.2,
+          3119.2
+        ],
+        [
+          3120.2,
+          3134.2
+        ],
+        [
+          3135.2,
+          3150.2
+        ],
+        [
+          3151.2,
+          3167.2
+        ],
+        [
+          3168.2,
+          3184.2
+        ],
+        [
+          3185.2,
+          3200.2
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "objects-10000-dense-hand-reversenocapture/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 32.3,
+      "finalSubmittedCameraMs": 365.6,
+      "duringInputChanges": 8,
+      "gestureMs": 333,
+      "maxVisualGapDuringDragMs": 66.7,
+      "lastChangeAfterReleaseMs": 32.6,
+      "maxRafGapMs": 26.4,
+      "maxInputAckMs": 49,
+      "sendAckOffsetsMs": [
+        [
+          -32,
+          0
+        ],
+        [
+          1,
+          50
+        ],
+        [
+          52,
+          95
+        ],
+        [
+          96,
+          137
+        ],
+        [
+          138,
+          174
+        ],
+        [
+          176,
+          214
+        ],
+        [
+          215,
+          248
+        ],
+        [
+          249,
+          279
+        ],
+        [
+          280,
+          306
+        ],
+        [
+          307,
+          333
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1.7999999523162842,
+        "x": -303.9999694824219,
+        "y": -179.99998474121094
+      },
+      "frameChangeMs": [
+        32.3,
+        98.9,
+        148.9,
+        182.3,
+        215.6,
+        248.9,
+        282.3,
+        315.6,
+        348.9,
+        365.6
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-in",
+      "dpr": 2,
+      "sample": "objects-10000-dense-pinch-informal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 3582.4,
+      "finalSubmittedCameraMs": 3568.0,
+      "duringInputChanges": 0,
+      "gestureMs": 561.3,
+      "maxVisualGapDuringDragMs": 561.3,
+      "lastChangeAfterReleaseMs": 3021.1,
+      "maxRafGapMs": 33.3,
+      "maxInputAckMs": 71,
+      "sendAckOffsetsMs": [
+        [
+          -23.7,
+          1.3
+        ],
+        [
+          9.3,
+          65.3
+        ],
+        [
+          66.3,
+          137.3
+        ],
+        [
+          139.3,
+          195.3
+        ],
+        [
+          196.3,
+          257.3
+        ],
+        [
+          259.3,
+          319.3
+        ],
+        [
+          320.3,
+          383.3
+        ],
+        [
+          384.3,
+          442.3
+        ],
+        [
+          443.3,
+          502.3
+        ],
+        [
+          504.3,
+          561.3
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        3582.4
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-dense-pinch-outconfirm/1"
+    },
+    {
+      "run": 2,
+      "pixelStatus": "inconclusive",
+      "firstVisualMs": null,
+      "finalSubmittedCameraMs": 3339.5,
+      "duringInputChanges": 0,
+      "gestureMs": 521.4,
+      "maxVisualGapDuringDragMs": null,
+      "lastChangeAfterReleaseMs": null,
+      "maxRafGapMs": 31,
+      "maxInputAckMs": 60,
+      "sendAckOffsetsMs": [
+        [
+          -20.6,
+          0.4
+        ],
+        [
+          11.4,
+          61.4
+        ],
+        [
+          62.4,
+          117.4
+        ],
+        [
+          119.4,
+          174.4
+        ],
+        [
+          175.4,
+          231.4
+        ],
+        [
+          232.4,
+          287.4
+        ],
+        [
+          287.4,
+          343.4
+        ],
+        [
+          344.4,
+          400.4
+        ],
+        [
+          401.4,
+          460.4
+        ],
+        [
+          461.4,
+          521.4
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-dense-pinch-outconfirm/2"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "inconclusive",
+      "firstVisualMs": null,
+      "finalSubmittedCameraMs": 3393.4,
+      "duringInputChanges": 0,
+      "gestureMs": 554.1,
+      "maxVisualGapDuringDragMs": null,
+      "lastChangeAfterReleaseMs": null,
+      "maxRafGapMs": 31.6,
+      "maxInputAckMs": 62,
+      "sendAckOffsetsMs": [
+        [
+          -21.9,
+          1.1
+        ],
+        [
+          9.1,
+          61.1
+        ],
+        [
+          62.1,
+          124.1
+        ],
+        [
+          125.1,
+          186.1
+        ],
+        [
+          187.1,
+          247.1
+        ],
+        [
+          249.1,
+          308.1
+        ],
+        [
+          310.1,
+          370.1
+        ],
+        [
+          371.1,
+          431.1
+        ],
+        [
+          432.1,
+          493.1
+        ],
+        [
+          493.1,
+          554.1
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-dense-pinch-outformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "camera-only",
+      "firstVisualMs": null,
+      "finalSubmittedCameraMs": 3468.9,
+      "duringInputChanges": null,
+      "gestureMs": 727.2,
+      "maxVisualGapDuringDragMs": null,
+      "lastChangeAfterReleaseMs": null,
+      "maxRafGapMs": 287.4,
+      "maxInputAckMs": 278,
+      "sendAckOffsetsMs": [
+        [
+          -19.8,
+          1.2
+        ],
+        [
+          11.2,
+          289.2
+        ],
+        [
+          290.2,
+          345.2
+        ],
+        [
+          347.2,
+          407.2
+        ],
+        [
+          408.2,
+          463.2
+        ],
+        [
+          464.2,
+          516.2
+        ],
+        [
+          517.2,
+          569.2
+        ],
+        [
+          570.2,
+          623.2
+        ],
+        [
+          624.2,
+          676.2
+        ],
+        [
+          677.2,
+          727.2
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-dense-pinch-outnocapture/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 3216.5,
+      "finalSubmittedCameraMs": 3207.5,
+      "duringInputChanges": 0,
+      "gestureMs": 505.6,
+      "maxVisualGapDuringDragMs": 505.6,
+      "lastChangeAfterReleaseMs": 2710.9,
+      "maxRafGapMs": 29.2,
+      "maxInputAckMs": 56,
+      "sendAckOffsetsMs": [
+        [
+          -19.4,
+          0.6
+        ],
+        [
+          12.6,
+          57.6
+        ],
+        [
+          58.6,
+          111.6
+        ],
+        [
+          112.6,
+          167.6
+        ],
+        [
+          168.6,
+          224.6
+        ],
+        [
+          225.6,
+          280.6
+        ],
+        [
+          281.6,
+          337.6
+        ],
+        [
+          338.6,
+          393.6
+        ],
+        [
+          394.6,
+          449.6
+        ],
+        [
+          450.6,
+          505.6
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        3216.5
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-dense-pinch-outrecovery/1"
+    },
+    {
+      "run": 2,
+      "pixelStatus": "verified",
+      "firstVisualMs": 3398.7,
+      "finalSubmittedCameraMs": 3389.4,
+      "duringInputChanges": 0,
+      "gestureMs": 496.7,
+      "maxVisualGapDuringDragMs": 496.7,
+      "lastChangeAfterReleaseMs": 2902.0,
+      "maxRafGapMs": 29.3,
+      "maxInputAckMs": 55,
+      "sendAckOffsetsMs": [
+        [
+          -32.3,
+          -0.3
+        ],
+        [
+          1.7,
+          55.7
+        ],
+        [
+          56.7,
+          110.7
+        ],
+        [
+          111.7,
+          165.7
+        ],
+        [
+          166.7,
+          221.7
+        ],
+        [
+          223.7,
+          277.7
+        ],
+        [
+          278.7,
+          332.7
+        ],
+        [
+          333.7,
+          388.7
+        ],
+        [
+          389.7,
+          444.7
+        ],
+        [
+          446.7,
+          496.7
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        3398.7
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-dense-pinch-outrecovery/2"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "inconclusive",
+      "firstVisualMs": null,
+      "finalSubmittedCameraMs": 3404.3,
+      "duringInputChanges": 0,
+      "gestureMs": 536.4,
+      "maxVisualGapDuringDragMs": null,
+      "lastChangeAfterReleaseMs": null,
+      "maxRafGapMs": 30.9,
+      "maxInputAckMs": 60,
+      "sendAckOffsetsMs": [
+        [
+          -19.6,
+          0.4
+        ],
+        [
+          11.4,
+          61.4
+        ],
+        [
+          63.4,
+          121.4
+        ],
+        [
+          122.4,
+          180.4
+        ],
+        [
+          181.4,
+          241.4
+        ],
+        [
+          242.4,
+          300.4
+        ],
+        [
+          301.4,
+          359.4
+        ],
+        [
+          360.4,
+          417.4
+        ],
+        [
+          419.4,
+          477.4
+        ],
+        [
+          478.4,
+          536.4
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "objects-10000-dense-two-finger-panformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "camera-only",
+      "firstVisualMs": null,
+      "finalSubmittedCameraMs": 3297.6,
+      "duringInputChanges": null,
+      "gestureMs": 489.5,
+      "maxVisualGapDuringDragMs": null,
+      "lastChangeAfterReleaseMs": null,
+      "maxRafGapMs": 268.2,
+      "maxInputAckMs": 286,
+      "sendAckOffsetsMs": [
+        [
+          -283.5,
+          2.5
+        ],
+        [
+          3.5,
+          61.5
+        ],
+        [
+          62.5,
+          118.5
+        ],
+        [
+          120.5,
+          171.5
+        ],
+        [
+          172.5,
+          223.5
+        ],
+        [
+          224.5,
+          275.5
+        ],
+        [
+          276.5,
+          328.5
+        ],
+        [
+          329.5,
+          381.5
+        ],
+        [
+          382.5,
+          432.5
+        ],
+        [
+          433.5,
+          489.5
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "objects-10000-dense-two-finger-pannocapture/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 3282.0,
+      "finalSubmittedCameraMs": 3276.1,
+      "duringInputChanges": 0,
+      "gestureMs": 497.6,
+      "maxVisualGapDuringDragMs": 497.6,
+      "lastChangeAfterReleaseMs": 2784.4,
+      "maxRafGapMs": 29.4,
+      "maxInputAckMs": 55,
+      "sendAckOffsetsMs": [
+        [
+          -32.4,
+          0.6
+        ],
+        [
+          1.6,
+          56.6
+        ],
+        [
+          58.6,
+          111.6
+        ],
+        [
+          112.6,
+          166.6
+        ],
+        [
+          167.6,
+          221.6
+        ],
+        [
+          222.6,
+          275.6
+        ],
+        [
+          277.6,
+          330.6
+        ],
+        [
+          332.6,
+          387.6
+        ],
+        [
+          388.6,
+          442.6
+        ],
+        [
+          443.6,
+          497.6
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [
+        3282.0
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "objects-10000-dense-two-finger-panrecovery/1"
+    },
+    {
+      "run": 2,
+      "pixelStatus": "verified",
+      "firstVisualMs": 3265.5,
+      "finalSubmittedCameraMs": 3252.8,
+      "duringInputChanges": 0,
+      "gestureMs": 497.2,
+      "maxVisualGapDuringDragMs": 497.2,
+      "lastChangeAfterReleaseMs": 2768.3,
+      "maxRafGapMs": 30.0,
+      "maxInputAckMs": 57,
+      "sendAckOffsetsMs": [
+        [
+          -34.8,
+          0.2
+        ],
+        [
+          1.2,
+          58.2
+        ],
+        [
+          59.2,
+          113.2
+        ],
+        [
+          114.2,
+          167.2
+        ],
+        [
+          168.2,
+          221.2
+        ],
+        [
+          222.2,
+          275.2
+        ],
+        [
+          276.2,
+          330.2
+        ],
+        [
+          332.2,
+          387.2
+        ],
+        [
+          388.2,
+          442.2
+        ],
+        [
+          443.2,
+          497.2
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [
+        3265.5
+      ],
+      "fixture": "objects-10000-dense",
+      "sha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "objects-10000-dense-two-finger-panrecovery/2"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 48.9,
+      "finalSubmittedCameraMs": 299.3,
+      "duringInputChanges": 11,
+      "gestureMs": 284.9,
+      "maxVisualGapDuringDragMs": 48.9,
+      "lastChangeAfterReleaseMs": 14.0,
+      "maxRafGapMs": 53.8,
+      "maxInputAckMs": 56,
+      "sendAckOffsetsMs": [
+        [
+          -10.1,
+          45.9
+        ],
+        [
+          47.9,
+          51.9
+        ],
+        [
+          53.9,
+          69.9
+        ],
+        [
+          84.9,
+          101.9
+        ],
+        [
+          118.9,
+          135.9
+        ],
+        [
+          149.9,
+          167.9
+        ],
+        [
+          182.9,
+          201.9
+        ],
+        [
+          213.9,
+          217.9
+        ],
+        [
+          245.9,
+          251.9
+        ],
+        [
+          276.9,
+          284.9
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        48.9,
+        65.5,
+        82.2,
+        98.9,
+        115.5,
+        132.2,
+        148.9,
+        182.2,
+        215.5,
+        232.2,
+        265.5,
+        298.9
+      ],
+      "fixture": "objects-10000-sparse",
+      "sha256": "e621643fb76a44d21b6ce73649e7210c711496297284b7c07f38b6d7c1145d3e",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "objects-10000-sparse-hand-reverseformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.5,
+      "finalSubmittedCameraMs": 316.6,
+      "duringInputChanges": 9,
+      "gestureMs": 283.6,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 148.6,
+      "maxRafGapMs": 18.1,
+      "maxInputAckMs": 21,
+      "sendAckOffsetsMs": [
+        [
+          -20.4,
+          0.6
+        ],
+        [
+          10.6,
+          17.6
+        ],
+        [
+          43.6,
+          50.6
+        ],
+        [
+          75.6,
+          83.6
+        ],
+        [
+          106.6,
+          117.6
+        ],
+        [
+          138.6,
+          151.6
+        ],
+        [
+          171.6,
+          184.6
+        ],
+        [
+          203.6,
+          217.6
+        ],
+        [
+          235.6,
+          250.6
+        ],
+        [
+          267.6,
+          283.6
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1.7999999523162842,
+        "x": -303.9999694824219,
+        "y": -179.99998474121094
+      },
+      "frameChangeMs": [
+        15.5,
+        48.8,
+        82.2,
+        115.5,
+        148.8,
+        182.2,
+        215.5,
+        248.8,
+        282.2,
+        315.5,
+        432.2
+      ],
+      "fixture": "objects-10000-sparse",
+      "sha256": "e621643fb76a44d21b6ce73649e7210c711496297284b7c07f38b6d7c1145d3e",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-in",
+      "dpr": 2,
+      "sample": "objects-10000-sparse-pinch-informal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 432.6,
+      "finalSubmittedCameraMs": 425.5,
+      "duringInputChanges": 0,
+      "gestureMs": 269.3,
+      "maxVisualGapDuringDragMs": 269.3,
+      "lastChangeAfterReleaseMs": 163.3,
+      "maxRafGapMs": 17.7,
+      "maxInputAckMs": 26,
+      "sendAckOffsetsMs": [
+        [
+          -24.7,
+          1.3
+        ],
+        [
+          5.3,
+          18.3
+        ],
+        [
+          38.3,
+          52.3
+        ],
+        [
+          71.3,
+          86.3
+        ],
+        [
+          103.3,
+          119.3
+        ],
+        [
+          135.3,
+          152.3
+        ],
+        [
+          167.3,
+          186.3
+        ],
+        [
+          199.3,
+          219.3
+        ],
+        [
+          231.3,
+          236.3
+        ],
+        [
+          263.3,
+          269.3
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        432.6
+      ],
+      "fixture": "objects-10000-sparse",
+      "sha256": "e621643fb76a44d21b6ce73649e7210c711496297284b7c07f38b6d7c1145d3e",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-sparse-pinch-outconfirm/1"
+    },
+    {
+      "run": 2,
+      "pixelStatus": "verified",
+      "firstVisualMs": 432.9,
+      "finalSubmittedCameraMs": 425.5,
+      "duringInputChanges": 0,
+      "gestureMs": 268.9,
+      "maxVisualGapDuringDragMs": 268.9,
+      "lastChangeAfterReleaseMs": 164.0,
+      "maxRafGapMs": 17.8,
+      "maxInputAckMs": 27,
+      "sendAckOffsetsMs": [
+        [
+          -26.1,
+          0.9
+        ],
+        [
+          5.9,
+          17.9
+        ],
+        [
+          37.9,
+          50.9
+        ],
+        [
+          69.9,
+          84.9
+        ],
+        [
+          101.9,
+          117.9
+        ],
+        [
+          133.9,
+          151.9
+        ],
+        [
+          165.9,
+          168.9
+        ],
+        [
+          197.9,
+          201.9
+        ],
+        [
+          229.9,
+          234.9
+        ],
+        [
+          261.9,
+          268.9
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        432.9
+      ],
+      "fixture": "objects-10000-sparse",
+      "sha256": "e621643fb76a44d21b6ce73649e7210c711496297284b7c07f38b6d7c1145d3e",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-sparse-pinch-outconfirm/2"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 465.6,
+      "finalSubmittedCameraMs": 452.5,
+      "duringInputChanges": 0,
+      "gestureMs": 287.5,
+      "maxVisualGapDuringDragMs": 287.5,
+      "lastChangeAfterReleaseMs": 178.1,
+      "maxRafGapMs": 17.5,
+      "maxInputAckMs": 19,
+      "sendAckOffsetsMs": [
+        [
+          -18.5,
+          0.5
+        ],
+        [
+          12.5,
+          18.5
+        ],
+        [
+          44.5,
+          51.5
+        ],
+        [
+          76.5,
+          85.5
+        ],
+        [
+          108.5,
+          119.5
+        ],
+        [
+          140.5,
+          153.5
+        ],
+        [
+          171.5,
+          186.5
+        ],
+        [
+          205.5,
+          220.5
+        ],
+        [
+          236.5,
+          253.5
+        ],
+        [
+          268.5,
+          287.5
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        465.6
+      ],
+      "fixture": "objects-10000-sparse",
+      "sha256": "e621643fb76a44d21b6ce73649e7210c711496297284b7c07f38b6d7c1145d3e",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "objects-10000-sparse-pinch-outformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.7,
+      "finalSubmittedCameraMs": 366.6,
+      "duringInputChanges": 8,
+      "gestureMs": 336.7,
+      "maxVisualGapDuringDragMs": 133.3,
+      "lastChangeAfterReleaseMs": 145.7,
+      "maxRafGapMs": 53.3,
+      "maxInputAckMs": 100,
+      "sendAckOffsetsMs": [
+        [
+          -21.3,
+          1.7
+        ],
+        [
+          8.7,
+          20.7
+        ],
+        [
+          41.7,
+          53.7
+        ],
+        [
+          77.7,
+          112.7
+        ],
+        [
+          113.7,
+          173.7
+        ],
+        [
+          175.7,
+          275.7
+        ],
+        [
+          276.7,
+          285.7
+        ],
+        [
+          287.7,
+          302.7
+        ],
+        [
+          303.7,
+          319.7
+        ],
+        [
+          320.7,
+          336.7
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [
+        15.7,
+        49.0,
+        82.4,
+        132.4,
+        265.7,
+        299.0,
+        315.7,
+        332.4,
+        349.0,
+        365.7,
+        482.4
+      ],
+      "fixture": "objects-10000-sparse",
+      "sha256": "e621643fb76a44d21b6ce73649e7210c711496297284b7c07f38b6d7c1145d3e",
+      "objects": 10000,
+      "points": 0,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "objects-10000-sparse-two-finger-panformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 49.3,
+      "finalSubmittedCameraMs": 300.4,
+      "duringInputChanges": 10,
+      "gestureMs": 284.1,
+      "maxVisualGapDuringDragMs": 49.3,
+      "lastChangeAfterReleaseMs": 15.2,
+      "maxRafGapMs": 50.9,
+      "maxInputAckMs": 48,
+      "sendAckOffsetsMs": [
+        [
+          -8.9,
+          39.1
+        ],
+        [
+          41.1,
+          51.1
+        ],
+        [
+          54.1,
+          69.1
+        ],
+        [
+          86.1,
+          102.1
+        ],
+        [
+          119.1,
+          134.1
+        ],
+        [
+          151.1,
+          168.1
+        ],
+        [
+          183.1,
+          204.1
+        ],
+        [
+          215.1,
+          218.1
+        ],
+        [
+          247.1,
+          251.1
+        ],
+        [
+          278.1,
+          284.1
+        ]
+      ],
+      "deliveredPointerMoves": 10,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 81.60000610351562,
+        "y": 27.199996948242188
+      },
+      "frameChangeMs": [
+        49.3,
+        66.0,
+        82.7,
+        99.3,
+        116.0,
+        149.3,
+        182.7,
+        216.0,
+        232.7,
+        266.0,
+        299.3
+      ],
+      "fixture": "points-100000-sparse",
+      "sha256": "7301a5ca65f1661494dbc3036c1cf308f6d1dcd6e260d69e3593b428dc32d5ce",
+      "objects": 1,
+      "points": 100000,
+      "gesture": "hand-reverse",
+      "dpr": 2,
+      "sample": "points-100000-sparse-hand-reverseformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.4,
+      "finalSubmittedCameraMs": 315.9,
+      "duringInputChanges": 9,
+      "gestureMs": 285.1,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 97.0,
+      "maxRafGapMs": 18.4,
+      "maxInputAckMs": 19,
+      "sendAckOffsetsMs": [
+        [
+          -17.9,
+          1.1
+        ],
+        [
+          13.1,
+          17.1
+        ],
+        [
+          45.1,
+          49.1
+        ],
+        [
+          77.1,
+          83.1
+        ],
+        [
+          110.1,
+          117.1
+        ],
+        [
+          141.1,
+          149.1
+        ],
+        [
+          172.1,
+          184.1
+        ],
+        [
+          206.1,
+          217.1
+        ],
+        [
+          238.1,
+          251.1
+        ],
+        [
+          270.1,
+          285.1
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1.7999999523162842,
+        "x": -303.9999694824219,
+        "y": -179.99998474121094
+      },
+      "frameChangeMs": [
+        15.4,
+        48.8,
+        82.1,
+        115.4,
+        148.8,
+        182.1,
+        215.5,
+        248.8,
+        282.1,
+        315.5,
+        382.1
+      ],
+      "fixture": "points-100000-sparse",
+      "sha256": "7301a5ca65f1661494dbc3036c1cf308f6d1dcd6e260d69e3593b428dc32d5ce",
+      "objects": 1,
+      "points": 100000,
+      "gesture": "pinch-in",
+      "dpr": 2,
+      "sample": "points-100000-sparse-pinch-informal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 15.8,
+      "finalSubmittedCameraMs": 316.9,
+      "duringInputChanges": 9,
+      "gestureMs": 283.3,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 32.5,
+      "maxRafGapMs": 17.9,
+      "maxInputAckMs": 23,
+      "sendAckOffsetsMs": [
+        [
+          -22.7,
+          0.3
+        ],
+        [
+          9.3,
+          17.3
+        ],
+        [
+          41.3,
+          50.3
+        ],
+        [
+          73.3,
+          84.3
+        ],
+        [
+          105.3,
+          118.3
+        ],
+        [
+          137.3,
+          149.3
+        ],
+        [
+          170.3,
+          183.3
+        ],
+        [
+          201.3,
+          219.3
+        ],
+        [
+          234.3,
+          250.3
+        ],
+        [
+          265.3,
+          283.3
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 0.5,
+        "x": 190,
+        "y": 112.5
+      },
+      "frameChangeMs": [
+        15.8,
+        49.2,
+        82.5,
+        115.8,
+        149.2,
+        182.5,
+        215.8,
+        249.2,
+        282.5,
+        315.8
+      ],
+      "fixture": "points-100000-sparse",
+      "sha256": "7301a5ca65f1661494dbc3036c1cf308f6d1dcd6e260d69e3593b428dc32d5ce",
+      "objects": 1,
+      "points": 100000,
+      "gesture": "pinch-out",
+      "dpr": 2,
+      "sample": "points-100000-sparse-pinch-outformal/1"
+    },
+    {
+      "run": 1,
+      "pixelStatus": "verified",
+      "firstVisualMs": 16.2,
+      "finalSubmittedCameraMs": 316.6,
+      "duringInputChanges": 9,
+      "gestureMs": 283.8,
+      "maxVisualGapDuringDragMs": 33.3,
+      "lastChangeAfterReleaseMs": 32.4,
+      "maxRafGapMs": 17.7,
+      "maxInputAckMs": 19,
+      "sendAckOffsetsMs": [
+        [
+          -18.2,
+          0.8
+        ],
+        [
+          14.8,
+          18.8
+        ],
+        [
+          44.8,
+          49.8
+        ],
+        [
+          77.8,
+          82.8
+        ],
+        [
+          109.8,
+          116.8
+        ],
+        [
+          141.8,
+          149.8
+        ],
+        [
+          173.8,
+          182.8
+        ],
+        [
+          204.8,
+          216.8
+        ],
+        [
+          237.8,
+          249.8
+        ],
+        [
+          269.8,
+          283.8
+        ]
+      ],
+      "deliveredPointerMoves": 20,
+      "cameraBefore": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "cameraAfter": {
+        "scale": 1,
+        "x": 90,
+        "y": 50
+      },
+      "frameChangeMs": [
+        16.2,
+        49.5,
+        82.9,
+        116.2,
+        149.5,
+        182.9,
+        216.2,
+        249.5,
+        282.9,
+        316.2
+      ],
+      "fixture": "points-100000-sparse",
+      "sha256": "7301a5ca65f1661494dbc3036c1cf308f6d1dcd6e260d69e3593b428dc32d5ce",
+      "objects": 1,
+      "points": 100000,
+      "gesture": "two-finger-pan",
+      "dpr": 2,
+      "sample": "points-100000-sparse-two-finger-panformal/1"
+    }
+  ],
+  "excludedCaptures": [
+    {
+      "case": "mixed-1000-pinch-informal/1",
+      "reason": "superseded mixed fixture",
+      "sha256": "6340ebda47054e0cbba30433b060ebe8e307f4f2360a89ab7fbc8b47f9fc4867"
+    },
+    {
+      "case": "mixed-1000-pinch-outformal/1",
+      "reason": "superseded mixed fixture",
+      "sha256": "6340ebda47054e0cbba30433b060ebe8e307f4f2360a89ab7fbc8b47f9fc4867"
+    }
+  ]
+}
