@@ -119,6 +119,16 @@ The relevant buttons are enabled when the host provides the capability.
 Windows keeps the primary and selection controls in fixed bands around its
 native canvas window. The shared menus open in RN Windows dialogs.
 
+## Running the Android Demo on S65
+
+Use the shared Demo entry and the application's existing Android package ID.
+The [Android Demo host setup](../../verification/sdk_rn_xbh_demo/README.md)
+adds the optional firmware module from `demo/android/java`. On the qualified
+S65 firmware, select the round brush and open 参数 → 朗国跟笔预览. The
+setting starts off each time the Demo opens. A translucent blue line mirrors
+the live stroke in a texture inside the canvas and clears on lift or cancel.
+The shared Runtime owns the amber EGL preview and the committed stroke.
+
 ## Running the iPad Demo
 
 Use an external React Native 0.83.10 iOS consumer with a UIKit scene and matching

@@ -1805,8 +1805,8 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
     style.red = 1.0F;
     style.green = 0.62F;
     style.blue = 0.04F;
-    style.alpha = 0.92F;
-    style.opacityMultiplier = 0.92F;
+    style.alpha = 0.55F;
+    style.opacityMultiplier = style.alpha;
     style.overrideColor = true;
     style.overrideOpacity = true;
     // Keep the product's amber handoff cue for compact and legacy brushes.

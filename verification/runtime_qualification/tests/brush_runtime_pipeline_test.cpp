@@ -2,6 +2,7 @@
 #include "ink_playground_history_test_access.hpp"
 
 #include <cassert>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -115,10 +116,14 @@ void creation_pointer_up_keeps_preview_until_canonical_frame() {
 void brush_preview_uses_distinct_amber_tint() {
   Host host;
   assert(host.bindSurface(256U, 256U));
+  host.setPlatformPresentationDeferred(true);
   assert(host.beginBrushSession(1703U, 1U));
   assert(host.appendBrushSample(1703U, 32.0, 96.0, 0.5, 1U));
   assert(host.appendBrushSample(1703U, 160.0, 96.0, 0.5, 2U));
-  assert(host.presentBrushPreview());
+  canvas::ink_playground::PreviewPresentationCapture capture;
+  assert(host.capturePreviewPresentation(capture));
+  assert(capture.style.overrideOpacity && capture.style.opacityMultiplier == 0.55F);
+  assert(host.renderPreviewPresentation(capture));
   std::vector<std::uint8_t> preview(256U * 256U * 4U);
   assert(host.previewSurfaceProvider()->readbackRgba(preview).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
@@ -867,7 +872,11 @@ void partialEraserUndoRedoRestoresMaskSemantics() {
   assert(redone == erased);
 }
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--preview-tint") {
+    brush_preview_uses_distinct_amber_tint();
+    return 0;
+  }
   partial_erase_reveals_shape_without_mutating_it();
   ink_remains_visible_after_shape_brought_to_front();
   brush_commit_renders_above_created_shape();

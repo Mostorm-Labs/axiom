@@ -28,5 +28,9 @@ android {
  externalNativeBuild { cmake { path 'CMakeLists.txt' } }
  sourceSets { main { jniLibs.srcDirs = ["${nativeSdk}/lib"]; assets.srcDirs = ['../native/assets'] } }
 }
-react { jsRootDir = file('../src/specs'); libraryName = 'AxiomNativeSpec'; codegenJavaPackageName = 'dev.mostorm.axiom' }
+react {
+    jsRootDir = file('../src/specs')
+    libraryName = 'AxiomNativeSpec'
+    codegenJavaPackageName = 'dev.mostorm.axiom'
+}
 dependencies { implementation 'com.facebook.react:react-android' }

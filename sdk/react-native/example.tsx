@@ -1,7 +1,9 @@
 import React, {useEffect, useRef, useState, type ReactNode} from 'react';
 import {
+  findNodeHandle,
   KeyboardAvoidingView,
   Modal,
+  NativeModules,
   Platform,
   Pressable,
   SafeAreaView,
@@ -151,6 +153,19 @@ const defaultFiles: DemoFileHost = {
   } : undefined,
   shareImage: nativeFiles ? (filename, bytes) => nativeFiles.shareImage(filename, encodeImageBytes(bytes)) : undefined,
 };
+
+interface S65PreviewHost {
+  available: boolean;
+  configure(canvasTag: number, enabled: boolean, width: number, argb: number): void;
+}
+
+const s65PreviewHost = Platform.OS === 'android'
+  ? NativeModules.AxiomXbhInkPreview as S65PreviewHost | undefined
+  : undefined;
+const s65Preview = s65PreviewHost?.available && typeof s65PreviewHost.configure === 'function'
+  ? s65PreviewHost
+  : undefined;
+const s65PreviewBlue = 0x7a0866ff;
 
 const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -765,6 +780,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
   const [dockMenu, setDockMenu] = useState<DockMenu>();
   const [state, setState] = useState<RuntimeState>();
   const [viewMounted, setViewMounted] = useState(true);
+  const [s65PreviewEnabled, setS65PreviewEnabled] = useState(false);
+  const canvasRef = useRef<React.ComponentRef<typeof AxiomCanvasView>>(null);
   const [importing, setImporting] = useState(false);
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
   const [brush, setBrush] = useState<BrushConfig | null>(null);
@@ -1109,6 +1126,17 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
     if (cut) await controller.cutSelection(copied.stamp);
   }, true);
   const objectsSelected = Boolean(selection?.count);
+  const roundInkPreview = ready && ink && brush?.family === brushFamilies.round &&
+    brush.opacity > 0 && brush.color[3] > 0 && !dockMenu && !activeShapeMenu &&
+    !textSession && !crop && !background && !exporting && !importing;
+  // Leave the sides of the amber outline visible beneath the preview.
+  const roundInkWidth = roundInkPreview ? brush.size * (state?.camera.scale ?? 1) * 0.66 : 0;
+  useEffect(() => {
+    if (!s65Preview) return;
+    const canvasTag = viewMounted ? findNodeHandle(canvasRef.current) ?? 0 : 0;
+    s65Preview.configure(canvasTag, s65PreviewEnabled, roundInkWidth, s65PreviewBlue);
+  }, [viewMounted, s65PreviewEnabled, roundInkWidth]);
+  useEffect(() => () => s65Preview?.configure(0, false, 0, 0), []);
   const footerVisible = ready && !textSession && !crop && !activeContacts &&
     (objectsSelected || Boolean(clipboard || selection?.groupScope));
   const objectSize = can('size') && selection?.count === 1 && floatingKind !== 'image' && (
@@ -1230,6 +1258,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
           <Text style={styles.contextTitle}>{contextTitle}</Text>
           {ink && brush ? (
             <View style={styles.wrappingGroup}>
+              {s65Preview && brush.family === brushFamilies.round && (
+                <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} disabled={!ready}
+                  onPress={() => choose(() => setS65PreviewEnabled(value => !value))} />
+              )}
               {brush.family !== 6 && (
                 <Field label="压力来源">
                   {DEMO_PRESSURE_SOURCES.map(source => (
@@ -1306,7 +1338,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError}: {
     <View style={styles.root} onLayout={({nativeEvent: {layout}}) => setCompact(layout.width <= 600 || layout.height < 480)}>
       <View style={[styles.workspace, isWindows && styles.windowsWorkspace]} testID="canvas-workspace" onTouchStart={() => setDockMenu(undefined)}
         onLayout={({nativeEvent: {layout}}) => setViewport({width: layout.width, height: layout.height})}>
-        {viewMounted && <AxiomCanvasView style={styles.canvas} sessionToken={controller.sessionToken} />}
+        {viewMounted && <AxiomCanvasView ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
+          sessionToken={controller.sessionToken} />}
       </View>
       {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession && (
         <SelectionToolbar selection={selection} camera={state.camera} width={viewport.width} height={viewport.height} footerVisible={footerVisible}
