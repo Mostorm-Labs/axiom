@@ -18,6 +18,14 @@ the same selection revision. Focus affects only the local view. Submit the
 finished text through `renameSection`. Section creation, wrapping and renaming accept
 up to `readSection(id).titleMaxCharacters` Unicode code points on one line.
 
+Call `readBoardOverview()` to read the committed scene generation, visible
+content bounds in world coordinates, and the current document's Section IDs and
+titles. The returned values belong to the caller. A null bounds value denotes an
+empty scene when `available` is true. An unavailable summary has no bounds or
+sections and can be retried after scene projection catches up. Callers can pass
+the returned generation and bounds to `exportImage` to make a minimap thumbnail.
+The query does not alter selection, camera, text editing, or the document.
+
 The camera accepts positive absolute zoom targets and clamps them to 10%–300%.
 Point-anchored zoom and fit-to-content, selection or object share these limits.
 

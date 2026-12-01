@@ -10,6 +10,16 @@
 #include <vector>
 
 namespace canvas::runtime {
+struct BoardSectionSummary final {
+    foundation::ObjectId objectId{};
+    std::string title;
+};
+struct BoardOverview final {
+    bool available = false;
+    std::uint64_t semanticGeneration = 0;
+    std::optional<foundation::WorldRect> bounds;
+    std::vector<BoardSectionSummary> sections;
+};
 enum class SectionAction : std::uint8_t {
     kCreate, kWrap, kRelease, kReparent, kResize, kRename, kSelect, kSelectChildren,
     kEnterGroupScope,kLeaveGroupScope, kGroup, kUngroup, kSetTitleEditor

@@ -296,7 +296,7 @@ int axiom_call(axiom_runtime id,
         const bool editing =
             cmd == "data" || cmd == "version" || cmd == "text" || cmd == "textEdit" ||
             cmd == "state" || cmd == "frame" || cmd == "selection" || cmd == "hover" ||
-            cmd == "readSection" || cmd == "presets" || action == "list" || action == "bytes" ||
+            cmd == "readSection" || cmd == "readBoardOverview" || cmd == "presets" || action == "list" || action == "bytes" ||
             action == "read" || action == "readCrop" || action == "token" || action == "receipt";
         if ((!editing || format) && !c.platform().finishText(format))
             return AXIOM_BUSY;

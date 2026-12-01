@@ -1,4 +1,4 @@
-import type {AppearanceAPI, AppearanceValues, Controller, DocumentBackground, InkBrushConfig} from './axiom.mjs';
+import type {AppearanceAPI, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
 
 export interface DemoBrush {
   readonly id: 'round'|'marker'|'chalk'|'crayon'|'watercolor'|'laser';
@@ -24,6 +24,19 @@ type Choice<Id> = {readonly id: Id; readonly label: string};
 type Range = readonly [label: string, min: number, max: number, step: number];
 export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'text' | 'insert' | 'board' | 'properties';
 export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
+export const DEMO_PRIMARY_TOOLS: readonly Choice<Exclude<DemoDockItem, 'board' | 'properties'>>[];
+export const DEMO_BOARD_CHROME: Readonly<Record<
+  'menu' | 'title' | 'rename' | 'share' | 'navigator' | 'map' | 'page' | 'undoGlyph' | 'redoGlyph', string
+>>;
+export type DemoPageTab = 'pages' | 'comments' | 'sections';
+export const DEMO_PAGE_TABS: readonly Choice<DemoPageTab>[];
+export const DEMO_COMPACT_WIDTH: number;
+export function demoBoardTitle(value: string): string;
+type ViewportState = Pick<RuntimeState, 'camera' | 'surface'>;
+type WorldBounds = NonNullable<BoardOverview['bounds']>;
+export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision): ImageExportOptions | null;
+export function demoMinimapViewport(bounds: WorldBounds, state: ViewportState): {left:number; top:number; width:number; height:number} | null;
+export function demoPanToPoint(state: ViewportState, x: number, y: number): {x:number; y:number};
 export const DEMO_INSERT_ITEMS: readonly Readonly<
   | (Choice<'sticky' | 'table' | 'section'> & {shapeCode: 5 | 6 | 7})
   | (Choice<'image'> & {shapeCode: null})

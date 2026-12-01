@@ -4,6 +4,11 @@ export const SDK_VERSION: '1.0.0.0';
 export class AxiomError extends Error {code: string; details: Record<string,unknown>; constructor(code:string,message?:string,details?:Record<string,unknown>);}
 export type Id128 = string;
 export type Revision = string;
+export interface BoardOverview {
+  available:boolean; generation:Revision;
+  bounds:[left:number,top:number,right:number,bottom:number]|null;
+  sections:{objectId:Id128;title:string}[];
+}
 export interface ImageExportOptions {
   format?:'png'|'jpg'|'jpeg'; scale?:number; padding?:number; quality?:number;
   background?:'document'|'transparent'|Color; includePattern?:boolean;
@@ -120,6 +125,7 @@ interface ControlMethods {
   deleteSelection():Promise<CommandResult>;lockSelection(value:boolean):Promise<CommandResult>;setSelectionVisible(value:boolean):Promise<CommandResult>;unlockSelection():Promise<CommandResult>;
   createSection(options?:SectionOptions):Promise<CommandResult>;wrapInSection(options:SectionOptions):Promise<CommandResult>;releaseSection(id:Id128):Promise<CommandResult>;reparent(options:SectionOptions):Promise<CommandResult>;resizeSection(id:Id128,boundary:[number,number,number,number]):Promise<CommandResult>;renameSection(id:Id128,title:string):Promise<CommandResult>;
   setSectionTitleEditor(id:Id128,mode:"inline"|"panel"|"closed",selectionRevision:Revision):Promise<CommandResult>;
+  readBoardOverview():BoardOverview;
   readSection(id?:Id128):{available:boolean;objectId:Id128;children:Id128[];roots:Id128[];groupScope:Id128|null;title:string;titleMaxCharacters:number;titleFrame:SectionTitleFrame|null;boundary:[number,number,number,number];generation:Revision};
   selectSection(id:Id128):Promise<CommandResult>;selectSectionChildren(id:Id128):Promise<CommandResult>;
   group():Promise<CommandResult>;ungroup(id?:Id128):Promise<CommandResult>;enterGroup(id?:Id128):Promise<CommandResult>;leaveGroup():Promise<CommandResult>;

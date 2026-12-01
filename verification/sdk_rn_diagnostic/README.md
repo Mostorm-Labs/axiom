@@ -1,6 +1,6 @@
 # iPad Diagnostic Demo
 
-The iPad development app adds **画板 → 诊断**. It saves and opens the same
+The iPad development app adds **菜单 → 诊断**. It saves and opens the same
 `.axiom-debug` files as the [Web Diagnostic Demo](../sdk_web_diagnostic/README.md).
 Import and cache changes prepare a new canvas, validate the snapshot and
 resources, and restore the viewport before replacing the current board. The

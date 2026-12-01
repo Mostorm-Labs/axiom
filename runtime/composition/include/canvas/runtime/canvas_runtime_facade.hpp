@@ -78,6 +78,7 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] TableSnapshot readTable(foundation::ObjectId = {}) const override;
   [[nodiscard]] StickySnapshot readSelectedSticky() const override;
   [[nodiscard]] SectionSnapshot readSection(foundation::ObjectId = {}) const override;
+  [[nodiscard]] BoardOverview readBoardOverview() const override;
     [[nodiscard]] SelectionSummary readSelectionSummary() const override;
   [[nodiscard]] bool setMultiSelectionPermission(MultiSelectionPermissionMode) noexcept override;
   [[nodiscard]] MultiSelectionProjection readMultiSelection() const noexcept override;

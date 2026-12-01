@@ -276,6 +276,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool selectAtViewPoint(float x, float y) noexcept;
   [[nodiscard]] runtime::SectionOutcome executeSectionIntent(const runtime::SectionIntent&) noexcept;
   [[nodiscard]] runtime::SectionSnapshot sectionSnapshot(foundation::ObjectId = {}) const;
+  [[nodiscard]] runtime::BoardOverview boardOverview() const;
   [[nodiscard]] std::optional<runtime::SectionOutcome> removeSelectedSections() noexcept;
   [[nodiscard]] bool setSelectedObjectSize(double width, double height) noexcept;
   [[nodiscard]] bool patchSelectedProperty(std::uint32_t fieldId,
@@ -728,6 +729,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   // object or RichText identity. Unbound qualification fixtures keep numeric IDs.
   [[nodiscard]] foundation::ObjectId allocateObjectIdentity(foundation::ObjectId legacyIdentity) noexcept;
   [[nodiscard]] bool historySceneReady() const noexcept;
+  [[nodiscard]] bool readVisibleContentBounds(std::optional<foundation::WorldRect>& bounds) const;
   [[nodiscard]] bool canonicalWriteAdmission() const noexcept;
   void serviceCpuPendingEraseStep(std::chrono::steady_clock::time_point)noexcept;
   bool reserveCpuPendingContact(std::uint64_t)noexcept;

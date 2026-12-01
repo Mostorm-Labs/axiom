@@ -109,6 +109,12 @@ controls around an existing `NativeController`. Pass the controller,
 `error`, and `setError` from the host. Mount one canvas per controller and let
 the host own the controller's lifetime.
 
+The Demo shows the controller's document as a single page. Hosts can pass
+`comments` with an ID, title, and `[x, y]` point in world coordinates for
+each comment on that page. The comments stay owned by the host. The Demo reads
+Section entries and minimap bounds from the controller. The editable board name
+belongs to the Demo session.
+
 The Demo accepts optional `files` callbacks. `pickImage()` returns image bytes
 and the PNG, JPEG, or WebP MIME type, or `null` on cancellation.
 `shareImage(filename, bytes)` saves or shares an image with the platform's

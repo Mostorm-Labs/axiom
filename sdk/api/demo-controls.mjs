@@ -67,6 +67,48 @@ export const DEMO_DOCK_ITEMS = choices([
   ['eraser', '橡皮擦'], ['shape', '图形'], ['text', toolLabels.text], ['insert', '插入'],
   ['board', '画板'], ['properties', '参数'],
 ]);
+export const DEMO_PRIMARY_TOOLS = Object.freeze(DEMO_DOCK_ITEMS.filter(({id}) => id !== 'board' && id !== 'properties'));
+export const DEMO_BOARD_CHROME = Object.freeze({
+  menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
+  navigator: '分页', map: '地图', page: '第 1 页', undoGlyph: '↶', redoGlyph: '↷',
+});
+export const DEMO_PAGE_TABS = choices([
+  ['pages', '页面'], ['comments', '评论'], ['sections', '分区'],
+]);
+export const DEMO_COMPACT_WIDTH = 1024;
+
+export function demoBoardTitle(value) {
+  return value.trim() || DEMO_BOARD_CHROME.title;
+}
+
+export function demoMinimapRequest(bounds, generation) {
+  if (!bounds) return null;
+  const [left, top, right, bottom] = bounds;
+  const width = Math.max(1, right - left);
+  const height = Math.max(1, bottom - top);
+  return {
+    bounds: [left, top, left + width, top + height],
+    scale: Math.min(240 / width, 150 / height),
+    padding: 0, includePattern: false, generation,
+  };
+}
+
+export function demoMinimapViewport([left, top, right, bottom], {surface, camera}) {
+  const width = right - left, height = bottom - top;
+  const startX = Math.max(0, (-camera.x / camera.scale - left) / width);
+  const startY = Math.max(0, (-camera.y / camera.scale - top) / height);
+  const endX = Math.min(1, ((surface.width - camera.x) / camera.scale - left) / width);
+  const endY = Math.min(1, ((surface.height - camera.y) / camera.scale - top) / height);
+  if (endX <= startX || endY <= startY) return null;
+  return {left: startX, top: startY, width: endX - startX, height: endY - startY};
+}
+
+export function demoPanToPoint({surface, camera}, x, y) {
+  return {
+    x: x * camera.scale + camera.x - surface.width / 2,
+    y: y * camera.scale + camera.y - surface.height / 2,
+  };
+}
 export const DEMO_INSERT_ITEMS = Object.freeze([
   Object.freeze({id: 'sticky', label: DEMO_SHAPES.find(({id}) => id === 'sticky').label, shapeCode: 5}),
   Object.freeze({id: 'table', label: '表格', shapeCode: 6}),

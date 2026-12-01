@@ -7,4 +7,7 @@ SectionSnapshot CanvasRuntimeFacade::readSection(foundation::ObjectId id) const 
     if(!ownerThread())return {};
     auto snapshot=runtime_.sectionSnapshot(id);snapshot.target=target();return snapshot;
 }
+BoardOverview CanvasRuntimeFacade::readBoardOverview() const {
+    return ownerThread() ? runtime_.boardOverview() : BoardOverview{};
+}
 }

@@ -11,6 +11,25 @@
 
 namespace canvas::interaction {
 using runtime::ImageExportStatus;
+
+bool CanvasEditingRuntime::readVisibleContentBounds(std::optional<foundation::WorldRect>& bounds) const {
+  const auto& scene = sceneCoordinator_->runtimeScene();
+  std::optional<foundation::WorldRect> all;
+  for (const auto& record : scene.records()) {
+    if (!record.worldBounds.isFiniteAndOrdered()) return false;
+    all = all ? foundation::unionRects(*all, record.worldBounds) : record.worldBounds;
+  }
+  if (!all) return true;
+  const auto visible = runtimeSceneHost_->query({*all});
+  if (!visible) return false;
+  for (const auto id : visible.value().backToFront) {
+    const auto* record = scene.find(id);
+    if (!record || record->kind == semantic::ObjectKind::kGroup) continue;
+    bounds = bounds ? foundation::unionRects(*bounds, record->worldBounds) : record->worldBounds;
+  }
+  return true;
+}
+
 runtime::ImageExportResult CanvasEditingRuntime::exportImage(
     const runtime::ImageExportOptions& options) noexcept {
   const auto error = [](ImageExportStatus status) {
@@ -46,22 +65,9 @@ runtime::ImageExportResult CanvasEditingRuntime::exportImage(
     const auto& scene = sceneCoordinator_->runtimeScene();
     auto region = options.bounds;
     if (!region) {
-      std::optional<foundation::WorldRect> all;
-      for (const auto& record : scene.records()) {
-        if (!record.worldBounds.isFiniteAndOrdered()) return error(ImageExportStatus::kFailed);
-        all = all ? foundation::unionRects(*all, record.worldBounds) : record.worldBounds;
-      }
-      if (all) {
-        const auto visible = runtimeSceneHost_->query({*all});
-        if (!visible) return error(ImageExportStatus::kFailed);
-        std::optional<foundation::WorldRect> bounds;
-        for (const auto id : visible.value().backToFront) {
-          const auto* record = scene.find(id);
-          if (!record || record->kind == semantic::ObjectKind::kGroup) continue;
-          bounds = bounds ? foundation::unionRects(*bounds, record->worldBounds) : record->worldBounds;
-        }
-        if (bounds) region = std::array<double,4>{bounds->left,bounds->top,bounds->right,bounds->bottom};
-      }
+      std::optional<foundation::WorldRect> bounds;
+      if (!readVisibleContentBounds(bounds)) return error(ImageExportStatus::kFailed);
+      if (bounds) region = std::array<double,4>{bounds->left,bounds->top,bounds->right,bounds->bottom};
       if (!region) {
         const auto camera = viewportController_->state();
         if (!std::isfinite(camera.scale) || camera.scale <= 0) return error(ImageExportStatus::kNotReady);

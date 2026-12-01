@@ -38,6 +38,24 @@ test('both hosts can render the same dock and insertion choices in order', async
   assert.deepEqual(DEMO_FILL_MODES.map(({id}) => id), ['none', 'solid', 'hachure', 'crosshatch']);
 });
 
+test('both hosts share the board navigation layout, title and minimap math', async () => {
+  const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
+    await import('../../sdk/api/demo-controls.mjs');
+  assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'shape', 'text', 'insert']);
+  assert.deepEqual(DEMO_PAGE_TABS?.map(({id}) => id), ['pages', 'comments', 'sections']);
+  assert.equal(demoBoardTitle('  '), '无名称');
+  assert.equal(demoBoardTitle('  Sprint board  '), 'Sprint board');
+
+  const state = {surface: {width: 400, height: 200}, camera: {scale: 2, x: -200, y: -100}};
+  assert.deepEqual(demoMinimapRequest([0, 0, 600, 300], '7'), {
+    bounds: [0, 0, 600, 300], scale: 0.4, padding: 0, includePattern: false, generation: '7',
+  });
+  assert.equal(demoMinimapRequest(null, '7'), null);
+  assert.deepEqual(demoMinimapViewport([0, 0, 400, 200], state), {left: .25, top: .25, width: .5, height: .5});
+  assert.equal(demoMinimapViewport([0, 0, 50, 50], state), null);
+  assert.deepEqual(demoPanToPoint(state, 300, 150), {x: 200, y: 100});
+});
+
 test('shared brush controls distinguish family, version and pressure source', async () => {
   const {DEMO_BRUSH_RANGES, resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
   const marker = resolveDemoBrushControls({family: 2, version: 2, pressureSource: 1});

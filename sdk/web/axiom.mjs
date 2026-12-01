@@ -389,6 +389,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       deleteSelection:()=>control({kind:'delete'}),lockSelection:value=>control({kind:'lock',value}),
       setSelectionVisible:value=>control({kind:'visible',value}),unlockSelection:()=>control({kind:'unlock'}),
       createSection:options=>section(0,options),wrapInSection:options=>section(1,options),releaseSection:objectId=>section(2,{objectId}),
+      readBoardOverview:()=>call('readBoardOverview').value,
       readSection:objectId=>call('readSection',objectId?{objectId}:{}).value,
       setSectionTitleEditor:(objectId,mode,selectionRevision)=>enqueue(()=>call('section',{action:12,objectId,mode,selectionRevision}),false),
       selectSection:objectId=>section(6,{objectId}),selectSectionChildren:objectId=>section(7,{objectId}),

@@ -42,6 +42,7 @@ class RuntimeFacade {
   [[nodiscard]] virtual std::optional<MultiSelectionOutcome> multiSelectionReceipt(
       std::uint64_t, std::uint64_t) const noexcept { return {}; }
   [[nodiscard]] virtual SectionSnapshot readSection(foundation::ObjectId = {}) const { return {}; }
+  [[nodiscard]] virtual BoardOverview readBoardOverview() const { return {}; }
   [[nodiscard]] ProductControlReceipt submitSectionIntent(const SectionIntent& intent,
       std::uint64_t requestId,std::uint64_t clientId=1) noexcept {
     if(requestId==0||clientId==0||intent.objects.size()>65535||intent.content.title.size()>1048576)

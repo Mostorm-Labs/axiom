@@ -402,6 +402,9 @@ class Runtime final {
                         {"generation", s.at("generation")},
                         {"selectionRevision", s.at("selectionRevision")}});
     }
+    Json readBoardOverview() {
+        return invoke("readBoardOverview").value.at("value");
+    }
     Json readSection(std::string id) {
         return invoke("readSection", {{"objectId", id}}).value.at("value");
     }

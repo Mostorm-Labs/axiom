@@ -175,6 +175,21 @@ std::optional<runtime::SectionOutcome> CanvasEditingRuntime::removeSelectedSecti
     } catch(const std::bad_alloc&) { runtime::SectionOutcome outcome;outcome.failure=runtime::SectionFailure::kCommandRejected;return outcome; }
 }
 
+runtime::BoardOverview CanvasEditingRuntime::boardOverview() const {
+    runtime::BoardOverview overview;
+    overview.semanticGeneration = semanticGeneration().value();
+    if (closed_ || !historySceneReady() || !readVisibleContentBounds(overview.bounds)) return overview;
+
+    for (const auto& record : sceneCoordinator_->runtimeScene().records()) {
+        if (record.kind != ObjectKind::kSection) continue;
+        const auto* section = semanticObjects_.find(record.objectId);
+        if (section)
+            overview.sections.push_back({record.objectId, std::get<SectionContent>(section->content).title});
+    }
+    overview.available = true;
+    return overview;
+}
+
 runtime::SectionSnapshot CanvasEditingRuntime::sectionSnapshot(foundation::ObjectId id) const {
     runtime::SectionSnapshot out;out.semanticGeneration=semanticGeneration().value();out.sceneRevision=sceneRevision();
     out.selectedRoots=roots(selection_.selected(),semanticObjects_);

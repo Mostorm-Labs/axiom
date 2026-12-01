@@ -11,7 +11,7 @@ try {
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/example.html', async route => {
+  await page.route(request => request.pathname === new URL(url).pathname, async route => {
     const response = await route.fetch();
     const html = (await response.text()).replace('sdk = await createRuntime', 'sdk = window.sdk = await createRuntime');
     await route.fulfill({response, body:html});
@@ -52,17 +52,42 @@ try {
   await load();
   const baseline = await geometry();
   const primary = await page.locator('#drawing-tools button').allTextContents();
-  assert.deepEqual(primary, ['平移','选择','画笔','橡皮擦','图形','文字','插入','画板','参数']);
-  for (const id of ['undo','background-open','table-open','ink-options','properties','shape-toolbar']) {
+  assert.deepEqual(primary, ['平移','选择','画笔','橡皮擦','图形','文字','插入']);
+  for (const id of ['background-open','table-open','properties','shape-toolbar','page-panel','map-panel']) {
     assert.equal(await control(id).isVisible(),false,`${id} stays behind its entry on startup`);
   }
+  await expectCentered('drawing-tools');
+  await expectCentered('brush-tools');
+  assert((await control('brush-tools').boundingBox()).y > 750);
+  assert((await control('identity').boundingBox()).x < 30);
+  assert((await control('board-share').boundingBox()).x > 990);
+  assert((await control('navigation-tools').boundingBox()).y > 750);
+  assert((await control('page-toggle').boundingBox()).x > 990);
+  assert.equal(await control('undo').isDisabled(),true);
+  assert.equal(await control('redo').isDisabled(),true);
+  assert.equal((await control('board-name').textContent()).trim(),'无名称');
+  await open('board-name');
+  await control('board-title-input').fill('  导航验证  ');
+  await control('board-title-input').press('Enter');
+  assert.equal((await control('board-name').textContent()).trim(),'导航验证');
+  await open('page-toggle');
+  assert.match(await control('page-list').textContent(),/第 1 页 · 导航验证/);
+  await open('page-tab-sections');
+  assert.equal(await control('page-list').textContent(),'暂无分区');
+  await open('page-toggle');
+  await control('page-panel').waitFor({state:'hidden'});
+  await open('map-toggle');
+  assert.equal(await control('map-message').textContent(),'画板为空');
+  await open('map-toggle');
+  await control('map-panel').waitFor({state:'hidden'});
+  await expectGeometry(baseline);
 
+  await page.locator('#drawing-tools [data-tool="tool:1"]').click();
+  await control('ink-options').waitFor({state:'hidden'});
   await page.locator('#drawing-tools [data-tool="tool:0"]').click();
   await control('ink-options').waitFor();
-  await expectCentered('tool-options-row');
+  await expectCentered('brush-tools');
   await expectGeometry(baseline);
-  await page.keyboard.press('Escape');
-  await control('ink-options').waitFor({state:'hidden'});
 
   await open('parameters-toggle');
   await control('ink-size').waitFor();
@@ -81,7 +106,7 @@ try {
   await control('ink-pressure-model').waitFor();
   await open('board-toggle');
   await control('background-open').waitFor();
-  await expectCentered('board-tools');
+  assert((await control('board-tools').boundingBox()).x < 30);
   assert.equal(await control('anchor-video').isVisible(),false);
   assert.equal(await control('object-paste').isVisible(),false);
   assert.equal(await control('fit').evaluate(fit =>
@@ -101,6 +126,17 @@ try {
   await control('background-open').waitFor({state:'hidden'});
   await waitFor(() => sdk.readState().objects === 1);
   const boardWithInk = await geometry();
+  await open('map-toggle');
+  await control('map-preview').waitFor();
+  await waitFor(() => document.getElementById('map-image').naturalWidth > 0);
+  await open('map-preview');
+  assert.notDeepEqual((await geometry()).camera,boardWithInk.camera);
+  await open('map-toggle');
+  await page.evaluate(async camera => {
+    const current = sdk.readState().camera;
+    await sdk.panBy(current.x - camera.x, current.y - camera.y);
+  }, boardWithInk.camera);
+  await expectGeometry(boardWithInk);
 
   await open('insert-toggle');
   await expectCentered('insert-tools');
@@ -126,6 +162,10 @@ try {
   const moved = await note.boundingBox();
   assert(Math.abs(moved.x - placed.x - 52) < 2 && Math.abs(moved.y - placed.y + 31) < 2);
   await expectGeometry(boardWithInk);
+  await open('page-toggle');
+  await open('page-tab-comments');
+  await control('page-list').getByRole('button',{name:'评论标记'}).waitFor();
+  await open('page-toggle');
   await open('insert-toggle');
   await open('anchor-comment');
   await note.waitFor({state:'hidden'});
@@ -182,7 +222,8 @@ try {
   await actions.waitFor();
   assert.equal(await actions.getByRole('button',{name:'删除',exact:true}).isVisible(),true);
   const footprint = await actions.boundingBox();
-  assert(footprint.y + footprint.height > 740);
+  const footer = await control('board-chrome').boundingBox();
+  assert(footprint.y + footprint.height <= footer.y && footer.y - footprint.y < 70);
   assert.equal(await actions.getByRole('button',{name:'粘贴',exact:true}).isVisible(),true);
   const table = await geometry();
   await open('parameters-toggle');
@@ -200,6 +241,24 @@ try {
   await open('object-delete');
   await waitFor(() => sdk.readState().objects === 2);
 
+  const section = await page.evaluate(async () => {
+    await sdk.createSection({boundary:[700,350,920,510],title:'设计稿'});
+    return sdk.readBoardOverview().sections[0]?.objectId;
+  });
+  assert(section);
+  await open('page-toggle');
+  await open('page-tab-sections');
+  await control('page-list').getByRole('button',{name:'设计稿'}).waitFor();
+  const beforeJump = await geometry();
+  await control('page-list').getByRole('button',{name:'设计稿'}).click();
+  assert.notDeepEqual((await geometry()).camera,beforeJump.camera);
+  await open('undo');
+  await open('page-toggle');
+  await waitFor(() => document.getElementById('page-list').textContent === '暂无分区');
+  await open('redo');
+  await open('page-toggle');
+  await control('page-list').getByRole('button',{name:'设计稿'}).waitFor();
+
   await page.setViewportSize({width:370,height:700});
   await load();
   const narrow = await geometry();
@@ -207,10 +266,16 @@ try {
   await control('export-open').waitFor();
   await expectGeometry(narrow);
   const panel = await control('board-tools').boundingBox();
-  await expectCentered('board-tools');
+  await expectCentered('drawing-tools');
+  await expectCentered('brush-tools');
   assert(panel.x >= 0 && panel.x+panel.width <= 370 && panel.y+panel.height <= 700);
+  const toolbar = await control('drawing-tools').boundingBox();
+  assert(panel.y >= toolbar.y + toolbar.height, 'Settings stay below the primary tools on narrow screens');
+  await open('background-open');
+  await control('background-panel').waitFor();
+  await expectGeometry(narrow);
   assert.deepEqual(errors,[]);
-  console.log('Centered panels, stable canvas, comment placement and drag, and YouTube drag, resize, URL and iframe interaction passed.');
+  console.log('Board chrome on desktop and narrow screens, layout without canvas resize, live map, section and comment lists, and existing editing panels passed.');
 } finally {
   await browser.close();
 }

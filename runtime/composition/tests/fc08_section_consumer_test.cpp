@@ -8,6 +8,10 @@ using namespace canvas;
 TEST(FC08SectionConsumer, EmptyCreateRenameResizeReleaseUseRealHistory) {
     runtime::RuntimeCompositionCore c;ASSERT_TRUE(c.open());ASSERT_TRUE(c.bindSurface(800,600));
     runtime::RuntimeFacade& f=c.controlFacade();
+    const auto emptyBoard = f.readBoardOverview();
+    EXPECT_TRUE(emptyBoard.available);
+    EXPECT_FALSE(emptyBoard.bounds.has_value());
+    EXPECT_TRUE(emptyBoard.sections.empty());
     runtime::SectionIntent intent;intent.objectId=foundation::ObjectId::fromUint64(5100);
     intent.transform.tx=50;intent.transform.ty=60;
     auto submit=[&](std::uint64_t request) {
@@ -22,12 +26,20 @@ TEST(FC08SectionConsumer, EmptyCreateRenameResizeReleaseUseRealHistory) {
     EXPECT_EQ(s.content.title,"Section");EXPECT_FLOAT_EQ(s.worldQuad[0].x,50);
     intent.action=runtime::SectionAction::kRename;intent.content.title="区域 A";submit(2);
     EXPECT_EQ(f.readSection(intent.objectId).content.title,"区域 A");
+    const auto overview = f.readBoardOverview();
+    ASSERT_TRUE(overview.available);
+    ASSERT_TRUE(overview.bounds.has_value());
+    EXPECT_EQ(overview.semanticGeneration, f.readSection(intent.objectId).semanticGeneration);
+    ASSERT_EQ(overview.sections.size(), 1U);
+    EXPECT_EQ(overview.sections.front().objectId, intent.objectId);
+    EXPECT_EQ(overview.sections.front().title, "区域 A");
     intent.action=runtime::SectionAction::kResize;intent.content.boundary={-20,0,120,80};submit(3);
     EXPECT_DOUBLE_EQ(f.readSection(intent.objectId).content.boundary.x,-20);
     const auto state=f.readRuntimeState();
     EXPECT_EQ(f.undo(4,state.identity.runtimeGeneration,8800).state,runtime::ProductControlState::kQueued);
     ASSERT_TRUE(c.ownerPump());EXPECT_DOUBLE_EQ(f.readSection(intent.objectId).content.boundary.x,0);
     intent.action=runtime::SectionAction::kRelease;submit(5);EXPECT_EQ(c.semanticObjectCount(),0U);
+    EXPECT_TRUE(f.readBoardOverview().sections.empty());
     EXPECT_EQ(f.undo(6,state.identity.runtimeGeneration,8800).state,runtime::ProductControlState::kQueued);
     ASSERT_TRUE(c.ownerPump());EXPECT_EQ(f.readSection(intent.objectId).content.title,"区域 A");
     EXPECT_TRUE(c.close());

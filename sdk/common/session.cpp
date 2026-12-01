@@ -700,7 +700,8 @@ class Session::Impl {
             return {{"ok", true}};
         }
         if (dataPort.closing && command!="state" && command!="frame" && command!="selection" &&
-            command!="resource" && command!="snapshot" && command!="readSection" && command!="presets" &&
+            command!="resource" && command!="snapshot" && command!="readSection" &&
+            command!="readBoardOverview" && command!="presets" &&
             !(command=="cpuPending" && j.value("action",std::string{})=="closePreflight") &&
             !(command=="cpuWorkerGrant" && (j.value("action",std::string{})=="observe" ||
                 j.value("action",std::string{})=="basis" || j.value("action",std::string{})=="release")) &&
@@ -709,7 +710,7 @@ class Session::Impl {
         if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending){
             const bool readCommand=command=="state"||command=="frame"||command=="selection"||command=="presets"||command=="hover"||command=="cpuPending"||command=="cpuWorkerGrant"||(command=="table"&&j.value("action",std::string{})=="create")||(command=="sticky"&&j.value("action",std::string{})=="create")||(command=="image"&&j.value("action",std::string{})=="import")||command=="pendingReceipt"||command=="resize"||command=="lose";
             const auto action=j.value("action",std::string{});
-            const bool readOnlyAction=action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
+            const bool readOnlyAction=command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
             if(!readCommand&&command!="control"&&command!="pointer"&&!readOnlyAction)return error("BUSY");
         }
         if (command == "resize") {
@@ -959,6 +960,19 @@ class Session::Impl {
                 {"easing",static_cast<unsigned>(c->easing)},{"pressureModel",static_cast<unsigned>(c->pressureModel)},
                 {"startTaper",c->startTaper},{"endTaper",c->endTaper},{"startCap",c->startCap},{"endCap",c->endCap}});
             return {{"ok",true},{"value",std::move(value)}};
+        }
+        if (command == "readBoardOverview") {
+            const auto overview = facade().readBoardOverview();
+            J bounds = nullptr;
+            if (const auto& rect = overview.bounds; rect)
+                bounds = {rect->left, rect->top, rect->right, rect->bottom};
+            J sections = J::array();
+            for (const auto& section : overview.sections)
+                sections.push_back({{"objectId", hexId(section.objectId)}, {"title", section.title}});
+            return {{"ok", true},
+                    {"value", {{"available", overview.available},
+                               {"generation", std::to_string(overview.semanticGeneration)},
+                               {"bounds", std::move(bounds)}, {"sections", std::move(sections)}}}};
         }
         if (command == "readSection") {
             const auto s = facade().readSection(j.contains("objectId") ? rawId(j.at("objectId"))
