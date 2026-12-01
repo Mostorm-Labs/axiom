@@ -74,7 +74,18 @@ try {
   await a.text.select(0,2);await a.text.replace('您好');
   assert(a.text.read().projection[0]===24744,'public confirmed text replacement and selection');
   try{await a.text.select(4294967296,0);throw Error('overflow range accepted');}catch(e){assert(e.code==='INVALID_REQUEST','text range cannot wrap to uint32: '+String(e));}
-  await a.text.format({bold:true});await a.text.finish();
+  const handwriting = '1203fc00000000000000000000000000';
+  assert(a.text.read().format.font === '0202fc00000000000000000000000000', 'new text defaults to SC');
+  assert(a.text.fontStatus(handwriting)?.family === 'Excalifont' &&
+    a.text.fontStatus('1103fc00000000000000000000000000')?.family === 'Xiaolai',
+    'handwriting primary and fallback are available through the public SDK');
+  await a.text.selectAll();
+  await a.text.format({font:handwriting,bold:true});
+  await a.text.replace('Canvas 123 简体繁體 日本語かな Übergröße');
+  const handwritingText = a.text.read();
+  assert(handwritingText.format.font === handwriting && handwritingText.geometry.available &&
+    handwritingText.geometry.diagnostics.length === 0, 'mixed-script handwriting shapes with the bundled fallback');
+  await a.text.finish();
   assert(a.readState().objects===2,'text committed as object');
   try{await a.selectTool('unknown');throw Error('unknown accepted');}catch(e){assert(e instanceof AxiomError && e.code==='INVALID_ARGUMENT','typed rejection');}
   assert(operations.length>0 && operations.every(o=>o instanceof Uint8Array&&o.length),'owned operation byte delivery');

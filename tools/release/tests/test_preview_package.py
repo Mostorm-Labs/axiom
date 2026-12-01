@@ -14,15 +14,20 @@ class PreviewPackageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / 'imported'
-            (source / 'Excalifont').mkdir(parents=True)
-            (source / 'catalog.json').write_text('{"fonts": [{"family": "Excalifont"}]}')
-            (source / 'Excalifont/Excalifont-Regular.ttf').write_bytes(b'font')
-            (source / 'Excalifont/OFL.txt').write_text('license')
-            (source / 'Excalifont/README.md').write_text('readme')
+            files = {
+                'catalog.json', 'Excalifont/Excalifont-Regular.ttf', 'Excalifont/OFL.txt', 'Excalifont/README.md',
+                'Xiaolai/Xiaolai-Regular.ttf', 'Xiaolai/OFL.txt', 'Xiaolai/README.md',
+            }
+            for name in files | {'Unpublished/font.ttf'}:
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
             destination = root / 'fonts'
             copy_published_imported_fonts(source, destination)
-            self.assertEqual({p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}, {
-                'catalog.json', 'Excalifont/Excalifont-Regular.ttf', 'Excalifont/OFL.txt', 'Excalifont/README.md'})
+            self.assertEqual(
+                {p.relative_to(destination).as_posix(): p.read_bytes() for p in destination.rglob('*') if p.is_file()},
+                {name: name.encode() for name in files},
+            )
 
     def test_manifest_and_archive_preserve_exact_assets(self):
         with tempfile.TemporaryDirectory() as temp:

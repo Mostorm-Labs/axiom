@@ -1667,37 +1667,46 @@ TEST(FC02Formatting, BoldAndItalicChangeRealCanonicalPixels) {
     EXPECT_NE(italic, both);
 }
 
-TEST(FC02Formatting, ImportedFamiliesAreNamedSelectableAndActuallyRender) {
+TEST(FC02Formatting, HostHandwritingShapesMixedTextAndPreservesLegacyFontIdentity) {
     Host h(true);
     using namespace runtime;
+    const auto sc = foundation::ObjectId::fromUint64(0xFC0202);
+    const auto legacy = foundation::ObjectId::fromUint64(0xFC0310);
+    const auto fallback = foundation::ObjectId::fromUint64(0xFC0311);
+    const auto handwriting = foundation::ObjectId::fromUint64(0xFC0312);
+    const auto* legacyEntry = h.runtime.resources().find(legacy);
+    const auto* handwritingEntry = h.runtime.resources().find(handwriting);
+    ASSERT_NE(legacyEntry, nullptr);
+    EXPECT_EQ(legacyEntry->resource_revision, 1U);
+    EXPECT_EQ(legacyEntry->layout_version, 1U);
+    EXPECT_FALSE(semantic::fontFallbackResource(legacyEntry->metadata));
+    ASSERT_NE(handwritingEntry, nullptr);
+    EXPECT_EQ(handwritingEntry->content_hash, legacyEntry->content_hash);
+    EXPECT_EQ(semantic::fontFallbackResource(handwritingEntry->metadata), semantic::ResourceId{fallback});
+    ASSERT_TRUE(h.facade.readFontResourceStatus(fallback).has_value());
+
     ASSERT_EQ(h.intent(TextIntentKind::kCreate).status, TextStatus::kApplied);
-    const auto options = h.facade.readTextEditor().fonts;
-    const std::vector<std::string> names{"Excalifont"};
-    ASSERT_EQ(options.size(), names.size() + 1U);
-    ASSERT_EQ(options.front().name, "Noto Sans CJK SC");
-    ASSERT_EQ(h.input(TextInputKind::kReplace, u"Axiom 123").status, TextStatus::kApplied);
+    EXPECT_EQ(h.facade.readTextEditor().format.font, sc);
+    ASSERT_EQ(h.input(TextInputKind::kReplace,
+                      u"Canvas 123 \u7b80\u4f53\u7e41\u9ad4 \u65e5\u672c\u8a9e\u304b\u306a \u00dcbergr\u00f6\u00dfe").status,
+              TextStatus::kApplied);
     ASSERT_EQ(h.intent(TextIntentKind::kSelectAll).status, TextStatus::kObserved);
-    for (const auto& name : names) {
-        const auto option = std::find_if(options.begin(), options.end(), [&](const auto& f) {
-            return f.name == name;
-        });
-        ASSERT_NE(option, options.end()) << name;
-        TextIntent f;
-        f.kind = TextIntentKind::kFormat;
-        f.clientId = 15;
-        f.requestId = ++h.request;
-        f.target = h.facade.mountedCanvasTargets().front();
-        f.token = h.facade.readTextEditor().token;
-        f.format.font = option->id;
-        ASSERT_EQ(h.facade.submitTextIntent(f).status, TextStatus::kQueued);
-        ASSERT_TRUE(h.runtime.ownerPump());
-        EXPECT_EQ(h.facade.readTextEditor().format.font, option->id);
-        const auto geometry = h.facade.readTextGeometry();
-        EXPECT_TRUE(geometry.available) << name;
-        EXPECT_TRUE(geometry.diagnostics.empty()) << name;
-        ASSERT_EQ(h.intent(TextIntentKind::kSelectAll).status, TextStatus::kObserved);
-    }
+    TextIntent format;
+    format.kind = TextIntentKind::kFormat;
+    format.clientId = 15;
+    format.requestId = ++h.request;
+    format.target = h.facade.mountedCanvasTargets().front();
+    format.token = h.facade.readTextEditor().token;
+    format.format.font = handwriting;
+    ASSERT_EQ(h.facade.submitTextIntent(format).status, TextStatus::kQueued);
+    ASSERT_TRUE(h.runtime.ownerPump());
+    EXPECT_EQ(h.facade.readTextEditor().format.font, handwriting);
+    const auto geometry = h.facade.readTextGeometry();
+    EXPECT_TRUE(geometry.available);
+    EXPECT_TRUE(geometry.diagnostics.empty());
+    ASSERT_EQ(h.intent(TextIntentKind::kFinish).status, TextStatus::kApplied);
 }
+
 TEST(FC08SectionTextGeometry, DoubleClickGroupedShapeEntersScopeBeforeTextEditing) {
     Host h(true);auto a=labelShape();a.content=semantic::ShapeContent{1,80,60};
     auto b=a;b.id=foundation::ObjectId::fromUint64(8812);b.placement.order_key=semantic::OrderKey({2});b.transform.tx=150;

@@ -35,6 +35,10 @@ class NativePackageTest(unittest.TestCase):
             self.assertEqual(json.loads((package/'package.json').read_text())['name'],'@mostorm/axiom-react-native-android')
             self.assertTrue((package/'native/android/lib/arm64-v8a/libaxiom.so').is_file())
             self.assertTrue((package/'native/android/include/axiom/native.h').is_file())
+            for name in ('Xiaolai-Regular.ttf', 'OFL.txt'):
+                resource = 'native/assets/fonts/Xiaolai/' + name
+                self.assertEqual(result['files'][resource], hashlib.sha256(b'fixture').hexdigest())
+                self.assertEqual((package / resource).read_bytes(), b'fixture')
             self.assertTrue((package/'src/specs/NativeAxiom.ts').is_file())
             self.assertFalse((package/'api').exists())
             self.assertIn("sourceDir:'./android'", (package/'react-native.config.cjs').read_text())
@@ -66,7 +70,7 @@ class NativePackageTest(unittest.TestCase):
             demo = metadata['exports']['./demo']
             self.assertEqual(demo['react-native'], './example.tsx')
             self.assertTrue((package/demo['default']).is_file())
-            self.assertIn("from './api/demo-controls.mjs'", (package/demo['default']).read_text())
+            self.assertIn("from './api/demo-controls.mjs'", (package/demo['default']).read_text(encoding='utf-8'))
             self.assertTrue((package/'api/demo-controls.d.mts').is_file())
             self.assertNotIn("export * from '../api/demo-controls.mjs'", (package/'src/index.ts').read_text())
             self.assertFalse((package/'native').exists())
@@ -115,6 +119,8 @@ class NativePackageTest(unittest.TestCase):
                      'assets/axiom-font.otf', 'assets/fonts/catalog.json',
                      'assets/fonts/Excalifont/Excalifont-Regular.ttf',
                      'assets/fonts/Excalifont/OFL.txt', 'assets/fonts/Excalifont/README.md',
+                     'assets/fonts/Xiaolai/Xiaolai-Regular.ttf', 'assets/fonts/Xiaolai/OFL.txt',
+                     'assets/fonts/Xiaolai/README.md',
                      'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt']
         names.append('bin/axiom.dll' if target == 'windows-x64' else 'lib/libaxiom.so')
         if target == 'windows-x64':
@@ -207,11 +213,23 @@ class NativePackageTest(unittest.TestCase):
                 self.module().stage_react_native(REPO, {'android-arm64-v8a': first, 'android-x86_64': second}, root / 'output', 'a' * 40)
             self.assertFalse((root / 'output').exists())
 
+    def test_missing_handwriting_fallback_rejects_before_package_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = self.fixture(root)
+            fallback = stage / 'assets/fonts/Xiaolai/Xiaolai-Regular.ttf'
+            fallback.unlink()
+            self.provenance(stage)
+            with self.assertRaisesRegex(ValueError, 'incomplete native install'):
+                self.module().stage_react_native_platform(REPO, 'android',
+                    {'android-arm64-v8a': stage}, root / 'package', 'a' * 40)
+            self.assertFalse((root / 'package').exists())
+
     def test_rejects_stale_imported_font_payload_before_output(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stage = self.fixture(root)
-            stale = stage / 'assets/fonts/Xiaolai/Xiaolai-Regular.ttf'
+            stale = stage / 'assets/fonts/Fira_Sans/FiraSans-Regular.ttf'
             stale.parent.mkdir(parents=True)
             stale.write_bytes(b'legacy font')
             self.provenance(stage)
@@ -281,16 +299,15 @@ class NativePackageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stage = self.apple_fixture(root, 'macos-arm64')
-            for name in ['Excalifont-Regular.ttf', 'OFL.txt', 'README.md']:
-                path = stage / 'assets/fonts/Excalifont' / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(name.encode())
+            resources = ('Excalifont/OFL.txt', 'Xiaolai/OFL.txt', 'Xiaolai/Xiaolai-Regular.ttf')
+            for name in resources:
+                (stage / 'assets/fonts' / name).write_bytes(name.encode())
             self.provenance(stage, 'macos-arm64')
             result = self.module().stage_react_native(REPO, {'macos-arm64': stage}, root / 'output', 'a'*40)
-            for name in ['Excalifont-Regular.ttf', 'OFL.txt', 'README.md']:
-                name = 'native/AxiomAssets.bundle/fonts/Excalifont/' + name
-                self.assertIn(name, result['files'])
-                self.assertEqual((root / 'output' / name).read_bytes(), Path(name).name.encode())
+            for name in resources:
+                resource = 'native/AxiomAssets.bundle/fonts/' + name
+                self.assertEqual(result['files'][resource], hashlib.sha256(name.encode()).hexdigest())
+                self.assertEqual((root / 'output' / resource).read_bytes(), name.encode())
             self.assertIn("s.resources = 'native/AxiomAssets.bundle'",
                           (root / 'output/AxiomReactNative.podspec').read_text())
 

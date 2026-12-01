@@ -213,12 +213,18 @@ int main(int argc, char**) {
         providers.editor.phase = canvas::runtime::TextPhase::kEditing;
         providers.editor.format.fontSize = 18;
         providers.editor.format.color = std::array<float,4>{0.2F,0.8F,0.3F,1.0F};
-        providers.editor.format.font = canvas::foundation::ObjectId::fromUint64(99);
-        providers.editor.fonts.push_back({canvas::foundation::ObjectId::fromUint64(4), "Known font"});
+        const auto fallback = canvas::foundation::ObjectId::fromUint64(0xFC0311);
+        const auto handwriting = canvas::foundation::ObjectId::fromUint64(0xFC0312);
+        providers.editor.format.font = fallback;
+        providers.editor.fonts = {{fallback, "Xiaolai"}, {handwriting, "Excalifont"}};
         text = renderPanel(panels, WorkspaceId::kControl, PanelSlot::kTools, snapshot, controls, ui);
         assert(text.find("Custom (18") != std::string::npos);
         assert(text.find("Custom color") != std::string::npos);
         assert(text.find("Unavailable font") != std::string::npos);
+        assert(text.find("Xiaolai") == std::string::npos);
+        providers.editor.format.font = handwriting;
+        text = renderPanel(panels, WorkspaceId::kControl, PanelSlot::kTools, snapshot, controls, ui);
+        assert(text.find("NearHub Handwriting") != std::string::npos);
         assert(providers.mutations == 0);
         providers.editor.format.bold = true; // aggregate readback: some selected text is bold
         (void)renderPanel(panels, WorkspaceId::kControl, PanelSlot::kTools, snapshot, controls, ui, "Bold");

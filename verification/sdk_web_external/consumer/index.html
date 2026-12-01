@@ -96,7 +96,13 @@ if (manual) {
     catch(error) { document.getElementById('result').textContent=`FAIL: ${error}`; }
   });
   const font=document.getElementById('external-font');
-  for (const entry of textInput.fontCatalog().entries || []) font.add(new Option(entry.family,entry.id));
+  const availableFonts = new Set(textInput.fontCatalog().entries.map(({id}) => id));
+  for (const [id, label] of [
+    ['0202fc00000000000000000000000000', 'Noto Sans CJK SC'],
+    ['1203fc00000000000000000000000000', 'NearHub 手绘'],
+  ]) {
+    if (availableFonts.has(id)) font.add(new Option(label, id));
+  }
   syncFormat=()=>{
     const s=textInput.snapshot(); if(s.phase===0)return;
     for(const button of document.querySelectorAll('[data-format]'))

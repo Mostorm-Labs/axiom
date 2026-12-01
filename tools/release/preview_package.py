@@ -61,11 +61,23 @@ def copy_file(source, destination):
     shutil.copy2(source, destination)
 
 
+PUBLISHED_IMPORTED_FONT_FILES = (
+    'catalog.json',
+    'Excalifont/Excalifont-Regular.ttf',
+    'Excalifont/OFL.txt',
+    'Excalifont/README.md',
+    'Xiaolai/Xiaolai-Regular.ttf',
+    'Xiaolai/OFL.txt',
+    'Xiaolai/README.md',
+)
+IMPORTED_FONT_LICENSES = tuple(name for name in PUBLISHED_IMPORTED_FONT_FILES if name.endswith('/OFL.txt'))
+
+
 def copy_published_imported_fonts(source, destination):
-    """Copy only the runtime font catalog and the supported imported face."""
+    """Stage the runtime catalog, its faces and their notices."""
     source, destination = Path(source), Path(destination)
-    copy_file(source / 'catalog.json', destination / 'catalog.json')
-    shutil.copytree(source / 'Excalifont', destination / 'Excalifont', symlinks=True)
+    for name in PUBLISHED_IMPORTED_FONT_FILES:
+        copy_file(source / name, destination / name)
 
 
 def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision):
@@ -137,7 +149,7 @@ def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision)
             for name in ['axiom_minimal_runtime_host_windows.exe', 'icudtl.dat', 'axiom-font.otf',
                          'axiom-font.LICENSE.txt', 'axiom-font.NOTICE.txt']:
                 copy_file(demo / name, app / name)
-            shutil.copytree(demo / 'fonts', app / 'fonts', symlinks=True)
+            copy_published_imported_fonts(demo / 'fonts', app / 'fonts')
             instructions = 'Run axiom_minimal_runtime_host_windows.exe. Keep all files and fonts together. Press F12 for Debug UI.\n'
             app_required = ['axiom_minimal_runtime_host_windows.exe', 'icudtl.dat', 'axiom-font.otf', 'fonts/catalog.json']
         else:
@@ -147,10 +159,9 @@ def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision)
                 copy_file(demo / name, app / name)
             copy_file(repo / 'assets/fonts/noto-sans-cjk-sc/LICENSE.txt', app / 'licenses/noto-cjk-LICENSE.txt')
             copy_file(repo / 'assets/fonts/noto-sans-cjk-sc/NOTICE.txt', app / 'licenses/noto-cjk-NOTICE.txt')
-            font_root = repo / 'assets/fonts/imported/Excalifont'
-            for path in font_root.rglob('*'):
-                if path.is_file() and ('license' in path.name.lower() or 'ofl' in path.name.lower() or 'notice' in path.name.lower()):
-                    copy_file(path, app / 'licenses/imported' / path.relative_to(font_root))
+            font_root = repo / 'assets/fonts/imported'
+            for name in IMPORTED_FONT_LICENSES:
+                copy_file(font_root / name, app / 'licenses/imported' / name)
             instructions = 'Run python serve.py and open its printed URL. The server sets the required .mjs MIME type.\n'
         (app / 'README.md').write_text('Axiom Demo preview.\n' + instructions, encoding='utf-8')
         package_tree(app, output / demo_name, ['README.md', *app_required], revision, platform + '-demo')

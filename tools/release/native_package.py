@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.release.preview_package import PUBLISHED_IMPORTED_FONT_FILES
 from tools.release.version_identity import read_identity, manifest_identity, render_sdk_files, identity
 
 
@@ -39,10 +40,7 @@ def validate_install(root, target, version, revision):
     root = Path(root).resolve(strict=True)
     _, binary, _ = PLATFORMS[target]
     required = [binary, 'include/axiom/native.h', 'assets/axiom-font.otf',
-                'assets/fonts/catalog.json',
-                'assets/fonts/Excalifont/Excalifont-Regular.ttf',
-                'assets/fonts/Excalifont/OFL.txt',
-                'assets/fonts/Excalifont/README.md', 'licenses/skia/Skia.txt',
+                *(f'assets/{name}' for name in PUBLISHED_FONT_FILES), 'licenses/skia/Skia.txt',
                 'licenses/semantic/Protobuf.txt', 'share/axiom-native/version.json']
     if target == 'windows-x64':
         required += ['lib/axiom.lib', 'assets/icudtl.dat']
@@ -86,12 +84,7 @@ def validate_install(root, target, version, revision):
     return root
 
 
-PUBLISHED_FONT_FILES = {
-    'fonts/catalog.json',
-    'fonts/Excalifont/Excalifont-Regular.ttf',
-    'fonts/Excalifont/OFL.txt',
-    'fonts/Excalifont/README.md',
-}
+PUBLISHED_FONT_FILES = frozenset(f'fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES)
 
 
 def _published_asset_files(root):
@@ -116,8 +109,8 @@ def _copy_published_assets(source, destination, *, include_icudtl=False):
 
 
 def _stage_react_native_demo(repo, output):
-    source = (repo / 'sdk/react-native/example.tsx').read_text()
-    (output / 'example.tsx').write_text(source.replace("'../api/", "'./api/"))
+    source = (repo / 'sdk/react-native/example.tsx').read_text(encoding='utf-8')
+    (output / 'example.tsx').write_text(source.replace("'../api/", "'./api/"), encoding='utf-8')
 
 
 def _stage_react_native(repo, installs, output, revision):

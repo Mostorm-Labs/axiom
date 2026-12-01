@@ -32,11 +32,24 @@ void textFormat(DebugPanelContext& c) {
         }
         ImGui::EndCombo();
     }
-    std::string fontLabel = text.format.font ? "Unavailable font" : "Default / mixed font";
-    for (const auto& font : text.fonts) if (text.format.font == font.id) fontLabel = font.name;
-    ImGui::BeginDisabled(text.fonts.empty());
-    if (ImGui::BeginCombo("Font", fontLabel.c_str())) {
-        for (const auto& font : text.fonts) if (ImGui::Selectable(font.name.c_str(), text.format.font == font.id)) {
+    const auto fontChoice = [](canvas::foundation::ObjectId id) -> const char* {
+        if (id == canvas::foundation::ObjectId::fromUint64(0xFC0202)) return "Noto Sans CJK SC";
+        if (id == canvas::foundation::ObjectId::fromUint64(0xFC0312)) return "NearHub Handwriting";
+        return nullptr;
+    };
+    const char* fontLabel = text.format.font ? "Unavailable font" : "Default / mixed font";
+    bool hasFontChoice = false;
+    for (const auto& font : text.fonts) {
+        const auto* label = fontChoice(font.id);
+        if (!label) continue;
+        hasFontChoice = true;
+        if (text.format.font == font.id) fontLabel = label;
+    }
+    ImGui::BeginDisabled(!hasFontChoice);
+    if (ImGui::BeginCombo("Font", fontLabel)) {
+        for (const auto& font : text.fonts) {
+            const auto* label = fontChoice(font.id);
+            if (!label || !ImGui::Selectable(label, text.format.font == font.id)) continue;
             canvas::runtime::TextFormatPatch patch; patch.font = font.id;
             (void)c.controls.setTextFormat(patch); c.ui.markControlSubmitted();
         }

@@ -60,6 +60,7 @@ try {
   observation.shellAxis=bridge;
   console.log(JSON.stringify({shellAxis:bridge}));
   if(bridge?.status!=='PASS'||bridge.results?.length<10||bridge.errors?.length)throw Error('Shell/Axis SDK acceptance failed');
+  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/example.html`});
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
   const until=async(expression,label)=>{for(let i=0;i<300;i++){if(await evaluate(expression))return;await delay(50);}throw Error('Example timeout: '+label);};
@@ -75,6 +76,45 @@ try {
   await until(`document.getElementById('status').textContent.includes('1 objects')`,'rectangle');
   await until(`(()=>{const c=document.querySelector('#canvas canvas'),g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING);g.bindFramebuffer(g.FRAMEBUFFER,null);g.readPixels(90,c.height-210,1,1,g.RGBA,g.UNSIGNED_BYTE,p);g.bindFramebuffer(g.FRAMEBUFFER,f);return p[2]>p[0]+20&&p[3]>0})()`,'visible rectangle');
   observation.example={versionTitle:await evaluate(`document.title`),status:await evaluate(`document.getElementById('status').textContent`),toolIndicated:true,visibleRectangle:true,input:'Chrome CDP mouse'};
+  const pickers = await evaluate(`['text-font','table-cell-font'].map(id =>
+    [...document.getElementById(id).options].filter(option=>!option.disabled).map(option=>option.textContent))`);
+  observation.example.fontChoices = pickers;
+  if(JSON.stringify(pickers)!==JSON.stringify(Array.from({length:2},()=>['Noto Sans CJK SC','NearHub 手绘'])))
+    throw Error('Demo text and table must offer SC and NearHub handwriting');
+  await evaluate(`document.querySelector('[data-tool="tool:4"]').click()`);
+  await until(`document.querySelector('[data-tool="tool:4"]').getAttribute('aria-pressed')==='true'`,'text tool');
+  const textPoint=await evaluate(`(()=>{const r=document.getElementById('canvas').getBoundingClientRect();return {x:r.left+220,y:r.top+310}})()`);
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',...textPoint,button:'left',buttons:1,clickCount:1});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',...textPoint,button:'left',buttons:0,clickCount:1});
+  await until(`document.activeElement.matches('#canvas textarea')`,'text editor focus');
+  const settingsPoint=await evaluate(`(()=>{const r=document.getElementById('parameters-toggle').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',...settingsPoint,button:'left',buttons:1,clickCount:1});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',...settingsPoint,button:'left',buttons:0,clickCount:1});
+  await until(`!document.getElementById('properties').hidden && document.getElementById('text-font').value==='0202fc00000000000000000000000000'`,'SC text default');
+  const selectFont = async (key, id) => {
+    const point = await evaluate(`(() => {
+      const rect = document.getElementById('text-font').getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+    })()`);
+    await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
+    await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',buttons:0,clickCount:1});
+    for (const [code, windowsVirtualKeyCode] of [[key, key === 'ArrowDown' ? 40 : 38], ['Enter', 13]]) {
+      await send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:code,code,windowsVirtualKeyCode});
+      await send('Input.dispatchKeyEvent',{type:'keyUp',key:code,code,windowsVirtualKeyCode});
+    }
+    await until(`document.activeElement.matches('#canvas textarea') &&
+      document.getElementById('text-font').value===${JSON.stringify(id)} &&
+      !document.getElementById('canvas').dataset.textError`,'font selection returns focus to the text editor');
+  };
+  await selectFont('ArrowDown', '1203fc00000000000000000000000000');
+  const mixedText = 'Canvas 123 简体繁體 日本語かな Übergröße';
+  await send('Input.insertText',{text:mixedText});
+  await until(`document.getElementById('status').textContent.startsWith('2 objects') &&
+    document.getElementById('status').dataset.error==='false' && !document.getElementById('canvas').dataset.textError &&
+    document.querySelector('#canvas textarea').value===${JSON.stringify(mixedText)} &&
+    document.getElementById('text-font').value==='1203fc00000000000000000000000000'`,'mixed handwriting text');
+  await selectFont('ArrowUp', '0202fc00000000000000000000000000');
+  observation.example.fontSwitch = true;
   if(observation.example.versionTitle!==`Axiom SDK ${observation.result.buildInfo.sdkVersion}`)throw Error('Demo version title mismatch');
   if(errors.length)throw Error('Example exception');
   console.log(JSON.stringify({example:observation.example}));
