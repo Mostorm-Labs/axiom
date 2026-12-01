@@ -701,7 +701,8 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
         ? navigationCache_ : nullptr;
     AXIOM_PREPARED_TRACE(preparedTrace,preparedGeometry_,"canonical");
     internal::PreparationAllowance allowance(preparation?*preparation:RenderPreparationBudget{});
-    if(cpuPendingOpportunity_)allowance.start=*cpuPendingOpportunity_;
+    if (cpuPendingOpportunity_ && cpuPendingOpportunity_->sharesCanonicalBudget)
+        allowance.start = cpuPendingOpportunity_->start;
     if(cache&&!retainedAcquisition){
         const auto bodies=cache->prepareBodies(*acquired.frame.surface->getCanvas(),plan,allowance);
         AXIOM_IF_EVENT("nc_prepare role=canonical phase=bodies code=%u steps=%llu max_groups=%llu elapsed_us=%llu",unsigned(bodies),(unsigned long long)allowance.steps,(unsigned long long)allowance.limits.maxGroups,(unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-allowance.start).count());
@@ -1233,7 +1234,10 @@ SelectionGeometryHit SkiaRenderer::intersectEraseGeometry(const RuntimeSceneReco
         return eraseQueries_->query(record,geometry,resourceBudget_,capacity,preparedGeometry_.get(),&renderCacheOptions_);
     }catch(const std::bad_alloc&){return canvas::render::intersectEraseGeometry(record,geometry);}
 }
-void SkiaRenderer::beginCpuPendingOpportunity()noexcept{if(cpuPendingPreparation_)cpuPendingOpportunity_=std::chrono::steady_clock::now();}
+void SkiaRenderer::beginCpuPendingOpportunity(bool hasPendingWork) noexcept {
+    if (cpuPendingPreparation_)
+        cpuPendingOpportunity_ = CpuPendingOpportunity{std::chrono::steady_clock::now(), hasPendingWork};
+}
 std::vector<std::uint8_t> SkiaRenderer::encodeCpuPendingRequest(
  const semantic::EraseMaskGeometry& geometry,const std::array<std::uint64_t,8>& identity)const{
  internal::CpuRequest request;request.identity.words=identity;request.geometry=geometry;
@@ -1244,6 +1248,7 @@ std::optional<resources::ResourceLease> SkiaRenderer::reserveCpuPendingMetadata(
 }
 void SkiaRenderer::setCpuPendingPreparation(bool value)noexcept{
  cpuPendingPreparation_=value;
+ if(!value)cpuPendingOpportunity_.reset();
  if(eraseQueries_){eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(renderCacheOptions_).drawing);eraseQueries_->setResidentUpperBound(value?internal::maskResidencyPolicy(renderCacheOptions_).exact:internal::maskResidencyPolicy(renderCacheOptions_).drawing);}
 }
 SkiaRenderer::CpuPathPin SkiaRenderer::lookupCpuPendingPath(const semantic::EraseMaskGeometry& g)const noexcept{
@@ -1263,7 +1268,7 @@ SkiaRenderer::CpuDecisionPin SkiaRenderer::requestCpuLocalExact(const RuntimeSce
 internal::LocalExactStatus SkiaRenderer::advanceCpuLocalExact(const CpuDecisionPin& p)const{
  if(!p)return internal::LocalExactStatus::kPending;
  internal::PreparationAllowance allowance;
- if(cpuPendingOpportunity_)allowance.start=*cpuPendingOpportunity_;
+ if(cpuPendingOpportunity_)allowance.start=cpuPendingOpportunity_->start;
  const auto status=p->advance(allowance);
  if(status==internal::LocalExactStatus::kMiss&&feedbackMisses_.size()<64&&std::find(feedbackMisses_.begin(),feedbackMisses_.end(),p)==feedbackMisses_.end()){
   if(!feedbackMissMetadata_)feedbackMissMetadata_=const_cast<SkiaRenderer*>(this)->reserveCpuPendingMetadata(64*sizeof(CpuDecisionPin)+256);
@@ -1425,7 +1430,7 @@ SelectionGeometryHit SkiaRenderer::intersectSelectionGeometry(const RuntimeScene
             if(slot.job){SkPaint paint;paint.setStyle(SkPaint::kStroke_Style);paint.setStrokeWidth(2e-4F);paint.setStrokeJoin(SkPaint::kRound_Join);
                 slot.job->setSelectionContact(skpathutils::FillPathWithPaint(internal::cpuExactFilledPath(geometry.path),paint));}
         }
-        internal::PreparationAllowance allowance;if(cpuPendingOpportunity_)allowance.start=*cpuPendingOpportunity_;
+        internal::PreparationAllowance allowance;if(cpuPendingOpportunity_)allowance.start=cpuPendingOpportunity_->start;
         using S=internal::LocalExactStatus;
         while(slot.job&&!allowance.exhausted()){
             const auto state=slot.job->advance(allowance);
@@ -1614,7 +1619,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::transient,true,plan.frame.viewId.value(),plan.frame.frameId.value(),plan.frame.sceneGeneration.value(),plan.frame.sceneReadToken.value(),plan.frame.camera.generation.value(),plan.frame.surfaceGeneration.value(),plan.frame.metricsGeneration.value(),resourceEpoch_);
 
     internal::PreparationAllowance allowance;
-    if(cpuPendingOpportunity_)allowance.start=*cpuPendingOpportunity_;
+    if(cpuPendingOpportunity_)allowance.start=cpuPendingOpportunity_->start;
     const auto previousErase=partialEraseFrame_;
     pollGpuRetirements();
     if (selectionOverlay == nullptr) {
