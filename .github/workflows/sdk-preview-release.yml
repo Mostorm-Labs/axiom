@@ -213,15 +213,15 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
-          This release includes the canvas interaction and demo updates from d9c6e0f3.
+          Axiom SDK 1.1.0 adds flowchart editing and updates the Web and React Native demos.
 
-          - Connectors support endpoint editing, arrow controls, more consistent orthogonal routing, and placement of new objects from connector ports.
-          - The canvas improves selection handles, image cropping, text editing, and Section titles. The Web SDK adds Shell-owned canvas anchors for content that follows the viewport.
-          - Camera commands and gestures clamp zoom to 10%–300%. Section title creation and editing accept one line of up to 50 Unicode code points. Update controls and input validation that relied on the previous behavior.
+          - Flowcharts support diamond and parallelogram shapes, curved connectors, and independent start and end markers. Connector previews follow moved endpoints, and orthogonal routing can cross an obstacle when a clear route is unavailable.
+          - The demos add standard and sketch drawing presets, board switching, floating object controls, and a parameter sidebar. NearHub handwriting uses a Chinese fallback font.
+          - Runtime updates reduce repeated rendering work when dragging connected objects, erasing on dense boards, or zooming after drawing.
 
-          The GitHub assets contain matching Windows x64 and Web SDKs and demos. The Web package is `@mostorm/axiom` at `http://npm.nearhub.cc/`. Each archive includes integration instructions and a manifest. SHA256SUMS and release.json identify the payloads and their shared source revision and build number.
+          The GitHub assets contain matching Windows x64 and Web SDKs and demos. Each archive includes integration instructions and a manifest. `SHA256SUMS` and `release.json` identify the payloads and their shared source revision and build number. The Web npm package is `@mostorm/axiom` at `http://npm.nearhub.cc/`.
 
-          Known limits include long convergence for cumulative erasures, incomplete physical input and IME verification, and the D07 allocation-failure hang. The embedding application owns document persistence and synchronization.
+          The `G5SettledZoomStart` test continues to reproduce a first-zoom convergence failure with a long stroke at DPR 2.
           EOF
           display_version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
           version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["version"])')

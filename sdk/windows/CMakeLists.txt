@@ -15,7 +15,7 @@ install(TARGETS axiom_sdk RUNTIME DESTINATION bin COMPONENT AxiomSDK ARCHIVE DES
 install(DIRECTORY include/axiom DESTINATION include COMPONENT AxiomSDK)
 install(FILES "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include/nlohmann/json.hpp" DESTINATION include/axiom/detail COMPONENT AxiomSDK)
 include(CMakePackageConfigHelpers)
-write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AxiomSDKConfigVersion.cmake" VERSION 1.0.0 COMPATIBILITY SameMajorVersion)
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AxiomSDKConfigVersion.cmake" VERSION "${AXIOM_SDK_SEMVER}" COMPATIBILITY SameMajorVersion)
 install(FILES AxiomSDKConfig.cmake "${CMAKE_CURRENT_BINARY_DIR}/AxiomSDKConfigVersion.cmake" DESTINATION lib/cmake/AxiomSDK COMPONENT AxiomSDK)
 include(${PROJECT_SOURCE_DIR}/cmake/AxiomHostTextFont.cmake)
 axiom_resolve_host_text_font()
