@@ -63,9 +63,13 @@ import {
   DEMO_PAPER_BACKGROUNDS,
   DEMO_PRESSURE_SOURCES,
   DEMO_PRIMARY_TOOLS,
+  DEMO_QUICK_COLORS,
+  DEMO_QUICK_FILL_MODES,
   DEMO_QUICK_PARAMETERS,
   DEMO_SELECTION_MODES,
   DEMO_SHAPES,
+  DEMO_TEXT_ALIGNMENTS,
+  DEMO_TEXT_FORMATS,
   demoBoardTitle,
   demoLineStyle,
   demoLineStylePatch,
@@ -73,6 +77,7 @@ import {
   demoMinimapRequest,
   demoMinimapViewport,
   demoPanToPoint,
+  demoQuickColor,
   demoQuickSelection,
   describeDemoImage,
   positionDemoShapeToolbar,
@@ -245,7 +250,9 @@ const ChromeIcon = React.memo(function ChromeIcon({icon, color}: {icon: DemoChro
   </View>;
 });
 
-function DemoButton({label, accessibilityLabel = label, active, disabled, primary, truncate, icon, onPress}: {
+type QuickColor = (typeof DEMO_QUICK_COLORS)[number]['id'];
+
+function DemoButton({label, accessibilityLabel = label, active, disabled, primary, truncate, icon, swatch, onPress}: {
   label: string;
   accessibilityLabel?: string;
   active?: boolean;
@@ -253,6 +260,7 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
   primary?: boolean;
   truncate?: boolean;
   icon?: DemoChromeIcon;
+  swatch?: QuickColor;
   onPress?: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -271,6 +279,7 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
       style={({pressed}) => [
         styles.button,
         icon && styles.iconButton,
+        swatch && styles.quickColorButton,
         !disabled && (hovered || pressed) && styles.buttonHover,
         active && styles.buttonActive,
         primary && styles.buttonPrimary,
@@ -278,7 +287,11 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
         focused && styles.buttonFocus,
         disabled && styles.disabled,
       ]}>
-      {icon ? <ChromeIcon icon={icon} color={primary ? '#fff' : active ? '#174c99' : '#243246'} /> : (
+      {icon ? <ChromeIcon icon={icon} color={primary ? '#fff' : active ? '#174c99' : '#243246'} /> : swatch ? (
+        <View style={[styles.quickSwatch, {backgroundColor:swatch === 'none' ? '#fff' : swatch}]}>
+          {swatch === 'none' && <View style={styles.noPaintMark} />}
+        </View>
+      ) : (
         <Text numberOfLines={truncate ? 1 : undefined}
           style={[styles.text, active && styles.activeText, primary && styles.primaryText]}>{label}</Text>
       )}
@@ -338,29 +351,49 @@ function ValueInput({label, value, onCommit, numeric, color, disabled}: {
   );
 }
 
-function ColorField({label, value, onCommit, disabled}: {
+function ColorField({label, value, onCommit}: {
   label: string;
   value: Color;
   onCommit: (value: string) => void;
-  disabled?: boolean;
 }) {
   const hex = hexColor(value);
   return (
     <Field label={label}>
       <View style={[styles.swatch, {backgroundColor: hex}]} />
-      <ValueInput label={label} value={hex} onCommit={onCommit} color disabled={disabled} />
+      <ValueInput label={label} value={hex} onCommit={onCommit} color />
     </Field>
   );
 }
 
+function QuickPalette({label, color, none, mixed, onChoose, onCustom}: {
+  label: string;
+  color: Color;
+  none: boolean;
+  mixed?: boolean;
+  onChoose: (color: QuickColor) => void;
+  onCustom: (color: string) => void;
+}) {
+  const current = demoQuickColor(color,none,mixed);
+  return <View style={styles.quickPalette}>
+    <Text style={styles.text}>{label}</Text>
+    <View style={styles.wrappingGroup}>
+      {DEMO_QUICK_COLORS.map(({id,label: name}) => <DemoButton key={id} label={name} accessibilityLabel={`${label} · ${name}`}
+        swatch={id} active={current === id} onPress={() => onChoose(id)} />)}
+    </View>
+    <ColorField label="自定义颜色" value={color} onCommit={onCustom} />
+  </View>;
+}
+
 const TRACK_WIDTH = ui(100);
 
-function RangeField({range, value, onCommit, disabled, inputMax}: {
+function RangeField({range, value, onCommit, disabled, inputMax, sliderOnly, unit = ''}: {
   range: readonly [string, number, number, number];
   value: number;
   onCommit: (value: number) => void;
   disabled?: boolean;
   inputMax?: number;
+  sliderOnly?: boolean;
+  unit?: string;
 }) {
   const [label, min, max, step] = range;
   const [draft, setDraft] = useState<number>();
@@ -383,7 +416,7 @@ function RangeField({range, value, onCommit, disabled, inputMax}: {
         accessibilityLabel={label}
         accessibilityState={{disabled}}
         // Fabric's Windows accessibility range fields accept only integers.
-        accessibilityValue={{text: String(rounded(draft ?? value))}}
+        accessibilityValue={{text: rounded(draft ?? value) + unit}}
         accessibilityActions={[{name: 'increment'}, {name: 'decrement'}]}
         onAccessibilityAction={event => {
           if (disabled) return;
@@ -402,7 +435,7 @@ function RangeField({range, value, onCommit, disabled, inputMax}: {
           <View style={[styles.rangeThumb, {left: fillWidth - ui(6)}]} />
         </View>
       </View>
-      <ValueInput
+      {sliderOnly ? <Text style={styles.text}>{rounded(draft ?? value)}{unit}</Text> : <ValueInput
         label={`${label}数值`}
         value={String(rounded(value))}
         numeric
@@ -411,7 +444,7 @@ function RangeField({range, value, onCommit, disabled, inputMax}: {
           const number = Number(text);
           if (text && Number.isFinite(number)) commit(Math.max(min, Math.min(inputMax ?? max, number)));
         }}
-      />
+      />}
     </Field>
   );
 }
@@ -505,11 +538,16 @@ function DemoDialog({title, onClose, children}: {title: string; onClose: () => v
   );
 }
 
-function NumberField({label, value, onCommit}: {label: string; value: number; onCommit: (value: number) => void}) {
+function NumberField({label, value, onCommit, integerMax}: {
+  label: string; value: number; onCommit: (value: number) => void; integerMax?: number;
+}) {
   return (
     <Field label={label}>
       <ValueInput label={label} numeric value={String(value)} onCommit={value => {
-        if (value && Number.isFinite(Number(value))) onCommit(Number(value));
+        const number = Number(value);
+        if (!value || !Number.isFinite(number)) return;
+        if (integerMax !== undefined && (!Number.isInteger(number) || number < 1 || number > integerMax)) return;
+        onCommit(number);
       }} />
     </Field>
   );
@@ -533,22 +571,16 @@ function TextFields({value, fonts, onFormat, cell}: {
         ))}
       </View>
       <View style={styles.wrappingGroup}>
-        <NumberField label="字号" value={value.fontSize ?? 16} onCommit={fontSize => onFormat({fontSize})} />
+        <NumberField label="字号" value={value.fontSize ?? 16} integerMax={cell ? 512 : 65536} onCommit={fontSize => onFormat({fontSize})} />
         <ColorField label="文字颜色" value={value.color ?? [0, 0, 0, 1]}
-          onCommit={color => onFormat(() => ({color: parseColor(color, value.color?.[3] ?? 1)}))} />
+          onCommit={color => onFormat(() => ({color: parseColor(color, value.color?.[3] || 1)}))} />
       </View>
       <View style={styles.wrappingGroup}>
-        {(['bold', 'italic', 'underline', 'strikethrough', 'bulleted'] as const).slice(0, cell ? 1 : undefined).map((field, index) => (
-          <DemoButton key={field} label={['粗体', '斜体', '下划线', '删除线', '项目符号'][index]} active={value[field]}
-            onPress={() => onFormat({[field]: !value[field]})} />
+        {DEMO_TEXT_FORMATS.filter(({id}) => !cell || id === 'bold').map(({id,label}) => (
+          <DemoButton key={id} label={label} active={value[id]} onPress={() => onFormat({[id]: !value[id]})} />
         ))}
       </View>
-      <Field label="对齐">
-        {([1, 2, 3] as const).map((alignment, index) => (
-          <DemoButton key={alignment} label={['左', '中', '右'][index]} active={value.alignment === alignment}
-            onPress={() => onFormat({alignment})} />
-        ))}
-      </Field>
+      <QuickChoices label="水平对齐" options={DEMO_TEXT_ALIGNMENTS} value={value.alignment} onChoose={alignment => onFormat({alignment})} />
     </>
   );
 }
@@ -762,8 +794,8 @@ function ShapeFields({menu, appearance, radius, change}: {
       <>
         <DemoButton label="描边" active={values.strokeEnabled} onPress={() => change({strokeEnabled: !values.strokeEnabled})} />
         <ColorField label="描边色" value={values.stroke}
-          onCommit={color => change(({stroke}) => ({stroke: parseColor(color, stroke[3]), strokeEnabled: true}))} />
-        <NumberField label={DEMO_APPEARANCE_RANGES.strokeWidth[0]} value={values.strokeWidth}
+          onCommit={color => change(({stroke}) => ({stroke: parseColor(color, stroke[3] || 1), strokeEnabled: true}))} />
+        <NumberField label={DEMO_APPEARANCE_RANGES.strokeWidth[0]} value={values.strokeWidth} integerMax={DEMO_APPEARANCE_RANGES.strokeWidth[2]}
           onCommit={strokeWidth => change({strokeWidth, strokeEnabled: true})} />
         <QuickChoices label="线型" options={DEMO_LINE_STYLES} value={demoLineStyle(values)}
           onChoose={line => change(({strokeWidth}) => ({...demoLineStylePatch(line, strokeWidth), strokeEnabled: true}))} />
@@ -775,8 +807,9 @@ function ShapeFields({menu, appearance, radius, change}: {
       <>
         <QuickChoices label="填充方式" options={DEMO_FILL_MODES} value={values.fillKind}
           onChoose={fillKind => change({fillKind})} />
-        <ColorField label="填充色" value={values.fill} disabled={values.fillKind === 'none'}
-          onCommit={color => change(({fill}) => ({fill: parseColor(color, fill[3])}))} />
+        <ColorField label="填充色" value={values.fill}
+          onCommit={color => change(({fill,fillKind}) => ({fill:parseColor(color,fill[3] || 1),
+            ...(fillKind === 'none' && !appearance.mixed.includes('fillKind') ? {fillKind:'solid'} : {})}))} />
         {(values.fillKind === 'hachure' || values.fillKind === 'crosshatch') && (
           <>
             <NumberField label={DEMO_APPEARANCE_RANGES.gap[0]} value={values.gap} onCommit={gap => change({gap})} />
@@ -1419,12 +1452,15 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const strokeAvailable = style?.writable && (creating ? !structuralTool : style.strokeEligible.length > 0);
   const radiusAvailable = style?.writable && (connectorTool || floatingKind === 'connector' ? connectors?.routing === 2
     : creating ? [0, 2].includes(state.shape) : style.radiusEligible.length > 0);
+  const actionsAvailable = ready && selectedCount > 0 && !textSession && !crop && !activeContacts &&
+    (can('delete') || can('order') || can('lock') || can('unlock') || Boolean(clipboard));
   const menus: ShapeMenu[] = [];
   if (strokeAvailable && floatingKind !== 'table') menus.push('stroke');
   if (connectors && floatingKind === 'connector') menus.push('routing');
   if (fillAvailable || (floatingKind === 'table' && table?.editable)) menus.push('fill');
-  if ((can('transform') && (hasShapeText || editsObjectText)) || (table?.editable && selectedCell?.text)) menus.push('text');
   menus.push('more');
+  if ((can('transform') && (hasShapeText || editsObjectText)) || (table?.editable && selectedCell?.text)) menus.push('text');
+  if (actionsAvailable) menus.push('actions');
   const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingKind && !textSession && !crop && !activeContacts
     ? shapeMenu.name : undefined;
   const copy = (cut: boolean) => actOnSelection(async () => {
@@ -1522,11 +1558,18 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const selectedFormat = tableCellText?.format ?? (canFormatText ? inspected?.text.format : undefined);
   const selectedFormatMixed = tableCellText ? tableCellText.mixedFormat : inspected?.text.mixedFormat;
   const formatText = tableCellText ? formatCellText : formatSelectedText;
+  const changeFillColor = (color: string, preserveAlpha: boolean) => changeAppearance(({fill,fillKind}) => ({
+    fill:parseColor(color,preserveAlpha ? fill[3] || 1 : 1), ...(fillKind === 'none' ? {fillKind:'solid'} : {}),
+  }));
   const quickMenu = (() => {
     const values = style?.values, mixed = style?.mixed ?? [];
     switch (activeShapeMenu) {
       case 'stroke':
         return values && strokeAvailable && <>
+          <QuickPalette label="描边色" color={values.stroke} none={!values.strokeEnabled}
+            mixed={mixed.includes('stroke') || mixed.includes('strokeEnabled')}
+            onChoose={color => changeAppearance(color === 'none' ? {strokeEnabled:false} : {stroke:parseColor(color,1),strokeEnabled:true})}
+            onCustom={color => changeAppearance(({stroke}) => ({stroke:parseColor(color,stroke[3] || 1),strokeEnabled:true}))} />
           <QuickChoices label="线宽" options={DEMO_QUICK_PARAMETERS.strokeWidth} value={values.strokeEnabled ? values.strokeWidth : undefined}
             mixed={mixed.includes('strokeWidth') || mixed.includes('strokeEnabled')}
             onChoose={strokeWidth => changeAppearance({strokeWidth, strokeEnabled:true})} />
@@ -1537,29 +1580,53 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       case 'routing':
         return connectorFields;
       case 'fill':
-        return values && fillAvailable && <QuickChoices label="填充方式" options={DEMO_FILL_MODES} value={values.fillKind}
-          mixed={mixed.includes('fillKind')} onChoose={fillKind => changeAppearance({fillKind})} />;
-      case 'text':
+        return values && fillAvailable && <>
+          <QuickPalette label="填充色" color={values.fill} none={values.fillKind === 'none'}
+            mixed={mixed.includes('fill') || mixed.includes('fillKind')}
+            onChoose={color => color === 'none' ? changeAppearance({fillKind:'none'}) : changeFillColor(color,false)}
+            onCustom={color => changeFillColor(color,true)} />
+          <QuickChoices label="填充方式" options={DEMO_QUICK_FILL_MODES} value={values.fillKind === 'none' ? undefined : values.fillKind}
+            mixed={mixed.includes('fillKind')} onChoose={fillKind => changeAppearance({fillKind})} />
+        </>;
+      case 'text': {
+        const color: Color = selectedFormat?.color ?? [0, 0, 0, 1];
         return <>
           {can('transform') && (editsObjectText || hasShapeText) && <DemoButton label="编辑文字" onPress={editSelectedText} />}
           {selectedFormat && <>
+            <QuickChoices label="字体" options={resolveDemoFontChoices(fonts)} value={selectedFormat.font}
+              mixed={selectedFormatMixed} onChoose={font => formatText({font})} />
             <QuickChoices label="字号" options={DEMO_QUICK_PARAMETERS.fontSize} value={selectedFormat.fontSize}
               mixed={selectedFormatMixed} onChoose={fontSize => formatText({fontSize})} />
-            <DemoButton label="粗体" active={!selectedFormatMixed && selectedFormat.bold}
-              onPress={() => formatText({bold:!selectedFormat.bold})} />
+            <QuickPalette label="文字颜色" color={color} none={color[3] === 0} mixed={selectedFormatMixed}
+              onChoose={next => formatText({color:next === 'none' ? [color[0],color[1],color[2],0] : parseColor(next,1)})}
+              onCustom={next => formatText(() => ({color:parseColor(next,color[3] || 1)}))} />
+            <QuickChoices label="水平对齐" options={DEMO_TEXT_ALIGNMENTS} value={selectedFormat.alignment}
+              mixed={selectedFormatMixed} onChoose={alignment => formatText({alignment})} />
+            <Field label="文本样式">
+              {DEMO_TEXT_FORMATS.filter(({id}) => !tableCellText || id === 'bold').map(({id,label}) => (
+                <DemoButton key={id} label={label} active={!selectedFormatMixed && selectedFormat[id]}
+                  onPress={() => formatText({[id]:!selectedFormat[id]})} />
+              ))}
+            </Field>
           </>}
         </>;
-      case 'more':
+      }
+      case 'more': {
+        const percent = floatingKind === 'connector';
+        const scale = percent ? 100 : 1;
         return style?.writable && values && <>
-          <QuickChoices label="手绘程度" options={DEMO_QUICK_PARAMETERS.roughness}
-            value={values.enabled || values.roughness === 0 ? values.roughness : undefined}
+          <QuickChoices label="线条风格" options={DEMO_QUICK_PARAMETERS.roughness}
+            value={values.enabled ? values.roughness : 0}
             mixed={mixed.includes('roughness') || mixed.includes('enabled')}
             onChoose={roughness => changeAppearance({enabled:true,roughness})} />
-          <QuickChoices label="透明度" options={DEMO_QUICK_PARAMETERS.opacity} value={values.opacity}
-            mixed={mixed.includes('opacity')} onChoose={opacity => changeAppearance({opacity})} />
+          <RangeField range={['透明度',0,scale,percent ? 1 : .01]} value={values.opacity*scale}
+            sliderOnly unit={percent ? '%' : ''} onCommit={value => changeAppearance({opacity:value/scale})} />
           {radiusAvailable && <QuickChoices label="圆角" options={DEMO_QUICK_PARAMETERS.cornerRadius} value={values.cornerRadius}
             mixed={mixed.includes('cornerRadius')} onChoose={cornerRadius => changeAppearance({cornerRadius})} />}
         </>;
+      }
+      case 'actions':
+        return <View style={styles.wrappingGroup}>{objectActions}</View>;
       default:
         return null;
     }
@@ -1753,7 +1820,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
                 <ColorField label="表格填充" value={table.cells[0].fill}
                   onCommit={value => actOnSelection(() => controller.table.setFill({...tableTarget, fill:parseColor(value,1)}))} />
               ),'fill')}
-            {renderParameterSection(floatingKind === 'ink' ? '位置' : '外观与尺寸',
+            {renderParameterSection(floatingKind === 'ink' ? '位置' : DEMO_PARAMETER_SECTIONS.more,
               (style?.writable || objectSize || inkPosition || selectedImage?.editable || table?.editable) && (
               <>
                 {style?.writable && <ShapeFields menu="more" appearance={style} radius={radiusAvailable} change={changeAppearance} />}
@@ -1785,7 +1852,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               {selectedFormat && <TextFields cell={Boolean(tableCellText)} value={selectedFormat} fonts={fonts} onFormat={formatText} />}
               {(editsObjectText || hasShapeText) && <DemoButton label="编辑文字" onPress={editSelectedText} />}
             </>),'text')}
-            {!brushProperties && !selecting && !erasing && !creatingText && !style?.writable && !objectSize && (
+            {renderParameterSection(DEMO_PARAMETER_SECTIONS.actions,actionsAvailable &&
+              <View style={styles.wrappingGroup}>{objectActions}</View>,'actions')}
+            {!brushProperties && !selecting && !erasing && !creatingText && !style?.writable && !objectSize && !actionsAvailable && (
               <Text style={styles.hint}>{tool === tools.hand.toolCode ? '拖动画板移动视角' : '选择工具或对象以调整参数'}</Text>
             )}
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -2047,6 +2116,7 @@ const styles = StyleSheet.create({
   shapeQuick: {position:'absolute', flexGrow:0, borderWidth:1, borderColor:'#d7dee8', borderRadius:10,
     backgroundColor:'#fff', boxShadow:'0px 3px 14px rgba(23, 44, 76, 0.17)'},
   quickContent: {padding:10, gap:8},
+  quickPalette: {gap:ui(6)},
   parameterFrame: {position:'absolute', zIndex:5, right:8, alignItems:'flex-end'},
   windowsParameterFrame: {flex:1, alignItems:'flex-end', padding:8, backgroundColor:'#f5f8fc'},
   windowsQuick: {flexGrow:0, maxHeight:ui(230), borderBottomWidth:1, borderBottomColor:'#d7dee8'},
@@ -2081,6 +2151,10 @@ const styles = StyleSheet.create({
   },
   colorInput: {width: ui(76)},
   swatch: {width: ui(22), height: ui(24), borderRadius: 5, borderWidth: 1, borderColor: '#d7dee8'},
+  quickColorButton: {paddingHorizontal:ui(4),paddingVertical:ui(4)},
+  quickSwatch: {width:ui(20),height:ui(20),borderRadius:4,borderWidth:1,borderColor:'#25364a40',
+    justifyContent:'center',alignItems:'center',overflow:'hidden'},
+  noPaintMark: {width:ui(25),height:1,backgroundColor:'#a7b5c5',transform:[{rotate:'-45deg'}]},
   rangeHitArea: {width: TRACK_WIDTH, height: ui(28), justifyContent: 'center'},
   rangeTrack: {height: 4, borderRadius: 2, backgroundColor: '#dce4ef'},
   rangeFill: {height: 4, borderRadius: 2, backgroundColor: '#3978cf'},

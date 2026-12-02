@@ -163,6 +163,9 @@ export const DEMO_BACKGROUND_MODES = choices([
 export const DEMO_FILL_MODES = choices([
   ['none', '无'], ['solid', '纯色'], ['hachure', '斜线'], ['crosshatch', '交叉线'],
 ]);
+export const DEMO_QUICK_FILL_MODES = choices([
+  ['hachure', '斜线'], ['crosshatch', '交叉线'], ['solid', '实心'],
+]);
 
 export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, chalk: 3, crayon: 4, watercolor: 5, laser: 6});
 export const DEMO_BRUSH_RANGES = Object.freeze({
@@ -220,9 +223,9 @@ export function resolveDemoBrushControls(config) {
 }
 
 export const DEMO_APPEARANCE_RANGES = Object.freeze({
-  strokeWidth: Object.freeze(['线宽', .1, 1024, .5]),
+  strokeWidth: Object.freeze(['线宽', 1, 1024, 1]),
   opacity: Object.freeze(['透明度', 0, 1, .05]),
-  roughness: Object.freeze(['程度', 0, 3, .01]),
+  roughness: Object.freeze(['手绘程度', 0, 3, .01]),
   cornerRadius: Object.freeze(['圆角', 0, 128, .5]),
   cornerRadiusValue: Object.freeze(['半径', 0, 16384, .5]),
   gap: Object.freeze(['间距', 2, 1024, 1]),
@@ -231,16 +234,34 @@ export const DEMO_APPEARANCE_RANGES = Object.freeze({
 });
 
 export const DEMO_PARAMETER_SECTIONS = Object.freeze({
-  stroke: '边框', routing: '路径与端点', fill: '填充', text: '文字', more: '更多',
+  stroke: '描边', routing: '路径与端点', fill: '填充', more: '外观与尺寸', text: '文字', actions: '操作',
 });
 
 export const DEMO_QUICK_PARAMETERS = Object.freeze({
-  strokeWidth: choices([[2, '细'], [4, '标准'], [8, '粗']]),
-  roughness: choices([[0, '规则'], [1, '轻微'], [2, '明显']]),
-  opacity: choices([[.25, '淡'], [.5, '半透'], [1, '不透明']]),
-  cornerRadius: choices([[0, '尖角'], [8, '小圆角'], [16, '大圆角']]),
+  strokeWidth: choices([[1, '细'], [2, '标准'], [4, '粗']]),
+  roughness: choices([[0, '朴素'], [1, '艺术'], [2, '漫画家']]),
+  cornerRadius: choices([[0, '直角'], [8, '小圆角'], [16, '大圆角']]),
   fontSize: choices([[16, '正文'], [20, '小标题'], [24, '标题'], [32, '大标题']]),
 });
+
+export const DEMO_QUICK_COLORS = choices([
+  ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
+  ['#f2c94c', '黄'], ['#2f9e44', '绿'], ['#0c8599', '青'], ['#1971c2', '蓝'], ['#7048e8', '紫'], ['#d6336c', '粉'],
+]);
+export const DEMO_TEXT_ALIGNMENTS = choices([[2, '居中'], [1, '左对齐'], [3, '右对齐']]);
+export const DEMO_TEXT_FORMATS = choices([
+  ['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线'], ['strikethrough', '删除线'], ['bulleted', '项目符号'],
+]);
+
+const paletteRgb = DEMO_QUICK_COLORS.slice(1).map(({id}) => [id, [1, 3, 5].map(offset =>
+  Math.fround(Number.parseInt(id.slice(offset, offset + 2), 16) / 255))]);
+
+export function demoQuickColor(color, none = false, mixed = false) {
+  if (mixed) return undefined;
+  if (none) return 'none';
+  if (color[3] !== 1) return undefined;
+  return paletteRgb.find(([,channels]) => channels.every((channel, index) => channel === Math.fround(color[index])))?.[0];
+}
 
 // A custom or mixed value has no corresponding shortcut.
 export function demoQuickSelection(options, value, mixed = false) {

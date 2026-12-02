@@ -1,4 +1,4 @@
-import type {AppearanceAPI, AppearancePatch, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
+import type {AppearanceAPI, AppearancePatch, Color, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, TextFormat, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
 
 export interface DemoBrush {
   readonly id: 'round'|'marker'|'chalk'|'crayon'|'watercolor'|'laser';
@@ -61,6 +61,7 @@ export const DEMO_INSERT_ITEMS: readonly Readonly<
 export const DEMO_BOARD_ZOOM: readonly Readonly<Choice<'out' | 'in'> & {factor: number}>[];
 export const DEMO_BACKGROUND_MODES: readonly Choice<DocumentBackground['mode']>[];
 export const DEMO_FILL_MODES: readonly Choice<AppearanceValues['fillKind']>[];
+export const DEMO_QUICK_FILL_MODES: readonly Choice<Exclude<AppearanceValues['fillKind'], 'none'>>[];
 export const DEMO_BRUSH_FAMILIES: Readonly<Record<DemoBrush['id'], InkBrushConfig['family']>>;
 export type DemoBrushRange = 'size' | 'opacity' | 'thinning' | 'streamline' | 'smoothing'
   | 'startTaper' | 'endTaper' | 'markerAngle' | 'markerFlatness' | 'density' | 'textureScale'
@@ -81,9 +82,14 @@ export function resolveDemoBrushControls(config?: InkBrushConfig | null): {
 export const DEMO_APPEARANCE_RANGES: Readonly<Record<
   'strokeWidth' | 'opacity' | 'roughness' | 'cornerRadius' | 'cornerRadiusValue' | 'gap' | 'hatchWidth' | 'angle', Range
 >>;
-export const DEMO_PARAMETER_SECTIONS: Readonly<Record<'stroke' | 'routing' | 'fill' | 'text' | 'more', string>>;
+export const DEMO_PARAMETER_SECTIONS: Readonly<Record<'stroke' | 'routing' | 'fill' | 'more' | 'text' | 'actions', string>>;
 export type DemoParameterSection = keyof typeof DEMO_PARAMETER_SECTIONS;
-export const DEMO_QUICK_PARAMETERS: Readonly<Record<'strokeWidth' | 'roughness' | 'opacity' | 'cornerRadius' | 'fontSize', readonly Choice<number>[]>>;
+export const DEMO_QUICK_PARAMETERS: Readonly<Record<'strokeWidth' | 'roughness' | 'cornerRadius' | 'fontSize', readonly Choice<number>[]>>;
+type DemoQuickColor = 'none' | `#${string}`;
+export const DEMO_QUICK_COLORS: readonly Choice<DemoQuickColor>[];
+export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];
+export const DEMO_TEXT_FORMATS: readonly Choice<'bold' | 'italic' | 'underline' | 'strikethrough' | 'bulleted'>[];
+export function demoQuickColor(color: Color, none?: boolean, mixed?: boolean): DemoQuickColor | undefined;
 export function demoQuickSelection<T extends string | number>(options: readonly Choice<T>[], value: T | null | undefined, mixed?: boolean): T | undefined;
 export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'connector' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;
 export function describeDemoImage(bytes: Uint8Array): {filename: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'} | null;
