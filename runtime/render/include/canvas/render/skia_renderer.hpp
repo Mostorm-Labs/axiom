@@ -88,6 +88,9 @@ class SkiaRenderer final {
     void noteFrozenEraseCommit(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
         std::uint64_t beforeSemantic, std::uint64_t beforeScene,
         std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
+    void noteIndependentInkInsert(foundation::ObjectId id, const foundation::WorldRect& bounds,
+        std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
     void transferTransientDisplayIdentity(const TransientDisplayIdentity&,const TransientDisplayIdentity&)noexcept;
     [[nodiscard]] BackendSubmissionResult renderPreview(
         SkiaSurfaceProvider& provider, const PreviewGeometry& geometry,

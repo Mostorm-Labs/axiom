@@ -147,6 +147,22 @@ void SkiaNavigationTiles::retainTilesOutsideErase(std::uint64_t beforeScene, std
     }
 }
 
+void SkiaNavigationTiles::retainTilesOutsideInk(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+                                               std::uint64_t afterScene, const foundation::WorldRect& bounds) noexcept {
+    if (!last_ || last_->sceneGeneration.value() != beforeSemantic || scene_ != beforeScene) return;
+    for (auto& [key, tile] : tiles_) {
+        if (tile.checkedScene != beforeScene || !tile.sources->stamped) continue;
+        const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
+        if (!damage) continue;
+        auto valid = tile.valid;
+        if (valid.subtract(*damage) && valid.count) {
+            tile.valid = valid;
+            tile.checkedScene = afterScene;
+            if (tile.backgroundOnly) tile.confirmedEmptyGeneration = beforeSemantic + 1;
+        }
+    }
+}
+
 void SkiaNavigationTiles::cancelJob(std::unique_ptr<Job>& job){
     NS_IF(++ns::state.row->transitions);
     if(job){(void)scheduler_.cancel(job->id,1);++work.cancelledJobs;work.discardedKnotSteps+=job->steps;}
@@ -396,11 +412,19 @@ NM_INVOCATION(navigationMasks);
     auto& costs = prepareOnly ? idleCheckpointCosts_ : checkpointCosts_;
     std::optional<ns::Scope> nsPlan;NS_IF(nsPlan.emplace(ns::Planning));
     opaqueBackground=opaqueBackground&&SkColorGetA(background)==255;
+    const auto scene=frame.sceneReadToken.value();
     if(!opaqueBackground||(last_&&last_->sceneGeneration!=frame.sceneGeneration)){
-        for(auto it=tiles_.begin();it!=tiles_.end();){if(it->second.backgroundOnly){sources_.erase(it->first);it=tiles_.erase(it);dirty_=true;}else++it;}
+        for (auto it=tiles_.begin(); it!=tiles_.end();) {
+            const auto& tile = it->second;
+            if (tile.backgroundOnly && (!opaqueBackground || !tile.confirmedEmptyGeneration || tile.checkedScene != scene ||
+                                        tile.confirmedEmptyGeneration != frame.sceneGeneration.value())) {
+                sources_.erase(it->first);
+                it=tiles_.erase(it);
+                dirty_=true;
+            } else ++it;
+        }
         for(auto it=sources_.begin();it!=sources_.end();){if(it->second->emptyProof)it=sources_.erase(it);else++it;}
     }
-    const auto scene=frame.sceneReadToken.value();
     const bool demandChanged=!last_||scene_!=scene||camera_.scale!=camera.scale||
         camera_.translationX!=camera.translationX||camera_.translationY!=camera.translationY;
     if(demandChanged){
@@ -481,6 +505,10 @@ NM_INVOCATION(navigationMasks);
     gpu.bindFrame(frame,resourceEpoch);
     if(!gpu.ready())return ns::result(BackendSubmissionResult::retry("world navigation completion unavailable"));
     RetainedNavigationSource retainedValue=retainedSource?*retainedSource:RetainedNavigationSource{};
+    // The material patch and its intermediate surfaces belong to the same
+    // submission as the tiles and the final composition.
+    if (retainedValue.completeWithInk && retainedValue.completeWithInk(*target, gpu))
+        retainedValue.regions = {};
     const RetainedNavigationSource* retained=retainedSource?&retainedValue:nullptr;
     std::vector<Patch> patches;std::vector<foundation::WorldRect> missing;
     work.coverageComplete=coverage(visible,scene,patches,retained,&missing);
@@ -645,6 +673,35 @@ NM_INVOCATION(navigationMasks);
             tile.valid=validity;tile.sources=fresh;tile.checkedScene=scene;++it;}
     }
     if(partitionInvalidated){patches.clear();work.coverageComplete=coverage(visible,scene,patches,retained,&missing);}
+    // A shrinking view may already have tiles for the newly exposed ink,
+    // leaving only thin strips of paper between those tiles and the retained
+    // frame. Prove just those strips for this camera before preparing cells.
+    if (!prepareOnly && demandChanged && retainedValue.completeWithInk && opaqueBackground &&
+        backgroundOnly && !work.coverageComplete && !patches.empty() && !missing.empty() &&
+        queries < queryLimit && missing.size() <= queryLimit - queries) {
+        const double density = camera.scale * std::min(
+            double(frame.metrics.physicalWidth) / frame.metrics.logicalWidth,
+            double(frame.metrics.physicalHeight) / frame.metrics.logicalHeight);
+        const bool allPaper = std::all_of(missing.begin(), missing.end(), [&](const auto& hole) {
+            if (expired(Checkpoint::ParentProbe)) return false;
+            const auto padded = maskSamplingDamage(hole, density, visible);
+            if (!padded) return false;
+            ++queries;
+            ++work.queries;
+            const auto start = PC_NAV_NOW();
+            const bool empty = backgroundOnly(*padded);
+            const auto elapsed = PC_NAV_NOW() - start;
+            work.queryNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+            costs[unsigned(Checkpoint::ParentProbe)].observe(std::chrono::duration<double,std::micro>(elapsed).count());
+            return empty;
+        });
+        if (allPaper) {
+            for (const auto& hole : missing)
+                patches.push_back({{}, hole, scale, nullptr, true});
+            missing.clear();
+            work.coverageComplete = true;
+        }
+    }
     const bool gpuBlocked=context&&gpuRetirements_->preparationCount()>=2;
     if(gpuBlocked){NS_GATE(GpuBackpressure);++work.gpuThrottles;}
     const auto protectedTile=[&](TileKey key){return

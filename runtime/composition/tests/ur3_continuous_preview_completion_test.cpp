@@ -56,6 +56,14 @@ void displayOnlyDelayedCallback(){
  const auto display=f.core.qualificationRuntime().previewDisplayRevision();
  assert(f.core.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,-8,4,0,0,1}));
  assert(f.core.previewRenderState().contentRevision==revision);assert(f.core.qualificationRuntime().previewDisplayRevision()!=display);
+ ur3FenceResult=GL_TIMEOUT_EXPIRED;
+ assert(f.adapter.pollFrame()==platform::WebFrameResult::kPending);
+ assert(f.adapter.frameStatus().canonicalWorkId==old.canonicalWorkId && f.adapter.presentedCount()==0);
+ ur3FenceResult=GL_ALREADY_SIGNALED;
+ ur3CanonicalFenceResult=GL_TIMEOUT_EXPIRED;
+ assert(f.adapter.pollFrame()==platform::WebFrameResult::kPending);
+ assert(f.adapter.frameStatus().canonicalWorkId==old.canonicalWorkId && f.adapter.presentedCount()==0);
+ ur3CanonicalFenceResult=GL_ALREADY_SIGNALED;
  const auto result=f.adapter.pollFrame();
  std::cout<<"{\"case\":\"display-only\",\"result\":"<<int(result)<<",\"pending\":"<<f.adapter.frameStatus().pending<<"}\n";
  assert(result==platform::WebFrameResult::kRetry&&"superseded preview must release adapter slot");assert(!f.adapter.frameStatus().pending);assert(f.adapter.presentedCount()==1);
@@ -71,6 +79,30 @@ void contentAndNewGestureCallbacks(){
   auto prepared=f.adapter.prepareFrame(false);assert(prepared==platform::WebFrameResult::kPending);assert(f.adapter.pollFrame()==platform::WebFrameResult::kRetry);
   assert(f.core.previewActive());assert(!f.core.previewRenderState().dirty);
  }
+}
+void unsignaledPreviewFence() {
+ using Result = platform::WebFrameResult;
+ Fixture f;
+ f.drain();
+ const auto presented = f.adapter.presentedCount();
+ f.stroke();
+ assert(f.adapter.prepareFrame(false) == Result::kPending);
+ const auto first = f.adapter.frameStatus();
+ assert(first.previewWorkId && !first.canonicalWorkId);
+ ur3FenceResult = GL_TIMEOUT_EXPIRED;
+ assert(f.adapter.pollFrame() == Result::kPending);
+ assert(f.adapter.frameStatus().previewWorkId == first.previewWorkId);
+ assert(f.core.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,-8,4,0,0,1}));
+ assert(f.adapter.pollFrame() == Result::kRetry && "superseded preview-only work blocks the latest camera");
+ assert(!f.adapter.frameStatus().pending);
+ assert(f.adapter.presentedCount() == presented);
+ assert(f.adapter.prepareFrame(false) == Result::kPending);
+ const auto replacement = f.adapter.frameStatus();
+ assert(replacement.previewWorkId && replacement.previewWorkId != first.previewWorkId);
+ assert(f.adapter.pollFrame() == Result::kPending);
+ ur3FenceResult = GL_ALREADY_SIGNALED;
+ assert(f.adapter.pollFrame() == Result::kRetry);
+ assert(!f.core.qualificationRuntime().previewDisplayDirty());
 }
 void strictQualification(){
  Fixture f;f.stroke();runtime::RuntimeFrameOpportunity first;assert(f.core.serviceFrameOpportunity(false,first)&&first.previewWork);
@@ -119,5 +151,5 @@ void currentRejectAndGpuFailure(){
  {Fixture f;f.stroke();f.point(input::PointerPhase::kUp,80,40);assert(f.adapter.prepareFrame(false)==platform::WebFrameResult::kPending);const auto canonical=f.core.lastSubmittedCanonicalWork();assert(canonical);ink_playground::InkPlaygroundHistoryTestAccess::retainPreviewForFailure(f.core.qualificationRuntime());assert(f.core.receivePlatformPresented({*canonical,render::PresentOutcome::kPresented,render::PresentEvidenceKind::kPlatformQualified,{}}));assert(f.core.previewActive());f.core.qualificationRuntime().setCanonicalVisibilitySink(&sink);assert(f.adapter.pollFrame()==platform::WebFrameResult::kRejected);assert(f.adapter.frameStatus().pending);assert(f.adapter.presentedCount()==0);f.core.qualificationRuntime().setCanonicalVisibilitySink(nullptr);}
  {Fixture f;f.stroke();assert(f.adapter.prepareFrame(false)==platform::WebFrameResult::kPending);ur3ContextLost=true;assert(f.adapter.pollFrame()==platform::WebFrameResult::kIdle);assert(!f.adapter.frameStatus().pending);assert(f.adapter.presentedCount()==0);ur3ContextLost=false;}
 }
-int main(){displayOnlyDelayedCallback();contentAndNewGestureCallbacks();strictQualification();cancelMetricsLifetime();creationCancelUndoRedo();currentRejectAndGpuFailure();std::cout<<"preview completion: all boundary cases passed\n";}
+int main(){displayOnlyDelayedCallback();contentAndNewGestureCallbacks();unsignaledPreviewFence();strictQualification();cancelMetricsLifetime();creationCancelUndoRedo();currentRejectAndGpuFailure();std::cout<<"preview completion: all boundary cases passed\n";}
 

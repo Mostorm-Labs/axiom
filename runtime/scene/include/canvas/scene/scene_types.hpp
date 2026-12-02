@@ -169,6 +169,7 @@ class RuntimeScene final {
         bool flatIndependent = true;
         bool localized = false;
         bool maskOnlyVerified = false;
+        std::optional<foundation::WorldRect> independentInkInsert = std::nullopt;
         bool fullProjectionAuthority = false;
         scene::SharedVector<RuntimeSceneRecord> changedRecords;
         explicit PreparedPublication(RuntimeSceneProjection value) : projection(std::move(value)) {

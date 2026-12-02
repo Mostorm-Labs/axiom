@@ -27,12 +27,14 @@ class SkCanvas;
 namespace canvas::render { struct FramePlan; }
 namespace canvas::render::internal {
 class ReferenceValidationCache;
+class SkiaGpuLifetime;
 // Invocation-scoped display source, validated by the renderer against the full
 // frame/provider stamp. Outside bounds requires a Runtime background proof.
 struct RetainedNavigationSource final {
     foundation::WorldRect bounds{};
     std::span<const foundation::WorldRect> regions{};
     double density=0;
+    std::function<bool(SkCanvas&, SkiaGpuLifetime&)> completeWithInk;
     std::function<bool()> extend;
     std::function<void(SkCanvas&,const foundation::WorldRect&)> draw;
     const RetainedNavigationSource* fallback=nullptr;
@@ -44,6 +46,8 @@ class SkiaNavigationTiles final {
     NavigationWork work;
     void retainTilesOutsideErase(std::uint64_t beforeScene, std::uint64_t afterScene,
                                  const foundation::WorldRect& bounds) noexcept;
+    void retainTilesOutsideInk(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+                               std::uint64_t afterScene, const foundation::WorldRect& bounds) noexcept;
     void cancelWork(){cancel();work.pending=false;work.presented=false;}
     void reclaimForExact(const std::shared_ptr<resources::ResourceBudgetManager>&,std::size_t limit,std::size_t requested,
         const FrameState&,const SkiaSurfaceProvider*,std::uint64_t resourceEpoch,bool mandatory=false);
@@ -77,6 +81,7 @@ class SkiaNavigationTiles final {
         resources::ResourceLease lease;
         ValidRegions valid;
         bool backgroundOnly=false;
+        std::uint64_t confirmedEmptyGeneration=0;
     };
     struct Job {
         TileKey key;

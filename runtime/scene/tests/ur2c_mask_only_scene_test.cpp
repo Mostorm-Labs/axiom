@@ -43,7 +43,11 @@ class Compiler:public ISemanticSceneCompiler {
   CompiledSceneDelta delta{before.revision(),SceneRevision(view.generation().value()),{},std::nullopt};
   for(const auto& change:changes.objects()){
    const auto* old=before.find(change.object_id);auto found=std::find_if(affected.begin(),affected.end(),[&](const auto& r){return r.objectId==change.object_id;});
-   if(old&&found!=affected.end())delta.mutations.push_back({SceneMutationKind::kUpdate,change.object_id,*old,sceneRecord(*found,view.generation())});
+   if (found != affected.end()) {
+    auto record = sceneRecord(*found, view.generation());
+    if (old) delta.mutations.push_back({SceneMutationKind::kUpdate,change.object_id,*old,std::move(record)});
+    else delta.mutations.push_back({SceneMutationKind::kInsert,change.object_id,std::nullopt,std::move(record)});
+   }
   }return foundation::Result<CompiledSceneDelta>::success(std::move(delta));
  }
 };
@@ -173,6 +177,62 @@ void reuseMasksAfterNodeCreation() {
  require(f.update(node, semantic::SemanticChangeFlags::kTransform) && !sameRoute(routed(), beforeMove),
          "moving attached shape failed to invalidate the connector route");
 }
+void independentInkInsert() {
+ using Routing = semantic::ConnectorRouting;
+ for (const auto [routing, withRichText] : {std::pair{Routing::kStraight, false},
+      std::pair{Routing::kOrthogonal, false}, std::pair{Routing::kStraight, true}}) {
+  Fixture f(true);
+  if (withRichText) {
+   semantic::ObjectRecord text;
+   text.id = ObjectId::fromUint64(73);
+   text.kind = semantic::ObjectKind::kRichText;
+   text.kind_version = 1;
+   text.placement.order_key = semantic::OrderKey({1});
+   text.transform = f.store.find(ObjectId::fromUint64(4))->transform;
+   text.content = semantic::RichTextContent{.document = {.paragraphs = {
+       {.id = ObjectId::fromUint64(101), .runs = {{.text = "overlap"}}}}}};
+   require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, text), "seed text over sticky");
+  }
+  semantic::ObjectRecord link;
+  link.id = ObjectId::fromUint64(71);
+  link.kind = semantic::ObjectKind::kConnector;
+  link.kind_version = 1;
+  link.placement.order_key = semantic::OrderKey({7});
+  link.content = semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},
+      {semantic::FreePointEndpoint{{100,0}}},routing};
+  require(semantic::internal::ObjectStoreMutator::insertFresh(f.store,link), "seed unrelated connector");
+  auto before = semantic::SemanticGeneration(++f.generation);
+  const semantic::SemanticReadView seed(f.store, before);
+  require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(before,seed))), "recover mixed scene");
+  const auto& runtime = f.coordinator.runtimeScene();
+  auto stroke = *f.store.find(ObjectId::fromUint64(1));
+  stroke.id = ObjectId::fromUint64(72);
+  stroke.placement.order_key = semantic::OrderKey({2});
+  const auto old = runtime.records();
+  const auto work = runtime.publicationWork();
+  require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, stroke), "insert independent root ink");
+  const auto after = semantic::SemanticGeneration(++f.generation);
+  const auto changes = semantic::ChangeSet::fromChanges(before, after, {{stroke.id,semantic::SemanticChangeFlags::kCreated,{}}});
+  const semantic::SemanticReadView view(f.store,after);
+  const auto result = f.coordinator.apply(f.compiler,SceneCommitInput(before,after,view,&changes));
+  require(bool(result), "mixed ink Scene publication failed");
+  if (routing == Routing::kStraight && !withRichText) {
+   require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+           runtime.publicationWork().materializationRecords == work.materializationRecords + 1,
+           "single ink rematerialized mixed scene");
+   const auto* added = f.scene.read().find(stroke.id);
+   require(added && result.value().independentInkInsert == added->worldBounds,
+           "insert proof should cover exactly the added ink bounds");
+   require(result.value().apply.recordsTouched == 1 && old.size() + 1 == runtime.records().size(),
+           "mixed insert touched an unrelated scene record");
+  } else {
+   require(result.value().disposition == SceneSyncDisposition::kRebuiltFull &&
+           !result.value().independentInkInsert, withRichText ?
+               "ambiguous sticky/text order was reused" : "orthogonal dependency was skipped");
+  }
+  f.parity();
+ }
+}
 void atomic(){
  for(unsigned cp=0;cp<9;++cp){Fixture f(true);const auto old=f.coordinator.runtimeScene().records();const auto before=f.scene.revision();auto object=*f.store.find(ObjectId::fromUint64(1));object.erase_masks.push_back(mask(1));
   IncrementalRuntimeTestAccess::failAt(f.coordinator,static_cast<RuntimeCheckpoint>(cp));auto result=f.update(object);IncrementalRuntimeTestAccess::clear(f.coordinator);
@@ -184,4 +244,4 @@ void atomic(){
  std::cout<<"{\"mask_only_checkpoint_sweep\":9,\"canonical_mutations_preserved\":true,\"old_snapshots_immutable\":true}\n";
 }
 }
-int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--atomic")atomic();else if(argc>1&&std::string_view(argv[1])=="--mixed"){reuseMasksAfterNodeCreation();reuse(true);}else reuse(false);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--insert")independentInkInsert();else if(argc>1&&std::string_view(argv[1])=="--atomic")atomic();else if(argc>1&&std::string_view(argv[1])=="--mixed"){reuseMasksAfterNodeCreation();reuse(true);}else reuse(false);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

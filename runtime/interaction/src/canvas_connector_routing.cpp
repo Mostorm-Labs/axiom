@@ -58,6 +58,12 @@ scene::ConnectorGeometry CanvasEditingRuntime::previewConnectorGeometry(const se
         const auto movedRoot = [&](semantic::ObjectId id) {
             return std::find_if(transforms.begin(), transforms.end(), [&](const auto& t) { return t.first == id; });
         };
+        // An independent root ink insertion can advance routing without a solve.
+        // Rebuild the borrowed source on demand before the first later drag.
+        if (!creation && !appearanceSession_ && !transforms.empty() &&
+            connectorRoutingGeneration_ == next->generation &&
+            connectorRoutingSource_.size() != semanticObjects_.size())
+            connectorRoutingSource_ = scene::projectWorldObjects(semanticObjects_.allObjects());
         const bool independentDrag = !creation && !appearanceSession_ && !transforms.empty() &&
             connectorRoutingGeneration_ == next->generation &&
             std::none_of(connectorRoutingSource_.begin(), connectorRoutingSource_.end(), [&](const auto& object) {

@@ -353,6 +353,7 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
     // are still unpublished.  A deterministic failure here must therefore
     // precede SceneBinding's participant prepare/commit transaction.
     const bool maskOnlyVerified = runtimePrepared.value().maskOnlyVerified;
+    const auto independentInkInsert = runtimePrepared.value().independentInkInsert;
     pendingPublication_ = std::move(runtimePrepared.value());
     pendingGeneration_ = input.after_generation;
     pendingRevision_ = SceneRevision(input.after_generation.value());
@@ -362,8 +363,11 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
         textCompiler, input, &IncrementalRuntimeCoordinator::transactionCheckpoint, this,
         &IncrementalRuntimeCoordinator::publishPending, this);
     if (incremental) {
-        incremental.value().maskOnlyVerified = maskOnlyVerified &&
-            incremental.value().disposition == SceneSyncDisposition::kAppliedIncremental;
+        if (incremental.value().disposition == SceneSyncDisposition::kAppliedIncremental) {
+            incremental.value().maskOnlyVerified = maskOnlyVerified;
+            if (incremental.value().apply.recordsTouched == 1)
+                incremental.value().independentInkInsert = independentInkInsert;
+        }
         return incremental;
     }
     abortPublication();

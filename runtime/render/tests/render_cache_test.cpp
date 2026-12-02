@@ -613,7 +613,54 @@ void checkDragPreviewZoomHandoff(DragRelease release) {
     require(chrome > 8, "drag produced no testable selection outline");
 }
 
-void checkAppendedStrokeNavigation() {
+void checkInsertedInkNavigationPaperHoles() {
+    for (const bool touchesGutter : {false, true}) {
+        RasterSkiaSurfaceProvider target;
+        require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "paper hole target");
+        const auto view = plan(825, {}, target.generation());
+        internal::SkiaNavigationTiles tiles;
+        internal::RetainedNavigationSource retained;
+        retained.bounds = {0, 0, 160, 128};
+        retained.density = 1;
+        retained.completeWithInk = [](SkCanvas&, internal::SkiaGpuLifetime&) { return true; };
+        const foundation::WorldRect content = touchesGutter
+            ? foundation::WorldRect{148, 36, 159, 68} : foundation::WorldRect{48, 36, 59, 68};
+        retained.draw = [&](SkCanvas& canvas, const auto&) {
+            SkPaint ink;
+            ink.setColor(SK_ColorBLUE);
+            canvas.drawRect(SkRect::MakeLTRB(content.left, content.top, content.right, content.bottom), ink);
+        };
+        unsigned queries = 0;
+        const NavigationBackgroundQuery background = [&](const auto& area) {
+            ++queries;
+            require(area.left <= 158 && area.right >= 258, "paper hole query omitted the sampling gutter");
+            return !content.intersects(area);
+        };
+        const NavigationSourceQuery noTiles = [](const auto&, auto&, auto&) { return false; };
+        RenderCacheOptions options;
+        options.navigationMicroseconds = 1'000'000;
+        options.navigationMaxQueries = 1;
+        const auto before = target.presentCount();
+        auto result = tiles.render(target, {1, 0, 0}, view.frame, noTiles, 1, options,
+            std::make_shared<resources::ResourceBudgetManager>(), false, &retained, nullptr, nullptr,
+            {}, {}, {}, {}, 0xffffffffU, {}, true, {}, background);
+        require(queries == 1 && tiles.work.queries == 1, "paper hole proof exceeded its query quota");
+        if (touchesGutter) {
+            require(target.presentCount() == before && !tiles.work.coverageComplete,
+                    "paper was presented next to unproven ink");
+        } else {
+            require(result.code == BackendSubmissionCode::kAccepted && tiles.work.coverageComplete &&
+                    target.presentCount() == before + 1, "proven hole did not reveal the retained ink");
+            const auto actual = pixels(target);
+            require(actual[(45 * 256 + 52) * 4] == 0 && actual[(45 * 256 + 201) * 4] == 255,
+                    "an empty paper strip erased retained ink or left a hole");
+        }
+    }
+}
+
+void checkAppendedStrokeNavigation(const char* profile = nullptr, bool coveredByLaterInk = false) {
+    const bool confirmedInsert = profile != nullptr;
+    const bool textured = confirmedInsert && std::string_view(profile) != "round-handdrawn";
     RasterSkiaSurfaceProvider target, reference;
     require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted &&
             reference.resize(256, 128).code == BackendSubmissionCode::kAccepted,
@@ -639,7 +686,8 @@ void checkAppendedStrokeNavigation() {
     const auto exposed = rectangle(82512, 274, {1, 0, 0, 1});
     auto appended = stroke(82513);
     auto ink = std::get<CompactStrokeReferenceCommand>(appended.command).content.get();
-    ink.stroke.config = *canvas::ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+    ink.stroke.config = *ink::BrushPackageCatalog{}.loadDefault(
+        profile ? profile : "round-handdrawn", textured ? 3 : 4).package.compactConfig;
     ink.stroke.config.opacity = .55F;
     ink.stroke.config.size = 18;
     ink.stroke.knots = {{80, 62, 32768}, {110, 62, 32768}, {152, 62, 32768}};
@@ -655,7 +703,22 @@ void checkAppendedStrokeNavigation() {
     RenderCacheOptions options;
     options.navigationMicroseconds = 50'000;
     renderer.setRenderCacheOptions(options);
-    const auto before = plan(825, {oldShape}, target.generation());
+    std::vector<ReferenceTraversalEntry> original{oldShape};
+    auto foreground = appended;
+    if (coveredByLaterInk) {
+        auto upper = ink;
+        upper.stroke.config = *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+        upper.stroke.config.color = {0, 0, 1, 1};
+        upper.stroke.config.opacity = 1;
+        upper.stroke.config.size = 24;
+        upper.stroke.knots = {{110, 40, 32768}, {110, 86, 32768}};
+        object.id = ObjectId::fromUint64(82515);
+        object.content = upper;
+        foreground.record = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{1}).records.front();
+        foreground.command = CompactStrokeReferenceCommand{upper};
+        original.push_back(foreground);
+    }
+    const auto before = plan(825, std::move(original), target.generation());
     require(renderer.renderFrame(target, before).code == BackendSubmissionCode::kAccepted,
             "append navigation initial pixels");
     const auto submits = renderer.submissionCount(), presents = target.presentCount();
@@ -663,25 +726,30 @@ void checkAppendedStrokeNavigation() {
     auto rebuilt = oldShape;
     rebuilt.record.textLayout = std::make_shared<text::TextLayoutSnapshot>(*layout);
     std::get<ShapeReferenceCommand>(rebuilt.command).labelLayout = rebuilt.record.textLayout;
-    const auto current = plan(826, {rebuilt, exposed, appended}, target.generation(),
-                              {.8, 0, 0, .8, 0, 0});
+    std::vector<ReferenceTraversalEntry> edited{rebuilt, exposed, appended};
+    if (coveredByLaterInk) edited.push_back(foreground);
+    const auto current = plan(826, std::move(edited), target.generation(), {.8, 0, 0, .8, 0, 0});
     auto offscreen = rectangle(82514, 350, {1, 0, 0, 1});
     offscreen.command = GroupReferenceCommand{};
     offscreen.contributesPixels = false;
+    const FramePlan* scene = &current;
     const NavigationSourceQuery query = [&](const auto& region, auto& entries, auto& diagnostics) {
-        for (const auto& entry : current.referenceDrawList.entries)
+        for (const auto& entry : scene->referenceDrawList.entries)
             if (region.intersects(entry.record.worldBounds)) entries.push_back(entry);
-        if (region.intersects(offscreen.record.worldBounds)) entries.push_back(offscreen);
+        if (scene == &current && region.intersects(offscreen.record.worldBounds)) entries.push_back(offscreen);
         diagnostics.sceneStamped = true;
-        diagnostics.semanticGeneration = current.frame.sceneGeneration.value();
-        diagnostics.sceneRevision = current.frame.sceneReadToken.value();
+        diagnostics.semanticGeneration = scene->frame.sceneGeneration.value();
+        diagnostics.sceneRevision = scene->frame.sceneReadToken.value();
         return true;
     };
     const NavigationBackgroundQuery background = [&](const auto& region) {
-        return std::none_of(current.referenceDrawList.entries.begin(),
-            current.referenceDrawList.entries.end(),
+        return std::none_of(scene->referenceDrawList.entries.begin(),
+            scene->referenceDrawList.entries.end(),
             [&](const auto& entry) { return region.intersects(entry.record.worldBounds); });
     };
+    if (confirmedInsert)
+        renderer.noteIndependentInkInsert(appended.record.objectId, appended.record.worldBounds, before.frame.sceneGeneration.value(),
+            before.frame.sceneReadToken.value(), current.frame.sceneGeneration.value(), current.frame.sceneReadToken.value());
     for (unsigned attempt = 0; attempt < 12 && target.presentCount() == presents; ++attempt)
         require(navigate(renderer, target, {.8F, 0, 0}, current.frame, query, false, nullptr,
                          background, &current).code == BackendSubmissionCode::kAccepted,
@@ -689,16 +757,66 @@ void checkAppendedStrokeNavigation() {
     const auto work = renderer.navigationWork();
     require(work.presented && work.retainedFraction > .5,
             "single appended stroke discarded the unaffected viewport");
+    if (confirmedInsert) {
+        require(work.regionalPlaneQueries == 0, "a confirmed ink insert revalidated the whole viewport");
+        // At .8 zoom a full retained plane covers .64 of the viewport.
+        require(coveredByLaterInk ? work.retainedFraction < .63 : work.retainedFraction > .639,
+                "ink patch ignored the order of overlapping strokes");
+    }
     require(renderer.submissionCount() == submits, "append feedback submitted a canonical frame");
     require(direct.renderFrame(reference, current).code == BackendSubmissionCode::kAccepted,
             "append independent pixels");
     const auto actual = pixels(target), expected = pixels(reference);
     for (const auto& [x, y] : {std::pair{36, 40}, std::pair{89, 50}, std::pair{230, 40}}) {
+        // Zoom feedback resamples the original material texture. Compare
+        // its deposited pigment over the whole footprint below.
+        if (textured && !coveredByLaterInk && x == 89) continue;
         const auto start = (y * 256 + x) * 4;
         for (int channel = 0; channel < 4; ++channel)
             require(std::abs(int(actual[start + channel]) - int(expected[start + channel])) <= 2,
                     "append feedback changed an interior pixel or drew the stroke twice");
     }
+    if (textured) {
+        unsigned deposited = 0, referenceInk = 0;
+        for (int y = 30; y < 70; ++y) for (int x = 53; x < (coveredByLaterInk ? 76 : 134); ++x) {
+            const auto offset = (y * 256 + x) * 4;
+            deposited += 255 - actual[offset];
+            referenceInk += 255 - expected[offset];
+        }
+        require(referenceInk > 500 && deposited * 4 > referenceInk * 3 &&
+                deposited * 4 < referenceInk * 5, "zoom feedback lost or duplicated textured ink");
+    }
+    if (confirmedInsert && !textured && !coveredByLaterInk) {
+        auto overlay = ink;
+        overlay.stroke.config.color = {1, 0, 0, 1};
+        overlay.stroke.knots = {{106, 52, 32768}, {106, 90, 32768}};
+        object.id = ObjectId::fromUint64(82516);
+        object.content = overlay;
+        const ReferenceTraversalEntry second{projectRuntimeScene({&object, 1}).records.front(), true,
+                                              CompactStrokeReferenceCommand{overlay}};
+        const auto both = plan(827, {rebuilt, exposed, appended, second}, target.generation(), {.8, 0, 0, .8, 0, 0});
+        const auto undoSecond = plan(828, {rebuilt, exposed, appended}, target.generation(), {.8, 0, 0, .8, 0, 0});
+        const auto undoFirst = plan(829, {rebuilt, exposed}, target.generation(), {.8, 0, 0, .8, 0, 0});
+        renderer.noteIndependentInkInsert(second.record.objectId, second.record.worldBounds, 826, 826, 827, 827);
+        for (const auto* update : {&both, &undoSecond, &undoFirst}) {
+            scene = update;
+            const auto initial = target.presentCount();
+            for (unsigned attempt = 0; attempt < 16 && target.presentCount() == initial; ++attempt)
+                (void)navigate(renderer, target, {.8F, 0, 0}, scene->frame, query, false, nullptr, background, scene);
+            require(target.presentCount() > initial,
+                    update == &both ? "second added stroke not presented" : "undo not presented");
+            require(direct.renderFrame(reference, *scene).code == BackendSubmissionCode::kAccepted,
+                    "subsequent edit reference frame");
+            const auto actual = pixels(target), expected = pixels(reference);
+            for (const auto [x,y] : {std::pair{72,50}, std::pair{85,50}, std::pair{85,61}}) {
+                const auto offset = (y*256+x)*4;
+                for (unsigned channel = 0; channel < 4; ++channel)
+                    require(std::abs(int(actual[offset+channel])-int(expected[offset+channel])) <= 3,
+                            "a subsequent edit reused stale or double-painted ink");
+            }
+        }
+    }
+
 }
 
 void checkMovingPanOverMaskedInk() {
@@ -2959,6 +3077,13 @@ int main(int argc,char** argv) {
             checkDragPreviewZoomHandoff(DragRelease::kMatching);
             checkDragPreviewZoomHandoff(DragRelease::kNewEndpoint);
             checkDragPreviewZoomHandoff(DragRelease::kNewRoute);
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--confirmed-ink-navigation") {
+            for (const char* profile : {"round-handdrawn", "chalk-compact-v1", "crayon-wax-v1"})
+                checkAppendedStrokeNavigation(profile);
+            checkAppendedStrokeNavigation("round-handdrawn", true);
+            checkInsertedInkNavigationPaperHoles();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {
