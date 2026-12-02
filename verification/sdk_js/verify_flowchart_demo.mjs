@@ -58,6 +58,11 @@ try {
     await frame.locator('[data-tool="shape:9"]').click();
     await frame.locator('#parameters-toggle').click();
     assert.equal(await frame.locator('#sketch-fill-color').inputValue(), color);
+    await frame.locator('#shape-tool').click();
+    await frame.locator('[data-tool="shape:4"]').click();
+    await frame.locator('#parameters-toggle').click();
+    await frame.locator('#connector-end-marker option[value="3"]:checked').waitFor({state: 'attached'});
+    assert.equal(await frame.locator('#connector-start-marker').inputValue(), '1');
   };
   await createBoard('warm', '#fff1d6');
   await createBoard('blackWhite', '#ffffff');
@@ -70,7 +75,7 @@ try {
   await frame.locator('#status').filter({hasText: '0 objects'}).waitFor();
   await frame.locator('#redo').click();
   await frame.locator('#status').filter({hasText: '1 objects'}).waitFor();
-  evidence.boards = 'warm and monochrome use independent empty sessions; old board retains title and History';
+  evidence.boards = 'warm and monochrome use independent empty sessions with open arrow defaults; old board retains title and History';
 
   const consumer = new URL('/flowchart-consumer.html', origin).href;
   await page.route(consumer, route => route.fulfill({contentType: 'text/html',

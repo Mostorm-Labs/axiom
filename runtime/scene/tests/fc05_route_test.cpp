@@ -84,6 +84,28 @@ TEST(FC05Route, PointerPerimeterHintResolvesAtThePickedWorldPointUnderAffineTran
     target.transform={1,0,1,0,0,0};EXPECT_FALSE(scene::nearestConnectorPerimeter(target,{10,10}));
 }
 
+TEST(FC05Route, OpenArrowIsProminentAndClampedToTheApproach) {
+    scene::ConnectorGeometry wire;
+    wire.start = {0, 0};
+    wire.end = {100, 0};
+    wire.route = {wire.start, wire.end};
+    wire.endMarker = semantic::ConnectorDecorationValue::kOpenArrow;
+    wire.markerWidth = 2;
+    const auto thin = scene::connectorMarkerGeometry(wire, false);
+    ASSERT_EQ(thin.count, 3U);
+    EXPECT_FALSE(thin.filled);
+    EXPECT_EQ(thin.inset, 0);
+    EXPECT_FLOAT_EQ(thin.points[0].x, 84);
+    EXPECT_FLOAT_EQ(thin.points[1].x, 100);
+    EXPECT_FLOAT_EQ(thin.points[2].x, 84);
+
+    wire.markerWidth = 5;
+    EXPECT_FLOAT_EQ(scene::connectorMarkerGeometry(wire, false).points[0].x, 75);
+    wire.start = {90, 0};
+    wire.route = {wire.start, wire.end};
+    EXPECT_FLOAT_EQ(scene::connectorMarkerGeometry(wire, false).points[0].x, 95);
+}
+
 TEST(FC05Route, ClearParallelPortsUseTheMiddleLaneInOneQuantum) {
     for(bool vertical:{false,true}) {
         auto a=box(1,0,0,100,100),b=box(2,300,50,100,100);

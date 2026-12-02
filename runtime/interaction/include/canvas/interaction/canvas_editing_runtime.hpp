@@ -1056,6 +1056,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void cancelDisplayDemands() noexcept;
   bool canonicalPresentationDirty_ = false;
   bool connectorRoutingPending_ = false;
+  [[nodiscard]] bool connectorFollowsTransformPreview(const semantic::ObjectRecord&) const noexcept;
   struct ConnectorEndpointDrag {
     input::PointerKey key{};
     semantic::ObjectId id{};
@@ -1081,12 +1082,14 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void connectorFeedback(render::EditingOverlay&) const;
   void serviceEndpointRoute();
   runtime::ConnectorToolDefaults lineDefaults_{}, connectorDefaults_{semantic::ConnectorRouting::kOrthogonal,false,true};
+  bool connectorEndMarkerExplicit_ = false;
   runtime::ConnectorToolDefaults& activeConnectorDefaults() noexcept {
     return creationMode_ && creationPreset_==CreationPreset::kLine ? lineDefaults_ : connectorDefaults_;
   }
   const runtime::ConnectorToolDefaults& activeConnectorDefaults() const noexcept {
     return creationMode_ && creationPreset_==CreationPreset::kLine ? lineDefaults_ : connectorDefaults_;
   }
+  [[nodiscard]] runtime::ConnectorToolDefaults resolvedConnectorDefaults(bool connectionTool) const noexcept;
   runtime::ConnectorCommandReceipt commitConnectorContent(semantic::ObjectId,const semantic::ConnectorContent&,std::uint64_t);
   runtime::ConnectorCommandReceipt editConnectorEndpoint(const runtime::ConnectorEndpointRequest&);
   void placeNewConnector(semantic::ObjectRecord&, std::span<const semantic::ObjectRecord> added = {}) const;

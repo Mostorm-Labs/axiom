@@ -90,15 +90,19 @@ Connector route codes are straight (1), orthogonal (2), and curved (3). A curved
 route has a signed midpoint offset in chord lengths, in the range [-2, 2].
 Selecting the curve initially uses 0.18. The central handle previews a change
 locally, then submits a single Connector content operation at release. Cancel
-or stale selection discards the preview. Orthogonal routes continue through the
-bounded obstacle solver.
+or stale selection discards the preview. During a drag, only connectors whose
+pose or attached targets move use preview routes. On release, the bounded
+obstacle solver uses the committed object positions.
 
 Typed connector markers are none (1), filled arrow (2), open arrow (3), circle
 (4), and diamond (5). Marker length scales with stroke width up to the available
-approach. Straight and orthogonal filled arrows have the historical minimum
-nominal length. A typed decoration patch supplies either or both markers, and
+approach. Open arrows use the greater of 16 local units or five stroke widths,
+limited by that approach. Straight and orthogonal filled arrows have the
+historical minimum nominal length. A typed decoration patch supplies either or both markers, and
 can carry the semantic generation for an object edit. Existing boolean arrow
-requests still select filled arrow or none. Drawing defaults use the same
+requests still select filled arrow or none. For the Arrow tool, sketch creation
+uses an open end marker and standard creation uses a filled end marker. An
+explicit tool end marker takes precedence. Drawing defaults use the same
 command with no object ID. Appearance patches can set the existing stroke cap
 to butt (1), round (2), or square (3), including round caps for dotted strokes.
 

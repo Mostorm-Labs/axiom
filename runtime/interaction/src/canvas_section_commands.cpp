@@ -144,7 +144,7 @@ void CanvasEditingRuntime::applyContainerPreview(render::ReferenceDrawList& list
         const auto found=std::find_if(world.begin(),world.end(),[&](const auto& r){return r.id==entry.record.objectId;});
         if(found==world.end())continue;
         entry.record.transform=found->transform;
-        if(found->kind==ObjectKind::kConnector) {
+        if (found->kind == ObjectKind::kConnector && connectorFollowsTransformPreview(*found)) {
             entry.record.derivedGeometry=previewConnectorGeometry(*found);
         }
         const auto bounds=scene::computeBounds(*found,entry.record.textLayout.get(),

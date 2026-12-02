@@ -125,8 +125,10 @@ ConnectorMarkerGeometry connectorMarkerGeometry(const ConnectorGeometry& g, bool
         ? std::hypot(static_cast<double>(g.end.x) - g.start.x, static_cast<double>(g.end.y) - g.start.y) / (both ? 3. : 2.)
         : g.route.size() <= 2 ? segment / (both ? 3. : 2.)
                              : std::max(segment / 2, segment - connectorBendClearance);
-    const double desired = type == Marker::kArrow && !g.curved
+    double desired = type == Marker::kArrow && !g.curved
         ? std::max(connectorNominalArrowLength, 3 * g.markerWidth) : 3 * g.markerWidth;
+    if (type == Marker::kOpenArrow)
+        desired = std::max(16.0, 5 * g.markerWidth);
     const double length = std::min(desired, available);
     if (length <= 0) return result;
     const double ux = dx / tangentLength, uy = dy / tangentLength;

@@ -310,14 +310,32 @@ void connector_preview_follows_transient_target_without_canonical_edit() {
   connector.properties.entries={{0x101U,StrokeStyleValue{SolidStroke{{0,0,0,1},4,StrokeCap::kButt,RoundJoin{},SolidDash{}}}}};
   connector.content=ConnectorContent{{AttachedEndpoint{source.id,StablePortAnchor{2}}},
       {AttachedEndpoint{target.id,StablePortAnchor{4}}},ConnectorRouting::kOrthogonal};
-  assert(Access::applyRemote(host,InsertObjectsOp{{source,target,connector}}));
+  auto ellipse=source;
+  ellipse.id=canvas::foundation::ObjectId::fromUint64(504);
+  ellipse.content=ShapeContent{2,60,60};
+  ellipse.placement.order_key=OrderKey{{40}};
+  ellipse.transform.tx=150;ellipse.transform.ty=320;
+  assert(Access::applyRemote(host,InsertObjectsOp{{source,target,connector,ellipse}}));
   for(unsigned q=0;q<16;++q)assert(host.serviceConnectorRouting());
   const auto before=Access::objects(host);const auto generation=host.semanticGeneration();
+  std::vector<std::uint8_t> pixels(512U*512U*4U);
+  assert(host.setSelectionMode(true)&&host.selectAtViewPoint(180,350));
+  assert(host.selectedPrimaryObject()==ellipse.id);
+  const canvas::input::PointerKey obstacleDrag{11,449,1};
+  assert(host.selectionPointer(obstacleDrag,PointerPhase::kDown,180,350));
+  // The ellipse covers the source port in preview, with most of the wire still visible.
+  assert(host.selectionPointer(obstacleDrag,PointerPhase::kMove,125,60));
+  assert(host.presentTransientOverlayFrame(host.nextCanonicalFrameId()));
+  assert(host.previewSurfaceProvider()->readbackRgba(pixels).code==canvas::render::BackendSubmissionCode::kAccepted);
+  const auto shaft=(60U*512U+240U)*4U;
+  assert(pixels[shaft]<32U&&pixels[shaft+1]<32U&&pixels[shaft+2]<32U);
+  assert(host.serviceConnectorRouting()&&!host.connectorPreviewRoutingPending());
+  assert(host.selectionPointer(obstacleDrag,PointerPhase::kCancel,125,60));
+  assert(Access::objects(host)==before&&host.semanticGeneration()==generation);
   assert(host.setSelectionMode(true)&&host.selectAtViewPoint(60,60));
   const canvas::input::PointerKey key{11,450,1};
   assert(host.selectionPointer(key,PointerPhase::kDown,60,60));
   const std::array<std::array<unsigned,2>,3> moves{{{180,150},{160,135},{200,165}}};
-  std::vector<std::uint8_t> pixels(512U*512U*4U);
   for(const auto& move:moves) {
     assert(host.selectionPointer(key,PointerPhase::kMove,60,static_cast<float>(move[0])));
     assert(host.presentTransientOverlayFrame(host.nextCanonicalFrameId()));

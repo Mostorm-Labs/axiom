@@ -48,7 +48,7 @@ ConnectorCommandReceipt CanvasRuntimeFacade::createConnector(const ConnectorCrea
   if (!composition_ || !composition_->canMutate()) return rejectConnector(ConnectorFailureReason::kNotReady);
   semantic::ObjectRecord object{}; object.id=request.objectId.isZero()?runtime_.allocateTextIdentity():request.objectId; if(object.id.isZero())return rejectConnector(ConnectorFailureReason::kObjectRejected); object.kind=semantic::ObjectKind::kConnector; object.kind_version=semantic::connectorKindVersion(request.content.routing); object.placement=request.placement; object.transform=request.transform; object.content=request.content;
   runtime_.materializeAppearance(object,false);
-  const auto& style=runtime_.connectorDefaults_;
+  const auto style = runtime_.resolvedConnectorDefaults(true);
   if (!validMarker(request.startMarker) || !validMarker(request.endMarker) ||
       (request.startMarker && request.startArrow) || (request.endMarker && request.endArrow))
     return rejectConnector(ConnectorFailureReason::kInvalidRequest);
@@ -126,7 +126,7 @@ semantic::ConnectorRouting CanvasRuntimeFacade::readConnectorRoutingPreset() con
   return runtime_.activeConnectorDefaults().routing;
 }
 ConnectorToolDefaults CanvasRuntimeFacade::readConnectorDefaults(bool connectionTool) const {
-    return connectionTool ? runtime_.connectorDefaults_ : runtime_.activeConnectorDefaults();
+    return runtime_.resolvedConnectorDefaults(connectionTool);
 }
 ConnectorCommandReceipt
 CanvasRuntimeFacade::setConnectorEndpoint(const ConnectorEndpointRequest& r) {
@@ -157,7 +157,10 @@ CanvasRuntimeFacade::setConnectorDecoration(const ConnectorDecorationRequest& r)
     if (r.objectId.isZero()) {
         auto& d = runtime_.activeConnectorDefaults();
         if (start) d.startMarker = *start;
-        if (end) d.endMarker = *end;
+        if (end) {
+            d.endMarker = *end;
+            if (&d == &runtime_.connectorDefaults_) runtime_.connectorEndMarkerExplicit_ = true;
+        }
         d.startArrow = semantic::isConnectorArrow(d.startMarker);
         d.endArrow = semantic::isConnectorArrow(d.endMarker);
         (void)runtime_.clearCreationHover();

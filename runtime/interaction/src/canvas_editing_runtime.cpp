@@ -1294,6 +1294,14 @@ foundation::WorldPoint CanvasEditingRuntime::defaultAttachmentEnd(foundation::Wo
   return source;
 }
 
+runtime::ConnectorToolDefaults CanvasEditingRuntime::resolvedConnectorDefaults(bool connectionTool) const noexcept {
+  const auto& stored = connectionTool ? connectorDefaults_ : activeConnectorDefaults();
+  auto defaults = stored;
+  if (&stored == &connectorDefaults_ && !connectorEndMarkerExplicit_ && futureStyle_.enabled)
+    defaults.endMarker = runtime::ConnectorMarker::kOpenArrow;
+  return defaults;
+}
+
 semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPreset preset,bool linked) {
   semantic::ObjectRecord record;record.id=allocateTextIdentity();if(record.id.isZero())return {};
   record.placement.order_key=semantic::OrderKey{{0xFE,1}};
@@ -1321,7 +1329,7 @@ semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPrese
   record.properties=appearanceProperties(futureAppearance_,filled);
   materializeAppearance(record,filled);
   if (record.kind==semantic::ObjectKind::kConnector) {
-    const auto& defaults=preset==CreationPreset::kLine?lineDefaults_:connectorDefaults_;
+    const auto defaults = preset == CreationPreset::kLine ? lineDefaults_ : resolvedConnectorDefaults(true);
     if (defaults.startMarker != runtime::ConnectorMarker::kNone)
       record.properties.entries.push_back({0x200U, defaults.startMarker});
     if (defaults.endMarker != runtime::ConnectorMarker::kNone || preset == CreationPreset::kArrow)
@@ -5200,7 +5208,9 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   if (transformDrag_.active()) for(auto& entry:references.value().entries) {
     if(entry.record.kind!=semantic::ObjectKind::kConnector)continue;
     const auto* object=semanticObjects_.find(entry.record.objectId);
-    if(!object)continue;
+    // Obstacle motion is provisional until release. Only moved connectors or
+    // attached targets need a different route in the drag preview.
+    if (!object || !connectorFollowsTransformPreview(*object)) continue;
     const auto route=previewConnectorGeometry(*object);
     const auto bounds=scene::computeBounds(*object,nullptr,&route);
     entry.record.derivedGeometry=route;entry.record.geometryBounds=bounds.geometry;
@@ -5899,21 +5909,15 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
         entry.record.worldBounds = bounds.world;
       }
     }
-    if ((selectedTransform || !editingMultiInitial_.empty()) && entry.record.kind == semantic::ObjectKind::kConnector) {
-      // Recompute attached routes against the transient target transform so a
-      // connector follows a Sticky/Shape during the same drag frame.
-      auto objects = semanticObjects_.allObjects();
-      for (auto& object : objects)
-        if (selectedTransform && object.id == selection_.primary()) object.transform = *selectedTransform;
+    if (transformDrag_.active() && entry.record.kind == semantic::ObjectKind::kConnector) {
       const auto* connector = semanticObjects_.find(entry.record.objectId);
-      if (connector != nullptr) {
-        if (const auto route = std::optional(previewConnectorGeometry(*connector))) {
-          entry.record.derivedGeometry = *route;
-          const auto bounds = scene::computeBounds(*connector, nullptr, &*route);
-          entry.record.geometryBounds = bounds.geometry;
-          entry.record.visualBounds = bounds.visual;
-          entry.record.worldBounds = bounds.world;
-        }
+      if (connector && connectorFollowsTransformPreview(*connector)) {
+        const auto route = previewConnectorGeometry(*connector);
+        const auto bounds = scene::computeBounds(*connector, nullptr, &route);
+        entry.record.derivedGeometry = route;
+        entry.record.geometryBounds = bounds.geometry;
+        entry.record.visualBounds = bounds.visual;
+        entry.record.worldBounds = bounds.world;
       }
     }
     if (transform || selected) {

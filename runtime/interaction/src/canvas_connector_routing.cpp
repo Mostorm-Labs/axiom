@@ -17,6 +17,24 @@ struct CanvasEditingRuntime::ConnectorPreviewRouting {
 bool CanvasEditingRuntime::connectorPreviewRoutingPending() const noexcept {
     return (endpointDrag_ && endpointDrag_->job) || (connectorPreviewRouting_&&connectorPreviewRouting_->cursor<connectorPreviewRouting_->queue.size());
 }
+bool CanvasEditingRuntime::connectorFollowsTransformPreview(const semantic::ObjectRecord& record) const noexcept {
+    const auto* connector = std::get_if<semantic::ConnectorContent>(&record.content);
+    if (!connector) return false;
+    const auto moves = [&](semantic::ObjectId id) {
+        for (std::size_t depth = 0; depth < semanticObjects_.size(); ++depth) {
+            if (transformOverrides_.find(id)) return true;
+            const auto* object = semanticObjects_.find(id);
+            if (!object || !object->placement.parent_id) return false;
+            id = *object->placement.parent_id;
+        }
+        return false;
+    };
+    const auto targetMoves = [&](const semantic::ConnectorEndpoint& endpoint) {
+        const auto* attached = std::get_if<semantic::AttachedEndpoint>(&endpoint.value);
+        return attached && moves(attached->target_object_id);
+    };
+    return moves(record.id) || targetMoves(connector->start) || targetMoves(connector->end);
+}
 scene::ConnectorGeometry CanvasEditingRuntime::previewConnectorGeometry(const semantic::ObjectRecord& record) {
     const auto* transform=transformOverrides_.find(selection_.primary());
     std::vector<std::pair<semantic::ObjectId, semantic::Transform2D>> transforms;
@@ -63,7 +81,9 @@ scene::ConnectorGeometry CanvasEditingRuntime::previewConnectorGeometry(const se
         if(creation)next->queue.push_back(*creation);
         else for(const auto& object:next->source) {
             if(const auto* c=std::get_if<semantic::ConnectorContent>(&object.content);
-               c&&c->routing==semantic::ConnectorRouting::kOrthogonal)next->queue.push_back(object);
+               c && c->routing == semantic::ConnectorRouting::kOrthogonal &&
+               (!transformDrag_.active() || connectorFollowsTransformPreview(object)))
+                next->queue.push_back(object);
         }
         if(connectorPreviewRouting_&&connectorPreviewRouting_->job)connectorPreviewRouting_->job->cancel();
         connectorPreviewRouting_=std::move(next);
