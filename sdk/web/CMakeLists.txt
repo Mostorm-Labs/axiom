@@ -32,7 +32,7 @@ target_link_options(axiom_js_runtime PRIVATE
   -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
   "-sEXPORTED_FUNCTIONS=[${_axiom_web_exports}]"
   "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToNewUTF8','stringToUTF16','HEAPU8']"
-  "SHELL:--preload-file \"${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf@/axiom-font.otf\""
+  "SHELL:--preload-file \"${AXIOM_HOST_FONT_PATH}@/axiom-font.otf\""
   "SHELL:--preload-file \"${AXIOM_HOST_FONT_CATALOG_ROOT}@/fonts\"")
 set_target_properties(axiom_js_runtime PROPERTIES OUTPUT_NAME axiom SUFFIX .mjs
   RUNTIME_OUTPUT_DIRECTORY "${_axiom_engine_directory}")
@@ -93,12 +93,13 @@ configure_file("${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/LICENSE.MIT" "${CMAKE_
 foreach(name LICENSE.txt NOTICE.txt)
   configure_file("${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans-cjk-sc/${name}" "${CMAKE_CURRENT_BINARY_DIR}/licenses/noto-cjk-${name}" COPYONLY)
 endforeach()
-file(GLOB_RECURSE _js_font_files "${AXIOM_HOST_FONT_CATALOG_ROOT}/*")
+file(GLOB_RECURSE _js_font_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${AXIOM_HOST_FONT_CATALOG_ROOT}/*")
+set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS "${AXIOM_HOST_FONT_PATH}" "${_js_font_files}")
 foreach(file IN LISTS _js_font_files)
   get_filename_component(name "${file}" NAME)
   string(TOLOWER "${name}" lower_name)
   if(lower_name MATCHES "license|ofl|notice")
-    file(RELATIVE_PATH relative "${PROJECT_SOURCE_DIR}/assets/fonts/imported" "${file}")
+    file(RELATIVE_PATH relative "${AXIOM_HOST_FONT_CATALOG_ROOT}" "${file}")
     configure_file("${file}" "${CMAKE_CURRENT_BINARY_DIR}/licenses/fonts/${relative}" COPYONLY)
   endif()
 endforeach()

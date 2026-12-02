@@ -73,16 +73,24 @@ class HostTextFontResource(unittest.TestCase):
 
 
 class ImportedFontCatalog(unittest.TestCase):
-    def test_only_excalifont_is_kept_in_imported_resource_root(self):
+    def test_handwriting_has_a_pinned_fallback_and_keeps_the_legacy_identity(self):
         root = ROOT / "assets/fonts/imported"
         self.assertEqual({p.name for p in root.iterdir()}, {"Excalifont", "Xiaolai", "catalog.json"})
+        catalog = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
+        entries = {entry["resource_id_uint64"]: entry for entry in catalog["fonts"]}
+        self.assertEqual(set(entries), {0xFC0310, 0xFC0311, 0xFC0312})
+        legacy, fallback, handwriting = (entries[id] for id in (0xFC0310, 0xFC0311, 0xFC0312))
+        self.assertNotIn("fallback_resource_id_uint64", legacy)
+        self.assertNotIn("fallback_resource_id_uint64", fallback)
+        self.assertEqual(handwriting["fallback_resource_id_uint64"], 0xFC0311)
+        self.assertEqual(handwriting["file"], legacy["file"])
+        self.assertEqual(handwriting["sha256"], legacy["sha256"])
+        self.assertEqual(fallback["sha256"], "e2f68daf0e72777a8cf58bc83de1b98634b251e537ddbfca24b0ae50d1802da2")
 
     def test_catalog_bytes_licenses_and_ids_are_exact(self):
         root = ROOT / "assets/fonts/imported"
         catalog = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
-        self.assertEqual([entry["family"] for entry in catalog["fonts"]], ["Excalifont", "Xiaolai", "Excalifont + Xiaolai"])
         identities = set()
-        families = set()
         for entry in catalog["fonts"]:
             with self.subTest(family=entry["family"]):
                 data = (root / entry["file"]).read_bytes()
@@ -92,9 +100,7 @@ class ImportedFontCatalog(unittest.TestCase):
                 license_text = (root / entry["license_file"]).read_text(encoding="utf-8-sig")
                 self.assertIn("LICENSE", license_text.upper())
                 self.assertNotIn(entry["resource_id_uint64"], identities)
-                self.assertNotIn(entry["family"], families)
                 identities.add(entry["resource_id_uint64"])
-                families.add(entry["family"])
         self.assertNotIn(0xFC0202, identities)
         self.assertRegex(catalog["source_archive_sha256"], r"^[0-9a-f]{64}$")
 

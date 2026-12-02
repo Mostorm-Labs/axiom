@@ -43,6 +43,7 @@ export type DemoPageTab = 'pages' | 'comments' | 'sections';
 export const DEMO_PAGE_TABS: readonly Choice<DemoPageTab>[];
 export const DEMO_COMPACT_WIDTH: number;
 export function demoBoardTitle(value: string): string;
+export function resolveDemoFontChoices(fonts: readonly Pick<FontEntry, 'id' | 'family'>[]): DemoChoice[];
 type ViewportState = Pick<RuntimeState, 'camera' | 'surface'>;
 type WorldBounds = NonNullable<BoardOverview['bounds']>;
 export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision): ImageExportOptions | null;

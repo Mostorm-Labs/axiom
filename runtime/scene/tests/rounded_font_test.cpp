@@ -33,7 +33,7 @@ TEST(HandwritingFont, ManifestAdmitsVersionedFontMetadataAndRejectsDanglingOrCyc
     m.entries[1].metadata = a.metadata;
     EXPECT_FALSE(semantic::validateResourceManifest(m));
 }
-TEST(HandwritingFont, MixedTextUsesExcalifontAndTheExplicitCjkFallback) {
+TEST(HandwritingFont, MixedTextUsesExcalifontAndExplicitXiaolaiFallback) {
     runtime::MemoryResourceProvider resources;
     text::RichTextLayoutService layout(resources, {600, 1});
     const semantic::ResourceId latin{foundation::ObjectId::fromUint64(1)},
@@ -49,16 +49,19 @@ TEST(HandwritingFont, MixedTextUsesExcalifontAndTheExplicitCjkFallback) {
     layout.registerFont(
         {cjk, "e2f68daf0e72777a8cf58bc83de1b98634b251e537ddbfca24b0ae50d1802da2", 0});
     semantic::RichTextContent content;
+    const auto* mixed = u8"Canvas 123 \u7b80\u4f53\u7e41\u9ad4 \u65e5\u672c\u8a9e\u304b\u306a \u00dcbergr\u00f6\u00dfe";
     content.document.paragraphs.push_back(
         {foundation::ObjectId::fromUint64(10),
          {semantic::ParagraphAlignment::kLeft, 1.25, 0, 0},
-         {{"Canvas 2323 我爱我家 繁體中文", {latin, 24, 400, false, false, {0, 0, 0, 1}}}}});
+         {{reinterpret_cast<const char*>(mixed), {latin, 24, 400, false, false, {0, 0, 0, 1}}}}});
     const auto snapshot = layout.resolve(foundation::ObjectId::fromUint64(11), content);
-    ASSERT_TRUE(snapshot->diagnostics.empty());
+    ASSERT_TRUE(snapshot->diagnostics.empty()) << snapshot->diagnostics.front();
     ASSERT_GT(snapshot->runs.size(), 1);
     bool haveLatin = false, haveCJK = false;
     for (const auto &run : snapshot->runs) {
-        const auto id = snapshot->fonts[run.font].resourceId;
+        const auto id = snapshot->fonts.at(run.font).resourceId;
+        EXPECT_TRUE(id == latin || id == cjk);
+        for (auto glyph : run.glyphs) EXPECT_NE(glyph, 0);
         haveLatin = haveLatin || id == latin;
         haveCJK = haveCJK || id == cjk;
     }

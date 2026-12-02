@@ -18,11 +18,15 @@ window.probe={ready:(async()=>{sdk=await create('a');})(),info:()=>sdk.readBuild
   objectId=(await sdk.table.create({rows:2,columns:2,x:20,y:20})).objectId;
   let s=sdk.table.read(objectId);check(s.available&&s.rows.length===2&&s.columns.length===2&&s.cells.length===4,'create2x2');
   const row=s.rows[0].id,column=s.columns[0].id,originalColumn=s.columns[1].id;
-  await sdk.table.setCellStyle({...target(s),fill:[1,0,0,1],format:{fontSize:20,bold:true}});
+  const handwriting = '1203fc00000000000000000000000000';
+  await sdk.table.setCellStyle({...target(s),fill:[1,0,0,1],format:{font:handwriting,fontSize:20,bold:true}});
   const png=await sdk.exportImage({bounds:[20,20,260,116],padding:0});const ctx=await decode(png);check(ctx.getImageData(90,30,1,1).data[0]>245&&ctx.getImageData(90,30,1,1).data[1]<10,'pngCellFill');
   await sdk.table.edit({objectId,rowId:row,columnId:column});
   const editor=sdk.text.read();check(editor.phase===1&&editor.token.row===row&&editor.token.column===column&&editor.geometry.available,'cellEditorIdentityAndGeometry');
-  await sdk.text.replace('表格 ABC');await sdk.text.finish();check(sdk.table.read(objectId).cells[0].text==='表格 ABC','sharedTextEditing');
+  await sdk.text.replace('表格 ABC');
+  const handwritingCell = sdk.text.read();
+  check(handwritingCell.format.font===handwriting && handwritingCell.geometry.diagnostics.length===0,'handwritingCellShapesMixedText');
+  await sdk.text.finish();check(sdk.table.read(objectId).cells[0].text==='表格 ABC','sharedTextEditing');
   await sdk.table.insertRow({objectId,index:0});s=sdk.table.read(objectId);check(s.rows[1].id===row&&s.cells[2].text==='表格 ABC','rowInsertPreservesCell');
   await sdk.table.insertColumn({objectId,index:1});s=sdk.table.read(objectId);check(s.columns[2].id===originalColumn&&s.cells[3].text==='表格 ABC','columnInsertPreservesCell');
   await sdk.table.removeColumn({objectId,columnId:s.columns[1].id});s=sdk.table.read(objectId);check(s.cells[2].text==='表格 ABC','columnDeletePreservesText');

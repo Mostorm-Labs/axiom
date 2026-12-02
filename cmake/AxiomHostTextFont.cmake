@@ -54,7 +54,7 @@ function(axiom_package_host_text_font target)
   if(NOT TARGET axiom_host_text_font_assets)
     set(destination "${CMAKE_CURRENT_BINARY_DIR}")
     add_custom_target(axiom_host_text_font_assets
-      COMMAND ${CMAKE_COMMAND} -E copy_directory "${AXIOM_HOST_FONT_CATALOG_ROOT}" "${destination}/fonts"
+      COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${AXIOM_HOST_FONT_CATALOG_ROOT}" "${destination}/fonts"
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AXIOM_HOST_FONT_PATH}" "${destination}/axiom-font.otf"
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AXIOM_HOST_FONT_ROOT}/LICENSE.txt" "${destination}/axiom-font.LICENSE.txt"
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AXIOM_HOST_FONT_ROOT}/NOTICE.txt" "${destination}/axiom-font.NOTICE.txt")

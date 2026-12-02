@@ -72,6 +72,7 @@ import {
   positionDemoShapeToolbar,
   resolveDemoBrushChoices,
   resolveDemoBrushControls,
+  resolveDemoFontChoices,
   resolveDemoSelectionToolbar,
   type DemoBrush,
   type DemoBrushRange,
@@ -479,10 +480,9 @@ function TextFields({value, fonts, onFormat, cell}: {
     <>
       <Text style={styles.text}>字体</Text>
       <View style={styles.wrappingGroup}>
-        {fonts.map(font => (
-          <DemoButton key={font.id} label={font.family === 'Excalifont' && font.fallback ? 'Excalifont + 小赖' : font.family}
-            active={font.id === value.font}
-            onPress={() => onFormat({font: font.id})} />
+        {resolveDemoFontChoices(fonts).map(({id, label}) => (
+          <DemoButton key={id} label={label} active={id === value.font}
+            onPress={() => onFormat({font: id})} />
         ))}
       </View>
       <View style={styles.wrappingGroup}>

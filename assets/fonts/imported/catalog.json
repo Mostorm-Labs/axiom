@@ -22,10 +22,10 @@
       "collection_index": 0,
       "license_file": "Xiaolai/OFL.txt",
       "license": "SIL-OFL-1.1",
-      "source_entry": "official handwriting import; see README.md"
+      "source_entry": "upstream Xiaolai v3.126; see README.md"
     },
     {
-      "family": "Excalifont + Xiaolai",
+      "family": "Excalifont",
       "file": "Excalifont/Excalifont-Regular.ttf",
       "sha256": "574ab04d4598e048edf2c4f579664ff9865a8db729fd0db01a774cc9e9b38247",
       "bytes": 190652,
@@ -33,7 +33,7 @@
       "collection_index": 0,
       "license_file": "Excalifont/OFL.txt",
       "license": "SIL-OFL-1.1",
-      "source_entry": "official handwriting import; see README.md",
+      "source_entry": "NearHub handwriting with the pinned Xiaolai fallback; see README.md",
       "fallback_resource_id_uint64": 16515857
     }
   ]

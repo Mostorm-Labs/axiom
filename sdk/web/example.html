@@ -246,7 +246,7 @@ import {
   DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
   DEMO_PAGE_TABS, DEMO_PRIMARY_TOOLS, DEMO_SELECTION_MODES, DEMO_SHAPES, createDemoCreationAppearance,
   demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
-  positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoSelectionToolbar,
+  positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoSelectionToolbar,
 } from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
 const status = $('status'), tools = $('tools');
@@ -757,11 +757,27 @@ try {
 
   const textGroup = group(context, 'text-parameters');
   const textDetails=group(details,'text-details');
-  const fontEntries = sdk.text.fonts().entries;
-  const fontChoices=[['','选择字体…'],...fontEntries.map(f=>[f.id,
-    f.family === 'Excalifont' && f.fallback ? 'Excalifont + 小赖' : f.family])];
-  const fontFamily=select(textGroup,'字体','text-font',fontChoices);fontFamily.onchange=()=>{if(fontFamily.value)void run(()=>sdk.text.format({font:fontFamily.value}));};
-  const fontHint=document.createElement('span');fontHint.className='hint';fontHint.textContent='中文使用 Noto Sans CJK SC';textGroup.append(fontHint);
+  const fontChoices = [['', '选择字体…'], ...resolveDemoFontChoices(sdk.text.fonts().entries).map(({id, label}) => [id, label])];
+  function bindFontPicker(group, id, applyFont) {
+    const picker = select(group, '字体', id, fontChoices);
+    picker.options[0].disabled = true;
+    picker.onchange = () => {
+      const font = picker.value;
+      if (!font) return;
+      const editor = sdk.text.read();
+      void run(async () => {
+        await applyFont(font);
+        const current = sdk.text.read();
+        if (editor.phase !== 0 && current.phase !== 0 &&
+            current.token.session === editor.token.session && document.activeElement === picker) {
+          sdk.canvas.focus({preventScroll:true});
+        }
+      });
+    };
+    return picker;
+  }
+  const fontFamily = bindFontPicker(textGroup, 'text-font', font => sdk.text.format({font}));
+  const fontHint=document.createElement('span');fontHint.className='hint';fontHint.textContent='点击画板开始输入，再选择字体';textGroup.append(fontHint);
   const fontSize = select(textGroup, '字号', 'text-size', [['', '设置字号…'], ['32', 'Title · 32'], ['24', 'Heading · 24'], ['20', 'Subheading · 20'], ['16', 'Body · 16']]);
   fontSize.onchange = () => run(() => sdk.text.format({fontSize: Number(fontSize.value)}));
   const shapeTextColor = field(textGroup, '文字颜色', 'color', 'shape-text-color');
@@ -825,7 +841,7 @@ try {
   cellText.onchange=()=>run(()=>formatCell({color:rgba(cellText.value)}));
   cellSize.onchange=()=>run(()=>formatCell({fontSize:Number(cellSize.value)}));
   const cellBold=button(tableTextGroup,'粗体',()=>formatCell(format=>({bold:!format.bold})),'table-cell-bold');
-  const cellFont=select(tableTextGroup,'字体','table-cell-font',fontChoices);cellFont.onchange=()=>{if(cellFont.value)void run(()=>formatCell({font:cellFont.value}));};
+  const cellFont = bindFontPicker(tableTextGroup, 'table-cell-font', font => formatCell({font}));
   const cellAlign=select(tableTextGroup,'对齐','table-cell-align',[['1','左'],['2','中'],['3','右']]);cellAlign.onchange=()=>run(()=>formatCell({alignment:Number(cellAlign.value)}));
   const gridColor=field(tableGroup,'网格','color','table-grid-color'),gridWidth=field(tableGroup,'线宽','number','table-grid-width');gridWidth.min='0';gridWidth.max='16';gridWidth.step='.5';
   const applyGrid=()=>sdk.table.setGridStyle({objectId:sdk.table.read().objectId,color:rgba(gridColor.value),width:Number(gridWidth.value)});gridColor.onchange=gridWidth.onchange=()=>run(applyGrid);
@@ -1748,10 +1764,7 @@ try {
     shapeTextColor.parentElement.hidden = shapeTextAlign.parentElement.hidden = !floatingKind;
     if (!textGroup.hidden) {
       setValue(fontFamily,text.format.font??'');fontFamily.disabled=text.phase===0&&(!text.formatObject||/^0+$/.test(text.formatObject));
-      const chosenFont = fontEntries.find(font => font.id === fontFamily.value);
-      fontHint.textContent=fontFamily.disabled?'点击画板开始输入，再选择字体'
-        : chosenFont?.fallback ? '中文使用小赖字体' : '中文使用 Noto Sans CJK SC';
-      fontHint.hidden=!fontFamily.disabled && chosenFont?.family !== 'Excalifont';
+      fontHint.hidden = !fontFamily.disabled;
       const size = text.format.fontSize;
       if (size && !Array.from(fontSize.options).some(option => option.value === String(size))) fontSize.add(new Option(String(size), String(size)));
       setValue(fontSize, size ? String(size) : '');

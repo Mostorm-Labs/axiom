@@ -58,8 +58,12 @@ enum {
     Left,
     Center,
     Right,
-    FontFirst = 200
+    FontSc = 200,
+    FontHandwriting
 };
+constexpr char kScFont[] = "0202fc00000000000000000000000000";
+constexpr char kHandwritingFont[] = "1203fc00000000000000000000000000";
+
 void action(App& a, int id) {
     auto& r = *a.runtime;
     switch (id) {
@@ -217,13 +221,9 @@ void action(App& a, int id) {
     case Right:
         r.textFormat({{"alignment", id == Left ? 1 : id == Center ? 2 : 3}});
         break;
-    default:
-        if (id >= FontFirst) {
-            auto fonts = r.fonts().at("entries");
-            auto index = static_cast<size_t>(id - FontFirst);
-            if (index < fonts.size())
-                r.textFormat({{"font", fonts[index].at("id")}});
-        }
+    case FontSc:
+    case FontHandwriting:
+        r.textFormat({{"font", id == FontSc ? kScFont : kHandwritingFont}});
         break;
     }
 }
@@ -313,12 +313,12 @@ void menu(HWND w, axiom::Runtime& r) {
          {Center, L"Center"},
          {Right, L"Right"}});
     auto fonts = CreatePopupMenu();
-    int index = FontFirst;
     const auto catalog = r.fonts().at("entries");
-    for (const auto& f : catalog) {
-        const auto family = f.at("family").get<std::string>();
-        std::wstring label(family.begin(), family.end());
-        AppendMenuW(fonts, MF_STRING, static_cast<UINT_PTR>(index++), label.c_str());
+    for (const auto& font : catalog) {
+        if (font.at("id") == kScFont)
+            AppendMenuW(fonts, MF_STRING, FontSc, L"Noto Sans CJK SC");
+        else if (font.at("id") == kHandwritingFont)
+            AppendMenuW(fonts, MF_STRING, FontHandwriting, L"NearHub \u624b\u7ed8");
     }
     AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(fonts), L"Font");
     SetMenu(w, bar);
@@ -372,10 +372,8 @@ int main(int argc, char**) {
         app.runtime = &runtime;
         std::printf("BUILD %s\n", runtime.buildInfo().dump().c_str());
         CHECK(runtime.state().at("objects") == 0);
-        if (argc > 1)
-            menu(window, runtime);
+        menu(window, runtime);
         if (argc == 1) {
-            menu(window, runtime);
             MSG msg{};
             while (IsWindow(window)) {
                 while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -507,7 +505,17 @@ int main(int argc, char**) {
             SendMessageW(canvas, WM_KILLFOCUS, reinterpret_cast<WPARAM>(window), 0);
             runtime.frame();
             CHECK(runtime.textSnapshot().at("phase") == 1);
+            const auto menuBar = GetMenu(window);
+            const auto fontMenu = GetSubMenu(menuBar, GetMenuItemCount(menuBar) - 1);
+            CHECK(GetMenuItemCount(fontMenu) == 2);
+            CHECK(GetMenuItemID(fontMenu, 0) == FontSc);
+            CHECK(GetMenuItemID(fontMenu, 1) == FontHandwriting);
             runtime.textIntent(12);
+            action(app, FontHandwriting);
+            CHECK(runtime.textSnapshot().at("format").at("font") == kHandwritingFont);
+            CHECK(runtime.textSnapshot().at("geometry").at("diagnostics").empty());
+            action(app, FontSc);
+            CHECK(runtime.textSnapshot().at("format").at("font") == kScFont);
             runtime.textFormat({{"bold", true}, {"italic", true}, {"fontSize", 24.0}});
             CHECK(runtime.textSnapshot().at("format").at("bold") == true);
             runtime.textIntent(2);

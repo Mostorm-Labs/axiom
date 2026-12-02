@@ -8,16 +8,18 @@ import sys
 import tempfile
 import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from tools.release.preview_package import package_tree, sha256
+from tools.release.preview_package import IMPORTED_FONT_LICENSES, PUBLISHED_IMPORTED_FONT_FILES, package_tree, sha256
 from tools.release.version_identity import read_identity, manifest_identity, validate_manifest
 
 NATIVE_REQUIRED=('bin/axiom.dll','lib/axiom.lib','include/axiom/api.h','include/axiom/axiom.hpp',
  'include/axiom/detail/json.hpp','lib/cmake/AxiomSDK/AxiomSDKConfig.cmake',
- 'bin/share/axiom/icudtl.dat','bin/share/axiom/axiom-font.otf','bin/share/axiom/fonts/catalog.json',
+ 'bin/share/axiom/icudtl.dat','bin/share/axiom/axiom-font.otf',
+ *(f'bin/share/axiom/fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES),
  'licenses/semantic/Protobuf.txt','licenses/semantic/Abseil.txt','licenses/skia/Skia.txt',
  'licenses/noto-cjk/LICENSE.txt','licenses/nlohmann-json/LICENSE.MIT')
 JS_REQUIRED=('axiom.mjs','axiom.d.mts','internal/axiom.mjs','internal/anchor-layer.mjs','api/axiom.mjs','api/axiom.d.mts','api/demo-controls.mjs','api/demo-controls.d.mts','api/internal/controller.mjs','api/internal/transport.mjs','api/internal/transport.d.mts','api/internal/values.mjs','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs','package.json','example.html','serve.py','demo-boards.mjs','licenses/nlohmann-json-LICENSE.MIT')
 
+JS_REQUIRED += tuple(f'licenses/fonts/{name}' for name in IMPORTED_FONT_LICENSES)
 JS_REQUIRED += tuple('internal/cpu-worker-' + name for name in (
  'kernel.mjs','kernel.wasm','build.mjs','client.mjs','thread.mjs','owner.mjs'))
 
@@ -51,7 +53,8 @@ def package(platform,prefix,demo,repo,output,revision):
         app=root/'demo';shutil.copytree(demo if platform=='windows' else stage,app)
         if platform=='windows':
             shutil.copytree(prefix/'licenses',app/'licenses')
-            required=['axiom_example.exe','axiom.dll','icudtl.dat','share/axiom/fonts/catalog.json']
+            required=['axiom_example.exe','axiom.dll','icudtl.dat',
+                      *(f'share/axiom/fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES)]
             (app/'README.md').write_text('Axiom DLL demo. Run axiom_example.exe. Keep DLL, ICU, share/ and licenses/ together. Tools/Create/Edit/Image/Text format/Font menus exercise the public SDK. Native IME/touch still require physical validation.\n',encoding='utf-8')
         else:
             shutil.copy2(app/'example.html',app/'index.html');required=[*JS_REQUIRED,'index.html']

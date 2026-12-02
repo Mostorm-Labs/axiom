@@ -84,6 +84,15 @@ export function demoBoardTitle(value) {
   return value.trim() || DEMO_BOARD_CHROME.title;
 }
 
+export function resolveDemoFontChoices(fonts) {
+  const sc = fonts.find(font => font.id === '0202fc00000000000000000000000000' && font.family === 'Noto Sans CJK SC');
+  const handwriting = fonts.find(font => font.id === '1203fc00000000000000000000000000' && font.family === 'Excalifont');
+  const choices = [];
+  if (sc) choices.push({id: sc.id, label: 'Noto Sans CJK SC'});
+  if (handwriting) choices.push({id: handwriting.id, label: 'NearHub 手绘'});
+  return choices;
+}
+
 export function demoMinimapRequest(bounds, generation) {
   if (!bounds) return null;
   const [left, top, right, bottom] = bounds;

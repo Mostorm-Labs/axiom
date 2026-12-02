@@ -15,6 +15,9 @@ p.add_argument('--mode', choices=('lifecycle', 'scene'), default='lifecycle',
                help='browser verification mode; scene runs the external rectangle plus long-stroke navigation scenario')
 a = p.parse_args()
 repo = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(repo))
+from tools.release.preview_package import copy_published_imported_fonts
+
 for sample, source in [('text_bridge.inl', repo/'sdk/common/text_bridge.inl'),
                        ('text_input.mjs', repo/'sdk/web/text_input.mjs')]:
     if (Path(__file__).parent/'consumer'/sample).read_bytes() != source.read_bytes():
@@ -43,10 +46,7 @@ with tempfile.TemporaryDirectory(prefix='axiom-web-sdk-') as tmp:
     # lightweight core setup; it is not bundled into the Runtime SDK.
     shutil.copytree(repo/'.deps/nlohmann-json/single_include/nlohmann', source/'json/nlohmann')
     shutil.copyfile(repo/'assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf', source/'axiom-font.otf')
-    source.joinpath('fonts').mkdir(parents=True, exist_ok=True)
-    shutil.copy2(repo/'assets/fonts/imported/catalog.json', source/'fonts/catalog.json')
-    for family in ('Excalifont', 'Xiaolai'):
-        shutil.copytree(repo/'assets/fonts/imported'/family, source/'fonts'/family)
+    copy_published_imported_fonts(repo/'assets/fonts/imported', source/'fonts')
     # Copy and validate the declared locked package outside every checkout.
     skia = root/'skia'
     shutil.copytree(a.skia_root.resolve(), skia)

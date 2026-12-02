@@ -88,6 +88,20 @@ test('shared brush controls distinguish family, version and pressure source', as
   assert.deepEqual(DEMO_BRUSH_RANGES.laserFadeMs.slice(1), [50, 10000, 1]);
 });
 
+test('demo offers SC and the fallback-enabled NearHub handwriting face', async () => {
+  const {resolveDemoFontChoices} = await import('../../sdk/api/demo-controls.mjs');
+  const sc = {id: '0202fc00000000000000000000000000', family: 'Noto Sans CJK SC'};
+  const legacy = {id: '1003fc00000000000000000000000000', family: 'Excalifont'};
+  const fallback = {id: '1103fc00000000000000000000000000', family: 'Xiaolai'};
+  const handwriting = {id: '1203fc00000000000000000000000000', family: 'Excalifont'};
+  assert.deepEqual(resolveDemoFontChoices([fallback, legacy, handwriting, sc]), [
+    {id: sc.id, label: 'Noto Sans CJK SC'},
+    {id: handwriting.id, label: 'NearHub 手绘'},
+  ]);
+  assert.deepEqual(resolveDemoFontChoices([sc, legacy]), [{id: sc.id, label: 'Noto Sans CJK SC'}]);
+  assert.deepEqual(resolveDemoFontChoices([fallback]), []);
+});
+
 test('brush choices select the highest available package revision deterministically', () => {
   const choices = resolveDemoBrushChoices([
     {profileId: 'crayon-wax-v1', revision: 2},
