@@ -263,10 +263,10 @@ Hit geometry(const RuntimeSceneRecord& r,SkPath& path,std::vector<SkPath>& decor
         if(c->shape_kind==1)b.addRect(rect(0,0,c->width,c->height));
         else if(c->shape_kind==2)b.addOval(rect(0,0,c->width,c->height));
         else if(c->shape_kind>=3 && c->shape_kind<=5) {
-            const auto path = scene::shapePolygon(*c);
-            b.moveTo(f(path[0].x), f(path[0].y));
-            const std::size_t size = c->shape_kind == 3 ? 3 : path.size();
-            for (std::size_t i=1;i<size;++i) b.lineTo(f(path[i].x), f(path[i].y));
+            const auto polygon = scene::shapePolygon(*c);
+            b.moveTo(f(polygon[0].x), f(polygon[0].y));
+            const std::size_t size = c->shape_kind == 3 ? 3 : polygon.size();
+            for (std::size_t i=1;i<size;++i) b.lineTo(f(polygon[i].x), f(polygon[i].y));
             b.close();
         }
         else return Hit::kUnsupported;

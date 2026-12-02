@@ -272,7 +272,7 @@ bool CanvasEditingRuntime::connectorEndpointPointer(const input::PointerSample& 
         };
         const auto first = distance(g->route.front()), last = distance(g->route.back());
         const auto& c = std::get<semantic::ConnectorContent>(object->content);
-        const float reach = sample.capabilities.tool == input::PointerTool::kFinger ? 18 : 12;
+        const float reach = sample.capabilities.tool == input::PointerTool::kFinger ? 18.0F : 12.0F;
         const bool middle = std::min(first, last) > reach;
         if (middle && (c.routing == semantic::ConnectorRouting::kOrthogonal ||
                        g->status != runtime::ConnectorRouteStatus::kReady ||

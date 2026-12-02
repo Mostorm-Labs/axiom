@@ -649,8 +649,8 @@ NM_INVOCATION(navigationMasks);
             ++it;
             continue;
         }
-        const auto& valid=it->second.valid;
-        const bool fillsHole=std::any_of(valid.areas.begin(),valid.areas.begin()+valid.count,[&](const auto& region){
+        const auto& reusable=it->second.valid;
+        const bool fillsHole=std::any_of(reusable.areas.begin(),reusable.areas.begin()+reusable.count,[&](const auto& region){
             return std::any_of(missing.begin(),missing.end(),[&](const auto& hole){return intersects(region,hole);});
         });
         if(!fillsHole){++it;continue;}

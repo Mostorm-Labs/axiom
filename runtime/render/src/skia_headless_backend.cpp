@@ -908,8 +908,9 @@ float paperNoise(unsigned x, unsigned y, unsigned pitch) noexcept {
     const unsigned left = x / pitch, top = y / pitch;
     const unsigned right = (left + 1) % period, bottom = (top + 1) % period;
     const auto smooth = [](float t) { return t * t * (3 - 2 * t); };
-    const float u = smooth(static_cast<float>(x % pitch) / pitch);
-    const float v = smooth(static_cast<float>(y % pitch) / pitch);
+    const auto pitchFloat = static_cast<float>(pitch);
+    const float u = smooth(static_cast<float>(x % pitch) / pitchFloat);
+    const float v = smooth(static_cast<float>(y % pitch) / pitchFloat);
     return std::lerp(std::lerp(paperSample(left + pitch, top), paperSample(right + pitch, top), u),
         std::lerp(paperSample(left + pitch, bottom), paperSample(right + pitch, bottom), u), v);
 }

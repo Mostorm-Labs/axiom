@@ -208,7 +208,8 @@ struct SkiaRenderer::NavigationCache final {
         if (stroke.knots.empty() || stroke.knots.size() > 64 || stroke.config.algorithmVersion < 4 ||
             stroke.config.algorithmVersion > 6) return false;
         const auto& metrics = frame->metrics;
-        const double sx = metrics.physicalWidth / metrics.logicalWidth, sy = metrics.physicalHeight / metrics.logicalHeight;
+        const double sx = static_cast<float>(metrics.physicalWidth) / metrics.logicalWidth;
+        const double sy = static_cast<float>(metrics.physicalHeight) / metrics.logicalHeight;
         const auto& a = patch.area;
         const auto pixels = SkRect::MakeLTRB(float((a.left*transform.a + transform.tx)*sx),
             float((a.top*transform.d + transform.ty)*sy), float((a.right*transform.a + transform.tx)*sx),
@@ -229,16 +230,16 @@ struct SkiaRenderer::NavigationCache final {
         if (bytes > limits.maxEntryBytes / 3) return false;
         const auto reservation = budget->reserve(resources::ResourceClass::kNavigation, 3 * bytes, true, bytes);
         if (!reservation) return false;
-        resources::ResourceLease lease(budget, *reservation);
+        resources::ResourceLease patchLease(budget, *reservation);
         const auto info = SkImageInfo::MakeN32Premul(rect.width(),rect.height());
         gpu.touch(true);
-        (void)lease.markGpuUse();
+        (void)patchLease.markGpuUse();
         auto coverage = target.makeSurface(info), paint = target.makeSurface(info);
         if (!coverage || !paint) return false;
         auto* canvas = coverage->getCanvas();
         canvas->clear(SK_ColorBLACK);
         const auto& object = inserted->record.transform;
-        canvas->translate(-rect.left(), -rect.top());
+        canvas->translate(-static_cast<float>(rect.left()), -static_cast<float>(rect.top()));
         canvas->scale(float(sx),float(sy));
         canvas->concat(SkMatrix::MakeAll(float(transform.a),0,float(transform.tx),0,float(transform.d),float(transform.ty),0,0,1));
         canvas->concat(SkMatrix::MakeAll(float(object.a),float(object.c),float(object.tx),
@@ -250,12 +251,12 @@ struct SkiaRenderer::NavigationCache final {
         color->clear(SK_ColorTRANSPARENT);
         color->setMatrix(canvas->getTotalMatrix());
         internal::compositeCompactCoverageToSkCanvas(*color,*mask,stroke.config,stroke.seed);
-        auto image = paint->makeImageSnapshot();
-        if (!image || !gpu.publish(lease, bytes)) return false;
-        patch.image = std::move(image);
+        auto patchImage = paint->makeImageSnapshot();
+        if (!patchImage || !gpu.publish(patchLease, bytes)) return false;
+        patch.image = std::move(patchImage);
         patch.left = rect.left();
         patch.top = rect.top();
-        patch.pixels = std::move(lease);
+        patch.pixels = std::move(patchLease);
         return true;
     }
 
@@ -290,8 +291,8 @@ struct SkiaRenderer::NavigationCache final {
         const auto bounds = internal::presentationMaskBounds(entries);
         if (!bounds || !presentation.matches(identity)) return {};
         const auto& metrics = frame->metrics;
-        const double density = transform.a * std::min(metrics.physicalWidth/metrics.logicalWidth,
-                                                      metrics.physicalHeight/metrics.logicalHeight);
+        const double density = transform.a * std::min(static_cast<float>(metrics.physicalWidth) / metrics.logicalWidth,
+                                                      static_cast<float>(metrics.physicalHeight) / metrics.logicalHeight);
         const auto area = internal::maskSamplingDamage(*bounds, density, covered);
         if (!area || area->left < covered.left || area->top < covered.top ||
             area->right > covered.right || area->bottom > covered.bottom) return {};
@@ -1189,7 +1190,9 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         const auto difference=internal::navigationPixelDamage(cache->sources->entries,entries,true);
         if(!difference){++navigationTiles_->work.regionalPlaneBodyRejects;reject();return;}
         auto regions=cache->valid;
-        const auto density=cache->transform.a*std::min(current.metrics.physicalWidth/current.metrics.logicalWidth,current.metrics.physicalHeight/current.metrics.logicalHeight);
+        const auto& metrics = current.metrics;
+        const auto density = cache->transform.a * std::min(static_cast<float>(metrics.physicalWidth) / metrics.logicalWidth,
+                                                           static_cast<float>(metrics.physicalHeight) / metrics.logicalHeight);
         for(std::size_t i=0;i<difference->count;++i){
             const auto damage=internal::maskSamplingDamage(difference->areas[i],density,cache->worldBounds());
             if(!damage||!regions.subtract(*damage)){reject();return;}
@@ -1261,8 +1264,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             if (!exposed.count) return true;
             if (!backgroundOnly || cache->backgroundProofRejected ||
                 exposed.count > options.navigationMaxQueries) return false;
-            const float gutter = 2 * std::max(metrics.logicalWidth / metrics.physicalWidth,
-                                              metrics.logicalHeight / metrics.physicalHeight) / camera.scale;
+            const float gutter = 2 * std::max(metrics.logicalWidth / static_cast<float>(metrics.physicalWidth),
+                                              metrics.logicalHeight / static_cast<float>(metrics.physicalHeight)) / camera.scale;
             for (std::size_t i = 0; i < exposed.count; ++i) {
                 const auto& strip = exposed.areas[i];
                 // Keep the filter gutter on the exposed side of every edge
@@ -1302,7 +1305,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             if (canPatch && mainInkReady && cache->insertedInk->area.intersects(area)) {
                 const auto& patch = *cache->insertedInk;
                 (void)patch.pixels.markGpuUse();
-                canvas.drawImage(patch.image,patch.left,patch.top,SkSamplingOptions(SkFilterMode::kLinear));
+                canvas.drawImage(patch.image, static_cast<float>(patch.left), static_cast<float>(patch.top),
+                                 SkSamplingOptions(SkFilterMode::kLinear));
             }
             canvas.restore();
         };
@@ -1325,7 +1329,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         }
         if (feedback) {
             auto& m=current.metrics;
-            const double sx=m.physicalWidth/m.logicalWidth, sy=m.physicalHeight/m.logicalHeight;
+            const double sx = static_cast<float>(m.physicalWidth) / m.logicalWidth;
+            const double sy = static_cast<float>(m.physicalHeight) / m.logicalHeight;
             SkAutoCanvasRestore restore(&canvas,true);
             canvas.resetMatrix();
             canvas.clipRect(SkRect::MakeLTRB(float((eraseArea->left*camera.scale+camera.translationX)*sx),
@@ -1729,8 +1734,8 @@ void SkiaRenderer::noteFrozenEraseCommit(const TransientDisplayIdentity& identit
     const auto bounds = internal::presentationMaskBounds(cache->feedbackSources);
     if (!bounds) return;
     const auto& metrics = cache->frame->metrics;
-    const double density = cache->transform.a * std::min(metrics.physicalWidth/metrics.logicalWidth,
-                                                         metrics.physicalHeight/metrics.logicalHeight);
+    const double density = cache->transform.a * std::min(static_cast<float>(metrics.physicalWidth) / metrics.logicalWidth,
+                                                         static_cast<float>(metrics.physicalHeight) / metrics.logicalHeight);
     const auto damage = internal::maskSamplingDamage(*bounds, density, cache->worldBounds());
     if (!damage) return;
 
@@ -1770,8 +1775,8 @@ void SkiaRenderer::noteIndependentInkInsert(foundation::ObjectId id, const found
             cache->proofSemantic != beforeSemantic || cache->proofScene != beforeScene ||
             cache->resource != resourceEpoch_) continue;
         const auto& metrics = cache->frame->metrics;
-        const double density = cache->transform.a * std::min(metrics.physicalWidth / metrics.logicalWidth,
-                                                             metrics.physicalHeight / metrics.logicalHeight);
+        const double density = cache->transform.a * std::min(static_cast<float>(metrics.physicalWidth) / metrics.logicalWidth,
+                                                             static_cast<float>(metrics.physicalHeight) / metrics.logicalHeight);
         const auto covered = cache->worldBounds();
         const bool complete = cache->valid.full(covered);
         cache->insertedInk.reset();
