@@ -32,14 +32,13 @@
   #zoom-level { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
   #brush-tools { grid-area: brush; justify-self: center; max-width: 100%; }
   #ink-options { flex: 0 1 auto; min-width: 0; gap: 3px; }
-  #ink-options:not([hidden]) + #parameters-toggle { margin-left: 3px; border-left-color: #d7dee8; }
   #page-entry { grid-area: pages; justify-self: end; }
   body[data-compact-chrome=true] #tools { grid-template-areas: "identity share" "tools tools"; grid-template-columns: minmax(0, 1fr) auto; }
   body[data-compact-chrome=true] #board-chrome { grid-template-areas: "brush brush" "view pages"; grid-template-columns: minmax(0, 1fr) auto; }
   body[data-compact-chrome=true] #status { display: none; }
   body[data-compact-chrome=true] #status[data-error=true] { display: block; }
   .dock-panel { position: fixed; }
-  .dock-panel { z-index: 5; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(620px, calc(100% - 16px)); padding: 10px; overflow: auto; }
+  .dock-panel { z-index: 7; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(620px, calc(100% - 16px)); padding: 10px; overflow: auto; }
   #board-tools, #map-panel { left: 12px; transform: none; }
   #page-panel { left: auto; right: 12px; transform: none; width: min(300px, calc(100% - 24px)); }
   #page-panel .group { margin-bottom: 8px; }
@@ -53,13 +52,25 @@
   .panel-content { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
   .dock-panel .group { flex: 0 1 auto; flex-wrap: wrap; white-space: normal; }
   .dock-panel .hint { white-space: normal; }
-  #properties { width: min(540px, calc(100% - 16px)); }
-  #detail-tools:not(:empty) { margin-top: 8px; }
+  #properties { position: fixed; z-index: 5; inset-inline-end: 12px; width: min(324px, calc(100vw - 48px));
+    top: calc(var(--properties-top, 62px) + var(--toolbar-space, 0px));
+    display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d7dee8;
+    border-radius: 12px; background: #fff; box-shadow: 0 5px 24px #172c4c26; }
+  .property-header { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 14px; background: #f5f8fc; border-bottom: 1px solid #d7dee8; }
+  .property-header h2 { margin: 0 0 3px; font-size: 15px; }
+  #property-scroll { overflow: auto; overscroll-behavior: contain; padding: 0 14px 12px; }
+  .property-section { padding: 12px 0 2px; scroll-margin-top: 10px; }
+  .property-section + .property-section { border-top: 1px solid #e8edf4; margin-top: 8px; }
+  .property-section h3 { margin: 0 0 5px; font-size: 13px; color: #314a6d; }
+  #properties .group { display: grid; gap: 4px; white-space: normal; }
+  #properties label { min-height: 36px; justify-content: space-between; flex-wrap: wrap; white-space: normal; }
+  #properties .hint { display: block; white-space: normal; padding-block: 8px; }
+  #properties .parameter-buttons { display: flex; flex-wrap: wrap; gap: 5px; padding-block: 4px; }
   :is(#board-tools, #insert-tools) .group + .group { border-top: 1px solid #edf0f5; padding-top: 8px; }
   #board-tools, #insert-tools { display: grid; align-items: start; }
   #workspace { position: fixed; inset: 0; overflow: hidden; }
   #ink-parameters { flex-wrap: wrap; white-space: normal; row-gap: 10px; }
-  #ink-parameters output { min-width: 30px; font-variant-numeric: tabular-nums; }
   label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   input[type=color] { width: 30px; height: 30px; padding: 2px; border: 1px solid #d7dee8; border-radius: 6px; background: white; cursor: pointer; }
   input[type=number] { width: 68px; padding: 4px 6px; }
@@ -82,7 +93,8 @@
   .shape-panel { width: min(270px, calc(100vw - 16px)); padding: 10px; border: 1px solid #d7dee8; border-radius: 10px; background: white; box-shadow: 0 8px 24px #24324626; overflow: auto; }
   .shape-panel:not(.dock-panel) { position: absolute; }
   .shape-panel > label { display: flex; justify-content: space-between; gap: 12px; min-height: 34px; }
-  #shape-text-panel, #shape-more-panel { width: min(310px, calc(100vw - 16px)); }
+  .quick-label { display: block; flex-basis: 100%; color: #52657d; }
+  #shape-toolbar[data-sidebar-overlap=true], #shape-toolbar:has(.shape-panel:not([hidden])) { z-index: 6; }
   #shape-toolbar .group, .shape-panel .group { flex-wrap: wrap; gap: 8px; white-space: normal; }
   .shape-panel .group + .group { border-top: 1px solid #edf0f5; margin-top: 8px; padding: 8px 0 0; }
   #shape-toolbar-buttons > .group, #shape-toolbar-buttons > .group + .group { padding: 0; margin: 0; border: 0; gap: 3px; }
@@ -145,7 +157,7 @@
     <output id="status" role="status">Loading SDK…</output>
     <nav id="navigation-tools" class="chrome-bar" aria-label="画板导航"></nav>
   </div>
-  <nav id="brush-tools" class="chrome-bar" aria-label="画笔与参数"></nav>
+  <nav id="brush-tools" class="chrome-bar" aria-label="画笔选项"></nav>
   <div id="page-entry" class="chrome-bar"></div>
 </footer>
 <nav id="tool-options-row" class="dock-panel" aria-label="工具选项" hidden><div id="tool-options" class="panel-content"></div></nav>
@@ -162,10 +174,6 @@
   <div id="page-tabs" class="group" role="group" aria-label="分页内容"></div>
   <div id="page-list"></div>
 </aside>
-<aside id="properties" class="dock-panel" aria-label="工具与对象属性" hidden>
-  <div id="context-tools" class="panel-content"><span id="context-title"></span></div>
-  <div id="detail-tools" class="panel-content"></div>
-</aside>
 <main id="workspace">
   <div id="canvas"></div>
   <div id="shape-toolbar" hidden>
@@ -177,6 +185,16 @@
     <div class="placement-hint"><span role="status">点击画布放置评论标记</span><button type="button" id="comment-placement-cancel">取消</button></div>
   </div>
 </main>
+<aside id="properties" aria-labelledby="property-title" hidden>
+  <header class="property-header">
+    <div><h2 id="property-title">参数</h2><span id="context-title"></span></div>
+    <button type="button" id="properties-close" aria-label="关闭参数">关闭</button>
+  </header>
+  <div id="property-scroll">
+    <div id="context-tools"></div>
+    <div id="detail-tools"></div>
+  </div>
+</aside>
 <button id="diagnostic-open" type="button" hidden>诊断</button>
 <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 <dialog id="drawing-preset-panel" aria-labelledby="drawing-preset-title">
@@ -244,9 +262,9 @@ import {
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
   DEMO_BRUSH_FAMILIES, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
-  DEMO_PAGE_TABS, DEMO_PRIMARY_TOOLS, DEMO_SELECTION_MODES, DEMO_SHAPES, createDemoCreationAppearance,
+  DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_PARAMETERS, DEMO_SELECTION_MODES, DEMO_SHAPES, createDemoCreationAppearance,
   demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
-  positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoSelectionToolbar,
+  demoQuickSelection, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoSelectionToolbar,
 } from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
 const status = $('status'), tools = $('tools');
@@ -299,7 +317,12 @@ const select = (parent, label, id, choices) => {
 };
 const hex = color => '#' + color.slice(0, 3).map(n => Math.round(n * 255).toString(16).padStart(2, '0')).join('');
 const rgba = (value, alpha = 1) => [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16) / 255).concat(alpha);
-const setValue = (input, value) => { if (document.activeElement !== input) input.value = value; };
+const renderedValues = new WeakMap();
+const setValue = (input, value) => {
+  const next = String(value);
+  if (input.value !== next && (document.activeElement !== input || renderedValues.get(input) !== next)) input.value = next;
+  renderedValues.set(input, next);
+};
 const download = (bytes, mimeType, filename) => {
   const url = URL.createObjectURL(new Blob([bytes], {type: mimeType}));
   const link = document.createElement('a');
@@ -321,7 +344,7 @@ try {
   const optionsPanel = $('tool-options-row'), insertPanel = $('insert-tools'), properties = $('properties');
   const objectGroup = $('object-actions');
   const popupBottom = () => (objectGroup.hidden ? footer : objectGroup).getBoundingClientRect().top;
-  let dockPanel, dockTrigger, restoreDockPanel;
+  let dockPanel, dockTrigger;
   function positionDockPanel() {
     if (!dockPanel) return;
     const fromBottom = footer.contains(dockTrigger);
@@ -331,27 +354,31 @@ try {
     dockPanel.style.bottom = fromBottom ? `${innerHeight - bottom}px` : 'auto';
     dockPanel.style.maxHeight = `${Math.max(0,bottom - top)}px`;
   }
+  function positionProperties() {
+    if (properties.hidden) return;
+    properties.style.setProperty('--properties-top',`${tools.getBoundingClientRect().bottom + 8}px`);
+    properties.style.bottom = `${innerHeight - popupBottom() + 8}px`;
+    scheduleShapeToolbar();
+  }
   const dockResize = new ResizeObserver(() => {
     document.body.style.setProperty('--board-chrome-height',`${footer.getBoundingClientRect().height}px`);
-    positionDockPanel(); scheduleVideoToolbar();
+    positionDockPanel(); positionProperties(); scheduleVideoToolbar();
   });
   dockResize.observe(tools);
   dockResize.observe(footer);
   dockResize.observe(objectGroup);
-  window.addEventListener('resize',positionDockPanel);
+  window.addEventListener('resize',() => { positionDockPanel(); positionProperties(); });
   function closeDockPanel() {
     if (!dockPanel) return;
     dockResize.unobserve(dockPanel);
     dockPanel.hidden = true;
     dockTrigger.setAttribute('aria-expanded','false');
-    restoreDockPanel?.();
-    dockPanel = dockTrigger = restoreDockPanel = undefined;
+    dockPanel = dockTrigger = undefined;
   }
-  function toggleDockPanel(panel, trigger, relocate) {
+  function toggleDockPanel(panel, trigger) {
     const close = dockPanel === panel && dockTrigger === trigger;
     closeDockPanel();
     if (close) return;
-    restoreDockPanel = relocate?.(panel);
     dockPanel = panel;
     dockTrigger = trigger;
     panel.hidden = false;
@@ -370,7 +397,7 @@ try {
   };
   document.addEventListener('pointerdown',event => {
     if (dockPanel && !dockPanel.contains(event.target) && !dockTrigger.contains(event.target) &&
-        !drawing.contains(event.target) && !event.target.closest?.('dialog[open]')) {
+        !drawing.contains(event.target) && !event.target.closest?.('#properties, #parameters-toggle, dialog[open]')) {
       closeDockPanel();
     }
   },true);
@@ -402,22 +429,6 @@ try {
   };
   let preferredShape = 'rectangle';
   const activateShape = () => selectCreationTool(preferredShape);
-  const toggleParameters = () => {
-    if (shapeBounds) {
-      openShapeMenu(null);
-      toggleDockPanel(shapeMenus.more.panel,parametersToggle,panel => {
-        const home = panel.parentElement;
-        panel.removeAttribute('style');
-        panel.classList.add('dock-panel');
-        document.body.append(panel);
-        return () => {
-          home.append(panel);
-          panel.classList.remove('dock-panel');
-          panel.removeAttribute('style');
-        };
-      });
-    } else toggleDockPanel(properties,parametersToggle);
-  };
   const dockItems = {
     hand: label => addNamedTool('hand',label),
     select: label => addNamedTool('select',label,true),
@@ -459,7 +470,18 @@ try {
   };
   button($('share-tools'),DEMO_BOARD_CHROME.share,null,'board-share').disabled = true;
   const inkChoices = group(brushTools, 'ink-options');
-  const parametersToggle = button(brushTools,'参数',toggleParameters,'parameters-toggle');
+  const parametersToggle = button($('share-tools'),'参数',() => showProperties(properties.hidden),'parameters-toggle');
+  function showProperties(open, section) {
+    properties.hidden = !open;
+    parametersToggle.setAttribute('aria-expanded',String(open));
+    positionProperties();
+    if (open && section) section.scrollIntoView({block:'start', inline:'nearest'});
+    scheduleShapeToolbar();
+  }
+  $('properties-close').onclick = () => {
+    showProperties(false);
+    parametersToggle.focus({preventScroll:true});
+  };
   shapeTool.setAttribute('aria-pressed', 'false');
   parametersToggle.setAttribute('aria-controls',properties.id);
   parametersToggle.setAttribute('aria-expanded','false');
@@ -600,11 +622,14 @@ try {
   for (const [key, range] of Object.entries(DEMO_BRUSH_RANGES)) {
     if (key.startsWith('laser') && !diagnosticBrushControls) continue;
     const input = numericField(inkGroup, range, 'range', 'ink-'+key);
-    const output = document.createElement('output');
-    input.parentElement.append(output);
-    input.oninput = () => { output.textContent = input.value; };
-    input.onchange = () => updateBrush(key, Number(input.value));
-    inkControls[key] = {input, output};
+    const precise = document.createElement('input');
+    precise.type = 'number'; precise.step = 'any'; precise.min = input.min; precise.max = input.max;
+    precise.setAttribute('aria-label', `${range[0]}数值`);
+    input.parentElement.append(precise);
+    input.oninput = () => { precise.value = input.value; };
+    input.onchange = () => updateBrush(key, input.valueAsNumber);
+    precise.onchange = () => updateBrush(key, precise.valueAsNumber);
+    inkControls[key] = {input, precise};
   }
   if (inkControls.laserFadeMs) inkControls.laserFadeMs.input.title = '光迹从画出到完全淡出的时间';
   const optionIds = {easing: 'ink-easing', pressureModel: 'ink-pressure-model', startCap: 'ink-start-cap', endCap: 'ink-end-cap'};
@@ -618,11 +643,13 @@ try {
   const syncBrush = () => {
     const config = sdk.readBrushConfig();
     const controls = resolveDemoBrushControls(config);
-    for (const [key, {input, output}] of Object.entries(inkControls)) {
+    for (const [key, {input, precise}] of Object.entries(inkControls)) {
       const available = controls.ranges.includes(key);
-      input.disabled = input.parentElement.hidden = !available;
-      if (available) input.value = config[key];
-      output.textContent = input.value;
+      precise.disabled = input.disabled = input.parentElement.hidden = !available;
+      if (available) {
+        input.value = config[key];
+        setValue(precise,Number(config[key].toPrecision(8)));
+      }
     }
     for (const [preset, element] of brushButtons) {
       element.setAttribute('aria-pressed', String(DEMO_BRUSH_FAMILIES[preset.id] === config?.family));
@@ -657,6 +684,13 @@ try {
     const element = button(eraserGroup, mode.label, () => { closeDockPanel(); return sdk.selectTool(mode.id); });
     element.dataset.eraser = mode.id; element.setAttribute('aria-pressed', 'false'); return [mode.id, element];
   });
+  const inputToolDefaults = group(context, 'input-tool-defaults');
+  const selectionDefaults = group(inputToolDefaults);
+  DEMO_SELECTION_MODES.forEach((mode, code) => selectionButtons.push([code,
+    button(selectionDefaults, mode.label, () => sdk.setSelectionMode(mode.id))]));
+  const eraserDefaults = group(inputToolDefaults);
+  DEMO_ERASER_MODES.forEach(mode => eraserButtons.push([mode.id,
+    button(eraserDefaults, mode.label, () => sdk.selectTool(mode.id))]));
 
   const connectorOptions=group(context,'connector-options');
   const connectorScope=()=>{
@@ -690,8 +724,8 @@ try {
   const styleScope=document.createElement('span');styleScope.className='hint';sketchGroup.append(styleScope);
   const sketchEnabled=field(sketchGroup,'手绘','checkbox','sketch-enabled');
   const roughness=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.roughness,'range','sketch-roughness');
-  const roughLabel=document.createElement('output');roughLabel.id='sketch-degree';roughLabel.style.minWidth='30px';sketchGroup.append(roughLabel);
-  const quickStyle=select(sketchGroup,'快选','sketch-preset',[['','自定义'],['0','规则'],['1','轻微'],['2','明显']]);
+  const roughLabel=document.createElement('output');roughLabel.id='sketch-degree';roughness.parentElement.append(roughLabel);
+  const roughnessValue=numericField(sketchGroup,['手绘程度数值',0,3,'any'],'number','sketch-roughness-value');
   const styleFill=select(sketchGroup,'填充','sketch-fill-kind',DEMO_FILL_MODES.map(({id, label}) => [id, label]));
   const styleColor=field(sketchGroup,'填充色','color','sketch-fill-color');
   const styleStrokeEnabled=field(sketchGroup,'描边','checkbox','sketch-stroke-enabled');
@@ -704,26 +738,29 @@ try {
   const hatchAngle=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.angle,'number','sketch-angle');
   const radius=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.cornerRadius,'range','corner-radius');
   const radiusValue=numericField(sketchGroup,DEMO_APPEARANCE_RANGES.cornerRadiusValue,'number','corner-radius-value');
+  for (const input of [styleWidth,styleOpacity,hatchGap,hatchWidth,hatchAngle,radiusValue]) input.step='any';
+  styleWidth.min='.01';
   radiusValue.title='对象本地单位；按形状与线段尺寸限制实际圆角';
-  const sketchDetails=group(details,'sketch-details');
-  for(const input of [styleOpacity,styleDash,hatchGap,hatchWidth,hatchAngle])sketchDetails.append(input.parentElement);
-  const styleInputs=[sketchEnabled,roughness,quickStyle,styleFill,styleColor,styleStrokeEnabled,styleStroke,styleWidth,styleOpacity,styleDash,hatchGap,hatchWidth,hatchAngle,radius,radiusValue];
+  const strokeDetails=group(details,'stroke-details'), fillDetails=group(details,'fill-details');
+  for (const input of [styleStrokeEnabled,styleStroke,styleWidth,styleDash]) strokeDetails.append(input.parentElement);
+  for (const input of [styleFill,styleColor,hatchGap,hatchWidth,hatchAngle]) fillDetails.append(input.parentElement);
+  const styleInputs=[sketchEnabled,roughness,roughnessValue,styleFill,styleColor,styleStrokeEnabled,styleStroke,styleWidth,styleOpacity,styleDash,hatchGap,hatchWidth,hatchAngle,radius,radiusValue];
   let styleDrag=null,styleDragCanceled=false,shapeAppearance=null;
   const editingDefaults=()=>sdk.readState().creationMode||sdk.readSelection().count===0;
   const appearancePatch=patch=>shapeAppearance?sdk.appearance.patch(patch,shapeAppearance):
     editingDefaults()?creationAppearance.patch(patch):sdk.appearance.patch(patch);
-  quickStyle.onchange=()=>{if(quickStyle.value!=='')void run(()=>appearancePatch({enabled:true,roughness:Number(quickStyle.value)}));};
+  roughnessValue.onchange=()=>run(()=>appearancePatch({enabled:true,roughness:roughnessValue.valueAsNumber}));
   sketchEnabled.onchange=()=>run(()=>appearancePatch({enabled:sketchEnabled.checked}));
   styleFill.onchange=()=>run(()=>appearancePatch({fillKind:styleFill.value}));
   styleColor.onchange=()=>run(()=>appearancePatch({fill:rgba(styleColor.value,shapeAppearance?.values.fill[3])}));
   styleStrokeEnabled.onchange=()=>run(()=>appearancePatch({strokeEnabled:styleStrokeEnabled.checked}));
   styleStroke.onchange=()=>run(()=>appearancePatch({stroke:rgba(styleStroke.value,shapeAppearance?.values.stroke[3]),strokeEnabled:true}));
-  styleWidth.onchange=()=>run(()=>appearancePatch({strokeWidth:Number(styleWidth.value),strokeEnabled:true}));
-  styleOpacity.onchange=()=>run(()=>appearancePatch({opacity:Number(styleOpacity.value)}));
+  styleWidth.onchange=()=>run(()=>appearancePatch({strokeWidth:styleWidth.valueAsNumber,strokeEnabled:true}));
+  styleOpacity.onchange=()=>run(()=>appearancePatch({opacity:styleOpacity.valueAsNumber}));
   styleDash.onchange=()=>run(()=>appearancePatch(demoLineStylePatch(styleDash.value,Number(styleWidth.value))));
-  hatchGap.onchange=()=>run(()=>appearancePatch({gap:Number(hatchGap.value)}));
-  hatchWidth.onchange=()=>run(()=>appearancePatch({hatchWidth:Number(hatchWidth.value)}));
-  hatchAngle.onchange=()=>run(()=>appearancePatch({angle:Number(hatchAngle.value)}));
+  hatchGap.onchange=()=>run(()=>appearancePatch({gap:hatchGap.valueAsNumber}));
+  hatchWidth.onchange=()=>run(()=>appearancePatch({hatchWidth:hatchWidth.valueAsNumber}));
+  hatchAngle.onchange=()=>run(()=>appearancePatch({angle:hatchAngle.valueAsNumber}));
   const startStyleDrag=(fieldName='roughness')=>{
     if(styleDrag)return styleDrag;
     const defaults=editingDefaults();
@@ -734,19 +771,19 @@ try {
   roughness.onkeydown=event=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))styleDragCanceled=false;};
   roughness.oninput=()=>{
     if(styleDragCanceled)return;
-    const drag=startStyleDrag(),degree=Number(roughness.value);drag.degree=degree;drag.touched=true;roughLabel.value=degree.toFixed(2);
+    const drag=startStyleDrag(),degree=Number(roughness.value);drag.degree=degree;drag.touched=true;roughLabel.value=degree.toFixed(2);roughnessValue.value=degree;
     drag.tail=drag.tail.then(async()=>{if(drag.defaults)return;const begin=await drag.begin;return sdk.appearance.updatePreview(begin.token,{enabled:true,roughness:degree});});
     drag.tail.catch(fail);
   };
   const finishStyleDrag=cancel=>{
     const drag=styleDrag;if(!drag)return;styleDrag=null;if(cancel)styleDragCanceled=true;
-    void run(async()=>{await drag.tail;if(!drag.defaults){const begin=await drag.begin;await(cancel?sdk.appearance.cancel(begin.token):sdk.appearance.commit(begin.token));}else if(!cancel&&drag.touched)await sdk.appearance.setDefaults(drag.fieldName==='cornerRadius'?{cornerRadius:drag.degree}:{enabled:true,roughness:drag.degree});if(cancel){const value=(drag.defaults?sdk.appearance.readDefaults():sdk.appearance.read()).values;roughness.value=value.roughness;radius.value=value.cornerRadius;radiusValue.value=value.cornerRadius;}});
+    void run(async()=>{await drag.tail;if(!drag.defaults){const begin=await drag.begin;await(cancel?sdk.appearance.cancel(begin.token):sdk.appearance.commit(begin.token));}else if(!cancel&&drag.touched)await creationAppearance.patch(drag.fieldName==='cornerRadius'?{cornerRadius:drag.degree}:{enabled:true,roughness:drag.degree});});
   };
   radius.onpointerdown=()=>{styleDragCanceled=false;startStyleDrag('cornerRadius');};
   radius.onkeydown=()=>{styleDragCanceled=false;};
   radius.oninput=()=>{if(styleDragCanceled)return;const drag=startStyleDrag('cornerRadius'),degree=Number(radius.value);drag.degree=degree;drag.touched=true;radiusValue.value=degree;drag.tail=drag.tail.then(async()=>{if(!drag.defaults){const begin=await drag.begin;await sdk.appearance.updatePreview(begin.token,{cornerRadius:degree});}});drag.tail.catch(fail);};
   radius.onchange=radius.onpointerup=()=>finishStyleDrag(false);radius.onpointercancel=()=>finishStyleDrag(true);
-  radiusValue.onchange=()=>run(()=>appearancePatch({cornerRadius:Number(radiusValue.value)}));
+  radiusValue.onchange=()=>run(()=>appearancePatch({cornerRadius:radiusValue.valueAsNumber}));
   roughness.onchange=()=>finishStyleDrag(false);
   roughness.onpointerup=()=>finishStyleDrag(false);
   roughness.onpointercancel=()=>finishStyleDrag(true);
@@ -754,6 +791,21 @@ try {
   const sizeGroup = group(details, 'size-parameters');
   const width = field(sizeGroup, '宽', 'number', 'object-width'), height = field(sizeGroup, '高', 'number', 'object-height');
   for (const input of [width, height]) { input.min = '.1'; input.step = '1'; input.onchange = () => run(() => sdk.resizeSelection(Number(width.value), Number(height.value))); }
+  const inkPosition = group(details, 'ink-position');
+  const inkPositionFields = ['x','y'].map((axis,index) => {
+    const input = field(inkPosition,`位置 ${axis.toUpperCase()}`,'number',`ink-position-${axis}`);
+    input.step = 'any';
+    input.onchange = () => run(() => {
+      const selected = sdk.readSelection();
+      if (resolveDemoSelectionToolbar(selected) !== 'ink' || !selected.transform || !selected.actions[actionIndex.transform]?.available) {
+        throw new Error('请先选中可移动的笔迹');
+      }
+      const matrix = [...selected.transform];
+      matrix[index+4] = input.valueAsNumber;
+      return sdk.transformSelection(matrix);
+    });
+    return input;
+  });
 
   const textGroup = group(context, 'text-parameters');
   const textDetails=group(details,'text-details');
@@ -776,12 +828,23 @@ try {
     };
     return picker;
   }
-  const fontFamily = bindFontPicker(textGroup, 'text-font', font => sdk.text.format({font}));
-  const fontHint=document.createElement('span');fontHint.className='hint';fontHint.textContent='点击画板开始输入，再选择字体';textGroup.append(fontHint);
-  const fontSize = select(textGroup, '字号', 'text-size', [['', '设置字号…'], ['32', 'Title · 32'], ['24', 'Heading · 24'], ['20', 'Subheading · 20'], ['16', 'Body · 16']]);
-  fontSize.onchange = () => run(() => sdk.text.format({fontSize: Number(fontSize.value)}));
+  const editingTextDefaults = () => {
+    const state = sdk.readState();
+    return !state.creationMode && state.tool === 4 && sdk.text.read().phase === 0;
+  };
+  const setTextFont = font => editingTextDefaults()
+    ? sdk.text.setCreationDefaults({...sdk.text.readCreationDefaults(),font}) : sdk.text.format({font});
+  const fontFamily = bindFontPicker(textGroup, 'text-font', setTextFont);
+  const fontSize = numericField(textGroup, ['字号',1,512,'any'], 'number', 'text-size');
+  fontSize.onchange = () => run(() => sdk.text.format({fontSize: fontSize.valueAsNumber}));
   const shapeTextColor = field(textGroup, '文字颜色', 'color', 'shape-text-color');
-  shapeTextColor.onchange = () => run(() => sdk.text.format({color:rgba(shapeTextColor.value,sdk.text.read().format.color?.[3])}));
+  shapeTextColor.onchange = () => run(() => {
+    if (editingTextDefaults()) {
+      const defaults = sdk.text.readCreationDefaults();
+      return sdk.text.setCreationDefaults({...defaults,color:rgba(shapeTextColor.value,defaults.color[3])});
+    }
+    return sdk.text.format({color:rgba(shapeTextColor.value,sdk.text.read().format.color?.[3])});
+  });
   const shapeTextAlign = select(textGroup, '对齐', 'shape-text-align', [['1','左对齐'],['2','居中'],['3','右对齐']]);
   shapeTextAlign.onchange = () => run(() => sdk.text.format({alignment:Number(shapeTextAlign.value)}));
   const textButtons = [];
@@ -816,7 +879,8 @@ try {
     add.setAttribute('aria-label',`添加${label}`);
     button(tableGroup,`删${label}`,()=>{const t=tableTarget();return sdk.table[`remove${axis}`](t);},`table-remove-${axis.toLowerCase()}`);
   }
-  const tableFill = field(tableQuick,'表格填充','color','table-fill');
+  const tableFillGroup = group(details,'table-fill-parameters');
+  const tableFill = field(tableFillGroup,'表格填充','color','table-fill');
   tableFill.onchange = () => run(() => {
     const fill = rgba(tableFill.value);
     return updateTable(({objectId,generation}) => sdk.table.setFill({objectId,generation,fill}));
@@ -1036,7 +1100,7 @@ try {
   }, true);
   const objectEdit = group(details,'object-text-edit');
   const needsTextEditor = kind => kind === 'sticky' || kind === 'text';
-  const editButton = button(objectEdit, '编辑', async () => {
+  const editObjectText = async () => {
     const selected = sdk.readSelection();
     sdk.canvas.focus({preventScroll: true});
     if (sdk.table.read().available) return sdk.table.edit(tableTarget());
@@ -1044,9 +1108,8 @@ try {
     if (needsTextEditor(resolveDemoSelectionToolbar(selected)) && editor.projection.length) {
       await sdk.text.selectAll();
     }
-  }, 'object-edit');
-  const editSlot = document.createComment('object edit');
-  editButton.before(editSlot);
+  };
+  const editButton = button(objectEdit, '编辑文字', editObjectText, 'object-edit');
   const clipboardMime = 'application/x-axiom-objects', clipboardPrefix = 'AXIOM_OBJECTS_V1\n';
   let copiedObjects;
   const clipboardText = bytes => {
@@ -1099,13 +1162,29 @@ try {
 
   const shapeToolbar = $('shape-toolbar'), workspace = $('workspace');
   const toolbarLabels = {connector:'连线工具栏',shape:'图形工具栏',ink:'笔迹工具栏',sticky:'便签工具栏',text:'文本工具栏',image:'图片工具栏',table:'表格工具栏'};
-  const shapeMenus = Object.fromEntries(Object.entries({stroke:'边框',routing:'路径与端点',fill:'填充',text:'文字',more:'更多'}).map(([key,label]) => {
+  function propertySection(parent, label, ...groups) {
+    const section = document.createElement('section'), heading = document.createElement('h3');
+    section.className = 'property-section'; heading.textContent = label;
+    section.append(heading,...groups); parent.append(section);
+    return section;
+  }
+  const propertySections = {
+    ink:propertySection(context,'画笔',inkGroup),
+    tool:propertySection(context,'工具选项',inputToolDefaults),
+    stroke:propertySection(context,DEMO_PARAMETER_SECTIONS.stroke,strokeDetails,appearanceGroup),
+    routing:propertySection(context,DEMO_PARAMETER_SECTIONS.routing,connectorOptions),
+    fill:propertySection(context,DEMO_PARAMETER_SECTIONS.fill,fillDetails,tableFillGroup),
+    more:propertySection(details,'外观与尺寸',sketchGroup,sizeGroup,inkPosition,imageSizeGroup,sectionGroup,tableGroup),
+    text:propertySection(details,DEMO_PARAMETER_SECTIONS.text,textGroup,textDetails,objectEdit,tableTextGroup),
+  };
+  for (const row of [textDetails,selectionDefaults,eraserDefaults]) row.classList.add('parameter-buttons');
+  const shapeMenus = Object.fromEntries(Object.entries(DEMO_PARAMETER_SECTIONS).map(([key,label]) => {
     const trigger = document.createElement('button');
     trigger.type = 'button'; trigger.id = `shape-${key}-toggle`; trigger.textContent = label;
     const panel = document.createElement('div');
     panel.id = `shape-${key}-panel`; panel.className = 'shape-panel'; panel.hidden = true;
     panel.setAttribute('role','group'); panel.setAttribute('aria-labelledby',trigger.id);
-    trigger.setAttribute('aria-controls',panel.id); trigger.setAttribute('aria-expanded','false');
+    trigger.setAttribute('aria-controls',`${panel.id} ${properties.id}`); trigger.setAttribute('aria-expanded','false');
     toolbarButtons.append(trigger); shapeToolbar.append(panel);
     const swatch = key === 'stroke' || key === 'fill' ? document.createElement('span') : null;
     if (swatch) {
@@ -1113,24 +1192,52 @@ try {
     }
     return [key,{trigger,panel,swatch}];
   }));
-  // Move the same inputs and actions between the fixed panel and selection popovers.
-  const shapeControls = {
-    stroke: [...[styleStrokeEnabled,styleStroke,styleWidth,styleDash,styleOpacity,sketchEnabled,roughness]
-      .map(input => input.parentElement),roughLabel],
-    routing: [connectorOptions],
-    fill: [styleFill,styleColor,hatchGap,hatchWidth,hatchAngle].map(input => input.parentElement),
-    text: [textGroup,textDetails,tableTextGroup],
-    more: [sketchGroup,sketchDetails,sizeGroup,imageSizeGroup,tableGroup,objectEdit],
+  function quickChoices(menu, key, label, choices, commit) {
+    const row = group(shapeMenus[menu].panel);
+    row.dataset.quick = key;
+    const heading = document.createElement('span');
+    heading.className = 'quick-label'; heading.textContent = label;
+    row.append(heading);
+    row.setAttribute('role','group'); row.setAttribute('aria-label',label);
+    const buttons = new Map(choices.map(choice => {
+      const element = button(row,choice.label,() => commit(choice.id));
+      element.setAttribute('aria-pressed','false');
+      return [choice.id,element];
+    }));
+    let selected;
+    return (value, available = true, mixed = false) => {
+      if (row.hidden === available) row.hidden = !available;
+      const next = available ? demoQuickSelection(choices,value,mixed) : undefined;
+      if (next === selected) return;
+      buttons.get(selected)?.setAttribute('aria-pressed','false');
+      buttons.get(next)?.setAttribute('aria-pressed','true');
+      selected = next;
+    };
+  }
+  const quickWidth = quickChoices('stroke','strokeWidth','线宽',DEMO_QUICK_PARAMETERS.strokeWidth,
+    strokeWidth => appearancePatch({strokeWidth,strokeEnabled:true}));
+  const quickDash = quickChoices('stroke','dash','线型',DEMO_LINE_STYLES,
+    style => appearancePatch({...demoLineStylePatch(style,shapeAppearance.values.strokeWidth),strokeEnabled:true}));
+  const quickFill = quickChoices('fill','fillKind','填充方式',DEMO_FILL_MODES,fillKind => appearancePatch({fillKind}));
+  const quickRoughness = quickChoices('more','roughness','手绘程度',DEMO_QUICK_PARAMETERS.roughness,
+    roughness => appearancePatch({enabled:true,roughness}));
+  const quickOpacity = quickChoices('more','opacity','透明度',DEMO_QUICK_PARAMETERS.opacity,opacity => appearancePatch({opacity}));
+  const quickRadius = quickChoices('more','cornerRadius','圆角',DEMO_QUICK_PARAMETERS.cornerRadius,cornerRadius => appearancePatch({cornerRadius}));
+  const quickRoute = quickChoices('routing','routing','路径',DEMO_CONNECTOR_ROUTES,
+    routing => sdk.setConnectorRouting({...connectorScope(),routing}));
+  const quickMarkers = ['startMarker','endMarker'].map((side,index) => quickChoices('routing',side,index ? '终点' : '起点',DEMO_CONNECTOR_MARKERS,
+    marker => sdk.setConnectorDecoration({...connectorScope(),[side]:marker})));
+  const quickTextEdit = button(shapeMenus.text.panel,'编辑文字',editObjectText);
+  const formatQuickText = patch => {
+    const table = sdk.table.read();
+    if (table.editable) return formatCell(patch);
+    return sdk.text.format(typeof patch === 'function' ? patch(sdk.text.read().format) : patch);
   };
-  const shapeSlots = Object.entries(shapeControls).flatMap(([name,nodes]) => nodes.map(control => {
-    const slot = document.createComment('fixed properties');
-    control.before(slot);
-    return {control,slot,panel:shapeMenus[name].panel};
-  }));
-  let toolbarKind = null, shapeMenu = null, shapeBounds = null, shapeTarget = null, shapeFrame = 0;
+  const quickFontSize = quickChoices('text','fontSize','字号',DEMO_QUICK_PARAMETERS.fontSize,fontSize => formatQuickText({fontSize}));
+  const quickBold = button(shapeMenus.text.panel,'粗体',() => formatQuickText(format => ({bold:!format.bold})));
+  let shapeMenu = null, shapeBounds = null, shapeTarget = null, shapeFrame = 0;
   function openShapeMenu(name) {
     if (shapeMenu === name) return;
-    if (name) closeDockPanel();
     shapeMenu = name;
     for (const [key,{panel,trigger}] of Object.entries(shapeMenus)) {
       panel.hidden = key !== name;
@@ -1138,50 +1245,77 @@ try {
     }
     scheduleShapeToolbar();
   }
-  for (const [name,{trigger}] of Object.entries(shapeMenus)) {
-    trigger.onclick = () => openShapeMenu(shapeMenu === name ? null : name);
+  for (const [name,{trigger,panel}] of Object.entries(shapeMenus)) {
+    trigger.onclick = () => {
+      showProperties(true,propertySections[name]);
+      openShapeMenu(shapeMenu !== name && [...panel.children].some(child => !child.hidden) ? name : null);
+    };
+    for (const element of [trigger,panel]) element.onpointerdown = event => {
+      if (sdk.text.read().phase !== 0) event.preventDefault();
+    };
   }
-  shapeMenus.text.trigger.onpointerdown = event => {
-    if (sdk.text.read().phase !== 0) event.preventDefault();
-  };
   document.addEventListener('pointerdown', event => {
-    if (shapeMenu && !shapeToolbar.contains(event.target) && event.target !== parametersToggle && !event.target.closest?.('dialog[open]')) openShapeMenu(null);
+    if (shapeMenu && !shapeToolbar.contains(event.target) && !event.target.closest?.('#properties, #parameters-toggle, dialog[open]')) openShapeMenu(null);
   }, true);
+  function dismissParameters(event) {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || styleDrag || document.querySelector('dialog[open]')) return;
+    if (shapeMenu) {
+      event.preventDefault();
+      event.stopPropagation();
+      const {trigger,panel} = shapeMenus[shapeMenu];
+      const restoreFocus = panel.contains(document.activeElement);
+      openShapeMenu(null);
+      if (restoreFocus) trigger.focus({preventScroll:true});
+    } else if (!properties.hidden && sdk.text.read().phase === 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      showProperties(false);
+      parametersToggle.focus({preventScroll:true});
+    }
+  }
+  // The canvas IME carrier consumes Escape. Close an open shortcut first.
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !shapeMenu || document.querySelector('dialog[open]')) return;
-    event.preventDefault();
-    const {trigger,panel} = shapeMenus[shapeMenu];
-    const restoreFocus = panel.contains(document.activeElement);
-    openShapeMenu(null);
-    if (restoreFocus) trigger.focus({preventScroll:true});
-  });
+    if (shapeMenu && !properties.contains(event.target)) dismissParameters(event);
+  }, true);
+  document.addEventListener('keydown', dismissParameters);
   const clamp = (value,min,max) => Math.min(Math.max(value,min),Math.max(min,max));
   const positionShapeToolbar = () => {
     shapeFrame = 0;
     const transform = shapeBounds && anchors.readTransform();
-    if (!transform) { shapeToolbar.hidden = true; return; }
+    if (!transform) { shapeToolbar.hidden = true; properties.style.removeProperty('--toolbar-space'); return; }
     const stage = workspace.getBoundingClientRect(), margin = 8;
     const topEdge = Math.max(0,tools.getBoundingClientRect().bottom-stage.top)+margin;
     const bottomEdge = Math.min(stage.height,popupBottom()-stage.top)-margin;
     shapeToolbar.hidden = false;
     const w = shapeToolbar.offsetWidth, h = shapeToolbar.offsetHeight;
     const position = positionDemoShapeToolbar(shapeBounds, transform, [margin, topEdge, stage.width-margin, bottomEdge], [w,h]);
-    if (!position) { shapeToolbar.hidden = true; return; }
-    const {x,y,placement,selection:[x0,,x1]} = position;
+    if (!position) { shapeToolbar.hidden = true; properties.style.removeProperty('--toolbar-space'); return; }
+    const sidebarLeft = properties.hidden ? stage.width : properties.getBoundingClientRect().left-stage.left;
+    const rightEdge = sidebarLeft >= Math.max(w,270)+2*margin ? sidebarLeft-margin : stage.width-margin;
+    const besideSidebar = properties.hidden || rightEdge <= sidebarLeft;
+    const docked = !besideSidebar && bottomEdge-topEdge >= 210;
+    shapeToolbar.dataset.sidebarOverlap = String(!besideSidebar && !docked);
+    const {placement,selection:[x0,,x1]} = position;
+    const x = docked ? margin : Math.min(position.x,rightEdge-w);
+    const y = docked ? topEdge : position.y;
     const placeAbove = placement === 'above';
-    shapeToolbar.dataset.placement = placement;
+    shapeToolbar.dataset.placement = docked ? 'docked' : placement;
     shapeToolbar.style.left = `${x}px`; shapeToolbar.style.top = `${y}px`;
+    if (docked) properties.style.setProperty('--toolbar-space',`${h+8}px`);
+    else properties.style.removeProperty('--toolbar-space');
     if (!shapeMenu) return;
     const {panel,trigger} = shapeMenus[shapeMenu], separation = 6;
     const roomAbove = y-topEdge-separation, roomBelow = bottomEdge-y-h-separation;
-    const panelAbove = (placeAbove ? roomAbove : roomBelow) >= panel.scrollHeight ? placeAbove : roomAbove > roomBelow;
+    const panelAbove = !docked && ((placeAbove ? roomAbove : roomBelow) >= panel.scrollHeight ? placeAbove : roomAbove > roomBelow);
     panel.style.top = panelAbove ? 'auto' : `${h+separation}px`;
     panel.style.bottom = panelAbove ? `${h+separation}px` : 'auto';
-    panel.style.maxHeight = `${Math.max(0,panelAbove ? roomAbove : roomBelow)}px`;
+    const maxHeight = docked ? roomBelow-140 : panelAbove ? roomAbove : roomBelow;
+    panel.style.maxHeight = `${Math.max(0,maxHeight)}px`;
+    if (docked) properties.style.setProperty('--toolbar-space',`${h+separation+panel.offsetHeight+8}px`);
     const target = trigger.getBoundingClientRect();
-    const panelWidth = panel.offsetWidth, maxX = stage.width-panelWidth-margin;
+    const panelWidth = panel.offsetWidth, maxX = rightEdge-panelWidth;
     let panelX = clamp(target.left-stage.left+(target.width-panelWidth)/2,margin,maxX);
-    if (panelAbove !== placeAbove) {
+    if (!docked && panelAbove !== placeAbove) {
       // Keep the selected object visible when the menu opens toward it.
       const leftOfShape = x0-panelWidth-separation, rightOfShape = x1+separation;
       const side = [leftOfShape,rightOfShape].filter(value => value >= margin && value <= maxX);
@@ -1195,40 +1329,27 @@ try {
   const shapeResize = new ResizeObserver(() => { scheduleShapeToolbar(); scheduleVideoToolbar(); });
   shapeResize.observe(workspace); shapeResize.observe(tools);
   function syncShapeToolbar(kind,selected,state,style,hasText,cropActive) {
-    if (kind !== toolbarKind) {
-      if (Boolean(kind) !== Boolean(toolbarKind)) {
-        for (const {control,slot,panel} of shapeSlots) {
-          if (kind) panel.append(control);
-          else slot.after(control);
-        }
-        if (kind && dockPanel === properties) closeDockPanel();
-      }
-      toolbarKind = kind;
-      if (needsTextEditor(kind)) shapeMenus.text.panel.prepend(editButton);
-      else editSlot.after(editButton);
-      editButton.textContent = needsTextEditor(kind) ? '编辑文字' : '编辑';
-    }
     const target = kind ? selected.primary : null;
     if (target !== shapeTarget || state.activeContacts) {
-      if (dockPanel === shapeMenus.more.panel) closeDockPanel();
       openShapeMenu(null);
     }
     shapeTarget = target;
     shapeBounds = kind && state.surface.available && !state.activeContacts ? selected.bounds : null;
     parametersToggle.disabled = cropActive;
-    parametersToggle.setAttribute('aria-controls',shapeBounds ? shapeMenus.more.panel.id : properties.id);
-    parametersToggle.setAttribute('aria-expanded',String(dockPanel === (shapeBounds ? shapeMenus.more.panel : properties)));
-    if (!shapeBounds) { shapeToolbar.hidden = true; return; }
+    if (!shapeBounds) { shapeToolbar.hidden = true; properties.style.removeProperty('--toolbar-space'); return; }
     toolbarButtons.setAttribute('aria-label',cropActive ? '图片裁剪工具栏' : toolbarLabels[kind]);
     for (const [key,enabled,paint] of [
       ['stroke',style.values.strokeEnabled,style.values.stroke],['fill',style.values.fillKind !== 'none',style.values.fill],
     ]) {
       const {trigger,swatch} = shapeMenus[key];
-      trigger.hidden = cropActive || !style.writable || !style[`${key}Eligible`].includes(target);
-      swatch.dataset.none = String(!enabled);
-      swatch.style.setProperty('--paint',hex(paint));
+      trigger.hidden = cropActive || (key === 'fill' && kind === 'table' ? tableFillGroup.hidden
+        : !style.writable || !style[`${key}Eligible`].includes(target));
+      swatch.dataset.none = String(key === 'fill' && kind === 'table' ? tableFill.parentElement.dataset.mixed === 'true' : !enabled);
+      swatch.style.setProperty('--paint',key === 'fill' && kind === 'table' ? tableFill.value : hex(paint));
     }
     shapeMenus.text.trigger.hidden = !hasText;
+    quickTextEdit.hidden = editButton.hidden;
+    shapeMenus.more.trigger.textContent = kind === 'ink' && !inkPosition.hidden ? '位置' : DEMO_PARAMETER_SECTIONS.more;
     shapeMenus.routing.trigger.hidden = kind !== 'connector' || connectorOptions.hidden;
     shapeMenus.more.trigger.hidden = cropActive;
     if (shapeMenu && shapeMenus[shapeMenu].trigger.hidden) openShapeMenu(null);
@@ -1646,6 +1767,7 @@ try {
 
   // Visibility and enabled states are projections of the public SDK readback.
   // The Demo does not maintain another selection or editing owner.
+  let propertyTarget;
   syncContext = state => {
     const selected = sdk.readSelection(), text = sdk.text.read(), image = sdk.readSelectedImage(), cropping = sdk.readCrop();
     const capability = action => selected.actions[actionIndex[action]]?.available === true;
@@ -1668,7 +1790,7 @@ try {
     const table = floatingKind === 'table' ? sdk.table.read() : {available:false};
     const activeCellEditor = table.available && isTableEditor(table,text);
     const hasCellText = table.editable && (activeCellEditor ? text.projection.length > 0 : Boolean(tableCell(table).text));
-    tableQuick.hidden = tableGroup.hidden = !table.editable;
+    tableQuick.hidden = tableGroup.hidden = tableFillGroup.hidden = !table.editable;
     tableTextGroup.hidden = !hasCellText;
     if (table.editable) {
       const {rows,columns} = table;
@@ -1698,17 +1820,27 @@ try {
     insertToggle.setAttribute('aria-pressed',String(state.creationMode && !selectedShapeTool));
     if (selectedShapeTool) preferredShape = selectedShapeTool.id;
     const toolName = toolButtons.find(element => element.dataset.tool === activeKey)?.textContent || '工具';
-    $('context-title').textContent = objectContext ? `已选 ${selected.count} 个对象${locked ? ' · 已锁定' : ''}` : toolName;
+    $('context-title').textContent = objectContext ? `${toolbarLabels[floatingKind]?.replace('工具栏','') || `已选 ${selected.count} 个对象`}${locked ? ' · 已锁定' : ''}`
+      : state.creationMode || state.tool === 0 || state.tool === 4 ? `${toolName} · 新建默认` : toolName;
+    const propertyScope = objectContext ? `${selected.primary}:${selected.count}` : activeKey;
+    if (propertyScope !== propertyTarget) {
+      propertyTarget = propertyScope;
+      $('property-scroll').scrollTop = 0;
+    }
     inkChoices.hidden = inkGroup.hidden = state.creationMode || state.tool !== 0;
+    brushTools.hidden = inkChoices.hidden;
     shapeOptions.hidden = !selectedShapeTool;
     selectionGroup.hidden = state.creationMode || state.tool !== 1;
     eraserGroup.hidden = state.creationMode || state.tool !== 2;
+    selectionDefaults.hidden = objectContext || selectionGroup.hidden;
+    eraserDefaults.hidden = eraserGroup.hidden;
+    inputToolDefaults.hidden = selectionDefaults.hidden && eraserDefaults.hidden;
     for (const [code, element] of selectionButtons) element.setAttribute('aria-pressed', String(code === state.selectionMode));
     for (const [id, element] of eraserButtons) element.setAttribute('aria-pressed', String(id === (state.eraserMode === 1 ? 'objectEraser' : 'partialEraser')));
     const connectorTool=state.creationMode && (state.shape===3 || state.shape===4);
     connectorOptions.hidden=!(connectorTool || (objectContext && !locked && selected.count===1 && selected.kind===7));
-    if(!connectorOptions.hidden){
-      const wire=connectorTool?sdk.readConnectorDefaults():sdk.readConnector();
+    const wire = !connectorOptions.hidden ? connectorTool?sdk.readConnectorDefaults():sdk.readConnector() : null;
+    if(wire){
       const reason=wire.endpointEdit?.reason;
       const message=wire.endpointEdit?.state==='stale'?'画板已更新，请重新拖动端点':
         wire.endpointEdit?.state==='rejected'?(reason===6?'此处没有可用路线':reason===7?'画板较复杂，请调整端点后重试':'此处无法连接'):
@@ -1727,48 +1859,49 @@ try {
       fill.disabled = !appearance.fillEnabled; stroke.disabled = strokeWidth.disabled = !appearance.strokeEnabled;
     }
     const defaults=editingDefaults(),styleState=defaults?sdk.appearance.readDefaults():sdk.appearance.read();
+    const {values:v,mixed:fieldsMixed}=styleState,mixed=new Set(fieldsMixed);
+    const structuralTool=state.creationMode && [6,7].includes(state.shape);
     sketchGroup.hidden=locked||(defaults?!state.creationMode:!objectContext||styleState.eligible.length===0);
-    sketchDetails.hidden=sketchGroup.hidden;
+    const fillAvailable = !sketchGroup.hidden && (defaults ? !connectorTool && !structuralTool : styleState.fillEligible.length > 0);
+    const strokeAvailable = !sketchGroup.hidden && (defaults ? !structuralTool : styleState.strokeEligible.length > 0);
+    const radiusAvailable = !sketchGroup.hidden && (defaults
+      ? state.creationMode && ([0,2].includes(state.shape) || connectorTool && wire?.routing === 2)
+      : styleState.radiusEligible.length > 0 && (selected.kind !== 7 || wire?.routing === 2));
+    strokeDetails.hidden = !strokeAvailable;
+    fillDetails.hidden = !fillAvailable;
     if(!sketchGroup.hidden){
-      const v=styleState.values,mixed=new Set(styleState.mixed);
-      styleScope.textContent=defaults?'新建默认':styleState.excluded.length?`${styleState.eligible.length} 可调 / ${styleState.excluded.length} 排除`:'';
+      styleScope.textContent=defaults?'':styleState.excluded.length?`${styleState.eligible.length} 可调 / ${styleState.excluded.length} 排除`:'';
       styleScope.hidden=!styleScope.textContent;
-      if(!styleDrag){sketchEnabled.checked=v.enabled;sketchEnabled.indeterminate=mixed.has('enabled');setValue(roughness,v.roughness);roughLabel.value=mixed.has('roughness')?'混合':Number(v.roughness).toFixed(2);}
+      if(!styleDrag){sketchEnabled.checked=v.enabled;sketchEnabled.indeterminate=mixed.has('enabled');setValue(roughness,v.roughness);setValue(roughnessValue,v.roughness);roughLabel.value=mixed.has('roughness')?'混合':Number(v.roughness).toFixed(2);}
       styleStrokeEnabled.checked=v.strokeEnabled;styleStrokeEnabled.indeterminate=mixed.has('strokeEnabled');
-      setValue(quickStyle,[0,1,2].includes(v.roughness)?String(v.roughness):'');
       setValue(styleFill,v.fillKind);setValue(styleColor,hex(v.fill));setValue(styleStroke,hex(v.stroke));setValue(styleWidth,v.strokeWidth);setValue(styleOpacity,v.opacity);setValue(styleDash,demoLineStyle(v));setValue(hatchGap,v.gap);setValue(hatchWidth,v.hatchWidth);setValue(hatchAngle,v.angle);
       for(const input of styleInputs)input.disabled=!styleState.writable;
-      const radiusAvailable = defaults
-        ? state.creationMode && ([0,2].includes(state.shape) || connectorTool && sdk.readConnectorDefaults().routing === 2)
-        : styleState.radiusEligible.length > 0 && (selected.kind !== 7 || sdk.readConnector().routing === 2);
       for(const input of [radius,radiusValue]){input.parentElement.hidden=!radiusAvailable;input.disabled=!styleState.writable||!radiusAvailable;input.parentElement.dataset.mixed=String(mixed.has('cornerRadius'));}
       if(!styleDrag){radius.max=String(Math.max(DEMO_APPEARANCE_RANGES.cornerRadius[2],v.cornerRadius));setValue(radius,v.cornerRadius);setValue(radiusValue,v.cornerRadius);}
-      const fillAvailable = defaults ? !connectorTool : styleState.fillEligible.length > 0;
-      const strokeAvailable=defaults||styleState.strokeEligible.length>0;
-      for(const input of [styleStrokeEnabled,styleStroke,styleWidth,styleDash]){input.disabled=!styleState.writable||!strokeAvailable;input.parentElement.hidden=!strokeAvailable;}
-      for(const input of [styleFill,styleColor])input.parentElement.hidden=!fillAvailable;
       if(!defaults&&!strokeAvailable&&styleState.eligible.length){styleScope.textContent='网格笔触';styleScope.hidden=false;}
       styleFill.disabled=!styleState.writable||!fillAvailable;
       styleColor.disabled=styleFill.disabled||(Boolean(floatingKind)&&v.fillKind==='none');
       for(const input of [hatchGap,hatchWidth,hatchAngle]){input.parentElement.hidden=!['hachure','crosshatch'].includes(v.fillKind);input.disabled=!styleState.writable||!fillAvailable;}
-      for(const [input,key] of [[styleFill,'fillKind'],[styleColor,'fill'],[styleStroke,'stroke'],[styleWidth,'strokeWidth'],[styleOpacity,'opacity'],[hatchGap,'gap'],[hatchWidth,'hatchWidth'],[hatchAngle,'angle']]){input.title=mixed.has(key)?'多个对象的值不同':'';input.parentElement.dataset.mixed=String(mixed.has(key));}
+      for(const [input,key] of [[styleFill,'fillKind'],[styleColor,'fill'],[styleStroke,'stroke'],[styleWidth,'strokeWidth'],[styleOpacity,'opacity'],[roughnessValue,'roughness'],[hatchGap,'gap'],[hatchWidth,'hatchWidth'],[hatchAngle,'angle']]){input.title=mixed.has(key)?'多个对象的值不同':'';input.parentElement.dataset.mixed=String(mixed.has(key));}
       appearanceGroup.hidden=true;
     }
     sizeGroup.hidden = !objectContext || locked || selected.count !== 1 || floatingKind === 'image' || !capability('size');
     if (!sizeGroup.hidden) { setValue(width, Number(selected.width.toFixed(2))); setValue(height, Number(selected.height.toFixed(2))); }
+    inkPosition.hidden = floatingKind !== 'ink' || !capability('transform') || !selected.transform;
+    if (!inkPosition.hidden) inkPositionFields.forEach((input,index) => setValue(input,selected.transform[index+4]));
     const editingObjectText = objectText && !locked && text.phase !== 0 &&
       (floatingKind === 'sticky' || text.token.object === selected.primary);
-    textGroup.hidden = floatingKind ? !(hasShapeText || editingObjectText)
-      : locked || !(state.tool === 4 || text.phase !== 0 || objectContext && selected.kind === 4);
-    textDetails.hidden=textGroup.hidden;
-    shapeTextColor.parentElement.hidden = shapeTextAlign.parentElement.hidden = !floatingKind;
+    const hasObjectText = objectText && !locked && text.hasText && text.formatObject === selected.primary;
+    const textDefaults = !state.creationMode && state.tool === 4 && text.phase === 0;
+    const standaloneEditor = !state.creationMode && state.tool === 4 && text.phase !== 0;
+    textGroup.hidden = !(textDefaults || standaloneEditor || hasShapeText || hasObjectText || editingObjectText);
+    textDetails.hidden = textGroup.hidden || textDefaults;
+    fontSize.parentElement.hidden = shapeTextAlign.parentElement.hidden = textDefaults;
     if (!textGroup.hidden) {
-      setValue(fontFamily,text.format.font??'');fontFamily.disabled=text.phase===0&&(!text.formatObject||/^0+$/.test(text.formatObject));
-      fontHint.hidden = !fontFamily.disabled;
-      const size = text.format.fontSize;
-      if (size && !Array.from(fontSize.options).some(option => option.value === String(size))) fontSize.add(new Option(String(size), String(size)));
-      setValue(fontSize, size ? String(size) : '');
-      setValue(shapeTextColor,hex(text.format.color??[0,0,0,1]));
+      const format = textDefaults ? sdk.text.readCreationDefaults() : text.format;
+      setValue(fontFamily,format.font??'');
+      setValue(fontSize,format.fontSize??16);
+      setValue(shapeTextColor,hex(format.color??[0,0,0,1]));
       setValue(shapeTextAlign,text.format.alignment??2);
       for (const [name, element] of textButtons) element.setAttribute('aria-pressed', String(Boolean(text.format[name])));
     }
@@ -1793,7 +1926,7 @@ try {
     editButton.hidden = locked || selected.count !== 1 || ![1, 4, 8].includes(selected.kind) ||
       !objectContext || text.phase !== 0 || floatingKind === 'shape' && !hasShapeText;
     editButton.disabled = !capability('transform');
-    objectEdit.hidden = editButton.hidden || objectText;
+    objectEdit.hidden = editButton.hidden;
     const writableSelection = selectionActions && !locked;
     for (const element of [frontButton, backButton]) {
       element.hidden = !writableSelection; element.disabled = !capability('order');
@@ -1812,10 +1945,28 @@ try {
     objectGroup.hidden = !selectionActions && pasteButton.hidden && leaveGroup.hidden;
     objectGroup.setAttribute('aria-label',selectionActions ? '选中对象操作' : '剪贴板与组合操作');
     undo.disabled = !state.canUndo; redo.disabled = !state.canRedo;
-    contextHint.hidden = Array.from(context.children).some(element => element.classList.contains('group') && !element.hidden);
+    for (const section of Object.values(propertySections)) {
+      section.hidden = ![...section.children].some(element => element.classList.contains('group') && !element.hidden);
+    }
+    contextHint.hidden = Object.values(propertySections).some(section => !section.hidden);
     contextHint.textContent = locked ? '解锁后可编辑对象' : state.creationMode ? '点击按默认大小创建，拖动可自定范围' : state.tool === 3 ? '拖动画板移动视角' : '选择工具或对象以调整参数';
     shapeAppearance = floatingKind && styleState.writable ? styleState : null;
     const showTextMenu = hasCellText || hasShapeText || editingObjectText || objectText && !locked && capability('transform');
+    const quickStyleEnabled = Boolean(shapeAppearance);
+    quickWidth(v.strokeEnabled ? v.strokeWidth : undefined, quickStyleEnabled && strokeAvailable, mixed.has('strokeWidth') || mixed.has('strokeEnabled'));
+    quickDash(v.strokeEnabled ? demoLineStyle(v) : undefined, quickStyleEnabled && strokeAvailable, ['dash','strokeCap','strokeEnabled'].some(key => mixed.has(key)));
+    quickFill(v.fillKind,quickStyleEnabled && fillAvailable,mixed.has('fillKind'));
+    quickRoughness(v.enabled || v.roughness === 0 ? v.roughness : undefined,quickStyleEnabled,mixed.has('roughness') || mixed.has('enabled'));
+    quickOpacity(v.opacity,quickStyleEnabled,mixed.has('opacity'));
+    quickRadius(v.cornerRadius,quickStyleEnabled && radiusAvailable,mixed.has('cornerRadius'));
+    quickRoute(wire?.routing,Boolean(wire));
+    quickMarkers[0](wire?.startMarker,Boolean(wire)); quickMarkers[1](wire?.endMarker,Boolean(wire));
+    const format = hasCellText && !activeCellEditor ? tableCell(table).format : text.format;
+    const textMixed = hasCellText && !activeCellEditor ? tableCell(table).mixedFormat : text.mixedFormat;
+    const showQuickFormat = hasCellText || hasShapeText || hasObjectText || editingObjectText;
+    quickFontSize(format.fontSize,showQuickFormat,textMixed);
+    quickBold.hidden = !showQuickFormat;
+    quickBold.setAttribute('aria-pressed',textMixed ? 'mixed' : String(Boolean(format.bold)));
     syncShapeToolbar(floatingKind,selected,state,styleState,showTextMenu,cropping.active);
   };
 

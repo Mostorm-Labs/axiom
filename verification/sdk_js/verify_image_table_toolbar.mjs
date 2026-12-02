@@ -11,7 +11,7 @@ try {
   const page = await browser.newPage({viewport:{width:1100,height:880},ignoreHTTPSErrors:true});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/example.html', async route => {
+  await page.route(request => request.pathname === new URL(url).pathname, async route => {
     const response = await route.fetch();
     const html = (await response.text()).replace('sdk = await createRuntime', 'sdk = window.sdk = await createRuntime');
     await route.fulfill({response, body:html});
@@ -107,6 +107,7 @@ try {
   await wait(() => sdk.table.read().rows.length === 3);
   await click('table-add-column');
   await wait(() => sdk.table.read().columns.length === 3);
+  await click('shape-fill-toggle');
   await control('table-fill').fill('#ffffff');
   await wait(() => sdk.table.read().cells.every(cell => cell.fill.join(',') === '1,1,1,1'));
   await click('shape-text-toggle');

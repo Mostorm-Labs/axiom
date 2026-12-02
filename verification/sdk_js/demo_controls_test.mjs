@@ -118,7 +118,8 @@ test('demo creation defaults preserve a separate palette for shapes, arrows, and
   const {createDemoCreationAppearance} = await import('../../sdk/api/demo-controls.mjs');
   const color = (r, g, b) => [r / 255, g / 255, b / 255, 1];
   const originalStroke = color(28, 40, 56);
-  let values = {fill: color(64, 140, 217), fillKind: 'hachure', stroke: originalStroke, strokeEnabled: true, roughness: 1};
+  let values = {fill: color(64, 140, 217), fillKind: 'hachure', stroke: originalStroke, strokeEnabled: true,
+    roughness: 1, angle: -45, gap: 8, hatchWidth: 1};
   const defaults = createDemoCreationAppearance({
     readDefaults: async () => ({values}),
     setDefaults: async patch => { values = {...values, ...patch}; },
@@ -132,7 +133,7 @@ test('demo creation defaults preserve a separate palette for shapes, arrows, and
   assert.ok(values.stroke[1] > values.stroke[0] && values.stroke[1] > values.stroke[2]);
   const customStroke = color(121, 69, 134), customFill = color(252, 234, 212);
   await defaults.patch({stroke: customStroke});
-  await defaults.patch({fill: customFill});
+  await defaults.patch({fill: customFill, fillKind: 'crosshatch', angle: 30, gap: 10, hatchWidth: 1.25});
 
   await defaults.select('arrow');
   assert.deepEqual(values.stroke, originalStroke);
@@ -140,11 +141,13 @@ test('demo creation defaults preserve a separate palette for shapes, arrows, and
   await defaults.select('sticky');
   assert.deepEqual(values.fill, color(255, 235, 173));
   assert.equal(values.strokeEnabled, false);
+  await defaults.patch({fillKind: 'hachure', angle: 15, gap: 5, hatchWidth: 2});
   await defaults.select('ellipse');
   assert.deepEqual(values.fill, customFill);
   assert.deepEqual(values.stroke, customStroke);
   assert.equal(values.strokeEnabled, true);
   assert.equal(values.roughness, 2);
+  assert.deepEqual([values.fillKind,values.angle,values.gap,values.hatchWidth], ['crosshatch',30,10,1.25]);
 });
 
 test('React Native demo consumes the shared control model and reads native brush state asynchronously', async () => {

@@ -76,6 +76,10 @@ export function resolveDemoBrushControls(config?: InkBrushConfig | null): {
 export const DEMO_APPEARANCE_RANGES: Readonly<Record<
   'strokeWidth' | 'opacity' | 'roughness' | 'cornerRadius' | 'cornerRadiusValue' | 'gap' | 'hatchWidth' | 'angle', Range
 >>;
+export const DEMO_PARAMETER_SECTIONS: Readonly<Record<'stroke' | 'routing' | 'fill' | 'text' | 'more', string>>;
+export type DemoParameterSection = keyof typeof DEMO_PARAMETER_SECTIONS;
+export const DEMO_QUICK_PARAMETERS: Readonly<Record<'strokeWidth' | 'roughness' | 'opacity' | 'cornerRadius' | 'fontSize', readonly Choice<number>[]>>;
+export function demoQuickSelection<T extends string | number>(options: readonly Choice<T>[], value: T | null | undefined, mixed?: boolean): T | undefined;
 export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'connector' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;
 export function describeDemoImage(bytes: Uint8Array): {filename: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'} | null;
 export function positionDemoShapeToolbar(

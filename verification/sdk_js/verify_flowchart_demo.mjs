@@ -60,7 +60,6 @@ try {
     assert.equal(await frame.locator('#sketch-fill-color').inputValue(), color);
     await frame.locator('#shape-tool').click();
     await frame.locator('[data-tool="shape:4"]').click();
-    await frame.locator('#parameters-toggle').click();
     await frame.locator('#connector-end-marker option[value="3"]:checked').waitFor({state: 'attached'});
     assert.equal(await frame.locator('#connector-start-marker').inputValue(), '1');
   };

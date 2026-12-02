@@ -205,6 +205,23 @@ export const DEMO_APPEARANCE_RANGES = Object.freeze({
   angle: Object.freeze(['角度', -180, 180, 5]),
 });
 
+export const DEMO_PARAMETER_SECTIONS = Object.freeze({
+  stroke: '边框', routing: '路径与端点', fill: '填充', text: '文字', more: '更多',
+});
+
+export const DEMO_QUICK_PARAMETERS = Object.freeze({
+  strokeWidth: choices([[2, '细'], [4, '标准'], [8, '粗']]),
+  roughness: choices([[0, '规则'], [1, '轻微'], [2, '明显']]),
+  opacity: choices([[.25, '淡'], [.5, '半透'], [1, '不透明']]),
+  cornerRadius: choices([[0, '尖角'], [8, '小圆角'], [16, '大圆角']]),
+  fontSize: choices([[16, '正文'], [20, '小标题'], [24, '标题'], [32, '大标题']]),
+});
+
+// A custom or mixed value has no corresponding shortcut.
+export function demoQuickSelection(options, value, mixed = false) {
+  return mixed ? undefined : options.find(option => option.id === value)?.id;
+}
+
 const selectionToolbarKinds = {1: 'shape', 2: 'image', 4: 'text', 5: 'ink', 6: 'ink', 7: 'connector', 8: 'sticky', 11: 'table'};
 
 export function resolveDemoSelectionToolbar({count, kind}) {
@@ -326,7 +343,8 @@ export function resolveDemoDrawingPreset(preset, fonts) {
   };
 }
 
-const creationPaletteKeys = ['fill', 'fillKind', 'stroke', 'strokeEnabled', 'enabled', 'roughness', 'strokeWidth', 'strokeCap', 'opacity', 'dash', 'dashOffset'];
+const creationPaletteKeys = ['fill', 'fillKind', 'angle', 'gap', 'hatchWidth', 'stroke', 'strokeEnabled',
+  'enabled', 'roughness', 'strokeWidth', 'strokeCap', 'opacity', 'dash', 'dashOffset'];
 const creationPalette = values => Object.fromEntries(creationPaletteKeys.filter(key => values[key] !== undefined).map(key => [key, values[key]]));
 
 export function createDemoCreationAppearance({readDefaults, setDefaults}) {

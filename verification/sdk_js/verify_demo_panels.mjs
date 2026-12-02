@@ -43,6 +43,10 @@ try {
     const panel = await control(id).boundingBox();
     assert(panel && Math.abs(panel.x + panel.width / 2 - page.viewportSize().width / 2) < 2, id);
   };
+  const expectRightProperties = async () => {
+    const rect = await control('properties').boundingBox();
+    assert(rect && Math.abs(rect.x + rect.width - (page.viewportSize().width - 12)) < 2);
+  };
   const drag = async (x,y,dx,dy) => {
     await page.mouse.move(x,y);
     await page.mouse.down();
@@ -91,7 +95,7 @@ try {
 
   await open('parameters-toggle');
   await control('ink-size').waitFor();
-  await expectCentered('properties');
+  await expectRightProperties();
   await expectGeometry(baseline);
   const brush = await page.evaluate(() => sdk.readBrushConfig());
   await control('ink-easing').selectOption('4');
@@ -112,7 +116,7 @@ try {
   assert.equal(await control('fit').evaluate(fit =>
     fit.parentElement.contains(document.getElementById('anchor-zoom-out')) &&
     fit.parentElement.contains(document.getElementById('anchor-zoom-in'))),true);
-  assert.equal(await control('properties').isVisible(),false);
+  assert.equal(await control('properties').isVisible(),true, 'board menu and properties can coexist');
   await expectGeometry(baseline);
   await open('background-open');
   await control('background-panel').waitFor();
@@ -122,6 +126,7 @@ try {
   await open('background-cancel');
   await control('background-open').waitFor();
   await expectGeometry(baseline);
+  await open('properties-close');
   await page.mouse.click(620,540);
   await control('background-open').waitFor({state:'hidden'});
   await waitFor(() => sdk.readState().objects === 1);
@@ -228,7 +233,7 @@ try {
   const table = await geometry();
   await open('parameters-toggle');
   await control('table-row-height').waitFor();
-  await expectCentered('shape-more-panel');
+  await expectRightProperties();
   await expectGeometry(table);
   assert.deepEqual(await actions.boundingBox(),footprint);
   await page.keyboard.press('Escape');
@@ -274,6 +279,18 @@ try {
   await open('background-open');
   await control('background-panel').waitFor();
   await expectGeometry(narrow);
+  await open('background-cancel');
+  await open('shape-tool');
+  await drag(55,270,110,85);
+  await waitFor(() => sdk.readSelection().kind === 1);
+  const narrowShape = await geometry();
+  await open('shape-stroke-toggle');
+  await waitFor(() => {
+    const quick = document.getElementById('shape-stroke-panel').getBoundingClientRect();
+    const panel = document.getElementById('properties').getBoundingClientRect();
+    return quick.height > 0 && panel.height > 0 && quick.bottom <= panel.top;
+  });
+  await expectGeometry(narrowShape);
   assert.deepEqual(errors,[]);
   console.log('Board chrome on desktop and narrow screens, layout without canvas resize, live map, section and comment lists, and existing editing panels passed.');
 } finally {

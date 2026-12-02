@@ -57,9 +57,11 @@ import {
   DEMO_FILL_MODES,
   DEMO_INSERT_ITEMS,
   DEMO_PAGE_TABS,
+  DEMO_PARAMETER_SECTIONS,
   DEMO_PAPER_BACKGROUNDS,
   DEMO_PRESSURE_SOURCES,
   DEMO_PRIMARY_TOOLS,
+  DEMO_QUICK_PARAMETERS,
   DEMO_SELECTION_MODES,
   DEMO_SHAPES,
   demoBoardTitle,
@@ -68,6 +70,7 @@ import {
   demoMinimapRequest,
   demoMinimapViewport,
   demoPanToPoint,
+  demoQuickSelection,
   describeDemoImage,
   positionDemoShapeToolbar,
   resolveDemoBrushChoices,
@@ -79,6 +82,7 @@ import {
   type DemoDockItem,
   type DemoDrawingPreset,
   type DemoPageTab,
+  type DemoParameterSection,
 } from '../api/demo-controls.mjs';
 
 const isIOS = Platform.OS === 'ios';
@@ -106,8 +110,8 @@ type ImageCrop = Awaited<ReturnType<NativeController['readCrop']>>;
 type Selection = Awaited<ReturnType<NativeController['readSelection']>>;
 type Table = Extract<Awaited<ReturnType<NativeController['table']['read']>>, {available: true}>;
 type ConnectorStyle = Awaited<ReturnType<NativeController['readConnectorDefaults']>>;
-type ShapeMenu = 'stroke' | 'routing' | 'fill' | 'text' | 'more';
-type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text'> | 'map' | 'navigator';
+type ShapeMenu = DemoParameterSection;
+type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text' | 'properties'> | 'map' | 'navigator';
 type ExportFormat = NonNullable<ImageExportOptions['format']>;
 const dockTop = 12;
 const dockHeight = ui(46);
@@ -123,7 +127,6 @@ export interface DemoComment {
 type DemoMinimap = Pick<ImageExportResult, 'width' | 'height' | 'bounds'> & {uri: string};
 
 const selectionAction = {delete: 1, lock: 2, unlock: 3, order: 4, transform: 5, size: 6, group: 9, ungroup: 10};
-const shapeMenuLabels: Record<ShapeMenu, string> = {stroke: '边框', routing: '路径与端点', fill: '填充', text: '文字', more: '更多'};
 
 interface DemoImagePicker extends TurboModule {
   pickImage(): Promise<{base64: string; mime: ImageMime} | null>;
@@ -257,8 +260,25 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
   );
 }
 
+const ParameterForm = React.createContext(false);
+
 function Field({label, children}: {label: string; children: ReactNode}) {
-  return <View style={styles.wrappingGroup}><Text style={styles.text}>{label}</Text>{children}</View>;
+  return React.useContext(ParameterForm)
+    ? <View style={styles.parameterRow}><Text style={styles.text}>{label}</Text><View style={[styles.wrappingGroup,styles.parameterValue]}>{children}</View></View>
+    : <View style={styles.wrappingGroup}><Text style={styles.text}>{label}</Text>{children}</View>;
+}
+
+function QuickChoices<T extends string | number>({label, options, value, mixed, onChoose}: {
+  label: string;
+  options: readonly {id: T; label: string}[];
+  value?: T;
+  mixed?: boolean;
+  onChoose: (value: T) => void;
+}) {
+  const current = demoQuickSelection(options,value,mixed);
+  return <Field label={label}>
+    {options.map(({id,label}) => <DemoButton key={id} label={label} active={id === current} onPress={() => onChoose(id)} />)}
+  </Field>;
 }
 
 function ValueInput({label, value, onCommit, numeric, color, disabled}: {
@@ -269,22 +289,23 @@ function ValueInput({label, value, onCommit, numeric, color, disabled}: {
   color?: boolean;
   disabled?: boolean;
 }) {
-  const [draft, setDraft] = useState<string>();
+  const [draft, setDraft] = useState<{basis: string; text: string}>();
+  const editing = draft?.basis === value;
   return (
     <TextInput
       accessibilityLabel={label}
-      value={draft ?? value}
+      value={editing ? draft.text : value}
       editable={!disabled}
       maxLength={color ? 7 : 14}
       autoCorrect={false}
       autoCapitalize="none"
       keyboardType={numeric ? 'numbers-and-punctuation' : 'default'}
       selectTextOnFocus
-      onChangeText={setDraft}
+      onChangeText={text => setDraft({basis:value,text})}
       onEndEditing={event => {
         const next = event.nativeEvent.text.trim();
         setDraft(undefined);
-        if (next !== value) onCommit(next);
+        if (editing && next !== value) onCommit(next);
       }}
       style={[styles.input, color && styles.colorInput, disabled && styles.disabled]}
     />
@@ -362,7 +383,7 @@ function RangeField({range, value, onCommit, disabled, inputMax}: {
         disabled={disabled}
         onCommit={text => {
           const number = Number(text);
-          if (text && Number.isFinite(number)) commit(Math.max(min, Math.min(inputMax ?? max, rounded(number))));
+          if (text && Number.isFinite(number)) commit(Math.max(min, Math.min(inputMax ?? max, number)));
         }}
       />
     </Field>
@@ -461,7 +482,7 @@ function DemoDialog({title, onClose, children}: {title: string; onClose: () => v
 function NumberField({label, value, onCommit}: {label: string; value: number; onCommit: (value: number) => void}) {
   return (
     <Field label={label}>
-      <ValueInput label={label} numeric value={String(Number(value.toFixed(2)))} onCommit={value => {
+      <ValueInput label={label} numeric value={String(value)} onCommit={value => {
         if (value && Number.isFinite(Number(value))) onCommit(Number(value));
       }} />
     </Field>
@@ -639,109 +660,115 @@ function ExportDialog({onClose, onExport}: {
   );
 }
 
-function SelectionToolbar({selection, camera, width, height, topInset, bottomInset, menus, editsObjectText, onOpen, children}: {
+function SelectionToolbar({selection, camera, width, height, topInset, bottomInset, rightInset, menus, activeMenu,
+  onOpen, children, quick, compact, onQuickLayout}: {
   selection: Selection;
   camera: RuntimeState['camera'];
   width: number;
   height: number;
   topInset: number;
   bottomInset: number;
-  menus: ShapeMenu[];
-  editsObjectText: boolean;
+  rightInset: number;
+  menus: readonly ShapeMenu[];
+  activeMenu?: ShapeMenu;
   onOpen: (menu: ShapeMenu) => void;
   children?: ReactNode;
+  quick?: ReactNode;
+  compact?: {maxQuickHeight: number};
+  onQuickLayout: (height: number) => void;
 }) {
   const [size, setSize] = useState<[number, number]>();
   const {scale, x, y} = camera;
-  const position = !isWindows && selection.bounds && size && positionDemoShapeToolbar(
+  const position = !isWindows && selection.bounds && size ? positionDemoShapeToolbar(
     selection.bounds, [scale, 0, 0, scale, x, y], [8, topInset, width - 8, height - bottomInset], size,
-  );
+  ) : null;
   const visible = isWindows || Boolean(position);
+  const menuWidth = Math.min(ui(265), width - 16);
+  const leftOfSidebar = width - rightInset;
+  const rightEdge = (leftOfSidebar >= Math.max(menuWidth, size?.[0] ?? 0) + 16 ? leftOfSidebar : width) - 8;
+  const left = position ? Math.min(position.x, rightEdge - (size?.[0] ?? 0)) : 0;
+  const roomAbove = position ? position.y - topInset - 6 : 0;
+  const roomBelow = position && size ? height - bottomInset - position.y - size[1] - 6 : 0;
+  const above = roomAbove > roomBelow;
+  const sidebarOverlap = !compact && rightInset > 0 && rightEdge > leftOfSidebar;
   const controls = (
     <>
       {children}
       {menus.map(menu => (
-        <DemoButton key={menu} label={menu === 'text' && editsObjectText ? '编辑文字' : shapeMenuLabels[menu]}
+        <DemoButton key={menu} label={menu === 'more' && resolveDemoSelectionToolbar(selection) === 'ink' && selection.actions[selectionAction.transform]?.available
+          ? '位置' : DEMO_PARAMETER_SECTIONS[menu]} active={activeMenu === menu}
           onPress={() => onOpen(menu)} />
       ))}
     </>
   );
   return (
-    <View
-      testID="shape-toolbar"
-      accessibilityElementsHidden={!visible}
-      pointerEvents={visible ? 'auto' : 'none'}
-      onLayout={({nativeEvent: {layout}}) => setSize([layout.width, layout.height])}
-      style={[styles.shapeToolbar, {maxWidth: Math.max(0,width-16)}, isWindows ? [styles.windowsContextDock, {bottom: bottomInset}]
-        : position ? {top: position.y, left: position.x} : {opacity: 0, top: 0, left: 0}]}>
-      {isWindows ? <ScrollView horizontal contentContainerStyle={styles.dockContent}>{controls}</ScrollView> : controls}
+    <View pointerEvents={visible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, styles.shapeOverlay,
+      (activeMenu || sidebarOverlap) && styles.shapeOverlayExpanded]}>
+      <View testID="shape-toolbar" accessibilityElementsHidden={!visible}
+        style={[styles.shapeToolbar, {maxWidth: Math.max(0, width - 16)},
+          isWindows ? [styles.windowsContextDock, {bottom: bottomInset}]
+            : position ? compact ? [styles.compactContextDock,{top:topInset}] : {top:position.y,left}
+              : {opacity:0,top:0,left:0}]}
+        onLayout={({nativeEvent: {layout}}) => setSize([layout.width, layout.height])}>
+        {isWindows || compact ? <ScrollView horizontal contentContainerStyle={styles.dockContent}>{controls}</ScrollView> : controls}
+      </View>
+      {!!quick && position && size && (
+        <ScrollView style={[styles.shapeQuick, {width:menuWidth}, compact ? {
+          top:topInset+footerHeight+6, left:8, maxHeight:compact.maxQuickHeight,
+        } : {left:Math.min(left,rightEdge-menuWidth),maxHeight:Math.max(0,above ? roomAbove : roomBelow)},
+        !compact && (above ? {bottom:height-position.y+6} : {top:position.y+size[1]+6})]}
+          onLayout={compact ? ({nativeEvent:{layout}}) => onQuickLayout(layout.height) : undefined}
+          keyboardShouldPersistTaps="handled" contentContainerStyle={styles.quickContent}>{quick}</ScrollView>
+      )}
     </View>
   );
 }
 
-function ShapeFields({menu, appearance, change}: {
+function ShapeFields({menu, appearance, radius, change}: {
   menu: ShapeMenu;
   appearance: AppearanceSnapshot;
+  radius?: boolean;
   change: (patch: AppearancePatch | ((values: AppearanceValues) => AppearancePatch)) => void;
 }) {
   const {values} = appearance;
   if (menu === 'stroke') {
-    const lineStyle = demoLineStyle(values);
     return (
       <>
-        <View style={styles.wrappingGroup}>
-          <DemoButton label="描边" active={values.strokeEnabled} onPress={() => change({strokeEnabled: !values.strokeEnabled})} />
-          <ColorField label="颜色" value={values.stroke}
-            onCommit={color => change(({stroke}) => ({stroke: parseColor(color, stroke[3]), strokeEnabled: true}))} />
-          <NumberField label={DEMO_APPEARANCE_RANGES.strokeWidth[0]} value={values.strokeWidth}
-            onCommit={strokeWidth => change({strokeWidth, strokeEnabled: true})} />
-        </View>
-        <Field label="线型">
-          {DEMO_LINE_STYLES.map(option => (
-            <DemoButton key={option.id} label={option.label} active={lineStyle === option.id}
-              onPress={() => change(({strokeWidth}) => ({...demoLineStylePatch(option.id, strokeWidth), strokeEnabled: true}))} />
-          ))}
-        </Field>
-        <RangeField range={DEMO_APPEARANCE_RANGES.roughness} value={values.enabled ? values.roughness : 0}
-          onCommit={roughness => change({enabled: roughness > 0, roughness})} />
-        <RangeField range={DEMO_APPEARANCE_RANGES.opacity} value={values.opacity}
-          onCommit={opacity => change({opacity})} />
+        <DemoButton label="描边" active={values.strokeEnabled} onPress={() => change({strokeEnabled: !values.strokeEnabled})} />
+        <ColorField label="描边色" value={values.stroke}
+          onCommit={color => change(({stroke}) => ({stroke: parseColor(color, stroke[3]), strokeEnabled: true}))} />
+        <NumberField label={DEMO_APPEARANCE_RANGES.strokeWidth[0]} value={values.strokeWidth}
+          onCommit={strokeWidth => change({strokeWidth, strokeEnabled: true})} />
+        <QuickChoices label="线型" options={DEMO_LINE_STYLES} value={demoLineStyle(values)}
+          onChoose={line => change(({strokeWidth}) => ({...demoLineStylePatch(line, strokeWidth), strokeEnabled: true}))} />
       </>
     );
   }
   if (menu === 'fill') {
     return (
       <>
-        <View style={styles.wrappingGroup}>
-          {DEMO_FILL_MODES.map(mode => (
-            <DemoButton key={mode.id} label={mode.label} active={values.fillKind === mode.id}
-              onPress={() => change({fillKind: mode.id})} />
-          ))}
-        </View>
+        <QuickChoices label="填充方式" options={DEMO_FILL_MODES} value={values.fillKind}
+          onChoose={fillKind => change({fillKind})} />
         <ColorField label="填充色" value={values.fill} disabled={values.fillKind === 'none'}
           onCommit={color => change(({fill}) => ({fill: parseColor(color, fill[3])}))} />
         {(values.fillKind === 'hachure' || values.fillKind === 'crosshatch') && (
-          <View style={styles.wrappingGroup}>
+          <>
             <NumberField label={DEMO_APPEARANCE_RANGES.gap[0]} value={values.gap} onCommit={gap => change({gap})} />
             <NumberField label={DEMO_APPEARANCE_RANGES.hatchWidth[0]} value={values.hatchWidth} onCommit={hatchWidth => change({hatchWidth})} />
             <NumberField label={DEMO_APPEARANCE_RANGES.angle[0]} value={values.angle} onCommit={angle => change({angle})} />
-          </View>
+          </>
         )}
       </>
     );
   }
-  if (menu !== 'more') return null;
   return (
     <>
-      <View style={styles.wrappingGroup}>
-        <DemoButton label="手绘" active={values.enabled} onPress={() => change({enabled: !values.enabled})} />
-        <RangeField range={DEMO_APPEARANCE_RANGES.roughness} value={values.roughness}
-          onCommit={roughness => change({enabled: true, roughness})} />
-        <RangeField range={DEMO_APPEARANCE_RANGES.opacity} value={values.opacity} onCommit={opacity => change({opacity})} />
-      </View>
-      {appearance.radiusEligible.length > 0 && (
-        <NumberField label="圆角" value={values.cornerRadius} onCommit={cornerRadius => change({cornerRadius})} />
-      )}
+      <DemoButton label="手绘" active={values.enabled} onPress={() => change({enabled: !values.enabled})} />
+      <RangeField range={DEMO_APPEARANCE_RANGES.roughness} value={values.roughness}
+        onCommit={roughness => change({enabled: true, roughness})} />
+      <NumberField label={DEMO_APPEARANCE_RANGES.opacity[0]} value={Number(values.opacity.toPrecision(8))}
+        onCommit={opacity => change({opacity})} />
+      {radius && <NumberField label="圆角半径" value={values.cornerRadius} onCommit={cornerRadius => change({cornerRadius})} />}
     </>
   );
 }
@@ -935,6 +962,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const shareImage = files.shareImage;
   const [compact, setCompact] = useState(true);
   const [dockMenu, setDockMenu] = useState<DockMenu>();
+  const [parametersOpen, setParametersOpen] = useState(false);
+  const [parameterSection, setParameterSection] = useState<{name: ShapeMenu}>();
+  const [quickHeight, setQuickHeight] = useState(0);
+  const parameterScroll = useRef<ScrollView>(null);
+  const parameterOffsets = useRef<Partial<Record<ShapeMenu, number>>>({});
   const [boardName, setBoardName] = useState('');
   const [drawingPreset, setDrawingPreset] = useState<DemoDrawingPreset>(startup?.preset ?? 'standard');
   const [presetDialog, setPresetDialog] = useState<'create' | 'defaults'>();
@@ -961,6 +993,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [connectorStyle, setConnectorStyle] = useState<{key: string; value: ConnectorStyle}>();
   const [editor, setEditor] = useState<TextSnapshot>();
   const [fonts, setFonts] = useState<FontEntry[]>([]);
+  const [textDefaults, setTextDefaults] = useState<Awaited<ReturnType<NativeController['text']['readCreationDefaults']>>>();
   const [viewport, setViewport] = useState({width: 0, height: 0});
   const [clipboard, setClipboard] = useState<Uint8Array>();
   const [appearance, setAppearance] = useState<{key: string; value: AppearanceSnapshot}>();
@@ -1064,6 +1097,19 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const shapeTargetKey = selectionKey && state
     ? [state.primary, state.selectionRevision, isWindows ? state.target.runtimeEpoch : state.target.attachmentEpoch].join(':') : undefined;
   const textSession = ready && state?.text.phase ? state.text.session : undefined;
+  const creatingText = !creating && tool === tools.text.toolCode && !textSession;
+  const parameterScope = selecting && selectedCount ? `${state?.primary}:${selectedCount}` : creating ? `shape:${state.shape}` : `tool:${tool}`;
+  useEffect(() => {
+    setParameterSection(undefined);
+    parameterScroll.current?.scrollTo({y:0, animated:false});
+  }, [parameterScope]);
+  useEffect(() => {
+    if (!parametersOpen || !parameterSection) return;
+    const frame = requestAnimationFrame(() => {
+      parameterScroll.current?.scrollTo({y:parameterOffsets.current[parameterSection.name] ?? 0, animated:false});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [parametersOpen, parameterSection]);
   const inspected = selectionKey && selectionContext?.selection.primary === state?.primary &&
     selectionContext?.selection.selectionRevision === state?.selectionRevision ? selectionContext : undefined;
   const selection = inspected?.selection;
@@ -1098,6 +1144,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       .catch(error => {if (active) setError(errorMessage(error));});
     return () => {active = false;};
   }, [controller, ready, setError]);
+
+  useEffect(() => {
+    if (!ready || !parametersOpen || !creatingText) return;
+    let active = true;
+    void controller.text.readCreationDefaults().then(value => {if (active) setTextDefaults(value);})
+      .catch(error => {if (active) setError(errorMessage(error));});
+    return () => {active = false;};
+  }, [controller, ready, parametersOpen, creatingText, setError]);
 
   useEffect(() => {
     if (!selectionKey) return;
@@ -1300,6 +1354,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     }
     await controller.text.format(typeof patch === 'function' ? patch() : patch);
   });
+  const changeTextDefaults = (patch: Partial<NonNullable<typeof textDefaults>>) => run(async () => {
+    const current = await controller.readState();
+    if (current.creationMode || current.tool !== tools.text.toolCode || current.text.phase) return;
+    await controller.text.setCreationDefaults({...await controller.text.readCreationDefaults(), ...patch});
+    setTextDefaults(await controller.text.readCreationDefaults());
+  });
   const editText = (action: (snapshot: TextSnapshot) => Promise<unknown>) => run(async () => {
     const current = await controller.text.read();
     if (!editor || !current.phase || current.sequence !== editor.sequence ||
@@ -1324,19 +1384,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     <RangeField key={field} range={DEMO_BRUSH_RANGES[field]} value={brush[field]} disabled={!ready}
       onCommit={value => changeBrush(() => ({[field]: value}))} />
   );
-  const [radiusLabel, radiusMin, radiusMax, radiusStep] = DEMO_APPEARANCE_RANGES.cornerRadius;
   const toolName = creating
     ? shapes[state?.shape ?? -1]
     : erasing ? dockLabels.eraser : DEMO_DRAWING_TOOLS.find(choice => choice.toolCode === tool)?.label;
-  const fillAvailable = style?.writable && (creating || style.fillEligible.length > 0);
-  const strokeAvailable = style?.writable && (creating || style.strokeEligible.length > 0);
+  const structuralTool = creating && [6, 7].includes(state.shape);
+  const fillAvailable = style?.writable && (creating ? !connectorTool && !structuralTool : style.fillEligible.length > 0);
+  const strokeAvailable = style?.writable && (creating ? !structuralTool : style.strokeEligible.length > 0);
+  const radiusAvailable = style?.writable && (connectorTool || floatingKind === 'connector' ? connectors?.routing === 2
+    : creating ? [0, 2].includes(state.shape) : style.radiusEligible.length > 0);
   const menus: ShapeMenu[] = [];
   if (strokeAvailable && floatingKind !== 'table') menus.push('stroke');
   if (connectors && floatingKind === 'connector') menus.push('routing');
   if (fillAvailable || (floatingKind === 'table' && table?.editable)) menus.push('fill');
   if ((can('transform') && (hasShapeText || editsObjectText)) || (table?.editable && selectedCell?.text)) menus.push('text');
   menus.push('more');
-  const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingKind && !textSession
+  const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingKind && !textSession && !crop && !activeContacts
     ? shapeMenu.name : undefined;
   const copy = (cut: boolean) => actOnSelection(async () => {
     const copied = await controller.copySelection();
@@ -1358,13 +1420,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const footerVisible = ready && !textSession && !crop && !activeContacts &&
     (objectsSelected || Boolean(clipboard || selection?.groupScope));
   const objectSize = can('size') && selection?.count === 1 && floatingKind !== 'image' && (
-    <View style={styles.wrappingGroup}>
+    <>
       <NumberField label="宽" value={selection.width}
         onCommit={width => actOnSelection(() => controller.resizeSelection(width, selection.height))} />
       <NumberField label="高" value={selection.height}
         onCommit={height => actOnSelection(() => controller.resizeSelection(selection.width, height))} />
-    </View>
+    </>
   );
+  const inkPosition = floatingKind === 'ink' && can('transform') && selection?.transform;
+  const moveInk = (axis:4|5, value:number) => actOnSelection(async () => {
+    const current = await controller.readSelection();
+    if (current.transform) {
+      current.transform[axis] = value;
+      await controller.transformSelection(current.transform);
+    }
+  });
   const objectActions = (
     <>
       {can('delete') && <DemoButton label="拷贝" onPress={() => copy(false)} />}
@@ -1416,6 +1486,58 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     setRouting={routing => changeConnector(target => controller.setConnectorRouting({...target, routing}))}
     setMarker={(side, marker) => changeConnector(target => controller.setConnectorDecoration(
       side === 'startMarker' ? {...target, startMarker: marker} : {...target, endMarker: marker}))} />;
+  const tableCellText = table?.editable && cellTarget && selectedCell?.text ? selectedCell : undefined;
+  const formatCellText = (patch: FormatPatch) => {
+    if (cellTarget) actOnSelection(() => controller.table.setCellStyle({
+      ...cellTarget, format: typeof patch === 'function' ? patch() : patch,
+    }));
+  };
+  const canFormatText = can('transform') && (hasShapeText || editsObjectText && inspected?.text.hasText);
+  const selectedFormat = tableCellText?.format ?? (canFormatText ? inspected?.text.format : undefined);
+  const selectedFormatMixed = tableCellText ? tableCellText.mixedFormat : inspected?.text.mixedFormat;
+  const formatText = tableCellText ? formatCellText : formatSelectedText;
+  const quickMenu = (() => {
+    const values = style?.values, mixed = style?.mixed ?? [];
+    switch (activeShapeMenu) {
+      case 'stroke':
+        return values && strokeAvailable && <>
+          <QuickChoices label="线宽" options={DEMO_QUICK_PARAMETERS.strokeWidth} value={values.strokeEnabled ? values.strokeWidth : undefined}
+            mixed={mixed.includes('strokeWidth') || mixed.includes('strokeEnabled')}
+            onChoose={strokeWidth => changeAppearance({strokeWidth, strokeEnabled:true})} />
+          <QuickChoices label="线型" options={DEMO_LINE_STYLES} value={values.strokeEnabled ? demoLineStyle(values) : undefined}
+            mixed={mixed.includes('dash') || mixed.includes('strokeCap') || mixed.includes('strokeEnabled')}
+            onChoose={line => changeAppearance(({strokeWidth}) => ({...demoLineStylePatch(line,strokeWidth),strokeEnabled:true}))} />
+        </>;
+      case 'routing':
+        return connectorFields;
+      case 'fill':
+        return values && fillAvailable && <QuickChoices label="填充方式" options={DEMO_FILL_MODES} value={values.fillKind}
+          mixed={mixed.includes('fillKind')} onChoose={fillKind => changeAppearance({fillKind})} />;
+      case 'text':
+        return <>
+          {can('transform') && (editsObjectText || hasShapeText) && <DemoButton label="编辑文字" onPress={editSelectedText} />}
+          {selectedFormat && <>
+            <QuickChoices label="字号" options={DEMO_QUICK_PARAMETERS.fontSize} value={selectedFormat.fontSize}
+              mixed={selectedFormatMixed} onChoose={fontSize => formatText({fontSize})} />
+            <DemoButton label="粗体" active={!selectedFormatMixed && selectedFormat.bold}
+              onPress={() => formatText({bold:!selectedFormat.bold})} />
+          </>}
+        </>;
+      case 'more':
+        return style?.writable && values && <>
+          <QuickChoices label="手绘程度" options={DEMO_QUICK_PARAMETERS.roughness}
+            value={values.enabled || values.roughness === 0 ? values.roughness : undefined}
+            mixed={mixed.includes('roughness') || mixed.includes('enabled')}
+            onChoose={roughness => changeAppearance({enabled:true,roughness})} />
+          <QuickChoices label="透明度" options={DEMO_QUICK_PARAMETERS.opacity} value={values.opacity}
+            mixed={mixed.includes('opacity')} onChoose={opacity => changeAppearance({opacity})} />
+          {radiusAvailable && <QuickChoices label="圆角" options={DEMO_QUICK_PARAMETERS.cornerRadius} value={values.cornerRadius}
+            mixed={mixed.includes('cornerRadius')} onChoose={cornerRadius => changeAppearance({cornerRadius})} />}
+        </>;
+      default:
+        return null;
+    }
+  })();
   const dockContents = (
     <>
       {dockMenu === 'select' && (
@@ -1495,99 +1617,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           )) : <Text style={styles.hint}>{overview ? '暂无分区' : '正在读取分区…'}</Text>)}
         </>
       )}
-      {dockMenu === 'properties' && (
-        <>
-          <Text style={styles.contextTitle}>{contextTitle}</Text>
-          {ink && brush ? (
-            <View style={styles.wrappingGroup}>
-              <Text style={styles.hint}>{brushControls.hint}</Text>
-              {s65Preview && brush.family === DEMO_BRUSH_FAMILIES.round && (
-                <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} disabled={!ready}
-                  onPress={() => choose(() => setS65PreviewEnabled(value => !value))} />
-              )}
-              {brushControls.pressure && (
-                <Field label="压力来源">
-                  {DEMO_PRESSURE_SOURCES.map(source => (
-                    <DemoButton key={source.id} label={source.label} active={brush.pressureSource === source.id} disabled={!ready}
-                      onPress={() => changeBrush(() => ({pressureSource: source.id}))} />
-                  ))}
-                </Field>
-              )}
-              <ColorField label="笔迹颜色" value={brush.color} disabled={!ready}
-                onCommit={value => changeBrush(config => ({color: parseColor(value, config.color[3])}))} />
-              {brushControls.ranges.map(brushField)}
-              {brushControls.options.map(option => 'choices' in option ? (
-                <Field key={option.key} label={option.label}>
-                  {option.choices.map(choice => (
-                    <DemoButton key={choice.id} label={choice.label} active={brush[option.key] === choice.id} disabled={!ready}
-                      onPress={() => changeBrush(() => ({[option.key]: choice.id}))} />
-                  ))}
-                </Field>
-              ) : (
-                <DemoButton key={option.key} label={option.label} active={brush[option.key]} disabled={!ready}
-                  onPress={() => changeBrush(config => ({[option.key]: !config[option.key]}))} />
-              ))}
-            </View>
-          ) : style?.writable ? (
-            <View style={styles.wrappingGroup}>
-              <DemoButton label="手绘" active={style.values.enabled} onPress={() => changeAppearance({enabled: !style.values.enabled})} />
-              <RangeField range={DEMO_APPEARANCE_RANGES.roughness} value={style.values.roughness}
-                onCommit={roughness => changeAppearance({enabled: true, roughness})} />
-              {fillAvailable && (
-                <>
-                  <Field label="填充">
-                    {DEMO_FILL_MODES.map(mode => (
-                      <DemoButton key={mode.id} label={mode.label} active={style.values.fillKind === mode.id}
-                        onPress={() => changeAppearance({fillKind: mode.id})} />
-                    ))}
-                  </Field>
-                  <ColorField label="填充色" value={style.values.fill} disabled={style.values.fillKind === 'none'}
-                    onCommit={value => changeAppearance(({fill}) => ({fill: parseColor(value, fill[3])}))} />
-                </>
-              )}
-              {strokeAvailable && (
-                <>
-                  <DemoButton label="描边" active={style.values.strokeEnabled}
-                    onPress={() => changeAppearance({strokeEnabled: !style.values.strokeEnabled})} />
-                  <ColorField label="描边色" value={style.values.stroke}
-                    onCommit={value => changeAppearance(({stroke}) => ({stroke: parseColor(value, stroke[3]), strokeEnabled: true}))} />
-                </>
-              )}
-            </View>
-          ) : (
-            <Text style={styles.hint}>{creating ? '点击按默认大小创建，拖动可自定范围' : tool === tools.hand.toolCode ? '拖动画板移动视角' : '选择工具或对象以调整参数'}</Text>
-          )}
 
-          {!crop && !textSession && objectSize}
-          {!textSession && connectorFields}
-          {connectorTool && style?.writable && <>
-            <ShapeFields menu="stroke" appearance={style} change={changeAppearance} />
-            {connectors?.routing === 2 && <RangeField
-              range={[radiusLabel, radiusMin, Math.max(radiusMax, style.values.cornerRadius), radiusStep]}
-              value={style.values.cornerRadius} inputMax={DEMO_APPEARANCE_RANGES.cornerRadiusValue[2]}
-              onCommit={cornerRadius => changeAppearance({cornerRadius})} />}
-          </>}
-          {!crop && !textSession && can('transform') && selection && [4, 8].includes(selection.kind) && (
-            <DemoButton label="编辑文字" onPress={editSelectedText} />
-          )}
-          {!crop && !ink && !connectorTool && style?.writable && (
-            <View style={styles.wrappingGroup}>
-              {strokeAvailable && (
-                <RangeField range={DEMO_APPEARANCE_RANGES.strokeWidth} value={style.values.strokeWidth}
-                  onCommit={strokeWidth => changeAppearance({strokeWidth, strokeEnabled: true})} />
-              )}
-              <RangeField range={DEMO_APPEARANCE_RANGES.opacity} value={style.values.opacity}
-                onCommit={opacity => changeAppearance({opacity})} />
-              {(creating ? [0, 2].includes(state.shape) : style.radiusEligible.length > 0 &&
-                (floatingKind !== 'connector' || connectors?.routing === 2)) && (
-                <RangeField range={[radiusLabel, radiusMin, Math.max(radiusMax, style.values.cornerRadius), radiusStep]}
-                  value={style.values.cornerRadius} inputMax={DEMO_APPEARANCE_RANGES.cornerRadiusValue[2]}
-                  onCommit={cornerRadius => changeAppearance({cornerRadius})} />
-              )}
-            </View>
-          )}
-        </>
-      )}
     </>
   );
 
@@ -1600,20 +1630,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     text: {active: !creating && tool === tools.text.toolCode, onPress: () => choose(() => selectTool('text'))},
     insert: {active: dockMenu === 'insert' || creating && !shapeOptions, onPress: () => toggleDock('insert')},
     board: {active: dockMenu === 'board', onPress: () => toggleDock('board')},
-    properties: {
-      active: dockMenu === 'properties' || activeShapeMenu === 'more',
-      onPress: () => {
-        if (floatingKind && shapeTargetKey) choose(() => setShapeMenu({key: shapeTargetKey, name: 'more'}));
-        else toggleDock('properties');
-      },
-    },
-  } satisfies Record<DemoDockItem, {active: boolean; onPress: () => void}>;
+  } satisfies Record<Exclude<DemoDockItem,'properties'>, {active: boolean; onPress: () => void}>;
   const toolTop = dockTop + (compact ? dockHeight + chromeGap : 0);
   const panelTop = toolTop + dockHeight + chromeGap;
   const brushBottom = dockTop + (compact ? dockHeight + chromeGap : 0);
   const actionBottom = brushBottom + dockHeight + chromeGap;
   const bottomInset = actionBottom + (footerVisible || isWindows ? footerHeight + chromeGap : 0);
-  const bottomPanel = dockMenu === 'properties' || dockMenu === 'map' || dockMenu === 'navigator';
+  const bottomPanel = dockMenu === 'map' || dockMenu === 'navigator';
   const panelTitle = dockMenu === 'board' ? DEMO_BOARD_CHROME.menu : dockMenu === 'map' ? DEMO_BOARD_CHROME.map
     : dockMenu === 'navigator' ? DEMO_BOARD_CHROME.navigator : dockMenu === 'select' ? '选择方式' : dockMenu && dockLabels[dockMenu];
   const saveName = (value: string) => {
@@ -1623,22 +1646,139 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     setRenaming(false);
   };
 
+  const showParameters = ready && parametersOpen && !crop;
+  const parameterWidth = Math.max(1, Math.min(ui(324), viewport.width - 48));
+  const verticalRoom = viewport.height-panelTop-bottomInset;
+  const compactParameters = !isWindows && showParameters && floatingKind && selection?.bounds && !activeContacts && !textSession &&
+    viewport.width-parameterWidth-8 < ui(281) && verticalRoom >= 210
+    ? {maxQuickHeight:Math.max(0,verticalRoom-footerHeight-ui(156))} : undefined;
+  const parameterTop = panelTop + (compactParameters ? footerHeight+8+(quickMenu ? Math.min(quickHeight,compactParameters.maxQuickHeight)+6 : 0) : 0);
+  const closeParameters = () => {
+    setParametersOpen(false);
+    if (isWindows) setShapeMenu(undefined);
+  };
+  const openParameterSection = (name: ShapeMenu) => {
+    setParametersOpen(true);
+    setParameterSection({name});
+    if (shapeTargetKey) setShapeMenu(shapeMenu?.name === name && shapeMenu.key === shapeTargetKey
+      ? undefined : {name, key:shapeTargetKey});
+  };
+  const renderParameterSection = (title: string, children: ReactNode, name?: ShapeMenu) => children && (
+    <View style={styles.parameterSection} onLayout={name ? ({nativeEvent:{layout}}) => {
+      parameterOffsets.current[name] = layout.y;
+    } : undefined}>
+      <Text style={styles.parameterHeading}>{title}</Text>
+      {children}
+    </View>
+  );
+  const brushProperties = showParameters && ink && brush && <>
+    <Text style={styles.hint}>{brushControls.hint}</Text>
+    {s65Preview && brush.family === DEMO_BRUSH_FAMILIES.round && (
+      <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} onPress={() => setS65PreviewEnabled(value => !value)} />
+    )}
+    {brushControls.pressure && <QuickChoices label="压力来源" options={DEMO_PRESSURE_SOURCES} value={brush.pressureSource}
+      onChoose={pressureSource => changeBrush(() => ({pressureSource}))} />}
+    <ColorField label="笔迹颜色" value={brush.color} onCommit={value => changeBrush(config => ({color:parseColor(value,config.color[3])}))} />
+    {brushControls.ranges.map(brushField)}
+    {brushControls.options.map(option => 'choices' in option ? (
+      <QuickChoices key={option.key} label={option.label} options={option.choices} value={brush[option.key]}
+        onChoose={value => changeBrush(() => ({[option.key]:value}))} />
+    ) : (
+      <DemoButton key={option.key} label={option.label} active={brush[option.key]}
+        onPress={() => changeBrush(config => ({[option.key]:!config[option.key]}))} />
+    ))}
+  </>;
+  const propertyPanel = showParameters && (
+    <View testID="demo-parameters" style={[styles.panel, styles.parameterPanel, {width:parameterWidth}]}>
+      <View style={styles.parameterHeader}>
+        <View style={styles.parameterTitle}>
+          <Text style={styles.dialogTitle}>参数</Text>
+          <Text style={styles.contextTitle}>{creatingText || ink ? `${contextTitle} · 新建默认` : contextTitle}</Text>
+        </View>
+        <DemoButton label="关闭" accessibilityLabel="关闭参数" onPress={closeParameters} />
+      </View>
+      {isWindows && floatingKind && !textSession && <ScrollView style={styles.windowsQuick}
+        keyboardShouldPersistTaps="handled" contentContainerStyle={styles.quickContent}>
+          <View style={styles.wrappingGroup}>
+            {menus.map(name => <DemoButton key={name} label={DEMO_PARAMETER_SECTIONS[name]} active={activeShapeMenu === name}
+              onPress={() => openParameterSection(name)} />)}
+          </View>
+          {quickMenu}
+      </ScrollView>}
+      <ScrollView ref={parameterScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
+        <ParameterForm.Provider value>
+          <React.Fragment key={parameterScope}>
+            {renderParameterSection('画笔',brushProperties)}
+            {renderParameterSection('工具选项', selecting && !selectedCount ? (
+              <QuickChoices label="选择方式" options={DEMO_SELECTION_MODES} value={selectionMode}
+                onChoose={mode => run(() => controller.setSelectionMode(mode as SelectionMode))} />
+            ) : erasing && (
+              <QuickChoices label="擦除方式" options={DEMO_ERASER_MODES} value={eraser} onChoose={mode => selectTool(mode as Tool)} />
+            ))}
+            {renderParameterSection(DEMO_PARAMETER_SECTIONS.stroke,style && strokeAvailable &&
+              <ShapeFields menu="stroke" appearance={style} change={changeAppearance} />,'stroke')}
+            {renderParameterSection(DEMO_PARAMETER_SECTIONS.routing,connectorFields,'routing')}
+            {renderParameterSection(DEMO_PARAMETER_SECTIONS.fill,style && fillAvailable ?
+              <ShapeFields menu="fill" appearance={style} change={changeAppearance} /> : table?.editable && tableTarget && (
+                <ColorField label="表格填充" value={table.cells[0].fill}
+                  onCommit={value => actOnSelection(() => controller.table.setFill({...tableTarget, fill:parseColor(value,1)}))} />
+              ),'fill')}
+            {renderParameterSection(floatingKind === 'ink' ? '位置' : '外观与尺寸',
+              (style?.writable || objectSize || inkPosition || selectedImage?.editable || table?.editable) && (
+              <>
+                {style?.writable && <ShapeFields menu="more" appearance={style} radius={radiusAvailable} change={changeAppearance} />}
+                {objectSize}
+                {inkPosition && <>
+                  <NumberField label="位置 X" value={inkPosition[4]} onCommit={value => moveInk(4,value)} />
+                  <NumberField label="位置 Y" value={inkPosition[5]} onCommit={value => moveInk(5,value)} />
+                </>}
+                {selectedImage?.editable && <>
+                  <NumberField label="图片宽度" value={selectedImage.content.width}
+                    onCommit={width => actOnSelection(() => controller.resizeImage(selectedImage.objectId,width,selectedImage.content.height))} />
+                  <NumberField label="图片高度" value={selectedImage.content.height}
+                    onCommit={height => actOnSelection(() => controller.resizeImage(selectedImage.objectId,
+                      height * selectedImage.content.width / selectedImage.content.height,height))} />
+                </>}
+                {table?.editable && tableTarget && <>
+                  <TableFields table={table} controller={controller.table} apply={action => actOnSelection(action)} />
+                  <DemoButton label="清空表格文字" disabled={!table.cells.some(cell => cell.text)}
+                    onPress={() => actOnSelection(() => controller.table.clearContent(tableTarget),true)} />
+                </>}
+              </>
+            ),'more')}
+            {renderParameterSection(DEMO_PARAMETER_SECTIONS.text, creatingText && textDefaults ? (<>
+              <QuickChoices label="字体" options={resolveDemoFontChoices(fonts)} value={textDefaults.font ?? undefined}
+                onChoose={font => changeTextDefaults({font})} />
+              <ColorField label="文字颜色" value={textDefaults.color}
+                onCommit={value => changeTextDefaults({color:parseColor(value,textDefaults.color[3])})} />
+            </>) : !textSession && (selectedFormat || can('transform') && editsObjectText) && (<>
+              {selectedFormat && <TextFields cell={Boolean(tableCellText)} value={selectedFormat} fonts={fonts} onFormat={formatText} />}
+              {(editsObjectText || hasShapeText) && <DemoButton label="编辑文字" onPress={editSelectedText} />}
+            </>),'text')}
+            {!brushProperties && !selecting && !erasing && !creatingText && !style?.writable && !objectSize && (
+              <Text style={styles.hint}>{tool === tools.hand.toolCode ? '拖动画板移动视角' : '选择工具或对象以调整参数'}</Text>
+            )}
+            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          </React.Fragment>
+        </ParameterForm.Provider>
+      </ScrollView>
+    </View>
+  );
+
   return (
     <View style={styles.root} onLayout={({nativeEvent: {layout}}) => setCompact(layout.width < ui(DEMO_COMPACT_WIDTH))}>
       {/* Windows keeps a fixed lane for controls alongside the native child HWND. */}
       <View style={[styles.workspace, isWindows && {marginTop: panelTop, marginBottom: actionBottom + 2 * (footerHeight + chromeGap)}]}
-        testID="canvas-workspace" onTouchStart={() => setDockMenu(undefined)}
+        testID="canvas-workspace" onTouchStart={() => {setDockMenu(undefined); setShapeMenu(undefined);}}
         onLayout={({nativeEvent: {layout}}) => setViewport({width: layout.width, height: layout.height})}>
         {surfaceEnabled && viewMounted && <AxiomCanvasView ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
           sessionToken={controller.sessionToken} />}
       </View>
       {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession && (
         <SelectionToolbar selection={selection} camera={state.camera} width={viewport.width} height={viewport.height}
-          topInset={panelTop} bottomInset={bottomInset}
-          menus={crop ? [] : menus} editsObjectText={editsObjectText} onOpen={name => {
-            if (name === 'text' && editsObjectText) editSelectedText();
-            else setShapeMenu({key: shapeTargetKey, name});
-          }}>
+          topInset={panelTop} bottomInset={bottomInset} rightInset={showParameters ? parameterWidth + 8 : 0}
+          menus={crop ? [] : menus} activeMenu={activeShapeMenu} onOpen={openParameterSection} quick={quickMenu}
+          compact={compactParameters} onQuickLayout={setQuickHeight}>
           {crop && (
             <>
               <RangeField key={crop.token} range={['图片缩放 (%)', cropMinimum, 400, 1]} value={Math.round(crop.scale * 100)}
@@ -1668,13 +1808,15 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       )}
 
       <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, styles.identity,
-        {top: dockTop, maxWidth: compact ? '75%' : '24%'}]} testID="demo-board-identity">
+        {top: dockTop, maxWidth: compact ? '60%' : '24%'}]} testID="demo-board-identity">
         <DemoButton label={DEMO_BOARD_CHROME.menu} {...dockItems.board} />
         <DemoButton label={activeTitle} accessibilityLabel={`${DEMO_BOARD_CHROME.rename}（${activeTitle}）`}
           truncate onPress={() => choose(() => { nameDraft.current = boardName; setRenaming(true); })} />
       </View>
-      <View style={[styles.panel, styles.chromeDock, styles.chromeRight, {top: dockTop}]} testID="demo-share">
+      <View style={[styles.panel, styles.chromeDock, styles.chromeRight, styles.topRight, {top: dockTop}]} testID="demo-share">
         <DemoButton label={DEMO_BOARD_CHROME.share} disabled />
+        <DemoButton label="参数" active={showParameters} disabled={!ready || !!crop}
+          onPress={() => parametersOpen ? closeParameters() : setParametersOpen(true)} />
       </View>
       <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {top: toolTop}]}>
         <View style={[styles.panel, styles.chromeDock, {maxWidth: compact ? '100%' : '52%'}]} testID="demo-dock">
@@ -1701,28 +1843,25 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
         </ScrollView>
       </View>
-      <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: brushBottom}]}>
-        <View style={[styles.panel, styles.chromeDock, styles.brushDock, {maxWidth: compact ? '100%' : '44%'}]} testID="demo-brush-tools">
-          {ink && brushes.length > 0 && (
+      {ink && brushes.length > 0 && (
+        <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: brushBottom}]}>
+          <View style={[styles.panel, styles.chromeDock, styles.brushDock, {maxWidth: compact ? '100%' : '44%'}]} testID="demo-brush-tools">
             <ScrollView horizontal keyboardShouldPersistTaps="handled" style={styles.brushChoices} contentContainerStyle={styles.dockContent}>
               {brushes.map(preset => (
                 <DemoButton key={preset.id} label={preset.label} active={brush?.family === DEMO_BRUSH_FAMILIES[preset.id]}
                   disabled={!ready} onPress={() => choose(() => selectBrush(preset))} />
               ))}
             </ScrollView>
-          )}
-          <View style={ink && brushes.length > 0 ? styles.parametersEntry : undefined}>
-            <DemoButton label="参数" {...dockItems.properties} disabled={!ready || !!crop} />
           </View>
         </View>
-      </View>
+      )}
       <View style={[styles.panel, styles.chromeDock, styles.chromeRight, {bottom: dockTop}]} testID="demo-page-entry">
         <DemoButton label={DEMO_BOARD_CHROME.navigator} active={dockMenu === 'navigator'} disabled={!ready}
           onPress={() => toggleDock('navigator')} />
       </View>
 
       {dockMenu && panelTitle && (isWindows
-        ? !background && !exporting && !activeShapeMenu && !textSession && (
+        ? !background && !exporting && !showParameters && !textSession && (
           <DemoDialog title={panelTitle} onClose={() => setDockMenu(undefined)}>
             {dockContents}
             <View style={styles.dialogActions}>
@@ -1734,7 +1873,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             bottomPanel ? {bottom: bottomInset} : {top: panelTop},
             (dockMenu === 'board' || dockMenu === 'map') && styles.leftPanel,
             dockMenu === 'navigator' && styles.rightPanel]}>
-            <View style={[styles.panel, styles.dockPanel, dockMenu === 'properties' && styles.dockProperties, {
+            <View style={[styles.panel, styles.dockPanel, {
               maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 16)),
               maxHeight: Math.max(0, viewport.height - panelTop - bottomInset),
             }]} testID="demo-dock-panel">
@@ -1799,53 +1938,17 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         {switchDialog.map(board => <DemoButton key={board.key} label={demoBoardTitle(board.name)} active={board.current}
           onPress={() => run(async () => {await board.select(); setSwitchDialog(undefined);})} />)}
       </DemoDialog>}
-      {activeShapeMenu && (
-        <DemoDialog title={shapeMenuLabels[activeShapeMenu]} onClose={() => setShapeMenu(undefined)}>
-          {activeShapeMenu === 'routing' && connectorFields}
-          {style?.writable && (floatingKind !== 'table' || activeShapeMenu === 'more') &&
-            <ShapeFields menu={activeShapeMenu} appearance={style} change={changeAppearance} />}
-          {activeShapeMenu === 'text' && inspected && floatingKind !== 'table' && (
-            <>
-              <TextFields value={inspected.text.format} fonts={fonts} onFormat={formatSelectedText} />
-              <DemoButton label="编辑文字" onPress={editSelectedText} />
-            </>
-          )}
-          {floatingKind === 'table' && table?.editable && tableTarget && cellTarget && (
-            <>
-              {activeShapeMenu === 'fill' &&
-                <ColorField label="表格填充" value={table.cells[0].fill}
-                  onCommit={color => actOnSelection(() => controller.table.setFill({...tableTarget, fill: parseColor(color, 1)}))} />}
-              {activeShapeMenu === 'text' && selectedCell?.text && (
-                <TextFields cell value={selectedCell.format} fonts={fonts}
-                  onFormat={patch => actOnSelection(() => controller.table.setCellStyle({
-                    ...cellTarget, format: typeof patch === 'function' ? patch() : patch,
-                  }))} />
-              )}
-              {activeShapeMenu === 'more' && (
-                <>
-                  <TableFields table={table} controller={controller.table} apply={action => actOnSelection(action)} />
-                  <DemoButton label="清空表格文字" disabled={!table.cells.some(cell => cell.text)}
-                    onPress={() => actOnSelection(() => controller.table.clearContent(tableTarget), true)} />
-                </>
-              )}
-            </>
-          )}
-          {activeShapeMenu === 'more' && floatingKind === 'image' && selectedImage?.editable && (
-            <View style={styles.wrappingGroup}>
-              <NumberField label="图片宽度" value={selectedImage.content.width}
-                onCommit={width => actOnSelection(() => controller.resizeImage(selectedImage.objectId,width,selectedImage.content.height))} />
-              <NumberField label="图片高度" value={selectedImage.content.height}
-                onCommit={height => actOnSelection(() => controller.resizeImage(selectedImage.objectId,
-                  height * selectedImage.content.width / selectedImage.content.height,height))} />
-            </View>
-          )}
-          {activeShapeMenu === 'more' && objectSize}
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
-          <View style={styles.dialogActions}>
-            <DemoButton label="完成" primary onPress={() => setShapeMenu(undefined)} />
-          </View>
-        </DemoDialog>
-      )}
+      {propertyPanel && (isWindows ? (
+        // The native canvas HWND covers absolute RNW overlays inside the canvas area.
+        !textSession && <Modal visible onRequestClose={closeParameters}>
+          <View style={styles.windowsParameterFrame}>{propertyPanel}</View>
+        </Modal>
+      ) : (
+        <KeyboardAvoidingView pointerEvents="box-none" behavior={isIOS ? 'padding' : undefined}
+          style={[styles.parameterFrame, {top:parameterTop, bottom:bottomInset}]}>
+          {propertyPanel}
+        </KeyboardAvoidingView>
+      ))}
       {editor?.token.session === textSession && editor && (
         <TextEditDialog key={textSession} snapshot={editor} fonts={fonts}
           onFormat={patch => editText(async () => {
@@ -1882,17 +1985,16 @@ const styles = StyleSheet.create({
   chromeDock: {height: dockHeight, marginHorizontal: 0},
   chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
   chromeRight: {position: 'absolute', right: 8, zIndex: 6, paddingHorizontal: 4, justifyContent: 'center'},
+  topRight: {flexDirection:'row', alignItems:'center', gap:4},
   identity: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
   zoomLevel: {fontSize: ui(13), color: '#243246', textAlign: 'center', minWidth: ui(36), fontVariant: ['tabular-nums']},
   dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
   brushDock: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4},
   brushChoices: {flexGrow: 0, flexShrink: 1},
-  parametersEntry: {flexShrink: 0, paddingLeft: 4, borderLeftWidth: 1, borderLeftColor: '#d7dee8'},
-  panelFrame: {zIndex: 5},
+  panelFrame: {zIndex: 8},
   leftPanel: {alignItems: 'flex-start'},
   rightPanel: {alignItems: 'flex-end'},
   dockPanel: {marginHorizontal: 0},
-  dockProperties: {width: '100%'},
   dockPanelContent: {padding: 10, gap: 8},
   actionFrame: {zIndex: 4},
   actionDock: {height: footerHeight, maxWidth: '100%', marginHorizontal: 0},
@@ -1900,12 +2002,30 @@ const styles = StyleSheet.create({
   minimapViewport: {position: 'absolute', borderWidth: 1, borderColor: '#2866ba', backgroundColor: '#5d9bee29'},
   group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},
   wrappingGroup: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ui(6)},
+  shapeOverlay: {zIndex:4},
+  shapeOverlayExpanded: {zIndex:7},
   shapeToolbar: {
-    position: 'absolute', zIndex: 2, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: 6,
+    position: 'absolute', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: 6,
     borderWidth: 1, borderColor: '#d7dee8', borderRadius: 10, backgroundColor: '#fff',
     boxShadow: '0px 3px 14px rgba(23, 44, 76, 0.17)',
   },
-  windowsContextDock: {height: footerHeight, alignSelf: 'center', padding: 0},
+  windowsContextDock: {height: footerHeight, alignSelf:'center', padding: 0},
+  compactContextDock: {height:footerHeight, left:8, padding:0},
+  shapeQuick: {position:'absolute', flexGrow:0, borderWidth:1, borderColor:'#d7dee8', borderRadius:10,
+    backgroundColor:'#fff', boxShadow:'0px 3px 14px rgba(23, 44, 76, 0.17)'},
+  quickContent: {padding:10, gap:8},
+  parameterFrame: {position:'absolute', zIndex:5, right:8, alignItems:'flex-end'},
+  windowsParameterFrame: {flex:1, alignItems:'flex-end', padding:8, backgroundColor:'#f5f8fc'},
+  windowsQuick: {flexGrow:0, maxHeight:ui(230), borderBottomWidth:1, borderBottomColor:'#d7dee8'},
+  parameterPanel: {flex:1, marginHorizontal:0},
+  parameterHeader: {flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:8,
+    backgroundColor:'#f5f8fc', borderBottomWidth:1, borderBottomColor:'#d7dee8', padding:ui(12)},
+  parameterTitle: {flexShrink:1, gap:2},
+  parameterContent: {paddingHorizontal:ui(12), paddingBottom:ui(12), gap:ui(8)},
+  parameterSection: {gap:ui(6), paddingVertical:ui(9), borderBottomWidth:1, borderBottomColor:'#e8edf4'},
+  parameterHeading: {fontSize:ui(13), color:'#314a6d', fontWeight:'600'},
+  parameterRow: {minHeight:ui(32), flexDirection:'row', justifyContent:'space-between', flexWrap:'wrap', alignItems:'center', gap:ui(5)},
+  parameterValue: {maxWidth:'100%'},
   button: {
     minHeight: ui(32), paddingHorizontal: ui(10), paddingVertical: ui(5), justifyContent: 'center',
     borderWidth: 1, borderRadius: 6, borderColor: '#d7dee8', backgroundColor: '#fff',
@@ -1922,7 +2042,7 @@ const styles = StyleSheet.create({
   hint: {fontSize: ui(13), color: '#8290a3'},
   contextTitle: {fontSize: ui(13), color: '#52657d', fontWeight: '500', flexShrink: 0},
   input: {
-    width: ui(52), height: ui(30), paddingHorizontal: ui(5), paddingVertical: 0,
+    width: ui(74), height: ui(30), paddingHorizontal: ui(5), paddingVertical: 0,
     borderWidth: 1, borderRadius: 6, borderColor: '#d7dee8', backgroundColor: '#fff',
     color: '#243246', fontSize: ui(13),
   },

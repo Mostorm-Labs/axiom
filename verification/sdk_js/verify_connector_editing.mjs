@@ -1314,6 +1314,7 @@ try {
     await page.locator('#connector-start-marker').selectOption('2');
     await page.locator('#connector-end-marker').selectOption('1');
     const changed=await read(id);assert.equal(changed.startArrow,true);assert.equal(changed.endArrow,false);
+    await page.locator('#properties-close').click();
     await page.mouse.click(1050,630);
     const reversed=await pixels(await page.screenshot({clip}));
     assert(light(reversed[3])&&dark(reversed[4]),'start arrow painted');
