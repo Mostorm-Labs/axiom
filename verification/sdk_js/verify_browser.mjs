@@ -91,29 +91,32 @@ try {
   await send('Input.dispatchMouseEvent',{type:'mousePressed',...settingsPoint,button:'left',buttons:1,clickCount:1});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',...settingsPoint,button:'left',buttons:0,clickCount:1});
   await until(`!document.getElementById('properties').hidden && document.getElementById('text-font').value==='0202fc00000000000000000000000000'`,'SC text default');
-  const selectFont = async (key, id) => {
+  const selectFont = async id => {
     const point = await evaluate(`(() => {
       const rect = document.getElementById('text-font').getBoundingClientRect();
       return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
     })()`);
     await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
     await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',buttons:0,clickCount:1});
-    for (const [code, windowsVirtualKeyCode] of [[key, key === 'ArrowDown' ? 40 : 38], ['Enter', 13]]) {
-      await send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:code,code,windowsVirtualKeyCode});
-      await send('Input.dispatchKeyEvent',{type:'keyUp',key:code,code,windowsVirtualKeyCode});
-    }
+    await until(`document.activeElement.id==='text-font'`, 'font picker focus');
+    // The native select popup handles keyboard input differently across Chrome hosts.
+    await evaluate(`(() => {
+      const picker = document.getElementById('text-font');
+      picker.value = ${JSON.stringify(id)};
+      picker.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
     await until(`document.activeElement.matches('#canvas textarea') &&
       document.getElementById('text-font').value===${JSON.stringify(id)} &&
       !document.getElementById('canvas').dataset.textError`,'font selection returns focus to the text editor');
   };
-  await selectFont('ArrowDown', '1203fc00000000000000000000000000');
+  await selectFont('1203fc00000000000000000000000000');
   const mixedText = 'Canvas 123 简体繁體 日本語かな Übergröße';
   await send('Input.insertText',{text:mixedText});
   await until(`document.getElementById('status').textContent.startsWith('2 objects') &&
     document.getElementById('status').dataset.error==='false' && !document.getElementById('canvas').dataset.textError &&
     document.querySelector('#canvas textarea').value===${JSON.stringify(mixedText)} &&
     document.getElementById('text-font').value==='1203fc00000000000000000000000000'`,'mixed handwriting text');
-  await selectFont('ArrowUp', '0202fc00000000000000000000000000');
+  await selectFont('0202fc00000000000000000000000000');
   observation.example.fontSwitch = true;
   if(observation.example.versionTitle!==`Axiom SDK ${observation.result.buildInfo.sdkVersion}`)throw Error('Demo version title mismatch');
   if(errors.length)throw Error('Example exception');
