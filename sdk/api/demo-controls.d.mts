@@ -37,8 +37,12 @@ export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'tex
 export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
 export const DEMO_PRIMARY_TOOLS: readonly Choice<Exclude<DemoDockItem, 'board' | 'properties'>>[];
 export const DEMO_BOARD_CHROME: Readonly<Record<
-  'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'navigator' | 'map' | 'page' | 'undoGlyph' | 'redoGlyph', string
+  'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page', string
 >>;
+export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo';
+type DemoIconPath = readonly (readonly [x: number, y: number])[];
+export const DEMO_CHROME_ICONS: Readonly<Record<DemoChromeIcon, readonly DemoIconPath[]>>;
+export const DEMO_MINIMAP_SIZE: Readonly<{width: number; height: number}>;
 export type DemoPageTab = 'pages' | 'comments' | 'sections';
 export const DEMO_PAGE_TABS: readonly Choice<DemoPageTab>[];
 export const DEMO_COMPACT_WIDTH: number;
@@ -47,6 +51,7 @@ export function resolveDemoFontChoices(fonts: readonly Pick<FontEntry, 'id' | 'f
 type ViewportState = Pick<RuntimeState, 'camera' | 'surface'>;
 type WorldBounds = NonNullable<BoardOverview['bounds']>;
 export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision): ImageExportOptions | null;
+export function demoMinimapPoint(bounds: WorldBounds, x: number, y: number): [number, number];
 export function demoMinimapViewport(bounds: WorldBounds, state: ViewportState): {left:number; top:number; width:number; height:number} | null;
 export function demoPanToPoint(state: ViewportState, x: number, y: number): {x:number; y:number};
 export const DEMO_INSERT_ITEMS: readonly Readonly<

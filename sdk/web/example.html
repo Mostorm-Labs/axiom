@@ -18,23 +18,24 @@
   .chrome-bar, .dock-panel { border: 1px solid #d7dee8; border-radius: 12px; background: #fff; box-shadow: 0 5px 24px #172c4c1a; }
   #tools, #board-chrome { position: fixed; z-index: 6; inset-inline: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; pointer-events: none; }
   #tools { top: 12px; grid-template-areas: "identity tools share"; align-items: start; }
-  #board-chrome { bottom: 12px; grid-template-areas: "view brush pages"; align-items: end; }
+  #board-chrome { bottom: 12px; grid-template-areas: "view brush ."; align-items: end; }
   .chrome-bar { pointer-events: auto; display: flex; gap: 4px; padding: 4px; height: fit-content; min-width: 0; }
   .chrome-bar button { flex: none; padding: 4px 8px; border-color: transparent; }
   .chrome-bar button:is([aria-pressed=true], [aria-expanded=true]) { background: #e7f0ff; color: #174c99; }
+  .chrome-bar .chrome-icon { display: grid; place-items: center; width: 32px; padding: 0; }
+  .chrome-icon svg { display: block; width: 18px; height: 18px; }
   #identity { grid-area: identity; justify-self: start; max-width: 100%; }
   #board-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
   #drawing-tools { grid-area: tools; justify-self: center; max-width: 100%; }
-  #share-tools { grid-area: share; justify-self: end; }
+  #share-tools { grid-area: share; justify-self: end; display: flex; align-items: start; gap: 6px; }
   #board-view { grid-area: view; justify-self: start; max-width: 100%; }
   #navigation-tools, #drawing-tools, #ink-options { overflow-x: auto; scrollbar-width: thin; }
   #view-tools { gap: 1px; }
   #zoom-level { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
   #brush-tools { grid-area: brush; justify-self: center; max-width: 100%; }
   #ink-options { flex: 0 1 auto; min-width: 0; gap: 3px; }
-  #page-entry { grid-area: pages; justify-self: end; }
   body[data-compact-chrome=true] #tools { grid-template-areas: "identity share" "tools tools"; grid-template-columns: minmax(0, 1fr) auto; }
-  body[data-compact-chrome=true] #board-chrome { grid-template-areas: "brush brush" "view pages"; grid-template-columns: minmax(0, 1fr) auto; }
+  body[data-compact-chrome=true] #board-chrome { grid-template-areas: "brush" "view"; grid-template-columns: minmax(0, 1fr); }
   body[data-compact-chrome=true] #status { display: none; }
   body[data-compact-chrome=true] #status[data-error=true] { display: block; }
   .dock-panel { position: fixed; }
@@ -45,8 +46,11 @@
   #page-list { display: grid; gap: 5px; }
   #page-list button { text-align: left; overflow: hidden; text-overflow: ellipsis; }
   .empty-list { display: block; margin: 4px 0; padding: 7px 4px; color: #65758b; }
-  #map-preview { position: relative; display: block; overflow: hidden; min-height: 0; max-width: 100%; padding: 0; line-height: 0; }
-  #map-preview img { display: block; max-width: 100%; pointer-events: none; }
+  #map-frame { position: relative; display: grid; place-items: center; max-width: calc(100vw - 46px);
+    border-radius: 8px; background: #f5f7fa; }
+  #map-preview { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden;
+    min-height: 0; padding: 0; border: 0; border-radius: inherit; }
+  #map-preview img { display: block; width: 100%; height: 100%; pointer-events: none; }
   #map-viewport { position: absolute; border: 1px solid #2866ba; background: #5d9bee29; pointer-events: none; }
   #board-title-input { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid #d7dee8; border-radius: 6px; color: inherit; }
   .panel-content { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
@@ -150,7 +154,10 @@
 <header id="tools" aria-busy="true" inert>
   <div id="identity" class="chrome-bar"></div>
   <nav id="drawing-tools" class="chrome-bar" aria-label="画板主工具"></nav>
-  <div id="share-tools" class="chrome-bar"></div>
+  <div id="share-tools">
+    <div id="parameters-entry" class="chrome-bar"></div>
+    <div id="page-share" class="chrome-bar"></div>
+  </div>
 </header>
 <footer id="board-chrome" inert>
   <div id="board-view">
@@ -158,17 +165,18 @@
     <nav id="navigation-tools" class="chrome-bar" aria-label="画板导航"></nav>
   </div>
   <nav id="brush-tools" class="chrome-bar" aria-label="画笔选项"></nav>
-  <div id="page-entry" class="chrome-bar"></div>
 </footer>
 <nav id="tool-options-row" class="dock-panel" aria-label="工具选项" hidden><div id="tool-options" class="panel-content"></div></nav>
 <nav id="insert-tools" class="dock-panel" aria-label="插入对象" hidden></nav>
 <nav id="board-tools" class="dock-panel panel-content" aria-label="画板设置" hidden></nav>
 <aside id="map-panel" class="dock-panel" aria-label="地图" hidden>
-  <output id="map-message" class="empty-list" role="status">正在生成地图…</output>
-  <button id="map-preview" type="button" aria-label="点击地图移动视口" hidden>
-    <img id="map-image" alt="">
-    <span id="map-viewport" hidden></span>
-  </button>
+  <div id="map-frame">
+    <output id="map-message" class="empty-list" role="status">正在生成地图…</output>
+    <button id="map-preview" type="button" aria-label="点击地图移动视口" hidden>
+      <img id="map-image" alt="">
+      <span id="map-viewport" hidden></span>
+    </button>
+  </div>
 </aside>
 <aside id="page-panel" class="dock-panel" aria-label="分页" hidden>
   <div id="page-tabs" class="group" role="group" aria-label="分页内容"></div>
@@ -258,12 +266,12 @@
 import {createRuntime, createAnchorLayer} from './axiom.mjs';
 import {createDemoBoardHost} from './demo-boards.mjs';
 import {
-  DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM,
+  DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
   DEMO_BRUSH_FAMILIES, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
-  DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_PARAMETERS, DEMO_SELECTION_MODES, DEMO_SHAPES, createDemoCreationAppearance,
-  demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
+  DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_PARAMETERS, DEMO_SELECTION_MODES, DEMO_SHAPES, createDemoCreationAppearance,
+  demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
   demoQuickSelection, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoSelectionToolbar,
 } from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
@@ -291,6 +299,28 @@ const button = (parent, label, action, id) => {
   if (id) element.id = id;
   if (action) element.onclick = () => run(action);
   parent.append(element); return element;
+};
+const iconButton = (parent, icon, label, action, id) => {
+  const control = button(parent,'',action,id);
+  control.classList.add('chrome-icon');
+  control.setAttribute('aria-label',label);
+  control.title = label;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');
+  svg.setAttribute('fill','none');
+  svg.setAttribute('stroke','currentColor');
+  svg.setAttribute('stroke-width','2');
+  svg.setAttribute('stroke-linecap','round');
+  svg.setAttribute('stroke-linejoin','round');
+  for (const path of DEMO_CHROME_ICONS[icon]) {
+    const line = document.createElementNS(ns,'polyline');
+    line.setAttribute('points',path.map(point => point.join(',')).join(' '));
+    svg.append(line);
+  }
+  control.append(svg);
+  return control;
 };
 const group = (parent, id) => {
   const element = document.createElement('div'); element.className = 'group';
@@ -397,7 +427,8 @@ try {
   };
   document.addEventListener('pointerdown',event => {
     if (dockPanel && !dockPanel.contains(event.target) && !dockTrigger.contains(event.target) &&
-        !drawing.contains(event.target) && !event.target.closest?.('#properties, #parameters-toggle, dialog[open]')) {
+        !drawing.contains(event.target) && !event.target.closest?.('#properties, #parameters-toggle, dialog[open]') &&
+        !(dockPanel.id === 'map-panel' && event.target.closest?.('#navigation-tools'))) {
       closeDockPanel();
     }
   },true);
@@ -445,7 +476,6 @@ try {
   const {shape: shapeTool, insert: insertToggle} =
     Object.fromEntries(DEMO_PRIMARY_TOOLS.map(({id, label}) => [id, dockItems[id](label)]));
   const identity = $('identity');
-  bindPanel(button(identity,DEMO_BOARD_CHROME.menu,null,'board-toggle'),board);
   const namePanel = $('board-name-panel'), nameInput = $('board-title-input');
   const boardName = button(identity,DEMO_BOARD_CHROME.title,() => {
     closeDockPanel();
@@ -453,6 +483,7 @@ try {
     namePanel.showModal();
     nameInput.select();
   },'board-name');
+  bindPanel(iconButton(identity,'menu',DEMO_BOARD_CHROME.menu,null,'board-toggle'),board);
   let name = boardSlot.name;
   const syncName = () => {
     boardName.textContent = demoBoardTitle(name);
@@ -468,9 +499,9 @@ try {
     syncName();
     namePanel.close();
   };
-  button($('share-tools'),DEMO_BOARD_CHROME.share,null,'board-share').disabled = true;
   const inkChoices = group(brushTools, 'ink-options');
-  const parametersToggle = button($('share-tools'),'参数',() => showProperties(properties.hidden),'parameters-toggle');
+  const parametersToggle = iconButton($('parameters-entry'),'parameters',DEMO_BOARD_CHROME.parameters,
+    () => showProperties(properties.hidden),'parameters-toggle');
   function showProperties(open, section) {
     properties.hidden = !open;
     parametersToggle.setAttribute('aria-expanded',String(open));
@@ -1604,13 +1635,11 @@ try {
   button(viewGroup, boardLabels.fit, () => sdk.fitContent(), 'fit');
   const mapPanel = $('map-panel'), pagePanel = $('page-panel'), pageList = $('page-list');
   bindPanel(button(navigation,DEMO_BOARD_CHROME.map,null,'map-toggle'),mapPanel);
-  const undo = button(navigation, DEMO_BOARD_CHROME.undoGlyph, () => sdk.undo(), 'undo');
-  const redo = button(navigation, DEMO_BOARD_CHROME.redoGlyph, () => sdk.redo(), 'redo');
-  for (const [control,label] of [[undo,boardLabels.undo],[redo,boardLabels.redo]]) {
-    control.title = label;
-    control.setAttribute('aria-label',label);
-  }
-  bindPanel(button($('page-entry'),DEMO_BOARD_CHROME.navigator,null,'page-toggle'),pagePanel);
+  const undo = iconButton(navigation,'undo',boardLabels.undo,() => sdk.undo(),'undo');
+  const redo = iconButton(navigation,'redo',boardLabels.redo,() => sdk.redo(),'redo');
+  const pageShare = $('page-share');
+  bindPanel(button(pageShare,DEMO_BOARD_CHROME.navigator,null,'page-toggle'),pagePanel);
+  button(pageShare,DEMO_BOARD_CHROME.share,null,'board-share').disabled = true;
 
   let pageTab = 'pages', pageListKey;
   const pageTabs = DEMO_PAGE_TABS.map(({id,label}) => [id,button($('page-tabs'),label,() => { pageTab = id; },`page-tab-${id}`)]);
@@ -1658,6 +1687,9 @@ try {
   }
 
   const mapImage = $('map-image'), mapPreview = $('map-preview'), mapViewport = $('map-viewport'), mapMessage = $('map-message');
+  const mapFrame = $('map-frame');
+  mapFrame.style.width = `${DEMO_MINIMAP_SIZE.width}px`;
+  mapFrame.style.aspectRatio = `${DEMO_MINIMAP_SIZE.width} / ${DEMO_MINIMAP_SIZE.height}`;
   let overview, overviewKey, mapKey, minimap, mapUrl;
   function syncMapViewport(state) {
     const area = minimap && demoMinimapViewport(minimap.bounds,state);
@@ -1668,11 +1700,10 @@ try {
   }
   mapPreview.onclick = event => run(() => {
     if (!minimap) return;
-    const [left,top,right,bottom] = minimap.bounds;
-    const rect = mapImage.getBoundingClientRect();
-    const ratio = (point,origin,size) => event.detail ? Math.max(0,Math.min(1,(point-origin)/size)) : .5;
-    return panTo(left + (right-left)*ratio(event.clientX,rect.left,rect.width),
-                 top + (bottom-top)*ratio(event.clientY,rect.top,rect.height));
+    const rect = mapPreview.getBoundingClientRect();
+    const x = event.detail ? (event.clientX-rect.left)/rect.width : .5;
+    const y = event.detail ? (event.clientY-rect.top)/rect.height : .5;
+    return panTo(...demoMinimapPoint(minimap.bounds,x,y));
   });
   function syncMinimap(key, current, state) {
     syncMapViewport(state);

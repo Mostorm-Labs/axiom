@@ -55,7 +55,7 @@ test('flowchart tools append shape codes and presets require the catalog font', 
 });
 
 test('both hosts share the board navigation layout, title and minimap math', async () => {
-  const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
+  const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
     await import('../../sdk/api/demo-controls.mjs');
   assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'shape', 'text', 'insert']);
   assert.deepEqual(DEMO_PAGE_TABS?.map(({id}) => id), ['pages', 'comments', 'sections']);
@@ -63,10 +63,19 @@ test('both hosts share the board navigation layout, title and minimap math', asy
   assert.equal(demoBoardTitle('  Sprint board  '), 'Sprint board');
 
   const state = {surface: {width: 400, height: 200}, camera: {scale: 2, x: -200, y: -100}};
-  assert.deepEqual(demoMinimapRequest([0, 0, 600, 300], '7'), {
-    bounds: [0, 0, 600, 300], scale: 0.4, padding: 0, includePattern: false, generation: '7',
-  });
+  for (const [content, landscape] of [
+    [[0, 0, 600, 300], [0, -37.5, 600, 337.5]],
+    [[100, 50, 160, 350], [-110, 50, 370, 350]],
+  ]) {
+    const {bounds, scale, ...options} = demoMinimapRequest(content, '7');
+    assert.deepEqual(bounds, landscape);
+    assert.equal(Math.ceil((bounds[2] - bounds[0]) * scale), 240);
+    assert.equal(Math.ceil((bounds[3] - bounds[1]) * scale), 150);
+    assert.deepEqual(options, {padding: 0, includePattern: false, generation: '7'});
+  }
   assert.equal(demoMinimapRequest(null, '7'), null);
+  assert.deepEqual(demoMinimapPoint([-110, 50, 370, 350], .5, .5), [130, 200]);
+  assert.deepEqual(demoMinimapPoint([-110, 50, 370, 350], -.25, 1.5), [-110, 350]);
   assert.deepEqual(demoMinimapViewport([0, 0, 400, 200], state), {left: .25, top: .25, width: .5, height: .5});
   assert.equal(demoMinimapViewport([0, 0, 50, 50], state), null);
   assert.deepEqual(demoPanToPoint(state, 300, 150), {x: 200, y: 100});

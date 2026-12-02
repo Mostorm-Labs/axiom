@@ -46,6 +46,7 @@ import {
   DEMO_BOARD_ZOOM,
   DEMO_BRUSH_FAMILIES,
   DEMO_BRUSH_RANGES,
+  DEMO_CHROME_ICONS,
   DEMO_COMPACT_WIDTH,
   DEMO_CONNECTOR_MARKERS,
   DEMO_CONNECTOR_ROUTES,
@@ -56,6 +57,7 @@ import {
   DEMO_ERASER_MODES,
   DEMO_FILL_MODES,
   DEMO_INSERT_ITEMS,
+  DEMO_MINIMAP_SIZE,
   DEMO_PAGE_TABS,
   DEMO_PARAMETER_SECTIONS,
   DEMO_PAPER_BACKGROUNDS,
@@ -67,6 +69,7 @@ import {
   demoBoardTitle,
   demoLineStyle,
   demoLineStylePatch,
+  demoMinimapPoint,
   demoMinimapRequest,
   demoMinimapViewport,
   demoPanToPoint,
@@ -79,6 +82,7 @@ import {
   resolveDemoSelectionToolbar,
   type DemoBrush,
   type DemoBrushRange,
+  type DemoChromeIcon,
   type DemoDockItem,
   type DemoDrawingPreset,
   type DemoPageTab,
@@ -117,6 +121,7 @@ const dockTop = 12;
 const dockHeight = ui(46);
 const footerHeight = ui(42);
 const chromeGap = 8;
+const chromeIconSize = ui(18);
 
 export interface DemoComment {
   id: string;
@@ -124,7 +129,7 @@ export interface DemoComment {
   point: readonly [number, number];
 }
 
-type DemoMinimap = Pick<ImageExportResult, 'width' | 'height' | 'bounds'> & {uri: string};
+type DemoMinimap = Pick<ImageExportResult, 'bounds'> & {uri: string};
 
 const selectionAction = {delete: 1, lock: 2, unlock: 3, order: 4, transform: 5, size: 6, group: 9, ungroup: 10};
 
@@ -223,13 +228,31 @@ function parseColor(value: string, alpha: number): Color {
   ];
 }
 
-function DemoButton({label, accessibilityLabel = label, active, disabled, primary, truncate, onPress}: {
+const ChromeIcon = React.memo(function ChromeIcon({icon, color}: {icon: DemoChromeIcon; color: string}) {
+  const unit = chromeIconSize / 24;
+  const stroke = 2 * unit;
+  return <View pointerEvents="none" style={styles.chromeIcon}>
+    {DEMO_CHROME_ICONS[icon].map((path, pathIndex) => path.slice(1).map(([x, y], index) => {
+      const [startX, startY] = path[index];
+      const dx = x - startX, dy = y - startY;
+      const width = Math.hypot(dx, dy) * unit + stroke;
+      return <View key={`${pathIndex}:${index}`} style={{
+        position: 'absolute', width, height: stroke, borderRadius: stroke / 2,
+        left: (x + startX) * unit / 2 - width / 2, top: (y + startY) * unit / 2 - stroke / 2,
+        backgroundColor: color, transform: [{rotate: `${Math.atan2(dy, dx)}rad`}],
+      }} />;
+    }))}
+  </View>;
+});
+
+function DemoButton({label, accessibilityLabel = label, active, disabled, primary, truncate, icon, onPress}: {
   label: string;
   accessibilityLabel?: string;
   active?: boolean;
   disabled?: boolean;
   primary?: boolean;
   truncate?: boolean;
+  icon?: DemoChromeIcon;
   onPress?: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -247,6 +270,7 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
       onBlur={() => setFocused(false)}
       style={({pressed}) => [
         styles.button,
+        icon && styles.iconButton,
         !disabled && (hovered || pressed) && styles.buttonHover,
         active && styles.buttonActive,
         primary && styles.buttonPrimary,
@@ -254,8 +278,10 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
         focused && styles.buttonFocus,
         disabled && styles.disabled,
       ]}>
-      <Text numberOfLines={truncate ? 1 : undefined}
-        style={[styles.text, active && styles.activeText, primary && styles.primaryText]}>{label}</Text>
+      {icon ? <ChromeIcon icon={icon} color={primary ? '#fff' : active ? '#174c99' : '#243246'} /> : (
+        <Text numberOfLines={truncate ? 1 : undefined}
+          style={[styles.text, active && styles.activeText, primary && styles.primaryText]}>{label}</Text>
+      )}
     </Pressable>
   );
 }
@@ -995,6 +1021,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [textDefaults, setTextDefaults] = useState<Awaited<ReturnType<NativeController['text']['readCreationDefaults']>>>();
   const [viewport, setViewport] = useState({width: 0, height: 0});
+  const [rightChromeWidth, setRightChromeWidth] = useState(ui(156));
   const [clipboard, setClipboard] = useState<Uint8Array>();
   const [appearance, setAppearance] = useState<{key: string; value: AppearanceSnapshot}>();
   const [appearanceRefresh, setAppearanceRefresh] = useState(0);
@@ -1086,8 +1113,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     const options = demoMinimapRequest(overview.bounds, overview.generation);
     if (!options) return;
     let current = true;
-    void controller.exportImage(options).then(({width, height, bounds, bytes, mimeType}) => {
-      if (current) setMapFrame({key: boardKey, image: {width, height, bounds, uri: `data:${mimeType};base64,${encodeImageBytes(bytes)}`}});
+    void controller.exportImage(options).then(({bounds, bytes, mimeType}) => {
+      if (current) setMapFrame({key: boardKey, image: {bounds, uri: `data:${mimeType};base64,${encodeImageBytes(bytes)}`}});
     }).catch(() => { if (current) setMapFrame({key: boardKey, image: null}); });
     return () => { current = false; };
   }, [controller, mapOpen, ready, editingGesture, boardKey, overview, minimap]);
@@ -1472,13 +1499,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const status = !viewMounted ? '画布已分离，会话保留'
     : ready && state ? `${state.objects} objects · ${selectedCount} selected · 缩放 ${Math.round(state.camera.scale * 100)}%`
       : '正在连接画布…';
+  const mapWidth = Math.min(DEMO_MINIMAP_SIZE.width, Math.max(1, viewport.width - 38));
+  const mapHeight = mapWidth * DEMO_MINIMAP_SIZE.height / DEMO_MINIMAP_SIZE.width;
   const mapViewport = minimap && state && demoMinimapViewport(minimap.bounds, state);
   const jumpOnMinimap = ({nativeEvent: {locationX, locationY}}: GestureResponderEvent) => {
     if (!minimap) return;
-    const [left, top, right, bottom] = minimap.bounds;
-    const clamp = (value: number) => Math.min(1, Math.max(0, value));
-    focusPoint(left + (right - left) * clamp(locationX / minimap.width),
-      top + (bottom - top) * clamp(locationY / minimap.height));
+    focusPoint(...demoMinimapPoint(minimap.bounds, locationX / mapWidth, locationY / mapHeight));
   };
   const activeTitle = demoBoardTitle(boardName);
 
@@ -1588,20 +1614,24 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <DemoButton label={viewMounted ? board.detach : '重新挂载'} onPress={() => choose(() => setViewMounted(current => !current))} />
         </View>
       )}
-      {dockMenu === 'map' && (minimap ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="点击地图移动视口" onPress={jumpOnMinimap}
-          style={[styles.minimap, {width: minimap.width, height: minimap.height}]}>
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <Image source={{uri: minimap.uri}} resizeMode="stretch" style={StyleSheet.absoluteFill} />
-            {mapViewport && <View style={[styles.minimapViewport, {
-              left: `${mapViewport.left * 100}%`, top: `${mapViewport.top * 100}%`,
-              width: `${mapViewport.width * 100}%`, height: `${mapViewport.height * 100}%`,
-            }]} />}
-          </View>
-        </Pressable>
-      ) : (
-        <Text style={styles.hint}>{minimap === null ? '地图暂时无法显示' : overview?.bounds === null ? '画板为空' : '正在生成地图…'}</Text>
-      ))}
+      {dockMenu === 'map' && (
+        <View testID="demo-minimap" style={[styles.minimap, {width: mapWidth, height: mapHeight}]}>
+          {minimap ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="点击地图移动视口" onPress={jumpOnMinimap}
+              style={StyleSheet.absoluteFill}>
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                <Image source={{uri: minimap.uri}} resizeMode="stretch" style={StyleSheet.absoluteFill} />
+                {mapViewport && <View style={[styles.minimapViewport, {
+                  left: `${mapViewport.left * 100}%`, top: `${mapViewport.top * 100}%`,
+                  width: `${mapViewport.width * 100}%`, height: `${mapViewport.height * 100}%`,
+                }]} />}
+              </View>
+            </Pressable>
+          ) : (
+            <Text style={styles.hint}>{minimap === null ? '地图暂时无法显示' : overview?.bounds === null ? '画板为空' : '正在生成地图…'}</Text>
+          )}
+        </View>
+      )}
       {dockMenu === 'navigator' && (
         <>
           <View style={styles.wrappingGroup}>
@@ -1636,7 +1666,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const brushBottom = dockTop + (compact ? dockHeight + chromeGap : 0);
   const actionBottom = brushBottom + dockHeight + chromeGap;
   const bottomInset = actionBottom + (footerVisible || isWindows ? footerHeight + chromeGap : 0);
-  const bottomPanel = dockMenu === 'map' || dockMenu === 'navigator';
+  const bottomPanel = dockMenu === 'map';
   const panelTitle = dockMenu === 'board' ? DEMO_BOARD_CHROME.menu : dockMenu === 'map' ? DEMO_BOARD_CHROME.map
     : dockMenu === 'navigator' ? DEMO_BOARD_CHROME.navigator : dockMenu === 'select' ? '选择方式' : dockMenu && dockLabels[dockMenu];
   const saveName = (value: string) => {
@@ -1808,15 +1838,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       )}
 
       <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, styles.identity,
-        {top: dockTop, maxWidth: compact ? '60%' : '24%'}]} testID="demo-board-identity">
-        <DemoButton label={DEMO_BOARD_CHROME.menu} {...dockItems.board} />
+        {top: dockTop, maxWidth: compact ? Math.max(0, viewport.width - rightChromeWidth - 24) : '24%'}]} testID="demo-board-identity">
         <DemoButton label={activeTitle} accessibilityLabel={`${DEMO_BOARD_CHROME.rename}（${activeTitle}）`}
           truncate onPress={() => choose(() => { nameDraft.current = boardName; setRenaming(true); })} />
+        <DemoButton label={DEMO_BOARD_CHROME.menu} icon="menu" {...dockItems.board} />
       </View>
-      <View style={[styles.panel, styles.chromeDock, styles.chromeRight, styles.topRight, {top: dockTop}]} testID="demo-share">
-        <DemoButton label={DEMO_BOARD_CHROME.share} disabled />
-        <DemoButton label="参数" active={showParameters} disabled={!ready || !!crop}
-          onPress={() => parametersOpen ? closeParameters() : setParametersOpen(true)} />
+      <View style={[styles.chromeRight, {top: dockTop}]} onLayout={({nativeEvent: {layout}}) => setRightChromeWidth(layout.width)}>
+        <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-parameters-entry">
+          <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" active={showParameters} disabled={!ready || !!crop}
+            onPress={() => parametersOpen ? closeParameters() : setParametersOpen(true)} />
+        </View>
+        <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-share">
+          <DemoButton label={DEMO_BOARD_CHROME.navigator} active={dockMenu === 'navigator'} disabled={!ready}
+            onPress={() => toggleDock('navigator')} />
+          <DemoButton label={DEMO_BOARD_CHROME.share} disabled />
+        </View>
       </View>
       <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {top: toolTop}]}>
         <View style={[styles.panel, styles.chromeDock, {maxWidth: compact ? '100%' : '52%'}]} testID="demo-dock">
@@ -1826,7 +1862,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         </View>
       </View>
       <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, {
-        bottom: dockTop, maxWidth: compact ? '75%' : '36%',
+        bottom: dockTop, maxWidth: compact ? Math.max(0, viewport.width - 16) : '36%',
       }]} testID="demo-board-navigation">
         <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
           {DEMO_BOARD_ZOOM.map(({id, label, factor}) => (
@@ -1837,9 +1873,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           ))}
           <DemoButton label={board.fit} disabled={!ready} onPress={() => run(() => controller.fitContent())} />
           <DemoButton label={DEMO_BOARD_CHROME.map} active={mapOpen} disabled={!ready} onPress={() => toggleDock('map')} />
-          <DemoButton label={DEMO_BOARD_CHROME.undoGlyph} accessibilityLabel={board.undo}
+          <DemoButton label={board.undo} icon="undo"
             disabled={!ready || !state?.canUndo} onPress={() => run(() => controller.undo())} />
-          <DemoButton label={DEMO_BOARD_CHROME.redoGlyph} accessibilityLabel={board.redo}
+          <DemoButton label={board.redo} icon="redo"
             disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
         </ScrollView>
       </View>
@@ -1855,11 +1891,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           </View>
         </View>
       )}
-      <View style={[styles.panel, styles.chromeDock, styles.chromeRight, {bottom: dockTop}]} testID="demo-page-entry">
-        <DemoButton label={DEMO_BOARD_CHROME.navigator} active={dockMenu === 'navigator'} disabled={!ready}
-          onPress={() => toggleDock('navigator')} />
-      </View>
-
       {dockMenu && panelTitle && (isWindows
         ? !background && !exporting && !showParameters && !textSession && (
           <DemoDialog title={panelTitle} onClose={() => setDockMenu(undefined)}>
@@ -1984,9 +2015,11 @@ const styles = StyleSheet.create({
   chromeFrame: {zIndex: 6},
   chromeDock: {height: dockHeight, marginHorizontal: 0},
   chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
-  chromeRight: {position: 'absolute', right: 8, zIndex: 6, paddingHorizontal: 4, justifyContent: 'center'},
-  topRight: {flexDirection:'row', alignItems:'center', gap:4},
+  chromeRight: {position: 'absolute', right: 8, zIndex: 6, flexDirection: 'row', gap: 6},
+  headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
   identity: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
+  chromeIcon: {width: chromeIconSize, height: chromeIconSize},
+  iconButton: {width: ui(32), paddingHorizontal: 0, alignItems: 'center'},
   zoomLevel: {fontSize: ui(13), color: '#243246', textAlign: 'center', minWidth: ui(36), fontVariant: ['tabular-nums']},
   dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
   brushDock: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4},
@@ -1998,7 +2031,7 @@ const styles = StyleSheet.create({
   dockPanelContent: {padding: 10, gap: 8},
   actionFrame: {zIndex: 4},
   actionDock: {height: footerHeight, maxWidth: '100%', marginHorizontal: 0},
-  minimap: {borderRadius: 5, overflow: 'hidden', backgroundColor: '#f5f7fa'},
+  minimap: {borderRadius: 5, overflow: 'hidden', backgroundColor: '#f5f7fa', justifyContent: 'center', alignItems: 'center'},
   minimapViewport: {position: 'absolute', borderWidth: 1, borderColor: '#2866ba', backgroundColor: '#5d9bee29'},
   group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},
   wrappingGroup: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ui(6)},

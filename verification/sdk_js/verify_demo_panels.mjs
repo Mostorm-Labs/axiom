@@ -64,9 +64,17 @@ try {
   await expectCentered('brush-tools');
   assert((await control('brush-tools').boundingBox()).y > 750);
   assert((await control('identity').boundingBox()).x < 30);
-  assert((await control('board-share').boundingBox()).x > 990);
   assert((await control('navigation-tools').boundingBox()).y > 750);
-  assert((await control('page-toggle').boundingBox()).x > 990);
+  const [name, menu, parameters, pages, share] = await Promise.all(
+    ['board-name','board-toggle','parameters-toggle','page-toggle','board-share'].map(id => control(id).boundingBox()));
+  assert(name.x < menu.x && parameters.x < pages.x && pages.x < share.x);
+  assert.equal(parameters.y,pages.y);
+  assert.equal(pages.y,share.y);
+  assert.equal(await control('parameters-toggle').evaluate(button => button.parentElement.id),'parameters-entry');
+  for (const [id,label] of [['board-toggle','菜单'],['parameters-toggle','参数'],['undo','撤销'],['redo','重做']]) {
+    assert.equal(await control(id).getAttribute('aria-label'),label);
+    assert.equal(await control(id).locator('svg').count(),1);
+  }
   assert.equal(await control('undo').isDisabled(),true);
   assert.equal(await control('redo').isDisabled(),true);
   assert.equal((await control('board-name').textContent()).trim(),'无名称');
@@ -76,12 +84,19 @@ try {
   assert.equal((await control('board-name').textContent()).trim(),'导航验证');
   await open('page-toggle');
   assert.match(await control('page-list').textContent(),/第 1 页 · 导航验证/);
+  const pagePanel = await control('page-panel').boundingBox();
+  assert(pagePanel.y >= share.y + share.height && pagePanel.y < 120,'pagination opens below its new top entry');
   await open('page-tab-sections');
   assert.equal(await control('page-list').textContent(),'暂无分区');
   await open('page-toggle');
   await control('page-panel').waitFor({state:'hidden'});
   await open('map-toggle');
   assert.equal(await control('map-message').textContent(),'画板为空');
+  const mapSize = async () => {
+    const {width,height} = await control('map-frame').boundingBox();
+    return [width,height];
+  };
+  assert.deepEqual(await mapSize(),[240,150]);
   await open('map-toggle');
   await control('map-panel').waitFor({state:'hidden'});
   await expectGeometry(baseline);
@@ -127,13 +142,25 @@ try {
   await control('background-open').waitFor();
   await expectGeometry(baseline);
   await open('properties-close');
-  await page.mouse.click(620,540);
+  await drag(620,225,0,315);
   await control('background-open').waitFor({state:'hidden'});
   await waitFor(() => sdk.readState().objects === 1);
-  const boardWithInk = await geometry();
   await open('map-toggle');
   await control('map-preview').waitFor();
-  await waitFor(() => document.getElementById('map-image').naturalWidth > 0);
+  await waitFor(() => {
+    const image = document.getElementById('map-image');
+    return image.naturalWidth === 240 && image.naturalHeight === 150;
+  });
+  assert.deepEqual(await mapSize(),[240,150],'a portrait drawing keeps the landscape map');
+  await open('undo');
+  await waitFor(() => sdk.readState().objects === 0 && document.getElementById('map-message').textContent === '画板为空');
+  assert.deepEqual(await mapSize(),[240,150]);
+  assert.equal(await control('undo').isDisabled(),true);
+  await open('redo');
+  await waitFor(() => sdk.readState().objects === 1 && !document.getElementById('map-preview').hidden);
+  assert.equal(await control('redo').isDisabled(),true);
+  assert.deepEqual(await mapSize(),[240,150]);
+  const boardWithInk = await geometry();
   await open('map-preview');
   assert.notDeepEqual((await geometry()).camera,boardWithInk.camera);
   await open('map-toggle');

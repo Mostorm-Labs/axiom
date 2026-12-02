@@ -56,7 +56,7 @@ try {
   };
 
   await openDemo();
-  assert.equal(await control('parameters-toggle').evaluate(button => button.parentElement.id), 'share-tools');
+  assert.equal(await control('parameters-toggle').evaluate(button => button.parentElement.id), 'parameters-entry');
   await control('shape-tool').click();
   await control('parameters-toggle').click();
   await setValue('sketch-stroke-width','3.5');

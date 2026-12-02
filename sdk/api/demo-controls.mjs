@@ -73,8 +73,24 @@ export const DEMO_PRIMARY_TOOLS = Object.freeze(DEMO_DOCK_ITEMS.filter(({id}) =>
 export const DEMO_BOARD_CHROME = Object.freeze({
   create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
-  navigator: '分页', map: '地图', page: '第 1 页', undoGlyph: '↶', redoGlyph: '↷',
+  parameters: '参数', navigator: '分页', map: '地图', page: '第 1 页',
 });
+const undoIcon = [
+  [[9, 5], [4, 10], [9, 15]],
+  [[4, 10], [15, 10], [17.5, 10.6], [19.3, 12.4], [20, 15],
+    [19.3, 17.6], [17.5, 19.4], [15, 20], [12, 20]],
+];
+export const DEMO_CHROME_ICONS = Object.freeze({
+  menu: [[[4, 6], [20, 6]], [[4, 12], [20, 12]], [[4, 18], [20, 18]]],
+  parameters: [
+    [[4, 6], [20, 6]], [[9, 3], [9, 9]],
+    [[4, 12], [20, 12]], [[15, 9], [15, 15]],
+    [[4, 18], [20, 18]], [[11, 15], [11, 21]],
+  ],
+  undo: undoIcon,
+  redo: undoIcon.map(path => path.map(([x, y]) => [24 - x, y])),
+});
+export const DEMO_MINIMAP_SIZE = Object.freeze({width: 240, height: 150});
 export const DEMO_PAGE_TABS = choices([
   ['pages', '页面'], ['comments', '评论'], ['sections', '分区'],
 ]);
@@ -96,13 +112,22 @@ export function resolveDemoFontChoices(fonts) {
 export function demoMinimapRequest(bounds, generation) {
   if (!bounds) return null;
   const [left, top, right, bottom] = bounds;
-  const width = Math.max(1, right - left);
-  const height = Math.max(1, bottom - top);
+  const width = right - left, height = bottom - top;
+  const frame = DEMO_MINIMAP_SIZE;
+  const unitsPerPixel = Math.max(Math.max(1, width) / frame.width, Math.max(1, height) / frame.height);
+  const horizontal = Math.max(0, (frame.width * unitsPerPixel - width) / 2);
+  const vertical = Math.max(0, (frame.height * unitsPerPixel - height) / 2);
+  const region = [left - horizontal, top - vertical, right + horizontal, bottom + vertical];
+  // The exporter rounds up to whole pixels. Keep roundoff below the target extent.
+  const scale = Math.min(frame.width / (region[2] - region[0]), frame.height / (region[3] - region[1])) * (1 - Number.EPSILON);
   return {
-    bounds: [left, top, left + width, top + height],
-    scale: Math.min(240 / width, 150 / height),
-    padding: 0, includePattern: false, generation,
+    bounds: region, scale, padding: 0, includePattern: false, generation,
   };
+}
+
+export function demoMinimapPoint([left, top, right, bottom], x, y) {
+  const fraction = value => Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : .5;
+  return [left + (right - left) * fraction(x), top + (bottom - top) * fraction(y)];
 }
 
 export function demoMinimapViewport([left, top, right, bottom], {surface, camera}) {
