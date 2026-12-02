@@ -1,0 +1,2408 @@
+{
+  "suite": "ink-navigation-v1",
+  "revision": "d9ef21e8ae78e1d4bae9932b53410ac9ece7b47e",
+  "browser": "158.0.8127.38",
+  "width": 960,
+  "height": 640,
+  "machine": "Apple M2, macOS arm64, headless Chrome with ANGLE Metal",
+  "rows": [
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "chalk",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 289.2,
+      "upHandlerMs": 15.2,
+      "upToNavigationMs": 15.2,
+      "inputOffsetsMs": [
+        0,
+        46.6,
+        81.7,
+        119.9,
+        161.1,
+        200.8
+      ],
+      "firstAnchorMs": 50.5,
+      "firstVisibleMs": 49.5,
+      "markerMovementMs": [
+        49.5,
+        66.2,
+        99.5,
+        149.5,
+        182.8,
+        232.8
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 16.8,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-chalk/1"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "chalk",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 289.1,
+      "upHandlerMs": 11.5,
+      "upToNavigationMs": 11.6,
+      "inputOffsetsMs": [
+        0,
+        48.5,
+        80.6,
+        121.1,
+        160.2,
+        200.8
+      ],
+      "firstAnchorMs": 54.1,
+      "firstVisibleMs": 53,
+      "markerMovementMs": [
+        53,
+        69.7,
+        103,
+        153,
+        186.3,
+        219.6
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.6,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-chalk/2"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "chalk",
+      "gesture": "panX",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 289.5,
+      "upHandlerMs": 12.6,
+      "upToNavigationMs": 12.6,
+      "inputOffsetsMs": [
+        0,
+        46.7,
+        81.2,
+        120,
+        160.7,
+        200.7
+      ],
+      "firstAnchorMs": 52.9,
+      "firstVisibleMs": 52,
+      "markerMovementMs": [
+        52,
+        68.7,
+        102,
+        152,
+        185.3,
+        218.7
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 16.7,
+      "finalCamera": {
+        "scale": 1,
+        "x": -120,
+        "y": 0
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-chalk/3"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "chalk",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.3,
+      "upHandlerMs": 13.8,
+      "upToNavigationMs": 13.8,
+      "inputOffsetsMs": [
+        0,
+        45.7,
+        81.9,
+        119.9,
+        160.3,
+        200.5
+      ],
+      "firstAnchorMs": 51.5,
+      "firstVisibleMs": 50.5,
+      "markerMovementMs": [
+        50.5,
+        67.2,
+        100.5,
+        150.5,
+        183.8,
+        217.2
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.5,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-chalk/4"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "chalk",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 305.8,
+      "upHandlerMs": 17.3,
+      "upToNavigationMs": 65.2,
+      "inputOffsetsMs": [
+        0,
+        33.4,
+        66.7,
+        116.7,
+        150.1,
+        200.1
+      ],
+      "firstAnchorMs": 16.7,
+      "firstVisibleMs": 15.8,
+      "markerMovementMs": [
+        15.8,
+        49.1,
+        82.5,
+        132.5,
+        165.8,
+        215.8
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.1,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-chalk/5"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "crayon",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 297.7,
+      "upHandlerMs": 13.3,
+      "upToNavigationMs": 13.3,
+      "inputOffsetsMs": [
+        0,
+        45.9,
+        80.5,
+        120.7,
+        161,
+        200
+      ],
+      "firstAnchorMs": 52.4,
+      "firstVisibleMs": 52.3,
+      "markerMovementMs": [
+        52.3,
+        69,
+        102.3,
+        152.4,
+        185.7,
+        219
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 16.8,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-crayon/6"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "crayon",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 318.1,
+      "upHandlerMs": 18.3,
+      "upToNavigationMs": 18.3,
+      "inputOffsetsMs": [
+        0,
+        44.2,
+        81.5,
+        121.9,
+        161.2,
+        200.5
+      ],
+      "firstAnchorMs": 46.7,
+      "firstVisibleMs": 46.9,
+      "markerMovementMs": [
+        46.9,
+        63.6,
+        113.6,
+        146.9,
+        180.3,
+        230.3
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 20.3,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-crayon/7"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "crayon",
+      "gesture": "panX",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 302.1,
+      "upHandlerMs": 17.2,
+      "upToNavigationMs": 17.2,
+      "inputOffsetsMs": [
+        0,
+        43,
+        81,
+        120.7,
+        161.2,
+        200.7
+      ],
+      "firstAnchorMs": 47.7,
+      "firstVisibleMs": 47.2,
+      "markerMovementMs": [
+        47.2,
+        63.9,
+        97.2,
+        147.2,
+        180.5,
+        230.5
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 18.9,
+      "finalCamera": {
+        "scale": 1,
+        "x": -120,
+        "y": 0
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-crayon/8"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "crayon",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.9,
+      "upHandlerMs": 17.9,
+      "upToNavigationMs": 17.9,
+      "inputOffsetsMs": [
+        0,
+        42.6,
+        80.8,
+        120.2,
+        160.8,
+        200
+      ],
+      "firstAnchorMs": 47.3,
+      "firstVisibleMs": 47.1,
+      "markerMovementMs": [
+        47.1,
+        63.8,
+        113.8,
+        147.1,
+        180.4,
+        230.4
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 19.5,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-crayon/9"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "crayon",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 302.2,
+      "upHandlerMs": 11.2,
+      "upToNavigationMs": 32.4,
+      "inputOffsetsMs": [
+        0,
+        33.4,
+        66.6,
+        116.7,
+        150,
+        200.1
+      ],
+      "firstAnchorMs": 49.3,
+      "firstVisibleMs": 49.4,
+      "markerMovementMs": [
+        49.4,
+        82.7,
+        132.7,
+        166,
+        216
+      ],
+      "movementsBeforeLastInput": 4,
+      "navigationMaxRafGapMs": 17.6,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-crayon/10"
+    },
+    {
+      "count": 0,
+      "layout": "light",
+      "transition": "immediate",
+      "fixtureSha256": null,
+      "brush": "round",
+      "gesture": "pinchIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 297.6,
+      "upHandlerMs": 13.6,
+      "upToNavigationMs": 65.8,
+      "inputOffsetsMs": [
+        0,
+        33.2,
+        66.6,
+        99.9,
+        133.1,
+        183.4
+      ],
+      "firstAnchorMs": 16.3,
+      "firstVisibleMs": 15.2,
+      "markerMovementMs": [
+        15.2,
+        48.5,
+        81.9,
+        115.2,
+        148.5,
+        198.5
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.5,
+      "finalCamera": {
+        "scale": 1.6749999523162842,
+        "x": -323.9999694824219,
+        "y": -215.99998474121094
+      },
+      "finalObjectCount": 2,
+      "sample": "ink-0-pinch/11"
+    },
+    {
+      "count": 0,
+      "layout": "light",
+      "transition": "immediate",
+      "fixtureSha256": null,
+      "brush": "round",
+      "gesture": "pinchOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 292.4,
+      "upHandlerMs": 11.5,
+      "upToNavigationMs": 65.8,
+      "inputOffsetsMs": [
+        0,
+        33.2,
+        66.5,
+        100,
+        133.2,
+        183.2
+      ],
+      "firstAnchorMs": 16.3,
+      "firstVisibleMs": 15.2,
+      "markerMovementMs": [
+        15.2,
+        48.5,
+        81.8,
+        115.2,
+        148.5,
+        198.5
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.4,
+      "finalCamera": {
+        "scale": 0.625,
+        "x": 180,
+        "y": 120
+      },
+      "finalObjectCount": 2,
+      "sample": "ink-0-pinch/12"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 289.8,
+      "upHandlerMs": 12.3,
+      "upToNavigationMs": 12.3,
+      "inputOffsetsMs": [
+        0,
+        41.6,
+        79.6,
+        120.8,
+        160.7,
+        199.9
+      ],
+      "firstAnchorMs": 53.2,
+      "firstVisibleMs": 52.5,
+      "markerMovementMs": [
+        52.5,
+        69.1,
+        102.5,
+        152.5,
+        185.8,
+        219.1
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.6,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-round/13"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 436.7,
+      "upHandlerMs": 12.6,
+      "upToNavigationMs": 12.6,
+      "inputOffsetsMs": [
+        0,
+        43.2,
+        81.1,
+        120.6,
+        160.1,
+        200.4
+      ],
+      "firstAnchorMs": 52.8,
+      "firstVisibleMs": 51.9,
+      "markerMovementMs": [
+        51.9,
+        68.5,
+        101.9,
+        151.9,
+        185.2,
+        218.5
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.2,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-round/14"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "round",
+      "gesture": "panX",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 290.2,
+      "upHandlerMs": 13.2,
+      "upToNavigationMs": 13.2,
+      "inputOffsetsMs": [
+        0,
+        40.6,
+        81.2,
+        120.2,
+        161.1,
+        200.7
+      ],
+      "firstAnchorMs": 51.3,
+      "firstVisibleMs": 50.9,
+      "markerMovementMs": [
+        50.9,
+        67.6,
+        100.9,
+        150.9,
+        184.2,
+        217.6
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.4,
+      "finalCamera": {
+        "scale": 1,
+        "x": -120,
+        "y": 0
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-round/15"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "round",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 289.5,
+      "upHandlerMs": 13.8,
+      "upToNavigationMs": 13.8,
+      "inputOffsetsMs": [
+        0,
+        40.8,
+        80.5,
+        120.8,
+        161.4,
+        200.7
+      ],
+      "firstAnchorMs": 51.3,
+      "firstVisibleMs": 50.4,
+      "markerMovementMs": [
+        50.4,
+        67,
+        100.4,
+        150.4,
+        183.7,
+        217
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 16.9,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-round/16"
+    },
+    {
+      "count": 0,
+      "fixtureSha256": null,
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 306,
+      "upHandlerMs": 14.2,
+      "upToNavigationMs": 65.4,
+      "inputOffsetsMs": [
+        0,
+        32.8,
+        83,
+        116.4,
+        150,
+        200
+      ],
+      "firstAnchorMs": 16.7,
+      "firstVisibleMs": 15.6,
+      "markerMovementMs": [
+        15.6,
+        48.9,
+        98.9,
+        132.3,
+        165.6,
+        215.6
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.3,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 2,
+      "layout": "light",
+      "transition": "immediate",
+      "sample": "ink-0-round/17"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "chalk",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 292.4,
+      "upHandlerMs": 6.4,
+      "upToNavigationMs": 6.5,
+      "inputOffsetsMs": [
+        0,
+        40.7,
+        79.8,
+        120.3,
+        160.3,
+        200.7
+      ],
+      "firstAnchorMs": 342.9,
+      "firstVisibleMs": 341.9,
+      "markerMovementMs": [
+        341.9
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 26.5,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-chalk/18"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "chalk",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 322.4,
+      "upHandlerMs": 7.3,
+      "upToNavigationMs": 7.3,
+      "inputOffsetsMs": [
+        0,
+        50,
+        80.1,
+        121.1,
+        160.5,
+        200.9
+      ],
+      "firstAnchorMs": 355.5,
+      "firstVisibleMs": 356.8,
+      "markerMovementMs": [
+        356.8
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 23.9,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-chalk/19"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "chalk",
+      "gesture": "panX",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 300.9,
+      "upHandlerMs": 3.9,
+      "upToNavigationMs": 3.9,
+      "inputOffsetsMs": [
+        0,
+        40.5,
+        80.4,
+        120.9,
+        162,
+        200.1
+      ],
+      "firstAnchorMs": 361.3,
+      "firstVisibleMs": 376.6,
+      "markerMovementMs": [
+        376.6
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 29,
+      "finalCamera": {
+        "scale": 1,
+        "x": -120,
+        "y": 0
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-chalk/20"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "chalk",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 296.7,
+      "upHandlerMs": 5.1,
+      "upToNavigationMs": 5.2,
+      "inputOffsetsMs": [
+        0,
+        41,
+        80.3,
+        121,
+        161.6,
+        201.5
+      ],
+      "firstAnchorMs": 344.2,
+      "firstVisibleMs": 343.7,
+      "markerMovementMs": [
+        343.7
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 25,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-chalk/21"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "chalk",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 292.1,
+      "upHandlerMs": 6.2,
+      "upToNavigationMs": 32.5,
+      "inputOffsetsMs": [
+        0,
+        32.9,
+        66.7,
+        116.8,
+        150.1,
+        199.5
+      ],
+      "firstAnchorMs": 348.5,
+      "firstVisibleMs": 349,
+      "markerMovementMs": [
+        349
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 30.5,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-chalk/22"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "chalk",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 290.3,
+      "upHandlerMs": 4,
+      "upToNavigationMs": 4.1,
+      "inputOffsetsMs": [
+        0,
+        40.5,
+        81.2,
+        120.6,
+        161.6,
+        200
+      ],
+      "firstAnchorMs": 357.6,
+      "firstVisibleMs": 360.8,
+      "markerMovementMs": [
+        360.8
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 23.2,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-chalk/23"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "chalk",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 297.2,
+      "upHandlerMs": 7.3,
+      "upToNavigationMs": 7.3,
+      "inputOffsetsMs": [
+        0,
+        40.7,
+        80.4,
+        121.7,
+        161.1,
+        200.5
+      ],
+      "firstAnchorMs": 355.6,
+      "firstVisibleMs": 356.7,
+      "markerMovementMs": [
+        356.7
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 24,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-chalk/24"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "crayon",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.5,
+      "upHandlerMs": 5.5,
+      "upToNavigationMs": 5.5,
+      "inputOffsetsMs": [
+        0,
+        40.2,
+        80.8,
+        120.5,
+        161.3,
+        200
+      ],
+      "firstAnchorMs": 342.5,
+      "firstVisibleMs": 342.4,
+      "markerMovementMs": [
+        342.4
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 24.2,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-crayon/25"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "crayon",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 292.5,
+      "upHandlerMs": 7.5,
+      "upToNavigationMs": 7.5,
+      "inputOffsetsMs": [
+        0,
+        44.9,
+        80.4,
+        121.6,
+        161.2,
+        200.3
+      ],
+      "firstAnchorMs": 340.6,
+      "firstVisibleMs": 339.4,
+      "markerMovementMs": [
+        339.4
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 22.8,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-crayon/26"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.4,
+      "upHandlerMs": 3.8,
+      "upToNavigationMs": 3.8,
+      "inputOffsetsMs": [
+        0,
+        40.4,
+        80.6,
+        121.4,
+        161.2,
+        200.9
+      ],
+      "firstAnchorMs": 338.4,
+      "firstVisibleMs": 344.4,
+      "markerMovementMs": [
+        344.4
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 26.5,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-round/27"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 300,
+      "upHandlerMs": 5.4,
+      "upToNavigationMs": 5.5,
+      "inputOffsetsMs": [
+        0,
+        39.8,
+        79.6,
+        121.3,
+        160.2,
+        200.6
+      ],
+      "firstAnchorMs": 343,
+      "firstVisibleMs": 341.9,
+      "markerMovementMs": [
+        341.9
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 17.4,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-round/28"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 298.1,
+      "upHandlerMs": 5.9,
+      "upToNavigationMs": 32,
+      "inputOffsetsMs": [
+        0,
+        33.2,
+        66.5,
+        116.6,
+        149.8,
+        199.8
+      ],
+      "firstAnchorMs": 349.3,
+      "firstVisibleMs": 365.5,
+      "markerMovementMs": [
+        365.5
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 27.3,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-round/29"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 295.7,
+      "upHandlerMs": 5.1,
+      "upToNavigationMs": 32.1,
+      "inputOffsetsMs": [
+        0,
+        33.3,
+        66.6,
+        116.7,
+        150,
+        200
+      ],
+      "firstAnchorMs": 350.7,
+      "firstVisibleMs": 366.1,
+      "markerMovementMs": [
+        366.1
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 27.2,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-confirm-round/30"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "crayon",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 295.5,
+      "upHandlerMs": 6.2,
+      "upToNavigationMs": 6.2,
+      "inputOffsetsMs": [
+        0,
+        40.6,
+        80.7,
+        120.3,
+        160.8,
+        200.6
+      ],
+      "firstAnchorMs": 341.6,
+      "firstVisibleMs": 341.1,
+      "markerMovementMs": [
+        341.1
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 26.2,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-crayon/31"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "crayon",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 308.4,
+      "upHandlerMs": 8.1,
+      "upToNavigationMs": 8.1,
+      "inputOffsetsMs": [
+        0,
+        40.1,
+        80,
+        121.1,
+        160.5,
+        200.8
+      ],
+      "firstAnchorMs": 352.5,
+      "firstVisibleMs": 356.7,
+      "markerMovementMs": [
+        356.7
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 23.8,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-crayon/32"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "crayon",
+      "gesture": "panX",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 314.3,
+      "upHandlerMs": 3.9,
+      "upToNavigationMs": 3.9,
+      "inputOffsetsMs": [
+        0,
+        40.4,
+        81,
+        120.9,
+        161.1,
+        200.3
+      ],
+      "firstAnchorMs": 337.4,
+      "firstVisibleMs": 344.2,
+      "markerMovementMs": [
+        344.2
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 25.5,
+      "finalCamera": {
+        "scale": 1,
+        "x": -120,
+        "y": 0
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-crayon/33"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "crayon",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 308.7,
+      "upHandlerMs": 6.5,
+      "upToNavigationMs": 6.5,
+      "inputOffsetsMs": [
+        0,
+        40.7,
+        80.9,
+        120.3,
+        160.1,
+        200.9
+      ],
+      "firstAnchorMs": 325.6,
+      "firstVisibleMs": 324.6,
+      "markerMovementMs": [
+        324.6
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 17.1,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-crayon/34"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "crayon",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 299.6,
+      "upHandlerMs": 5.8,
+      "upToNavigationMs": 32.5,
+      "inputOffsetsMs": [
+        0,
+        49.7,
+        82.6,
+        116,
+        149.3,
+        199.6
+      ],
+      "firstAnchorMs": 345.9,
+      "firstVisibleMs": 348.8,
+      "markerMovementMs": [
+        348.8
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 30.2,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-crayon/35"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "pinchIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 299.2,
+      "upHandlerMs": 4.8,
+      "upToNavigationMs": 49.2,
+      "inputOffsetsMs": [
+        0,
+        32.6,
+        82.6,
+        116,
+        149.3,
+        199.4
+      ],
+      "firstAnchorMs": 340.7,
+      "firstVisibleMs": 348.9,
+      "markerMovementMs": [
+        348.9
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 25,
+      "finalCamera": {
+        "scale": 1.6749999523162842,
+        "x": -323.9999694824219,
+        "y": -215.99998474121094
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-pinch/36"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "pinchOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 300.5,
+      "upHandlerMs": 5.7,
+      "upToNavigationMs": 65.8,
+      "inputOffsetsMs": [
+        0,
+        33,
+        66.3,
+        99.7,
+        133.1,
+        183
+      ],
+      "firstAnchorMs": 336.7,
+      "firstVisibleMs": 348.6,
+      "markerMovementMs": [
+        348.6
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 20.5,
+      "finalCamera": {
+        "scale": 0.625,
+        "x": 180,
+        "y": 120
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-pinch/37"
+    },
+    {
+      "count": 1000,
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 298,
+      "upHandlerMs": 6.9,
+      "upToNavigationMs": 6.9,
+      "inputOffsetsMs": [
+        0,
+        40.6,
+        80.6,
+        121.9,
+        160.2,
+        199.9
+      ],
+      "firstAnchorMs": 347.5,
+      "firstVisibleMs": 357.2,
+      "markerMovementMs": [
+        357.2
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 24.7,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "layout": "dense",
+      "transition": "immediate",
+      "sample": "ink-1000-round/38"
+    },
+    {
+      "count": 1000,
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 292.9,
+      "upHandlerMs": 5.8,
+      "upToNavigationMs": 5.8,
+      "inputOffsetsMs": [
+        0,
+        40.2,
+        80.2,
+        120,
+        162.6,
+        199.9
+      ],
+      "firstAnchorMs": 352.2,
+      "firstVisibleMs": 358.5,
+      "markerMovementMs": [
+        358.5
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 22.3,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "layout": "dense",
+      "transition": "immediate",
+      "sample": "ink-1000-round/39"
+    },
+    {
+      "count": 1000,
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "panX",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 296.6,
+      "upHandlerMs": 5.3,
+      "upToNavigationMs": 5.3,
+      "inputOffsetsMs": [
+        0,
+        42.1,
+        80.4,
+        121,
+        163,
+        199.5
+      ],
+      "firstAnchorMs": 351.9,
+      "firstVisibleMs": 359.8,
+      "markerMovementMs": [
+        359.8
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 21.7,
+      "finalCamera": {
+        "scale": 1,
+        "x": -120,
+        "y": 0
+      },
+      "finalObjectCount": 1002,
+      "layout": "dense",
+      "transition": "immediate",
+      "sample": "ink-1000-round/40"
+    },
+    {
+      "count": 1000,
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "panY",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 295.4,
+      "upHandlerMs": 5.4,
+      "upToNavigationMs": 5.4,
+      "inputOffsetsMs": [
+        0,
+        41.1,
+        79.5,
+        121.1,
+        160.9,
+        199.6
+      ],
+      "firstAnchorMs": 343,
+      "firstVisibleMs": 342.2,
+      "markerMovementMs": [
+        342.2
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 22,
+      "finalCamera": {
+        "scale": 1,
+        "x": 0,
+        "y": -120
+      },
+      "finalObjectCount": 1002,
+      "layout": "dense",
+      "transition": "immediate",
+      "sample": "ink-1000-round/41"
+    },
+    {
+      "count": 1000,
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 289.3,
+      "upHandlerMs": 5.8,
+      "upToNavigationMs": 32.1,
+      "inputOffsetsMs": [
+        0,
+        33.4,
+        66.7,
+        116.7,
+        150,
+        200.1
+      ],
+      "firstAnchorMs": 357.9,
+      "firstVisibleMs": 365.8,
+      "markerMovementMs": [
+        365.8
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 21.7,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "layout": "dense",
+      "transition": "immediate",
+      "sample": "ink-1000-round/42"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "settled",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 302.9,
+      "upHandlerMs": 5.1,
+      "upToNavigationMs": 1048.5,
+      "inputOffsetsMs": [
+        0,
+        33.8,
+        83.3,
+        117.2,
+        167.1,
+        200.4
+      ],
+      "firstAnchorMs": 539.8,
+      "firstVisibleMs": 549.3,
+      "markerMovementMs": [
+        549.3
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 22.6,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-settled-drag/43"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "settled",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 303.7,
+      "upHandlerMs": 6.1,
+      "upToNavigationMs": 1011.4,
+      "inputOffsetsMs": [
+        0,
+        40.8,
+        80.1,
+        123.4,
+        160.6,
+        201.4
+      ],
+      "firstAnchorMs": 340.1,
+      "firstVisibleMs": 352.6,
+      "markerMovementMs": [
+        352.6
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 20.2,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-settled-retry/44"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "settled",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 294.9,
+      "upHandlerMs": 5.7,
+      "upToNavigationMs": 978.3,
+      "inputOffsetsMs": [
+        0,
+        42.2,
+        81,
+        124.4,
+        161.2,
+        201.7
+      ],
+      "firstAnchorMs": 341.8,
+      "firstVisibleMs": 352.5,
+      "markerMovementMs": [
+        352.5
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 22.2,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-settled-retry/45"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "settled",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.6,
+      "upHandlerMs": 4.3,
+      "upToNavigationMs": 999.4,
+      "inputOffsetsMs": [
+        0,
+        40.7,
+        81,
+        120.7,
+        161.6,
+        200.8
+      ],
+      "firstAnchorMs": 32,
+      "firstVisibleMs": 31.3,
+      "markerMovementMs": [
+        31.3,
+        64.7,
+        98,
+        148,
+        181.3,
+        231.3
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 17.7,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-settled/46"
+    },
+    {
+      "count": 1000,
+      "layout": "dense",
+      "transition": "settled",
+      "fixtureSha256": "47630a6328988c3e879d831906ff1d20dfcf8552b20515e1284515aeea70ab02",
+      "brush": "round",
+      "gesture": "panX",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 291.3,
+      "upHandlerMs": 5.1,
+      "upToNavigationMs": 987.9,
+      "inputOffsetsMs": [
+        0,
+        40.7,
+        81.1,
+        120.8,
+        159.6,
+        201.1
+      ],
+      "firstAnchorMs": 31.1,
+      "firstVisibleMs": 43.9,
+      "markerMovementMs": [
+        43.9,
+        60.6,
+        110.6,
+        143.9,
+        177.2,
+        227.2
+      ],
+      "movementsBeforeLastInput": 5,
+      "navigationMaxRafGapMs": 20.2,
+      "finalCamera": {
+        "scale": 1,
+        "x": -120,
+        "y": 0
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-1000-settled/47"
+    },
+    {
+      "count": 10000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 300.7,
+      "upHandlerMs": 7.6,
+      "upToNavigationMs": 7.6,
+      "inputOffsetsMs": [
+        0,
+        63.4,
+        94.8,
+        123,
+        167.9,
+        199.8
+      ],
+      "firstAnchorMs": 530.2,
+      "firstVisibleMs": 540.1,
+      "markerMovementMs": [
+        540.1
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 79.8,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 10002,
+      "sample": "ink-10000-round/48"
+    },
+    {
+      "count": 10000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.8,
+      "upHandlerMs": 8,
+      "upToNavigationMs": 8,
+      "inputOffsetsMs": [
+        0,
+        119,
+        198.4,
+        199.3,
+        199.6,
+        199.9
+      ],
+      "firstAnchorMs": 4096.9,
+      "firstVisibleMs": 4105.9,
+      "markerMovementMs": [
+        4105.9
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 3560,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 10002,
+      "sample": "ink-10000-round/49"
+    },
+    {
+      "count": 10000,
+      "layout": "dense",
+      "transition": "immediate",
+      "fixtureSha256": "b885fa814886e911a11ec03fbba32404d32bf8cc8f5d5ed06901bee02e993057",
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.8,
+      "upHandlerMs": 8.7,
+      "upToNavigationMs": 31.4,
+      "inputOffsetsMs": [
+        0,
+        82.7,
+        132.6,
+        166.7,
+        200,
+        233.4
+      ],
+      "firstAnchorMs": 4375,
+      "firstVisibleMs": 4382.3,
+      "markerMovementMs": [
+        4382.3
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 3495.8,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 10002,
+      "sample": "ink-10000-round/50"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "chalk",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 300.6,
+      "upHandlerMs": 4.2,
+      "upToNavigationMs": 4.2,
+      "inputOffsetsMs": [
+        0,
+        52.7,
+        83.1,
+        120.6,
+        164.5,
+        200.9
+      ],
+      "firstAnchorMs": 910.6,
+      "firstVisibleMs": 926.9,
+      "markerMovementMs": [
+        926.9
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 143.2,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-material/51"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "chalk",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 290.3,
+      "upHandlerMs": 3.7,
+      "upToNavigationMs": 3.8,
+      "inputOffsetsMs": [
+        0,
+        55.9,
+        81.6,
+        121.5,
+        160.6,
+        200.1
+      ],
+      "firstAnchorMs": 909.5,
+      "firstVisibleMs": 911.4,
+      "markerMovementMs": [
+        911.4
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 137.4,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-material/52"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "crayon",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 300.6,
+      "upHandlerMs": 3.9,
+      "upToNavigationMs": 3.9,
+      "inputOffsetsMs": [
+        0,
+        53.1,
+        81.3,
+        120.5,
+        160.5,
+        200.7
+      ],
+      "firstAnchorMs": 881.6,
+      "firstVisibleMs": 894,
+      "markerMovementMs": [
+        894
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 175,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-material/53"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "crayon",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 288.4,
+      "upHandlerMs": 3.2,
+      "upToNavigationMs": 3.2,
+      "inputOffsetsMs": [
+        0,
+        53.7,
+        82.1,
+        120.2,
+        160.4,
+        200.3
+      ],
+      "firstAnchorMs": 889.7,
+      "firstVisibleMs": 895.1,
+      "markerMovementMs": [
+        895.1
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 131,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-material/54"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 295.2,
+      "upHandlerMs": 3.2,
+      "upToNavigationMs": 3.2,
+      "inputOffsetsMs": [
+        0,
+        53.7,
+        80.6,
+        121.6,
+        160.5,
+        200.5
+      ],
+      "firstAnchorMs": 364.1,
+      "firstVisibleMs": 377.7,
+      "markerMovementMs": [
+        377.7
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 24.7,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-round/55"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "round",
+      "gesture": "zoomIn",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 304.2,
+      "upHandlerMs": 3.2,
+      "upToNavigationMs": 3.2,
+      "inputOffsetsMs": [
+        0,
+        53.2,
+        81.1,
+        120.1,
+        160.1,
+        200.3
+      ],
+      "firstAnchorMs": 361.5,
+      "firstVisibleMs": 361.3,
+      "markerMovementMs": [
+        361.3
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 23.8,
+      "finalCamera": {
+        "scale": 2.0544333457946777,
+        "x": -506.1280212402344,
+        "y": -337.418701171875
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-round/56"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 303,
+      "upHandlerMs": 3.5,
+      "upToNavigationMs": 3.5,
+      "inputOffsetsMs": [
+        0,
+        53.8,
+        81.1,
+        120.5,
+        160.8,
+        199.8
+      ],
+      "firstAnchorMs": 886,
+      "firstVisibleMs": 894.3,
+      "markerMovementMs": [
+        894.3
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 128.3,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-round/57"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 296.2,
+      "upHandlerMs": 4.7,
+      "upToNavigationMs": 4.7,
+      "inputOffsetsMs": [
+        0,
+        53.5,
+        80.4,
+        121.6,
+        164,
+        200.3
+      ],
+      "firstAnchorMs": 877.3,
+      "firstVisibleMs": 892.8,
+      "markerMovementMs": [
+        892.8
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 171.9,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-round/58"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 297.3,
+      "upHandlerMs": 4.7,
+      "upToNavigationMs": 32,
+      "inputOffsetsMs": [
+        0,
+        50.1,
+        66.7,
+        116.7,
+        150,
+        200
+      ],
+      "firstAnchorMs": 527.6,
+      "firstVisibleMs": 532.2,
+      "markerMovementMs": [
+        532.2
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 131,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-round/59"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "round",
+      "gesture": "drag",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 301.8,
+      "upHandlerMs": 3.9,
+      "upToNavigationMs": 32,
+      "inputOffsetsMs": [
+        0,
+        50.1,
+        66.6,
+        116.7,
+        150.1,
+        200
+      ],
+      "firstAnchorMs": 506.6,
+      "firstVisibleMs": 515.6,
+      "markerMovementMs": [
+        515.6
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 136.3,
+      "finalCamera": {
+        "scale": 1,
+        "x": 96,
+        "y": 54
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-round/60"
+    },
+    {
+      "count": 1000,
+      "layout": "mixed",
+      "transition": "settled",
+      "fixtureSha256": "e39e4d438571e186431d870eb3545d3402f2140fcd8d1b3c5906c532bfe6796c",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 290.9,
+      "upHandlerMs": 3.3,
+      "upToNavigationMs": 568.3,
+      "inputOffsetsMs": [
+        0,
+        40.8,
+        82.3,
+        120.8,
+        160.4,
+        200.1
+      ],
+      "firstAnchorMs": 889.1,
+      "firstVisibleMs": 896,
+      "markerMovementMs": [
+        896
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 176.1,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 1002,
+      "sample": "ink-mixed-final-1000-settled/61"
+    },
+    {
+      "count": 10000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "fc74052a25f583862b7e5278cf6c898ca53808d73d3e1e212c564a3c62ddd0d2",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 309.5,
+      "upHandlerMs": 6,
+      "upToNavigationMs": 6,
+      "inputOffsetsMs": [
+        0,
+        265,
+        275.3,
+        275.7,
+        275.8,
+        276.1
+      ],
+      "firstAnchorMs": 1214.9,
+      "firstVisibleMs": 1225.1,
+      "markerMovementMs": [
+        1225.1
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 238.9,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 10002,
+      "sample": "ink-mixed-final-10000-confirm/62"
+    },
+    {
+      "count": 10000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "fc74052a25f583862b7e5278cf6c898ca53808d73d3e1e212c564a3c62ddd0d2",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 309.1,
+      "upHandlerMs": 5.4,
+      "upToNavigationMs": 5.4,
+      "inputOffsetsMs": [
+        0,
+        283.4,
+        298.7,
+        299.1,
+        299.5,
+        299.9
+      ],
+      "firstAnchorMs": 1432.2,
+      "firstVisibleMs": 1442.2,
+      "markerMovementMs": [
+        1442.2
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 256.4,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 10002,
+      "sample": "ink-mixed-final-10000-confirm/63"
+    },
+    {
+      "count": 10000,
+      "layout": "mixed",
+      "transition": "immediate",
+      "fixtureSha256": "fc74052a25f583862b7e5278cf6c898ca53808d73d3e1e212c564a3c62ddd0d2",
+      "brush": "round",
+      "gesture": "zoomOut",
+      "dpr": 2,
+      "settle": 1200,
+      "penMoves": 18,
+      "penDurationMs": 302.4,
+      "upHandlerMs": 5.3,
+      "upToNavigationMs": 5.3,
+      "inputOffsetsMs": [
+        0,
+        269.2,
+        284.7,
+        285.1,
+        285.5,
+        285.8
+      ],
+      "firstAnchorMs": 2230.9,
+      "firstVisibleMs": 2242.8,
+      "markerMovementMs": [
+        2242.8
+      ],
+      "movementsBeforeLastInput": 0,
+      "navigationMaxRafGapMs": 242.4,
+      "finalCamera": {
+        "scale": 0.48675230145454407,
+        "x": 246.35890197753906,
+        "y": 164.2392578125
+      },
+      "finalObjectCount": 10002,
+      "sample": "ink-mixed-final-10000-round/64"
+    }
+  ]
+}

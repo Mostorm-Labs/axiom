@@ -11,7 +11,7 @@ void require(bool ok, const char* message) {
 }
 // A second finger can claim the viewport before a newly sealed brush has had
 // its first canonical frame. Keep that frame eligible until the camera moves.
-void stationaryPinchAfterBrush() {
+void brushNavigationHandoff(bool wheelAfterUp = false) {
     runtime::RuntimeCompositionCore core;
     require(core.openDocument(semantic::DocumentId{foundation::ObjectId::fromUint64(42)}) &&
                 core.bindSurface(256, 128) && core.registerSource(7) &&
@@ -39,6 +39,8 @@ void stationaryPinchAfterBrush() {
             "qualify initial empty canvas");
     if (core.cpuPendingFacts().capability)
         require(core.bindCpuPendingExecutor(1), "enable ordered Brush commits");
+    else if (wheelAfterUp)
+        return;
     std::uint64_t sequence = 0;
     const auto pointer =
         [&](unsigned id, input::PointerTool tool, input::PointerPhase phase, float x, float y) {
@@ -58,6 +60,17 @@ void stationaryPinchAfterBrush() {
     pointer(1, Tool::kPen, Phase::kDown, 40, 60);
     pointer(1, Tool::kPen, Phase::kMove, 55, 60);
     pointer(1, Tool::kPen, Phase::kUp, 70, 60);
+    if (wheelAfterUp) {
+        require(core.applyViewportNavigation({interaction::ViewportNavigationKind::kBrowserGesture,
+                                             0, 0, 128, 64, .89F}), "wheel after brush");
+        require(core.serviceFrameOpportunity(false, frame) && frame.navigationPresented &&
+                    frame.previewWork && !frame.canonicalWork && core.semanticObjectCount() == 0,
+                "a ready zoom preview must get one frame before the brush commit");
+        require(core.finishFrameOpportunity({frame.previewWork, true}), "show the brush on the zoom preview");
+        require(core.serviceFrameOpportunity(false, frame) && core.semanticObjectCount() == 1,
+                "zoom preview deferred the brush more than one frame");
+        return;
+    }
     pointer(2, Tool::kFinger, Phase::kDown, 80, 40);
     pointer(3, Tool::kFinger, Phase::kDown, 160, 40);
     pointer(2, Tool::kFinger, Phase::kMove, 80, 40);
@@ -90,5 +103,6 @@ void stationaryPinchAfterBrush() {
 }
 } // namespace
 int main() {
-    stationaryPinchAfterBrush();
+    brushNavigationHandoff();
+    brushNavigationHandoff(true);
 }

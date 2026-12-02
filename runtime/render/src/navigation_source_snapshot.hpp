@@ -18,8 +18,8 @@ struct NavigationSourceSnapshot final {
     static std::shared_ptr<const NavigationSourceSnapshot> capture(
         std::span<const ReferenceTraversalEntry> entries,const RenderCacheOptions& limits,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,
-        const std::shared_ptr<SourceRetentionPool>& pool){
-        if(!budget||!pool||entries.size()>limits.maxEntries)return {};
+        const std::shared_ptr<SourceRetentionPool>& pool,std::size_t maxEntries=0){
+        if (!budget || !pool || entries.size() > (maxEntries ? maxEntries : limits.maxEntries)) return {};
         const auto cap=std::min(limits.maxBytes,limits.maxEntryBytes);
         std::size_t bytes=sizeof(NavigationSourceSnapshot)+128;
         const auto add=[&](std::size_t n){if(bytes>cap||n>cap-bytes)return false;bytes+=n;return true;};
@@ -33,7 +33,9 @@ struct NavigationSourceSnapshot final {
         auto result=std::make_shared<NavigationSourceSnapshot>();result->metadata=std::move(lease);
         result->payloads.reserve(entries.size()*4);
         for(const auto& e:entries){auto held=pool->get(e,budget,true);if(!held)return {};
-            for(auto& p:*held)if(std::find(result->payloads.begin(),result->payloads.end(),p)==result->payloads.end())result->payloads.push_back(std::move(p));}
+            // The handles share the same admitted payload. Keeping each
+            // already-budgeted handle avoids a quadratic deduplication scan.
+            result->payloads.insert(result->payloads.end(),held->begin(),held->end());}
         result->entries.assign(entries.begin(),entries.end());return result;
     }
 };

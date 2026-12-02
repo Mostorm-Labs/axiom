@@ -25,5 +25,12 @@ struct MaskPixelDifference final {
 // affine images of mask control hulls. Any failed/bounded proof invalidates.
 MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,
                                        std::span<const ReferenceTraversalEntry> after) noexcept;
+// Both lists describe the same queried world region. Reuse is bounded to
+// proven mask edits or one root-level contour stroke added above the old
+// ordered sources, with any localized shape label changes.
+inline constexpr std::size_t kMaxAppendWitnessEntries = 2048;
+std::optional<NavigationRegions> navigationPixelDamage(std::span<const ReferenceTraversalEntry> before,
+                                                       std::span<const ReferenceTraversalEntry> after,
+                                                       bool canonicalPlane = false) noexcept;
 std::optional<foundation::WorldRect> maskSamplingDamage(foundation::WorldRect,double density,foundation::WorldRect rasterWorld={}) noexcept;
 }

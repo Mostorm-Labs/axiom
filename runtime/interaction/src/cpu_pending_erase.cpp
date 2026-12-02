@@ -215,7 +215,12 @@ void CanvasEditingRuntime::serviceCpuActivePrefixes(std::chrono::steady_clock::t
  }catch(...){state.error="ACTIVE_PREFIX_PREPARATION_FAILED";}
 }
 void CanvasEditingRuntime::serviceCpuPendingErases()noexcept{
- if(cpuPending_&&cpuPending_->enabled)skiaRenderer_.beginCpuPendingOpportunity();
+ if(cpuPending_&&cpuPending_->enabled){
+  // Share the preparation slice with actual deferred work. With an idle
+  // queue, rendering measures its own slice after frame setup.
+  skiaRenderer_.beginCpuPendingOpportunity(pendingRegionSelection_.has_value() ||
+      cpuPending_->head() || cpuPending_->requestOwner());
+ }
  const auto began=std::chrono::steady_clock::now();
  struct OwnerTurn {std::shared_ptr<CpuPendingEraseState> state;std::chrono::steady_clock::time_point began;
  ~OwnerTurn(){if(state)state->maxOwnerNs=std::max(state->maxOwnerNs,std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-began).count()));}} turn{cpuPending_,began};

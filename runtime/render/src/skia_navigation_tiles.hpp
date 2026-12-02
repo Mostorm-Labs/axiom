@@ -132,11 +132,12 @@ class SkiaNavigationTiles final {
         void observe(double us){last=us;ewma=known?.75*ewma+.25*us:us;known=true;}
         double reserve()const{return known?std::max(last,ewma):0;}
     };
-    enum class Checkpoint:unsigned {Query,Setup,Compact,CompactFinish,Mask,Other,Publish,Count};
+    enum class Checkpoint:unsigned {Query,Setup,Compact,CompactFinish,Mask,Other,Publish,ParentProbe,Count};
     std::array<CostEstimate,2> legacyCompactCosts_{};
     struct CostRefresh {std::uint64_t deferredTick=0,probeTick=0;unsigned deferrals=0;};
     std::array<CostRefresh,2> legacyRefresh_{};
-    std::array<CostEstimate,unsigned(Checkpoint::Count)> checkpointCosts_{};
+    using CheckpointCosts = std::array<CostEstimate, unsigned(Checkpoint::Count)>;
+    CheckpointCosts checkpointCosts_{}, idleCheckpointCosts_{};
     // Target dimensions/basis are reset together. Comparable displays are
     // additionally separated by logarithmic batch count; a publication cannot
     // poison a cheap source checkpoint or a different display batch class.

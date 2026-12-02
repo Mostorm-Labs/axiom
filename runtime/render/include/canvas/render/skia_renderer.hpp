@@ -120,7 +120,7 @@ class SkiaRenderer final {
         const semantic::EraseMaskGeometry&) const noexcept;
     [[nodiscard]] std::vector<std::uint8_t> encodeCpuPendingRequest(
         const semantic::EraseMaskGeometry&,const std::array<std::uint64_t,8>&)const;
-    void beginCpuPendingOpportunity()noexcept;
+    void beginCpuPendingOpportunity(bool hasPendingWork = true) noexcept;
     void setCpuPendingPreparation(bool value)noexcept;
     std::optional<resources::ResourceLease> reserveCpuPendingMetadata(std::size_t)noexcept;
     using CpuPathPin=std::shared_ptr<const void>;
@@ -232,7 +232,11 @@ class SkiaRenderer final {
     bool cpuPendingPreparation_=false;
     struct CpuPathHandoff {std::vector<CpuPathPin> pins;resources::ResourceLease metadata;};
     std::map<std::uint64_t,CpuPathHandoff> cpuPathHandoffs_;
-    std::optional<std::chrono::steady_clock::time_point> cpuPendingOpportunity_;
+    struct CpuPendingOpportunity {
+        std::chrono::steady_clock::time_point start;
+        bool sharesCanonicalBudget;
+    };
+    std::optional<CpuPendingOpportunity> cpuPendingOpportunity_;
 };
 
 } // namespace canvas::render

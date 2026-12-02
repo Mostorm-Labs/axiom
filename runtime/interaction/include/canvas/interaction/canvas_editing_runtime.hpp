@@ -624,6 +624,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   // Shared owner frame opportunity; true holds exact work until navigation settles.
   void serviceResourceRetirements(render::ResourceServiceMode mode=render::ResourceServiceMode::kOwnerOpportunity)noexcept;
   [[nodiscard]] bool resourceRetirementPending() const noexcept;
+  bool presentNavigationBeforeBrushCommit(std::chrono::steady_clock::time_point now) noexcept;
   bool serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented,
                                       bool prepareRestoredView = false) noexcept;
   bool serviceConnectorRouting() noexcept;
@@ -1006,6 +1007,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool navigationActive_=false, navigationExactPreparation_=false;
   bool navigationRequested_=false;
   unsigned restoredNavigationOpportunities_ = 0;
+  bool restoredNearNavigationReady_ = false;
   std::shared_ptr<const render::FramePlan> exactDemand_;
   const render::SkiaSurfaceProvider* exactDemandProvider_=nullptr;
   semantic::DocumentId exactDemandDocument_{};
@@ -1047,6 +1049,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] DisplayRecord* findDisplay(std::uint64_t,DisplayKind) noexcept;
   void cancelDisplay(std::uint64_t,DisplayKind) noexcept;
   void sealDisplay(DisplayRecord&,const semantic::CanonicalCommitRecord&,foundation::ObjectId = {}) noexcept;
+  bool brushPreviewAwaitingHandoff() const noexcept;
+  void recordSubmittedViewport(const render::WorldToViewAffine&) noexcept;
   void freezeDisplayRoster(const render::FramePlan&) noexcept;
   void coverBrushDisplays(const render::FramePlan&) noexcept;
   void cancelDisplayDemands() noexcept;

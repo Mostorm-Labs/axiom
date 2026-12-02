@@ -3818,12 +3818,35 @@ bool CanvasEditingRuntime::presentBrushPreview() noexcept {
       previewController_->renderIfDirty(previewController_->presentationStyle());
 }
 
+bool CanvasEditingRuntime::brushPreviewAwaitingHandoff() const noexcept {
+  if (!platformPresentationDeferred_ || !brushSessions_.empty()) return false;
+  return !pendingCanonicalIdentities_.empty() ||
+      (cpuPending_ && std::any_of(cpuPending_->slots.begin(), cpuPending_->slots.end(), [](const auto& intent) {
+        return intent && intent->serial && intent->kind == CpuPendingEraseState::Kind::Brush;
+      }));
+}
+
+void CanvasEditingRuntime::recordSubmittedViewport(const render::WorldToViewAffine& viewport) noexcept {
+  if (submittedViewport_ != viewport && previewActive() && brushPreviewAwaitingHandoff()) {
+    ++previewDisplayRevision_;
+    previewDisplayDirty_ = true;
+  }
+  submittedViewport_ = viewport;
+}
+
 bool CanvasEditingRuntime::capturePreviewPresentation(
     PreviewPresentationCapture& capture) noexcept {
   std::lock_guard lock(previewStateMutex_);
   if (previewController_ == nullptr || !previewController_->active() ||
       (!previewController_->state().dirty&&!previewDisplayDirty_)) return false;
   capture.geometry = previewController_->geometry();
+  // During handoff the brush is composited with the canvas already in view.
+  // A request can advance the camera before its new pixels pass coverage.
+  if (submittedViewport_ && brushPreviewAwaitingHandoff()) {
+    const auto& view = *submittedViewport_;
+    if (view.a > 0 && view.a == view.d && view.b == 0 && view.c == 0)
+      capture.geometry.viewport = {float(view.a), float(view.tx), float(view.ty)};
+  }
   capture.displayRevision=previewDisplayRevision_;
   for(const auto& r:displayRecords_)if(r.serial&&r.sealed&&r.covered&&r.kind==DisplayKind::kBrush){
     std::erase_if(capture.geometry.contours,[&](const auto& c){return c.session==r.session;});
@@ -4485,6 +4508,7 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
     // A restored board often starts at a tightly framed view. Use a finite
     // number of idle opportunities to prepare its first wider viewport.
     restoredNavigationOpportunities_ = semanticObjects_.size() != 0 ? 48U : 0U;
+    restoredNearNavigationReady_ = false;
     canonicalPresentationDirty_ = true;
     return SnapshotRestoreOutcome::kRestored;
   } catch (...) { return SnapshotRestoreOutcome::kSceneFailed; }
@@ -4906,7 +4930,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   }
   auto camera=viewportController_->state();
   if (prepareRestoredView) {
-    constexpr float prewarmScale = .35F;
+    // Cover the near zoom-out demand before spending idle time farther out.
+    const float prewarmScale = restoredNearNavigationReady_ ? .35F : .65F;
     camera.scale *= prewarmScale;
     camera.translationX = camera.translationX * prewarmScale + surface_.logicalWidth * .5F * (1 - prewarmScale);
     camera.translationY = camera.translationY * prewarmScale + surface_.logicalHeight * .5F * (1 - prewarmScale);
@@ -4990,13 +5015,20 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
       {camera.scale,camera.translationX,camera.translationY},compositionFrame,query,idlePrewarm,
       selectionOverlay(),backgroundOnly,&composition.value(),prepareRestoredView);
   if (prepareRestoredView) {
-    if (result.code != render::BackendSubmissionCode::kAccepted || skiaRenderer_.navigationWork().coverageComplete)
+    if (result.code != render::BackendSubmissionCode::kAccepted) {
       restoredNavigationOpportunities_ = 0;
+    } else if (skiaRenderer_.navigationWork().coverageComplete) {
+      if (restoredNearNavigationReady_) restoredNavigationOpportunities_ = 0;
+      restoredNearNavigationReady_ = true;
+    }
     return restoredNavigationOpportunities_ != 0;
   }
-  if (provider.presentCount() != presentsBefore)
-    submittedViewport_ = render::WorldToViewAffine{camera.scale, 0, 0, camera.scale,
-        camera.translationX, camera.translationY};
+  if (provider.presentCount() != presentsBefore) {
+    recordSubmittedViewport({camera.scale, 0, 0, camera.scale,
+                             camera.translationX, camera.translationY});
+    if (result.code == render::BackendSubmissionCode::kAccepted && skiaRenderer_.navigationWork().coverageComplete)
+      coverBrushDisplays(composition.value());
+  }
   AXIOM_IF_EVENT("nc_render role=navigation semantic=%llu scene=%llu camera=%llu code=%u presented=%u pending=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),unsigned(result.code),unsigned(skiaRenderer_.navigationWork().presented),unsigned(skiaRenderer_.navigationWork().pending),result.message.c_str());
   if(result.code!=render::BackendSubmissionCode::kAccepted){navigationActive_=false;return false;}
   const auto work = skiaRenderer_.navigationWork();
@@ -5514,7 +5546,12 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
                        static_cast<unsigned long long>(activeSurfaceProvider()->generation()));
     return false;
   }
-  submittedViewport_ = plan->referenceDrawList.worldToView;
+  recordSubmittedViewport(plan->referenceDrawList.worldToView);
+  // The Web compositor sees both layers from this owner turn. Suppress the
+  // local overlay once the accepted replacement includes the brush. Session
+  // retirement still requires platform-qualified presentation feedback.
+  if (activeSurfaceProvider()->describe().backend == render::RenderTargetBackend::kWebGL2)
+    coverBrushDisplays(*plan);
   exactDemand_.reset();
   // Publish the replacement identity only after the provider accepts it. A
   // busy backbuffer must not invalidate feedback for the last submitted
@@ -5980,7 +6017,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
       *target, plan.value(), selectionOverlay(),
       eraseDisplayIdentity());
   if (drawsToCanvas && target->presentCount() != presentsBefore)
-    submittedViewport_ = plan.value().referenceDrawList.worldToView;
+    recordSubmittedViewport(plan.value().referenceDrawList.worldToView);
   AXIOM_FRAME_TIMING_END(transientRenderTiming);
   AXIOM_IF_EVENT("nc_render role=transient semantic=%llu scene=%llu camera=%llu frame=%llu code=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),(unsigned long long)frame.frameId.value(),unsigned(rendered.code),rendered.message.c_str());
   if (rendered.code != render::BackendSubmissionCode::kAccepted) return false;

@@ -29,6 +29,7 @@ struct CpuPendingEraseState final {
   PendingSceneStampPreparation sceneStamp;
   // The brush envelope is sealed at Up. Only its ID may change at dequeue.
   std::optional<semantic::Operation> brush;
+  bool navigationOffered = false;
   // Keep a short verified packet within the slot's existing grant. Long
   // strokes re-encode at publication without pinning budget behind an erase.
   std::array<std::uint8_t, 1024> brushWire;

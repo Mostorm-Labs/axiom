@@ -1,4 +1,6 @@
 #include "navigation_pixel_validity.hpp"
+#include "render_source_identity.hpp"
+#include "canvas/text/text_layout.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -15,19 +17,34 @@ bool whole(const ReferenceTraversalEntry& e){
     if(const auto* c=std::get_if<BrushStrokeReferenceCommand>(&e.command))return c->content.get().stroke.snapshot.material_mode==1;
     return false;
 }
-bool bodyEqual(const ReferenceTraversalEntry& a,const ReferenceTraversalEntry& b){
+bool sameSource(const ReferenceTraversalEntry& a,const ReferenceTraversalEntry& b,bool canonicalPlane=false){
     const auto& x=a.record;const auto& y=b.record;
     if(std::tie(x.objectId,x.kind,x.kindVersion,x.placement,x.transform,x.properties,x.content,x.derivedGeometry,
-        x.geometryBounds,x.visualBounds,x.worldBounds,x.referenceGeometryDigest,x.directDependencies,x.geometryChunks,x.textLayout,x.hierarchyOrder)!=
+        x.geometryBounds,x.visualBounds,x.worldBounds,x.referenceGeometryDigest,x.directDependencies,x.geometryChunks,x.hierarchyOrder)!=
        std::tie(y.objectId,y.kind,y.kindVersion,y.placement,y.transform,y.properties,y.content,y.derivedGeometry,
-        y.geometryBounds,y.visualBounds,y.worldBounds,y.referenceGeometryDigest,y.directDependencies,y.geometryChunks,y.textLayout,y.hierarchyOrder)||
-       a.contributesPixels!=b.contributesPixels||a.command!=b.command||
+        y.geometryBounds,y.visualBounds,y.worldBounds,y.referenceGeometryDigest,y.directDependencies,y.geometryChunks,y.hierarchyOrder)||
+       a.contributesPixels!=b.contributesPixels||
        a.presentationOpacity!=b.presentationOpacity||a.presentationEraseActive||b.presentationEraseActive||
        !a.presentationEraseMasks.empty()||!b.presentationEraseMasks.empty())return false;
-    // Only these consumers always draw the complete immutable geometry. Other
-    // chunk hints are part of their pixel identity and cannot be discarded.
-    return (whole(a)&&whole(b))||std::tie(a.geometryChunkIndices,a.geometryChunked,a.navigationChunkSpan)==
-        std::tie(b.geometryChunkIndices,b.geometryChunked,b.navigationChunkSpan);
+    // The compact span is consumed only when rasterizing a world tile.
+    // Canonical drawing can still use its own geometry chunk selection.
+    return (whole(a)&&whole(b))||
+        (a.geometryChunked==b.geometryChunked && a.geometryChunkIndices==b.geometryChunkIndices &&
+         (canonicalPlane || a.navigationChunkSpan==b.navigationChunkSpan));
+}
+bool bodyEqual(const ReferenceTraversalEntry& a, const ReferenceTraversalEntry& b) {
+    return sameSource(a,b) && samePaintLayout(a.record.textLayout,b.record.textLayout) &&
+           samePaintCommand(a.command,b.command);
+}
+bool clippedShapeLabelChange(const ReferenceTraversalEntry& before, const ReferenceTraversalEntry& after) {
+    const auto* a = std::get_if<ShapeReferenceCommand>(&before.command);
+    const auto* b = std::get_if<ShapeReferenceCommand>(&after.command);
+    const auto hasExpandButton = [](const ShapeReferenceCommand& command) {
+        return command.showExpandButton && command.labelLayout && command.labelLayout->overflow;
+    };
+    // Shape labels are clipped to the shape body. The expand affordance is
+    // drawn outside that clip and cannot use this footprint.
+    return a && b && a->content == b->content && !hasExpandButton(*a) && !hasExpandButton(*b);
 }
 struct Hull {
     double left=std::numeric_limits<double>::infinity(),top=left;
@@ -137,6 +154,38 @@ MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry>
             if(!addBounds(result.damage,now,b.record.transform))return {};
     }
     return result;
+}
+std::optional<NavigationRegions> navigationPixelDamage(std::span<const ReferenceTraversalEntry> before,
+                                                       std::span<const ReferenceTraversalEntry> after,
+                                                       bool canonicalPlane) noexcept {
+    NavigationRegions damage;
+    if (before.size() == after.size()) {
+        const auto masks = maskPixelDifference(before, after);
+        if (!masks.compatible) return {};
+        if (masks.damage) damage.reset(*masks.damage);
+        return damage;
+    }
+    if (after.size() != before.size() + 1 || after.size() > kMaxAppendWitnessEntries) return {};
+    const auto& entry = after.back();
+    const auto& record = entry.record;
+    const auto* compact = std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+    if (!compact || compact->content.get().stroke.config.algorithmVersion != 4 ||
+        record.placement.parent_id || !record.directDependencies.empty() ||
+        !record.eraseMasks.empty() || !entry.contributesPixels || entry.presentationEraseActive ||
+        !entry.presentationEraseMasks.empty() || entry.presentationOpacity != 1 ||
+        !record.worldBounds.isFiniteAndOrdered()) return {};
+    damage.reset(record.worldBounds);
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const auto& prior = before[i];
+        const auto& current = after[i];
+        if (prior.record.objectId == record.objectId || !sameSource(prior, current, canonicalPlane) ||
+            prior.record.eraseMasks != current.record.eraseMasks) return {};
+        if (samePaintLayout(prior.record.textLayout, current.record.textLayout) &&
+            samePaintCommand(prior.command, current.command)) continue;
+        if (!clippedShapeLabelChange(prior, current) || !current.record.worldBounds.isFiniteAndOrdered() ||
+            !damage.add(current.record.worldBounds)) return {};
+    }
+    return damage;
 }
 std::optional<Rect> maskSamplingDamage(Rect r,double density,Rect rasterWorld) noexcept {
     if(!r.isFiniteAndOrdered()||!std::isfinite(density)||density<=0)return {};

@@ -1,4 +1,5 @@
 #include "canvas/render/render_group_manager.hpp"
+#include "render_source_identity.hpp"
 #include "canvas/text/text_layout.hpp"
 #include <unordered_set>
 #include <cmath>
@@ -6,8 +7,8 @@
 #include <type_traits>
 
 namespace canvas::render {
-namespace {
-bool sameLayout(const std::shared_ptr<const text::TextLayoutSnapshot>& before,
+namespace internal {
+bool samePaintLayout(const std::shared_ptr<const text::TextLayoutSnapshot>& before,
     const std::shared_ptr<const text::TextLayoutSnapshot>& after) {
     if(before==after)return true;
     if(!before||!after||before->digest.empty()||after->digest.empty())return false;
@@ -28,27 +29,29 @@ bool sameLayout(const std::shared_ptr<const text::TextLayoutSnapshot>& before,
            std::tie(y.resourceId,y.generation,y.sha256,y.collectionIndex,y.weight,y.italic,y.syntheticStyle))return false;
     }
     for(std::size_t i=0;i<a.tableCells.size();++i)
-        if(!sameLayout(a.tableCells[i],b.tableCells[i]))return false;
+        if(!samePaintLayout(a.tableCells[i],b.tableCells[i]))return false;
     return true;
 }
-bool sameCommand(const ReferenceCommand& before,const ReferenceCommand& after) {
+bool samePaintCommand(const ReferenceCommand& before,const ReferenceCommand& after) {
     if(before.index()!=after.index())return false;
     return std::visit([&](const auto& a){
         using Command=std::remove_cvref_t<decltype(a)>;
         const auto& b=std::get<Command>(after);
         if constexpr(std::is_same_v<Command,ShapeReferenceCommand>||
                      std::is_same_v<Command,StickyReferenceCommand>)
-            return a.content==b.content&&a.showExpandButton==b.showExpandButton&&sameLayout(a.labelLayout,b.labelLayout);
+            return a.content==b.content&&a.showExpandButton==b.showExpandButton&&samePaintLayout(a.labelLayout,b.labelLayout);
         else if constexpr(std::is_same_v<Command,RichTextReferenceCommand>)
             return a.content==b.content&&a.showExpandButton==b.showExpandButton&&
-                a.suppressBorder==b.suppressBorder&&sameLayout(a.layout,b.layout);
+                a.suppressBorder==b.suppressBorder&&samePaintLayout(a.layout,b.layout);
         else if constexpr(std::is_same_v<Command,TableReferenceCommand>)
-            return a.content==b.content&&a.activeCell==b.activeCell&&sameLayout(a.layout,b.layout);
+            return a.content==b.content&&a.activeCell==b.activeCell&&samePaintLayout(a.layout,b.layout);
         else if constexpr(std::is_same_v<Command,SectionReferenceCommand>)
-            return a.content==b.content&&sameLayout(a.titleLayout,b.titleLayout);
+            return a.content==b.content&&samePaintLayout(a.titleLayout,b.titleLayout);
         else return a==b;
     },before);
 }
+} // namespace internal
+namespace {
 bool addEraseDamage(RenderGroupManager::EraseDamage& damage,
     const semantic::EraseCubicSegment& segment,const semantic::Transform2D& transform) {
     const auto& a=segment.p0.position;const auto& b=segment.p1.position;
@@ -108,7 +111,8 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         }else{
             auto& old=found->second;const auto& a=old.source.record;const auto& b=source.record;
             const RenderGroupChange change{
-                a.kind!=b.kind||a.kindVersion!=b.kindVersion||a.content!=b.content||!sameCommand(old.source.command,source.command)||!sameLayout(a.textLayout,b.textLayout),
+                a.kind!=b.kind||a.kindVersion!=b.kindVersion||a.content!=b.content||
+                    !internal::samePaintCommand(old.source.command,source.command)||!internal::samePaintLayout(a.textLayout,b.textLayout),
                 a.transform!=b.transform,clip_!=clip,a.properties!=b.properties||a.eraseMasks!=b.eraseMasks||a.derivedGeometry!=b.derivedGeometry,
                 old.ordinal!=ordinal||a.placement!=b.placement||old.source.contributesPixels!=source.contributesPixels,
                 old.resourceEpoch!=resourceEpoch||a.directDependencies!=b.directDependencies,
