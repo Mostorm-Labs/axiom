@@ -88,6 +88,10 @@ bool supported(const ReferenceTraversalEntry& e){
     // remain eligible after erasing too; rejecting them forced camera motion
     // into repeated synchronous whole-stroke canonical rendering.
     if(std::holds_alternative<CompactStrokeReferenceCommand>(e.command))return true;
+    // The shared isolated-entry renderer also draws vector paths. Keep this
+    // direct checkpoint small like the 32-knot compact stroke work quantum.
+    if (const auto* path = std::get_if<VectorPathReferenceCommand>(&e.command))
+        return path->content.get().geometry.commands.size() <= 32;
     const auto* v=std::get_if<BrushStrokeReferenceCommand>(&e.command);
     if(v&&v->content.get().stroke.snapshot.material_mode==1)return identity;
     return std::holds_alternative<ShapeReferenceCommand>(e.command) ||
@@ -132,6 +136,33 @@ void drawNavigationEntry(SkCanvas& canvas,const ReferenceTraversalEntry& entry,
     canvas.restore();
 }
 }
+void SkiaNavigationTiles::retainTilesOutsideErase(std::uint64_t beforeScene, std::uint64_t afterScene,
+                                                 const foundation::WorldRect& bounds) noexcept {
+    for (auto& [key, tile] : tiles_) {
+        if (tile.backgroundOnly || tile.checkedScene != beforeScene) continue;
+        const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
+        if (damage && std::none_of(tile.valid.areas.begin(), tile.valid.areas.begin()+tile.valid.count,
+                                  [&](const auto& area){ return area.intersects(*damage); }))
+            tile.checkedScene = afterScene;
+    }
+}
+
+void SkiaNavigationTiles::retainTilesOutsideInk(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+                                               std::uint64_t afterScene, const foundation::WorldRect& bounds) noexcept {
+    if (!last_ || last_->sceneGeneration.value() != beforeSemantic || scene_ != beforeScene) return;
+    for (auto& [key, tile] : tiles_) {
+        if (tile.checkedScene != beforeScene || !tile.sources->stamped) continue;
+        const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
+        if (!damage) continue;
+        auto valid = tile.valid;
+        if (valid.subtract(*damage) && valid.count) {
+            tile.valid = valid;
+            tile.checkedScene = afterScene;
+            if (tile.backgroundOnly) tile.confirmedEmptyGeneration = beforeSemantic + 1;
+        }
+    }
+}
+
 void SkiaNavigationTiles::cancelJob(std::unique_ptr<Job>& job){
     NS_IF(++ns::state.row->transitions);
     if(job){(void)scheduler_.cancel(job->id,1);++work.cancelledJobs;work.discardedKnotSteps+=job->steps;}
@@ -271,7 +302,7 @@ BackendSubmissionResult SkiaNavigationTiles::render(SkiaSurfaceProvider& provide
     const CanonicalViewportTransform& camera,const FrameState& frame,const NavigationSourceQuery& query,
     std::uint64_t resourceEpoch,const RenderCacheOptions& options,
     std::shared_ptr<resources::ResourceBudgetManager> budget,bool allowPrewarm,const RetainedNavigationSource* retainedSource, SkiaTextResources* textResources, ImageResourceResolver* images,
-    const std::function<void(SkCanvas&)>& drawOverlay,std::shared_ptr<SourceRetentionPool> sourcePool,std::shared_ptr<GpuResourceRetirement> retirements,std::shared_ptr<PreparedGeometryCache> prepared,std::uint32_t background,std::shared_ptr<ReferenceValidationCache> validation,bool opaqueBackground,std::shared_ptr<SkiaInkLayers> sharedBodies,const NavigationBackgroundQuery& backgroundOnly,std::shared_ptr<EraseMaskPathCache> masks,
+    const std::function<void(SkCanvas&,std::uint64_t)>& drawOverlay,std::shared_ptr<SourceRetentionPool> sourcePool,std::shared_ptr<GpuResourceRetirement> retirements,std::shared_ptr<PreparedGeometryCache> prepared,std::uint32_t background,std::shared_ptr<ReferenceValidationCache> validation,bool opaqueBackground,std::shared_ptr<SkiaInkLayers> sharedBodies,const NavigationBackgroundQuery& backgroundOnly,std::shared_ptr<EraseMaskPathCache> masks,
     const FramePlan* patternedBackdrop,bool prepareOnly){
 NM_INVOCATION(navigationMasks);
 #if defined(AXIOM_MASK_PRIMITIVE_OBSERVATION)
@@ -381,11 +412,19 @@ NM_INVOCATION(navigationMasks);
     auto& costs = prepareOnly ? idleCheckpointCosts_ : checkpointCosts_;
     std::optional<ns::Scope> nsPlan;NS_IF(nsPlan.emplace(ns::Planning));
     opaqueBackground=opaqueBackground&&SkColorGetA(background)==255;
+    const auto scene=frame.sceneReadToken.value();
     if(!opaqueBackground||(last_&&last_->sceneGeneration!=frame.sceneGeneration)){
-        for(auto it=tiles_.begin();it!=tiles_.end();){if(it->second.backgroundOnly){sources_.erase(it->first);it=tiles_.erase(it);dirty_=true;}else++it;}
+        for (auto it=tiles_.begin(); it!=tiles_.end();) {
+            const auto& tile = it->second;
+            if (tile.backgroundOnly && (!opaqueBackground || !tile.confirmedEmptyGeneration || tile.checkedScene != scene ||
+                                        tile.confirmedEmptyGeneration != frame.sceneGeneration.value())) {
+                sources_.erase(it->first);
+                it=tiles_.erase(it);
+                dirty_=true;
+            } else ++it;
+        }
         for(auto it=sources_.begin();it!=sources_.end();){if(it->second->emptyProof)it=sources_.erase(it);else++it;}
     }
-    const auto scene=frame.sceneReadToken.value();
     const bool demandChanged=!last_||scene_!=scene||camera_.scale!=camera.scale||
         camera_.translationX!=camera.translationX||camera_.translationY!=camera.translationY;
     if(demandChanged){
@@ -466,6 +505,10 @@ NM_INVOCATION(navigationMasks);
     gpu.bindFrame(frame,resourceEpoch);
     if(!gpu.ready())return ns::result(BackendSubmissionResult::retry("world navigation completion unavailable"));
     RetainedNavigationSource retainedValue=retainedSource?*retainedSource:RetainedNavigationSource{};
+    // The material patch and its intermediate surfaces belong to the same
+    // submission as the tiles and the final composition.
+    if (retainedValue.completeWithInk && retainedValue.completeWithInk(*target, gpu))
+        retainedValue.regions = {};
     const RetainedNavigationSource* retained=retainedSource?&retainedValue:nullptr;
     std::vector<Patch> patches;std::vector<foundation::WorldRect> missing;
     work.coverageComplete=coverage(visible,scene,patches,retained,&missing);
@@ -630,6 +673,35 @@ NM_INVOCATION(navigationMasks);
             tile.valid=validity;tile.sources=fresh;tile.checkedScene=scene;++it;}
     }
     if(partitionInvalidated){patches.clear();work.coverageComplete=coverage(visible,scene,patches,retained,&missing);}
+    // A shrinking view may already have tiles for the newly exposed ink,
+    // leaving only thin strips of paper between those tiles and the retained
+    // frame. Prove just those strips for this camera before preparing cells.
+    if (!prepareOnly && demandChanged && retainedValue.completeWithInk && opaqueBackground &&
+        backgroundOnly && !work.coverageComplete && !patches.empty() && !missing.empty() &&
+        queries < queryLimit && missing.size() <= queryLimit - queries) {
+        const double density = camera.scale * std::min(
+            double(frame.metrics.physicalWidth) / frame.metrics.logicalWidth,
+            double(frame.metrics.physicalHeight) / frame.metrics.logicalHeight);
+        const bool allPaper = std::all_of(missing.begin(), missing.end(), [&](const auto& hole) {
+            if (expired(Checkpoint::ParentProbe)) return false;
+            const auto padded = maskSamplingDamage(hole, density, visible);
+            if (!padded) return false;
+            ++queries;
+            ++work.queries;
+            const auto start = PC_NAV_NOW();
+            const bool empty = backgroundOnly(*padded);
+            const auto elapsed = PC_NAV_NOW() - start;
+            work.queryNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+            costs[unsigned(Checkpoint::ParentProbe)].observe(std::chrono::duration<double,std::micro>(elapsed).count());
+            return empty;
+        });
+        if (allPaper) {
+            for (const auto& hole : missing)
+                patches.push_back({{}, hole, scale, nullptr, true});
+            missing.clear();
+            work.coverageComplete = true;
+        }
+    }
     const bool gpuBlocked=context&&gpuRetirements_->preparationCount()>=2;
     if(gpuBlocked){NS_GATE(GpuBackpressure);++work.gpuThrottles;}
     const auto protectedTile=[&](TileKey key){return
@@ -812,8 +884,12 @@ NM_INVOCATION(navigationMasks);
             }
             const auto cell=grid_.bounds(*next);
             const auto density=std::ldexp(1.,next->scale);
-            const auto paint=opaqueBackground&&next->region&&!work.coverageComplete
-                ?frontierBounds(cell,missing,density):cell;
+            // A moving pan exposes successively wider strips of the same regional cell.
+            // Keep the query and paint bounds stable so subsequent inputs can finish
+            // its source and erase-history preparation and reuse the completed pixels.
+            const bool localizeExposure = opaqueBackground && next->region && !work.coverageComplete &&
+                                          !(retained && retained->translated);
+            const auto paint = localizeExposure ? frontierBounds(cell, missing, density) : cell;
             auto queryBounds=paint;
             if(const auto old=tiles_.find(*next);old!=tiles_.end()&&old->second.checkedScene==scene){
                 for(std::size_t i=0;i<old->second.valid.count;++i)
@@ -904,7 +980,11 @@ NM_INVOCATION(navigationMasks);
             const bool zoomExposure=retained&&retained->draw&&
                 (retained->bounds.right-retained->bounds.left!=visible.right-visible.left||
                  retained->bounds.bottom-retained->bounds.top!=visible.bottom-visible.top);
-            if(zoomExposure){
+            if (next->region) {
+                // Only the sampled and repainted region can become valid.
+                demand = paint;
+                job->paint.reset(paint);
+            } else if(zoomExposure){
             // Prepare all actual holes in this cell in one source pass. A
             // rectangle around their union is only a lifecycle/culling hint;
             // its unknown inner corners never become valid or visible pixels.
@@ -996,11 +1076,6 @@ NM_INVOCATION(navigationMasks);
                 }
             }
                 job->paint.reset(demand);
-            }
-            if(next->region){
-                // Keep the fixed sampling grid but only publish the area
-                // included in the source query and painted this opportunity.
-                demand=paint;job->paint.reset(paint);
             }
             if(reusable){(void)old->second.lease.markGpuUse();job->valid=old->second.valid;}
             bool admitted=true;
@@ -1232,7 +1307,7 @@ NM_INVOCATION(navigationMasks);
         G5_ROUTE(g5NavCompose,g5::Route::nav_retained);
         G5_TARGET(acquired.frame.surface,true);
         compose(*target,patches,camera,frame,patternedBackdrop);
-        if(drawOverlay)drawOverlay(*target);
+        if(drawOverlay)drawOverlay(*target,gpu.epoch());
         provider.release();release.active=false;
         if(![&]{NS_SCOPE(nsFlush,FlushSubmit);return gpu.finish();}())return ns::result(BackendSubmissionResult::rejected("world navigation GPU submission failed"));
         const auto result=[&]{NS_SCOPE(nsPresent,Present);return provider.present();}();

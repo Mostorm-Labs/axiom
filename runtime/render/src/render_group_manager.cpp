@@ -8,6 +8,33 @@
 
 namespace canvas::render {
 namespace internal {
+bool samePaintGeometry(const scene::DerivedGeometry& before, const scene::DerivedGeometry& after) {
+    if (const auto* connector = std::get_if<scene::ConnectorGeometry>(&before)) {
+        const auto* other = std::get_if<scene::ConnectorGeometry>(&after);
+        // An unrelated new stroke increments the router's examined count.
+        // Preserve every route, marker, search-domain and status comparison.
+        return other && connector->sameRouteGeometry(*other);
+    }
+    return before == after;
+}
+
+bool samePaintGeometry(const ReferenceTraversalEntry& before, const ReferenceTraversalEntry& after) {
+    const auto& a = before.record;
+    const auto& b = after.record;
+    if (!samePaintGeometry(a.derivedGeometry, b.derivedGeometry)) return false;
+    if (a.referenceGeometryDigest == b.referenceGeometryDigest) return true;
+    // Full compilation describes authored endpoints in its digest. A routing
+    // publication describes route vertices instead. The connector painter
+    // consumes the typed command and route, never either description.
+    if (a.kind != semantic::ObjectKind::kConnector || b.kind != a.kind ||
+        !std::holds_alternative<scene::ConnectorGeometry>(a.derivedGeometry)) return false;
+    const auto* x = std::get_if<ConnectorReferenceCommand>(&before.command);
+    const auto* y = std::get_if<ConnectorReferenceCommand>(&after.command);
+    const auto* ac = std::get_if<semantic::ConnectorContent>(&a.content.get());
+    const auto* bc = std::get_if<semantic::ConnectorContent>(&b.content.get());
+    return x && y && ac && bc && x->content.get() == *ac && y->content.get() == *bc && *ac == *bc;
+}
+
 bool samePaintLayout(const std::shared_ptr<const text::TextLayoutSnapshot>& before,
     const std::shared_ptr<const text::TextLayoutSnapshot>& after) {
     if(before==after)return true;

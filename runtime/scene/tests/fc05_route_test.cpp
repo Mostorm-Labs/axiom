@@ -43,6 +43,26 @@ void avoids(const scene::ConnectorGeometry& g, const std::vector<semantic::Objec
 }
 }
 
+TEST(FC05Route, MovedEndpointAndObstacleMatchAnIndependentlyProjectedRoute) {
+    auto connection = wire(0, 0, 220, 40);
+    const std::vector<semantic::ObjectRecord> committed{box(1, 10, 20, 30, 30), box(2, 120, 200, 30, 30)};
+    std::get<semantic::ConnectorContent>(connection.content).start.value =
+        semantic::AttachedEndpoint{committed.front().id, semantic::StablePortAnchor{2}};
+
+    auto moved = committed;
+    moved[0].transform.ty += 30;
+    moved[1].transform.ty -= 152;
+    scene::ConnectorRouteJob::Overrides overrides;
+    for (const auto& object : moved) overrides.emplace(object.id, object);
+    for (bool defer : {true, false}) {
+        scene::ConnectorRouteJob preview(connection, committed, &overrides);
+        const auto expected = scene::connectorGeometry(connection, moved, defer);
+        ASSERT_TRUE(expected.has_value());
+        EXPECT_EQ(preview.geometry(defer), *expected);
+    }
+    EXPECT_NE(scene::connectorGeometry(connection, committed), scene::connectorGeometry(connection, moved));
+}
+
 TEST(FC05Route, PointerPerimeterHintResolvesAtThePickedWorldPointUnderAffineTransforms) {
     const semantic::Transform2D pose{1.6,.55,-.3,1.3,210,105};
     const auto verify=[&](const semantic::ObjectRecord& object,semantic::Vec2 local,semantic::Vec2 tangent) {

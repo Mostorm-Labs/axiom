@@ -27,20 +27,27 @@ class SkCanvas;
 namespace canvas::render { struct FramePlan; }
 namespace canvas::render::internal {
 class ReferenceValidationCache;
+class SkiaGpuLifetime;
 // Invocation-scoped display source, validated by the renderer against the full
 // frame/provider stamp. Outside bounds requires a Runtime background proof.
 struct RetainedNavigationSource final {
     foundation::WorldRect bounds{};
     std::span<const foundation::WorldRect> regions{};
     double density=0;
+    std::function<bool(SkCanvas&, SkiaGpuLifetime&)> completeWithInk;
     std::function<bool()> extend;
     std::function<void(SkCanvas&,const foundation::WorldRect&)> draw;
     const RetainedNavigationSource* fallback=nullptr;
+    bool translated = false;
 };
 class SkiaNavigationTiles final {
     friend struct ContinuousZoomProbe;
  public:
     NavigationWork work;
+    void retainTilesOutsideErase(std::uint64_t beforeScene, std::uint64_t afterScene,
+                                 const foundation::WorldRect& bounds) noexcept;
+    void retainTilesOutsideInk(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+                               std::uint64_t afterScene, const foundation::WorldRect& bounds) noexcept;
     void cancelWork(){cancel();work.pending=false;work.presented=false;}
     void reclaimForExact(const std::shared_ptr<resources::ResourceBudgetManager>&,std::size_t limit,std::size_t requested,
         const FrameState&,const SkiaSurfaceProvider*,std::uint64_t resourceEpoch,bool mandatory=false);
@@ -49,7 +56,7 @@ class SkiaNavigationTiles final {
         const RenderCacheOptions&,std::shared_ptr<resources::ResourceBudgetManager>,bool allowPrewarm=false,
         const RetainedNavigationSource* retained=nullptr, SkiaTextResources* textResources=nullptr,
         ImageResourceResolver* images=nullptr,
-        const std::function<void(SkCanvas&)>& drawOverlay={},std::shared_ptr<SourceRetentionPool> sourcePool={},std::shared_ptr<GpuResourceRetirement> retirements={},std::shared_ptr<PreparedGeometryCache> prepared={},std::uint32_t background=0xffffffffU,std::shared_ptr<ReferenceValidationCache> validation={},bool opaqueBackground=false,std::shared_ptr<SkiaInkLayers> sharedBodies={},const NavigationBackgroundQuery& backgroundOnly={},std::shared_ptr<EraseMaskPathCache> masks={},
+        const std::function<void(SkCanvas&,std::uint64_t)>& drawOverlay={},std::shared_ptr<SourceRetentionPool> sourcePool={},std::shared_ptr<GpuResourceRetirement> retirements={},std::shared_ptr<PreparedGeometryCache> prepared={},std::uint32_t background=0xffffffffU,std::shared_ptr<ReferenceValidationCache> validation={},bool opaqueBackground=false,std::shared_ptr<SkiaInkLayers> sharedBodies={},const NavigationBackgroundQuery& backgroundOnly={},std::shared_ptr<EraseMaskPathCache> masks={},
         const FramePlan* patternedBackdrop=nullptr,bool prepareOnly=false);
  private:
     using ValidRegions=NavigationRegions;
@@ -74,6 +81,7 @@ class SkiaNavigationTiles final {
         resources::ResourceLease lease;
         ValidRegions valid;
         bool backgroundOnly=false;
+        std::uint64_t confirmedEmptyGeneration=0;
     };
     struct Job {
         TileKey key;

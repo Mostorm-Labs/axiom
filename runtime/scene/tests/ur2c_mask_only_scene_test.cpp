@@ -14,7 +14,9 @@ namespace {
 void require(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 SceneRecord sceneRecord(const auto& r,semantic::SemanticGeneration generation){
  SceneRecord out;out.objectId=r.objectId;out.orderKey=SceneOrderKey(r.placement.order_key.bytes());
- out.kind=r.kind==semantic::ObjectKind::kVectorStroke?SceneObjectKind::kVectorStroke:SceneObjectKind::kShape;
+ out.kind=SceneObjectKind::kShape;
+ if(r.kind==semantic::ObjectKind::kVectorStroke)out.kind=SceneObjectKind::kVectorStroke;
+ if(r.kind==semantic::ObjectKind::kConnector)out.kind=SceneObjectKind::kConnector;
  out.flags=SceneRecordFlags::kVisible;out.worldBounds=r.worldBounds;out.localTransform=r.transform;out.derivedGeometry=r.derivedGeometry;out.properties=r.properties;
  out.contentRevision=ContentRevision(generation.value());out.renderPayload={unsigned(r.objectId.bytes.back()),unsigned(generation.value())};out.hitGeometry={out.renderPayload.slot,out.renderPayload.generation};return out;
 }
@@ -22,7 +24,16 @@ class Compiler:public ISemanticSceneCompiler {
  public:
  foundation::Result<CompiledSceneSnapshot> compileFull(const semantic::SemanticReadView& view)const override{
   auto full=scene::FullSceneCompiler::compile(view);if(!full)return foundation::Result<CompiledSceneSnapshot>::failure(full.error());
-  CompiledSceneSnapshot result{SceneRevision(view.generation().value()),{}};for(const auto& r:full.value().records)result.records.push_back(sceneRecord(r,view.generation()));
+  CompiledSceneSnapshot result{SceneRevision(view.generation().value()),{}};const auto& records = full.value().records;
+  const bool hierarchical = std::any_of(records.begin(), records.end(), [](const auto& r){ return r.kind == semantic::ObjectKind::kGroup; });
+  for(const auto& r:records) {
+   auto record = sceneRecord(r, view.generation());
+   if (hierarchical) {
+    record.hierarchyOrder = result.records.size() + 1;
+    record.orderKey = SceneOrderKey(record.hierarchyOrder);
+   }
+   result.records.push_back(std::move(record));
+  }
   return foundation::Result<CompiledSceneSnapshot>::success(std::move(result));
  }
  foundation::Result<CompiledSceneDelta> compileDelta(const semantic::SemanticReadView&,const semantic::ChangeSet&)const override{
@@ -32,7 +43,11 @@ class Compiler:public ISemanticSceneCompiler {
   CompiledSceneDelta delta{before.revision(),SceneRevision(view.generation().value()),{},std::nullopt};
   for(const auto& change:changes.objects()){
    const auto* old=before.find(change.object_id);auto found=std::find_if(affected.begin(),affected.end(),[&](const auto& r){return r.objectId==change.object_id;});
-   if(old&&found!=affected.end())delta.mutations.push_back({SceneMutationKind::kUpdate,change.object_id,*old,sceneRecord(*found,view.generation())});
+   if (found != affected.end()) {
+    auto record = sceneRecord(*found, view.generation());
+    if (old) delta.mutations.push_back({SceneMutationKind::kUpdate,change.object_id,*old,std::move(record)});
+    else delta.mutations.push_back({SceneMutationKind::kInsert,change.object_id,std::nullopt,std::move(record)});
+   }
   }return foundation::Result<CompiledSceneDelta>::success(std::move(delta));
  }
 };
@@ -59,8 +74,8 @@ struct Fixture {
   for(const auto& e:expected.value().records){const auto* a=actual.find(e.objectId);require(a&&a->kind==e.kind&&a->kindVersion==e.kindVersion&&a->placement==e.placement&&a->transform==e.transform&&a->properties==e.properties&&a->content==e.content&&a->eraseMasks==e.eraseMasks&&a->derivedGeometry==e.derivedGeometry&&a->geometryBounds==e.geometryBounds&&a->visualBounds==e.visualBounds&&a->worldBounds==e.worldBounds&&a->referenceGeometryDigest==e.referenceGeometryDigest&&a->directDependencies==e.directDependencies&&a->geometryChunks==e.geometryChunks&&a->textLayout==e.textLayout&&a->hierarchyOrder==e.hierarchyOrder,"all projection fields/full authority mismatch");}
  }
  auto update(semantic::ObjectRecord object,semantic::SemanticChangeFlags flags=semantic::SemanticChangeFlags::kEraseMasks){
-  const auto before=semantic::SemanticGeneration(generation),after=semantic::SemanticGeneration(++generation);require(semantic::internal::ObjectStoreMutator::replaceExisting(store,std::move(object)),"replace canonical test bootstrap");
-  const auto change=semantic::ChangeSet::fromChanges(before,after,{{ObjectId::fromUint64(1),flags,{}}});const auto view=semantic::SemanticReadView(store,after);return coordinator.apply(compiler,SceneCommitInput(before,after,view,&change));
+  const auto id=object.id;const auto before=semantic::SemanticGeneration(generation),after=semantic::SemanticGeneration(++generation);require(semantic::internal::ObjectStoreMutator::replaceExisting(store,std::move(object)),"replace canonical test bootstrap");
+  const auto change=semantic::ChangeSet::fromChanges(before,after,{{id,flags,{}}});const auto view=semantic::SemanticReadView(store,after);return coordinator.apply(compiler,SceneCommitInput(before,after,view,&change));
  }
 };
 void reuse(bool mixed){
@@ -95,11 +110,19 @@ void reuseMasksAfterNodeCreation() {
  connector.kind_version = 1;
  connector.placement.order_key = semantic::OrderKey({7});
  semantic::ConnectorContent route;
+ route.routing = semantic::ConnectorRouting::kOrthogonal;
  route.start.value = semantic::AttachedEndpoint{hub, semantic::StablePortAnchor{4}};
  route.end.value = semantic::AttachedEndpoint{node.id, semantic::StablePortAnchor{2}};
  connector.content = route;
  require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, node), "insert next node");
  require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, connector), "insert connecting line");
+ semantic::ObjectRecord group;
+ group.id = ObjectId::fromUint64(8);
+ group.kind = semantic::ObjectKind::kGroup;
+ group.kind_version = 1;
+ group.content = semantic::GroupContent{};
+ group.placement.order_key = semantic::OrderKey({8});
+ require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, group), "unrelated group");
  const auto recover = [&] {
   const auto view = semantic::SemanticReadView(f.store, semantic::SemanticGeneration{++f.generation});
   require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(view.generation(), view))), "full recovery");
@@ -114,6 +137,101 @@ void reuseMasksAfterNodeCreation() {
  recover();
  require(runtime.find(ink)->eraseMasks.storage() != originalMasks, "changed masks reused old storage");
  require(originalMasks->front() == mask(1), "old mask storage was mutated");
+ f.coordinator.setDeferredConnectorRouting(true);
+ const auto routed = [&] { return std::get<scene::ConnectorGeometry>(runtime.find(connector.id)->derivedGeometry); };
+ const auto sameRoute = [](const auto& a, const auto& b) {
+  return std::equal(a.route.begin(), a.route.end(), b.route.begin(), b.route.end(),
+                    [](const auto& p, const auto& q) { return p.x == q.x && p.y == q.y; });
+ };
+ const auto geometry = routed();
+ const std::pair<ObjectId, scene::ConnectorGeometry> completed{connector.id, geometry};
+ const auto publish = [&](auto g) { return f.coordinator.publishConnectorRoutes({&completed, 1}, g); };
+ require(bool(publish(runtime.generation())), "initial completed route");
+ const auto oldInk = *f.scene.read().find(ink);
+ require(oldInk.hierarchyOrder != 0, "fixture has a hierarchical scene order");
+ const auto generation = runtime.generation();
+ const auto stats = runtime.publicationWork();
+ masked.erase_masks.push_back(mask(3));
+ const auto applied = f.update(masked);
+ require(applied && applied.value().maskOnlyVerified && applied.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+         runtime.publicationWork().maskOnlyHits == stats.maskOnlyHits + 1,
+         "unrelated connector triggered full projection on a verified ink mask change");
+ require(routed() == geometry && stats.materializationCalls == runtime.publicationWork().materializationCalls,
+         "mask-only projection replaced the completed route");
+ const auto* newInk = f.scene.read().find(ink);
+ require(newInk && newInk->orderKey == oldInk.orderKey && newInk->hierarchyOrder == oldInk.hierarchyOrder,
+         "mask-only delta lost published hierarchical drawing order");
+ require(!publish(generation), "old route solve accepted after a mask commit");
+ require(bool(publish(runtime.generation())), "completed route publication");
+ const auto revision = f.scene.revision();
+ require(publish(runtime.generation()) && f.scene.revision() == revision,
+         "publishing the same route twice advanced the scene revision");
+
+ auto obstacle = *f.store.find(ObjectId::fromUint64(4));
+ obstacle.transform.tx = (node.transform.tx + f.store.find(hub)->transform.tx) * .5;
+ const auto moved = f.update(obstacle, semantic::SemanticChangeFlags::kTransform);
+ require(moved && !moved.value().maskOnlyVerified, "obstacle transform should publish a new projection");
+ require(!sameRoute(routed(), geometry), "moving obstacle failed to invalidate the connector route");
+ const auto beforeMove = routed();
+ node.transform.ty += 150;
+ require(f.update(node, semantic::SemanticChangeFlags::kTransform) && !sameRoute(routed(), beforeMove),
+         "moving attached shape failed to invalidate the connector route");
+}
+void independentInkInsert() {
+ using Routing = semantic::ConnectorRouting;
+ for (const auto [routing, withRichText] : {std::pair{Routing::kStraight, false},
+      std::pair{Routing::kOrthogonal, false}, std::pair{Routing::kStraight, true}}) {
+  Fixture f(true);
+  if (withRichText) {
+   semantic::ObjectRecord text;
+   text.id = ObjectId::fromUint64(73);
+   text.kind = semantic::ObjectKind::kRichText;
+   text.kind_version = 1;
+   text.placement.order_key = semantic::OrderKey({1});
+   text.transform = f.store.find(ObjectId::fromUint64(4))->transform;
+   text.content = semantic::RichTextContent{.document = {.paragraphs = {
+       {.id = ObjectId::fromUint64(101), .runs = {{.text = "overlap"}}}}}};
+   require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, text), "seed text over sticky");
+  }
+  semantic::ObjectRecord link;
+  link.id = ObjectId::fromUint64(71);
+  link.kind = semantic::ObjectKind::kConnector;
+  link.kind_version = 1;
+  link.placement.order_key = semantic::OrderKey({7});
+  link.content = semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},
+      {semantic::FreePointEndpoint{{100,0}}},routing};
+  require(semantic::internal::ObjectStoreMutator::insertFresh(f.store,link), "seed unrelated connector");
+  auto before = semantic::SemanticGeneration(++f.generation);
+  const semantic::SemanticReadView seed(f.store, before);
+  require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(before,seed))), "recover mixed scene");
+  const auto& runtime = f.coordinator.runtimeScene();
+  auto stroke = *f.store.find(ObjectId::fromUint64(1));
+  stroke.id = ObjectId::fromUint64(72);
+  stroke.placement.order_key = semantic::OrderKey({2});
+  const auto old = runtime.records();
+  const auto work = runtime.publicationWork();
+  require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, stroke), "insert independent root ink");
+  const auto after = semantic::SemanticGeneration(++f.generation);
+  const auto changes = semantic::ChangeSet::fromChanges(before, after, {{stroke.id,semantic::SemanticChangeFlags::kCreated,{}}});
+  const semantic::SemanticReadView view(f.store,after);
+  const auto result = f.coordinator.apply(f.compiler,SceneCommitInput(before,after,view,&changes));
+  require(bool(result), "mixed ink Scene publication failed");
+  if (routing == Routing::kStraight && !withRichText) {
+   require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+           runtime.publicationWork().materializationRecords == work.materializationRecords + 1,
+           "single ink rematerialized mixed scene");
+   const auto* added = f.scene.read().find(stroke.id);
+   require(added && result.value().independentInkInsert == added->worldBounds,
+           "insert proof should cover exactly the added ink bounds");
+   require(result.value().apply.recordsTouched == 1 && old.size() + 1 == runtime.records().size(),
+           "mixed insert touched an unrelated scene record");
+  } else {
+   require(result.value().disposition == SceneSyncDisposition::kRebuiltFull &&
+           !result.value().independentInkInsert, withRichText ?
+               "ambiguous sticky/text order was reused" : "orthogonal dependency was skipped");
+  }
+  f.parity();
+ }
 }
 void atomic(){
  for(unsigned cp=0;cp<9;++cp){Fixture f(true);const auto old=f.coordinator.runtimeScene().records();const auto before=f.scene.revision();auto object=*f.store.find(ObjectId::fromUint64(1));object.erase_masks.push_back(mask(1));
@@ -126,4 +244,4 @@ void atomic(){
  std::cout<<"{\"mask_only_checkpoint_sweep\":9,\"canonical_mutations_preserved\":true,\"old_snapshots_immutable\":true}\n";
 }
 }
-int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--atomic")atomic();else if(argc>1&&std::string_view(argv[1])=="--mixed"){reuseMasksAfterNodeCreation();reuse(true);}else reuse(false);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--insert")independentInkInsert();else if(argc>1&&std::string_view(argv[1])=="--atomic")atomic();else if(argc>1&&std::string_view(argv[1])=="--mixed"){reuseMasksAfterNodeCreation();reuse(true);}else reuse(false);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

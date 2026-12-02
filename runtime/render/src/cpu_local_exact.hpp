@@ -42,6 +42,9 @@ class LocalExactJob final {
     const LocalExactStatistics& statistics()const noexcept{return work_;}
     const semantic::EraseMaskGeometry& fullGeometry()const noexcept;
  private:
+    bool probeVisibleSelection(PreparationAllowance& allowance);
+    std::size_t nextSelectionProbe_ = 0;
+    unsigned selectionPatchMisses_ = 0;
     RuntimeSceneRecord basis_;
     std::shared_ptr<LocalMaskIndex> query_;
     std::vector<std::shared_ptr<LocalMaskIndex>> history_;

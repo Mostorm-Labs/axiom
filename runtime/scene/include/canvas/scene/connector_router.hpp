@@ -2,6 +2,7 @@
 #include "canvas/scene/derived_geometry.hpp"
 #include <memory>
 #include <span>
+#include <unordered_map>
 namespace canvas::scene {
 // Resolve the same target perimeter as routing, in board coordinates.
 std::optional<foundation::WorldPoint> connectorAnchorPoint(const semantic::ObjectRecord& worldTarget,
@@ -17,7 +18,11 @@ std::optional<ConnectorPerimeterHit> nearestConnectorPerimeter(const semantic::O
 // before replacing it. No background callbacks or canonical mutations.
 class ConnectorRouteJob final {
 public:
-    ConnectorRouteJob(const semantic::ObjectRecord&, std::span<const semantic::ObjectRecord>);
+    using Overrides = std::unordered_map<semantic::ObjectId, semantic::ObjectRecord, foundation::ObjectIdHash>;
+    // Overrides, when supplied, share the lifetime and immutability requirement of the source.
+    ConnectorRouteJob(const semantic::ObjectRecord&, std::span<const semantic::ObjectRecord>,
+                      const Overrides* overrides = nullptr);
+    [[nodiscard]] ConnectorGeometry geometry(bool deferOrthogonal);
     ~ConnectorRouteJob();
     ConnectorRouteJob(ConnectorRouteJob&&) noexcept;
     ConnectorRouteJob& operator=(ConnectorRouteJob&&) noexcept;

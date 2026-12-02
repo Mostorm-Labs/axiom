@@ -2377,7 +2377,20 @@ bool CanvasEditingRuntime::applyLocalHistoryOperation(
     const semantic::SemanticReadView view(semanticObjects_, semanticGeneration_.current(), resourceManifestPort_);
     const canvas::SceneCommitInput input(applied.commit_record->before_generation,
         applied.commit_record->after_generation, view, &applied.commit_record->change_set);
-    (void)sceneCoordinator_->apply(*sceneCompiler_, input);
+    const auto sync = sceneCoordinator_->apply(*sceneCompiler_, input);
+    if (sync && sync.value().independentInkInsert) {
+      const auto& receipt = sync.value();
+      const auto before = applied.commit_record->before_generation.value();
+      const auto after = applied.commit_record->after_generation.value();
+      skiaRenderer_.noteIndependentInkInsert(applied.commit_record->change_set.objects().front().object_id,
+          *receipt.independentInkInsert, before,
+          receipt.apply.beforeRevision.value(), after, receipt.apply.afterRevision.value());
+      // This projection has no orthogonal connector job to restart.
+      // A borrowed route source is refreshed on the next transform preview.
+      if (connectorRoutingGeneration_ == before && connectorRoutingQueue_.empty() &&
+          !connectorRoutingPending_ && !connectorRoutingJob_ && !connectorPreviewRouting_ && !endpointDrag_)
+        connectorRoutingGeneration_ = after;
+    }
   }
   observeApplied(forward, applied);
   ++submittedOperationCount_;
@@ -3614,7 +3627,7 @@ bool CanvasEditingRuntime::eraserFinish(std::uint64_t pointerId) noexcept {
   if(!objectEraser) {
     G5_SCOPE(g5Exact,g5::Tag::exact_prepare,g5::Purpose::none);
     UR2D_PHASE(upExact,exact);
-    partial=partialEraseTargets(it->second);
+    partial=partialEraseTargets(it->second, eraserDiameterLogicalPx_ * .5, true);
     UR2D_END(upExact);
     G5_SCOPE_END(g5Exact);
     if(!partial){AXIOM_ERASE_REJECT("exact_targets");(void)eraserCancel(pointerId);return false;}
@@ -4890,7 +4903,7 @@ bool CanvasEditingRuntime::previewActive() const noexcept {
 }
 
 bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented,
-                                                         bool prepareRestoredView) noexcept {
+                                                         bool prepareRestoredView, const render::FramePlan* frozenErasePreview) noexcept {
   G5_SCOPE(g5Scope,g5::Tag::navigation,g5::Purpose::navigation);
 
   presented=false;
@@ -4979,7 +4992,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   const bool idlePrewarm=!prepareRestoredView&&!coordinator_->viewportClaimed()&&
       now-navigationChangedAt_>=std::chrono::milliseconds(40);
   if(!prepareRestoredView && navigationSubmittedGeneration_==generation && !skiaRenderer_.navigationWork().pending && !idlePrewarm)return true;
-  if (selectionOverlay() != nullptr) (void)renderSelectionOverlay();
+  if (!frozenErasePreview && selectionOverlay() != nullptr) (void)renderSelectionOverlay();
   // Runtime owns the Scene query and ordered immutable commands. Render asks
   // for whole world tile regions, including its filter gutter.
   const render::NavigationSourceQuery query=[&](const foundation::WorldRect& region,
@@ -5021,7 +5034,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   const auto presentsBefore = provider.presentCount();
   const auto result=skiaRenderer_.renderNavigation(provider,
       {camera.scale,camera.translationX,camera.translationY},compositionFrame,query,idlePrewarm,
-      selectionOverlay(),backgroundOnly,&composition.value(),prepareRestoredView);
+      selectionOverlay(),backgroundOnly,&composition.value(),prepareRestoredView,
+      frozenErasePreview, frozenErasePreview ? eraseDisplayIdentity() : render::TransientDisplayIdentity{});
   if (prepareRestoredView) {
     if (result.code != render::BackendSubmissionCode::kAccepted) {
       restoredNavigationOpportunities_ = 0;
@@ -5038,7 +5052,10 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
       coverBrushDisplays(composition.value());
   }
   AXIOM_IF_EVENT("nc_render role=navigation semantic=%llu scene=%llu camera=%llu code=%u presented=%u pending=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),unsigned(result.code),unsigned(skiaRenderer_.navigationWork().presented),unsigned(skiaRenderer_.navigationWork().pending),result.message.c_str());
-  if(result.code!=render::BackendSubmissionCode::kAccepted){navigationActive_=false;return false;}
+  if(result.code!=render::BackendSubmissionCode::kAccepted){
+    if (!frozenErasePreview) navigationActive_=false;
+    return false;
+  }
   const auto work = skiaRenderer_.navigationWork();
   navigationSubmittedGeneration_=generation;presented=work.presented;
   G5_OBSERVE(g5::Kind::Terminal,g5::Tag::navigation,true,generation,presented,work.pending);
@@ -5865,7 +5882,10 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     // Region acquisition adds outlines without adding the primary shape's
     // single-object text affordance to an existing multi-selection.
     const bool selected = !acquiringRegion && entry.record.objectId == selection_.primary();
-    if (transform) entry.record.transform = *transform;
+    if (transform) {
+      entry.record.transform = *transform;
+      entry.record.worldBounds = transformedBounds(entry.record.visualBounds, *transform);
+    }
     if(transform)G5_OBSERVE(g5::Kind::Basis,g5::Tag::transient,true,g5::word(entry.record.objectId,0),g5::word(entry.record.objectId,1),frameId,cameraGeneration(),g5::bits(transform->a),g5::bits(transform->b),g5::bits(transform->c),g5::bits(transform->d),g5::bits(transform->tx),g5::bits(transform->ty),sceneRevision(),semanticGeneration_.current().value());
     if (!transform && !editingMultiInitial_.empty()) {
       auto ancestor = entry.record.placement.parent_id;
@@ -6017,9 +6037,17 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   auto& renderer = drawsToCanvas ? skiaRenderer_ : previewRenderer_;
   AXIOM_FRAME_TIMING_SCOPE(transientRenderTiming,render);
   const auto presentsBefore = target->presentCount();
-  const auto rendered = renderer.renderTransientOverlay(
-      *target, plan.value(), selectionOverlay(),
-      eraseDisplayIdentity());
+  // The frozen erase preview already contains the cut. Compose it over the
+  // navigating scene while the worker verifies the same input. An unqualified
+  // or superseded preview still goes through the complete transient renderer.
+  bool navigated = false;
+  if (drawsToCanvas && platformPresentationDeferred_ && navigationActive_ &&
+      cpuPendingBusy() && eraserTraces_.empty() && eraseDisplayIdentity().contributionCount) {
+    (void)serviceNavigationPresentation(std::chrono::steady_clock::now(), navigated, false, &plan.value());
+  }
+  const auto rendered = navigated ? render::BackendSubmissionResult::accepted() :
+      renderer.renderTransientOverlay(*target, plan.value(), selectionOverlay(), eraseDisplayIdentity(),
+                                      drawsToCanvas && selectedTransform && selection_.selected().size() == 1);
   if (drawsToCanvas && target->presentCount() != presentsBefore)
     recordSubmittedViewport(plan.value().referenceDrawList.worldToView);
   AXIOM_FRAME_TIMING_END(transientRenderTiming);

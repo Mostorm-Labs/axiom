@@ -21,6 +21,10 @@ struct SceneSyncReceipt final {
     SceneSyncDisposition disposition = SceneSyncDisposition::kAppliedIncremental;
     SceneApplyReceipt apply;
     std::optional<foundation::Error> incrementalFailure;
+    // True only for an applied delta with verified unchanged bodies and dependencies.
+    bool maskOnlyVerified = false;
+    // The inserted root ink bounds are the only possible pixel change in this revision.
+    std::optional<foundation::WorldRect> independentInkInsert = std::nullopt;
 };
 
 class SceneBinding final {

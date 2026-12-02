@@ -35,6 +35,24 @@ struct LocalMaskIndex final {
     std::array<std::uint8_t,12> stamp{};
     SkPathBuilder filled;
     bool ready=false,invalid=false;
+    // A ready group's bounds include all its swept segments. When the group
+    // overlaps the patch, its individual segments may still all be disjoint.
+    bool excludes(const SkRect& patch, std::size_t& checksLeft) const {
+        const auto* sweep = std::get_if<semantic::SweptCircleMask>(&geometry);
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            if (checksLeft == 0) return false;
+            --checksLeft;
+            if (disjoint(patch, pieces[i].bounds)) continue;
+            if (!sweep) return false;
+            const auto end = std::min((i + 1) * pieceSize, sweep->segments.size());
+            for (auto segment = i * pieceSize; segment < end; ++segment) {
+                if (checksLeft == 0) return false;
+                --checksLeft;
+                if (!disjoint(patch, conservative(sweep->segments[segment]))) return false;
+            }
+        }
+        return true;
+    }
     bool advance(){
         if(ready||invalid)return ready;
         if(const auto* sweep=std::get_if<semantic::SweptCircleMask>(&geometry)){
@@ -110,6 +128,51 @@ bool LocalExactJob::matches(const RuntimeSceneRecord& r,const semantic::EraseMas
 }
 const semantic::EraseMaskGeometry& LocalExactJob::fullGeometry()const noexcept{return query_->geometry;}
 
+bool LocalExactJob::probeVisibleSelection(PreparationAllowance& allowance) {
+    // Knots suggest where to look; only a filled contour intersection can prove a hit.
+    constexpr std::size_t maxProbes = 256;
+    constexpr std::size_t maxBodyPrimitives = 4096;
+    const auto& knots = std::get<semantic::CompactStrokeContent>(basis_.content.get()).stroke.knots;
+    const auto count = std::min(knots.size(), maxProbes);
+    if (nextSelectionProbe_ >= count || body_->primitiveCount() > maxBodyPrimitives) return false;
+
+    const SkPath& region = query_->pieces.front().path;
+    while (nextSelectionProbe_ < count && !allowance.exhausted()) {
+        auto index = nextSelectionProbe_++;
+        if (knots.size() > maxProbes) {
+            // Bit-reversed order covers both ends and the middle before filling gaps.
+            std::size_t spread = 0;
+            for (std::size_t bit = 1; bit < maxProbes; bit <<= 1) {
+                spread = 2 * spread + (index & 1);
+                index >>= 1;
+            }
+            index = spread * (knots.size() - 1) / (maxProbes - 1);
+        }
+        ++allowance.steps;
+        const auto& knot = knots[index];
+        const auto patch = SkRect::MakeXYWH(float(knot.x)-.25F, float(knot.y)-.25F, .5F, .5F);
+        if (!patch.isFinite() || patch.isEmpty() || !region.conservativelyContainsRect(patch)) continue;
+
+        std::size_t checksLeft = 1024;
+        if (!std::all_of(history_.begin(), history_.end(), [&](const auto& mask) {
+                return mask->excludes(patch, checksLeft);
+            })) continue;
+
+        const auto patchPath = SkPath::Rect(patch);
+        ExactComponentWork work;
+        bool hit = false;
+        body_->visitExact(patch, [&](const SkPath& part) {
+            const auto overlap = Op(part, patchPath, kIntersect_SkPathOp);
+            hit = overlap && !overlap->isEmpty();
+            return !hit && work.components < 8;
+        }, work);
+        if (hit) return true;
+        // Limit optional contour lookups on shapes whose guide knots fall in gaps.
+        if (++selectionPatchMisses_ >= 4) { nextSelectionProbe_ = count; break; }
+    }
+    return false;
+}
+
 LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
     if(status_==LocalExactStatus::kHit||status_==LocalExactStatus::kMiss||status_==LocalExactStatus::kInvalid||status_==LocalExactStatus::kNeedFull)return status_;
     if(!admitted_){
@@ -141,6 +204,8 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
     const auto& config=std::get<semantic::CompactStrokeContent>(basis_.content.get()).stroke.config;
     if(config.algorithmVersion!=4||(config.family!=foundation::InkFamily::kRound&&config.family!=foundation::InkFamily::kMarker))return status_=LocalExactStatus::kInvalid;
     if(config.opacity*config.color[3]<=0)return status_=LocalExactStatus::kMiss;
+    if (selection_ && !history_.empty() && probeVisibleSelection(allowance))
+        return status_ = LocalExactStatus::kHit;
     // Equality is a complete-value no-op proof after full input validation.
     if(!selection_)for(const auto& old:history_)if(old->geometry==query_->geometry)return status_=LocalExactStatus::kMiss;
     const auto need=[&](const std::shared_ptr<LocalMaskIndex>& p,std::size_t i){waiting_=p;waitingPiece_=i;status_=LocalExactStatus::kNeedPiece;};

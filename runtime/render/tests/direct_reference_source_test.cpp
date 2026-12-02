@@ -1,6 +1,7 @@
 #include <stdexcept>
 #include "canvas/render/direct_reference_source.hpp"
 #include "canvas/render/reference_draw_list.hpp"
+#include "../src/render_source_identity.hpp"
 
 #include "canvas/semantic/indexed_object_store.hpp"
 #include "canvas/semantic/reference_object_store.hpp"
@@ -569,9 +570,51 @@ void navigationUsesGeometryChunkHints() {
     std::cout << "PASS navigation GeometryChunk hints\n";
 }
 
+void connectorPaintIdentity() {
+    using canvas::render::internal::samePaintGeometry;
+    canvas::scene::ConnectorGeometry route;
+    route.start = {0, 0};
+    route.end = {40, 30};
+    route.route = {route.start, {0, 30}, route.end};
+    auto examinedMore = route;
+    ++examinedMore.work.examined;
+    assert(route != examinedMore);
+    assert(samePaintGeometry(route, examinedMore));
+
+    // Both routes have the same endpoints and bounding rectangle.
+    auto changed = route;
+    changed.route[1] = {40, 0};
+    assert(!samePaintGeometry(route, changed));
+    changed = route;
+    changed.arrow_end = true;
+    assert(!samePaintGeometry(route, changed));
+    changed = route;
+    changed.status = canvas::runtime::ConnectorRouteStatus::kNoRouteInDomain;
+    assert(!samePaintGeometry(route, changed));
+    assert(!samePaintGeometry(route, std::monostate{}));
+
+    canvas::semantic::ConnectorContent content;
+    canvas::RuntimeSceneRecord record;
+    record.kind = canvas::semantic::ObjectKind::kConnector;
+    record.content = content;
+    record.derivedGeometry = route;
+    record.referenceGeometryDigest = "7:1,0,0,1,0,0:connector:0";
+    canvas::render::ReferenceTraversalEntry compiled{record, true, canvas::render::ConnectorReferenceCommand{content}};
+    auto published = compiled;
+    published.record.referenceGeometryDigest = "route:1:0,0:0,30:40,30";
+    published.record.derivedGeometry = examinedMore;
+    assert(samePaintGeometry(compiled, published));
+    published.record.derivedGeometry = changed;
+    assert(!samePaintGeometry(compiled, published));
+    // A digest mismatch without a complete typed route still invalidates the old pixels.
+    compiled.record.derivedGeometry = published.record.derivedGeometry = std::monostate{};
+    assert(!samePaintGeometry(compiled, published));
+}
+
 } // namespace
 
 int main() {
+    connectorPaintIdentity();
     emitsNineKindsInVisibilityOrder();
     rejectsIdentityMismatchAndMissingRecord();
     replayIsByteAndDigestStable();

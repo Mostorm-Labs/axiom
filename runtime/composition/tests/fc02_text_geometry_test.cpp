@@ -2,6 +2,7 @@
 #include "canvas/text/text_layout.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "host_font_resources.hpp"
+#include "../../semantic/src/g1_08_indexed_access_probe_internal.hpp"
 
 #include <fstream>
 #include <cmath>
@@ -2455,6 +2456,43 @@ TEST(ObjectClipboard, PublicationBackpressureRejectsDuplicateAndCutAtomically) {
     q.setLocalOperationSink(&sink);runtime::ClipboardRequest duplicate;duplicate.action=runtime::ClipboardAction::kDuplicate;EXPECT_FALSE(h.facade.clipboardCommand(duplicate).applied);
     runtime::ClipboardRequest cut;cut.action=runtime::ClipboardAction::kCut;cut.stamp=copy.stamp;EXPECT_FALSE(h.facade.clipboardCommand(cut).applied);EXPECT_EQ(q.snapshotObjects(),before);EXPECT_EQ(q.semanticGeneration(),generation);EXPECT_EQ(sink.published,0U);q.setLocalOperationSink(nullptr);
 }
+TEST(ConnectorPreview, DraggingAttachedShapeDoesNotMaterializeAllDocumentObjects) {
+    Host h;
+    auto& editor = h.runtime.qualificationRuntime();
+    auto shape = labelShape();
+    shape.transform.tx = 10;
+    shape.transform.ty = 50;
+    shape.content = semantic::ShapeContent{1, 50, 50};
+    semantic::ObjectRecord line;
+    line.id = foundation::ObjectId::fromUint64(1003);
+    line.kind = semantic::ObjectKind::kConnector;
+    line.kind_version = 1;
+    line.placement.order_key = semantic::OrderKey({2});
+    line.content = semantic::ConnectorContent{
+        {semantic::AttachedEndpoint{shape.id, semantic::StablePortAnchor{2}}},
+        {semantic::FreePointEndpoint{{200, 75}}}, semantic::ConnectorRouting::kOrthogonal};
+    semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(8000)},
+        editor.documentId(), 1, 1, semantic::InsertObjectsOp{{shape, line}}};
+    ASSERT_EQ(h.runtime.applyExternalOperation(seed, semantic::ApplySource::kRemoteSync).disposition,
+              semantic::ApplyDisposition::kApplied);
+    ASSERT_TRUE(h.runtime.ownerPump());
+    ASSERT_TRUE(editor.setSelectionMode(true));
+    ASSERT_TRUE(editor.selectAtViewPoint(33, 76));
+    ASSERT_EQ(editor.selectedPrimaryObject(), shape.id);
+    ASSERT_TRUE(editor.selectionPointer(1, input::PointerPhase::kDown, 33, 76));
+    semantic::internal::resetIndexedAccessProbe();
+    semantic::internal::enableIndexedAccessProbe(true);
+    for (float x : {43.f, 53.f, 63.f}) {
+        EXPECT_TRUE(editor.selectionPointer(1, input::PointerPhase::kMove, x, 76));
+        EXPECT_TRUE(editor.presentTransientOverlayFrame(editor.nextCanonicalFrameId()));
+    }
+    const auto work = semantic::internal::snapshotIndexedAccessProbe();
+    semantic::internal::enableIndexedAccessProbe(false);
+    EXPECT_EQ(work.all_objects_calls, 0U);
+    EXPECT_TRUE(editor.selectionTransformActive());
+    editor.cancelSelectionTransform();
+}
+
 TEST(ObjectClipboard, StandaloneConnectorDetachesExternalTargetsAtCapturedWorldEndpoints) {
     Host h;ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));auto& q=h.runtime.qualificationRuntime();auto shape=labelShape();shape.transform.tx=10;shape.transform.ty=50;shape.content=semantic::ShapeContent{1,50,50};
     semantic::ObjectRecord line;line.id=foundation::ObjectId::fromUint64(1003);line.kind=semantic::ObjectKind::kConnector;line.kind_version=1;line.placement.order_key=semantic::OrderKey({2});line.content=semantic::ConnectorContent{{semantic::AttachedEndpoint{shape.id,semantic::StablePortAnchor{2}}},{semantic::FreePointEndpoint{{200,75}}},semantic::ConnectorRouting::kStraight};

@@ -6,6 +6,13 @@
 #include <optional>
 #include <cmath>
 namespace canvas::interaction {
+inline std::optional<double> partialEraseSimilarityScale(const semantic::Transform2D& t) {
+    const double x = std::hypot(t.a,t.b), y = std::hypot(t.c,t.d), scale = std::max(x,y);
+    if (std::isfinite(x) && std::isfinite(y) && scale > 0 && std::abs(x-y) <= 1e-12 * scale &&
+        std::abs((t.a/scale)*(t.c/scale) + (t.b/scale)*(t.d/scale)) <= 1e-12)
+        return x;
+    return {};
+}
 inline std::optional<semantic::EraseCubicSegment> partialEraseSimilaritySegment(
     foundation::WorldPoint a,foundation::WorldPoint b,const semantic::Transform2D& transform,double radius){
  const double determinant=transform.a*transform.d-transform.b*transform.c;
@@ -44,20 +51,14 @@ inline std::optional<semantic::EraseMaskGeometry> partialEraseGeometry(
                                   {p.x, p.y}, {p.x, p.y}});
       }
       semantic::EraseMaskGeometry geometry;
-      const double scaleX = std::hypot(transform.a, transform.b);
-      const double scaleY = std::hypot(transform.c, transform.d);
-      const double scale = std::max(scaleX, scaleY);
-      const bool similarity = std::abs(scaleX - scaleY) <= 1e-12 * scale &&
-          std::abs((transform.a / scale) * (transform.c / scale) +
-                   (transform.b / scale) * (transform.d / scale)) <= 1e-12;
-      if (similarity) {
+      if (const auto scale = partialEraseSimilarityScale(transform)) {
         for (auto& segment : swept.segments) {
           segment.p0.position = localPoint(segment.p0.position);
           segment.p1.position = localPoint(segment.p1.position);
           segment.control1 = localPoint(segment.control1);
           segment.control2 = localPoint(segment.control2);
-          segment.p0.radius /= scaleX;
-          segment.p1.radius /= scaleX;
+          segment.p0.radius /= *scale;
+          segment.p1.radius /= *scale;
         }
         geometry = std::move(swept);
       } else {

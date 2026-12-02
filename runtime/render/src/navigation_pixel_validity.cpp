@@ -19,11 +19,11 @@ bool whole(const ReferenceTraversalEntry& e){
 }
 bool sameSource(const ReferenceTraversalEntry& a,const ReferenceTraversalEntry& b,bool canonicalPlane=false){
     const auto& x=a.record;const auto& y=b.record;
-    if(std::tie(x.objectId,x.kind,x.kindVersion,x.placement,x.transform,x.properties,x.content,x.derivedGeometry,
-        x.geometryBounds,x.visualBounds,x.worldBounds,x.referenceGeometryDigest,x.directDependencies,x.geometryChunks,x.hierarchyOrder)!=
-       std::tie(y.objectId,y.kind,y.kindVersion,y.placement,y.transform,y.properties,y.content,y.derivedGeometry,
-        y.geometryBounds,y.visualBounds,y.worldBounds,y.referenceGeometryDigest,y.directDependencies,y.geometryChunks,y.hierarchyOrder)||
-       a.contributesPixels!=b.contributesPixels||
+    if(std::tie(x.objectId,x.kind,x.kindVersion,x.placement,x.transform,x.properties,x.content,
+        x.geometryBounds,x.visualBounds,x.worldBounds,x.directDependencies,x.geometryChunks,x.hierarchyOrder)!=
+       std::tie(y.objectId,y.kind,y.kindVersion,y.placement,y.transform,y.properties,y.content,
+        y.geometryBounds,y.visualBounds,y.worldBounds,y.directDependencies,y.geometryChunks,y.hierarchyOrder)||
+       !samePaintGeometry(a,b)||a.contributesPixels!=b.contributesPixels||
        a.presentationOpacity!=b.presentationOpacity||a.presentationEraseActive||b.presentationEraseActive||
        !a.presentationEraseMasks.empty()||!b.presentationEraseMasks.empty())return false;
     // The compact span is consumed only when rasterizing a world tile.
@@ -97,6 +97,17 @@ bool addBounds(std::optional<Rect>& result,const semantic::EraseMaskRecord& mask
 }
 std::size_t commands(const semantic::EraseMaskRecord& m){return std::visit([](const auto& g){if constexpr(requires{g.segments;})return g.segments.size();else return g.path.commands.size();},m.geometry);}
 }
+std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEntry> entries) noexcept {
+    std::optional<Rect> area;
+    std::size_t remaining = 8192;
+    for (const auto& entry : entries) for (const auto& mask : entry.presentationEraseMasks) {
+        const auto count = commands(mask);
+        if (!count || count > remaining || !addBounds(area, mask, entry.record.transform)) return {};
+        remaining -= count;
+    }
+    return area;
+}
+
 bool NavigationRegions::add(Rect r){
     for(std::size_t i=0;i<count;){const auto a=areas[i];
         if(a.left<=r.left&&a.top<=r.top&&a.right>=r.right&&a.bottom>=r.bottom)return true;
@@ -161,30 +172,57 @@ std::optional<NavigationRegions> navigationPixelDamage(std::span<const Reference
     NavigationRegions damage;
     if (before.size() == after.size()) {
         const auto masks = maskPixelDifference(before, after);
-        if (!masks.compatible) return {};
-        if (masks.damage) damage.reset(*masks.damage);
-        return damage;
+        if (masks.compatible) {
+            if (masks.damage) damage.reset(*masks.damage);
+            return damage;
+        }
     }
-    if (after.size() != before.size() + 1 || after.size() > kMaxAppendWitnessEntries) return {};
-    const auto& entry = after.back();
-    const auto& record = entry.record;
-    const auto* compact = std::get_if<CompactStrokeReferenceCommand>(&entry.command);
-    if (!compact || compact->content.get().stroke.config.algorithmVersion != 4 ||
-        record.placement.parent_id || !record.directDependencies.empty() ||
-        !record.eraseMasks.empty() || !entry.contributesPixels || entry.presentationEraseActive ||
-        !entry.presentationEraseMasks.empty() || entry.presentationOpacity != 1 ||
-        !record.worldBounds.isFiniteAndOrdered()) return {};
-    damage.reset(record.worldBounds);
-    for (std::size_t i = 0; i < before.size(); ++i) {
-        const auto& prior = before[i];
-        const auto& current = after[i];
-        if (prior.record.objectId == record.objectId || !sameSource(prior, current, canonicalPlane) ||
-            prior.record.eraseMasks != current.record.eraseMasks) return {};
-        if (samePaintLayout(prior.record.textLayout, current.record.textLayout) &&
-            samePaintCommand(prior.command, current.command)) continue;
-        if (!clippedShapeLabelChange(prior, current) || !current.record.worldBounds.isFiniteAndOrdered() ||
-            !damage.add(current.record.worldBounds)) return {};
+    if (after.size() > kMaxAppendWitnessEntries ||
+        (after.size() != before.size() && after.size() != before.size() + 1)) return {};
+    const bool insertion = after.size() != before.size();
+    std::size_t oldIndex = 0;
+    bool inserted = false;
+    for (const auto& current : after) {
+        const auto& record = current.record;
+        if (oldIndex == before.size() || before[oldIndex].record.objectId != record.objectId) {
+            // A new stroke can be inserted below older ink. Old pixels outside
+            // its footprint stay valid only if every prior source still occurs
+            // in exactly its original draw order.
+            const auto* compact = std::get_if<CompactStrokeReferenceCommand>(&current.command);
+            if (!insertion || inserted || !compact || compact->content.get().stroke.config.algorithmVersion != 4 ||
+                record.placement.parent_id || !record.directDependencies.empty() || !record.eraseMasks.empty() ||
+                !current.contributesPixels || current.presentationEraseActive || !current.presentationEraseMasks.empty() ||
+                current.presentationOpacity != 1 || !record.worldBounds.isFiniteAndOrdered() ||
+                std::any_of(before.begin(), before.end(), [&](const auto& e){ return e.record.objectId == record.objectId; }) ||
+                !damage.add(record.worldBounds)) return {};
+            inserted = true;
+            continue;
+        }
+        const auto& prior = before[oldIndex++];
+        if (prior.record.eraseMasks != record.eraseMasks) return {};
+        if (sameSource(prior, current, canonicalPlane) &&
+            samePaintLayout(prior.record.textLayout, record.textLayout)) {
+            if (samePaintCommand(prior.command, current.command)) continue;
+            if (clippedShapeLabelChange(prior, current) &&
+                samePaintLayout(std::get<ShapeReferenceCommand>(prior.command).labelLayout,
+                                std::get<ShapeReferenceCommand>(current.command).labelLayout)) continue;
+        }
+
+        // The Scene carries both a shape's clipped label and a connector's
+        // routed shaft/decorations in its published visual bounds. Replay both
+        // footprints from the ordered scene so ink in front and behind is kept.
+        const bool routed = std::holds_alternative<ConnectorReferenceCommand>(prior.command) &&
+                            std::holds_alternative<ConnectorReferenceCommand>(current.command);
+        if ((!routed && !clippedShapeLabelChange(prior, current)) ||
+            prior.record.kind != record.kind || prior.record.placement != record.placement ||
+            prior.record.properties != record.properties || prior.record.content != record.content ||
+            prior.presentationEraseActive || current.presentationEraseActive ||
+            !prior.presentationEraseMasks.empty() || !current.presentationEraseMasks.empty() ||
+            prior.presentationOpacity != 1 || current.presentationOpacity != 1 ||
+            !prior.record.worldBounds.isFiniteAndOrdered() || !record.worldBounds.isFiniteAndOrdered() ||
+            !damage.add(prior.record.worldBounds) || !damage.add(record.worldBounds)) return {};
     }
+    if (oldIndex != before.size()) return {};
     return damage;
 }
 std::optional<Rect> maskSamplingDamage(Rect r,double density,Rect rasterWorld) noexcept {

@@ -86,8 +86,8 @@ class WebPlatform final : public sdk::SessionPlatform {
         const bool wasPending=adapter_->frameStatus().pending;
         auto result = wasPending ? adapter_->pollFrame()
                                                        : adapter_->prepareFrame(force);
-        // A completed fence frees this same owner opportunity for latest
-        // demand. Pending fences retain bounded backpressure and never block.
+        // Completing a fence or dropping an obsolete preview makes this
+        // opportunity available for the latest input.
         if (wasPending && result == platform::WebFrameResult::kRetry && !adapter_->frameStatus().pending)
             result = adapter_->prepareFrame(force);
 #if defined(AXIOM_ENABLE_FRAME_TIMING)

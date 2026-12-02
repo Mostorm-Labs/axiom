@@ -626,7 +626,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool resourceRetirementPending() const noexcept;
   bool presentNavigationBeforeBrushCommit(std::chrono::steady_clock::time_point now) noexcept;
   bool serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented,
-                                      bool prepareRestoredView = false) noexcept;
+                                      bool prepareRestoredView = false, const render::FramePlan* frozenErasePreview = nullptr) noexcept;
   bool serviceConnectorRouting() noexcept;
   [[nodiscard]] bool connectorPreviewRoutingPending() const noexcept;
   scene::ConnectorGeometry previewConnectorGeometry(const semantic::ObjectRecord&);
@@ -790,7 +790,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::optional<semantic::ObjectRecord> textPresentation();
   bool expandShapeLabel(semantic::ObjectId);
   bool textClosed() const noexcept override { return closed_; }
-  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, bool exactHit = true) const;
+  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit) const;
   [[nodiscard]] bool applyPartialErasePreview(render::ReferenceDrawList&) const;
   [[nodiscard]] bool appendPartialEraseMasks(std::span<render::ReferenceTraversalEntry>) const;
   bool textWritable(semantic::ObjectId) const noexcept override;

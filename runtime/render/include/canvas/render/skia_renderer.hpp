@@ -22,6 +22,7 @@
 #include <mutex>
 
 class SkCanvas;
+namespace canvas::semantic { struct AddEraseMasksOp; }
 namespace canvas::interaction { class CanvasEditingRuntime; }
 
 namespace canvas::render {
@@ -74,13 +75,22 @@ class SkiaRenderer final {
         const EditingOverlay* selectionOverlay=nullptr,
         const NavigationBackgroundQuery& backgroundOnly={},
         const FramePlan* currentComposition=nullptr,
-        bool prepareOnly=false);
+        bool prepareOnly=false, const FramePlan* frozenErasePreview=nullptr,
+        const TransientDisplayIdentity& identity={});
     [[nodiscard]] NavigationWork navigationWork() const noexcept;
     void cancelNavigationWork() noexcept;
     [[nodiscard]] BackendSubmissionResult renderTransientOverlay(
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay,
-        const TransientDisplayIdentity& identity = {});
+        const TransientDisplayIdentity& identity = {}, bool retainSelectionTransform = false);
+    // A local, atomically applied mask addition. Only disposable navigation
+    // coverage can advance; a canonical frame still has to be submitted.
+    void noteFrozenEraseCommit(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
+        std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
+    void noteIndependentInkInsert(foundation::ObjectId id, const foundation::WorldRect& bounds,
+        std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
     void transferTransientDisplayIdentity(const TransientDisplayIdentity&,const TransientDisplayIdentity&)noexcept;
     [[nodiscard]] BackendSubmissionResult renderPreview(
         SkiaSurfaceProvider& provider, const PreviewGeometry& geometry,
@@ -180,7 +190,7 @@ class SkiaRenderer final {
     struct PartialEraseFrame;
     std::shared_ptr<PartialEraseFrame> partialEraseFrame_;
     std::shared_ptr<internal::TransientDisplaySurface> transientDisplay_;
-    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true);
+    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true,bool retainSelectionTransform=false);
     struct NavigationCache;
     std::shared_ptr<NavigationCache> pendingNavigation_;
     bool presentPendingNavigation(SkiaSurfaceProvider&,const CanonicalViewportTransform&,const FrameState&,const NavigationBackgroundQuery&,const FramePlan&,const TransientDisplayIdentity&,bool canonical);

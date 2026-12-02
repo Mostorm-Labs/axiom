@@ -531,6 +531,15 @@ std::optional<ConnectorPerimeterHit> nearestConnectorPerimeter(const semantic::O
 struct ConnectorRouteJob::Impl {
     semantic::ObjectRecord connector;
     std::span<const semantic::ObjectRecord> source;
+    const Overrides* overrides;
+    const semantic::ObjectRecord& sourceAt(std::size_t i) const {
+        const auto& original = source[i];
+        if (overrides) {
+            const auto it = overrides->find(original.id);
+            if (it != overrides->end()) return it->second;
+        }
+        return original;
+    }
     ConnectorGeometry result{};
     const semantic::ObjectRecord *targetA=nullptr,*targetB=nullptr;
     Endpoint a{},b{};
@@ -582,7 +591,7 @@ struct ConnectorRouteJob::Impl {
     std::vector<std::vector<P>> preferred;
     std::size_t preferredIndex=0, preferredSegment=1, preferredObstacle=0;
 
-    Impl(const semantic::ObjectRecord& c,std::span<const semantic::ObjectRecord> s):connector(c),source(s) {
+    Impl(const semantic::ObjectRecord& c,std::span<const semantic::ObjectRecord> s, const Overrides* replacements):connector(c),source(s),overrides(replacements) {
         result.status=Status::kPending;
         if (!std::holds_alternative<semantic::ConnectorContent>(c.content)) {
             fail(Status::kInvalidEndpoint);
@@ -933,7 +942,7 @@ struct ConnectorRouteJob::Impl {
                 const bool needB=std::holds_alternative<semantic::AttachedEndpoint>(cc.end.value)&&!targetB;
                 if((needA||needB)&&scan<source.size()) {
                     if(result.work.examined>=8192U){fail(Status::kBudgetExceeded);break;}
-                    const auto& o=source[scan++];++result.work.examined;
+                    const auto& o=sourceAt(scan++);++result.work.examined;
                     if(const auto* v=std::get_if<semantic::AttachedEndpoint>(&cc.start.value);v&&v->target_object_id==o.id)targetA=&o;
                     if(const auto* v=std::get_if<semantic::AttachedEndpoint>(&cc.end.value);v&&v->target_object_id==o.id)targetB=&o;
                     continue;
@@ -1004,7 +1013,7 @@ struct ConnectorRouteJob::Impl {
             } else if(phase == Phase::kScanObstacles) {
                 if(scan<source.size()) {
                     if(result.work.examined>=8192U){fail(Status::kBudgetExceeded);break;}
-                    const auto& o=source[scan++];++result.work.examined;
+                    const auto& o=sourceAt(scan++);++result.work.examined;
                     const bool findPeers=branchDirection!=P{} && !sharedMidline;
                     if(findPeers && o.kind==semantic::ObjectKind::kConnector && o.id!=connector.id && visible(o))
                         if(const auto* other=std::get_if<semantic::ConnectorContent>(&o.content))observeBranchWire(cc,*other);
@@ -1172,8 +1181,22 @@ struct ConnectorRouteJob::Impl {
         return result.status;
     }
 };
-ConnectorRouteJob::ConnectorRouteJob(const semantic::ObjectRecord& c,std::span<const semantic::ObjectRecord> s)
-    :impl_(std::make_unique<Impl>(c,s)) {}
+ConnectorRouteJob::ConnectorRouteJob(const semantic::ObjectRecord& c, std::span<const semantic::ObjectRecord> s,
+                                     const Overrides* overrides)
+    : impl_(std::make_unique<Impl>(c, s, overrides)) {}
+ConnectorGeometry ConnectorRouteJob::geometry(bool deferOrthogonal) {
+    if (impl_->result.status != Status::kPending) return result();
+    if (deferOrthogonal && std::get<semantic::ConnectorContent>(impl_->connector.content).routing ==
+                           semantic::ConnectorRouting::kOrthogonal) {
+        (void)advance();
+        auto partial = result();
+        if (partial.status == Status::kPending && partial.route.empty())
+            partial.route = {partial.start, partial.end};
+        return partial;
+    }
+    while (advance() == Status::kPending) {}
+    return result();
+}
 ConnectorRouteJob::~ConnectorRouteJob()=default;
 ConnectorRouteJob::ConnectorRouteJob(ConnectorRouteJob&&) noexcept=default;
 ConnectorRouteJob& ConnectorRouteJob::operator=(ConnectorRouteJob&&) noexcept=default;

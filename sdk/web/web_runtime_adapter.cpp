@@ -173,8 +173,17 @@ WebFrameResult WebRuntimeAdapter::pollFrame() noexcept {
   if (!impl_->pending) return WebFrameResult::kIdle;
   const auto canonical = impl_->canonicalFence.poll(), preview = impl_->previewFence.poll();
   if (!canonical || !preview) return rejected("poll GPU fence");
-  if (canonical == 2 || preview == 2) return WebFrameResult::kPending;
   const auto& work = *impl_->pending;
+  if (canonical == 2 || preview == 2) {
+    // A newer preview can follow this submission in the same GL context.
+    // Release only its obsolete fence, without qualifying a presentation.
+    if (!work.canonicalWork && work.previewWork &&
+        impl_->core.previewWorkState(*work.previewWork) == runtime::RuntimePreviewWorkState::kSuperseded) {
+      impl_->discard();
+      return WebFrameResult::kRetry;
+    }
+    return WebFrameResult::kPending;
+  }
   if (work.previewWork) {
     const auto state = impl_->core.previewWorkState(*work.previewWork);
     if (state == runtime::RuntimePreviewWorkState::kInvalid)

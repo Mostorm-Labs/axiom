@@ -439,14 +439,19 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
             if(!before->geometryBounds.isFiniteAndOrdered()||!before->visualBounds.isFiniteAndOrdered()||
                 !before->worldBounds.isFiniteAndOrdered()) {maskOnly=false;break;}
         }
-        if(maskOnly) for(const auto& record:std::as_const(_projection.records)) {
-            // Unknown relations are conservative. A group/clip containing the
-            // target, or a connector in the old non-inspection projection, is
-            // not a closed local leaf domain.
-            if(record.kind==semantic::ObjectKind::kConnector||
-                (record.placement.parent_id&&maskIds.contains(*record.placement.parent_id))||
-                std::any_of(record.directDependencies.begin(),record.directDependencies.end(),
-                    [&](auto id){return maskIds.contains(id);})) {maskOnly=false;break;}
+        // The full inspection projection records attached endpoint dependencies.
+        // Root compact strokes do not contribute router obstacles. The older
+        // projection lacks endpoint dependencies and still requires recovery.
+        if (maskOnly) {
+            for (const auto& record : std::as_const(_projection.records)) {
+                if ((record.kind == semantic::ObjectKind::kConnector && !_fullProjectionAuthority) ||
+                    (record.placement.parent_id && maskIds.contains(*record.placement.parent_id)) ||
+                    std::any_of(record.directDependencies.begin(), record.directDependencies.end(),
+                                [&](auto id) { return maskIds.contains(id); })) {
+                    maskOnly = false;
+                    break;
+                }
+            }
         }
         if(maskOnly) {
             RuntimeSceneProjection next=_projection;next.generation=post_state.generation();
@@ -472,7 +477,37 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
         ++_work.maskOnlyDeclines;
         // A flat independent-leaf document is a closed dependency domain. Any
         // structural/relation/resource uncertainty uses the existing full path.
-        if (!_flatIndependent || !changes.resourceChanges().empty() ||
+        // A new root ink leaf cannot affect siblings' order in a flat graph.
+        // Free straight/curved connectors do not inspect other objects when
+        // resolving their endpoints or route. An attached endpoint can become
+        // resolvable on insertion, and an orthogonal solve observes its search
+        // domain, so those graphs retain the full dependency path.
+        const auto changedObjects = changes.objects();
+        const auto* inserted = changedObjects.size() == 1 &&
+            changedObjects.front().flags == semantic::SemanticChangeFlags::kCreated &&
+            changedObjects.front().changed_fields.empty()
+            ? post_state.find(changedObjects.front().object_id) : nullptr;
+        bool hasSticky = false, hasRichText = false;
+        const bool independentInkInsert = inserted && _fullProjectionAuthority &&
+            post_state.size() == _projection.records.size() + 1 && !find(inserted->id) &&
+            !inserted->placement.parent_id && inserted->erase_masks.empty() &&
+            (inserted->kind == semantic::ObjectKind::kVectorStroke || inserted->kind == semantic::ObjectKind::kDabStroke) &&
+            std::holds_alternative<semantic::CompactStrokeContent>(inserted->content) &&
+            std::all_of(_projection.records.begin(), _projection.records.end(), [&](const auto& record) {
+                if (record.hierarchyOrder || record.placement.parent_id) return false;
+                // The flat draw comparator places sticky below rich text even
+                // when their order keys disagree. A new candidate can reorder
+                // unrelated overlapping objects if both kinds are present.
+                hasSticky |= record.kind == semantic::ObjectKind::kSticky;
+                hasRichText |= record.kind == semantic::ObjectKind::kRichText;
+                if (hasSticky && hasRichText) return false;
+                if (record.kind != semantic::ObjectKind::kConnector) return true;
+                const auto* link = std::get_if<semantic::ConnectorContent>(&record.content.get());
+                return link && link->routing != semantic::ConnectorRouting::kOrthogonal &&
+                    std::holds_alternative<semantic::FreePointEndpoint>(link->start.value) &&
+                    std::holds_alternative<semantic::FreePointEndpoint>(link->end.value);
+            });
+        if ((!_flatIndependent && !independentInkInsert) || !changes.resourceChanges().empty() ||
             changes.documentBackgroundChanged()) {
             return foundation::Result<PreparedPublication>::failure(
                 makeError(foundation::ErrorCode::kRequiresFullRebuild,
@@ -555,6 +590,7 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
         PreparedPublication publication{std::move(next)};
         publication.localized = true;
         publication.fullProjectionAuthority = _fullProjectionAuthority;
+        if (independentInkInsert) publication.independentInkInsert = patch.records.front().worldBounds;
         publication.changedRecords = std::move(patch.records);
         return foundation::Result<PreparedPublication>::success(std::move(publication));
     } catch (const std::bad_alloc&) {

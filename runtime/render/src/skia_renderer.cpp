@@ -1,4 +1,5 @@
 #include "mask_residency_policy.hpp"
+#include "canvas/semantic/operation_payload.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
@@ -18,6 +19,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/brush_outline_skia_path.hpp"
 #include "canvas/render/skia_ink_backend.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
+#include "canvas/ink/compact_geometry.hpp"
 #include "skia_render_cache_internal.hpp"
 #include "skia_navigation_tiles.hpp"
 #include "navigation_source_snapshot.hpp"
@@ -50,6 +52,7 @@ namespace g5 = canvas::foundation::internal::g5;
 namespace canvas::render {
 namespace {
 bool feedbackBare(const EditingOverlay*);
+bool feedbackBodyEqual(const ReferenceTraversalEntry&, const ReferenceTraversalEntry&);
 
 SkColor backgroundColor(const foundation::DocumentBackground& background) noexcept {
     const auto& c = background.color;
@@ -170,6 +173,92 @@ struct SkiaRenderer::NavigationCache final {
     std::shared_ptr<const internal::NavigationSourceSnapshot> sources;
     internal::NavigationRegions valid;
     std::uint64_t proofSemantic=0,proofScene=0,resource=0;
+    struct InkPatch {
+        foundation::ObjectId object;
+        foundation::WorldRect area;
+        std::uint64_t generation = 0, scene = 0;
+        int left = 0, top = 0;
+        resources::ResourceLease pixels;
+        sk_sp<SkImage> image;
+    };
+    std::optional<InkPatch> insertedInk;
+
+    bool prepareInkPatch(SkCanvas& target, internal::SkiaGpuLifetime& gpu, const FramePlan& plan,
+                         const std::shared_ptr<resources::ResourceBudgetManager>& budget, const RenderCacheOptions& limits) {
+        if (!insertedInk || !budget) return false;
+        auto& patch = *insertedInk;
+        if (patch.generation != plan.frame.sceneGeneration.value() || patch.scene != plan.frame.sceneReadToken.value())
+            return false;
+        const auto& entries = plan.referenceDrawList.entries;
+        const auto inserted = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
+            return entry.record.objectId == patch.object;
+        });
+        if (inserted == entries.end()) return false;
+        // Reproject the full original raster only where the final scene puts
+        // this ink above every intersecting source. Recheck order at each new camera.
+        if (std::any_of(std::next(inserted), entries.end(), [&](const auto& entry) {
+                return entry.contributesPixels && entry.record.worldBounds.intersects(patch.area);
+            })) return false;
+        if (patch.image) return true;
+        const auto* command = std::get_if<CompactStrokeReferenceCommand>(&inserted->command);
+        if (!command || !inserted->contributesPixels || !inserted->record.eraseMasks.empty() ||
+            inserted->presentationOpacity != 1 || inserted->presentationEraseActive ||
+            !inserted->presentationEraseMasks.empty()) return false;
+        const auto& stroke = command->content.get().stroke;
+        if (stroke.knots.empty() || stroke.knots.size() > 64 || stroke.config.algorithmVersion < 4 ||
+            stroke.config.algorithmVersion > 6) return false;
+        const auto& metrics = frame->metrics;
+        const double sx = metrics.physicalWidth / metrics.logicalWidth, sy = metrics.physicalHeight / metrics.logicalHeight;
+        const auto& a = patch.area;
+        const auto pixels = SkRect::MakeLTRB(float((a.left*transform.a + transform.tx)*sx),
+            float((a.top*transform.d + transform.ty)*sy), float((a.right*transform.a + transform.tx)*sx),
+            float((a.bottom*transform.d + transform.ty)*sy));
+        if (!pixels.isFinite()) return false;
+        const auto rect = pixels.roundOut();
+        // Preserve a short stroke's logical footprint on high-density GPU
+        // targets. Software materials retain their smaller cooperative limit.
+        const bool gpuTarget = target.recordingContext() != nullptr;
+        const double widthFactor = gpuTarget ? std::clamp(sx / 2., 1., 2.) : 1.;
+        const double heightFactor = gpuTarget ? std::clamp(sy / 2., 1., 2.) : 1.;
+        if (rect.isEmpty() || rect.width() > 1024 * widthFactor || rect.height() > 1024 * heightFactor)
+            return false;
+        const auto area = std::size_t(rect.width()) * rect.height();
+        const auto maxPixels = gpuTarget ? std::size_t(256U * 1024U * widthFactor * heightFactor) : 8U * 1024U;
+        if (area > maxPixels) return false;
+        const auto bytes = area * 4;
+        if (bytes > limits.maxEntryBytes / 3) return false;
+        const auto reservation = budget->reserve(resources::ResourceClass::kNavigation, 3 * bytes, true, bytes);
+        if (!reservation) return false;
+        resources::ResourceLease lease(budget, *reservation);
+        const auto info = SkImageInfo::MakeN32Premul(rect.width(),rect.height());
+        gpu.touch(true);
+        (void)lease.markGpuUse();
+        auto coverage = target.makeSurface(info), paint = target.makeSurface(info);
+        if (!coverage || !paint) return false;
+        auto* canvas = coverage->getCanvas();
+        canvas->clear(SK_ColorBLACK);
+        const auto& object = inserted->record.transform;
+        canvas->translate(-rect.left(), -rect.top());
+        canvas->scale(float(sx),float(sy));
+        canvas->concat(SkMatrix::MakeAll(float(transform.a),0,float(transform.tx),0,float(transform.d),float(transform.ty),0,0,1));
+        canvas->concat(SkMatrix::MakeAll(float(object.a),float(object.c),float(object.tx),
+                                         float(object.b),float(object.d),float(object.ty),0,0,1));
+        internal::drawCompactCoverageToSkCanvas(*canvas,stroke.config,stroke.knots,0,ink::compactLength(stroke.knots),stroke.seed);
+        const auto mask = coverage->makeImageSnapshot();
+        if (!mask) return false;
+        auto* color = paint->getCanvas();
+        color->clear(SK_ColorTRANSPARENT);
+        color->setMatrix(canvas->getTotalMatrix());
+        internal::compositeCompactCoverageToSkCanvas(*color,*mask,stroke.config,stroke.seed);
+        auto image = paint->makeImageSnapshot();
+        if (!image || !gpu.publish(lease, bytes)) return false;
+        patch.image = std::move(image);
+        patch.left = rect.left();
+        patch.top = rect.top();
+        patch.pixels = std::move(lease);
+        return true;
+    }
+
     bool isolate=false;
     std::uint64_t sceneCacheFrame = 0;
     bool usedForAcquisition = false;
@@ -181,6 +270,10 @@ struct SkiaRenderer::NavigationCache final {
     resources::ResourceLease feedbackMetadata;
     GrRecordingContext* context=nullptr;
     std::optional<CanonicalViewportTransform> feedbackCamera;
+    bool usedForFrozenNavigation = false;
+    // A drag preview can precede or differ from the committed transform.
+    // Its pixels need a current stamped Scene comparison even at the same generation.
+    bool needsEditProof = false;
     bool backgroundProofRejected=false;
     bool feedbackExposureRejected=false;
     bool sameTarget(const void* target,const FrameState& current)const noexcept {
@@ -190,8 +283,38 @@ struct SkiaRenderer::NavigationCache final {
             transform.a>0&&std::isfinite(transform.a)&&transform.d==transform.a&&transform.b==0&&transform.c==0&&
             std::isfinite(transform.tx)&&std::isfinite(transform.ty);
     }
+    std::optional<foundation::WorldRect> frozenEraseArea(const FramePlan& preview,
+            const TransientDisplayIdentity& identity) const {
+        const auto covered = worldBounds();
+        const auto& entries = preview.referenceDrawList.entries;
+        const auto bounds = internal::presentationMaskBounds(entries);
+        if (!bounds || !presentation.matches(identity)) return {};
+        const auto& metrics = frame->metrics;
+        const double density = transform.a * std::min(metrics.physicalWidth/metrics.logicalWidth,
+                                                      metrics.physicalHeight/metrics.logicalHeight);
+        const auto area = internal::maskSamplingDamage(*bounds, density, covered);
+        if (!area || area->left < covered.left || area->top < covered.top ||
+            area->right > covered.right || area->bottom > covered.bottom) return {};
+
+        // New objects may enter the viewport. Only source values and order
+        // inside the replacement rectangle must still match the saved pixels.
+        const auto affected = [&](const auto& entry) {
+            return entry.contributesPixels && entry.record.worldBounds.intersects(*area);
+        };
+        auto before = std::find_if(feedbackSources.begin(), feedbackSources.end(), affected);
+        auto after = std::find_if(entries.begin(), entries.end(), affected);
+        while (before != feedbackSources.end() && after != entries.end()) {
+            if (!feedbackBodyEqual(*before, *after) ||
+                before->record.eraseMasks.storage() != after->record.eraseMasks.storage() ||
+                before->presentationEraseActive != after->presentationEraseActive ||
+                before->presentationEraseMasks != after->presentationEraseMasks) return {};
+            before = std::find_if(std::next(before), feedbackSources.end(), affected);
+            after = std::find_if(std::next(after), entries.end(), affected);
+        }
+        return before == feedbackSources.end() && after == entries.end() ? area : std::nullopt;
+    }
     bool matches(const void* target,const FrameState& current)const noexcept {
-        return sameTarget(target,current)&&valid.count&&proofSemantic==current.sceneGeneration.value()&&proofScene==current.sceneReadToken.value();
+        return !needsEditProof&&sameTarget(target,current)&&valid.count&&proofSemantic==current.sceneGeneration.value()&&proofScene==current.sceneReadToken.value();
     }
     bool matchesScenePixels(const SkiaSurfaceProvider& target, const FramePlan& plan,
                             const internal::SkiaRenderCache& cache, std::uint64_t epoch) const noexcept {
@@ -930,7 +1053,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
 BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& provider,
     const CanonicalViewportTransform& camera,const FrameState& current,const NavigationSourceQuery& query,bool allowPrewarm,
     const EditingOverlay* selectionOverlay,const NavigationBackgroundQuery& backgroundOnly,const FramePlan* currentComposition,
-    bool prepareOnly){
+    bool prepareOnly, const FramePlan* frozenErasePreview, const TransientDisplayIdentity& identity){
     const auto navigationStarted=PC_NAV_NOW();
     G5_ROUTE(g5NavRoute,g5::Route::nav_unprepared);
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,current.viewId.value(),current.sceneGeneration.value(),current.sceneReadToken.value(),current.surfaceGeneration.value(),current.metricsGeneration.value(),resourceEpoch_,g5::bits(camera.scale),g5::bits(camera.translationX),g5::bits(camera.translationY));
@@ -948,7 +1071,24 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         SkiaSurfaceProvider& provider;bool active=true;
         ~PreparationTargetRelease(){if(active)provider.release();}
     } preparationTarget{provider};
-    if(!prepareOnly&&currentComposition&&pendingNavigation_&&(!selectionOverlay||feedbackBare(selectionOverlay))){
+    const auto feedback = frozenErasePreview ? pendingNavigation_ : nullptr;
+    std::optional<foundation::WorldRect> eraseArea;
+    if (frozenErasePreview) {
+        // Canonical tiles carry the newly exposed world outside the cut.
+        // The retained preview must prove every pixel inside the cut region.
+        if (!currentComposition || !feedback || !feedback->display || !feedbackBare(selectionOverlay) ||
+            !feedback->sameTarget(&provider, current) || feedback->context != preparedTarget.frame.surface->recordingContext() ||
+            feedback->resource != resourceEpoch_ || feedback->proofSemantic != current.sceneGeneration.value() ||
+            feedback->proofScene != current.sceneReadToken.value() || feedback->transform.a != camera.scale ||
+            feedback->background != currentComposition->background || feedback->isolate != currentComposition->isolateEraseMasks ||
+            frozenErasePreview->frame.sceneReadToken != current.sceneReadToken || frozenErasePreview->frame.sceneGeneration != current.sceneGeneration ||
+            frozenErasePreview->frame.surfaceGeneration != current.surfaceGeneration || frozenErasePreview->frame.metrics != current.metrics ||
+            frozenErasePreview->referenceDrawList.worldToView != currentComposition->referenceDrawList.worldToView)
+            return BackendSubmissionResult::retry("frozen erase navigation basis changed");
+        eraseArea = feedback->frozenEraseArea(*frozenErasePreview, identity);
+        if (!eraseArea) return BackendSubmissionResult::retry("frozen erase pixels unproven");
+    }
+    if(!frozenErasePreview&&!prepareOnly&&currentComposition&&pendingNavigation_&&(!selectionOverlay||feedbackBare(selectionOverlay))){
         provider.release();preparationTarget.active=false;
         if(!navigationTiles_)navigationTiles_=std::make_shared<internal::SkiaNavigationTiles>();
         navigationTiles_->work.presented=false;
@@ -998,9 +1138,13 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     // Exposure work has a larger cooperative slice so a dense edge can
     // produce usable coverage. Source queries, GPU queues and publication
     // still obey their own caps.
-    const bool zoomExposure = currentComposition && navigationCache_ &&
-        navigationCache_->sameTarget(&provider,current) && camera.scale < navigationCache_->transform.a;
-    if (prepareOnly || zoomExposure)
+    const auto translated = [&](const auto& old) {
+        return old.a == camera.scale &&
+               (old.tx != camera.translationX || old.ty != camera.translationY);
+    };
+    const bool exposingEdges = currentComposition && navigationCache_ && navigationCache_->sameTarget(&provider, current) &&
+        (camera.scale < navigationCache_->transform.a || translated(navigationCache_->transform));
+    if (prepareOnly || exposingEdges)
         options.navigationMicroseconds = std::max<std::uint64_t>(8000, options.navigationMicroseconds);
     if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();
     eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(options).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(options).exact:internal::maskResidencyPolicy(options).drawing);eraseQueries_->setRetentionPool(sourceRetention_);
@@ -1054,36 +1198,58 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             entries,renderCacheOptions_,resourceBudget_,sourceRetention_,
             std::max(renderCacheOptions_.maxEntries,internal::kMaxAppendWitnessEntries));
         if(!sources){++navigationTiles_->work.regionalPlaneAdmissionRejects;reject();return;}
-        cache->sources=std::move(sources);cache->valid=regions;
+        cache->sources=std::move(sources);cache->valid=regions;cache->needsEditProof=false;
         // Captured FrameState stays immutable. Only this derived region proof
         // advances; it never enters canonical presentation/receipt tracking.
         cache->proofSemantic=current.sceneGeneration.value();cache->proofScene=current.sceneReadToken.value();
         cache->backgroundProofRejected=false;++navigationTiles_->work.regionalPlaneProofs;
         }catch(const std::bad_alloc&){++navigationTiles_->work.regionalPlaneRejects;}
     };
-    revalidate(navigationCache_);
+    const bool committedErase = !frozenErasePreview && compatibleBackdrop(pendingNavigation_) &&
+        pendingNavigation_->resource == resourceEpoch_ && pendingNavigation_->matches(&provider,current);
+    if (!committedErase) revalidate(navigationCache_);
     // The current complete plane has first claim on this opportunity's query
     // allowance. An optional older fallback must not consume the fourth strip
     // proof on every settled zoom-out before visible coverage is considered.
-    if(!currentComposition||!backgroundOnly||!compatibleBackdrop(navigationCache_)||!navigationCache_->matches(&provider,current)||!navigationCache_->valid.full(navigationCache_->worldBounds()))revalidate(navigationFallback_);
+    if(!committedErase && (!currentComposition||!backgroundOnly||!compatibleBackdrop(navigationCache_)||
+       !navigationCache_->matches(&provider,current)||!navigationCache_->valid.full(navigationCache_->worldBounds())))
+        revalidate(navigationFallback_);
     // A rejected cross-Scene query cannot authorize new tiles under this
     // invocation either. Keep earlier prepared work private until a current
     // query binds it; a faster complete job must not bypass this admission.
     if(invalidQueryBinding)return BackendSubmissionResult::retry("navigation query binding unavailable");
+    // A zoom into a region invalidated by an edit also exposes missing
+    // pixels. Give it the same foreground slice used for newly uncovered
+    // edges, so tile setup and presentation can both fit in an opportunity.
+    if (navigationCache_ && navigationCache_->matches(&provider,current) &&
+        camera.scale > navigationCache_->transform.a &&
+        !navigationCache_->valid.full(navigationCache_->worldBounds()))
+        options.navigationMicroseconds = std::max<std::uint64_t>(8000, options.navigationMicroseconds);
     const auto proofUs=std::chrono::duration_cast<std::chrono::microseconds>(PC_NAV_NOW()-proofStart).count();
     options.navigationMaxSteps=maskSteps>=options.navigationMaxSteps?0:options.navigationMaxSteps-maskSteps;
     options.navigationMicroseconds=proofUs>=std::int64_t(options.navigationMicroseconds)?0:options.navigationMicroseconds-proofUs;
     navigationTiles_->work.retainedValidRegions=0;
+    bool mainInkReady = false;
     const auto bindRetained=[&](const std::shared_ptr<NavigationCache>& cache,internal::RetainedNavigationSource& retained){
       if(compatibleBackdrop(cache)&&cache->matches(&provider,current)){
         const auto& old=cache->transform;
         const auto covered = cache->worldBounds();
         retained.bounds = covered;
+        const bool canPatch = cache == navigationCache_ && currentComposition && !prepareOnly &&
+            !frozenErasePreview && cache->insertedInk.has_value();
+        if (canPatch) retained.completeWithInk = [&, cache](SkCanvas& target, internal::SkiaGpuLifetime& gpu) {
+            try { mainInkReady = cache->prepareInkPatch(target, gpu, *currentComposition, resourceBudget_, options); }
+            catch (const std::bad_alloc&) { mainInkReady = false; }
+            return mainInkReady;
+        };
         retained.regions={cache->valid.areas.data(),cache->valid.count};
         navigationTiles_->work.retainedValidRegions+=cache->valid.count;
+        retained.translated = translated(old);
         retained.density=old.a*std::min(current.metrics.physicalWidth/current.metrics.logicalWidth,
             current.metrics.physicalHeight/current.metrics.logicalHeight);
-        if(cache->valid.full(covered))retained.extend=[&,cache,covered]{
+        const bool full = cache->valid.full(covered);
+        if (canPatch || full) retained.extend=[&,cache,covered,full]{
+            if (!full && !mainInkReady) return false;
             const auto& metrics = current.metrics;
             const foundation::WorldRect visible{
                 -camera.translationX / camera.scale, -camera.translationY / camera.scale,
@@ -1119,7 +1285,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             }
             return true;
         };
-        retained.draw=[cache,camera,current,patterned](SkCanvas& canvas,const foundation::WorldRect& area){
+        retained.draw=[cache,camera,current,patterned,canPatch,&mainInkReady](SkCanvas& canvas,const foundation::WorldRect& area){
             if(cache->prepared)cache->prepared->markGpuUse();
             (void)cache->lease.markGpuUse();
             const auto& old=cache->transform;const float ratio=float(camera.scale/old.a);
@@ -1131,14 +1297,45 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
                 float((area.bottom*camera.scale+camera.translationY)*sy)));
             if(!patterned)canvas.drawColor(backgroundColor(cache->background),SkBlendMode::kSrc);
             canvas.translate(float((camera.translationX-ratio*old.tx)*sx),float((camera.translationY-ratio*old.ty)*sy));
-            canvas.scale(ratio,ratio);canvas.drawImage(cache->image,0,0,SkSamplingOptions(SkFilterMode::kLinear));canvas.restore();
+            canvas.scale(ratio,ratio);
+            canvas.drawImage(cache->image,0,0,SkSamplingOptions(SkFilterMode::kLinear));
+            if (canPatch && mainInkReady && cache->insertedInk->area.intersects(area)) {
+                const auto& patch = *cache->insertedInk;
+                (void)patch.pixels.markGpuUse();
+                canvas.drawImage(patch.image,patch.left,patch.top,SkSamplingOptions(SkFilterMode::kLinear));
+            }
+            canvas.restore();
         };
       }
     };
-    bindRetained(navigationCache_,retained);bindRetained(navigationFallback_,fallback);
+    bindRetained(committedErase ? pendingNavigation_ : navigationCache_,retained);
+    bindRetained(navigationFallback_,fallback);
+    const auto fallbackDisplay = fallback.draw ? navigationFallback_->display : nullptr;
     if(!retained.draw)retained=std::move(fallback);
     else if(fallback.draw)retained.fallback=&fallback;
-    const auto drawOverlay=[&](SkCanvas& canvas){
+    const auto eraseDisplay = feedback ? feedback->display : committedErase ? pendingNavigation_->display : nullptr;
+    const auto drawOverlay=[&](SkCanvas& canvas, std::uint64_t gpuEpoch){
+        if (fallbackDisplay) {
+            (void)fallbackDisplay->pixels.markGpuUse();
+            fallbackDisplay->epoch = gpuEpoch;
+        }
+        if (eraseDisplay) {
+            (void)eraseDisplay->pixels.markGpuUse();
+            eraseDisplay->epoch = gpuEpoch;
+        }
+        if (feedback) {
+            auto& m=current.metrics;
+            const double sx=m.physicalWidth/m.logicalWidth, sy=m.physicalHeight/m.logicalHeight;
+            SkAutoCanvasRestore restore(&canvas,true);
+            canvas.resetMatrix();
+            canvas.clipRect(SkRect::MakeLTRB(float((eraseArea->left*camera.scale+camera.translationX)*sx),
+                float((eraseArea->top*camera.scale+camera.translationY)*sy),
+                float((eraseArea->right*camera.scale+camera.translationX)*sx),
+                float((eraseArea->bottom*camera.scale+camera.translationY)*sy)));
+            canvas.translate(float((camera.translationX-feedback->transform.tx)*sx),
+                             float((camera.translationY-feedback->transform.ty)*sy));
+            canvas.drawImage(feedback->image,0,0,SkSamplingOptions(SkFilterMode::kLinear));
+        }
         if(selectionOverlay){
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
             const auto started=std::chrono::steady_clock::now();
@@ -1161,6 +1358,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             sourceRetention_,gpuRetirements_,preparedGeometry_,backgroundColor(background),validationProofs_,
             currentComposition!=nullptr,renderCache_?renderCache_->navigationBodies():nullptr,backgroundOnly,
             eraseQueries_,patterned?currentComposition:nullptr,prepareOnly);
+        if (feedback && result.code == BackendSubmissionCode::kAccepted && navigationTiles_->work.presented)
+            feedback->usedForFrozenNavigation = true;
         if(result.code==BackendSubmissionCode::kRejected)navigationTiles_.reset();
         return result;
     }catch(const std::bad_alloc&){return BackendSubmissionResult::retry("world navigation allocation failure");}
@@ -1516,6 +1715,80 @@ bool committedFeedbackEqual(std::span<const ReferenceTraversalEntry> before,std:
     return true;
 }
 }
+void SkiaRenderer::noteFrozenEraseCommit(const TransientDisplayIdentity& identity, const semantic::AddEraseMasksOp& op,
+        std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept {
+    const auto& cache = pendingNavigation_;
+    if (!cache || !cache->usedForFrozenNavigation || identity.contributionCount != 1 || !cache->presentation.matches(identity) ||
+        cache->proofSemantic != beforeSemantic || cache->proofScene != beforeScene || cache->resource != resourceEpoch_ ||
+        afterSemantic != beforeSemantic+1 || afterScene <= beforeScene ||
+        op.items.empty() || op.items.size() > 64 || cache->feedbackSources.size() > 64) return;
+
+    // Use the entire original source list here: an edge source could have
+    // left the viewport since the last pan. This also bounds mask comparisons.
+    const auto bounds = internal::presentationMaskBounds(cache->feedbackSources);
+    if (!bounds) return;
+    const auto& metrics = cache->frame->metrics;
+    const double density = cache->transform.a * std::min(metrics.physicalWidth/metrics.logicalWidth,
+                                                         metrics.physicalHeight/metrics.logicalHeight);
+    const auto damage = internal::maskSamplingDamage(*bounds, density, cache->worldBounds());
+    if (!damage) return;
+
+    // Check the actual atomic operation. A missing target, a second input or
+    // a different suffix cannot promote pixels from an earlier preview.
+    std::size_t matched = 0;
+    for (const auto& entry : cache->feedbackSources) {
+        const auto item = std::find_if(op.items.begin(), op.items.end(),
+            [&](const auto& value) { return value.object_id == entry.record.objectId; });
+        if (item != op.items.end()) {
+            if (item->masks.size() != 1 || entry.presentationEraseMasks.size() != 1 ||
+                item->masks[0].geometry != entry.presentationEraseMasks[0].geometry) return;
+            ++matched;
+        } else if (!entry.presentationEraseMasks.empty() && entry.record.worldBounds.intersects(*damage)) {
+            for (const auto& mask : entry.presentationEraseMasks) {
+                if (std::none_of(feedbackMisses_.begin(), feedbackMisses_.end(), [&](const auto& job) {
+                        return job && job->provesMiss(entry.record, mask.geometry);
+                    })) return;
+            }
+        }
+    }
+    if (matched != op.items.size()) return;
+    cache->proofSemantic = afterSemantic;
+    cache->proofScene = afterScene;
+    cache->valid.reset(cache->worldBounds());
+    cache->backgroundProofRejected = false;
+    if (navigationTiles_) navigationTiles_->retainTilesOutsideErase(beforeScene, afterScene, *bounds);
+}
+
+void SkiaRenderer::noteIndependentInkInsert(foundation::ObjectId id, const foundation::WorldRect& bounds,
+        std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept {
+    if (!bounds.isFiniteAndOrdered() || afterSemantic != beforeSemantic + 1 || afterScene <= beforeScene)
+        return;
+    for (const auto& cache : {navigationCache_, navigationFallback_}) {
+        if (!cache || !cache->frame || cache->needsEditProof || !cache->valid.count ||
+            cache->proofSemantic != beforeSemantic || cache->proofScene != beforeScene ||
+            cache->resource != resourceEpoch_) continue;
+        const auto& metrics = cache->frame->metrics;
+        const double density = cache->transform.a * std::min(metrics.physicalWidth / metrics.logicalWidth,
+                                                             metrics.physicalHeight / metrics.logicalHeight);
+        const auto covered = cache->worldBounds();
+        const bool complete = cache->valid.full(covered);
+        cache->insertedInk.reset();
+        const auto damage = internal::maskSamplingDamage(bounds, density, covered);
+        if (!damage || !cache->valid.subtract(*damage)) continue;
+        if (cache == navigationCache_ && complete && damage->left >= covered.left && damage->right <= covered.right &&
+            damage->top >= covered.top && damage->bottom <= covered.bottom)
+            cache->insertedInk.emplace(NavigationCache::InkPatch{id,*damage,afterSemantic,afterScene,0,0,{},{}});
+
+        cache->proofSemantic = afterSemantic;
+        cache->proofScene = afterScene;
+        cache->backgroundProofRejected = false;
+    }
+    if (navigationTiles_)
+        navigationTiles_->retainTilesOutsideInk(beforeSemantic, beforeScene, afterScene, bounds);
+}
+
 void SkiaRenderer::transferTransientDisplayIdentity(const TransientDisplayIdentity& before,const TransientDisplayIdentity& after)noexcept{
     // Up moves the identical final active trace into its frozen owner; no new
     // points, mask, pose, roster or pixels are created by this transfer.
@@ -1588,7 +1861,7 @@ AXIOM_IF_EVENT("ien_reuse reason=%s canonical=%u camera=%llu",reason,unsigned(ca
     return true;
 }
 BackendSubmissionResult SkiaRenderer::renderTransientOverlay(SkiaSurfaceProvider& provider,const FramePlan& plan,
-    const EditingOverlay* overlay,const TransientDisplayIdentity& identity){
+    const EditingOverlay* overlay,const TransientDisplayIdentity& identity,bool retainSelectionTransform){
     AXIOM_FRAME_TIMING_SCOPE(feedbackEntryTiming,feedback_entry);
     const auto old=pendingNavigation_;
     if(identity.owner&&feedbackBare(overlay)&&old&&old->sameTarget(&provider,plan.frame)&&old->resource==resourceEpoch_&&old->frame->camera.generation!=plan.frame.camera.generation){
@@ -1609,11 +1882,11 @@ BackendSubmissionResult SkiaRenderer::renderTransientOverlay(SkiaSurfaceProvider
             return result.code==BackendSubmissionCode::kRejected?result:BackendSubmissionResult::retry("current pending feedback preparation");
         }
     }
-    return prepareTransientFrame(provider,plan,overlay,identity);
+    return prepareTransientFrame(provider,plan,overlay,identity,true,retainSelectionTransform);
 }
 BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     SkiaSurfaceProvider& provider, const FramePlan& plan,
-    const EditingOverlay* selectionOverlay,const TransientDisplayIdentity& identity,bool publish) {
+    const EditingOverlay* selectionOverlay,const TransientDisplayIdentity& identity,bool publish,bool retainSelectionTransform) {
     AXIOM_FRAME_TIMING_SCOPE(feedbackTotalTiming,feedback_total);
     AXIOM_FRAME_TIMING_SET(feedback_publish_requested,publish);
     AXIOM_FRAME_TIMING_ADD(feedback_entries,plan.referenceDrawList.entries.size());
@@ -1667,6 +1940,20 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         if(presentPendingNavigation(provider,{float(affine.a),float(affine.tx),float(affine.ty)},plan.frame,empty,plan,identity,false))return BackendSubmissionResult::accepted();
         const auto again=provider.acquire();if(again.code!=SkiaSurfaceAcquireCode::kAcquired||again.frame.surface!=acquired.frame.surface||again.frame.generation!=acquired.frame.generation){if(again.code==SkiaSurfaceAcquireCode::kAcquired)provider.release();return BackendSubmissionResult::retry("transient retained target changed");}
     }
+    // A complete moved-selection frame can supply navigation pixels once
+    // the new Scene independently verifies its sources. Draw its screen-space
+    // selection chrome only on the visible target, never into the saved plane.
+    const bool keepTransformScene = retainSelectionTransform && publish && !identity.contributionCount && !pendingNavigation_ &&
+        renderCacheOptions_.enabled && selectionOverlay->selectionOutline().visible &&
+        !selectionOverlay->creationPreview() && !selectionOverlay->creationHover() &&
+        !plan.transparentBackground && plan.background.color[3] == 1 &&
+        visibleCanvas->getTotalMatrix().isIdentity() && visibleCanvas->isClipRect() &&
+        visibleCanvas->getDeviceClipBounds() == SkIRect::MakeWH(acquired.frame.surface->width(),acquired.frame.surface->height()) &&
+        plan.referenceDrawList.viewportClip == foundation::WorldRect{0,0,plan.frame.metrics.logicalWidth,plan.frame.metrics.logicalHeight};
+    // Release our snapshot before reusing its surface. The normal GPU epoch
+    // check below still fences any outstanding reads of the previous image.
+    if (transientDisplay_ && navigationFallback_ && navigationFallback_->display == transientDisplay_)
+        navigationFallback_.reset();
     const bool gpuLiveV4=renderCacheOptions_.gpuCoverageCandidate&&canvas->recordingContext()&&std::any_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& e){const auto* c=std::get_if<CompactStrokeReferenceCommand>(&e.command);return e.presentationEraseActive&&c&&c->content.get().stroke.config.algorithmVersion==4;});
     if(gpuLiveV4){
         // Retire obsolete masked material before starting a GPU read epoch.
@@ -1783,7 +2070,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         // Staged composition replaces the disposable attempt, not the provider
         // display. Its real GPU epoch still owns any in-flight pixel lease.
         transientDisplay_.reset();
-        const auto staged=cache->prepareWorkingSet(*canvas,plan,allowance,images_,&textResources_,true,selectionOverlay);
+        const auto staged=cache->prepareWorkingSet(*canvas,plan,allowance,images_,&textResources_,true,keepTransformScene ? nullptr : selectionOverlay);
         if(staged!=internal::SkiaRenderCache::Preparation::kReady){
             provider.release();return staged==internal::SkiaRenderCache::Preparation::kRejected?BackendSubmissionResult::rejected("transient working set cannot fit staging capacity"):BackendSubmissionResult::retry("transient working set pending");
         }
@@ -1939,7 +2226,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
                                                  *selectionOverlay->creationPreview(),selectionOverlay->creationRoute());
         internal::drawInkEntriesToSkCanvas(*canvas, plan, images_, &textResources_,cache,true);
     }
-    if(!staged)internal::drawTransientChrome(*canvas,plan,*selectionOverlay);
+    if(!staged && !keepTransformScene)internal::drawTransientChrome(*canvas,plan,*selectionOverlay);
     const auto publicationClip=canvas->getDeviceClipBounds();
     damageRestore.restore();
     AXIOM_FRAME_TIMING_END(feedbackSceneTiming);
@@ -1982,6 +2269,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         if(incremental)visibleCanvas->clipIRect(publicationClip);
         SkPaint paint;paint.setBlendMode(SkBlendMode::kSrc);
         visibleCanvas->drawImage(completed,0,0,SkSamplingOptions{},&paint);
+        if (keepTransformScene) internal::drawTransientChrome(*visibleCanvas,plan,*selectionOverlay);
     }
     std::shared_ptr<PartialEraseFrame> candidate;
     if(persistentErase)try {
@@ -2017,6 +2305,32 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         const auto work=renderCacheWork();
         G5_OBSERVE(g5::Kind::Submit,g5::Tag::moving_erase_progress,true,plan.frame.viewId.value(),plan.frame.frameId.value(),plan.frame.sceneGeneration.value(),plan.frame.sceneReadToken.value(),plan.frame.camera.generation.value(),plan.frame.surfaceGeneration.value(),plan.frame.metricsGeneration.value(),resourceEpoch_,prefix,targets,work.preparedBodyBuilds,work.preparationCoverageSteps,work.gpuCoverageTiles,work.cpuCoverageTiles);
 #endif
+        if (keepTransformScene && !incremental) try {
+            const auto sources = internal::NavigationSourceSnapshot::capture(
+                plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_);
+            const auto token = sources ? resourceBudget_->reserve(resources::ResourceClass::kRecorded,
+                sizeof(NavigationCache) + sizeof(FrameState) + 128, false) : std::nullopt;
+            if (token) {
+                resources::ResourceLease metadata(resourceBudget_, *token);
+                auto held = std::make_shared<NavigationCache>();
+                held->feedbackMetadata = std::move(metadata);
+                held->provider = &provider;
+                held->image = completed;
+                held->frame = std::make_unique<FrameState>(plan.frame);
+                held->transform = plan.referenceDrawList.worldToView;
+                held->resource = resourceEpoch_;
+                held->background = plan.background;
+                held->isolate = plan.isolateEraseMasks;
+                held->proofSemantic = plan.frame.sceneGeneration.value();
+                held->proofScene = plan.frame.sceneReadToken.value();
+                held->needsEditProof = true;
+                held->sources = sources;
+                held->valid.reset(held->worldBounds());
+                if (staged) held->prepared = cache->completedFrame();
+                else held->display = transientDisplay_;
+                navigationFallback_ = std::move(held);
+            }
+        } catch (const std::bad_alloc&) { /* The published preview remains valid. */ }
         if(identity.owner&&bareOverlay&&!staged&&transientDisplay_&&plan.background.mode==foundation::BackgroundMode::kPlain&&!plan.transparentBackground&&plan.background.color[3]==1&&
            plan.referenceDrawList.viewportClip==foundation::WorldRect{0,0,plan.frame.metrics.logicalWidth,plan.frame.metrics.logicalHeight})try{
             AXIOM_FRAME_TIMING_SCOPE(feedbackRetentionTiming,feedback_retention);

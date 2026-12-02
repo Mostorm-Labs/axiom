@@ -32,15 +32,18 @@ struct ConnectorGeometry final {
     [[nodiscard]] bool showsWarning() const noexcept {
         return status!=runtime::ConnectorRouteStatus::kReady && status!=runtime::ConnectorRouteStatus::kPending;
     }
-    bool operator==(const ConnectorGeometry& o) const {
+    bool sameRouteGeometry(const ConnectorGeometry& o) const {
         if (start.x != o.start.x || start.y != o.start.y || end.x != o.end.x ||
             end.y != o.end.y || sketchObstacles != o.sketchObstacles || arrow_start != o.arrow_start || arrow_end != o.arrow_end || status != o.status ||
             curved != o.curved || bend != o.bend || markerWidth != o.markerWidth ||
-            startMarker != o.startMarker || endMarker != o.endMarker || work != o.work || algorithmRevision != o.algorithmRevision ||
+            startMarker != o.startMarker || endMarker != o.endMarker || algorithmRevision != o.algorithmRevision ||
             searchedDomain != o.searchedDomain || route.size() != o.route.size()) return false;
         for (std::size_t i=0; i<route.size(); ++i)
             if (route[i].x != o.route[i].x || route[i].y != o.route[i].y) return false;
         return true;
+    }
+    bool operator==(const ConnectorGeometry& o) const {
+        return work == o.work && sameRouteGeometry(o);
     }
 };
 [[nodiscard]] foundation::WorldPoint connectorMiddlePoint(const ConnectorGeometry&) noexcept;

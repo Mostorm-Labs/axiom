@@ -319,4 +319,5 @@ target_include_directories(axiom_ur2c_mask_scene_tests PRIVATE ${PROJECT_SOURCE_
 target_compile_features(axiom_ur2c_mask_scene_tests PRIVATE cxx_std_20)
 add_test(NAME G5UR2CMaskOnlyScene COMMAND axiom_ur2c_mask_scene_tests)
 add_test(NAME G5UR2CMixedMaskScene COMMAND axiom_ur2c_mask_scene_tests --mixed)
+add_test(NAME G5MixedIndependentInkInsert COMMAND axiom_ur2c_mask_scene_tests --insert)
 add_test(NAME G5UR2CAtomicRecovery COMMAND axiom_ur2c_mask_scene_tests --atomic)

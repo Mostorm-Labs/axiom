@@ -6,7 +6,8 @@ const results=[],errors=[],scenarios=[];
 const check=(ok,label)=>{if(!ok)throw Error(label);results.push(label);};
 const wait=()=>new Promise(r=>setTimeout(r,20));
 const until=async(fn,label)=>{for(let i=0;i<250;i++){if(fn())return;await wait();}throw Error('timeout '+label);};
-let held=false,delayed=0,frames=0;
+let held=false,holdPreview=false,delayed=0,frames=0;
+let lastPreviewFence,previewRetries=0;
 let delayLoss=false;const lossFacts=[],wrapped=new WeakMap();
 const add=EventTarget.prototype.addEventListener,remove=EventTarget.prototype.removeEventListener;
 EventTarget.prototype.addEventListener=function(type,listener,options){
@@ -21,7 +22,14 @@ const original=WebGL2RenderingContext.prototype.clientWaitSync;
 // Delay a real ready fence; never fabricate completion or hide a GL failure.
 WebGL2RenderingContext.prototype.clientWaitSync=function(...args){
   const status=original.apply(this,args);
-  if(held&&(status===this.ALREADY_SIGNALED||status===this.CONDITION_SATISFIED)){++delayed;return this.TIMEOUT_EXPIRED;}
+  const preview=holdPreview&&this.canvas.id.endsWith('-preview');
+  if((held||preview)&&(status===this.ALREADY_SIGNALED||status===this.CONDITION_SATISFIED)){
+    if(preview){
+      previewRetries=lastPreviewFence===args[0]?previewRetries+1:0;
+      lastPreviewFence=args[0];
+    }
+    ++delayed;return this.TIMEOUT_EXPIRED;
+  }
   return status;
 };
 let sdk;
@@ -142,10 +150,26 @@ try{
   check(sdk.readState().objects===committed.objects && sdk.readState().generation===committed.generation &&
     sdk.readState().activeContacts===0 && !errors.length,'pinch preserves committed stroke and releases contacts');
   scenarios.push('short-stroke-pinch');
+  const preview=canvases[1];
+  await until(()=>preview.style.visibility!=='visible','settled pinch');
+  pointer('pointerdown',300,220);pointer('pointermove',325,220);
+  await until(()=>preview.style.visibility==='visible','second live stroke');
+  holdPreview=true;
+  pointer('pointermove',350,220);
+  await until(()=>previewRetries>=2,'unchanged ink preview retains its unsignaled fence');
+  const beforeMove=lastPreviewFence;
+  pointer('pointermove',400,220);
+  await until(()=>lastPreviewFence!==beforeMove,'replacement ink preview while its predecessor fence is held');
+  holdPreview=false;
+  pointer('pointerup',402,220);
+  await until(()=>sdk.readState().objects===committed.objects+1 &&
+    sdk.readState().lastCommit.presentedGeneration===sdk.readState().generation,'live preview replacement reaches canonical pixels');
+  check(redStrokeAt(362,220)&&!errors.length,'replacement preview hands off to its canonical stroke');
+  scenarios.push('superseded-preview-fence');
   anchors.dispose();
   await sdk.close();
   check(!anchorElement.isConnected,'disposing the Shell layer releases its DOM anchors');
   document.getElementById('result').textContent=JSON.stringify({status:'PASS',results,scenarios,delayed,frames});
 }catch(e){held=false;document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,scenarios,delayed,frames,error:String(e),errors,state:sdk?.readState(),selection:sdk?.readSelection()});}
-finally{held=false;delayLoss=false;WebGL2RenderingContext.prototype.clientWaitSync=original;EventTarget.prototype.addEventListener=add;EventTarget.prototype.removeEventListener=remove;}
+finally{held=false;holdPreview=false;delayLoss=false;WebGL2RenderingContext.prototype.clientWaitSync=original;EventTarget.prototype.addEventListener=add;EventTarget.prototype.removeEventListener=remove;}
 </script>
