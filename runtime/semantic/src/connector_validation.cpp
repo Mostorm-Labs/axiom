@@ -15,8 +15,9 @@ namespace {
 [[nodiscard]] bool connectableShapeTuple(const ObjectRecord& target) noexcept {
     const auto* shape = std::get_if<ShapeContent>(&target.content);
     if (shape == nullptr) return false;
+    if (target.kind_version == 4U) return isFlowchartShape(shape->shape_kind);
     if (target.kind_version == 1U)
-        return shape->shape_kind != 3U && !shape->label.has_value();
+        return shape->shape_kind <= 2U && !shape->label.has_value();
     if (target.kind_version == 2U)
         return shape->shape_kind == 3U && !shape->label.has_value();
     return target.kind_version == 3U &&
@@ -27,7 +28,9 @@ namespace {
 [[nodiscard]] StatefulResult validateShapeTuple(const ObjectRecord& target) noexcept {
     const auto* shape = std::get_if<ShapeContent>(&target.content);
     if (shape == nullptr) return invalid(StatefulIssue::kInvalidKindVersion);
-    if (target.kind_version == 1U && shape->shape_kind == 3U)
+    if (target.kind_version == 4U && !isFlowchartShape(shape->shape_kind))
+        return invalid(StatefulIssue::kInvalidKindVersion);
+    if (target.kind_version == 1U && shape->shape_kind >= 3U)
         return invalid(StatefulIssue::kInvalidKindVersion);
     if (target.kind_version == 2U && shape->shape_kind != 3U)
         return invalid(StatefulIssue::kInvalidKindVersion);
@@ -45,7 +48,7 @@ namespace {
     if (!isKnownObjectKind(target->kind) ||
         target->kind_version == 0U ||
         (target->kind != ObjectKind::kShape && target->kind_version != 1U) ||
-        (target->kind == ObjectKind::kShape && target->kind_version > 3U)) {
+        (target->kind == ObjectKind::kShape && target->kind_version > 4U)) {
         return invalid(StatefulIssue::kInvalidKindVersion);
     }
 
@@ -56,7 +59,7 @@ namespace {
     if (target->kind == ObjectKind::kShape &&
         (target->kind_version >= 2U ||
          (std::get_if<ShapeContent>(&target->content) != nullptr &&
-          std::get<ShapeContent>(target->content).shape_kind == 3U))) {
+          std::get<ShapeContent>(target->content).shape_kind >= 3U))) {
         const auto tuple = validateShapeTuple(*target);
         if (!tuple.ok()) return tuple;
         if (!connectableShapeTuple(*target)) return invalid(StatefulIssue::kConnectorInvalid);
@@ -96,7 +99,7 @@ namespace {
 
 bool isConnectableObjectKind(ObjectKind kind, std::uint32_t kind_version) noexcept {
     if (kind == ObjectKind::kShape)
-        return kind_version >= 1U && kind_version <= 3U;
+        return kind_version >= 1U && kind_version <= 4U;
     if (kind_version != 1U) return false;
     switch (kind) {
         case ObjectKind::kShape:
@@ -121,7 +124,7 @@ StatefulResult validateStablePortForTarget(
     if (!isKnownObjectKind(target.kind) ||
         target.kind_version == 0U ||
         (target.kind != ObjectKind::kShape && target.kind_version != 1U) ||
-        (target.kind == ObjectKind::kShape && target.kind_version > 3U)) {
+        (target.kind == ObjectKind::kShape && target.kind_version > 4U)) {
         return invalid(StatefulIssue::kInvalidKindVersion);
     }
     if (target.kind != ObjectKind::kShape &&
@@ -131,7 +134,7 @@ StatefulResult validateStablePortForTarget(
     if (target.kind == ObjectKind::kShape &&
         (target.kind_version >= 2U ||
          (std::get_if<ShapeContent>(&target.content) != nullptr &&
-          std::get<ShapeContent>(target.content).shape_kind == 3U))) {
+          std::get<ShapeContent>(target.content).shape_kind >= 3U))) {
         const auto tuple = validateShapeTuple(target);
         if (!tuple.ok()) return tuple;
         if (!connectableShapeTuple(target)) return invalid(StatefulIssue::kConnectorInvalid);

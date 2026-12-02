@@ -11,6 +11,11 @@ semantic::VectorPathGeometry roundedPolyline(std::span<const semantic::Vec2>, bo
                                              double radius,
                                              std::span<const foundation::WorldRect> obstacles = {},
                                              std::optional<std::array<semantic::Vec2,2>> shaftEnds = {});
+// Clockwise outline of a polygonal Shape in object-local coordinates.
+std::array<semantic::Vec2,4> shapePolygon(const semantic::ShapeContent&) noexcept;
+bool pointInShapePolygon(const semantic::ShapeContent&, semantic::Vec2) noexcept;
+bool polygonShapePerimeter(const semantic::ShapeContent&, semantic::Vec2 direction,
+    semantic::Vec2& position, semantic::Vec2& normal, semantic::Vec2& cornerNormal) noexcept;
 // Direction in the target's normalized box for the nearest canonical contour point.
 std::optional<semantic::Vec2> nearestShapePerimeterHint(const semantic::ShapeContent&, double radius,
     const semantic::Transform2D& world, foundation::WorldPoint pointer);

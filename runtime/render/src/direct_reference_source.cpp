@@ -294,6 +294,7 @@ void encodeContent(CanonicalWriter& out, const semantic::ObjectContent& content,
         } else if constexpr (std::is_same_v<T, semantic::ConnectorContent>) {
             encodeEndpoint(out, value.start); encodeEndpoint(out, value.end);
             out.byte(static_cast<std::uint8_t>(value.routing));
+            if (value.routing == semantic::ConnectorRouting::kCurved) out.f64(value.bend);
         } else if constexpr (std::is_same_v<T, semantic::StickyContent>) {
             out.f64(value.width); out.f64(value.height);
         }

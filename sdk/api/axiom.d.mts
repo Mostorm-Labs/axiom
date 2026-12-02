@@ -28,6 +28,14 @@ export type Color = [number,number,number,number];
 export interface InkBrushConfig {version?:1|2;family:1|2|3|4|5|6;roundMode?:1|2;pressureSource?:1|2;size?:number;opacity?:number;color?:Color;markerAngle?:number;markerFlatness?:number;density?:number;textureScale?:number;deposition?:number;wetEdge?:number;laserFadeMs?:number;laserTailLength?:number;thinning?:number;streamline?:number;smoothing?:number;easing?:1|2|3|4;pressureModel?:1|2;startTaper?:number;endTaper?:number;startCap?:boolean;endCap?:boolean;}
 export interface DocumentBackground {mode:'plain'|'dots'|'grid'|'parchment'|'notebook';color:Color;patternColor:Color;}
 export type PropertyValue = {type:'boolean';value:boolean}|{type:'float';value:number}|{type:'color';value:Color}|{type:'fill';value:Color|null}|{type:'patternFill';value:{version:1;color:Color;kind:1|2;angle:number;gap:number;width:number}}|{type:'blend'|'decoration';value:number}|{type:'stroke';value:Stroke|null};
+export type ConnectorRoute = 1 | 2 | 3;
+export type ConnectorMarker = 1 | 2 | 3 | 4 | 5;
+export interface ConnectorDefaults {routing:ConnectorRoute;bend:number;startArrow:boolean;endArrow:boolean;startMarker:ConnectorMarker;endMarker:ConnectorMarker;}
+export type ConnectorDecoration = {objectId?:Id128;generation?:Revision} & (
+  {startArrow:boolean;endArrow:boolean;startMarker?:never;endMarker?:never} |
+  ({startMarker:ConnectorMarker;endMarker?:ConnectorMarker}|{startMarker?:ConnectorMarker;endMarker:ConnectorMarker}) & {startArrow?:never;endArrow?:never}
+);
+export interface TextCreationDefaults {font:Id128|null;color:Color;}
 export interface Stroke {color:Color;width:number;cap:1|2|3;join:{kind:'miter';limit:number}|{kind:'round'|'bevel'};dash:{segments:number[];offset:number}|null;}
 export interface MultiProperty {total:number;eligible:Id128[];excluded:{objectId:Id128;reason:number}[];mixed:boolean;partial:boolean;available:boolean;availability:number;strokeWidthAvailable:boolean;uniformValue:PropertyValue|null;}
 export interface MultiProjection {available:boolean;stamp:Stamp;roots:Id128[];properties:Record<string,MultiProperty>;}
@@ -36,7 +44,7 @@ export interface ResourceCatalog {revision:Revision;binding:Revision;entries:(In
 export interface InitialResources {revision:Revision;binding:Revision;entries:{resourceId:Id128;kind:1|2|3;revision:Revision;sha256:string;byteLength:Revision;decodeVersion:number;layoutVersion:number;metadata:number[]}[];}
 export interface TextToken {runtime:Revision;attachment:Revision;view:Revision;adapter:Revision;session:Revision;projection:Revision;document:Id128;object:Id128;row:Id128;column:Id128;}
 export interface TextSnapshot {phase:0|1|2|3|4;token:TextToken;sequence:Revision;composition:Revision;effect:Revision;projection:number[];preedit:number[];selection:[number,number];replacement:[number,number];width:number;format:TextFormat;formatObject:Id128;mixedFormat:boolean;hasText:boolean;geometry:{available:boolean;caret:number[];selection:number[][];diagnostics:string[]};}
-export interface FontEntry {id:Id128;family:string;revision:Revision;contentHash:string;byteLength:number;status:number;diagnostic:string;}
+export interface FontEntry {id:Id128;family:string;revision:Revision;contentHash:string;byteLength:number;status:number;diagnostic:string;fallback?:Id128|null;}
 export interface FontCatalog {entries:FontEntry[];manifestRevision:Revision;bindingGeneration:Revision;}
 export type Endpoint = {point:[number,number]}|{objectId:Id128;port:1|2|3|4;hint?:never}|{objectId:Id128;port?:never;hint?:[number,number]};
 export interface ImageContent {resourceId:Id128;width:number;height:number;intrinsicWidth:number;intrinsicHeight:number;sourceRect:[number,number,number,number];}
@@ -55,7 +63,7 @@ export interface TextFormat {color?:[number,number,number,number];fontSize?:numb
 export type AppearanceStamp = readonly [Revision,Revision,Revision,Revision,Revision,Revision,Revision,Revision];
 export interface AppearanceValues {
  enabled:boolean;roughness:number;seed:Revision|null;styleVersion:1;fillKind:'none'|'solid'|'hachure'|'crosshatch';
- cornerRadius:number;fill:Color;stroke:Color;angle:number;gap:number;hatchWidth:number;strokeWidth:number;strokeEnabled:boolean;opacity:number;dash:number[];dashOffset:number;
+ cornerRadius:number;fill:Color;stroke:Color;angle:number;gap:number;hatchWidth:number;strokeWidth:number;strokeEnabled:boolean;strokeCap:1|2|3;opacity:number;dash:number[];dashOffset:number;
 }
 export type AppearancePatch = Partial<Omit<AppearanceValues,'seed'|'styleVersion'>> & {reseed?:boolean};
 export interface AppearanceSnapshot {available:boolean;writable:boolean;stamp:Stamp;eligible:Id128[];excluded:Id128[];fillEligible:Id128[];fillExcluded:Id128[];strokeEligible:Id128[];strokeExcluded:Id128[];radiusEligible:Id128[];radiusExcluded:Id128[];values:AppearanceValues;mixed:(keyof AppearanceValues)[];objects:{objectId:Id128;values:AppearanceValues}[];}
@@ -92,7 +100,7 @@ interface ControlMethods {
   table:TableAPI;
   appearance:AppearanceAPI;
   readonly version:'1.0.0.0';
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   readBackground():DocumentBackground;
   /** Read-only committed content; owned bytes. Default complete visible content, 16px padding. */
@@ -111,7 +119,7 @@ interface ControlMethods {
   pasteObjects(bytes:Uint8Array,options?:{offset?:[number,number]}):Promise<CommandResult>;
   readSelection():{count:number;roots:Id128[];primary:Id128;status:number;reason:number;groupScope:Id128|null;bounds:[number,number,number,number]|null;actions:{available:boolean;state:number;reason:number}[];generation:Revision;selectionRevision:Revision;kind:number;width:number;height:number;transform:[number,number,number,number,number,number]|null;appearance:{fill:Color;stroke:Color;strokeWidth:number;opacity:number;fillEnabled:boolean;strokeEnabled:boolean}|null};
   selectTool(name:'ink'|'select'|'objectEraser'|'partialEraser'|'hand'|'text'):Promise<CommandResult>;
-  selectShape(name:'rectangle'|'ellipse'|'triangle'|'line'|'arrow'|'sticky'|'table'|'section'):Promise<CommandResult>;
+  selectShape(name:'rectangle'|'ellipse'|'triangle'|'line'|'arrow'|'sticky'|'table'|'section'|'diamond'|'parallelogram'):Promise<CommandResult>;
   setSelectionMode(name:'point'|'rectangle'|'lasso'):Promise<CommandResult>;
   setInk(options:{size?:number;opacity?:number;color?:[number,number,number,number]}):Promise<CommandResult>;
   setEraser(options:{mode:1|2;diameter?:number}):Promise<CommandResult>;
@@ -130,6 +138,7 @@ interface ControlMethods {
   selectSection(id:Id128):Promise<CommandResult>;selectSectionChildren(id:Id128):Promise<CommandResult>;
   group():Promise<CommandResult>;ungroup(id?:Id128):Promise<CommandResult>;enterGroup(id?:Id128):Promise<CommandResult>;leaveGroup():Promise<CommandResult>;
   text:{read():TextSnapshot;fonts():FontCatalog;fontStatus(id:Id128):FontEntry|null;
+    readCreationDefaults():TextCreationDefaults;setCreationDefaults(defaults:TextCreationDefaults):Promise<CommandResult>;
     create(x:number,y:number,width?:number):Promise<TextSnapshot>;edit(id:Id128):Promise<TextSnapshot>;editAtPoint(x:number,y:number):Promise<TextSnapshot>;
     replace(text:string,range?:[number,number]):Promise<CommandResult>;select(start:number,length:number):Promise<CommandResult>;
     selectAll():Promise<TextSnapshot>;backspace():Promise<TextSnapshot>;delete():Promise<TextSnapshot>;moveLeft():Promise<TextSnapshot>;moveRight():Promise<TextSnapshot>;
@@ -143,12 +152,12 @@ interface ControlMethods {
   resizeImage(id:Id128,width:number,height:number,freeStretch?:boolean):Promise<CommandResult>;
   beginCrop(id:Id128):Promise<{cropToken:Revision}>;updateCrop(options:{token:Revision;sourceRect:[number,number,number,number];width:number;height:number;scale?:number}):Promise<CommandResult>;
   commitCrop(token:Revision):Promise<CommandResult>;cancelCrop(token:Revision):Promise<CommandResult>;
-  createConnector(options:{objectId?:Id128;start:Endpoint;end:Endpoint;routing?:1|2;startArrow?:boolean;endArrow?:boolean}):Promise<{objectId:Id128}>;
-  readConnectorDefaults():{routing:1|2;startArrow:boolean;endArrow:boolean};
+  createConnector(options:{objectId?:Id128;start:Endpoint;end:Endpoint;routing?:ConnectorRoute;bend?:number;startArrow?:boolean;endArrow?:boolean;startMarker?:ConnectorMarker;endMarker?:ConnectorMarker}):Promise<{objectId:Id128}>;
+  readConnectorDefaults():ConnectorDefaults;
   setConnectorEndpoint(options:{objectId:Id128;side:'start'|'end';endpoint:Endpoint;generation:Revision}):Promise<CommandResult&{changed:boolean;generation:Revision}>;
-  setConnectorDecoration(options:{objectId?:Id128;startArrow:boolean;endArrow:boolean;generation?:Revision}):Promise<CommandResult&{changed:boolean;generation:Revision}>;
-  setConnectorRouting(options:{objectId?:Id128;routing:1|2;generation?:Revision}):Promise<CommandResult>;
-  readConnector(id?:Id128):{available:boolean;objectId:Id128;start:Endpoint;end:Endpoint;routing:1|2;routeStatus:number;route:[number,number][];worldTransform:[number,number,number,number,number,number]|null;sceneRevision:Revision;displayRoute:[number,number][];endpointEdit:{state:'editing'|'applied'|'unchanged'|'cancelled'|'stale'|'rejected';reason:number}|null;startArrow:boolean;endArrow:boolean;generation:Revision};
+  setConnectorDecoration(options:ConnectorDecoration):Promise<CommandResult&{changed:boolean;generation:Revision}>;
+  setConnectorRouting(options:{objectId?:Id128;routing:ConnectorRoute;bend?:number;generation?:Revision}):Promise<CommandResult>;
+  readConnector(id?:Id128):{available:boolean;objectId:Id128;start:Endpoint;end:Endpoint;routing:ConnectorRoute;bend:number;startMarker:ConnectorMarker;endMarker:ConnectorMarker;routeStatus:number;route:[number,number][];worldTransform:[number,number,number,number,number,number]|null;sceneRevision:Revision;displayRoute:[number,number][];endpointEdit:{state:'editing'|'applied'|'unchanged'|'cancelled'|'stale'|'rejected';reason:number}|null;startArrow:boolean;endArrow:boolean;generation:Revision};
   createSticky(options:{objectId?:Id128;size:number;x?:number;y?:number}):Promise<{objectId:Id128}>;readSelectedSticky():{available:boolean;objectId:Id128;width:number;height:number};
   captureSnapshot(metadata:{generation:Revision;documentRevision:Revision;recoveryFrontier:number[]}):Promise<{bytes:Uint8Array;generation:Revision;checkpointDigest:number[];throughCommit:CommitStamp}>;
   applyRemoteOperations(packets:{operationId:Id128;bytes:Uint8Array}[]):Promise<{ok:boolean;code?:string;disposition?:number;operationId?:Id128;commit?:CommitStamp}[]>;
@@ -162,7 +171,8 @@ type AsyncMethods<T> = {readonly [K in keyof T]: T[K] extends (...args:infer A)=
  : T[K] extends object ? AsyncMethods<T[K]> : T[K]};
 export type Controller = AsyncMethods<ControlMethods>;
 export interface ControllerOptions {
- documentId:Id128; builtinFonts?:boolean; initialResources?:InitialResources;
+ /** Required for restore. Omit to allocate an independent document ID. */
+ documentId?:Id128; builtinFonts?:boolean; initialResources?:InitialResources;
  permission?:'unconfigured'|'localSingleUser'|'contextUnavailable';
  restore?:{bytes:Uint8Array;metadata:{documentRevision:Revision;recoveryFrontier:number[];checkpointDigest:number[];resourceBinding:Revision}};
  onError?:(error:AxiomError)=>void;

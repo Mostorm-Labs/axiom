@@ -1305,22 +1305,27 @@ semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPrese
     record.content=std::move(table);materializeStructuralAppearance(record);return record;
   }
   const bool sticky=preset==CreationPreset::kSticky;
-  const bool shape=preset<=CreationPreset::kTriangle;
+  const auto kind = shapeKind(preset);
+  const bool shape = kind != 0;
   const bool filled=shape||linked||(sticky&&futureStyleConfigured_);
   if(sticky){record.kind=semantic::ObjectKind::kSticky;record.kind_version=1;record.content=semantic::StickyContent{200,200};}
-  else if(shape){record.kind=semantic::ObjectKind::kShape;record.kind_version=preset==CreationPreset::kTriangle?2:1;
-    record.content=semantic::ShapeContent{preset==CreationPreset::kRectangle?1U:preset==CreationPreset::kEllipse?2U:3U,120,80};}
+  else if(shape){record.kind=semantic::ObjectKind::kShape;record.kind_version=shapeCreationVersion(kind);
+    record.content=semantic::ShapeContent{kind,120,80};}
   else if(preset==CreationPreset::kLine||preset==CreationPreset::kArrow) {
-    record.kind=semantic::ObjectKind::kConnector;record.kind_version=1;
-    const auto routing = preset==CreationPreset::kLine ? lineDefaults_.routing : connectorDefaults_.routing;
-    record.content=semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},{semantic::FreePointEndpoint{{120,0}}},routing};
+    const auto& defaults = preset == CreationPreset::kLine ? lineDefaults_ : connectorDefaults_;
+    record.kind = semantic::ObjectKind::kConnector;
+    record.kind_version = semantic::connectorKindVersion(defaults.routing);
+    record.content = semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},
+        {semantic::FreePointEndpoint{{120,0}}}, defaults.routing, defaults.bend};
   } else return {};
   record.properties=appearanceProperties(futureAppearance_,filled);
   materializeAppearance(record,filled);
   if (record.kind==semantic::ObjectKind::kConnector) {
     const auto& defaults=preset==CreationPreset::kLine?lineDefaults_:connectorDefaults_;
-    if(defaults.startArrow)record.properties.entries.push_back({0x200U,semantic::ConnectorDecorationValue::kArrow});
-    if(defaults.endArrow || preset==CreationPreset::kArrow)record.properties.entries.push_back({0x201U,defaults.endArrow?semantic::ConnectorDecorationValue::kArrow:semantic::ConnectorDecorationValue::kNone});
+    if (defaults.startMarker != runtime::ConnectorMarker::kNone)
+      record.properties.entries.push_back({0x200U, defaults.startMarker});
+    if (defaults.endMarker != runtime::ConnectorMarker::kNone || preset == CreationPreset::kArrow)
+      record.properties.entries.push_back({0x201U, defaults.endMarker});
   }
   return record;
 }
@@ -1373,7 +1378,7 @@ bool CanvasEditingRuntime::configureInitialRenderCache(const render::RenderCache
 }
 
 bool CanvasEditingRuntime::selectCreationPreset(CreationPreset preset) noexcept {
-  if (preset>CreationPreset::kSection) return false;
+  if (preset>CreationPreset::kParallelogram) return false;
   if (closed_ || !brushSessions_.empty() || !eraserTraces_.empty() || !keyedStrokeIds_.empty() ||
       panTool_ || creationActive()) return false;
   connectorHover_.reset();
@@ -1447,7 +1452,7 @@ bool CanvasEditingRuntime::creationPointer(const input::PointerKey& key, input::
     if (creations_.contains(key)) return false;
     if(!reservePendingLocal(key,"create"))return false;
     auto& creation = creations_[key];
-    creation.setRouting(activeConnectorDefaults().routing);
+    creation.setRouting(activeConnectorDefaults().routing, activeConnectorDefaults().bend);
     latestCreationPointer_ = key;
     if (!refreshTargets(creation)) { eraseSession(); return false; }
     if (const auto explicitStart=quickConnectorStarts_.find(key); explicitStart!=quickConnectorStarts_.end())
@@ -1478,7 +1483,7 @@ bool CanvasEditingRuntime::creationPointer(const input::PointerKey& key, input::
     }
     if(prototype.id.isZero()||!creation.begin(key,creationPreset_,CreationStyle{prototype.properties},
        start,viewport,seed,prototype.id)){eraseSession();return false;}
-    const bool box=creationPreset_<=CreationPreset::kTriangle||creationPreset_==CreationPreset::kSticky;
+    const bool box=shapeKind(creationPreset_) != 0 || creationPreset_==CreationPreset::kSticky;
     if(quick || box) creationClickOrigins_[key]={x,y};
     if(box) {
       const float width=creationPreset_==CreationPreset::kSticky?200.0F:120.0F;
@@ -2428,7 +2433,7 @@ bool CanvasEditingRuntime::setSelectedObjectSize(double width, double height) no
 std::optional<semantic::Transform2D> CanvasEditingRuntime::fittedShapeLabelTransform(
     const semantic::ObjectRecord& record) {
   const auto* shape = std::get_if<semantic::ShapeContent>(&record.content);
-  if (!textLayoutService_ || !shape || shape->shape_kind < 1U || shape->shape_kind > 3U)
+  if (!textLayoutService_ || !shape || shape->shape_kind < 1U || shape->shape_kind > 5U)
     return {};
   if (!shape->label) return record.transform;
   const auto& content = *shape->label;
@@ -2445,7 +2450,7 @@ std::optional<semantic::Transform2D> CanvasEditingRuntime::fittedShapeLabelTrans
   const double availableTextHeight = layout->localBounds.bottom - layout->labelOffsetY;
   if (!std::isfinite(availableTextHeight) || availableTextHeight <= 0.0) return {};
   const double verticalInset = shape->shape_kind == 2U ? 0.70710678 :
-                              shape->shape_kind == 3U ? 0.5 : 1.0;
+                              (shape->shape_kind == 3U || shape->shape_kind == 4U) ? 0.5 : 1.0;
   constexpr double padding = 16.0;
   const double requiredWorldHeight =
       (availableTextHeight + padding) / verticalInset;

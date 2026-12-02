@@ -4,6 +4,7 @@
 
 #include "canvas/scene/reference_geometry.hpp"
 #include "canvas/scene/derived_geometry.hpp"
+#include "canvas/scene/corner_geometry.hpp"
 #include "canvas/text/text_layout.hpp"
 
 #include <algorithm>
@@ -134,11 +135,10 @@ foundation::WorldRect shapeRect(const semantic::ObjectRecord& record,
                     have = true;
                 }
             }
-            if(route && have && route->status==runtime::ConnectorRouteStatus::kReady) for(bool start:{false,true}) {
-                if(!(start?route->arrow_start:route->arrow_end))continue;
-                const auto head=arrowHead(*route,start);
-                result=foundation::unionRects(result,{head.left.x,head.left.y,head.left.x,head.left.y});
-                result=foundation::unionRects(result,{head.right.x,head.right.y,head.right.x,head.right.y});
+            if (route && have) for (bool start : {false, true}) {
+                const auto marker = connectorMarkerGeometry(*route, start);
+                for (const auto point : std::span(marker.points).first(marker.count))
+                    result = foundation::unionRects(result, {point.x, point.y, point.x, point.y});
             }
 
             return result;
@@ -178,22 +178,25 @@ BoundsResult computeBounds(const semantic::ObjectRecord& record,
                      result.geometry.right + stroke, result.geometry.bottom + stroke};
     // A triangle's acute miter can extend past the half-width expansion.
     // Include each admitted outer join before transforming/indexing the bounds.
-    if(const auto* shape=std::get_if<semantic::ShapeContent>(&record.content);shape&&shape->shape_kind==3&&stroke>0) {
+    if(const auto* shape=std::get_if<semantic::ShapeContent>(&record.content);shape&&shape->shape_kind>=3&&stroke>0) {
         for(const auto& entry:record.properties.entries)if(entry.field_id==0x101U)
             if(const auto* style=std::get_if<semantic::StrokeStyleValue>(&entry.value))
                 if(const auto* solid=std::get_if<semantic::SolidStroke>(style))
                     if(const auto* join=std::get_if<semantic::MiterJoin>(&solid->join)) {
-                        const std::array<std::array<double,2>,3> vertices{{{shape->width/2,0},{shape->width,shape->height},{0,shape->height}}};
-                        for(std::size_t i=0;i<vertices.size();++i) {
-                            const auto& p=vertices[(i+2)%3];const auto& v=vertices[i];const auto& n=vertices[(i+1)%3];
-                            const double ax=v[0]-p[0],ay=v[1]-p[1],bx=n[0]-v[0],by=n[1]-v[1];
+                        const auto vertices = shapePolygon(*shape);
+                        const std::size_t count = shape->shape_kind == 3 ? 3 : vertices.size();
+                        for (std::size_t i=0; i<count; ++i) {
+                            const auto& p = vertices[(i+count-1)%count];
+                            const auto& v = vertices[i];
+                            const auto& n = vertices[(i+1)%count];
+                            const double ax=v.x-p.x,ay=v.y-p.y,bx=n.x-v.x,by=n.y-v.y;
                             const double al=std::hypot(ax,ay),bl=std::hypot(bx,by);
                             if(al<=0||bl<=0)continue;
                             const double nx=ay/al+by/bl,ny=-ax/al-bx/bl,denominator=1+(ax*bx+ay*by)/(al*bl);
                             if(denominator<=0)continue;
                             const double dx=nx*stroke/denominator,dy=ny*stroke/denominator;
                             if(std::hypot(dx,dy)>stroke*join->limit)continue;
-                            const float x=static_cast<float>(v[0]+dx),y=static_cast<float>(v[1]+dy);
+                            const float x=static_cast<float>(v.x+dx),y=static_cast<float>(v.y+dy);
                             result.visual=foundation::unionRects(result.visual,{x,y,x,y});
                         }
                     }

@@ -57,7 +57,8 @@ TextJson jsonReceipt(const runtime::TextReceipt& r) {
 }
 TextJson jsonFont(const runtime::FontCatalogEntry& f) {
     return {{"id", hexId(f.id)}, {"family", f.family}, {"revision", std::to_string(f.revision)},
-            {"contentHash", f.contentHash}, {"byteLength", f.byteLength}, {"status", f.status}, {"diagnostic", f.diagnostic}};
+            {"contentHash", f.contentHash}, {"byteLength", f.byteLength}, {"status", f.status}, {"diagnostic", f.diagnostic},
+            {"fallback", f.fallback ? TextJson(hexId(*f.fallback)) : TextJson(nullptr)}};
 }
 }
 extern "C" {

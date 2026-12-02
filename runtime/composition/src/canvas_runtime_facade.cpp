@@ -315,6 +315,7 @@ FontCatalogSnapshot CanvasRuntimeFacade::readFontCatalog() const {
     item.family = runtime_.textFontName(item.id);
     item.revision = entry.resource_revision;
     item.contentHash = entry.content_hash;
+    if (const auto fallback = semantic::fontFallbackResource(entry.metadata)) item.fallback = fallback->value;
     if (composition_ != nullptr) {
       const auto receipt = composition_->resourceReceipt(item.id);
       if (receipt.has_value()) {

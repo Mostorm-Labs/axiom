@@ -9,7 +9,10 @@ export interface NativeController extends Controller {
 }
 /** Bind this Controller's token to one AxiomCanvasView. */
 export async function createNativeController(options:ControllerOptions):Promise<NativeController> {
-  if(!options||!/^[0-9a-f]{32}$/.test(options.documentId)||/^0+$/.test(options.documentId))throw new AxiomError('INVALID_ARGUMENT');
+  if (!options || options.restore && options.documentId === undefined ||
+      options.documentId !== undefined && (!/^[0-9a-f]{32}$/.test(options.documentId) || /^0+$/.test(options.documentId))) {
+    throw new AxiomError('INVALID_ARGUMENT');
+  }
   const {onError,restore,...values}=options;
   const sessionToken=await NativeAxiom.createSession(JSON.stringify({...values,...(restore?{restore:restore.metadata}:{})}),Array.from(restore?.bytes??[]));
   if(!/^[0-9a-f]{32}$/.test(sessionToken))throw new AxiomError('INCOMPATIBLE_ENGINE');

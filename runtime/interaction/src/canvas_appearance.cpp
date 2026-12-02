@@ -83,6 +83,7 @@ AppearanceValues values(const ObjectRecord &r) {
                 v.strokeEnabled = true;
                 v.stroke = s->color;
                 v.strokeWidth = s->width;
+                v.strokeCap = s->cap;
                 if (const auto *d = std::get_if<DashPattern>(&s->dash)) {
                     v.dash = d->segments;
                     v.dashOffset = d->offset;
@@ -170,8 +171,8 @@ bool patched(ObjectRecord &r, const AppearancePatch &p, std::uint64_t seed) {
         else
             return false;
     }
-    if (hasStroke && (p.strokeEnabled || p.stroke || p.strokeWidth || p.dash || p.dashOffset)) {
-        SolidStroke s{v.stroke, v.strokeWidth, StrokeCap::kButt, MiterJoin{4}, SolidDash{}};
+    if (hasStroke && (p.strokeEnabled || p.stroke || p.strokeWidth || p.strokeCap || p.dash || p.dashOffset)) {
+        SolidStroke s{v.stroke, v.strokeWidth, v.strokeCap, MiterJoin{4}, SolidDash{}};
         if (const auto *old = property(r, 0x101U))
             if (const auto *solid = std::get_if<SolidStroke>(&std::get<StrokeStyleValue>(*old)))
                 s = *solid;
@@ -179,6 +180,7 @@ bool patched(ObjectRecord &r, const AppearancePatch &p, std::uint64_t seed) {
             s.color = *p.stroke;
         if (p.strokeWidth)
             s.width = *p.strokeWidth;
+        if (p.strokeCap) s.cap = *p.strokeCap;
         if (p.dash) {
             if (p.dash->empty())
                 s.dash = SolidDash{};
@@ -227,6 +229,7 @@ bool patchValid(const AppearancePatch &p) {
         return false;
     if (p.fillKind && static_cast<unsigned>(*p.fillKind) > 3)
         return false;
+    if (p.strokeCap && (*p.strokeCap < StrokeCap::kButt || *p.strokeCap > StrokeCap::kSquare)) return false;
     if (p.dash) {
         if (p.dash->size() > 64 || p.dash->size() % 2 != 0)
             return false;
@@ -254,6 +257,7 @@ void mixed(AppearanceSnapshot &out, const AppearanceValues &b, bool fill, bool s
         M(strokeEnabled);
         M(stroke);
         M(strokeWidth);
+        M(strokeCap);
         M(dash);
         M(dashOffset);
     }
@@ -316,12 +320,14 @@ void CanvasEditingRuntime::materializeAppearance(semantic::ObjectRecord &record,
                                             : semantic::PatternKind::kDiagonal,
                                         v.angle, v.gap, v.hatchWidth}});
     }
-    if (!v.dash.empty())
-        for (auto &e : record.properties.entries)
-            if (e.field_id == 0x101U)
-                if (auto *s = std::get_if<semantic::StrokeStyleValue>(&e.value))
-                    if (auto *solid = std::get_if<semantic::SolidStroke>(s))
-                        solid->dash = semantic::DashPattern{v.dash, v.dashOffset};
+    for (auto& property : record.properties.entries) {
+        if (property.field_id != 0x101U) continue;
+        auto* style = std::get_if<StrokeStyleValue>(&property.value);
+        auto* solid = style ? std::get_if<SolidStroke>(style) : nullptr;
+        if (!solid) continue;
+        solid->cap = v.strokeCap;
+        if (!v.dash.empty()) solid->dash = DashPattern{v.dash, v.dashOffset};
+    }
     if (radiusEligible(record)) {
         const auto* wire = std::get_if<ConnectorContent>(&record.content);
         const double radius = creationCornerRadius(wire && wire->routing == ConnectorRouting::kOrthogonal);
@@ -404,6 +410,7 @@ CanvasEditingRuntime::appearanceSnapshot(const runtime::MultiSelectionProjection
                 out.values.stroke = v.stroke;
                 out.values.strokeEnabled = v.strokeEnabled;
                 out.values.strokeWidth = v.strokeWidth;
+                out.values.strokeCap = v.strokeCap;
                 out.values.dash = v.dash;
                 out.values.dashOffset = v.dashOffset;
             }
@@ -483,7 +490,7 @@ CanvasEditingRuntime::appearanceCommand(const runtime::AppearanceRequest &r,
                                                v.angle, v.gap, v.hatchWidth}});
         set(fake, 0x101U,
             v.strokeEnabled ? StrokeStyleValue{SolidStroke{
-                                  v.stroke, v.strokeWidth, StrokeCap::kButt, MiterJoin{4},
+                                  v.stroke, v.strokeWidth, v.strokeCap, MiterJoin{4},
                                   v.dash.empty() ? StrokeDash{SolidDash{}}
                                                  : StrokeDash{DashPattern{v.dash, v.dashOffset}}}}
                             : StrokeStyleValue{NoStroke{}});
@@ -501,6 +508,7 @@ CanvasEditingRuntime::appearanceCommand(const runtime::AppearanceRequest &r,
         v.fill = r.patch.fill.value_or(prior.fill);
         v.stroke = r.patch.stroke.value_or(prior.stroke);
         v.strokeWidth = r.patch.strokeWidth.value_or(prior.strokeWidth);
+        v.strokeCap = r.patch.strokeCap.value_or(prior.strokeCap);
         v.dash = r.patch.dash.value_or(prior.dash);
         v.dashOffset = r.patch.dashOffset.value_or(prior.dashOffset);
         v.angle = r.patch.angle.value_or(prior.angle);
@@ -550,7 +558,7 @@ CanvasEditingRuntime::appearanceCommand(const runtime::AppearanceRequest &r,
     if ((r.patch.cornerRadius && observation.radiusEligible.empty()) ||
         ((r.patch.fillKind || r.patch.fill || r.patch.angle || r.patch.gap || r.patch.hatchWidth) &&
          observation.fillEligible.empty()) ||
-        ((r.patch.strokeEnabled || r.patch.stroke || r.patch.strokeWidth || r.patch.dash ||
+        ((r.patch.strokeEnabled || r.patch.stroke || r.patch.strokeWidth || r.patch.strokeCap || r.patch.dash ||
           r.patch.dashOffset) &&
          observation.strokeEligible.empty()))
         return fail(AppearanceError::kInvalid);

@@ -1,4 +1,4 @@
-import type {AppearanceAPI, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
+import type {AppearanceAPI, AppearancePatch, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
 
 export interface DemoBrush {
   readonly id: 'round'|'marker'|'chalk'|'crayon'|'watercolor'|'laser';
@@ -14,7 +14,18 @@ export const DEMO_BRUSHES: readonly DemoBrush[];
 export const DEMO_DRAWING_TOOLS: readonly DemoTool[];
 export const DEMO_BOARD_ACTIONS: readonly DemoBoardAction[];
 export const DEMO_PRESSURE_SOURCES: readonly DemoPressureSource[];
-export const DEMO_SHAPES: readonly DemoChoice[];
+export const DEMO_SHAPES: readonly (DemoChoice & {shapeCode: number})[];
+export const DEMO_CONNECTOR_ROUTES: readonly Choice<ConnectorRoute>[];
+export const DEMO_CONNECTOR_MARKERS: readonly Choice<ConnectorMarker>[];
+export type DemoLineStyle = 'solid' | 'dash' | 'dot';
+export const DEMO_LINE_STYLES: readonly Choice<DemoLineStyle>[];
+export function demoLineStyle(values: Pick<AppearanceValues, 'dash' | 'strokeCap'>): DemoLineStyle;
+export function demoLineStylePatch(style: DemoLineStyle, width: number): AppearancePatch;
+export type DemoDrawingPreset = 'standard' | 'warm' | 'blackWhite';
+export const DEMO_DRAWING_PRESETS: Readonly<Record<DemoDrawingPreset | 'sketch', string>>;
+export function resolveDemoDrawingPreset(preset: DemoDrawingPreset, fonts: readonly Pick<FontEntry, 'id' | 'family' | 'fallback'>[]): {
+  shape: AppearancePatch; connector: AppearancePatch; text: TextCreationDefaults;
+};
 export const DEMO_SELECTION_MODES: readonly DemoChoice[];
 export const DEMO_ERASER_MODES: readonly DemoChoice[];
 export const DEMO_PAPER_BACKGROUNDS: Readonly<Record<'parchment' | 'notebook', Readonly<{
@@ -26,7 +37,7 @@ export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'tex
 export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
 export const DEMO_PRIMARY_TOOLS: readonly Choice<Exclude<DemoDockItem, 'board' | 'properties'>>[];
 export const DEMO_BOARD_CHROME: Readonly<Record<
-  'menu' | 'title' | 'rename' | 'share' | 'navigator' | 'map' | 'page' | 'undoGlyph' | 'redoGlyph', string
+  'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'navigator' | 'map' | 'page' | 'undoGlyph' | 'redoGlyph', string
 >>;
 export type DemoPageTab = 'pages' | 'comments' | 'sections';
 export const DEMO_PAGE_TABS: readonly Choice<DemoPageTab>[];
@@ -64,7 +75,7 @@ export function resolveDemoBrushControls(config?: InkBrushConfig | null): {
 export const DEMO_APPEARANCE_RANGES: Readonly<Record<
   'strokeWidth' | 'opacity' | 'roughness' | 'cornerRadius' | 'cornerRadiusValue' | 'gap' | 'hatchWidth' | 'angle', Range
 >>;
-export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;
+export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'connector' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;
 export function describeDemoImage(bytes: Uint8Array): {filename: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'} | null;
 export function positionDemoShapeToolbar(
   bounds: readonly [number, number, number, number],
@@ -76,4 +87,8 @@ export function resolveDemoBrushChoices(available?: readonly {profileId:string;r
 export function createDemoCreationAppearance(appearance: Pick<AppearanceAPI | Controller['appearance'], 'readDefaults' | 'setDefaults'>): {
   select(shape?: Parameters<Controller['selectShape']>[0]): Promise<void>;
   patch: AppearanceAPI['setDefaults'];
+  applyPreset(preset: DemoDrawingPreset, text: {
+    fonts(): {entries: FontEntry[]} | Promise<{entries: FontEntry[]}>;
+    setCreationDefaults: Controller['text']['setCreationDefaults'];
+  }): Promise<void>;
 };

@@ -107,7 +107,14 @@ enum class BlendModeValue : std::uint8_t {
 enum class ConnectorDecorationValue : std::uint8_t {
     kNone = 1,
     kArrow = 2,
+    kOpenArrow = 3,
+    kCircle = 4,
+    kDiamond = 5,
 };
+
+[[nodiscard]] constexpr bool isConnectorArrow(ConnectorDecorationValue value) noexcept {
+    return value == ConnectorDecorationValue::kArrow || value == ConnectorDecorationValue::kOpenArrow;
+}
 
 // Closed renderer-neutral tagged union. Released V1 alternatives retain their
 // indices; the accepted sketch-v1 extension appends a versioned value. Registry,

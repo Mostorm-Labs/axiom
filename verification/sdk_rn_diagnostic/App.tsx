@@ -1,8 +1,8 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useRef, useState} from 'react';
 import {Modal, PixelRatio, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TurboModuleRegistry, View,
   type TurboModule} from 'react-native';
 import {createNativeController, type NativeController} from '@mostorm/axiom-react-native';
-import {AxiomDemo} from '@mostorm/axiom-react-native/demo';
+import {AxiomDemoBoards, type ReplaceDemoBoard} from '@mostorm/axiom-react-native/demo';
 import {captureBoardBytes, readBoardBytes, readSettledBoard, restoreBoardResources, restoreBoardView,
   type DiagnosticBoard} from '../sdk_web_diagnostic/board-file.mjs';
 
@@ -54,7 +54,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 async function openSession(profile: Profile, board?: DiagnosticBoard): Promise<Session> {
   const header = board?.header;
   const options = {
-    documentId: header?.documentId ?? '0123456789abcdef0123456789abcdef',
+    documentId: header?.documentId,
     permission: 'localSingleUser' as const,
     diagnosticCacheProfile: profiles[profile].id,
     restore: board && header ? {
@@ -66,19 +66,6 @@ async function openSession(profile: Profile, board?: DiagnosticBoard): Promise<S
     } : undefined,
   };
   return {controller: await createNativeController(options), profile};
-}
-
-async function waitForSurface(controller: NativeController) {
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    try {
-      if ((await controller.readState()).surface.available) return;
-    } catch (error) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'NOT_ATTACHED') throw error;
-    }
-    await new Promise<void>(resolve => setTimeout(resolve, 50));
-  }
-  throw new Error('诊断画板初始化失败。请检查文件版本或快照内容。');
 }
 
 function Action({label, disabled, selected, onPress}: {
@@ -154,74 +141,38 @@ function Diagnostics({session, onClose, replace}: {
 }
 
 export default function App() {
-  const [sessions, setSessions] = useState<{current?: Session; staging?: Session}>({});
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [error, setError] = useState('');
-  const mounted = useRef(false);
-  const owned = useRef(new Set<NativeController>()).current;
-  const current = sessions.current;
-
-  useEffect(() => {
-    let active = true;
-    mounted.current = true;
-    void openSession('high').then(async next => {
-      if (!active) {await next.controller.close(); return;}
-      owned.add(next.controller);
-      setSessions({current: next});
-    }).catch(error => {if (active) setError(message(error));});
-    return () => {
-      active = false;
-      mounted.current = false;
-      for (const controller of owned) void controller.close().catch(console.error);
-      owned.clear();
-    };
-  }, [owned]);
-
-  const replace = async (profile: Profile, board: DiagnosticBoard) => {
-    if (!current) throw new Error('画板尚未就绪。');
-    await readSettledBoard(current.controller);
-    const next = await openSession(profile, board);
-    owned.add(next.controller);
-    try {
-      if (!mounted.current) throw new Error('画板已关闭。');
-      setSessions({current, staging: next});
-      await waitForSurface(next.controller);
-      await restoreBoardResources(next.controller, board);
-      await restoreBoardView(next.controller, board.header);
-      await readSettledBoard(current.controller);
-      await current.controller.close();
-      owned.delete(current.controller);
-      if (mounted.current) {
-        setError('');
-        setSessions({current: next});
-      }
-    } catch (error) {
-      if (mounted.current) setSessions({current});
-      await next.controller.close();
-      owned.delete(next.controller);
-      throw error;
-    }
+  const boardProfiles = useRef(new WeakMap<NativeController, Profile>()).current;
+  const [diagnostic, setDiagnostic] = useState<{session: Session; replace: ReplaceDemoBoard}>();
+  const openBoard = async (current?: NativeController) => {
+    const profile = current ? boardProfiles.get(current) ?? 'high' : 'high';
+    const session = await openSession(profile);
+    boardProfiles.set(session.controller, profile);
+    return session.controller;
   };
-
+  const replace = async (profile: Profile, board: DiagnosticBoard) => {
+    if (!diagnostic) throw new Error('画板尚未就绪。');
+    await readSettledBoard(diagnostic.session.controller);
+    let next: Session | undefined;
+    await diagnostic.replace(async () => {
+      next = await openSession(profile, board);
+      boardProfiles.set(next.controller, profile);
+      return next.controller;
+    }, async controller => {
+      await restoreBoardResources(controller, board);
+      await restoreBoardView(controller, board.header);
+    });
+    if (next) setDiagnostic({...diagnostic, session: next});
+  };
   return <SafeAreaView style={styles.root}>
-    <View style={styles.root}>
-      {[current, sessions.staging].map(session => session && (
-        <View key={session.controller.sessionToken} accessibilityElementsHidden={session !== current}
-          pointerEvents={session === current ? 'auto' : 'none'}
-          style={[StyleSheet.absoluteFill, session !== current && styles.staging]}>
-          <AxiomDemo controller={session.controller} error={session === current ? error : ''} setError={setError}
-            onOpenDiagnostics={() => setShowDiagnostics(true)} />
-        </View>
-      ))}
-      {!current && <Text style={styles.text}>{error || '正在创建诊断画板…'}</Text>}
-    </View>
-    {current && showDiagnostics && <Diagnostics session={current} onClose={() => setShowDiagnostics(false)} replace={replace} />}
+    <AxiomDemoBoards openBoard={openBoard} onOpenDiagnostics={(controller, replaceBoard) => {
+      setDiagnostic({session: {controller, profile: boardProfiles.get(controller) ?? 'high'}, replace: replaceBoard});
+    }} />
+    {diagnostic && <Diagnostics session={diagnostic.session} onClose={() => setDiagnostic(undefined)} replace={replace} />}
   </SafeAreaView>;
 }
 
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: '#fff'},
-  staging: {opacity: 0},
   backdrop: {flex: 1, padding: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#15243a35'},
   panel: {width: '100%', maxWidth: 420, maxHeight: '90%', padding: 18, gap: 12, borderRadius: 12,
     borderWidth: 1, borderColor: '#d7dee8', backgroundColor: '#fff'},

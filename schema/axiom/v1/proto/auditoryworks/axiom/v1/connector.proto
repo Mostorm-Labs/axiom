@@ -10,5 +10,15 @@ message AnchorRef { oneof anchor { AutoPerimeterAnchor auto_perimeter = 1; Stabl
 message FreePointEndpoint { Vec2 point = 1; }
 message AttachedEndpoint { Id128 target_object_id = 1; AnchorRef anchor = 2; }
 message ConnectorEndpoint { oneof endpoint { FreePointEndpoint free_point = 1; AttachedEndpoint attached = 2; } }
-enum ConnectorRouting { CONNECTOR_ROUTING_INVALID = 0; CONNECTOR_ROUTING_STRAIGHT = 1; CONNECTOR_ROUTING_ORTHOGONAL = 2; }
-message ConnectorContent { ConnectorEndpoint start = 1; ConnectorEndpoint end = 2; ConnectorRouting routing = 3; }
+enum ConnectorRouting {
+  CONNECTOR_ROUTING_INVALID = 0;
+  CONNECTOR_ROUTING_STRAIGHT = 1;
+  CONNECTOR_ROUTING_ORTHOGONAL = 2;
+  CONNECTOR_ROUTING_CURVED = 3;
+}
+message ConnectorContent {
+  ConnectorEndpoint start = 1;
+  ConnectorEndpoint end = 2;
+  ConnectorRouting routing = 3;
+  double bend = 4;
+}

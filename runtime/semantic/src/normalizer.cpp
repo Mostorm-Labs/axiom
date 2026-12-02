@@ -322,7 +322,7 @@ bool normalizeConnector(ConnectorContent& content) {
             },
             endpoint.value);
     };
-    return normalizeEndpoint(content.start) && normalizeEndpoint(content.end);
+    return normalizeDouble(content.bend) && normalizeEndpoint(content.start) && normalizeEndpoint(content.end);
 }
 
 bool normalizeSection(SectionContent& value) {

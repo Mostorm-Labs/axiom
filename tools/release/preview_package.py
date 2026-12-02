@@ -62,10 +62,11 @@ def copy_file(source, destination):
 
 
 def copy_published_imported_fonts(source, destination):
-    """Copy only the runtime font catalog and the supported imported face."""
+    """Copy the runtime font catalog and both supported imported faces."""
     source, destination = Path(source), Path(destination)
     copy_file(source / 'catalog.json', destination / 'catalog.json')
-    shutil.copytree(source / 'Excalifont', destination / 'Excalifont', symlinks=True)
+    for family in ('Excalifont', 'Xiaolai'):
+        shutil.copytree(source / family, destination / family, symlinks=True)
 
 
 def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision):
@@ -147,7 +148,7 @@ def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision)
                 copy_file(demo / name, app / name)
             copy_file(repo / 'assets/fonts/noto-sans-cjk-sc/LICENSE.txt', app / 'licenses/noto-cjk-LICENSE.txt')
             copy_file(repo / 'assets/fonts/noto-sans-cjk-sc/NOTICE.txt', app / 'licenses/noto-cjk-NOTICE.txt')
-            font_root = repo / 'assets/fonts/imported/Excalifont'
+            font_root = repo / 'assets/fonts/imported'
             for path in font_root.rglob('*'):
                 if path.is_file() and ('license' in path.name.lower() or 'ofl' in path.name.lower() or 'notice' in path.name.lower()):
                     copy_file(path, app / 'licenses/imported' / path.relative_to(font_root))

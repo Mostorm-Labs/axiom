@@ -63,4 +63,22 @@ struct ObjectRecord final {
 
 [[nodiscard]] bool isKnownObjectKind(ObjectKind kind) noexcept;
 
+[[nodiscard]] inline ConnectorDecorationValue connectorMarker(const PropertyBag& bag, bool atStart) noexcept {
+    for (const auto& property : bag.entries) {
+        if (property.field_id == (atStart ? 0x200U : 0x201U)) {
+            if (const auto* marker = std::get_if<ConnectorDecorationValue>(&property.value)) return *marker;
+        }
+    }
+    return ConnectorDecorationValue::kNone;
+}
+
+[[nodiscard]] inline bool requiresFlowchart(const ObjectRecord& object) noexcept {
+    if ((object.kind == ObjectKind::kShape && object.kind_version == 4U) ||
+        (object.kind == ObjectKind::kConnector && object.kind_version == 2U)) return true;
+    for (const auto& entry : object.properties.entries)
+        if (const auto* marker = std::get_if<ConnectorDecorationValue>(&entry.value);
+            marker && *marker > ConnectorDecorationValue::kArrow) return true;
+    return false;
+}
+
 } // namespace canvas::semantic

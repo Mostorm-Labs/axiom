@@ -115,6 +115,7 @@ class NativePackageTest(unittest.TestCase):
                      'assets/axiom-font.otf', 'assets/fonts/catalog.json',
                      'assets/fonts/Excalifont/Excalifont-Regular.ttf',
                      'assets/fonts/Excalifont/OFL.txt', 'assets/fonts/Excalifont/README.md',
+                     'assets/fonts/Xiaolai/Xiaolai-Regular.ttf', 'assets/fonts/Xiaolai/OFL.txt', 'assets/fonts/Xiaolai/README.md',
                      'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt']
         names.append('bin/axiom.dll' if target == 'windows-x64' else 'lib/libaxiom.so')
         if target == 'windows-x64':
@@ -211,7 +212,7 @@ class NativePackageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stage = self.fixture(root)
-            stale = stage / 'assets/fonts/Xiaolai/Xiaolai-Regular.ttf'
+            stale = stage / 'assets/fonts/Comic_Neue/ComicNeue-Regular.ttf'
             stale.parent.mkdir(parents=True)
             stale.write_bytes(b'legacy font')
             self.provenance(stage)

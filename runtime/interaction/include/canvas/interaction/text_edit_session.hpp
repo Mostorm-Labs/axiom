@@ -37,6 +37,8 @@ class TextEditSession final {
     [[nodiscard]] runtime::TextReceipt intent(const runtime::TextIntent&);
     [[nodiscard]] runtime::TextReceipt input(const runtime::TextInputEvent&);
     [[nodiscard]] runtime::TextEditorSnapshot read();
+    [[nodiscard]] runtime::TextCreationDefaults creationDefaults() const noexcept { return defaults_; }
+    [[nodiscard]] runtime::TextStatus setCreationDefaults(const runtime::TextCreationDefaults&);
     [[nodiscard]] std::optional<runtime::TextReceipt> receipt(const runtime::TextSessionToken&,
                                                               std::uint64_t) const;
     [[nodiscard]] bool acknowledge(const runtime::TextSessionToken&, std::uint64_t);
@@ -63,6 +65,7 @@ class TextEditSession final {
     runtime::TextEditorSnapshot state_{};
     std::optional<semantic::ObjectRecord> base_;
     semantic::TextStyle style_{};
+    runtime::TextCreationDefaults defaults_{};
     semantic::ParagraphStyle paragraphStyle_{semantic::ParagraphAlignment::kLeft,1,0,0};
     semantic::ObjectId targetRow_{},targetColumn_{};
     bool typingStyle_ = false;

@@ -5,9 +5,14 @@
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "canvas/semantic/validator.hpp"
 
+#include <cmath>
+
 namespace canvas::runtime {
 namespace {
 ConnectorCommandReceipt rejectConnector(ConnectorFailureReason reason) { ConnectorCommandReceipt r{}; r.reason=reason; return r; }
+bool validMarker(std::optional<ConnectorMarker> marker) {
+  return !marker || (*marker >= ConnectorMarker::kNone && *marker <= ConnectorMarker::kDiamond);
+}
 ConnectorFailureReason routeFailure(ConnectorRouteStatus s) {
   switch(s) {
     case ConnectorRouteStatus::kReady: return ConnectorFailureReason::kNone;
@@ -41,11 +46,19 @@ bool assignSiblingOrderKey(const std::vector<semantic::ObjectRecord>& objects,
 ConnectorCommandReceipt CanvasRuntimeFacade::createConnector(const ConnectorCreateRequest& request) {
   if (!ownerThread()) return rejectConnector(ConnectorFailureReason::kWrongThread);
   if (!composition_ || !composition_->canMutate()) return rejectConnector(ConnectorFailureReason::kNotReady);
-  semantic::ObjectRecord object{}; object.id=request.objectId.isZero()?runtime_.allocateTextIdentity():request.objectId; if(object.id.isZero())return rejectConnector(ConnectorFailureReason::kObjectRejected); object.kind=semantic::ObjectKind::kConnector; object.kind_version=1; object.placement=request.placement; object.transform=request.transform; object.content=request.content;
+  semantic::ObjectRecord object{}; object.id=request.objectId.isZero()?runtime_.allocateTextIdentity():request.objectId; if(object.id.isZero())return rejectConnector(ConnectorFailureReason::kObjectRejected); object.kind=semantic::ObjectKind::kConnector; object.kind_version=semantic::connectorKindVersion(request.content.routing); object.placement=request.placement; object.transform=request.transform; object.content=request.content;
   runtime_.materializeAppearance(object,false);
   const auto& style=runtime_.connectorDefaults_;
-  if(request.startArrow.value_or(style.startArrow))object.properties.entries.push_back({0x200U,semantic::ConnectorDecorationValue::kArrow});
-  if(request.endArrow.value_or(style.endArrow))object.properties.entries.push_back({0x201U,semantic::ConnectorDecorationValue::kArrow});
+  if (!validMarker(request.startMarker) || !validMarker(request.endMarker) ||
+      (request.startMarker && request.startArrow) || (request.endMarker && request.endArrow))
+    return rejectConnector(ConnectorFailureReason::kInvalidRequest);
+  const auto marker = [](auto typed, auto legacy, ConnectorMarker fallback) {
+    return typed.value_or(legacy ? connectorMarkerFromArrow(*legacy) : fallback);
+  };
+  const auto start = marker(request.startMarker, request.startArrow, style.startMarker);
+  const auto end = marker(request.endMarker, request.endArrow, style.endMarker);
+  if (start != ConnectorMarker::kNone) object.properties.entries.push_back({0x200U, start});
+  if (end != ConnectorMarker::kNone) object.properties.entries.push_back({0x201U, end});
   if(!object.placement.parent_id)runtime_.placeNewConnector(object);
   if (!assignSiblingOrderKey(runtime_.textObjects(), object.placement)) return rejectConnector(ConnectorFailureReason::kInvalidRequest);
   const auto f=runtime_.allocateOperationId(), i=runtime_.allocateOperationId();
@@ -79,20 +92,31 @@ StickyCommandReceipt CanvasRuntimeFacade::createSticky(const StickyCreateRequest
 ConnectorCommandReceipt CanvasRuntimeFacade::setConnectorRouting(const ConnectorRoutingRequest& request) {
   if(!ownerThread())return rejectConnector(ConnectorFailureReason::kWrongThread);
   if(!composition_||!composition_->canMutate())return rejectConnector(ConnectorFailureReason::kNotReady);
-  if(request.routing!=semantic::ConnectorRouting::kStraight&&request.routing!=semantic::ConnectorRouting::kOrthogonal)
+  using Route = semantic::ConnectorRouting;
+  if (request.routing < Route::kStraight || request.routing > Route::kCurved ||
+      (request.bend && (request.routing != Route::kCurved || !std::isfinite(*request.bend) ||
+                       std::abs(*request.bend) > semantic::kConnectorMaxBend)))
     return rejectConnector(ConnectorFailureReason::kInvalidRequest);
+  const auto bend = [&](Route previous, double oldBend) {
+    return request.routing == Route::kCurved
+        ? request.bend.value_or(previous == Route::kCurved ? oldBend : semantic::kConnectorDefaultBend)
+        : 0.0;
+  };
   if(request.expectedSemanticGeneration!=0&&request.expectedSemanticGeneration!=runtime_.semanticGeneration().value())
-    return rejectConnector(ConnectorFailureReason::kInvalidRequest);
+    return rejectConnector(ConnectorFailureReason::kStale);
   ConnectorCommandReceipt receipt{};receipt.objectId=request.objectId;
   if(request.objectId.isZero()) {
-    runtime_.activeConnectorDefaults().routing=request.routing;
+    auto& defaults = runtime_.activeConnectorDefaults();
+    defaults.bend = bend(defaults.routing, defaults.bend);
+    defaults.routing = request.routing;
     (void)runtime_.clearCreationHover();
   } else {
     const auto* current=runtime_.textRecord(request.objectId);
     if(!current||current->kind!=semantic::ObjectKind::kConnector)return rejectConnector(ConnectorFailureReason::kInvalidTarget);
     if(runtime_.selectionTransformActive())return rejectConnector(ConnectorFailureReason::kNotReady);
     auto content=std::get<semantic::ConnectorContent>(current->content);
-    content.routing=request.routing;
+    content.bend = bend(content.routing, content.bend);
+    content.routing = request.routing;
     return runtime_.commitConnectorContent(request.objectId,content,request.expectedSemanticGeneration);
   }
   receipt.state=ConnectorCommandState::kApplied;receipt.reason=ConnectorFailureReason::kNone;
@@ -124,37 +148,39 @@ CanvasRuntimeFacade::setConnectorDecoration(const ConnectorDecorationRequest& r)
     result.objectId = r.objectId;
     if (r.expectedSemanticGeneration &&
         r.expectedSemanticGeneration != runtime_.semanticGeneration().value())
+        return rejectConnector(ConnectorFailureReason::kStale);
+    if (!validMarker(r.startMarker) || !validMarker(r.endMarker))
         return rejectConnector(ConnectorFailureReason::kInvalidRequest);
+    const bool typed = r.startMarker || r.endMarker;
+    const auto start = typed ? r.startMarker : std::optional{connectorMarkerFromArrow(r.startArrow)};
+    const auto end = typed ? r.endMarker : std::optional{connectorMarkerFromArrow(r.endArrow)};
     if (r.objectId.isZero()) {
         auto& d = runtime_.activeConnectorDefaults();
-        d.startArrow = r.startArrow;
-        d.endArrow = r.endArrow;
+        if (start) d.startMarker = *start;
+        if (end) d.endMarker = *end;
+        d.startArrow = semantic::isConnectorArrow(d.startMarker);
+        d.endArrow = semantic::isConnectorArrow(d.endMarker);
         (void)runtime_.clearCreationHover();
     } else {
         const auto* o = runtime_.textRecord(r.objectId);
-        if (!o || o->kind != semantic::ObjectKind::kConnector || !runtime_.textWritable(o->id))
+        if (!o || o->kind != semantic::ObjectKind::kConnector)
             return rejectConnector(ConnectorFailureReason::kInvalidTarget);
+        if (!runtime_.textWritable(o->id)) return rejectConnector(ConnectorFailureReason::kLocked);
         semantic::PatchPropertiesOp forward, inverse;
-        for (const auto& [field, arrow] :
-             {std::pair{0x200U, r.startArrow}, std::pair{0x201U, r.endArrow}}) {
-            const auto old = std::find_if(o->properties.entries.begin(),
-                                          o->properties.entries.end(),
-                                          [&](const auto& e) { return e.field_id == field; });
-            const bool was = old != o->properties.entries.end() &&
-                             std::get<semantic::ConnectorDecorationValue>(old->value) ==
-                                 semantic::ConnectorDecorationValue::kArrow;
-            if (was == arrow)
-                continue;
-            const auto patch = [&](bool on) {
-                semantic::PropertyPatch p{o->id, field, semantic::PropertyPatchAction::kClear, {}};
-                if (on) {
-                    p.action = semantic::PropertyPatchAction::kSet;
-                    p.value = semantic::PropertyValue{semantic::ConnectorDecorationValue::kArrow};
+        for (const auto& [field, next] : {std::pair{0x200U, start}, std::pair{0x201U, end}}) {
+            if (!next) continue;
+            const auto previous = semantic::connectorMarker(o->properties, field == 0x200U);
+            if (previous == *next) continue;
+            const auto patch = [&](ConnectorMarker marker) {
+                semantic::PropertyPatch value{o->id, field, semantic::PropertyPatchAction::kClear, {}};
+                if (marker != ConnectorMarker::kNone) {
+                    value.action = semantic::PropertyPatchAction::kSet;
+                    value.value = semantic::PropertyValue{marker};
                 }
-                return p;
+                return value;
             };
-            forward.patches.push_back(patch(arrow));
-            inverse.patches.push_back(patch(was));
+            forward.patches.push_back(patch(*next));
+            inverse.patches.push_back(patch(previous));
         }
         if (!forward.patches.empty()) {
             const auto f = runtime_.allocateOperationId(), i = runtime_.allocateOperationId();
@@ -180,6 +206,10 @@ ConnectorSnapshot CanvasRuntimeFacade::readConnectorState(semantic::ObjectId id)
   const auto* object=runtime_.textRecord(id);
   if(!object||object->kind!=semantic::ObjectKind::kConnector)return snapshot;
   snapshot.available=true;snapshot.objectId=object->id;snapshot.content=std::get<semantic::ConnectorContent>(object->content);
+  snapshot.startMarker = semantic::connectorMarker(object->properties, true);
+  snapshot.endMarker = semantic::connectorMarker(object->properties, false);
+  snapshot.startArrow = semantic::isConnectorArrow(snapshot.startMarker);
+  snapshot.endArrow = semantic::isConnectorArrow(snapshot.endMarker);
   snapshot.editingEndpoint=runtime_.endpointEditCurrent() && runtime_.endpointDrag_->id==id;
   if(runtime_.lastEndpointEdit_ && runtime_.lastEndpointEdit_->objectId==id)snapshot.lastEndpointEdit=runtime_.lastEndpointEdit_;
   snapshot.semanticGeneration=runtime_.semanticGeneration().value();snapshot.sceneRevision=runtime_.sceneRevision();
@@ -188,7 +218,6 @@ ConnectorSnapshot CanvasRuntimeFacade::readConnectorState(semantic::ObjectId id)
     if(const auto* geometry=std::get_if<scene::ConnectorGeometry>(&record->derivedGeometry)) {
       snapshot.routeStatus=geometry->status;snapshot.work=geometry->work;
       snapshot.algorithmRevision=geometry->algorithmRevision;
-      snapshot.startArrow=geometry->arrow_start;snapshot.endArrow=geometry->arrow_end;
       for(const auto p:geometry->route)snapshot.displayRoute.push_back({p.x,p.y});
       snapshot.route=snapshot.displayRoute;
       if(snapshot.route.size()>=2){snapshot.route.front()={geometry->start.x,geometry->start.y};snapshot.route.back()={geometry->end.x,geometry->end.y};}

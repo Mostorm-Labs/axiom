@@ -1672,8 +1672,8 @@ TEST(FC02Formatting, ImportedFamiliesAreNamedSelectableAndActuallyRender) {
     using namespace runtime;
     ASSERT_EQ(h.intent(TextIntentKind::kCreate).status, TextStatus::kApplied);
     const auto options = h.facade.readTextEditor().fonts;
-    const std::vector<std::string> names{"Excalifont"};
-    ASSERT_EQ(options.size(), names.size() + 1U);
+    const std::vector<std::string> names{"Excalifont", "Xiaolai"};
+    ASSERT_EQ(options.size(), names.size() + 2U);
     ASSERT_EQ(options.front().name, "Noto Sans CJK SC");
     ASSERT_EQ(h.input(TextInputKind::kReplace, u"Axiom 123").status, TextStatus::kApplied);
     ASSERT_EQ(h.intent(TextIntentKind::kSelectAll).status, TextStatus::kObserved);

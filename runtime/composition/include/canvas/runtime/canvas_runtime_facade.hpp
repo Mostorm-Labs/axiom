@@ -46,6 +46,8 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] TextReceipt submitTextIntent(const TextIntent&) override;
   [[nodiscard]] TextReceipt submitTextInput(const TextInputEvent&) override;
   [[nodiscard]] TextEditorSnapshot readTextEditor() const override;
+  [[nodiscard]] TextCreationDefaults readTextCreationDefaults() const override;
+  [[nodiscard]] TextStatus setTextCreationDefaults(const TextCreationDefaults&) override;
   [[nodiscard]] FontCatalogSnapshot readFontCatalog() const override;
   [[nodiscard]] std::optional<FontCatalogEntry> readFontResourceStatus(foundation::ObjectId) const override;
   [[nodiscard]] TextGeometrySnapshot readTextGeometry(const std::optional<TextGeometryToken>& expected = std::nullopt) const override;

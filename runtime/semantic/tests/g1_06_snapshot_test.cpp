@@ -293,6 +293,52 @@ TEST(G106Snapshot, RejectsSemanticallyInvalidObjectOnEncode) {
 #endif
 }
 
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
+TEST(G106Snapshot, FlowchartRequiresExplicitReaderCapability) {
+    SemanticSnapshot snapshot;
+    snapshot.document_id = DocumentId{id(70)};
+    snapshot.schema_version = 3;
+    snapshot.document_revision = 1;
+    snapshot.digest_algorithm = 1;
+    snapshot.recovery_frontier = {8, 1, 16, 1, 24, 1};
+    snapshot.manifest_present = true;
+    snapshot.manifest.schema_version = 1;
+    snapshot.manifest.manifest_revision = 1;
+
+    ObjectRecord diamond;
+    diamond.id = id(1);
+    diamond.kind = ObjectKind::kShape;
+    diamond.kind_version = 4;
+    diamond.placement.order_key = OrderKey({1});
+    diamond.content = ShapeContent{4, 160, 100};
+    auto input = diamond;
+    input.id = id(2);
+    input.placement.order_key = OrderKey({2});
+    input.content = ShapeContent{5, 160, 100};
+    ObjectRecord wire;
+    wire.id = id(3);
+    wire.kind = ObjectKind::kConnector;
+    wire.kind_version = 2;
+    wire.placement.order_key = OrderKey({3});
+    wire.content = ConnectorContent{{FreePointEndpoint{{0, 0}}}, {FreePointEndpoint{{150, 80}}},
+                                    ConnectorRouting::kCurved, -0.4};
+    wire.properties.entries = {{0x200U, ConnectorDecorationValue::kCircle},
+                               {0x201U, ConnectorDecorationValue::kOpenArrow}};
+    snapshot.objects = {diamond, input, wire};
+
+    ASSERT_TRUE(SnapshotCodec::populateRequirements(snapshot));
+    ASSERT_TRUE(SnapshotCodec::bindDigests(snapshot, SnapshotCapability::kCurrent));
+    const auto encoded = SnapshotCodec::encode(snapshot, SnapshotCapability::kCurrent);
+    ASSERT_TRUE(encoded.ok());
+    const auto roundTrip = SnapshotCodec::decode(encoded.bytes, SnapshotCapability::kCurrent);
+    ASSERT_TRUE(roundTrip.ok());
+    EXPECT_EQ(roundTrip.snapshot->objects, snapshot.objects);
+    EXPECT_FALSE(SnapshotCodec::decode(encoded.bytes, SnapshotCapability::kAllWithPaperBackgroundV1).ok());
+    snapshot.capability_requirements.clear();
+    EXPECT_FALSE(SnapshotCodec::encode(snapshot, SnapshotCapability::kCurrent).ok());
+}
+#endif
+
 TEST(G106Snapshot, CanonicalizesPropertyBagEntryPermutation) {
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
     auto snapshot = minimal();

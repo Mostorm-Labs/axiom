@@ -1,0 +1,25 @@
+schema: auditoryworks.axiom.v1.flowchart-increment
+version: 1
+capability_requirement: flowchart-v1
+shape:
+  kind_version: 4
+  vocabulary:
+    - {id: 4, symbol: DIAMOND, outline: cardinal_points_of_local_box}
+    - {id: 5, symbol: PARALLELOGRAM, outline: right_slant_one_quarter_of_local_width}
+  parameters: [positive_width, positive_height, optional_richtext_label]
+  ports: cardinal_rays_from_local_box_center
+connector:
+  curved_kind_version: 2
+  routing: {straight: 1, orthogonal: 2, curved: 3}
+  bend:
+    presence: curved_only
+    units: signed_midpoint_displacement_in_chord_lengths
+    minimum: -2
+    maximum: 2
+    default: 0.18
+  decoration:
+    start_field: 512
+    end_field: 513
+    values: {none: 1, filled_arrow: 2, open_arrow: 3, circle: 4, diamond: 5}
+required_when: [shape_version_4, connector_version_2, extended_connector_decoration]
+snapshot_schema: 3

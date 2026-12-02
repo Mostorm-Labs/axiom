@@ -1,6 +1,7 @@
 #include "canvas/scene/corner_geometry.hpp"
 #include "canvas/scene/connector_router.hpp"
 #include "canvas/scene/bounds_system.hpp"
+#include "canvas/semantic/connector_validation.hpp"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -50,8 +51,7 @@ double stroke(const semantic::ObjectRecord& o) {
     return o.kind==semantic::ObjectKind::kConnector?2*scale(o.transform):0;
 }
 bool admitted(const semantic::ObjectRecord& o) {
-    if (o.kind==semantic::ObjectKind::kShape) return o.kind_version>=1&&o.kind_version<=3;
-    return (o.kind==semantic::ObjectKind::kSticky||o.kind==semantic::ObjectKind::kImage)&&o.kind_version==1;
+    return semantic::isConnectableObjectKind(o.kind, o.kind_version);
 }
 bool visible(const semantic::ObjectRecord& o) {
     for (const auto& e:o.properties.entries) if (e.field_id==1U)
@@ -460,6 +460,10 @@ bool endpoint(const semantic::ObjectRecord& c,const semantic::ConnectorEndpoint&
             if(!haveNormal){n=normals[i];haveNormal=true;}else cornerNormal=normals[i];
         }
         p={w*0.5+t*d.x,h*0.5+t*d.y};
+    } else if (shape && semantic::isFlowchartShape(shape->shape_kind)) {
+        semantic::Vec2 pos, side, corner;
+        if (!polygonShapePerimeter(*shape, {d.x,d.y}, pos, side, corner)) return false;
+        p = {pos.x,pos.y}; n = {side.x,side.y}; cornerNormal = {corner.x,corner.y};
     } else {
         const double tx=d.x==0?INFINITY:w*0.5/std::abs(d.x);
         const double ty=d.y==0?INFINITY:h*0.5/std::abs(d.y);
@@ -565,15 +569,20 @@ struct ConnectorRouteJob::Impl {
 
     Impl(const semantic::ObjectRecord& c,std::span<const semantic::ObjectRecord> s):connector(c),source(s) {
         result.status=Status::kPending;
-        if (const auto* cc=std::get_if<semantic::ConnectorContent>(&c.content)) {
-            for(const auto& property:c.properties.entries) {
-                const auto* value=std::get_if<semantic::ConnectorDecorationValue>(&property.value);
-                if(!value)continue;
-                if(property.field_id==0x200U)result.arrow_start=*value==semantic::ConnectorDecorationValue::kArrow;
-                if(property.field_id==0x201U)result.arrow_end=*value==semantic::ConnectorDecorationValue::kArrow;
-            }
-            (void)cc;
-        } else fail(Status::kInvalidEndpoint);
+        if (!std::holds_alternative<semantic::ConnectorContent>(c.content)) {
+            fail(Status::kInvalidEndpoint);
+            return;
+        }
+        result.startMarker = semantic::connectorMarker(c.properties, true);
+        result.endMarker = semantic::connectorMarker(c.properties, false);
+        result.arrow_start = result.startMarker == semantic::ConnectorDecorationValue::kArrow;
+        result.arrow_end = result.endMarker == semantic::ConnectorDecorationValue::kArrow;
+        for (const auto& property : c.properties.entries) {
+            if (property.field_id != 0x101U) continue;
+            const auto* stroke = std::get_if<semantic::StrokeStyleValue>(&property.value);
+            const auto* solid = stroke ? std::get_if<semantic::SolidStroke>(stroke) : nullptr;
+            if (solid) result.markerWidth = solid->width;
+        }
     }
     void fail(Status s) {
         if(shorterLanding && (s==Status::kBudgetExceeded || s==Status::kNoRouteInDomain)) {
@@ -905,7 +914,32 @@ struct ConnectorRouteJob::Impl {
                 result.start={static_cast<float>(la.x),static_cast<float>(la.y)};
                 result.end={static_cast<float>(lb.x),static_cast<float>(lb.y)};
                 if(a.p==b.p){fail(Status::kDegenerate);break;}
-                if(cc.routing==semantic::ConnectorRouting::kStraight){finishPath({a.p,b.p});break;}
+                if (cc.routing == semantic::ConnectorRouting::kStraight) {
+                    finishPath({a.p,b.p});
+                    break;
+                }
+                if (cc.routing == semantic::ConnectorRouting::kCurved) {
+                    // A quadratic whose midpoint has a signed offset of bend × chord length.
+                    constexpr int subdivisions = 64;
+                    const double dx = lb.x - la.x, dy = lb.y - la.y;
+                    result.curved = true;
+                    result.bend = cc.bend;
+                    result.route.reserve(subdivisions + 1);
+                    for (int i = 0; i <= subdivisions; ++i) {
+                        const double t = static_cast<double>(i) / subdivisions;
+                        const double offset = 4 * t * (1 - t) * cc.bend;
+                        const double x = la.x + t * dx - offset * dy;
+                        const double y = la.y + t * dy + offset * dx;
+                        if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > limit ||
+                            std::abs(y) > limit) {
+                            fail(Status::kInvalidGeometry);
+                            break;
+                        }
+                        result.route.push_back({static_cast<float>(x), static_cast<float>(y)});
+                    }
+                    if (result.route.size() == subdivisions + 1) result.status = Status::kReady;
+                    break;
+                }
                 if(!prepareTargetBounds()){fail(Status::kInvalidGeometry);break;}
                 prepareBranches(cc);
                 // A provisional orthogonal path follows the current endpoints

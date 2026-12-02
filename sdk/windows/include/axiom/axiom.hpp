@@ -408,6 +408,12 @@ class Runtime final {
     Json readSection(std::string id) {
         return invoke("readSection", {{"objectId", id}}).value.at("value");
     }
+    Json readTextCreationDefaults() {
+        return invoke("text", {{"action", "readCreationDefaults"}}).value.at("value");
+    }
+    Json setTextCreationDefaults(Json defaults) {
+        return invoke("text", {{"action", "setCreationDefaults"}, {"defaults", std::move(defaults)}}).value;
+    }
     Json connector(Json args) {
         return invoke("connector", std::move(args)).value;
     }

@@ -2,6 +2,7 @@
 #include "canvas/semantic/table_content.hpp"
 #include "canvas/render/frame_plan.hpp"
 #include "canvas/scene/bounds_system.hpp"
+#include "canvas/scene/corner_geometry.hpp"
 #include "canvas/scene/derived_geometry.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 
@@ -28,6 +29,8 @@ bool insideShape(const semantic::ObjectRecord& record, foundation::WorldPoint po
         return triangle && scene::pointInTriangle(
             {static_cast<float>(x), static_cast<float>(y)}, *triangle);
     }
+    if (semantic::isFlowchartShape(shape->shape_kind))
+        return scene::pointInShapePolygon(*shape, {x,y});
     return shape->shape_kind == 1U;
 }
 } // namespace

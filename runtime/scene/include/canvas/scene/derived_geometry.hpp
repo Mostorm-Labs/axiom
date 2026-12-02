@@ -3,6 +3,7 @@
 #include "canvas/semantic/object_content.hpp"
 #include "canvas/semantic/object_record.hpp"
 #include "canvas/runtime/connector_route.hpp"
+#include <array>
 #include <optional>
 #include <span>
 #include <vector>
@@ -19,19 +20,39 @@ struct ConnectorGeometry final {
     std::uint32_t algorithmRevision = 13;
     std::vector<foundation::WorldRect> sketchObstacles{};
     bool arrow_start=false;
+    bool curved=false;
+    double bend=0, markerWidth=4;
+    semantic::ConnectorDecorationValue startMarker=semantic::ConnectorDecorationValue::kNone;
+    semantic::ConnectorDecorationValue endMarker=semantic::ConnectorDecorationValue::kNone;
+    [[nodiscard]] semantic::ConnectorDecorationValue marker(bool atStart) const noexcept {
+        const auto typed = atStart ? startMarker : endMarker;
+        return typed == semantic::ConnectorDecorationValue::kNone && (atStart ? arrow_start : arrow_end)
+            ? semantic::ConnectorDecorationValue::kArrow : typed;
+    }
     [[nodiscard]] bool showsWarning() const noexcept {
         return status!=runtime::ConnectorRouteStatus::kReady && status!=runtime::ConnectorRouteStatus::kPending;
     }
     bool operator==(const ConnectorGeometry& o) const {
         if (start.x != o.start.x || start.y != o.start.y || end.x != o.end.x ||
             end.y != o.end.y || sketchObstacles != o.sketchObstacles || arrow_start != o.arrow_start || arrow_end != o.arrow_end || status != o.status ||
-            work != o.work || algorithmRevision != o.algorithmRevision ||
+            curved != o.curved || bend != o.bend || markerWidth != o.markerWidth ||
+            startMarker != o.startMarker || endMarker != o.endMarker || work != o.work || algorithmRevision != o.algorithmRevision ||
             searchedDomain != o.searchedDomain || route.size() != o.route.size()) return false;
         for (std::size_t i=0; i<route.size(); ++i)
             if (route[i].x != o.route[i].x || route[i].y != o.route[i].y) return false;
         return true;
     }
 };
+[[nodiscard]] foundation::WorldPoint connectorMiddlePoint(const ConnectorGeometry&) noexcept;
+struct ConnectorMarkerGeometry final {
+    std::array<foundation::WorldPoint, 24> points{};
+    std::size_t count=0;
+    bool filled=false;
+    double inset=0;
+};
+[[nodiscard]] ConnectorMarkerGeometry connectorMarkerGeometry(const ConnectorGeometry&, bool atStart) noexcept;
+[[nodiscard]] std::vector<foundation::WorldPoint> connectorShaft(const ConnectorGeometry&);
+
 struct ArrowHeadGeometry final { foundation::WorldPoint tip{}, left{}, right{}; };
 [[nodiscard]] inline double sectionTitleHeight(const semantic::SectionContent& section) noexcept {
     return section.title.empty() ? 0.0 : section.header_height;

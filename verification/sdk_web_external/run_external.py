@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory(prefix='axiom-web-sdk-') as tmp:
     shutil.copyfile(repo/'assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf', source/'axiom-font.otf')
     source.joinpath('fonts').mkdir(parents=True, exist_ok=True)
     shutil.copy2(repo/'assets/fonts/imported/catalog.json', source/'fonts/catalog.json')
-    shutil.copytree(repo/'assets/fonts/imported/Excalifont', source/'fonts/Excalifont')
+    for family in ('Excalifont', 'Xiaolai'):
+        shutil.copytree(repo/'assets/fonts/imported'/family, source/'fonts'/family)
     # Copy and validate the declared locked package outside every checkout.
     skia = root/'skia'
     shutil.copytree(a.skia_root.resolve(), skia)

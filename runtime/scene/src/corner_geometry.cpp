@@ -33,17 +33,54 @@ Vec2 cubic(Vec2 p, Vec2 a, Vec2 b, Vec2 z, double t) {
     return add(add(mul(p, s * s * s), mul(a, 3 * s * s * t)),
                add(mul(b, 3 * s * t * t), mul(z, t * t * t)));
 }
-std::array<Vec2,4> polygonVertices(const semantic::ShapeContent& shape) {
-    const auto w=shape.width, h=shape.height;
-    if(shape.shape_kind==3)return {{{w/2,0},{w,h},{0,h},{w/2,0}}};
-    return {{{0,0},{w,0},{w,h},{0,h}}};
-}
 Vec2 perimeterOrigin(const semantic::ShapeContent& shape,double radius) {
     const auto w=shape.width, h=shape.height;
     if(shape.shape_kind==3 && radius>0)return {w/2,h-w*h/(w+2*std::hypot(w/2,h))};
     return {w/2,h/2};
 }
 } // namespace
+
+std::array<Vec2,4> shapePolygon(const semantic::ShapeContent& shape) noexcept {
+    const auto w = shape.width, h = shape.height;
+    switch (shape.shape_kind) {
+        case 3: return {{{w/2,0},{w,h},{0,h},{w/2,0}}};
+        case 4: return {{{w/2,0},{w,h/2},{w/2,h},{0,h/2}}};
+        case 5: return {{{w/4,0},{w,0},{3*w/4,h},{0,h}}};
+        default: return {{{0,0},{w,0},{w,h},{0,h}}};
+    }
+}
+
+bool pointInShapePolygon(const semantic::ShapeContent& shape, Vec2 point) noexcept {
+    const auto polygon = shapePolygon(shape);
+    for (std::size_t i = 0; i < polygon.size(); ++i)
+        if (cross(sub(polygon[(i+1)%polygon.size()], polygon[i]), sub(point, polygon[i])) < 0)
+            return false;
+    return true;
+}
+
+bool polygonShapePerimeter(const semantic::ShapeContent& shape, Vec2 direction,
+                            Vec2& position, Vec2& normal, Vec2& cornerNormal) noexcept {
+    const auto polygon = shapePolygon(shape);
+    const Vec2 origin{shape.width/2, shape.height/2};
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const auto edge = sub(polygon[(i+1)%polygon.size()], polygon[i]);
+        const Vec2 outward{edge.y, -edge.x};
+        const auto facing = dot(outward, direction);
+        if (facing <= 0) continue;
+        const auto t = dot(outward, sub(polygon[i], origin)) / facing;
+        if (t == best) cornerNormal = outward;
+        else if (t < best) {
+            best = t;
+            normal = outward;
+            cornerNormal = {};
+        }
+    }
+    if (!std::isfinite(best)) return false;
+    position = add(origin, mul(direction, best));
+    return true;
+}
+
 semantic::VectorPathGeometry roundedPolyline(std::span<const Vec2> input, bool closed,
                                              double radius,
                                              std::span<const foundation::WorldRect> obstacles,
@@ -142,7 +179,7 @@ semantic::VectorPathGeometry roundedPolyline(std::span<const Vec2> input, bool c
 std::optional<Vec2> nearestShapePerimeterHint(const semantic::ShapeContent& shape,double radius,
                                                const semantic::Transform2D& world,foundation::WorldPoint pointer) {
     const auto w=shape.width, h=shape.height;
-    if(!(w>0 && h>0) || shape.shape_kind<1 || shape.shape_kind>3)return {};
+    if(!(w>0 && h>0) || shape.shape_kind<1 || shape.shape_kind>5)return {};
     const auto delta=[&](Vec2 p)->Vec2 {
         return {world.a*p.x+world.c*p.y+(world.tx-pointer.x),
                 world.b*p.x+world.d*p.y+(world.ty-pointer.y)};
@@ -197,10 +234,10 @@ std::optional<Vec2> nearestShapePerimeterHint(const semantic::ShapeContent& shap
             return {w*.5*(1+std::cos(theta)),h*.5*(1+std::sin(theta))};
         });
     } else if(radius<=0) {
-        const auto vertices=polygonVertices(shape);
+        const auto vertices=shapePolygon(shape);
         for(std::size_t i=0;i<vertices.size();++i)segment(vertices[i],vertices[(i+1)%vertices.size()]);
     } else {
-        const auto path=roundedPolyline(polygonVertices(shape),true,radius);
+        const auto path=roundedPolyline(shapePolygon(shape),true,radius);
         Vec2 previous{},start{};
         for(const auto& command:path.commands) {
             if(const auto* m=std::get_if<semantic::MoveTo>(&command))previous=start=m->point;
@@ -225,7 +262,7 @@ bool roundedShapePerimeter(const semantic::ShapeContent &shape, double radius, V
     if (radius <= 0 || (shape.shape_kind != 1 && shape.shape_kind != 3) || shape.width <= 0 ||
         shape.height <= 0 || length(direction) == 0)
         return false;
-    const auto path = roundedPolyline(polygonVertices(shape),true,radius);
+    const auto path = roundedPolyline(shapePolygon(shape),true,radius);
     const auto origin = perimeterOrigin(shape,radius);
     direction = mul(direction, 1 / length(direction));
     double best = std::numeric_limits<double>::infinity();

@@ -22,7 +22,7 @@ test('shared demo control model exposes the same six brushes and tool actions', 
   assert.deepEqual(DEMO_BOARD_ACTIONS.map(({id}) => id), [
     'undo', 'redo', 'fit', 'background', 'export', 'detach',
   ]);
-  assert.deepEqual(DEMO_SHAPES.map(({id}) => id), ['rectangle', 'ellipse', 'triangle', 'line', 'arrow', 'sticky']);
+  assert.deepEqual(DEMO_SHAPES.map(({id}) => id), ['rectangle', 'ellipse', 'triangle', 'line', 'arrow', 'sticky', 'diamond', 'parallelogram']);
   assert.deepEqual(DEMO_SELECTION_MODES.map(({id}) => id), ['point', 'rectangle', 'lasso']);
   assert.deepEqual(DEMO_ERASER_MODES.map(({id}) => id), ['objectEraser', 'partialEraser']);
 });
@@ -36,6 +36,22 @@ test('both hosts can render the same dock and insertion choices in order', async
   assert.deepEqual(DEMO_INSERT_ITEMS.map(({id}) => id), ['sticky', 'table', 'image', 'section']);
   assert.deepEqual(DEMO_BACKGROUND_MODES.map(({id}) => id), ['plain', 'dots', 'grid', 'parchment', 'notebook']);
   assert.deepEqual(DEMO_FILL_MODES.map(({id}) => id), ['none', 'solid', 'hachure', 'crosshatch']);
+});
+
+test('flowchart tools append shape codes and presets require the catalog font', async () => {
+  const {DEMO_SHAPES, resolveDemoDrawingPreset} = await import('../../sdk/api/demo-controls.mjs');
+  assert.equal(DEMO_SHAPES.find(shape => shape.id === 'diamond')?.shapeCode, 8);
+  assert.equal(DEMO_SHAPES.find(shape => shape.id === 'parallelogram')?.shapeCode, 9);
+  const catalog = [
+    {family: 'Noto Sans CJK SC', id: '1'.repeat(32)},
+    {family: 'Excalifont', id: '2'.repeat(32), fallback: '3'.repeat(32)},
+    {family: 'Xiaolai', id: '3'.repeat(32)},
+  ];
+  assert.equal(resolveDemoDrawingPreset('standard', catalog).shape.enabled, false);
+  assert.equal(resolveDemoDrawingPreset('warm', catalog).connector.roughness, 1);
+  assert.deepEqual(resolveDemoDrawingPreset('blackWhite', catalog).shape.fill, [1, 1, 1, 1]);
+  assert.equal(resolveDemoDrawingPreset('warm', catalog).text.font, '2'.repeat(32));
+  assert.throws(() => resolveDemoDrawingPreset('warm', catalog.slice(0, 1)));
 });
 
 test('both hosts share the board navigation layout, title and minimap math', async () => {
@@ -106,7 +122,7 @@ test('demo creation defaults preserve a separate palette for shapes, arrows, and
 
   await defaults.select('arrow');
   assert.deepEqual(values.stroke, originalStroke);
-  assert.equal(values.fillKind, 'hachure');
+  assert.equal(values.fillKind, 'none');
   await defaults.select('sticky');
   assert.deepEqual(values.fill, color(255, 235, 173));
   assert.equal(values.strokeEnabled, false);

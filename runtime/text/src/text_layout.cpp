@@ -491,14 +491,16 @@ foundation::WorldRect shapeLabelViewport(unsigned kind, float width, float heigh
         return {width * 0.5F - halfWidth, height * 0.5F - halfHeight,
                 width * 0.5F + halfWidth, height * 0.5F + halfHeight};
     }
-    if (kind == 3U) {
+    if (kind == 3U || kind == 4U) {
+        const float centerY = height * (kind == 3U ? 0.75F : 0.5F);
         const float halfWidth = std::max(0.0F, width * 0.25F - padding);
         const float halfHeight = std::max(0.0F, height * 0.25F - padding);
-        return {width * 0.5F - halfWidth, height * 0.75F - halfHeight,
-                width * 0.5F + halfWidth, height * 0.75F + halfHeight};
+        return {width * 0.5F - halfWidth, centerY - halfHeight,
+                width * 0.5F + halfWidth, centerY + halfHeight};
     }
-    return {std::min(padding, width * 0.5F), std::min(padding, height * 0.5F),
-            std::max(width - padding, width * 0.5F),
+    const float insetX = (kind == 5U ? width * 0.25F : 0) + padding;
+    return {std::min(insetX, width * 0.5F), std::min(padding, height * 0.5F),
+            std::max(width - insetX, width * 0.5F),
             std::max(height - padding, height * 0.5F)};
 }
 void offsetSnapshot(TextLayoutSnapshot& snapshot, float x, float y) {

@@ -298,27 +298,28 @@ DirectRenderScene::preciseHitTest(const PreciseHitRequest& request) const {
               distance <= request.tolerance + stroke + sketchTolerance;
         if (hit) distance = 0.0F;
     } else if (const auto* connector = std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry)) {
-        std::vector<foundation::WorldPoint> transformedRoute;
-        transformedRoute.reserve(connector->route.size());
-        const bool ready=connector->status==runtime::ConnectorRouteStatus::kReady;
-        for (std::size_t i=0; i<connector->route.size(); ++i)
-            transformedRoute.push_back(world(scene::connectorShaftVertex(connector->route,i,
-                ready && connector->arrow_start, ready && connector->arrow_end)));
-        const scene::ConnectorGeometry transformed{world(connector->start), world(connector->end), std::move(transformedRoute), connector->arrow_end};
-        hit = scene::pointOnConnector(request.worldPoint, transformed, request.tolerance + (sketchTolerance>0?strokeHalfWidth(record.properties)+sketchTolerance:0));
-        distance = scene::distanceToSegment(request.worldPoint, transformed.start, transformed.end);
-        for (bool start : {false,true}) {
-            if (!(start ? connector->arrow_start : connector->arrow_end) || connector->status!=runtime::ConnectorRouteStatus::kReady) continue;
-            const auto head = scene::arrowHead(*connector,start);
-            const scene::TriangleGeometry transformedHead{world(head.tip), world(head.left), world(head.right), {}};
-            const float headDistance = std::min({
-                scene::distanceToSegment(request.worldPoint, transformedHead.top, transformedHead.right),
-                scene::distanceToSegment(request.worldPoint, transformedHead.right, transformedHead.left),
-                scene::distanceToSegment(request.worldPoint, transformedHead.left, transformedHead.top)});
-            hit = hit || scene::pointInTriangle(request.worldPoint, transformedHead) ||
-                  headDistance <= request.tolerance;
-            distance = std::min(distance, headDistance);
+        auto shaft = scene::connectorShaft(*connector);
+        if (shaft.empty()) shaft = {connector->start, connector->end};
+        for (auto& point : shaft) point = world(point);
+        const float tolerance = request.tolerance + strokeHalfWidth(record.properties) + sketchTolerance;
+        distance = INFINITY;
+        for (std::size_t i = 1; i < shaft.size(); ++i)
+            distance = std::min(distance, scene::distanceToSegment(request.worldPoint, shaft[i - 1], shaft[i]));
+        hit = distance <= tolerance;
+        for (bool start : {false, true}) {
+            auto marker = scene::connectorMarkerGeometry(*connector, start);
+            if (!marker.count) continue;
+            auto vertices = std::span(marker.points).first(marker.count);
+            for (auto& point : vertices) point = world(point);
+            for (std::size_t i = 1; i < marker.count; ++i)
+                distance = std::min(distance, scene::distanceToSegment(request.worldPoint, vertices[i - 1], vertices[i]));
+            if (marker.filled) {
+                distance = std::min(distance, scene::distanceToSegment(request.worldPoint, vertices.back(), vertices.front()));
+                for (std::size_t i = 2; i < marker.count; ++i)
+                    hit = hit || scene::pointInTriangle(request.worldPoint, {vertices.front(), vertices[i - 1], vertices[i], {}});
+            }
         }
+        hit = hit || distance <= tolerance;
     }
     return foundation::Result<PreciseHit>::success(PreciseHit{hit, distance});
 }

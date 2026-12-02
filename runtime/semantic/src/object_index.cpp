@@ -72,7 +72,7 @@ void ObjectIndex::publishConnectorChanges(ConnectorPatch&& patch) noexcept {
 void ObjectIndex::insert(const ObjectRecord& record) {
     children_by_parent_[record.placement.parent_id].insert(
         ChildEntry{record.placement.order_key, record.id});
-    if (record.kind != ObjectKind::kConnector || record.kind_version != 1U) return;
+    if (record.kind != ObjectKind::kConnector) return;
     const auto* content = std::get_if<ConnectorContent>(&record.content);
     if (content == nullptr) return;
     for (const ConnectorEndpoint* endpoint : {&content->start, &content->end}) {
@@ -90,7 +90,7 @@ void ObjectIndex::erase(const ObjectRecord& record) {
             children_by_parent_.erase(parent_it);
         }
     }
-    if (record.kind != ObjectKind::kConnector || record.kind_version != 1U) return;
+    if (record.kind != ObjectKind::kConnector) return;
     const auto* content = std::get_if<ConnectorContent>(&record.content);
     if (content == nullptr) return;
     for (const ConnectorEndpoint* endpoint : {&content->start, &content->end}) {

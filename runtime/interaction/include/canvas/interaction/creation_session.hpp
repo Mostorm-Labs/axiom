@@ -14,8 +14,23 @@
 namespace canvas::interaction {
 
 enum class CreationPreset : std::uint8_t {
-  kRectangle, kEllipse, kTriangle, kLine, kArrow, kSticky, kTable, kSection
+  kRectangle, kEllipse, kTriangle, kLine, kArrow, kSticky, kTable, kSection, kDiamond, kParallelogram
 };
+
+[[nodiscard]] constexpr std::uint32_t shapeKind(CreationPreset preset) noexcept {
+    switch (preset) {
+        case CreationPreset::kRectangle: return 1;
+        case CreationPreset::kEllipse: return 2;
+        case CreationPreset::kTriangle: return 3;
+        case CreationPreset::kDiamond: return 4;
+        case CreationPreset::kParallelogram: return 5;
+        default: return 0;
+    }
+}
+
+[[nodiscard]] constexpr std::uint32_t shapeCreationVersion(std::uint32_t kind) noexcept {
+    return kind <= 2U ? 1U : kind == 3U ? 2U : 4U;
+}
 struct CreationStyle final { semantic::PropertyBag properties{}; bool operator==(const CreationStyle&) const = default; };
 struct CreationPreview final {
   bool active = false;
@@ -56,7 +71,7 @@ class CreationSession final {
     snapTargets_ = std::move(targets);
   }
   void setSnapScale(float scale) noexcept { snapScale_ = scale > 0.0F ? scale : 1.0F; }
-  void setRouting(semantic::ConnectorRouting routing) noexcept { routing_ = routing; }
+  void setRouting(semantic::ConnectorRouting routing, double bend = 0) noexcept { routing_ = routing; bend_ = bend; }
   void setSnapPolicy(SnapPolicy policy) noexcept { snapResolver_.setPolicy(policy); }
   void clear() noexcept;
  private:
@@ -65,6 +80,7 @@ class CreationSession final {
   std::uint64_t objectSeed_ = 0;
   CreationPreset preset_ = CreationPreset::kRectangle;
   semantic::ConnectorRouting routing_ = semantic::ConnectorRouting::kStraight;
+  double bend_ = 0;
   CreationStyle style_{};
   foundation::WorldRect viewport_{};
   interaction::SnapResolver snapResolver_{};

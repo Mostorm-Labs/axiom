@@ -58,6 +58,8 @@ TextInstance* instance(std::uintptr_t h) {
 } // namespace
 #include "text_bridge.inl"
 namespace canvas::sdk {
+constexpr auto kMaxCreationPreset = static_cast<std::uint32_t>(runtime::CanvasCreationPreset::kParallelogram);
+
 void validateTransportEnums(const Json& j) {
     const auto bounded = [](const Json& value, uint64_t max) {
         if (!value.is_number_integer() || value.get<uint64_t>() > max)
@@ -69,7 +71,7 @@ void validateTransportEnums(const Json& j) {
         if (kind == "tool")
             bounded(j.at("value"), 4);
         else if (kind == "shape")
-            bounded(j.at("value"), 7);
+            bounded(j.at("value"), kMaxCreationPreset);
         else if (kind == "selectionMode")
             bounded(j.at("value"), 2);
         else if (kind == "fit")
@@ -264,11 +266,11 @@ class Session::Impl {
         static constexpr const char* fills[]={"none","solid","hachure","crosshatch"};
         return {{"enabled",v.enabled},{"roughness",v.roughness},{"seed",v.seed?J(std::to_string(v.seed)):J(nullptr)},{"styleVersion",1},
           {"fillKind",fills[static_cast<unsigned>(v.fillKind)]},{"fill",colorJson(v.fill)},{"stroke",colorJson(v.stroke)},
-          {"cornerRadius",v.cornerRadius},{"angle",v.angle},{"gap",v.gap},{"hatchWidth",v.hatchWidth},{"strokeWidth",v.strokeWidth},{"strokeEnabled",v.strokeEnabled},{"opacity",v.opacity},{"dash",v.dash},{"dashOffset",v.dashOffset}};
+          {"cornerRadius",v.cornerRadius},{"angle",v.angle},{"gap",v.gap},{"hatchWidth",v.hatchWidth},{"strokeWidth",v.strokeWidth},{"strokeEnabled",v.strokeEnabled},{"opacity",v.opacity},{"dash",v.dash},{"dashOffset",v.dashOffset},{"strokeCap",v.strokeCap}};
     }
     static runtime::AppearancePatch appearancePatch(const J& j) {
         if(!j.is_object())throw std::invalid_argument("appearance patch");
-        const std::set<std::string> fields{"cornerRadius","enabled","roughness","reseed","fillKind","fill","angle","gap","hatchWidth","stroke","strokeEnabled","strokeWidth","opacity","dash","dashOffset"};
+        const std::set<std::string> fields{"cornerRadius","enabled","roughness","reseed","fillKind","fill","angle","gap","hatchWidth","stroke","strokeEnabled","strokeWidth","opacity","dash","dashOffset","strokeCap"};
         for(const auto& f:j.items())if(!fields.contains(f.key()))throw std::invalid_argument("appearance field");
         const auto number=[](const J& value){if(!value.is_number()||!std::isfinite(value.get<double>()))throw std::invalid_argument("appearance number");return value.get<double>();};
         runtime::AppearancePatch p;
@@ -283,6 +285,7 @@ class Session::Impl {
         if(j.contains("strokeWidth"))p.strokeWidth=number(j.at("strokeWidth"));
         if(j.contains("opacity"))p.opacity=number(j.at("opacity"));
         if(j.contains("dashOffset"))p.dashOffset=number(j.at("dashOffset"));
+        if(j.contains("strokeCap"))p.strokeCap=static_cast<semantic::StrokeCap>(unsignedValue(j.at("strokeCap"), 3));
         if(j.contains("fill"))p.fill=color(j.at("fill"));if(j.contains("stroke"))p.stroke=color(j.at("stroke"));
         if(j.contains("dash")){if(!j.at("dash").is_array()||j.at("dash").size()>64)throw std::invalid_argument("dash");p.dash=std::vector<double>{};for(const auto& n:j.at("dash"))p.dash->push_back(number(n));}
         if(j.contains("fillKind")){const auto f=j.at("fillKind").get<std::string>();if(f=="none")p.fillKind=runtime::AppearanceFill::kNone;else if(f=="solid")p.fillKind=runtime::AppearanceFill::kSolid;else if(f=="hachure")p.fillKind=runtime::AppearanceFill::kDiagonal;else if(f=="crosshatch")p.fillKind=runtime::AppearanceFill::kCrosshatch;else throw std::invalid_argument("fill kind");}
@@ -550,7 +553,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             return {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -753,6 +756,22 @@ class Session::Impl {
             return {{"ok", true}, {"value", state()}};
         if (command == "text") {
             const auto action = j.at("action").get<std::string>();
+            if (action == "readCreationDefaults") {
+                const auto defaults = facade().readTextCreationDefaults();
+                return {{"ok", true}, {"value", {{"font", defaults.font ? J(hexId(*defaults.font)) : J(nullptr)},
+                                                  {"color", defaults.color}}}};
+            }
+            if (action == "setCreationDefaults") {
+                const auto& value = j.at("defaults");
+                if (!value.is_object() || value.size() != 2 || !value.at("color").is_array() ||
+                    value.at("color").size() != 4) return error("INVALID_ARGUMENT");
+                runtime::TextCreationDefaults defaults;
+                if (!value.at("font").is_null()) defaults.font = rawId(value.at("font"));
+                defaults.color = value.at("color").get<std::array<float, 4>>();
+                const auto result = facade().setTextCreationDefaults(defaults);
+                if (result == runtime::TextStatus::kObserved) return {{"ok", true}};
+                return error(result == runtime::TextStatus::kBusy ? "BUSY" : "TEXT_REJECTED");
+            }
             if (action == "snapshot")
                 return {{"ok", true}, {"value", J::parse(axiom_web_text_snapshot(1))}};
             if (action == "fonts")
@@ -1008,7 +1027,8 @@ class Session::Impl {
             auto& f = facade();
             if(action=="readDefaults"){
                 const auto d=f.readConnectorDefaults();
-                return {{"ok",true},{"value",{{"routing",d.routing},{"startArrow",d.startArrow},{"endArrow",d.endArrow}}}};
+                return {{"ok",true},{"value",{{"routing",d.routing},{"bend",d.bend},{"startArrow",d.startArrow},{"endArrow",d.endArrow},
+                                              {"startMarker",d.startMarker},{"endMarker",d.endMarker}}}};
             }
             if (action == "read") {
                 const auto s = j.contains("objectId")
@@ -1034,7 +1054,8 @@ class Session::Impl {
                           {"objectId", hexId(s.objectId)},
                           {"start", endpointJson(s.content.start)},
                           {"end", endpointJson(s.content.end)},
-                          {"routing", s.content.routing},
+                          {"routing", s.content.routing}, {"bend", s.content.bend},
+                          {"startMarker", s.startMarker}, {"endMarker", s.endMarker},
                           {"routeStatus", s.routeStatus},
                           {"route", points},{"worldTransform",pose},{"sceneRevision",std::to_string(s.sceneRevision)},{"displayRoute",display},{"endpointEdit",edit},{"startArrow",s.startArrow},{"endArrow",s.endArrow},
                           {"generation", std::to_string(s.semanticGeneration)}}}};
@@ -1049,11 +1070,25 @@ class Session::Impl {
                     if(id.isZero() || (side!="start" && side!="end") || !j.contains("generation"))throw std::invalid_argument("endpoint edit");
 
                     result=f.setConnectorEndpoint({id,side=="start",endpoint(j.at("endpoint")),generation});
-                } else result=f.setConnectorDecoration({id,j.at("startArrow").get<bool>(),j.at("endArrow").get<bool>(),generation});
+                } else {
+                    runtime::ConnectorDecorationRequest request;
+                    request.objectId = id;
+                    request.expectedSemanticGeneration = generation;
+                    if (j.contains("startMarker") || j.contains("endMarker")) {
+                        if (j.contains("startArrow") || j.contains("endArrow")) throw std::invalid_argument("mixed connector markers");
+                        if (j.contains("startMarker")) request.startMarker = static_cast<runtime::ConnectorMarker>(unsignedValue(j.at("startMarker"), 5));
+                        if (j.contains("endMarker")) request.endMarker = static_cast<runtime::ConnectorMarker>(unsignedValue(j.at("endMarker"), 5));
+                    } else {
+                        request.startArrow = j.at("startArrow").get<bool>();
+                        request.endArrow = j.at("endArrow").get<bool>();
+                    }
+                    result = f.setConnectorDecoration(request);
+                }
             } else if (action == "routing") {
                 runtime::ConnectorRoutingRequest r;
                 r.routing =
-                    static_cast<semantic::ConnectorRouting>(unsignedValue(j.at("routing"), 2));
+                    static_cast<semantic::ConnectorRouting>(unsignedValue(j.at("routing"), 3));
+                if (j.contains("bend")) r.bend = j.at("bend").get<double>();
                 if (j.contains("objectId"))
                     r.objectId = rawId(j.at("objectId"));
                 if (j.contains("generation"))
@@ -1065,8 +1100,14 @@ class Session::Impl {
                 if(j.contains("objectId") && r.objectId.isZero())throw std::invalid_argument("zero object id");
                 r.content.start = endpoint(j.at("start"));
                 r.content.end = endpoint(j.at("end"));
+                const auto defaults = f.readConnectorDefaults(true);
                 r.content.routing = static_cast<semantic::ConnectorRouting>(
-                    unsignedValue(j.value("routing", J(f.readConnectorDefaults(true).routing)), 2));
+                    unsignedValue(j.value("routing", J(defaults.routing)), 3));
+                const auto bend = r.content.routing == semantic::ConnectorRouting::kCurved
+                    ? (defaults.routing == r.content.routing ? defaults.bend : semantic::kConnectorDefaultBend) : 0.0;
+                r.content.bend = j.value("bend", bend);
+                if (j.contains("startMarker")) r.startMarker = static_cast<runtime::ConnectorMarker>(unsignedValue(j.at("startMarker"), 5));
+                if (j.contains("endMarker")) r.endMarker = static_cast<runtime::ConnectorMarker>(unsignedValue(j.at("endMarker"), 5));
                 if(j.contains("startArrow"))r.startArrow=j.at("startArrow").get<bool>();
                 if(j.contains("endArrow"))r.endArrow=j.at("endArrow").get<bool>();
                 result = f.createConnector(r);
@@ -1413,7 +1454,7 @@ class Session::Impl {
             } else if (kind == "shape") {
                 p.kind = K::kSelectCreationPreset;
                 p.creationPreset =
-                    static_cast<runtime::CanvasCreationPreset>(unsignedValue(j.at("value"), 7));
+                    static_cast<runtime::CanvasCreationPreset>(unsignedValue(j.at("value"), kMaxCreationPreset));
             } else if (kind == "background") {
                 p.kind = K::kDocumentBackground;
                 const auto& value = j.at("value");

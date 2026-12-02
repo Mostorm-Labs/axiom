@@ -1,4 +1,5 @@
 #include "canvas/render/selection_region_geometry.hpp"
+#include "canvas/scene/corner_geometry.hpp"
 #include "selection_region_geometry_internal.hpp"
 #include "exact_history_path_observer.hpp"
 #include "long_query_preparation_observer.hpp"
@@ -179,26 +180,42 @@ Hit geometry(const RuntimeSceneRecord& r,SkPath& path,std::vector<SkPath>& decor
             const auto cap=internal::connectorCapOverhang(*g,paint,first,last);
             return cap.isEmpty()?std::optional<SkPath>{std::move(ink)}:Op(ink,cap,kDifference_SkPathOp);
         };
-        if(std::any_of(r.properties.entries.begin(),r.properties.entries.end(),[](const auto& e){return e.field_id==0x103U;})) {
+        if (!g->curved && std::any_of(r.properties.entries.begin(),r.properties.entries.end(),[](const auto& e){return e.field_id==0x103U;})) {
             const auto rounded=scene::sketchGeometry(r.content,r.properties,g);if(!rounded)return Hit::kInvalid;
             paint.setStrokeWidth(f(style.width*rounded->outlineWidthScale));
             const auto ink=shaftInk(internal::semanticPath(rounded->outline),true,true);
             if(!ink)return Hit::kInvalid;
             path=*ink;
-            break;
+        } else {
+            const auto shaft = scene::connectorShaft(*g);
+            if (g->curved) {
+                SkPathBuilder centerline;
+                centerline.moveTo(shaft.front().x, shaft.front().y);
+                for (const auto p : std::span(shaft).subspan(1)) centerline.lineTo(p.x, p.y);
+                const auto ink = shaftInk(centerline.detach(), true, true);
+                if (!ink) return Hit::kInvalid;
+                path = *ink;
+            } else {
+                for (std::size_t i = 1; i < shaft.size(); ++i) {
+                    SkPathBuilder centerline;
+                    centerline.moveTo(shaft[i - 1].x, shaft[i - 1].y);
+                    centerline.lineTo(shaft[i].x, shaft[i].y);
+                    const auto ink = shaftInk(centerline.detach(), i == 1, i + 1 == shaft.size());
+                    if (!ink || !unite(path, *ink)) return Hit::kInvalid;
+                }
+            }
         }
-        auto from=scene::connectorShaftVertex(g->route,0,g->arrow_start,g->arrow_end);
-        for(std::size_t i=1;i<g->route.size();++i) {
-            const auto to=scene::connectorShaftVertex(g->route,i,g->arrow_start,g->arrow_end);
-            SkPathBuilder b;b.moveTo(from.x,from.y);b.lineTo(to.x,to.y);
-            const auto ink=shaftInk(b.detach(),i==1,i+1==g->route.size());
-            if(!ink||!unite(path,*ink))return Hit::kInvalid;
-            from=to;
-        }
-        for(bool start:{false,true}) {
-            if(!(start?g->arrow_start:g->arrow_end))continue;
-            const auto h=scene::arrowHead(*g,start);SkPathBuilder b;b.moveTo(h.tip.x,h.tip.y);b.lineTo(h.left.x,h.left.y);b.lineTo(h.right.x,h.right.y);b.close();
-            if(!unite(path,b.detach()))return Hit::kInvalid;
+        for (bool start : {false, true}) {
+            const auto marker = scene::connectorMarkerGeometry(*g, start);
+            if (!marker.count) continue;
+            auto outline = internal::connectorMarkerPath(marker);
+            if (!marker.filled) {
+                auto markerPaint = internal::geometryStrokePaint(style);
+                markerPaint.setPathEffect(nullptr);
+                markerPaint.setStrokeJoin(SkPaint::kRound_Join);
+                outline = skpathutils::FillPathWithPaint(outline, markerPaint);
+            }
+            decorations.push_back(std::move(outline));
         }
         break;
     }
@@ -245,7 +262,13 @@ Hit geometry(const RuntimeSceneRecord& r,SkPath& path,std::vector<SkPath>& decor
         SkPathBuilder b;
         if(c->shape_kind==1)b.addRect(rect(0,0,c->width,c->height));
         else if(c->shape_kind==2)b.addOval(rect(0,0,c->width,c->height));
-        else if(c->shape_kind==3){b.moveTo(f(c->width/2),0);b.lineTo(f(c->width),f(c->height));b.lineTo(0,f(c->height));b.close();}
+        else if(c->shape_kind>=3 && c->shape_kind<=5) {
+            const auto path = scene::shapePolygon(*c);
+            b.moveTo(f(path[0].x), f(path[0].y));
+            const std::size_t size = c->shape_kind == 3 ? 3 : path.size();
+            for (std::size_t i=1;i<size;++i) b.lineTo(f(path[i].x), f(path[i].y));
+            b.close();
+        }
         else return Hit::kUnsupported;
         // Preserve the established Skia oval/conic representation for unrounded shapes.
         // Replacing it with an equivalent cubic ellipse can make a union with
@@ -287,7 +310,7 @@ Hit geometry(const RuntimeSceneRecord& r,SkPath& path,std::vector<SkPath>& decor
         // The visible set is a union, but acquisition need not first Boolean-union
         // a complex random outline with its body. Skia PathOps can reject that
         // intermediate union even when both parts are individually valid.
-        const bool roundedConnector=r.kind==semantic::ObjectKind::kConnector&&std::any_of(r.properties.entries.begin(),r.properties.entries.end(),[](const auto& p){return p.field_id==0x103U;});
+        const bool roundedConnector=connector&&!connector->curved&&std::any_of(r.properties.entries.begin(),r.properties.entries.end(),[](const auto& p){return p.field_id==0x103U;});
         if(width>0&&!roundedConnector)decorations.push_back(stroke(internal::semanticPath(sketch->outline),width));
         if(width>0&&!sketch->arrowFill.commands.empty())decorations.push_back(internal::semanticPath(sketch->arrowFill));
     }

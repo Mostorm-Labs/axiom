@@ -107,10 +107,12 @@ StatefulResult requireKindVersion(
                         std::holds_alternative<DabBrushStrokeContent>(record.content);
     const bool shape_v2 = kind == ObjectKind::kShape && kind_version == 2U &&
                           std::holds_alternative<ShapeContent>(record.content);
-    const bool shape_v3 = kind == ObjectKind::kShape && kind_version == 3U &&
+    const bool connector_v2 = kind == ObjectKind::kConnector && kind_version == 2U &&
+                              std::holds_alternative<ConnectorContent>(record.content);
+    const bool shape_label_version = kind == ObjectKind::kShape && (kind_version == 3U || kind_version == 4U) &&
                           std::holds_alternative<ShapeContent>(record.content);
     if (record.kind != kind || record.kind_version != kind_version ||
-        (!compact && !brush_v2 && !dab_v2 && !shape_v2 && !shape_v3 && !(kind==ObjectKind::kRichText && (kind_version==2U || kind_version==3U)) && kind_version != 1U)) {
+        (!compact && !brush_v2 && !dab_v2 && !shape_v2 && !shape_label_version && !connector_v2 && !(kind==ObjectKind::kRichText && (kind_version==2U || kind_version==3U)) && kind_version != 1U)) {
         return invalid(StatefulIssue::kInvalidKindVersion);
     }
     return StatefulResult{};
@@ -133,7 +135,8 @@ StatefulResult validateRecordStateForOperation(const ObjectRecord& record, State
     if (!isKnownObjectKind(record.kind) ||
         (record.kind_version != 1U &&
          !(record.kind == ObjectKind::kRichText && (record.kind_version == 2U || record.kind_version == 3U) && std::holds_alternative<RichTextContent>(record.content)) &&
-         !(record.kind == ObjectKind::kShape && (record.kind_version == 2U || record.kind_version == 3U) &&
+         !(record.kind == ObjectKind::kConnector && record.kind_version == 2U && std::holds_alternative<ConnectorContent>(record.content)) &&
+         !(record.kind == ObjectKind::kShape && record.kind_version >= 2U && record.kind_version <= 4U &&
            std::holds_alternative<ShapeContent>(record.content)) &&
          !(record.kind == ObjectKind::kVectorStroke && record.kind_version == 3U && std::holds_alternative<CompactStrokeContent>(record.content)) &&
          !(record.kind == ObjectKind::kVectorStroke && record.kind_version == 2U &&

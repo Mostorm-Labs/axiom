@@ -14,10 +14,19 @@ enum class ConnectorFailureReason : std::uint8_t {
   kInvalidTarget, kNoRouteInDomain, kBudgetExceeded, kInvalidEndpoint,
   kCancelled, kStale, kLocked,
 };
+using ConnectorMarker = semantic::ConnectorDecorationValue;
+
+[[nodiscard]] constexpr ConnectorMarker connectorMarkerFromArrow(bool arrow) noexcept {
+  return arrow ? ConnectorMarker::kArrow : ConnectorMarker::kNone;
+}
+
 struct ConnectorToolDefaults final {
   semantic::ConnectorRouting routing = semantic::ConnectorRouting::kStraight;
   bool startArrow = false;
   bool endArrow = false;
+  double bend = 0;
+  ConnectorMarker startMarker = connectorMarkerFromArrow(startArrow);
+  ConnectorMarker endMarker = connectorMarkerFromArrow(endArrow);
 };
 struct ConnectorEndpointRequest final {
   semantic::ObjectId objectId{};
@@ -29,6 +38,7 @@ struct ConnectorDecorationRequest final {
   semantic::ObjectId objectId{};
   bool startArrow = false, endArrow = false;
   std::uint64_t expectedSemanticGeneration = 0;
+  std::optional<ConnectorMarker> startMarker{}, endMarker{};
 };
 struct ConnectorCreateRequest final {
   semantic::ObjectId objectId{};
@@ -36,12 +46,14 @@ struct ConnectorCreateRequest final {
   semantic::Placement placement{};
   semantic::Transform2D transform{};
   std::optional<bool> startArrow = std::nullopt, endArrow = std::nullopt;
+  std::optional<ConnectorMarker> startMarker{}, endMarker{};
 };
 struct ConnectorRoutingRequest final {
   // Zero object id changes only the preset for subsequent canvas connectors.
   semantic::ObjectId objectId{};
   semantic::ConnectorRouting routing = semantic::ConnectorRouting::kStraight;
   std::uint64_t expectedSemanticGeneration = 0;
+  std::optional<double> bend{};
 };
 struct ConnectorCommandReceipt final {
   ConnectorCommandState state = ConnectorCommandState::kRejected;
@@ -76,6 +88,7 @@ struct ConnectorSnapshot final {
   bool editingEndpoint = false;
   std::optional<ConnectorCommandReceipt> lastEndpointEdit;
   bool startArrow = false, endArrow = false;
+  ConnectorMarker startMarker = ConnectorMarker::kNone, endMarker = ConnectorMarker::kNone;
   std::optional<semantic::Transform2D> worldTransform;
   std::vector<semantic::Vec2> displayRoute;
   std::uint32_t algorithmRevision = 1;

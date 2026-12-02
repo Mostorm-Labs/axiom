@@ -111,9 +111,10 @@ bool validShapeForVersion(const ShapeContent& value, std::uint32_t version) noex
     if (!std::isfinite(value.width) || value.width <= 0.0 ||
         !std::isfinite(value.height) || value.height <= 0.0) return false;
     if (version == 2U) return value.shape_kind == 3U && !value.label.has_value();
-    return version == 3U && (value.shape_kind == 1U || value.shape_kind == 2U || value.shape_kind == 3U) &&
-           value.label.has_value() && validRichTextDocument(value.label->document) &&
-           canvas::semantic::validRichTextLayoutState(3U, *value.label);
+    const bool validLabel = value.label && validRichTextDocument(value.label->document) &&
+        canvas::semantic::validRichTextLayoutState(3U, *value.label);
+    if (version == 4U) return isFlowchartShape(value.shape_kind) && (!value.label || validLabel);
+    return version == 3U && value.shape_kind >= 1U && value.shape_kind <= 3U && validLabel;
 }
 
 bool validImage(const ImageContent& value) noexcept {
@@ -200,8 +201,11 @@ bool validConnector(const ConnectorContent& value) noexcept {
             }
         }, endpoint.value);
     };
-    return endpoint_valid(value.start) && endpoint_valid(value.end) &&
-           (value.routing == ConnectorRouting::kStraight || value.routing == ConnectorRouting::kOrthogonal);
+    const bool validRoute = value.routing == ConnectorRouting::kCurved
+        ? std::isfinite(value.bend) && std::abs(value.bend) <= kConnectorMaxBend
+        : (value.routing == ConnectorRouting::kStraight || value.routing == ConnectorRouting::kOrthogonal) &&
+          value.bend == 0.0;
+    return validRoute && endpoint_valid(value.start) && endpoint_valid(value.end);
 }
 
 GeometryCount geometryUnits(const VectorPathGeometry& path) noexcept {
@@ -357,8 +361,8 @@ bool validPropertyValue(std::uint32_t field_id, const PropertyValue& value) noex
         case 0x00000200U:
         case 0x00000201U:
             if (const auto* decoration = std::get_if<ConnectorDecorationValue>(&value)) {
-                return *decoration == ConnectorDecorationValue::kNone ||
-                       *decoration == ConnectorDecorationValue::kArrow;
+                return *decoration >= ConnectorDecorationValue::kNone &&
+                       *decoration <= ConnectorDecorationValue::kDiamond;
             }
             return false;
         default:
@@ -600,8 +604,9 @@ bool validObjectKindTriple(const ObjectRecord& object) noexcept {
     if (object.kind == ObjectKind::kDabStroke && object.kind_version == 2U) {
         return std::holds_alternative<DabBrushStrokeContent>(object.content);
     }
-    if (object.kind == ObjectKind::kShape &&
-        (object.kind_version == 2U || object.kind_version == 3U)) {
+    if (object.kind == ObjectKind::kConnector && object.kind_version == 2U)
+        return std::holds_alternative<ConnectorContent>(object.content);
+    if (object.kind == ObjectKind::kShape && object.kind_version >= 2U && object.kind_version <= 4U) {
         return std::holds_alternative<ShapeContent>(object.content);
     }
     if (object.kind == ObjectKind::kRichText && (object.kind_version == 2U || object.kind_version == 3U)) {
@@ -678,7 +683,8 @@ bool validObjectRecordStructure(const ObjectRecord& object) {
         if (!validRichTextDocument(rich->document) || !canvas::semantic::validRichTextLayoutState(object.kind_version,*rich)) return false;
     }
     if (const auto* connector = std::get_if<ConnectorContent>(&object.content)) {
-        if (!validConnector(*connector)) return false;
+        if (!validConnector(*connector) || connectorKindVersion(connector->routing) != object.kind_version)
+            return false;
     }
     if(const auto* compact=std::get_if<CompactStrokeContent>(&object.content))
         if(object.kind!=ObjectKind::kVectorStroke||object.kind_version!=3U||!validCompactStroke(compact->stroke))return false;

@@ -40,7 +40,7 @@ StatefulResult resolveDeleteClosureWithTrace(
     std::map<ObjectId, std::vector<ObjectId>> reference_reverse;
     if (!indexed_store) {
         for (const ObjectRecord& record : staged.allObjects()) {
-            if (record.kind != ObjectKind::kConnector || record.kind_version != 1U) continue;
+            if (record.kind != ObjectKind::kConnector) continue;
             const auto* content = std::get_if<ConnectorContent>(&record.content);
             if (content == nullptr) continue;
             std::set<ObjectId> targets;

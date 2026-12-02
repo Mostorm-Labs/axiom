@@ -1274,17 +1274,22 @@ try {
       assert(light(p[0])&&light(p[1]),'both ends have visible whitespace');
       assert(dark(p[2])&&dark(p[3])&&light(p[4]),'one end arrow painted');
     }
-    await page.mouse.click((ax+bx)/2,ay);await page.locator('#connector-arrows-10').click();
+    await page.mouse.click((ax+bx)/2,ay);
+    await page.locator('#shape-routing-toggle').click();
+    await page.locator('#connector-start-marker').selectOption('2');
+    await page.locator('#connector-end-marker').selectOption('1');
     const changed=await read(id);assert.equal(changed.startArrow,true);assert.equal(changed.endArrow,false);
     await page.mouse.click(1050,630);
     const reversed=await pixels(await page.screenshot({clip}));
     assert(light(reversed[3])&&dark(reversed[4]),'start arrow painted');
-    await page.evaluate(()=>sdk.undo());assert.equal((await read(id)).endArrow,true);
+    await page.evaluate(async()=>{await sdk.undo();await sdk.undo();});assert.equal((await read(id)).endArrow,true);
     await page.evaluate(()=>sdk.selectShape('arrow'));
-    await page.locator('#connector-route-1').click();await page.locator('#connector-arrows-11').click();
+    await page.locator('#parameters-toggle').click();
+    await page.locator('#connector-route-1').click();
+    await page.locator('#connector-start-marker').selectOption('2');
     const changedDefaults=await page.evaluate(()=>sdk.readConnectorDefaults());
-    assert.deepEqual(changedDefaults,{routing:1,startArrow:true,endArrow:true});
-    await page.evaluate(()=>sdk.selectShape('line'));assert.deepEqual(await page.evaluate(()=>sdk.readConnectorDefaults()),{routing:1,startArrow:false,endArrow:false});
+    assert.deepEqual(changedDefaults,{routing:1,bend:0,startArrow:true,endArrow:true,startMarker:2,endMarker:2});
+    await page.evaluate(()=>sdk.selectShape('line'));assert.deepEqual(await page.evaluate(()=>sdk.readConnectorDefaults()),{routing:1,bend:0,startArrow:false,endArrow:false,startMarker:1,endMarker:1});
     await page.evaluate(()=>sdk.selectShape('arrow'));assert.deepEqual(await page.evaluate(()=>sdk.readConnectorDefaults()),changedDefaults);
   });
   await open();

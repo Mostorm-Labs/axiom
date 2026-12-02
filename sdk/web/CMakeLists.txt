@@ -33,8 +33,7 @@ target_link_options(axiom_js_runtime PRIVATE
   "-sEXPORTED_FUNCTIONS=[${_axiom_web_exports}]"
   "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToNewUTF8','stringToUTF16','HEAPU8']"
   "SHELL:--preload-file \"${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf@/axiom-font.otf\""
-  "SHELL:--preload-file \"${PROJECT_SOURCE_DIR}/assets/fonts/imported/catalog.json@/fonts/catalog.json\""
-  "SHELL:--preload-file \"${PROJECT_SOURCE_DIR}/assets/fonts/imported/Excalifont@/fonts/Excalifont\"")
+  "SHELL:--preload-file \"${AXIOM_HOST_FONT_CATALOG_ROOT}@/fonts\"")
 set_target_properties(axiom_js_runtime PROPERTIES OUTPUT_NAME axiom SUFFIX .mjs
   RUNTIME_OUTPUT_DIRECTORY "${_axiom_engine_directory}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cpu-worker.cmake")
@@ -48,7 +47,7 @@ foreach(file axiom.mjs axiom.d.mts demo-controls.mjs demo-controls.d.mts ${_api_
   configure_file("${_api_source}/${file}" "${CMAKE_CURRENT_BINARY_DIR}/api/${file}" COPYONLY)
 endforeach()
 install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/api" DESTINATION js)
-foreach(file axiom.mjs axiom.d.mts package.json README.md example.html)
+foreach(file axiom.mjs axiom.d.mts package.json README.md example.html demo-boards.mjs)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${file}")
   file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${file}" _web_source)
   string(REPLACE "'../api/" "'./api/" _web_source "${_web_source}")
@@ -86,7 +85,7 @@ endif()
 configure_file("${PROJECT_SOURCE_DIR}/verification/sdk_web_external/consumer/pointer_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/pointer_input.mjs" COPYONLY)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/text_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/text_input.mjs" COPYONLY)
 configure_file("${PROJECT_SOURCE_DIR}/verification/sdk_web_external/consumer/serve.py" "${CMAKE_CURRENT_BINARY_DIR}/serve.py" COPYONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/serve.py" DESTINATION js)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/serve.py" "${CMAKE_CURRENT_BINARY_DIR}/demo-boards.mjs" DESTINATION js)
 get_filename_component(_js_semantic_root "${Protobuf_DIR}/../../.." ABSOLUTE)
 file(COPY "${_js_semantic_root}/licenses/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses/semantic")
 file(COPY "${CANVAS_SKIA_SDK_ROOT}/licenses/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses/skia")
@@ -94,7 +93,7 @@ configure_file("${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/LICENSE.MIT" "${CMAKE_
 foreach(name LICENSE.txt NOTICE.txt)
   configure_file("${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans-cjk-sc/${name}" "${CMAKE_CURRENT_BINARY_DIR}/licenses/noto-cjk-${name}" COPYONLY)
 endforeach()
-file(GLOB_RECURSE _js_font_files "${PROJECT_SOURCE_DIR}/assets/fonts/imported/Excalifont/*")
+file(GLOB_RECURSE _js_font_files "${AXIOM_HOST_FONT_CATALOG_ROOT}/*")
 foreach(file IN LISTS _js_font_files)
   get_filename_component(name "${file}" NAME)
   string(TOLOWER "${name}" lower_name)

@@ -26,6 +26,8 @@ enum class CanvasCreationPreset : std::uint8_t {
   kSticky,
   kTable,
   kSection,
+  kDiamond,
+  kParallelogram,
 };
 enum class BrushPresetError : std::uint8_t { kNone, kUnknownPreset, kResourceUnavailable };
 enum class OptionPatchKind : std::uint8_t { kKeep, kSet, kClearOverride };

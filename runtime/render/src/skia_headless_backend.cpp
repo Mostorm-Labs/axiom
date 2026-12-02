@@ -8,6 +8,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/skia_headless_backend.hpp"
 #include "canvas/semantic/table_content.hpp"
 #include "canvas/scene/sketch_geometry.hpp"
+#include "canvas/scene/corner_geometry.hpp"
 #include "skia_geometry_internal.hpp"
 #include "connector_cap_geometry.hpp"
 #include "canvas/render/image_resource.hpp"
@@ -419,6 +420,19 @@ void foldStickyCorner(SkCanvas& canvas, const semantic::StickyContent& note,
         canvas.drawPath(lip, strokePaint(*stroke, true));
 }
 
+void drawConnectorMarkers(SkCanvas& canvas, const scene::ConnectorGeometry& route,
+                          SkPaint paint, bool skipFilledArrow = false) {
+    paint.setPathEffect(nullptr);
+    for (bool start : {false, true}) {
+        if (skipFilledArrow && route.marker(start) == semantic::ConnectorDecorationValue::kArrow) continue;
+        const auto marker = scene::connectorMarkerGeometry(route, start);
+        if (!marker.count) continue;
+        paint.setStyle(marker.filled ? SkPaint::kFill_Style : SkPaint::kStroke_Style);
+        if (!marker.filled) paint.setStrokeJoin(SkPaint::kRound_Join);
+        canvas.drawPath(internal::connectorMarkerPath(marker), paint);
+    }
+}
+
 bool drawSketchAppearance(SkCanvas& canvas,const RuntimeSceneRecord& record,bool applyOpacity=true) {
     const auto* route=std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry);
     // Preserve the existing diagnostic renderer for terminal routing failures.
@@ -450,6 +464,8 @@ bool drawSketchAppearance(SkCanvas& canvas,const RuntimeSceneRecord& record,bool
             if(!cap.isEmpty())canvas.clipPath(cap,SkClipOp::kDifference,true);
             drawPath(canvas,derived?derived->outline:regular,p);
         }
+        if (route) drawConnectorMarkers(canvas, *route, strokePaint(*stroke, true),
+                                        derived && !derived->arrowFill.commands.empty());
         if(derived && !derived->arrowFill.commands.empty()) {
             p.setStyle(SkPaint::kFill_Style);p.setPathEffect(nullptr);
             drawPath(canvas,derived->arrowFill,p);
@@ -490,14 +506,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                         0.0F, 0.0F, skScalar(command.content.get().width),
                         skScalar(command.content.get().height)));
                     canvas.clipPath(ovalPath.detach());
-                } else if (command.content.get().shape_kind == 3U) {
-                    SkPathBuilder labelPath;
-                    labelPath.moveTo(skScalar(command.content.get().width * 0.5), 0.0F);
-                    labelPath.lineTo(skScalar(command.content.get().width),
-                                     skScalar(command.content.get().height));
-                    labelPath.lineTo(0.0F, skScalar(command.content.get().height));
-                    labelPath.close();
-                    canvas.clipPath(labelPath.detach());
+                } else if (command.content.get().shape_kind >= 3U) {
+                    canvas.clipPath(internal::semanticPath(scene::roundedPolyline(scene::shapePolygon(command.content.get()), true, 0)));
                 } else {
                     canvas.clipRect(SkRect::MakeXYWH(
                         0.0F, 0.0F, skScalar(command.content.get().width),
@@ -528,13 +538,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             };
             if(drawSketchAppearance(canvas,record)){drawLabel();return;}
             const auto fill = propertyColor(record, 0x00000100U, {1.0F, 0.0F, 0.0F, 1.0F});
-            if (command.content.get().shape_kind == 3U) {
-                SkPathBuilder path;
-                path.moveTo(skScalar(command.content.get().width * 0.5), 0.0F);
-                path.lineTo(skScalar(command.content.get().width), skScalar(command.content.get().height));
-                path.lineTo(0.0F, skScalar(command.content.get().height));
-                path.close();
-                const auto geometry=path.detach();
+            if (command.content.get().shape_kind >= 3U) {
+                const auto geometry = internal::semanticPath(scene::roundedPolyline(scene::shapePolygon(command.content.get()), true, 0));
                 SkPaint layer;layer.setAlphaf(objectOpacity(record));canvas.saveLayer(nullptr,&layer);
                 const auto triangleFill=propertyColor(record,0x100U,{0,0,0,0});
                 if(triangleFill.a>0) {
@@ -754,15 +759,23 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             if(opacity==1.0F) canvas.save();
             else {SkPaint layer;layer.setAlphaf(opacity);canvas.saveLayer(nullptr,&layer);}
             if (derived != nullptr && derived->route.size() >= 2U) {
-                const bool ready=derived->status==runtime::ConnectorRouteStatus::kReady;
-                auto from=scene::connectorShaftVertex(derived->route,0,ready && derived->arrow_start,ready && derived->arrow_end);
-                for (std::size_t index = 1U; index < derived->route.size(); ++index) {
-                    const auto to=scene::connectorShaftVertex(derived->route,index,ready && derived->arrow_start,ready && derived->arrow_end);
-                    const auto cap=internal::connectorCapOverhang(*derived,paint,index==1,index+1==derived->route.size());
-                    SkAutoCanvasRestore restore(&canvas,!cap.isEmpty());
-                    if(!cap.isEmpty())canvas.clipPath(cap,SkClipOp::kDifference,true);
-                    canvas.drawLine(from.x, from.y, to.x, to.y, paint);
-                    from=to;
+                const auto shaft = scene::connectorShaft(*derived);
+                if (derived->curved) {
+                    // One path keeps dashes and stroke joins continuous through the curve.
+                    SkPathBuilder path;
+                    path.moveTo(shaft.front().x, shaft.front().y);
+                    for (const auto point : std::span(shaft).subspan(1)) path.lineTo(point.x, point.y);
+                    const auto cap = internal::connectorCapOverhang(*derived, paint, true, true);
+                    SkAutoCanvasRestore restore(&canvas, !cap.isEmpty());
+                    if (!cap.isEmpty()) canvas.clipPath(cap, SkClipOp::kDifference, true);
+                    canvas.drawPath(path.detach(), paint);
+                } else {
+                    for (std::size_t i = 1; i < shaft.size(); ++i) {
+                        const auto cap = internal::connectorCapOverhang(*derived, paint, i == 1, i + 1 == shaft.size());
+                        SkAutoCanvasRestore restore(&canvas, !cap.isEmpty());
+                        if (!cap.isEmpty()) canvas.clipPath(cap, SkClipOp::kDifference, true);
+                        canvas.drawLine(shaft[i - 1].x, shaft[i - 1].y, shaft[i].x, shaft[i].y, paint);
+                    }
                 }
             } else if (command.content.get().routing == semantic::ConnectorRouting::kOrthogonal) {
                 canvas.drawLine(skScalar(start->point.x), skScalar(start->point.y), skScalar(end->point.x),
@@ -773,15 +786,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 canvas.drawLine(skScalar(start->point.x), skScalar(start->point.y), skScalar(end->point.x),
                                 skScalar(end->point.y), paint);
             }
-            if (derived && derived->status==runtime::ConnectorRouteStatus::kReady) for(bool atStart:{false,true}) {
-                if(!(atStart?derived->arrow_start:derived->arrow_end))continue;
-                const auto headGeometry=scene::arrowHead(*derived,atStart);
-                SkPathBuilder head;head.moveTo(headGeometry.tip.x,headGeometry.tip.y);
-                head.lineTo(headGeometry.left.x,headGeometry.left.y);
-                head.lineTo(headGeometry.right.x,headGeometry.right.y);head.close();
-                paint.setStyle(SkPaint::kFill_Style);paint.setPathEffect(nullptr);
-                canvas.drawPath(head.detach(),paint);
-            }
+            if (derived) drawConnectorMarkers(canvas, *derived, paint);
             canvas.restore();
         } else if constexpr (std::is_same_v<T, StickyReferenceCommand>) {
             const auto width = static_cast<float>(command.content.get().width);

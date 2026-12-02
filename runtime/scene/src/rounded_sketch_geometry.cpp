@@ -40,7 +40,7 @@ std::shared_ptr<const SketchGeometry> roundedSketchGeometry(const ObjectContent 
                                                             const PropertyBag &properties,
                                                             const ConnectorGeometry *route,
                                                             double radius) {
-    if (!std::isfinite(radius) || radius <= 0 || radius > 16384)
+    if (!std::isfinite(radius) || radius <= 0 || radius > 16384 || (route && route->curved))
         return {};
     VectorPathGeometry path;
     std::string identity("rounded-corners-v1");
@@ -71,15 +71,8 @@ std::shared_ptr<const SketchGeometry> roundedSketchGeometry(const ObjectContent 
         // Keep the original bend unless its arc would extend into an arrow.
         std::optional<std::array<Vec2,2>> shaftEnds;
         if (p.size()>=2 && route->status==runtime::ConnectorRouteStatus::kReady) {
-            bool startArrow=false,endArrow=false;
-            for (const auto& e : properties.entries) {
-                if (const auto* d=std::get_if<ConnectorDecorationValue>(&e.value)) {
-                    if (e.field_id==0x200U) startArrow=*d==ConnectorDecorationValue::kArrow;
-                    if (e.field_id==0x201U) endArrow=*d==ConnectorDecorationValue::kArrow;
-                }
-            }
-            const auto a=connectorShaftVertex(points,0,startArrow,endArrow);
-            const auto b=connectorShaftVertex(points,points.size()-1,startArrow,endArrow);
+            const auto shaft = connectorShaft(*route);
+            const auto a = shaft.front(), b = shaft.back();
             shaftEnds=std::array<Vec2,2>{{{a.x,a.y},{b.x,b.y}}};
         }
         path=roundedPolyline(p,false,radius,route->sketchObstacles,shaftEnds);
@@ -121,6 +114,7 @@ std::shared_ptr<const SketchGeometry> roundedSketchGeometry(const ObjectContent 
             if (const auto *v = std::get_if<SolidStroke>(s)) {
                 identity += 'D';
                 identity += std::holds_alternative<DashPattern>(v->dash);
+                if (connector) number(identity, v->width);
             }
         if (const auto *d = std::get_if<ConnectorDecorationValue>(&e.value)) {
             identity += 'A';

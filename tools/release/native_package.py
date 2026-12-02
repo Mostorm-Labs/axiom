@@ -42,7 +42,8 @@ def validate_install(root, target, version, revision):
                 'assets/fonts/catalog.json',
                 'assets/fonts/Excalifont/Excalifont-Regular.ttf',
                 'assets/fonts/Excalifont/OFL.txt',
-                'assets/fonts/Excalifont/README.md', 'licenses/skia/Skia.txt',
+                'assets/fonts/Excalifont/README.md', 'assets/fonts/Xiaolai/Xiaolai-Regular.ttf',
+                'assets/fonts/Xiaolai/OFL.txt', 'assets/fonts/Xiaolai/README.md', 'licenses/skia/Skia.txt',
                 'licenses/semantic/Protobuf.txt', 'share/axiom-native/version.json']
     if target == 'windows-x64':
         required += ['lib/axiom.lib', 'assets/icudtl.dat']
@@ -91,6 +92,9 @@ PUBLISHED_FONT_FILES = {
     'fonts/Excalifont/Excalifont-Regular.ttf',
     'fonts/Excalifont/OFL.txt',
     'fonts/Excalifont/README.md',
+    'fonts/Xiaolai/Xiaolai-Regular.ttf',
+    'fonts/Xiaolai/OFL.txt',
+    'fonts/Xiaolai/README.md',
 }
 
 

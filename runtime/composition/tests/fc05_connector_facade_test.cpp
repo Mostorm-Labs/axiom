@@ -119,6 +119,16 @@ int main() {
     assert(revised.startArrow && !revised.endArrow && f.readConnectorDefaults().endArrow);
     change.expectedSemanticGeneration=1;
     assert(f.setConnectorRouting(change).state==runtime::ConnectorCommandState::kRejected);
+    const auto curveMode = semantic::ConnectorRouting::kCurved;
+    const auto beforeCurve = c.readback().semanticGeneration;
+    assert(f.setConnectorRouting({wire.objectId, curveMode, beforeCurve}).historyChanged);
+    const auto curved = settled(c, f, wire.objectId);
+    assert(curved.content.routing == curveMode && curved.route.size() > 2);
+    assert(curved.content.start == revised.content.start && curved.content.end == revised.content.end);
+    state = f.readRuntimeState();
+    assert(f.undo(904, state.identity.runtimeGeneration).state == runtime::ProductControlState::kQueued);
+    assert(c.ownerPump());
+    assert(settled(c, f, wire.objectId).content == revised.content);
     assert(c.close());
     assert(f.setConnectorRouting(preset).reason==runtime::ConnectorFailureReason::kNotReady);
     std::cout<<"PASS FC05 public routing, invalidation, derived History, failure and lifecycle\n";

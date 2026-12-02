@@ -124,10 +124,11 @@ class EditingOverlay final {
     std::vector<SelectionOutline> candidateOutlines;
     struct ConnectorGrip { ScreenPoint center{}; bool attached=false; bool visible=true; };
     std::optional<std::array<ConnectorGrip,2>> connectorGrips;
+    std::optional<ScreenPoint> connectorMiddleGrip;
     std::vector<ScreenPoint> connectorTargetOutline;
     std::optional<ScreenPoint> connectorTargetPort;
     std::optional<std::array<ScreenPoint,4>> connectorTargetPorts;
-    bool connectorFeedbackVisible() const noexcept { return connectorGrips || !connectorTargetOutline.empty() || connectorTargetPort || connectorTargetPorts; }
+    bool connectorFeedbackVisible() const noexcept { return connectorGrips || connectorMiddleGrip || !connectorTargetOutline.empty() || connectorTargetPort || connectorTargetPorts; }
     std::vector<ScreenPoint> acquisitionOutline;
     bool textCaretVisible = true;
     [[nodiscard]] foundation::ObjectId selectedObject() const noexcept {

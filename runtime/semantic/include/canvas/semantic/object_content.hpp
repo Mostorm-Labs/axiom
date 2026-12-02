@@ -242,6 +242,10 @@ struct TableContent final {
 // Shape remains a hierarchy leaf.  Version 3 optionally embeds a RichText
 // label in the same canonical object; it is never materialized as a child
 // object or a second text owner.
+[[nodiscard]] constexpr bool isFlowchartShape(std::uint32_t kind) noexcept {
+    return kind == 4U || kind == 5U;
+}
+
 struct ShapeContent final {
     std::uint32_t shape_kind = 0;
     double width = 0.0;
@@ -369,12 +373,21 @@ struct ConnectorEndpoint final {
 enum class ConnectorRouting : std::uint8_t {
     kStraight = 1,
     kOrthogonal = 2,
+    kCurved = 3,
 };
+
+inline constexpr double kConnectorDefaultBend = 0.18;
+inline constexpr double kConnectorMaxBend = 2.0;
+
+[[nodiscard]] constexpr std::uint32_t connectorKindVersion(ConnectorRouting routing) noexcept {
+    return routing == ConnectorRouting::kCurved ? 2U : 1U;
+}
 
 struct ConnectorContent final {
     ConnectorEndpoint start{};
     ConnectorEndpoint end{};
     ConnectorRouting routing = ConnectorRouting::kStraight;
+    double bend = 0.0;
 
     bool operator==(const ConnectorContent&) const = default;
 };

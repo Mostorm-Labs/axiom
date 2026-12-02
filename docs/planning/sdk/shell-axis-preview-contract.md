@@ -63,3 +63,46 @@ resource bytes under full binding tokens, so an external data owner can enumerat
 resources after restore and persist bytes introduced by import without decoding
 Semantic internals. Missing/stale bytes reject explicitly. The SDK still does not
 assert blob durability or silently install a network/storage provider.
+# Flowchart and creation defaults
+
+The Demo owns named board sessions and their active canvas. Each new board gets
+an independent document ID and an empty Runtime. Switching keeps the previous
+Runtime, its camera and local undo history. A failed initialization leaves the
+current board available. The Web diagnostic host and the React Native hosts use
+the same preset and control definitions. React Native can omit `documentId` for a
+fresh controller. A restore requires the original 128-bit document ID.
+
+The SDK supplies creation defaults for appearance and text. The text calls are
+`text.readCreationDefaults()` and `text.setCreationDefaults({font, color})`. The
+Windows wrapper exposes equivalent JSON calls on the existing Session ABI.
+`font` is a resource ID from the current catalog, or `null` for the initial
+document font. The font catalog identifies an optional fallback resource. The
+setter validates the font and RGBA values on the owner thread while editing is
+idle. The result describes a local settings update. It creates no Operation and
+does not modify the document or undo history. It supplies the style for new
+standalone text and a Shape's first label.
+
+Web and React Native accept `diamond` and `parallelogram` in `selectShape`.
+Shape/4 supports a label and the shared appearance fields. Stable ports use the
+intersection of the outline and the four cardinal rays from its center.
+
+Connector route codes are straight (1), orthogonal (2), and curved (3). A curved
+route has a signed midpoint offset in chord lengths, in the range [-2, 2].
+Selecting the curve initially uses 0.18. The central handle previews a change
+locally, then submits a single Connector content operation at release. Cancel
+or stale selection discards the preview. Orthogonal routes continue through the
+bounded obstacle solver.
+
+Typed connector markers are none (1), filled arrow (2), open arrow (3), circle
+(4), and diamond (5). Marker length scales with stroke width up to the available
+approach. Straight and orthogonal filled arrows have the historical minimum
+nominal length. A typed decoration patch supplies either or both markers, and
+can carry the semantic generation for an object edit. Existing boolean arrow
+requests still select filled arrow or none. Drawing defaults use the same
+command with no object ID. Appearance patches can set the existing stroke cap
+to butt (1), round (2), or square (3), including round caps for dotted strokes.
+
+The additive registry is `schema/axiom/v1/registry/flowchart_v1.yaml`.
+Snapshots containing Shape/4, curved Connector/2, or extended markers declare
+`flowchart-v1`. A reader without that capability rejects the snapshot.
+Legacy shape/connector values keep their existing encodings and routing codes.

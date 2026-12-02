@@ -1,4 +1,5 @@
 import {readBoardFile} from './board-file.mjs';
+import {createDemoBoardHost} from '../demo-boards.mjs';
 
 const boardContainer = document.getElementById('debug-board');
 const tools = document.getElementById('diagnostic-tools');
@@ -17,9 +18,9 @@ function showTools() {
 document.getElementById('diagnostic-close').onclick = () => tools.close();
 
 function lock(locked) {
-  if (current) current.frame.inert = locked;
+  if (current) current.view.inert = locked;
   exportButton.disabled = importButton.disabled = file.disabled = profile.disabled = locked || !current;
-  applyButton.disabled = locked || !current || profile.value === current.profile;
+  applyButton.disabled = locked || !current || profile.value === current.options.profile;
 }
 
 function report(message, error = false) {
@@ -40,43 +41,18 @@ async function run(message, action) {
   }
 }
 
-async function openBoard(nextProfile, board) {
-  const frame = document.createElement('iframe');
-  frame.title = 'Axiom 画板';
-  frame.inert = true;
-  frame.dataset.loading = '';
-  let timeout;
-  let diagnostics;
-  try {
-    const ready = new Promise((resolve, reject) => {
-      const finish = callback => value => {
-        clearTimeout(timeout);
-        delete frame.axiomDiagnosticRequest;
-        callback(value);
-      };
-      const fail = finish(reject);
-      frame.axiomDiagnosticRequest = {profile: nextProfile, board, ready: finish(resolve), fail, showTools};
-      timeout = setTimeout(() => fail(new Error('画板加载超时。')), 45000);
-    });
-    frame.src = './diagnostic-board.html';
-    boardContainer.append(frame);
-    diagnostics = await ready;
-    if (current) {
-      await current.diagnostics.close();
-      current.frame.remove();
-    }
-    current = {frame, diagnostics, profile: nextProfile};
-    delete frame.dataset.loading;
-    const {optionalMiB, sharedMiB, entryMiB} = diagnostics.limits;
+const boardHost = createDemoBoardHost({
+  container: boardContainer,
+  source: './diagnostic-board.html',
+  newOptions: board => ({profile: board.options.profile, showTools}),
+  onSwitch(board) {
+    current = board;
+    profile.value = board.options.profile;
+    const {optionalMiB, sharedMiB, entryMiB} = board.diagnostics.limits;
     limits.textContent = `缓存 ${optionalMiB} MiB · 共享上限 ${sharedMiB} MiB · 单项 ${entryMiB} MiB`;
-  } catch (error) {
-    if (diagnostics) await diagnostics.close().catch(() => {});
-    frame.remove();
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+  },
+});
+const openBoard = (nextProfile, board) => boardHost.replace({profile: nextProfile, board, showTools});
 
 profile.onchange = () => lock(false);
 applyButton.onclick = () => void run('正在用当前画板重开…', async () => {

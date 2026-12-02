@@ -91,13 +91,19 @@ semantic::ObjectRecord CanvasEditingRuntime::makeConnectorSibling(semantic::Obje
     std::uint32_t targetPort,foundation::WorldPoint end,semantic::ObjectRecord target) {
     const auto* source=semanticObjects_.find(sourceId);if(!source)return {};
     auto preset=CreationPreset::kRectangle;
-    if(const auto* shape=std::get_if<semantic::ShapeContent>(&source->content))
-        preset=shape->shape_kind==2?CreationPreset::kEllipse:shape->shape_kind==3?CreationPreset::kTriangle:CreationPreset::kRectangle;
-    else if(source->kind==semantic::ObjectKind::kSticky)preset=CreationPreset::kSticky;
+    if(const auto* shape=std::get_if<semantic::ShapeContent>(&source->content)) {
+        switch (shape->shape_kind) {
+            case 2: preset = CreationPreset::kEllipse; break;
+            case 3: preset = CreationPreset::kTriangle; break;
+            case 4: preset = CreationPreset::kDiamond; break;
+            case 5: preset = CreationPreset::kParallelogram; break;
+            default: break;
+        }
+    } else if(source->kind==semantic::ObjectKind::kSticky)preset=CreationPreset::kSticky;
     if(target.id.isZero())target=makeCreationPrototype(preset,true);
     if(target.id.isZero())return {};
     if(const auto* shape=std::get_if<semantic::ShapeContent>(&source->content)) {
-        target.kind=semantic::ObjectKind::kShape;target.kind_version=shape->shape_kind==3?2:1;
+        target.kind=semantic::ObjectKind::kShape;target.kind_version=shapeCreationVersion(shape->shape_kind);
         target.content=semantic::ShapeContent{shape->shape_kind,shape->width,shape->height};
     } else if(const auto* sticky=std::get_if<semantic::StickyContent>(&source->content)) {
         target.kind=semantic::ObjectKind::kSticky;target.kind_version=1;target.content=*sticky;
@@ -217,7 +223,7 @@ bool CanvasEditingRuntime::updateCreationHover(float x,float y) {
        (editor&&editor->read().phase!=runtime::TextPhase::kClosed))return clearCreationHover();
     CreationHover next;next.context=regionContext();next.generation=semanticGeneration_.current().value();
     next.defaults=appearanceDefaults();next.preset=creationPreset_;next.routing=activeConnectorDefaults().routing;next.toolMode=creationMode_;next.x=x;next.y=y;
-    const bool defaultTool=creationMode_&&(creationPreset_<=CreationPreset::kTriangle||
+    const bool defaultTool=creationMode_&&(shapeKind(creationPreset_) != 0 ||
         creationPreset_==CreationPreset::kSticky||creationPreset_==CreationPreset::kTable);
     if(defaultTool) {
         if(creationHover_&&creationHover_->source.isZero()&&creationHover_->preset==creationPreset_&&

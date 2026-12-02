@@ -23,4 +23,11 @@ message SolidStroke { ColorValue color = 1; double width = 2; StrokeCap cap = 3;
 message StrokeStyleValue { oneof value { NoStroke none = 1; SolidStroke solid = 2; } }
 
 enum BlendModeValue { BLEND_MODE_INVALID = 0; BLEND_MODE_NORMAL = 1; }
-enum ConnectorDecorationValue { CONNECTOR_DECORATION_INVALID = 0; CONNECTOR_DECORATION_NONE = 1; CONNECTOR_DECORATION_ARROW = 2; }
+enum ConnectorDecorationValue {
+  CONNECTOR_DECORATION_INVALID = 0;
+  CONNECTOR_DECORATION_NONE = 1;
+  CONNECTOR_DECORATION_ARROW = 2;
+  CONNECTOR_DECORATION_OPEN_ARROW = 3;
+  CONNECTOR_DECORATION_CIRCLE = 4;
+  CONNECTOR_DECORATION_DIAMOND = 5;
+}

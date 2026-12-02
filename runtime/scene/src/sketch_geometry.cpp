@@ -1,4 +1,5 @@
 #include "canvas/scene/sketch_geometry.hpp"
+#include "canvas/scene/corner_geometry.hpp"
 #include "sketch_geometry_internal.hpp"
 #include <algorithm>
 #include <array>
@@ -25,7 +26,8 @@ struct Key {
     int kind = 0;
     double w = 0, h = 0, rough = 0;
     std::uint64_t seed = 0;
-    bool dashed = false, arrowStart = false, arrowEnd = false;
+    bool dashed = false;
+    std::array<std::optional<ArrowHeadGeometry>, 2> arrows;
     std::optional<PatternFillV1> fill;
     std::vector<foundation::WorldPoint> route;
     std::vector<foundation::WorldRect> obstacles;
@@ -45,8 +47,13 @@ std::string cacheKey(const Key &k) {
     number(s, k.rough);
     number(s, k.seed);
     s += k.dashed;
-    s += k.arrowStart;
-    s += k.arrowEnd;
+    for (const auto& head : k.arrows) {
+        s += head.has_value();
+        if (head) for (const auto point : {head->tip, head->left, head->right}) {
+            number(s, static_cast<double>(point.x));
+            number(s, static_cast<double>(point.y));
+        }
+    }
     s += k.fill.has_value();
     if (k.fill) {
         number(s, static_cast<std::uint64_t>(k.fill->kind));
@@ -110,6 +117,13 @@ void addPolygon(VectorPathGeometry &p, const std::vector<Vec2> &points) {
         p.commands.push_back(LineTo{points[i]});
     p.commands.push_back(ClosePath{});
 }
+constexpr int connectorKind = 0;
+
+std::vector<Vec2> sketchPolygon(const Key& k) {
+    const auto points = shapePolygon({static_cast<std::uint32_t>(k.kind), k.w, k.h});
+    return {points.begin(), points.end() - (k.kind == 3 ? 1 : 0)};
+}
+
 VectorPathGeometry body(const Key &k) {
     VectorPathGeometry p;
     if (k.kind == 2) {
@@ -121,10 +135,8 @@ VectorPathGeometry body(const Key &k) {
                       CubicTo{{0, ry - q * ry}, {rx - q * rx, 0}, {rx, 0}},
                       CubicTo{{rx + q * rx, 0}, {k.w, ry - q * ry}, {k.w, ry}},
                       ClosePath{}};
-    } else if (k.kind == 3)
-        addPolygon(p, {{k.w / 2, 0}, {k.w, k.h}, {0, k.h}});
-    else if (k.kind == 1)
-        addPolygon(p, {{0, 0}, {k.w, 0}, {k.w, k.h}, {0, k.h}});
+    } else if (k.kind != connectorKind)
+        addPolygon(p, sketchPolygon(k));
     return p;
 }
 void hatch(SketchGeometry &g, const Key &k) {
@@ -137,9 +149,7 @@ void hatch(SketchGeometry &g, const Key &k) {
         double angle = (f.angle + family * 90) * pi / 180;
         double ux = std::round(std::cos(angle) * 1e12) / 1e12,
                uy = std::round(std::sin(angle) * 1e12) / 1e12, nx = -uy, ny = ux;
-        std::vector<Vec2> vertices =
-            k.kind == 3 ? std::vector<Vec2>{{k.w / 2, 0}, {k.w, k.h}, {0, k.h}}
-                        : std::vector<Vec2>{{0, 0}, {k.w, 0}, {k.w, k.h}, {0, k.h}};
+        const auto vertices = sketchPolygon(k);
         double lo = std::numeric_limits<double>::infinity(), hi = -lo;
         for (auto p : vertices) {
             double d = p.x * nx + p.y * ny;
@@ -240,17 +250,16 @@ std::shared_ptr<const SketchGeometry> generate(const Key &k) {
     Random rng{k.seed ^ 0x6f75746c696e6531ULL};
     const int passes = k.rough > 0 && !k.dashed ? 2 : 1;
     g->outlineWidthScale = passes == 2 ? 1 - .25 * std::min(k.rough, 1.) : 1;
-    if (k.kind == 4) {
+    if (k.kind == connectorKind) {
         if (k.route.size() > 4097)
             return {};
-        const auto shaft=[&](std::size_t i) { return connectorShaftVertex(k.route,i,k.arrowStart,k.arrowEnd); };
         for (int pass = 0; pass < passes; ++pass) {
             if (k.route.size() < 2)
                 break;
-            auto p = shaft(0);
+            auto p = k.route.front();
             g->outline.commands.push_back(MoveTo{{p.x, p.y}});
             for (std::size_t i = 1; i < k.route.size(); ++i) {
-                auto a = shaft(i - 1), b = shaft(i);
+                auto a = k.route[i - 1], b = k.route[i];
                 const Vec2 mid{(double(a.x) + b.x) / 2, (double(a.y) + b.y) / 2};
                 g->outline.commands.push_back(
                     segment({a.x, a.y}, mid, k.rough, rng, i == 1, false, k.obstacles));
@@ -258,17 +267,10 @@ std::shared_ptr<const SketchGeometry> generate(const Key &k) {
                                                       i + 1 == k.route.size(), k.obstacles));
             }
         }
-        const auto arrow = [&](std::size_t tipIndex, std::size_t prevIndex) {
-            auto tip = k.route[tipIndex], prev = k.route[prevIndex];
-            double dx = tip.x - prev.x, dy = tip.y - prev.y, len = std::hypot(dx, dy);
-            if (len == 0)
-                return;
-            double ux = dx / len, uy = dy / len;
-            const auto head=connectorArrowLength(len,k.route.size(),k.arrowStart && k.arrowEnd);
-            const auto halfWidth=head/2;
-            std::vector<Vec2> v{{tip.x, tip.y},
-                                {tip.x - ux * head - uy * halfWidth, tip.y - uy * head + ux * halfWidth},
-                                {tip.x - ux * head + uy * halfWidth, tip.y - uy * head - ux * halfWidth}};
+        for (const auto& head : k.arrows) {
+            if (!head) continue;
+            const std::array<Vec2, 3> v{{{head->tip.x, head->tip.y},
+                                          {head->left.x, head->left.y}, {head->right.x, head->right.y}}};
             auto& contour=g->arrowFill.commands;
             contour.push_back(MoveTo{v[0]});
             for (std::size_t i=0; i<v.size(); ++i) {
@@ -280,12 +282,6 @@ std::shared_ptr<const SketchGeometry> generate(const Key &k) {
                 else if (next!=0) contour.push_back(LineTo{v[next]});
             }
             contour.push_back(ClosePath{});
-        };
-        if (k.route.size() > 1) {
-            if (k.arrowEnd)
-                arrow(k.route.size() - 1, k.route.size() - 2);
-            if (k.arrowStart)
-                arrow(0, 1);
         }
     } else if (k.rough == 0) {
         g->outline = g->body;
@@ -308,9 +304,7 @@ std::shared_ptr<const SketchGeometry> generate(const Key &k) {
             (void)start;
         }
     } else {
-        std::vector<Vec2> v = k.kind == 3
-                                  ? std::vector<Vec2>{{k.w / 2, 0}, {k.w, k.h}, {0, k.h}}
-                                  : std::vector<Vec2>{{0, 0}, {k.w, 0}, {k.w, k.h}, {0, k.h}};
+        const auto v = sketchPolygon(k);
         for (int pass = 0; pass < passes; ++pass)
             for (std::size_t i = 0; i < v.size(); ++i) {
                 g->outline.commands.push_back(MoveTo{v[i]});
@@ -330,7 +324,7 @@ semantic::CubicTo sketchSegment(semantic::Vec2 a,semantic::Vec2 b,double rough,s
 std::shared_ptr<const SketchGeometry> sketchGeometry(const semantic::ObjectContent &content,
                                                      const semantic::PropertyBag &properties,
                                                      const ConnectorGeometry *route) {
-    for(const auto& p:properties.entries)if(const auto* corner=std::get_if<semantic::CornerStyleV1>(&p.value);corner&&corner->radius>0){if(corner->version!=1)return {};return detail::roundedSketchGeometry(content,properties,route,corner->radius);}
+    for(const auto& p:properties.entries)if(const auto* corner=std::get_if<semantic::CornerStyleV1>(&p.value);corner&&corner->radius>0&&(!route||!route->curved)){if(corner->version!=1)return {};return detail::roundedSketchGeometry(content,properties,route,corner->radius);}
     if(std::holds_alternative<semantic::VectorPathContent>(content)||std::holds_alternative<semantic::TableContent>(content)||std::holds_alternative<semantic::SectionContent>(content))return detail::extendedSketchGeometry(content,properties);
     Key k;
     const SketchStyleV1 *sketch = nullptr;
@@ -345,12 +339,6 @@ std::shared_ptr<const SketchGeometry> sketchGeometry(const semantic::ObjectConte
         if (const auto *s = std::get_if<StrokeStyleValue>(&e.value))
             if (const auto *p = std::get_if<SolidStroke>(s))
                 k.dashed = std::holds_alternative<DashPattern>(p->dash);
-        if (const auto *d = std::get_if<ConnectorDecorationValue>(&e.value)) {
-            if (e.field_id == 0x200)
-                k.arrowStart = *d == ConnectorDecorationValue::kArrow;
-            if (e.field_id == 0x201)
-                k.arrowEnd = *d == ConnectorDecorationValue::kArrow;
-        }
     }
     if ((!sketch || !sketch->enabled) && !k.fill)
         return {};
@@ -369,15 +357,20 @@ std::shared_ptr<const SketchGeometry> sketchGeometry(const semantic::ObjectConte
         k.w = sticky->width;
         k.h = sticky->height;
     } else if (std::holds_alternative<ConnectorContent>(content) && route) {
-        k.kind = 4;
-        if (route->status != runtime::ConnectorRouteStatus::kReady) k.arrowStart=k.arrowEnd=false;
-        k.route = route->route;
+        k.kind = connectorKind;
+        k.route = connectorShaft(*route);
+        if (route->status == runtime::ConnectorRouteStatus::kReady && route->route.size() >= 2) {
+            for (bool start : {false, true}) {
+                if (route->marker(start) == ConnectorDecorationValue::kArrow)
+                    k.arrows[start] = arrowHead(*route, start);
+            }
+        }
         k.obstacles = route->sketchObstacles;
         if (k.route.empty())
             k.route = {route->start, route->end};
     } else
         return {};
-    if (k.kind != 4 && (!std::isfinite(k.w) || !std::isfinite(k.h) || k.w <= 0 || k.h <= 0))
+    if (k.kind != connectorKind && (!std::isfinite(k.w) || !std::isfinite(k.h) || k.w <= 0 || k.h <= 0))
         return {};
     if (k.fill && (k.fill->version != 1 || !std::isfinite(k.fill->gap) || k.fill->gap < 2))
         return {};

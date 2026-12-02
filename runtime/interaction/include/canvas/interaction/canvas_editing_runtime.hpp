@@ -1055,7 +1055,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   struct ConnectorEndpointDrag {
     input::PointerKey key{};
     semantic::ObjectId id{};
-    bool atStart=false, moved=false;
+    bool atStart=false, moved=false, middle=false;
     float downX=0,downY=0;
     std::uint64_t generation=0;
     RegionSelectionContext context{};

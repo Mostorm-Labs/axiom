@@ -535,6 +535,7 @@ void drawEditingOverlayToSkCanvas(SkCanvas& canvas, const SurfaceMetrics& metric
             canvas.drawCircle(center.x,center.y,radius,p);
             if(attached){p.setStyle(SkPaint::kFill_Style);canvas.drawCircle(center.x,center.y,radius*.49f,p);}
         };
+        if(overlay.connectorMiddleGrip)grip(*overlay.connectorMiddleGrip,false,4.5f);
         if(overlay.connectorTargetPort)grip(*overlay.connectorTargetPort,true,6);
         if(overlay.connectorGrips)for(const auto& handle:*overlay.connectorGrips)
             if(handle.visible)grip(handle.center,handle.attached,4.5f);

@@ -1,5 +1,6 @@
 #include "canvas/interaction/text_edit_session.hpp"
 #include "canvas/runtime/canvas_runtime_facade.hpp"
+#include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "multi_selection_queue.hpp"
 
 #include <algorithm>
@@ -87,6 +88,15 @@ TextEditorSnapshot CanvasRuntimeFacade::readTextEditor() const {
     if (!ownerThread() || !runtime_.interaction_ || !runtime_.interaction_->textSession())
         return {};
     return runtime_.interaction_->textSession()->read();
+}
+TextCreationDefaults CanvasRuntimeFacade::readTextCreationDefaults() const {
+    if (!ownerThread() || !runtime_.interaction_ || !runtime_.interaction_->textSession()) return {};
+    return runtime_.interaction_->textSession()->creationDefaults();
+}
+TextStatus CanvasRuntimeFacade::setTextCreationDefaults(const TextCreationDefaults& defaults) {
+    if (!ownerThread() || !composition_ || !composition_->canMutate() ||
+        !runtime_.interaction_ || !runtime_.interaction_->textSession()) return TextStatus::kRejected;
+    return runtime_.interaction_->textSession()->setCreationDefaults(defaults);
 }
 TextGeometrySnapshot CanvasRuntimeFacade::readTextGeometry(const std::optional<TextGeometryToken>& expected) const {
     if(!ownerThread() || runtime_.closed())return {};

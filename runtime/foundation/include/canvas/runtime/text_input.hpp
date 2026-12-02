@@ -67,6 +67,12 @@ enum class TextIntentKind : std::uint8_t {
     kCompleteComposition,
     kFormat
 };
+// Local creation defaults. Empty font uses the document's initial font.
+struct TextCreationDefaults final {
+    std::optional<foundation::ObjectId> font;
+    std::array<float, 4> color{0, 0, 0, 1};
+    bool operator==(const TextCreationDefaults&) const = default;
+};
 struct TextFormatPatch final {
     std::optional<std::array<float,4>> color;
     std::optional<double> fontSize;
@@ -88,6 +94,7 @@ struct FontCatalogEntry final {
     std::size_t byteLength = 0;
     FontResourceStatus status = FontResourceStatus::kMissing;
     std::string diagnostic;
+    std::optional<foundation::ObjectId> fallback;
     bool operator==(const FontCatalogEntry&) const = default;
 };
 struct FontCatalogSnapshot final {

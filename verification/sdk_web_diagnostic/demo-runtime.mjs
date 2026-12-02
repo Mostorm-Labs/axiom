@@ -5,7 +5,8 @@ import {configureDiagnosticMount, readCacheLimits} from './cache-profile.mjs';
 export {createAnchorLayer} from '../axiom.mjs';
 
 export async function createRuntime(options) {
-  const request = window.frameElement?.axiomDiagnosticRequest;
+  const staging = window.frameElement?.axiomDemoBoard;
+  const request = staging?.options;
   const profile = request?.profile ?? 'high';
   const board = request?.board;
   let runtime;
@@ -33,22 +34,15 @@ export async function createRuntime(options) {
       entry.hidden = false;
       entry.onclick = request.showTools;
     }
-    request?.ready(Object.freeze({
+    if (staging) staging.board.diagnostics = Object.freeze({
       limits: readCacheLimits(options.mount),
       capture: () => captureBoardFile(runtime, profile),
-      async close() {
-        const state = runtime.readState();
-        if (state.activeContacts || state.text.phase || state.pending?.intents.length)
-          throw new Error('请结束当前手势或编辑，待画板提交后重试。');
-        await runtime.close();
-      },
-    }));
+    });
     return runtime;
   } catch (error) {
     if (runtime) {
       try { await runtime.close(); } catch { /* Failed frame is removed by its diagnostics host. */ }
     }
-    request?.fail(error);
     throw error;
   }
 }

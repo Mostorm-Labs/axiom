@@ -1,5 +1,6 @@
 #include "canvas/interaction/region_selection_geometry.hpp"
 #include "canvas/scene/derived_geometry.hpp"
+#include "canvas/scene/corner_geometry.hpp"
 #include "canvas/render/selection_region_geometry.hpp"
 
 #include <algorithm>
@@ -81,7 +82,7 @@ RegionIntersection intersectSelectionRegion(const semantic::ObjectRecord& object
         const auto* content=std::get_if<semantic::ShapeContent>(&object.content);
         if (!content) return RegionIntersection::kInvalid;
         kind=content->shape_kind;w=content->width;h=content->height;
-        if (kind<1||kind>3) return RegionIntersection::kUnsupported;
+        if (kind<1||kind>5) return RegionIntersection::kUnsupported;
     } else if (object.kind==semantic::ObjectKind::kImage) {
         const auto* c=std::get_if<semantic::ImageContent>(&object.content);
         if (!c) return RegionIntersection::kInvalid;w=c->width;h=c->height;
@@ -111,6 +112,12 @@ RegionIntersection intersectSelectionRegion(const semantic::ObjectRecord& object
         const std::array<RegionPoint,3> polygon{{{triangle->top.x,triangle->top.y},
             {triangle->right.x,triangle->right.y},{triangle->left.x,triangle->left.y}}};
         hit=polygonsIntersect(local,polygon);
+    } else if (semantic::isFlowchartShape(kind)) {
+        const auto outline = scene::shapePolygon(std::get<semantic::ShapeContent>(object.content));
+        std::array<RegionPoint,4> polygon;
+        std::transform(outline.begin(), outline.end(), polygon.begin(),
+                       [](auto point) { return RegionPoint{point.x, point.y}; });
+        hit = polygonsIntersect(local, polygon);
     } else {
         const std::array<RegionPoint,4> polygon{{{0,0},{w,0},{w,h},{0,h}}};
         hit=polygonsIntersect(local,polygon);

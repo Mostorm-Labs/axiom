@@ -19,10 +19,15 @@ class PreviewPackageTest(unittest.TestCase):
             (source / 'Excalifont/Excalifont-Regular.ttf').write_bytes(b'font')
             (source / 'Excalifont/OFL.txt').write_text('license')
             (source / 'Excalifont/README.md').write_text('readme')
+            (source / 'Xiaolai').mkdir()
+            (source / 'Xiaolai' / 'Xiaolai-Regular.ttf').write_bytes(b'font')
+            (source / 'Xiaolai' / 'OFL.txt').write_text('license')
+            (source / 'Xiaolai' / 'README.md').write_text('readme')
             destination = root / 'fonts'
             copy_published_imported_fonts(source, destination)
             self.assertEqual({p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}, {
-                'catalog.json', 'Excalifont/Excalifont-Regular.ttf', 'Excalifont/OFL.txt', 'Excalifont/README.md'})
+                'catalog.json', 'Excalifont/Excalifont-Regular.ttf', 'Excalifont/OFL.txt', 'Excalifont/README.md',
+                'Xiaolai/Xiaolai-Regular.ttf', 'Xiaolai/OFL.txt', 'Xiaolai/README.md'})
 
     def test_manifest_and_archive_preserve_exact_assets(self):
         with tempfile.TemporaryDirectory() as temp:

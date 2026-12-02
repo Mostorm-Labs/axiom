@@ -122,14 +122,14 @@ StatefulResult validateEditRichTextStateForDocument(const EditRichTextOp& op,con
             if (restore->state.kind_version != legacyVersion || !next.document.paragraphs.empty() ||
                 next.layout != absentLayout)
                 return fail(StatefulIssue::kTextStateInvalid);
-            result.kind_version = legacyVersion;
+            if (current->kind_version != 4U) result.kind_version = legacyVersion;
             shape.label.reset();
         } else {
             if (const auto* layout = op.delta.steps.size() == 1U
                     ? std::get_if<SetRichTextLayoutStep>(&op.delta.steps.front()) : nullptr;
                 layout && layout->target_kind_version != 3U)
                 return fail(StatefulIssue::kTextStateInvalid);
-            result.kind_version = 3U;
+            if (current->kind_version != 4U) result.kind_version = 3U;
             shape.label = std::move(next);
         }
     } else {
@@ -142,6 +142,22 @@ StatefulResult validateEditRichTextStateForDocument(const EditRichTextOp& op,con
     if(!internal::validateObjectRecord(result)) return fail(StatefulIssue::kTextStateInvalid);
     out->replacements={std::move(result)};return {};
 }
-StatefulResult validateSetConnectorContentState(const SetConnectorContentOp&op,const ObjectStore&base,ReplaceObjectsStatePlanInputs*out){if(!out)return fail(StatefulIssue::kInvalidApplicability);const auto*c=base.find(op.object_id);if(!c)return fail(StatefulIssue::kObjectMissing);auto s=validateRecordStateForOperation(*c,StateRule::kConnectorTarget);if(!s.ok())return s;auto n=*c;n.content=op.content;StagedObjectView staged(base);if(!staged.stageReplace(n))return fail(StatefulIssue::kObjectMissing);auto r=validateConnectorReferences(staged,op.content);if(!r.ok())return r;out->replacements={std::move(n)};return{};}
+StatefulResult validateSetConnectorContentState(const SetConnectorContentOp& op, const ObjectStore& base,
+                                                ReplaceObjectsStatePlanInputs* out) {
+    if (!out) return fail(StatefulIssue::kInvalidApplicability);
+    const auto* current = base.find(op.object_id);
+    if (!current) return fail(StatefulIssue::kObjectMissing);
+    const auto admission = validateRecordStateForOperation(*current, StateRule::kConnectorTarget);
+    if (!admission.ok()) return admission;
+    auto next = *current;
+    next.kind_version = connectorKindVersion(op.content.routing);
+    next.content = op.content;
+    StagedObjectView staged(base);
+    if (!staged.stageReplace(next)) return fail(StatefulIssue::kObjectMissing);
+    const auto references = validateConnectorReferences(staged, op.content);
+    if (!references.ok()) return references;
+    out->replacements = {std::move(next)};
+    return {};
+}
 
 } // namespace canvas::semantic

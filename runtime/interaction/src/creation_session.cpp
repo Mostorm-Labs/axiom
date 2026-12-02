@@ -26,7 +26,9 @@ semantic::OrderKey makeOrder(std::uint64_t seed) {
 bool CreationSession::begin(input::PointerKey pointer, CreationPreset preset, CreationStyle style,
                             foundation::WorldPoint start, foundation::WorldRect viewport,
                             std::uint64_t objectSeed, semantic::ObjectId objectId) noexcept {
-  if (preset > CreationPreset::kSticky || !pointer.valid() || !finitePoint(start) || !viewport.isFiniteAndOrdered() ||
+  const bool supported = shapeKind(preset) != 0 || preset == CreationPreset::kSticky ||
+      preset == CreationPreset::kLine || preset == CreationPreset::kArrow;
+  if (!supported || !pointer.valid() || !finitePoint(start) || !viewport.isFiniteAndOrdered() ||
       viewport.right <= viewport.left || viewport.bottom <= viewport.top || active()) return false;
   pointer_ = pointer; objectSeed_ = objectSeed; preset_ = preset; style_ = std::move(style); viewport_ = viewport;
   preview_ = {}; preview_.active = true; preview_.preset = preset; preview_.start = start; preview_.end = start; preview_.viewport = viewport;
@@ -59,8 +61,8 @@ bool CreationSession::rebuild(foundation::WorldPoint end) noexcept {
     return std::array<float, 4>{left, top, width, height};
   };
   auto extent = rebuildExtent(snappedEnd);
-  const bool shapePreset = preset_ == CreationPreset::kRectangle ||
-      preset_ == CreationPreset::kEllipse || preset_ == CreationPreset::kTriangle;
+  const auto kind = shapeKind(preset_);
+  const bool shapePreset = kind != 0;
   const bool boxPreset = shapePreset || preset_ == CreationPreset::kSticky;
   if ((boxPreset && (extent[2] <= std::numeric_limits<float>::epsilon() ||
                        extent[3] <= std::numeric_limits<float>::epsilon())) ||
@@ -139,16 +141,14 @@ bool CreationSession::rebuild(foundation::WorldPoint end) noexcept {
     record.content = semantic::StickyContent{side, side};
   } else if (shapePreset) {
     record.kind = semantic::ObjectKind::kShape;
-    record.kind_version = preset_ == CreationPreset::kTriangle ? 2U : 1U;
+    record.kind_version = shapeCreationVersion(kind);
     record.transform = {};
     record.transform.tx = extent[0];
     record.transform.ty = extent[1];
-    record.content = semantic::ShapeContent{
-        preset_ == CreationPreset::kRectangle ? 1U : preset_ == CreationPreset::kEllipse ? 2U : 3U,
-        extent[2], extent[3]};
+    record.content = semantic::ShapeContent{kind, extent[2], extent[3]};
   } else {
     record.kind = semantic::ObjectKind::kConnector;
-    record.kind_version = 1U;
+    record.kind_version = semantic::connectorKindVersion(routing_);
     record.transform = {};
     semantic::ConnectorEndpoint endPoint{semantic::FreePointEndpoint{{snappedEnd.x, snappedEnd.y}}};
     if (endAttachment_.has_value()) endPoint.value = *endAttachment_;
@@ -156,7 +156,7 @@ bool CreationSession::rebuild(foundation::WorldPoint end) noexcept {
     record.content = semantic::ConnectorContent{
         {startAttachment_.has_value() ? semantic::ConnectorEndpoint{*startAttachment_}
                                       : semantic::ConnectorEndpoint{semantic::FreePointEndpoint{{start.x, start.y}}}}, endPoint,
-        routing_};
+        routing_, bend_};
     if (preset_==CreationPreset::kArrow && std::none_of(record.properties.entries.begin(),record.properties.entries.end(),
         [](const auto& property){return property.field_id==0x201U;}))
       record.properties.entries.push_back({0x201U,semantic::ConnectorDecorationValue::kArrow});

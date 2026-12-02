@@ -36,12 +36,14 @@ export const DEMO_PRESSURE_SOURCES = Object.freeze([
 ]);
 
 export const DEMO_SHAPES = Object.freeze([
-  Object.freeze({id: 'rectangle', label: '矩形'}),
-  Object.freeze({id: 'ellipse', label: '椭圆'}),
-  Object.freeze({id: 'triangle', label: '三角形'}),
-  Object.freeze({id: 'line', label: '直线'}),
-  Object.freeze({id: 'arrow', label: '连线'}),
-  Object.freeze({id: 'sticky', label: '便签'}),
+  Object.freeze({id: 'rectangle', label: '矩形', shapeCode: 0}),
+  Object.freeze({id: 'ellipse', label: '椭圆', shapeCode: 1}),
+  Object.freeze({id: 'triangle', label: '三角形', shapeCode: 2}),
+  Object.freeze({id: 'line', label: '直线', shapeCode: 3}),
+  Object.freeze({id: 'arrow', label: '连线', shapeCode: 4}),
+  Object.freeze({id: 'sticky', label: '便签', shapeCode: 5}),
+  Object.freeze({id: 'diamond', label: '菱形', shapeCode: 8}),
+  Object.freeze({id: 'parallelogram', label: '平行四边形', shapeCode: 9}),
 ]);
 
 export const DEMO_SELECTION_MODES = Object.freeze([
@@ -69,6 +71,7 @@ export const DEMO_DOCK_ITEMS = choices([
 ]);
 export const DEMO_PRIMARY_TOOLS = Object.freeze(DEMO_DOCK_ITEMS.filter(({id}) => id !== 'board' && id !== 'properties'));
 export const DEMO_BOARD_CHROME = Object.freeze({
+  create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
   navigator: '分页', map: '地图', page: '第 1 页', undoGlyph: '↶', redoGlyph: '↷',
 });
@@ -193,7 +196,7 @@ export const DEMO_APPEARANCE_RANGES = Object.freeze({
   angle: Object.freeze(['角度', -180, 180, 5]),
 });
 
-const selectionToolbarKinds = {1: 'shape', 2: 'image', 4: 'text', 5: 'ink', 6: 'ink', 8: 'sticky', 11: 'table'};
+const selectionToolbarKinds = {1: 'shape', 2: 'image', 4: 'text', 5: 'ink', 6: 'ink', 7: 'connector', 8: 'sticky', 11: 'table'};
 
 export function resolveDemoSelectionToolbar({count, kind}) {
   return count === 1 ? selectionToolbarKinds[kind] ?? null : null;
@@ -260,6 +263,63 @@ function shapeOutlineColor(fill, alpha = 1) {
   return [...rgb.map(c => Math.round((target + (c - lightness) * gain) * 255) / 255), alpha];
 }
 
+export const DEMO_CONNECTOR_ROUTES = Object.freeze([
+  Object.freeze({id: 1, label: '直线'}),
+  Object.freeze({id: 3, label: '曲线'}),
+  Object.freeze({id: 2, label: '直角折线'}),
+]);
+export const DEMO_CONNECTOR_MARKERS = Object.freeze([
+  Object.freeze({id: 1, label: '无'}),
+  Object.freeze({id: 3, label: '开口箭头'}),
+  Object.freeze({id: 2, label: '实心箭头'}),
+  Object.freeze({id: 4, label: '圆点'}),
+  Object.freeze({id: 5, label: '菱形'}),
+]);
+export const DEMO_LINE_STYLES = Object.freeze([
+  Object.freeze({id: 'solid', label: '实线'}),
+  Object.freeze({id: 'dash', label: '虚线'}),
+  Object.freeze({id: 'dot', label: '点线'}),
+]);
+
+export function demoLineStyle({dash, strokeCap}) {
+  return !dash.length ? 'solid' : strokeCap === 2 && dash[0] < dash[1] / 4 ? 'dot' : 'dash';
+}
+
+export function demoLineStylePatch(style, width) {
+  const unit = Math.max(1, width);
+  if (style === 'dot') return {dash: [unit / 10, unit * 3], dashOffset: 0, strokeCap: 2};
+  return {dash: style === 'dash' ? [unit * 4, unit * 2.5] : [], dashOffset: 0, strokeCap: 1};
+}
+
+export const DEMO_DRAWING_PRESETS = Object.freeze({
+  standard: '标准绘图', sketch: '手绘草图', warm: '暖色', blackWhite: '黑白',
+});
+const standardShapeFill = [228 / 255, 239 / 255, 250 / 255, 1];
+const standardConnectorInk = [.1, .2, .3, 1];
+const sketchInk = [47 / 255, 45 / 255, 43 / 255, 1];
+
+export function resolveDemoDrawingPreset(preset, fonts) {
+  if (!['standard', 'warm', 'blackWhite'].includes(preset)) throw new Error('未知的绘图预设');
+  const enabled = preset !== 'standard';
+  const xiaolai = fonts.find(entry => /^Xiaolai|小赖|小賴/i.test(entry.family));
+  const font = enabled ? fonts.find(entry => entry.family === 'Excalifont' && xiaolai && entry.fallback === xiaolai.id)
+    : fonts.find(entry => /^Noto Sans/.test(entry.family));
+  if (!font) throw new Error(enabled ? 'Excalifont 或小赖字体未加载' : 'Noto 字体未加载');
+  const shapeFill = enabled ? preset === 'warm' ? [1, 241 / 255, 214 / 255, 1] : [1, 1, 1, 1] : standardShapeFill;
+  const connector = {
+    enabled, roughness: enabled ? 1 : 0, fillKind: 'none', strokeEnabled: true,
+    stroke: enabled ? sketchInk : standardConnectorInk,
+  };
+  return {
+    shape: {...connector, fillKind: 'solid', fill: shapeFill, stroke: enabled ? sketchInk : shapeOutlineColor(shapeFill)},
+    connector,
+    text: {font: font.id, color: enabled ? sketchInk : [0, 0, 0, 1]},
+  };
+}
+
+const creationPaletteKeys = ['fill', 'fillKind', 'stroke', 'strokeEnabled', 'enabled', 'roughness', 'strokeWidth', 'strokeCap', 'opacity', 'dash', 'dashOffset'];
+const creationPalette = values => Object.fromEntries(creationPaletteKeys.filter(key => values[key] !== undefined).map(key => [key, values[key]]));
+
 export function createDemoCreationAppearance({readDefaults, setDefaults}) {
   let palettes;
   let active = 'other';
@@ -270,24 +330,45 @@ export function createDemoCreationAppearance({readDefaults, setDefaults}) {
     tail = result.catch(() => {});
     return result;
   };
+  const defaults = async () => {
+    const snapshot = await readDefaults();
+    if (snapshot.available === false) throw new Error('绘图默认设置暂不可用');
+    return creationPalette(snapshot.values);
+  };
+  const initialPalettes = current => ({
+    other: current,
+    shape: {...current, fill: standardShapeFill, fillKind: 'solid', stroke: shapeOutlineColor(standardShapeFill), strokeEnabled: true},
+    connector: {...current, fillKind: 'none'},
+    sticky: {...current, fill: [1, 235 / 255, 173 / 255, 1], fillKind: 'solid', strokeEnabled: false},
+  });
   return {
     select: shape => enqueue(async () => {
-      const next = ['rectangle', 'ellipse', 'triangle'].includes(shape) ? 'shape'
-        : shape === 'sticky' ? 'sticky' : 'other';
+      const next = shape === 'line' || shape === 'arrow' ? 'connector'
+        : shape === 'sticky' ? 'sticky' : DEMO_SHAPES.some(choice => choice.id === shape) ? 'shape' : 'other';
       if (next === active) return;
-      const {fill, fillKind, stroke, strokeEnabled} = (await readDefaults()).values;
-      const current = {fill, fillKind, stroke, strokeEnabled};
-      if (!palettes) {
-        const shapeFill = [228 / 255, 239 / 255, 250 / 255, 1];
-        palettes = {
-          other: current,
-          shape: {fill: shapeFill, fillKind: 'solid', stroke: shapeOutlineColor(shapeFill), strokeEnabled: true},
-          sticky: {...current, fill: [1, 235 / 255, 173 / 255, 1], fillKind: 'solid', strokeEnabled: false},
-        };
-      }
+      const current = await defaults();
+      palettes ??= initialPalettes(current);
       await setDefaults(palettes[next]);
       palettes[active] = current;
       active = next;
+    }),
+    applyPreset: (preset, text) => enqueue(async () => {
+      const [current, catalog] = await Promise.all([defaults(), text.fonts()]);
+      const values = resolveDemoDrawingPreset(preset, catalog.entries);
+      const existing = palettes ?? initialPalettes(current);
+      const next = {...existing, [active]: current};
+      next.shape = {...next.shape, ...values.shape};
+      next.connector = {...next.connector, ...values.connector};
+      const editsActive = active === 'shape' || active === 'connector';
+      if (editsActive) await setDefaults(next[active]);
+      try {
+        await text.setCreationDefaults(values.text);
+      } catch (error) {
+        if (editsActive) await setDefaults(current);
+        throw error;
+      }
+      palettes = next;
+      matchShapeOutline = preset === 'standard';
     }),
     patch: patch => enqueue(async () => {
       const manualOutline = active === 'shape' && patch.stroke !== undefined;

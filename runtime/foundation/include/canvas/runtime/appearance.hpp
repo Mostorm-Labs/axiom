@@ -13,6 +13,7 @@ struct AppearanceValues final {
     double cornerRadius = 0;
     double angle = -45, gap = 8, hatchWidth = 1, strokeWidth = 2, opacity = 1;
     bool strokeEnabled = false;
+    semantic::StrokeCap strokeCap = semantic::StrokeCap::kButt;
     std::vector<double> dash;
     double dashOffset = 0;
     bool operator==(const AppearanceValues &) const = default;
@@ -23,6 +24,7 @@ struct AppearancePatch final {
     std::optional<double> roughness, angle, gap, hatchWidth, strokeWidth, opacity;
     std::optional<AppearanceFill> fillKind;
     std::optional<semantic::ColorValue> fill, stroke;
+    std::optional<semantic::StrokeCap> strokeCap;
     std::optional<std::vector<double>> dash;
     std::optional<double> dashOffset;
     bool reseed = false;

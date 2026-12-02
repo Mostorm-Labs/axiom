@@ -810,7 +810,10 @@ bool mapConnector(const auditoryworks::axiom::v1::ConnectorContent& source, canv
         return false;
     };
     if (!source.has_start() || !source.has_end() || !source.has_routing() || !endpoint(source.start(),destination.start) || !endpoint(source.end(),destination.end)) return false;
-    destination.routing=static_cast<canvas::semantic::ConnectorRouting>(source.routing()); return true;
+    destination.routing = static_cast<canvas::semantic::ConnectorRouting>(source.routing());
+    if (source.has_bend() != (destination.routing == canvas::semantic::ConnectorRouting::kCurved)) return false;
+    destination.bend = source.bend();
+    return true;
 }
 
 bool mapGeometry(const auditoryworks::axiom::v1::VectorPathGeometry& source, canvas::semantic::VectorPathGeometry& destination) {
@@ -1823,7 +1826,7 @@ GoldenCodecObservation SemanticCodec::observeGoldenFixture(
         if (root_type == "ShapeContent") {
             auditoryworks::axiom::v1::ShapeContent value;
             if (!value.ParseFromString(input) || !value.has_shape_kind() || !value.has_width() || !value.has_height() ||
-                value.shape_kind() < 1U || value.shape_kind() > 3U || !std::isfinite(value.width()) || value.width() <= 0 || !std::isfinite(value.height()) || value.height() <= 0)
+                value.shape_kind() < 1U || value.shape_kind() > 5U || !std::isfinite(value.width()) || value.width() <= 0 || !std::isfinite(value.height()) || value.height() <= 0)
                 return {false, GoldenCanonicality::kCanonical, GoldenCodecStage::kValidate, "INVALID_SEMANTIC_VALUE", {}};
             if (!canonicalEncodeMessage(value, canonical)) return {false, GoldenCanonicality::kCanonical, GoldenCodecStage::kCanonicalEncode, "MALFORMED_WIRE", {}};
         } else if (root_type == "ObjectRecord") {

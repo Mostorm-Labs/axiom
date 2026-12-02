@@ -37,6 +37,7 @@ runtime::ConnectorCommandReceipt CanvasEditingRuntime::commitConnectorContent(
     if (before != content) {
         auto candidate = *object;
         candidate.content = content;
+        candidate.kind_version = semantic::connectorKindVersion(content.routing);
         const auto route = scene::stagedConnectorRoute(candidate, semanticObjects_.allObjects());
         if (!route || route->status != runtime::ConnectorRouteStatus::kReady) {
             if (route && route->status == runtime::ConnectorRouteStatus::kNoRouteInDomain)
@@ -256,13 +257,18 @@ bool CanvasEditingRuntime::connectorEndpointPointer(const input::PointerSample& 
                               w.y * cam.scale + cam.translationY - sample.y);
         };
         const auto first = distance(g->route.front()), last = distance(g->route.back());
-        if (std::min(first, last) >
-            (sample.capabilities.tool == input::PointerTool::kFinger ? 18 : 12))
+        const auto& c = std::get<semantic::ConnectorContent>(object->content);
+        const float reach = sample.capabilities.tool == input::PointerTool::kFinger ? 18 : 12;
+        const bool middle = std::min(first, last) > reach;
+        if (middle && (c.routing == semantic::ConnectorRouting::kOrthogonal ||
+                       g->status != runtime::ConnectorRouteStatus::kReady ||
+                       distance(scene::connectorMiddlePoint(*g)) > reach))
             return false;
         auto& d = endpointDrag_.emplace();
         d.key = sample.key;
         d.id = object->id;
         d.atStart = first < last;
+        d.middle = middle;
         d.downX = sample.x;
         d.downY = sample.y;
         d.context = regionContext();
@@ -271,9 +277,8 @@ bool CanvasEditingRuntime::connectorEndpointPointer(const input::PointerSample& 
         d.candidate.transform = r->transform;
         d.route = *g;
         d.world = scene::projectWorldObjects(semanticObjects_.allObjects());
-        const auto& c = std::get<semantic::ConnectorContent>(object->content);
-        if (const auto* a =
-                std::get_if<semantic::AttachedEndpoint>(&(d.atStart ? c.start : c.end).value))
+        if (const auto* a = std::get_if<semantic::AttachedEndpoint>(&(d.atStart ? c.start : c.end).value);
+            !middle && a)
             d.target = *a;
         connectorHover_.reset();
         canonicalPresentationDirty_ = true;
@@ -292,7 +297,38 @@ bool CanvasEditingRuntime::connectorEndpointPointer(const input::PointerSample& 
     auto& edit = *endpointDrag_;
     if (std::hypot(sample.x - edit.downX, sample.y - edit.downY) > 2)
         edit.moved = true;
-    if (edit.moved) {
+    if (edit.moved && edit.middle) {
+        auto& candidate = std::get<semantic::ConnectorContent>(edit.candidate.content);
+        const auto& original = std::get<semantic::ConnectorContent>(semanticObjects_.find(edit.id)->content);
+        semantic::Transform2D inverse;
+        if (!scene::inverseTransform(edit.candidate.transform, inverse)) {
+            clearEndpointEdit(runtime::ConnectorFailureReason::kInvalidEndpoint);
+            return true;
+        }
+        const auto [wx, wy] = viewToContent(sample.x, sample.y);
+        const auto [downX, downY] = viewToContent(edit.downX, edit.downY);
+        const auto pointer = map(inverse, wx, wy), down = map(inverse, downX, downY);
+        const double dx = static_cast<double>(edit.route.end.x) - edit.route.start.x;
+        const double dy = static_cast<double>(edit.route.end.y) - edit.route.start.y;
+        const double lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared <= 0) {
+            clearEndpointEdit(runtime::ConnectorFailureReason::kInvalidEndpoint);
+            return true;
+        }
+        const double delta = ((pointer.y - down.y) * dx - (pointer.x - down.x) * dy) / lengthSquared;
+        const auto previous = candidate;
+        candidate = original;
+        if (std::abs(delta) > 1e-6) {
+            candidate.routing = semantic::ConnectorRouting::kCurved;
+            candidate.bend = std::clamp(original.bend + delta, -semantic::kConnectorMaxBend,
+                                        semantic::kConnectorMaxBend);
+        }
+        if (candidate != previous) {
+            edit.candidate.kind_version = semantic::connectorKindVersion(candidate.routing);
+            edit.job = std::make_unique<scene::ConnectorRouteJob>(edit.candidate, edit.world);
+            serviceEndpointRoute();
+        }
+    } else if (edit.moved) {
         auto& c = std::get<semantic::ConnectorContent>(edit.candidate.content);
         auto& e = edit.atStart ? c.start : c.end;
         const auto previous = e;
@@ -326,12 +362,15 @@ bool CanvasEditingRuntime::connectorEndpointPointer(const input::PointerSample& 
         }
     }
     if (sample.phase == Phase::kUp) {
-        const auto& c = std::get<semantic::ConnectorContent>(edit.candidate.content);
-        const runtime::ConnectorEndpointRequest request{
-            edit.id, edit.atStart, edit.atStart ? c.start : c.end, edit.generation};
+        const auto content = std::get<semantic::ConnectorContent>(edit.candidate.content);
+        const auto id = edit.id;
+        const auto generation = edit.generation;
+        const bool middle = edit.middle, atStart = edit.atStart;
         clearEndpointEdit();
-        lastEndpointEdit_ = editConnectorEndpoint(request);
-        lastEndpointEdit_->objectId = request.objectId;
+        lastEndpointEdit_ = middle
+            ? commitConnectorContent(id, content, generation)
+            : editConnectorEndpoint({id, atStart, atStart ? content.start : content.end, generation});
+        lastEndpointEdit_->objectId = id;
     } else {
         canonicalPresentationDirty_ = true;
         transientOverlayDirty_ = true;
@@ -348,6 +387,7 @@ void CanvasEditingRuntime::applyEndpointPreview(render::ReferenceDrawList& list)
     for (auto& entry : list.entries)
         if (entry.record.objectId == edit.id) {
             entry.record.content = edit.candidate.content;
+            entry.record.kindVersion = edit.candidate.kind_version;
             entry.record.derivedGeometry = edit.route;
             const auto bounds = scene::computeBounds(edit.candidate, nullptr, &edit.route);
             entry.record.geometryBounds = bounds.geometry;
@@ -363,6 +403,7 @@ void CanvasEditingRuntime::applyEndpointPreview(render::ReferenceDrawList& list)
 }
 void CanvasEditingRuntime::connectorFeedback(render::EditingOverlay& overlay) const {
     overlay.connectorGrips.reset();
+    overlay.connectorMiddleGrip.reset();
     overlay.connectorTargetOutline.clear();
     overlay.connectorTargetPort.reset();
     overlay.connectorTargetPorts.reset();
@@ -387,6 +428,11 @@ void CanvasEditingRuntime::connectorFeedback(render::EditingOverlay& overlay) co
                 };
                 overlay.connectorGrips = std::array{grip(g->route.front(), content.start),
                                                     grip(g->route.back(), content.end)};
+                if (content.routing != semantic::ConnectorRouting::kOrthogonal &&
+                    g->status == runtime::ConnectorRouteStatus::kReady) {
+                    const auto middle = scene::connectorMiddlePoint(*g);
+                    overlay.connectorMiddleGrip = screen(map(r->transform, middle.x, middle.y));
+                }
             }
         }
     }

@@ -76,6 +76,11 @@ TEST(FC05Route, PointerPerimeterHintResolvesAtThePickedWorldPointUnderAffineTran
     target.kind=semantic::ObjectKind::kImage;
     semantic::ImageContent image;image.width=180;image.height=100;target.content=image;
     verify(target,{180,72},{0,1});
+    target.kind=semantic::ObjectKind::kShape;target.kind_version=4;target.properties.entries.clear();
+    target.content=semantic::ShapeContent{4,180,100};
+    verify(target,{135,25},{90,50});
+    target.content=semantic::ShapeContent{5,180,100};
+    verify(target,{157.5,50},{-45,100});
     target.transform={1,0,1,0,0,0};EXPECT_FALSE(scene::nearestConnectorPerimeter(target,{10,10}));
 }
 

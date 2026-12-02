@@ -242,7 +242,7 @@ void noteStagedDelete(const StagedObjectView& staged, const ObjectId& id) {
 
 namespace {
 bool references(const ObjectRecord& record, const ObjectId& target) {
-    if (record.kind != ObjectKind::kConnector || record.kind_version != 1U) return false;
+    if (record.kind != ObjectKind::kConnector) return false;
     const auto* content = std::get_if<ConnectorContent>(&record.content);
     if (content == nullptr) return false;
     for (const ConnectorEndpoint* endpoint : {&content->start, &content->end}) {

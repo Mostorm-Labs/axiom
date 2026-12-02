@@ -207,7 +207,7 @@ const semantic::RichTextContent* TextEditSession::richContent(
 }
 bool TextEditSession::shapeLabelTarget(const semantic::ObjectRecord& record) const noexcept {
     return record.kind == semantic::ObjectKind::kShape &&
-        (record.kind_version == 1U || record.kind_version == 2U || record.kind_version == 3U) &&
+        (record.kind_version >= 1U && record.kind_version <= 4U) &&
         std::holds_alternative<semantic::ShapeContent>(record.content) &&
         (record.kind_version != 3U || std::get<semantic::ShapeContent>(record.content).label.has_value());
 }
@@ -419,7 +419,7 @@ runtime::TextStatus TextEditSession::applyObjectDelta(const ObjectRecord& base, 
         const Operation inverse{owner_.allocateTextOperation(),owner_.textDocument(),1,1,EditTableOp{base.id,TableEditKind::kText,next,*table}};
         Applying guard(applying_);if(!owner_.applyTextOperation(forward,inverse))return TextStatus::kRejected;lastOperation_=forward.id.value();return TextStatus::kApplied;
     }
-    bool v3=base.kind_version==3;
+    bool v3=base.kind_version==3 || shapeLabelTarget(base);
     for(const auto& step:delta.steps)if(const auto* restore=std::get_if<RestoreRichTextStateStep>(&step))v3=v3 || restore->state.kind_version==3;
     delta.delta_version = v3?3:2;
     const auto deltaVersion=delta.delta_version;
@@ -437,6 +437,8 @@ runtime::TextStatus TextEditSession::applyObjectDelta(const ObjectRecord& base, 
     const auto* beforeContent = richContent(base);
     if (beforeContent == nullptr) return TextStatus::kRejected;
     RichTextState before{base.kind_version, *beforeContent};
+    if (shapeLabelTarget(base) && base.kind_version == 4U)
+        before.kind_version = std::get<ShapeContent>(base.content).label ? 3U : 1U;
     // An empty legacy Shape state denotes absence of the embedded label.
     // Triangle /2 still uses the existing fixed-width state wire contract.
     if (shapeLabelTarget(base) && base.kind_version == 2U)
@@ -536,7 +538,7 @@ runtime::TextStatus TextEditSession::replace(TextRange range, const std::u16stri
     }
     const auto& content = *richContent(*base_);
     if (content.document.paragraphs.empty()) {
-        if (shapeLabelTarget(*base_) && base_->kind_version != 3U &&
+        if (shapeLabelTarget(*base_) && !std::get<ShapeContent>(base_->content).label &&
             std::none_of(projected.begin(), projected.end(), [](char16_t c) { return c != u'\n'; })) {
             state_.projection = projected;
             ++state_.token.projection;
@@ -641,7 +643,7 @@ runtime::TextStatus TextEditSession::format(const TextFormatPatch& patch) {
     auto newParagraph=paragraphStyle_;
     if(patch.alignment)newParagraph.alignment=static_cast<ParagraphAlignment>(*patch.alignment);
     if(patch.bulleted)newParagraph.bulleted=*patch.bulleted;
-    if(!base_ || (shapeLabelTarget(*base_) && base_->kind_version != 3U)){
+    if(!base_ || (shapeLabelTarget(*base_) && !std::get<ShapeContent>(base_->content).label)){
         style_=newStyle;paragraphStyle_=newParagraph;typingStyle_=true;++state_.token.projection;return TextStatus::kObserved;
     }
     const auto* currentContent = richContent(*base_);
@@ -672,18 +674,28 @@ runtime::TextStatus TextEditSession::format(const TextFormatPatch& patch) {
         }
         p.runs=std::move(runs);
     }
-    auto version=base_->kind==ObjectKind::kTable?3U:base_->kind_version;
+    auto version = base_->kind == ObjectKind::kTable || shapeLabelTarget(*base_) ? 3U : base_->kind_version;
     if(patch.strikethrough.value_or(false) || patch.bulleted.value_or(false))version=3;
     if(version==3 && !content.layout)content.layout=RichTextLayout{state_.width};
     const auto* baseContent = richContent(*base_);
     if (baseContent == nullptr) return TextStatus::kRejected;
-    const auto unchanged=content==*baseContent && version==base_->kind_version;
+    const auto unchanged=content==*baseContent && (shapeLabelTarget(*base_) || version==base_->kind_version);
     const auto status=unchanged?TextStatus::kObserved:applyDelta({3,{RestoreRichTextStateStep{{version,std::move(content)}}},{}});
     if(status==TextStatus::kApplied || status==TextStatus::kObserved) {
         style_=newStyle;paragraphStyle_=newParagraph;typingStyle_=!state_.selection.length;
     }
     return status;
 }
+runtime::TextStatus TextEditSession::setCreationDefaults(const TextCreationDefaults& defaults) {
+    if (state_.phase != TextPhase::kClosed || !owner_.textReady()) return TextStatus::kBusy;
+    TextFormatPatch patch;
+    patch.font = defaults.font;
+    patch.color = defaults.color;
+    if (!validFormat(patch, owner_.textManifest())) return TextStatus::kRejected;
+    defaults_ = defaults;
+    return TextStatus::kObserved;
+}
+
 runtime::TextStatus TextEditSession::formatObject(ObjectId id, const TextFormatPatch& patch) {
     const bool editing = state_.phase != TextPhase::kClosed;
     if (editing && (state_.composition || state_.phase != TextPhase::kEditing)) return TextStatus::kBusy;
@@ -704,7 +716,9 @@ runtime::TextStatus TextEditSession::formatObject(ObjectId id, const TextFormatP
         const auto font = std::find_if(manifest->entries.begin(), manifest->entries.end(),
             [](const auto& entry) { return entry.resource_kind == ResourceKind::kFont; });
         if (font == manifest->entries.end()) return TextStatus::kRejected;
-        TextStyle initial{font->resource_id, 16, 400, false, false, {0, 0, 0, 1}};
+        const auto& color = defaults_.color;
+        const auto initialFont = defaults_.font ? ResourceId{*defaults_.font} : font->resource_id;
+        TextStyle initial{initialFont, 16, 400, false, false, {color[0], color[1], color[2], color[3]}};
         content.document.paragraphs.push_back({identity(), {ParagraphAlignment::kCenter, 1, 0, 0}, {{"", initial}}});
     }
     for (auto& paragraph : content.document.paragraphs) {
@@ -713,7 +727,7 @@ runtime::TextStatus TextEditSession::formatObject(ObjectId id, const TextFormatP
         for (auto& run : paragraph.runs) applyFormat(run.style, patch);
     }
     if (!content.layout) content.layout = RichTextLayout{std::get<ShapeContent>(before.content).width};
-    if (before.kind_version == 3 && content == *original) return TextStatus::kObserved;
+    if (std::get<ShapeContent>(before.content).label && content == *original) return TextStatus::kObserved;
     const auto status = applyObjectDelta(before, {3, {RestoreRichTextStateStep{{3, std::move(content)}}}, {}});
     if (status == TextStatus::kApplied && editing) {
         base_ = *owner_.textRecord(id);
@@ -825,6 +839,17 @@ runtime::TextReceipt TextEditSession::intent(const TextIntent& request) {
         paragraphStyle_ = {existing && shapeLabelTarget(*existing) ? ParagraphAlignment::kCenter
                                                                    : ParagraphAlignment::kLeft, 1, 0, 0};
         style_ = {font->resource_id, 16, 400, false, false, {0, 0, 0, 1}};
+        if (request.kind == TextIntentKind::kCreate ||
+            (existing && shapeLabelTarget(*existing) && !std::get<ShapeContent>(existing->content).label)) {
+            TextFormatPatch patch;
+            patch.font = defaults_.font;
+            patch.color = defaults_.color;
+            if (!validFormat(patch, manifest)) {
+                end();
+                return outcome(TextStatus::kRejected, request.requestId);
+            }
+            applyFormat(style_, patch);
+        }
         if (existing) {
             const auto& content = *richContent(*existing);
             if (!project(content, state_.projection)) {
@@ -879,7 +904,7 @@ runtime::TextReceipt TextEditSession::intent(const TextIntent& request) {
             return outcome(TextStatus::kBusy, request.requestId);
         if (!validRichTextLayoutState(2, RichTextContent{{}, RichTextLayout{request.width}}))
             return outcome(TextStatus::kRejected, request.requestId);
-        if (!base_ || (shapeLabelTarget(*base_) && base_->kind_version != 3U)) {
+        if (!base_ || (shapeLabelTarget(*base_) && !std::get<ShapeContent>(base_->content).label)) {
             if (state_.token.projection == std::numeric_limits<std::uint64_t>::max())
                 return outcome(TextStatus::kRejected, request.requestId);
             state_.width = request.width;
@@ -1084,7 +1109,7 @@ std::optional<semantic::ObjectRecord> TextEditSession::presentation() {
     if(auto* table=std::get_if<TableContent>(&object.content)){
         const auto i=tableCellIndex(*table,targetRow_,targetColumn_);if(!i)return {};table->cells[*i].text=std::move(content);
     }else if (shapeLabelTarget(object)) {
-        object.kind_version = 3U;
+        if (object.kind_version != 4U) object.kind_version = 3U;
         std::get<semantic::ShapeContent>(object.content).label = std::move(content);
     } else
         object.content=std::move(content);

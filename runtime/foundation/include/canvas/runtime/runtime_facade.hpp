@@ -76,6 +76,8 @@ class RuntimeFacade {
   [[nodiscard]] virtual TextReceipt submitTextIntent(const TextIntent&) { return {}; }
   [[nodiscard]] virtual TextReceipt submitTextInput(const TextInputEvent&) { return {}; }
   [[nodiscard]] virtual TextEditorSnapshot readTextEditor() const { return {}; }
+  [[nodiscard]] virtual TextCreationDefaults readTextCreationDefaults() const { return {}; }
+  [[nodiscard]] virtual TextStatus setTextCreationDefaults(const TextCreationDefaults&) { return TextStatus::kUnsupported; }
   [[nodiscard]] virtual FontCatalogSnapshot readFontCatalog() const { return {}; }
   [[nodiscard]] virtual std::optional<FontCatalogEntry> readFontResourceStatus(
       foundation::ObjectId) const { return std::nullopt; }

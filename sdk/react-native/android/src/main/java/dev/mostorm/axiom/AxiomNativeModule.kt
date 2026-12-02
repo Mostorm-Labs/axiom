@@ -25,19 +25,37 @@ class AxiomNativeModule(context: ReactApplicationContext) : NativeAxiomSpec(cont
       val bytes=data(snapshot)
       // Assets are copied from the matching SDK release; never a network URL.
       val root=java.io.File(reactApplicationContext.filesDir,"axiom-sdk-1.0.0.0")
-      if (!java.io.File(root,"fonts/catalog.json").isFile) {
+      val catalog=java.io.File(root,"fonts/catalog.json")
+      val packagedCatalog=reactApplicationContext.assets.open("fonts/catalog.json").use { it.readBytes() }
+      if (!catalog.isFile || !catalog.readBytes().contentEquals(packagedCatalog)) {
+        fun writeAsset(destination: java.io.File, write: (java.io.OutputStream) -> Unit) {
+          destination.parentFile?.mkdirs()
+          val file=android.util.AtomicFile(destination)
+          val output=file.startWrite()
+          try {
+            write(output)
+            file.finishWrite(output)
+          } catch (error: Exception) {
+            file.failWrite(output)
+            throw error
+          }
+        }
         fun copyAssets(relative: String, destination: java.io.File) {
+          if (relative == "fonts/catalog.json") return
           val children=reactApplicationContext.assets.list(relative) ?: emptyArray()
           if(children.isNotEmpty()) {
             require(destination.isDirectory || destination.mkdirs())
             for(child in children)copyAssets(if(relative.isEmpty())child else "$relative/$child",java.io.File(destination,child))
           } else {
-            destination.parentFile?.mkdirs()
-            reactApplicationContext.assets.open(relative).use { input -> destination.outputStream().use { input.copyTo(it) } }
+            writeAsset(destination) { output ->
+              reactApplicationContext.assets.open(relative).use { input -> input.copyTo(output) }
+            }
           }
         }
         copyAssets("axiom-font.otf",java.io.File(root,"axiom-font.otf"))
         copyAssets("fonts",java.io.File(root,"fonts"))
+        // Publish the cache identity only after all referenced files are present.
+        writeAsset(catalog) { it.write(packagedCatalog) }
       }
       require(initialize(root.absolutePath)==0) { "Native initialization failed" }
       create(options,bytes)
