@@ -998,9 +998,13 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     // Exposure work has a larger cooperative slice so a dense edge can
     // produce usable coverage. Source queries, GPU queues and publication
     // still obey their own caps.
-    const bool zoomExposure = currentComposition && navigationCache_ &&
-        navigationCache_->sameTarget(&provider,current) && camera.scale < navigationCache_->transform.a;
-    if (prepareOnly || zoomExposure)
+    const auto translated = [&](const auto& old) {
+        return old.a == camera.scale &&
+               (old.tx != camera.translationX || old.ty != camera.translationY);
+    };
+    const bool exposingEdges = currentComposition && navigationCache_ && navigationCache_->sameTarget(&provider, current) &&
+        (camera.scale < navigationCache_->transform.a || translated(navigationCache_->transform));
+    if (prepareOnly || exposingEdges)
         options.navigationMicroseconds = std::max<std::uint64_t>(8000, options.navigationMicroseconds);
     if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();
     eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(options).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(options).exact:internal::maskResidencyPolicy(options).drawing);eraseQueries_->setRetentionPool(sourceRetention_);
@@ -1081,6 +1085,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         retained.bounds = covered;
         retained.regions={cache->valid.areas.data(),cache->valid.count};
         navigationTiles_->work.retainedValidRegions+=cache->valid.count;
+        retained.translated = translated(old);
         retained.density=old.a*std::min(current.metrics.physicalWidth/current.metrics.logicalWidth,
             current.metrics.physicalHeight/current.metrics.logicalHeight);
         if(cache->valid.full(covered))retained.extend=[&,cache,covered]{

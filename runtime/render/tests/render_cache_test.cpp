@@ -397,6 +397,74 @@ void checkAppendedStrokeNavigation() {
     }
 }
 
+void checkMovingPanOverMaskedInk() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "dense pan target");
+    std::vector<ReferenceTraversalEntry> entries;
+    const auto config = *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+    for (unsigned i = 0; i < 8; ++i) {
+        semantic::ObjectRecord object;
+        object.id = ObjectId::fromUint64(86000 + i);
+        object.kind = semantic::ObjectKind::kVectorStroke;
+        object.kind_version = 3;
+        semantic::CompactStrokeContent content;
+        content.stroke.config = config;
+        content.stroke.config.size = 20;
+        content.stroke.seed = i + 1;
+        for (unsigned j = 0; j < 96; ++j) {
+            content.stroke.knots.push_back({224. + j * 2., 60. + i, 32768});
+        }
+        object.content = content;
+        semantic::SweptCircleMask mask;
+        mask.segments.push_back({{{272, 40}, 8}, {{272, 88}, 8}, {272, 56}, {272, 72}});
+        object.erase_masks = {{ObjectId::fromUint64(86100 + i), std::move(mask)}};
+        const auto projected = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{1});
+        entries.push_back({projected.records.front(), true, CompactStrokeReferenceCommand{content}});
+    }
+    const auto initial = plan(860, entries, target.generation());
+    SkiaRenderer renderer;
+    RenderCacheOptions options;
+    // Use work counts rather than host speed to limit progress on each camera update.
+    options.navigationMaxSteps = 8;
+    options.navigationMicroseconds = 1'000'000;
+    renderer.setRenderCacheOptions(options);
+    require(renderer.renderFrame(target, initial).code == BackendSubmissionCode::kAccepted,
+            "dense pan initial frame");
+    const NavigationSourceQuery query = [&](const auto& region, auto& out, auto& diagnostics) {
+        for (const auto& entry : entries)
+            if (region.intersects(entry.record.worldBounds)) out.push_back(entry);
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = initial.frame.sceneGeneration.value();
+        diagnostics.sceneRevision = initial.frame.sceneReadToken.value();
+        return true;
+    };
+    unsigned showingInkAndGap = 0;
+    for (unsigned move = 1; move <= 16; ++move) {
+        const int dx = int(move * 4);
+        const auto& base = initial.frame;
+        const FrameState frame{base.viewId, {{128.F + dx, 64.F}, 1, 0, CameraGeneration{1 + move}},
+            {float(dx), 0, float(dx + 256), 128}, base.metrics, base.sceneGeneration,
+            base.sceneReadToken, base.surfaceGeneration, base.metricsGeneration, FrameId{860 + move},
+            {0, 0, 256, 128}};
+        ReferenceDrawList list{frame};
+        list.worldToView = {1, 0, 0, 1, -double(dx), 0};
+        list.viewportClip = frame.viewportClip;
+        list.entries = entries;
+        const FramePlan panned{frame, std::move(list)};
+        const auto result = navigate(renderer, target, {1, -float(dx), 0}, panned.frame, query,
+                                     false, nullptr, NavigationBackgroundQuery{}, &panned);
+        require(result.code == BackendSubmissionCode::kAccepted, "dense pan navigation rejected");
+        if (!renderer.navigationWork().presented || dx < 32) continue;
+        require(renderer.navigationWork().coverageComplete, "dense pan presented an incomplete viewport");
+        const auto rgba = pixels(target);
+        const auto red = [&](int worldX) { return rgba[((64 * 256) + worldX - dx) * 4]; };
+        require(red(272) > 240 && red(286) < 80,
+                "dense pan feedback lost the erased gap or exposed ink at the wrong camera");
+        ++showingInkAndGap;
+    }
+    require(showingInkAndGap >= 2, "moving dense frontier did not produce intermediate camera frames");
+}
+
 void checkIdleQueryDoesNotBlockFrontier() {
     RasterSkiaSurfaceProvider target;
     require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "frontier target");
@@ -2486,6 +2554,10 @@ int main(int argc,char** argv) {
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {
             checkAppendedStrokeNavigation();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--moving-pan-masked-ink") {
+            checkMovingPanOverMaskedInk();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--idle-navigation-query") {

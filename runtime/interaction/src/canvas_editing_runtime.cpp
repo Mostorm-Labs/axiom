@@ -5902,18 +5902,13 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     if ((selectedTransform || !editingMultiInitial_.empty()) && entry.record.kind == semantic::ObjectKind::kConnector) {
       // Recompute attached routes against the transient target transform so a
       // connector follows a Sticky/Shape during the same drag frame.
-      auto objects = semanticObjects_.allObjects();
-      for (auto& object : objects)
-        if (selectedTransform && object.id == selection_.primary()) object.transform = *selectedTransform;
-      const auto* connector = semanticObjects_.find(entry.record.objectId);
-      if (connector != nullptr) {
-        if (const auto route = std::optional(previewConnectorGeometry(*connector))) {
-          entry.record.derivedGeometry = *route;
-          const auto bounds = scene::computeBounds(*connector, nullptr, &*route);
-          entry.record.geometryBounds = bounds.geometry;
-          entry.record.visualBounds = bounds.visual;
-          entry.record.worldBounds = bounds.world;
-        }
+      if (const auto* connector = semanticObjects_.find(entry.record.objectId)) {
+        const auto route = previewConnectorGeometry(*connector);
+        entry.record.derivedGeometry = route;
+        const auto bounds = scene::computeBounds(*connector, nullptr, &route);
+        entry.record.geometryBounds = bounds.geometry;
+        entry.record.visualBounds = bounds.visual;
+        entry.record.worldBounds = bounds.world;
       }
     }
     if (transform || selected) {

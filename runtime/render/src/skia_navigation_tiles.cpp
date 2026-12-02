@@ -812,8 +812,12 @@ NM_INVOCATION(navigationMasks);
             }
             const auto cell=grid_.bounds(*next);
             const auto density=std::ldexp(1.,next->scale);
-            const auto paint=opaqueBackground&&next->region&&!work.coverageComplete
-                ?frontierBounds(cell,missing,density):cell;
+            // A moving pan exposes successively wider strips of the same regional cell.
+            // Keep the query and paint bounds stable so subsequent inputs can finish
+            // its source and erase-history preparation and reuse the completed pixels.
+            const bool localizeExposure = opaqueBackground && next->region && !work.coverageComplete &&
+                                          !(retained && retained->translated);
+            const auto paint = localizeExposure ? frontierBounds(cell, missing, density) : cell;
             auto queryBounds=paint;
             if(const auto old=tiles_.find(*next);old!=tiles_.end()&&old->second.checkedScene==scene){
                 for(std::size_t i=0;i<old->second.valid.count;++i)
@@ -904,7 +908,11 @@ NM_INVOCATION(navigationMasks);
             const bool zoomExposure=retained&&retained->draw&&
                 (retained->bounds.right-retained->bounds.left!=visible.right-visible.left||
                  retained->bounds.bottom-retained->bounds.top!=visible.bottom-visible.top);
-            if(zoomExposure){
+            if (next->region) {
+                // Only the sampled and repainted region can become valid.
+                demand = paint;
+                job->paint.reset(paint);
+            } else if(zoomExposure){
             // Prepare all actual holes in this cell in one source pass. A
             // rectangle around their union is only a lifecycle/culling hint;
             // its unknown inner corners never become valid or visible pixels.
@@ -996,11 +1004,6 @@ NM_INVOCATION(navigationMasks);
                 }
             }
                 job->paint.reset(demand);
-            }
-            if(next->region){
-                // Keep the fixed sampling grid but only publish the area
-                // included in the source query and painted this opportunity.
-                demand=paint;job->paint.reset(paint);
             }
             if(reusable){(void)old->second.lease.markGpuUse();job->valid=old->second.valid;}
             bool admitted=true;

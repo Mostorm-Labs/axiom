@@ -1,5 +1,6 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
+#include "canvas/semantic/connector_validation.hpp"
 #include <algorithm>
 namespace canvas::interaction {
 struct CanvasEditingRuntime::ConnectorPreviewRouting {
@@ -8,8 +9,14 @@ struct CanvasEditingRuntime::ConnectorPreviewRouting {
     std::optional<semantic::Transform2D> transform;
     std::vector<std::pair<semantic::ObjectId, semantic::Transform2D>> transforms;
     std::optional<semantic::ObjectRecord> creation, sibling;
-    std::vector<semantic::ObjectRecord> source;
-    std::vector<semantic::ObjectRecord> queue;
+    std::vector<semantic::ObjectRecord> projected;
+    const std::vector<semantic::ObjectRecord>* source = nullptr;
+    scene::ConnectorRouteJob::Overrides overrides;
+    const semantic::ObjectRecord& resolve(const semantic::ObjectRecord& record) const {
+        const auto it = overrides.find(record.id);
+        return it == overrides.end() ? record : it->second;
+    }
+    std::vector<const semantic::ObjectRecord*> queue;
     std::size_t cursor=0;
     std::unique_ptr<scene::ConnectorRouteJob> job;
     std::unordered_map<semantic::ObjectId,scene::ConnectorGeometry,foundation::ObjectIdHash> results;
@@ -45,34 +52,62 @@ scene::ConnectorGeometry CanvasEditingRuntime::previewConnectorGeometry(const se
         auto next=std::make_shared<ConnectorPreviewRouting>();next->generation=semanticGeneration_.current().value();
         next->appearanceRevision=appearanceRevision;
         next->selected=selection_.primary();next->transform=current;next->transforms=transforms;next->creation=creation;next->sibling=sibling;
-        next->source=semanticObjects_.allObjects();
-        for(auto& object:next->source) {
-            const auto found=std::find_if(transforms.begin(),transforms.end(),[&](const auto& item){return item.first==object.id;});
-            if(found==transforms.end())continue;
-            semantic::Transform2D inverseParent{};
-            if(object.placement.parent_id) {
-                const auto* parent=sceneCoordinator_->runtimeScene().find(*object.placement.parent_id);
-                if(!parent||!scene::inverseTransform(parent->transform,inverseParent))continue;
+        // Moving independent roots does not change hierarchy or obstacle order. Borrow the
+        // committed world projection for this generation; only moved routing inputs differ.
+        // Group/hierarchy moves use the same full projection as creation/appearance previews.
+        const auto movedRoot = [&](semantic::ObjectId id) {
+            return std::find_if(transforms.begin(), transforms.end(), [&](const auto& t) { return t.first == id; });
+        };
+        const bool independentDrag = !creation && !appearanceSession_ && !transforms.empty() &&
+            connectorRoutingGeneration_ == next->generation &&
+            std::none_of(connectorRoutingSource_.begin(), connectorRoutingSource_.end(), [&](const auto& object) {
+                return object.placement.parent_id &&
+                    (movedRoot(object.id) != transforms.end() || movedRoot(*object.placement.parent_id) != transforms.end());
+            });
+        if (independentDrag) {
+            next->source = &connectorRoutingSource_;
+            for (const auto& [id, pose] : transforms) {
+                const auto* original = semanticObjects_.find(id);
+                if (original && (original->kind == semantic::ObjectKind::kConnector ||
+                                 semantic::isConnectableObjectKind(original->kind, original->kind_version))) {
+                    auto& moved = next->overrides.emplace(id, *original).first->second;
+                    moved.transform = pose;
+                }
             }
-            object.transform=scene::composeTransform(inverseParent,found->second);
+        } else {
+            next->projected=semanticObjects_.allObjects();
+            for(auto& object:next->projected) {
+                const auto found=std::find_if(transforms.begin(),transforms.end(),[&](const auto& item){return item.first==object.id;});
+                if(found==transforms.end())continue;
+                semantic::Transform2D inverseParent{};
+                if(object.placement.parent_id) {
+                    const auto* parent=sceneCoordinator_->runtimeScene().find(*object.placement.parent_id);
+                    if(!parent||!scene::inverseTransform(parent->transform,inverseParent))continue;
+                }
+                object.transform=scene::composeTransform(inverseParent,found->second);
+            }
+            if(appearanceSession_)for(auto& object:next->projected)
+                for(const auto& preview:appearanceSession_->after)if(object.id==preview.id)object.properties=preview.properties;
+            if(sibling)next->projected.push_back(*sibling);
+            next->projected=scene::projectWorldObjects(next->projected);
+            next->source = &next->projected;
         }
-        if(appearanceSession_)for(auto& object:next->source)
-            for(const auto& preview:appearanceSession_->after)if(object.id==preview.id)object.properties=preview.properties;
-        if(sibling)next->source.push_back(*sibling);
-        next->source=scene::projectWorldObjects(next->source);
-        if(creation)next->queue.push_back(*creation);
-        else for(const auto& object:next->source) {
+        if(creation)next->queue.push_back(&*next->creation);
+        else for(const auto& object:*next->source) {
             if(const auto* c=std::get_if<semantic::ConnectorContent>(&object.content);
-               c&&c->routing==semantic::ConnectorRouting::kOrthogonal)next->queue.push_back(object);
+               c&&c->routing==semantic::ConnectorRouting::kOrthogonal)next->queue.push_back(&next->resolve(object));
         }
         if(connectorPreviewRouting_&&connectorPreviewRouting_->job)connectorPreviewRouting_->job->cancel();
         connectorPreviewRouting_=std::move(next);
     }
     const auto found=connectorPreviewRouting_->results.find(record.id);
     if(found!=connectorPreviewRouting_->results.end())return found->second;
-    auto connector=creation && creation->id==record.id?*creation:record;
-    for(const auto& world:connectorPreviewRouting_->source)if(world.id==record.id){connector=world;break;}
-    auto route=scene::connectorDisplayRoute(connector,*scene::connectorGeometry(connector,connectorPreviewRouting_->source,true));
+    const auto& preview = *connectorPreviewRouting_;
+    const auto* connector = creation && creation->id == record.id ? &*creation : &record;
+    for (const auto& world : *preview.source)
+        if (world.id == record.id) { connector = &preview.resolve(world); break; }
+    scene::ConnectorRouteJob job(*connector, *preview.source, preview.overrides.empty() ? nullptr : &preview.overrides);
+    auto route = scene::connectorDisplayRoute(*connector, job.geometry(true));
     if(route.status!=runtime::ConnectorRouteStatus::kPending)
         connectorPreviewRouting_->results.emplace(record.id,route);
     return route;
@@ -83,9 +118,10 @@ unsigned CanvasEditingRuntime::serviceConnectorPreviewRouting(unsigned quanta) {
     auto& preview=*connectorPreviewRouting_;
     unsigned used=0;
     while(used<quanta&&preview.cursor<preview.queue.size()) {
-        const auto& object=preview.queue[preview.cursor];
+        const auto& object=*preview.queue[preview.cursor];
         if(preview.results.contains(object.id)) {++preview.cursor;continue;}
-        if(!preview.job)preview.job=std::make_unique<scene::ConnectorRouteJob>(object,preview.source);
+        if(!preview.job)preview.job=std::make_unique<scene::ConnectorRouteJob>(object, *preview.source,
+            preview.overrides.empty() ? nullptr : &preview.overrides);
         ++used;
         if(preview.job->advance()==runtime::ConnectorRouteStatus::kPending)continue;
         preview.results[object.id]=scene::connectorDisplayRoute(object,preview.job->result());preview.job.reset();++preview.cursor;
@@ -94,12 +130,12 @@ unsigned CanvasEditingRuntime::serviceConnectorPreviewRouting(unsigned quanta) {
     return used;
 }
 void CanvasEditingRuntime::cancelConnectorRouting() noexcept {
+    if(connectorPreviewRouting_&&connectorPreviewRouting_->job)connectorPreviewRouting_->job->cancel();
+    connectorPreviewRouting_.reset();
     if(connectorRoutingJob_) connectorRoutingJob_->cancel();
     connectorRoutingJob_.reset();connectorRoutingSource_.clear();connectorRoutingQueue_.clear();
     connectorRoutingCursor_=0;connectorRoutingPending_=false;
     connectorRoutingGeneration_=std::numeric_limits<std::uint64_t>::max();
-    if(connectorPreviewRouting_&&connectorPreviewRouting_->job)connectorPreviewRouting_->job->cancel();
-    connectorPreviewRouting_.reset();
 }
 bool CanvasEditingRuntime::serviceConnectorRouting() noexcept {
     if(closed_||std::this_thread::get_id()!=ownerThread_||publicationCallbackActive_)return false;

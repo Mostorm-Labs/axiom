@@ -15,15 +15,7 @@ std::optional<ConnectorGeometry> connectorGeometry(const semantic::ObjectRecord&
     const std::vector<semantic::ObjectRecord>& obstacles, bool defer) noexcept {
  if (!std::holds_alternative<semantic::ConnectorContent>(record.content)) return std::nullopt;
  ConnectorRouteJob job(record, obstacles);
- if (defer && std::get<semantic::ConnectorContent>(record.content).routing == semantic::ConnectorRouting::kOrthogonal) {
-     (void)job.advance();
-     auto partial=job.result();
-     if(partial.status==runtime::ConnectorRouteStatus::kPending&&partial.route.empty())
-         partial.route={partial.start,partial.end};
-     return partial;
- }
- while (job.advance() == runtime::ConnectorRouteStatus::kPending) {}
- return job.result();
+ return job.geometry(defer);
 }
 std::optional<ConnectorGeometry> connectorGeometry(const semantic::ConnectorContent& content,
                                                    const semantic::PropertyBag& properties) noexcept {
