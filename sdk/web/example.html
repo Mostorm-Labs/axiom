@@ -5,35 +5,55 @@
 <title>Axiom SDK Demo</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; height: 100dvh; overflow: hidden; font: 13px system-ui, sans-serif; color: #243246; background: #f5f7fa; }
+  body { margin: 0; height: 100dvh; overflow: hidden; font: 13px system-ui, sans-serif; color: var(--demo-ink, #232433); background: var(--demo-workspace, #f9fafc); }
   button, select, input { font: inherit; }
-  button, select, input[type=number] { min-height: 32px; border: 1px solid #d7dee8; border-radius: 6px; color: inherit; background: white; }
+  button, select, input[type=number] { min-height: 32px; border: 1px solid var(--demo-edge); border-radius: 8px; color: inherit; background: var(--demo-control); }
   button { padding: 5px 11px; white-space: nowrap; cursor: pointer; }
-  button:hover:not(:disabled) { background: #f0f5fc; border-color: #a8bfdc; }
-  button[aria-pressed=true] { color: #174c99; background: #e7f0ff; border-color: #8bb1eb; }
-  button:disabled { opacity: .4; cursor: default; }
-  :focus-visible { outline: 2px solid #3978cf; outline-offset: 2px; }
+  button:hover:not(:disabled) { background: var(--demo-control); border-color: var(--demo-tint-edge); }
+  button[aria-pressed=true] { color: var(--demo-tint-ink); background: var(--demo-tint); border-color: var(--demo-tint-edge); }
+  button:disabled { color: var(--demo-disabled); cursor: default; }
+  :focus-visible { outline: 2px solid var(--demo-selection); outline-offset: 2px; }
   [hidden] { display: none !important; }
   .group { display: flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; }
-  .chrome-bar, .dock-panel { border: 1px solid #d7dee8; border-radius: 12px; background: #fff; box-shadow: 0 5px 24px #172c4c1a; }
+  .chrome-bar, .dock-panel { border: 1px solid var(--demo-edge); border-radius: 12px; background: var(--demo-surface); box-shadow: 0 5px 24px var(--demo-shade); }
   #tools, #board-chrome { position: fixed; z-index: 6; inset-inline: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; pointer-events: none; }
   #tools { top: 12px; grid-template-areas: "identity tools share"; align-items: start; }
   #board-chrome { bottom: 12px; grid-template-areas: "view brush ."; align-items: end; }
   .chrome-bar { pointer-events: auto; display: flex; gap: 4px; padding: 4px; height: fit-content; min-width: 0; }
-  .chrome-bar button { flex: none; padding: 4px 8px; border-color: transparent; }
-  .chrome-bar button:is([aria-pressed=true], [aria-expanded=true]) { background: #e7f0ff; color: #174c99; }
-  .chrome-bar .chrome-icon { display: grid; place-items: center; width: 32px; padding: 0; }
-  .chrome-icon svg { display: block; width: 18px; height: 18px; }
+  .chrome-bar button { flex: none; padding: 4px 8px; border-color: transparent; background: transparent; }
+  .chrome-bar button:hover:not(:disabled) { background: var(--demo-control); }
+  .chrome-bar button:is([aria-pressed=true], [aria-expanded=true]) { background: var(--demo-tint); color: var(--demo-tint-ink); }
+  .chrome-icon { display: inline-flex; align-items: center; justify-content: center; gap: 3px; color: var(--demo-icon); }
+  .chrome-bar .chrome-icon { width: 38px; height: 38px; padding: 0; }
+  .chrome-icon svg { display: block; flex: none; width: 19px; height: 19px; }
+  .chrome-icon .chrome-chevron { width: 10px; height: 10px; }
+  .chrome-divider { flex: none; width: 1px; height: 24px; align-self: center; background: var(--demo-rule); pointer-events: none; }
   #identity { grid-area: identity; justify-self: start; max-width: 100%; }
   #board-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-  #drawing-tools { grid-area: tools; justify-self: center; max-width: 100%; }
+  #drawing-tools { grid-area: tools; justify-self: center; max-width: 100%; padding: 5px; gap: 2px; }
+  #drawing-tools .chrome-icon { width: 44px; height: 44px; border-radius: 9px; }
+  #drawing-tools .chrome-icon:has(.chrome-chevron) { width: 49px; }
+  #drawing-tools .chrome-icon svg:not(.chrome-chevron) { width: 21px; height: 21px; }
+  #drawing-tools button[aria-pressed=true] { background: var(--demo-active); color: var(--demo-inverse); }
   #share-tools { grid-area: share; justify-self: end; display: flex; align-items: start; gap: 6px; }
   #board-view { grid-area: view; justify-self: start; max-width: 100%; }
   #navigation-tools, #drawing-tools, #ink-options { overflow-x: auto; scrollbar-width: thin; }
+  #navigation-tools { align-items: center; gap: 3px; }
   #view-tools { gap: 1px; }
   #zoom-level { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
-  #brush-tools { grid-area: brush; justify-self: center; max-width: 100%; }
-  #ink-options { flex: 0 1 auto; min-width: 0; gap: 3px; }
+  #brush-tools { grid-area: brush; justify-self: center; align-items: center; max-width: 100%; padding: 5px 7px; gap: 6px; }
+  #ink-options { flex: 0 1 auto; min-width: 0; gap: 2px; }
+  #brush-tools .brush-option { position: relative; display: grid; place-items: center; width: 34px; height: 60px; padding: 0; border-radius: 9px; }
+  #brush-tools .brush-option[aria-pressed=true] { background: var(--demo-tint); border-color: var(--demo-tint-edge); }
+  #brush-tools .brush-option[aria-pressed=true]::after { content: ''; position: absolute; bottom: 5px; width: 15px; height: 2px; border-radius: 2px; background: var(--brush-indicator, var(--demo-selection)); }
+  .brush-glyph { display: grid; justify-items: center; align-content: center; height: 44px; margin-bottom: 4px; }
+  .brush-glyph::before { content: ''; width: 7px; height: 8px; background: var(--brush-accent); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  .brush-glyph::after { content: ''; width: var(--brush-width); height: 29px; border-radius: 3px 3px 5px 5px; border: 1px solid var(--demo-edge); background: linear-gradient(90deg, var(--brush-accent) 35%, var(--demo-surface) 36% 48%, var(--demo-control) 49%); }
+  #brush-settings-toggle .brush-color-dot { position: absolute; width: 7px; height: 7px; bottom: 6px; right: 6px; border-radius: 50%; background: var(--paint); border: 1px solid var(--demo-edge); }
+  #brush-settings-toggle { position: relative; }
+  .brush-settings { width: min(264px, calc(100vw - 16px)); }
+  .brush-settings > label { display: flex; justify-content: space-between; margin-block: 3px; }
+  .brush-settings .group { margin-top: 8px; }
   body[data-compact-chrome=true] #tools { grid-template-areas: "identity share" "tools tools"; grid-template-columns: minmax(0, 1fr) auto; }
   body[data-compact-chrome=true] #board-chrome { grid-template-areas: "brush" "view"; grid-template-columns: minmax(0, 1fr); }
   body[data-compact-chrome=true] #status { display: none; }
@@ -45,74 +65,76 @@
   #page-panel .group { margin-bottom: 8px; }
   #page-list { display: grid; gap: 5px; }
   #page-list button { text-align: left; overflow: hidden; text-overflow: ellipsis; }
-  .empty-list { display: block; margin: 4px 0; padding: 7px 4px; color: #65758b; }
+  .empty-list { display: block; margin: 4px 0; padding: 7px 4px; color: var(--demo-muted); }
   #map-frame { position: relative; display: grid; place-items: center; max-width: calc(100vw - 46px);
-    border-radius: 8px; background: #f5f7fa; }
+    border-radius: 8px; background: var(--demo-control); }
   #map-preview { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden;
     min-height: 0; padding: 0; border: 0; border-radius: inherit; }
   #map-preview img { display: block; width: 100%; height: 100%; pointer-events: none; }
-  #map-viewport { position: absolute; border: 1px solid #2866ba; background: #5d9bee29; pointer-events: none; }
-  #board-title-input { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid #d7dee8; border-radius: 6px; color: inherit; }
+  #map-viewport { position: absolute; border: 1px solid var(--demo-selection); background: color-mix(in srgb, var(--demo-active) 18%, transparent); pointer-events: none; }
+  #board-title-input { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--demo-edge); border-radius: 8px; color: inherit; background: var(--demo-control); }
   .panel-content { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
   .dock-panel .group { flex: 0 1 auto; flex-wrap: wrap; white-space: normal; }
   .dock-panel .hint { white-space: normal; }
   #properties { position: fixed; z-index: 5; inset-inline-end: 12px; width: min(324px, calc(100vw - 48px));
     top: calc(var(--properties-top, 62px) + var(--toolbar-space, 0px));
     display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d7dee8;
-    border-radius: 12px; background: #fff; box-shadow: 0 5px 24px #172c4c26; }
+    border-radius: 12px; background: var(--demo-surface); box-shadow: 0 5px 24px var(--demo-shade); }
   .property-header { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 10px 14px; background: #f5f8fc; border-bottom: 1px solid #d7dee8; }
+    padding: 10px 14px; background: var(--demo-control); border-bottom: 1px solid var(--demo-edge); }
   .property-header h2 { margin: 0 0 3px; font-size: 15px; }
   #property-scroll { overflow: auto; overscroll-behavior: contain; padding: 0 14px 12px; }
   .property-section { padding: 12px 0 2px; scroll-margin-top: 10px; }
-  .property-section + .property-section { border-top: 1px solid #e8edf4; margin-top: 8px; }
-  .property-section h3 { margin: 0 0 5px; font-size: 13px; color: #314a6d; }
+  .property-section + .property-section { border-top: 1px solid var(--demo-rule); margin-top: 8px; }
+  .property-section h3 { margin: 0 0 5px; font-size: 13px; color: var(--demo-ink); }
   #properties .group { display: grid; gap: 4px; white-space: normal; }
   #properties label { min-height: 36px; justify-content: space-between; flex-wrap: wrap; white-space: normal; }
   #properties .hint { display: block; white-space: normal; padding-block: 8px; }
   #properties .parameter-buttons { display: flex; flex-wrap: wrap; gap: 5px; padding-block: 4px; }
-  :is(#board-tools, #insert-tools) .group + .group { border-top: 1px solid #edf0f5; padding-top: 8px; }
+  :is(#board-tools, #insert-tools) .group + .group { border-top: 1px solid var(--demo-rule); padding-top: 8px; }
   #board-tools, #insert-tools { display: grid; align-items: start; }
   #workspace { position: fixed; inset: 0; overflow: hidden; }
   #ink-parameters { flex-wrap: wrap; white-space: normal; row-gap: 10px; }
   label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  input[type=color] { width: 30px; height: 30px; padding: 2px; border: 1px solid #d7dee8; border-radius: 6px; background: white; cursor: pointer; }
+  input[type=color] { width: 30px; height: 30px; padding: 2px; border: 1px solid var(--demo-edge); border-radius: 6px; background: var(--demo-control); cursor: pointer; }
   input[type=number] { width: 68px; padding: 4px 6px; }
-  input[type=range] { width: 100px; accent-color: #3978cf; }
+  input[type=range] { width: 100px; accent-color: var(--demo-active); }
   label[data-mixed=true]::after { content: "混合"; color: #946317; font-size: 10px; }
   .mixed-value { color: #946317; font-size: 11px; }
-  input[type=checkbox] { accent-color: #3978cf; }
+  input[type=checkbox] { accent-color: var(--demo-active); }
   select { max-width: 170px; padding: 4px 8px; }
-  .hint { color: #8290a3; white-space: nowrap; }
-  #context-title { color: #52657d; font-weight: 500; white-space: nowrap; flex: none; }
-  #canvas { position: absolute; z-index: 0; inset: 0; overflow: hidden; background: white; }
+  .hint { color: var(--demo-muted); white-space: nowrap; }
+  #context-title { color: var(--demo-muted); font-weight: 500; white-space: nowrap; flex: none; }
+  #canvas { position: absolute; z-index: 0; inset: 0; overflow: hidden; background: var(--demo-workspace); }
   #shape-toolbar { position: absolute; z-index: 4; width: max-content; max-width: calc(100% - 16px); }
-  #shape-toolbar-buttons { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px; border: 1px solid #d7dee8; border-radius: 10px; background: white; box-shadow: 0 4px 16px #24324626; }
-  #shape-toolbar-buttons button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; border: 0; padding: 4px 8px; }
-  #shape-toolbar-buttons > button[aria-expanded=true] { color: #174c99; background: #e7f0ff; }
+  #shape-toolbar-buttons { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--demo-edge); border-radius: 12px; background: var(--demo-surface); box-shadow: 0 4px 16px var(--demo-shade); }
+  #shape-toolbar-buttons button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; border: 0; padding: 4px 8px; background: transparent; }
+  #shape-toolbar-buttons .chrome-icon { position: relative; width: 42px; height: 42px; padding: 0; }
+  #shape-toolbar-buttons button:hover:not(:disabled) { background: var(--demo-control); }
+  #shape-toolbar-buttons > button[aria-expanded=true] { color: var(--demo-tint-ink); background: var(--demo-tint); }
   #crop-zoom-parameters output { min-width: 4ch; font-variant-numeric: tabular-nums; }
-  .shape-swatch { width: 13px; height: 13px; border-radius: 4px; background: var(--paint); border: 1px solid #25364a40; }
-  #shape-stroke-toggle .shape-swatch { background: white; border: 2px solid var(--paint); }
-  #shape-toolbar .shape-swatch[data-none=true] { background: linear-gradient(-45deg, white 43%, #a7b5c5 45% 55%, white 57%); border: 1px solid #a7b5c5; }
-  .shape-panel { width: min(270px, calc(100vw - 16px)); padding: 10px; border: 1px solid #d7dee8; border-radius: 10px; background: white; box-shadow: 0 8px 24px #24324626; overflow: auto; }
+  .shape-swatch { position: absolute; bottom: 6px; width: 15px; height: 2px; border-radius: 2px; background: var(--paint); }
+  #shape-toolbar .shape-swatch[data-none=true] { background: transparent; border: 1px dashed var(--demo-disabled); }
+  .shape-panel { width: min(264px, calc(100vw - 16px)); padding: 10px; border: 1px solid var(--demo-edge); border-radius: 12px; background: var(--demo-surface); box-shadow: 0 8px 24px var(--demo-shade); overflow: auto; }
   .shape-panel:not(.dock-panel) { position: absolute; }
   .shape-panel > label { display: flex; justify-content: space-between; gap: 12px; min-height: 34px; }
-  .quick-label { display: block; flex-basis: 100%; color: #52657d; }
+  .quick-label { display: block; flex-basis: 100%; color: var(--demo-muted); }
   .quick-color { position: relative; width: 28px; min-height: 28px; padding: 3px; }
   .quick-color::before { content: ''; display: block; height: 20px; border-radius: 4px; border: 1px solid #25364a40; background: var(--paint); }
-  .quick-color[data-none]::before { background: linear-gradient(-45deg, white 43%, #a7b5c5 45% 55%, white 57%); }
+  .quick-color[data-none]::before { background: linear-gradient(-45deg, transparent 43%, var(--demo-muted) 45% 55%, transparent 57%); }
   .quick-opacity output { min-width: 4ch; font-variant-numeric: tabular-nums; }
   #shape-toolbar[data-sidebar-overlap=true], #shape-toolbar:has(.shape-panel:not([hidden])) { z-index: 6; }
   #shape-toolbar .group, .shape-panel .group { flex-wrap: wrap; gap: 8px; white-space: normal; }
-  .shape-panel .group + .group { border-top: 1px solid #edf0f5; margin-top: 8px; padding: 8px 0 0; }
+  .shape-panel .group + .group { border-top: 1px solid var(--demo-rule); margin-top: 8px; padding: 8px 0 0; }
   #shape-toolbar-buttons > .group, #shape-toolbar-buttons > .group + .group { padding: 0; margin: 0; border: 0; gap: 3px; }
   #object-actions {
     position: absolute; z-index: 4; bottom: calc(var(--board-chrome-height, 44px) + 20px); left: 50%; transform: translateX(-50%);
     display: flex; gap: 4px; width: max-content; max-width: calc(100% - 16px); padding: 4px;
-    overflow-x: auto; scrollbar-width: thin; border: 1px solid #d7dee8; border-radius: 10px;
-    background: white; box-shadow: 0 4px 16px #24324626;
+    overflow-x: auto; scrollbar-width: thin; border: 1px solid var(--demo-edge); border-radius: 12px;
+    background: var(--demo-surface); box-shadow: 0 4px 16px var(--demo-shade);
   }
-  #object-actions button { flex: none; padding: 4px 8px; border-color: transparent; }
+  #object-actions button { flex: none; padding: 4px 8px; border-color: transparent; background: transparent; }
+  #object-actions button:hover:not(:disabled) { background: var(--demo-control); }
   .section-title-anchor { transform-origin: 0 0; }
   .section-title-editor {
     position: absolute; left: 0; top: 0; field-sizing: content; pointer-events: auto; appearance: none;
@@ -132,26 +154,27 @@
   .anchor-resize::after { content: ""; position: absolute; right: 3px; bottom: 3px; width: 8px; height: 8px; border-right: 2px solid #3978cf; border-bottom: 2px solid #3978cf; }
   #video-toolbar, #comment-placement .placement-hint {
     display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px;
-    border: 1px solid #d7dee8; border-radius: 10px; background: white; box-shadow: 0 4px 16px #24324626;
+    border: 1px solid var(--demo-edge); border-radius: 12px; background: var(--demo-surface); box-shadow: 0 4px 16px var(--demo-shade);
   }
   #video-toolbar { position: absolute; z-index: 4; width: max-content; max-width: calc(100% - 16px); }
-  #video-toolbar button { border-color: transparent; padding: 4px 8px; min-width: 32px; }
+  #video-toolbar button { border-color: transparent; padding: 4px 8px; min-width: 32px; background: transparent; }
+  #video-toolbar button:hover:not(:disabled) { background: var(--demo-control); }
   #comment-placement { position: absolute; inset: 0; z-index: 5; cursor: crosshair; touch-action: none; }
   #comment-placement .placement-hint { position: absolute; left: 50%; transform: translateX(-50%); max-width: calc(100% - 16px); width: max-content; padding-left: 10px; }
-  #status { display: block; width: fit-content; max-width: 100%; max-height: 28px; overflow: auto; margin: 0 0 5px; padding: 3px 7px; border-radius: 6px; color: #52657d; background: #fffffff2; font-size: 11px; white-space: nowrap; }
-  #status[data-error=true] { color: #b42318; background: #fff1f0; }
-  dialog { width: min(390px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 22px; border: 1px solid #dbe2ec; border-radius: 12px; color: inherit; box-shadow: 0 12px 60px #172c4c30; }
-  dialog::backdrop { background: #15243a35; }
+  #status { display: block; width: fit-content; max-width: 100%; max-height: 28px; overflow: auto; margin: 0 0 5px; padding: 3px 7px; border-radius: 6px; color: var(--demo-muted); background: var(--demo-surface); font-size: 11px; white-space: nowrap; }
+  #status[data-error=true] { color: var(--demo-danger); background: var(--demo-danger-bg); }
+  dialog { width: min(390px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 22px; border: 1px solid var(--demo-edge); border-radius: 12px; color: var(--demo-ink); background: var(--demo-surface); box-shadow: 0 12px 60px var(--demo-shade); }
+  dialog::backdrop { background: var(--demo-shade); }
   dialog h2 { margin: 0 0 18px; font-size: 17px; }
   .settings { display: grid; gap: 16px; }
   .settings > label { justify-content: space-between; }
   .settings select { min-width: 125px; }
   .settings .hint { white-space: normal; line-height: 1.6; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
-  #video-url { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid #d7dee8; border-radius: 6px; color: inherit; }
-  .primary { color: white; background: #2866ba; border-color: #2866ba; }
-  .primary:hover:not(:disabled) { color: white; background: #1f55a0; }
-  #background-preview { display: block; height: 80px; border: 1px solid #d7dee8; border-radius: 6px; }
+  #video-url { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--demo-edge); border-radius: 8px; color: inherit; background: var(--demo-control); }
+  .primary { color: var(--demo-inverse); background: var(--demo-active); border-color: var(--demo-active); }
+  .primary:hover:not(:disabled) { color: var(--demo-inverse); background: var(--demo-active); filter: brightness(.95); }
+  #background-preview { display: block; height: 80px; border: 1px solid var(--demo-edge); border-radius: 6px; }
   .axiom-demo-board-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 100; }
 </style>
 <div id="demo-board-root">
@@ -160,6 +183,7 @@
   <nav id="drawing-tools" class="chrome-bar" aria-label="画板主工具"></nav>
   <div id="share-tools">
     <div id="parameters-entry" class="chrome-bar"></div>
+    <div id="appearance-entry" class="chrome-bar"></div>
     <div id="page-share" class="chrome-bar"></div>
   </div>
 </header>
@@ -171,6 +195,7 @@
   <nav id="brush-tools" class="chrome-bar" aria-label="画笔选项"></nav>
 </footer>
 <nav id="tool-options-row" class="dock-panel" aria-label="工具选项" hidden><div id="tool-options" class="panel-content"></div></nav>
+<aside id="brush-settings-panel" class="dock-panel brush-settings" aria-label="颜色与线宽" hidden></aside>
 <nav id="insert-tools" class="dock-panel" aria-label="插入对象" hidden></nav>
 <nav id="board-tools" class="dock-panel panel-content" aria-label="画板设置" hidden></nav>
 <aside id="map-panel" class="dock-panel" aria-label="地图" hidden>
@@ -270,11 +295,11 @@
 import {createRuntime, createAnchorLayer} from './axiom.mjs';
 import {createDemoBoardHost} from './demo-boards.mjs';
 import {
-  DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS,
+  DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
-  DEMO_BRUSH_FAMILIES, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
+  DEMO_BRUSH_FAMILIES, DEMO_BRUSH_GLYPHS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
-  DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_COLORS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
+  DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_ICONS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_COLORS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
   DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoCreationAppearance,
   demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
   demoQuickColor, demoQuickSelection, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoSelectionToolbar,
@@ -305,11 +330,11 @@ const button = (parent, label, action, id) => {
   if (action) element.onclick = () => run(action);
   parent.append(element); return element;
 };
-const iconButton = (parent, icon, label, action, id) => {
-  const control = button(parent,'',action,id);
-  control.classList.add('chrome-icon');
+const labelIconButton = (control, label) => {
   control.setAttribute('aria-label',label);
   control.title = label;
+};
+const chromeIcon = icon => {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns,'svg');
   svg.setAttribute('viewBox','0 0 24 24');
@@ -324,8 +349,21 @@ const iconButton = (parent, icon, label, action, id) => {
     line.setAttribute('points',path.map(point => point.join(',')).join(' '));
     svg.append(line);
   }
-  control.append(svg);
+  return svg;
+};
+const iconButton = (parent, icon, label, action, id) => {
+  const control = button(parent,'',action,id);
+  control.classList.add('chrome-icon');
+  labelIconButton(control,label);
+  control.append(chromeIcon(icon));
   return control;
+};
+const chromeDivider = parent => {
+  const divider = document.createElement('span');
+  divider.className = 'chrome-divider';
+  divider.setAttribute('aria-hidden','true');
+  parent.append(divider);
+  return divider;
 };
 const group = (parent, id) => {
   const element = document.createElement('div'); element.className = 'group';
@@ -369,6 +407,30 @@ const download = (bytes, mimeType, filename) => {
   link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
+
+const appearanceKey = 'axiom.demo.appearance';
+let appearance = 'light', appearanceButton;
+try { if (localStorage.getItem(appearanceKey) === 'dark') appearance = 'dark'; } catch { /* Private sessions can still switch themes. */ }
+const paintAppearance = () => {
+  const root = document.documentElement;
+  root.dataset.appearance = appearance;
+  root.style.colorScheme = appearance;
+  for (const [name,value] of Object.entries(DEMO_CHROME_THEME[appearance])) {
+    const key = name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+    root.style.setProperty(`--demo-${key}`,value);
+  }
+  if (appearanceButton) {
+    const dark = appearance === 'dark';
+    labelIconButton(appearanceButton,dark ? DEMO_BOARD_CHROME.themeLight : DEMO_BOARD_CHROME.themeDark);
+    appearanceButton.replaceChildren(chromeIcon(dark ? 'sun' : 'moon'));
+  }
+};
+paintAppearance();
+window.addEventListener('storage', event => {
+  if (event.key !== appearanceKey) return;
+  appearance = event.newValue === 'dark' ? 'dark' : 'light';
+  paintAppearance();
+});
 try {
   sdk = await createRuntime({mount: $('canvas'), permission: 'localSingleUser', onError: fail, onChange: show,
     onFrame: () => { scheduleShapeToolbar(); scheduleVideoToolbar(); }});
@@ -450,15 +512,17 @@ try {
     trigger.focus({preventScroll:true});
   });
   const toolButtons = [];
-  const addTool = (label, key, action, parent = drawing) => {
-    const element = button(parent, label, () => { closeDockPanel(); return action(); }); element.dataset.tool = key;
+  const addTool = (label, key, action, parent = drawing, icon) => {
+    const activate = () => { closeDockPanel(); return action(); };
+    const element = icon ? iconButton(parent,icon,label,activate) : button(parent,label,activate);
+    element.dataset.tool = key;
     element.setAttribute('aria-pressed', 'false'); toolButtons.push(element);
     return element;
   };
   const addNamedTool = (id, label, withOptions = false) => {
     const tool = DEMO_DRAWING_TOOLS.find(tool => tool.id === id);
     const activate = () => sdk.selectTool(tool.runtimeTool);
-    const trigger = addTool(label,`tool:${tool.toolCode}`,activate);
+    const trigger = addTool(label,`tool:${tool.toolCode}`,activate,drawing,id);
     if (withOptions) bindPanel(trigger,optionsPanel,activate);
     return trigger;
   };
@@ -471,20 +535,32 @@ try {
   let preferredShape = 'rectangle';
   const activateShape = () => selectCreationTool(preferredShape);
   const dockItems = {
-    hand: label => addNamedTool('hand',label),
+    hand: label => { const trigger = addNamedTool('hand',label); chromeDivider(drawing); return trigger; },
     select: label => addNamedTool('select',label,true),
     ink: label => addNamedTool('ink',label),
     eraser: label => {
-      const trigger = addTool(label,'tool:2',selectEraser);
+      const trigger = addTool(label,'tool:2',selectEraser,drawing,'eraser');
       trigger.id = 'eraser-tool';
       return bindPanel(trigger,optionsPanel,selectEraser);
     },
-    shape: label => bindPanel(button(drawing,label,activateShape,'shape-tool'),optionsPanel,activateShape),
+    shape: label => bindPanel(iconButton(drawing,'shape',label,activateShape,'shape-tool'),optionsPanel,activateShape),
     text: label => addNamedTool('text',label),
-    insert: label => bindPanel(button(drawing,label,null,'insert-toggle'),insertPanel),
+    sticky: label => {
+      const trigger = addTool(label,'shape:5',() => selectCreationTool('sticky'),drawing,'sticky');
+      trigger.id = 'sticky-tool';
+      return trigger;
+    },
+    insert: label => bindPanel(iconButton(drawing,'insert',label,null,'insert-toggle'),insertPanel),
   };
-  const {shape: shapeTool, insert: insertToggle} =
-    Object.fromEntries(DEMO_PRIMARY_TOOLS.map(({id, label}) => [id, dockItems[id](label)]));
+  const {shape: shapeTool, insert: insertToggle} = Object.fromEntries(DEMO_PRIMARY_TOOLS.map(({id,label,submenu}) => {
+    const trigger = dockItems[id](label);
+    if (submenu) {
+      const chevron = chromeIcon('chevron');
+      chevron.classList.add('chrome-chevron');
+      trigger.append(chevron);
+    }
+    return [id,trigger];
+  }));
   const identity = $('identity');
   const namePanel = $('board-name-panel'), nameInput = $('board-title-input');
   const boardName = button(identity,DEMO_BOARD_CHROME.title,() => {
@@ -512,6 +588,13 @@ try {
   const inkChoices = group(brushTools, 'ink-options');
   const parametersToggle = iconButton($('parameters-entry'),'parameters',DEMO_BOARD_CHROME.parameters,
     () => showProperties(properties.hidden),'parameters-toggle');
+  appearanceButton = iconButton($('appearance-entry'),'moon',DEMO_BOARD_CHROME.themeDark,null,'appearance-toggle');
+  appearanceButton.onclick = () => {
+    appearance = appearance === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(appearanceKey,appearance); } catch { /* The current view still changes. */ }
+    paintAppearance();
+  };
+  paintAppearance();
   function showProperties(open, section) {
     properties.hidden = !open;
     parametersToggle.setAttribute('aria-expanded',String(open));
@@ -643,15 +726,36 @@ try {
   },new Map()).values()];
   const brushChoices = resolveDemoBrushChoices(presets);
   const brushButtons = brushChoices.map(preset => {
-    const element = button(inkChoices, preset.label, async () => { closeDockPanel(); await sdk.selectBrush(preset.profileId, preset.revision); await sdk.selectTool('ink'); syncBrush(); });
+    const element = button(inkChoices,'',async () => {
+      closeDockPanel(); await sdk.selectBrush(preset.profileId,preset.revision); await sdk.selectTool('ink'); syncBrush();
+    });
+    element.className = 'brush-option';
+    labelIconButton(element,preset.label);
+    const glyph = document.createElement('span');
+    const {color,width} = DEMO_BRUSH_GLYPHS[preset.id];
+    glyph.className = 'brush-glyph'; glyph.setAttribute('aria-hidden','true');
+    glyph.style.setProperty('--brush-accent',color); glyph.style.setProperty('--brush-width',`${width}px`);
+    element.append(glyph);
     element.dataset.brush = preset.profileId; element.setAttribute('aria-pressed', 'false');
     return [preset, element];
   });
+  const trayEraser = iconButton(inkChoices,'eraser','切换橡皮擦',() => {closeDockPanel(); return selectEraser();},'brush-eraser');
+  trayEraser.classList.add('brush-option');
+  chromeDivider(brushTools);
+  const brushSettings = $('brush-settings-panel');
+  const brushSettingsToggle = bindPanel(iconButton(brushTools,'parameters',DEMO_BOARD_CHROME.brushSettings,null,'brush-settings-toggle'),brushSettings);
+  const brushColorDot = document.createElement('span');
+  brushColorDot.className = 'brush-color-dot'; brushSettingsToggle.append(brushColorDot);
+  const eraserSettingsToggle = bindPanel(iconButton(brushTools,'parameters',DEMO_BOARD_CHROME.eraserSettings,null,'eraser-settings-toggle'),optionsPanel);
+  const trayColor = field(brushSettings,'颜色','color','brush-settings-color');
+  const trayWidthChoices = group(brushSettings);
+  const trayWidths = DEMO_QUICK_PARAMETERS.strokeWidth.map(({id,label}) => [id,button(trayWidthChoices,label,() => updateBrush('size',id))]);
+  const trayWidth = numericField(brushSettings,DEMO_BRUSH_RANGES.size,'number','brush-settings-width');
+  trayWidth.onchange = () => commitPositiveInteger(trayWidth,size => updateBrush('size',size));
   const brushHint=document.createElement('span');brushHint.id='ink-hint';brushHint.className='hint';inkGroup.append(brushHint);
 
   const pressureMode=select(inkGroup,'压力来源','ink-pressure',DEMO_PRESSURE_SOURCES.map(source=>[String(source.id),source.label]));
   const inkColor=field(inkGroup,'笔迹颜色','color','ink-color');
-  inkColor.onchange=()=>run(async()=>{const c=sdk.readBrushConfig();if(c)await sdk.setBrushConfig({...c,color:rgba(inkColor.value,c.color[3])});});
   const diagnosticBrushControls = $('canvas').hasAttribute('data-axiom-diagnostics');
   const updateBrush = (key, value) => run(async () => {
     const config = sdk.readBrushConfig();
@@ -659,6 +763,10 @@ try {
     await sdk.setBrushConfig({...config, [key]: value});
     syncBrush();
   });
+  for (const input of [inkColor,trayColor]) input.onchange = () => {
+    const config = sdk.readBrushConfig();
+    if (config) return updateBrush('color',rgba(input.value,config.color[3]));
+  };
   const inkControls = {};
   for (const [key, range] of Object.entries(DEMO_BRUSH_RANGES)) {
     if (key.startsWith('laser') && !diagnosticBrushControls) continue;
@@ -683,6 +791,8 @@ try {
   });
   const syncBrush = () => {
     const config = sdk.readBrushConfig();
+    const state = sdk.readState();
+    const painting = !state.creationMode && state.tool === 0;
     const controls = resolveDemoBrushControls(config);
     for (const [key, {input, precise}] of Object.entries(inkControls)) {
       const available = controls.ranges.includes(key);
@@ -693,7 +803,9 @@ try {
       }
     }
     for (const [preset, element] of brushButtons) {
-      element.setAttribute('aria-pressed', String(DEMO_BRUSH_FAMILIES[preset.id] === config?.family));
+      const selected = painting && DEMO_BRUSH_FAMILIES[preset.id] === config?.family;
+      element.setAttribute('aria-pressed',String(selected));
+      if (selected) element.style.setProperty('--brush-indicator',hex(config.color));
     }
     for (const {key, input, choices} of inkOptions) {
       const available = controls.options.some(option => option.key === key);
@@ -704,9 +816,14 @@ try {
     }
     pressureMode.disabled = pressureMode.parentElement.hidden = !controls.pressure;
     inkColor.disabled = !config;
+    brushSettingsToggle.disabled = !config;
     if (config) {
       pressureMode.value = String(config.pressureSource);
       inkColor.value = hex(config.color);
+      setValue(trayColor,hex(config.color));
+      setValue(trayWidth,Number(config.size.toPrecision(8)));
+      brushColorDot.style.setProperty('--paint',hex(config.color));
+      for (const [width,element] of trayWidths) element.setAttribute('aria-pressed',String(config.size === width));
     }
     brushHint.textContent = controls.hint;
   };
@@ -1249,16 +1366,15 @@ try {
   };
   for (const row of [textDetails,selectionDefaults,eraserDefaults,routeRow,parameterActions]) row.classList.add('parameter-buttons');
   const shapeMenus = Object.fromEntries(Object.entries(DEMO_PARAMETER_SECTIONS).map(([key,label]) => {
-    const trigger = document.createElement('button');
-    trigger.type = 'button'; trigger.id = `shape-${key}-toggle`; trigger.textContent = label;
+    const trigger = iconButton(toolbarButtons,DEMO_PARAMETER_ICONS[key],label,null,`shape-${key}-toggle`);
     const panel = document.createElement('div');
     panel.id = `shape-${key}-panel`; panel.className = 'shape-panel'; panel.hidden = true;
     panel.setAttribute('role','group'); panel.setAttribute('aria-labelledby',trigger.id);
     trigger.setAttribute('aria-controls',`${panel.id} ${properties.id}`); trigger.setAttribute('aria-expanded','false');
-    toolbarButtons.append(trigger); shapeToolbar.append(panel);
+    shapeToolbar.append(panel);
     const swatch = key === 'stroke' || key === 'fill' ? document.createElement('span') : null;
     if (swatch) {
-      swatch.className = 'shape-swatch'; swatch.setAttribute('aria-hidden','true'); trigger.prepend(swatch);
+      swatch.className = 'shape-swatch'; swatch.setAttribute('aria-hidden','true'); trigger.append(swatch);
     }
     return [key,{trigger,panel,swatch}];
   }));
@@ -1465,7 +1581,12 @@ try {
     }
     shapeMenus.text.trigger.hidden = !hasText;
     quickTextEdit.hidden = editButton.hidden;
-    shapeMenus.more.trigger.textContent = kind === 'ink' && !inkPosition.hidden ? '位置' : DEMO_PARAMETER_SECTIONS.more;
+    const more = shapeMenus.more.trigger, showsPosition = kind === 'ink' && !inkPosition.hidden;
+    const moreLabel = showsPosition ? '位置' : DEMO_PARAMETER_SECTIONS.more;
+    if (more.title !== moreLabel) {
+      labelIconButton(more,moreLabel);
+      more.replaceChildren(chromeIcon(showsPosition ? 'position' : DEMO_PARAMETER_ICONS.more));
+    }
     shapeMenus.routing.trigger.hidden = kind !== 'connector' || connectorOptions.hidden;
     shapeMenus.more.trigger.hidden = cropActive;
     shapeMenus.actions.trigger.hidden = cropActive || quickActions.hidden;
@@ -1708,24 +1829,24 @@ try {
     const {camera, surface} = sdk.readState();
     return sdk.zoomAt(surface.width / 2, surface.height / 2, camera.scale * factor);
   };
+  const undo = iconButton(navigation,'undo',boardLabels.undo,() => sdk.undo(),'undo');
+  const redo = iconButton(navigation,'redo',boardLabels.redo,() => sdk.redo(),'redo');
+  chromeDivider(navigation);
   const viewGroup = group(navigation,'view-tools');
   const zoomLevel = document.createElement('span');
   zoomLevel.id = 'zoom-level';
   zoomLevel.setAttribute('aria-label','缩放比例');
   for (const {id, label, factor} of DEMO_BOARD_ZOOM) {
-    const zoom = button(viewGroup, id === 'out' ? '−' : '+', () => zoomBoard(factor), 'anchor-zoom-'+id);
-    zoom.title = label;
-    zoom.setAttribute('aria-label',label);
+    iconButton(viewGroup,id === 'out' ? 'minus' : 'insert',label,() => zoomBoard(factor),`anchor-zoom-${id}`);
     if (id === 'out') viewGroup.append(zoomLevel);
   }
-  button(viewGroup, boardLabels.fit, () => sdk.fitContent(), 'fit');
+  chromeDivider(navigation);
+  iconButton(navigation,'fit',boardLabels.fit,() => sdk.fitContent(),'fit');
   const mapPanel = $('map-panel'), pagePanel = $('page-panel'), pageList = $('page-list');
-  bindPanel(button(navigation,DEMO_BOARD_CHROME.map,null,'map-toggle'),mapPanel);
-  const undo = iconButton(navigation,'undo',boardLabels.undo,() => sdk.undo(),'undo');
-  const redo = iconButton(navigation,'redo',boardLabels.redo,() => sdk.redo(),'redo');
+  bindPanel(iconButton(navigation,'map',DEMO_BOARD_CHROME.map,null,'map-toggle'),mapPanel);
   const pageShare = $('page-share');
-  bindPanel(button(pageShare,DEMO_BOARD_CHROME.navigator,null,'page-toggle'),pagePanel);
-  button(pageShare,DEMO_BOARD_CHROME.share,null,'board-share').disabled = true;
+  bindPanel(iconButton(pageShare,'pages',DEMO_BOARD_CHROME.navigator,null,'page-toggle'),pagePanel);
+  iconButton(pageShare,'share',DEMO_BOARD_CHROME.share,null,'board-share').disabled = true;
 
   let pageTab = 'pages', pageListKey;
   const pageTabs = DEMO_PAGE_TABS.map(({id,label}) => [id,button($('page-tabs'),label,() => { pageTab = id; },`page-tab-${id}`)]);
@@ -1934,18 +2055,23 @@ try {
     for (const element of toolButtons) element.setAttribute('aria-pressed', String(element.dataset.tool === activeKey));
     const selectedShapeTool = state.creationMode && DEMO_SHAPES.find(tool => tool.shapeCode === state.shape && tool.id !== 'sticky');
     shapeTool.setAttribute('aria-pressed', String(Boolean(selectedShapeTool)));
-    insertToggle.setAttribute('aria-pressed',String(state.creationMode && !selectedShapeTool));
+    insertToggle.setAttribute('aria-pressed',String(state.creationMode && !selectedShapeTool && state.shape !== 5));
     if (selectedShapeTool) preferredShape = selectedShapeTool.id;
-    const toolName = toolButtons.find(element => element.dataset.tool === activeKey)?.textContent || '工具';
+    const activeTool = toolButtons.find(element => element.dataset.tool === activeKey);
+    const toolName = activeTool?.getAttribute('aria-label') || activeTool?.textContent || '工具';
     $('context-title').textContent = objectContext ? `${toolbarLabels[floatingKind]?.replace('工具栏','') || `已选 ${selected.count} 个对象`}${locked ? ' · 已锁定' : ''}`
       : state.creationMode || state.tool === 0 || state.tool === 4 ? `${toolName} · 新建默认` : toolName;
     const propertyScope = objectContext ? `${selected.primary}:${selected.count}` : activeKey;
     if (propertyScope !== propertyTarget) {
       propertyTarget = propertyScope;
       $('property-scroll').scrollTop = 0;
+      if (!state.creationMode && (state.tool === 0 || state.tool === 2)) syncBrush();
     }
-    inkChoices.hidden = inkGroup.hidden = state.creationMode || state.tool !== 0;
-    brushTools.hidden = inkChoices.hidden;
+    const painting = !state.creationMode && state.tool === 0, erasing = !state.creationMode && state.tool === 2;
+    inkGroup.hidden = brushSettingsToggle.hidden = !painting;
+    eraserSettingsToggle.hidden = !erasing;
+    brushTools.hidden = !painting && !erasing;
+    trayEraser.setAttribute('aria-pressed',String(erasing));
     shapeOptions.hidden = !selectedShapeTool;
     selectionGroup.hidden = state.creationMode || state.tool !== 1;
     eraserGroup.hidden = state.creationMode || state.tool !== 2;

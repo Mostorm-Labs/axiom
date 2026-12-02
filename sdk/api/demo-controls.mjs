@@ -69,17 +69,50 @@ export const DEMO_DOCK_ITEMS = choices([
   ['eraser', '橡皮擦'], ['shape', '图形'], ['text', toolLabels.text], ['insert', '插入'],
   ['board', '画板'], ['properties', '参数'],
 ]);
-export const DEMO_PRIMARY_TOOLS = Object.freeze(DEMO_DOCK_ITEMS.filter(({id}) => id !== 'board' && id !== 'properties'));
+export const DEMO_PRIMARY_TOOLS = Object.freeze([
+  ['hand',toolLabels.hand], ['select',toolLabels.select,true], ['ink',toolLabels.ink],
+  ['eraser','橡皮擦',true], ['text',toolLabels.text], ['sticky','便签'], ['shape','图形',true], ['insert','插入',true],
+].map(([id,label,submenu = false]) => Object.freeze({id,label,submenu})));
 export const DEMO_BOARD_CHROME = Object.freeze({
   create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
   parameters: '参数', navigator: '分页', map: '地图', page: '第 1 页',
+  themeLight: '切换为浅色', themeDark: '切换为深色', brushSettings: '颜色与线宽', eraserSettings: '擦除方式',
 });
+
+// NearHub object-edit and brush layouts in axiom.pen use the same chrome in both themes.
+export const DEMO_CHROME_THEME = Object.freeze({
+  light: Object.freeze({
+    workspace:'#F9FAFC', surface:'#FFFFFF', edge:'#E0E2EB', rule:'#E8E9F1', control:'#F5F5F9',
+    ink:'#232433', icon:'#353646', muted:'#676A7D', disabled:'#A6A9B8', active:'#6750E4', inverse:'#FFFFFF',
+    tint:'#EFEAFF', tintEdge:'#DCD0FA', tintInk:'#573EC0', selection:'#6C51EA', shade:'#1C234015',
+    danger:'#B23650', dangerBg:'#FCECF1',
+  }),
+  dark: Object.freeze({
+    workspace:'#17181E', surface:'#24252E', edge:'#3A3C49', rule:'#3D3F4C', control:'#2F303B',
+    ink:'#F4F3F9', icon:'#E2E2EE', muted:'#A8AABF', disabled:'#6B6E80', active:'#6A50EA', inverse:'#FFFFFF',
+    tint:'#3A3057', tintEdge:'#59487F', tintInk:'#D0C1FF', selection:'#AA95FF', shade:'#08090F52',
+    danger:'#FFA5B0', dangerBg:'#422936',
+  }),
+});
+export const DEMO_BRUSH_GLYPHS = Object.freeze({
+  round: Object.freeze({color:'#7054E9', width:9}),
+  marker: Object.freeze({color:'#55A88D', width:14}),
+  chalk: Object.freeze({color:'#A3A7BA', width:13}),
+  crayon: Object.freeze({color:'#CE7957', width:11}),
+  watercolor: Object.freeze({color:'#419ED4', width:9}),
+  laser: Object.freeze({color:'#D85E76', width:7}),
+});
+
 const undoIcon = [
   [[9, 5], [4, 10], [9, 15]],
   [[4, 10], [15, 10], [17.5, 10.6], [19.3, 12.4], [20, 15],
     [19.3, 17.6], [17.5, 19.4], [15, 20], [12, 20]],
 ];
+const ring = (x,y,radius) => Array.from({length:13}, (_,i) => {
+  const angle = i * Math.PI / 6;
+  return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius];
+});
 export const DEMO_CHROME_ICONS = Object.freeze({
   menu: [[[4, 6], [20, 6]], [[4, 12], [20, 12]], [[4, 18], [20, 18]]],
   parameters: [
@@ -89,6 +122,38 @@ export const DEMO_CHROME_ICONS = Object.freeze({
   ],
   undo: undoIcon,
   redo: undoIcon.map(path => path.map(([x, y]) => [24 - x, y])),
+  hand: [
+    [[7,13],[7,6],[8,5],[10,5],[10,11],[10,3],[12,3],[13,4],[13,11],[13,4],[15,4],[16,5],
+     [16,11],[16,6],[18,6],[19,7],[19,15],[18,19],[15,21],[10,21],[7,19],[3,14],[3,12],[5,12],[7,14]],
+  ],
+  select: [[[5,3],[20,12],[13,13],[10,20],[5,3]], [[13,13],[18,19]]],
+  ink: [[[4,20],[5,15],[16,4],[18,4],[20,6],[20,8],[9,19],[4,20]], [[14,6],[18,10]]],
+  eraser: [[[4,16],[4,13],[13,4],[16,4],[21,9],[21,12],[13,20],[8,20],[4,16]], [[8,9],[17,18]], [[13,20],[21,20]]],
+  text: [[[5,6],[5,4],[19,4],[19,6]], [[12,4],[12,20]], [[8,20],[16,20]]],
+  sticky: [[[5,3],[19,3],[21,5],[21,14],[14,21],[5,21],[3,19],[3,5],[5,3]], [[14,21],[14,14],[21,14]]],
+  shape: [[[3,4],[10,4],[10,11],[3,11],[3,4]], [[16.5,12],[21,20],[12,20],[16.5,12]], ring(16.5,6.5,3.5)],
+  insert: [[[5,12],[19,12]], [[12,5],[12,19]]],
+  minus: [[[5,12],[19,12]]],
+  chevron: [[[5,9],[12,16],[19,9]]],
+  fit: [[[4,9],[4,4],[9,4]], [[15,4],[20,4],[20,9]], [[20,15],[20,20],[15,20]], [[9,20],[4,20],[4,15]]],
+  map: [[[3,6],[9,3],[15,6],[21,3],[21,18],[15,21],[9,18],[3,21],[3,6]], [[9,3],[9,18]], [[15,6],[15,21]]],
+  pages: [[[4,4],[20,4],[20,20],[4,20],[4,4]], [[4,9],[20,9]], [[10,9],[10,20]]],
+  share: [[[12,15],[12,3]], [[8,7],[12,3],[16,7]], [[7,11],[4,11],[4,21],[20,21],[20,11],[17,11]]],
+  sun: [ring(12,12,4), ...Array.from({length:8},(_,i) => {
+    const angle = i * Math.PI / 4;
+    return [8,10].map(radius => [12 + Math.cos(angle) * radius, 12 + Math.sin(angle) * radius]);
+  })],
+  moon: [[[20,15],[18,18],[15,20],[11,21],[7,19],[4,16],[3,12],[4,8],[7,5],[10,4],
+    [9,8],[10,11],[12,14],[16,16],[20,15]]],
+  stroke: [[[5,4],[19,4],[20,5],[20,19],[19,20],[5,20],[4,19],[4,5],[5,4]]],
+  route: [[[3,18],[8,18],[10,16],[10,9],[12,7],[21,7]], [[17,3],[21,7],[17,11]]],
+  fill: [[[4,11],[11,4],[20,13],[13,20],[11,20],[4,13],[4,11]], [[8,3],[13,8]], [[5,13],[19,13]], [[20,16],[22,19],[20,21],[18,19],[20,16]]],
+  position: [[[3,12],[21,12]], [[12,3],[12,21]], [[9,6],[12,3],[15,6]], [[18,9],[21,12],[18,15]],
+    [[15,18],[12,21],[9,18]], [[6,15],[3,12],[6,9]]],
+  more: [ring(5,12,1),ring(12,12,1),ring(19,12,1)],
+});
+export const DEMO_PARAMETER_ICONS = Object.freeze({
+  stroke:'stroke', routing:'route', fill:'fill', more:'parameters', text:'text', actions:'more',
 });
 export const DEMO_MINIMAP_SIZE = Object.freeze({width: 240, height: 150});
 export const DEMO_PAGE_TABS = choices([

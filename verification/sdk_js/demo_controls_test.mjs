@@ -57,7 +57,7 @@ test('flowchart tools append shape codes and presets require the catalog font', 
 test('both hosts share the board navigation layout, title and minimap math', async () => {
   const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
     await import('../../sdk/api/demo-controls.mjs');
-  assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'shape', 'text', 'insert']);
+  assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'text', 'sticky', 'shape', 'insert']);
   assert.deepEqual(DEMO_PAGE_TABS?.map(({id}) => id), ['pages', 'comments', 'sections']);
   assert.equal(demoBoardTitle('  '), '无名称');
   assert.equal(demoBoardTitle('  Sprint board  '), 'Sprint board');

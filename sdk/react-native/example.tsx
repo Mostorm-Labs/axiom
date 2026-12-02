@@ -45,8 +45,10 @@ import {
   DEMO_BOARD_CHROME,
   DEMO_BOARD_ZOOM,
   DEMO_BRUSH_FAMILIES,
+  DEMO_BRUSH_GLYPHS,
   DEMO_BRUSH_RANGES,
   DEMO_CHROME_ICONS,
+  DEMO_CHROME_THEME,
   DEMO_COMPACT_WIDTH,
   DEMO_CONNECTOR_MARKERS,
   DEMO_CONNECTOR_ROUTES,
@@ -59,6 +61,7 @@ import {
   DEMO_INSERT_ITEMS,
   DEMO_MINIMAP_SIZE,
   DEMO_PAGE_TABS,
+  DEMO_PARAMETER_ICONS,
   DEMO_PARAMETER_SECTIONS,
   DEMO_PAPER_BACKGROUNDS,
   DEMO_PRESSURE_SOURCES,
@@ -85,8 +88,10 @@ import {
   resolveDemoBrushControls,
   resolveDemoFontChoices,
   resolveDemoSelectionToolbar,
+  type DemoAppearance,
   type DemoBrush,
   type DemoBrushRange,
+  type DemoChromeColors,
   type DemoChromeIcon,
   type DemoDockItem,
   type DemoDrawingPreset,
@@ -120,13 +125,28 @@ type Selection = Awaited<ReturnType<NativeController['readSelection']>>;
 type Table = Extract<Awaited<ReturnType<NativeController['table']['read']>>, {available: true}>;
 type ConnectorStyle = Awaited<ReturnType<NativeController['readConnectorDefaults']>>;
 type ShapeMenu = DemoParameterSection;
-type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text' | 'properties'> | 'map' | 'navigator';
+type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text' | 'properties'> | 'map' | 'navigator' | 'brush' | 'eraserTray';
 type ExportFormat = NonNullable<ImageExportOptions['format']>;
 const dockTop = 12;
-const dockHeight = ui(46);
-const footerHeight = ui(42);
+const dockHeight = ui(56);
+const navigationHeight = ui(48);
+const brushDockHeight = ui(72);
+const footerHeight = ui(50);
 const chromeGap = 8;
-const chromeIconSize = ui(18);
+
+type DemoThemeState = {mode: DemoAppearance; toggle: () => void};
+const DemoTheme = React.createContext<DemoThemeState | null>(null);
+
+function useDemoTheme(): DemoThemeState {
+  const inherited = React.useContext(DemoTheme);
+  const [mode,setMode] = useState<DemoAppearance>('light');
+  const local = React.useMemo(() => ({mode,toggle: () => setMode(current => current === 'light' ? 'dark' : 'light')}),[mode]);
+  return inherited ?? local;
+}
+
+function useDemoStyles() {
+  return demoStyles[React.useContext(DemoTheme)?.mode ?? 'light'];
+}
 
 export interface DemoComment {
   id: string;
@@ -233,10 +253,10 @@ function parseColor(value: string, alpha: number): Color {
   ];
 }
 
-const ChromeIcon = React.memo(function ChromeIcon({icon, color}: {icon: DemoChromeIcon; color: string}) {
-  const unit = chromeIconSize / 24;
-  const stroke = 2 * unit;
-  return <View pointerEvents="none" style={styles.chromeIcon}>
+const ChromeIcon = React.memo(function ChromeIcon({icon, color, size = ui(19)}: {icon: DemoChromeIcon; color: string; size?: number}) {
+  const unit = size / 24;
+  const stroke = Math.max(1,2 * unit);
+  return <View pointerEvents="none" style={{width:size,height:size}}>
     {DEMO_CHROME_ICONS[icon].map((path, pathIndex) => path.slice(1).map(([x, y], index) => {
       const [startX, startY] = path[index];
       const dx = x - startX, dy = y - startY;
@@ -252,7 +272,19 @@ const ChromeIcon = React.memo(function ChromeIcon({icon, color}: {icon: DemoChro
 
 type QuickColor = (typeof DEMO_QUICK_COLORS)[number]['id'];
 
-function DemoButton({label, accessibilityLabel = label, active, disabled, primary, truncate, icon, swatch, onPress}: {
+function BrushGlyph({brush}: {brush: DemoBrush['id']}) {
+  const styles = useDemoStyles();
+  const {color,width} = DEMO_BRUSH_GLYPHS[brush];
+  return <View pointerEvents="none" style={styles.brushGlyph}>
+    <View style={[styles.brushTip,{borderBottomColor:color}]} />
+    <View style={[styles.brushBarrel,{width:ui(width)}]}>
+      <View style={[styles.brushStripe,{backgroundColor:color}]} />
+    </View>
+  </View>;
+}
+
+function DemoButton({label, accessibilityLabel = label, active, disabled, primary, truncate, icon, swatch,
+  variant, submenu, glyph, indicator, onPress}: {
   label: string;
   accessibilityLabel?: string;
   active?: boolean;
@@ -261,10 +293,18 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
   truncate?: boolean;
   icon?: DemoChromeIcon;
   swatch?: QuickColor;
+  variant?: 'tool' | 'object' | 'brush';
+  submenu?: boolean;
+  glyph?: DemoBrush['id'];
+  indicator?: string;
   onPress?: () => void;
 }) {
+  const styles = useDemoStyles();
+  const colors = DEMO_CHROME_THEME[React.useContext(DemoTheme)?.mode ?? 'light'];
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const highlighted = primary || active && variant === 'tool';
+  const iconColor = highlighted ? colors.inverse : disabled ? colors.disabled : active ? colors.tintInk : colors.icon;
   return (
     <Pressable
       accessibilityRole="button"
@@ -279,22 +319,29 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
       style={({pressed}) => [
         styles.button,
         icon && styles.iconButton,
+        variant === 'tool' && styles.toolButton,
+        submenu && styles.toolMenuButton,
+        variant === 'object' && styles.objectButton,
+        variant === 'brush' && styles.brushButton,
         swatch && styles.quickColorButton,
         !disabled && (hovered || pressed) && styles.buttonHover,
         active && styles.buttonActive,
-        primary && styles.buttonPrimary,
+        highlighted && styles.buttonPrimary,
         truncate && styles.truncateButton,
         focused && styles.buttonFocus,
         disabled && styles.disabled,
       ]}>
-      {icon ? <ChromeIcon icon={icon} color={primary ? '#fff' : active ? '#174c99' : '#243246'} /> : swatch ? (
-        <View style={[styles.quickSwatch, {backgroundColor:swatch === 'none' ? '#fff' : swatch}]}>
+      {icon ? <ChromeIcon icon={icon} color={iconColor} size={variant === 'tool' ? ui(21) : undefined} /> : glyph ? <BrushGlyph brush={glyph} /> : swatch ? (
+        <View style={[styles.quickSwatch, {backgroundColor:swatch === 'none' ? colors.surface : swatch}]}>
           {swatch === 'none' && <View style={styles.noPaintMark} />}
         </View>
       ) : (
         <Text numberOfLines={truncate ? 1 : undefined}
-          style={[styles.text, active && styles.activeText, primary && styles.primaryText]}>{label}</Text>
+          style={[styles.text, active && styles.activeText, highlighted && styles.primaryText]}>{label}</Text>
       )}
+      {submenu && <ChromeIcon icon="chevron" color={iconColor} size={ui(10)} />}
+      {indicator !== undefined && <View pointerEvents="none" style={[styles.paintIndicator,
+        indicator === 'transparent' ? styles.noPaintIndicator : {backgroundColor:indicator}]} />}
     </Pressable>
   );
 }
@@ -302,6 +349,7 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
 const ParameterForm = React.createContext(false);
 
 function Field({label, children}: {label: string; children: ReactNode}) {
+  const styles = useDemoStyles();
   return React.useContext(ParameterForm)
     ? <View style={styles.parameterRow}><Text style={styles.text}>{label}</Text><View style={[styles.wrappingGroup,styles.parameterValue]}>{children}</View></View>
     : <View style={styles.wrappingGroup}><Text style={styles.text}>{label}</Text>{children}</View>;
@@ -328,6 +376,7 @@ function ValueInput({label, value, onCommit, numeric, color, disabled}: {
   color?: boolean;
   disabled?: boolean;
 }) {
+  const styles = useDemoStyles();
   const [draft, setDraft] = useState<{basis: string; text: string}>();
   const editing = draft?.basis === value;
   return (
@@ -356,6 +405,7 @@ function ColorField({label, value, onCommit}: {
   value: Color;
   onCommit: (value: string) => void;
 }) {
+  const styles = useDemoStyles();
   const hex = hexColor(value);
   return (
     <Field label={label}>
@@ -373,6 +423,7 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom}: {
   onChoose: (color: QuickColor) => void;
   onCustom: (color: string) => void;
 }) {
+  const styles = useDemoStyles();
   const current = demoQuickColor(color,none,mixed);
   return <View style={styles.quickPalette}>
     <Text style={styles.text}>{label}</Text>
@@ -395,6 +446,7 @@ function RangeField({range, value, onCommit, disabled, inputMax, sliderOnly, uni
   sliderOnly?: boolean;
   unit?: string;
 }) {
+  const styles = useDemoStyles();
   const [label, min, max, step] = range;
   const [draft, setDraft] = useState<number>();
   const rounded = (value: number) => Number(value.toFixed(3));
@@ -454,6 +506,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
   onCancel: () => void;
   onApply: (value: DocumentBackground) => Promise<void>;
 }) {
+  const styles = useDemoStyles();
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -518,6 +571,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
 }
 
 function DemoDialog({title, onClose, children}: {title: string; onClose: () => void; children: ReactNode}) {
+  const styles = useDemoStyles();
   const {width, height} = useWindowDimensions();
   const panel = (
     <View style={[styles.panel, styles.dialog, styles.propertyDialog, isWindows && styles.windowsDialog]}>
@@ -561,6 +615,7 @@ function TextFields({value, fonts, onFormat, cell}: {
   onFormat: (patch: FormatPatch) => void;
   cell?: boolean;
 }) {
+  const styles = useDemoStyles();
   return (
     <>
       <Text style={styles.text}>字体</Text>
@@ -590,6 +645,7 @@ function TableFields({table, controller, apply}: {
   controller: NativeController['table'];
   apply: (action: () => Promise<unknown>) => void;
 }) {
+  const styles = useDemoStyles();
   const {objectId, rowId, columnId, generation, rows, columns, grid} = table;
   const target = {objectId, rowId, columnId, generation};
   const position = {objectId, generation};
@@ -649,6 +705,7 @@ function TextEditDialog({snapshot, fonts, onFormat, onApply, onCancel}: {
   onApply: (text: string) => void;
   onCancel: () => void;
 }) {
+  const styles = useDemoStyles();
   const [draft, setDraft] = useState(() => projectionText(snapshot.projection));
   const [format, showFormat] = useState(false);
   const cell = !/^0+$/.test(snapshot.token.row);
@@ -678,6 +735,7 @@ function ExportDialog({onClose, onExport}: {
   onClose: () => void;
   onExport: (options: ImageExportOptions) => Promise<void>;
 }) {
+  const styles = useDemoStyles();
   const [format, setFormat] = useState<ExportFormat>('png');
   const [transparent, setTransparent] = useState(false);
   const [includePattern, setIncludePattern] = useState(true);
@@ -718,7 +776,7 @@ function ExportDialog({onClose, onExport}: {
   );
 }
 
-function SelectionToolbar({selection, camera, width, height, topInset, bottomInset, rightInset, menus, activeMenu,
+function SelectionToolbar({selection, camera, width, height, topInset, bottomInset, rightInset, menus, activeMenu, appearance,
   onOpen, children, quick, compact, onQuickLayout}: {
   selection: Selection;
   camera: RuntimeState['camera'];
@@ -729,19 +787,21 @@ function SelectionToolbar({selection, camera, width, height, topInset, bottomIns
   rightInset: number;
   menus: readonly ShapeMenu[];
   activeMenu?: ShapeMenu;
+  appearance?: AppearanceValues;
   onOpen: (menu: ShapeMenu) => void;
   children?: ReactNode;
   quick?: ReactNode;
   compact?: {maxQuickHeight: number};
   onQuickLayout: (height: number) => void;
 }) {
+  const styles = useDemoStyles();
   const [size, setSize] = useState<[number, number]>();
   const {scale, x, y} = camera;
   const position = !isWindows && selection.bounds && size ? positionDemoShapeToolbar(
     selection.bounds, [scale, 0, 0, scale, x, y], [8, topInset, width - 8, height - bottomInset], size,
   ) : null;
   const visible = isWindows || Boolean(position);
-  const menuWidth = Math.min(ui(265), width - 16);
+  const menuWidth = Math.min(ui(264), width - 16);
   const leftOfSidebar = width - rightInset;
   const rightEdge = (leftOfSidebar >= Math.max(menuWidth, size?.[0] ?? 0) + 16 ? leftOfSidebar : width) - 8;
   const left = position ? Math.min(position.x, rightEdge - (size?.[0] ?? 0)) : 0;
@@ -749,14 +809,21 @@ function SelectionToolbar({selection, camera, width, height, topInset, bottomIns
   const roomBelow = position && size ? height - bottomInset - position.y - size[1] - 6 : 0;
   const above = roomAbove > roomBelow;
   const sidebarOverlap = !compact && rightInset > 0 && rightEdge > leftOfSidebar;
+  const showsPosition = resolveDemoSelectionToolbar(selection) === 'ink' && selection.actions[selectionAction.transform]?.available;
+  const paint = appearance && {
+    stroke: appearance.strokeEnabled ? hexColor(appearance.stroke) : 'transparent',
+    fill: appearance.fillKind === 'none' ? 'transparent' : hexColor(appearance.fill),
+  };
   const controls = (
     <>
       {children}
-      {menus.map(menu => (
-        <DemoButton key={menu} label={menu === 'more' && resolveDemoSelectionToolbar(selection) === 'ink' && selection.actions[selectionAction.transform]?.available
-          ? '位置' : DEMO_PARAMETER_SECTIONS[menu]} active={activeMenu === menu}
-          onPress={() => onOpen(menu)} />
-      ))}
+      {menus.map(menu => {
+        const positionButton = menu === 'more' && showsPosition;
+        return <DemoButton key={menu} label={positionButton ? '位置' : DEMO_PARAMETER_SECTIONS[menu]}
+          icon={positionButton ? 'position' : DEMO_PARAMETER_ICONS[menu]} variant="object"
+          indicator={menu === 'stroke' || menu === 'fill' ? paint?.[menu] : undefined}
+          active={activeMenu === menu} onPress={() => onOpen(menu)} />;
+      })}
     </>
   );
   return (
@@ -869,6 +936,8 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
   openBoard?: OpenDemoBoard;
   onOpenDiagnostics?: (controller: NativeController, replace: ReplaceDemoBoard) => void;
 }) {
+  const chromeTheme = useDemoTheme();
+  const styles = demoStyles[chromeTheme.mode];
   const [boards, setBoards] = useState<DemoBoardSession[]>([]);
   const [current, setCurrent] = useState<DemoBoardSession>();
   const [staging, setStaging] = useState<DemoBoardSession>();
@@ -937,7 +1006,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
     setCurrent(next);
     setError('');
   };
-  return <View style={styles.root}>
+  return <View style={styles.root}><DemoTheme.Provider value={chromeTheme}>
     {[...boards, ...(staging && !boards.includes(staging) ? [staging] : [])].map(entry => {
       const visible = entry === current;
       const surfaceEnabled = entry === staging || visible && !(isWindows && staging);
@@ -957,14 +1026,19 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
       </View>;
     })}
     {!current && <Status text="正在创建会话…" error={error} />}
-  </View>;
+  </DemoTheme.Provider></View>;
 }
 
 export default function App({files}: {files?: DemoFileHost} = {}) {
+  const chromeTheme = useDemoTheme();
+  const styles = demoStyles[chromeTheme.mode];
   const Root = isIOS ? SafeAreaView : View;
   const extendsBehindStatusBar = Platform.OS === 'android' && Number(Platform.Version) >= 35;
   return <Root style={[styles.root, extendsBehindStatusBar && {paddingTop: StatusBar.currentHeight ?? 0}]}>
-    <AxiomDemoBoards files={files} />
+    <DemoTheme.Provider value={chromeTheme}>
+      <StatusBar barStyle={chromeTheme.mode === 'dark' ? 'light-content' : 'dark-content'} />
+      <AxiomDemoBoards files={files} />
+    </DemoTheme.Provider>
   </Root>;
 }
 
@@ -974,6 +1048,7 @@ function DrawingPresetDialog({create, initial, apply, onClose}: {
   apply: (preset: DemoDrawingPreset) => Promise<void>;
   onClose: () => void;
 }) {
+  const styles = useDemoStyles();
   const [sketch, setSketch] = useState(initial !== 'standard');
   const [palette, setPalette] = useState<'warm' | 'blackWhite'>(initial === 'blackWhite' ? 'blackWhite' : 'warm');
   const [busy, setBusy] = useState(false);
@@ -1018,6 +1093,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   onNameChange?: (name: string) => void;
   switchBoards?: () => BoardChoice[];
 }) {
+  const chromeTheme = useDemoTheme();
+  const styles = demoStyles[chromeTheme.mode];
   const shareImage = files.shareImage;
   const [compact, setCompact] = useState(true);
   const [dockMenu, setDockMenu] = useState<DockMenu>();
@@ -1641,13 +1718,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           ))}
         </View>
       )}
-      {dockMenu === 'eraser' && (
+      {(dockMenu === 'eraser' || dockMenu === 'eraserTray') && (
         <View style={styles.wrappingGroup}>
           {DEMO_ERASER_MODES.map(mode => (
             <DemoButton key={mode.id} label={mode.label} active={eraser === mode.id} disabled={!ready}
               onPress={() => choose(() => selectTool(mode.id as Tool))} />
           ))}
         </View>
+      )}
+      {dockMenu === 'brush' && brush && (
+        <>
+          <ColorField label="颜色" value={brush.color} onCommit={value => changeBrush(config => ({color:parseColor(value,config.color[3])}))} />
+          <QuickChoices label="线宽" options={DEMO_QUICK_PARAMETERS.strokeWidth} value={brush.size}
+            onChoose={size => changeBrush(() => ({size}))} />
+          <NumberField label="笔宽" value={brush.size} integerMax={DEMO_BRUSH_RANGES.size[2]}
+            onCommit={size => changeBrush(() => ({size}))} />
+        </>
       )}
       {dockMenu === 'shape' && (
         <View style={styles.wrappingGroup}>
@@ -1725,17 +1811,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     eraser: {active: erasing, onPress: () => toggleDock('eraser', () => selectTool(eraser))},
     shape: {active: shapeOptions, onPress: () => toggleDock('shape', () => selectShape(preferredShape))},
     text: {active: !creating && tool === tools.text.toolCode, onPress: () => choose(() => selectTool('text'))},
-    insert: {active: dockMenu === 'insert' || creating && !shapeOptions, onPress: () => toggleDock('insert')},
+    sticky: {active: creating && state.shape === 5, onPress: () => choose(() => selectShape('sticky'))},
+    insert: {active: dockMenu === 'insert' || creating && !shapeOptions && state.shape !== 5, onPress: () => toggleDock('insert')},
     board: {active: dockMenu === 'board', onPress: () => toggleDock('board')},
-  } satisfies Record<Exclude<DemoDockItem,'properties'>, {active: boolean; onPress: () => void}>;
-  const toolTop = dockTop + (compact ? dockHeight + chromeGap : 0);
+  } satisfies Record<Exclude<DemoDockItem,'properties'> | 'sticky', {active: boolean; onPress: () => void}>;
+  const showBrushDock = (ink || erasing) && brushes.length > 0;
+  const toolTop = dockTop + (compact ? navigationHeight + chromeGap : 0);
   const panelTop = toolTop + dockHeight + chromeGap;
-  const brushBottom = dockTop + (compact ? dockHeight + chromeGap : 0);
-  const actionBottom = brushBottom + dockHeight + chromeGap;
+  const brushBottom = dockTop + (compact ? navigationHeight + chromeGap : 0);
+  const actionBottom = (showBrushDock ? brushBottom + brushDockHeight : dockTop + navigationHeight) + chromeGap;
   const bottomInset = actionBottom + (footerVisible || isWindows ? footerHeight + chromeGap : 0);
-  const bottomPanel = dockMenu === 'map';
+  const bottomPanel = dockMenu === 'map' || dockMenu === 'brush' || dockMenu === 'eraserTray';
   const panelTitle = dockMenu === 'board' ? DEMO_BOARD_CHROME.menu : dockMenu === 'map' ? DEMO_BOARD_CHROME.map
-    : dockMenu === 'navigator' ? DEMO_BOARD_CHROME.navigator : dockMenu === 'select' ? '选择方式' : dockMenu && dockLabels[dockMenu];
+    : dockMenu === 'navigator' ? DEMO_BOARD_CHROME.navigator : dockMenu === 'select' ? '选择方式'
+      : dockMenu === 'brush' ? DEMO_BOARD_CHROME.brushSettings : dockMenu === 'eraserTray' ? DEMO_BOARD_CHROME.eraserSettings
+        : dockMenu && dockLabels[dockMenu];
   const saveName = (value: string) => {
     const name = value.trim();
     setBoardName(name);
@@ -1866,6 +1956,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   return (
     <View style={styles.root} onLayout={({nativeEvent: {layout}}) => setCompact(layout.width < ui(DEMO_COMPACT_WIDTH))}>
+      <DemoTheme.Provider value={chromeTheme}>
       {/* Windows keeps a fixed lane for controls alongside the native child HWND. */}
       <View style={[styles.workspace, isWindows && {marginTop: panelTop, marginBottom: actionBottom + 2 * (footerHeight + chromeGap)}]}
         testID="canvas-workspace" onTouchStart={() => {setDockMenu(undefined); setShapeMenu(undefined);}}
@@ -1876,7 +1967,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession && (
         <SelectionToolbar selection={selection} camera={state.camera} width={viewport.width} height={viewport.height}
           topInset={panelTop} bottomInset={bottomInset} rightInset={showParameters ? parameterWidth + 8 : 0}
-          menus={crop ? [] : menus} activeMenu={activeShapeMenu} onOpen={openParameterSection} quick={quickMenu}
+          menus={crop ? [] : menus} activeMenu={activeShapeMenu} appearance={style?.values} onOpen={openParameterSection} quick={quickMenu}
           compact={compactParameters} onQuickLayout={setQuickHeight}>
           {crop && (
             <>
@@ -1917,16 +2008,23 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" active={showParameters} disabled={!ready || !!crop}
             onPress={() => parametersOpen ? closeParameters() : setParametersOpen(true)} />
         </View>
+        <View style={[styles.panel, styles.chromeDock, styles.headerGroup]}>
+          <DemoButton label={chromeTheme.mode === 'dark' ? DEMO_BOARD_CHROME.themeLight : DEMO_BOARD_CHROME.themeDark}
+            icon={chromeTheme.mode === 'dark' ? 'sun' : 'moon'} onPress={chromeTheme.toggle} />
+        </View>
         <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-share">
-          <DemoButton label={DEMO_BOARD_CHROME.navigator} active={dockMenu === 'navigator'} disabled={!ready}
+          <DemoButton label={DEMO_BOARD_CHROME.navigator} icon="pages" active={dockMenu === 'navigator'} disabled={!ready}
             onPress={() => toggleDock('navigator')} />
-          <DemoButton label={DEMO_BOARD_CHROME.share} disabled />
+          <DemoButton label={DEMO_BOARD_CHROME.share} icon="share" disabled />
         </View>
       </View>
       <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {top: toolTop}]}>
-        <View style={[styles.panel, styles.chromeDock, {maxWidth: compact ? '100%' : '52%'}]} testID="demo-dock">
-          <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
-            {DEMO_PRIMARY_TOOLS.map(({id, label}) => <DemoButton key={id} label={label} {...dockItems[id]} disabled={!ready} />)}
+        <View style={[styles.panel, styles.drawingDock, {maxWidth: compact ? '100%' : '52%'}]} testID="demo-dock">
+          <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.toolDockContent}>
+            {DEMO_PRIMARY_TOOLS.map(({id,label,submenu}) => <React.Fragment key={id}>
+              <DemoButton label={label} icon={id} variant="tool" submenu={submenu} {...dockItems[id]} disabled={!ready} />
+              {id === 'hand' && <View style={styles.chromeDivider} />}
+            </React.Fragment>)}
           </ScrollView>
         </View>
       </View>
@@ -1934,29 +2032,40 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         bottom: dockTop, maxWidth: compact ? Math.max(0, viewport.width - 16) : '36%',
       }]} testID="demo-board-navigation">
         <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
-          {DEMO_BOARD_ZOOM.map(({id, label, factor}) => (
-            <React.Fragment key={id}>
-              <DemoButton label={id === 'out' ? '−' : '+'} accessibilityLabel={label} disabled={!ready} onPress={() => zoom(factor)} />
-              {id === 'out' && <Text accessibilityLabel="缩放比例" style={styles.zoomLevel}>{Math.round((state?.camera.scale ?? 1) * 100)}%</Text>}
-            </React.Fragment>
-          ))}
-          <DemoButton label={board.fit} disabled={!ready} onPress={() => run(() => controller.fitContent())} />
-          <DemoButton label={DEMO_BOARD_CHROME.map} active={mapOpen} disabled={!ready} onPress={() => toggleDock('map')} />
           <DemoButton label={board.undo} icon="undo"
             disabled={!ready || !state?.canUndo} onPress={() => run(() => controller.undo())} />
           <DemoButton label={board.redo} icon="redo"
             disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
+          <View style={styles.chromeDivider} />
+          {DEMO_BOARD_ZOOM.map(({id, label, factor}) => (
+            <React.Fragment key={id}>
+              <DemoButton label={label} icon={id === 'out' ? 'minus' : 'insert'} disabled={!ready} onPress={() => zoom(factor)} />
+              {id === 'out' && <Text accessibilityLabel="缩放比例" style={styles.zoomLevel}>{Math.round((state?.camera.scale ?? 1) * 100)}%</Text>}
+            </React.Fragment>
+          ))}
+          <View style={styles.chromeDivider} />
+          <DemoButton label={board.fit} icon="fit" disabled={!ready} onPress={() => run(() => controller.fitContent())} />
+          <DemoButton label={DEMO_BOARD_CHROME.map} icon="map" active={mapOpen} disabled={!ready} onPress={() => toggleDock('map')} />
         </ScrollView>
       </View>
-      {ink && brushes.length > 0 && (
+      {showBrushDock && (
         <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: brushBottom}]}>
-          <View style={[styles.panel, styles.chromeDock, styles.brushDock, {maxWidth: compact ? '100%' : '44%'}]} testID="demo-brush-tools">
-            <ScrollView horizontal keyboardShouldPersistTaps="handled" style={styles.brushChoices} contentContainerStyle={styles.dockContent}>
-              {brushes.map(preset => (
-                <DemoButton key={preset.id} label={preset.label} active={brush?.family === DEMO_BRUSH_FAMILIES[preset.id]}
-                  disabled={!ready} onPress={() => choose(() => selectBrush(preset))} />
-              ))}
+          <View style={[styles.panel, styles.brushDock, {maxWidth: compact ? '100%' : '44%'}]} testID="demo-brush-tools">
+            <ScrollView horizontal keyboardShouldPersistTaps="handled" style={styles.brushChoices} contentContainerStyle={styles.brushDockContent}>
+              {brushes.map(preset => {
+                const active = ink && brush?.family === DEMO_BRUSH_FAMILIES[preset.id];
+                return <DemoButton key={preset.id} label={preset.label} glyph={preset.id} variant="brush" active={active}
+                  indicator={active && brush ? hexColor(brush.color) : undefined}
+                  disabled={!ready} onPress={() => choose(() => selectBrush(preset))} />;
+              })}
+              <DemoButton label="切换橡皮擦" icon="eraser" variant="brush" active={erasing} disabled={!ready}
+                onPress={() => choose(() => selectTool(eraser))} />
             </ScrollView>
+            <View style={styles.chromeDivider} />
+            <DemoButton label={erasing ? DEMO_BOARD_CHROME.eraserSettings : DEMO_BOARD_CHROME.brushSettings} icon="parameters"
+              active={dockMenu === 'brush' || dockMenu === 'eraserTray'} disabled={!ready || (!erasing && !brush)}
+              indicator={ink && brush ? hexColor(brush.color) : undefined}
+              onPress={() => toggleDock(erasing ? 'eraserTray' : 'brush')} />
           </View>
         </View>
       )}
@@ -1994,7 +2103,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         </View>
       )}
       {(!compact || error) && (
-        <View pointerEvents="none" style={[styles.statusPosition, {bottom: compact ? bottomInset : dockTop + dockHeight}]}>
+        <View pointerEvents="none" style={[styles.statusPosition, {bottom: compact ? bottomInset : dockTop + navigationHeight}]}>
           <Status text={status} error={error} compact={compact} />
         </View>
       )}
@@ -2057,11 +2166,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           })}
           onApply={finishText} onCancel={() => editText(() => controller.text.escape())} />
       )}
+      </DemoTheme.Provider>
     </View>
   );
 }
 
 function Status({text, error, compact}: {text: string; error: string; compact?: boolean}) {
+  const styles = useDemoStyles();
   return (
     <View pointerEvents="none" style={[styles.status, compact && styles.compactStatus, !!error && styles.errorStatus]}>
       <Text accessibilityLiveRegion="polite" style={[styles.statusText, !!error && styles.errorText]} numberOfLines={1}>
@@ -2071,123 +2182,146 @@ function Status({text, error, compact}: {text: string; error: string; compact?: 
   );
 }
 
-const styles = StyleSheet.create({
-  root: {flex: 1, backgroundColor: '#fff'},
-  workspace: {flex: 1, minHeight: 0},
-  canvas: {flex: 1},
-  panel: {
-    flexShrink: 0, marginHorizontal: 16, borderWidth: 1, borderColor: '#d7dee8',
-    borderRadius: 12, backgroundColor: '#fff', overflow: 'hidden',
-    boxShadow: '0px 5px 24px rgba(23, 44, 76, 0.10)',
-  },
-  dockFrame: {position: 'absolute', left: 8, right: 8, alignItems: 'center'},
-  chromeFrame: {zIndex: 6},
-  chromeDock: {height: dockHeight, marginHorizontal: 0},
-  chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
-  chromeRight: {position: 'absolute', right: 8, zIndex: 6, flexDirection: 'row', gap: 6},
-  headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
-  identity: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
-  chromeIcon: {width: chromeIconSize, height: chromeIconSize},
-  iconButton: {width: ui(32), paddingHorizontal: 0, alignItems: 'center'},
-  zoomLevel: {fontSize: ui(13), color: '#243246', textAlign: 'center', minWidth: ui(36), fontVariant: ['tabular-nums']},
-  dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
-  brushDock: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4},
-  brushChoices: {flexGrow: 0, flexShrink: 1},
-  panelFrame: {zIndex: 8},
-  leftPanel: {alignItems: 'flex-start'},
-  rightPanel: {alignItems: 'flex-end'},
-  dockPanel: {marginHorizontal: 0},
-  dockPanelContent: {padding: 10, gap: 8},
-  actionFrame: {zIndex: 4},
-  actionDock: {height: footerHeight, maxWidth: '100%', marginHorizontal: 0},
-  minimap: {borderRadius: 5, overflow: 'hidden', backgroundColor: '#f5f7fa', justifyContent: 'center', alignItems: 'center'},
-  minimapViewport: {position: 'absolute', borderWidth: 1, borderColor: '#2866ba', backgroundColor: '#5d9bee29'},
-  group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},
-  wrappingGroup: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ui(6)},
-  shapeOverlay: {zIndex:4},
-  shapeOverlayExpanded: {zIndex:7},
-  shapeToolbar: {
-    position: 'absolute', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: 6,
-    borderWidth: 1, borderColor: '#d7dee8', borderRadius: 10, backgroundColor: '#fff',
-    boxShadow: '0px 3px 14px rgba(23, 44, 76, 0.17)',
-  },
-  windowsContextDock: {height: footerHeight, alignSelf:'center', padding: 0},
-  compactContextDock: {height:footerHeight, left:8, padding:0},
-  shapeQuick: {position:'absolute', flexGrow:0, borderWidth:1, borderColor:'#d7dee8', borderRadius:10,
-    backgroundColor:'#fff', boxShadow:'0px 3px 14px rgba(23, 44, 76, 0.17)'},
-  quickContent: {padding:10, gap:8},
-  quickPalette: {gap:ui(6)},
-  parameterFrame: {position:'absolute', zIndex:5, right:8, alignItems:'flex-end'},
-  windowsParameterFrame: {flex:1, alignItems:'flex-end', padding:8, backgroundColor:'#f5f8fc'},
-  windowsQuick: {flexGrow:0, maxHeight:ui(230), borderBottomWidth:1, borderBottomColor:'#d7dee8'},
-  parameterPanel: {flex:1, marginHorizontal:0},
-  parameterHeader: {flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:8,
-    backgroundColor:'#f5f8fc', borderBottomWidth:1, borderBottomColor:'#d7dee8', padding:ui(12)},
-  parameterTitle: {flexShrink:1, gap:2},
-  parameterContent: {paddingHorizontal:ui(12), paddingBottom:ui(12), gap:ui(8)},
-  parameterSection: {gap:ui(6), paddingVertical:ui(9), borderBottomWidth:1, borderBottomColor:'#e8edf4'},
-  parameterHeading: {fontSize:ui(13), color:'#314a6d', fontWeight:'600'},
-  parameterRow: {minHeight:ui(32), flexDirection:'row', justifyContent:'space-between', flexWrap:'wrap', alignItems:'center', gap:ui(5)},
-  parameterValue: {maxWidth:'100%'},
-  button: {
-    minHeight: ui(32), paddingHorizontal: ui(10), paddingVertical: ui(5), justifyContent: 'center',
-    borderWidth: 1, borderRadius: 6, borderColor: '#d7dee8', backgroundColor: '#fff',
-  },
-  buttonHover: {backgroundColor: '#f0f5fc', borderColor: '#a8bfdc'},
-  buttonActive: {backgroundColor: '#e7f0ff', borderColor: '#8bb1eb'},
-  buttonPrimary: {backgroundColor: '#2866ba', borderColor: '#2866ba'},
-  buttonFocus: {borderColor: '#3978cf'},
-  truncateButton: {flexShrink: 1, minWidth: 0},
-  disabled: {opacity: .4},
-  text: {fontSize: ui(13), color: '#243246'},
-  activeText: {color: '#174c99'},
-  primaryText: {color: '#fff'},
-  hint: {fontSize: ui(13), color: '#8290a3'},
-  contextTitle: {fontSize: ui(13), color: '#52657d', fontWeight: '500', flexShrink: 0},
-  input: {
-    width: ui(74), height: ui(30), paddingHorizontal: ui(5), paddingVertical: 0,
-    borderWidth: 1, borderRadius: 6, borderColor: '#d7dee8', backgroundColor: '#fff',
-    color: '#243246', fontSize: ui(13),
-  },
-  colorInput: {width: ui(76)},
-  swatch: {width: ui(22), height: ui(24), borderRadius: 5, borderWidth: 1, borderColor: '#d7dee8'},
-  quickColorButton: {paddingHorizontal:ui(4),paddingVertical:ui(4)},
-  quickSwatch: {width:ui(20),height:ui(20),borderRadius:4,borderWidth:1,borderColor:'#25364a40',
-    justifyContent:'center',alignItems:'center',overflow:'hidden'},
-  noPaintMark: {width:ui(25),height:1,backgroundColor:'#a7b5c5',transform:[{rotate:'-45deg'}]},
-  rangeHitArea: {width: TRACK_WIDTH, height: ui(28), justifyContent: 'center'},
-  rangeTrack: {height: 4, borderRadius: 2, backgroundColor: '#dce4ef'},
-  rangeFill: {height: 4, borderRadius: 2, backgroundColor: '#3978cf'},
-  rangeThumb: {position: 'absolute', top: 2 - ui(6), width: ui(12), height: ui(12), borderRadius: ui(6), backgroundColor: '#3978cf'},
-  statusPosition: {position: 'absolute', zIndex: 3, left: 0, maxWidth: '100%'},
-  status: {
-    height: ui(28), alignSelf: 'flex-start', flexShrink: 0, marginHorizontal: 16,
-    marginTop: 8, marginBottom: 8, paddingHorizontal: 12, justifyContent: 'center',
-    borderRadius: 8, backgroundColor: '#fff',
-  },
-  compactStatus: {height: ui(24), marginHorizontal: 8, marginVertical: 4, paddingHorizontal: 8},
-  statusText: {fontSize: ui(12), color: '#6a7a90'},
-  errorStatus: {backgroundColor: '#fff1f0'},
-  errorText: {color: '#b42318'},
-  dialogBackdrop: {flex: 1, padding: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: '#15243a35'},
-  dialog: {width: '100%', maxWidth: ui(390), padding: ui(20), gap: ui(12)},
-  propertyDialog: {maxWidth: ui(520), maxHeight: '90%'},
-  windowsDialog: {marginHorizontal: 0, height: '100%', maxHeight: '100%'},
-  dialogScroll: {flexGrow: 0},
-  dialogContent: {gap: ui(12)},
-  dialogTitle: {fontSize: ui(17), fontWeight: '600', color: '#243246'},
-  dialogActions: {flexDirection: 'row', justifyContent: 'flex-end', gap: 8},
-  nameInput: {
-    minHeight: ui(36), borderWidth: 1, borderColor: '#d7dee8', borderRadius: 6,
-    color: '#243246', fontSize: ui(14), paddingHorizontal: ui(9),
-  },
-  backgroundPreview: {height: 76, overflow: 'hidden', borderRadius: 6, borderWidth: 1, borderColor: '#d7dee8'},
-  paperSwatch: {position: 'absolute', top: -46, left: -46, width: 120, height: 120, borderRadius: 60, opacity: .18},
-  textEditor: {
-    height: 92, borderWidth: 1, borderColor: '#d7dee8', borderRadius: 6, padding: 10,
-    fontSize: 16, color: '#243246', textAlignVertical: 'top',
-  },
-  patternRow: {height: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around'},
-  patternDot: {width: 2, height: 2, borderRadius: 1},
-  patternLine: {height: 12, borderLeftWidth: 1},
-});
+function createDemoStyles(colors: DemoChromeColors) {
+  return StyleSheet.create({
+    root: {flex: 1, backgroundColor: colors.workspace},
+    workspace: {flex: 1, minHeight: 0},
+    canvas: {flex: 1},
+    panel: {
+      flexShrink: 0, marginHorizontal: 16, borderWidth: 1, borderColor: colors.edge,
+      borderRadius: 12, backgroundColor: colors.surface, overflow: 'hidden',
+      boxShadow: `0px 5px 24px ${colors.shade}`,
+    },
+    dockFrame: {position: 'absolute', left: 8, right: 8, alignItems: 'center'},
+    chromeFrame: {zIndex: 6},
+    chromeDock: {height: navigationHeight, marginHorizontal: 0},
+    drawingDock: {height: dockHeight, marginHorizontal: 0},
+    chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
+    chromeRight: {position: 'absolute', right: 8, zIndex: 6, flexDirection: 'row', gap: 6},
+    headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
+    identity: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
+    chromeDivider: {width: 1, height: ui(24), backgroundColor: colors.rule},
+    iconButton: {width: ui(38), height: ui(38), paddingHorizontal: 0, paddingVertical: 0,
+      flexDirection: 'row', alignItems: 'center', gap: ui(3), borderColor: 'transparent', backgroundColor: 'transparent'},
+    toolButton: {width: ui(44), height: ui(44), borderRadius: ui(9)},
+    toolMenuButton: {width: ui(49)},
+    objectButton: {width: ui(42), height: ui(42)},
+    brushButton: {width: ui(34), height: ui(60), paddingHorizontal: 0, paddingVertical: 0, alignItems: 'center',
+      borderRadius: ui(9), backgroundColor: 'transparent', borderColor: 'transparent'},
+    zoomLevel: {fontSize: ui(13), color: colors.ink, textAlign: 'center', minWidth: ui(36), fontVariant: ['tabular-nums']},
+    dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
+    toolDockContent: {alignItems: 'center', gap: 2, paddingHorizontal: 5},
+    brushDock: {height: brushDockHeight, marginHorizontal: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 6},
+    brushDockContent: {alignItems: 'center', gap: 2},
+    brushChoices: {flexGrow: 0, flexShrink: 1},
+    brushGlyph: {marginBottom: ui(4), alignItems:'center'},
+    brushTip: {width: 0, height: 0, borderLeftWidth: ui(3.5), borderRightWidth: ui(3.5), borderBottomWidth: ui(8),
+      borderLeftColor:'transparent', borderRightColor:'transparent'},
+    brushBarrel: {height: ui(29), borderRadius:ui(4), borderWidth:1, borderColor: colors.edge, backgroundColor: colors.control, overflow: 'hidden'},
+    brushStripe: {width:ui(3), height:'100%'},
+    paintIndicator: {position: 'absolute', width: ui(15), height: ui(2), bottom: ui(5), alignSelf: 'center', borderRadius: 2},
+    noPaintIndicator: {borderWidth:1, borderStyle:'dashed', borderColor:colors.disabled},
+    panelFrame: {zIndex: 8},
+    leftPanel: {alignItems: 'flex-start'},
+    rightPanel: {alignItems: 'flex-end'},
+    dockPanel: {marginHorizontal: 0},
+    dockPanelContent: {padding: 10, gap: 8},
+    actionFrame: {zIndex: 4},
+    actionDock: {height: footerHeight, maxWidth: '100%', marginHorizontal: 0},
+    minimap: {borderRadius: 5, overflow: 'hidden', backgroundColor: colors.control, justifyContent: 'center', alignItems: 'center'},
+    minimapViewport: {position: 'absolute', borderWidth: 1, borderColor: colors.active, backgroundColor: colors.tint},
+    group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},
+    wrappingGroup: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ui(6)},
+    shapeOverlay: {zIndex:4},
+    shapeOverlayExpanded: {zIndex:7},
+    shapeToolbar: {
+      position: 'absolute', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 3, padding: 3,
+      borderWidth: 1, borderColor: colors.edge, borderRadius: 12, backgroundColor: colors.surface,
+      boxShadow: `0px 3px 14px ${colors.shade}`,
+    },
+    windowsContextDock: {height: footerHeight, alignSelf:'center', padding: 0},
+    compactContextDock: {height:footerHeight, left:8, padding:0},
+    shapeQuick: {position:'absolute', flexGrow:0, borderWidth:1, borderColor:colors.edge, borderRadius:10,
+      backgroundColor:colors.surface, boxShadow:`0px 3px 14px ${colors.shade}`},
+    quickContent: {padding:10, gap:8},
+    quickPalette: {gap:ui(6)},
+    parameterFrame: {position:'absolute', zIndex:5, right:8, alignItems:'flex-end'},
+    windowsParameterFrame: {flex:1, alignItems:'flex-end', padding:8, backgroundColor:colors.control},
+    windowsQuick: {flexGrow:0, maxHeight:ui(230), borderBottomWidth:1, borderBottomColor:colors.edge},
+    parameterPanel: {flex:1, marginHorizontal:0},
+    parameterHeader: {flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:8,
+      backgroundColor:colors.control, borderBottomWidth:1, borderBottomColor:colors.edge, padding:ui(12)},
+    parameterTitle: {flexShrink:1, gap:2},
+    parameterContent: {paddingHorizontal:ui(12), paddingBottom:ui(12), gap:ui(8)},
+    parameterSection: {gap:ui(6), paddingVertical:ui(9), borderBottomWidth:1, borderBottomColor:colors.rule},
+    parameterHeading: {fontSize:ui(13), color:colors.ink, fontWeight:'600'},
+    parameterRow: {minHeight:ui(32), flexDirection:'row', justifyContent:'space-between', flexWrap:'wrap', alignItems:'center', gap:ui(5)},
+    parameterValue: {maxWidth:'100%'},
+    button: {
+      minHeight: ui(32), paddingHorizontal: ui(10), paddingVertical: ui(5), justifyContent: 'center',
+      borderWidth: 1, borderRadius: 8, borderColor: colors.edge, backgroundColor: colors.control,
+    },
+    buttonHover: {backgroundColor: colors.control, borderColor: colors.tintEdge},
+    buttonActive: {backgroundColor: colors.tint, borderColor: colors.tintEdge},
+    buttonPrimary: {backgroundColor: colors.active, borderColor: colors.active},
+    buttonFocus: {borderColor: colors.selection},
+    truncateButton: {flexShrink: 1, minWidth: 0},
+    disabled: {opacity: .65},
+    text: {fontSize: ui(13), color: colors.ink},
+    activeText: {color: colors.tintInk},
+    primaryText: {color: colors.inverse},
+    hint: {fontSize: ui(13), color: colors.muted},
+    contextTitle: {fontSize: ui(13), color: colors.muted, fontWeight: '500', flexShrink: 0},
+    input: {
+      width: ui(74), height: ui(30), paddingHorizontal: ui(5), paddingVertical: 0,
+      borderWidth: 1, borderRadius: 6, borderColor: colors.edge, backgroundColor: colors.surface,
+      color: colors.ink, fontSize: ui(13),
+    },
+    colorInput: {width: ui(76)},
+    swatch: {width: ui(22), height: ui(24), borderRadius: 5, borderWidth: 1, borderColor: colors.edge},
+    quickColorButton: {paddingHorizontal:ui(4),paddingVertical:ui(4)},
+    quickSwatch: {width:ui(20),height:ui(20),borderRadius:4,borderWidth:1,borderColor:'#25364a40',
+      justifyContent:'center',alignItems:'center',overflow:'hidden'},
+    noPaintMark: {width:ui(25),height:1,backgroundColor:colors.muted,transform:[{rotate:'-45deg'}]},
+    rangeHitArea: {width: TRACK_WIDTH, height: ui(28), justifyContent: 'center'},
+    rangeTrack: {height: 4, borderRadius: 2, backgroundColor: colors.rule},
+    rangeFill: {height: 4, borderRadius: 2, backgroundColor: colors.selection},
+    rangeThumb: {position: 'absolute', top: 2 - ui(6), width: ui(12), height: ui(12), borderRadius: ui(6), backgroundColor: colors.selection},
+    statusPosition: {position: 'absolute', zIndex: 3, left: 0, maxWidth: '100%'},
+    status: {
+      height: ui(28), alignSelf: 'flex-start', flexShrink: 0, marginHorizontal: 16,
+      marginTop: 8, marginBottom: 8, paddingHorizontal: 12, justifyContent: 'center',
+      borderRadius: 8, backgroundColor: colors.surface,
+    },
+    compactStatus: {height: ui(24), marginHorizontal: 8, marginVertical: 4, paddingHorizontal: 8},
+    statusText: {fontSize: ui(12), color: colors.muted},
+    errorStatus: {backgroundColor: colors.dangerBg},
+    errorText: {color: colors.danger},
+    dialogBackdrop: {flex: 1, padding: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.shade},
+    dialog: {width: '100%', maxWidth: ui(390), padding: ui(20), gap: ui(12)},
+    propertyDialog: {maxWidth: ui(520), maxHeight: '90%'},
+    windowsDialog: {marginHorizontal: 0, height: '100%', maxHeight: '100%'},
+    dialogScroll: {flexGrow: 0},
+    dialogContent: {gap: ui(12)},
+    dialogTitle: {fontSize: ui(17), fontWeight: '600', color: colors.ink},
+    dialogActions: {flexDirection: 'row', justifyContent: 'flex-end', gap: 8},
+    nameInput: {
+      minHeight: ui(36), borderWidth: 1, borderColor: colors.edge, borderRadius: 6,
+      color: colors.ink, backgroundColor: colors.control, fontSize: ui(14), paddingHorizontal: ui(9),
+    },
+    backgroundPreview: {height: 76, overflow: 'hidden', borderRadius: 6, borderWidth: 1, borderColor: colors.edge},
+    paperSwatch: {position: 'absolute', top: -46, left: -46, width: 120, height: 120, borderRadius: 60, opacity: .18},
+    textEditor: {
+      height: 92, borderWidth: 1, borderColor: colors.edge, borderRadius: 6, padding: 10,
+      fontSize: 16, color: colors.ink, textAlignVertical: 'top',
+    },
+    patternRow: {height: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around'},
+    patternDot: {width: 2, height: 2, borderRadius: 1},
+    patternLine: {height: 12, borderLeftWidth: 1},
+  });
+}
+
+const demoStyles = {
+  light: createDemoStyles(DEMO_CHROME_THEME.light),
+  dark: createDemoStyles(DEMO_CHROME_THEME.dark),
+};

@@ -55,19 +55,37 @@ try {
   };
   await load();
   const baseline = await geometry();
-  const primary = await page.locator('#drawing-tools button').allTextContents();
-  assert.deepEqual(primary, ['平移','选择','画笔','橡皮擦','图形','文字','插入']);
+  const primary = await page.locator('#drawing-tools button').evaluateAll(buttons => buttons.map(button => ({
+    name: button.getAttribute('aria-label'), icon: Boolean(button.querySelector('svg')),
+  })));
+  assert.deepEqual(primary.map(({name}) => name), ['平移','选择','画笔','橡皮擦','文字','便签','图形','插入']);
+  assert(primary.every(({icon}) => icon), 'primary tools use labelled icons');
   for (const id of ['background-open','table-open','properties','shape-toolbar','page-panel','map-panel']) {
     assert.equal(await control(id).isVisible(),false,`${id} stays behind its entry on startup`);
   }
   await expectCentered('drawing-tools');
   await expectCentered('brush-tools');
-  assert((await control('brush-tools').boundingBox()).y > 750);
+  const brushDock = await control('brush-tools').boundingBox();
+  assert(brushDock.y > 720 && brushDock.y + brushDock.height > 790);
   assert((await control('identity').boundingBox()).x < 30);
   assert((await control('navigation-tools').boundingBox()).y > 750);
   const [name, menu, parameters, pages, share] = await Promise.all(
     ['board-name','board-toggle','parameters-toggle','page-toggle','board-share'].map(id => control(id).boundingBox()));
   assert(name.x < menu.x && parameters.x < pages.x && pages.x < share.x);
+  const background = await page.evaluate(() => sdk.readBackground());
+  await open('appearance-toggle');
+  await waitFor(() => document.documentElement.dataset.appearance === 'dark');
+  assert.equal(await control('drawing-tools').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(36, 37, 46)');
+  assert.deepEqual(await page.evaluate(() => sdk.readBackground()), background, 'interface theme keeps the board background');
+  await expectGeometry(baseline);
+  await open('appearance-toggle');
+  await waitFor(() => document.documentElement.dataset.appearance === 'light');
+
+  await open('brush-settings-toggle');
+  await control('brush-settings-panel').getByRole('button',{name:'粗',exact:true}).click();
+  await waitFor(() => sdk.readBrushConfig().size === 4);
+  await page.keyboard.press('Escape');
+  assert.equal(await control('brush-settings-panel').isVisible(),false);
   assert.equal(parameters.y,pages.y);
   assert.equal(pages.y,share.y);
   assert.equal(await control('parameters-toggle').evaluate(button => button.parentElement.id),'parameters-entry');

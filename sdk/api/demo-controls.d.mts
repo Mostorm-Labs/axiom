@@ -35,13 +35,24 @@ type Choice<Id> = {readonly id: Id; readonly label: string};
 type Range = readonly [label: string, min: number, max: number, step: number];
 export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'text' | 'insert' | 'board' | 'properties';
 export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
-export const DEMO_PRIMARY_TOOLS: readonly Choice<Exclude<DemoDockItem, 'board' | 'properties'>>[];
+export const DEMO_PRIMARY_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky'> & {readonly submenu:boolean})[];
 export const DEMO_BOARD_CHROME: Readonly<Record<
-  'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page', string
+  'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page'
+  | 'themeLight' | 'themeDark' | 'brushSettings' | 'eraserSettings', string
 >>;
-export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo';
+export type DemoAppearance = 'light' | 'dark';
+export type DemoChromeColors = Readonly<Record<
+  'workspace' | 'surface' | 'edge' | 'rule' | 'control' | 'ink' | 'icon' | 'muted' | 'disabled' | 'active' | 'inverse'
+  | 'tint' | 'tintEdge' | 'tintInk' | 'selection' | 'shade' | 'danger' | 'dangerBg', string
+>>;
+export const DEMO_CHROME_THEME: Readonly<Record<DemoAppearance, DemoChromeColors>>;
+export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
+export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo' | 'hand' | 'select' | 'ink' | 'eraser' | 'text'
+  | 'sticky' | 'shape' | 'insert' | 'minus' | 'chevron' | 'fit' | 'map' | 'pages' | 'share' | 'sun' | 'moon'
+  | 'stroke' | 'route' | 'fill' | 'position' | 'more';
 type DemoIconPath = readonly (readonly [x: number, y: number])[];
 export const DEMO_CHROME_ICONS: Readonly<Record<DemoChromeIcon, readonly DemoIconPath[]>>;
+export const DEMO_PARAMETER_ICONS: Readonly<Record<DemoParameterSection, DemoChromeIcon>>;
 export const DEMO_MINIMAP_SIZE: Readonly<{width: number; height: number}>;
 export type DemoPageTab = 'pages' | 'comments' | 'sections';
 export const DEMO_PAGE_TABS: readonly Choice<DemoPageTab>[];
