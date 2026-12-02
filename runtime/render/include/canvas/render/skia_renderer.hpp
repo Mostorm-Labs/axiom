@@ -82,7 +82,7 @@ class SkiaRenderer final {
     [[nodiscard]] BackendSubmissionResult renderTransientOverlay(
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay,
-        const TransientDisplayIdentity& identity = {});
+        const TransientDisplayIdentity& identity = {}, bool retainSelectionTransform = false);
     // A local, atomically applied mask addition. Only disposable navigation
     // coverage can advance; a canonical frame still has to be submitted.
     void noteFrozenEraseCommit(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
@@ -187,7 +187,7 @@ class SkiaRenderer final {
     struct PartialEraseFrame;
     std::shared_ptr<PartialEraseFrame> partialEraseFrame_;
     std::shared_ptr<internal::TransientDisplaySurface> transientDisplay_;
-    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true);
+    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true,bool retainSelectionTransform=false);
     struct NavigationCache;
     std::shared_ptr<NavigationCache> pendingNavigation_;
     bool presentPendingNavigation(SkiaSurfaceProvider&,const CanonicalViewportTransform&,const FrameState&,const NavigationBackgroundQuery&,const FramePlan&,const TransientDisplayIdentity&,bool canonical);

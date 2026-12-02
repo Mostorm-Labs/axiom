@@ -28,8 +28,8 @@ struct MaskPixelDifference final {
 MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,
                                        std::span<const ReferenceTraversalEntry> after) noexcept;
 // Both lists describe the same queried world region. Reuse is bounded to
-// proven mask edits or one root-level contour stroke added above the old
-// ordered sources, with any localized shape label changes.
+// proven mask edits, a single inserted root contour stroke and localized
+// shape/connector edits with the prior sources in the same draw order.
 inline constexpr std::size_t kMaxAppendWitnessEntries = 2048;
 std::optional<NavigationRegions> navigationPixelDamage(std::span<const ReferenceTraversalEntry> before,
                                                        std::span<const ReferenceTraversalEntry> after,

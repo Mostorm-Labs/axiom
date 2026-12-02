@@ -310,6 +310,309 @@ void checkParentProbeDoesNotBlockNavigation() {
             "first complete feedback lost a newly visible shape");
 }
 
+std::vector<ReferenceTraversalEntry> zoomShapeAndConnector(double x,
+                                                           semantic::Vec2 end = {118, 64}) {
+    semantic::ObjectRecord shape;
+    shape.id = ObjectId::fromUint64(81001);
+    shape.kind = semantic::ObjectKind::kShape;
+    shape.kind_version = 1;
+    shape.transform.tx = x;
+    shape.transform.ty = 30;
+    shape.content = semantic::ShapeContent{1, 22, 20};
+    shape.properties.entries = {
+        {0x100U, semantic::FillStyleValue{semantic::SolidFill{{0, 0, 1, 1}}}}};
+    semantic::ObjectRecord connector;
+    connector.id = ObjectId::fromUint64(81002);
+    connector.kind = semantic::ObjectKind::kConnector;
+    connector.kind_version = 1;
+    semantic::ConnectorContent route;
+    route.routing = semantic::ConnectorRouting::kOrthogonal;
+    route.start.value = semantic::AttachedEndpoint{shape.id, semantic::StablePortAnchor{3}};
+    route.end.value = semantic::FreePointEndpoint{end};
+    connector.content = route;
+    connector.properties.entries = {
+        {0x101U, semantic::StrokeStyleValue{semantic::SolidStroke{{1, 0, 0, 1}, 6}}}};
+    const auto scene = projectRuntimeScene(std::array{shape, connector});
+    return std::vector<ReferenceTraversalEntry>{
+        {*scene.find(shape.id),
+         true,
+         ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}},
+        {*scene.find(connector.id), true, ConnectorReferenceCommand{route}}};
+}
+
+// Two frame opportunities between wheel inputs. A full rebuild of the unrelated
+// masked ink cannot finish in that interval; a visible result must still carry
+// the new paint order, positions and connector, including the cleared pixels.
+void checkZoomInAfterEdit(bool moveShape) {
+    RasterSkiaSurfaceProvider target, reference;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted &&
+                reference.resize(256, 128).code == BackendSubmissionCode::kAccepted,
+            "edit zoom surfaces");
+    const auto round =
+        *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+    const auto makeStroke =
+        [&](unsigned id, double x1, double x2, double y, std::array<double, 4> color) {
+            auto config = round;
+            config.size = 16;
+            config.color = color;
+            semantic::ObjectRecord object;
+            object.id = ObjectId::fromUint64(id);
+            object.kind = semantic::ObjectKind::kVectorStroke;
+            object.kind_version = 3;
+            object.content = semantic::CompactStrokeContent{
+                {config, id, {{x1, y, 32768}, {(x1 + x2) / 2, y, 32768}, {x2, y, 32768}}}};
+            const auto scene = projectRuntimeScene({&object, 1});
+            return ReferenceTraversalEntry{
+                scene.records.front(),
+                true,
+                CompactStrokeReferenceCommand{
+                    std::get<semantic::CompactStrokeContent>(object.content)}};
+        };
+    auto before = zoomShapeAndConnector(52);
+    for (unsigned i = 0; i < 16; ++i) {
+        auto dense = makeStroke(81100 + i, 150, 230, 28 + 4 * i, {0, 0, 0, 1});
+        semantic::SweptCircleMask cut;
+        cut.segments.push_back({{{172, 15}, 4}, {{172, 110}, 4}, {172, 40}, {172, 80}});
+        dense.record.eraseMasks.push_back({ObjectId::fromUint64(81200 + i), std::move(cut)});
+        before.push_back(std::move(dense));
+    }
+    before.push_back(makeStroke(81004, 94, 118, 84, {0, 1, 0, 1}));
+    auto after = before;
+    if (moveShape) {
+        const auto moved = zoomShapeAndConnector(88);
+        require(moved[1].record.derivedGeometry != before[1].record.derivedGeometry,
+                "bound connector must reroute");
+        std::copy(moved.begin(), moved.end(), after.begin());
+    } else {
+        after.insert(after.end() - 1, makeStroke(81005, 62, 108, 84, {1, 0, 0, .6}));
+    }
+
+    // A local edit must not hide an unrelated reorder or a changed overlay.
+    auto unproven = after;
+    std::swap(unproven[2], unproven[3]);
+    require(!internal::navigationPixelDamage(before, unproven, true),
+            "reordered old ink accepted for reuse");
+    unproven = after;
+    unproven.back().presentationOpacity = .5;
+    require(!internal::navigationPixelDamage(before, unproven, true),
+            "changed foreground opacity accepted for reuse");
+
+    SkiaRenderer renderer, direct;
+    RenderCacheOptions options;
+    options.navigationMaxSteps = 8;
+    options.navigationMicroseconds = 100'000;
+    renderer.setRenderCacheOptions(options);
+    const auto initial = plan(1, before, target.generation());
+    require(renderer.renderFrame(target, initial).code == BackendSubmissionCode::kAccepted,
+            "initial edit zoom scene");
+    std::vector<std::pair<int, int>> witnesses{
+        {63, 40}, {99, 40}, {74, 84}, {101, 84}, {159, 56}, {172, 56}};
+    if (moveShape) {
+        const auto oldPixels = pixels(target);
+        require(direct.renderFrame(reference, plan(2, after, reference.generation())).code ==
+                    BackendSubmissionCode::kAccepted,
+                "settle moved rectangle and rerouted connector");
+        const auto movedPixels = pixels(reference);
+        // Look for an interior point on each shaft which is clear paper in the
+        // other pose, so the test doesn't depend on the router's choice of bend.
+        const auto routeWitness = [](const auto& ink, const auto& paper) -> std::pair<int, int> {
+            for (int y = 48; y < 74; ++y) {
+                for (int x = 48; x < 128; ++x) {
+                    bool interior = true;
+                    for (int dy = -2; dy <= 2; ++dy)
+                        for (int dx = -2; dx <= 2; ++dx) {
+                            const auto at = ((y + dy) * 256 + x + dx) * 4;
+                            interior &= ink[at] > 245 && ink[at + 1] < 12 && ink[at + 2] < 12 &&
+                                        paper[at] > 245 && paper[at + 1] > 245 &&
+                                        paper[at + 2] > 245;
+                        }
+                    if (interior)
+                        return {x, y};
+                }
+            }
+            throw std::runtime_error("missing distinct connector shaft in reference images");
+        };
+        witnesses.push_back(routeWitness(oldPixels, movedPixels));
+        witnesses.push_back(routeWitness(movedPixels, oldPixels));
+    }
+    const NavigationSourceQuery query = [&](const auto& area, auto& entries, auto& proof) {
+        for (const auto& e : after)
+            if (e.record.worldBounds.intersects(area))
+                entries.push_back(e);
+        proof.sceneStamped = true;
+        proof.semanticGeneration = proof.sceneRevision = 2;
+        return true;
+    };
+    unsigned positions = 0;
+    for (unsigned step = 1; step <= 6; ++step) {
+        const float scale = 1 + step * .125F, tx = (1 - scale) * 108, ty = (1 - scale) * 64;
+        const auto current = plan(2, after, target.generation(), {scale, 0, 0, scale, tx, ty});
+        const auto count = target.presentCount();
+        for (unsigned frame = 0; frame < 2 && target.presentCount() == count; ++frame)
+            (void)renderer.renderNavigation(
+                target, {scale, tx, ty}, current.frame, query, false, nullptr, {}, &current);
+        if (target.presentCount() == count)
+            continue;
+        ++positions;
+        require(direct.renderFrame(reference, current).code == BackendSubmissionCode::kAccepted,
+                "direct edit zoom oracle");
+        const auto actual = pixels(target), expected = pixels(reference);
+        // Old and new rectangle, exposed route, inserted and foreground ink,
+        // plus old pigment and its existing cut. Compare interior samples.
+        for (const auto& [x, y] : witnesses) {
+            const auto at = (unsigned(y * scale + ty) * 256 + unsigned(x * scale + tx)) * 4;
+            for (unsigned c = 0; c < 4; ++c)
+                require(std::abs(int(actual[at + c]) - expected[at + c]) <= 10,
+                        "zoom feedback used stale or double-painted pixels");
+        }
+    }
+    require(positions >= 4,
+            "edit followed by six zoom-in inputs starved the intermediate positions");
+}
+
+enum class DragRelease { kMatching, kNewEndpoint, kNewRoute };
+void checkDragPreviewZoomHandoff(DragRelease release) {
+    const bool changed = release != DragRelease::kMatching;
+    RasterSkiaSurfaceProvider target, reference;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted &&
+                reference.resize(256, 128).code == BackendSubmissionCode::kAccepted,
+            "drag handoff surfaces");
+    const auto scene = [&](const auto& entries, unsigned revision, unsigned camera, float zoom) {
+        const float tx = 128 * (1 - zoom), ty = 64 * (1 - zoom);
+        const FrameState frame{ViewId{1},
+                               {{128, 64}, zoom, 0, CameraGeneration{camera}},
+                               {-tx / zoom, -ty / zoom, (256 - tx) / zoom, (128 - ty) / zoom},
+                               {256, 128, 256, 128, 1, 1},
+                               semantic::SemanticGeneration{revision},
+                               SceneRevision{revision},
+                               SurfaceGeneration{target.generation()},
+                               MetricsGeneration{1},
+                               FrameId{camera},
+                               {0, 0, 256, 128}};
+        ReferenceDrawList list{frame};
+        list.entries = entries;
+        list.worldToView = {zoom, 0, 0, zoom, tx, ty};
+        list.viewportClip = frame.viewportClip;
+        return FramePlan{frame, std::move(list)};
+    };
+    SkiaRenderer renderer, direct;
+    const auto lastMove = zoomShapeAndConnector(90);
+    const auto preview = scene(lastMove, 1, 1, 1);
+    EditingOverlay overlay(preview.frame);
+    require(overlay.update({.selectedObject = lastMove[0].record.objectId,
+                            .worldBounds = lastMove[0].record.worldBounds,
+                            .selected = true,
+                            .active = true,
+                            .frameStyle = SelectionFrameStyle::kPadded}),
+            "drag selection");
+    require(renderer.renderTransientOverlay(target, preview, &overlay, {}, true).code ==
+                BackendSubmissionCode::kAccepted,
+            "paint last drag position with selection chrome");
+    const auto dragPixels = pixels(target);
+    require(direct.renderFrame(reference, preview).code == BackendSubmissionCode::kAccepted,
+            "clean drag reference");
+    const auto clean = pixels(reference);
+
+    // Cancel or a superseding input can leave the Scene generation unchanged.
+    // The preview must still qualify against the current ordered source list.
+    const auto committed = release == DragRelease::kNewEndpoint ? zoomShapeAndConnector(56)
+                           : release == DragRelease::kNewRoute
+                               ? zoomShapeAndConnector(90, {138, 82})
+                               : lastMove;
+    const auto current = scene(committed, changed ? 1 : 2, 2, 1.5F);
+    const auto initial = target.presentCount();
+    bool allowTileQueries = false;
+    const NavigationSourceQuery query = [&](const auto& region, auto& entries, auto& proof) {
+        if (!allowTileQueries && region != preview.frame.worldViewport)
+            return false;
+        for (const auto& e : committed)
+            if (e.record.worldBounds.intersects(region))
+                entries.push_back(e);
+        proof.sceneStamped = true;
+        proof.semanticGeneration = proof.sceneRevision = current.frame.sceneGeneration.value();
+        return true;
+    };
+    const auto zoom = [&] {
+        (void)renderer.renderNavigation(
+            target, {1.5F, -64, -32}, current.frame, query, false, nullptr, {}, &current);
+    };
+    zoom();
+    if (changed) {
+        allowTileQueries = true;
+        for (unsigned i = 0; i < 32 && target.presentCount() == initial; ++i)
+            zoom();
+    }
+    require(target.presentCount() > initial, "zoom could not present the completed drag preview");
+    require(direct.renderFrame(reference, current).code == BackendSubmissionCode::kAccepted,
+            "zoom reference");
+    const auto actual = pixels(target), expected = pixels(reference);
+    const auto sample = [](int x, int y) {
+        return (int((y + .5) * 1.5 - 32) * 256 + int((x + .5) * 1.5 - 64)) * 4;
+    };
+    for (const auto x : {67, 101}) {
+        const auto at = sample(x, 40);
+        for (unsigned c = 0; c < 4; ++c)
+            require(std::abs(int(actual[at + c]) - expected[at + c]) <= 2,
+                    "wrong drag endpoint in zoom frame");
+    }
+    if (changed) {
+        unsigned changedRouteSamples = 0;
+        for (int y = 49; y < 85; ++y)
+            for (int x = 50; x < 142; ++x) {
+                const auto base = (y * 256 + x) * 4, at = sample(x, y);
+                const bool wasShaft =
+                    clean[base] > 245 && clean[base + 1] < 16 && clean[base + 2] < 16;
+                const bool wasPaper =
+                    clean[base] > 245 && clean[base + 1] > 245 && clean[base + 2] > 245;
+                const bool nowShaft =
+                    expected[at] > 245 && expected[at + 1] < 16 && expected[at + 2] < 16;
+                const bool nowPaper =
+                    expected[at] > 245 && expected[at + 1] > 245 && expected[at + 2] > 245;
+                if (!(wasShaft && nowPaper) && !(wasPaper && nowShaft))
+                    continue;
+                // Ignore anti-aliased edges of the reference route.
+                const auto minG = std::min({expected[at + 1],
+                                            expected[at - 8 + 1],
+                                            expected[at + 8 + 1],
+                                            expected[at - 2 * 256 * 4 + 1],
+                                            expected[at + 2 * 256 * 4 + 1]});
+                const auto maxG = std::max({expected[at + 1],
+                                            expected[at - 8 + 1],
+                                            expected[at + 8 + 1],
+                                            expected[at - 2 * 256 * 4 + 1],
+                                            expected[at + 2 * 256 * 4 + 1]});
+                if (maxG - minG > 16)
+                    continue;
+                require(std::abs(int(actual[at + 1]) - expected[at + 1]) < 50,
+                        "superseded connector in zoom feedback");
+                ++changedRouteSamples;
+            }
+        require(changedRouteSamples > 4, "superseded route needs visibly different pixels");
+    }
+    // Compare the moved handle pixels against clean paper in the exact reference.
+    unsigned chrome = 0;
+    for (int y = 22; y < 57; ++y)
+        for (int x = 82; x < 120; ++x) {
+            const auto native = (y * 256 + x) * 4, zoomed = sample(x, y);
+            if (dragPixels[native] >= 170 || clean[native] < 250 || clean[native + 1] < 250 ||
+                clean[native + 2] < 250 || expected[zoomed] < 250 || expected[zoomed + 1] < 250 ||
+                expected[zoomed + 2] < 250)
+                continue;
+            bool solidPaper = true;
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const auto q = ((y + dy) * 256 + x + dx) * 4;
+                    solidPaper &= clean[q] > 250 && clean[q + 1] > 250 && clean[q + 2] > 250;
+                }
+            if (!solidPaper)
+                continue;
+            require(actual[zoomed] > 235 && actual[zoomed + 1] > 235 && actual[zoomed + 2] > 235,
+                    "selection chrome was baked into the retained image");
+            ++chrome;
+        }
+    require(chrome > 8, "drag produced no testable selection outline");
+}
+
 void checkAppendedStrokeNavigation() {
     RasterSkiaSurfaceProvider target, reference;
     require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted &&
@@ -2645,6 +2948,17 @@ int main(int argc,char** argv) {
     try {
         if (argc > 1 && std::string_view(argv[1]) == "--navigation-parent-probe") {
             checkParentProbeDoesNotBlockNavigation();
+            return finishNative(0);
+        }
+        if (argc > 1 && (std::string_view(argv[1]) == "--zoom-in-after-ink" ||
+                         std::string_view(argv[1]) == "--zoom-in-after-shape")) {
+            checkZoomInAfterEdit(std::string_view(argv[1]) == "--zoom-in-after-shape");
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--drag-preview-zoom-handoff") {
+            checkDragPreviewZoomHandoff(DragRelease::kMatching);
+            checkDragPreviewZoomHandoff(DragRelease::kNewEndpoint);
+            checkDragPreviewZoomHandoff(DragRelease::kNewRoute);
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {

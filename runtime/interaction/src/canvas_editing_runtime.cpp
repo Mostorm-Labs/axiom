@@ -5859,7 +5859,10 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     // Region acquisition adds outlines without adding the primary shape's
     // single-object text affordance to an existing multi-selection.
     const bool selected = !acquiringRegion && entry.record.objectId == selection_.primary();
-    if (transform) entry.record.transform = *transform;
+    if (transform) {
+      entry.record.transform = *transform;
+      entry.record.worldBounds = transformedBounds(entry.record.visualBounds, *transform);
+    }
     if(transform)G5_OBSERVE(g5::Kind::Basis,g5::Tag::transient,true,g5::word(entry.record.objectId,0),g5::word(entry.record.objectId,1),frameId,cameraGeneration(),g5::bits(transform->a),g5::bits(transform->b),g5::bits(transform->c),g5::bits(transform->d),g5::bits(transform->tx),g5::bits(transform->ty),sceneRevision(),semanticGeneration_.current().value());
     if (!transform && !editingMultiInitial_.empty()) {
       auto ancestor = entry.record.placement.parent_id;
@@ -6021,7 +6024,8 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     (void)serviceNavigationPresentation(std::chrono::steady_clock::now(), navigated, false, &plan.value());
   }
   const auto rendered = navigated ? render::BackendSubmissionResult::accepted() :
-      renderer.renderTransientOverlay(*target, plan.value(), selectionOverlay(), eraseDisplayIdentity());
+      renderer.renderTransientOverlay(*target, plan.value(), selectionOverlay(), eraseDisplayIdentity(),
+                                      drawsToCanvas && selectedTransform && selection_.selected().size() == 1);
   if (drawsToCanvas && target->presentCount() != presentsBefore)
     recordSubmittedViewport(plan.value().referenceDrawList.worldToView);
   AXIOM_FRAME_TIMING_END(transientRenderTiming);
