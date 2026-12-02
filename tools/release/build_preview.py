@@ -92,10 +92,11 @@ def verify_js_bundle(archive, env, emsdk, chrome):
             package.extractall(extracted, filter='data')
         consumer = extracted / 'package'
         required = ['axiom.mjs', 'internal/axiom.mjs', 'axiom.d.mts',
-                    'api/axiom.mjs', 'api/axiom.d.mts', 'api/internal/controller.mjs',
+                    'api/axiom.mjs', 'api/axiom.d.mts', 'api/demo-controls.mjs', 'api/demo-controls.d.mts',
+                    'api/internal/controller.mjs',
                     'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs',
                     'internal/anchor-layer.mjs', 'axiom.wasm', 'axiom.data', 'pointer_input.mjs', 'text_input.mjs',
-                    'example.html', 'serve.py', 'package.json', 'README.md', 'manifest.json']
+                    'example.html', 'demo-boards.mjs', 'serve.py', 'package.json', 'README.md', 'manifest.json']
         required += [path.relative_to(root).as_posix() for path in (root / 'internal').glob('cpu-worker-*') if path.is_file()]
         required += [path.relative_to(root).as_posix()
                      for path in (root / 'licenses').rglob('*') if path.is_file()]

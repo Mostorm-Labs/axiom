@@ -74,8 +74,13 @@ try {
     if (dx || dy) await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: start.x + dx, y: start.y + dy, button: 'left', buttons: 1});
     await delay(30);
     await send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: start.x + dx, y: start.y + dy, button: 'left', buttons: 0, clickCount: 1});
-    await delay(100);
-    return evaluate(`probe.settle(${JSON.stringify(name)})`);
+    const read = `probe.settle(${JSON.stringify(name)})`;
+    for (let attempt = 0; attempt < 200; ++attempt) {
+      const snapshot = await evaluate(read);
+      if (snapshot.state.activeContacts === 0 && !snapshot.state.pending?.intents.length) return snapshot;
+      await delay(25);
+    }
+    throw Error(`Pointer creation did not settle in ${name}`);
   };
   const identity = async (name, x) => {
     await evaluate(`probe.select(${JSON.stringify(name)}, 'select')`);

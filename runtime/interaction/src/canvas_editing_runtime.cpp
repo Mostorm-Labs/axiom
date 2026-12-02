@@ -2380,16 +2380,16 @@ bool CanvasEditingRuntime::applyLocalHistoryOperation(
     const auto sync = sceneCoordinator_->apply(*sceneCompiler_, input);
     if (sync && sync.value().independentInkInsert) {
       const auto& receipt = sync.value();
-      const auto before = applied.commit_record->before_generation.value();
-      const auto after = applied.commit_record->after_generation.value();
+      const auto beforeGeneration = applied.commit_record->before_generation.value();
+      const auto afterGeneration = applied.commit_record->after_generation.value();
       skiaRenderer_.noteIndependentInkInsert(applied.commit_record->change_set.objects().front().object_id,
-          *receipt.independentInkInsert, before,
-          receipt.apply.beforeRevision.value(), after, receipt.apply.afterRevision.value());
+          *receipt.independentInkInsert, beforeGeneration,
+          receipt.apply.beforeRevision.value(), afterGeneration, receipt.apply.afterRevision.value());
       // This projection has no orthogonal connector job to restart.
       // A borrowed route source is refreshed on the next transform preview.
-      if (connectorRoutingGeneration_ == before && connectorRoutingQueue_.empty() &&
+      if (connectorRoutingGeneration_ == beforeGeneration && connectorRoutingQueue_.empty() &&
           !connectorRoutingPending_ && !connectorRoutingJob_ && !connectorPreviewRouting_ && !endpointDrag_)
-        connectorRoutingGeneration_ = after;
+        connectorRoutingGeneration_ = afterGeneration;
     }
   }
   observeApplied(forward, applied);
