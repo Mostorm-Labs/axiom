@@ -5,6 +5,7 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/semantic/snapshot.hpp"
 #include "canvas/semantic/codec.hpp"
+#include "canvas/ink/brush_package_catalog.hpp"
 #include "canvas/render/direct_reference_source.hpp"
 #include "canvas/render/visibility_resolver.hpp"
 #include "canvas/scene/incremental_runtime_coordinator.hpp"
@@ -99,8 +100,48 @@ public:
 #endif
 int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
  require(argc>=3,"fixed40 output [mode]");const bool oversizedBrush = argc > 3 && std::string_view(argv[3]) == "mixedbrushlarge";
- const std::string mode=oversizedBrush?"mixedbrush":argc>3?argv[3]:"twocommit";const unsigned length=mode=="long"?7200:((mode.starts_with("postcommit")||mode.starts_with("progress")||mode=="mixedcommit"||mode=="mixedframe"||mode=="activecancel"||mode=="mixedsticky"||mode=="mixedtable"||mode=="mixedbrush"||mode=="historybarrier"||mode=="mixedimage"||mode=="timeline"||mode=="failedcreate"||mode=="dependencychain"||mode=="failuremixed"||mode=="quota8"||mode=="metadatapressure"||mode=="postpublishfault"||mode=="activebasis")?24:1600);std::ifstream file(argv[1],std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
+ const std::string mode=oversizedBrush?"mixedbrush":argc>3?argv[3]:"twocommit";const unsigned length=mode=="long"?7200:((mode.starts_with("postcommit")||mode.starts_with("progress")||mode.starts_with("mixedmaterial")||mode=="mixedcommit"||mode=="mixedframe"||mode=="activecancel"||mode=="mixedsticky"||mode=="mixedtable"||mode=="mixedbrush"||mode=="historybarrier"||mode=="mixedimage"||mode=="timeline"||mode=="failedcreate"||mode=="dependencychain"||mode=="failuremixed"||mode=="quota8"||mode=="metadatapressure"||mode=="postpublishfault"||mode=="activebasis")?24:1600);std::ifstream file(argv[1],std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
  auto decoded=semantic::SnapshotCodec::decode(bytes,semantic::SnapshotCapability::kAllWithCompactStrokeV1);require(decoded.ok(),"fixture");auto s=*decoded.snapshot;
+ if (mode.starts_with("mixedmaterial")) {
+  const auto baseline = std::find_if(s.objects.begin(), s.objects.end(), [](const auto& object) {
+   return std::holds_alternative<semantic::CompactStrokeContent>(object.content);
+  });
+  require(baseline != s.objects.end(), "mixed material base stroke");
+  auto stroke = *baseline;
+  s.objects.clear();
+  stroke.transform = {1,0,0,1,0,0};
+  stroke.erase_masks.clear();
+  auto& compact = std::get<semantic::CompactStrokeContent>(stroke.content).stroke;
+  stroke.id = foundation::ObjectId::fromUint64(970001);
+  compact.knots = {{320,215,32768},{500,215,32768}};
+  s.objects.push_back(stroke);
+  const auto chalk = ink::BrushPackageCatalog{}.loadDefault("chalk-compact-v1",3);
+  require(bool(chalk), "mixed material chalk profile");
+  compact.config = *chalk.package.compactConfig;
+  stroke.id = foundation::ObjectId::fromUint64(970002);
+  compact.knots = {{348,246,32768},{370,246,32768}};
+  s.objects.push_back(stroke);
+  stroke.id = foundation::ObjectId::fromUint64(970003);
+  stroke.transform.ty = 350;
+  s.objects.push_back(stroke);
+  if (mode == "mixedmaterialcapacity") {
+   // These rectangles overlap the first gesture's query. Its only stroke
+   // target is still the round stroke, even above the 4096 candidate limit.
+   semantic::ObjectRecord shape;
+   shape.kind = semantic::ObjectKind::kShape;
+   shape.kind_version = 1;
+   shape.placement.order_key = semantic::OrderKey{{128}};
+   shape.content = semantic::ShapeContent{1,10,10};
+   shape.transform = {1,0,0,1,416,210};
+   for (unsigned n = 0; n < 4096; ++n) {
+    shape.id = foundation::ObjectId::fromUint64(980000 + n);
+    s.objects.push_back(shape);
+   }
+  }
+  require(semantic::SnapshotCodec::populateRequirements(s) &&
+          semantic::SnapshotCodec::bindDigests(s,semantic::SnapshotCapability::kAllWithCompactStrokeV1),
+          "bind mixed material fixture");
+ }
  if(mode.starts_with("progress")||mode.starts_with("postcommit")){
   const auto first=std::find_if(s.objects.begin(),s.objects.end(),[](const auto& o){return std::holds_alternative<semantic::CompactStrokeContent>(o.content);});require(first!=s.objects.end(),"progress actualstroke");auto base=*first;s.objects.clear();
   for(unsigned n=0;n<3;++n){auto o=base;o.id=foundation::ObjectId::fromUint64(970000+n);o.transform={1,0,0,1,0,0};o.erase_masks.clear();auto& c=std::get<semantic::CompactStrokeContent>(o.content);c.stroke.knots.clear();for(unsigned i=0;i<256;++i)c.stroke.knots.push_back({350.+i*.6,240.+n*3+20*std::sin(i*.05),32768});s.objects.push_back(std::move(o));}
@@ -169,6 +210,37 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
  auto control=[&](runtime::CanvasControlPayload p){runtime::CanvasControlRequest q{};q.clientId=72;q.requestId=++req;q.target=f.mountedCanvasTargets().front();q.payload=p;require(f.submitCanvasControl(q).state==runtime::ProductControlState::kQueued&&core.ownerPump(),"control");};
  runtime::CanvasControlPayload c{};c.kind=runtime::CanvasControlPayloadKind::kSelectTool;c.tool=runtime::CanvasToolKind::kEraser;control(c);c={};c.kind=runtime::CanvasControlPayloadKind::kEraserOptions;c.eraser.mode=runtime::OptionPatch<std::uint32_t>::set(2);c.eraser.diameterLogicalPx=runtime::OptionPatch<float>::set(32);control(c);
  auto pointer=[&](input::PointerPhase phase,float x,float y){input::PlatformPointerSample p{};p.source=71;p.pointer=1;p.sequence=++sequence;p.timestampNs=90000000000+sequence*8000000;p.x=x;p.y=y;p.pressure=.5;p.phase=phase;require(core.submit({{p}}),"input");};
+ if (mode == "mixedmaterialbudget") {
+  // Occupy every grant with small leases so the original on-owner erase can
+  // still allocate its normal geometry. No timing or allocation mocks.
+  std::vector<std::uint64_t> pressure;
+  while (auto grant = editor.reserveCpuWorkerGrant(9, 1024)) pressure.push_back(grant);
+  require(!pressure.empty(), "occupy worker grants");
+  auto eraseAt = [&](float x) {
+   pointer(input::PointerPhase::kDown,x,195);
+   pointer(input::PointerPhase::kMove,x,230);
+   pointer(input::PointerPhase::kUp,x,230);
+  };
+  eraseAt(420);
+  const auto* round = editor.pendingObject(foundation::ObjectId::fromUint64(970001));
+  require(round && round->erase_masks.size() == 1, "mixed board must still erase under Down grant pressure");
+  require(editor.releaseCpuWorkerGrant(9,pressure.back()), "free just the contact grant");
+  pressure.pop_back();
+  eraseAt(350);
+  require(core.cpuPendingFacts().pending == 1, "freeze erase before payload grant pressure");
+  require(editor.setEraserOptions(2,64), "change radius after Up");
+  editor.serviceCpuPendingErases();
+  const auto* chalk = editor.pendingObject(foundation::ObjectId::fromUint64(970002));
+  require(core.cpuPendingFacts().pending == 0 && chalk && chalk->erase_masks.size() == 1,
+          "mixed board must still commit when the frozen payload cannot get a grant");
+  require(std::get<semantic::SweptCircleMask>(chalk->erase_masks.back().geometry).segments.front().p0.radius == 16,
+          "capacity fallback must retain the radius at contact");
+  for (auto grant : pressure) require(editor.releaseCpuWorkerGrant(9,grant), "release pressure");
+  require(editor.undo() && editor.undo() &&
+          editor.pendingObject(foundation::ObjectId::fromUint64(970001))->erase_masks.empty(),
+          "capacity fallback preserves gesture history");
+  return 0;
+ }
  if(mode=="overflow"){
   pointer(input::PointerPhase::kDown,420,160);for(unsigned i=1;i<8193;++i)pointer(input::PointerPhase::kMove,420,160);
   input::PlatformPointerSample over{};over.source=71;over.pointer=1;over.sequence=++sequence;over.timestampNs=90000000000+sequence*8000000;over.x=420;over.y=160;over.phase=input::PointerPhase::kMove;
@@ -414,7 +486,6 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
   if(mode=="metadatapressure"&&opportunities==1){require(core.cpuPendingFacts().failed==0,"accepted short erase lost to worst-case4096 metadata reservation");for(auto grant:pressure)require(editor.releaseCpuWorkerGrant(9,grant),"release native pressure");pressure.clear();}
   auto request=core.takeCpuPendingRequest();if(request.empty())continue;
   auto value=render::internal::cpuDecodeRequest(request);require(bool(value),"ownerencoded exactrequest");
-  if(mode=="radius"&&!core.cpuPendingFacts().historyJob){const auto& sweep=std::get<semantic::SweptCircleMask>(value->geometry);require(sweep.segments.front().p0.radius==(value->identity.words[7]==1?16:32),"capturedradiuschanged");}
   if((mode=="failure"||mode=="fatal"||mode=="failuremixed")&&!faulted){faulted=true;auto wrong=value->identity.words;++wrong[4];require(!core.queueCpuPendingCompletion(wrong,{},false),"foreignfailedbasis accepted");require(core.queueCpuPendingCompletion(value->identity.words,{},false),"failedterminal");jobs.push_back(value->identity.words);continue;}
 render::internal::CpuExactPathJob job(value->geometry,value->prefixCount,value->prefixPath);while(!job.ready())require(job.advance(8,2000),"kernel bounded progress");
   const auto n=job.path().writeToMemory(nullptr);std::vector<std::uint8_t> result(128+n);std::copy_n(request.begin(),128,result.begin());
@@ -433,6 +504,44 @@ render::internal::CpuExactPathJob job(value->geometry,value->prefixCount,value->
  if(mode=="failuremixed"){require(!facts.pending&&facts.failed==1&&facts.committed==2&&editor.pendingObject(mixedId)&&editor.pendingObject(mixedId)->transform.tx==870,"failed A lost unrelated create/drag");return 0;}
  if(mode=="dependencychain"){require(!facts.pending&&facts.failed==3&&!editor.pendingObject(foundation::ObjectId::fromUint64(900003)),"transitive dependency survived failed predecessor");return 0;}
  if(mode=="failedcreate"){require(!facts.pending&&facts.failed==2&&facts.committed==4&&editor.pendingObject(foundation::ObjectId::fromUint64(900002)),"failed create lost unrelated suffix or dependent remained");return 0;}
+ if (mode == "radius") {
+  // Exact decisions can request pieces of earlier masks too. Check the
+  // two actual OperationEngine results after both gestures have committed.
+  bool first = false, second = false;
+  for (const auto& beforeStroke : s.objects) {
+   const auto* after = editor.pendingObject(beforeStroke.id);
+   require(after != nullptr, "erase must preserve the object");
+   for (const auto& mask : after->erase_masks) {
+    if (std::any_of(beforeStroke.erase_masks.begin(),beforeStroke.erase_masks.end(),
+                    [&](const auto& old) { return old.id == mask.id; })) continue;
+    const auto& sweep = std::get<semantic::SweptCircleMask>(mask.geometry);
+    const bool firstGesture = sweep.segments.size() == length;
+    require(firstGesture || sweep.segments.size() == 1, "unexpected new erase trajectory");
+    const double radius = (firstGesture ? 16.0 : 32.0) / std::hypot(after->transform.a,after->transform.b);
+    for (const auto& segment : sweep.segments)
+     require(segment.p0.radius == radius && segment.p1.radius == radius, "captured radius changed");
+    if (firstGesture) first = true;
+    else second = true;
+   }
+  }
+  require(first && second, "both captured radii were applied");
+ }
+ if (mode.starts_with("mixedmaterial")) {
+  const auto maskCount = [&](unsigned id) {
+   const auto* object = editor.pendingObject(foundation::ObjectId::fromUint64(id));
+   require(object != nullptr, "missing mixed material stroke");
+   return object->erase_masks.size();
+  };
+  require(facts.committed == 2 && !facts.failed && !facts.pending, "both erase gestures must commit");
+  require(maskCount(970001) == 2 && maskCount(970002) == 1 && maskCount(970003) == 0,
+          "both erase targets must use the complete trajectory");
+  require(editor.undo() && maskCount(970001) == 1 && maskCount(970002) == 0,
+          "one undo must restore both touched materials in the second gesture");
+  require(editor.undo() && maskCount(970001) == 0, "first round-only erase undone independently");
+  require(editor.redo() && editor.redo() && maskCount(970001) == 2 && maskCount(970002) == 1,
+          "both mixed-board erases redo in order");
+  return 0;
+ }
  if(mode=="mixedimage"){require(!facts.pending&&!facts.failed&&facts.committed==3&&editor.pendingObject(mixedId)&&editor.pendingObject(mixedId)->transform.tx==870,"image final ordered transform");require(editor.undo()&&editor.undo(),"image undo");require(!editor.pendingObject(mixedId),"image deleted by Undo");return 0;}
  if(mode=="mixedbrush"){
   require(!brushPublication.provisional.isZero() && brushPublication.reencoded &&

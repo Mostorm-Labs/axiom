@@ -14,6 +14,8 @@ struct NavigationRegions final {
     bool add(foundation::WorldRect);
     bool subtract(foundation::WorldRect);
 };
+// Conservative affine hull of current transient masks, capped to bound a frame opportunity.
+std::optional<foundation::WorldRect> presentationMaskBounds(std::span<const ReferenceTraversalEntry>) noexcept;
 struct MaskPixelDifference final {
     bool compatible=false;
     std::optional<foundation::WorldRect> damage;

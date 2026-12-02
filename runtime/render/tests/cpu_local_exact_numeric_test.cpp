@@ -107,6 +107,60 @@ Hit originalAdmitted(const RuntimeSceneRecord& record,const semantic::EraseMaskG
     for(const auto& mask:record.eraseMasks)if(!valid(mask.geometry))return Hit::kInvalid;
     return cpuw6b_reference::eraseGeometryQuery(record,query,nullptr,false);
 }
+void checkMaskedSelectionWitness() {
+    auto record = source().record;
+    record.kind = semantic::ObjectKind::kVectorStroke;
+    record.kindVersion = 3;
+    auto content = std::get<semantic::CompactStrokeContent>(record.content.get());
+    content.stroke.config.size = 10;
+    content.stroke.config.thinning = 0;
+    content.stroke.knots.clear();
+    for (unsigned x = 100; x <= 260; x += 4)
+        content.stroke.knots.push_back({double(x), 100, 32768});
+    record.content = content;
+    // This continuous five-segment sweep occupies one index piece. Its bounds
+    // cover the entire horizontal stroke, but the trace detours above its middle.
+    const std::array<foundation::WorldPoint, 6> trace{{
+        {96, 100}, {104, 100}, {104, 60}, {260, 60}, {260, 100}, {268, 100}}};
+    const auto history = interaction::partialEraseGeometry(trace, {}, 12);
+    require(history.has_value(), "continuous erase mask");
+    record.eraseMasks.push_back({ObjectId::fromUint64(9), *history});
+    const std::vector<foundation::WorldPoint> wide{{60, 70}, {300, 70}, {300, 130}, {60, 130}};
+    const std::vector<foundation::WorldPoint> gap{{99, 99}, {104, 99}, {104, 101}, {99, 101}};
+    require(localSelection(record, wide) == Hit::kHit, "marquee must hit the visible part of a masked stroke");
+    require(localSelection(record, gap) == Hit::kMiss, "marquee inside a cleared gap must miss");
+    // The lasso bounds include visible ribbons. Its narrow lower leg only
+    // crosses the erased portion, and the upper leg stays above the stroke.
+    const std::vector<foundation::WorldPoint> lasso{
+        {99, 80}, {240, 80}, {240, 83}, {104, 83}, {104, 108}, {99, 108}};
+    require(localSelection(record, lasso) == Hit::kMiss, "lasso bounds alone must not select the stroke");
+
+    semantic::FilledPathMask query;
+    query.path.commands = {semantic::MoveTo{{60, 70}}, semantic::LineTo{{300, 70}},
+                           semantic::LineTo{{300, 130}}, semantic::LineTo{{60, 130}}, semantic::ClosePath{}};
+    LocalExactCache cache;
+    PreparedGeometryCache bodies;
+    RenderCacheOptions options;
+    auto budget = std::make_shared<resources::ResourceBudgetManager>();
+    auto index = cache.request(query, budget, options.maxEntryBytes);
+    require(bool(index), "marquee index");
+    LocalExactJob job(record, index, cache, bodies, options, budget);
+    // The whole stroke lies strictly inside wide, so a boundary contact path
+    // is unnecessary here. Exercise the cold selected-body decision directly.
+    job.setSelectionContact(SkPath{});
+    bool hit = false;
+    for (unsigned i = 0; i < 1000 && !hit; ++i) {
+        PreparationAllowance allowance;
+        const auto status = job.advance(allowance);
+        require(status == LocalExactStatus::kPending || status == LocalExactStatus::kHit,
+                "visible unmasked component should prove selection before constructing erase unions");
+        hit = status == LocalExactStatus::kHit;
+    }
+    require(hit && job.statistics().pieceUnions == 0, "masked selection witness did not finish cheaply");
+
+    record.eraseMasks.push_back({ObjectId::fromUint64(10), sweep(90, 100, 270, 100, 32, 16)});
+    require(localSelection(record, wide) == Hit::kMiss, "fully erased stroke must miss the same marquee");
+}
 json cornerContactRegression(){
     // A radius .01 dot lies outside the top-left corner. Its gap to the
     // polygon is .00012: outside the original round .0001 contact band,
@@ -129,6 +183,13 @@ json cornerContactRegression(){
     bool miterHit=false;
     for(const auto& part:components){const auto overlap=Op(part,oldCandidateBand,kIntersect_SkPathOp);if(overlap&&!overlap->isEmpty())miterHit=true;}
     const bool fixtureQualified=body==Hit::kHit&&original==Hit::kMiss&&miterHit;
+    record.eraseMasks.push_back({ObjectId::fromUint64(9), sweep(10, 10, 20, 10, 1, 1)});
+    require(localSelection(record, region) == Hit::kMiss, "masked stroke outside rounded corner must miss");
+    // A dot just outside the straight edge lies within its round contact band.
+    content.stroke.knots = {{-.01005, .5, 32768}};
+    record.content = content;
+    require(cpuw6b_reference::intersectVisibleSelectionGeometry(record, region) == Hit::kHit &&
+            localSelection(record, region) == Hit::kHit, "masked stroke boundary contact must remain selectable");
     return {{"case","round-selection-corner-contact"},{"center",center},{"radius",.01},
         {"original",unsigned(original)},{"candidate",unsigned(actual)},
         {"unintended_miter_hit",miterHit},{"fixture_qualified",fixtureQualified},
@@ -142,6 +203,7 @@ int main(int argc,char** argv) {try {
         std::ofstream(argv[1])<<corner.dump(2)<<'\n';std::cout<<corner.dump()<<'\n';
         return corner.at("equal").get<bool>()?0:2;
     }
+    checkMaskedSelectionWitness();
     for(unsigned family=0;family<2;++family)for(unsigned variant=0;variant<18;++variant) {
         auto entry=source();auto record=entry.record;record.kind=semantic::ObjectKind::kVectorStroke;record.kindVersion=3;
         auto content=std::get<semantic::CompactStrokeContent>(record.content.get());

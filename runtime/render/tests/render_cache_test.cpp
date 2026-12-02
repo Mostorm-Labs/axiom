@@ -1,3 +1,4 @@
+#include "canvas/semantic/operation_payload.hpp"
 #include "canvas/render/skia_renderer.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "canvas/scene/scene_types.hpp"
@@ -463,6 +464,100 @@ void checkMovingPanOverMaskedInk() {
         ++showingInkAndGap;
     }
     require(showingInkAndGap >= 2, "moving dense frontier did not produce intermediate camera frames");
+}
+
+// A frozen cut is absent from the canonical sources until the worker commits.
+void checkPanDuringFrozenErase() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "pending pan target");
+    SkiaRenderer renderer;
+    RenderCacheOptions options;
+    options.navigationMicroseconds = 1000000;
+    renderer.setRenderCacheOptions(options);
+    auto ink = stroke(86160);
+    const auto initial = plan(8, {ink}, target.generation());
+    require(renderer.renderFrame(target, initial).code == BackendSubmissionCode::kAccepted, "pending pan baseline");
+    const auto before = pixels(target);
+    auto live = ink;
+    semantic::SweptCircleMask mask;
+    mask.segments.push_back({{{96, 20}, 10}, {{96, 80}, 10}, {96, 40}, {96, 60}});
+    live.presentationEraseActive = true;
+    live.presentationEraseMasks = {{{}, mask}};
+    const auto erased = plan(8, {live}, target.generation());
+    EditingOverlay bare(erased.frame);
+    TransientDisplayIdentity identity;
+    identity.owner = std::make_shared<int>(1);
+    identity.contributionCount = 1;
+    identity.contributions[0] = {100, 2};
+    require(renderer.renderTransientOverlay(target, erased, &bare, identity).code == BackendSubmissionCode::kAccepted,
+            "pending pan erase preview");
+    const auto cut = pixels(target);
+    const int at = (47 * 256 + 96) * 4;
+    require(cut[at] > before[at] + 30, "missing erase witness");
+
+    semantic::ObjectRecord path;
+    path.id = ObjectId::fromUint64(86161);
+    path.kind = semantic::ObjectKind::kVectorPath;
+    path.kind_version = 1;
+    path.transform.tx = 270;
+    semantic::VectorPathContent vector;
+    vector.geometry.commands = {semantic::MoveTo{{0,29}}, semantic::LineTo{{32,29}},
+                                semantic::LineTo{{32,56}}, semantic::LineTo{{0,56}}, semantic::ClosePath{}};
+    path.content = vector;
+    auto projection = projectRuntimeScene({&path,1}, semantic::SemanticGeneration{1});
+    ReferenceTraversalEntry emerging{projection.records.front(), true, VectorPathReferenceCommand{vector}};
+    const auto pan = plan(8, {ink, emerging}, target.generation(), {1,0,0,1,-32,0});
+    const auto pannedErase = plan(8, {live, emerging}, target.generation(), {1,0,0,1,-32,0});
+    const NavigationSourceQuery query = [&](const auto& area, auto& out, auto& stamps) {
+        for (const auto* e : {&ink, &emerging})
+            if (e->record.worldBounds.intersects(area)) out.push_back(*e);
+        stamps.sceneStamped = true;
+        stamps.semanticGeneration = stamps.sceneRevision = 8;
+        return true;
+    };
+    const auto panOnce = [&](const FramePlan& preview) {
+        return renderer.renderNavigation(target, {1,-32,0}, pan.frame, query, false, &bare, {}, &pan, false,
+                                         &preview, identity);
+    };
+    const auto count = target.presentCount();
+    for (unsigned tries = 0; target.presentCount() == count && tries < 8; ++tries)
+        require(panOnce(pannedErase).code == BackendSubmissionCode::kAccepted, "pending pan rejected");
+    const auto moved = pixels(target);
+    require(target.presentCount() > count && renderer.navigationWork().coverageComplete &&
+            moved[at - 32*4] == cut[at] && moved[(40*256+245)*4] < 250,
+            "pending pan omitted the cut or newly exposed ink");
+    auto longer = live;
+    auto changed = mask;
+    changed.segments[0].p1.position.x += 6;
+    longer.presentationEraseMasks = {{{}, changed}};
+    const auto stale = plan(8, {longer, emerging}, target.generation(), {1,0,0,1,-32,0});
+    const auto lastCount = target.presentCount();
+    require(panOnce(stale).code == BackendSubmissionCode::kRetry && target.presentCount() == lastCount,
+            "pending pan displayed an old erase suffix");
+    // An erase that goes outside the retained image cannot borrow pre-erase
+    // tiles there. The complete transient route must supply those pixels.
+    changed.segments[0].p1.position.x = 261;
+    longer.presentationEraseMasks = {{{}, changed}};
+    const auto crossing = plan(8, {longer, emerging}, target.generation(), {1,0,0,1,-32,0});
+    require(panOnce(crossing).code == BackendSubmissionCode::kRetry && target.presentCount() == lastCount,
+            "pending pan exposed pre-erase pixels beyond the retained frame");
+
+    const semantic::EraseMaskRecord permanent{ObjectId::fromUint64(86162), mask};
+    const semantic::AddEraseMasksOp edit{{{ink.record.objectId, {permanent}}}};
+    renderer.noteFrozenEraseCommit(identity, edit, 8, 8, 9, 9);
+    ink.record.eraseMasks.push_back(permanent);
+    const auto committed = plan(9, {ink, emerging}, target.generation(), {1,0,0,1,-30,0});
+    const NavigationSourceQuery published = [&](const auto& area, auto& out, auto& stamps) {
+        query(area, out, stamps);
+        stamps.semanticGeneration = stamps.sceneRevision = 9;
+        return true;
+    };
+    require(renderer.renderNavigation(target, {1,-30,0}, committed.frame, published, false, nullptr, {},
+                                      &committed).code == BackendSubmissionCode::kAccepted &&
+            renderer.navigationWork().presented, "commit discarded the proven erase display and its frontier");
+    const auto afterCommit = pixels(target);
+    require(afterCommit[at-30*4] == cut[at] && afterCommit[(40*256+247)*4] < 250,
+            "committed pan lost the erase or entering path");
 }
 
 void checkIdleQueryDoesNotBlockFrontier() {
@@ -2558,6 +2653,7 @@ int main(int argc,char** argv) {
         }
         if (argc > 1 && std::string_view(argv[1]) == "--moving-pan-masked-ink") {
             checkMovingPanOverMaskedInk();
+            checkPanDuringFrozenErase();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--idle-navigation-query") {

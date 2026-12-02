@@ -19,9 +19,9 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
   public:
     TextBoundsCompiler(const ISemanticSceneCompiler& delegate,const RuntimeSceneProjection& projection,
                        const Scene& scene, bool localized = false,
-                       std::span<const RuntimeSceneRecord> affected = {})
+                       std::span<const RuntimeSceneRecord> affected = {}, bool maskOnlyVerified = false)
         : delegate_(delegate), projection_(projection), scene_(scene), before_(scene.revision()),
-          localized_(localized), affected_(affected) {}
+          localized_(localized), affected_(affected), maskOnlyVerified_(maskOnlyVerified) {}
     foundation::Result<CompiledSceneSnapshot> compileFull(const semantic::SemanticReadView& view) const override {
         auto result=delegate_.compileFull(view);
         if(result) {
@@ -45,7 +45,15 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
                 if(mutation.before && mutation.before->kind==SceneObjectKind::kRichText)
                     if(const auto* before=published.find(mutation.objectId))
                         mutation.before->worldBounds=before->worldBounds;
-                if(mutation.after) contribute(*mutation.after);
+                if (mutation.after) {
+                    // A local mask patch has no siblings to establish traversal order.
+                    // Its verified unchanged placement keeps the published order.
+                    if (maskOnlyVerified_ && mutation.before) {
+                        mutation.after->orderKey = mutation.before->orderKey;
+                        mutation.after->hierarchyOrder = mutation.before->hierarchyOrder;
+                    }
+                    contribute(*mutation.after);
+                }
             }
             if(result.value().hints) {
                 result.value().hints->beforeRevision=before_;
@@ -63,6 +71,7 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
     const Scene& scene_; SceneRevision before_;
     bool localized_;
     std::span<const RuntimeSceneRecord> affected_;
+    bool maskOnlyVerified_;
 };
 RuntimeSceneProjection projectionFromMaterialized(internal::FullMaterializedScene materialized) {
     RuntimeSceneProjection projection;
@@ -343,15 +352,18 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
     // The coordinator boundary is the last point at which all participants
     // are still unpublished.  A deterministic failure here must therefore
     // precede SceneBinding's participant prepare/commit transaction.
+    const bool maskOnlyVerified = runtimePrepared.value().maskOnlyVerified;
     pendingPublication_ = std::move(runtimePrepared.value());
     pendingGeneration_ = input.after_generation;
     pendingRevision_ = SceneRevision(input.after_generation.value());
     const TextBoundsCompiler textCompiler(compiler,pendingPublication_->projection,binding_._scene,
-        pendingPublication_->localized, pendingPublication_->changedRecords);
+        pendingPublication_->localized, pendingPublication_->changedRecords, maskOnlyVerified);
     auto incremental = binding_.synchronize(
         textCompiler, input, &IncrementalRuntimeCoordinator::transactionCheckpoint, this,
         &IncrementalRuntimeCoordinator::publishPending, this);
     if (incremental) {
+        incremental.value().maskOnlyVerified = maskOnlyVerified &&
+            incremental.value().disposition == SceneSyncDisposition::kAppliedIncremental;
         return incremental;
     }
     abortPublication();
@@ -512,10 +524,17 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::publishConne
         const auto bounds=computeBounds(object,nullptr,&geometry);
         if(!bounds.finite) return foundation::Result<SceneSyncReceipt>::failure(
             {foundation::ErrorCode::kInvalidRecord,"Non-finite routed bounds"});
+        std::string digest = "route:" + std::to_string(static_cast<unsigned>(geometry.status));
+        for (const auto p : geometry.route) digest += ":" + std::to_string(p.x) + "," + std::to_string(p.y);
+        const auto* installed = std::get_if<scene::ConnectorGeometry>(&it->derivedGeometry);
+        const auto* visible = std::get_if<scene::ConnectorGeometry>(&before->derivedGeometry);
+        if (installed && *installed == geometry && visible && *visible == geometry &&
+            it->geometryBounds == bounds.geometry && it->visualBounds == bounds.visual &&
+            it->worldBounds == bounds.world && before->worldBounds == bounds.world &&
+            it->referenceGeometryDigest == digest) continue;
         it->derivedGeometry=geometry;it->geometryBounds=bounds.geometry;
         it->visualBounds=bounds.visual;it->worldBounds=bounds.world;
-        it->referenceGeometryDigest="route:"+std::to_string(static_cast<unsigned>(geometry.status));
-        for(const auto p:geometry.route) it->referenceGeometryDigest+=":"+std::to_string(p.x)+","+std::to_string(p.y);
+        it->referenceGeometryDigest=std::move(digest);
         auto after=*before;after.worldBounds=bounds.world;after.derivedGeometry=geometry;
         after.contentRevision=ContentRevision(before->contentRevision.value()+1);
         delta.mutations.push_back({SceneMutationKind::kUpdate,id,*before,after});

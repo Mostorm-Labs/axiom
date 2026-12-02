@@ -11,11 +11,10 @@ namespace g5 = canvas::foundation::internal::g5;
 
 namespace canvas::interaction {
 std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::partialEraseTargets(
-    std::span<const foundation::WorldPoint> trace, bool exactHit) const {
+    std::span<const foundation::WorldPoint> trace, double radius, bool exactHit) const {
     std::vector<semantic::EraseMaskAddItem> result;
     if (trace.empty() || !sceneCoordinator_) return result;
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::exact_prepare,true,semanticGeneration_.current().value(),sceneCoordinator_->runtimeScene().generation().value(),sceneRevision(),cameraGeneration(),surface_.generation,surface_.metricsGeneration,trace.size(),exactHit);
-    const double radius = eraserDiameterLogicalPx_ * .5;
     double left=trace.front().x,right=left,top=trace.front().y,bottom=top;
     for(const auto& p:trace){left=std::min(left,double(p.x));right=std::max(right,double(p.x));top=std::min(top,double(p.y));bottom=std::max(bottom,double(p.y));}
     if(!runtimeSceneHost_)return std::nullopt;
@@ -117,7 +116,7 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             const auto found=std::find_if(cpuPending_->slots.begin(),cpuPending_->slots.end(),[&](const auto& p){return p&&p->session==pointer&&!p->serial;});
             if(found!=cpuPending_->slots.end()){if(!appendTrace(trace,(*found)->radius))return false;continue;}
         }
-        auto masks=partialEraseTargets(trace,false);if(!masks)return false;
+        auto masks=partialEraseTargets(trace,eraserDiameterLogicalPx_ * .5,false);if(!masks)return false;
         for(const auto& item:*masks)for(auto& entry:entries)if(entry.record.objectId==item.object_id)
             entry.presentationEraseMasks.insert(entry.presentationEraseMasks.end(),item.masks.begin(),item.masks.end());
     }

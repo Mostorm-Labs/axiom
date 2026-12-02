@@ -97,6 +97,17 @@ bool addBounds(std::optional<Rect>& result,const semantic::EraseMaskRecord& mask
 }
 std::size_t commands(const semantic::EraseMaskRecord& m){return std::visit([](const auto& g){if constexpr(requires{g.segments;})return g.segments.size();else return g.path.commands.size();},m.geometry);}
 }
+std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEntry> entries) noexcept {
+    std::optional<Rect> area;
+    std::size_t remaining = 8192;
+    for (const auto& entry : entries) for (const auto& mask : entry.presentationEraseMasks) {
+        const auto count = commands(mask);
+        if (!count || count > remaining || !addBounds(area, mask, entry.record.transform)) return {};
+        remaining -= count;
+    }
+    return area;
+}
+
 bool NavigationRegions::add(Rect r){
     for(std::size_t i=0;i<count;){const auto a=areas[i];
         if(a.left<=r.left&&a.top<=r.top&&a.right>=r.right&&a.bottom>=r.bottom)return true;

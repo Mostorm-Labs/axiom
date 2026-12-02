@@ -164,11 +164,13 @@ bool CanvasEditingRuntime::serviceConnectorRouting() noexcept {
     }
     connectorRoutingPending_=connectorRoutingCursor_<connectorRoutingQueue_.size();
     if(!completed.empty()) {
-        if(!sceneCoordinator_->publishConnectorRoutes(completed,generation)) {
+        const auto publication = sceneCoordinator_->publishConnectorRoutes(completed, generation);
+        if (!publication) {
             connectorRoutingCursor_-=completed.size();connectorRoutingPending_=true;
             return false;
         }
-        canonicalPresentationDirty_=true;
+        if (publication.value().apply.beforeRevision != publication.value().apply.afterRevision)
+            canonicalPresentationDirty_ = true;
     }
     return true;
 }

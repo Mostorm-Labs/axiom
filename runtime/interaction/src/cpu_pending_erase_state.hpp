@@ -104,7 +104,9 @@ struct CpuPendingEraseState final {
  std::uint64_t preparedBeforeUp=0,suffixAfterUp=0,checkpointBytes=0,allUnionSteps=0;
  std::vector<CpuPendingEraseTerminal> terminals;
  std::vector<CpuPendingJobFact> jobLedger;resources::ResourceLease metadata;
- std::uint64_t eligibilityScene=UINT64_MAX;bool eligibleScene=false;bool unavailable=false,executorSuspended=false;
+ std::optional<std::uint64_t> legacyStrokeRevision;
+ bool hasLegacyStroke = false;
+ bool unavailable=false,executorSuspended=false;
  Intent* head()const noexcept {
   Intent* out=nullptr;for(const auto& p:slots)if(p&&p->serial&&(!out||p->serial<out->serial))out=p.get();return out;
  }

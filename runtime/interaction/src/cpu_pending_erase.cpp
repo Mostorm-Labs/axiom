@@ -15,9 +15,16 @@ bool eligible(const RuntimeSceneRecord& record){
  const auto* compact=std::get_if<semantic::CompactStrokeContent>(&record.content.get());
  if(!compact||record.kind!=semantic::ObjectKind::kVectorStroke||compact->stroke.config.algorithmVersion!=4||
     (compact->stroke.config.family!=foundation::InkFamily::kRound&&compact->stroke.config.family!=foundation::InkFamily::kMarker))return false;
- const auto& t=record.transform;const auto x=std::hypot(t.a,t.b),y=std::hypot(t.c,t.d),scale=std::max(x,y);
- return std::isfinite(scale)&&scale>0&&std::abs(x-y)<=1e-12*scale&&
-  std::abs((t.a/scale)*(t.c/scale)+(t.b/scale)*(t.d/scale))<=1e-12;
+ return partialEraseSimilarityScale(record.transform).has_value();
+}
+bool hasLegacyStroke(const RuntimeScene& scene, std::uint64_t revision, CpuPendingEraseState& state) {
+ // A denied grant can be retried on successive frames at the same scene revision.
+ if (state.legacyStrokeRevision != revision) {
+  const auto records = scene.records();
+  state.hasLegacyStroke = !std::all_of(records.begin(), records.end(), eligible);
+  state.legacyStrokeRevision = revision;
+ }
+ return state.hasLegacyStroke;
 }
 const char* phaseName(CpuPendingEraseState::Phase p){switch(p){
  case CpuPendingEraseState::Phase::Active:return "ActiveContact";
@@ -91,22 +98,24 @@ bool CanvasEditingRuntime::reserveCpuPendingContact(std::uint64_t session)noexce
  if(pendingHistoryBarrier())return false;
  if(cpuPending_->unavailable)return false;
  cpuPending_->error.clear();
- // Freeze eligibility before admission, across the entire current document;
- // a later move cannot newly enter an unnoticed unsupported existing object.
  if(!sceneCoordinator_)return false;
- const auto sceneStamp=sceneRevision();
- if(cpuPending_->eligibilityScene!=sceneStamp){
-  cpuPending_->eligibleScene=true;
-  for(const auto& record:sceneCoordinator_->runtimeScene().records())if(!eligible(record)){cpuPending_->eligibleScene=false;break;}
-  cpuPending_->eligibilityScene=sceneStamp;
- }
- if(!cpuPending_->eligibleScene){cpuPending_->error="LEGACY_ROUTE_INELIGIBLE_DOCUMENT";return !cpuPendingBusy();}
  if(cpuPending_->nextActive==UINT64_MAX||cpuPending_->nextSerial>=(std::uint64_t{1}<<63)-1)return false;
  auto slot=std::find_if(cpuPending_->slots.begin(),cpuPending_->slots.end(),[](const auto& p){return !p;});
  if(slot==cpuPending_->slots.end())return false;
+ // A contact using the original immediate path must not be overtaken by
+ // another erase that seals before it. This is only needed on overlapping contacts.
+ for (const auto& [otherSession, trace] : eraserTraces_) {
+  if (otherSession == session) continue;
+  if (std::none_of(cpuPending_->slots.begin(), cpuPending_->slots.end(),
+                   [&](const auto& p) { return p && p->session == otherSession; }))
+   return !cpuPendingBusy();
+ }
  const auto candidateCapacity=std::min<std::size_t>(4096,sceneCoordinator_->runtimeScene().records().size()+8);
  const auto metadata=candidateCapacity*candidateBytes;
- const auto grant=reserveCpuWorkerGrant(cpuPending_->executor,traceCharge+metadata+3U*1048576U);if(!grant)return false;
+ const auto grant=reserveCpuWorkerGrant(cpuPending_->executor,traceCharge+metadata+3U*1048576U);if (!grant) {
+  return std::none_of(cpuPending_->slots.begin(), cpuPending_->slots.end(), [](const auto& p) { return bool(p); }) &&
+         hasLegacyStroke(sceneCoordinator_->runtimeScene(), sceneRevision(), *cpuPending_);
+ }
  try{
   auto p=std::make_unique<CpuPendingEraseState::Intent>();p->activeSerial=++cpuPending_->nextActive;p->session=session;p->key=displayInputKey_;p->radius=eraserDiameterLogicalPx_*.5;p->traceGrant=grant;p->grantExecutor=cpuPending_->executor;p->candidateCapacity=candidateCapacity;
   eraserTraces_.at(session).reserve(traceLimit);*slot=std::move(p);return true;
@@ -256,15 +265,15 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
   const auto hit=skiaRenderer_.confirmCpuPendingErase(record,geometry,p->currentPath);
   const auto ns=std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-at).count());state.exactNs+=ns;state.maxExactNs=std::max(state.maxExactNs,ns);return hit;
  };
- const auto retire=[&](bool failure){
+ const auto retire=[&](bool failure, bool committed = false){
   if(p->publicationPrepared&&localOperationSink_)localOperationSink_->abortPreparedPublication();
   if(failure){failPendingDependents(p->serial);++state.failed;cancelDisplay(p->session,DisplayKind::kErase);}
   if(state.terminals.size()==64)state.terminals.erase(state.terminals.begin());
   const auto stamp=canonicalCommitFence();
   ++state.revision;
   state.terminals.push_back({p->serial,p->session,p->jobCount,
-      !failure&&!p->proofs.empty()?stamp.ordinal.value():0,p->identity,
-      failure?"Failed":p->proofs.empty()?"NoOp":"Committed",semanticGeneration_.current().value()});
+      committed?stamp.ordinal.value():0,p->identity,
+      failure?"Failed":committed?"Committed":"NoOp",semanticGeneration_.current().value()});
   const auto traceToken=p->traceGrant,payloadToken=p->payloadGrant,transportToken=p->transportGrant;
   const auto traceExecutor=p->grantExecutor,payloadExecutor=p->payloadExecutor,transportExecutor=p->transportExecutor;
   // Destroy every task-local allocation/pin before returning its grant.
@@ -286,21 +295,54 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
    // Allocate according to the bounded document candidate count, not 4096
    // heavy proof records for every short gesture. Never discard an accepted
    // intent merely because disposable raster work temporarily occupies quota.
+   // Mixed documents historically supported a full, synchronous erase. If
+   // heavy input exceeds the worker's limits, perform that operation here,
+   // at the head of the ordered queue and using the radius frozen at Down.
+   const auto fallbackForCapacity = [&] {
+    if (!hasLegacyStroke(sceneCoordinator_->runtimeScene(), sceneRevision(), state)) return false;
+    auto items = partialEraseTargets(p->trace, p->radius, true);
+    const bool hasHits = items && !items->empty();
+    state.headApplying = true;
+    const bool ok = items && commitPartialEraseItems(p->session, std::move(*items));
+    state.headApplying = false;
+    if (!ok) state.error = "PENDING_LEGACY_COMMIT_FAILED";
+    else if (hasHits) ++state.committed;
+    else ++state.noops;
+    retire(!ok, ok && hasHits);
+    return true;
+   };
    if(p->candidates.empty()){
     const auto required=std::min<std::size_t>(4096,sceneCoordinator_->runtimeScene().records().size());
-    if(required>p->candidateCapacity){auto extra=skiaRenderer_.reserveCpuPendingMetadata((required-p->candidateCapacity)*candidateBytes);if(!extra)return;p->candidateMetadata=std::move(*extra);p->candidateCapacity=required;}
+    if(required>p->candidateCapacity){auto extra=skiaRenderer_.reserveCpuPendingMetadata((required-p->candidateCapacity)*candidateBytes);if(!extra){fallbackForCapacity();return;}p->candidateMetadata=std::move(*extra);p->candidateCapacity=required;}
     const auto found=runtimeSceneHost_->query(canvas::SceneQuery{{float(l-p->radius),float(t-p->radius),float(r+p->radius),float(b+p->radius)}});
     if(!found){state.error="PENDING_SCENE_QUERY_FAILED";retire(true);return;}
     p->candidates=found.value().backToFront;
    }
-   if(p->candidates.size()>4096){state.error="PENDING_TARGET_CAPACITY";retire(true);return;}
+   if(p->candidates.size()>4096){if(fallbackForCapacity())return;state.error="PENDING_TARGET_CAPACITY";retire(true);return;}
    const auto segments=std::max<std::size_t>(1,p->trace.size()-1);
-   const auto perTarget=segments*sizeof(semantic::EraseCubicSegment)+sizeof(RuntimeSceneRecord)+4096U;
-   if(p->candidates.size()>(80U*1024U*1024U)/(perTarget*3U)){
-    state.error="PENDING_ATOMIC_PAYLOAD_CAPACITY";retire(true);return;
+   std::size_t payload = 0;
+   for (const auto id : p->candidates) {
+    const auto* candidate = sceneCoordinator_->runtimeScene().find(id);
+    if (!candidate) { state.error="PENDING_TARGET_REMOVED";retire(true);return; }
+    if (candidate->kind != semantic::ObjectKind::kVectorStroke &&
+        candidate->kind != semantic::ObjectKind::kDabStroke) continue;
+    // An inverse affine transform represents each world-space cap with six
+    // path commands and each connecting rectangle with another five.
+    const auto geometryBytes = partialEraseSimilarityScale(candidate->transform)
+        ? segments * sizeof(semantic::EraseCubicSegment)
+        : (6 * p->trace.size() + 5 * segments) * sizeof(semantic::PathCommand);
+    payload += 3 * (geometryBytes + sizeof(RuntimeSceneRecord) + 4096U);
+    if (payload > 80U*1024U*1024U) {
+     if (fallbackForCapacity()) return;
+     state.error="PENDING_ATOMIC_PAYLOAD_CAPACITY";retire(true);return;
+    }
    }
-   const auto payload=p->candidates.size()*perTarget*3U;
-   if(payload&&!p->payloadGrant){p->payloadExecutor=state.executor;p->payloadGrant=reserveCpuWorkerGrant(state.executor,payload);if(!p->payloadGrant)return;p->payloadBytes=payload;}
+   if (payload && !p->payloadGrant) {
+    p->payloadExecutor = state.executor;
+    p->payloadGrant = reserveCpuWorkerGrant(state.executor, payload);
+    if (!p->payloadGrant) { fallbackForCapacity(); return; }
+    p->payloadBytes = payload;
+   }
    // Canonical operation payloads remain canonical owner allocations; prepare
    // their existing History/publication transaction only after exact decisions.
    p->hits.reserve(p->candidates.size());p->proofs.reserve(p->candidates.size());
@@ -418,7 +460,7 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
      const auto* candidate=sceneCoordinator_->runtimeScene().find(p->candidates[index]);
      if(!candidate){state.error="PENDING_TARGET_REMOVED";retire(true);return;}
      if((candidate->kind!=semantic::ObjectKind::kVectorStroke&&candidate->kind!=semantic::ObjectKind::kDabStroke)||!textWritable(candidate->objectId)){p->processed[index]=1;continue;}
-     if(!eligible(*candidate)){state.error="PENDING_UNSUPPORTED_TARGET";retire(true);return;}
+     if(!eligible(*candidate))continue; // Only worker-eligible targets share this prepared query.
      auto local=partialEraseGeometry(p->trace,candidate->transform,p->radius);
      if(!local){state.error="PENDING_LOCAL_GEOMETRY_INVALID";retire(true);return;}
      if(*local!=p->geometry)continue;
@@ -435,9 +477,31 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
     const auto* current=sceneCoordinator_->runtimeScene().find(p->candidates[p->next]);
     if(!current){state.error="PENDING_TARGET_REMOVED";retire(true);return;}
     if((current->kind!=semantic::ObjectKind::kVectorStroke&&current->kind!=semantic::ObjectKind::kDabStroke)||!textWritable(current->objectId)){++p->next;continue;}
-    if(!eligible(*current)){state.error="PENDING_UNSUPPORTED_TARGET";retire(true);return;}
     auto local=partialEraseGeometry(p->trace,current->transform,p->radius);
     if(!local){state.error="PENDING_LOCAL_GEOMETRY_INVALID";retire(true);return;}
+    if (!eligible(*current)) {
+     // Preserve the regular eraser's decision for this target. Textured ink
+     // with no exact coverage oracle admits its bounded pigment clip.
+     const auto at = std::chrono::steady_clock::now();
+     const auto hit = skiaRenderer_.intersectEraseGeometry(*current, *local);
+     const auto ns = std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+         std::chrono::steady_clock::now() - at).count());
+     ++state.exactCalls;
+     state.exactNs += ns;
+     state.maxExactNs = std::max(state.maxExactNs, ns);
+     if (hit == render::SelectionGeometryHit::kInvalid) {
+      state.error = "PENDING_LOCAL_GEOMETRY_INVALID";
+      retire(true);
+      return;
+     }
+     if (hit != render::SelectionGeometryHit::kMiss) {
+      p->proofs.push_back(*current);
+      p->hitOrder.push_back(p->next);
+      p->hits.push_back({current->objectId, {{ {}, std::move(*local) }}});
+     }
+     p->processed[p->next++] = 1;
+     continue;
+    }
     p->target=*current;p->geometry=std::move(*local);
     p->decision.reset();p->fullFallback=false;
     p->currentPath=skiaRenderer_.lookupCpuPendingPath(p->geometry);
@@ -481,6 +545,7 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
    AXIOM_FRAME_TIMING_SET(atomic_start_ns,canvas::foundation::internal::frame_timing::now());
 #endif
+   const auto beforeScene = sceneRevision();
    state.headApplying=true;auto applied=operationEngine_.commitErase(*p->preparedErase,semantic::ApplySource::kLocalInteraction,semanticGeneration_,canonicalCommitClock_);state.headApplying=false;
    AXIOM_FRAME_TIMING_END(atomicTiming);
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
@@ -493,13 +558,41 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
      static_cast<unsigned long long>(applied.commit_record->commit_stamp.ordinal.value()),
      static_cast<unsigned long long>(semanticGeneration_.current().value()),double(canvas::foundation::internal::frame_timing::now()));
 #endif
-   if(ok){AXIOM_FRAME_TIMING_SCOPE(observerTiming,apply_observer);history_.commitPrepared(std::move(*p->preparedHistory));if(auto* display=findDisplay(p->session,DisplayKind::kErase))sealDisplay(*display,*applied.commit_record);observeApplied(p->preparedErase->operation(),std::move(applied));++submittedOperationCount_;AXIOM_FRAME_TIMING_END(observerTiming);if(sceneCoordinator_&&sceneCompiler_&&lastAppliedCommit_){AXIOM_FRAME_TIMING_SCOPE(sceneTiming,scene_publish);semantic::SemanticReadView view(semanticObjects_,semanticGeneration_.current());canvas::SceneCommitInput input(lastAppliedCommit_->before_generation,lastAppliedCommit_->after_generation,view,&lastAppliedCommit_->change_set);try{(void)sceneCoordinator_->apply(*sceneCompiler_,input);}catch(const std::bad_alloc&){/* Canonical is committed; derived Scene recovers at the next owner opportunity. */}}}
+   if (ok) {
+    AXIOM_FRAME_TIMING_SCOPE(observerTiming,apply_observer);
+    history_.commitPrepared(std::move(*p->preparedHistory));
+    if (auto* display = findDisplay(p->session,DisplayKind::kErase)) sealDisplay(*display,*applied.commit_record);
+    observeApplied(p->preparedErase->operation(),std::move(applied));
+    ++submittedOperationCount_;
+    AXIOM_FRAME_TIMING_END(observerTiming);
+    if (sceneCoordinator_ && sceneCompiler_ && lastAppliedCommit_) {
+     AXIOM_FRAME_TIMING_SCOPE(sceneTiming,scene_publish);
+     semantic::SemanticReadView view(semanticObjects_,semanticGeneration_.current());
+     const auto& commit = *lastAppliedCommit_;
+     canvas::SceneCommitInput input(commit.before_generation,commit.after_generation,view,&commit.change_set);
+     try {
+      const auto sync = sceneCoordinator_->apply(*sceneCompiler_,input);
+      if (sync && sync.value().maskOnlyVerified) {
+       // A verified mask-only update preserves connector geometry. Jobs still
+       // in progress keep their normal generation check on the next pump.
+       if (connectorRoutingGeneration_ == commit.before_generation.value() &&
+           !connectorRoutingPending_ && !connectorRoutingJob_)
+        connectorRoutingGeneration_ = commit.after_generation.value();
+       skiaRenderer_.noteFrozenEraseCommit(eraseDisplayIdentity(),
+           std::get<semantic::AddEraseMasksOp>(p->preparedErase->operation().payload),
+           commit.before_generation.value(), beforeScene, commit.after_generation.value(), sceneRevision());
+      }
+     } catch (const std::bad_alloc&) {
+      // Canonical is committed; derived Scene recovers at the next owner opportunity.
+     }
+    }
+   }
    (void)commitAt;
 
    if(!ok){skiaRenderer_.retireCpuPendingHandoff(p->session);state.error="PENDING_COMMIT_REJECTED";retire(true);return;}
    // Truecanonicalvalues have now been applied bytheoriginalowner. These
    // derivedpins remain until its qualifieddisplayroster replacement.
-   ++state.committed;retire(false);
+   ++state.committed;retire(false, true);
   }
  }catch(...){state.headApplying=false;state.error="CPU_PENDING_ALLOCATION_FAILURE";retire(true);}
 }

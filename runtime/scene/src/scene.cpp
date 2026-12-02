@@ -439,14 +439,19 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
             if(!before->geometryBounds.isFiniteAndOrdered()||!before->visualBounds.isFiniteAndOrdered()||
                 !before->worldBounds.isFiniteAndOrdered()) {maskOnly=false;break;}
         }
-        if(maskOnly) for(const auto& record:std::as_const(_projection.records)) {
-            // Unknown relations are conservative. A group/clip containing the
-            // target, or a connector in the old non-inspection projection, is
-            // not a closed local leaf domain.
-            if(record.kind==semantic::ObjectKind::kConnector||
-                (record.placement.parent_id&&maskIds.contains(*record.placement.parent_id))||
-                std::any_of(record.directDependencies.begin(),record.directDependencies.end(),
-                    [&](auto id){return maskIds.contains(id);})) {maskOnly=false;break;}
+        // The full inspection projection records attached endpoint dependencies.
+        // Root compact strokes do not contribute router obstacles. The older
+        // projection lacks endpoint dependencies and still requires recovery.
+        if (maskOnly) {
+            for (const auto& record : std::as_const(_projection.records)) {
+                if ((record.kind == semantic::ObjectKind::kConnector && !_fullProjectionAuthority) ||
+                    (record.placement.parent_id && maskIds.contains(*record.placement.parent_id)) ||
+                    std::any_of(record.directDependencies.begin(), record.directDependencies.end(),
+                                [&](auto id) { return maskIds.contains(id); })) {
+                    maskOnly = false;
+                    break;
+                }
+            }
         }
         if(maskOnly) {
             RuntimeSceneProjection next=_projection;next.generation=post_state.generation();

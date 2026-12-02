@@ -21,6 +21,8 @@ struct SceneSyncReceipt final {
     SceneSyncDisposition disposition = SceneSyncDisposition::kAppliedIncremental;
     SceneApplyReceipt apply;
     std::optional<foundation::Error> incrementalFailure;
+    // True only for an applied delta with verified unchanged bodies and dependencies.
+    bool maskOnlyVerified = false;
 };
 
 class SceneBinding final {

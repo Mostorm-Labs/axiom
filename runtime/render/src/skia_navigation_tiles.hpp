@@ -42,6 +42,8 @@ class SkiaNavigationTiles final {
     friend struct ContinuousZoomProbe;
  public:
     NavigationWork work;
+    void retainTilesOutsideErase(std::uint64_t beforeScene, std::uint64_t afterScene,
+                                 const foundation::WorldRect& bounds) noexcept;
     void cancelWork(){cancel();work.pending=false;work.presented=false;}
     void reclaimForExact(const std::shared_ptr<resources::ResourceBudgetManager>&,std::size_t limit,std::size_t requested,
         const FrameState&,const SkiaSurfaceProvider*,std::uint64_t resourceEpoch,bool mandatory=false);
@@ -50,7 +52,7 @@ class SkiaNavigationTiles final {
         const RenderCacheOptions&,std::shared_ptr<resources::ResourceBudgetManager>,bool allowPrewarm=false,
         const RetainedNavigationSource* retained=nullptr, SkiaTextResources* textResources=nullptr,
         ImageResourceResolver* images=nullptr,
-        const std::function<void(SkCanvas&)>& drawOverlay={},std::shared_ptr<SourceRetentionPool> sourcePool={},std::shared_ptr<GpuResourceRetirement> retirements={},std::shared_ptr<PreparedGeometryCache> prepared={},std::uint32_t background=0xffffffffU,std::shared_ptr<ReferenceValidationCache> validation={},bool opaqueBackground=false,std::shared_ptr<SkiaInkLayers> sharedBodies={},const NavigationBackgroundQuery& backgroundOnly={},std::shared_ptr<EraseMaskPathCache> masks={},
+        const std::function<void(SkCanvas&,std::uint64_t)>& drawOverlay={},std::shared_ptr<SourceRetentionPool> sourcePool={},std::shared_ptr<GpuResourceRetirement> retirements={},std::shared_ptr<PreparedGeometryCache> prepared={},std::uint32_t background=0xffffffffU,std::shared_ptr<ReferenceValidationCache> validation={},bool opaqueBackground=false,std::shared_ptr<SkiaInkLayers> sharedBodies={},const NavigationBackgroundQuery& backgroundOnly={},std::shared_ptr<EraseMaskPathCache> masks={},
         const FramePlan* patternedBackdrop=nullptr,bool prepareOnly=false);
  private:
     using ValidRegions=NavigationRegions;

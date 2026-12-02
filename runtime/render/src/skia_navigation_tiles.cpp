@@ -88,6 +88,10 @@ bool supported(const ReferenceTraversalEntry& e){
     // remain eligible after erasing too; rejecting them forced camera motion
     // into repeated synchronous whole-stroke canonical rendering.
     if(std::holds_alternative<CompactStrokeReferenceCommand>(e.command))return true;
+    // The shared isolated-entry renderer also draws vector paths. Keep this
+    // direct checkpoint small like the 32-knot compact stroke work quantum.
+    if (const auto* path = std::get_if<VectorPathReferenceCommand>(&e.command))
+        return path->content.get().geometry.commands.size() <= 32;
     const auto* v=std::get_if<BrushStrokeReferenceCommand>(&e.command);
     if(v&&v->content.get().stroke.snapshot.material_mode==1)return identity;
     return std::holds_alternative<ShapeReferenceCommand>(e.command) ||
@@ -132,6 +136,17 @@ void drawNavigationEntry(SkCanvas& canvas,const ReferenceTraversalEntry& entry,
     canvas.restore();
 }
 }
+void SkiaNavigationTiles::retainTilesOutsideErase(std::uint64_t beforeScene, std::uint64_t afterScene,
+                                                 const foundation::WorldRect& bounds) noexcept {
+    for (auto& [key, tile] : tiles_) {
+        if (tile.backgroundOnly || tile.checkedScene != beforeScene) continue;
+        const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
+        if (damage && std::none_of(tile.valid.areas.begin(), tile.valid.areas.begin()+tile.valid.count,
+                                  [&](const auto& area){ return area.intersects(*damage); }))
+            tile.checkedScene = afterScene;
+    }
+}
+
 void SkiaNavigationTiles::cancelJob(std::unique_ptr<Job>& job){
     NS_IF(++ns::state.row->transitions);
     if(job){(void)scheduler_.cancel(job->id,1);++work.cancelledJobs;work.discardedKnotSteps+=job->steps;}
@@ -271,7 +286,7 @@ BackendSubmissionResult SkiaNavigationTiles::render(SkiaSurfaceProvider& provide
     const CanonicalViewportTransform& camera,const FrameState& frame,const NavigationSourceQuery& query,
     std::uint64_t resourceEpoch,const RenderCacheOptions& options,
     std::shared_ptr<resources::ResourceBudgetManager> budget,bool allowPrewarm,const RetainedNavigationSource* retainedSource, SkiaTextResources* textResources, ImageResourceResolver* images,
-    const std::function<void(SkCanvas&)>& drawOverlay,std::shared_ptr<SourceRetentionPool> sourcePool,std::shared_ptr<GpuResourceRetirement> retirements,std::shared_ptr<PreparedGeometryCache> prepared,std::uint32_t background,std::shared_ptr<ReferenceValidationCache> validation,bool opaqueBackground,std::shared_ptr<SkiaInkLayers> sharedBodies,const NavigationBackgroundQuery& backgroundOnly,std::shared_ptr<EraseMaskPathCache> masks,
+    const std::function<void(SkCanvas&,std::uint64_t)>& drawOverlay,std::shared_ptr<SourceRetentionPool> sourcePool,std::shared_ptr<GpuResourceRetirement> retirements,std::shared_ptr<PreparedGeometryCache> prepared,std::uint32_t background,std::shared_ptr<ReferenceValidationCache> validation,bool opaqueBackground,std::shared_ptr<SkiaInkLayers> sharedBodies,const NavigationBackgroundQuery& backgroundOnly,std::shared_ptr<EraseMaskPathCache> masks,
     const FramePlan* patternedBackdrop,bool prepareOnly){
 NM_INVOCATION(navigationMasks);
 #if defined(AXIOM_MASK_PRIMITIVE_OBSERVATION)
@@ -1235,7 +1250,7 @@ NM_INVOCATION(navigationMasks);
         G5_ROUTE(g5NavCompose,g5::Route::nav_retained);
         G5_TARGET(acquired.frame.surface,true);
         compose(*target,patches,camera,frame,patternedBackdrop);
-        if(drawOverlay)drawOverlay(*target);
+        if(drawOverlay)drawOverlay(*target,gpu.epoch());
         provider.release();release.active=false;
         if(![&]{NS_SCOPE(nsFlush,FlushSubmit);return gpu.finish();}())return ns::result(BackendSubmissionResult::rejected("world navigation GPU submission failed"));
         const auto result=[&]{NS_SCOPE(nsPresent,Present);return provider.present();}();
