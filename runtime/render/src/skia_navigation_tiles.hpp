@@ -136,7 +136,8 @@ class SkiaNavigationTiles final {
     std::array<CostEstimate,2> legacyCompactCosts_{};
     struct CostRefresh {std::uint64_t deferredTick=0,probeTick=0;unsigned deferrals=0;};
     std::array<CostRefresh,2> legacyRefresh_{};
-    std::array<CostEstimate,unsigned(Checkpoint::Count)> checkpointCosts_{};
+    using CheckpointCosts = std::array<CostEstimate, unsigned(Checkpoint::Count)>;
+    CheckpointCosts checkpointCosts_{}, idleCheckpointCosts_{};
     // Target dimensions/basis are reset together. Comparable displays are
     // additionally separated by logarithmic batch count; a publication cannot
     // poison a cheap source checkpoint or a different display batch class.

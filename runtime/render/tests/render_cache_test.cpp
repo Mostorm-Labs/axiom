@@ -309,6 +309,137 @@ void checkParentProbeDoesNotBlockNavigation() {
             "first complete feedback lost a newly visible shape");
 }
 
+void checkAppendedStrokeNavigation() {
+    RasterSkiaSurfaceProvider target, reference;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted &&
+            reference.resize(256, 128).code == BackendSubmissionCode::kAccepted,
+            "append navigation targets");
+    const auto rectangle = [](unsigned id, double x, semantic::ColorValue color) {
+        semantic::ObjectRecord object;
+        object.id = ObjectId::fromUint64(id);
+        object.kind = semantic::ObjectKind::kShape;
+        object.kind_version = 1;
+        object.transform.tx = x;
+        object.transform.ty = 34;
+        object.content = semantic::ShapeContent{1, 36, 36};
+        object.properties.entries = {{0x100U, semantic::FillStyleValue{semantic::SolidFill{color}}}};
+        const auto projected = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{1});
+        return ReferenceTraversalEntry{projected.records.front(), true,
+            ShapeReferenceCommand{std::get<semantic::ShapeContent>(object.content)}};
+    };
+    auto oldShape = rectangle(82511, 26, {0, 0, 1, 1});
+    auto layout = std::make_shared<text::TextLayoutSnapshot>();
+    layout->digest = "append-test-layout";
+    oldShape.record.textLayout = layout;
+    std::get<ShapeReferenceCommand>(oldShape.command).labelLayout = layout;
+    const auto exposed = rectangle(82512, 274, {1, 0, 0, 1});
+    auto appended = stroke(82513);
+    auto ink = std::get<CompactStrokeReferenceCommand>(appended.command).content.get();
+    ink.stroke.config = *canvas::ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+    ink.stroke.config.opacity = .55F;
+    ink.stroke.config.size = 18;
+    ink.stroke.knots = {{80, 62, 32768}, {110, 62, 32768}, {152, 62, 32768}};
+    semantic::ObjectRecord object;
+    object.id = appended.record.objectId;
+    object.kind = semantic::ObjectKind::kVectorStroke;
+    object.kind_version = 3;
+    object.content = ink;
+    appended.record = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{2}).records.front();
+    appended.command = CompactStrokeReferenceCommand{ink};
+
+    SkiaRenderer renderer, direct;
+    RenderCacheOptions options;
+    options.navigationMicroseconds = 50'000;
+    renderer.setRenderCacheOptions(options);
+    const auto before = plan(825, {oldShape}, target.generation());
+    require(renderer.renderFrame(target, before).code == BackendSubmissionCode::kAccepted,
+            "append navigation initial pixels");
+    const auto submits = renderer.submissionCount(), presents = target.presentCount();
+    // Scene recovery may publish new immutable wrappers for the same layout.
+    auto rebuilt = oldShape;
+    rebuilt.record.textLayout = std::make_shared<text::TextLayoutSnapshot>(*layout);
+    std::get<ShapeReferenceCommand>(rebuilt.command).labelLayout = rebuilt.record.textLayout;
+    const auto current = plan(826, {rebuilt, exposed, appended}, target.generation(),
+                              {.8, 0, 0, .8, 0, 0});
+    auto offscreen = rectangle(82514, 350, {1, 0, 0, 1});
+    offscreen.command = GroupReferenceCommand{};
+    offscreen.contributesPixels = false;
+    const NavigationSourceQuery query = [&](const auto& region, auto& entries, auto& diagnostics) {
+        for (const auto& entry : current.referenceDrawList.entries)
+            if (region.intersects(entry.record.worldBounds)) entries.push_back(entry);
+        if (region.intersects(offscreen.record.worldBounds)) entries.push_back(offscreen);
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = current.frame.sceneGeneration.value();
+        diagnostics.sceneRevision = current.frame.sceneReadToken.value();
+        return true;
+    };
+    const NavigationBackgroundQuery background = [&](const auto& region) {
+        return std::none_of(current.referenceDrawList.entries.begin(),
+            current.referenceDrawList.entries.end(),
+            [&](const auto& entry) { return region.intersects(entry.record.worldBounds); });
+    };
+    for (unsigned attempt = 0; attempt < 12 && target.presentCount() == presents; ++attempt)
+        require(navigate(renderer, target, {.8F, 0, 0}, current.frame, query, false, nullptr,
+                         background, &current).code == BackendSubmissionCode::kAccepted,
+                "append navigation request");
+    const auto work = renderer.navigationWork();
+    require(work.presented && work.retainedFraction > .5,
+            "single appended stroke discarded the unaffected viewport");
+    require(renderer.submissionCount() == submits, "append feedback submitted a canonical frame");
+    require(direct.renderFrame(reference, current).code == BackendSubmissionCode::kAccepted,
+            "append independent pixels");
+    const auto actual = pixels(target), expected = pixels(reference);
+    for (const auto& [x, y] : {std::pair{36, 40}, std::pair{89, 50}, std::pair{230, 40}}) {
+        const auto start = (y * 256 + x) * 4;
+        for (int channel = 0; channel < 4; ++channel)
+            require(std::abs(int(actual[start + channel]) - int(expected[start + channel])) <= 2,
+                    "append feedback changed an interior pixel or drew the stroke twice");
+    }
+}
+
+void checkIdleQueryDoesNotBlockFrontier() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "frontier target");
+    SkiaRenderer renderer;
+    auto outside = stroke(82521, 54);
+    auto content = std::get<CompactStrokeReferenceCommand>(outside.command).content.get();
+    for (auto& knot : content.stroke.knots) knot.x += 270;
+    outside.command = CompactStrokeReferenceCommand{content};
+    outside.record.content = content;
+    outside.record.geometryBounds = outside.record.visualBounds =
+        outside.record.worldBounds = {270, 40, 513, 94};
+    const auto exact = plan(825, {}, target.generation());
+    require(renderer.renderFrame(target, exact).code == BackendSubmissionCode::kAccepted,
+            "frontier initial pixels");
+    const auto current = plan(825, {outside}, target.generation(), {.8, 0, 0, .8, 0, 0});
+    const auto presents = target.presentCount();
+    bool idle = true;
+    unsigned idleQueries = 0;
+    const NavigationSourceQuery query = [&](const auto& region, auto& entries, auto& diagnostics) {
+        if (idle) {
+            ++idleQueries;
+            // A cold idle query may exceed an interactive slice even when
+            // the same source is already available in the next opportunity.
+            std::this_thread::sleep_for(std::chrono::milliseconds(12));
+        }
+        if (region.intersects(outside.record.worldBounds)) entries.push_back(outside);
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = current.frame.sceneGeneration.value();
+        diagnostics.sceneRevision = current.frame.sceneReadToken.value();
+        return true;
+    };
+    require(navigate(renderer, target, {.8F, 0, 0}, current.frame, query, false, nullptr,
+                     NavigationBackgroundQuery{}, &current, true).code == BackendSubmissionCode::kAccepted &&
+            idleQueries == 1 && target.presentCount() == presents, "idle source was not staged privately");
+    idle = false;
+    for (unsigned attempt = 0; attempt < 16 && target.presentCount() == presents; ++attempt)
+        require(navigate(renderer, target, {.8F, 0, 0}, current.frame, query, false, nullptr,
+                         NavigationBackgroundQuery{}, &current).code == BackendSubmissionCode::kAccepted,
+                "frontier navigation request");
+    require(target.presentCount() == presents + 1 && renderer.navigationWork().coverageComplete,
+            "idle query estimate prevented foreground coverage");
+}
+
 void checkExactCachePressure(TestSurface& target,TestSurface& reference){
     auto entry=stroke(8391);const auto frame=plan(839,{entry});
     SkiaRenderer cached,direct;RenderCacheOptions options;
@@ -2351,6 +2482,14 @@ int main(int argc,char** argv) {
     try {
         if (argc > 1 && std::string_view(argv[1]) == "--navigation-parent-probe") {
             checkParentProbeDoesNotBlockNavigation();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {
+            checkAppendedStrokeNavigation();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--idle-navigation-query") {
+            checkIdleQueryDoesNotBlockFrontier();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--retained-viewport-edge") {

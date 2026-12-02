@@ -145,6 +145,30 @@ PendingLocalValue CanvasEditingRuntime::pendingLocalValue()const{
  if(!out.intents.empty()){out.selected.assign(selection_.selected().begin(),selection_.selected().end());if(auto record=pendingSceneRecord(selection_.primary())){const auto& b=record->visualBounds;const auto* active=transformOverrides_.find(record->objectId);const auto& t=active?*active:record->transform;float l=0,r=0,top=0,bottom=0;bool first=true;for(float x:{b.left,b.right})for(float y:{b.top,b.bottom}){const float wx=static_cast<float>(t.a*x+t.c*y+t.tx),wy=static_cast<float>(t.b*x+t.d*y+t.ty);if(first){l=r=wx;top=bottom=wy;first=false;}else{l=std::min(l,wx);r=std::max(r,wx);top=std::min(top,wy);bottom=std::max(bottom,wy);}}out.bounds=std::array{l,top,r,bottom};}}
  return out;
 }
+bool CanvasEditingRuntime::presentNavigationBeforeBrushCommit(
+    std::chrono::steady_clock::time_point now) noexcept {
+    if (!platformPresentationDeferred_ || !navigationActive_ || !previewActive() ||
+        !pendingLocalEnabled()) return false;
+    auto* head = cpuPending_->head();
+    const auto* exact = lastSubmittedCanonicalFrameState_
+        ? lastSubmittedCanonicalFrameState_.get() : lastPresentedCanonicalFrameState_.get();
+    if (!head || head->kind != CpuPendingEraseState::Kind::Brush ||
+        head->phase != CpuPendingEraseState::Phase::Ready || head->navigationOffered || !exact ||
+        exact->sceneGeneration != semanticGeneration_.current() ||
+        exact->sceneReadToken.value() != sceneRevision() ||
+        viewportController_->state().scale >= exact->camera.zoom ||
+        std::count_if(cpuPending_->slots.begin(), cpuPending_->slots.end(),
+                      [](const auto& intent) { return bool(intent); }) != 1) return false;
+
+    // A qualified zoom frame can use the current scene while the sealed ink
+    // still lives on the preview surface. Give the renderer one opportunity
+    // before the owner applies the brush at the head of the same FIFO queue.
+    head->navigationOffered = true;
+    bool presented = false;
+    (void)serviceNavigationPresentation(now, presented);
+    return presented;
+}
+
 bool CanvasEditingRuntime::servicePendingLocalHead()noexcept{
  if(!cpuPending_||!cpuPending_->head())return false;auto& state=*cpuPending_;auto* p=state.head();if(p->kind==CpuPendingEraseState::Kind::Erase)return false;
  if(!canonicalWriteAdmission()||!historySceneReady())return true;

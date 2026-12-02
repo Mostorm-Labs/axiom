@@ -528,8 +528,17 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   // Consume controls and resource notifications first. Their application may
   // create a new canonical demand during this same frame opportunity.
   {AXIOM_FRAME_TIMING_SCOPE(ownerPumpTiming,owner_pump);if (!ownerPump()) return false;}
+  const bool navigationBeforeBrush = !forceCanonical &&
+      runtime_->presentNavigationBeforeBrushCommit(std::chrono::steady_clock::now());
+  if (navigationBeforeBrush) {
+    out.navigationPending = true;
+    out.navigationPresented = true;
+  }
   AXIOM_IF_EVENT("nc_route point=before_pending semantic=%llu scene=%llu camera=%llu partial=%u transient_dirty=%u canonical_dirty=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(runtime_->partialEraseFeedbackActive()),unsigned(runtime_->transientOverlayDirty()),unsigned(runtime_->canonicalPresentationDirty()));
-  {AXIOM_FRAME_TIMING_SCOPE(pendingTiming,pending_owner);runtime_->serviceCpuPendingErases();}
+  if (!navigationBeforeBrush) {
+    AXIOM_FRAME_TIMING_SCOPE(pendingTiming,pending_owner);
+    runtime_->serviceCpuPendingErases();
+  }
   try{if(auto image=runtime_->pendingHeadImage()){
     bool applied=false;try{applied=controlFacade_->importImage(image->second).state==ImageCommandState::kApplied;}catch(...){}
     runtime_->completePendingImage(image->first,applied);
@@ -539,15 +548,12 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   runtime_->advanceLaserPresentation(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()));
   const bool shouldCanonical = forceCanonical || runtime_->canonicalPresentationDirty();
   if (nextCanonicalWorkId_ == std::numeric_limits<std::uint64_t>::max()) return false;
-  const bool editingTransient=!forceCanonical && ((runtime_->platformPresentationDeferred() && (runtime_->creationActive() ||
+  const bool editingTransient=!forceCanonical && !navigationBeforeBrush && ((runtime_->platformPresentationDeferred() && (runtime_->creationActive() ||
       runtime_->selectionTransformActive() || runtime_->regionSelectionActive())) || runtime_->objectEraseFeedbackActive() || runtime_->partialEraseFeedbackActive());
   AXIOM_IF_EVENT("nc_route point=after_pending semantic=%llu scene=%llu camera=%llu transient=%u transient_dirty=%u canonical_dirty=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(editingTransient),unsigned(runtime_->transientOverlayDirty()),unsigned(shouldCanonical));
   bool transientRendered=false;
   {AXIOM_FRAME_TIMING_SCOPE(transientTiming,transient_frame);transientRendered=editingTransient && runtime_->transientOverlayDirty() && runtime_->retryTransientOverlayFrame();}
-  if(pendingPreviewCapture_&&pendingPreviewCapture_->displayRevision!=runtime_->previewDisplayRevision()){
-    retirePreviewCapture();
-  }
-  if(shouldCanonical && !forceCanonical && !editingTransient){
+  if(shouldCanonical && !forceCanonical && !editingTransient && !navigationBeforeBrush){
     AXIOM_FRAME_TIMING_SCOPE(navTiming,navigation_frame);
     out.navigationPending=runtime_->serviceNavigationPresentation(
         std::chrono::steady_clock::now(),out.navigationPresented);
@@ -568,6 +574,9 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     if (!out.canonicalRequested && !runtime_->canonicalPresentationRetryable()) return false;
   }
   if (!captureCanonicalWork()) return false;
+  if(pendingPreviewCapture_&&pendingPreviewCapture_->displayRevision!=runtime_->previewDisplayRevision()){
+    retirePreviewCapture();
+  }
   out.previewActive = runtime_->previewActive();
   out.previewDirty = runtime_->previewRenderState().dirty||runtime_->previewDisplayDirty();
   if (out.previewActive && out.previewDirty && !pendingPreviewCapture_.has_value()) {

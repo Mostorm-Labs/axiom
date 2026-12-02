@@ -805,7 +805,9 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                     candidate->resource=resourceEpoch_;candidate->isolate=plan.isolateEraseMasks;
                     if (cache) candidate->sceneCacheFrame = cache->frameSequence();
                     if(fullViewport)
-                        candidate->sources=internal::NavigationSourceSnapshot::capture(plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_);
+                        candidate->sources=internal::NavigationSourceSnapshot::capture(
+                            plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_,
+                            std::max(renderCacheOptions_.maxEntries,internal::kMaxAppendWitnessEntries));
                     // Keep one previous qualified plane for a resumed gesture.
                     // A narrow sharp zoom-in must not erase all wider coverage.
                     // These are existing admitted images, never another copy or pool.
@@ -992,9 +994,13 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     if(renderCache_)renderCache_->releaseIdleWorkBuffers(current,
         {camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},&provider,resourceEpoch_);
     auto options=renderCacheOptions_;
-    // Idle preparation yields to normal work in the frame pump. It can use
-    // a larger slice because it has no navigation frame to compose or submit.
-    if (prepareOnly) options.navigationMicroseconds = 8000;
+    // Exposure work has a larger cooperative slice so a dense edge can
+    // produce usable coverage. Source queries, GPU queues and publication
+    // still obey their own caps.
+    const bool zoomExposure = currentComposition && navigationCache_ &&
+        navigationCache_->sameTarget(&provider,current) && camera.scale < navigationCache_->transform.a;
+    if (prepareOnly || zoomExposure)
+        options.navigationMicroseconds = std::max<std::uint64_t>(8000, options.navigationMicroseconds);
     if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();
     eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(options).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(options).exact:internal::maskResidencyPolicy(options).drawing);eraseQueries_->setRetentionPool(sourceRetention_);
     std::size_t maskSteps=0;
@@ -1035,15 +1041,17 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         if(!historiesReady(entries)){reject();return;}
         validation.entries=entries;
         if(internal::validateNavigationReferencePlan(FramePlan{current,std::move(validation)},validationService()).code!=BackendSubmissionCode::kAccepted){reject();return;}
-        const auto difference=internal::maskPixelDifference(cache->sources->entries,entries);
-        if(!difference.compatible){++navigationTiles_->work.regionalPlaneBodyRejects;reject();return;}
+        const auto difference=internal::navigationPixelDamage(cache->sources->entries,entries,true);
+        if(!difference){++navigationTiles_->work.regionalPlaneBodyRejects;reject();return;}
         auto regions=cache->valid;
-        if(difference.damage){
-            const auto density=cache->transform.a*std::min(current.metrics.physicalWidth/current.metrics.logicalWidth,current.metrics.physicalHeight/current.metrics.logicalHeight);
-            const auto damage=internal::maskSamplingDamage(*difference.damage,density,cache->worldBounds());
+        const auto density=cache->transform.a*std::min(current.metrics.physicalWidth/current.metrics.logicalWidth,current.metrics.physicalHeight/current.metrics.logicalHeight);
+        for(std::size_t i=0;i<difference->count;++i){
+            const auto damage=internal::maskSamplingDamage(difference->areas[i],density,cache->worldBounds());
             if(!damage||!regions.subtract(*damage)){reject();return;}
         }
-        auto sources=internal::NavigationSourceSnapshot::capture(entries,renderCacheOptions_,resourceBudget_,sourceRetention_);
+        auto sources=internal::NavigationSourceSnapshot::capture(
+            entries,renderCacheOptions_,resourceBudget_,sourceRetention_,
+            std::max(renderCacheOptions_.maxEntries,internal::kMaxAppendWitnessEntries));
         if(!sources){++navigationTiles_->work.regionalPlaneAdmissionRejects;reject();return;}
         cache->sources=std::move(sources);cache->valid=regions;
         // Captured FrameState stays immutable. Only this derived region proof

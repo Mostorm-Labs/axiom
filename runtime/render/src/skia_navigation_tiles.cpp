@@ -39,6 +39,34 @@ foundation::WorldRect expanded(foundation::WorldRect r,double amount){
 bool intersects(const foundation::WorldRect& a,const foundation::WorldRect& b){
     return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
 }
+bool contains(const foundation::WorldRect& outer, const foundation::WorldRect& inner) {
+    return outer.left <= inner.left && outer.top <= inner.top &&
+           outer.right >= inner.right && outer.bottom >= inner.bottom;
+}
+
+foundation::WorldRect frontierBounds(const foundation::WorldRect& cell,
+                                    std::span<const foundation::WorldRect> missing,
+                                    double density) {
+    std::optional<foundation::WorldRect> bounds;
+    for (const auto& hole : missing) {
+        if (!intersects(cell, hole)) continue;
+        const foundation::WorldRect overlap{
+            std::max(cell.left, hole.left), std::max(cell.top, hole.top),
+            std::min(cell.right, hole.right), std::min(cell.bottom, hole.bottom)};
+        bounds = bounds ? foundation::unionRects(*bounds, overlap) : overlap;
+    }
+    if (!bounds) return cell;
+    // Leave a small lead for the next input and preserve the fixed cell's
+    // sampling phase while the painted footprint grows across opportunities.
+    const auto snap = [density](float value, float origin, bool lower) {
+        const auto texel = (value - origin) * density;
+        return float(origin + (lower ? std::floor(texel) - 2 : std::ceil(texel) + 2) / density);
+    };
+    return {std::max(cell.left, snap(bounds->left, cell.left, true)),
+            std::max(cell.top, snap(bounds->top, cell.top, true)),
+            std::min(cell.right, snap(bounds->right, cell.left, false)),
+            std::min(cell.bottom, snap(bounds->bottom, cell.top, false))};
+}
 bool supported(const ReferenceTraversalEntry& e){
     const auto& t=e.record.transform;
     // Tile sources are rendered in world space.  The shared draw helper
@@ -342,12 +370,15 @@ NM_INVOCATION(navigationMasks);
         return ns::result(BackendSubmissionResult::retry("world navigation ineligible"));
     if(background_!=background||budgetOwner_.lock()!=budget||provider_!=&provider||surface_!=frame.surfaceGeneration.value()||resource_!=resourceEpoch||
        (last_&&(last_->viewId!=frame.viewId||last_->metrics!=frame.metrics||last_->metricsGeneration!=frame.metricsGeneration))){
-        cancel();if(!externalBodies)bodyLayers_->clear();tiles_.clear();sources_.clear();qualityDemands_.clear();nonemptyParents_.clear();schedulingLease_.reset();schedulingAdmitted_=false;displayEstimateValid_=false;checkpointCosts_={};legacyCompactCosts_={};legacyRefresh_={};displayCosts_={};qualityAge_=0;work.retainedBytes=0;last_.reset();fallbackFocus_.reset();dirty_=true;level_.reset();
+        cancel();if(!externalBodies)bodyLayers_->clear();tiles_.clear();sources_.clear();qualityDemands_.clear();nonemptyParents_.clear();schedulingLease_.reset();schedulingAdmitted_=false;displayEstimateValid_=false;checkpointCosts_={};idleCheckpointCosts_={};legacyCompactCosts_={};legacyRefresh_={};displayCosts_={};qualityAge_=0;work.retainedBytes=0;last_.reset();fallbackFocus_.reset();dirty_=true;level_.reset();
         background_=background;budgetOwner_=budget;provider_=&provider;surface_=frame.surfaceGeneration.value();resource_=resourceEpoch;
     }
     const auto pattern=patternedBackdrop?std::optional{patternedBackdrop->background}:std::nullopt;
     if(backgroundPattern_!=pattern){backgroundPattern_=pattern;dirty_=true;}
-    if(!schedulingAdmitted_){const auto token=budget->reserve(resources::ResourceClass::kRecorded,sizeof(checkpointCosts_)+sizeof(displayCosts_)+sizeof(streamingCursor_)+64*(sizeof(TileKey)+sizeof(NavigationRegions)+sizeof(double)*2+64)+256,true);if(!token)return ns::result(BackendSubmissionResult::retry("navigation scheduling metadata unavailable"));schedulingLease_=resources::ResourceLease(budget,*token);schedulingAdmitted_=true;}
+    if(!schedulingAdmitted_){const auto token=budget->reserve(resources::ResourceClass::kRecorded,sizeof(checkpointCosts_)+sizeof(idleCheckpointCosts_)+sizeof(displayCosts_)+sizeof(streamingCursor_)+64*(sizeof(TileKey)+sizeof(NavigationRegions)+sizeof(double)*2+64)+256,true);if(!token)return ns::result(BackendSubmissionResult::retry("navigation scheduling metadata unavailable"));schedulingLease_=resources::ResourceLease(budget,*token);schedulingAdmitted_=true;}
+    // Idle prewarm queries a different, typically wider camera. Costs from
+    // that work can exceed an entire foreground slice.
+    auto& costs = prepareOnly ? idleCheckpointCosts_ : checkpointCosts_;
     std::optional<ns::Scope> nsPlan;NS_IF(nsPlan.emplace(ns::Planning));
     opaqueBackground=opaqueBackground&&SkColorGetA(background)==255;
     if(!opaqueBackground||(last_&&last_->sceneGeneration!=frame.sceneGeneration)){
@@ -504,7 +535,7 @@ NM_INVOCATION(navigationMasks);
         return &legacyCompactCosts_[job->knot+32>=range.second?1:0];
     };
     const auto expired=[&](Checkpoint kind){PC_NAV_TICK();const auto*legacy=legacyCost(job_.get());const auto estimate=
-        (kind==Checkpoint::Compact&&legacy)?legacy->reserve():checkpointCosts_[unsigned(kind)].reserve();
+        kind==Checkpoint::Count?0.0:(kind==Checkpoint::Compact&&legacy)?legacy->reserve():costs[unsigned(kind)].reserve();
         NS_IF(ns::state.row->displayReserveUs=displayReserve;ns::state.row->checkpointEstimateUs=estimate);
         const auto elapsed=std::chrono::duration<double,std::micro>(PC_NAV_NOW()-started).count();
         const bool hardExpired=elapsed+displayReserve>=options.navigationMicroseconds;
@@ -523,17 +554,18 @@ NM_INVOCATION(navigationMasks);
         return elapsed+displayReserve+estimate>=options.navigationMicroseconds;
     };
     std::map<TileKey,std::shared_ptr<const Sources>> desired;
-    auto load=[&](TileKey key)->bool{
-        if(desired.contains(key))return true;
+    auto load=[&](TileKey key, const foundation::WorldRect& region)->bool{
+        if (const auto known = desired.find(key);
+            known != desired.end() && contains(known->second->queried, region)) return true;
         std::shared_ptr<Sources> source;
-        if(const auto cached=sources_.find(key);cached!=sources_.end()&&cached->second->scene==scene)source=cached->second;
-        if(source&&source->ready){desired.emplace(key,source);return true;}
+        if(const auto cached=sources_.find(key);cached!=sources_.end()&&cached->second->scene==scene&&
+            contains(cached->second->queried,region))source=cached->second;
+        if(source&&source->ready){desired.insert_or_assign(key,source);return true;}
         if(!source){
             if(queries>=queryLimit||expired(Checkpoint::Query)){deferred=true;return false;}
             ++queries;++work.queries;if(key.region)++work.regionQueries;const auto start=PC_NAV_NOW();
-            const auto region=expanded(grid_.bounds(key),std::ldexp(double(gutter),-key.scale));
             std::vector<ReferenceTraversalEntry> entries;NavigationSourceDiagnostics diagnostics;
-            const bool ok=query(region,entries,diagnostics);checkpointCosts_[unsigned(Checkpoint::Query)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-start).count());
+            const bool ok=query(region,entries,diagnostics);costs[unsigned(Checkpoint::Query)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-start).count());
             if(!ok||std::any_of(entries.begin(),entries.end(),[](const auto& e){return !supported(e);}))return false;
             if(diagnostics.sceneStamped&&(diagnostics.semanticGeneration!=frame.sceneGeneration.value()||diagnostics.sceneRevision!=frame.sceneReadToken.value()))return false;
             std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> ids;for(const auto&e:entries)if(e.record.objectId.isZero()||!ids.insert(e.record.objectId).second)return false;
@@ -565,28 +597,36 @@ NM_INVOCATION(navigationMasks);
             const auto before=geometry_->statistics();source->geometry.push_back(geometry_->get(body,options,budget,!work.coverageComplete&&key.scale<level,PreparedConsumer::kNavigation));const auto after=geometry_->statistics();work.preparedGeometryBuilds+=after.builds-before.builds;work.preparedGeometryHits+=after.hits-before.hits;work.preparedGeometryDenied+=after.denied-before.denied;
             ++source->preparingMask;
         }
-        source->ready=true;desired.emplace(key,source);return true;
+        source->ready=true;desired.insert_or_assign(key,source);return true;
     };
     bool partitionInvalidated=false;
     // Revalidate only possible visible fallback cells, at the same query budget.
     for(auto it=tiles_.begin();it!=tiles_.end();){
-        if(it->second.checkedScene==scene||!intersects(grid_.bounds(it->first),visible)){++it;continue;}
-        if(!load(it->first)){if(deferred)break;return ns::result(BackendSubmissionResult::retry("world navigation revalidation failed"));}
+        if (it->second.checkedScene == scene) {
+            ++it;
+            continue;
+        }
+        const auto& valid=it->second.valid;
+        const bool fillsHole=std::any_of(valid.areas.begin(),valid.areas.begin()+valid.count,[&](const auto& region){
+            return std::any_of(missing.begin(),missing.end(),[&](const auto& hole){return intersects(region,hole);});
+        });
+        if(!fillsHole){++it;continue;}
+        if(!load(it->first,it->second.sources->queried)){if(deferred)break;return ns::result(BackendSubmissionResult::retry("world navigation revalidation failed"));}
         auto& tile=it->second;const auto& fresh=desired.at(it->first);
         if(tile.backgroundOnly){if(!fresh->emptyProof){it=tiles_.erase(it);dirty_=true;partitionInvalidated=true;continue;}tile.sources=fresh;tile.checkedScene=scene;++it;continue;}
         auto validity=tile.valid;
-        const auto difference=maskPixelDifference(tile.sources->entries,fresh->entries);
-        bool qualified=difference.compatible;
-        if(qualified&&difference.damage){
+        const auto difference=navigationPixelDamage(tile.sources->entries,fresh->entries);
+        bool qualified=difference.has_value();
+        for(std::size_t i=0;qualified&&i<difference->count;++i){
             // Localization needs an explicitly Scene-bound query. Legacy
             // queries retain their old exact-equality revalidation only.
             // The load above validates binding when it is present; fresh
             // Sources carries that evidence for this comparison.
-            const auto damage=maskSamplingDamage(*difference.damage,std::ldexp(1.,it->first.scale),grid_.bounds(it->first));
+            const auto damage=maskSamplingDamage(difference->areas[i],std::ldexp(1.,it->first.scale),grid_.bounds(it->first));
             qualified=fresh->stamped&&damage&&validity.subtract(*damage);
         }
         if(!qualified||!validity.count){it=tiles_.erase(it);dirty_=true;partitionInvalidated=true;}
-        else{if(difference.damage){++work.regionalTileProofs;dirty_=true;partitionInvalidated=true;}
+        else{if(difference->count){++work.regionalTileProofs;dirty_=true;partitionInvalidated=true;}
             tile.valid=validity;tile.sources=fresh;tile.checkedScene=scene;++it;}
     }
     if(partitionInvalidated){patches.clear();work.coverageComplete=coverage(visible,scene,patches,retained,&missing);}
@@ -675,7 +715,7 @@ NM_INVOCATION(navigationMasks);
                         it=qualityDemands_.emplace(key,QualityDemand{0,0,0,resources::ResourceLease(budget,*token)}).first;
                     }
                     auto&d=it->second;if(d.seen!=tick_){if(d.age==0)d.age=1;d.seen=tick_;}
-                    const double score=benefit*(1+std::min(d.age,12U)/12.)/std::max(d.costUs>0?d.costUs:checkpointCosts_[unsigned(Checkpoint::Compact)].reserve(),1.);
+                    const double score=benefit*(1+std::min(d.age,12U)/12.)/std::max(d.costUs>0?d.costUs:costs[unsigned(Checkpoint::Compact)].reserve(),1.);
                     QualityChoice candidate{key,score,d.age,(job_&&job_->key==key)||(refinement_&&refinement_->key==key),{}};
                     const auto b=grid_.bounds(key);candidate.useful.reset({std::max(b.left,visible.left),std::max(b.top,visible.top),std::min(b.right,visible.right),std::min(b.bottom,visible.bottom)});
                     if(qualityCount<qualityChoices.size())qualityChoices[qualityCount++]=std::move(candidate);
@@ -712,7 +752,9 @@ NM_INVOCATION(navigationMasks);
         std::swap(job_,refinement_);if(!job_)job_=std::move(refinement_);++work.resumedRefinements;
     }
     std::optional<ns::Scope> nsPreparation;NS_IF(nsPreparation.emplace(ns::Preparation));
-    const auto nsExpired=[&]{const bool value=expired(checkpoint(job_.get()));if(value)NS_IF(ns::gate(work.presented?ns::TimeAfterDisplay:ns::TimeBeforePrepare,queries,initializations,steps,gpuPrimitives));return value;};
+    // Selection may find a prepared source. Apply the query estimate only
+    // when load() is about to run a query.
+    const auto nsExpired=[&]{const bool value=expired(job_?checkpoint(job_.get()):Checkpoint::Count);if(value)NS_IF(ns::gate(work.presented?ns::TimeAfterDisplay:ns::TimeBeforePrepare,queries,initializations,steps,gpuPrimitives));return value;};
     while((!work.coverageComplete||(!prepareOnly&&displayKnown))&&!deferred&&!gpuBlocked&&gpuPrimitives<gpuLimit&&steps<options.navigationMaxSteps&&!nsExpired()){
         if(!job_&&work.coverageComplete&&refinement_){job_=std::move(refinement_);++work.resumedRefinements;}
         if(!job_){
@@ -755,7 +797,7 @@ NM_INVOCATION(navigationMasks);
                     const bool empty=backgroundOnly(region);
                     // This optional query spans a much larger area than the
                     // required child. Its cost must not block child queries.
-                    checkpointCosts_[unsigned(Checkpoint::ParentProbe)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-t).count());
+                    costs[unsigned(Checkpoint::ParentProbe)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-t).count());
                     if(empty){
                         const auto bytes=sizeof(Sources)+128;auto token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);
                         if(token){auto source=std::make_shared<Sources>();source->scene=scene;source->lease=resources::ResourceLease(budget,*token);source->admittedBytes=bytes;source->stamped=true;source->ready=true;source->queried=region;source->emptyProof=NavigationSceneEmptyProof{region,frame.sceneGeneration.value(),scene,frame.viewId.value(),frame.surfaceGeneration.value(),frame.metricsGeneration.value()};
@@ -768,13 +810,25 @@ NM_INVOCATION(navigationMasks);
                     }
                 }
             }
-            if(!load(*next)){if(deferred)break;return ns::result(BackendSubmissionResult::retry("world navigation unsupported sources"));}
+            const auto cell=grid_.bounds(*next);
+            const auto density=std::ldexp(1.,next->scale);
+            const auto paint=opaqueBackground&&next->region&&!work.coverageComplete
+                ?frontierBounds(cell,missing,density):cell;
+            auto queryBounds=paint;
+            if(const auto old=tiles_.find(*next);old!=tiles_.end()&&old->second.checkedScene==scene){
+                for(std::size_t i=0;i<old->second.valid.count;++i)
+                    queryBounds=foundation::unionRects(queryBounds,old->second.valid.areas[i]);
+            }
+            if(!load(*next,expanded(queryBounds,gutter/density))){
+                if(deferred)break;
+                return ns::result(BackendSubmissionResult::retry("world navigation unsupported sources"));
+            }
             if(expired(Checkpoint::Setup)){NS_GATE(TimeAfterSetup,queries,initializations,steps,gpuPrimitives);deferred=true;break;}
             if(desired.at(*next)->emptyProof&&opaqueBackground){
                 const auto bytes=sizeof(Tile)+sizeof(TileKey)+128;const auto token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);
                 if(!token){NS_GATE(MetadataDenied);deferred=true;break;}
                 resources::ResourceLease metadata(budget,*token);if(tiles_.size()>=maximumTiles&&!evict(prewarm)){NS_GATE(ProtectedOrResident);deferred=true;break;}
-                ValidRegions region;region.reset(grid_.bounds(*next));tiles_.insert_or_assign(*next,Tile{desired.at(*next),nullptr,tick_,scene,std::move(metadata),region,true});
+                ValidRegions region;region.reset(queryBounds);tiles_.insert_or_assign(*next,Tile{desired.at(*next),nullptr,tick_,scene,std::move(metadata),region,true});
                 qualityPublished(*next,region);
                 ++initializations;++work.initializations;++steps;
                 NS_IF(++ns::state.row->proofPublishes);
@@ -812,7 +866,7 @@ NM_INVOCATION(navigationMasks);
             if(!token){NS_GATE(PixelDenied);deferred=true;break;}
             NS_SCOPE(nsInit,Initialization);
             const auto initStart=std::chrono::steady_clock::now();
-            const auto setupStart=PC_NAV_NOW();auto setupCost=ns::Exit{[&]{checkpointCosts_[unsigned(Checkpoint::Setup)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-setupStart).count());}};
+            const auto setupStart=PC_NAV_NOW();auto setupCost=ns::Exit{[&]{costs[unsigned(Checkpoint::Setup)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-setupStart).count());}};
             auto job=std::make_unique<Job>();job->pixelBytes=renderBytes;job->key=*next;job->sources=desired.at(*next);job->prewarm=prewarm;
             job->coveragePriority=!work.coverageComplete;
             job->lease=resources::ResourceLease(budget,*token);
@@ -944,10 +998,9 @@ NM_INVOCATION(navigationMasks);
                 job->paint.reset(demand);
             }
             if(next->region){
-                // Region identity is a fixed64 interior plus2texel gutter.
-                // A publication and its immutable body witness cover that
-                // complete basis, independent of the current exposed strip.
-                demand=b;job->paint.reset(b);
+                // Keep the fixed sampling grid but only publish the area
+                // included in the source query and painted this opportunity.
+                demand=paint;job->paint.reset(paint);
             }
             if(reusable){(void)old->second.lease.markGpuUse();job->valid=old->second.valid;}
             bool admitted=true;
@@ -973,7 +1026,7 @@ NM_INVOCATION(navigationMasks);
             const auto deviceRect=[&](foundation::WorldRect r){return SkRect::MakeLTRB(
                 gutter+(r.left-b.left)*s-gutter,gutter+(r.top-b.top)*s-gutter,
                 gutter+(r.right-b.left)*s+gutter,gutter+(r.bottom-b.top)*s+gutter);};
-            if(reusable)job->surface->getCanvas()->drawImage(old->second.image,0,0);
+            if(reusable&&old->second.image)job->surface->getCanvas()->drawImage(old->second.image,0,0);
             auto* material=job->surface->getCanvas();
             material->clipRect(deviceRect(demand));
             if(zoomExposure&&!next->region)job->coverage->getCanvas()->clipRect(deviceRect(demand));
@@ -998,7 +1051,7 @@ NM_INVOCATION(navigationMasks);
         for(const auto&p:patches)if(!p.backgroundOnly&&p.density<std::ldexp(1.,job.key.scale)&&intersects(p.area,quantumBounds))
             for(const auto&e:job.sources->entries)quantumQuality|=intersects(e.record.worldBounds,p.area)&&intersects(e.record.worldBounds,job.demand);
         for(const auto&h:missing)quantumFrontier|=intersects(h,quantumBounds);
-        auto quantumRecord=ns::Exit{[&]{if(work.knotSteps+work.sourceSteps+work.tilesBuilt+work.contourPrimitivesDrawn>quantumBefore||(job_&&job_->maskReplay.ordinal>maskBefore)){usefulQualityThisCall|=quantumQuality;NS_IF(ns::state.row->qualityAdvances+=quantumQuality;ns::state.row->frontierAdvances+=quantumFrontier);const double us=std::chrono::duration<double,std::micro>(PC_NAV_NOW()-quantumStarted).count();auto& cost=quantumLegacy?*quantumLegacy:checkpointCosts_[unsigned(quantumClass)];cost.observe(us);quantumEwmaUs_=cost.ewma;const auto found=qualityDemands_.find(quantumKey);if(found!=qualityDemands_.end()){found->second.age=0;found->second.costUs=found->second.costUs>0?.75*found->second.costUs+.25*us:us;}}}};
+        auto quantumRecord=ns::Exit{[&]{if(work.knotSteps+work.sourceSteps+work.tilesBuilt+work.contourPrimitivesDrawn>quantumBefore||(job_&&job_->maskReplay.ordinal>maskBefore)){usefulQualityThisCall|=quantumQuality;NS_IF(ns::state.row->qualityAdvances+=quantumQuality;ns::state.row->frontierAdvances+=quantumFrontier);const double us=std::chrono::duration<double,std::micro>(PC_NAV_NOW()-quantumStarted).count();auto& cost=quantumLegacy?*quantumLegacy:costs[unsigned(quantumClass)];cost.observe(us);quantumEwmaUs_=cost.ewma;const auto found=qualityDemands_.find(quantumKey);if(found!=qualityDemands_.end()){found->second.age=0;found->second.costUs=found->second.costUs>0?.75*found->second.costUs+.25*us:us;}}}};
 
         G5_ROUTE(g5NavJob,job.cpuCoverage?g5::Route::nav_coarse_cpu:(job.gpuCoarse?g5::Route::nav_coarse_gpu:g5::Route::nav_unprepared));
         G5_TARGET(job.coverage,!job.cpuCoverage);
