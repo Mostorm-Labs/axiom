@@ -375,6 +375,54 @@ void connector_preview_follows_transient_target_without_canonical_edit() {
   assert(host.submittedOperationCount()==operations+1);
 }
 
+void connector_snaps_to_the_nearest_perimeter_from_inside_a_shape() {
+  using Access=canvas::ink_playground::InkPlaygroundHistoryTestAccess;
+  using namespace canvas::semantic;
+  InkPlaygroundHost host;
+  assert(host.bindSurface(512,512));
+  ObjectRecord target{};
+  target.id=canvas::foundation::ObjectId::fromUint64(505);
+  target.kind=ObjectKind::kShape;
+  target.kind_version=4;
+  target.placement.order_key=OrderKey{{10}};
+  target.transform.tx=110;target.transform.ty=140;
+  target.content=ShapeContent{5,240,160};
+  assert(Access::applyRemote(host,InsertObjectsOp{{target}}));
+  assert(host.selectCreationPreset(CreationPreset::kArrow));
+
+  const auto expectAttachment=[&](const ObjectRecord& record) {
+    const auto& wire=std::get<ConnectorContent>(record.content);
+    const auto* end=std::get_if<AttachedEndpoint>(&wire.end.value);
+    assert(end && end->target_object_id==target.id);
+    const auto* perimeter=std::get_if<AutoPerimeterAnchor>(&end->anchor);
+    assert(perimeter && perimeter->hint);
+    const auto point=canvas::scene::connectorAnchorPoint(target,end->anchor,{});
+    assert(point && std::abs(point->x-205)<.01F && std::abs(point->y-300)<.01F);
+  };
+
+  // This point is inside the bounding box but well outside the sloping edge.
+  pointer(host,1,420,365,PointerPhase::kDown);
+  pointer(host,2,122,154,PointerPhase::kMove);
+  assert(host.creationPreview().valid);
+  assert(std::holds_alternative<FreePointEndpoint>(
+      std::get<ConnectorContent>(host.creationPreview().record.content).end.value));
+  pointer(host,3,122,154,PointerPhase::kCancel);
+
+  const auto generation=host.semanticGeneration();
+  pointer(host,4,420,365,PointerPhase::kDown);
+  pointer(host,5,205,245,PointerPhase::kMove);
+  assert(host.creationPreview().valid);
+  expectAttachment(host.creationPreview().record);
+  assert(host.semanticGeneration()==generation && host.semanticObjectCount()==1);
+  pointer(host,6,205,245,PointerPhase::kUp);
+  const auto objects=Access::objects(host);
+  const auto wire=std::find_if(objects.begin(),objects.end(),[](const auto& object){
+    return object.kind==ObjectKind::kConnector;
+  });
+  assert(wire!=objects.end() && host.submittedOperationCount()==1);
+  expectAttachment(*wire);
+}
+
 void remote_child_survives_conditional_insert_undo() {
   using namespace canvas::semantic;
   using Access = canvas::ink_playground::InkPlaygroundHistoryTestAccess;
@@ -477,7 +525,11 @@ void selected_preimage_matrix_uses_real_conditional_history() {
 }
 
 int main(int argc, char** argv) {
-  if(argc>1 && std::string_view(argv[1])=="connector-preview"){connector_preview_follows_transient_target_without_canonical_edit();return 0;}
+  if(argc>1 && std::string_view(argv[1])=="connector-preview"){
+    connector_preview_follows_transient_target_without_canonical_edit();
+    connector_snaps_to_the_nearest_perimeter_from_inside_a_shape();
+    return 0;
+  }
   if(argc>1 && std::string_view(argv[1])=="child"){remote_child_survives_conditional_insert_undo();return 0;}
   if(argc>1 && std::string_view(argv[1])=="preimages"){selected_preimage_matrix_uses_real_conditional_history();return 0;}
   if(argc>1 && std::string_view(argv[1])=="locked"){lock_blocks_actual_handle_preview();return 0;}
@@ -490,6 +542,7 @@ int main(int argc, char** argv) {
   selected_attachment_point_click_uses_opposite_target_port_and_source_kind();
   selected_attachment_click_does_not_snap_generated_target_to_neighbor();
   connector_preview_follows_transient_target_without_canonical_edit();
+  connector_snaps_to_the_nearest_perimeter_from_inside_a_shape();
   InkPlaygroundHost host;
   assert(host.bindSurface(256U, 256U));
   assert(host.selectCreationPreset(CreationPreset::kRectangle));

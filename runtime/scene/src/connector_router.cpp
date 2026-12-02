@@ -120,6 +120,19 @@ P primaryDirection(const Endpoint& e) {
     if (std::abs(n.x)>std::abs(n.y)) return {n.x>0 ? 1. : -1.,0};
     return {0,n.y>0 ? 1. : -1.};
 }
+std::vector<P> shortOrthogonalPath(const Endpoint& a, const Endpoint& b) {
+    if (a.p.x == b.p.x || a.p.y == b.p.y) return {a.p, b.p};
+    const bool horizontalA = primaryDirection(a.target ? a : b).x != 0;
+    const bool horizontalB = primaryDirection(b.target ? b : a).x != 0;
+    if ((!a.target && !b.target) || horizontalA != horizontalB)
+        return {a.p, horizontalA ? P{b.p.x, a.p.y} : P{a.p.x, b.p.y}, b.p};
+    if (horizontalA) {
+        const double middle = a.p.x + (b.p.x - a.p.x) * .5;
+        return {a.p, {middle, a.p.y}, {middle, b.p.y}, b.p};
+    }
+    const double middle = a.p.y + (b.p.y - a.p.y) * .5;
+    return {a.p, {a.p.x, middle}, {b.p.x, middle}, b.p};
+}
 const semantic::AttachedEndpoint* fixedAttachment(const semantic::ConnectorEndpoint& e) {
     const auto* a=std::get_if<semantic::AttachedEndpoint>(&e.value);
     if (!a) return nullptr;
@@ -534,7 +547,9 @@ struct ConnectorRouteJob::Impl {
     std::vector<Obstacle> obstacles;
     std::vector<P> exitsA,exitsB;
     std::vector<double> xs,ys;
-    std::size_t scan=0,phase=0,domainIndex=0,pairIndex=0;
+    enum class Phase { kResolveEndpoints, kScanObstacles, kSearch, kPassThrough };
+    Phase phase = Phase::kResolveEndpoints;
+    std::size_t scan=0,domainIndex=0,pairIndex=0;
     R finalDomain{},domain{};
     P start{},end{};
     // At the widest search domain, a crossing is legal only between clear
@@ -696,7 +711,6 @@ struct ConnectorRouteJob::Impl {
         result.sketchObstacles.clear();
         for(std::size_t i=0;i<obstacles.size();++i){
             // Rounding and sketching can follow an intentional crossing.
-            // The terminal bodies and all unpierced obstacles stay protected.
             if(permittedCrossings && permittedCrossings->test(i))continue;
             const auto& obstacle=obstacles[i];
             // A terminal's reserved straight approach constrains the route.
@@ -708,6 +722,27 @@ struct ConnectorRouteJob::Impl {
             if(!first)result.sketchObstacles.push_back(box);
         }
         result.status=status; result.work.obstacles=static_cast<std::uint32_t>(obstacles.size());
+    }
+    void handleBlockedRoute() {
+        // Attached anchors are meaningful even when a neighbouring shape
+        // covers the approach. A short orthogonal path preserves the binding.
+        if (a.target || b.target) phase = Phase::kPassThrough;
+        else fail(Status::kNoRouteInDomain);
+    }
+    void finishPassThrough(const std::vector<P>& path) {
+        std::bitset<obstacleLimit> crossings;
+        for (std::size_t i = 0; i < obstacles.size(); ++i) {
+            for (std::size_t segment = 1; segment < path.size(); ++segment) {
+                if (predicate(path[segment - 1], path[segment], obstacles[i])) continue;
+                if (result.status != Status::kPending) return;
+                crossings.set(i);
+                break;
+            }
+        }
+        result.searchedDomain = {
+            static_cast<float>(finalDomain.l), static_cast<float>(finalDomain.t),
+            static_cast<float>(finalDomain.r), static_cast<float>(finalDomain.b)};
+        finishPath(path, Status::kReady, &crossings);
     }
     void considerPath(std::vector<P> path, Cost cost) {
         path=simplified(std::move(path));
@@ -826,7 +861,7 @@ struct ConnectorRouteJob::Impl {
                 if(!retryShortLanding())return false;
             } else {pairIndex=0;++domainIndex;}
         }
-        if(domainIndex>=searchPadding.size()) {fail(Status::kNoRouteInDomain);return false;}
+        if (domainIndex >= searchPadding.size()) { handleBlockedRoute(); return false; }
         start=exitsA[pairIndex/exitsB.size()]; end=exitsB[pairIndex%exitsB.size()]; ++pairIndex;
         // Certify common interactive routes before opening the general search.
         // The first/last escape stubs already obey each port's outward normal.
@@ -893,7 +928,7 @@ struct ConnectorRouteJob::Impl {
         while(result.status==Status::kPending) {
             if(result.work.examined-examined>=1024U||result.work.expanded-expanded>=1024U||
                result.work.predicates-predicates>=8192U) return result.status;
-            if(phase==0) {
+            if(phase == Phase::kResolveEndpoints) {
                 const bool needA=std::holds_alternative<semantic::AttachedEndpoint>(cc.start.value)&&!targetA;
                 const bool needB=std::holds_alternative<semantic::AttachedEndpoint>(cc.end.value)&&!targetB;
                 if((needA||needB)&&scan<source.size()) {
@@ -949,36 +984,24 @@ struct ConnectorRouteJob::Impl {
                     if(!e.target) return e.p;
                     return exitOnSide(e.p,primaryDirection(e),e.obstacle);
                 };
-                std::vector<P> provisional{a.p};
                 // Preview can see both target bounds before the first search
                 // domain opens, including the far flank of two touching shapes.
-                auto ports=portPath(a,previewExit(a),b,previewExit(b),{},searchPadding.back());
-                if(!ports.empty()) {
-                    provisional.insert(provisional.end(),ports.begin(),ports.end());
-                } else if(a.p.x!=b.p.x&&a.p.y!=b.p.y) {
-                    const auto vertical=[](const Endpoint& e) {
-                        return e.target&&std::abs(e.normal.y+e.cornerNormal.y)>=
-                            std::abs(e.normal.x+e.cornerNormal.x);
-                    };
-                    const bool va=vertical(a),vb=vertical(b);
-                    const bool ha=a.target&&!va,hb=b.target&&!vb;
-                    if((va||vb)&&!ha&&!hb) {
-                        const double mid=a.p.y+(b.p.y-a.p.y)*0.5;
-                        provisional.push_back({a.p.x,mid});provisional.push_back({b.p.x,mid});
-                    } else if((ha||hb)&&!va&&!vb) {
-                        const double mid=a.p.x+(b.p.x-a.p.x)*0.5;
-                        provisional.push_back({mid,a.p.y});provisional.push_back({mid,b.p.y});
-                    } else provisional.push_back(ha?P{b.p.x,a.p.y}:P{a.p.x,b.p.y});
+                auto provisional=portPath(a,previewExit(a),b,previewExit(b),{},searchPadding.back());
+                if (provisional.empty()) {
+                    provisional = shortOrthogonalPath(a, b);
+                } else {
+                    provisional.insert(provisional.begin(), a.p);
+                    provisional.push_back(b.p);
                 }
-                provisional.push_back(b.p);
                 finishPath(simplified(std::move(provisional)),Status::kPending);
                 if(result.status!=Status::kPending)break;
                 const double pad=searchPadding.back();
                 finalDomain={std::min(a.p.x,b.p.x)-pad,std::min(a.p.y,b.p.y)-pad,
                              std::max(a.p.x,b.p.x)+pad,std::max(a.p.y,b.p.y)+pad};
-                phase=1;scan=0;
+                phase = Phase::kScanObstacles;
+                scan = 0;
                 continue;
-            } else if(phase==1) {
+            } else if(phase == Phase::kScanObstacles) {
                 if(scan<source.size()) {
                     if(result.work.examined>=8192U){fail(Status::kBudgetExceeded);break;}
                     const auto& o=source[scan++];++result.work.examined;
@@ -1021,17 +1044,26 @@ struct ConnectorRouteJob::Impl {
                 }
                 exitsA=exits(a);exitsB=exits(b);
                 if(result.status!=Status::kPending)break;
-                if(exitsA.empty()||exitsB.empty()){fail(Status::kNoRouteInDomain);break;}
-                phase=2;
+                if (exitsA.empty() || exitsB.empty()) { handleBlockedRoute(); continue; }
+                phase = Phase::kSearch;
                 // Small scenes can finish in the same quantum. The shared
                 // counters still enforce the limit before every next step.
                 continue;
+            } else if (phase == Phase::kPassThrough) {
+                const auto path = shortOrthogonalPath(a, b);
+                const auto checks = (path.size() - 1) * obstacles.size();
+                if (result.work.predicates - predicates + checks > 8192U) return result.status;
+                finishPassThrough(path);
+                break;
             } else {
                 // Reserve this quantum's bounded port scans before
                 // considering an optional refinement of a certified route.
                 if(!searching && !shorterLanding && !best.empty() && pairIndex>=exitsA.size()*exitsB.size() &&
                    result.work.predicates-predicates+landingScanBound()>8192U) return result.status;
-                if(!searching&&!setupAttempt())break;
+                if (!searching && !setupAttempt()) {
+                    if (phase == Phase::kPassThrough) continue;
+                    break;
+                }
                 if(preferredIndex<preferred.size()) {
                     const auto& path=preferred[preferredIndex];
                     if(preferredSegment>=path.size()) {

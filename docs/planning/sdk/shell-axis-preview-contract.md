@@ -84,7 +84,11 @@ standalone text and a Shape's first label.
 
 Web and React Native accept `diamond` and `parallelogram` in `selectShape`.
 Shape/4 supports a label and the shared appearance fields. Stable ports use the
-intersection of the outline and the four cardinal rays from its center.
+intersection of the outline and the four cardinal rays from its center. When
+creating a connector or dragging an endpoint inside a connectable object, the
+frontmost containing object supplies the attachment. A stable port within its
+screen-space snap range wins. Otherwise the endpoint uses a hint for the
+nearest point on the transformed outline.
 
 Connector route codes are straight (1), orthogonal (2), and curved (3). A curved
 route has a signed midpoint offset in chord lengths, in the range [-2, 2].
@@ -92,7 +96,10 @@ Selecting the curve initially uses 0.18. The central handle previews a change
 locally, then submits a single Connector content operation at release. Cancel
 or stale selection discards the preview. During a drag, only connectors whose
 pose or attached targets move use preview routes. On release, the bounded
-obstacle solver uses the committed object positions.
+obstacle solver uses the committed object positions. When a valid attached port
+has no clear route, the solver can use a short orthogonal path through the
+obstructing shapes. It reports Ready for this path and uses the same endpoints
+for creation, reconnection, display, and export.
 
 Typed connector markers are none (1), filled arrow (2), open arrow (3), circle
 (4), and diamond (5). Marker length scales with stroke width up to the available

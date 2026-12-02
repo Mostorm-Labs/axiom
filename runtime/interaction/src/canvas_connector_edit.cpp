@@ -166,22 +166,36 @@ CanvasEditingRuntime::ConnectorAttachmentPick CanvasEditingRuntime::connectorAtt
         if(!source)continue;
         auto target=*source;
         target.transform=record->transform;
+        float targetPortDistance=INFINITY;
+        std::optional<semantic::AttachedEndpoint> targetPort;
         for(unsigned n=1;n<=4;++n) {
             const semantic::AttachedEndpoint candidate{*it,semantic::StablePortAnchor{n}};
             const auto position=scene::connectorAnchorPoint(target,candidate.anchor,pointer);
             if(!position)continue;
             const float d=distance(*position);
             const bool held=previous==candidate;
-            if(d<=(held ? release : enter) && (d<bestPort || (d==bestPort && held))) {
-                bestPort=d;
-                port=candidate;
+            if(d<=(held ? release : enter) &&
+               (d<targetPortDistance || (d==targetPortDistance && held))) {
+                targetPortDistance=d;
+                targetPort=candidate;
             }
         }
-        if(port)continue;
+        if(targetPort && (targetPortDistance<bestPort ||
+                          (targetPortDistance==bestPort && targetPort==previous))) {
+            bestPort=targetPortDistance;
+            port=targetPort;
+        }
+        const auto& bounds=record->worldBounds;
+        const bool insideBounds=wx>=bounds.left && wx<=bounds.right && wy>=bounds.top && wy<=bounds.bottom;
+        if(port && !insideBounds)continue;
         const auto hit=scene::nearestConnectorPerimeter(target,pointer);
         if(!hit)continue;
+        // Traversal is front to back, so the first containing shape owns the pick.
+        if(insideBounds && hit->inside)
+            return {targetPort.value_or(semantic::AttachedEndpoint{*it,hit->anchor}),*it};
+        if(port)continue;
         const float d=distance(hit->point);
-        if((hit->inside || d<=discover) && d<bestNearby) {
+        if(d<=discover && d<bestNearby) {
             bestNearby=d;
             nearby=*it;
         }

@@ -668,11 +668,15 @@ try {
     await page.evaluate(()=>sdk.redo());assert.deepEqual((await read(id)).end,c.end);
     const restored=await read(id),prior=await count();
     await drag(world(restored.worldTransform,restored.displayRoute.at(-1)),[400,355],false);
-    const blocked=await page.screenshot({clip:{x:245,y:290,width:325,height:158},path:path.join(out,'occluded-port.png')});
-    assert((await countWarningPixels(blocked))>8,'an enclosed port still warns');
-    await page.mouse.up();await page.waitForTimeout(100);
-    const rejected=await read(id);assert.deepEqual(rejected.end,c.end);assert.equal(rejected.endpointEdit.state,'rejected');
+    const covered=await page.screenshot({clip:{x:245,y:290,width:325,height:158},path:path.join(out,'occluded-port.png')});
+    assert.equal(await countWarningPixels(covered),0);
     assert.equal(await count(),prior);
+    await page.mouse.up();await page.waitForFunction(n=>packets.length===n+1,prior);
+    const connected=await read(id);
+    assert.deepEqual(connected.start,first.start);
+    assert([a.primary,b.primary].includes(connected.end.objectId));
+    assert(near(world(connected.worldTransform,connected.route.at(-1)),[400,355],.35));
+    assert.equal(connected.endpointEdit.state,'applied');
   });
   await open();
   await test('the arrow follows the pointer along the far side of its original target',async()=>{
@@ -738,6 +742,39 @@ try {
       {id,objectId:ellipse.primary,generation:c.generation});
     const facing=await read(id);assert.deepEqual(facing.end,{objectId:ellipse.primary});
     assert(world(facing.worldTransform,facing.route.at(-1))[0]<edge[0]-70,'an explicit hintless endpoint still faces the other end');
+  });
+  await open();
+  await test('an interior endpoint snaps to the nearest outline of the visible target',async()=>{
+    await draw('rectangle',[373,382],[481,477]);  // Its bottom port is under the drop point.
+    const shape=await draw('parallelogram',[270,320],[630,560]);
+    const ellipse=await draw('ellipse',[785,300],[1005,460]);
+    const angle=Math.PI/6;
+    const pose=[Math.cos(angle),Math.sin(angle),-Math.sin(angle),Math.cos(angle),780,275];
+    await page.evaluate(transform=>sdk.transformSelection(transform),pose);
+    await frameBoardAt(1220,920,1.4,[640,460],[610,490]);
+    const camera=await page.evaluate(()=>sdk.readState().camera);
+    const view=([x,y])=>[x*camera.scale+camera.x,y*camera.scale+camera.y];
+
+    const id=(await draw('arrow',view([745,667]),view([427,477]))).primary;
+    const initial=await read(id);
+    assert.equal(initial.end.objectId,shape.primary);
+    assert(initial.end.hint);
+    assert(near(world(initial.worldTransform,initial.route.at(-1)),[427,560],.35));
+
+    const before=await count();
+    const grip=view(world(initial.worldTransform,initial.displayRoute.at(-1)));
+    await drag(grip,view(world(pose,[110,45])),false);
+    assert.equal(await count(),before);
+    assert.deepEqual((await read(id)).end,initial.end);
+    await page.mouse.up();
+    await page.waitForFunction(n=>packets.length===n+1,before,{timeout:3000});
+    const attached=await read(id);
+    assert.equal(attached.end.objectId,ellipse.primary);
+    assert(attached.end.hint);
+    assert(near(world(attached.worldTransform,attached.route.at(-1)),world(pose,[110,0]),.5));
+    assert.equal(attached.routeStatus,1);
+    await page.evaluate(()=>sdk.undo());
+    assert.deepEqual((await read(id)).end,initial.end);
   });
   await open();
   await test('a touch drag captures, slides and releases at the touch radius',async()=>{
@@ -855,7 +892,7 @@ try {
     assert.equal(next[1],tip[1]);assert.notEqual(next[0],tip[0]);
   });
   await open();
-  await test('close targets keep their ports, a blocked port warns, and separating them recovers',async()=>{
+  await test('close targets keep their ports, a covered port allows crossing, and separating them restores the clear route',async()=>{
     await page.locator('#shape-tool').click();
     const a=await draw('rectangle',[265,345],[415,455]),b=await draw('rectangle',[615,345],[765,455]);
     const selection=await draw('arrow',[415,400],[690,345]);
@@ -863,7 +900,7 @@ try {
     const clip={x:240,y:292,width:430,height:186};
     let currentCenter=690;
     for(const gap of [8,0,-4,8]){
-      await page.mouse.click(currentCenter,400);
+      await page.mouse.click(currentCenter,425);
       await page.waitForFunction(id=>sdk.readSelection().primary===id,b.primary,{timeout:3000});
       const transform=[...b.transform];transform[4]+=415+gap-615;
       await page.evaluate(pose=>sdk.transformSelection(pose),transform);
@@ -876,34 +913,32 @@ try {
       const warningPixels=await countWarningPixels(png);
       assert.deepEqual(w.start,original.start);assert.deepEqual(w.end,original.end);assert.equal(w.objectId,id);
       results.push({gap,status:w.routeStatus,route:w.route,warningPixels});
-      if(w.routeStatus===2){
-        const start=world(w.worldTransform,w.route[0]),end=world(w.worldTransform,w.route.at(-1));
-        await page.mouse.click((start[0]+end[0])/2,(start[1]+end[1])/2);
-        await page.waitForFunction(id=>sdk.readSelection().primary===id,id,{timeout:3000});
-        await page.mouse.click(1030,605);
-      }
     }
     await fs.writeFile(path.join(out,'close-ports.json'),JSON.stringify(results,null,2));
-    assert.deepEqual(results.map(x=>x.status),[1,2,2,1]);
-    assert(results.every(x=>x.gap>0 ? x.warningPixels===0 : x.warningPixels>8),'only blocked ports show the warning');
+    assert.deepEqual(results.map(x=>x.status),[1,1,1,1]);
+    assert(results.every(x=>x.warningPixels===0));
     assert(results[0].route.some(([x,y])=>x>415 && x<423 && y<345),'the normal line uses the open channel');
     assert.deepEqual(results[0].route,results[3].route);
     assert.deepEqual(original.start,{objectId:a.primary,port:2});assert.deepEqual(original.end,{objectId:b.primary,port:1});
     // Close the slot and drag it open with the real pointer. The held frame is transient.
-    await page.mouse.click(currentCenter,400);
+    await page.mouse.click(currentCenter,425);
     await page.waitForFunction(id=>sdk.readSelection().primary===id,b.primary,{timeout:3000});
     const touching=[...b.transform];touching[4]-=200;
     await page.evaluate(t=>sdk.transformSelection(t),touching);
-    await page.waitForFunction(id=>sdk.readConnector(id).routeStatus===2,id,{timeout:3000});
+    await page.waitForFunction(id=>{
+      const w=sdk.readConnector(id);
+      return w.routeStatus===1 && Math.abs(w.route.at(-1)[0]-490)<.05;
+    },id,{timeout:3000});
     await page.mouse.click(1030,605);
-    await page.mouse.click(490,400);
+    await page.mouse.click(490,438);
     await page.waitForFunction(id=>sdk.readSelection().primary===id,b.primary,{timeout:3000});
     const before=await count();
     await drag([490,424],[545,424],false);
     const held=await page.screenshot({clip,path:path.join(out,'drag-open.png')});
     assert.equal(await count(),before,'drag preview preserves the document');
-    assert.equal(await countWarningPixels(held),0,'the warning clears during the drag');
+    assert.equal(await countWarningPixels(held),0,'the connected preview stays free of warnings');
     await page.mouse.up();
+    await page.waitForFunction(n=>packets.length===n+1,before,{timeout:3000});
     await page.waitForFunction(id=>sdk.readConnector(id).routeStatus===1,id,{timeout:3000});
     assert.equal(await count(),before+1);
     assert.deepEqual((await read(id)).end,original.end);

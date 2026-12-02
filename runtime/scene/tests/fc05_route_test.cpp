@@ -167,10 +167,11 @@ TEST(FC05Route, AlignedBranchesKeepTheirMidlineAcrossAnInterveningShape) {
                 bodyCrossing|=crosses(g->route[i-1],g->route[i],scene::computeBounds(upper).world);
             EXPECT_EQ(bodyCrossing,!nearMiss);
         }
-        // Dropping a fixed port underneath another body continues to warn.
+        // A covered port can still reach its original target by crossing the cover.
         auto occluded=objects;occluded.push_back(rect(16,174,205));
         const auto g=scene::connectorGeometry(connect(12,right,reverse),occluded);
-        ASSERT_TRUE(g);EXPECT_EQ(g->status,runtime::ConnectorRouteStatus::kNoRouteInDomain);
+        ASSERT_TRUE(g);EXPECT_EQ(g->status,runtime::ConnectorRouteStatus::kReady);
+        EXPECT_FALSE(g->showsWarning());
     }
 }
 
@@ -556,7 +557,7 @@ TEST(FC05Route, CloseAttachedTargetsShareOnlyTheirClearFacingChannel) {
     }
 }
 
-TEST(FC05Route, ClosedChannelRoutesOutsideOrReportsAnOccludedFixedPort) {
+TEST(FC05Route, ClosedChannelUsesAnOuterRouteOrCrossesToAnOccludedFixedPort) {
     auto a=box(1,0,0,100,100),b=box(2,100,0,100,100),c=wire(0,0,0,0);
     const auto stroke=semantic::StrokeStyleValue{semantic::SolidStroke{{0,0,0,1},2}};
     a.properties.entries=b.properties.entries=c.properties.entries={{0x101U,stroke}};
@@ -569,17 +570,26 @@ TEST(FC05Route, ClosedChannelRoutesOutsideOrReportsAnOccludedFixedPort) {
     cc.start.value=semantic::AttachedEndpoint{a.id,semantic::StablePortAnchor{2}};
     for(double x:{100.,98.}) {
         b.transform.tx=x;
-        const auto blocked=scene::connectorGeometry(c,{a,b});
-        ASSERT_TRUE(blocked);EXPECT_EQ(blocked->status,runtime::ConnectorRouteStatus::kNoRouteInDomain);
+        const auto through=scene::connectorGeometry(c,{a,b});
+        ASSERT_TRUE(through);ASSERT_EQ(through->status,runtime::ConnectorRouteStatus::kReady);
+        ASSERT_EQ(through->route.size(),3U);
+        EXPECT_EQ(through->start.x,100);
+        EXPECT_EQ(through->start.y,50);
+        EXPECT_EQ(through->end.x,x+50);
+        EXPECT_EQ(through->end.y,0);
+        EXPECT_EQ(through->route[1].x,through->end.x);
+        EXPECT_EQ(through->route[1].y,through->start.y);
+        EXPECT_TRUE(crosses(through->route[0],through->route[1],scene::computeBounds(b).world));
+        EXPECT_EQ(scene::connectorGeometry(c,{b,a}),through);
     }
     b.transform.tx=108;
     // The two outlines leave six units, too little for a ten-unit turn.
     c.properties.entries={{0x101U,semantic::StrokeStyleValue{semantic::SolidStroke{{0,0,0,1},10}}}};
     const auto thick=scene::connectorGeometry(c,{a,b});
-    ASSERT_TRUE(thick);EXPECT_EQ(thick->status,runtime::ConnectorRouteStatus::kNoRouteInDomain);
+    ASSERT_TRUE(thick);EXPECT_EQ(thick->status,runtime::ConnectorRouteStatus::kReady);
 }
 
-TEST(FC05Route, ShortFacingBridgeStillChecksThirdObstaclesAndPaintedEdges) {
+TEST(FC05Route, ShortFacingPortsCanConnectThroughCrowdedEdges) {
     auto a=box(1,0,0,100,100),b=box(2,103,0,100,100),c=wire(0,0,0,0);
     const auto stroke=semantic::StrokeStyleValue{semantic::SolidStroke{{0,0,0,1},2}};
     a.properties.entries=b.properties.entries=c.properties.entries={{0x101U,stroke}};
@@ -592,10 +602,10 @@ TEST(FC05Route, ShortFacingBridgeStillChecksThirdObstaclesAndPaintedEdges) {
         ASSERT_EQ(straight->route.size(),2U);
         EXPECT_FLOAT_EQ(straight->start.x,100);EXPECT_FLOAT_EQ(straight->end.x,103);
         const auto blocked=scene::connectorGeometry(c,{b,box(3,102,55,2,5),a});
-        ASSERT_TRUE(blocked);EXPECT_EQ(blocked->status,runtime::ConnectorRouteStatus::kNoRouteInDomain);
+        ASSERT_TRUE(blocked);EXPECT_EQ(blocked->status,runtime::ConnectorRouteStatus::kReady);
         b.transform.tx=101;
         const auto paintedOverlap=scene::connectorGeometry(c,{b,a});
-        ASSERT_TRUE(paintedOverlap);EXPECT_EQ(paintedOverlap->status,runtime::ConnectorRouteStatus::kNoRouteInDomain);
+        ASSERT_TRUE(paintedOverlap);EXPECT_EQ(paintedOverlap->status,runtime::ConnectorRouteStatus::kReady);
         b.transform.tx=103;
     }
 }
@@ -898,7 +908,7 @@ TEST(FC05Route, AnUndecoratedPortRespectsNearbyInkAndANaturalSingleElbow) {
     EXPECT_GT(constrained->route[1].x,-23);
     neighbour.transform.tx=-120;
     const auto blocked=scene::connectorGeometry(c,{hub,target,roof,neighbour});
-    ASSERT_TRUE(blocked);EXPECT_EQ(blocked->status,runtime::ConnectorRouteStatus::kNoRouteInDomain);
+    ASSERT_TRUE(blocked);EXPECT_EQ(blocked->status,runtime::ConnectorRouteStatus::kReady);
 
     target.transform.tx=73;target.transform.ty=160;
     cc.start.value=semantic::AttachedEndpoint{hub.id,semantic::StablePortAnchor{2}};
@@ -958,7 +968,7 @@ TEST(FC05Route, ArrowsFitTheOpenSlotBetweenATargetAndItsNeighbour) {
         }
 }
 
-TEST(FC05Route, AClosedSideSlotStillWarnsAndReopensWhenTheNeighbourMoves) {
+TEST(FC05Route, AClosedSideSlotAllowsCrossingAndReopensWhenTheNeighbourMoves) {
     const auto source=box(1,0,0,120,80), target=box(2,340,98,120,80);
     auto beside=box(3,220,98,120,80), c=wire(0,0,0,0);
     beside.properties.entries={{0x101U,semantic::StrokeStyleValue{semantic::SolidStroke{{0,0,0,1},2}}}};
@@ -969,11 +979,12 @@ TEST(FC05Route, AClosedSideSlotStillWarnsAndReopensWhenTheNeighbourMoves) {
     for (const double gap : {0., -3., 8., 19.5}) {
         beside.transform.tx=220-gap;
         const auto g=scene::connectorGeometry(c,{source,target,beside});
-        ASSERT_TRUE(g);
+        ASSERT_TRUE(g);ASSERT_EQ(g->status,runtime::ConnectorRouteStatus::kReady);
         if(gap<=0) {
-            EXPECT_EQ(g->status,runtime::ConnectorRouteStatus::kNoRouteInDomain);EXPECT_TRUE(g->showsWarning());
+            ASSERT_EQ(g->route.size(),4U);
+            EXPECT_FALSE(g->showsWarning());
+            EXPECT_TRUE(crosses(g->route[2],g->route[3],scene::computeBounds(beside).world));
         } else {
-            ASSERT_EQ(g->status,runtime::ConnectorRouteStatus::kReady);
             const auto display=scene::connectorDisplayRoute(c,*g);
             const auto head=scene::arrowHead(display);
             EXPECT_EQ(g->end.x,340);EXPECT_EQ(head.tip.y,138);

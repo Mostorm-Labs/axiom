@@ -93,15 +93,17 @@ int main() {
     auto blocking=a;blocking.objectId=id(105);blocking.transform.tx=90;
     assert(f.createSticky(blocking).state==runtime::ConnectorCommandState::kApplied);
     const auto blockedGeneration=c.readback().semanticGeneration;
-    const auto blocked=settled(c,f,wire.objectId);
-    assert(blocked.routeStatus==runtime::ConnectorRouteStatus::kNoRouteInDomain);
+    const auto through=settled(c,f,wire.objectId);
+    assert(through.routeStatus==runtime::ConnectorRouteStatus::kReady);
+    assert(through.route.size()==2 && through.route.front().x==100 && through.route.back().x==400);
+    assert(through.content==wire.content);
     for(unsigned idle=0;idle<8;++idle)assert(c.ownerPump());
-    assert(f.readConnectorState(wire.objectId).work==blocked.work);
+    assert(f.readConnectorState(wire.objectId).work==through.work);
     assert(c.readback().semanticGeneration==blockedGeneration);
     state=f.readRuntimeState();
     assert(f.undo(903,state.identity.runtimeGeneration).state==runtime::ProductControlState::kQueued);
     assert(c.ownerPump());
-    assert(settled(c,f,wire.objectId).routeStatus==runtime::ConnectorRouteStatus::kReady);
+    assert(settled(c,f,wire.objectId).route==avoiding.route);
     // Object-scoped commands use connector-local endpoints and preserve the opposite end.
     auto degenerate=wire;degenerate.objectId=id(109);degenerate.content.end=degenerate.content.start;
     degenerate.content.routing=semantic::ConnectorRouting::kStraight;
