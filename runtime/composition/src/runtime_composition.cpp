@@ -741,10 +741,17 @@ bool RuntimeCompositionCore::receivePlatformPresented(const CanonicalCompletion&
 bool RuntimeCompositionCore::loseSurface() noexcept {
   if (std::this_thread::get_id() != ownerThread_ ||
       state_ != RuntimeCompositionState::kReady) return false;
-  runtime_->serviceResourceRetirements(render::ResourceServiceMode::kBeginSurfaceTransition);
-  const bool lost=runtime_->loseSurface();
-  runtime_->serviceResourceRetirements(render::ResourceServiceMode::kEndSurfaceTransition);
-  if(!lost)return false;
+  // A provider can report loss during resize while the Runtime holds its
+  // provider lock. The active transition handles retirement after it unwinds.
+  const bool serviceRetirements = !surfaceTransitionActive_;
+  if (serviceRetirements) {
+    runtime_->serviceResourceRetirements(render::ResourceServiceMode::kBeginSurfaceTransition);
+  }
+  const bool lost = runtime_->loseSurface();
+  if (serviceRetirements) {
+    runtime_->serviceResourceRetirements(render::ResourceServiceMode::kEndSurfaceTransition);
+  }
+  if (!lost) return false;
   state_ = RuntimeCompositionState::kLost;
   surfaceBindingChanged();
   return true;
