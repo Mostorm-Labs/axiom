@@ -200,10 +200,10 @@ require a reader that supports the recorded range.
 Actual Windows DLL/device qualification remains separate from native host tests.
 
 
-Crayon `crayon-wax-v1` revision 3 uses existing brush control JSON fields with
-pressure-responsive pigment and a new immutable material binding. No DLL export
-or transport layout changes. Web/native host evidence does not qualify Windows
-DLL/device rendering.
+Crayon `crayon-wax-v1` revision 7 uses the existing brush control JSON fields
+and defaults to red (`#E03131`). It renders mottled wax and directional tip
+marks with built-in material 9. Reading these strokes requires a build that
+supports that material. Revisions 1–6 remain available through the same DLL ABI.
 
 Chalk/watercolor package revision 3 also reuse the existing brush control JSON
 transport with pressure/contact, thinning, streamline, easing, pressure model,

@@ -189,15 +189,27 @@ int main(){
     call({{"command","control"},{"kind","inkBrush"},{"value",pencil}});
     require(call({{"command","readInkBrush"}}).at("value").at("maxWidthRatio")==0,"zero pencil width limit rejected");
 
-    call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",6}});
-    auto wax=call({{"command","readInkBrush"}}).at("value");wax["size"]=24;wax["thinning"]=.5;
-    call({{"command","control"},{"kind","inkBrush"},{"value",wax}});
-    ++pointer;for(unsigned phase:{0U,1U,2U}){timestamp+=10'000'000;call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},{"x",30+40*phase},{"y",210},{"pressure",.5},{"pressureAvailable",false}});}
-    const auto waxOperation=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);require(waxOperation.ok(),"wax operation encoding");
-    const auto& waxBound=std::get<semantic::CompactStrokeContent>(std::get<semantic::AddStrokeOp>(waxOperation.operation.payload).object.content).stroke.config;
-    require(waxBound.algorithmVersion==5&&waxBound.materialVersion==6&&waxBound.thinning==.5,"SDK config edit discarded dry-edge crayon material");
-    require(std::lround(waxBound.color[0]*255)==224&&std::lround(waxBound.color[1]*255)==49&&
-        std::lround(waxBound.color[2]*255)==49,"crayon did not retain default red in AddStroke");
+    for(unsigned revision:{6U,7U}){
+        call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",revision}});
+        auto wax=call({{"command","readInkBrush"}}).at("value");
+        wax["size"]=24;
+        wax["thinning"]=.5;
+        call({{"command","control"},{"kind","inkBrush"},{"value",wax}});
+        ++pointer;
+        for(unsigned phase:{0U,1U,2U}){
+            timestamp+=10'000'000;
+            call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},
+                {"x",30+40*phase},{"y",210},{"pressure",.5},{"pressureAvailable",false}});
+        }
+        const auto operation=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);
+        require(operation.ok(),"wax operation encoding");
+        const auto& bound=std::get<semantic::CompactStrokeContent>(
+            std::get<semantic::AddStrokeOp>(operation.operation.payload).object.content).stroke.config;
+        const auto material=revision==7?foundation::kInkMottledCrayonResourceId:foundation::kInkDryEdgeCrayonResourceId;
+        require(bound.materialResourceId==material&&bound.thinning==.5,"SDK config edit discarded the selected crayon material");
+        require(std::lround(bound.color[0]*255)==224&&std::lround(bound.color[1]*255)==49&&
+            std::lround(bound.color[2]*255)==49,"crayon did not retain default red in AddStroke");
+    }
     for(const auto profile:{"chalk-compact-v1","watercolor-lite-v1"}){
         const bool chalk=std::string_view(profile)=="chalk-compact-v1";
         call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",chalk?5:3}});

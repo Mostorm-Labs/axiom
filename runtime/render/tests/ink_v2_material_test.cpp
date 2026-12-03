@@ -461,17 +461,18 @@ int main(int argc,char** argv){
         std::vector<std::uint8_t> live(width*height*4);
         require(provider.readbackRgba(live).code==render::BackendSubmissionCode::kAccepted&&
             live==draw(graphite,intent.knots,1,0,0,42),"pencil preview and committed material differ");
-    }else if(mode=="wax"||mode=="directional-wax"||mode=="dry-edge-wax"||mode=="chalk-grain-edge"||mode=="drywet-parity"){
+    }else if(mode=="wax"||mode=="directional-wax"||mode=="dry-edge-wax"||mode=="mottled-wax"||mode=="chalk-grain-edge"||mode=="drywet-parity"){
         const bool chalkEdge=mode=="chalk-grain-edge";
         const bool wax=mode!="drywet-parity"&&!chalkEdge;
+        const bool mottled=mode=="mottled-wax";
         const bool dryEdge=mode=="dry-edge-wax";
         const bool directional=mode=="directional-wax"||dryEdge;
         for(const auto profile:wax?std::vector<const char*>{"crayon-wax-v1"}:chalkEdge?
                 std::vector<const char*>{"chalk-compact-v1"}:std::vector<const char*>{"chalk-compact-v1","watercolor-lite-v1"}){
-        const auto loaded=ink::BrushPackageCatalog{}.loadDefault(profile,dryEdge?5:(directional||chalkEdge)?4:3);
+        const auto loaded=ink::BrushPackageCatalog{}.loadDefault(profile,mottled?7:dryEdge?5:(directional||chalkEdge)?4:3);
         require(bool(loaded),"pressure crayon revision missing");c=*loaded.package.compactConfig;
-        if(wax)require(c.algorithmVersion==5&&c.signalVersion==3&&c.materialVersion==(dryEdge?6:directional?5:3),"crayon evaluator binding");
-        else require(c.algorithmVersion==6&&c.signalVersion==3&&c.materialVersion==(chalkEdge?7:4),"drywet evaluator binding");
+        if(wax&&!mottled)require(c.algorithmVersion==5&&c.signalVersion==3&&c.materialVersion==(dryEdge?6:directional?5:3),"crayon evaluator binding");
+        if(!wax)require(c.algorithmVersion==6&&c.signalVersion==3&&c.materialVersion==(chalkEdge?7:4),"drywet evaluator binding");
         c.size=24;c.thinning=0;c.opacity=1;
         require(ink::compactRadius(c,10000)==ink::compactRadius(c,55000),"pressure pigment fixture changed width");
         const auto light=draw(c,{{32,64,10000},{224,64,10000}});
@@ -488,6 +489,39 @@ int main(int argc,char** argv){
         for(unsigned i=0;i<=96;++i)dense.push_back({32.+i*2,64,32768});
         require(draw(c,sparse)==draw(c,dense),"sample count changes dry pigment");
         const auto pixels=draw(c,sparse);require(pixels==draw(c,sparse),"non-deterministic crayon");
+        if(mottled){
+            auto wide=c;
+            wide.size=42;
+            const auto patchy=draw(wide,sparse,1,0,0,42);
+            unsigned paperPatches=0,waxPatches=0;
+            // Compare local means so scattered single-pixel grains cannot
+            // satisfy the requirement for both exposed paper and dense wax.
+            for(unsigned x=52;x<202;x+=3)for(unsigned y=55;y<73;y+=3){
+                unsigned block=0;
+                for(unsigned dx=0;dx<3;++dx)for(unsigned dy=0;dy<3;++dy)
+                    block+=alpha(patchy,x+dx,y+dy);
+                paperPatches+=block<9*45;
+                waxPatches+=block>9*163;
+            }
+            require(paperPatches>6&&waxPatches>20,"wide crayon lacks mottled patches of wax and exposed paper");
+            const auto endStreaks=[](const auto& image,unsigned firstX,unsigned lastX){
+                unsigned along=0,across=0;
+                for(unsigned x=firstX;x<lastX;++x)for(unsigned y=56;y<70;++y){
+                    along+=std::abs(int(alpha(image,x,y))-int(alpha(image,x+1,y)));
+                    across+=std::abs(int(alpha(image,x,y))-int(alpha(image,x,y+1)));
+                }
+                return across>along*1.3;
+            };
+            require(endStreaks(patchy,31,40)&&endStreaks(patchy,214,223),"crayon ends lack directional abrasion");
+            require(alpha(patchy,13,64)<12&&alpha(patchy,242,64)<12,"crayon ends terminate abruptly");
+            const auto hook=draw(wide,{{30,82,32768},{82,64,32768},{128,43,32768},
+                {153,40,32768},{168,50,32768},{171,69,32768},{158,82,32768},{135,85,32768}},1,0,0,42);
+            for(unsigned x:{142U,153U,162U,171U}){
+                unsigned deposit=0;
+                for(unsigned y=35;y<75;++y)deposit+=alpha(hook,x,y)>80;
+                require(deposit>=8,"crayon pigment breaks across a turn");
+            }
+        }
         if(chalkEdge){
             auto old=*ink::BrushPackageCatalog{}.loadDefault(profile,3).package.compactConfig;
             old.size=c.size;old.thinning=0;
@@ -607,7 +641,7 @@ int main(int argc,char** argv){
                             file.put(char(std::min(255U,unsigned((*image)[offset+channel])+255-(*image)[offset+3])));
                     }
             }
-        }else if(argc>2){
+        }else if(argc>2&&!mottled){
             std::vector<std::vector<std::uint8_t>> swatches;
             const std::vector<foundation::InkKnot> curve{{20,84,15000},{50,40,20000},{86,80,30000},{125,40,40000},{164,80,54000},{206,42,42000},{236,65,24000}};
             for(unsigned row=0;row<4;++row)for(unsigned revision:{dryEdge?4U:directional?3U:2U,dryEdge?5U:directional?4U:3U}){

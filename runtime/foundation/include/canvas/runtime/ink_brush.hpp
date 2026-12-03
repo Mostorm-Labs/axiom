@@ -23,6 +23,8 @@ inline constexpr std::string_view kInkChalkGrainEdgeResourceId="ink-chalk-grain-
 inline constexpr std::string_view kInkChalkGrainEdgeResourceSha256="4cb821de0eeac6a936bf6367f3d2b9b00c777683020473ebed4dbe8f23d3709c";
 inline constexpr std::string_view kInkPencilGraphiteResourceId="ink-pencil-graphite-v1";
 inline constexpr std::string_view kInkPencilGraphiteResourceSha256="d2244a85602159dd7ba25bfb1a8c756798280682bdbb7bf0025b107fa8154486";
+inline constexpr std::string_view kInkMottledCrayonResourceId="ink-crayon-mottled-v1";
+inline constexpr std::string_view kInkMottledCrayonResourceSha256="2bbe666e27d38a6402f69f8c2624330cfac336fb193d64778f6525bf677d7394";
 enum class InkFamily : std::uint32_t { kRound=1, kMarker=2, kChalk=3, kCrayon=4, kWatercolor=5, kLaser=6 };
 enum class InkPressureSource : std::uint32_t { kSimulated=1, kDevice=2 };
 enum class InkEasing : std::uint32_t { kLinear=1, kEaseIn=2, kEaseOut=3, kSmoothstep=4 };
@@ -70,7 +72,8 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
         c.materialSamplingVersion==1&&
         ((c.materialVersion==3&&c.materialResourceId==kInkCrayonV3ResourceId&&c.materialResourceSha256==kInkCrayonV3ResourceSha256)||
          (c.materialVersion==5&&c.materialResourceId==kInkDirectionalCrayonResourceId&&c.materialResourceSha256==kInkDirectionalCrayonResourceSha256)||
-         (c.materialVersion==6&&c.materialResourceId==kInkDryEdgeCrayonResourceId&&c.materialResourceSha256==kInkDryEdgeCrayonResourceSha256));
+         (c.materialVersion==6&&c.materialResourceId==kInkDryEdgeCrayonResourceId&&c.materialResourceSha256==kInkDryEdgeCrayonResourceSha256)||
+         (c.materialVersion==9&&c.materialResourceId==kInkMottledCrayonResourceId&&c.materialResourceSha256==kInkMottledCrayonResourceSha256));
     const bool drywet=c.algorithmVersion==6&&c.signalVersion==3&&c.smoothing==.5&&c.materialSamplingVersion==1&&
         (((c.family==InkFamily::kChalk||c.family==InkFamily::kWatercolor)&&c.materialVersion==4&&
           c.materialResourceId==kInkDryWetV3ResourceId&&c.materialResourceSha256==kInkDryWetV3ResourceSha256)||

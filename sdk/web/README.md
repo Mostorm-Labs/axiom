@@ -685,11 +685,12 @@ pressure can add variation to the directional effect.
 
 ### Pressure crayon
 
-The Demo selects `selectBrush('crayon-wax-v1', 6)`, a red (`#E03131`) pressure-responsive dry
-crayon with subtle rub marks, irregular flanks, and grain that fades at the
-start and end. It binds a new built-in material, which requires a matching
-reader. Revisions 1–5 retain their appearance. The compact carrier still stores centerline and
-effective pressure.
+The Demo selects `selectBrush('crayon-wax-v1', 7)`. It defaults to red
+(`#E03131`) and renders mottled wax with paper gaps across the body, irregular
+flanks, and directional rub marks that fade at the start and end. The compact
+carrier stores the centerline, effective pressure, seed, and built-in material
+binding. Reading a revision 7 stroke requires a build that supports material 9.
+Revisions 1–6 retain their appearance.
 Pressure controls both width and pigment/texture contact. `deposition` controls
 wax coverage and `textureScale` paper scale. Existing width/opacity, thinning,
 streamline, easing, pressure model, taper and cap fields use the same owned control

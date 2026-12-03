@@ -25,6 +25,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "crayon_coverage_v3_sksl.hpp"
 #include "crayon_directional_sksl.hpp"
 #include "crayon_dry_edge_sksl.hpp"
+#include "crayon_mottled_sksl.hpp"
 #include "chalk_grain_edge_sksl.hpp"
 #include "pencil_graphite_sksl.hpp"
 #include "crayon_material_v3_sksl.hpp"
@@ -72,6 +73,14 @@ const sk_sp<SkRuntimeEffect>& vectorMaterialEffect(bool alphaCoverage=false){
     }();return alpha;
 }
 const sk_sp<SkRuntimeEffect>& crayonCoverageEffect(unsigned materialVersion){
+    if(materialVersion==9){
+        static const auto effect=[] {
+            auto result=SkRuntimeEffect::MakeForShader(SkString(reinterpret_cast<const char*>(kMottledCrayon),kMottledCrayonSize));
+            if(!result.effect)throw std::runtime_error(result.errorText.c_str());
+            return result.effect;
+        }();
+        return effect;
+    }
     if(materialVersion==6){
         static const auto effect=[] {
             auto result=SkRuntimeEffect::MakeForShader(SkString(reinterpret_cast<const char*>(kDryEdgeCrayon),kDryEdgeCrayonSize));

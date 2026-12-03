@@ -1,0 +1,79 @@
+// Mottled wax coverage. Pigment stays in stroke-local space and the
+// longitudinal strokes follow the centerline, including through a turn.
+uniform float2 a;
+uniform float2 b;
+uniform float2 radii;
+uniform float2 pressures;
+uniform float startDistance;
+uniform float totalDistance;
+uniform float2 taper;
+uniform float2 clipCaps;
+uniform float textureScale;
+uniform float deposition;
+uniform float2 seed;
+
+float hash(float2 p) {
+    float2 q=mod(p,251.);
+    float n=mod(q.x*17.+q.y*131.,251.);
+    n=mod(n*n+43.,251.);
+    return mod(n*n+17.,251.)/251.;
+}
+float noise(float2 p) {
+    float2 i=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+float2(1,0)),f.x),
+               mix(hash(i+float2(0,1)),hash(i+float2(1,1)),f.x),f.y);
+}
+half4 main(float2 p) {
+    float2 v=b-a;
+    float len=length(v);
+    float2 tangent=len>.00001?v/len:float2(1,0);
+    float2 offset=p-a;
+    float along=dot(offset,tangent);
+    float t=clamp(along/max(len,.00001),0.,1.);
+    float travel=startDistance+along;
+    float at=startDistance+clamp(along,0.,len);
+    float start=taper.x>0.?clamp(at/taper.x,0.,1.):1.;
+    float end=taper.y>0.?clamp((totalDistance-at)/taper.y,0.,1.):1.;
+    float radius=max(.0001,mix(radii.x,radii.y,t)*min(start*(2.-start),1.-pow(1.-end,3.)));
+    float contact=1.-length(p-mix(a,b,t))/radius;
+    if(contact<=0.)return half4(0.,0.,0.,1.);
+
+    float pressure=mix(pressures.x,pressures.y,t);
+    float scale=max(.25,textureScale);
+    float cloud=noise(p/max(.6,scale*.97)+seed);
+    float fleck=noise(p/max(.46,scale*.36)+seed+float2(47,83));
+    float tooth=noise(p/max(.34,scale*.115)+seed+float2(102,19));
+    float height=.56*cloud+.28*fleck+.16*tooth;
+    // Pressure and deposition fill valleys in the same field. This keeps
+    // mottling continuous when the tangent changes or segments overlap.
+    float threshold=.57-.15*deposition-.09*pressure;
+    float pigment=smoothstep(threshold-.105,threshold+.115,height);
+    float flow=(.38+.61*sqrt(pressure))*(.64+.36*deposition);
+    float body=flow*(.025+.975*pigment)*mix(.78,1.09,tooth);
+
+    float edgeLoss=mix(.22,0.,smoothstep(.18,.75,.58*fleck+.42*tooth));
+    float feather=max(.6/radius,.105);
+    float edge=smoothstep(edgeLoss,edgeLoss+feather,contact);
+
+    float2 normal=float2(-tangent.y,tangent.x);
+    float across=dot(offset,normal);
+    float rub=noise(float2(travel/max(1.,scale*1.8),across/max(.45,scale*.105))+seed+float2(7,61));
+    float stride=max(.55,scale*.13);
+    // The lane samples below give each rub mark its own length and loading.
+    // Limit the cap region to less than a nib width. It stays in the rolling
+    // preview tail until its end distance is final.
+    float entryLane=noise(float2(across/stride,3.)+seed+float2(151,137));
+    float exitLane=noise(float2(across/stride,17.)+seed+float2(37,219));
+    float reach=min(totalDistance*.42,radius*.90);
+    float entry=smoothstep(-reach*.84,reach*.8,travel+(entryLane-.5)*reach*1.12);
+    float exit=smoothstep(-reach*.84,reach*.8,totalDistance-travel+(exitLane-.5)*reach*1.12);
+    float ends=totalDistance>.001?entry*exit:1.;
+    float scrape=totalDistance>.001?1.-smoothstep(.1,.94,ends):0.;
+    float streak=smoothstep(.18,.77,rub);
+    float grain=mix(body*(.89+.11*streak),flow*(.22+.78*pigment)*(.16+1.05*streak),scrape);
+    if(clipCaps.x>0.)edge*=smoothstep(-.3,.3,along);
+    if(clipCaps.y>0.)edge*=1.-smoothstep(len-.3,len+.3,along);
+    half coverage=half(clamp(edge*ends*grain,0.,1.));
+    return half4(coverage,coverage,coverage,1.);
+}

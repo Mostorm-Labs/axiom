@@ -1,0 +1,14 @@
+{
+  "id": "ink-crayon-mottled-v1",
+  "version": 9,
+  "algorithmVersion": 5,
+  "signalVersion": 3,
+  "samplingVersion": 1,
+  "sha256": "2bbe666e27d38a6402f69f8c2624330cfac336fb193d64778f6525bf677d7394",
+  "sources": [
+    "coverage.sksl",
+    "../crayon-material-v3/material.sksl"
+  ],
+  "kind": "builtin-procedural-material",
+  "external_resource_bytes": 0
+}

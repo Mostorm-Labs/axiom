@@ -9,7 +9,7 @@ export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 7}),
   Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 2}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
-  Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 6}),
+  Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 7}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 3}),
   Object.freeze({id: 'laser', label: '激光笔', profileId: 'laser-transient', revision: 2}),
 ]);
