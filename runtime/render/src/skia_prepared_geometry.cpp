@@ -98,7 +98,9 @@ void PreparedNavigationGeometry::buildReplay(PreparedGeometryStatistics* work){
         support_.join(SkRect::MakeLTRB(float(k.x-radius),float(k.y-radius),float(k.x+radius),float(k.y+radius)));}
     exactValidationComplete_=true;
     replay_.reserve((stroke.knots.size()+replayBlockKnots-1)/replayBlockKnots);
-    replayOutput_.patches.reserve(ink::CompactContourCompiler::maxPatches(replayBlockKnots));replayOutput_.caps.reserve(ink::CompactContourCompiler::maxCaps(replayBlockKnots));
+    replayOutput_.patches.reserve(ink::CompactContourCompiler::maxPatches(
+        replayBlockKnots,foundation::usesContinuousFountainJoin(stroke.config)));
+    replayOutput_.caps.reserve(ink::CompactContourCompiler::maxCaps(replayBlockKnots));
     ink::CompactContourCompiler compiler(stroke.config);replayRibbonCount_=replayCapCount_=0;
     for(std::size_t first=0;first<stroke.knots.size();first+=replayBlockKnots){
         const auto count=std::min(replayBlockKnots,stroke.knots.size()-first);
@@ -452,7 +454,8 @@ std::shared_ptr<const PreparedNavigationGeometry> PreparedGeometryCache::get(
     const auto count=compact?compact->content.get().stroke.knots.size():vector->content.get().stroke.vector_output.outline.size();
     if(deferred&&compact&&compact->content.get().stroke.config.algorithmVersion==4){
         const auto entryCap=std::min(limits.maxBytes,limits.maxEntryBytes);
-        if(sourceBytes>=entryCap||PreparedBodyJob::minimumBytes(count)>entryCap-sourceBytes){lastRequestRejected_=true;return denied();}
+        const bool continuousJoin=foundation::usesContinuousFountainJoin(compact->content.get().stroke.config);
+        if(sourceBytes>=entryCap||PreparedBodyJob::minimumBytes(count,continuousJoin)>entryCap-sourceBytes){lastRequestRejected_=true;return denied();}
         try{
             auto candidate=PreparedBodyJob::create(entry.command,*retained,entryCap-sourceBytes,budget,usage_,pressure_);
             // Reclaim only cache-owned work on an actual quota miss. Current
@@ -473,6 +476,7 @@ std::shared_ptr<const PreparedNavigationGeometry> PreparedGeometryCache::get(
     ink::CompactContour staged;
     resources::ResourceLease stagingLease;
     const bool contour=compact&&compact->content.get().stroke.config.algorithmVersion==4;
+    const bool continuousJoin=contour&&foundation::usesContinuousFountainJoin(compact->content.get().stroke.config);
     const auto replay=[&]()->std::shared_ptr<const PreparedNavigationGeometry>{
         // Drop optional full-path staging before admitting its compact replacement.
         staged={};stagingLease.reset();
@@ -480,7 +484,7 @@ std::shared_ptr<const PreparedNavigationGeometry> PreparedGeometryCache::get(
         // no new Brush geometry or larger entry/global budget is admitted.
         constexpr auto block=PreparedNavigationGeometry::replayBlockKnots;
         const auto blocks=(count+block-1)/block;
-        const auto scratch=ink::CompactContourCompiler::maxPatches(block)*sizeof(ink::ContourPatch)+ink::CompactContourCompiler::maxCaps(block)*sizeof(ink::ContourCap);
+        const auto scratch=ink::CompactContourCompiler::maxPatches(block,continuousJoin)*sizeof(ink::ContourPatch)+ink::CompactContourCompiler::maxCaps(block)*sizeof(ink::ContourCap);
         const auto replayUnit=sizeof(PreparedNavigationGeometry::ReplayBlock)+512;
         if(scratch>cap-base||blocks>(cap-base-scratch)/replayUnit)return denied();
         const auto replayEstimate=base+scratch+blocks*replayUnit;
@@ -498,9 +502,7 @@ std::shared_ptr<const PreparedNavigationGeometry> PreparedGeometryCache::get(
         }catch(const std::bad_alloc&){return denied();}
     };
     if(contour){
-        // A sharp knot emits an incoming flush and an in-node bridge. Admit
-        // the complete bounded expansion before the compiler writes vectors.
-        const auto patches=ink::CompactContourCompiler::maxPatches(count);
+        const auto patches=ink::CompactContourCompiler::maxPatches(count,continuousJoin);
         const auto caps=ink::CompactContourCompiler::maxCaps(count);
         if(patches>(cap-base)/sizeof(ink::ContourPatch))return replay();
         const auto patchBytes=patches*sizeof(ink::ContourPatch);

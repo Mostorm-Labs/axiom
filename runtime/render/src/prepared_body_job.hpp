@@ -6,7 +6,7 @@ namespace canvas::render::internal {
 // the existing cache body; no plan, target canvas or borrowed knot span survives.
 class PreparedBodyJob final {
  public:
-    static std::size_t minimumBytes(std::size_t)noexcept;
+    static std::size_t minimumBytes(std::size_t,bool continuousJoin)noexcept;
     static std::shared_ptr<PreparedNavigationGeometry> create(const ReferenceCommand&,SourceRetentions,
         std::size_t cap,const std::shared_ptr<resources::ResourceBudgetManager>&,
         const std::shared_ptr<PreparedGeometryUsage>&,const ValidationPressure& pressure={});

@@ -106,6 +106,26 @@ constexpr std::string_view kMembranePipeline = R"json({
 
 BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
                                                      std::uint32_t revision) const {
+  if (profile == "fountain-pen-v1" && revision >= 1 && revision <= 7) {
+    auto result = loadDefault("round-handdrawn", 5);
+    if (!result) return result;
+    auto& package = result.package;
+    package.profileId = profile;
+    package.packageId = "00000000000000000000000000000059";
+    package.revision = revision;
+    auto& config = *package.compactConfig;
+    config.size = package.vector.size = 10;
+    config.thinning = .86;
+    config.smoothing = .28;
+    if (revision >= 6) config.signalVersion = 4;
+    if (revision == 7) {
+      config.size = package.vector.size = 8;
+      config.color = {0, 0, 0, 1};
+      package.paint = {0, 0, 0, 1, config.opacity};
+    }
+    result.canonicalDigest = brushPackageCanonicalDigest(package);
+    return result;
+  }
   if (profile == "highlighter-compact-v1" && revision == 1) {
     auto result = loadDefault("marker-compact-v1", 4);
     if (!result) return result;

@@ -645,6 +645,18 @@ taper, and flat ends. The Demo offers widths 12, 18, 24, 32, and 40.
 The parameter panel displays the angle in degrees. The SDK's `markerAngle`
 uses radians, so 45° is `Math.PI / 4`.
 
+The Demo uses `selectBrush('fountain-pen-v1', 7)` for the fountain pen, with
+default color `#000000` and width 8. The Demo offers widths 4, 6, 8, 10, and 12.
+At its default settings, downstrokes are heavier than upstrokes and horizontal
+strokes use the nominal width. At the top of a reversal, the heavier
+downstroke covers the end of the thin upstroke and reaches full width below
+the turn. Tight upper reversals join the two edges directly with a shallow arc.
+The Runtime stores the
+rounded centerline and effective pressure in the ordinary compact stroke.
+Replay, export and object transforms preserve the authored widths. The simulated pressure algorithm selector is
+omitted for this preset because the width follows stroke direction. Device
+pressure can add variation to the directional effect.
+
 ### Pressure crayon revision 3
 
 `selectBrush('crayon-wax-v1', 3)` selects a pressure-responsive dry crayon. It uses

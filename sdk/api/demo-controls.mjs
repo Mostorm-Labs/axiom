@@ -6,6 +6,7 @@
 export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 5}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
+  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 7}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 3}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 3}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 3}),
@@ -98,6 +99,7 @@ export const DEMO_CHROME_THEME = Object.freeze({
 export const DEMO_BRUSH_GLYPHS = Object.freeze({
   round: Object.freeze({color:'#7054E9', width:9}),
   marker: Object.freeze({color:'#E7CB34', width:14}),
+  fountain: Object.freeze({color:'#000000', width:8}),
   chalk: Object.freeze({color:'#A3A7BA', width:13}),
   crayon: Object.freeze({color:'#CE7957', width:11}),
   watercolor: Object.freeze({color:'#419ED4', width:9}),
@@ -232,7 +234,7 @@ export const DEMO_QUICK_FILL_MODES = choices([
   ['hachure', '斜线'], ['crosshatch', '交叉线'], ['solid', '实心'],
 ]);
 
-export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, chalk: 3, crayon: 4, watercolor: 5, laser: 6});
+export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, fountain: 1, chalk: 3, crayon: 4, watercolor: 5, laser: 6});
 export const DEMO_BRUSH_RANGES = Object.freeze({
   size: Object.freeze(['笔宽', 1, 128, 1]),
   opacity: Object.freeze(['透明度', 0, 1, .05]),
@@ -299,14 +301,15 @@ const brushHints = {
   4: '柔边蜡笔 · 压力控制出墨与纸纹', 5: '柔和色洗 · 压力控制浓淡与纸纹', 6: '临时光迹 · 自动消退',
 };
 
-export function resolveDemoBrushControls(config) {
+export function resolveDemoBrushControls(config, brushId) {
   const {family, version, pressureSource, thinning} = config ?? {};
   const vector = family === 1 || family === 2 || ([3, 4, 5].includes(family) && version === 2);
+  const fountain = family === 1 && brushId === 'fountain';
   return {
     pressure: !!config && family !== 6,
     ranges: brushRangesByFamily[family] ?? [],
-    options: vector ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || pressureSource === 1) : [],
-    hint: family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
+    options: vector ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || (pressureSource === 1 && !fountain)) : [],
+    hint: fountain ? '上行细 · 下行粗' : family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
   };
 }
 
@@ -333,6 +336,7 @@ export const DEMO_QUICK_PARAMETERS = Object.freeze({
 });
 export const DEMO_ROUND_BRUSH_WIDTHS = choices([4, 8, 12, 16, 20].map(size => [size, String(size)]));
 export const DEMO_HIGHLIGHTER_WIDTHS = choices([12, 18, 24, 32, 40].map(size => [size, String(size)]));
+export const DEMO_FOUNTAIN_BRUSH_WIDTHS = choices([4, 6, 8, 10, 12].map(size => [size, String(size)]));
 
 export const DEMO_QUICK_COLORS = choices([
   ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],

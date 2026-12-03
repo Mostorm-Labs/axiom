@@ -1502,6 +1502,8 @@ class Session::Impl {
                     {"startTaper",c.startTaper},{"endTaper",c.endTaper},{"startCap",c.startCap},{"endCap",c.endCap}};
                 for(const auto& [key,value]:currentTuning.items())if(v.contains(key)&&v.at(key)!=value)tune=true;
                 c.family=static_cast<foundation::InkFamily>(unsignedValue(v.at("family"),6));
+                if(c.family==foundation::InkFamily::kMarker&&c.algorithmVersion==4&&c.signalVersion==4)
+                    c.signalVersion=3;
                 if(v.contains("roundMode"))c.roundMode=static_cast<foundation::InkRoundMode>(unsignedValue(v.at("roundMode"),2));
                 if(v.contains("pressureSource"))c.pressureSource=static_cast<foundation::InkPressureSource>(unsignedValue(v.at("pressureSource"),2));
                 c.size=v.value("size",16.);c.opacity=v.value("opacity",1.);

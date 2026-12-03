@@ -5,6 +5,7 @@ namespace canvas::ink {
 namespace {
 double pressureStep(double p,double distance,double size){const auto sp=std::min(1.,distance/size);return std::min(1.,p+((1-sp)-p)*(sp*.275));}
 double arc(std::span<const foundation::InkKnot> knots){return compactLength(knots);}
+double turnReach(double size){return std::clamp(size * 1.4, 3., 36.);}
 }
 void CompactBrushSession::retainQuality(foundation::InkKnot k){
     if(!pending_.empty()&&pending_.back()==k)return;
@@ -29,6 +30,81 @@ void CompactBrushSession::retainQuality(foundation::InkKnot k){
     metrics_.generatedKnots+=chunk->knots.size();chunks_=std::move(chunk);
     pending_.erase(pending_.begin(),pending_.begin()+cut);pendingLength_=arc(pending_);
 }
+foundation::InkKnot CompactBrushSession::qualityKnot(const reference::StrokePoint& q, double pressure) const {
+    if (config_.directionalPressure) {
+        // The reference tangent points toward the previous sample. Canvas +Y
+        // points down, so a negative vector_y produces the heavy downstroke.
+        pressure = .5 - .36 * q.vector_y;
+        if (config_.pressureSource == BrushPressureSource::kDevice)
+            pressure += .22 * (q.pressure - .5);
+    }
+    return {q.x, q.y, static_cast<std::uint16_t>(std::lround(std::clamp(pressure, 0., 1.) * 65535))};
+}
+foundation::InkKnot CompactBrushSession::roundedDirectionalKnot(const reference::StrokePoint& q) const {
+    // Sample evenly in travelled distance so input frequency cannot set the radius of a turn.
+    const auto at=[](const auto& points,double distance){
+        const auto b=std::lower_bound(points.begin(),points.end(),distance,
+            [](const auto& point,double d){return point.running_length<d;});
+        if(b==points.begin())return points.front();
+        if(b==points.end())return points.back();
+        const auto& a=*(b-1);
+        const auto t=(distance-a.running_length)/(b->running_length-a.running_length);
+        auto result=*b;
+        result.x=std::lerp(a.x,b->x,t);
+        result.y=std::lerp(a.y,b->y,t);
+        return result;
+    };
+    const auto sample=[&](double distance){
+        if(!directionalHistory_.empty()&&distance<qualityPending_.front().running_length){
+            const auto& a=directionalHistory_.back();
+            const auto& b=qualityPending_.front();
+            if(distance<=a.running_length)return at(directionalHistory_,distance);
+            const auto t=(distance-a.running_length)/(b.running_length-a.running_length);
+            auto result=b;result.x=std::lerp(a.x,b.x,t);result.y=std::lerp(a.y,b.y,t);return result;
+        }
+        return at(qualityPending_,distance);
+    };
+    const auto s=q.running_length, total=qualityPending_.back().running_length;
+    const auto reach=turnReach(config_.size);
+    const auto r=std::min({reach,s,total-s});
+    const auto a=sample(s-r), b=sample(s-r*.5), c=sample(s+r*.5), d=sample(s+r);
+    auto rounded=q;
+    rounded.x=(a.x+4*b.x+6*q.x+4*c.x+d.x)/16;
+    rounded.y=(a.y+4*b.y+6*q.y+4*c.y+d.y)/16;
+    const auto verticalDirection=[&](double left,double right){
+        left=std::clamp(left,0.,total);
+        right=std::clamp(right,0.,total);
+        return right-left>1e-6?std::clamp((sample(left).y-sample(right).y)/(right-left),-1.,1.):0.;
+    };
+    rounded.vector_y=verticalDirection(s-reach*.55,s+reach*.55);
+    if(config_.fountainCrestOverlap>0.){
+        const auto smooth=[](double t){t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);};
+        const auto rise=verticalDirection(s-reach*.86,s-reach*.28);
+        const auto ahead=sample(s+reach*.16);
+        const auto further=sample(s+reach*.78);
+        // Measure how much room the descending nib has to land. A short
+        // wobble at the live tip cannot suddenly load the full stroke width.
+        const auto drop=(further.y-ahead.y)/(reach*.62);
+        const auto overlap=smooth((rise-.20)/.50)*smooth((drop-.10)/.72);
+        // On a tight reversal, let the descending stroke gain its full
+        // weight below the crest. Otherwise the round join bulges out of
+        // the two legs even though their centerline has already been fitted.
+        const auto weight=config_.fountainCrestOverlap*overlap;
+        rounded.vector_y=std::lerp(rounded.vector_y,std::min(rounded.vector_y,-drop),weight);
+    }
+    if(config_.delayDownstrokeWeight&&s>1e-6){
+        // A top turn should release the nib before the descending leg loads
+        // it again. Ease the heavier phase in behind the change of direction.
+        const auto incoming=verticalDirection(s-reach*1.35,s-reach*.45);
+        const auto weight=std::clamp(s/(reach*.55),0.,1.);
+        const auto delayed=std::lerp(rounded.vector_y,incoming,weight);
+        const auto difference=delayed-rounded.vector_y;
+        const double blend=.18*(1.-std::abs(rounded.vector_y));
+        const auto mix=blend>1e-6?std::max(0.,blend-std::abs(difference))/blend:0.;
+        rounded.vector_y=std::min(1.,std::max(delayed,rounded.vector_y)+blend*mix*mix*.25);
+    }
+    return qualityKnot(rounded,q.pressure);
+}
 void CompactBrushSession::acceptQualityPoint(const reference::StrokePoint& q){
     double p=q.pressure;
     if(config_.pressureSource==BrushPressureSource::kSimulated){
@@ -36,18 +112,23 @@ void CompactBrushSession::acceptQualityPoint(const reference::StrokePoint& q){
             qualityPressure_=pressureStep(qualityPressure_,q.distance,config_.size);p=qualityPressure_;
         }
     }
-    retainQuality({q.x,q.y,static_cast<std::uint16_t>(std::lround(std::clamp(p,0.,1.)*65535))});
+    retainQuality(qualityKnot(q,p));
 }
 void CompactBrushSession::publishQuality(bool terminal){
     auto compiler=*qualityContour_;
     auto tail=std::make_shared<BrushPreviewDelta::Chunk>();tail->previous=chunks_;tail->startDistance=prefixLength_;tail->knots=pending_;
     // The pending points are end-noise candidates. The final observation is
     // always represented; no duplicate zero-distance up creates a pressure step.
-    if(!qualityPending_.empty()){
+    if(config_.roundDirectionalTurns){
+        for(const auto& q:qualityPending_){
+            const auto k=roundedDirectionalKnot(q);
+            if(tail->knots.empty()||tail->knots.back()!=k)tail->knots.push_back(k);
+        }
+    }else if(!qualityPending_.empty()){
         const auto& q=qualityPending_.back();
         auto p=config_.pressureSource==BrushPressureSource::kDevice||config_.pressureModel==foundation::InkPressureModel::kTimedSpeed?q.pressure:
             config_.pressureModel==foundation::InkPressureModel::kDistance?pressureStep(qualityPressure_,q.distance,config_.size):qualityPressure_;
-        foundation::InkKnot k{q.x,q.y,static_cast<std::uint16_t>(std::lround(std::clamp(p,0.,1.)*65535))};
+        const auto k=qualityKnot(q,p);
         if(tail->knots.empty()||tail->knots.back()!=k)tail->knots.push_back(k);
     }
     if(tail->knots.empty())return;
@@ -70,7 +151,27 @@ bool CompactBrushSession::appendQuality(std::span<const TimedBrushSample> confir
         if(config_.pressureModel==foundation::InkPressureModel::kTimedSpeed&&lastSequence_&&rawDistance>1e-6)
             qualityPressure_=simulatedPressure(rawDistance,double(s.timestampNs-previousTime_)/1e9,qualityPressure_);
         const bool stationary=lastSequence_&&rawDistance<=1e-6;
-        if(!qualityInitialized_){
+        if(config_.roundDirectionalTurns){
+            const auto t=.15+.85*(1-config_.streamline);
+            const auto x=terminal||!lastSequence_?s.x:std::lerp(qualityLast_.x,s.x,t);
+            const auto y=terminal||!lastSequence_?s.y:std::lerp(qualityLast_.y,s.y,t);
+            const auto d=lastSequence_?std::hypot(x-qualityLast_.x,y-qualityLast_.y):0.;
+            if(!lastSequence_||d>=.25||(terminal&&d>1e-6)){
+                qualityRunning_+=d;
+                qualityLast_={x,y,s.pressure,0,0,d,qualityRunning_};
+                qualityPending_.push_back(qualityLast_);
+            }
+            const auto reach=turnReach(config_.size);
+            while(qualityPending_.size()>1&&qualityRunning_-qualityPending_.front().running_length>=reach){
+                retainQuality(roundedDirectionalKnot(qualityPending_.front()));
+                directionalHistory_.push_back(qualityPending_.front());
+                qualityPending_.erase(qualityPending_.begin());
+                const auto historyReach=reach*(config_.delayDownstrokeWeight?1.35:1.);
+                while(directionalHistory_.size()>1&&
+                      directionalHistory_[1].running_length<=qualityPending_.front().running_length-historyReach)
+                    directionalHistory_.pop_front();
+            }
+        }else if(!qualityInitialized_){
             if(!stationary){auto captured=s;
                 if(config_.pressureSource==BrushPressureSource::kSimulated&&config_.pressureModel==foundation::InkPressureModel::kTimedSpeed)captured.pressure=qualityPressure_;
                 qualityStartup_.push_back(captured);}
@@ -106,7 +207,7 @@ bool CompactBrushSession::appendQuality(std::span<const TimedBrushSample> confir
                     for(std::size_t i=0;i<points.size();++i){const auto& q=points[i];
                         if(i+1<points.size()&&points.back().running_length-q.running_length<3)continue;
                         if(config_.pressureSource==BrushPressureSource::kSimulated&&config_.pressureModel==foundation::InkPressureModel::kDistance)p=pressureStep(p,q.distance,config_.size);
-                        pending_.push_back({q.x,q.y,static_cast<std::uint16_t>(std::lround((config_.pressureSource==BrushPressureSource::kDevice||config_.pressureModel==foundation::InkPressureModel::kTimedSpeed?q.pressure:p)*65535))});
+                        pending_.push_back(qualityKnot(q,config_.pressureSource==BrushPressureSource::kDevice||config_.pressureModel==foundation::InkPressureModel::kTimedSpeed?q.pressure:p));
                     }
                     pendingLength_=arc(pending_);
                 }

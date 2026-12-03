@@ -126,6 +126,34 @@ int main(){
         std::lround(highlightConfig.color[0]*255)==255&&std::lround(highlightConfig.color[1]*255)==235&&
         std::lround(highlightConfig.color[2]*255)==59,"highlighter stroke lost its preset parameters");
 
+    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",6}});
+    require(call({{"command","readInkBrush"}}).at("value").at("size")==10,"existing fountain pen revision changed");
+    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",7}});
+    auto fountain=call({{"command","readInkBrush"}}).at("value");
+    require(fountain.at("family")==1&&fountain.at("size")==8&&fountain.at("color")==sdk::Json::array({0,0,0,1}),
+            "fountain pen defaults");
+    fountain["size"]=12;
+    call({{"command","control"},{"kind","inkBrush"},{"value",fountain}});
+    const auto verticalPressure=[&](int startY,int stepY){
+        ++pointer;
+        for(unsigned i=0;i<=12;++i){
+            timestamp+=10'000'000;
+            call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},
+                {"phase",i==0?0:i==12?2:1},{"x",200},{"y",startY+int(i)*stepY},
+                {"pressure",.5},{"pressureAvailable",false}});
+        }
+        const auto decoded=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);
+        require(decoded.ok(),"fountain pen operation encoding");
+        const auto& stroke=std::get<semantic::CompactStrokeContent>(
+            std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke;
+        require(stroke.config.size==12&&stroke.config.color==std::array<double,4>{0,0,0,1}&&
+                stroke.config.signalVersion==4&&stroke.knots.size()>4,
+                "fountain pen changed preset during width edit");
+        return stroke.knots[stroke.knots.size()/2].pressure;
+    };
+    const auto down=verticalPressure(35,7), up=verticalPressure(119,-7);
+    require(down>49000&&up<16000,"fountain pen downstroke must be thicker than its upstroke");
+
     call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",3}});
     auto wax=call({{"command","readInkBrush"}}).at("value");wax["size"]=24;wax["thinning"]=.5;
     call({{"command","control"},{"kind","inkBrush"},{"value",wax}});

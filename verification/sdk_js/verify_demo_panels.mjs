@@ -155,6 +155,25 @@ try {
   await waitFor(() => Math.abs(sdk.readBrushConfig().markerAngle - (-30.25 * Math.PI / 180)) < .000001);
   assert.equal(await control('ink-markerAngle').inputValue(), '-30.25');
   await open('properties-close');
+  const steel = page.getByRole('button', {name:'钢笔',exact:true});
+  await steel.click();
+  await waitFor(() => document.querySelector('[data-brush="fountain-pen-v1"]')?.getAttribute('aria-pressed') === 'true');
+  assert.equal(await roundButton.getAttribute('aria-pressed'), 'false');
+  const fountain = await page.evaluate(() => sdk.readBrushConfig());
+  assert.equal(fountain.size, 8);
+  assert.deepEqual(fountain.color, [0, 0, 0, 1]);
+  await open('brush-settings-toggle');
+  const fountainWidths = brushPanel.getByRole('button');
+  assert.deepEqual(await fountainWidths.allTextContents(), ['4','6','8','10','12']);
+  assert.equal(await fountainWidths.nth(2).getAttribute('aria-pressed'), 'true');
+  assert.equal(await control('brush-settings-width').isVisible(), false);
+  for (const width of [4,6,8,10,12]) {
+    const choice = brushPanel.getByRole('button',{name:String(width),exact:true});
+    await choice.click();
+    await waitFor(value => sdk.readBrushConfig().size === value, width);
+    assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+  }
+  await page.keyboard.press('Escape');
   await roundButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 1);
   assert.deepEqual(await readRoundDefaults(), roundDefaults);

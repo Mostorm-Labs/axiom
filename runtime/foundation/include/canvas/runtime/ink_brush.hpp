@@ -41,6 +41,9 @@ struct InkBrushConfig final {
     std::uint32_t materialSamplingVersion=1;
     bool operator==(const InkBrushConfig&) const=default;
 };
+inline bool usesContinuousFountainJoin(const InkBrushConfig& c) noexcept {
+    return c.family==InkFamily::kRound&&c.algorithmVersion==4&&c.signalVersion==4;
+}
 inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) noexcept {
     const auto unit=[](double x){return std::isfinite(x)&&x>=0&&x<=1;};
     const auto family=static_cast<unsigned>(c.family);
@@ -58,7 +61,7 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
         c.thinning==.5 && c.streamline==.5 && c.smoothing==.5 && c.easing==InkEasing::kLinear &&
         c.pressureModel==InkPressureModel::kTimedSpeed && c.startTaper==0 && c.endTaper==0 && c.startCap && c.endCap;
     const bool tuned=c.version==2 && ((c.algorithmVersion==3 && c.signalVersion==2)||(c.algorithmVersion==4 && c.signalVersion==3)||
-        crayon||drywet) &&
+        usesContinuousFountainJoin(c)||crayon||drywet) &&
         (c.family==InkFamily::kRound||c.family==InkFamily::kMarker||crayon||drywet) &&
         std::isfinite(c.thinning)&&c.thinning>=-1&&c.thinning<=1 && unit(c.streamline)&&unit(c.smoothing) &&
         static_cast<unsigned>(c.easing)>=1&&static_cast<unsigned>(c.easing)<=4 &&

@@ -40,6 +40,11 @@ bool BrushSession::begin() {
         const auto& config=*state_.package.compactConfig;
         c.pressureModel=config.pressureModel;c.size=config.size;c.streamline=config.streamline;
         c.smoothing=config.smoothing;c.endTaper=config.endTaper;c.geometryConfig=config;
+        c.directionalPressure = state_.package.profileId == "fountain-pen-v1";
+        c.roundDirectionalTurns = c.directionalPressure && state_.package.revision >= 2;
+        c.delayDownstrokeWeight = c.directionalPressure && state_.package.revision == 3;
+        if (c.directionalPressure && state_.package.revision >= 4)
+            c.fountainCrestOverlap = state_.package.revision == 4 ? 1. : .27;
         c.pressureSource = state_.package.compactConfig->pressureSource == foundation::InkPressureSource::kDevice
             ? BrushPressureSource::kDevice : BrushPressureSource::kSimulated;
         compact_.emplace(c, state_.seed);

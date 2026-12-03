@@ -59,6 +59,7 @@ import {
   DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES,
   DEMO_FILL_MODES,
+  DEMO_FOUNTAIN_BRUSH_WIDTHS,
   DEMO_HIGHLIGHTER_WIDTHS,
   DEMO_INSERT_ITEMS,
   DEMO_MINIMAP_SIZE,
@@ -1532,7 +1533,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     }
     if (!await controller.text.finish()) throw new Error('文字尚未提交，请重试');
   });
-  const brushControls = resolveDemoBrushControls(brush);
+  const brushControls = resolveDemoBrushControls(brush, selectedBrushId);
   const brushField = (field: DemoBrushRange) => {
     if (!brush) return null;
     const degrees = field === 'markerAngle';
@@ -1541,7 +1542,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       onCommit={value => changeBrush(() => ({[field]: degrees ? value * Math.PI / 180 : value}))} />;
   };
   const brushWidths = selectedBrushId === 'round' ? DEMO_ROUND_BRUSH_WIDTHS
-    : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS : null;
+    : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS
+    : selectedBrushId === 'fountain' ? DEMO_FOUNTAIN_BRUSH_WIDTHS : null;
   const toolName = creating
     ? shapes[state?.shape ?? -1]
     : erasing ? dockLabels.eraser : DEMO_DRAWING_TOOLS.find(choice => choice.toolCode === tool)?.label;

@@ -70,6 +70,82 @@ int main(){
  for(auto sample:trace){auto prediction=sample;prediction.sequence+=1000;prediction.x+=40;prediction.timestampNs+=30'000'000;
    need(waxSingle.append({&sample,1},{})&&waxPredicted.append({&sample,1},{&prediction,1}),"wax append");}
  need(waxWhole.knots()==waxSingle.knots()&&waxWhole.knots()==waxPredicted.knots(),"wax prediction or batching changes commit");
+ const auto fountain=ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",2);
+ need(bool(fountain),"rounded fountain pen revision missing");
+ auto fountainPackage=fountain.package;
+ fountainPackage.compactConfig->size=18;
+ std::vector<ink::BrushSample> fold;
+ const auto point=[&](double x,double y){const auto i=fold.size()+1;fold.push_back({x,y,.5,true,i,i*8'000'000ULL,true,false});};
+ for(int y=10;y<90;y+=2)point(20,y);
+ point(20,90);
+ for(int i=1;i<=40;++i)point(20+i,90-2*i);
+ for(int y=12;y<=90;y+=2)point(60,y);
+ fold.back().terminal=true;
+ ink::BrushSession fountainWhole(1,ink::resolveBrushState(fountainPackage,42));
+ ink::BrushSession fountainSingle(1,ink::resolveBrushState(fountainPackage,42));
+ need(fountainWhole.begin()&&fountainSingle.begin(),"fountain begin");
+ need(fountainWhole.append(fold,{},preview)==ink::BrushSessionError::kNone,"fountain batch");
+ for(const auto& sample:fold)need(fountainSingle.append({&sample,1},{},preview)==ink::BrushSessionError::kNone,"fountain live");
+ ink::BrushCommitIntent folded,foldedSingle;
+ need(fountainWhole.seal(folded)==ink::BrushSessionError::kNone&&
+      fountainSingle.seal(foldedSingle)==ink::BrushSessionError::kNone&&folded.knots==foldedSingle.knots,"fountain batching changes curve");
+ for(const auto& k:folded.knots){
+   need(k.x>25||k.y<89,"bottom reversal keeps a sharp vertex");
+   need(k.x<55||k.x>64||k.y>11,"top reversal keeps a sharp vertex");
+ }
+ need(folded.knots.back().x==60&&folded.knots.back().y==90,"fountain misses final endpoint");
+ const auto revised=ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",3);
+ need(bool(revised),"fountain preset with a light crest missing");
+ auto revisedPackage=revised.package;
+ revisedPackage.compactConfig->size=18;
+ ink::BrushSession revisedStroke(1,ink::resolveBrushState(revisedPackage,42));
+ need(revisedStroke.begin()&&revisedStroke.append(fold,{},preview)==ink::BrushSessionError::kNone,"fountain crest input");
+ ink::BrushCommitIntent revisedFold;
+ need(revisedStroke.seal(revisedFold)==ink::BrushSessionError::kNone,"fountain crest commit");
+ const auto crest=std::min_element(revisedFold.knots.begin(),revisedFold.knots.end(),[](const auto& a,const auto& b){
+   const auto height=[](const auto& k){return k.x>=50?k.y:1e9;};
+   return height(a)<height(b);
+ });
+ need(crest!=revisedFold.knots.end()&&crest->y<25&&crest->pressure<21000,"fountain loads ink before turning down");
+ const auto descending=std::find_if(crest,revisedFold.knots.end(),[&](const auto& k){return k.y>=crest->y+5;});
+ need(descending!=revisedFold.knots.end()&&descending->pressure<30000,"fountain thickens abruptly just below the crest");
+ need(revisedFold.knots.back().pressure>49000,"fountain never recovers its downstroke weight");
+ const auto covered=ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",4);
+ need(bool(covered),"fountain preset with covered upstroke missing");
+ auto coveredPackage=covered.package;
+ coveredPackage.compactConfig->size=18;
+ ink::BrushSession coveredStroke(1,ink::resolveBrushState(coveredPackage,42));
+ need(coveredStroke.begin()&&coveredStroke.append(fold,{},preview)==ink::BrushSessionError::kNone,"covered fountain input");
+ ink::BrushCommitIntent coveredFold;
+ need(coveredStroke.seal(coveredFold)==ink::BrushSessionError::kNone,"covered fountain commit");
+ const auto coveredCrest=std::find_if(coveredFold.knots.begin(),coveredFold.knots.end(),[&](const auto& k){return k.x==crest->x&&k.y==crest->y;});
+ need(coveredCrest!=coveredFold.knots.end()&&coveredCrest->pressure>49000,"descending nib does not cover the turn");
+ const auto rising=std::find_if(coveredFold.knots.begin(),coveredCrest,[](const auto& k){return k.x>38&&k.x<45;});
+ need(rising!=coveredCrest&&rising->pressure<20000,"fountain loses its thin upstroke before the turn");
+ const auto soft=ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",5);
+ need(bool(soft),"fountain preset with softer reversals missing");
+ auto softPackage=soft.package;
+ softPackage.compactConfig->size=18;
+ ink::BrushSession softStroke(1,ink::resolveBrushState(softPackage,42));
+ need(softStroke.begin()&&softStroke.append(fold,{},preview)==ink::BrushSessionError::kNone,"soft fountain input");
+ ink::BrushCommitIntent softFold;
+ need(softStroke.seal(softFold)==ink::BrushSessionError::kNone,"soft fountain commit");
+ const auto softCrest=std::find_if(softFold.knots.begin(),softFold.knots.end(),[&](const auto& k){return k.x==crest->x&&k.y==crest->y;});
+ need(softCrest!=softFold.knots.end()&&softCrest->pressure>26000&&softCrest->pressure<43000,
+      "tight fountain crest needs moderate width");
+ need(softFold.knots.back().pressure>49000,"soft fountain turn weakens the steady downstroke");
+ const auto joined=ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",6);
+ need(bool(joined),"fountain preset with a continuous crest missing");
+ const auto& joinConfig=*joined.package.compactConfig;
+ const foundation::InkKnot hardTurn[]{{38,80,10000},{60,18,40000},{58,42,56000},{58,90,56000}};
+ const auto joinContour=ink::compileCompactContour(joinConfig,hardTurn);
+ need(joinContour.caps.size()==2,"tight fountain crest adds a separate round cap");
+ need(joinContour.patches.size()>=4,"continuous crest lost the ribbon between legs");
+ ink::BrushSession joinedStroke(1,ink::resolveBrushState(joined.package,42));
+ need(joinedStroke.begin()&&joinedStroke.append(fold,{},preview)==ink::BrushSessionError::kNone,"continuous fountain input");
+ ink::BrushCommitIntent joinedFold;
+ need(joinedStroke.seal(joinedFold)==ink::BrushSessionError::kNone&&joinedFold.knots.back().pressure>49000,
+      "continuous crest loses the full-weight downstroke");
  for(const auto profile:{"chalk-compact-v1","watercolor-lite-v1"}){
    const auto package=ink::BrushPackageCatalog{}.loadDefault(profile,3);need(bool(package),"drywet preset");
    need(ink::brushPackageCanonicalDigest(package.package)!=ink::brushPackageCanonicalDigest(ink::BrushPackageCatalog{}.loadDefault(profile,2).package),"drywet digest aliases old revision");

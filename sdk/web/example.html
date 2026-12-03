@@ -303,7 +303,7 @@ import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
   DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_GLYPHS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
-  DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_HIGHLIGHTER_WIDTHS, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
+  DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_FOUNTAIN_BRUSH_WIDTHS, DEMO_HIGHLIGHTER_WIDTHS, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_ICONS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_COLORS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
   DEMO_ROUND_BRUSH_WIDTHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoCreationAppearance,
   demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
@@ -761,6 +761,7 @@ try {
   const brushWidthGroups = [
     ['round', DEMO_ROUND_BRUSH_WIDTHS],
     ['marker', DEMO_HIGHLIGHTER_WIDTHS],
+    ['fountain', DEMO_FOUNTAIN_BRUSH_WIDTHS],
     [null, DEMO_QUICK_PARAMETERS.strokeWidth],
   ].map(([brushId, choices]) => {
     const element = group(brushSettings);
@@ -839,7 +840,7 @@ try {
     if (DEMO_BRUSH_FAMILIES[selectedBrushId] !== config?.family) {
       selectedBrushId = brushChoices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id;
     }
-    const controls = resolveDemoBrushControls(config);
+    const controls = resolveDemoBrushControls(config, selectedBrushId);
     for (const [key, {input, precise, row}] of Object.entries(inkControls)) {
       const available = controls.ranges.includes(key);
       precise.disabled = input.disabled = row.hidden = !available;

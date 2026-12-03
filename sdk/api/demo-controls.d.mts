@@ -1,7 +1,7 @@
 import type {AppearanceAPI, AppearancePatch, Color, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, TextFormat, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
 
 export interface DemoBrush {
-  readonly id: 'round'|'marker'|'chalk'|'crayon'|'watercolor'|'laser';
+  readonly id: 'round'|'marker'|'fountain'|'chalk'|'crayon'|'watercolor'|'laser';
   readonly label: string;
   readonly profileId: string;
   readonly revision: number;
@@ -85,7 +85,7 @@ type DemoBrushOption = Readonly<
 export const DEMO_BRUSH_RANGES: Readonly<Record<DemoBrushRange, Range>>;
 export const DEMO_BRUSH_DESCRIPTIONS: Readonly<Record<DemoBrushRange | DemoBrushOption['key'] | 'pressureSource' | 'color', string>>;
 export const DEMO_BRUSH_OPTION_FIELDS: readonly DemoBrushOption[];
-export function resolveDemoBrushControls(config?: InkBrushConfig | null): {
+export function resolveDemoBrushControls(config?: InkBrushConfig | null, brushId?: DemoBrush['id']): {
   pressure: boolean;
   ranges: readonly DemoBrushRange[];
   options: readonly DemoBrushOption[];
@@ -99,6 +99,7 @@ export type DemoParameterSection = keyof typeof DEMO_PARAMETER_SECTIONS;
 export const DEMO_QUICK_PARAMETERS: Readonly<Record<'strokeWidth' | 'roughness' | 'cornerRadius' | 'fontSize', readonly Choice<number>[]>>;
 export const DEMO_ROUND_BRUSH_WIDTHS: readonly Choice<number>[];
 export const DEMO_HIGHLIGHTER_WIDTHS: readonly Choice<number>[];
+export const DEMO_FOUNTAIN_BRUSH_WIDTHS: readonly Choice<number>[];
 type DemoQuickColor = 'none' | `#${string}`;
 export const DEMO_QUICK_COLORS: readonly Choice<DemoQuickColor>[];
 export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];
