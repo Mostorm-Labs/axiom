@@ -640,24 +640,26 @@ Taper applies to world arc length and cap flags affect untapered endpoints.
 Replay uses persisted effective knots and config, never pressure simulation again.
 Historical config v1 bytes/interpretation remain unchanged; older readers reject v2.
 
-The Demo uses `selectBrush('round-handdrawn', 5)` for its default Pen. This
-preset uses the revision 4 evaluator with color `#101A31`, size 16, opacity 1,
+The Demo uses `selectBrush('round-handdrawn', 6)` for its default Pen. This
+preset uses the revision 4 evaluator with NearHub blue `#0A3EDB`, size 16, opacity 1,
 distance-based simulated pressure, linear easing, thinning and smoothing of 0.5,
 streamline 0, zero taper, and round caps. The Demo offers widths 4, 8, 12, 16, and 20
 in the brush toolbar. The parameter panel accepts precise values.
 
 The Demo's Pencil uses `selectBrush('pencil-compact-v1', 1)`. It inherits Pen's
-input and paint defaults, with `thinning: 1`, `minWidthRatio: 0.1` and
+revision 5 input and paint defaults, with `thinning: 1`, `minWidthRatio: 0.1` and
 `maxWidthRatio: 1`. The parameter panel exposes both ratios. With size 16, full
 thinning and no taper, the pressure-driven width ranges from 1.6 to 16.
 
 Brush config `version: 3` opts into width ratios. Supply two finite values with
-`0 <= minWidthRatio <= maxWidthRatio <= 1` and `maxWidthRatio > 0`. Each ratio
-is relative to `size`. Easing shapes the pressure response within the range.
+`0 <= minWidthRatio <= 1` and `minWidthRatio <= maxWidthRatio <= 3`. Each ratio
+is relative to `size`. A zero maximum requires a zero minimum and yields no visible mark.
+The Demo lowers the minimum when the maximum moves below it. Easing shapes the pressure response within the range.
 Taper is applied afterward and can narrow the tip further. Edits use the same
 `setBrushConfig` and `readBrushConfig` calls. The values affect new strokes and
 are stored in their Operations and Snapshots. Readers without config v3 reject
-these strokes. Existing strokes and v1/v2 presets use their original width rule.
+these strokes. Earlier config v3 readers also reject maxima above 1 or equal to 0.
+Existing strokes use their original width rule.
 
 The Demo uses `selectBrush('highlighter-compact-v1', 1)` for the yellow Marker.
 Its defaults are color `#FFEB3B`, opacity 0.45, size 24, a 45° nib angle,
@@ -681,10 +683,10 @@ pressure can add variation to the directional effect.
 
 ### Pressure crayon
 
-The Demo selects `selectBrush('crayon-wax-v1', 5)`, a pressure-responsive dry
+The Demo selects `selectBrush('crayon-wax-v1', 6)`, a red (`#E03131`) pressure-responsive dry
 crayon with subtle rub marks, irregular flanks, and grain that fades at the
 start and end. It binds a new built-in material, which requires a matching
-reader. Revisions 1–4 retain their appearance. The compact carrier still stores centerline and
+reader. Revisions 1–5 retain their appearance. The compact carrier still stores centerline and
 effective pressure.
 Pressure controls both width and pigment/texture contact. `deposition` controls
 wax coverage and `textureScale` paper scale. Existing width/opacity, thinning,
@@ -700,10 +702,11 @@ Parameter changes apply to the next trail.
 
 ### Chalk and watercolor
 
-`selectBrush("chalk-compact-v1", 4)` / `selectBrush("watercolor-lite-v1", 3)`
+`selectBrush("chalk-compact-v1", 5)` / `selectBrush("watercolor-lite-v1", 3)`
 reuse config v2 controls and simulated-pressure defaults. Pressure changes width
 and pigment concentration/contact. Chalk exposes density and textureScale.
-Revision 4 adds irregular flanks with faint, seeded dust grains. Earlier chalk
+Revision 4 adds irregular flanks with faint, seeded dust grains. Revision 5 sets the
+default color to green (`#2F9E44`). Earlier chalk
 revisions retain their appearance. Watercolor exposes wetEdge and textureScale.
 Both support thinning, streamline,
 easing, pressureModel, taper and caps. Smoothing remains fixed at .5 for these

@@ -4,12 +4,12 @@
  * Runtime state and command execution remain owned by the SDK Controller.
  */
 export const DEMO_BRUSHES = Object.freeze([
-  Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 5}),
+  Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 6}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
   Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 7}),
   Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 1}),
-  Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 4}),
-  Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 5}),
+  Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
+  Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 6}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 3}),
   Object.freeze({id: 'laser', label: '激光笔', profileId: 'laser-transient', revision: 2}),
 ]);
@@ -106,12 +106,12 @@ export const DEMO_CHROME_THEME = Object.freeze({
   }),
 });
 export const DEMO_BRUSH_GLYPHS = Object.freeze({
-  round: Object.freeze({color:'#7054E9', width:9}),
+  round: Object.freeze({color:'#0A3EDB', width:9}),
   marker: Object.freeze({color:'#E7CB34', width:14}),
   fountain: Object.freeze({color:'#000000', width:8}),
   pencil: Object.freeze({color:'#555C68', width:6}),
-  chalk: Object.freeze({color:'#A3A7BA', width:13}),
-  crayon: Object.freeze({color:'#CE7957', width:11}),
+  chalk: Object.freeze({color:'#2F9E44', width:13}),
+  crayon: Object.freeze({color:'#E03131', width:11}),
   watercolor: Object.freeze({color:'#419ED4', width:9}),
   laser: Object.freeze({color:'#D85E76', width:7}),
 });
@@ -250,7 +250,7 @@ export const DEMO_BRUSH_RANGES = Object.freeze({
   opacity: Object.freeze(['透明度', 0, 1, .05]),
   thinning: Object.freeze(['粗细变化 Thinning', -1, 1, .01]),
   minWidthRatio: Object.freeze(['最细比例', 0, 1, .01]),
-  maxWidthRatio: Object.freeze(['最粗比例', 0, 1, .01]),
+  maxWidthRatio: Object.freeze(['最粗比例', 0, 3, .01]),
   streamline: Object.freeze(['轨迹稳定 Streamline', 0, 1, .01]),
   smoothing: Object.freeze(['曲线平滑 Smoothing', 0, 1, .01]),
   startTaper: Object.freeze(['起笔收尖（世界单位）', 0, 128, 1]),
@@ -271,7 +271,7 @@ export const DEMO_BRUSH_DESCRIPTIONS = Object.freeze({
   opacity: '数值越大，笔迹越实。0 完全透明，1 完全不透明。',
   thinning: '控制压力对宽度的影响。0 关闭压力变宽，负值反转变化方向。',
   minWidthRatio: '压力变化时允许的最细笔宽，占设定笔宽的比例。0.1 表示 10%。',
-  maxWidthRatio: '压力变化时允许的最粗笔宽，占设定笔宽的比例。1 表示 100%。',
+  maxWidthRatio: '最粗笔宽为设定笔宽的 0–3 倍。低于最细比例时，最细比例随之下调。',
   streamline: '滤掉输入轨迹的抖动。数值越大，走线越稳，急转时笔迹跟随更慢。',
   smoothing: '平滑笔迹轮廓。数值越大，细小的边缘起伏越少。',
   startTaper: '在起笔处逐渐变宽的距离。0 关闭起笔收尖。',

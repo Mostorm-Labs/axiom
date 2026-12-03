@@ -48,6 +48,12 @@ struct InkBrushConfig final {
     double minWidthRatio=0, maxWidthRatio=1;
     bool operator==(const InkBrushConfig&) const=default;
 };
+inline double compactStrokeSupportRadius(const InkBrushConfig& config) noexcept {
+    // Keep the legacy margin for joins and culling, and cover wider v3 nibs.
+    if (config.version == 3 && config.maxWidthRatio > 2)
+        return config.size * .5 * config.maxWidthRatio;
+    return config.size;
+}
 inline bool usesContinuousFountainJoin(const InkBrushConfig& c) noexcept {
     return c.family==InkFamily::kRound&&c.algorithmVersion==4&&c.signalVersion==4;
 }
@@ -80,7 +86,7 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
         std::isfinite(c.startTaper)&&c.startTaper>=0&&c.startTaper<=4096 &&
         std::isfinite(c.endTaper)&&c.endTaper>=0&&c.endTaper<=4096;
     const bool widthRatios=c.version==3
-        ? unit(c.minWidthRatio)&&unit(c.maxWidthRatio)&&c.maxWidthRatio>0&&c.minWidthRatio<=c.maxWidthRatio
+        ? unit(c.minWidthRatio)&&std::isfinite(c.maxWidthRatio)&&c.maxWidthRatio<=3&&c.minWidthRatio<=c.maxWidthRatio
         : c.minWidthRatio==0&&c.maxWidthRatio==1;
     return (legacy||tuned) && widthRatios && (material||materialV2||crayon||drywet) &&
         family>=1 && family<=(persistent?5U:6U) &&

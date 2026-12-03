@@ -96,10 +96,10 @@ try {
   });
   const roundDefaults = {
     family: 1, pressureSource: 1, size: 16, opacity: 1, thinning: .5, streamline: 0, smoothing: .5,
-    startTaper: 0, endTaper: 0, easing: 1, pressureModel: 2, startCap: true, endCap: true, color: [16,26,49,255],
+    startTaper: 0, endTaper: 0, easing: 1, pressureModel: 2, startCap: true, endCap: true, color: [10,62,219,255],
   };
   assert(await page.evaluate(() => sdk.brushPresets().some(preset =>
-    preset.profileId === 'round-handdrawn' && preset.revision === 5)), 'SDK must expose the new round pen preset');
+    preset.profileId === 'round-handdrawn' && preset.revision === 6)), 'SDK must expose the new round pen preset');
   assert.deepEqual(await readRoundDefaults(), roundDefaults);
   const widthChoices = brushPanel.getByRole('button');
   assert.deepEqual(await widthChoices.allTextContents(), ['4','8','12','16','20']);
@@ -186,7 +186,7 @@ try {
   assert.equal(pencil.maxWidthRatio, 1);
   await open('parameters-toggle');
   for (const [label, key, initial, value] of [
-    ['最细比例', 'minWidthRatio', '0.1', '0.2'], ['最粗比例', 'maxWidthRatio', '1', '0.8'],
+    ['最细比例', 'minWidthRatio', '0.1', '0.2'], ['最粗比例', 'maxWidthRatio', '1', '3'],
   ]) {
     const input = control('properties').getByRole('spinbutton', {name:`${label}数值`});
     assert.equal(await input.inputValue(), initial);
@@ -194,7 +194,19 @@ try {
     await input.press('Tab');
     await waitFor(([key, expected]) => sdk.readBrushConfig()[key] === expected, [key, Number(value)]);
   }
+  const pencilMaximum = control('properties').getByRole('spinbutton', {name:'最粗比例数值'});
+  assert.equal(await pencilMaximum.getAttribute('max'), '3');
+  await pencilMaximum.fill('0');
+  await pencilMaximum.press('Tab');
+  await waitFor(() => sdk.readBrushConfig().maxWidthRatio === 0 && sdk.readBrushConfig().minWidthRatio === 0);
   await open('properties-close');
+  for (const [brush, family, color] of [
+    ['粉笔', 3, [47,158,68,255]], ['蜡笔', 4, [224,49,49,255]],
+  ]) {
+    await page.getByRole('button', {name:brush,exact:true}).click();
+    await waitFor(family => sdk.readBrushConfig().family === family, family);
+    assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig().color.map(value => Math.round(value * 255))), color);
+  }
   await page.getByRole('button', {name:'激光笔',exact:true}).click();
   await waitFor(() => sdk.readBrushConfig().family === 6);
   const laser = await page.evaluate(() => sdk.readBrushConfig());
@@ -224,6 +236,8 @@ try {
   assert.equal(historicalRound.streamline, .13);
   assert.equal(historicalRound.smoothing, .61);
   await page.evaluate(() => sdk.selectBrush('round-handdrawn', 5));
+  assert.deepEqual(await readRoundDefaults(), {...roundDefaults, color:[16,26,49,255]});
+  await page.evaluate(() => sdk.selectBrush('round-handdrawn', 6));
   assert.deepEqual(await readRoundDefaults(), roundDefaults);
   assert.equal(parameters.y,pages.y);
   assert.equal(pages.y,share.y);

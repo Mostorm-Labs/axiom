@@ -1678,9 +1678,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const brushField = (field: DemoBrushRange) => {
     if (!brush) return null;
     const degrees = field === 'markerAngle';
-    return <RangeField key={field} range={DEMO_BRUSH_RANGES[field]} description={DEMO_BRUSH_DESCRIPTIONS[field]}
+    const range = DEMO_BRUSH_RANGES[field];
+    return <RangeField key={field}
+      range={field === 'minWidthRatio' ? [range[0], range[1], Math.min(range[2], brush.maxWidthRatio), range[3]] : range}
+      description={DEMO_BRUSH_DESCRIPTIONS[field]}
       value={degrees ? brush.markerAngle * 180 / Math.PI : brush[field]} disabled={!ready}
-      onCommit={value => changeBrush(() => ({[field]: degrees ? value * Math.PI / 180 : field === 'laserFadeMs' ? Math.round(value) : value}))} />;
+      onCommit={value => changeBrush(config => field === 'maxWidthRatio'
+        ? {maxWidthRatio: value, minWidthRatio: Math.min(config.minWidthRatio, value)}
+        : {[field]: degrees ? value * Math.PI / 180 : field === 'laserFadeMs' ? Math.round(value) : value})} />;
   };
   const brushWidths = selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
     : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS

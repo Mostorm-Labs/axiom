@@ -61,8 +61,9 @@ and watercolor edge equations are frozen by the versioned evaluator source.
 The Pencil preset (`pencil-compact-v1`, revision 1) uses the existing round
 handdrawn evaluator and declares compact config v3. Tags 31 and 32 store
 `min_width_ratio` and `max_width_ratio` as binary64 fields. Both are required for
-v3 and forbidden in v1/v2. The range satisfies `0 <= min <= max <= 1` with a
-positive maximum. V1/v2 retain their original wire bytes and evaluation.
+v3 and forbidden in v1/v2. The range satisfies `0 <= min <= 1` and
+`min <= max <= 3`. Earlier v3 readers reject a zero maximum or maxima above 1.
+V1/v2 retain their original wire bytes and evaluation.
 Config versions unknown to a reader reject in the compact stroke decoder for
 both Operations and Snapshots. The existing CompactStroke kind, AddStroke
 payload version and Snapshot reader bit still apply.

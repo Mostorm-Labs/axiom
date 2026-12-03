@@ -820,7 +820,10 @@ try {
   const updateBrush = (key, value) => run(async () => {
     const config = sdk.readBrushConfig();
     if (!config) return;
-    await sdk.setBrushConfig({...config, [key]: value});
+    const patch = key === 'maxWidthRatio'
+      ? {maxWidthRatio: value, minWidthRatio: Math.min(config.minWidthRatio, value)}
+      : {[key]: value};
+    await sdk.setBrushConfig({...config, ...patch});
     syncBrush();
   });
   for (const input of [inkColor,trayColor]) input.onchange = () => {
@@ -838,7 +841,8 @@ try {
     input.oninput = () => { precise.value = input.value; };
     input.onchange = () => updateBrush(key, toConfig(input.valueAsNumber));
     precise.onchange = () => {
-      if (Number.isFinite(precise.valueAsNumber) && (key !== 'laserFadeMs' || precise.validity.valid)) {
+      const checkRange = key === 'laserFadeMs' || key === 'minWidthRatio' || key === 'maxWidthRatio';
+      if (Number.isFinite(precise.valueAsNumber) && (!checkRange || precise.validity.valid)) {
         return updateBrush(key, toConfig(precise.valueAsNumber));
       }
       precise.value = renderedValues.get(precise) ?? '';
@@ -865,6 +869,7 @@ try {
       const available = controls.ranges.includes(key);
       precise.disabled = input.disabled = row.hidden = !available;
       if (available) {
+        if (key === 'minWidthRatio') input.max = precise.max = String(Math.min(1, config.maxWidthRatio));
         const value = key === 'markerAngle' ? config[key] * 180 / Math.PI : config[key];
         input.value = value;
         setValue(precise, Number(value.toPrecision(key === 'opacity' ? 7 : 8)));

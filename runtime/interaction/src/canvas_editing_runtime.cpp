@@ -3414,7 +3414,7 @@ std::optional<foundation::InkBrushConfig> CanvasEditingRuntime::inkBrushConfig()
 bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& config) noexcept {
   if(closed_||std::this_thread::get_id()!=ownerThread_||publicationCallbackActive_||!foundation::validInkBrushConfig(config))return false;
   inkBrushConfig_=config;
-  const bool preserveRoundPreset = selectedBrushProfile_ == "round-handdrawn" && selectedBrushRevision_ == 5 &&
+  const bool preserveRoundPreset = selectedBrushProfile_ == "round-handdrawn" && selectedBrushRevision_ >= 5 &&
       config.family == foundation::InkFamily::kRound && config.roundMode == foundation::InkRoundMode::kHanddrawn &&
       config.algorithmVersion == 4;
   const bool preserveHighlighterPreset = selectedBrushProfile_ == "highlighter-compact-v1" &&
@@ -3426,7 +3426,12 @@ bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& c
       config.algorithmVersion == 4;
   const bool preserveLaserPreset = selectedBrushProfile_ == "laser-transient" &&
       selectedBrushRevision_ == 2 && config.family == foundation::InkFamily::kLaser;
-  if (!preserveRoundPreset && !preserveHighlighterPreset && !preserveFountainPreset && !preservePencilPreset && !preserveLaserPreset) {
+  const bool preserveChalkPreset = selectedBrushProfile_ == "chalk-compact-v1" && selectedBrushRevision_ == 5 &&
+      config.family == foundation::InkFamily::kChalk && config.materialVersion == 7;
+  const bool preserveCrayonPreset = selectedBrushProfile_ == "crayon-wax-v1" && selectedBrushRevision_ == 6 &&
+      config.family == foundation::InkFamily::kCrayon && config.materialVersion == 6;
+  if (!preserveRoundPreset && !preserveHighlighterPreset && !preserveFountainPreset && !preservePencilPreset &&
+      !preserveLaserPreset && !preserveChalkPreset && !preserveCrayonPreset) {
     selectedBrushProfile_=config.family==foundation::InkFamily::kLaser?"laser-transient":
       config.family==foundation::InkFamily::kMarker?"marker-compact-v1":
       config.family==foundation::InkFamily::kChalk?"chalk-compact-v1":

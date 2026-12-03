@@ -81,7 +81,7 @@ int main(){
     require(stroke.config.algorithmVersion==4&&stroke.config.signalVersion==3,"public tuning promotion missed quality evaluator");
     require(stroke.knots.back().pressure<=stroke.knots.front().pressure,"stationary release inflated pressure");
 
-    call({{"command","control"},{"kind","preset"},{"profileId","round-handdrawn"},{"revision",5}});
+    call({{"command","control"},{"kind","preset"},{"profileId","round-handdrawn"},{"revision",6}});
     auto round=call({{"command","readInkBrush"}}).at("value");
     require(round.at("size")==16&&round.at("opacity")==1&&round.at("thinning")==.5&&
         round.at("streamline")==0&&round.at("smoothing")==.5,"general round pen defaults");
@@ -98,7 +98,8 @@ int main(){
     const auto& roundConfig=std::get<semantic::CompactStrokeContent>(
         std::get<semantic::AddStrokeOp>(roundOperation.operation.payload).object.content).stroke.config;
     require(roundConfig.algorithmVersion==4&&roundConfig.size==8&&roundConfig.thinning==.5&&
-        std::lround(roundConfig.color[0]*255)==16&&std::lround(roundConfig.color[2]*255)==49,
+        std::lround(roundConfig.color[0]*255)==10&&std::lround(roundConfig.color[1]*255)==62&&
+        std::lround(roundConfig.color[2]*255)==219,
         "general round pen did not retain its evaluator, width and color in AddStroke");
 
     call({{"command","control"},{"kind","preset"},{"profileId","highlighter-compact-v1"},{"revision",1}});
@@ -161,25 +162,33 @@ int main(){
     auto pencil=call({{"command","readInkBrush"}}).at("value");
     require(pencil.at("size")==16&&pencil.at("thinning")==1&&pencil.at("minWidthRatio")==.1&&
         pencil.at("maxWidthRatio")==1,"pencil defaults");
-    pencil["minWidthRatio"]=.25;pencil["maxWidthRatio"]=.8;
+    pencil["minWidthRatio"]=.25;pencil["maxWidthRatio"]=3;
     call({{"command","control"},{"kind","inkBrush"},{"value",pencil}});
     const auto adjustedPencil=call({{"command","readInkBrush"}}).at("value");
-    require(adjustedPencil.at("minWidthRatio")==.25&&adjustedPencil.at("maxWidthRatio")==.8,"pencil limits lost in readback");
-    pencil["minWidthRatio"]=.9;
+    require(adjustedPencil.at("minWidthRatio")==.25&&adjustedPencil.at("maxWidthRatio")==3,"pencil limits lost in readback");
+    pencil["maxWidthRatio"]=.2;
     const auto invalidPencil=sdk::Json::parse(session.call(sdk::Json{{"command","control"},{"kind","inkBrush"},{"value",pencil}}.dump()));
     require(!invalidPencil.value("ok",true)&&call({{"command","readInkBrush"}}).at("value")==adjustedPencil,
         "inverted pencil limits changed live config");
+    pencil["maxWidthRatio"]=3.01;
+    require(!sdk::Json::parse(session.call(sdk::Json{{"command","control"},{"kind","inkBrush"},{"value",pencil}}.dump())).value("ok",true),
+        "accepted pencil maximum beyond three times the size");
+    pencil["minWidthRatio"]=0;pencil["maxWidthRatio"]=0;
+    call({{"command","control"},{"kind","inkBrush"},{"value",pencil}});
+    require(call({{"command","readInkBrush"}}).at("value").at("maxWidthRatio")==0,"zero pencil width limit rejected");
 
-    call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",5}});
+    call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",6}});
     auto wax=call({{"command","readInkBrush"}}).at("value");wax["size"]=24;wax["thinning"]=.5;
     call({{"command","control"},{"kind","inkBrush"},{"value",wax}});
     ++pointer;for(unsigned phase:{0U,1U,2U}){timestamp+=10'000'000;call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},{"x",30+40*phase},{"y",210},{"pressure",.5},{"pressureAvailable",false}});}
     const auto waxOperation=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);require(waxOperation.ok(),"wax operation encoding");
     const auto& waxBound=std::get<semantic::CompactStrokeContent>(std::get<semantic::AddStrokeOp>(waxOperation.operation.payload).object.content).stroke.config;
     require(waxBound.algorithmVersion==5&&waxBound.materialVersion==6&&waxBound.thinning==.5,"SDK config edit discarded dry-edge crayon material");
+    require(std::lround(waxBound.color[0]*255)==224&&std::lround(waxBound.color[1]*255)==49&&
+        std::lround(waxBound.color[2]*255)==49,"crayon did not retain default red in AddStroke");
     for(const auto profile:{"chalk-compact-v1","watercolor-lite-v1"}){
         const bool chalk=std::string_view(profile)=="chalk-compact-v1";
-        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",chalk?4:3}});
+        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",chalk?5:3}});
         auto config=call({{"command","readInkBrush"}}).at("value");config["thinning"]=.4;config["streamline"]=.2;
         call({{"command","control"},{"kind","inkBrush"},{"value",config}});
         ++pointer;for(unsigned phase:{0U,1U,2U}){timestamp+=10'000'000;call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},{"x",30+40*phase},{"y",210},{"pressure",.5},{"pressureAvailable",false}});}
@@ -187,6 +196,8 @@ int main(){
         const auto& bound=std::get<semantic::CompactStrokeContent>(std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke.config;
         require(bound.algorithmVersion==6&&bound.materialVersion==(chalk?7:4)&&bound.thinning==.4,
                 "SDK lost pressure texture evaluator");
+        if(chalk)require(std::lround(bound.color[0]*255)==47&&std::lround(bound.color[1]*255)==158&&
+            std::lround(bound.color[2]*255)==68,"chalk did not retain default green in AddStroke");
     }
     const auto before=call({{"command","state"}}).at("value").at("generation");
     const auto rejected=sdk::Json::parse(session.call(R"({"command":"control","kind":"inkBrush","value":{"family":7}})"));

@@ -194,9 +194,9 @@ are existing owner-thread JSON transport commands, not new exported C++/STL ABI.
 Changes affect subsequent sessions; config v2 operations require a matching reader.
 Select `pencil-compact-v1` revision 1 for the Pencil preset. Its config v3 adds
 `minWidthRatio` and `maxWidthRatio` to the same JSON calls. The values are fractions
-of `size`, satisfy `0 <= minWidthRatio <= maxWidthRatio <= 1` with a positive
-maximum, and default to 0.1 and 1 for Pencil. Operations and Snapshots with config
-v3 require a reader that supports it.
+of `size`, satisfy `0 <= minWidthRatio <= 1` and `minWidthRatio <= maxWidthRatio <= 3`,
+and default to 0.1 and 1 for Pencil. Operations and Snapshots with config v3
+require a reader that supports the recorded range.
 Actual Windows DLL/device qualification remains separate from native host tests.
 
 

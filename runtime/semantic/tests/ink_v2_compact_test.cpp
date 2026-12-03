@@ -59,7 +59,7 @@ int main() {
        std::get<CompactStrokeContent>(std::get<AddStrokeOp>(tuned.payload).object.content))throw std::runtime_error("quality evaluator binding changed in codec");
     auto bounded=tuned;
     auto& range=std::get<CompactStrokeContent>(std::get<AddStrokeOp>(bounded.payload).object.content).stroke.config;
-    range.version=3;range.minWidthRatio=.1;range.maxWidthRatio=.8;
+    range.version=3;range.minWidthRatio=.1;range.maxWidthRatio=3;
     const auto boundedBytes=SemanticCodec::encodeProtobufOperation(bounded);
     if(!boundedBytes.ok())throw std::runtime_error("bounded brush encode rejected");
     const auto boundedDecoded=SemanticCodec::decodeProtobufOperation(boundedBytes.bytes);
