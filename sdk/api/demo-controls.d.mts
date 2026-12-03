@@ -14,7 +14,7 @@ export const DEMO_BRUSHES: readonly DemoBrush[];
 export const DEMO_DRAWING_TOOLS: readonly DemoTool[];
 export const DEMO_BOARD_ACTIONS: readonly DemoBoardAction[];
 export const DEMO_PRESSURE_SOURCES: readonly DemoPressureSource[];
-export const DEMO_SHAPES: readonly (DemoChoice & {shapeCode: number})[];
+export const DEMO_SHAPES: readonly (Choice<DemoShapeIcon | 'sticky'> & {shapeCode: number})[];
 export const DEMO_CONNECTOR_ROUTES: readonly Choice<ConnectorRoute>[];
 export const DEMO_CONNECTOR_MARKERS: readonly Choice<ConnectorMarker>[];
 export type DemoLineStyle = 'solid' | 'dash' | 'dot';
@@ -26,7 +26,7 @@ export const DEMO_DRAWING_PRESETS: Readonly<Record<DemoDrawingPreset | 'sketch',
 export function resolveDemoDrawingPreset(preset: DemoDrawingPreset, fonts: readonly Pick<FontEntry, 'id' | 'family' | 'fallback'>[]): {
   shape: AppearancePatch; connector: AppearancePatch; text: TextCreationDefaults;
 };
-export const DEMO_SELECTION_MODES: readonly DemoChoice[];
+export const DEMO_SELECTION_MODES: readonly (DemoChoice & {readonly icon: 'select' | 'selectBox' | 'lasso'})[];
 export const DEMO_ERASER_MODES: readonly DemoChoice[];
 export const DEMO_PAPER_BACKGROUNDS: Readonly<Record<'parchment' | 'notebook', Readonly<{
   color: string; patternColor: string; opacity: number;
@@ -49,9 +49,11 @@ export type DemoChromeColors = Readonly<Record<
 >>;
 export const DEMO_CHROME_THEME: Readonly<Record<DemoAppearance, DemoChromeColors>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
+type DemoShapeIcon = 'rectangle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'diamond' | 'parallelogram';
 export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo' | 'hand' | 'select' | 'ink' | 'eraser' | 'text'
   | 'sticky' | 'shape' | 'insert' | 'minus' | 'chevron' | 'fit' | 'map' | 'pages' | 'share' | 'sun' | 'moon'
-  | 'stroke' | 'route' | 'fill' | 'position' | 'more';
+  | 'stroke' | 'route' | 'fill' | 'position' | 'more' | 'selectBox' | 'lasso'
+  | DemoBrush['id'] | DemoShapeIcon | 'table' | 'image' | 'section';
 type DemoIconPath = readonly (readonly [x: number, y: number])[];
 export const DEMO_CHROME_ICONS: Readonly<Record<DemoChromeIcon, readonly DemoIconPath[]>>;
 export const DEMO_PARAMETER_ICONS: Readonly<Record<DemoParameterSection, DemoChromeIcon>>;

@@ -558,7 +558,7 @@ try {
     await sdk.selectShape(name);
     await creationAppearance.select(name);
   };
-  let preferredShape = 'rectangle';
+  let preferredShape = 'rectangle', preferredInsert;
   const activateShape = () => selectCreationTool(preferredShape);
   const dockItems = {
     hand: label => { const trigger = addNamedTool('hand',label); chromeDivider(drawing); return trigger; },
@@ -578,7 +578,7 @@ try {
     },
     insert: label => bindPanel(iconButton(drawing,'insert',label,null,'insert-toggle'),insertPanel),
   };
-  const {shape: shapeTool, insert: insertToggle} = Object.fromEntries(DEMO_PRIMARY_TOOLS.map(({id,label,submenu}) => {
+  const {select: selectionTool, ink: brushTool, shape: shapeTool, insert: insertToggle} = Object.fromEntries(DEMO_PRIMARY_TOOLS.map(({id,label,submenu}) => {
     const trigger = dockItems[id](label);
     if (submenu) {
       const chevron = chromeIcon('chevron');
@@ -587,6 +587,16 @@ try {
     }
     return [id,trigger];
   }));
+  const showToolChoice = (trigger, icon, label) => {
+    if (trigger.dataset.icon !== icon) {
+      trigger.firstElementChild.replaceWith(chromeIcon(icon));
+      trigger.dataset.icon = icon;
+    }
+    const name = trigger.getAttribute('aria-label');
+    const title = label ? `${name} · ${label}` : name;
+    if (trigger.title !== title) trigger.title = title;
+    if (label && trigger.getAttribute('aria-description') !== label) trigger.setAttribute('aria-description',label);
+  };
   const identity = $('identity');
   const namePanel = $('board-name-panel'), nameInput = $('board-title-input');
   const boardName = button(identity,DEMO_BOARD_CHROME.title,() => {
@@ -708,16 +718,23 @@ try {
   };
   const insertObjects = group(insertPanel);
   const insertButtonIds = {table: 'table-open', section: 'section-create'};
-  for (const {id, label, shapeCode} of DEMO_INSERT_ITEMS) {
+  for (const item of DEMO_INSERT_ITEMS) {
+    const {id, label, shapeCode} = item;
     if (shapeCode === null) {
       button(insertObjects,label,() => { closeDockPanel(); chooseImage(false); },'image-import');
     } else {
-      const trigger = addTool(label,`shape:${shapeCode}`,() => selectCreationTool(id),insertObjects);
+      const trigger = addTool(label,`shape:${shapeCode}`,async () => {
+        await selectCreationTool(id);
+        preferredInsert = item;
+      },insertObjects);
       if (insertButtonIds[id]) trigger.id = insertButtonIds[id];
     }
   }
   const shapeOptions = group(toolOptions, 'shape-options');
-  DEMO_SHAPES.forEach((shape) => { if (shape.id === 'sticky') return; addTool(shape.label, `shape:${shape.shapeCode}`, () => { preferredShape = shape.id; return selectCreationTool(shape.id); }, shapeOptions); });
+  DEMO_SHAPES.forEach(shape => {
+    if (shape.id === 'sticky') return;
+    addTool(shape.label,`shape:${shape.shapeCode}`,() => selectCreationTool(shape.id),shapeOptions);
+  });
   const pathSamples={
     hole:[{op:'move',point:[0,0]},{op:'line',point:[160,0]},{op:'line',point:[160,160]},{op:'line',point:[0,160]},{op:'close'},{op:'move',point:[40,40]},{op:'line',point:[120,40]},{op:'line',point:[120,120]},{op:'line',point:[40,120]},{op:'close'}],
     curve:[{op:'move',point:[0,50]},{op:'quad',control:[50,-20],point:[100,50]},{op:'cubic',control1:[130,110],control2:[165,-10],point:[200,50]}]
@@ -741,7 +758,11 @@ try {
     replacementTarget = undefined;
     const image = file.files?.[0]; if (!image) return;
     const bytes = new Uint8Array(await image.arrayBuffer());
-    if (target) await sdk.replaceImage(bytes, image.type, target); else await sdk.importImage(bytes, image.type);
+    if (target) await sdk.replaceImage(bytes, image.type, target);
+    else {
+      await sdk.importImage(bytes, image.type);
+      preferredInsert = DEMO_INSERT_ITEMS.find(item => item.id === 'image');
+    }
   });
 
   const inkGroup = group(context, 'ink-parameters');
@@ -864,6 +885,8 @@ try {
     if (DEMO_BRUSH_FAMILIES[selectedBrushId] !== config?.family) {
       selectedBrushId = brushChoices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id;
     }
+    const brushChoice = brushChoices.find(({id}) => id === selectedBrushId);
+    showToolChoice(brushTool,brushChoice?.id ?? 'ink',brushChoice?.label);
     const controls = resolveDemoBrushControls(config, selectedBrushId);
     for (const [key, {input, precise, row}] of Object.entries(inkControls)) {
       const available = controls.ranges.includes(key);
@@ -2136,8 +2159,16 @@ try {
     for (const element of toolButtons) element.setAttribute('aria-pressed', String(element.dataset.tool === activeKey));
     const selectedShapeTool = state.creationMode && DEMO_SHAPES.find(tool => tool.shapeCode === state.shape && tool.id !== 'sticky');
     shapeTool.setAttribute('aria-pressed', String(Boolean(selectedShapeTool)));
-    insertToggle.setAttribute('aria-pressed',String(state.creationMode && !selectedShapeTool && state.shape !== 5));
+    const activeInsert = state.creationMode && !selectedShapeTool && state.shape !== 5 &&
+      DEMO_INSERT_ITEMS.find(item => item.shapeCode === state.shape);
+    insertToggle.setAttribute('aria-pressed',String(Boolean(activeInsert)));
     if (selectedShapeTool) preferredShape = selectedShapeTool.id;
+    if (activeInsert) preferredInsert = activeInsert;
+    const rememberedShape = DEMO_SHAPES.find(item => item.id === preferredShape);
+    const selectionChoice = DEMO_SELECTION_MODES[state.selectionMode];
+    showToolChoice(selectionTool,selectionChoice?.icon ?? 'select',selectionChoice?.label);
+    showToolChoice(shapeTool,rememberedShape.id,rememberedShape.label);
+    showToolChoice(insertToggle,preferredInsert?.id ?? 'insert',preferredInsert?.label);
     const activeTool = toolButtons.find(element => element.dataset.tool === activeKey);
     const toolName = activeTool?.getAttribute('aria-label') || activeTool?.textContent || '工具';
     $('context-title').textContent = objectContext ? `${toolbarLabels[floatingKind]?.replace('工具栏','') || `已选 ${selected.count} 个对象`}${locked ? ' · 已锁定' : ''}`

@@ -1277,6 +1277,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
   const [brush, setBrush] = useState<BrushConfig | null>(null);
   const [preferredShape, setPreferredShape] = useState<Shape>('rectangle');
+  const [preferredInsert, setPreferredInsert] = useState<(typeof DEMO_INSERT_ITEMS)[number]['id']>();
   const [background, setBackground] = useState<DocumentBackground>();
   const [exporting, setExporting] = useState(false);
   const [selectionContext, setSelectionContext] = useState<{key: string; selection: Selection; text: TextSnapshot}>();
@@ -1333,7 +1334,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         if (mounted) {
           setBrushes(choices);
           setBrush(config);
-          setSelectedBrushId(choices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id);
+          setSelectedBrushId(current => choices.find(({id}) => id === current && DEMO_BRUSH_FAMILIES[id] === config?.family)?.id
+            ?? choices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id);
         }
       } catch (error) {
         if (mounted) setError(errorMessage(error));
@@ -1348,10 +1350,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const ink = !creating && tool === tools.ink.toolCode;
   const selecting = !creating && tool === tools.select.toolCode;
   const erasing = !creating && tool === tools.partialEraser.toolCode;
-  const shapeOptions = creating && shapeChoices.some(shape => shape.shapeCode === state.shape);
+  const activeShape = creating ? shapeChoices.find(shape => shape.shapeCode === state.shape) : undefined;
+  const activeInsert = creating && !activeShape && state.shape !== 5
+    ? DEMO_INSERT_ITEMS.find(item => item.shapeCode === state.shape) : undefined;
   const eraser = state?.eraserMode === 1 ? 'objectEraser' : 'partialEraser';
   const selectedCount = state?.selected.length ?? 0;
-  const selectionMode = DEMO_SELECTION_MODES[state?.selectionMode ?? 0]?.id;
+  const selectionChoice = DEMO_SELECTION_MODES[state?.selectionMode ?? 0];
+  const selectionMode = selectionChoice?.id;
   const viewBasis = state ? [state.target.viewEpoch, state.target.attachmentEpoch].join(':') : '';
   const appearanceKey = ready && state && (creating || (selecting && selectedCount > 0))
     ? (creating ? `shape:${state.shape}:${viewBasis}`
@@ -1533,11 +1538,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     action();
   };
   const selectTool = (name: Tool) => run(() => controller.selectTool(name));
-  const selectShape = (name: Shape) => run(async () => {
+  const selectShape = (name: Shape, fromInsert = false) => run(async () => {
     await controller.selectShape(name);
     await creationAppearance.select(name);
     setAppearanceRefresh(revision => revision + 1);
     if (shapeChoices.some(shape => shape.id === name)) setPreferredShape(name);
+    if (fromInsert) setPreferredInsert(DEMO_INSERT_ITEMS.find(item => item.id === name)?.id);
   });
   const selectBrush = (preset: DemoBrush) => run(async () => {
     await controller.selectBrush(preset.profileId, preset.revision);
@@ -1569,7 +1575,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         const image = await pickImage();
         if (!image) return;
         if (target) await controller.replaceImage(image.bytes,image.mime,target);
-        else await controller.importImage(image.bytes,image.mime);
+        else {
+          await controller.importImage(image.bytes,image.mime);
+          setPreferredInsert('image');
+        }
       } finally {
         imageImportInProgress.current = false;
         setImporting(false);
@@ -1920,7 +1929,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               onPress={() => choose(() => importImage())} />
           ) : (
             <DemoButton key={id} label={label} active={creating && state.shape === shapeCode}
-              disabled={!ready} onPress={() => choose(() => selectShape(id))} />
+              disabled={!ready} onPress={() => choose(() => selectShape(id, true))} />
           ))}
         </View>
       )}
@@ -1979,12 +1988,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     select: {active: selecting, onPress: () => toggleDock('select', () => selectTool('select'))},
     ink: {active: ink, onPress: () => choose(() => selectTool('ink'))},
     eraser: {active: erasing, onPress: () => toggleDock('eraser', () => selectTool(eraser))},
-    shape: {active: shapeOptions, onPress: () => toggleDock('shape', () => selectShape(preferredShape))},
+    shape: {active: Boolean(activeShape), onPress: () => toggleDock('shape', () => selectShape(preferredShape))},
     text: {active: !creating && tool === tools.text.toolCode, onPress: () => choose(() => selectTool('text'))},
     sticky: {active: creating && state.shape === 5, onPress: () => choose(() => selectShape('sticky'))},
-    insert: {active: dockMenu === 'insert' || creating && !shapeOptions && state.shape !== 5, onPress: () => toggleDock('insert')},
+    insert: {active: dockMenu === 'insert' || Boolean(activeInsert), onPress: () => toggleDock('insert')},
     board: {active: dockMenu === 'board', onPress: () => toggleDock('board')},
   } satisfies Record<Exclude<DemoDockItem,'properties'> | 'sticky', {active: boolean; onPress: () => void}>;
+  const shapeChoice = activeShape ?? shapeChoices.find(({id}) => id === preferredShape);
+  const insertChoice = activeInsert ?? DEMO_INSERT_ITEMS.find(({id}) => id === preferredInsert);
+  const brushChoice = brushes.find(({id}) => id === selectedBrushId);
+  const toolbarChoices: Partial<Record<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky',
+    {icon?: DemoChromeIcon; label?: string}>> = {
+    select: {icon: selectionChoice?.icon, label: selectionChoice?.label},
+    ink: {icon: brushChoice?.id, label: brushChoice?.label},
+    shape: {icon: shapeChoice?.id, label: shapeChoice?.label},
+    insert: {icon: insertChoice?.id, label: insertChoice?.label},
+  };
   const showBrushDock = (ink || erasing) && brushes.length > 0;
   const toolTop = dockTop + (compact ? navigationHeight + chromeGap : 0);
   const panelTop = toolTop + dockHeight + chromeGap;
@@ -2197,10 +2216,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {top: toolTop}]}>
         <View style={[styles.panel, styles.drawingDock, {maxWidth: compact ? '100%' : '52%'}]} testID="demo-dock">
           <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.toolDockContent}>
-            {DEMO_PRIMARY_TOOLS.map(({id,label,submenu}) => <React.Fragment key={id}>
-              <DemoButton label={label} icon={id} variant="tool" submenu={submenu} {...dockItems[id]} disabled={!ready} />
-              {id === 'hand' && <View style={styles.chromeDivider} />}
-            </React.Fragment>)}
+            {DEMO_PRIMARY_TOOLS.map(({id,label,submenu}) => {
+              const choice = toolbarChoices[id];
+              return <React.Fragment key={id}>
+                <DemoButton label={label} description={choice?.label} icon={choice?.icon ?? id}
+                  variant="tool" submenu={submenu} {...dockItems[id]} disabled={!ready} />
+                {id === 'hand' && <View style={styles.chromeDivider} />}
+              </React.Fragment>;
+            })}
           </ScrollView>
         </View>
       </View>
