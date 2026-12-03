@@ -1,0 +1,11 @@
+{
+  "id": "ink-watercolor-wash-v1",
+  "version": 10,
+  "algorithmVersion": 6,
+  "signalVersion": 3,
+  "samplingVersion": 1,
+  "sha256": "4f2d69aee7483f1af4fe58b1ed8ca36eea3c613ac23e26ad4e0259a4d73a88df",
+  "sources": ["coverage.sksl", "material.sksl"],
+  "kind": "builtin-procedural-material",
+  "external_resource_bytes": 0
+}

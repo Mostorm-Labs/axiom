@@ -357,6 +357,63 @@ int main(int argc,char** argv){
             const auto index=(y*width+x)*4;
             if(full[index+3]!=part[index+3]){std::cerr<<"diff x="<<x<<" y="<<y<<" full="<<unsigned(full[index+3])<<" part="<<unsigned(part[index+3])<<"\n";require(false,"chunk range alpha differs from Direct oracle");}
         }
+    }else if(mode=="watercolor-wash"){
+        // Use identical pressure and geometry on the first and return passes.
+        // Denser sampling of either leg must preserve the same wash pixels.
+        const auto loaded=ink::BrushPackageCatalog{}.loadDefault("watercolor-lite-v1",4);
+        require(bool(loaded),"watercolor wash preset unavailable");
+        const auto& package=loaded.package;
+        c=*package.compactConfig;
+        c.thinning=0;
+        const std::vector<foundation::InkKnot> pass{{32,64,32768},{224,64,32768}};
+        const std::vector<foundation::InkKnot> returnPass{pass[0],pass[1],pass[0]};
+        const auto single=draw(c,pass,1,0,0,42);
+        const auto pooled=draw(c,returnPass,1,0,0,42);
+        require(sum(pooled)>sum(single)*1.15&&sum(pooled)<sum(single)*1.5,"returning watercolor needs bounded pigment buildup");
+        const std::vector<foundation::InkKnot> vertical{{126,21,32768},{126,107,32768}};
+        require(sum(draw(c,{vertical[0],vertical[1],vertical[0]},1,0,0,42))>
+            sum(draw(c,vertical,1,0,0,42))*1.15,"vertical return fails to build pigment");
+        std::vector<foundation::InkKnot> dense;
+        for(unsigned x=32;x<=224;x+=2)dense.push_back({double(x),64,32768});
+        require(draw(c,dense,1,0,0,42)==single,"sample density changes a single wash pass");
+        for(unsigned x=222;x>=32;x-=2)dense.push_back({double(x),64,32768});
+        require(draw(c,dense,1,0,0,42)==pooled,"sample density changes the returned wash");
+        const auto faint=draw(c,{{32,64,10000},{224,64,10000}},1,0,0,42);
+        const auto firm=draw(c,{{32,64,55000},{224,64,55000}},1,0,0,42);
+        require(sum(firm)>sum(faint)*1.55,"watercolor pressure barely changes pigment");
+        unsigned faintShoulders=0,transparentCore=0;
+        for(unsigned x=55;x<201;++x){
+            faintShoulders+=alpha(faint,x,51)>7&&alpha(faint,x,76)>7;
+            transparentCore+=alpha(faint,x,64)>14&&alpha(faint,x,64)<105;
+            require(alpha(faint,x,42)==0&&alpha(faint,x,86)==0,"wash extends beyond brush support");
+        }
+        require(faintShoulders>115&&transparentCore>115,"faint watercolor loses its wide translucent base");
+        require(single==draw(c,pass,1,0,0,42)&&single!=draw(c,pass,1,0,0,43),"wash texture lost its captured seed");
+        auto half=c;half.opacity*=.5;
+        require(std::abs(double(sum(draw(half,returnPass,1,0,0,42)))/sum(pooled)-.5)<.012,
+            "pooling changed whole-stroke opacity");
+        ink::BrushSession stroke(1,ink::resolveBrushState(package,42));
+        render::TransparentOverlaySkiaSurfaceProvider provider;
+        require(provider.resize(width,height).code==render::BackendSubmissionCode::kAccepted,"wash preview surface");
+        render::SkiaRenderer renderer;
+        render::PreviewSurfaceController preview(renderer,provider);
+        require(stroke.begin()&&preview.begin(1,1,1,provider.generation()),"wash preview begin");
+        render::PreviewStyleOverride style;
+        style.preferCapturedPaint=true;
+        ink::BrushPreviewDelta delta;
+        for(unsigned i=0;i<145;++i){
+            const auto angle=double(i)*.03;
+            const ink::BrushSample sample{130-106*std::cos(angle),68-32*std::sin(angle),0,false,
+                i+1,std::uint64_t(i+1)*8'000'000,false,i==144};
+            require(stroke.append({&sample,1},{},delta)==ink::BrushSessionError::kNone&&
+                preview.update(delta)&&preview.renderIfDirty(style),"wash preview sample");
+        }
+        require(bool(delta.compactChunks->previous),"wash preview did not exercise incremental coverage");
+        ink::BrushCommitIntent intent;
+        require(stroke.seal(intent)==ink::BrushSessionError::kNone,"wash preview seal");
+        std::vector<std::uint8_t> live(width*height*4);
+        require(provider.readbackRgba(live).code==render::BackendSubmissionCode::kAccepted&&
+            live==draw(c,intent.knots,1,0,0,42),"wash preview and committed stroke differ");
     }else if(mode=="drywet"){
         for(const auto profile:{"chalk-compact-v1","watercolor-lite-v1"}){
             const auto loaded=ink::BrushPackageCatalog{}.loadDefault(profile,3);

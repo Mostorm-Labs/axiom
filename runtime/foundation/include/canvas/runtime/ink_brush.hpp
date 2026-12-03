@@ -25,6 +25,8 @@ inline constexpr std::string_view kInkPencilGraphiteResourceId="ink-pencil-graph
 inline constexpr std::string_view kInkPencilGraphiteResourceSha256="d2244a85602159dd7ba25bfb1a8c756798280682bdbb7bf0025b107fa8154486";
 inline constexpr std::string_view kInkMottledCrayonResourceId="ink-crayon-mottled-v1";
 inline constexpr std::string_view kInkMottledCrayonResourceSha256="2bbe666e27d38a6402f69f8c2624330cfac336fb193d64778f6525bf677d7394";
+inline constexpr std::string_view kInkWatercolorWashResourceId="ink-watercolor-wash-v1";
+inline constexpr std::string_view kInkWatercolorWashResourceSha256="4f2d69aee7483f1af4fe58b1ed8ca36eea3c613ac23e26ad4e0259a4d73a88df";
 enum class InkFamily : std::uint32_t { kRound=1, kMarker=2, kChalk=3, kCrayon=4, kWatercolor=5, kLaser=6 };
 enum class InkPressureSource : std::uint32_t { kSimulated=1, kDevice=2 };
 enum class InkEasing : std::uint32_t { kLinear=1, kEaseIn=2, kEaseOut=3, kSmoothstep=4 };
@@ -78,7 +80,9 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
         (((c.family==InkFamily::kChalk||c.family==InkFamily::kWatercolor)&&c.materialVersion==4&&
           c.materialResourceId==kInkDryWetV3ResourceId&&c.materialResourceSha256==kInkDryWetV3ResourceSha256)||
          (c.family==InkFamily::kChalk&&c.materialVersion==7&&
-          c.materialResourceId==kInkChalkGrainEdgeResourceId&&c.materialResourceSha256==kInkChalkGrainEdgeResourceSha256));
+          c.materialResourceId==kInkChalkGrainEdgeResourceId&&c.materialResourceSha256==kInkChalkGrainEdgeResourceSha256)||
+         (c.family==InkFamily::kWatercolor&&c.materialVersion==10&&
+          c.materialResourceId==kInkWatercolorWashResourceId&&c.materialResourceSha256==kInkWatercolorWashResourceSha256));
     const bool legacy=c.version==1 && (c.algorithmVersion==1||c.algorithmVersion==2) && c.signalVersion==1 &&
         c.thinning==.5 && c.streamline==.5 && c.smoothing==.5 && c.easing==InkEasing::kLinear &&
         c.pressureModel==InkPressureModel::kTimedSpeed && c.startTaper==0 && c.endTaper==0 && c.startCap && c.endCap;

@@ -174,7 +174,8 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
      profile=="crayon-wax-v1"||profile=="watercolor-lite-v1"){
     const bool vectorPreset = profile=="round-regular"||profile=="round-handdrawn"||profile=="marker-compact-v1";
     const bool supported = revision==1 || revision==2 ||
-        (revision==3 && profile!="laser-transient") || (revision==4 && (vectorPreset||profile=="chalk-compact-v1")) ||
+        (revision==3 && profile!="laser-transient") ||
+        (revision==4 && (vectorPreset||profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")) ||
         (revision>=5 && revision<=6 && profile=="round-handdrawn") ||
         (revision==5 && profile=="chalk-compact-v1") || (revision>=4 && revision<=7 && profile=="crayon-wax-v1");
     if(!supported)return {{},{},{},"unknown_profile_or_revision"};
@@ -251,12 +252,21 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         c.size=profile=="chalk-compact-v1"?24:40;c.opacity=profile=="chalk-compact-v1"?1:.65;
         c.thinning=.55;c.streamline=.25;c.smoothing=.5;c.pressureModel=foundation::InkPressureModel::kDistance;
         c.textureScale=profile=="chalk-compact-v1"?6:12;c.density=.72;c.wetEdge=.4;
-        if(revision>=4){
+        if(revision>=4&&profile=="chalk-compact-v1"){
             c.materialVersion=7;
             c.materialResourceId=foundation::kInkChalkGrainEdgeResourceId;
             c.materialResourceSha256=foundation::kInkChalkGrainEdgeResourceSha256;
         }
         if(revision==5)c.color={47./255,158./255,68./255,1};
+        if(revision==4&&profile=="watercolor-lite-v1"){
+            c.materialVersion=10;
+            c.materialResourceId=foundation::kInkWatercolorWashResourceId;
+            c.materialResourceSha256=foundation::kInkWatercolorWashResourceSha256;
+            c.color={115./255,185./255,239./255,1};
+            c.opacity=.8;
+            c.thinning=0;
+            c.streamline=.15;
+        }
     }
     p.vector.size=p.compactConfig->size;
     p.paint={p.compactConfig->color[0],p.compactConfig->color[1],p.compactConfig->color[2],p.compactConfig->color[3],p.compactConfig->opacity};

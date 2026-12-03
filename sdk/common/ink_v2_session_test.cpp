@@ -212,16 +212,18 @@ int main(){
     }
     for(const auto profile:{"chalk-compact-v1","watercolor-lite-v1"}){
         const bool chalk=std::string_view(profile)=="chalk-compact-v1";
-        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",chalk?5:3}});
+        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",chalk?5:4}});
         auto config=call({{"command","readInkBrush"}}).at("value");config["thinning"]=.4;config["streamline"]=.2;
         call({{"command","control"},{"kind","inkBrush"},{"value",config}});
         ++pointer;for(unsigned phase:{0U,1U,2U}){timestamp+=10'000'000;call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},{"x",30+40*phase},{"y",210},{"pressure",.5},{"pressureAvailable",false}});}
         const auto decoded=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);require(decoded.ok(),"drywet operation codec");
         const auto& bound=std::get<semantic::CompactStrokeContent>(std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke.config;
-        require(bound.algorithmVersion==6&&bound.materialVersion==(chalk?7:4)&&bound.thinning==.4,
+        require(bound.algorithmVersion==6&&bound.materialVersion==(chalk?7:10)&&bound.thinning==.4,
                 "SDK lost pressure texture evaluator");
         if(chalk)require(std::lround(bound.color[0]*255)==47&&std::lround(bound.color[1]*255)==158&&
             std::lround(bound.color[2]*255)==68,"chalk did not retain default green in AddStroke");
+        else require(std::lround(bound.color[0]*255)==115&&std::lround(bound.color[1]*255)==185&&
+            std::lround(bound.color[2]*255)==239,"watercolor did not retain default light blue in AddStroke");
     }
     const auto before=call({{"command","state"}}).at("value").at("generation");
     const auto rejected=sdk::Json::parse(session.call(R"({"command":"control","kind":"inkBrush","value":{"family":7}})"));

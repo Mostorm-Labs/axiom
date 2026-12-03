@@ -31,6 +31,8 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "crayon_material_v3_sksl.hpp"
 #include "drywet_coverage_v3_sksl.hpp"
 #include "drywet_material_v3_sksl.hpp"
+#include "watercolor_wash_coverage_sksl.hpp"
+#include "watercolor_wash_material_sksl.hpp"
 
 namespace canvas::render::internal {
 namespace {
@@ -137,18 +139,29 @@ const sk_sp<SkRuntimeEffect>& pencilGraphiteEffect(){
     }();
     return effect;
 }
+const sk_sp<SkRuntimeEffect>& watercolorWashEffect(bool material){
+    const auto compile=[](const unsigned char* source,std::size_t size){
+        auto result=SkRuntimeEffect::MakeForShader(SkString(reinterpret_cast<const char*>(source),size));
+        if(!result.effect)throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    };
+    static const auto coverage=compile(kWatercolorWash_coverage,kWatercolorWash_coverageSize);
+    static const auto paint=compile(kWatercolorWash_material,kWatercolorWash_materialSize);
+    return material?paint:coverage;
+}
 void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::size_t begin,std::size_t end,double distance,double total,std::uint64_t seed){
     if(knots.empty()||begin>=knots.size())return;
     if(distance<0)distance=ink::compactLength(knots.first(begin));
     const bool chalkGrainEdge=config.materialVersion==7;
     const bool graphite=config.materialVersion==8;
-    SkRuntimeShaderBuilder builder(graphite?pencilGraphiteEffect():chalkGrainEdge?chalkGrainEdgeEffect():
-        config.algorithmVersion==6?dryWetEffect(false):crayonCoverageEffect(config.materialVersion));
+    const bool watercolorWash=config.materialVersion==10;
+    SkRuntimeShaderBuilder builder(watercolorWash?watercolorWashEffect(false):graphite?pencilGraphiteEffect():
+        chalkGrainEdge?chalkGrainEdgeEffect():config.algorithmVersion==6?dryWetEffect(false):crayonCoverageEffect(config.materialVersion));
     if(total<0)total=ink::compactLength(knots);
     builder.uniform("totalDistance")=float(total);builder.uniform("taper")=SkV2{float(config.startTaper),float(config.endTaper)};
-    if(!graphite){
-        builder.uniform("textureScale")=float(config.textureScale);
+    if(!graphite)builder.uniform("textureScale")=float(config.textureScale);
+    if(!graphite&&!watercolorWash){
         if(config.algorithmVersion==6){
             if(!chalkGrainEdge)builder.uniform("family")=float(config.family);
             builder.uniform("density")=float(config.density);
@@ -160,6 +173,8 @@ void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushCon
     for(auto i=begin;i<std::min(end,knots.size());++i){
         if(i==0&&knots.size()>1)continue;
         const auto& a=knots[i?i-1:0];const auto& b=knots[i];
+        const auto length=std::hypot(b.x-a.x,b.y-a.y);
+        if(watercolorWash&&total>0&&length==0)continue;
         const auto ra=ink::compactRadius(config,a.pressure),rb=ink::compactRadius(config,b.pressure);
         const auto radius=std::max(ra,rb);
         const auto bounds=SkRect::MakeLTRB(float(std::min(a.x,b.x)-radius),float(std::min(a.y,b.y)-radius),
@@ -168,8 +183,10 @@ void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushCon
         builder.uniform("radii")=SkV2{float(ra),float(rb)};
         builder.uniform("pressures")=SkV2{float(a.pressure/65535.),float(b.pressure/65535.)};
         builder.uniform("startDistance")=float(distance);
-        builder.uniform("clipCaps")=SkV2{float(i<=1&&distance==0&&!config.startCap),float(i+1==knots.size()&&distance+std::hypot(b.x-a.x,b.y-a.y)>=total-1e-5&&!config.endCap)};
-        distance+=std::hypot(b.x-a.x,b.y-a.y);
+        const bool startCap=(watercolorWash||i<=1)&&distance==0&&!config.startCap;
+        const bool endCap=(watercolorWash||i+1==knots.size())&&distance+length>=total-1e-5&&!config.endCap;
+        builder.uniform("clipCaps")=SkV2{float(startCap),float(endCap)};
+        distance+=length;
         if(!SkRect::Intersects(bounds,clip))continue;
         paint.setShader(builder.makeShader());canvas.drawRect(bounds,paint);
     }
@@ -293,11 +310,14 @@ void compositeCompactCoverageToSkCanvas(SkCanvas& canvas,const SkImage& image,
     local.preTranslate(float(deviceX),float(deviceY));
     const bool dryWet=config.algorithmVersion==6;
     const bool crayon=config.algorithmVersion==5;
-    SkRuntimeShaderBuilder builder(dryWet?dryWetEffect(true):crayon?crayonMaterialEffect():config.algorithmVersion==4?vectorMaterialEffect(image.colorType()==kAlpha_8_SkColorType):config.materialVersion==2?materialV2Effect():materialEffect());
+    const bool watercolorWash=config.materialVersion==10;
+    SkRuntimeShaderBuilder builder(watercolorWash?watercolorWashEffect(true):dryWet?dryWetEffect(true):
+        crayon?crayonMaterialEffect():config.algorithmVersion==4?vectorMaterialEffect(image.colorType()==kAlpha_8_SkColorType):config.materialVersion==2?materialV2Effect():materialEffect());
     builder.child("coverage")=image.makeShader(SkSamplingOptions(SkFilterMode::kLinear),local);
     builder.uniform("paint")=SkV4{float(config.color[0]),float(config.color[1]),float(config.color[2]),float(config.color[3]*config.opacity)};
     if(dryWet){
-        builder.uniform("family")=float(config.family);builder.uniform("textureScale")=float(config.textureScale);
+        if(!watercolorWash)builder.uniform("family")=float(config.family);
+        builder.uniform("textureScale")=float(config.textureScale);
         builder.uniform("wetEdge")=float(config.wetEdge);builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
         SkPaint paint;paint.setShader(builder.makeShader());canvas.drawPaint(paint);return;
     }

@@ -115,6 +115,15 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
                 "${PROJECT_SOURCE_DIR}/runtime/ink/assets/chalk-watercolor-v3/${part}.sksl")
       list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/drywet_${part}_v3_sksl.hpp")
     endforeach()
+    foreach(part coverage material)
+      set(watercolor_wash "${PROJECT_SOURCE_DIR}/runtime/ink/assets/watercolor-wash-v1/${part}.sksl")
+      add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/watercolor_wash_${part}_sksl.hpp"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
+                "${CANVAS_CHALK_GENERATED_DIR}/watercolor_wash_${part}_sksl.hpp" "kWatercolorWash_${part}"
+                "${watercolor_wash}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${watercolor_wash}")
+      list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/watercolor_wash_${part}_sksl.hpp")
+    endforeach()
     set(chalk_grain_edge "${PROJECT_SOURCE_DIR}/runtime/ink/assets/chalk-grain-edge-v1/coverage.sksl")
     add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/chalk_grain_edge_sksl.hpp"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
@@ -603,7 +612,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     add_executable(axiom_ink_v2_material_tests tests/ink_v2_material_test.cpp)
     target_link_libraries(axiom_ink_v2_material_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_include_directories(axiom_ink_v2_material_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}")
-    foreach(material marker chalk crayon water parity presets sampling cache scene-mask visual tuning quality wax directional-wax dry-edge-wax mottled-wax wax-mask drywet drywet-parity drywet-mask chalk-grain-edge pencil-grain chunk-range preview-locality)
+    foreach(material marker chalk crayon water parity presets sampling cache scene-mask visual tuning quality wax directional-wax dry-edge-wax mottled-wax wax-mask drywet drywet-parity drywet-mask watercolor-wash chalk-grain-edge pencil-grain chunk-range preview-locality)
       add_test(NAME InkV2Material-${material} COMMAND axiom_ink_v2_material_tests ${material})
     endforeach()
 endif()

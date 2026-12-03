@@ -205,11 +205,12 @@ and defaults to red (`#E03131`). It renders mottled wax and directional tip
 marks with built-in material 9. Reading these strokes requires a build that
 supports that material. Revisions 1–6 remain available through the same DLL ABI.
 
-Chalk/watercolor package revision 3 also reuse the existing brush control JSON
-transport with pressure/contact, thinning, streamline, easing, pressure model,
-taper and caps. Smoothing is fixed at .5. Resource/evaluator binding is selected
-by the preset, not caller-supplied engine IDs. Historical revisions remain valid.
-No DLL ABI changes; native host/Web results do not qualify Windows rendering.
+Chalk and watercolor use the existing brush control JSON transport for pressure,
+thinning, streamline, easing, pressure model, taper and caps. Watercolor
+`watercolor-lite-v1` revision 4 defaults to light blue (`#73B9EF`) and keeps wash
+width steady as pressure varies pigment concentration. Selecting this preset
+binds built-in material 10. Reading these strokes requires a build that supports
+it. Revision 1–3 strokes retain their original materials.
 
 
 Object clipboard v1 reuses the bounded `clipboard` Session command through the

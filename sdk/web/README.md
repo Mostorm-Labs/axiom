@@ -705,19 +705,23 @@ Parameter changes apply to the next trail.
 
 ### Chalk and watercolor
 
-`selectBrush("chalk-compact-v1", 5)` / `selectBrush("watercolor-lite-v1", 3)`
-reuse config v2 controls and simulated-pressure defaults. Pressure changes width
-and pigment concentration/contact. Chalk exposes density and textureScale.
-Revision 4 adds irregular flanks with faint, seeded dust grains. Revision 5 sets the
-default color to green (`#2F9E44`). Earlier chalk
-revisions retain their appearance. Watercolor exposes wetEdge and textureScale.
-Both support thinning, streamline,
-easing, pressureModel, taper and caps. Smoothing remains fixed at .5 for these
-sweep materials; outline smoothing is a round/marker capability. Revision 1/2
-records replay unchanged; the new immutable evaluator/resource requires a matching
-reader. No expanded dabs or image masks are persisted. Same-stroke max coverage
-applies opacity once; separate strokes use SrcOver. Watercolor is a procedural
-wash without diffusion, canvas color pickup or fluid simulation.
+`selectBrush("chalk-compact-v1", 5)` defaults to green (`#2F9E44`), with
+irregular flanks and faint seeded dust grains. Chalk exposes `density` and
+`textureScale`.
+
+`selectBrush("watercolor-lite-v1", 4)` defaults to light blue (`#73B9EF`),
+size 40 and opacity 0.8. Pressure varies pigment concentration and the default
+`thinning: 0` keeps wash width steady. `wetEdge` adjusts the wet rim and
+`textureScale` adjusts the paper grain and broad pigment variation. When a
+stroke doubles back, local changes in direction add bounded pigment buildup.
+Subdividing a straight pass at constant pressure preserves its coverage.
+
+Both presets use the existing config v2 controls for simulated or device
+pressure, thinning, streamline, easing, pressure model, taper and caps.
+Smoothing is fixed at 0.5. Watercolor revision 4 strokes require a reader
+that supports material 10. Historical revisions replay with their original
+materials. Both store compact knots, seed, and the material binding, with
+one whole-stroke opacity application. Separate strokes compose with SrcOver.
 
 
 Live partial erasing uses transient per-stroke masks and the existing Skia full-scene
