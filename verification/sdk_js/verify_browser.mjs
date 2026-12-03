@@ -10,7 +10,10 @@ let browser,server,socket;let failure;let observation;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
   await fs.mkdir(files);
-  for(const name of ['axiom.mjs','axiom.d.mts','internal','api','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs','package.json','README.md','example.html','demo-boards.mjs','serve.py','licenses'])
+  const consumerFiles = ['axiom.mjs','axiom.d.mts','internal','api','axiom.wasm','axiom.data',
+    'pointer_input.mjs','text_input.mjs','package.json','README.md','example.html','demo-boards.mjs',
+    'demo-diagnostics.mjs','diagnostics','serve.py','licenses'];
+  for(const name of consumerFiles)
     await fs.cp(path.resolve(process.argv[2],name),path.join(files,name),{recursive:true});
   const framesOnly=process.argv[5]==='frames',controllerOnly=process.argv[5]==='controller',workerOnly=process.argv[5]==='cpu-worker';
   await fs.copyFile(new URL(workerOnly?'./cpu_worker.html':controllerOnly?'../sdk_controller/browser.html':framesOnly?'./frame_handoff.html':'./browser.html',import.meta.url),path.join(files,'index.html'));

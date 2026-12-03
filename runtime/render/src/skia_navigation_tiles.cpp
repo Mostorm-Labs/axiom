@@ -671,10 +671,10 @@ NM_INVOCATION(navigationMasks);
             continue;
         }
         const auto& reusable=it->second.valid;
-        const bool fillsHole=std::any_of(reusable.areas.begin(),reusable.areas.begin()+reusable.count,[&](const auto& region){
+        const bool reusableFillsHole=std::any_of(reusable.areas.begin(),reusable.areas.begin()+reusable.count,[&](const auto& region){
             return std::any_of(missing.begin(),missing.end(),[&](const auto& hole){return intersects(region,hole);});
         });
-        if(!fillsHole){++it;continue;}
+        if(!reusableFillsHole){++it;continue;}
         if(!load(it->first,it->second.sources->queried)){if(deferred)break;return ns::result(BackendSubmissionResult::retry("world navigation revalidation failed"));}
         auto& tile=it->second;const auto& fresh=desired.at(it->first);
         if(tile.backgroundOnly){if(!fresh->emptyProof){it=tiles_.erase(it);dirty_=true;partitionInvalidated=true;continue;}tile.sources=fresh;tile.checkedScene=scene;++it;continue;}
