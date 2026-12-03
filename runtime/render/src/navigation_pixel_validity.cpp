@@ -96,6 +96,25 @@ bool addBounds(std::optional<Rect>& result,const semantic::EraseMaskRecord& mask
     result=r;return true;
 }
 std::size_t commands(const semantic::EraseMaskRecord& m){return std::visit([](const auto& g){if constexpr(requires{g.segments;})return g.segments.size();else return g.path.commands.size();},m.geometry);}
+
+bool translatedPose(const semantic::Transform2D& pose, double& maximumTranslation) noexcept {
+    if (pose.a != 1 || pose.d != 1 || pose.b != 0 || pose.c != 0 ||
+        !std::isfinite(float(pose.tx)) || !std::isfinite(float(pose.ty))) return false;
+    maximumTranslation = std::max(maximumTranslation, std::abs(pose.tx) + std::abs(pose.ty));
+    return true;
+}
+
+std::optional<Rect> padTranslatedSweep(Rect worldHull, double translation) noexcept {
+    if (!worldHull.isFiniteAndOrdered()) return {};
+    const double magnitude = std::max({std::abs(double(worldHull.left)), std::abs(double(worldHull.top)),
+                                       std::abs(double(worldHull.right)), std::abs(double(worldHull.bottom))});
+    // Bound float narrowing at the original local coordinates and at the
+    // translation. Local magnitude is at most world magnitude + translation.
+    const double error = 64 * std::numeric_limits<float>::epsilon() * (2 * magnitude + 3 * translation + 1);
+    const Rect bounds{down(worldHull.left-error), down(worldHull.top-error),
+                      up(worldHull.right+error), up(worldHull.bottom+error)};
+    return bounds.isFiniteAndOrdered() ? std::optional{bounds} : std::nullopt;
+}
 }
 std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEntry> entries) noexcept {
     std::optional<Rect> area;
@@ -106,6 +125,27 @@ std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEnt
         remaining -= count;
     }
     return area;
+}
+
+std::optional<Rect> translatedSweepBounds(Rect worldHull, std::span<const ReferenceTraversalEntry> previous,
+                                          std::span<const ReferenceTraversalEntry> current) noexcept {
+    double translation = 0;
+    bool sawMask = false;
+    for (const auto entries : {previous, current}) for (const auto& entry : entries) {
+        const auto& masks = entry.presentationEraseMasks;
+        if (masks.empty()) continue;
+        if (masks.size() != 1 || !std::holds_alternative<semantic::SweptCircleMask>(masks.front().geometry) ||
+            !translatedPose(entry.record.transform, translation)) return {};
+        sawMask = true;
+    }
+    return sawMask ? padTranslatedSweep(worldHull, translation) : std::nullopt;
+}
+
+std::optional<Rect> translatedSweepBounds(Rect worldHull, std::span<const RuntimeSceneRecord> targets) noexcept {
+    double translation = 0;
+    for (const auto& target : targets)
+        if (!translatedPose(target.transform, translation)) return {};
+    return targets.empty() ? std::nullopt : padTranslatedSweep(worldHull, translation);
 }
 
 bool NavigationRegions::add(Rect r){

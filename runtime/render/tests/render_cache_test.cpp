@@ -11,6 +11,7 @@
 #include "../src/compact_raster_internal.hpp"
 #include "../src/compact_contour_skia_path.hpp"
 #include "../src/skia_geometry_internal.hpp"
+#include "../../interaction/src/partial_erase_geometry.hpp"
 #include "include/core/SkPathUtils.h"
 #include "include/utils/SkNoDrawCanvas.h"
 #include "include/core/SkCanvas.h"
@@ -613,7 +614,7 @@ void checkDragPreviewZoomHandoff(DragRelease release) {
     require(chrome > 8, "drag produced no testable selection outline");
 }
 
-void checkInsertedInkNavigationPaperHoles() {
+void checkNavigationPaperHoles(bool translated) {
     for (const bool touchesGutter : {false, true}) {
         RasterSkiaSurfaceProvider target;
         require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "paper hole target");
@@ -622,7 +623,8 @@ void checkInsertedInkNavigationPaperHoles() {
         internal::RetainedNavigationSource retained;
         retained.bounds = {0, 0, 160, 128};
         retained.density = 1;
-        retained.completeWithInk = [](SkCanvas&, internal::SkiaGpuLifetime&) { return true; };
+        retained.translated = translated;
+        if (!translated) retained.completeWithInk = [](SkCanvas&, internal::SkiaGpuLifetime&) { return true; };
         const foundation::WorldRect content = touchesGutter
             ? foundation::WorldRect{148, 36, 159, 68} : foundation::WorldRect{48, 36, 59, 68};
         retained.draw = [&](SkCanvas& canvas, const auto&) {
@@ -819,6 +821,243 @@ void checkAppendedStrokeNavigation(const char* profile = nullptr, bool coveredBy
 
 }
 
+void checkTranslatedEdgeQueries() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "edge strip target");
+    const auto makeStroke = [](std::uint64_t id, double left, double right, double cutX) {
+        semantic::ObjectRecord object;
+        object.id = ObjectId::fromUint64(id);
+        object.kind = semantic::ObjectKind::kVectorStroke;
+        object.kind_version = 3;
+        semantic::CompactStrokeContent content;
+        content.stroke.config = *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+        content.stroke.config.size = 8;
+        content.stroke.seed = id;
+        content.stroke.knots = {{left, 60, 32768}, {right, 60, 32768}};
+        object.content = content;
+        semantic::SweptCircleMask mask;
+        for (unsigned i = 0; i < 200; ++i) {
+            mask.segments.push_back({{{cutX, 40}, 6}, {{cutX, 80}, 6}, {cutX, 52}, {cutX, 68}});
+        }
+        object.erase_masks = {{ObjectId::fromUint64(id + 100), std::move(mask)}};
+        const auto scene = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{1});
+        return ReferenceTraversalEntry{scene.records.front(), true, CompactStrokeReferenceCommand{content}};
+    };
+    const auto inside = makeStroke(85701, 256, 269, 258);
+    const auto exposed = makeStroke(85702, 260, 350, 304);
+    const FrameState basis{ViewId{1}, {{160, 64}, 1, 0, CameraGeneration{1}},
+        {32, 0, 288, 128}, {256, 128, 256, 128, 1, 1}, semantic::SemanticGeneration{857},
+        SceneRevision{857}, SurfaceGeneration{target.generation()}, MetricsGeneration{1},
+        FrameId{857}, {0, 0, 256, 128}};
+    ReferenceDrawList firstDraw{basis};
+    firstDraw.worldToView = {1, 0, 0, 1, -32, 0};
+    firstDraw.viewportClip = basis.viewportClip;
+    firstDraw.entries = {inside, exposed};
+    const FramePlan initial{basis, std::move(firstDraw)};
+    SkiaRenderer renderer;
+    RenderCacheOptions options;
+    options.navigationMaxSteps = 4;
+    options.navigationMicroseconds = 1'000'000;
+    renderer.setRenderCacheOptions(options);
+    require(renderer.renderFrame(target, initial).code == BackendSubmissionCode::kAccepted, "edge strip initial frame");
+
+    unsigned relevantQueries = 0, narrowQueries = 0;
+    const NavigationSourceQuery query = [&](const auto& region, auto& out, auto& diagnostics) {
+        const bool includesInside = region.intersects(inside.record.worldBounds);
+        if (includesInside) out.push_back(inside);
+        if (region.intersects(exposed.record.worldBounds)) {
+            if (relevantQueries++ == 0)
+                require(!includesInside, "translated edge queried already covered masked ink");
+            if (!includesInside) ++narrowQueries;
+            out.push_back(exposed);
+        }
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = initial.frame.sceneGeneration.value();
+        diagnostics.sceneRevision = initial.frame.sceneReadToken.value();
+        if (out.empty()) {
+            const auto& f = initial.frame;
+            diagnostics.sceneEmptyProof = NavigationSceneEmptyProof{region, f.sceneGeneration.value(),
+                f.sceneReadToken.value(), f.viewId.value(), f.surfaceGeneration.value(), f.metricsGeneration.value()};
+        }
+        return true;
+    };
+    unsigned intermediate = 0;
+    for (unsigned move = 1; move <= 20; ++move) {
+        const auto dx = 32 + int(move) * 2;
+        const FrameState frame{basis.viewId, {{128.F + dx, 64.F}, 1, 0, CameraGeneration{1 + move}},
+            {float(dx), 0, float(dx + 256), 128}, basis.metrics, basis.sceneGeneration, basis.sceneReadToken,
+            basis.surfaceGeneration, basis.metricsGeneration, FrameId{857 + move}, basis.viewportClip};
+        ReferenceDrawList draw{frame};
+        draw.worldToView = {1, 0, 0, 1, -double(dx), 0};
+        draw.viewportClip = frame.viewportClip;
+        draw.entries = {inside, exposed};
+        const FramePlan panned{frame, std::move(draw)};
+        const auto result = navigate(renderer, target, {1, -float(dx), 0}, frame, query, false, nullptr,
+                                     NavigationBackgroundQuery{}, &panned);
+        require(result.code == BackendSubmissionCode::kAccepted, result.message.c_str());
+        if (!renderer.navigationWork().presented || dx < 66) continue;
+        require(renderer.navigationWork().coverageComplete, "edge strip presented incomplete coverage");
+        const auto rgba = pixels(target);
+        const auto red = [&](int worldX) { return rgba[(60 * 256 + worldX - dx) * 4]; };
+        require(red(292) < 150 && red(304) > 240 && red(316) < 150,
+                "exposed strip lost the ink or the historic cut");
+        ++intermediate;
+    }
+    require(narrowQueries == 1 && intermediate >= 2, "edge strip lost preparation progress across drag inputs");
+}
+
+void checkMovingRegionalPreparation() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "moving region target");
+    semantic::ObjectRecord object;
+    object.id = ObjectId::fromUint64(85901);
+    object.kind = semantic::ObjectKind::kVectorStroke;
+    object.kind_version = 3;
+    semantic::CompactStrokeContent content;
+    content.stroke.config = *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+    content.stroke.config.size = 12;
+    content.stroke.knots = {{448, 60, 32768}, {500, 60, 32768}};
+    object.content = content;
+    semantic::SweptCircleMask mask;
+    for (unsigned n = 0; n < 200; ++n)
+        mask.segments.push_back({{{470, 48}, 6}, {{470, 72}, 6}, {470, 56}, {470, 64}});
+    object.erase_masks = {{ObjectId::fromUint64(85902), std::move(mask)}};
+    const auto scene = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{859});
+    const ReferenceTraversalEntry entry{scene.records.front(), true, CompactStrokeReferenceCommand{content}};
+
+    internal::SkiaNavigationTiles tiles;
+    const auto budget = std::make_shared<resources::ResourceBudgetManager>();
+    internal::RetainedNavigationSource retained;
+    retained.bounds = {-100, 0, 440, 256};
+    retained.density = 1;
+    retained.draw = [](SkCanvas&, const auto&) {};
+    RenderCacheOptions options;
+    options.navigationMaxSteps = 1;
+    options.navigationMicroseconds = 1'000'000;
+    unsigned queries = 0;
+    const NavigationSourceQuery query = [&](const auto& region, auto& entries, auto& diagnostics) {
+        ++queries;
+        if (region.intersects(entry.record.worldBounds)) entries.push_back(entry);
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = 859;
+        diagnostics.sceneRevision = 859;
+        return true;
+    };
+    const auto frame = [&](unsigned tick, float left) {
+        const FrameState state{ViewId{1}, {{left + 256, 128}, .5F, 0, CameraGeneration{tick}},
+            {left, 0, left + 512, 256}, {256, 128, 256, 128, 1, 1}, semantic::SemanticGeneration{859},
+            SceneRevision{859}, SurfaceGeneration{target.generation()}, MetricsGeneration{1},
+            FrameId{tick}, {0, 0, 256, 128}};
+        require(tiles.render(target, {.5F, -left / 2, 0}, state, query, 1, options, budget, false,
+            &retained, nullptr, nullptr, {}, {}, {}, {}, 0xffffffffU, {}, true).code == BackendSubmissionCode::kAccepted,
+            "moving region navigation frame");
+    };
+    const auto presents = target.presentCount();
+    frame(1, -32);
+    require(queries == 1 && tiles.work.initializations == 0 && target.presentCount() == presents,
+        "first slice must admit regional source work without publishing incomplete coverage");
+    frame(2, -8);
+    require(queries == 1 && tiles.work.initializations == 0,
+        "moving viewport restarted a still-useful regional source");
+    options.navigationMaxSteps = 64;
+    for (unsigned tick = 3; tick < 28 && target.presentCount() == presents; ++tick) frame(tick, -8);
+    require(tiles.work.coverageComplete && target.presentCount() == presents + 1,
+        "resumed region did not converge on the moved viewport");
+    const auto rgba = pixels(target);
+    const auto red = [&](unsigned worldX) { return rgba[(30 * 256 + (worldX + 8) / 2) * 4]; };
+    require(red(456) < 150 && red(470) > 240 && red(492) < 150,
+        "converged region lost the existing cut or the newly exposed ink");
+}
+
+void checkForegroundOverRestoredNavigation(bool restoreStartsInSourcePreparation = false) {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "restored prewarm target");
+    std::vector<ReferenceTraversalEntry> oldRegion;
+    if (restoreStartsInSourcePreparation) {
+        semantic::ObjectRecord object;
+        object.id = ObjectId::fromUint64(86000);
+        object.kind = semantic::ObjectKind::kVectorStroke;
+        object.kind_version = 3;
+        semantic::CompactStrokeContent content;
+        content.stroke.config = *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4).package.compactConfig;
+        content.stroke.config.size = 12;
+        content.stroke.knots = {{360, 60, 32768}, {385, 60, 32768}};
+        object.content = content;
+        semantic::SweptCircleMask mask;
+        for (unsigned n = 0; n < 200; ++n)
+            mask.segments.push_back({{{370, 48}, 6}, {{370, 72}, 6}, {370, 56}, {370, 64}});
+        object.erase_masks = {{ObjectId::fromUint64(86200), std::move(mask)}};
+        const auto scene = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{860});
+        oldRegion.push_back({scene.records.front(), true, CompactStrokeReferenceCommand{content}});
+    }
+    const auto shape = [&](unsigned id, float x, float y) {
+        semantic::ObjectRecord object;
+        object.id = ObjectId::fromUint64(id);
+        object.kind = semantic::ObjectKind::kShape;
+        object.kind_version = 1;
+        object.transform.tx = x;
+        object.transform.ty = y;
+        object.content = semantic::ShapeContent{1, 96, 96};
+        object.properties.entries = {{0x100U, semantic::FillStyleValue{semantic::SolidFill{{0, 0, 1, 1}}}}};
+        const auto scene = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{860});
+        return ReferenceTraversalEntry{scene.records.front(), true,
+            ShapeReferenceCommand{std::get<semantic::ShapeContent>(object.content)}};
+    };
+    for (unsigned n = 0; n < 32; ++n) oldRegion.push_back(shape(86001 + n, 370, 30 + 6 * n));
+    const auto entering = shape(86101, 880, 48);
+    unsigned queries = 0;
+    const NavigationSourceQuery query = [&](const auto& region, auto& entries, auto& diagnostics) {
+        ++queries;
+        for (const auto& entry : oldRegion)
+            if (region.intersects(entry.record.worldBounds)) entries.push_back(entry);
+        if (region.intersects(entering.record.worldBounds)) entries.push_back(entering);
+        diagnostics.sceneStamped = true;
+        diagnostics.semanticGeneration = 860;
+        diagnostics.sceneRevision = 860;
+        return true;
+    };
+    internal::SkiaNavigationTiles tiles;
+    const auto budget = std::make_shared<resources::ResourceBudgetManager>();
+    RenderCacheOptions options;
+    options.navigationMaxSteps = 1;
+    options.navigationMicroseconds = 1'000'000;
+    const auto frame = [&](unsigned tick, float zoom, float left, bool prepareOnly) {
+        const FrameState state{ViewId{1}, {{left + 128 / zoom, 64 / zoom}, zoom, 0, CameraGeneration{tick}},
+            {left, 0, left + 256 / zoom, 128 / zoom}, {256, 128, 256, 128, 1, 1}, semantic::SemanticGeneration{860},
+            SceneRevision{860}, SurfaceGeneration{target.generation()}, MetricsGeneration{1},
+            FrameId{tick}, {0, 0, 256, 128}};
+        require(tiles.render(target, {zoom, -left * zoom, 0}, state, query, 1, options, budget, false,
+            nullptr, nullptr, nullptr, {}, {}, {}, {}, 0xffffffffU, {}, true, {}, {}, {}, nullptr,
+            prepareOnly).code == BackendSubmissionCode::kAccepted, "restored prewarm navigation frame");
+    };
+    const auto presents = target.presentCount();
+    frame(1, .95F, 0, true);
+    unsigned foregroundTick = 2;
+    if (restoreStartsInSourcePreparation) {
+        require(queries == 1 && tiles.work.initializations == 0 && tiles.work.pending &&
+                target.presentCount() == presents, "restore did not yield in source preparation");
+        options.navigationMaxSteps = 8;
+        frame(foregroundTick++, .95F, 0, false);
+        options.navigationMaxSteps = 1;
+    }
+    require(queries == 1 && tiles.work.initializations == 1 && tiles.work.pending &&
+            target.presentCount() == presents, "test did not admit overlapping restored prewarm work");
+    constexpr float foregroundLeft = 352;
+    frame(foregroundTick++, .25F, foregroundLeft, false);
+    require(queries > 1, "restored prewarm consumed the visible coarse coverage opportunity");
+    require(tiles.work.suspendedRefinements == 1, "foreground did not preserve the overlapping prewarm job");
+    require(target.presentCount() == presents, "foreground published before coarse coverage was ready");
+    options.navigationMaxSteps = 64;
+    for (unsigned tick = foregroundTick; tick < 28 && target.presentCount() == presents; ++tick)
+        frame(tick, .25F, foregroundLeft, false);
+    require(tiles.work.presented && tiles.work.coverageComplete && target.presentCount() == presents + 1,
+        "visible foreground never converged after preempting restored prewarm");
+    const auto rgba = pixels(target);
+    const auto enteringPixel = (20 * 256 + int((900 - foregroundLeft) * .25F)) * 4;
+    require(rgba[enteringPixel] < 16 && rgba[enteringPixel + 1] < 16 && rgba[enteringPixel + 2] > 240,
+        "foreground coverage omitted the newly visible shape");
+}
+
 void checkMovingPanOverMaskedInk() {
     RasterSkiaSurfaceProvider target;
     require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "dense pan target");
@@ -963,6 +1202,32 @@ void checkPanDuringFrozenErase() {
     require(panOnce(crossing).code == BackendSubmissionCode::kRetry && target.presentCount() == lastCount,
             "pending pan exposed pre-erase pixels beyond the retained frame");
 
+    const auto checkZoom = [&](CanonicalViewportTransform camera, std::uint64_t generation,
+                               const NavigationSourceQuery& sources, bool pending) {
+        const WorldToViewAffine transform{camera.scale, 0, 0, camera.scale,
+                                          camera.translationX, camera.translationY};
+        const auto composition = plan(generation, {ink, emerging}, target.generation(), transform);
+        const auto preview = plan(generation, {live, emerging}, target.generation(), transform);
+        const auto count = target.presentCount();
+        for (unsigned tries = 0; target.presentCount() == count && tries < 8; ++tries) {
+            const auto result = renderer.renderNavigation(target, camera, composition.frame, sources,
+                false, pending ? &bare : nullptr, {}, &composition, false, pending ? &preview : nullptr, identity);
+            require(result.code == BackendSubmissionCode::kAccepted, result.message.c_str());
+        }
+        const auto shown = pixels(target);
+        const auto redAt = [&](int x, int y) {
+            const int px = int(x * camera.scale + camera.translationX);
+            const int py = int(y * camera.scale + camera.translationY);
+            return shown[(py * 256 + px)*4];
+        };
+        require(target.presentCount() > count && renderer.navigationWork().coverageComplete &&
+                redAt(96, 47) > 245 && redAt(120, 49) < 240,
+                "erase zoom must submit both the cut and surviving ink");
+        if (camera.scale < 1) require(redAt(277, 40) < 245, "erase zoom-out omitted exposed ink");
+    };
+    checkZoom({2, -92, -50}, 8, query, true);
+    checkZoom({.8F, -6, 10}, 8, query, true);
+
     const semantic::EraseMaskRecord permanent{ObjectId::fromUint64(86162), mask};
     const semantic::AddEraseMasksOp edit{{{ink.record.objectId, {permanent}}}};
     renderer.noteFrozenEraseCommit(identity, edit, 8, 8, 9, 9);
@@ -979,6 +1244,143 @@ void checkPanDuringFrozenErase() {
     const auto afterCommit = pixels(target);
     require(afterCommit[at-30*4] == cut[at] && afterCommit[(40*256+247)*4] < 250,
             "committed pan lost the erase or entering path");
+    checkZoom({2, -88, -48}, 9, published, false);
+    checkZoom({.8F, -10, 10}, 9, published, false);
+}
+
+void checkLargeFrozenEraseNavigation() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "large erase target");
+    SkiaRenderer renderer;
+    RenderCacheOptions options;
+    options.navigationMicroseconds = 1000000;
+    renderer.setRenderCacheOptions(options);
+
+    std::vector<foundation::WorldPoint> trace;
+    constexpr unsigned segments = 152;
+    constexpr unsigned strokes = 92;
+    for (unsigned i = 0; i <= segments; ++i)
+        trace.push_back({96, 20 + 60.0F*i/segments});
+
+    std::vector<ReferenceTraversalEntry> canonical, erased;
+    for (unsigned i = 0; i < strokes; ++i) {
+        auto entry = stroke(86170 + i);
+        const auto offset = static_cast<float>(i) / strokes * 6;
+        entry.record.transform.tx = offset;
+        for (auto* rect : {&entry.record.geometryBounds, &entry.record.visualBounds, &entry.record.worldBounds}) {
+            rect->left += offset;
+            rect->right += offset;
+        }
+        canonical.push_back(entry);
+        const auto mask = interaction::partialEraseGeometry(trace, entry.record.transform, 10);
+        require(mask && std::get<semantic::SweptCircleMask>(*mask).segments.size() == segments,
+                "large erase requires the full repeated mask");
+        entry.presentationEraseActive = true;
+        entry.presentationEraseMasks.push_back({{}, *mask});
+        erased.push_back(std::move(entry));
+    }
+    const auto original = plan(10, canonical, target.generation());
+    const auto renderUntilAccepted = [&](const auto& submit) {
+        for (unsigned tries = 0; tries < 1024; ++tries) {
+            const auto result = submit();
+            if (result.code == BackendSubmissionCode::kAccepted) return;
+            require(result.code == BackendSubmissionCode::kRetry, result.message.c_str());
+        }
+        require(false, "large erase setup did not render");
+    };
+    renderUntilAccepted([&]{ return renderer.renderFrame(target, original); });
+    const auto before = pixels(target);
+    const auto shown = plan(10, erased, target.generation());
+    EditingOverlay bare(shown.frame);
+    TransientDisplayIdentity identity;
+    identity.owner = std::make_shared<int>(1);
+    identity.contributionCount = 1;
+    identity.contributions[0] = {100, trace.size()};
+    renderUntilAccepted([&]{ return renderer.renderTransientOverlay(target, shown, &bare, identity); });
+    const auto cut = pixels(target);
+    const auto red = [](const auto& rgba, int x) { return rgba[(47 * 256 + x) * 4]; };
+    require(red(cut, 96) > 245 && red(before, 96) < 80 && red(cut, 120) < 80,
+            "large erase setup must remove ink only inside cut");
+
+    const auto backgroundOnly = [&](const auto& region) {
+        return std::none_of(canonical.begin(), canonical.end(), [&](const auto& source) {
+            return source.record.worldBounds.intersects(region);
+        });
+    };
+    const NavigationSourceQuery query = [&](const auto& region, auto& entries, auto& stamps) {
+        for (const auto& source : canonical)
+            if (source.record.worldBounds.intersects(region)) entries.push_back(source);
+        stamps.sceneStamped = true;
+        stamps.semanticGeneration = stamps.sceneRevision = 10;
+        return true;
+    };
+    const foundation::WorldRect worldHull{86, 10, 106, 90};
+    for (const int delta : {8, 16, 24}) {
+        const WorldToViewAffine transform{1, 0, 0, 1, -double(delta), 0};
+        const auto pan = plan(10, canonical, target.generation(), transform);
+        const auto preview = plan(10, erased, target.generation(), transform);
+        const auto count = target.presentCount();
+        const auto result = renderer.renderNavigation(target, {1, -float(delta), 0}, pan.frame, query,
+            false, &bare, backgroundOnly, &pan, false, &preview, identity, &worldHull);
+        require(result.code == BackendSubmissionCode::kAccepted, result.message.c_str());
+        const auto current = pixels(target);
+        require(target.presentCount() == count + 1 && renderer.navigationWork().coverageComplete &&
+                red(current, 96 - delta) == red(cut, 96) && red(current, 120 - delta) == red(cut, 120),
+                "large frozen erase must move the surviving ink and cut in the same frame");
+    }
+
+    const WorldToViewAffine transform{1, 0, 0, 1, -30, 0};
+    const auto pan = plan(10, canonical, target.generation(), transform);
+    const auto lastCount = target.presentCount();
+    const auto rejects = [&](const auto& current, const auto& preview, const auto& stamp) {
+        const auto result = renderer.renderNavigation(target, {1, -30, 0}, current.frame, query,
+            false, &bare, backgroundOnly, &current, false, &preview, stamp, &worldHull);
+        return result.code == BackendSubmissionCode::kRetry && target.presentCount() == lastCount;
+    };
+    const auto preview = plan(10, erased, target.generation(), transform);
+    auto oldSuffix = identity;
+    --oldSuffix.contributions[0].samples;
+    require(rejects(pan, preview, oldSuffix), "cached erase range did not reject a different suffix");
+
+    auto mutated = erased;
+    auto& changed = std::get<semantic::SweptCircleMask>(mutated.front().presentationEraseMasks[0].geometry);
+    changed.segments.back().p1.position.x += 8;
+    const auto differentMask = plan(10, std::move(mutated), target.generation(), transform);
+    require(rejects(pan, differentMask, identity), "cached erase range did not reject a different mask");
+
+    auto reordered = erased;
+    std::swap(reordered[0], reordered[1]);
+    const auto differentOrder = plan(10, std::move(reordered), target.generation(), transform);
+    require(rejects(pan, differentOrder, identity), "cached erase range did not reject changed source order");
+
+    const auto nextScene = plan(11, canonical, target.generation(), transform);
+    const auto nextPreview = plan(11, erased, target.generation(), transform);
+    require(rejects(nextScene, nextPreview, identity), "cached erase range did not reject a different scene");
+
+    semantic::AddEraseMasksOp edit;
+    std::vector<RuntimeSceneRecord> targets;
+    for (unsigned i = 0; i < strokes; ++i) {
+        auto mask = erased[i].presentationEraseMasks.front();
+        mask.id = ObjectId::fromUint64(87000 + i);
+        edit.items.push_back({canonical[i].record.objectId, {mask}});
+        targets.push_back(canonical[i].record);
+        canonical[i].record.eraseMasks.push_back(std::move(mask));
+    }
+    std::sort(edit.items.begin(), edit.items.end(), [](const auto& a, const auto& b) {
+        return a.object_id < b.object_id;
+    });
+    renderer.noteFrozenEraseCommit(identity, edit, 10, 10, 11, 11, &worldHull, targets);
+    const auto committed = plan(11, canonical, target.generation(), {2, 0, 0, 2, -84, -47});
+    // A query cannot supply new pixels here. This zoom is contained by
+    // the old frame and must use coverage qualified at the commit.
+    const NavigationSourceQuery unavailable = [](const auto&, auto&, auto&) { return false; };
+    const auto result = renderer.renderNavigation(target, {2, -84, -47}, committed.frame, unavailable,
+        false, nullptr, {}, &committed);
+    require(result.code == BackendSubmissionCode::kAccepted && target.presentCount() == lastCount + 1,
+            "dense commit discarded already painted erase coverage");
+    const auto afterCommit = pixels(target);
+    require(red(afterCommit, 108) > 245 && red(afterCommit, 156) < 80,
+            "dense commit zoom restored erased ink or lost surviving ink");
 }
 
 void checkIdleQueryDoesNotBlockFrontier() {
@@ -3083,16 +3485,37 @@ int main(int argc,char** argv) {
             for (const char* profile : {"round-handdrawn", "chalk-compact-v1", "crayon-wax-v1"})
                 checkAppendedStrokeNavigation(profile);
             checkAppendedStrokeNavigation("round-handdrawn", true);
-            checkInsertedInkNavigationPaperHoles();
+            checkNavigationPaperHoles(false);
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {
             checkAppendedStrokeNavigation();
             return finishNative(0);
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--translated-edge-queries") {
+            checkNavigationPaperHoles(true);
+            checkTranslatedEdgeQueries();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--moving-regional-preparation") {
+            checkMovingRegionalPreparation();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--foreground-over-restored-navigation") {
+            checkForegroundOverRestoredNavigation();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--foreground-over-restored-source") {
+            checkForegroundOverRestoredNavigation(true);
+            return finishNative(0);
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--moving-pan-masked-ink") {
             checkMovingPanOverMaskedInk();
             checkPanDuringFrozenErase();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--large-frozen-erase-navigation") {
+            checkLargeFrozenEraseNavigation();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--idle-navigation-query") {

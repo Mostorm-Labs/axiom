@@ -88,7 +88,7 @@ class SkiaRenderCache final {
     enum class InkDraw {kSkipped,kDrawn,kRetry};
     InkDraw drawDamagedInk(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
     bool compositeRetainedRun(SkCanvas&,const FramePlan&,std::size_t& index,bool inkPass=false);
-    void drawHistoricalMasks(SkCanvas&,const ReferenceTraversalEntry&);
+    std::size_t drawHistoricalMasks(SkCanvas&,const ReferenceTraversalEntry&);
     std::shared_ptr<SkiaInkLayers> navigationBodies()const{return inkLayers_;}
     void clear() noexcept;
     // Entering live erasure changes the useful representation. Retire old

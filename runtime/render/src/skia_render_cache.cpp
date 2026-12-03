@@ -24,6 +24,21 @@ namespace canvas::render::internal {
 #else
 #define OI_NOTE(...) ((void)0)
 #endif
+
+// Ganesh does much of the work for historical Clear paths when it flushes.
+// The preparation timer only sees command recording. Yield between complete
+// groups once this much work is queued; a large group can always make progress.
+constexpr std::size_t kHistoricalMaskPathsPerSlice = 512;
+
+static std::size_t historicalMaskPathCount(const ReferenceTraversalEntry& entry) {
+    std::size_t count = 0;
+    for (const auto& mask : entry.record.eraseMasks) {
+        const auto* swept = std::get_if<semantic::SweptCircleMask>(&mask.geometry);
+        count += swept ? swept->segments.size() : 1;
+    }
+    return count;
+}
+
 void SkiaRenderCache::invalidateStaticScene([[maybe_unused]] bool count) noexcept {
     OI_NOTE(if(count && staticScene_) ++objectWork.invalidations);
     staticScene_.reset();
@@ -105,11 +120,10 @@ bool SkiaRenderCache::buildStaticScene(SkCanvas& canvas,const FramePlan& plan,
     OI_NOTE(++objectWork.builds;objectWork.leaseBytes=staticScene_->leaseBytes);
     return true;
 }
-void SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const ReferenceTraversalEntry& entry){
+std::size_t SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const ReferenceTraversalEntry& entry){
     AXIOM_FRAME_TIMING_SCOPE(historyTiming,historical_mask_draw);
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
-    for(const auto& mask:entry.record.eraseMasks)AXIOM_FRAME_TIMING_ADD(history_draw_primitives,
-        std::holds_alternative<semantic::SweptCircleMask>(mask.geometry)?std::get<semantic::SweptCircleMask>(mask.geometry).segments.size():1);
+    AXIOM_FRAME_TIMING_ADD(history_draw_primitives,historicalMaskPathCount(entry));
 #endif
     if(maskHistory&&!entry.record.eraseMasks.empty()){
         [[maybe_unused]]const auto before=maskHistory->work().history;
@@ -120,11 +134,15 @@ void SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const ReferenceTraver
             after.identityHits-before.identityHits,after.valueRecords-before.valueRecords,after.valuePrimitives-before.valuePrimitives,
             after.flattenedPrimitives-before.flattenedPrimitives,after.copiedBytes-before.copiedBytes,
             after.primitiveBuilds-before.primitiveBuilds,after.prefixReuses-before.prefixReuses,after.denied-before.denied);
-        if(plan){for(const auto& primitive:plan->primitives)primitive->draw(canvas);return;}
+        if(plan){
+            for(const auto& primitive:plan->primitives)primitive->draw(canvas);
+            return plan->primitives.size();
+        }
     }
     // Optional preparation denial preserves the original sequential Skia mask
     // evaluator and target. This is not a CPU coverage or whole-frame fallback.
     drawEraseMasksToSkCanvas(canvas,entry);
+    return historicalMaskPathCount(entry);
 }
 bool SkiaRenderCache::canRetainCompact(const SkCanvas& canvas,const ReferenceTraversalEntry& entry) const noexcept {
     // GPU v4 SrcOver material can be retained after an object affine. Keep
@@ -613,11 +631,14 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
     if(tileBytes>options.sharedMaxBytes||frameBytes>(options.sharedMaxBytes-tileBytes)/2)return Preparation::kRejected;
     if(!ensureComposite(canvas,plan))return allocationFailure_;
     const auto yield=[&]{flushPreparation();++work.preparationYields;return Preparation::kPending;};
+    const bool budgetGpuHistory = !direct && canvas.recordingContext();
+    std::size_t historicalPaths = 0;
     std::size_t built=0;
     const bool nonInk=requiresInkIsolation(plan);
     const auto entries=plan.referenceDrawList.entries.size(),total=creation?entries*2+1:entries;
     for(;preparationCursor_<total;++preparationCursor_){
-        if(built>=allowance.limits.maxGroups||allowance.exhausted())return yield();
+        if(built>=allowance.limits.maxGroups||allowance.exhausted()||
+           historicalPaths>=kHistoricalMaskPathsPerSlice)return yield();
         if(creation&&preparationCursor_==entries){
             drawTransientObjectToSkCanvas(*composite_->getCanvas(),plan,*creation,route);++built;++allowance.steps;continue;
         }
@@ -663,7 +684,9 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
             if(!complete&&allowance.exhausted())return yield();
         }while(!complete);
         configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
-        drawHistoricalMasks(*target,entry);drawPresentationEraseMasksToSkCanvas(*target,entry);target->restore();
+        const auto drawnPaths = drawHistoricalMasks(*target,entry);
+        if (budgetGpuHistory) historicalPaths += drawnPaths;
+        drawPresentationEraseMasksToSkCanvas(*target,entry);target->restore();
         if(isolated){
             SkPaint paint;paint.setAlphaf(std::clamp(entry.presentationOpacity,0.0F,1.0F));
             composite_->getCanvas()->drawImage(scratch_->makeImageSnapshot(),0,0,SkSamplingOptions{},&paint);
@@ -800,8 +823,11 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
     if(compositeReady_)return Preparation::kReady;
     if(streamFrame_&&!ensureComposite(canvas,plan))return allocationFailure_;
     ++work.preparationSlices;
+    const bool budgetGpuHistory = canvas.recordingContext() != nullptr;
+    std::size_t historicalPaths = 0;
     std::size_t built=0;
-    const auto exhausted=[&]{return built>=slice.maxGroups||allowance.exhausted();};
+    const auto exhausted=[&]{return built>=slice.maxGroups||allowance.exhausted()||
+        historicalPaths>=kHistoricalMaskPathsPerSlice;};
     const auto yield=[&]{
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
         diagnosticProgress("prepare-yield","allowance-or-layer",int(Preparation::kPending),&allowance);
@@ -943,7 +969,9 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         // entries clear the ordered composite, preserving existing semantics.
         if(!entry.record.eraseMasks.empty()){
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
-            drawHistoricalMasks(*target,entry);target->restore();
+            const auto drawnPaths = drawHistoricalMasks(*target,entry);
+            if (budgetGpuHistory) historicalPaths += drawnPaths;
+            target->restore();
         }
         const auto crop=admission->second.crop;pending_.reset();
         if(directComposite){++work.rasterizedGroups;++built;continue;}

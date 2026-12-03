@@ -76,7 +76,8 @@ class SkiaRenderer final {
         const NavigationBackgroundQuery& backgroundOnly={},
         const FramePlan* currentComposition=nullptr,
         bool prepareOnly=false, const FramePlan* frozenErasePreview=nullptr,
-        const TransientDisplayIdentity& identity={});
+        const TransientDisplayIdentity& identity={},
+        const foundation::WorldRect* frozenEraseWorldBounds=nullptr);
     [[nodiscard]] NavigationWork navigationWork() const noexcept;
     void cancelNavigationWork() noexcept;
     [[nodiscard]] BackendSubmissionResult renderTransientOverlay(
@@ -87,7 +88,9 @@ class SkiaRenderer final {
     // coverage can advance; a canonical frame still has to be submitted.
     void noteFrozenEraseCommit(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
         std::uint64_t beforeSemantic, std::uint64_t beforeScene,
-        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
+        std::uint64_t afterSemantic, std::uint64_t afterScene,
+        const foundation::WorldRect* frozenWorldHull = nullptr,
+        std::span<const RuntimeSceneRecord> targets = {}) noexcept;
     void noteIndependentInkInsert(foundation::ObjectId id, const foundation::WorldRect& bounds,
         std::uint64_t beforeSemantic, std::uint64_t beforeScene,
         std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;

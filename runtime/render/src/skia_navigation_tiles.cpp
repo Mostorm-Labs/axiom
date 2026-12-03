@@ -46,7 +46,7 @@ bool contains(const foundation::WorldRect& outer, const foundation::WorldRect& i
 
 foundation::WorldRect frontierBounds(const foundation::WorldRect& cell,
                                     std::span<const foundation::WorldRect> missing,
-                                    double density) {
+                                    double density, int leadTexels = 2) {
     std::optional<foundation::WorldRect> bounds;
     for (const auto& hole : missing) {
         if (!intersects(cell, hole)) continue;
@@ -58,14 +58,34 @@ foundation::WorldRect frontierBounds(const foundation::WorldRect& cell,
     if (!bounds) return cell;
     // Leave a small lead for the next input and preserve the fixed cell's
     // sampling phase while the painted footprint grows across opportunities.
-    const auto snap = [density](float value, float origin, bool lower) {
+    const auto snap = [density, leadTexels](float value, float origin, bool lower) {
         const auto texel = (value - origin) * density;
-        return float(origin + (lower ? std::floor(texel) - 2 : std::ceil(texel) + 2) / density);
+        return float(origin + (lower ? std::floor(texel) - leadTexels : std::ceil(texel) + leadTexels) / density);
     };
     return {std::max(cell.left, snap(bounds->left, cell.left, true)),
             std::max(cell.top, snap(bounds->top, cell.top, true)),
             std::min(cell.right, snap(bounds->right, cell.left, false)),
             std::min(cell.bottom, snap(bounds->bottom, cell.top, false))};
+}
+
+foundation::WorldRect translatedExposureBounds(const foundation::WorldRect& cell,
+        std::span<const foundation::WorldRect> missing, const foundation::WorldRect& retained, double density) {
+    NavigationRegions outside;
+    outside.reset(cell);
+    if (!outside.subtract(retained) || outside.count != 1) return cell;
+    // An interior gap requires replacement pixels as well. At corners use the
+    // existing full cell so a directional change cannot change the admitted
+    // paint and restart unfinished erase-history preparation.
+    for (const auto& hole : missing) {
+        if (!intersects(cell, hole)) continue;
+        const foundation::WorldRect gap{std::max(cell.left, hole.left), std::max(cell.top, hole.top),
+                                        std::min(cell.right, hole.right), std::min(cell.bottom, hole.bottom)};
+        if (!contains(outside.areas[0], gap)) return cell;
+    }
+    // Lead to the far edge of the cell, but anchor at the retained viewport
+    // rather than the moving camera. The renderer can finish the same strip
+    // across pointer updates without admitting ink already covered by the plane.
+    return frontierBounds(cell, std::span(outside.areas.data(), outside.count), density, 0);
 }
 bool supported(const ReferenceTraversalEntry& e){
     const auto& t=e.record.transform;
@@ -136,26 +156,15 @@ void drawNavigationEntry(SkCanvas& canvas,const ReferenceTraversalEntry& entry,
     canvas.restore();
 }
 }
-void SkiaNavigationTiles::retainTilesOutsideErase(std::uint64_t beforeScene, std::uint64_t afterScene,
-                                                 const foundation::WorldRect& bounds) noexcept {
-    for (auto& [key, tile] : tiles_) {
-        if (tile.backgroundOnly || tile.checkedScene != beforeScene) continue;
-        const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
-        if (damage && std::none_of(tile.valid.areas.begin(), tile.valid.areas.begin()+tile.valid.count,
-                                  [&](const auto& area){ return area.intersects(*damage); }))
-            tile.checkedScene = afterScene;
-    }
-}
-
-void SkiaNavigationTiles::retainTilesOutsideInk(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
-                                               std::uint64_t afterScene, const foundation::WorldRect& bounds) noexcept {
+void SkiaNavigationTiles::retainTilesOutsideEdit(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterScene, const foundation::WorldRect& bounds, bool maskOnly) noexcept {
     if (!last_ || last_->sceneGeneration.value() != beforeSemantic || scene_ != beforeScene) return;
     for (auto& [key, tile] : tiles_) {
         if (tile.checkedScene != beforeScene || !tile.sources->stamped) continue;
         const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
-        if (!damage) continue;
         auto valid = tile.valid;
-        if (valid.subtract(*damage) && valid.count) {
+        const bool stillEmpty = maskOnly && tile.backgroundOnly;
+        if ((stillEmpty || (damage && valid.subtract(*damage))) && valid.count) {
             tile.valid = valid;
             tile.checkedScene = afterScene;
             if (tile.backgroundOnly) tile.confirmedEmptyGeneration = beforeSemantic + 1;
@@ -168,7 +177,9 @@ void SkiaNavigationTiles::cancelJob(std::unique_ptr<Job>& job){
     if(job){(void)scheduler_.cancel(job->id,1);++work.cancelledJobs;work.discardedKnotSteps+=job->steps;}
     job.reset();
 }
-void SkiaNavigationTiles::cancel(){cancelJob(job_);cancelJob(refinement_);}
+void SkiaNavigationTiles::cancel(){
+    cancelJob(job_);cancelJob(refinement_);pendingFrontier_.reset();
+}
 bool SkiaNavigationTiles::usefulFallback(TileKey key,const Tile& tile,
     const foundation::WorldRect& focus,int level,std::uint64_t scene)const{
     const auto span=std::ldexp(256.,-key.scale);
@@ -534,15 +545,24 @@ NM_INVOCATION(navigationMasks);
     // A newly exposed frontier owns priority over disposable refinement.
     // Preserve coarse jobs across camera movement inside their world region;
     // GPU batches keep their existing bounded completion/backpressure policy.
-    const auto fillsMissing=[&](const Job& job){return visibleProgress(job)&&
-        std::any_of(missing.begin(),missing.end(),[&](const auto& area){return intersects(job.demand,area);});};
+    const auto fillsHole = [&](const foundation::WorldRect& paint) {
+        return std::any_of(missing.begin(), missing.end(), [&](const auto& hole) { return intersects(paint, hole); });
+    };
+    const auto fillsMissing = [&](const Job& job) {
+        return visibleProgress(job) && std::any_of(job.paint.areas.begin(),
+            job.paint.areas.begin() + job.paint.count, fillsHole);
+    };
+    const auto waitsForForeground = [&](const Job& job) {
+        return !prepareOnly && !work.coverageComplete && job.restoredPrewarm && job.foregroundLevel != level;
+    };
     if(!work.coverageComplete&&job_&&
-       ((retained&&retained->draw)?(!job_->key.region||!fillsMissing(*job_)):(!job_->coveragePriority))){
+       (waitsForForeground(*job_) ||
+        ((retained&&retained->draw)?(!job_->key.region||!fillsMissing(*job_)):(!job_->coveragePriority)))){
         // A full legacy quality cell is not a fixed exposure completion unit,
         // even when its AABB overlaps a new hole. Keep its cursor suspended
         // while complete regional frontiers can actually unlock presentation.
         if(!refinement_){refinement_=std::move(job_);++work.suspendedRefinements;}
-        else if(refinement_->key.region&&fillsMissing(*refinement_)){
+        else if(!waitsForForeground(*refinement_)&&refinement_->key.region&&fillsMissing(*refinement_)){
             std::swap(job_,refinement_);++work.resumedRefinements;
         }else cancelJob(job_);
     }
@@ -616,6 +636,7 @@ NM_INVOCATION(navigationMasks);
             const auto bytes=sizeof(Sources)+entries.size()*(sizeof(ReferenceTraversalEntry)+sizeof(std::shared_ptr<const PreparedNavigationGeometry>)+sizeof(std::shared_ptr<NavigationMaskPlan>)+128);
             auto token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);if(!token&&validation_){validation_->reclaimFor(budget);token=budget->reserve(resources::ResourceClass::kRecorded,bytes,true);}if(!token){deferred=true;return false;}
             source=std::make_shared<Sources>();source->scene=scene;source->entries=std::move(entries);source->lease=resources::ResourceLease(budget,*token);source->admittedBytes=bytes;source->stamped=diagnostics.sceneStamped;source->queried=region;
+            source->restoredPrewarm = prepareOnly;
             if(opaqueBackground&&diagnostics.sceneStamped&&diagnostics.sceneEmptyProof){const auto&p=*diagnostics.sceneEmptyProof;if(p.region==region&&p.semanticGeneration==frame.sceneGeneration.value()&&p.sceneRevision==frame.sceneReadToken.value()&&p.view==frame.viewId.value()&&p.surface==frame.surfaceGeneration.value()&&p.metrics==frame.metricsGeneration.value()&&source->entries.empty())source->emptyProof=p;}
             source->masks.resize(source->entries.size());source->geometry.reserve(source->entries.size());
             if(sources_.size()>=maximumTiles){auto it=std::find_if(sources_.begin(),sources_.end(),[](const auto& item){return item.second.use_count()==1;});if(it==sources_.end()){deferred=true;return false;}sources_.erase(it);}
@@ -673,10 +694,9 @@ NM_INVOCATION(navigationMasks);
             tile.valid=validity;tile.sources=fresh;tile.checkedScene=scene;++it;}
     }
     if(partitionInvalidated){patches.clear();work.coverageComplete=coverage(visible,scene,patches,retained,&missing);}
-    // A shrinking view may already have tiles for the newly exposed ink,
-    // leaving only thin strips of paper between those tiles and the retained
-    // frame. Prove just those strips for this camera before preparing cells.
-    if (!prepareOnly && demandChanged && retainedValue.completeWithInk && opaqueBackground &&
+    // The tiles and retained frame can leave only thin strips of paper where
+    // the view has moved. Prove those strips before preparing more cells.
+    if (!prepareOnly && demandChanged && (retainedValue.completeWithInk || retainedValue.translated) && opaqueBackground &&
         backgroundOnly && !work.coverageComplete && !patches.empty() && !missing.empty() &&
         queries < queryLimit && missing.size() <= queryLimit - queries) {
         const double density = camera.scale * std::min(
@@ -820,7 +840,8 @@ NM_INVOCATION(navigationMasks);
     // A due quality checkpoint can run alongside mandatory frontier under
     // the same origin/limits. Preserve the single suspended world job.
     bool usefulQualityThisCall=false;
-    if((work.coverageComplete||!retained||!retained->draw)&&bestQualityAge>=11&&refinement_&&(!job_||!fillsMissing(*job_))){
+    if((work.coverageComplete||!retained||!retained->draw)&&bestQualityAge>=11&&refinement_&&
+       !waitsForForeground(*refinement_)&&(!job_||!fillsMissing(*job_))){
         std::swap(job_,refinement_);if(!job_)job_=std::move(refinement_);++work.resumedRefinements;
     }
     std::optional<ns::Scope> nsPreparation;NS_IF(nsPreparation.emplace(ns::Preparation));
@@ -833,6 +854,24 @@ NM_INVOCATION(navigationMasks);
             bestQuality=selectQuality();
             std::optional<TileKey> next;bool prewarm=false;
             if(work.coverageComplete&&bestQualityAge>=11&&!usefulQualityThisCall&&bestQuality&&!ready(*bestQuality))next=bestQuality;
+            bool resumeFrontier = false;
+            if (!prepareOnly && pendingFrontier_) {
+                const auto& pending = *pendingFrontier_;
+                const auto cached = sources_.find(pending.key);
+                const auto tile = tiles_.find(pending.key);
+                // Revalidation can keep more of a previous tile than was
+                // known when this query started. Preserve those valid pixels
+                // and keep compaction within the sampled source bounds.
+                const bool coversRetained = tile == tiles_.end() || tile->second.checkedScene != scene ||
+                    std::all_of(tile->second.valid.areas.begin(),
+                        tile->second.valid.areas.begin() + tile->second.valid.count,
+                        [&](const auto& area) { return contains(pending.queryBounds, area); });
+                if (opaqueBackground && fillsHole(pending.paint) && coversRetained &&
+                    cached != sources_.end() && cached->second->scene == scene && contains(cached->second->queried, pending.sampled)) {
+                    next = pending.key;
+                    resumeFrontier = true;
+                } else pendingFrontier_.reset();
+            }
             if(!next&&!work.coverageComplete){
                 for(const auto parent:parents){
                     if(retained&&retained->draw){for(unsigned n=1;n<=16;++n){auto key=parent;key.region=std::uint8_t(n);
@@ -859,7 +898,7 @@ NM_INVOCATION(navigationMasks);
             }
             NS_IF(auto&c=ns::state.row->selected;c.x=next->x;c.y=next->y;c.scale=next->scale;c.region=next->region;c.targetDensity=std::ldexp(1.,next->scale);c.role=prewarm?8U:(!work.coverageComplete?1U:2U));
             if(initializations>=initializationLimit){NS_GATE(InitCap,queries,initializations,steps,gpuPrimitives);deferred=true;break;}
-            if(next->region&&opaqueBackground&&backgroundOnly){
+            if(!resumeFrontier&&next->region&&opaqueBackground&&backgroundOnly){
                 auto parent=*next;parent.region=0;
                 const auto known=sources_.find(parent);
                 if(known!=sources_.end()&&known->second->scene==scene&&known->second->emptyProof)next=parent;
@@ -882,20 +921,55 @@ NM_INVOCATION(navigationMasks);
                     }
                 }
             }
+            // A restore job can become foreground when the current scheduler
+            // independently selects its key and its actual paint fills a hole.
+            // Otherwise retire it before making another image for the same key.
+            if (refinement_ && refinement_->key == *next) {
+                if (fillsMissing(*refinement_)) {
+                    job_ = std::move(refinement_);
+                    if (!prepareOnly) job_->foregroundLevel = level;
+                    ++work.resumedRefinements;
+                    if (resumeFrontier) pendingFrontier_.reset();
+                    continue;
+                }
+                cancelJob(refinement_);
+            }
             const auto cell=grid_.bounds(*next);
             const auto density=std::ldexp(1.,next->scale);
-            // A moving pan exposes successively wider strips of the same regional cell.
-            // Keep the query and paint bounds stable so subsequent inputs can finish
-            // its source and erase-history preparation and reuse the completed pixels.
-            const bool localizeExposure = opaqueBackground && next->region && !work.coverageComplete &&
-                                          !(retained && retained->translated);
-            const auto paint = localizeExposure ? frontierBounds(cell, missing, density) : cell;
+            auto paint = cell;
+            const bool regionalCoverage = opaqueBackground && next->region && !work.coverageComplete;
+            if (resumeFrontier) {
+                paint = pendingFrontier_->paint;
+            } else if (regionalCoverage) {
+                if (retained && retained->translated) {
+                    paint = translatedExposureBounds(cell, missing, retained->bounds, density);
+                } else paint = frontierBounds(cell, missing, density);
+            }
             auto queryBounds=paint;
             if(const auto old=tiles_.find(*next);old!=tiles_.end()&&old->second.checkedScene==scene){
                 for(std::size_t i=0;i<old->second.valid.count;++i)
                     queryBounds=foundation::unionRects(queryBounds,old->second.valid.areas[i]);
             }
-            if(!load(*next,expanded(queryBounds,gutter/density))){
+            auto sampled = expanded(queryBounds, gutter / density);
+            if (paint != cell && retained && retained->translated) {
+                // Include both raster AA and bilinear sampling at the seam,
+                // allowing for coordinate narrowing in the raster transform.
+                if (const auto padded = maskSamplingDamage(queryBounds, density, cell)) sampled = *padded;
+            }
+            if (resumeFrontier) {
+                queryBounds = pendingFrontier_->queryBounds;
+                sampled = pendingFrontier_->sampled;
+            }
+            const bool loaded = load(*next, sampled);
+            if (!prepareOnly && regionalCoverage) {
+                // Remember only a successfully admitted query. Its exact
+                // gutter and paint stay fixed until raster work takes over.
+                const auto cached = sources_.find(*next);
+                if (cached != sources_.end() && cached->second->scene == scene &&
+                    contains(cached->second->queried, sampled))
+                    pendingFrontier_ = FrontierRegion{*next, paint, queryBounds, sampled};
+            }
+            if(!loaded){
                 if(deferred)break;
                 return ns::result(BackendSubmissionResult::retry("world navigation unsupported sources"));
             }
@@ -905,6 +979,7 @@ NM_INVOCATION(navigationMasks);
                 if(!token){NS_GATE(MetadataDenied);deferred=true;break;}
                 resources::ResourceLease metadata(budget,*token);if(tiles_.size()>=maximumTiles&&!evict(prewarm)){NS_GATE(ProtectedOrResident);deferred=true;break;}
                 ValidRegions region;region.reset(queryBounds);tiles_.insert_or_assign(*next,Tile{desired.at(*next),nullptr,tick_,scene,std::move(metadata),region,true});
+                if (pendingFrontier_ && pendingFrontier_->key == *next) pendingFrontier_.reset();
                 qualityPublished(*next,region);
                 ++initializations;++work.initializations;++steps;
                 NS_IF(++ns::state.row->proofPublishes);
@@ -944,6 +1019,10 @@ NM_INVOCATION(navigationMasks);
             const auto initStart=std::chrono::steady_clock::now();
             const auto setupStart=PC_NAV_NOW();auto setupCost=ns::Exit{[&]{costs[unsigned(Checkpoint::Setup)].observe(std::chrono::duration<double,std::micro>(PC_NAV_NOW()-setupStart).count());}};
             auto job=std::make_unique<Job>();job->pixelBytes=renderBytes;job->key=*next;job->sources=desired.at(*next);job->prewarm=prewarm;
+            // A restored query may have been admitted before the first
+            // foreground frame, even when its raster job is created later.
+            job->restoredPrewarm = prepareOnly || job->sources->restoredPrewarm;
+            if (!prepareOnly) job->foregroundLevel = level;
             job->coveragePriority=!work.coverageComplete;
             job->lease=resources::ResourceLease(budget,*token);
             gpu.touch(true);job->surface=target->makeSurface(acquired.frame.surface->imageInfo().makeWH(renderExtent,renderExtent));
@@ -1114,6 +1193,7 @@ NM_INVOCATION(navigationMasks);
             job->id=++serial_;
             if(!scheduler_.submit({job->id,1,prewarm?scheduling::WorkPriority::kPrefetch:scheduling::WorkPriority::kVisible,0,{},(tileBytes*3+tileMetadataBytes)})||!scheduler_.take())return ns::result(BackendSubmissionResult::retry("world navigation admission failed"));
             job_=std::move(job);NS_IF(++ns::state.row->transitions);++initializations;++work.initializations;
+            if (pendingFrontier_ && pendingFrontier_->key == *next) pendingFrontier_.reset();
             work.initializationNanoseconds+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-initStart).count();
 
             if(expired(checkpoint(job_.get()))){NS_GATE(TimeAfterSetup,queries,initializations,steps,gpuPrimitives);deferred=true;break;}
