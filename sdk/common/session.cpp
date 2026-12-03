@@ -76,8 +76,9 @@ std::optional<CacheProfile> startupCacheProfile(const Json& options) {
     if (diagnostics->empty()) return std::nullopt;
     const auto profile = diagnostics->find("cacheProfile");
     if (diagnostics->size() == 1 && profile != diagnostics->end() && profile->is_string()) {
+        const std::string_view profileName = profile->get_ref<const std::string&>();
         for (const auto& [name, id] : kCacheProfiles)
-            if (*profile == name) return id;
+            if (profileName == name) return id;
     }
     throw std::invalid_argument("Invalid diagnostics.cacheProfile");
 }
