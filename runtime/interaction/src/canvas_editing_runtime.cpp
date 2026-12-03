@@ -5032,10 +5032,21 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   };
   auto& provider = *target;
   const auto presentsBefore = provider.presentCount();
+  const auto eraseIdentity = frozenErasePreview ? eraseDisplayIdentity() : render::TransientDisplayIdentity{};
+  // Only an untransformed preview of one frozen gesture has a shared world
+  // footprint. Object-local masks can move with a competing edit.
+  const foundation::WorldRect* frozenWorldHull = nullptr;
+  if (eraseIdentity.contributionCount == 1 && eraserTraces_.empty() && transformOverrides_.empty() &&
+      !selectionTransformActive() && !appearanceSession_ && !endpointDrag_) {
+    const auto* erase = cpuPending_->head();
+    if (erase && erase->kind == CpuPendingEraseState::Kind::Erase && erase->frozenWorldHull &&
+        erase->activeSerial == eraseIdentity.contributions.front().session)
+      frozenWorldHull = &*erase->frozenWorldHull;
+  }
   const auto result=skiaRenderer_.renderNavigation(provider,
       {camera.scale,camera.translationX,camera.translationY},compositionFrame,query,idlePrewarm,
       selectionOverlay(),backgroundOnly,&composition.value(),prepareRestoredView,
-      frozenErasePreview, frozenErasePreview ? eraseDisplayIdentity() : render::TransientDisplayIdentity{});
+      frozenErasePreview, eraseIdentity, frozenWorldHull);
   if (prepareRestoredView) {
     if (result.code != render::BackendSubmissionCode::kAccepted) {
       restoredNavigationOpportunities_ = 0;

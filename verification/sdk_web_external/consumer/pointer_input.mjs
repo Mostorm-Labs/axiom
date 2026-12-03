@@ -1,3 +1,9 @@
+function sameSample(a, b) {
+  return a && a.timeStamp === b.timeStamp && a.clientX === b.clientX &&
+    a.clientY === b.clientY && a.pressure === b.pressure &&
+    a.width === b.width && a.height === b.height && a.shiftKey === b.shiftKey;
+}
+
 // DOM collection only: the caller forwards these facts to its Runtime owner.
 // logicalSize is in Runtime view coordinates; it is not a camera transform.
 export function installPointerInput({canvas, logicalSize, submit, lifecycle = globalThis.window}) {
@@ -13,16 +19,17 @@ export function installPointerInput({canvas, logicalSize, submit, lifecycle = gl
     if (!(rect.width > 0 && rect.height > 0 && width > 0 && height > 0)) return;
     const history = phase === 1 && event.getCoalescedEvents ? event.getCoalescedEvents() : [];
     const samples = [...history];
-    const last = samples.at(-1);
-    if (!last || last.timeStamp !== event.timeStamp || last.clientX !== event.clientX ||
-        last.clientY !== event.clientY || last.pressure !== event.pressure ||
-        last.width !== event.width || last.height !== event.height) samples.push(event);
+    if (!sameSample(samples.at(-1), event)) samples.push(event);
     let timestamp = previous?.timestamp ?? 0;
+    let domTimestamp = previous?.domTimestamp ?? 0, lastSample = previous?.sample;
     for (let i = 0; i < samples.length; ++i) {
-      const s = samples[i]; let time = Math.max(1, Math.round(s.timeStamp * 1000000));
-      if (phase === 1 && time <= timestamp) continue;
-      if (phase === 0 && time <= timestamp) return;
-      time = Math.max(time, timestamp + 1);
+      const s = samples[i], rawTime = Math.max(1, Math.round(s.timeStamp * 1000000));
+      // Different coalesced positions can share a DOM timestamp. Preserve
+      // their order while forwarding strictly increasing Runtime timestamps.
+      if (phase === 1 && (rawTime < domTimestamp ||
+          (rawTime === domTimestamp && sameSample(lastSample, s)))) continue;
+      if (phase === 0 && rawTime <= timestamp) return;
+      const time = Math.max(rawTime, timestamp + 1);
       const fact = {source, pointer: event.pointerId, phase,
         x: (s.clientX - rect.left) * width / rect.width,
         y: (s.clientY - rect.top) * height / rect.height, timestampNs: time,
@@ -38,7 +45,11 @@ export function installPointerInput({canvas, logicalSize, submit, lifecycle = gl
         if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
         return;
       }
-      timestamp = time; active.set(key, {timestamp, fact, born: previous?.born ?? Math.round(event.timeStamp * 1000000)});
+      timestamp = time;
+      domTimestamp = rawTime;
+      lastSample = s;
+      active.set(key, {timestamp, domTimestamp, sample: s, fact,
+        born: previous?.born ?? Math.round(event.timeStamp * 1000000)});
     }
     if (phase === 2 || phase === 3) {
       active.delete(key);

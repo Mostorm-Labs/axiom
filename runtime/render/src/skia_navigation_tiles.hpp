@@ -71,6 +71,7 @@ class SkiaNavigationTiles final {
         SourceRetentions sourceLeases;
         std::size_t admittedBytes=0;
         bool stamped=false;
+        bool restoredPrewarm=false;
         std::optional<NavigationSceneEmptyProof> emptyProof;
         foundation::WorldRect queried{};
     };
@@ -96,6 +97,8 @@ class SkiaNavigationTiles final {
         std::shared_ptr<const PreparedNavigationGeometry> geometry;
         std::uint64_t id=0,steps=0;
         bool prewarm=false;
+        bool restoredPrewarm=false;
+        std::optional<int> foregroundLevel;
         bool coveragePriority=false;
         foundation::WorldRect demand{};
         ValidRegions paint; // Only these fully painted rectangles may become valid.
@@ -110,6 +113,13 @@ class SkiaNavigationTiles final {
     static constexpr std::size_t tileMetadataBytes=sizeof(Tile)+sizeof(Job);
     std::map<TileKey,Tile> tiles_;
     std::map<TileKey,std::shared_ptr<Sources>> sources_;
+    // Source and mask preparation can yield before a raster job exists.
+    // Keep one localized foreground request across those opportunities.
+    struct FrontierRegion {
+        TileKey key;
+        foundation::WorldRect paint, queryBounds, sampled;
+    };
+    std::optional<FrontierRegion> pendingFrontier_;
     std::shared_ptr<PreparedGeometryCache> geometry_;
     std::shared_ptr<SkiaInkLayers> bodyLayers_=std::make_shared<SkiaInkLayers>();
     std::shared_ptr<ReferenceValidationCache> validation_;

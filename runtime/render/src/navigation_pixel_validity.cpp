@@ -108,6 +108,32 @@ std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEnt
     return area;
 }
 
+std::optional<Rect> translatedSweepBounds(Rect worldHull, std::span<const ReferenceTraversalEntry> previous,
+                                          std::span<const ReferenceTraversalEntry> current) noexcept {
+    if (!worldHull.isFiniteAndOrdered()) return {};
+    double translation = 0;
+    bool sawMask = false;
+    for (const auto entries : {previous, current}) for (const auto& entry : entries) {
+        const auto& masks = entry.presentationEraseMasks;
+        if (masks.empty()) continue;
+        const auto& transform = entry.record.transform;
+        if (masks.size() != 1 || !std::holds_alternative<semantic::SweptCircleMask>(masks.front().geometry) ||
+            transform.a != 1 || transform.d != 1 || transform.b != 0 || transform.c != 0 ||
+            !std::isfinite(float(transform.tx)) || !std::isfinite(float(transform.ty))) return {};
+        sawMask = true;
+        translation = std::max(translation, std::abs(transform.tx) + std::abs(transform.ty));
+    }
+    if (!sawMask) return {};
+    const double magnitude = std::max({std::abs(double(worldHull.left)), std::abs(double(worldHull.top)),
+                                       std::abs(double(worldHull.right)), std::abs(double(worldHull.bottom))});
+    // Bound float narrowing at the original local coordinates and at the
+    // translation. Local magnitude is at most world magnitude + translation.
+    const double error = 64 * std::numeric_limits<float>::epsilon() * (2 * magnitude + 3 * translation + 1);
+    const Rect bounds{down(worldHull.left-error), down(worldHull.top-error),
+                      up(worldHull.right+error), up(worldHull.bottom+error)};
+    return bounds.isFiniteAndOrdered() ? std::optional{bounds} : std::nullopt;
+}
+
 bool NavigationRegions::add(Rect r){
     for(std::size_t i=0;i<count;){const auto a=areas[i];
         if(a.left<=r.left&&a.top<=r.top&&a.right>=r.right&&a.bottom>=r.bottom)return true;

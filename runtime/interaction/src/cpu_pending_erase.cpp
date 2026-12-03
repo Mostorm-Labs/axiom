@@ -6,10 +6,32 @@
 #include "canvas/foundation/internal/worker_status_metrics.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 namespace canvas::interaction {
 namespace {
 constexpr std::size_t traceLimit=8193,traceCharge=traceLimit*sizeof(foundation::WorldPoint)+65536U;
 constexpr std::size_t candidateBytes=sizeof(RuntimeSceneRecord)+sizeof(foundation::ObjectId)+sizeof(semantic::EraseMaskAddItem)+256U;
+std::optional<foundation::WorldRect> frozenWorldHull(std::span<const foundation::WorldPoint> trace,
+                                                     double radius) noexcept {
+ if (trace.empty() || !std::isfinite(radius) || radius <= 0) return {};
+ double left=trace.front().x, top=trace.front().y, right=left, bottom=top;
+ for (std::size_t i=1; i<trace.size(); ++i) {
+  const auto segment = partialEraseSimilaritySegment(trace[i-1], trace[i], {}, radius);
+  if (!segment) return {};
+  for (const auto point : {segment->p0.position, segment->p1.position, segment->control1, segment->control2}) {
+   if (!std::isfinite(point.x) || !std::isfinite(point.y)) return {};
+   left=std::min(left,point.x); top=std::min(top,point.y);
+   right=std::max(right,point.x); bottom=std::max(bottom,point.y);
+  }
+ }
+ const auto infinity=std::numeric_limits<float>::infinity();
+ const foundation::WorldRect bounds{std::nextafter(float(left-radius),-infinity),
+                                    std::nextafter(float(top-radius),-infinity),
+                                    std::nextafter(float(right+radius),infinity),
+                                    std::nextafter(float(bottom+radius),infinity)};
+ return bounds.isFiniteAndOrdered() ? std::optional{bounds} : std::nullopt;
+}
+
 bool eligible(const RuntimeSceneRecord& record){
  if(record.kind!=semantic::ObjectKind::kVectorStroke&&record.kind!=semantic::ObjectKind::kDabStroke)return true;
  const auto* compact=std::get_if<semantic::CompactStrokeContent>(&record.content.get());
@@ -144,7 +166,9 @@ bool CanvasEditingRuntime::freezeCpuPendingContact(std::uint64_t session)noexcep
  if(!cpuPending_)return false;
  for(auto& p:cpuPending_->slots)if(p&&p->session==session&&!p->serial){
   const auto it=eraserTraces_.find(session);if(it==eraserTraces_.end()||it->second.empty()||cpuPending_->nextSerial==UINT64_MAX)return false;
-  p->trace=std::move(it->second);p->serial=++cpuPending_->nextSerial;++cpuPending_->revision;cpuPending_->lastAdmitted=p->serial;if(!p->activeJob)p->phase=CpuPendingEraseState::Phase::Frozen;++cpuPending_->admitted;
+  p->trace=std::move(it->second);
+  p->frozenWorldHull = frozenWorldHull(p->trace, p->radius);
+  p->serial=++cpuPending_->nextSerial;++cpuPending_->revision;cpuPending_->lastAdmitted=p->serial;if(!p->activeJob)p->phase=CpuPendingEraseState::Phase::Frozen;++cpuPending_->admitted;
   eraserTraces_.erase(it);eraserPreviewRevisions_.erase(session);transientOverlayDirty_=true;canonicalPresentationDirty_=true;return true;
  }
  return false;

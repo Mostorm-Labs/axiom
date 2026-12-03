@@ -37,6 +37,23 @@ send('pointermove', {...history, clientX: 140, timeStamp: 33, getCoalescedEvents
 assert.equal(facts.at(-2).historical, true);
 assert.equal(facts.at(-1).historical, false);
 assert.equal(facts.at(-1).pointer, 9);
+
+const beforeBatch = facts.length;
+const firstAtSameTime = {...history, clientX: 144, timeStamp: 33};
+const secondAtSameTime = {...firstAtSameTime, clientX: 152};
+const lastAtSameTime = {...firstAtSameTime, clientX: 160};
+send('pointermove', {...lastAtSameTime, getCoalescedEvents: () =>
+  [firstAtSameTime, firstAtSameTime, secondAtSameTime]});
+send('pointermove', lastAtSameTime);
+send('pointermove', {...history, clientX: 148, timeStamp: 32});
+send('pointerup', lastAtSameTime);
+const batch = facts.slice(beforeBatch);
+assert.deepEqual(batch.map(({x, phase, historical}) => [x, phase, historical]), [
+  [67, 1, true], [71, 1, true], [75, 1, false], [75, 2, false],
+], 'distinct coalesced positions at the same DOM timestamp reach Runtime in order');
+assert(batch.every(({timestampNs}, i) => timestampNs > facts[beforeBatch + i - 1].timestampNs));
+assert.equal(target.hasPointerCapture(9), false);
+
 const count = facts.length;
 send('pointerdown', {...base, pointerId: 11, pointerType: 'unrecognized', timeStamp: 40});
 assert.equal(facts.length, count, 'unknown input sources must not become mouse');

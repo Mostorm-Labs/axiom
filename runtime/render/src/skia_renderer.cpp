@@ -285,11 +285,14 @@ struct SkiaRenderer::NavigationCache final {
             std::isfinite(transform.tx)&&std::isfinite(transform.ty);
     }
     std::optional<foundation::WorldRect> frozenEraseArea(const FramePlan& preview,
-            const TransientDisplayIdentity& identity) const {
+            const TransientDisplayIdentity& identity, const foundation::WorldRect* frozenWorldHull) const {
+        if (!presentation.matches(identity)) return {};
         const auto covered = worldBounds();
         const auto& entries = preview.referenceDrawList.entries;
-        const auto bounds = internal::presentationMaskBounds(entries);
-        if (!bounds || !presentation.matches(identity)) return {};
+        auto bounds = frozenWorldHull && identity.contributionCount == 1
+            ? internal::translatedSweepBounds(*frozenWorldHull, feedbackSources, entries) : std::nullopt;
+        if (!bounds) bounds = internal::presentationMaskBounds(entries);
+        if (!bounds) return {};
         const auto& metrics = frame->metrics;
         const double density = transform.a * std::min(static_cast<float>(metrics.physicalWidth) / metrics.logicalWidth,
                                                       static_cast<float>(metrics.physicalHeight) / metrics.logicalHeight);
@@ -1054,7 +1057,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
 BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& provider,
     const CanonicalViewportTransform& camera,const FrameState& current,const NavigationSourceQuery& query,bool allowPrewarm,
     const EditingOverlay* selectionOverlay,const NavigationBackgroundQuery& backgroundOnly,const FramePlan* currentComposition,
-    bool prepareOnly, const FramePlan* frozenErasePreview, const TransientDisplayIdentity& identity){
+    bool prepareOnly, const FramePlan* frozenErasePreview, const TransientDisplayIdentity& identity,
+    const foundation::WorldRect* frozenEraseWorldBounds){
     const auto navigationStarted=PC_NAV_NOW();
     G5_ROUTE(g5NavRoute,g5::Route::nav_unprepared);
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,current.viewId.value(),current.sceneGeneration.value(),current.sceneReadToken.value(),current.surfaceGeneration.value(),current.metricsGeneration.value(),resourceEpoch_,g5::bits(camera.scale),g5::bits(camera.translationX),g5::bits(camera.translationY));
@@ -1086,7 +1090,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             frozenErasePreview->frame.surfaceGeneration != current.surfaceGeneration || frozenErasePreview->frame.metrics != current.metrics ||
             frozenErasePreview->referenceDrawList.worldToView != currentComposition->referenceDrawList.worldToView)
             return BackendSubmissionResult::retry("frozen erase navigation basis changed");
-        eraseArea = feedback->frozenEraseArea(*frozenErasePreview, identity);
+        eraseArea = feedback->frozenEraseArea(*frozenErasePreview, identity, frozenEraseWorldBounds);
         if (!eraseArea) return BackendSubmissionResult::retry("frozen erase pixels unproven");
     }
     if(!frozenErasePreview&&!prepareOnly&&currentComposition&&pendingNavigation_&&(!selectionOverlay||feedbackBare(selectionOverlay))){

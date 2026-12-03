@@ -76,7 +76,8 @@ class SkiaRenderer final {
         const NavigationBackgroundQuery& backgroundOnly={},
         const FramePlan* currentComposition=nullptr,
         bool prepareOnly=false, const FramePlan* frozenErasePreview=nullptr,
-        const TransientDisplayIdentity& identity={});
+        const TransientDisplayIdentity& identity={},
+        const foundation::WorldRect* frozenEraseWorldBounds=nullptr);
     [[nodiscard]] NavigationWork navigationWork() const noexcept;
     void cancelNavigationWork() noexcept;
     [[nodiscard]] BackendSubmissionResult renderTransientOverlay(

@@ -16,6 +16,11 @@ struct NavigationRegions final {
 };
 // Conservative affine hull of current transient masks, capped to bound a frame opportunity.
 std::optional<foundation::WorldRect> presentationMaskBounds(std::span<const ReferenceTraversalEntry>) noexcept;
+// The input hull covers the controls and radius of one world-space gesture
+// before conversion into translated stroke-local masks.
+std::optional<foundation::WorldRect> translatedSweepBounds(
+    foundation::WorldRect worldHull, std::span<const ReferenceTraversalEntry> previous,
+    std::span<const ReferenceTraversalEntry> current) noexcept;
 struct MaskPixelDifference final {
     bool compatible=false;
     std::optional<foundation::WorldRect> damage;
