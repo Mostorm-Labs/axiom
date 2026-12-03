@@ -140,6 +140,7 @@ The shared Runtime owns the amber EGL preview and the committed stroke.
 Use an external React Native 0.83.10 iOS consumer with a UIKit scene and matching
 staged common and iOS packages. Use the shared Demo entry in the consumer's `App.tsx`.
 Add `demo/ios/AxiomDemoFiles.mm` to the application target's Compile Sources.
+Link the iOS system library `libz.tbd` for the Demo's gzip diagnostic files.
 This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
 sheet for exported images. Its import picker accepts files up to 32 MB.
 

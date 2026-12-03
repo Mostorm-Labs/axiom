@@ -66,6 +66,8 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/rel
 if(AXIOM_BUILD_WEB_DIAGNOSTIC_DEMO)
   set(_diagnostic_source "${PROJECT_SOURCE_DIR}/verification/sdk_web_diagnostic")
   set(_diagnostic_output "${CMAKE_CURRENT_BINARY_DIR}/diagnostics")
+  axiom_package_host_text_font(axiom_js_runtime)
+  configure_file("${AXIOM_HOST_FONT_ROOT}/resource.json" "${_diagnostic_output}/noto-font.json" COPYONLY)
   file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/package.json")
   foreach(file board-file.mjs cache-profile.mjs demo-runtime.mjs panel.mjs)
     configure_file("${_diagnostic_source}/${file}" "${_diagnostic_output}/${file}" COPYONLY)

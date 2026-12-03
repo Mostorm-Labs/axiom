@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
+import {gzipSync, gunzipSync} from 'node:zlib';
 import {captureBoardFile, readBoardFile, restoreBoardResources} from './board-file.mjs';
 import * as boardFiles from './board-file.mjs';
 
@@ -33,7 +35,7 @@ function runtime() {
 test('round-trip preserves lossless identity, camera, Snapshot and binary resource bytes', async () => {
   const file = await captureBoardFile(runtime());
   const board = await readBoardFile(file);
-  assert.equal(board.header.version, 1);
+  assert.equal(board.header.version, 2);
   assert.equal(board.header.documentId, documentId);
   assert.equal(board.header.generation, '9007199254740993');
   assert.deepEqual(board.header.camera, {scale: 1.5, x: -5, y: 80});
@@ -110,4 +112,107 @@ test('rejects pending edits or a checkpoint that raced with another generation',
   const stale = runtime();
   stale.captureSnapshot = async () => ({generation: '2', checkpointDigest, bytes: snapshotBytes});
   await assert.rejects(captureBoardFile(stale), {code: 'DEBUG_BOARD_BUSY'});
+});
+
+const bundledBytes = Uint8Array.from({length: 8192}, (_, i) => i % 251);
+const bundleSha = 'sha256:' + createHash('sha256').update(bundledBytes).digest('hex');
+const fontIds = ['01000000000000000000000000000000', '02000000000000000000000000000000'];
+const customId = '03000000000000000000000000000000';
+const customBytes = Uint8Array.of(7, 120, 90);
+const customSha = 'sha256:' + createHash('sha256').update(customBytes).digest('hex');
+const longSnapshot = new Uint8Array(4096).fill(37);
+const makeFont = (resourceId, sha256, bytes) => ({
+  resourceId, byteLength: String(bytes.byteLength), sha256, kind: 2, token: {resourceId},
+});
+const fonts = new Map([[bundleSha, {byteLength: bundledBytes.byteLength, read: async () => bundledBytes}]]);
+
+function fontRuntime() {
+  const owner = runtime();
+  const entries = [...fontIds.map(id => makeFont(id, bundleSha, bundledBytes)),
+    makeFont(customId, customSha, customBytes)];
+  owner.captureSnapshot = async ({generation}) => ({generation, checkpointDigest, bytes: longSnapshot});
+  owner.resources.list = () => ({revision: '11', binding: '1', entries});
+  owner.resources.receipt = id => ({
+    state: 3, byteLength: Number(entries.find(entry => entry.resourceId === id).byteLength),
+  });
+  owner.resources.readBytes = token => {
+    assert.equal(token.resourceId, customId, 'bundled font bytes must stay out of capture');
+    return customBytes;
+  };
+  return owner;
+}
+
+function container(header, ...parts) {
+  const metadata = Buffer.from(JSON.stringify(header));
+  const prefix = Buffer.alloc(12);
+  prefix.write('AXIOMDBG');
+  prefix.writeUInt32LE(metadata.length, 8);
+  return new Blob([prefix, metadata, ...parts]);
+}
+
+test('only embeds external fonts, and restores both IDs of the same bundled font', async () => {
+  const owner = fontRuntime();
+  const file = await captureBoardFile(owner, 'high', {fonts});
+  const board = await readBoardFile(file);
+  assert.equal(board.header.snapshotEncoding, 'gzip');
+  assert.deepEqual(new Uint8Array(await board.snapshot.arrayBuffer()), longSnapshot);
+  assert(file.size < longSnapshot.byteLength, 'no duplicate font payloads and compressed snapshot');
+  for (const id of fontIds) assert.equal(board.resources.get(id).builtinSha256, bundleSha);
+  assert.deepEqual(new Uint8Array(await board.resources.get(customId).arrayBuffer()), customBytes);
+
+  const target = fontRuntime();
+  const published = new Map();
+  target.resources.token = resourceId => ({resourceId, owner: 'restoring'});
+  target.resources.publish = async (token, bytes) => {
+    assert.equal(token.owner, 'restoring');
+    published.set(token.resourceId, bytes);
+  };
+  await assert.rejects(restoreBoardResources(target, board), {code: 'DEBUG_BUILTIN_FONT_UNAVAILABLE'});
+  assert.equal(published.size, 0);
+  await restoreBoardResources(target, board, fonts);
+  assert.deepEqual(published, new Map([...fontIds.map(id => [id, bundledBytes]), [customId, customBytes]]));
+
+  const changed = target.resources.list;
+  target.resources.list = () => {
+    const catalog = changed();
+    return {...catalog, entries: [{...catalog.entries[0], sha256: customSha}, ...catalog.entries.slice(1)]};
+  };
+  await assert.rejects(restoreBoardResources(target, board, fonts), {code: 'DEBUG_RESOURCE_MISMATCH'});
+});
+
+test('imports legacy version 1 including embedded fonts', async () => {
+  const owner = runtime();
+  const modern = await readBoardFile(await captureBoardFile(owner));
+  const legacy = {...modern.header, version: 1, resources: [{
+    id: fontIds[0], byteLength: bundledBytes.byteLength,
+  }]};
+  delete legacy.snapshotEncoding;
+  delete legacy.snapshotStoredBytes;
+  const board = await readBoardFile(container(legacy, snapshotBytes, bundledBytes));
+  assert.equal(board.header.version, 1);
+  assert.deepEqual(new Uint8Array(await board.snapshot.arrayBuffer()), snapshotBytes);
+  assert.deepEqual(new Uint8Array(await board.resources.get(fontIds[0]).arrayBuffer()), bundledBytes);
+});
+
+test('gzip works across the native adapter and Web, rejecting corruption and excess output', async () => {
+  const compression = {
+    gzip: async bytes => gzipSync(bytes),
+    gunzip: async (bytes, size) => gunzipSync(bytes, {maxOutputLength: size}),
+  };
+  const options = {fonts, compression};
+  const bytes = await boardFiles.captureBoardBytes(fontRuntime(), 'high', 2, options);
+  const web = await readBoardFile(new Blob([bytes]));
+  assert.equal(web.header.snapshotEncoding, 'gzip');
+  assert.deepEqual(new Uint8Array(await web.snapshot.arrayBuffer()), longSnapshot);
+  const fromWeb = await captureBoardFile(fontRuntime(), 'high', {fonts});
+  const native = await boardFiles.readBoardBytes(new Uint8Array(await fromWeb.arrayBuffer()), compression);
+  assert.deepEqual(new Uint8Array(await native.snapshot.arrayBuffer()), longSnapshot);
+
+  const header = {...web.header, snapshotBytes: 1, resources: []};
+  const compressed = gzipSync(longSnapshot);
+  header.snapshotStoredBytes = compressed.byteLength;
+  await assert.rejects(readBoardFile(container(header, compressed)), {code: 'INVALID_DEBUG_FILE'});
+  header.snapshotBytes = longSnapshot.byteLength;
+  compressed[compressed.byteLength - 8] ^= 1; // Invalid gzip checksum.
+  await assert.rejects(readBoardFile(container(header, compressed)), {code: 'INVALID_DEBUG_FILE'});
 });

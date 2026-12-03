@@ -4,7 +4,8 @@ The iPad development app adds **菜单 → 诊断**. It saves and opens the same
 `.axiom-debug` files as the [Web Diagnostic Demo](../sdk_web_diagnostic/README.md).
 Import and cache changes prepare a new canvas, validate the snapshot and
 resources, and restore the viewport before replacing the current board. The
-new session starts its own undo history.
+new session starts its own undo history. The private file module reads matching
+bundled fonts from `AxiomAssets.bundle` and handles gzip Snapshot payloads.
 
 Start with the [iPad Demo consumer](../../sdk/react-native/README.md#running-the-ipad-demo)
 and its matching local iOS and common packages. Keep the packages in a

@@ -1,15 +1,55 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTUtils.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <cmath>
+#include <zlib.h>
 
 // Consumer-app file dialogs. Runtime owns image and Snapshot validation.
 static const NSUInteger AxiomMaxImageFile = 32 * 1024 * 1024;
 static const NSUInteger AxiomMaxDiagnosticFile = 256 * 1024 * 1024;
+static const NSUInteger AxiomMaxDiagnosticPart = 128 * 1024 * 1024;
+
+static NSData *AxiomTransformDiagnosticSnapshot(NSData *input, NSUInteger byteLength) {
+  const BOOL decode = byteLength != 0;
+  z_stream stream{};
+  const int initialized = decode
+      ? inflateInit2(&stream, MAX_WBITS + 16)
+      : deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY);
+  if (initialized != Z_OK) return nil;
+
+  // Leave one byte for detecting excess output while still consuming the gzip trailer.
+  const NSUInteger capacity = decode ? byteLength + 1 : deflateBound(&stream, input.length);
+  NSMutableData *output = [NSMutableData dataWithLength:capacity];
+  stream.next_in = const_cast<Bytef *>(static_cast<const Bytef *>(input.bytes));
+  stream.avail_in = static_cast<uInt>(input.length);
+  stream.next_out = static_cast<Bytef *>(output.mutableBytes);
+  stream.avail_out = static_cast<uInt>(output.length);
+  const int status = decode ? inflate(&stream, Z_FINISH) : deflate(&stream, Z_FINISH);
+  const BOOL valid = status == Z_STREAM_END && stream.avail_in == 0 && stream.total_out > 0 &&
+      (!decode || stream.total_out == byteLength);
+  const NSUInteger length = stream.total_out;
+  if (decode) inflateEnd(&stream);
+  else deflateEnd(&stream);
+  if (!valid) return nil;
+  output.length = length;
+  return output;
+}
+
+static NSString *AxiomFontDigest(NSData *data) {
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(data.bytes, static_cast<CC_LONG>(data.length), digest);
+  NSMutableString *sha256 = [NSMutableString stringWithString:@"sha256:"];
+  for (unsigned char byte : digest) [sha256 appendFormat:@"%02x", static_cast<unsigned int>(byte)];
+  return sha256;
+}
+
 @interface AxiomDemoFiles : NSObject <RCTBridgeModule, UIDocumentPickerDelegate>
 @property(nonatomic, copy) RCTPromiseResolveBlock pickResolve;
 @property(nonatomic, copy) RCTPromiseRejectBlock pickReject;
 @property(nonatomic) BOOL pickingDiagnostic;
+@property(nonatomic, copy) NSDictionary<NSString *, NSDictionary *> *diagnosticFonts;
 @end
 
 @implementation AxiomDemoFiles
@@ -46,6 +86,74 @@ RCT_EXPORT_METHOD(pickImage:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRe
 RCT_EXPORT_METHOD(pickDiagnostic:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
   UTType *type = [UTType typeWithFilenameExtension:@"axiom-debug" conformingToType:UTTypeData];
   [self pickFiles:@[type ?: UTTypeData] diagnostic:YES resolve:resolve reject:reject];
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)bundledFonts {
+  if (self.diagnosticFonts) return self.diagnosticFonts;
+  NSBundle *sdk = [NSBundle bundleForClass:NSClassFromString(@"AxiomNative")];
+  NSURL *bundle = [sdk URLForResource:@"AxiomAssets" withExtension:@"bundle"];
+  if (!bundle) return @{};
+  NSMutableSet<NSString *> *paths = [NSMutableSet setWithObject:@"axiom-font.otf"];
+  NSData *catalog = [NSData dataWithContentsOfURL:[bundle URLByAppendingPathComponent:@"fonts/catalog.json"]];
+  NSDictionary *descriptor = catalog ? [NSJSONSerialization JSONObjectWithData:catalog options:0 error:nil] : nil;
+  if ([descriptor isKindOfClass:NSDictionary.class] && [descriptor[@"fonts"] isKindOfClass:NSArray.class]) {
+    for (id entry in descriptor[@"fonts"]) {
+      NSString *file = [entry isKindOfClass:NSDictionary.class] ? entry[@"file"] : nil;
+      if ([file isKindOfClass:NSString.class] && file.length && !file.isAbsolutePath &&
+          ![file.pathComponents containsObject:@".."]) {
+        [paths addObject:[@"fonts/" stringByAppendingString:file]];
+      }
+    }
+  }
+  NSMutableDictionary *fonts = [NSMutableDictionary dictionary];
+  for (NSString *path in paths) {
+    NSURL *url = [bundle URLByAppendingPathComponent:path];
+    NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+    if (data.length && data.length <= AxiomMaxDiagnosticPart)
+      fonts[AxiomFontDigest(data)] = @{@"url": url, @"byteLength": @(data.length)};
+  }
+  self.diagnosticFonts = fonts;
+  return self.diagnosticFonts;
+}
+
+RCT_EXPORT_METHOD(listDiagnosticFonts:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  NSMutableDictionary *sizes = [NSMutableDictionary dictionary];
+  [[self bundledFonts] enumerateKeysAndObjectsUsingBlock:^(NSString *sha256, NSDictionary *entry, BOOL *) {
+    sizes[sha256] = entry[@"byteLength"];
+  }];
+  resolve(sizes);
+}
+
+RCT_EXPORT_METHOD(readDiagnosticFont:(NSString *)sha256
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+  NSDictionary *entry = [self bundledFonts][sha256];
+  NSURL *url = entry[@"url"];
+  NSData *data = url ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil] : nil;
+  if (!data.length || data.length != [entry[@"byteLength"] unsignedLongLongValue]) {
+    reject(@"DIAGNOSTIC_FONT_UNAVAILABLE", @"无法读取匹配的内置字体", nil);
+    return;
+  }
+  resolve([data base64EncodedStringWithOptions:0]);
+}
+
+RCT_EXPORT_METHOD(transformDiagnosticSnapshot:(NSString *)base64
+                  byteLength:(nonnull NSNumber *)byteLength
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+  const double length = byteLength.doubleValue;
+  if (base64.length > ((AxiomMaxDiagnosticPart + 2) / 3) * 4 || !std::isfinite(length) ||
+      length < 0 || length > AxiomMaxDiagnosticPart || std::floor(length) != length) {
+    reject(@"DIAGNOSTIC_SNAPSHOT_REJECTED", @"诊断快照长度无效", nil);
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSData *input = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
+    NSData *output = input.length && input.length <= AxiomMaxDiagnosticPart
+        ? AxiomTransformDiagnosticSnapshot(input, static_cast<NSUInteger>(length)) : nil;
+    if (!output) reject(@"DIAGNOSTIC_SNAPSHOT_REJECTED", @"无法处理诊断快照", nil);
+    else resolve([output base64EncodedStringWithOptions:0]);
+  });
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {

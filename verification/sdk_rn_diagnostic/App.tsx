@@ -4,7 +4,7 @@ import {Modal, PixelRatio, Pressable, SafeAreaView, ScrollView, StyleSheet, Text
 import {createNativeController, type NativeController} from '@mostorm/axiom-react-native';
 import {AxiomDemoBoards, type ReplaceDemoBoard} from '@mostorm/axiom-react-native/demo';
 import {captureBoardBytes, readBoardBytes, readSettledBoard, restoreBoardResources, restoreBoardView,
-  type DiagnosticBoard} from '../sdk_web_diagnostic/board-file.mjs';
+  type DiagnosticBoard, type DiagnosticCompression, type DiagnosticFonts} from '../sdk_web_diagnostic/board-file.mjs';
 
 const profiles = {
   low: {id: 1, label: '低', limits: [32, 96, 8]},
@@ -17,6 +17,9 @@ type Session = {controller: NativeController; profile: Profile};
 interface DiagnosticFiles extends TurboModule {
   pickDiagnostic(): Promise<string | null>;
   shareDiagnostic(base64: string): Promise<void>;
+  listDiagnosticFonts(): Promise<Record<string, number>>;
+  readDiagnosticFont(sha256: string): Promise<string>;
+  transformDiagnosticSnapshot(base64: string, byteLength: number): Promise<string>;
 }
 const files = TurboModuleRegistry.get<DiagnosticFiles>('AxiomDemoFiles');
 const base64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -47,6 +50,28 @@ function encodeFile(bytes: Uint8Array): string {
     chunks.push(chunk);
   }
   return chunks.join('');
+}
+
+const compression: DiagnosticCompression | undefined = files?.transformDiagnosticSnapshot ? {
+  gzip: async bytes => decodeFile(await files.transformDiagnosticSnapshot(encodeFile(bytes), 0)),
+  gunzip: async (bytes, size) => decodeFile(await files.transformDiagnosticSnapshot(encodeFile(bytes), size)),
+} : undefined;
+
+let fonts: Promise<DiagnosticFonts> | undefined;
+function bundledFonts() {
+  if (!files?.listDiagnosticFonts) return undefined;
+  return fonts ??= files.listDiagnosticFonts().then(entries =>
+    new Map(Object.entries(entries).map(([sha256, byteLength]) => [
+      sha256, {byteLength, read: async () => decodeFile(await files.readDiagnosticFont(sha256))},
+    ]))).catch(error => {
+    fonts = undefined;
+    throw error;
+  });
+}
+
+async function capture(session: Session) {
+  return captureBoardBytes(session.controller, session.profile, PixelRatio.get(),
+    {fonts: await bundledFonts(), compression});
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -108,7 +133,7 @@ function Diagnostics({session, onClose, replace}: {
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} style={styles.scroll}>
           <View style={styles.row}>
             <Action label="导出诊断文件" disabled={busy || !files} onPress={() => run('正在读取快照和资源…', async () => {
-              const bytes = await captureBoardBytes(session.controller, session.profile, PixelRatio.get());
+              const bytes = await capture(session);
               await files!.shareDiagnostic(encodeFile(bytes));
               return '诊断文件分享已结束。';
             })} />
@@ -116,7 +141,7 @@ function Diagnostics({session, onClose, replace}: {
               const value = await files!.pickDiagnostic();
               if (value === null) return '已取消导入。';
               setStatus('正在校验诊断文件…');
-              await replace(draft, await readBoardBytes(decodeFile(value)));
+              await replace(draft, await readBoardBytes(decodeFile(value), compression));
               return '画板已恢复，撤销历史重新开始。';
             })} />
           </View>
@@ -126,8 +151,7 @@ function Diagnostics({session, onClose, replace}: {
               selected={key === draft} disabled={busy} onPress={() => setDraft(key)} />)}
             <Action label="应用并重开" disabled={busy || draft === session.profile}
               onPress={() => run('正在用当前画板重开…', async () => {
-                const bytes = await captureBoardBytes(session.controller, session.profile, PixelRatio.get());
-                await replace(draft, await readBoardBytes(bytes));
+                await replace(draft, await readBoardBytes(await capture(session), compression));
                 return '已应用缓存档位，撤销历史重新开始。';
               })} />
           </View>
@@ -158,7 +182,8 @@ export default function App() {
       boardProfiles.set(next.controller, profile);
       return next.controller;
     }, async controller => {
-      await restoreBoardResources(controller, board);
+      const needsFonts = board.header.version === 2 && board.header.resources.some(resource => resource.builtinSha256);
+      await restoreBoardResources(controller, board, needsFonts ? await bundledFonts() : undefined);
       await restoreBoardView(controller, board.header);
     });
     if (next) setDiagnostic({...diagnostic, session: next});

@@ -77,7 +77,7 @@ try {
     const {documentId, camera} = boardFile.header;
     const resources = [];
     for (const [id, payload] of boardFile.resources)
-      resources.push([id, hash(Buffer.from(await payload.arrayBuffer()))]);
+      resources.push([id, payload.builtinSha256?.slice('sha256:'.length) ?? hash(Buffer.from(await payload.arrayBuffer()))]);
     return {
       documentId, camera, resources,
       canonical: hash(Buffer.from(await boardFile.snapshot.arrayBuffer())),
@@ -239,8 +239,10 @@ try {
   await fs.mkdir(output, {recursive: true});
   await fs.writeFile(path.join(output, 'shared.axiom-debug'), boardBytes);
   const original = await contents(boardBytes);
+  const compact = await readBoardFile(new Blob([boardBytes]));
   assert(original.resources.some(([, digest]) => digest === hash(png)), 'embedded source image');
-  assert(original.resources.length > 1, 'snapshot should include installed font resources');
+  assert(original.resources.length > 1, 'snapshot should include installed font resource IDs');
+  assert([...compact.resources.values()].some(resource => resource.builtinSha256), 'built-in fonts are SHA-256 references');
   assert.deepEqual(original.camera, {scale: 1, x: -65, y: 35});
 
   await changeProfile('low', '缓存 32 MiB · 共享上限 96 MiB · 单项 8 MiB');
