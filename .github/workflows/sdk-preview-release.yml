@@ -271,7 +271,7 @@ jobs:
           npm whoami --registry=http://npm.nearhub.cc/
           version=$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync("npm-package/package.json", "utf8")).version)')
           npm pack ./npm-package --ignore-scripts --pack-destination npm-assets
-          npm publish "npm-assets/mostorm-axiom-$version.tgz" --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/ --fetch-retries=0 --fetch-timeout=210000
+          npm publish "./npm-assets/mostorm-axiom-$version.tgz" --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/ --fetch-retries=0 --fetch-timeout=210000
           npm view "@mostorm/axiom@$version" version --json --registry=http://npm.nearhub.cc/
 
   react-native:
