@@ -174,6 +174,24 @@ try {
     assert.equal(await choice.getAttribute('aria-pressed'), 'true');
   }
   await page.keyboard.press('Escape');
+  await page.getByRole('button', {name:'铅笔',exact:true}).click();
+  await waitFor(() => sdk.readBrushConfig().version === 3);
+  const pencil = await page.evaluate(() => sdk.readBrushConfig());
+  assert.equal(pencil.size, 16);
+  assert.equal(pencil.thinning, 1);
+  assert.equal(pencil.minWidthRatio, .1);
+  assert.equal(pencil.maxWidthRatio, 1);
+  await open('parameters-toggle');
+  for (const [label, key, initial, value] of [
+    ['最细比例', 'minWidthRatio', '0.1', '0.2'], ['最粗比例', 'maxWidthRatio', '1', '0.8'],
+  ]) {
+    const input = control('properties').getByRole('spinbutton', {name:`${label}数值`});
+    assert.equal(await input.inputValue(), initial);
+    await input.fill(value);
+    await input.press('Tab');
+    await waitFor(([key, expected]) => sdk.readBrushConfig()[key] === expected, [key, Number(value)]);
+  }
+  await open('properties-close');
   await page.getByRole('button', {name:'激光笔',exact:true}).click();
   await waitFor(() => sdk.readBrushConfig().family === 6);
   const laser = await page.evaluate(() => sdk.readBrushConfig());

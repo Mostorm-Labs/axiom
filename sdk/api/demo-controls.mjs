@@ -7,6 +7,7 @@ export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 5}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
   Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 7}),
+  Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 1}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 4}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 5}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 3}),
@@ -100,6 +101,7 @@ export const DEMO_BRUSH_GLYPHS = Object.freeze({
   round: Object.freeze({color:'#7054E9', width:9}),
   marker: Object.freeze({color:'#E7CB34', width:14}),
   fountain: Object.freeze({color:'#000000', width:8}),
+  pencil: Object.freeze({color:'#555C68', width:6}),
   chalk: Object.freeze({color:'#A3A7BA', width:13}),
   crayon: Object.freeze({color:'#CE7957', width:11}),
   watercolor: Object.freeze({color:'#419ED4', width:9}),
@@ -234,11 +236,13 @@ export const DEMO_QUICK_FILL_MODES = choices([
   ['hachure', '斜线'], ['crosshatch', '交叉线'], ['solid', '实心'],
 ]);
 
-export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, fountain: 1, chalk: 3, crayon: 4, watercolor: 5, laser: 6});
+export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, fountain: 1, pencil: 1, chalk: 3, crayon: 4, watercolor: 5, laser: 6});
 export const DEMO_BRUSH_RANGES = Object.freeze({
   size: Object.freeze(['笔宽', 1, 128, 1]),
   opacity: Object.freeze(['透明度', 0, 1, .05]),
   thinning: Object.freeze(['粗细变化 Thinning', -1, 1, .01]),
+  minWidthRatio: Object.freeze(['最细比例', 0, 1, .01]),
+  maxWidthRatio: Object.freeze(['最粗比例', 0, 1, .01]),
   streamline: Object.freeze(['轨迹稳定 Streamline', 0, 1, .01]),
   smoothing: Object.freeze(['曲线平滑 Smoothing', 0, 1, .01]),
   startTaper: Object.freeze(['起笔收尖（世界单位）', 0, 128, 1]),
@@ -258,6 +262,8 @@ export const DEMO_BRUSH_DESCRIPTIONS = Object.freeze({
   size: '设置笔头的基准宽度，单位是画板单位。',
   opacity: '数值越大，笔迹越实。0 完全透明，1 完全不透明。',
   thinning: '控制压力对宽度的影响。0 关闭压力变宽，负值反转变化方向。',
+  minWidthRatio: '压力变化时允许的最细笔宽，占设定笔宽的比例。0.1 表示 10%。',
+  maxWidthRatio: '压力变化时允许的最粗笔宽，占设定笔宽的比例。1 表示 100%。',
   streamline: '滤掉输入轨迹的抖动。数值越大，走线越稳，急转时笔迹跟随更慢。',
   smoothing: '平滑笔迹轮廓。数值越大，细小的边缘起伏越少。',
   startTaper: '在起笔处逐渐变宽的距离。0 关闭起笔收尖。',
@@ -303,13 +309,15 @@ const brushHints = {
 
 export function resolveDemoBrushControls(config, brushId) {
   const {family, version, pressureSource, thinning} = config ?? {};
-  const vector = family === 1 || family === 2 || ([3, 4, 5].includes(family) && version === 2);
+  const vector = family === 1 || family === 2 || ([3, 4, 5].includes(family) && version >= 2);
   const fountain = family === 1 && brushId === 'fountain';
+  const ranges = brushRangesByFamily[family] ?? [];
   return {
     pressure: !!config && family !== 6,
-    ranges: brushRangesByFamily[family] ?? [],
+    ranges: version === 3 ? [...ranges, 'minWidthRatio', 'maxWidthRatio'] : ranges,
     options: vector ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || (pressureSource === 1 && !fountain)) : [],
-    hint: fountain ? '上行细 · 下行粗' : family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
+    hint: fountain ? '上行细 · 下行粗' : brushId === 'pencil' ? '压力控制粗细 · 可调笔宽上下限'
+      : family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
   };
 }
 

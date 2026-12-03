@@ -1,7 +1,7 @@
 import type {AppearanceAPI, AppearancePatch, Color, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, TextFormat, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
 
 export interface DemoBrush {
-  readonly id: 'round'|'marker'|'fountain'|'chalk'|'crayon'|'watercolor'|'laser';
+  readonly id: 'round'|'marker'|'fountain'|'pencil'|'chalk'|'crayon'|'watercolor'|'laser';
   readonly label: string;
   readonly profileId: string;
   readonly revision: number;
@@ -76,7 +76,7 @@ export const DEMO_QUICK_FILL_MODES: readonly Choice<Exclude<AppearanceValues['fi
 export const DEMO_BRUSH_FAMILIES: Readonly<Record<DemoBrush['id'], InkBrushConfig['family']>>;
 export type DemoBrushRange = 'size' | 'opacity' | 'thinning' | 'streamline' | 'smoothing'
   | 'startTaper' | 'endTaper' | 'markerAngle' | 'markerFlatness' | 'density' | 'textureScale'
-  | 'deposition' | 'wetEdge' | 'laserTailLength' | 'laserFadeMs';
+  | 'deposition' | 'wetEdge' | 'laserTailLength' | 'laserFadeMs' | 'minWidthRatio' | 'maxWidthRatio';
 type DemoBrushOption = Readonly<
   | {key: 'easing'; label: string; choices: readonly Choice<NonNullable<InkBrushConfig['easing']>>[]}
   | {key: 'pressureModel'; label: string; choices: readonly Choice<NonNullable<InkBrushConfig['pressureModel']>>[]}

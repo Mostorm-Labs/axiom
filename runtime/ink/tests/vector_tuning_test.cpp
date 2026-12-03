@@ -41,6 +41,17 @@ int main(){
     c.thinning=-.99;require(ink::compactRadius(c,0)>ink::compactRadius(c,65535),"negative thinning ignored");
     c.thinning=1;c.easing=foundation::InkEasing::kEaseIn;
     require(ink::compactRadius(c,0)==.0016&&ink::compactRadius(c,65535)==16,"easing endpoint response");
+    const auto pencil=ink::BrushPackageCatalog{}.loadDefault("pencil-compact-v1",1);
+    require(bool(pencil),"pencil preset missing");
+    auto pencilConfig=*pencil.package.compactConfig;
+    require(std::abs(ink::compactRadius(pencilConfig,0)-.8)<1e-9&&
+        ink::compactRadius(pencilConfig,65535)==8,"pencil width endpoints must be 10% and 100% of size");
+    pencilConfig.easing=foundation::InkEasing::kEaseIn;
+    require(std::abs(ink::compactRadius(pencilConfig,0)-.8)<1e-9&&ink::compactRadius(pencilConfig,65535)==8&&
+        ink::compactRadius(pencilConfig,32768)<4.4,"easing changes interior, not pencil limits");
+    pencilConfig.thinning=-1;
+    require(ink::compactRadius(pencilConfig,0)==8&&std::abs(ink::compactRadius(pencilConfig,65535)-.8)<1e-9,
+        "negative thinning must reverse the range");
     c=*loaded.package.compactConfig;c.pressureSource=foundation::InkPressureSource::kDevice;
     // At smoothing zero the raw centerline and its effective pressure stay paired.
     auto rawConfig=ink::CompactBrushConfig{};rawConfig.algorithmVersion=3;rawConfig.smoothing=0;rawConfig.streamline=0;

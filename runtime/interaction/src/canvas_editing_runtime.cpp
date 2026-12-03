@@ -3421,9 +3421,12 @@ bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& c
       selectedBrushRevision_ == 1 && config.family == foundation::InkFamily::kMarker && config.algorithmVersion == 4;
   const bool preserveFountainPreset = selectedBrushProfile_ == "fountain-pen-v1" &&
       config.family == foundation::InkFamily::kRound && config.algorithmVersion == 4;
+  const bool preservePencilPreset = selectedBrushProfile_ == "pencil-compact-v1" && config.version == 3 &&
+      config.family == foundation::InkFamily::kRound && config.roundMode == foundation::InkRoundMode::kHanddrawn &&
+      config.algorithmVersion == 4;
   const bool preserveLaserPreset = selectedBrushProfile_ == "laser-transient" &&
       selectedBrushRevision_ == 2 && config.family == foundation::InkFamily::kLaser;
-  if (!preserveRoundPreset && !preserveHighlighterPreset && !preserveFountainPreset && !preserveLaserPreset) {
+  if (!preserveRoundPreset && !preserveHighlighterPreset && !preserveFountainPreset && !preservePencilPreset && !preserveLaserPreset) {
     selectedBrushProfile_=config.family==foundation::InkFamily::kLaser?"laser-transient":
       config.family==foundation::InkFamily::kMarker?"marker-compact-v1":
       config.family==foundation::InkFamily::kChalk?"chalk-compact-v1":

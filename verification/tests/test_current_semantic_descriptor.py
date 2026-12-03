@@ -18,8 +18,14 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
     def assert_historical_enums(self, original, current):
         before={e.name:e for e in original.enums};after={e.name:e for e in current.enums}
         self.assertEqual(set(after)-set(before), {"PatternKind"} if original.name.endswith("/paint.proto") else set())
+        additions = {
+            "PropertyValueKind": (("PROPERTY_VALUE_SKETCH_STYLE_V1",8),("PROPERTY_VALUE_CORNER_STYLE_V1",9)),
+            "ConnectorDecorationValue": (("CONNECTOR_DECORATION_OPEN_ARROW",3),
+                ("CONNECTOR_DECORATION_CIRCLE",4),("CONNECTOR_DECORATION_DIAMOND",5)),
+            "ConnectorRouting": (("CONNECTOR_ROUTING_CURVED",3),),
+        }
         for name, enum in before.items():
-            expected=enum.values+(("PROPERTY_VALUE_SKETCH_STYLE_V1",8),("PROPERTY_VALUE_CORNER_STYLE_V1",9)) if name=="PropertyValueKind" else enum.values
+            expected=enum.values+additions.get(name, ())
             self.assertEqual(after[name].values,expected)
         if "PatternKind" in after:self.assertEqual(after["PatternKind"].values,(("PATTERN_INVALID",0),("PATTERN_DIAGONAL",1),("PATTERN_CROSSHATCH",2)))
 
@@ -31,6 +37,13 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
 
     def test_current_lock_hash_matches_its_artifact(self):
         contract.validate_descriptor_hash(ROOT, "descriptor.current")
+
+    def test_compact_width_limits_use_additive_tags(self):
+        files = descriptor.parse_descriptor((DIRECTORY / "descriptor.current.pb").read_bytes())
+        file = files["auditoryworks/axiom/v1/compact_stroke.proto"]
+        config = next(message for message in file.messages if message.name == "CompactBrushConfig")
+        self.assertEqual({field.number: field.name for field in config.fields if field.number >= 31},
+                         {31: "min_width_ratio", 32: "max_width_ratio"})
 
     def test_existing_message_fields_and_enums_are_preserved(self):
         before = descriptor.parse_descriptor((DIRECTORY / "descriptor.lock.pb").read_bytes())
@@ -81,6 +94,7 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
         })
         self.assertEqual(extra_fields, {
             ("paint.proto", "FillStyleValue"): {3},
+            ("connector.proto", "ConnectorContent"): {4},
             ("property.proto", "PropertyValue"): {8,9},
             ("operation.proto", "OperationPayload"): {16, 17, 18, 19, 20},
             ("object.proto", "ObjectContent"): {12, 13, 14},
@@ -103,6 +117,7 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
         # original field and enum, allowing only the explicitly accepted tags.
         allowed = {("paint.proto", "FillStyleValue"): {3}, ("property.proto", "PropertyValue"): {8,9}, ("operation.proto", "OperationPayload"): {19, 20},
                    ("object.proto", "ObjectContent"): {13,14},
+                   ("connector.proto", "ConnectorContent"): {4},
                    ("snapshot.proto", "DocumentSnapshot"): {11}}
         for filename, original in expected.items():
             current = actual[filename]

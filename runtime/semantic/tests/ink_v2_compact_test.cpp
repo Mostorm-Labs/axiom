@@ -57,6 +57,16 @@ int main() {
     const auto qualityDecoded=SemanticCodec::decodeProtobufOperation(qualityBytes.bytes);
     if(!qualityDecoded.ok()||std::get<CompactStrokeContent>(std::get<AddStrokeOp>(qualityDecoded.operation.payload).object.content)!=
        std::get<CompactStrokeContent>(std::get<AddStrokeOp>(tuned.payload).object.content))throw std::runtime_error("quality evaluator binding changed in codec");
+    auto bounded=tuned;
+    auto& range=std::get<CompactStrokeContent>(std::get<AddStrokeOp>(bounded.payload).object.content).stroke.config;
+    range.version=3;range.minWidthRatio=.1;range.maxWidthRatio=.8;
+    const auto boundedBytes=SemanticCodec::encodeProtobufOperation(bounded);
+    if(!boundedBytes.ok())throw std::runtime_error("bounded brush encode rejected");
+    const auto boundedDecoded=SemanticCodec::decodeProtobufOperation(boundedBytes.bytes);
+    if(!boundedDecoded.ok()||boundedDecoded.operation.payload!=bounded.payload)
+        throw std::runtime_error("width ratios lost in Operation codec");
+    range.version=2;
+    if(SemanticCodec::encodeProtobufOperation(bounded).ok())throw std::runtime_error("width ratios accepted in legacy brush config");
     auto wax=tuned;auto& waxConfig=std::get<CompactStrokeContent>(std::get<AddStrokeOp>(wax.payload).object.content).stroke.config;
     waxConfig.smoothing=.5;waxConfig.family=canvas::foundation::InkFamily::kCrayon;waxConfig.algorithmVersion=5;waxConfig.signalVersion=3;waxConfig.materialVersion=3;
     waxConfig.materialResourceId=canvas::foundation::kInkCrayonV3ResourceId;waxConfig.materialResourceSha256=canvas::foundation::kInkCrayonV3ResourceSha256;

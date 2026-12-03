@@ -45,6 +45,7 @@ struct InkBrushConfig final {
     std::string materialResourceId{ kInkMaterialResourceId };
     std::string materialResourceSha256{ kInkMaterialResourceSha256 };
     std::uint32_t materialSamplingVersion=1;
+    double minWidthRatio=0, maxWidthRatio=1;
     bool operator==(const InkBrushConfig&) const=default;
 };
 inline bool usesContinuousFountainJoin(const InkBrushConfig& c) noexcept {
@@ -70,7 +71,7 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
     const bool legacy=c.version==1 && (c.algorithmVersion==1||c.algorithmVersion==2) && c.signalVersion==1 &&
         c.thinning==.5 && c.streamline==.5 && c.smoothing==.5 && c.easing==InkEasing::kLinear &&
         c.pressureModel==InkPressureModel::kTimedSpeed && c.startTaper==0 && c.endTaper==0 && c.startCap && c.endCap;
-    const bool tuned=c.version==2 && ((c.algorithmVersion==3 && c.signalVersion==2)||(c.algorithmVersion==4 && c.signalVersion==3)||
+    const bool tuned=(c.version==2||c.version==3) && ((c.algorithmVersion==3 && c.signalVersion==2)||(c.algorithmVersion==4 && c.signalVersion==3)||
         usesContinuousFountainJoin(c)||crayon||drywet) &&
         (c.family==InkFamily::kRound||c.family==InkFamily::kMarker||crayon||drywet) &&
         std::isfinite(c.thinning)&&c.thinning>=-1&&c.thinning<=1 && unit(c.streamline)&&unit(c.smoothing) &&
@@ -78,7 +79,10 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
         (c.pressureModel==InkPressureModel::kTimedSpeed||c.pressureModel==InkPressureModel::kDistance) &&
         std::isfinite(c.startTaper)&&c.startTaper>=0&&c.startTaper<=4096 &&
         std::isfinite(c.endTaper)&&c.endTaper>=0&&c.endTaper<=4096;
-    return (legacy||tuned) && (material||materialV2||crayon||drywet) &&
+    const bool widthRatios=c.version==3
+        ? unit(c.minWidthRatio)&&unit(c.maxWidthRatio)&&c.maxWidthRatio>0&&c.minWidthRatio<=c.maxWidthRatio
+        : c.minWidthRatio==0&&c.maxWidthRatio==1;
+    return (legacy||tuned) && widthRatios && (material||materialV2||crayon||drywet) &&
         family>=1 && family<=(persistent?5U:6U) &&
         (c.roundMode==InkRoundMode::kRegular||c.roundMode==InkRoundMode::kHanddrawn) &&
         (c.pressureSource==InkPressureSource::kSimulated||c.pressureSource==InkPressureSource::kDevice) &&

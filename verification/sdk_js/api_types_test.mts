@@ -149,6 +149,7 @@ await sdk.setBrushConfig({family:3,pressureSource:'auto'});
 await sdk.setBrushConfig({family:7});
 
 void sdk.setBrushConfig({family:1,version:2,thinning:.99,streamline:.13,smoothing:.61,easing:1,pressureModel:2,startTaper:0,endTaper:16,startCap:true,endCap:true});
+void sdk.setBrushConfig({family:1,version:3,thinning:1,minWidthRatio:.1,maxWidthRatio:1});
 // @ts-expect-error pressure model is a closed versioned enum
 void sdk.setBrushConfig({family:1,pressureModel:3});
 

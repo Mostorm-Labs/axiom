@@ -637,6 +637,19 @@ distance-based simulated pressure, linear easing, thinning and smoothing of 0.5,
 streamline 0, zero taper, and round caps. The Demo offers widths 4, 8, 12, 16, and 20
 in the brush toolbar. The parameter panel accepts precise values.
 
+The Demo's Pencil uses `selectBrush('pencil-compact-v1', 1)`. It inherits Pen's
+input and paint defaults, with `thinning: 1`, `minWidthRatio: 0.1` and
+`maxWidthRatio: 1`. The parameter panel exposes both ratios. With size 16, full
+thinning and no taper, the pressure-driven width ranges from 1.6 to 16.
+
+Brush config `version: 3` opts into width ratios. Supply two finite values with
+`0 <= minWidthRatio <= maxWidthRatio <= 1` and `maxWidthRatio > 0`. Each ratio
+is relative to `size`. Easing shapes the pressure response within the range.
+Taper is applied afterward and can narrow the tip further. Edits use the same
+`setBrushConfig` and `readBrushConfig` calls. The values affect new strokes and
+are stored in their Operations and Snapshots. Readers without config v3 reject
+these strokes. Existing strokes and v1/v2 presets use their original width rule.
+
 The Demo uses `selectBrush('highlighter-compact-v1', 1)` for the yellow Marker.
 Its defaults are color `#FFEB3B`, opacity 0.45, size 24, a 45° nib angle,
 and a 0.6 ratio of short to long nib axes. It uses distance-based simulated

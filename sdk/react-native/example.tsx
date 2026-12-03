@@ -1541,7 +1541,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       value={degrees ? brush.markerAngle * 180 / Math.PI : brush[field]} disabled={!ready}
       onCommit={value => changeBrush(() => ({[field]: degrees ? value * Math.PI / 180 : field === 'laserFadeMs' ? Math.round(value) : value}))} />;
   };
-  const brushWidths = selectedBrushId === 'round' ? DEMO_ROUND_BRUSH_WIDTHS
+  const brushWidths = selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
     : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS
     : selectedBrushId === 'fountain' ? DEMO_FOUNTAIN_BRUSH_WIDTHS : null;
   const toolName = creating

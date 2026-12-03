@@ -157,6 +157,19 @@ int main(){
     const auto down=verticalPressure(35,7), up=verticalPressure(119,-7);
     require(down>49000&&up<16000,"fountain pen downstroke must be thicker than its upstroke");
 
+    call({{"command","control"},{"kind","preset"},{"profileId","pencil-compact-v1"},{"revision",1}});
+    auto pencil=call({{"command","readInkBrush"}}).at("value");
+    require(pencil.at("size")==16&&pencil.at("thinning")==1&&pencil.at("minWidthRatio")==.1&&
+        pencil.at("maxWidthRatio")==1,"pencil defaults");
+    pencil["minWidthRatio"]=.25;pencil["maxWidthRatio"]=.8;
+    call({{"command","control"},{"kind","inkBrush"},{"value",pencil}});
+    const auto adjustedPencil=call({{"command","readInkBrush"}}).at("value");
+    require(adjustedPencil.at("minWidthRatio")==.25&&adjustedPencil.at("maxWidthRatio")==.8,"pencil limits lost in readback");
+    pencil["minWidthRatio"]=.9;
+    const auto invalidPencil=sdk::Json::parse(session.call(sdk::Json{{"command","control"},{"kind","inkBrush"},{"value",pencil}}.dump()));
+    require(!invalidPencil.value("ok",true)&&call({{"command","readInkBrush"}}).at("value")==adjustedPencil,
+        "inverted pencil limits changed live config");
+
     call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",5}});
     auto wax=call({{"command","readInkBrush"}}).at("value");wax["size"]=24;wax["thinning"]=.5;
     call({{"command","control"},{"kind","inkBrush"},{"value",wax}});

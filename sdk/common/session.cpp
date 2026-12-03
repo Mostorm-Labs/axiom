@@ -975,7 +975,8 @@ class Session::Impl {
                 {"size",c->size},{"opacity",c->opacity},{"color",c->color},{"markerAngle",c->markerAngle},
                 {"markerFlatness",c->markerFlatness},{"density",c->density},{"textureScale",c->textureScale},
                 {"deposition",c->deposition},{"wetEdge",c->wetEdge},{"laserFadeMs",c->laserFadeMs},{"laserTailLength",c->laserTailLength}};
-            value.update({{"thinning",c->thinning},{"streamline",c->streamline},{"smoothing",c->smoothing},
+            value.update({{"thinning",c->thinning},{"minWidthRatio",c->minWidthRatio},{"maxWidthRatio",c->maxWidthRatio},
+                {"streamline",c->streamline},{"smoothing",c->smoothing},
                 {"easing",static_cast<unsigned>(c->easing)},{"pressureModel",static_cast<unsigned>(c->pressureModel)},
                 {"startTaper",c->startTaper},{"endTaper",c->endTaper},{"startCap",c->startCap},{"endCap",c->endCap}});
             return {{"ok",true},{"value",std::move(value)}};
@@ -1493,10 +1494,16 @@ class Session::Impl {
                 // immutable evaluator/resource binding with revision 1.
                 if(const auto selected=facade().readCanvasControlSnapshot(r.target).brushConfig)c=*selected;
                 if(!v.is_object())throw std::invalid_argument("brush config");
-                const std::array<const char*,24> allowed{"version","family","roundMode","pressureSource","size","opacity","color","markerAngle","markerFlatness","density","textureScale","deposition","wetEdge","laserFadeMs","laserTailLength","thinning","streamline","smoothing","easing","pressureModel","startTaper","endTaper","startCap","endCap"};
+                const std::array<const char*,26> allowed{"version","family","roundMode","pressureSource","size","opacity","color","markerAngle","markerFlatness","density","textureScale","deposition","wetEdge","laserFadeMs","laserTailLength","thinning","minWidthRatio","maxWidthRatio","streamline","smoothing","easing","pressureModel","startTaper","endTaper","startCap","endCap"};
                 for(const auto& [key,value]:v.items()){(void)value;if(std::find(allowed.begin(),allowed.end(),key)==allowed.end())throw std::invalid_argument("unknown brush parameter");}
-                if(v.contains("version")){const auto requested=unsignedValue(v.at("version"),2);if(!requested)throw std::invalid_argument("brush version");}
-                bool tune=c.version==2 || (v.contains("version")&&v.at("version")==2);
+                const auto requested=v.contains("version")?unsignedValue(v.at("version"),3):c.version;
+                if(!requested)throw std::invalid_argument("brush version");
+                const bool widthLimits=c.version==3||requested==3;
+                if(v.contains("minWidthRatio")&&!v.at("minWidthRatio").is_number())throw std::invalid_argument("minimum width ratio");
+                if(v.contains("maxWidthRatio")&&!v.at("maxWidthRatio").is_number())throw std::invalid_argument("maximum width ratio");
+                c.minWidthRatio=v.value("minWidthRatio",c.minWidthRatio);
+                c.maxWidthRatio=v.value("maxWidthRatio",c.maxWidthRatio);
+                bool tune=c.version>=2||requested>=2;
                 const J currentTuning={{"thinning",c.thinning},{"streamline",c.streamline},{"smoothing",c.smoothing},
                     {"easing",static_cast<unsigned>(c.easing)},{"pressureModel",static_cast<unsigned>(c.pressureModel)},
                     {"startTaper",c.startTaper},{"endTaper",c.endTaper},{"startCap",c.startCap},{"endCap",c.endCap}};
@@ -1514,7 +1521,7 @@ class Session::Impl {
                 if(v.contains("laserFadeMs"))c.laserFadeMs=unsignedValue(v.at("laserFadeMs"),10000);
                 c.laserTailLength=v.value("laserTailLength",c.laserTailLength);
                 if(tune&&(c.family==foundation::InkFamily::kRound||c.family==foundation::InkFamily::kMarker||c.algorithmVersion==5||c.algorithmVersion==6)){
-                    c.version=2;if(c.algorithmVersion<3){c.algorithmVersion=4;c.signalVersion=3;}
+                    c.version=widthLimits?3:2;if(c.algorithmVersion<3){c.algorithmVersion=4;c.signalVersion=3;}
                     c.thinning=v.value("thinning",c.thinning);c.streamline=v.value("streamline",c.streamline);c.smoothing=v.value("smoothing",c.smoothing);
                     if(v.contains("easing"))c.easing=static_cast<foundation::InkEasing>(unsignedValue(v.at("easing"),4));
                     if(v.contains("pressureModel"))c.pressureModel=static_cast<foundation::InkPressureModel>(unsignedValue(v.at("pressureModel"),2));

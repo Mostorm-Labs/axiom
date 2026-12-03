@@ -13,7 +13,7 @@ double CompactContourCompiler::radius(const foundation::InkKnot& k,double at,dou
         auto e=config_.endTaper>0?std::clamp((total-at)/config_.endTaper,0.,1.):1.;
         r*=std::min(s*(2-s),1-std::pow(1-e,3));
     }
-    return std::max(.01,r);
+    return config_.version==3?r:std::max(.01,r);
 }
 CompactContourCompiler::Anchor CompactContourCompiler::makeAnchor(const foundation::InkKnot& k,double nx,double ny,double at,double total)const {
     const auto r=radius(k,at,total);
