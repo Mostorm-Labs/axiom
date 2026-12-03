@@ -10,7 +10,7 @@ export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 4}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 5}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 3}),
-  Object.freeze({id: 'laser', label: '激光笔', profileId: 'laser-transient', revision: 1}),
+  Object.freeze({id: 'laser', label: '激光笔', profileId: 'laser-transient', revision: 2}),
 ]);
 
 export const DEMO_DRAWING_TOOLS = Object.freeze([
@@ -250,7 +250,7 @@ export const DEMO_BRUSH_RANGES = Object.freeze({
   deposition: Object.freeze(['蜡笔沉积', 0, 1, .05]),
   wetEdge: Object.freeze(['水彩湿边', 0, 1, .05]),
   laserTailLength: Object.freeze(['拖尾长度（画板单位）', 1, 10000, 1]),
-  laserFadeMs: Object.freeze(['停留时长（毫秒）', 50, 10000, 1]),
+  laserFadeMs: Object.freeze(['淡出时长（毫秒）', 50, 10000, 1]),
 });
 export const DEMO_BRUSH_DESCRIPTIONS = Object.freeze({
   pressureSource: '选择由画笔设备上报压力，或根据移动轨迹模拟压力。',

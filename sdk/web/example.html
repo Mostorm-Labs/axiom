@@ -805,20 +805,18 @@ try {
     const config = sdk.readBrushConfig();
     if (config) return updateBrush('color',rgba(input.value,config.color[3]));
   };
-  const diagnosticBrushControls = $('canvas').hasAttribute('data-axiom-diagnostics');
   const inkControls = {};
   for (const [key, range] of Object.entries(DEMO_BRUSH_RANGES)) {
-    if (key.startsWith('laser') && !diagnosticBrushControls) continue;
     const input = numericField(inkGroup, range, 'range', 'ink-'+key);
     const precise = document.createElement('input');
-    precise.type = 'number'; precise.step = 'any'; precise.min = input.min; precise.max = input.max;
+    precise.type = 'number'; precise.step = key === 'laserFadeMs' ? '1' : 'any'; precise.min = input.min; precise.max = input.max;
     precise.setAttribute('aria-label', `${range[0]}数值`);
     const row = describeBrushField(key, input, precise);
     const toConfig = value => key === 'markerAngle' ? value * Math.PI / 180 : value;
     input.oninput = () => { precise.value = input.value; };
     input.onchange = () => updateBrush(key, toConfig(input.valueAsNumber));
     precise.onchange = () => {
-      if (Number.isFinite(precise.valueAsNumber)) {
+      if (Number.isFinite(precise.valueAsNumber) && (key !== 'laserFadeMs' || precise.validity.valid)) {
         return updateBrush(key, toConfig(precise.valueAsNumber));
       }
       precise.value = renderedValues.get(precise) ?? '';

@@ -174,6 +174,26 @@ try {
     assert.equal(await choice.getAttribute('aria-pressed'), 'true');
   }
   await page.keyboard.press('Escape');
+  await page.getByRole('button', {name:'激光笔',exact:true}).click();
+  await waitFor(() => sdk.readBrushConfig().family === 6);
+  const laser = await page.evaluate(() => sdk.readBrushConfig());
+  assert.equal(laser.size, 16);
+  assert.equal(laser.opacity, .75);
+  assert.equal(laser.laserTailLength, 1500);
+  assert.equal(laser.laserFadeMs, 1500);
+  assert.deepEqual(laser.color.map(channel => Math.round(channel * 255)), [255, 27, 12, 255]);
+  await open('parameters-toggle');
+  assert.equal(await control('ink-color').inputValue(), '#ff1b0c');
+  for (const [field, key, value] of [
+    ['拖尾长度（画板单位）数值', 'laserTailLength', 523],
+    ['淡出时长（毫秒）数值', 'laserFadeMs', 1400],
+  ]) {
+    const input = control('properties').getByRole('spinbutton', {name:field});
+    await input.fill(String(value));
+    await input.press('Tab');
+    await waitFor(([key,value]) => sdk.readBrushConfig()[key] === value, [key,value]);
+  }
+  await open('properties-close');
   await roundButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 1);
   assert.deepEqual(await readRoundDefaults(), roundDefaults);

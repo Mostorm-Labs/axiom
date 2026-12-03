@@ -156,17 +156,29 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
     const bool supported = revision==1 || revision==2 ||
         (revision==3 && profile!="laser-transient") || (revision==4 && (vectorPreset||profile=="chalk-compact-v1")) ||
         (revision==5 && profile=="round-handdrawn") || ((revision==4||revision==5) && profile=="crayon-wax-v1");
-    if(!supported||(profile=="laser-transient"&&revision!=1))return {{},{},{},"unknown_profile_or_revision"};
+    if(!supported)return {{},{},{},"unknown_profile_or_revision"};
     BrushPackage p;p.profileId=profile;p.packageId=profile=="round-regular"?"00000000000000000000000000000051":profile=="round-handdrawn"?"00000000000000000000000000000052":"00000000000000000000000000000053";
     p.compactConfig=foundation::InkBrushConfig{};
     p.revision=revision;
-    if(revision>=2){
+    if(revision>=2&&profile!="laser-transient"){
         p.compactConfig->algorithmVersion=2;p.compactConfig->materialVersion=2;
         p.compactConfig->materialResourceId=foundation::kInkMaterialV2ResourceId;
         p.compactConfig->materialResourceSha256=foundation::kInkMaterialV2ResourceSha256;
     }
     p.compactConfig->roundMode=profile=="round-regular"?foundation::InkRoundMode::kRegular:foundation::InkRoundMode::kHanddrawn;
-    if(profile=="laser-transient"){p.compactConfig->family=foundation::InkFamily::kLaser;p.compactConfig->color={1,.1,.05,1};p.compactConfig->size=6;}
+    if(profile=="laser-transient"){
+        auto& c=*p.compactConfig;
+        c.family=foundation::InkFamily::kLaser;
+        c.color={1,.1,.05,1};
+        c.size=9;
+        if(revision==2){
+            c.color={1.,27./255,12./255,1.};
+            c.size=16;
+            c.opacity=.75;
+            c.laserTailLength=1500;
+            c.laserFadeMs=1500;
+        }
+    }
     if(profile=="marker-compact-v1"){p.packageId="00000000000000000000000000000054";p.compactConfig->family=foundation::InkFamily::kMarker;p.compactConfig->opacity=.5;}
     if(profile=="chalk-compact-v1"){p.packageId="00000000000000000000000000000055";p.compactConfig->family=foundation::InkFamily::kChalk;}
     if(profile=="crayon-wax-v1"){p.packageId="00000000000000000000000000000056";p.compactConfig->family=foundation::InkFamily::kCrayon;}

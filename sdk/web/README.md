@@ -670,6 +670,11 @@ streamline, easing, pressure model, taper and cap fields use the same owned cont
 transport and session-begin capture. There is no per-dab or image API/persistence.
 Preview, canonical, image export and replay share the same Skia helper.
 
+The Demo selects `selectBrush('laser-transient', 2)`. Its defaults are
+`#FF1B0C`, opacity 0.75, head width 16 board units, maximum trail length
+1500 board units, and fade duration 1500 ms. The trail narrows toward the tail.
+Parameter changes apply to the next trail.
+
 
 ### Chalk and watercolor
 

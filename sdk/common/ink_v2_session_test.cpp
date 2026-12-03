@@ -37,13 +37,16 @@ int main(){
     std::uint64_t timestamp=1'000'000;
     unsigned pointer=1;
     for(const auto profile:{"round-regular","round-handdrawn","marker-compact-v1","chalk-compact-v1","crayon-wax-v1","watercolor-lite-v1","laser-transient"}){
-        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",1}});
+        const bool laser=std::string_view(profile)=="laser-transient";
+        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",laser?2:1}});
         const auto c=call({{"command","readInkBrush"}}).at("value");require(c.at("pressureSource")==1,"native default pressure source");
+        if(laser)require(c.at("size")==16&&c.at("opacity")==.75&&c.at("laserTailLength")==1500&&
+            c.at("laserFadeMs")==1500,"native laser preset defaults");
         call({{"command","control"},{"kind","inkBrush"},{"value",c}});
         const auto count=call({{"command","state"}}).at("value").at("objects");
         for(unsigned phase:{0U,1U,2U}){timestamp+=10'000'000;call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},{"x",30+40*phase},{"y",90},{"pressure",.99},{"pressureAvailable",false}});}
         const auto state=call({{"command","state"}}).at("value");
-        require(state.at("objects").get<unsigned>()==count.get<unsigned>()+(std::string_view(profile)=="laser-transient"?0:1),"native family canonical mutation");
+        require(state.at("objects").get<unsigned>()==count.get<unsigned>()+(laser?0:1),"native family canonical mutation");
         const auto snapshot=call({{"command","snapshot"},{"generation",state.at("generation")},{"documentRevision","1"},{"recoveryFrontier",{8,1,16,1,24,1}}});
         require(!session.bytes().empty()&&snapshot.contains("checkpointDigest"),"native snapshot bytes");++pointer;
     }

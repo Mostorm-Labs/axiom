@@ -3421,7 +3421,9 @@ bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& c
       selectedBrushRevision_ == 1 && config.family == foundation::InkFamily::kMarker && config.algorithmVersion == 4;
   const bool preserveFountainPreset = selectedBrushProfile_ == "fountain-pen-v1" &&
       config.family == foundation::InkFamily::kRound && config.algorithmVersion == 4;
-  if (!preserveRoundPreset && !preserveHighlighterPreset && !preserveFountainPreset) {
+  const bool preserveLaserPreset = selectedBrushProfile_ == "laser-transient" &&
+      selectedBrushRevision_ == 2 && config.family == foundation::InkFamily::kLaser;
+  if (!preserveRoundPreset && !preserveHighlighterPreset && !preserveFountainPreset && !preserveLaserPreset) {
     selectedBrushProfile_=config.family==foundation::InkFamily::kLaser?"laser-transient":
       config.family==foundation::InkFamily::kMarker?"marker-compact-v1":
       config.family==foundation::InkFamily::kChalk?"chalk-compact-v1":
@@ -3569,7 +3571,7 @@ bool CanvasEditingRuntime::eraserBegin(std::uint64_t pointerId) noexcept {
     const auto zoom=viewportController_->state().scale;
     trail.color={.45,.45,.45,1};trail.size=6.0/zoom;trail.opacity=.65;
     trail.laserFadeMs=240;trail.laserTailLength=110.0/zoom;
-    if(!transientTrails_.begin(pointerId,trail, /*roundCorners=*/false)){(void)eraserCancel(pointerId);return false;}
+    if(!transientTrails_.begin(pointerId,trail, /*roundCorners=*/false, /*taperedWidth=*/false)){(void)eraserCancel(pointerId);return false;}
     objectEraseCandidates_[pointerId]={};
   }
   return true;

@@ -15,12 +15,14 @@ public:
         foundation::InkBrushConfig config;
         std::deque<Point> points;
         double cornerReach = 0;
+        bool taperedWidth = false;
         bool contactActive = true;
     };
-    bool begin(std::uint64_t id,const foundation::InkBrushConfig& config,bool roundCorners=true) {
+    bool begin(std::uint64_t id,const foundation::InkBrushConfig& config,
+               bool roundCorners=true,bool taperedWidth=true) {
         if(!id||trails_.contains(id)||trails_.size()>=16||!foundation::validInkBrushConfig(config)||config.family!=foundation::InkFamily::kLaser)return false;
         // Use the configured width so the curve stays fixed as the trail fades.
-        trails_.emplace(id,Trail{config,{},roundCorners ? config.size * 6.0 : 0.0});return true;
+        trails_.emplace(id,Trail{config,{},roundCorners ? config.size * 6.0 : 0.0,taperedWidth});return true;
     }
     bool append(std::uint64_t id,double x,double y,std::uint64_t time) {
         const auto it=trails_.find(id);
@@ -56,17 +58,39 @@ public:
         const auto cutoff=time>fade?time-fade:0;
         out.cornerReach=t.cornerReach;
         out.points.reserve(t.points.size());double distance=0;
+        std::vector<double> offsets;
+        if(t.taperedWidth) offsets.reserve(t.points.size());
         for(std::size_t i=t.points.size();i>0;--i){auto p=t.points[i-1];
-            if(i<t.points.size())distance+=std::hypot(p.x-t.points[i].x,p.y-t.points[i].y);
+            const double segment=i<t.points.size()?std::hypot(p.x-t.points[i].x,p.y-t.points[i].y):0.;
+            double fraction=0;
             if(p.time<cutoff){
                 if(i>=t.points.size()||t.points[i].time<=cutoff)continue;
-                const auto& next=t.points[i];const double fraction=double(cutoff-p.time)/double(next.time-p.time);
-                p.x+=(next.x-p.x)*fraction;p.y+=(next.y-p.y)*fraction;p.time=cutoff;
+                fraction=double(cutoff-p.time)/double(t.points[i].time-p.time);
             }
+            if(t.taperedWidth&&distance+segment>t.config.laserTailLength&&segment>0)
+                fraction=std::max(fraction,1.-(t.config.laserTailLength-distance)/segment);
+            if(fraction>0){
+                const auto& next=t.points[i];
+                p.x=std::lerp(p.x,next.x,fraction);p.y=std::lerp(p.y,next.y,fraction);
+                p.time+=static_cast<std::uint64_t>(double(next.time-p.time)*fraction);
+            }
+            distance+=segment*(t.taperedWidth?1.-fraction:1.);
             const double age=time>=p.time?double(time-p.time)/double(fade):0;
             const double life=std::clamp(1.-age,0.,1.);
             const double spatial=std::clamp(1.-distance/t.config.laserTailLength,0.,1.);
             out.points.push_back({p.x,p.y,static_cast<float>(t.config.size*std::sqrt(life*spatial)),static_cast<float>(life*life*spatial)});
+            if(t.taperedWidth){
+                out.points.back().width=static_cast<float>(t.config.size*std::sqrt(life));
+                offsets.push_back(distance);
+                if(fraction>0||spatial<=0)break;
+            }
+        }
+        if(t.taperedWidth&&distance>0){
+            // Scale across the visible trail even when a fast gesture never
+            // reaches the configured length. Fade short strokes in smoothly.
+            const auto span=std::max(distance,t.config.size*2.);
+            for(std::size_t i=1;i<out.points.size();++i)
+                out.points[i].width*=static_cast<float>(1.-.84*offsets[i]/span);
         }
         std::reverse(out.points.begin(),out.points.end());return out;
     }
