@@ -4,17 +4,13 @@ import http from 'node:http';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
+import {stageWebConsumer} from './web_consumer_files.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-js-sdk-'));
 const profile=path.join(root,'profile'), files=path.join(root,'consumer');
 let browser,server,socket;let failure;let observation;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
-  await fs.mkdir(files);
-  const consumerFiles = ['axiom.mjs','axiom.d.mts','internal','api','axiom.wasm','axiom.data',
-    'pointer_input.mjs','text_input.mjs','package.json','README.md','example.html','demo-boards.mjs',
-    'demo-diagnostics.mjs','diagnostics','serve.py','licenses'];
-  for(const name of consumerFiles)
-    await fs.cp(path.resolve(process.argv[2],name),path.join(files,name),{recursive:true});
+  await stageWebConsumer(process.argv[2], files);
   const framesOnly=process.argv[5]==='frames',controllerOnly=process.argv[5]==='controller',workerOnly=process.argv[5]==='cpu-worker';
   await fs.copyFile(new URL(workerOnly?'./cpu_worker.html':controllerOnly?'../sdk_controller/browser.html':framesOnly?'./frame_handoff.html':'./browser.html',import.meta.url),path.join(files,'index.html'));
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
