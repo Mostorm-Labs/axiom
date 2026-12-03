@@ -94,7 +94,12 @@
   :is(#board-tools, #insert-tools) .group + .group { border-top: 1px solid var(--demo-rule); padding-top: 8px; }
   #board-tools, #insert-tools { display: grid; align-items: start; }
   #workspace { position: fixed; inset: 0; overflow: hidden; }
-  #ink-parameters { flex-wrap: wrap; white-space: normal; row-gap: 10px; }
+  #properties #ink-parameters { gap: 12px; }
+  .brush-parameter-controls { display: flex; gap: 8px; align-items: end; }
+  #properties .brush-parameter-controls label { flex: 1; min-width: 0; min-height: 28px; }
+  #properties .brush-parameter-controls:has(input[type=range]) label { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #properties .brush-parameter-controls input[type=range] { width: 100%; margin: 0; }
+  .brush-parameter-description { display: block; margin-top: 4px; color: var(--demo-muted); line-height: 1.4; }
   label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   input[type=color] { width: 30px; height: 30px; padding: 2px; border: 1px solid var(--demo-edge); border-radius: 6px; background: var(--demo-control); cursor: pointer; }
   input[type=number] { width: 68px; padding: 4px 6px; }
@@ -315,10 +320,10 @@ import {installDemoDiagnostics, openDemoRuntime} from './demo-diagnostics.mjs';
 import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
-  DEMO_BRUSH_FAMILIES, DEMO_BRUSH_GLYPHS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
-  DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
+  DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_GLYPHS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
+  DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_FOUNTAIN_BRUSH_WIDTHS, DEMO_HIGHLIGHTER_WIDTHS, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_ICONS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_COLORS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
-  DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoCreationAppearance,
+  DEMO_ROUND_BRUSH_WIDTHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoCreationAppearance,
   demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
   demoQuickColor, demoQuickSelection, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoSelectionToolbar,
 } from './api/demo-controls.mjs';
@@ -746,9 +751,14 @@ try {
     return map;
   },new Map()).values()];
   const brushChoices = resolveDemoBrushChoices(presets);
+  let selectedBrushId;
   const brushButtons = brushChoices.map(preset => {
     const element = button(inkChoices,'',async () => {
-      closeDockPanel(); await sdk.selectBrush(preset.profileId,preset.revision); await sdk.selectTool('ink'); syncBrush();
+      closeDockPanel();
+      await sdk.selectBrush(preset.profileId,preset.revision);
+      selectedBrushId = preset.id;
+      await sdk.selectTool('ink');
+      syncBrush();
     });
     element.className = 'brush-option';
     labelIconButton(element,preset.label);
@@ -769,15 +779,44 @@ try {
   brushColorDot.className = 'brush-color-dot'; brushSettingsToggle.append(brushColorDot);
   const eraserSettingsToggle = bindPanel(iconButton(brushTools,'parameters',DEMO_BOARD_CHROME.eraserSettings,null,'eraser-settings-toggle'),optionsPanel);
   const trayColor = field(brushSettings,'颜色','color','brush-settings-color');
-  const trayWidthChoices = group(brushSettings);
-  const trayWidths = DEMO_QUICK_PARAMETERS.strokeWidth.map(({id,label}) => [id,button(trayWidthChoices,label,() => updateBrush('size',id))]);
+  const brushWidthGroups = [
+    ['round', DEMO_ROUND_BRUSH_WIDTHS],
+    ['pencil', DEMO_ROUND_BRUSH_WIDTHS],
+    ['marker', DEMO_HIGHLIGHTER_WIDTHS],
+    ['fountain', DEMO_FOUNTAIN_BRUSH_WIDTHS],
+    [null, DEMO_QUICK_PARAMETERS.strokeWidth],
+  ].map(([brushId, choices]) => {
+    const element = group(brushSettings);
+    element.setAttribute('role','group');
+    element.setAttribute('aria-label','笔宽');
+    const buttons = choices.map(({id,label}) => [id,button(element,label,() => updateBrush('size',id))]);
+    return {brushId, element, buttons};
+  });
   const trayWidth = numericField(brushSettings,DEMO_BRUSH_RANGES.size,'number','brush-settings-width');
   trayWidth.onchange = () => commitPositiveInteger(trayWidth,size => updateBrush('size',size));
   const brushHint=document.createElement('span');brushHint.id='ink-hint';brushHint.className='hint';inkGroup.append(brushHint);
 
   const pressureMode=select(inkGroup,'压力来源','ink-pressure',DEMO_PRESSURE_SOURCES.map(source=>[String(source.id),source.label]));
   const inkColor=field(inkGroup,'笔迹颜色','color','ink-color');
-  const diagnosticBrushControls = $('canvas').hasAttribute('data-axiom-diagnostics');
+  const describeBrushField = (key, input, precise) => {
+    const label = input.parentElement;
+    const row = document.createElement('div');
+    label.replaceWith(row);
+    const controls = document.createElement('div');
+    controls.className = 'brush-parameter-controls';
+    controls.append(label);
+    if (precise) controls.append(precise);
+    const description = document.createElement('small');
+    description.id = input.id + '-description';
+    description.className = 'brush-parameter-description';
+    description.textContent = DEMO_BRUSH_DESCRIPTIONS[key];
+    row.append(controls, description);
+    input.setAttribute('aria-describedby', description.id);
+    if (precise) precise.setAttribute('aria-describedby', description.id);
+    return row;
+  };
+  const pressureRow = describeBrushField('pressureSource', pressureMode);
+  describeBrushField('color', inkColor);
   const updateBrush = (key, value) => run(async () => {
     const config = sdk.readBrushConfig();
     if (!config) return;
@@ -790,52 +829,60 @@ try {
   };
   const inkControls = {};
   for (const [key, range] of Object.entries(DEMO_BRUSH_RANGES)) {
-    if (key.startsWith('laser') && !diagnosticBrushControls) continue;
     const input = numericField(inkGroup, range, 'range', 'ink-'+key);
     const precise = document.createElement('input');
-    precise.type = 'number'; precise.step = 'any'; precise.min = input.min; precise.max = input.max;
+    precise.type = 'number'; precise.step = key === 'laserFadeMs' ? '1' : 'any'; precise.min = input.min; precise.max = input.max;
     precise.setAttribute('aria-label', `${range[0]}数值`);
-    input.parentElement.append(precise);
+    const row = describeBrushField(key, input, precise);
+    const toConfig = value => key === 'markerAngle' ? value * Math.PI / 180 : value;
     input.oninput = () => { precise.value = input.value; };
-    input.onchange = () => updateBrush(key, input.valueAsNumber);
-    precise.onchange = () => updateBrush(key, precise.valueAsNumber);
-    inkControls[key] = {input, precise};
+    input.onchange = () => updateBrush(key, toConfig(input.valueAsNumber));
+    precise.onchange = () => {
+      if (Number.isFinite(precise.valueAsNumber) && (key !== 'laserFadeMs' || precise.validity.valid)) {
+        return updateBrush(key, toConfig(precise.valueAsNumber));
+      }
+      precise.value = renderedValues.get(precise) ?? '';
+    };
+    inkControls[key] = {input, precise, row};
   }
-  if (inkControls.laserFadeMs) inkControls.laserFadeMs.input.title = '光迹从画出到完全淡出的时间';
   const optionIds = {easing: 'ink-easing', pressureModel: 'ink-pressure-model', startCap: 'ink-start-cap', endCap: 'ink-end-cap'};
   const inkOptions = DEMO_BRUSH_OPTION_FIELDS.map(({key, label, choices}) => {
     const input = choices
       ? select(inkGroup, label, optionIds[key], choices.map(({id, label}) => [String(id), label]))
       : field(inkGroup, label, 'checkbox', optionIds[key]);
     input.onchange = () => updateBrush(key, choices ? Number(input.value) : input.checked);
-    return {key, input, choices};
+    return {key, input, choices, row: describeBrushField(key, input)};
   });
   const syncBrush = () => {
     const config = sdk.readBrushConfig();
     const state = sdk.readState();
     const painting = !state.creationMode && state.tool === 0;
-    const controls = resolveDemoBrushControls(config);
-    for (const [key, {input, precise}] of Object.entries(inkControls)) {
+    if (DEMO_BRUSH_FAMILIES[selectedBrushId] !== config?.family) {
+      selectedBrushId = brushChoices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id;
+    }
+    const controls = resolveDemoBrushControls(config, selectedBrushId);
+    for (const [key, {input, precise, row}] of Object.entries(inkControls)) {
       const available = controls.ranges.includes(key);
-      precise.disabled = input.disabled = input.parentElement.hidden = !available;
+      precise.disabled = input.disabled = row.hidden = !available;
       if (available) {
-        input.value = config[key];
-        setValue(precise,Number(config[key].toPrecision(8)));
+        const value = key === 'markerAngle' ? config[key] * 180 / Math.PI : config[key];
+        input.value = value;
+        setValue(precise, Number(value.toPrecision(key === 'opacity' ? 7 : 8)));
       }
     }
     for (const [preset, element] of brushButtons) {
-      const selected = painting && DEMO_BRUSH_FAMILIES[preset.id] === config?.family;
+      const selected = painting && preset.id === selectedBrushId;
       element.setAttribute('aria-pressed',String(selected));
       if (selected) element.style.setProperty('--brush-indicator',hex(config.color));
     }
-    for (const {key, input, choices} of inkOptions) {
+    for (const {key, input, choices, row} of inkOptions) {
       const available = controls.options.some(option => option.key === key);
-      input.disabled = input.parentElement.hidden = !available;
+      input.disabled = row.hidden = !available;
       if (!available) continue;
       if (choices) input.value = String(config[key]);
       else input.checked = config[key];
     }
-    pressureMode.disabled = pressureMode.parentElement.hidden = !controls.pressure;
+    pressureMode.disabled = pressureRow.hidden = !controls.pressure;
     inkColor.disabled = !config;
     brushSettingsToggle.disabled = !config;
     if (config) {
@@ -843,15 +890,22 @@ try {
       inkColor.value = hex(config.color);
       setValue(trayColor,hex(config.color));
       setValue(trayWidth,Number(config.size.toPrecision(8)));
+      const fixedWidthGroup = brushWidthGroups.find(({brushId}) => brushId === selectedBrushId);
+      trayWidth.parentElement.hidden = Boolean(fixedWidthGroup);
+      for (const {brushId, element, buttons} of brushWidthGroups) {
+        element.hidden = brushId !== (fixedWidthGroup?.brushId ?? null);
+        for (const [width,button] of buttons) button.setAttribute('aria-pressed', String(config.size === width));
+      }
       brushColorDot.style.setProperty('--paint',hex(config.color));
-      for (const [width,element] of trayWidths) element.setAttribute('aria-pressed',String(config.size === width));
     }
     brushHint.textContent = controls.hint;
   };
   pressureMode.onchange = () => updateBrush('pressureSource', Number(pressureMode.value));
   const initialBrush=new URLSearchParams(location.search).get('brush');
-  const initialPreset=brushChoices.find(p=>p.profileId===({crayon:'crayon-wax-v1',chalk:'chalk-compact-v1',watercolor:'watercolor-lite-v1'}[initialBrush]||'round-handdrawn'))||brushChoices[0];
-  await sdk.selectBrush(initialPreset.profileId,initialPreset.revision);syncBrush();
+  const initialPreset=brushChoices.find(p=>p.id===(initialBrush==='highlighter'?'marker':initialBrush))||brushChoices[0];
+  await sdk.selectBrush(initialPreset.profileId,initialPreset.revision);
+  selectedBrushId = initialPreset.id;
+  syncBrush();
 
   const selectionGroup = group(toolOptions, 'selection-parameters');
   const selectionButtons = DEMO_SELECTION_MODES.map((mode, code) => {

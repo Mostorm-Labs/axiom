@@ -1,7 +1,7 @@
 import type {AppearanceAPI, AppearancePatch, Color, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, TextFormat, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
 
 export interface DemoBrush {
-  readonly id: 'round'|'marker'|'chalk'|'crayon'|'watercolor'|'laser';
+  readonly id: 'round'|'marker'|'fountain'|'pencil'|'chalk'|'crayon'|'watercolor'|'laser';
   readonly label: string;
   readonly profileId: string;
   readonly revision: number;
@@ -78,15 +78,16 @@ export const DEMO_QUICK_FILL_MODES: readonly Choice<Exclude<AppearanceValues['fi
 export const DEMO_BRUSH_FAMILIES: Readonly<Record<DemoBrush['id'], InkBrushConfig['family']>>;
 export type DemoBrushRange = 'size' | 'opacity' | 'thinning' | 'streamline' | 'smoothing'
   | 'startTaper' | 'endTaper' | 'markerAngle' | 'markerFlatness' | 'density' | 'textureScale'
-  | 'deposition' | 'wetEdge' | 'laserTailLength' | 'laserFadeMs';
+  | 'deposition' | 'wetEdge' | 'laserTailLength' | 'laserFadeMs' | 'minWidthRatio' | 'maxWidthRatio';
 type DemoBrushOption = Readonly<
   | {key: 'easing'; label: string; choices: readonly Choice<NonNullable<InkBrushConfig['easing']>>[]}
   | {key: 'pressureModel'; label: string; choices: readonly Choice<NonNullable<InkBrushConfig['pressureModel']>>[]}
   | {key: 'startCap' | 'endCap'; label: string}
 >;
 export const DEMO_BRUSH_RANGES: Readonly<Record<DemoBrushRange, Range>>;
+export const DEMO_BRUSH_DESCRIPTIONS: Readonly<Record<DemoBrushRange | DemoBrushOption['key'] | 'pressureSource' | 'color', string>>;
 export const DEMO_BRUSH_OPTION_FIELDS: readonly DemoBrushOption[];
-export function resolveDemoBrushControls(config?: InkBrushConfig | null): {
+export function resolveDemoBrushControls(config?: InkBrushConfig | null, brushId?: DemoBrush['id']): {
   pressure: boolean;
   ranges: readonly DemoBrushRange[];
   options: readonly DemoBrushOption[];
@@ -98,6 +99,9 @@ export const DEMO_APPEARANCE_RANGES: Readonly<Record<
 export const DEMO_PARAMETER_SECTIONS: Readonly<Record<'stroke' | 'routing' | 'fill' | 'more' | 'text' | 'actions', string>>;
 export type DemoParameterSection = keyof typeof DEMO_PARAMETER_SECTIONS;
 export const DEMO_QUICK_PARAMETERS: Readonly<Record<'strokeWidth' | 'roughness' | 'cornerRadius' | 'fontSize', readonly Choice<number>[]>>;
+export const DEMO_ROUND_BRUSH_WIDTHS: readonly Choice<number>[];
+export const DEMO_HIGHLIGHTER_WIDTHS: readonly Choice<number>[];
+export const DEMO_FOUNTAIN_BRUSH_WIDTHS: readonly Choice<number>[];
 type DemoQuickColor = 'none' | `#${string}`;
 export const DEMO_QUICK_COLORS: readonly Choice<DemoQuickColor>[];
 export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];

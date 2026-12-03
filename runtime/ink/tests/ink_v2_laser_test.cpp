@@ -15,6 +15,14 @@ int main(){
     if(sampled.points.size()!=2||sampled.points.front().opacity>=sampled.points.back().opacity||sampled.points.front().width>=sampled.points.back().width)throw std::runtime_error("point ages not preserved");
     (void)trail.tick(1'650'000'000);sampled=trail.sample(2,1'650'000'000);
     if(sampled.points.empty()||sampled.points.front().x<=0||sampled.points.front().opacity!=0)throw std::runtime_error("tail cutoff did not retreat continuously");
+    if(!trail.begin(4, config)||!trail.append(4, 0, 0, 2'000'000'000)||
+        !trail.append(4, 40, 0, 2'001'000'000)||!trail.append(4, 80, 0, 2'002'000'000))
+        throw std::runtime_error("short fast trail fixture");
+    const auto quick=trail.sample(4,2'002'000'000);
+    if(quick.points.size()!=3||quick.points.front().width>config.size*.3||
+        quick.points[1].width<=quick.points[0].width||quick.points[1].width>=quick.points[2].width||
+        quick.points.back().width!=config.size)
+        throw std::runtime_error("fast short trail needs a fine tail and full-width tip");
 
     config.size = 9;
     if (!trail.begin(3, config) || !trail.append(3, 0, 0, 2'000'000'000) ||

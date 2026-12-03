@@ -56,6 +56,8 @@ inline double compactRadius(const foundation::InkBrushConfig& config,std::uint16
             case foundation::InkEasing::kSmoothstep:t=t*t*(3-2*t);break;
             default:break;
         }
+        if(config.version==3)
+            return config.size*.5*std::lerp(config.minWidthRatio,config.maxWidthRatio,t);
         return config.size*std::max(.0001,t);
     }
     return config.size*(.25+.5*(double(pressure)/65535.0));

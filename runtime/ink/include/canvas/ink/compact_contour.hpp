@@ -17,11 +17,12 @@ class CompactContourCompiler final {
     void append(std::span<const foundation::InkKnot>,double totalDistance,CompactContour&);
     void finish(double totalDistance,CompactContour&);
     std::uint64_t visits()const noexcept{return visits_;}
-    // At most two patches/one corner node per effective knot, sixteen total
-    // taper cuts, one carried patch and finish. Saturate before reservations.
-    static constexpr std::size_t maxPatches(std::size_t knots) noexcept {
+    // At most two patches per ordinary knot or three with a continuous join.
+    // Include sixteen taper cuts, the carried patch and finish.
+    static constexpr std::size_t maxPatches(std::size_t knots,bool continuous=false) noexcept {
         constexpr auto max=std::numeric_limits<std::size_t>::max();
-        return knots>(max-35)/2?max:knots*2+35;
+        const std::size_t perKnot=continuous?3:2, extra=16*perKnot+3;
+        return knots>(max-extra)/perKnot?max:knots*perKnot+extra;
     }
     static constexpr std::size_t maxCaps(std::size_t knots) noexcept {
         constexpr auto max=std::numeric_limits<std::size_t>::max();

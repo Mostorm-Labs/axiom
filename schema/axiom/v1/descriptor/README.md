@@ -35,3 +35,7 @@ adds `table.proto`, ObjectContent tag 13 and OperationPayload tag 20 to the curr
 artifact. The historical lock and independently accepted FC08 descriptor remain
 unchanged. Verification preserves every historical field/enum and limits the
 additive delta to the explicitly accepted background/Table extensions.
+
+The current descriptor also records the existing curved connector route and
+endpoint decorations from `5d1802330`, plus the compact brush config v3 width
+ratios (tags 31 and 32). The historical descriptor and FC08 artifact are unchanged.

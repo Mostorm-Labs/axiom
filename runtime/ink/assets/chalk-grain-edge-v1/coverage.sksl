@@ -1,0 +1,69 @@
+// Dry chalk coverage. Dust is seeded in local stroke space and stays inside nib support.
+uniform float2 a;
+uniform float2 b;
+uniform float2 radii;
+uniform float2 pressures;
+uniform float startDistance;
+uniform float totalDistance;
+uniform float2 taper;
+uniform float2 clipCaps;
+uniform float density;
+uniform float textureScale;
+uniform float2 seed;
+float hash(float2 p) {
+    float2 q=mod(floor(p),251.);
+    float n=mod(q.x*17.+q.y*131.,251.);
+    n=mod(n*n+43.,251.);n=mod(n*n+17.,251.);
+    return n/251.;
+}
+float noise(float2 p) {
+    float2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+float2(1,0)),f.x),
+               mix(hash(i+float2(0,1)),hash(i+float2(1,1)),f.x),f.y);
+}
+half4 main(float2 p) {
+    float2 v=b-a;
+    float len=length(v);
+    float2 tangent=len>.00001?v/len:float2(1,0);
+    float along=dot(p-a,tangent);
+    float t=clamp(along/max(len,.00001),0.,1.);
+    float at=startDistance+clamp(along,0.,len);
+    float start=taper.x>0.?clamp(at/taper.x,0.,1.):1.;
+    float end=taper.y>0.?clamp((totalDistance-at)/taper.y,0.,1.):1.;
+    float radius=max(.0001,mix(radii.x,radii.y,t)*min(start*(2.-start),1.-pow(1.-end,3.)));
+    float pressure=clamp(mix(pressures.x,pressures.y,t),0.,1.);
+    float contact=1.-length(p-mix(a,b,t))/radius;
+    float cap=1.;
+    if(clipCaps.x>0.)cap*=smoothstep(-.325,.325,along);
+    if(clipCaps.y>0.)cap*=1.-smoothstep(len-.325,len+.325,along);
+    float scale=max(.25,textureScale);
+    float clusters=noise(p/(scale*.55)+seed);
+    float tooth=noise(p/(scale*.22)+seed+float2(11,97));
+    float dust=noise(p/.40+seed+float2(71,37));
+    float height=.46*clusters+.39*tooth+.15*dust;
+    // Pressure reaches paper valleys; density controls the dry pigment fraction.
+    float threshold=.67-.27*density-.15*pressure;
+    float pigment=smoothstep(threshold-.055,threshold+.08,height);
+    // Paper height breaks up the outline at two scales. A broad shoulder
+    // merges the dust into the denser body as it approaches the center.
+    float irregularity=mix(clusters,tooth,.42);
+    float rim=mix(.05,.26,irregularity);
+    float edge=smoothstep(rim,rim+max(.65/radius,.16),contact);
+    float flow=.38+.48*pressure;
+    float body=edge*pigment*flow*(.78+.22*dust);
+
+    float cellSize=clamp(scale*.34,.7,4.);
+    float2 uv=p/cellSize;
+    float2 cell=floor(uv);
+    float2 id=cell+seed;
+    float2 position=float2(.24,.24)+.52*float2(hash(id+float2(29,77)),hash(id+float2(83,19)));
+    float grainSize=mix(.18,.41,hash(id+float2(97,31)));
+    float grain=1.-smoothstep(grainSize*.45,grainSize,length(fract(uv)-position));
+    float present=smoothstep(.16,.62,hash(id+float2(41,63))+.22*density);
+    float feather=smoothstep(0.,max(.52/radius,.045),contact);
+    // Both contributions increase with contact so max-union of overlapping
+    // segments gives the same grain at any sampling density.
+    float crumbs=feather*present*grain*mix(.13,.34,irregularity)*flow;
+    float alpha=max(body,crumbs)*cap;
+    return half4(alpha,alpha,alpha,1);
+}

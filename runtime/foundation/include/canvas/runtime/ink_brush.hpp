@@ -13,8 +13,14 @@ inline constexpr std::string_view kInkMaterialV2ResourceId="ink-compact-material
 inline constexpr std::string_view kInkMaterialV2ResourceSha256="b0e6138c822bd95da1fdf6b6f87d4b3d3e55f83d7dbbbb2475a993b6e28db104";
 inline constexpr std::string_view kInkCrayonV3ResourceId="ink-crayon-material-v3";
 inline constexpr std::string_view kInkCrayonV3ResourceSha256="dd0b39a4689fa850609a71f3f8453ca318acd1850cc062ecda9bd0397a5db2e9";
+inline constexpr std::string_view kInkDirectionalCrayonResourceId="ink-crayon-directional-v1";
+inline constexpr std::string_view kInkDirectionalCrayonResourceSha256="fca4ea029824183ed9c68a38ffd5398778902691e282efc7dc6deb518f39c329";
+inline constexpr std::string_view kInkDryEdgeCrayonResourceId="ink-crayon-dry-edge-v1";
+inline constexpr std::string_view kInkDryEdgeCrayonResourceSha256="fbf7461e90956f56db3874b22722d60d4724dca430d1f191486a420a4fcaf6aa";
 inline constexpr std::string_view kInkDryWetV3ResourceId="ink-chalk-watercolor-v3";
 inline constexpr std::string_view kInkDryWetV3ResourceSha256="ad598308c466463170e0841ef6ecb0a144097763057d31cfd0fde1076a40d3e1";
+inline constexpr std::string_view kInkChalkGrainEdgeResourceId="ink-chalk-grain-edge-v1";
+inline constexpr std::string_view kInkChalkGrainEdgeResourceSha256="4cb821de0eeac6a936bf6367f3d2b9b00c777683020473ebed4dbe8f23d3709c";
 enum class InkFamily : std::uint32_t { kRound=1, kMarker=2, kChalk=3, kCrayon=4, kWatercolor=5, kLaser=6 };
 enum class InkPressureSource : std::uint32_t { kSimulated=1, kDevice=2 };
 enum class InkEasing : std::uint32_t { kLinear=1, kEaseIn=2, kEaseOut=3, kSmoothstep=4 };
@@ -39,8 +45,12 @@ struct InkBrushConfig final {
     std::string materialResourceId{ kInkMaterialResourceId };
     std::string materialResourceSha256{ kInkMaterialResourceSha256 };
     std::uint32_t materialSamplingVersion=1;
+    double minWidthRatio=0, maxWidthRatio=1;
     bool operator==(const InkBrushConfig&) const=default;
 };
+inline bool usesContinuousFountainJoin(const InkBrushConfig& c) noexcept {
+    return c.family==InkFamily::kRound&&c.algorithmVersion==4&&c.signalVersion==4;
+}
 inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) noexcept {
     const auto unit=[](double x){return std::isfinite(x)&&x>=0&&x<=1;};
     const auto family=static_cast<unsigned>(c.family);
@@ -49,22 +59,30 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
     const bool materialV2 = c.materialResourceId==kInkMaterialV2ResourceId &&
         c.materialResourceSha256==kInkMaterialV2ResourceSha256 && c.materialSamplingVersion==1 && c.materialVersion==2;
     const bool crayon=c.family==InkFamily::kCrayon&&c.algorithmVersion==5&&c.signalVersion==3&&c.smoothing==.5&&
-        c.materialVersion==3&&c.materialSamplingVersion==1&&c.materialResourceId==kInkCrayonV3ResourceId&&
-        c.materialResourceSha256==kInkCrayonV3ResourceSha256;
-    const bool drywet=(c.family==InkFamily::kChalk||c.family==InkFamily::kWatercolor)&&c.algorithmVersion==6&&
-        c.signalVersion==3&&c.smoothing==.5&&c.materialVersion==4&&c.materialSamplingVersion==1&&
-        c.materialResourceId==kInkDryWetV3ResourceId&&c.materialResourceSha256==kInkDryWetV3ResourceSha256;
+        c.materialSamplingVersion==1&&
+        ((c.materialVersion==3&&c.materialResourceId==kInkCrayonV3ResourceId&&c.materialResourceSha256==kInkCrayonV3ResourceSha256)||
+         (c.materialVersion==5&&c.materialResourceId==kInkDirectionalCrayonResourceId&&c.materialResourceSha256==kInkDirectionalCrayonResourceSha256)||
+         (c.materialVersion==6&&c.materialResourceId==kInkDryEdgeCrayonResourceId&&c.materialResourceSha256==kInkDryEdgeCrayonResourceSha256));
+    const bool drywet=c.algorithmVersion==6&&c.signalVersion==3&&c.smoothing==.5&&c.materialSamplingVersion==1&&
+        (((c.family==InkFamily::kChalk||c.family==InkFamily::kWatercolor)&&c.materialVersion==4&&
+          c.materialResourceId==kInkDryWetV3ResourceId&&c.materialResourceSha256==kInkDryWetV3ResourceSha256)||
+         (c.family==InkFamily::kChalk&&c.materialVersion==7&&
+          c.materialResourceId==kInkChalkGrainEdgeResourceId&&c.materialResourceSha256==kInkChalkGrainEdgeResourceSha256));
     const bool legacy=c.version==1 && (c.algorithmVersion==1||c.algorithmVersion==2) && c.signalVersion==1 &&
         c.thinning==.5 && c.streamline==.5 && c.smoothing==.5 && c.easing==InkEasing::kLinear &&
         c.pressureModel==InkPressureModel::kTimedSpeed && c.startTaper==0 && c.endTaper==0 && c.startCap && c.endCap;
-    const bool tuned=c.version==2 && ((c.algorithmVersion==3 && c.signalVersion==2)||(c.algorithmVersion==4 && c.signalVersion==3)||crayon||drywet) &&
+    const bool tuned=(c.version==2||c.version==3) && ((c.algorithmVersion==3 && c.signalVersion==2)||(c.algorithmVersion==4 && c.signalVersion==3)||
+        usesContinuousFountainJoin(c)||crayon||drywet) &&
         (c.family==InkFamily::kRound||c.family==InkFamily::kMarker||crayon||drywet) &&
         std::isfinite(c.thinning)&&c.thinning>=-1&&c.thinning<=1 && unit(c.streamline)&&unit(c.smoothing) &&
         static_cast<unsigned>(c.easing)>=1&&static_cast<unsigned>(c.easing)<=4 &&
         (c.pressureModel==InkPressureModel::kTimedSpeed||c.pressureModel==InkPressureModel::kDistance) &&
         std::isfinite(c.startTaper)&&c.startTaper>=0&&c.startTaper<=4096 &&
         std::isfinite(c.endTaper)&&c.endTaper>=0&&c.endTaper<=4096;
-    return (legacy||tuned) && (material||materialV2||crayon||drywet) &&
+    const bool widthRatios=c.version==3
+        ? unit(c.minWidthRatio)&&unit(c.maxWidthRatio)&&c.maxWidthRatio>0&&c.minWidthRatio<=c.maxWidthRatio
+        : c.minWidthRatio==0&&c.maxWidthRatio==1;
+    return (legacy||tuned) && widthRatios && (material||materialV2||crayon||drywet) &&
         family>=1 && family<=(persistent?5U:6U) &&
         (c.roundMode==InkRoundMode::kRegular||c.roundMode==InkRoundMode::kHanddrawn) &&
         (c.pressureSource==InkPressureSource::kSimulated||c.pressureSource==InkPressureSource::kDevice) &&

@@ -1,0 +1,14 @@
+{
+  "id": "ink-chalk-grain-edge-v1",
+  "version": 7,
+  "algorithmVersion": 6,
+  "signalVersion": 3,
+  "samplingVersion": 1,
+  "sha256": "4cb821de0eeac6a936bf6367f3d2b9b00c777683020473ebed4dbe8f23d3709c",
+  "sources": [
+    "coverage.sksl",
+    "../chalk-watercolor-v3/material.sksl"
+  ],
+  "kind": "builtin-procedural-material",
+  "external_resource_bytes": 0
+}

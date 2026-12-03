@@ -35,6 +35,9 @@ message CompactBrushConfig {
   double end_taper=28;
   bool start_cap=29;
   bool end_cap=30;
+  // Config v3 stores the pressure-driven width range as fractions of size.
+  double min_width_ratio=31;
+  double max_width_ratio=32;
 }
 message CompactStrokeContent {
   CompactBrushConfig config=1;

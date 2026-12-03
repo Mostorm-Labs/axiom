@@ -3,6 +3,7 @@
 #include <canvas/ink/brush_package.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <span>
 #include <vector>
 #include "canvas/ink/brush_preview_delta.hpp"
@@ -33,6 +34,10 @@ struct CompactBrushConfig final {
     foundation::InkPressureModel pressureModel=foundation::InkPressureModel::kTimedSpeed;
     double size=16,streamline=.5,smoothing=.5,endTaper=0;
     std::optional<foundation::InkBrushConfig> geometryConfig;
+    bool directionalPressure = false;
+    bool roundDirectionalTurns = false;
+    bool delayDownstrokeWeight = false;
+    double fountainCrestOverlap = 0.;
 };
 
 // Runtime-owned signal normalizer used by compact authoring and by the
@@ -61,11 +66,14 @@ private:
 
     bool appendQuality(std::span<const TimedBrushSample>,std::span<const TimedBrushSample>);
     void retainQuality(foundation::InkKnot);
+    [[nodiscard]] foundation::InkKnot qualityKnot(const reference::StrokePoint&, double pressure) const;
+    [[nodiscard]] foundation::InkKnot roundedDirectionalKnot(const reference::StrokePoint&) const;
     void acceptQualityPoint(const reference::StrokePoint&);
     void publishQuality(bool terminal);
     CompactBrushConfig config_{};
     std::vector<TimedBrushSample> qualityStartup_;
     std::vector<reference::StrokePoint> qualityPending_;
+    std::deque<reference::StrokePoint> directionalHistory_;
     bool qualityInitialized_=false;
     double qualityPressure_=.5,qualityRunning_=0;
     reference::StrokePoint qualityLast_{};

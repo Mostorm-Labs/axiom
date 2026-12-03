@@ -8,31 +8,36 @@
 namespace canvas::render::internal {
 namespace {
 constexpr std::size_t compileKnots=32;
-constexpr auto scratchPatches=ink::CompactContourCompiler::maxPatches(compileKnots);
 constexpr auto scratchCaps=ink::CompactContourCompiler::maxCaps(compileKnots);
-constexpr auto scratchBytes=scratchPatches*sizeof(ink::ContourPatch)+scratchCaps*sizeof(ink::ContourCap);
-constexpr auto baseBytes=sizeof(PreparedNavigationGeometry)+sizeof(PreparedBodyJob)+65536+2*scratchBytes;
+constexpr auto baseBytes(std::size_t scratchPatches){
+    const auto scratchBytes=scratchPatches*sizeof(ink::ContourPatch)+scratchCaps*sizeof(ink::ContourCap);
+    return sizeof(PreparedNavigationGeometry)+sizeof(PreparedBodyJob)+65536+2*scratchBytes;
 }
-std::size_t PreparedBodyJob::minimumBytes(std::size_t count)noexcept{
+}
+std::size_t PreparedBodyJob::minimumBytes(std::size_t count,bool continuousJoin)noexcept{
     constexpr auto replayUnit=sizeof(PreparedNavigationGeometry::ReplayBlock)+512;
+    const auto base=baseBytes(ink::CompactContourCompiler::maxPatches(compileKnots,continuousJoin));
     const auto blocks=count/compileKnots+(count%compileKnots!=0);
-    return blocks>(std::numeric_limits<std::size_t>::max()-baseBytes)/replayUnit?
-        std::numeric_limits<std::size_t>::max():baseBytes+blocks*replayUnit;
+    return blocks>(std::numeric_limits<std::size_t>::max()-base)/replayUnit?
+        std::numeric_limits<std::size_t>::max():base+blocks*replayUnit;
 }
 std::shared_ptr<PreparedNavigationGeometry> PreparedBodyJob::create(const ReferenceCommand& source,SourceRetentions sources,
     std::size_t cap,const std::shared_ptr<resources::ResourceBudgetManager>& budget,const std::shared_ptr<PreparedGeometryUsage>& usage,const ValidationPressure& pressure){
     const auto& stroke=std::get<CompactStrokeReferenceCommand>(source).content.get().stroke;
     const auto count=stroke.knots.size();
-    if(baseBytes>cap)return {};
-    const auto patchCount=ink::CompactContourCompiler::maxPatches(count);
+    const bool continuousJoin=foundation::usesContinuousFountainJoin(stroke.config);
+    const auto scratchPatches=ink::CompactContourCompiler::maxPatches(compileKnots,continuousJoin);
+    const auto base=baseBytes(scratchPatches);
+    if(base>cap)return {};
+    const auto patchCount=ink::CompactContourCompiler::maxPatches(count,continuousJoin);
     const auto capCount=ink::CompactContourCompiler::maxCaps(count);
     const auto ribbonCount=patchCount-1;
     constexpr auto pathUnit=sizeof(SkPath)+512+sizeof(PreparedNavigationGeometry::Group);
     constexpr auto capUnit=sizeof(ink::ContourCap)+sizeof(PreparedNavigationGeometry::Group);
-    auto fullBytes=baseBytes;
+    auto fullBytes=base;
     bool full=ribbonCount<=(cap-fullBytes)/pathUnit;
     if(full){fullBytes+=ribbonCount*pathUnit;full=capCount<=(cap-fullBytes)/capUnit;if(full)fullBytes+=capCount*capUnit;}
-    const auto replayBytes=minimumBytes(count);
+    const auto replayBytes=minimumBytes(count,continuousJoin);
     if(!full&&replayBytes>cap)return {};
     auto estimate=full?fullBytes:replayBytes;
     auto token=reserveWithSourcePressure(budget,pressure,resources::ResourceClass::kRecorded,estimate,!full);

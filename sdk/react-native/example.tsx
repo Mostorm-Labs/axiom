@@ -46,11 +46,11 @@ import {
   DEMO_BOARD_ACTIONS,
   DEMO_BOARD_CHROME,
   DEMO_BOARD_ZOOM,
-  DEMO_CACHE_PROFILE_LABELS,
-  describeDemoCacheLimits,
+  DEMO_BRUSH_DESCRIPTIONS,
   DEMO_BRUSH_FAMILIES,
   DEMO_BRUSH_GLYPHS,
   DEMO_BRUSH_RANGES,
+  DEMO_CACHE_PROFILE_LABELS,
   DEMO_CHROME_ICONS,
   DEMO_CHROME_THEME,
   DEMO_COMPACT_WIDTH,
@@ -62,6 +62,8 @@ import {
   DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES,
   DEMO_FILL_MODES,
+  DEMO_FOUNTAIN_BRUSH_WIDTHS,
+  DEMO_HIGHLIGHTER_WIDTHS,
   DEMO_INSERT_ITEMS,
   DEMO_MINIMAP_SIZE,
   DEMO_PAGE_TABS,
@@ -73,11 +75,13 @@ import {
   DEMO_QUICK_COLORS,
   DEMO_QUICK_FILL_MODES,
   DEMO_QUICK_PARAMETERS,
+  DEMO_ROUND_BRUSH_WIDTHS,
   DEMO_SELECTION_MODES,
   DEMO_SHAPES,
   DEMO_TEXT_ALIGNMENTS,
   DEMO_TEXT_FORMATS,
   demoBoardTitle,
+  describeDemoCacheLimits,
   demoLineStyle,
   demoLineStylePatch,
   demoMinimapPoint,
@@ -314,10 +318,11 @@ function BrushGlyph({brush}: {brush: DemoBrush['id']}) {
   </View>;
 }
 
-function DemoButton({label, accessibilityLabel = label, active, disabled, primary, truncate, icon, swatch,
+function DemoButton({label, accessibilityLabel = label, description, active, disabled, primary, truncate, icon, swatch,
   variant, submenu, glyph, indicator, onPress}: {
   label: string;
   accessibilityLabel?: string;
+  description?: string;
   active?: boolean;
   disabled?: boolean;
   primary?: boolean;
@@ -340,6 +345,7 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityHint={description}
       accessibilityState={{selected: active, disabled}}
       disabled={disabled}
       onPress={onPress}
@@ -379,28 +385,31 @@ function DemoButton({label, accessibilityLabel = label, active, disabled, primar
 
 const ParameterForm = React.createContext(false);
 
-function Field({label, children}: {label: string; children: ReactNode}) {
+function Field({label, description, children}: {label: string; description?: string; children: ReactNode}) {
   const styles = useDemoStyles();
-  return React.useContext(ParameterForm)
+  const row = React.useContext(ParameterForm)
     ? <View style={styles.parameterRow}><Text style={styles.text}>{label}</Text><View style={[styles.wrappingGroup,styles.parameterValue]}>{children}</View></View>
     : <View style={styles.wrappingGroup}><Text style={styles.text}>{label}</Text>{children}</View>;
+  return description ? <View>{row}<Text style={styles.hint}>{description}</Text></View> : row;
 }
 
-function QuickChoices<T extends string | number>({label, options, value, mixed, onChoose}: {
+function QuickChoices<T extends string | number>({label, description, options, value, mixed, onChoose}: {
   label: string;
+  description?: string;
   options: readonly {id: T; label: string}[];
   value?: T;
   mixed?: boolean;
   onChoose: (value: T) => void;
 }) {
   const current = demoQuickSelection(options,value,mixed);
-  return <Field label={label}>
-    {options.map(({id,label}) => <DemoButton key={id} label={label} active={id === current} onPress={() => onChoose(id)} />)}
+  return <Field label={label} description={description}>
+    {options.map(({id,label}) => <DemoButton key={id} label={label} description={description} active={id === current} onPress={() => onChoose(id)} />)}
   </Field>;
 }
 
-function ValueInput({label, value, onCommit, numeric, color, disabled}: {
+function ValueInput({label, description, value, onCommit, numeric, color, disabled}: {
   label: string;
+  description?: string;
   value: string;
   onCommit: (value: string) => void;
   numeric?: boolean;
@@ -413,6 +422,7 @@ function ValueInput({label, value, onCommit, numeric, color, disabled}: {
   return (
     <TextInput
       accessibilityLabel={label}
+      accessibilityHint={description}
       value={editing ? draft.text : value}
       editable={!disabled}
       maxLength={color ? 7 : 14}
@@ -431,17 +441,18 @@ function ValueInput({label, value, onCommit, numeric, color, disabled}: {
   );
 }
 
-function ColorField({label, value, onCommit}: {
+function ColorField({label, description, value, onCommit}: {
   label: string;
+  description?: string;
   value: Color;
   onCommit: (value: string) => void;
 }) {
   const styles = useDemoStyles();
   const hex = hexColor(value);
   return (
-    <Field label={label}>
+    <Field label={label} description={description}>
       <View style={[styles.swatch, {backgroundColor: hex}]} />
-      <ValueInput label={label} value={hex} onCommit={onCommit} color />
+      <ValueInput label={label} description={description} value={hex} onCommit={onCommit} color />
     </Field>
   );
 }
@@ -468,8 +479,9 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom}: {
 
 const TRACK_WIDTH = ui(100);
 
-function RangeField({range, value, onCommit, disabled, inputMax, sliderOnly, unit = ''}: {
+function RangeField({range, description, value, onCommit, disabled, inputMax, sliderOnly, unit = ''}: {
   range: readonly [string, number, number, number];
+  description?: string;
   value: number;
   onCommit: (value: number) => void;
   disabled?: boolean;
@@ -492,11 +504,12 @@ function RangeField({range, value, onCommit, disabled, inputMax, sliderOnly, uni
     if (next !== value) onCommit(next);
   };
   return (
-    <Field label={label}>
+    <Field label={label} description={description}>
       <View
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={label}
+        accessibilityHint={description}
         accessibilityState={{disabled}}
         // Fabric's Windows accessibility range fields accept only integers.
         accessibilityValue={{text: rounded(draft ?? value) + unit}}
@@ -520,6 +533,7 @@ function RangeField({range, value, onCommit, disabled, inputMax, sliderOnly, uni
       </View>
       {sliderOnly ? <Text style={styles.text}>{rounded(draft ?? value)}{unit}</Text> : <ValueInput
         label={`${label}数值`}
+        description={description}
         value={String(rounded(value))}
         numeric
         disabled={disabled}
@@ -1260,6 +1274,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const canvasRef = useRef<React.ComponentRef<typeof AxiomCanvasView>>(null);
   const [importing, setImporting] = useState(false);
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
+  const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
   const [brush, setBrush] = useState<BrushConfig | null>(null);
   const [preferredShape, setPreferredShape] = useState<Shape>('rectangle');
   const [background, setBackground] = useState<DocumentBackground>();
@@ -1318,6 +1333,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         if (mounted) {
           setBrushes(choices);
           setBrush(config);
+          setSelectedBrushId(choices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id);
         }
       } catch (error) {
         if (mounted) setError(errorMessage(error));
@@ -1527,6 +1543,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     await controller.selectBrush(preset.profileId, preset.revision);
     await controller.selectTool('ink');
     setBrush(await controller.readBrushConfig());
+    setSelectedBrushId(preset.id);
   });
   const changeBrush = (patch: (config: BrushConfig) => Partial<InkBrushConfig>) => run(async () => {
     const config = await controller.readBrushConfig();
@@ -1657,11 +1674,17 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     }
     if (!await controller.text.finish()) throw new Error('文字尚未提交，请重试');
   });
-  const brushControls = resolveDemoBrushControls(brush);
-  const brushField = (field: DemoBrushRange) => brush && (
-    <RangeField key={field} range={DEMO_BRUSH_RANGES[field]} value={brush[field]} disabled={!ready}
-      onCommit={value => changeBrush(() => ({[field]: value}))} />
-  );
+  const brushControls = resolveDemoBrushControls(brush, selectedBrushId);
+  const brushField = (field: DemoBrushRange) => {
+    if (!brush) return null;
+    const degrees = field === 'markerAngle';
+    return <RangeField key={field} range={DEMO_BRUSH_RANGES[field]} description={DEMO_BRUSH_DESCRIPTIONS[field]}
+      value={degrees ? brush.markerAngle * 180 / Math.PI : brush[field]} disabled={!ready}
+      onCommit={value => changeBrush(() => ({[field]: degrees ? value * Math.PI / 180 : field === 'laserFadeMs' ? Math.round(value) : value}))} />;
+  };
+  const brushWidths = selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
+    : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS
+    : selectedBrushId === 'fountain' ? DEMO_FOUNTAIN_BRUSH_WIDTHS : null;
   const toolName = creating
     ? shapes[state?.shape ?? -1]
     : erasing ? dockLabels.eraser : DEMO_DRAWING_TOOLS.find(choice => choice.toolCode === tool)?.label;
@@ -1687,7 +1710,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (cut) await controller.cutSelection(copied.stamp);
   }, true);
   const objectsSelected = Boolean(selection?.count);
-  const roundInkPreview = ready && ink && brush?.family === DEMO_BRUSH_FAMILIES.round &&
+  const roundInkPreview = ready && ink && selectedBrushId === 'round' && brush &&
     brush.opacity > 0 && brush.color[3] > 0 && !dockMenu && !activeShapeMenu &&
     !textSession && !crop && !background && !exporting && !importing && !renaming && !presetDialog && !switchDialog;
   // Leave the sides of the amber outline visible beneath the preview.
@@ -1870,10 +1893,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {dockMenu === 'brush' && brush && (
         <>
           <ColorField label="颜色" value={brush.color} onCommit={value => changeBrush(config => ({color:parseColor(value,config.color[3])}))} />
-          <QuickChoices label="线宽" options={DEMO_QUICK_PARAMETERS.strokeWidth} value={brush.size}
+          <QuickChoices label="笔宽" options={brushWidths ?? DEMO_QUICK_PARAMETERS.strokeWidth}
+            value={brush.size}
             onChoose={size => changeBrush(() => ({size}))} />
-          <NumberField label="笔宽" value={brush.size} integerMax={DEMO_BRUSH_RANGES.size[2]}
-            onCommit={size => changeBrush(() => ({size}))} />
+          {!brushWidths && <NumberField label="笔宽" value={brush.size}
+            integerMax={DEMO_BRUSH_RANGES.size[2]} onCommit={size => changeBrush(() => ({size}))} />}
         </>
       )}
       {dockMenu === 'shape' && (
@@ -2001,19 +2025,25 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   );
   const brushProperties = showParameters && ink && brush && <>
     <Text style={styles.hint}>{brushControls.hint}</Text>
-    {s65Preview && brush.family === DEMO_BRUSH_FAMILIES.round && (
+    {s65Preview && selectedBrushId === 'round' && (
       <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} onPress={() => setS65PreviewEnabled(value => !value)} />
     )}
-    {brushControls.pressure && <QuickChoices label="压力来源" options={DEMO_PRESSURE_SOURCES} value={brush.pressureSource}
+    {brushControls.pressure && <QuickChoices label="压力来源" description={DEMO_BRUSH_DESCRIPTIONS.pressureSource}
+      options={DEMO_PRESSURE_SOURCES} value={brush.pressureSource}
       onChoose={pressureSource => changeBrush(() => ({pressureSource}))} />}
-    <ColorField label="笔迹颜色" value={brush.color} onCommit={value => changeBrush(config => ({color:parseColor(value,config.color[3])}))} />
+    <ColorField label="笔迹颜色" description={DEMO_BRUSH_DESCRIPTIONS.color} value={brush.color}
+      onCommit={value => changeBrush(config => ({color:parseColor(value,config.color[3])}))} />
     {brushControls.ranges.map(brushField)}
     {brushControls.options.map(option => 'choices' in option ? (
-      <QuickChoices key={option.key} label={option.label} options={option.choices} value={brush[option.key]}
+      <QuickChoices key={option.key} label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]}
+        options={option.choices} value={brush[option.key]}
         onChoose={value => changeBrush(() => ({[option.key]:value}))} />
     ) : (
-      <DemoButton key={option.key} label={option.label} active={brush[option.key]}
-        onPress={() => changeBrush(config => ({[option.key]:!config[option.key]}))} />
+      <View key={option.key}>
+        <DemoButton label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]} active={brush[option.key]}
+          onPress={() => changeBrush(config => ({[option.key]:!config[option.key]}))} />
+        <Text style={styles.hint}>{DEMO_BRUSH_DESCRIPTIONS[option.key]}</Text>
+      </View>
     ))}
   </>;
   const propertyPanel = showParameters && (
@@ -2194,7 +2224,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <View style={[styles.panel, styles.brushDock, {maxWidth: compact ? '100%' : '44%'}]} testID="demo-brush-tools">
             <ScrollView horizontal keyboardShouldPersistTaps="handled" style={styles.brushChoices} contentContainerStyle={styles.brushDockContent}>
               {brushes.map(preset => {
-                const active = ink && brush?.family === DEMO_BRUSH_FAMILIES[preset.id];
+                const active = ink && selectedBrushId === preset.id;
                 return <DemoButton key={preset.id} label={preset.label} glyph={preset.id} variant="brush" active={active}
                   indicator={active && brush ? hexColor(brush.color) : undefined}
                   disabled={!ready} onPress={() => choose(() => selectBrush(preset))} />;

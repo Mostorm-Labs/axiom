@@ -55,3 +55,21 @@ inputs. Scalar inward coverage combines by max, then material and whole-stroke
 opacity are applied once. Preview's view-bounded coverage cache is disposable;
 canonical rendering uses 256x256 device tiles. The paper/pores, wax threshold,
 and watercolor edge equations are frozen by the versioned evaluator source.
+
+## Config v3 width range
+
+The Pencil preset (`pencil-compact-v1`, revision 1) uses the existing round
+handdrawn evaluator and declares compact config v3. Tags 31 and 32 store
+`min_width_ratio` and `max_width_ratio` as binary64 fields. Both are required for
+v3 and forbidden in v1/v2. The range satisfies `0 <= min <= max <= 1` with a
+positive maximum. V1/v2 retain their original wire bytes and evaluation.
+Config versions unknown to a reader reject in the compact stroke decoder for
+both Operations and Snapshots. The existing CompactStroke kind, AddStroke
+payload version and Snapshot reader bit still apply.
+
+Effective pressure drives the existing signed thinning and easing response.
+For v3, the eased response interpolates the two ratios and multiplies by size
+to get the diameter. Taper is a subsequent arc-length effect. The width mapping
+is shared by the ink contours and the material coverage evaluators. The SDK
+edits the version and ratios through the existing by-value configuration
+transport. Pencil starts at size 16, thinning 1, and ratios 0.1 and 1.

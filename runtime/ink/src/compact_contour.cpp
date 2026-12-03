@@ -13,7 +13,7 @@ double CompactContourCompiler::radius(const foundation::InkKnot& k,double at,dou
         auto e=config_.endTaper>0?std::clamp((total-at)/config_.endTaper,0.,1.):1.;
         r*=std::min(s*(2-s),1-std::pow(1-e,3));
     }
-    return std::max(.01,r);
+    return config_.version==3?r:std::max(.01,r);
 }
 CompactContourCompiler::Anchor CompactContourCompiler::makeAnchor(const foundation::InkKnot& k,double nx,double ny,double at,double total)const {
     const auto r=radius(k,at,total);
@@ -83,11 +83,35 @@ void CompactContourCompiler::appendKnot(const foundation::InkKnot& k,double tota
                 // round/marker-ellipse node. This bridge cannot add a miter or
                 // a bulge outside the node, even at a degenerate 180-degree U.
                 const ContourPoint center{current_->x,current_->y};
-                lastPatch_=ContourPatch{incoming.left,center,outgoing.left,
-                                       incoming.right,center,outgoing.right};
+                if(foundation::usesContinuousFountainJoin(config_)&&py<0&&dy>0){
+                    // Connect the outer offset along the incoming and outgoing
+                    // tangents. Short handles keep the turn inside the nib's
+                    // support instead of placing a full disk on the crest.
+                    const bool outsideLeft=ox*ny-oy*nx<0;
+                    const auto from=outsideLeft?incoming.left:incoming.right;
+                    const auto to=outsideLeft?outgoing.left:outgoing.right;
+                    const auto insideFrom=outsideLeft?incoming.right:incoming.left;
+                    const auto insideTo=outsideLeft?outgoing.right:outgoing.left;
+                    const double halfCos=std::sqrt(std::max(0.,(1.+dot)*.5));
+                    const double halfSin=std::sqrt(std::max(0.,(1.-dot)*.5));
+                    const double handle=radius(*current_,currentDistance_,total)*.55*halfSin/(1.+halfCos);
+                    const ContourPoint a{from.x+oy*handle,from.y-ox*handle};
+                    const ContourPoint b{to.x-ny*handle,to.y+nx*handle};
+                    const auto middle=mid(a,b);
+                    const ContourPatch first=outsideLeft
+                        ?ContourPatch{from,a,middle,insideFrom,mid(insideFrom,center),center}
+                        :ContourPatch{insideFrom,mid(insideFrom,center),center,from,a,middle};
+                    lastPatch_=outsideLeft
+                        ?ContourPatch{middle,b,to,center,mid(center,insideTo),insideTo}
+                        :ContourPatch{center,mid(center,insideTo),insideTo,middle,b,to};
+                    out.patches.push_back(first);
+                }else{
+                    lastPatch_=ContourPatch{incoming.left,center,outgoing.left,
+                                           incoming.right,center,outgoing.right};
+                    out.caps.push_back({current_->x,current_->y,radius(*current_,currentDistance_,total)});
+                }
                 out.patches.push_back(*lastPatch_);
                 anchor_=midpoint_=outgoing;++anchors_;
-                out.caps.push_back({current_->x,current_->y,radius(*current_,currentDistance_,total)});
             }else{
                 const auto ax=nx+(ox-nx)*dot,ay=ny+(oy-ny)*dot;
                 accept(makeAnchor(*current_,ax,ay,currentDistance_,total),false,out);

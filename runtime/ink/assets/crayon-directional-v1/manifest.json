@@ -1,0 +1,14 @@
+{
+  "id": "ink-crayon-directional-v1",
+  "version": 5,
+  "algorithmVersion": 5,
+  "signalVersion": 3,
+  "samplingVersion": 1,
+  "sha256": "fca4ea029824183ed9c68a38ffd5398778902691e282efc7dc6deb518f39c329",
+  "sources": [
+    "coverage.sksl",
+    "../crayon-material-v3/material.sksl"
+  ],
+  "kind": "builtin-procedural-material",
+  "external_resource_bytes": 0
+}

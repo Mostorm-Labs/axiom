@@ -1,5 +1,7 @@
 #include "canvas/ink/brush_package_catalog.hpp"
 
+#include <numbers>
+
 namespace canvas::ink {
 namespace {
 constexpr std::string_view kManifest = R"json({
@@ -104,20 +106,93 @@ constexpr std::string_view kMembranePipeline = R"json({
 
 BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
                                                      std::uint32_t revision) const {
+  if (profile == "pencil-compact-v1" && revision == 1) {
+    auto result = loadDefault("round-handdrawn", 5);
+    if (!result) return result;
+    auto& package = result.package;
+    package.profileId = profile;
+    package.packageId = "0000000000000000000000000000005a";
+    package.revision = revision;
+    auto& config = *package.compactConfig;
+    config.version = 3;
+    config.thinning = 1;
+    config.minWidthRatio = .1;
+    result.canonicalDigest = brushPackageCanonicalDigest(package);
+    return result;
+  }
+  if (profile == "fountain-pen-v1" && revision >= 1 && revision <= 7) {
+    auto result = loadDefault("round-handdrawn", 5);
+    if (!result) return result;
+    auto& package = result.package;
+    package.profileId = profile;
+    package.packageId = "00000000000000000000000000000059";
+    package.revision = revision;
+    auto& config = *package.compactConfig;
+    config.size = package.vector.size = 10;
+    config.thinning = .86;
+    config.smoothing = .28;
+    if (revision >= 6) config.signalVersion = 4;
+    if (revision == 7) {
+      config.size = package.vector.size = 8;
+      config.color = {0, 0, 0, 1};
+      package.paint = {0, 0, 0, 1, config.opacity};
+    }
+    result.canonicalDigest = brushPackageCanonicalDigest(package);
+    return result;
+  }
+  if (profile == "highlighter-compact-v1" && revision == 1) {
+    auto result = loadDefault("marker-compact-v1", 4);
+    if (!result) return result;
+    auto& package = result.package;
+    package.profileId = profile;
+    package.packageId = "00000000000000000000000000000058";
+    package.revision = revision;
+    auto& config = *package.compactConfig;
+    config.size = 24;
+    config.opacity = .45;
+    config.color = {1., 235. / 255, 59. / 255, 1.};
+    config.thinning = 0;
+    config.streamline = 0;
+    config.smoothing = .5;
+    config.startTaper = config.endTaper = 0;
+    config.markerAngle = std::numbers::pi / 4;
+    config.markerFlatness = .60;
+    config.startCap = config.endCap = false;
+    package.vector.size = config.size;
+    package.paint = {config.color[0], config.color[1], config.color[2], config.color[3], config.opacity};
+    result.canonicalDigest = brushPackageCanonicalDigest(package);
+    return result;
+  }
   if(profile=="round-regular"||profile=="round-handdrawn"||profile=="laser-transient"||
      profile=="marker-compact-v1"||profile=="chalk-compact-v1"||
      profile=="crayon-wax-v1"||profile=="watercolor-lite-v1"){
-    if((revision!=1&&revision!=2&&!((revision==3||revision==4)&&(profile=="round-regular"||profile=="round-handdrawn"||profile=="marker-compact-v1"))&&!(revision==3&&(profile=="crayon-wax-v1"||profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")))||(profile=="laser-transient"&&revision!=1))return {{},{},{},"unknown_profile_or_revision"};
+    const bool vectorPreset = profile=="round-regular"||profile=="round-handdrawn"||profile=="marker-compact-v1";
+    const bool supported = revision==1 || revision==2 ||
+        (revision==3 && profile!="laser-transient") || (revision==4 && (vectorPreset||profile=="chalk-compact-v1")) ||
+        (revision==5 && profile=="round-handdrawn") || ((revision==4||revision==5) && profile=="crayon-wax-v1");
+    if(!supported)return {{},{},{},"unknown_profile_or_revision"};
     BrushPackage p;p.profileId=profile;p.packageId=profile=="round-regular"?"00000000000000000000000000000051":profile=="round-handdrawn"?"00000000000000000000000000000052":"00000000000000000000000000000053";
     p.compactConfig=foundation::InkBrushConfig{};
     p.revision=revision;
-    if(revision>=2){
+    if(revision>=2&&profile!="laser-transient"){
         p.compactConfig->algorithmVersion=2;p.compactConfig->materialVersion=2;
         p.compactConfig->materialResourceId=foundation::kInkMaterialV2ResourceId;
         p.compactConfig->materialResourceSha256=foundation::kInkMaterialV2ResourceSha256;
     }
     p.compactConfig->roundMode=profile=="round-regular"?foundation::InkRoundMode::kRegular:foundation::InkRoundMode::kHanddrawn;
-    if(profile=="laser-transient"){p.compactConfig->family=foundation::InkFamily::kLaser;p.compactConfig->color={1,.1,.05,1};p.compactConfig->size=6;}
+    if(profile=="laser-transient"){
+        auto& c=*p.compactConfig;
+        c.family=foundation::InkFamily::kLaser;
+        c.color={1,.1,.05,1};
+        c.size=9;
+        if(revision==2){
+            c.color={1.,27./255,12./255,1.};
+            c.size=16;
+            c.opacity=.75;
+            c.laserTailLength=1500;
+            c.laserFadeMs=1500;
+        }
+    }
     if(profile=="marker-compact-v1"){p.packageId="00000000000000000000000000000054";p.compactConfig->family=foundation::InkFamily::kMarker;p.compactConfig->opacity=.5;}
     if(profile=="chalk-compact-v1"){p.packageId="00000000000000000000000000000055";p.compactConfig->family=foundation::InkFamily::kChalk;}
     if(profile=="crayon-wax-v1"){p.packageId="00000000000000000000000000000056";p.compactConfig->family=foundation::InkFamily::kCrayon;}
@@ -129,22 +204,44 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         c.streamline=.13;c.smoothing=.61;c.pressureModel=foundation::InkPressureModel::kDistance;
         c.endTaper=profile=="round-handdrawn"?16:0;
     }
-    if(revision==4){auto& c=*p.compactConfig;c.version=2;c.algorithmVersion=4;c.signalVersion=3;
+    if((revision==4||revision==5)&&vectorPreset){auto& c=*p.compactConfig;c.version=2;c.algorithmVersion=4;c.signalVersion=3;
         c.thinning=profile=="round-regular"?0:profile=="marker-compact-v1"?.5:.99;
         c.streamline=.13;c.smoothing=.61;c.pressureModel=foundation::InkPressureModel::kDistance;c.endTaper=0;
     }
-    if(revision==3&&profile=="crayon-wax-v1"){auto& c=*p.compactConfig;
+    if(revision==5&&profile=="round-handdrawn"){
+        auto& c=*p.compactConfig;
+        c.thinning=.5;
+        c.streamline=0;
+        c.smoothing=.5;
+        c.color={16./255,26./255,49./255,1};
+    }
+    if(revision>=3&&profile=="crayon-wax-v1"){auto& c=*p.compactConfig;
         c.version=2;c.algorithmVersion=5;c.signalVersion=3;c.materialVersion=3;
         c.materialResourceId=foundation::kInkCrayonV3ResourceId;c.materialResourceSha256=foundation::kInkCrayonV3ResourceSha256;
         c.size=16;c.thinning=.65;c.streamline=.25;c.smoothing=.5;c.pressureModel=foundation::InkPressureModel::kDistance;
         c.textureScale=6;c.deposition=.75;c.endTaper=0;
+        if(revision==4){
+            c.materialVersion=5;
+            c.materialResourceId=foundation::kInkDirectionalCrayonResourceId;
+            c.materialResourceSha256=foundation::kInkDirectionalCrayonResourceSha256;
+        }
+        if(revision==5){
+            c.materialVersion=6;
+            c.materialResourceId=foundation::kInkDryEdgeCrayonResourceId;
+            c.materialResourceSha256=foundation::kInkDryEdgeCrayonResourceSha256;
+        }
     }
-    if(revision==3&&(profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")){auto& c=*p.compactConfig;
+    if((revision==3||revision==4)&&(profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")){auto& c=*p.compactConfig;
         c.version=2;c.algorithmVersion=6;c.signalVersion=3;c.materialVersion=4;
         c.materialResourceId=foundation::kInkDryWetV3ResourceId;c.materialResourceSha256=foundation::kInkDryWetV3ResourceSha256;
         c.size=profile=="chalk-compact-v1"?24:40;c.opacity=profile=="chalk-compact-v1"?1:.65;
         c.thinning=.55;c.streamline=.25;c.smoothing=.5;c.pressureModel=foundation::InkPressureModel::kDistance;
         c.textureScale=profile=="chalk-compact-v1"?6:12;c.density=.72;c.wetEdge=.4;
+        if(revision==4){
+            c.materialVersion=7;
+            c.materialResourceId=foundation::kInkChalkGrainEdgeResourceId;
+            c.materialResourceSha256=foundation::kInkChalkGrainEdgeResourceSha256;
+        }
     }
     p.vector.size=p.compactConfig->size;
     p.paint={p.compactConfig->color[0],p.compactConfig->color[1],p.compactConfig->color[2],p.compactConfig->color[3],p.compactConfig->opacity};
