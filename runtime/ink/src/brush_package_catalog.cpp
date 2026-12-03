@@ -155,7 +155,7 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
     const bool vectorPreset = profile=="round-regular"||profile=="round-handdrawn"||profile=="marker-compact-v1";
     const bool supported = revision==1 || revision==2 ||
         (revision==3 && profile!="laser-transient") || (revision==4 && vectorPreset) ||
-        (revision==5 && profile=="round-handdrawn");
+        (revision==5 && profile=="round-handdrawn") || ((revision==4||revision==5) && profile=="crayon-wax-v1");
     if(!supported||(profile=="laser-transient"&&revision!=1))return {{},{},{},"unknown_profile_or_revision"};
     BrushPackage p;p.profileId=profile;p.packageId=profile=="round-regular"?"00000000000000000000000000000051":profile=="round-handdrawn"?"00000000000000000000000000000052":"00000000000000000000000000000053";
     p.compactConfig=foundation::InkBrushConfig{};
@@ -189,11 +189,21 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         c.smoothing=.5;
         c.color={16./255,26./255,49./255,1};
     }
-    if(revision==3&&profile=="crayon-wax-v1"){auto& c=*p.compactConfig;
+    if(revision>=3&&profile=="crayon-wax-v1"){auto& c=*p.compactConfig;
         c.version=2;c.algorithmVersion=5;c.signalVersion=3;c.materialVersion=3;
         c.materialResourceId=foundation::kInkCrayonV3ResourceId;c.materialResourceSha256=foundation::kInkCrayonV3ResourceSha256;
         c.size=16;c.thinning=.65;c.streamline=.25;c.smoothing=.5;c.pressureModel=foundation::InkPressureModel::kDistance;
         c.textureScale=6;c.deposition=.75;c.endTaper=0;
+        if(revision==4){
+            c.materialVersion=5;
+            c.materialResourceId=foundation::kInkDirectionalCrayonResourceId;
+            c.materialResourceSha256=foundation::kInkDirectionalCrayonResourceSha256;
+        }
+        if(revision==5){
+            c.materialVersion=6;
+            c.materialResourceId=foundation::kInkDryEdgeCrayonResourceId;
+            c.materialResourceSha256=foundation::kInkDryEdgeCrayonResourceSha256;
+        }
     }
     if(revision==3&&(profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")){auto& c=*p.compactConfig;
         c.version=2;c.algorithmVersion=6;c.signalVersion=3;c.materialVersion=4;

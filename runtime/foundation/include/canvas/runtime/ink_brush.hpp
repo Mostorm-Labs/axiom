@@ -13,6 +13,10 @@ inline constexpr std::string_view kInkMaterialV2ResourceId="ink-compact-material
 inline constexpr std::string_view kInkMaterialV2ResourceSha256="b0e6138c822bd95da1fdf6b6f87d4b3d3e55f83d7dbbbb2475a993b6e28db104";
 inline constexpr std::string_view kInkCrayonV3ResourceId="ink-crayon-material-v3";
 inline constexpr std::string_view kInkCrayonV3ResourceSha256="dd0b39a4689fa850609a71f3f8453ca318acd1850cc062ecda9bd0397a5db2e9";
+inline constexpr std::string_view kInkDirectionalCrayonResourceId="ink-crayon-directional-v1";
+inline constexpr std::string_view kInkDirectionalCrayonResourceSha256="fca4ea029824183ed9c68a38ffd5398778902691e282efc7dc6deb518f39c329";
+inline constexpr std::string_view kInkDryEdgeCrayonResourceId="ink-crayon-dry-edge-v1";
+inline constexpr std::string_view kInkDryEdgeCrayonResourceSha256="fbf7461e90956f56db3874b22722d60d4724dca430d1f191486a420a4fcaf6aa";
 inline constexpr std::string_view kInkDryWetV3ResourceId="ink-chalk-watercolor-v3";
 inline constexpr std::string_view kInkDryWetV3ResourceSha256="ad598308c466463170e0841ef6ecb0a144097763057d31cfd0fde1076a40d3e1";
 enum class InkFamily : std::uint32_t { kRound=1, kMarker=2, kChalk=3, kCrayon=4, kWatercolor=5, kLaser=6 };
@@ -52,8 +56,10 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
     const bool materialV2 = c.materialResourceId==kInkMaterialV2ResourceId &&
         c.materialResourceSha256==kInkMaterialV2ResourceSha256 && c.materialSamplingVersion==1 && c.materialVersion==2;
     const bool crayon=c.family==InkFamily::kCrayon&&c.algorithmVersion==5&&c.signalVersion==3&&c.smoothing==.5&&
-        c.materialVersion==3&&c.materialSamplingVersion==1&&c.materialResourceId==kInkCrayonV3ResourceId&&
-        c.materialResourceSha256==kInkCrayonV3ResourceSha256;
+        c.materialSamplingVersion==1&&
+        ((c.materialVersion==3&&c.materialResourceId==kInkCrayonV3ResourceId&&c.materialResourceSha256==kInkCrayonV3ResourceSha256)||
+         (c.materialVersion==5&&c.materialResourceId==kInkDirectionalCrayonResourceId&&c.materialResourceSha256==kInkDirectionalCrayonResourceSha256)||
+         (c.materialVersion==6&&c.materialResourceId==kInkDryEdgeCrayonResourceId&&c.materialResourceSha256==kInkDryEdgeCrayonResourceSha256));
     const bool drywet=(c.family==InkFamily::kChalk||c.family==InkFamily::kWatercolor)&&c.algorithmVersion==6&&
         c.signalVersion==3&&c.smoothing==.5&&c.materialVersion==4&&c.materialSamplingVersion==1&&
         c.materialResourceId==kInkDryWetV3ResourceId&&c.materialResourceSha256==kInkDryWetV3ResourceSha256;

@@ -3428,7 +3428,9 @@ bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& c
       config.family==foundation::InkFamily::kCrayon?"crayon-wax-v1":
       config.family==foundation::InkFamily::kWatercolor?"watercolor-lite-v1":
       config.roundMode==foundation::InkRoundMode::kRegular?"round-regular":"round-handdrawn";
-    selectedBrushRevision_=(config.algorithmVersion==5||config.algorithmVersion==6)?3:config.algorithmVersion==4?4:config.algorithmVersion==3?3:config.algorithmVersion==2?2:1;
+    selectedBrushRevision_=config.algorithmVersion==5 && config.materialVersion==6 ? 5 :
+        config.algorithmVersion==5 && config.materialVersion==5 ? 4 :
+        (config.algorithmVersion==5||config.algorithmVersion==6)?3:config.algorithmVersion==4?4:config.algorithmVersion==3?3:config.algorithmVersion==2?2:1;
   }
   inkSize_=static_cast<float>(config.size);inkOpacity_=static_cast<float>(config.opacity);
   inkRed_=static_cast<float>(config.color[0]);inkGreen_=static_cast<float>(config.color[1]);inkBlue_=static_cast<float>(config.color[2]);inkAlpha_=static_cast<float>(config.color[3]);

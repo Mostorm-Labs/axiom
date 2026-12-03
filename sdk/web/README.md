@@ -657,11 +657,13 @@ Replay, export and object transforms preserve the authored widths. The simulated
 omitted for this preset because the width follows stroke direction. Device
 pressure can add variation to the directional effect.
 
-### Pressure crayon revision 3
+### Pressure crayon
 
-`selectBrush('crayon-wax-v1', 3)` selects a pressure-responsive dry crayon. It uses
-config v2 with a separately bound evaluator/material; old revisions keep their
-appearance. The compact carrier still stores only centerline/effective pressure.
+The Demo selects `selectBrush('crayon-wax-v1', 5)`, a pressure-responsive dry
+crayon with subtle rub marks, irregular flanks, and grain that fades at the
+start and end. It binds a new built-in material, which requires a matching
+reader. Revisions 1–4 retain their appearance. The compact carrier still stores centerline and
+effective pressure.
 Pressure controls both width and pigment/texture contact. `deposition` controls
 wax coverage and `textureScale` paper scale. Existing width/opacity, thinning,
 streamline, easing, pressure model, taper and cap fields use the same owned control

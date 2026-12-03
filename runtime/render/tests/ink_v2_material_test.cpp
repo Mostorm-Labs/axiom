@@ -411,11 +411,14 @@ int main(int argc,char** argv){
                 const auto& p=swatches[row*2+col];const auto offset=(y*width+x)*4;
                 for(unsigned channel=0;channel<3;++channel)file.put(char(std::min(255U,unsigned(p[offset+channel])+255-p[offset+3])));}
         }
-    }else if(mode=="wax"||mode=="drywet-parity"){
-        for(const auto profile:mode=="wax"?std::vector<const char*>{"crayon-wax-v1"}:std::vector<const char*>{"chalk-compact-v1","watercolor-lite-v1"}){
-        const auto loaded=ink::BrushPackageCatalog{}.loadDefault(profile,3);
+    }else if(mode=="wax"||mode=="directional-wax"||mode=="dry-edge-wax"||mode=="drywet-parity"){
+        const bool wax=mode!="drywet-parity";
+        const bool dryEdge=mode=="dry-edge-wax";
+        const bool directional=mode=="directional-wax"||dryEdge;
+        for(const auto profile:wax?std::vector<const char*>{"crayon-wax-v1"}:std::vector<const char*>{"chalk-compact-v1","watercolor-lite-v1"}){
+        const auto loaded=ink::BrushPackageCatalog{}.loadDefault(profile,dryEdge?5:directional?4:3);
         require(bool(loaded),"pressure crayon revision missing");c=*loaded.package.compactConfig;
-        if(mode=="wax")require(c.algorithmVersion==5&&c.signalVersion==3&&c.materialVersion==3,"crayon evaluator binding");
+        if(wax)require(c.algorithmVersion==5&&c.signalVersion==3&&c.materialVersion==(dryEdge?6:directional?5:3),"crayon evaluator binding");
         else require(c.algorithmVersion==6&&c.signalVersion==3&&c.materialVersion==4,"drywet evaluator binding");
         c.size=24;c.thinning=0;c.opacity=1;
         require(ink::compactRadius(c,10000)==ink::compactRadius(c,55000),"pressure pigment fixture changed width");
@@ -425,7 +428,7 @@ int main(int argc,char** argv){
         unsigned translucent=0,opaque=0;double center=0,edge=0;
         for(unsigned x=48;x<208;++x){for(unsigned y=54;y<74;++y){const auto a=alpha(firm,x,y);translucent+=a>10&&a<235;opaque+=a>245;}
             center+=alpha(firm,x,64);edge+=alpha(firm,x,74);}
-        if(mode=="wax")require(translucent>2000&&opaque<100,"crayon remains a solid scraped ribbon");
+        if(wax)require(translucent>2000&&opaque<100,"crayon remains a solid scraped ribbon");
         require(edge<center*.7&&edge>center*.015,"crayon lacks soft grain edge");
         auto translucentConfig=c;translucentConfig.opacity=.5;const auto halfOpacity=draw(translucentConfig,{{32,64,55000},{224,64,55000}});
         require(std::abs(double(sum(halfOpacity))/sum(firm)-.5)<.02,"whole-stroke opacity applied more than once");
@@ -433,6 +436,37 @@ int main(int argc,char** argv){
         for(unsigned i=0;i<=96;++i)dense.push_back({32.+i*2,64,32768});
         require(draw(c,sparse)==draw(c,dense),"sample count changes dry pigment");
         const auto pixels=draw(c,sparse);require(pixels==draw(c,sparse),"non-deterministic crayon");
+        if(dryEdge){
+            const auto span=[&](unsigned first,unsigned last){
+                double pigment=0;
+                for(auto x=first;x<last;++x)for(unsigned y=58;y<70;++y)pigment+=alpha(pixels,x,y);
+                return pigment/(last-first);
+            };
+            const auto body=span(64,192);
+            require(span(30,36)<body*.62&&span(221,227)<body*.62,"crayon has blunt ends");
+            for(unsigned y:{54U,73U}){
+                unsigned faint=0,pigment=0;
+                for(unsigned x=55;x<200;++x){
+                    faint+=alpha(pixels,x,y)<14;
+                    pigment+=alpha(pixels,x,y)>30;
+                }
+                require(faint>12&&pigment>12,"crayon flank lacks broken edges");
+            }
+        }
+        if(directional){
+            const auto vertical=draw(c,{{128,15,32768},{128,113,32768}});
+            const auto differences=[](const auto& image,unsigned x0,unsigned y0,unsigned x1,unsigned y1){
+                double horizontal=0,vertical=0;
+                for(auto y=y0;y<y1;++y)for(auto x=x0;x<x1;++x){
+                    horizontal+=std::abs(int(alpha(image,x,y))-int(alpha(image,x+2,y)));
+                    vertical+=std::abs(int(alpha(image,x,y))-int(alpha(image,x,y+2)));
+                }
+                return std::pair{horizontal,vertical};
+            };
+            const auto [alongX,acrossX]=differences(pixels,48,60,208,66);
+            const auto [acrossY,alongY]=differences(vertical,124,30,130,97);
+            require(acrossX>alongX*1.15&&acrossY>alongY*1.15,"crayon marks do not follow the stroke direction");
+        }
         // One shared material path must remain identical through chunks,
         // seed, viewport and cache reconstruction.
         auto package=loaded.package;package.compactConfig=c;
@@ -481,12 +515,12 @@ int main(int argc,char** argv){
         require(seeded->readPixels(seeded->imageInfo(),b.data(),width*4,0,0)&&(c.family==foundation::InkFamily::kWatercolor||a!=b),"seed has no effect on pigment");
         auto tapered=c;tapered.startTaper=16;tapered.endTaper=24;
         const auto taperedLine=draw(tapered,sparse);
-        if(mode=="wax")require(alpha(taperedLine,34,68)<alpha(pixels,34,68)&&alpha(taperedLine,220,68)<alpha(pixels,220,68),"wax taper ignored");
+        if(wax)require(alpha(taperedLine,34,68)<alpha(pixels,34,68)&&alpha(taperedLine,220,68)<alpha(pixels,220,68),"wax taper ignored");
         else require(sum(taperedLine)<sum(pixels)*.96,"pressure material taper ignored");
         if(argc>2){
             std::vector<std::vector<std::uint8_t>> swatches;
             const std::vector<foundation::InkKnot> curve{{20,84,15000},{50,40,20000},{86,80,30000},{125,40,40000},{164,80,54000},{206,42,42000},{236,65,24000}};
-            for(unsigned row=0;row<4;++row)for(unsigned revision:{2U,3U}){
+            for(unsigned row=0;row<4;++row)for(unsigned revision:{dryEdge?4U:directional?3U:2U,dryEdge?5U:directional?4U:3U}){
                 auto cfg=*ink::BrushPackageCatalog{}.loadDefault("crayon-wax-v1",revision).package.compactConfig;
                 cfg.size=row==0?16:row==1?24:32;cfg.color={.75,.12,.16,1};
                 const auto k=row==0?std::vector<foundation::InkKnot>{{20,64,16000},{236,64,52000}}:curve;
