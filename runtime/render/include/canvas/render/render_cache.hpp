@@ -1,9 +1,13 @@
 #pragma once
 #include "canvas/render/render_group.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace canvas::render {
+inline constexpr auto kUnboundedCacheBytes = std::numeric_limits<std::size_t>::max();
+
 struct RenderCacheOptions final {
     bool enabled=true;
     // Explicit value profile stays conservative for tests/tools. The ordinary
@@ -35,6 +39,10 @@ struct RenderCacheOptions final {
     std::uint64_t navigationMicroseconds=2000;
     std::size_t navigationMaxQueries=4;
     std::size_t navigationPrewarmTiles=2;
+
+    [[nodiscard]] std::size_t maskHistoryMaxBytes() const noexcept {
+        return maxBytes == kUnboundedCacheBytes ? maxEntryBytes : std::min(maxEntryBytes, maxBytes / 4);
+    }
 };
 // Cooperative owner-thread admission policy, not a frame-latency guarantee.
 // Coverage checkpoints bound work inside an individual compact stroke.

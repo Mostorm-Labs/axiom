@@ -67,7 +67,6 @@ def build(target, directory, output, ndk=None, offline=False):
                  '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF', '-DCANVAS_BUILD_POC01=OFF',
                  '-DCANVAS_BUILD_RENDER=ON', '-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON',
                  '-DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON', '-DAXIOM_BUILD_NATIVE_SDK=ON',
-                 '-DAXIOM_BUILD_RN_DIAGNOSTIC_DEMO=OFF',
                  '-DAXIOM_BUILD_RUNTIME_QUALIFICATION=OFF', '-DAXIOM_INSTALL_DEVELOPER_COMPONENTS=OFF',
                  '-DAXIOM_BUILD_WINDOWS_SDK=OFF', '-DAXIOM_BUILD_DEBUG_UI=OFF',
                  '-DCANVAS_SKIA_SDK_ROOT=' + str(skia), '-DCanvasSkia_DIR=' + str(skia / 'lib/cmake/CanvasSkia'),

@@ -625,7 +625,7 @@ NM_INVOCATION(navigationMasks);
             if(steps>=options.navigationMaxSteps||expired(Checkpoint::Mask)){deferred=true;return false;}
             const auto i=source->preparingMask;const auto& entry=source->entries[i];
             if(!entry.record.eraseMasks.empty()){
-                auto& history=source->masks[i];if(!history)history=masks_->requestNavigationHistory(entry.record.eraseMasks,budget,std::min(options.maxEntryBytes,options.maxBytes/4));
+                auto& history=source->masks[i];if(!history)history=masks_->requestNavigationHistory(entry.record.eraseMasks,budget,options.maskHistoryMaxBytes());
                 if(!history){deferred=true;return false;}
                 const auto result=masks_->advanceNavigationHistory(history);++steps;
                 if(result==EraseMaskPathCache::NavigationMaskStatus::kInvalid){NS_GATE(InvalidBasis);return false;}

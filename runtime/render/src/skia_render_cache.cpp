@@ -113,7 +113,7 @@ void SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const ReferenceTraver
 #endif
     if(maskHistory&&!entry.record.eraseMasks.empty()){
         [[maybe_unused]]const auto before=maskHistory->work().history;
-        auto plan=maskHistory->history(entry.record.eraseMasks,budget,std::min(options.maxEntryBytes,options.maxBytes/4));
+        auto plan=maskHistory->history(entry.record.eraseMasks,budget,options.maskHistoryMaxBytes());
         [[maybe_unused]]const auto after=maskHistory->work().history;
         G5_OBSERVE(g5::Kind::Counter,g5::Tag::mask_history,false,3,g5::word(entry.record.objectId,0),g5::word(entry.record.objectId,1),
             reinterpret_cast<std::uintptr_t>(entry.record.eraseMasks.storage().get()),plan?plan->identity:0,

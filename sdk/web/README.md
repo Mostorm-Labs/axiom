@@ -30,6 +30,15 @@ buffers, DPR, pointer capture, resize and WebGL context restoration. Run
 `python serve.py`, then open `/example.html` for a consumer using only this public
 module. No Emscripten or C++ compiler is required to consume the built JS package.
 The distribution can also be packed locally with `npm pack --ignore-scripts`.
+The standard Demo exposes cache profiles and `.axiom-debug` import/export
+from the board's **诊断** menu.
+
+To select a cache profile for an SDK instance, pass
+`diagnostics: {cacheProfile: 'low'}` to `createRuntime` or `createController`.
+`runtime.diagnostics.readCacheProfile()` returns its effective budgets and the
+list of supported profiles. The Controller method is asynchronous.
+See the [cross-platform diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
+for limits and startup semantics.
 The demo canvas fills the viewport; tools, properties and status float above it
 and do not change its metrics. A mount resize reveals/clips the current pixels
 at their existing logical scale and origin. The SDK coalesces continuous resize

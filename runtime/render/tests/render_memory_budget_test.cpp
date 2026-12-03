@@ -14,6 +14,18 @@ int main(){try{
      configured.maxEntryBytes==std::size_t(AXIOM_RENDER_ENTRY_MIB)*mib,"configured limits");
  const RenderCacheOptions conservative;
  require(conservative.maxBytes==32*mib&&conservative.sharedMaxBytes==96*mib&&conservative.maxEntryBytes==8*mib,"explicit conservative profile changed");
+ RenderCacheOptions unbounded;
+ unbounded.maxBytes=unbounded.sharedMaxBytes=unbounded.maxEntryBytes=kUnboundedCacheBytes;
+ require(unbounded.maskHistoryMaxBytes()==kUnboundedCacheBytes,"unbounded history budget");
+ {
+ resources::ResourceBudgetManager budget({unbounded.maxBytes,unbounded.sharedMaxBytes});
+ const auto kind=resources::ResourceClass::kRecorded;
+ const auto large=budget.reserve(kind,kUnboundedCacheBytes-1,false);
+ require(bool(large),"unbounded budget admits a charge beyond every finite profile");
+ require(!budget.reserve(kind,2,true),"unbounded accounting rejects overflow");
+ budget.release(*large);
+ require(budget.used()==0,"unbounded reservation releases its full charge");
+ }
 #if defined(__APPLE__)
  auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
  auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");

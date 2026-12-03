@@ -97,3 +97,19 @@ test('Clipboard rejects malformed options and oversized bytes without native dis
  }
  assert.equal(requests,0);
 });
+test('Controller reads the effective cache configuration via public diagnostics', async () => {
+  const requests = [];
+  const state = {
+    profile: 'unlimited', supportedProfiles: ['low', 'medium', 'high', 'unlimited'],
+    limits: {optionalBytes: null, sharedBytes: null, entryBytes: null},
+  };
+  const c = module.createTransportController({
+    owner: 'opaque-session', version: 'test',
+    async request(command, args) { requests.push({command, args}); return {ok: true, value: state}; },
+    subscribe() { return () => {}; }, async close() {},
+  });
+  assert.deepEqual(await c.diagnostics.readCacheProfile(), state);
+  assert.deepEqual(requests, [{command: 'diagnostics', args: {action: 'readCacheProfile'}}]);
+  await c.close();
+  await assert.rejects(c.diagnostics.readCacheProfile(), {code: 'CLOSED'});
+});

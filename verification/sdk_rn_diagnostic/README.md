@@ -1,32 +1,5 @@
-# iPad Diagnostic Demo
+# React Native Demo 诊断
 
-The iPad development app adds **菜单 → 诊断**. It saves and opens the same
-`.axiom-debug` files as the [Web Diagnostic Demo](../sdk_web_diagnostic/README.md).
-Import and cache changes prepare a new canvas, validate the snapshot and
-resources, and restore the viewport before replacing the current board. The
-new session starts its own undo history. The private file module reads matching
-bundled fonts from `AxiomAssets.bundle` and handles gzip Snapshot payloads.
+使用随 RN SDK 一起提供的 Demo。画板菜单中的「诊断」读取 Runtime 中生效的缓存预算。低、中、高、不限档位与 Web 共用契约。应用档位会从当前画板的诊断快照重开会话。
 
-Start with the [iPad Demo consumer](../../sdk/react-native/README.md#running-the-ipad-demo)
-and its matching local iOS and common packages. Keep the packages in a
-private development staging directory. Use the existing device and simulator
-CMake build directories configured by `tools/release/build_native_sdk.py`
-with the locked Semantic and Skia dependencies.
-
-1. Reconfigure both iOS build directories with
-   `-DAXIOM_BUILD_RN_DIAGNOSTIC_DEMO=ON` and build `axiom_native`. Create a local
-   XCFramework from the two `sdk/native/axiom.framework` build outputs and use
-   it in the consumer's private iOS package. Keep the matching assets and
-   adapter from the same source and dependencies. The diagnostic variant
-   blocks the normal SDK install.
-2. Copy this `App.tsx` to `diagnostic/App.tsx` in the app, and copy
-   `board-file.mjs` and `board-file.d.mts` to its `sdk_web_diagnostic/`
-   directory. Re-export the host in the app's `App.tsx` with
-   `export {default} from './diagnostic/App';`.
-3. Use the current `demo/ios/AxiomDemoFiles.mm` and shared `example.tsx` in the
-   consumer. Build a development-signed Release app so the RN code is bundled
-   for device testing.
-
-The Demo uses the ordinary Controller's snapshot and resource calls. Its
-private iOS startup option configures the Runtime cache before binding the
-canvas. The normal SDK build rejects that option.
+iOS Demo 通过 `sdk/react-native/demo/ios/AxiomDemoFiles.mm` 提供文件选择、分享、字体查找和快照压缩。构建 iOS Demo 宿主时把该文件加入应用 target，并链接系统 zlib。其他宿主可通过 `DemoFileHost` 提供自己的文件适配器。

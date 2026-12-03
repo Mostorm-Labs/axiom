@@ -1,5 +1,6 @@
 import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-owner.mjs';
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
+import {copyDiagnosticsOptions} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
@@ -19,8 +20,9 @@ let serial = 0;
 const newId=()=>{if(!globalThis.crypto?.randomUUID)throw new AxiomError('SECURE_CONTEXT_REQUIRED','Provide an Id128 or use HTTPS/localhost');return crypto.randomUUID().replaceAll('-','');};
 /** Create an isolated Runtime. Commands resolve after apply, not persistence. */
 export async function createRuntime({mount, documentId, restore, initialResources, builtinFonts = true, permission = 'unconfigured',
-  assetBaseURL = new URL('.', import.meta.url), onOperation, onError, onFrame, onChange} = {}) {
+  assetBaseURL = new URL('.', import.meta.url), diagnostics, onOperation, onError, onFrame, onChange} = {}) {
   if(typeof HTMLElement==='undefined')throw new AxiomError('UNSUPPORTED_ENVIRONMENT','A browser DOM and WebGL2 are required');
+  diagnostics = copyDiagnosticsOptions(diagnostics);
   documentId ??= newId();
   if (!(mount instanceof HTMLElement) || mount.children.length || !/^[0-9a-f]{32}$/.test(documentId) || /^0+$/.test(documentId))
     throw new AxiomError('INVALID_ARGUMENT', 'An empty mount element and a nonzero Id128 are required');
@@ -234,12 +236,14 @@ export async function createRuntime({mount, documentId, restore, initialResource
       onLocalOperation:onOperation ? bytes=>queueMicrotask(()=>{if(!closed)try{const result=onOperation(bytes);if(result?.catch)result.catch(error=>emitError(listenerError(error)));}catch(error){emitError(listenerError(error));}}) : undefined,
       onDeliveryError:()=>emitError(new AxiomError('OPERATION_DELIVERY_FAILED'))});
     if(['_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free','UTF8ToString','stringToNewUTF8'].some(key=>typeof module[key]!=='function'))throw new AxiomError('INCOMPATIBLE_ENGINE');
-    if(call('version').apiVersion!==1||call('version').features?.shellAxis!==1)throw new AxiomError('INCOMPATIBLE_ENGINE');
+    const buildInfo = call('version');
+    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1)
+      throw new AxiomError('INCOMPATIBLE_ENGINE');
     const initial=mount.getBoundingClientRect(),dpr=devicePixelRatio||1;
     if(!(initial.width>0&&initial.height>0))throw new AxiomError('INVALID_SIZE');
     canonical.width=preview.width=Math.round(initial.width*dpr);canonical.height=preview.height=Math.round(initial.height*dpr);
     sizeDisplay(canonical,initial.width,initial.height);sizeDisplay(preview,initial.width,initial.height);
-    call('open',{documentId,builtinFonts,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
+    call('open',{documentId,builtinFonts,diagnostics,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
     boundWidth=initial.width;boundHeight=initial.height;boundDpr=dpr;
     call('multi',{action:'permission',mode:enumValue({unconfigured:0,localSingleUser:1,contextUnavailable:2},permission)});
     resize();
@@ -333,6 +337,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     const cpuWorkers=new Set();
     const api={
       version:SDK_VERSION, canvas:canonical,
+      diagnostics:Object.freeze({readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value}),
       readBuildInfo:()=>call('version'),
       readState:()=>call('state').value,
       exportImage:async (options={})=>{

@@ -1,5 +1,12 @@
 import {createRuntime,createAnchorLayer,AxiomError,type AnchorRect,type Color} from '../../sdk/web/axiom.mjs';
 const sdk=await createRuntime({mount:document.createElement('div'),permission:'localSingleUser',onOperation:bytes=>{bytes.slice();}});
+const cache=await createRuntime({mount:document.createElement('div'),diagnostics:{cacheProfile:'unlimited'}});
+const optionalCacheBytes:number|null=cache.diagnostics.readCacheProfile().limits.optionalBytes;
+void optionalCacheBytes;
+// @ts-expect-error profiles are a closed set
+await createRuntime({mount:document.createElement('div'),diagnostics:{cacheProfile:'max'}});
+// @ts-expect-error a live Runtime has read-only diagnostics
+void cache.diagnostics.setCacheProfile('low');
 const connectorOptions=sdk.readConnectorDefaults();
 const wire=sdk.readConnector();
 if(wire.available){

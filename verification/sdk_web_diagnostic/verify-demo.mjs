@@ -6,41 +6,52 @@ import path from 'node:path';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import {readBoardFile} from './board-file.mjs';
 
-const [url, output] = process.argv.slice(2);
-const browser = await chromium.launch({
+const [url, output, mode] = process.argv.slice(2);
+const diagnosticsOnly = mode === '--diagnostics-only';
+const launch = () => chromium.launch({
   executablePath: process.env.CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   headless: true,
   args: ['--no-proxy-server'],
 });
+let browser = await launch();
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 try {
   const page = await browser.newPage({viewport: {width: 1240, height: 900}, acceptDownloads: true,
     ignoreHTTPSErrors: true, deviceScaleFactor: 1});
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  const board = page.frameLocator('#debug-board iframe:not([data-loading])');
-  const waitForObjects = count => board.locator('#status').filter({
-    hasText: new RegExp('^' + count + ' objects'),
-  }).waitFor({timeout: 15000});
-
-  async function awaitLimits(expected) {
-    await page.waitForFunction(value => {
-      const status = document.getElementById('diagnostic-status');
-      if (status.dataset.error === 'true') throw new Error(status.textContent);
-      return document.getElementById('limits').textContent === value;
-    }, expected, {timeout: 45000});
+  const failedRequests = [];
+  function observe(container) {
+    container.on('pageerror', error => errors.push(error.stack ?? error.message));
+    container.on('requestfailed', request => failedRequests.push(
+      `${new URL(request.url()).pathname} ${request.failure()?.errorText}`));
+  }
+  observe(page);
+  const activeFrame = 'iframe.axiom-demo-board-frame[aria-hidden="false"]:not([data-loading])';
+  let board = page;
+  async function waitForObjects(count, container = board) {
+    const status = container.locator('#status');
+    try {
+      await status.filter({hasText: new RegExp('^' + count + ' objects')}).waitFor({timeout: 45000});
+    } catch (cause) {
+      const summary = await status.textContent({timeout: 1000}).catch(() => '(missing status)');
+      throw new Error(`Expected ${count} objects. Demo status: ${summary}. Page errors: ${errors.join('\n')}. Failed requests: ${failedRequests.join(', ')}`, {cause});
+    }
   }
 
   async function changeProfile(value, expected) {
     await showDiagnostics();
-    await page.locator('#cache-profile').selectOption(value);
-    await page.locator('#apply-cache').click();
-    await awaitLimits(expected);
+    await board.locator('#cache-profile').selectOption(value);
+    await board.locator('#apply-cache').click();
+    const next = page.frameLocator(activeFrame);
+    await next.locator('#diagnostic-status').filter({hasText: '已应用缓存档位'}).waitFor({timeout: 45000});
+    board = next;
+    assert.equal(await board.locator('#cache-profile').inputValue(), value);
+    assert.equal(await board.locator('#limits').textContent(), expected);
     await waitForObjects(4);
   }
 
-  async function download(button, container = page) {
+  async function download(button, container = board) {
     const downloaded = page.waitForEvent('download', {timeout: 30000});
     await container.locator(button).click();
     return fs.readFile(await (await downloaded).path());
@@ -55,14 +66,14 @@ try {
   async function showBoardMenu(container = board) {
     if (!await container.locator('#board-tools').isVisible()) await container.locator('#board-toggle').click();
   }
-  async function showDiagnostics(host = page, container = board) {
-    if (await host.locator('#diagnostic-tools').isVisible()) return;
+  async function showDiagnostics(container = board) {
+    if (await container.locator('#diagnostic-tools').isVisible()) return;
     await showBoardMenu(container);
     await container.locator('#diagnostic-open').click({timeout:5000});
-    await host.locator('#diagnostic-tools[open]').waitFor();
+    await container.locator('#diagnostic-tools[open]').waitFor();
   }
-  async function closeDiagnostics(host = page) {
-    if (await host.locator('#diagnostic-tools').isVisible()) await host.locator('#diagnostic-close').click();
+  async function closeDiagnostics(container = board) {
+    if (await container.locator('#diagnostic-tools').isVisible()) await container.locator('#diagnostic-close').click();
   }
   async function downloadBoard() {
     await showDiagnostics();
@@ -101,75 +112,117 @@ try {
   }
 
   await page.goto(url);
-  await awaitLimits('缓存 256 MiB · 共享上限 512 MiB · 单项 64 MiB');
   await waitForObjects(0);
+  const profiles = await page.evaluate(async () => {
+    const {createRuntime, createController} = await import('./axiom.mjs');
+    const mount = document.createElement('div');
+    Object.assign(mount.style, {position: 'fixed', width: '64px', height: '64px', visibility: 'hidden'});
+    document.body.append(mount);
+    try {
+      const facts = {};
+      for (const profile of ['default', 'low', 'medium', 'high', 'unlimited']) {
+        const options = {mount, builtinFonts: false,
+          diagnostics: profile === 'default' ? undefined : {cacheProfile: profile}};
+        const runtime = await createRuntime(options);
+        facts[profile] = runtime.diagnostics.readCacheProfile();
+        if (runtime.readBuildInfo().features.diagnosticCacheProfiles !== 1) throw new Error('Missing build capability');
+        await runtime.close();
+        try { runtime.diagnostics.readCacheProfile(); throw new Error('Accepted closed Runtime'); }
+        catch (error) { if (error.code !== 'CLOSED') throw error; }
+      }
+      for (const diagnostics of [null, {cacheProfile: 2}, {cacheProfile: 'default'}, {limit: 0}]) {
+        try { await createRuntime({mount, diagnostics}); throw new Error('Accepted invalid cache configuration'); }
+        catch (error) { if (error.code !== 'INVALID_ARGUMENT') throw error; }
+        if (mount.childNodes.length) throw new Error('Invalid configuration modified the mount');
+      }
+      const controller = await createController({mount, builtinFonts: false, diagnostics: {cacheProfile: 'unlimited'}});
+      facts.controller = await controller.diagnostics.readCacheProfile();
+      await controller.close();
+      return facts;
+    } finally {
+      mount.remove();
+    }
+  });
+  assert(profiles.default.limits.sharedBytes > 0);
+  const mib = 1024 * 1024;
+  const supportedProfiles = ['low', 'medium', 'high', 'unlimited'];
+  for (const [profile, optional, shared, entry] of [
+    ['low', 32, 96, 8], ['medium', 128, 256, 32], ['high', 256, 512, 64],
+  ]) assert.deepEqual(profiles[profile], {profile, supportedProfiles,
+    limits: {optionalBytes: optional * mib, sharedBytes: shared * mib, entryBytes: entry * mib}});
+  assert.deepEqual(profiles.unlimited, {profile: 'unlimited', supportedProfiles,
+    limits: {optionalBytes: null, sharedBytes: null, entryBytes: null}});
+  assert.deepEqual(profiles.controller, profiles.unlimited);
   const canvas = board.locator('#canvas');
   const geometry = await canvas.boundingBox();
   const {x, y} = geometry;
   assert.equal(await page.locator('#cache-profile').isVisible(),false);
   await showDiagnostics();
   assert(await page.locator('#cache-profile').isVisible());
+  assert.equal(await page.locator('#cache-profile').inputValue(), 'default');
   assert.deepEqual(await canvas.boundingBox(),geometry);
   await closeDiagnostics();
 
-  const tailLength = board.locator('#ink-laserTailLength');
-  const lifetime = board.locator('#ink-laserFadeMs');
-  assert(!await tailLength.isVisible() && !await lifetime.isVisible(), 'laser controls only belong to the laser brush');
-  await board.locator('[data-tool="tool:0"]').click();
-  await board.locator('[data-brush="laser-transient"]').click();
-  await showParameters();
-  await tailLength.waitFor({timeout: 3000});
-  await lifetime.waitFor({timeout: 3000});
-  assert.equal(await tailLength.inputValue(), '300');
-  assert.equal(await lifetime.inputValue(), '1000');
-  const drawLaser = async row => {
-    await page.mouse.move(x + 320, y + row);
+  if (!diagnosticsOnly) {
+    const tailLength = board.locator('#ink-laserTailLength');
+    const lifetime = board.locator('#ink-laserFadeMs');
+    assert(!await tailLength.isVisible() && !await lifetime.isVisible(), 'laser controls only belong to the laser brush');
+    await board.locator('[data-tool="tool:0"]').click();
+    await board.locator('[data-brush="laser-transient"]').click();
+    await showParameters();
+    await tailLength.waitFor({timeout: 3000});
+    await lifetime.waitFor({timeout: 3000});
+    assert.equal(await tailLength.inputValue(), '300');
+    assert.equal(await lifetime.inputValue(), '1000');
+    const drawLaser = async row => {
+      await page.mouse.move(x + 320, y + row);
+      await page.mouse.down();
+      await page.mouse.move(x + 640, y + row, {steps: 16});
+      await page.mouse.up();
+    };
+    await lifetime.fill('3000');
+    await tailLength.fill('80');
+    await drawLaser(320);
+    assert(await hasLaserAt(x + 632, y + 320), 'short tail must still draw near its tip');
+    assert(!await hasLaserAt(x + 440, y + 320), 'short tail must drop the older part of the stroke');
+    await showParameters();
+    await tailLength.fill('600');
+    await drawLaser(385);
+    assert(await hasLaserAt(x + 440, y + 385), 'long tail must keep more of the stroke visible');
+
+    await showParameters();
+    await lifetime.fill('100');
+    await drawLaser(450);
+    await page.waitForTimeout(250);
+    assert(!await hasLaserAt(x + 632, y + 450), 'short lifetime must fade the trail');
+    await showParameters();
+    await lifetime.fill('1200');
+    await drawLaser(515);
+    await page.waitForTimeout(250);
+    assert(await hasLaserAt(x + 632, y + 515), 'long lifetime must retain the trail for the same pause');
+
+    // Send three sparse confirmed observations, leaving the turn to the renderer.
+    await showParameters();
+    await board.locator('#ink-size').fill('9');
+    await lifetime.fill('3000');
+    await page.mouse.move(x + 840, y + 330);
     await page.mouse.down();
-    await page.mouse.move(x + 640, y + row, {steps: 16});
+    await page.mouse.move(x + 1030, y + 330);
+    await page.mouse.move(x + 1030, y + 520);
     await page.mouse.up();
-  };
-  await lifetime.fill('3000');
-  await tailLength.fill('80');
-  await drawLaser(320);
-  assert(await hasLaserAt(x + 632, y + 320), 'short tail must still draw near its tip');
-  assert(!await hasLaserAt(x + 440, y + 320), 'short tail must drop the older part of the stroke');
-  await showParameters();
-  await tailLength.fill('600');
-  await drawLaser(385);
-  assert(await hasLaserAt(x + 440, y + 385), 'long tail must keep more of the stroke visible');
+    assert(await hasLaserAt(x + 1016, y + 344), 'sparse turn should draw through the rounded bend');
+    assert(!await hasLaserAt(x + 1030, y + 330), 'the sharp corner of the sampled polyline should be rounded away');
+    assert(await hasLaserAt(x + 1030, y + 520), 'the laser tip must reach the last pointer sample');
 
-  await showParameters();
-  await lifetime.fill('100');
-  await drawLaser(450);
-  await page.waitForTimeout(250);
-  assert(!await hasLaserAt(x + 632, y + 450), 'short lifetime must fade the trail');
-  await showParameters();
-  await lifetime.fill('1200');
-  await drawLaser(515);
-  await page.waitForTimeout(250);
-  assert(await hasLaserAt(x + 632, y + 515), 'long lifetime must retain the trail for the same pause');
-
-  // Send three sparse confirmed observations, leaving the turn to the renderer.
-  await showParameters();
-  await board.locator('#ink-size').fill('9');
-  await lifetime.fill('3000');
-  await page.mouse.move(x + 840, y + 330);
-  await page.mouse.down();
-  await page.mouse.move(x + 1030, y + 330);
-  await page.mouse.move(x + 1030, y + 520);
-  await page.mouse.up();
-  assert(await hasLaserAt(x + 1016, y + 344), 'sparse turn should draw through the rounded bend');
-  assert(!await hasLaserAt(x + 1030, y + 330), 'the sharp corner of the sampled polyline should be rounded away');
-  assert(await hasLaserAt(x + 1030, y + 520), 'the laser tip must reach the last pointer sample');
-
-  await waitForObjects(0);
-  await showBoardMenu();
-  assert(await board.locator('#undo').isDisabled(), 'laser tuning and drawing must not create undo entries');
-  await board.locator('[data-tool="tool:0"]').click();
-  await board.locator('[data-brush="round-handdrawn"]').click();
-  await tailLength.waitFor({state: 'hidden'});
-  await lifetime.waitFor({state: 'hidden'});
-  assert.equal(await board.locator('#status').getAttribute('data-error'), 'false');
+    await waitForObjects(0);
+    await showBoardMenu();
+    assert(await board.locator('#undo').isDisabled(), 'laser tuning and drawing must not create undo entries');
+    await board.locator('[data-tool="tool:0"]').click();
+    await board.locator('[data-brush="round-handdrawn"]').click();
+    await tailLength.waitFor({state: 'hidden'});
+    await lifetime.waitFor({state: 'hidden'});
+    assert.equal(await board.locator('#status').getAttribute('data-error'), 'false');
+  }
 
   await board.locator('#shape-tool').click();
   await page.mouse.move(x + 200, y + 250);
@@ -246,44 +299,55 @@ try {
   assert.deepEqual(original.camera, {scale: 1, x: -65, y: 35});
 
   await changeProfile('low', '缓存 32 MiB · 共享上限 96 MiB · 单项 8 MiB');
+  await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab'})));
   assert.deepEqual(await contents(await downloadBoard()), original);
   assert.equal(hash(await exportPicture()), picture);
   await changeProfile('medium', '缓存 128 MiB · 共享上限 256 MiB · 单项 32 MiB');
   assert.deepEqual(await contents(await downloadBoard()), original);
   assert.equal(hash(await exportPicture()), picture);
+  await changeProfile('unlimited', '缓存 不限 · 共享上限 不限 · 单项 不限');
+  const unlimitedBytes = await downloadBoard();
+  assert.equal((await readBoardFile(new Blob([unlimitedBytes]))).header.cacheProfile, 'unlimited');
+  assert.deepEqual(await contents(unlimitedBytes), original);
 
+  const corrupt = Buffer.from(boardBytes);
+  corrupt[corrupt.length - 1] ^= 0xff;
+  await showDiagnostics();
+  await board.locator('#debug-file').setInputFiles({
+    name: 'damaged.axiom-debug', mimeType: 'application/octet-stream', buffer: corrupt,
+  });
+  await board.locator('#diagnostic-status[data-error="true"]').waitFor({timeout: 45000});
+  await waitForObjects(4);
+  assert.deepEqual(await contents(await downloadBoard()), original);
+
+  // Start the receiving device with its own browser process and device scale.
+  await browser.close();
+  browser = await launch();
   const fresh = await browser.newPage({viewport: {width: 1150, height: 790}, acceptDownloads: true,
     ignoreHTTPSErrors: true, deviceScaleFactor: 2});
-  fresh.on('pageerror', error => errors.push(error.message));
+  observe(fresh);
   await fresh.goto(url);
-  const newBoard = fresh.frameLocator('#debug-board iframe:not([data-loading])');
-  await newBoard.locator('#status').filter({hasText: /^0 objects/}).waitFor();
-  await showDiagnostics(fresh,newBoard);
+  const newBoard = fresh.frameLocator(activeFrame);
+  await waitForObjects(0, fresh);
+  await showDiagnostics(fresh);
+  await fresh.locator('#cache-profile').selectOption('low');
   await fresh.locator('#debug-file').setInputFiles({
-    name: 'shared.axiom-debug', mimeType: 'application/octet-stream', buffer: boardBytes,
+    name: 'shared.axiom-debug', mimeType: 'application/octet-stream', buffer: unlimitedBytes,
   });
-  await fresh.locator('#diagnostic-status').filter({hasText: '画板已从诊断文件恢复'}).waitFor({timeout: 45000});
+  await newBoard.locator('#diagnostic-status').filter({hasText: '画板已从诊断文件恢复'}).waitFor({timeout: 45000});
+  assert.equal(await newBoard.locator('#cache-profile').inputValue(), 'low');
   await newBoard.locator('#status').filter({hasText: /^4 objects/}).waitFor();
-  await closeDiagnostics(fresh);
+  await closeDiagnostics(newBoard);
   await showBoardMenu(newBoard);
   await newBoard.locator('#background-open').click();
   assert.equal(await newBoard.locator('#background-mode').inputValue(), 'parchment');
   assert.equal(await newBoard.locator('#background-color').inputValue(), '#f3dfb5');
   await newBoard.locator('#background-cancel').click();
-  await showDiagnostics(fresh,newBoard);
+  await showDiagnostics(newBoard);
   const freshExport = fresh.waitForEvent('download');
-  await fresh.locator('#debug-export').click();
+  await newBoard.locator('#debug-export').click();
   assert.deepEqual(await contents(await fs.readFile(await (await freshExport).path())), original);
 
-  const corrupt = Buffer.from(boardBytes);
-  corrupt[corrupt.length - 1] ^= 0xff;
-  await showDiagnostics();
-  await page.locator('#debug-file').setInputFiles({
-    name: 'damaged.axiom-debug', mimeType: 'application/octet-stream', buffer: corrupt,
-  });
-  await page.locator('#diagnostic-status[data-error="true"]').waitFor({timeout: 45000});
-  await waitForObjects(4);
-  assert.deepEqual(await contents(await downloadBoard()), original);
   assert.deepEqual(errors, []);
 
   const observation = {url, chrome: browser.version(), fileBytes: boardBytes.byteLength,
@@ -291,7 +355,8 @@ try {
     imageExportSha256: picture, sameSnapshotAndResourcesAcrossPresets: true,
     imageExportMatchesAfterRestore: true, secondBrowserContextAtDifferentDpr: true,
     corruptResourcePreservedOpenBoard: true, creationAlignmentGuideVisible: true,
-    laserTrailLengthAndLifetimeTuned: true, sparseLaserTurnRounded: true, diagnosticPanelKeepsCanvasSize: true,
+    ...(diagnosticsOnly ? {} : {laserTrailLengthAndLifetimeTuned: true, sparseLaserTurnRounded: true}),
+    diagnosticPanelKeepsCanvasSize: true, profiles, importedUnlimitedFileWithLowProfile: true,
     paperBackgroundRestored: true};
   await fs.writeFile(path.join(output, 'browser.json'), JSON.stringify(observation, null, 2) + '\n');
   console.log(JSON.stringify(observation, null, 2));

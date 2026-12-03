@@ -356,6 +356,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool snapshotCaptureReady() const noexcept { return textReady(); }
   // Startup-only diagnostic policy for the owned canonical and preview renderers.
   [[nodiscard]] bool configureInitialRenderCache(const render::RenderCacheOptions&) noexcept;
+  [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept {
+    return skiaRenderer_.renderCacheOptions();
+  }
   [[nodiscard]] runtime::ImageExportResult exportImage(const runtime::ImageExportOptions&) noexcept;
   [[nodiscard]] foundation::DocumentBackground documentBackground() const noexcept { return semanticObjects_.documentBackground(); }
   [[nodiscard]] bool setDocumentBackground(const foundation::DocumentBackground&);

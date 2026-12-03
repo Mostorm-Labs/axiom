@@ -94,7 +94,7 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
     histories_->setRetentionPool(pool);histories_->setDrawingResidency(maskResidencyPolicy(limits).drawing);const auto beforeHistory=histories_->work().history;
     MaskHistoryAdmission admission=MaskHistoryAdmission::kReady;
     const auto history=histories_->history(entry.record.eraseMasks,budget,
-        std::min(limits.maxEntryBytes,limits.maxBytes/4),source.history,&admission);
+        limits.maskHistoryMaxBytes(),source.history,&admission);
     const auto afterHistory=histories_->work().history;
     work.historyFlattenedPrimitives+=afterHistory.flattenedPrimitives-beforeHistory.flattenedPrimitives;
     work.historyCopiedBytes+=afterHistory.copiedBytes-beforeHistory.copiedBytes;

@@ -28,7 +28,7 @@ export function createDemoBoardHost({container, source, newOptions, onSwitch = (
     frame.className = 'axiom-demo-board-frame';
     frame.title = 'Axiom 画板';
     frame.dataset.loading = '';
-    const next = {view: frame, name: '', options};
+    const next = {view: frame, name: options?.name ?? '', options};
     show(next, false);
     let timeout;
     try {

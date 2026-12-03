@@ -294,7 +294,7 @@ int axiom_call(axiom_runtime id,
                                 ? j["action"].get<std::string>()
                                 : std::string{};
         const bool editing =
-            cmd == "data" || cmd == "version" || cmd == "text" || cmd == "textEdit" ||
+            cmd == "data" || cmd == "version" || cmd == "diagnostics" || cmd == "text" || cmd == "textEdit" ||
             cmd == "state" || cmd == "frame" || cmd == "selection" || cmd == "hover" ||
             cmd == "readSection" || cmd == "readBoardOverview" || cmd == "presets" || action == "list" || action == "bytes" ||
             action == "read" || action == "readCrop" || action == "token" || action == "receipt";

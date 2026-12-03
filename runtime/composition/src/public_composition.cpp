@@ -83,19 +83,33 @@ bool RuntimePlatformAccess::releaseCpuWorkerGrant(RuntimeComposition& o,std::uin
 std::size_t RuntimePlatformAccess::cpuWorkerGrantBytes(RuntimeComposition& o)noexcept{return o.impl_->core.cpuWorkerGrantBytes();}
 
 RuntimeComposition::RuntimeComposition(std::uint64_t viewId) : impl_(std::make_unique<Impl>(viewId)) {}
-std::optional<DiagnosticCacheLimits> RuntimePlatformAccess::configureDiagnosticCache(
-    RuntimeComposition& owner, std::uint32_t profile) noexcept {
-  constexpr std::array profiles{DiagnosticCacheLimits{32, 96, 8}, DiagnosticCacheLimits{128, 256, 32},
-                                DiagnosticCacheLimits{256, 512, 64}};
-  if (!profile || profile > profiles.size()) return std::nullopt;
-  const auto limits = profiles[profile - 1];
+bool RuntimePlatformAccess::configureDiagnosticCache(
+    RuntimeComposition& owner, DiagnosticCacheProfile profile) noexcept {
   constexpr std::size_t mib = 1024U * 1024U;
-  render::RenderCacheOptions options;
-  options.maxBytes = limits.optionalMiB * mib;
-  options.sharedMaxBytes = limits.sharedMiB * mib;
-  options.maxEntryBytes = limits.entryMiB * mib;
-  if (!owner.impl_->core.configureDiagnosticCache(options)) return std::nullopt;
-  return limits;
+  constexpr auto unbounded = render::kUnboundedCacheBytes;
+  constexpr std::array limits{
+      std::array<std::size_t, 3>{32 * mib, 96 * mib, 8 * mib},
+      std::array<std::size_t, 3>{128 * mib, 256 * mib, 32 * mib},
+      std::array<std::size_t, 3>{256 * mib, 512 * mib, 64 * mib},
+      std::array<std::size_t, 3>{unbounded, unbounded, unbounded},
+  };
+  const auto index = static_cast<std::size_t>(profile);
+  if (index >= limits.size()) return false;
+  auto options = owner.impl_->core.renderCacheOptions();
+  const auto [optional, shared, entry] = limits[index];
+  options.maxBytes = optional;
+  options.sharedMaxBytes = shared;
+  options.maxEntryBytes = entry;
+  return owner.impl_->core.configureDiagnosticCache(options);
+}
+DiagnosticCacheLimits RuntimePlatformAccess::readDiagnosticCacheLimits(
+    const RuntimeComposition& owner) noexcept {
+  const auto read = [](std::size_t bytes) -> std::optional<std::size_t> {
+    if (bytes == render::kUnboundedCacheBytes) return std::nullopt;
+    return bytes;
+  };
+  const auto& options = owner.impl_->core.renderCacheOptions();
+  return {read(options.maxBytes), read(options.sharedMaxBytes), read(options.maxEntryBytes)};
 }
 RuntimeComposition::~RuntimeComposition() = default;
 bool RuntimeComposition::open() noexcept { return impl_->core.open(); }

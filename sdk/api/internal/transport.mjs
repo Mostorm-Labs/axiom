@@ -55,6 +55,7 @@ export function createTransportController(port) {
   });
   const api={version:port.version,
     readBuildInfo:()=>request('version'),readState:()=>read('state'),readSelection:()=>read('selection'),
+    diagnostics:Object.freeze({readCacheProfile:()=>read('diagnostics',{action:'readCacheProfile'})}),
     readBackground:()=>read('background'),setBackground:value=>control({kind:'background',value}),
     exportImage:options=>enqueue('exportImage',{options:options||{}}).then(r=>({...r.value,bytes:r.bytes})),
     copySelection:()=>request('clipboard',{action:'copy'}).then(r=>({...r.value,stamp:{owner:port.owner,token:copy(r.value.stamp)},bytes:new Uint8Array(r.bytes)})),

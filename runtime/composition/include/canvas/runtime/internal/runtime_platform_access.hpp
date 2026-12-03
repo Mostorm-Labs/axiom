@@ -10,16 +10,19 @@ namespace canvas::semantic { struct Operation; }
 namespace canvas::runtime {
 class RuntimeComposition;
 class RuntimeCompositionCore;
+enum class DiagnosticCacheProfile { kLow, kMedium, kHigh, kUnlimited };
 struct DiagnosticCacheLimits final {
-  std::uint32_t optionalMiB, sharedMiB, entryMiB;
+  std::optional<std::size_t> optionalBytes, sharedBytes, entryBytes;
 };
 
 // Transitional internal bridge for platform migration. It never owns a core.
 class RuntimePlatformAccess final {
  public:
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
-  [[nodiscard]] static std::optional<DiagnosticCacheLimits> configureDiagnosticCache(
-      RuntimeComposition&, std::uint32_t profile) noexcept;
+  [[nodiscard]] static bool configureDiagnosticCache(
+      RuntimeComposition&, DiagnosticCacheProfile) noexcept;
+  [[nodiscard]] static DiagnosticCacheLimits readDiagnosticCacheLimits(
+      const RuntimeComposition&) noexcept;
   using PreparedEncodedPublication=bool(*)(void*,const semantic::Operation&,std::span<const std::uint8_t>)noexcept;
   static bool setPreparedEncodedPublication(RuntimeComposition&,PreparedEncodedPublication)noexcept;
   static void failCpuPendingExecutor(RuntimeComposition&)noexcept;

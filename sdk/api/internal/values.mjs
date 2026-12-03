@@ -1,5 +1,16 @@
 import {AxiomError} from '../axiom.mjs';
 
+export function copyDiagnosticsOptions(options) {
+  if (options === undefined) return undefined;
+  const value = copyValue(options);
+  if (Object.prototype.toString.call(value) !== '[object Object]' ||
+      Object.keys(value).some(key => key !== 'cacheProfile') ||
+      (value.cacheProfile !== undefined && !['low', 'medium', 'high', 'unlimited'].includes(value.cacheProfile))) {
+    throw new AxiomError('INVALID_ARGUMENT', 'Expected diagnostics.cacheProfile');
+  }
+  return value.cacheProfile === undefined ? {} : {cacheProfile: value.cacheProfile};
+}
+
 // The portable contract contains value DTOs and owned byte arrays only. Hermes
 // need not provide the browser structuredClone API for control admission.
 export function copyValue(value, ancestors = new Set()) {

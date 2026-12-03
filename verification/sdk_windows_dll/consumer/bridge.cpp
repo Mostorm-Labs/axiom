@@ -25,6 +25,16 @@ int main() {
         return 2;
     try {
         axiom::Options options{parent};
+        {
+            axiom::Options diagnostic{parent};
+            diagnostic.open = {{"diagnostics", {{"cacheProfile", "unlimited"}}}};
+            axiom::Runtime runtime(diagnostic);
+            const auto state = runtime.invoke("diagnostics", {{"action", "readCacheProfile"}}).value.at("value");
+            require(state.at("profile") == "unlimited" && state.at("limits").at("optionalBytes").is_null() &&
+                        state.at("limits").at("sharedBytes").is_null() && state.at("limits").at("entryBytes").is_null(),
+                    "Windows consumer reads the configured cache profile");
+            require(runtime.close(), "close diagnostic Runtime");
+        }
         options.open = {{"documentId", "11112222333344445555666677778888"}};
         axiom::Runtime a(options);
         const auto resources = a.invoke("resource", {{"action", "list"}}).value.at("value");

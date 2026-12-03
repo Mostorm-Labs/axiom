@@ -27,11 +27,50 @@ public:
 }
 int main(){
  NativeSessions sessions([](const NativeView&){return std::make_unique<Platform>();});
+ const NativeView view{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1};
+ constexpr auto readCache=R"({"command":"diagnostics","action":"readCacheProfile"})";
+ const Json allProfiles={"low","medium","high","unlimited"};
+ const Json cacheOptions=Json::parse(R"({"builtinFonts":false})");
+ const auto limits=[](std::uint32_t optional,std::uint32_t shared,std::uint32_t entry){
+  constexpr auto mib=1024U*1024U;
+  return Json{{"optionalBytes",optional*mib},{"sharedBytes",shared*mib},{"entryBytes",entry*mib}};
+ };
+ const Json expected={
+  {"low",limits(32,96,8)},{"medium",limits(128,256,32)},{"high",limits(256,512,64)},
+  {"unlimited",{{"optionalBytes",nullptr},{"sharedBytes",nullptr},{"entryBytes",nullptr}}},
+ };
+ for(const auto& [profile,limits]:expected.items()){
+  auto options=cacheOptions;
+  options["diagnostics"]={{"cacheProfile",profile}};
+  const auto session=sessions.create(options.dump(),{});
+  expect(Json::parse(sessions.call(session,readCache,{})).at("code")=="NOT_ATTACHED","cache state waits for attachment");
+  const auto generation=sessions.attach(session,view);
+  expect(generation!=0,"attach with requested cache profile");
+  const auto reply=Json::parse(sessions.call(session,readCache,{}));
+  expect(reply.value("ok",false),"cache diagnostics available on normal native transport");
+  const auto state=reply.at("value");
+  expect(state.at("profile")==profile&&state.at("limits")==limits&&
+         state.at("supportedProfiles")==allProfiles,"effective cache configuration");
+  expect(sessions.detach(session,generation)&&sessions.attach(session,view)>generation,"cache session remount");
+  expect(Json::parse(sessions.call(session,readCache,{})).at("value")==state,"same budget after remount");
+  expect(sessions.close(session),"close cache session");
+ }
+ for(const Json& invalid : {Json("unknown"),Json(4),Json(nullptr)}){
+  auto options=cacheOptions;
+  options["diagnostics"]={{"cacheProfile",invalid}};
+  bool rejected=false;
+  try { (void)sessions.create(options.dump(),{}); }
+  catch(const std::invalid_argument&) { rejected=true; }
+  expect(rejected,"invalid cache profile is rejected before attachment");
+ }
  const auto token=sessions.create(R"({"documentId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","builtinFonts":false,"permission":"localSingleUser"})",{});
  expect(token.size()==32,"opaque session token");
  expect(Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("code")=="NOT_ATTACHED","detached admission");
  const auto first=sessions.attach(token,NativeView{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1});
  expect(first!=0,"initial native attachment");
+ const auto defaults=Json::parse(sessions.call(token,readCache,{})).at("value");
+ expect(defaults.at("profile")=="default"&&defaults.at("limits").at("sharedBytes").get<std::size_t>()>0,
+        "omitted profile reports platform default");
  expect(Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("value").at("documentId")==std::string(32,'a'),"real document owner");
  expect(sessions.attach(token,NativeView{reinterpret_cast<void*>(2),reinterpret_cast<void*>(4),256,256,1})==0,"single view binding");
  input::PlatformPointerBatch down;input::PlatformPointerSample sample;

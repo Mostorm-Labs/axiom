@@ -1,5 +1,8 @@
 # Windows consumer SDK v1 execution contract
 
+The [cache diagnostics extension](diagnostic-cache-profiles.md) uses the
+existing startup JSON and `axiom_call` with the same C ABI.
+
 The user authorized JS frame closure, complete Windows DLL consumption and a
 matching prerelease in that order. This record binds the implementation choices
 for that already authorized work at base

@@ -117,6 +117,9 @@ bool RuntimeCompositionCore::configureDiagnosticCache(const render::RenderCacheO
   return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kBound &&
          runtime_->configureInitialRenderCache(options);
 }
+const render::RenderCacheOptions& RuntimeCompositionCore::renderCacheOptions() const noexcept {
+  return runtime_->renderCacheOptions();
+}
 
 semantic::DocumentId RuntimeCompositionCore::documentId() const noexcept {
   return runtime_->documentId();

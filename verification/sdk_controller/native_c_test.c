@@ -7,8 +7,10 @@
 #include <stdio.h>
 int main(int argc,char** argv){
  assert(argc==2);assert(axiom_native_initialize(argv[1],strlen(argv[1]))==0);
- const char* open="{\"documentId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"builtinFonts\":false}";
- char token[33]={0};assert(axiom_native_create(open,strlen(open),NULL,0,token)==0);assert(strlen(token)==32);
+ const char* invalid="{\"diagnostics\":{\"cacheProfile\":\"unknown\"}}";
+ const char* open="{\"documentId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"builtinFonts\":false,\"diagnostics\":{\"cacheProfile\":\"unlimited\"}}";
+ char token[33]={0};assert(axiom_native_create(invalid,strlen(invalid),NULL,0,token)==AXIOM_NATIVE_INVALID_ARGUMENT);
+ assert(axiom_native_create(open,strlen(open),NULL,0,token)==0);assert(strlen(token)==32);
  const axiom_native_navigation_sample navigation={sizeof(navigation),AXIOM_NATIVE_ABI_VERSION,
    AXIOM_NATIVE_ZOOM,0,0,0,0,1.5f};
  assert(axiom_native_navigation(token,1,&navigation)==AXIOM_NATIVE_REJECTED);

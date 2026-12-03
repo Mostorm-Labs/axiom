@@ -1,4 +1,4 @@
-import type {Controller, RuntimeState} from '@mostorm/axiom-react-native';
+import type {Controller, ControllerOptions, RuntimeState, Id128} from './axiom.mjs';
 
 interface DiagnosticPart {
   readonly size: number;
@@ -24,7 +24,7 @@ interface DiagnosticResource {
 export interface DiagnosticBoard {
   header: {
     version: 1 | 2;
-    documentId: string;
+    documentId: Id128;
     documentRevision: string;
     recoveryFrontier: number[];
     checkpointDigest: number[];
@@ -36,6 +36,8 @@ export interface DiagnosticBoard {
 }
 
 export function readSettledBoard(runtime: Controller): Promise<RuntimeState>;
+export function diagnosticRestoreOptions(board: DiagnosticBoard):
+  Promise<Required<Pick<ControllerOptions, 'documentId' | 'restore'>>>;
 export function captureBoardBytes(runtime: Controller, cacheProfile: string, dpr: number,
   options?: {fonts?: DiagnosticFonts; compression?: DiagnosticCompression}): Promise<Uint8Array>;
 export function readBoardBytes(bytes: Uint8Array, compression?: DiagnosticCompression): Promise<DiagnosticBoard>;

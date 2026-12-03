@@ -119,6 +119,9 @@ class SkiaRenderer final {
     [[nodiscard]] CompactWork compactWork()const noexcept{return compactWork_;}
     void clearCompactCache() noexcept;
     bool setRenderCacheOptions(RenderCacheOptions options);
+    [[nodiscard]] const RenderCacheOptions& renderCacheOptions() const noexcept {
+        return renderCacheOptions_;
+    }
     void clearRenderCache() noexcept;
     [[nodiscard]] RenderCacheWork renderCacheWork() const noexcept;
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)

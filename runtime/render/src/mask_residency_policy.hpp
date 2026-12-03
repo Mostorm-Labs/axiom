@@ -12,7 +12,7 @@ inline MaskResidencyPolicy maskResidencyPolicy(const RenderCacheOptions& options
 #else
  constexpr std::size_t maximum=32U*1024U*1024U;
 #endif
- const auto exact=std::min(options.maxEntryBytes,options.maxBytes/4);
+ const auto exact=options.maskHistoryMaxBytes();
  return {std::min(maximum,exact),exact};
 }
 }

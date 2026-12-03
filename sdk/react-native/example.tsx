@@ -6,6 +6,7 @@ import {
   Modal,
   NativeModules,
   Platform,
+  PixelRatio,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -26,6 +27,7 @@ import {
   type AppearanceSnapshot,
   type AppearanceValues,
   type BoardOverview,
+  type CacheProfileState,
   type Color,
   type DocumentBackground,
   type FontEntry,
@@ -44,6 +46,8 @@ import {
   DEMO_BOARD_ACTIONS,
   DEMO_BOARD_CHROME,
   DEMO_BOARD_ZOOM,
+  DEMO_CACHE_PROFILE_LABELS,
+  describeDemoCacheLimits,
   DEMO_BRUSH_FAMILIES,
   DEMO_BRUSH_GLYPHS,
   DEMO_BRUSH_RANGES,
@@ -98,6 +102,10 @@ import {
   type DemoPageTab,
   type DemoParameterSection,
 } from '../api/demo-controls.mjs';
+import {
+  captureBoardBytes, diagnosticRestoreOptions, readBoardBytes, restoreBoardResources, restoreBoardView,
+  type DiagnosticBoard, type DiagnosticCompression, type DiagnosticFonts,
+} from '../api/demo-board-file.mjs';
 
 const isIOS = Platform.OS === 'ios';
 const isWindows = Platform.OS === 'windows';
@@ -164,11 +172,20 @@ interface DemoImagePicker extends TurboModule {
 
 interface NativeDemoFiles extends DemoImagePicker {
   shareImage(filename: string, base64: string): Promise<void>;
+  pickDiagnostic?(): Promise<string | null>;
+  shareDiagnostic?(base64: string): Promise<void>;
+  listDiagnosticFonts?(): Promise<Record<string, number>>;
+  readDiagnosticFont?(sha256: string): Promise<string>;
+  transformDiagnosticSnapshot?(base64: string, byteLength: number): Promise<string>;
 }
 
 export interface DemoFileHost {
   pickImage?(): Promise<{bytes: Uint8Array; mime: ImageMime} | null>;
   shareImage?(filename: string, bytes: Uint8Array): Promise<void>;
+  pickDiagnostic?(): Promise<Uint8Array | null>;
+  shareDiagnostic?(bytes: Uint8Array): Promise<void>;
+  diagnosticFonts?(): Promise<DiagnosticFonts>;
+  diagnosticCompression?: DiagnosticCompression;
 }
 
 const nativeFiles = TurboModuleRegistry.get<NativeDemoFiles>('AxiomDemoFiles');
@@ -179,6 +196,20 @@ const defaultFiles: DemoFileHost = {
     return image && {bytes: decodeImageBytes(image.base64), mime: image.mime};
   } : undefined,
   shareImage: nativeFiles ? (filename, bytes) => nativeFiles.shareImage(filename, encodeImageBytes(bytes)) : undefined,
+  pickDiagnostic: nativeFiles?.pickDiagnostic ? async () => {
+    const file = await nativeFiles.pickDiagnostic!();
+    return file === null ? null : decodeImageBytes(file);
+  } : undefined,
+  shareDiagnostic: nativeFiles?.shareDiagnostic ? bytes => nativeFiles.shareDiagnostic!(encodeImageBytes(bytes)) : undefined,
+  diagnosticFonts: nativeFiles?.listDiagnosticFonts && nativeFiles.readDiagnosticFont ? async () => {
+    const entries = await nativeFiles.listDiagnosticFonts!();
+    return new Map(Object.entries(entries).map(([hash, byteLength]) =>
+      [hash, {byteLength, read: async () => decodeImageBytes(await nativeFiles.readDiagnosticFont!(hash))}]));
+  } : undefined,
+  diagnosticCompression: nativeFiles?.transformDiagnosticSnapshot ? {
+    gzip: async bytes => decodeImageBytes(await nativeFiles.transformDiagnosticSnapshot!(encodeImageBytes(bytes), 0)),
+    gunzip: async (bytes, size) => decodeImageBytes(await nativeFiles.transformDiagnosticSnapshot!(encodeImageBytes(bytes), size)),
+  } : undefined,
 };
 
 interface S65PreviewHost {
@@ -910,7 +941,16 @@ type BoardStartup = {
 };
 type DemoBoardSession = {controller: NativeController; name: string; startup: BoardStartup};
 
-const openDefaultBoard: OpenDemoBoard = () => createNativeController({permission: 'localSingleUser'});
+type DemoCacheProfile = CacheProfileState['profile'];
+
+function diagnosticsOptions(profile: DemoCacheProfile) {
+  return profile === 'default' ? undefined : {cacheProfile: profile};
+}
+
+const openDefaultBoard: OpenDemoBoard = async current => {
+  const cache = current && await current.diagnostics.readCacheProfile();
+  return createNativeController({permission: 'localSingleUser', diagnostics: diagnosticsOptions(cache?.profile ?? 'default')});
+};
 
 async function waitForDemoSurface(controller: NativeController) {
   const deadline = Date.now() + 15000;
@@ -942,6 +982,9 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
   const [current, setCurrent] = useState<DemoBoardSession>();
   const [staging, setStaging] = useState<DemoBoardSession>();
   const [error, setError] = useState('');
+  const [diagnostic, setDiagnostic] = useState<{
+    controller: NativeController; cache: CacheProfileState; message?: string;
+  }>();
   const alive = useRef(false);
   const busy = useRef(false);
   const owned = useRef(new Set<NativeController>()).current;
@@ -963,7 +1006,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
         startup = {preset, prepare, resolve, reject};
         timeout = setTimeout(() => reject(new Error('画板初始化超时')), 45000);
       });
-      const next = {controller: candidate, name: '', startup};
+      const next = {controller: candidate, name: replace ? previous?.name ?? '' : '', startup};
       setStaging(next);
       await ready;
       if (!alive.current) throw new Error('画板已关闭');
@@ -998,6 +1041,30 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
   }, []);
 
   const replace: ReplaceDemoBoard = (open, prepare) => stage(open, undefined, prepare, true);
+  const diagnosticFiles = files ?? defaultFiles;
+  const showDiagnostics = async (controller: NativeController) => {
+    if (onOpenDiagnostics) return onOpenDiagnostics(controller, replace);
+    try {
+      const cache = await controller.diagnostics.readCacheProfile();
+      if (active.current?.controller === controller) setDiagnostic({controller, cache});
+    } catch (error) {
+      setError(errorMessage(error));
+    }
+  };
+  const restoreDiagnostic = async (profile: DemoCacheProfile, board: DiagnosticBoard, message: string) => {
+    await replace(async () => createNativeController({
+      permission: 'localSingleUser', diagnostics: diagnosticsOptions(profile),
+      ...await diagnosticRestoreOptions(board),
+    }), async controller => {
+      const cache = await controller.diagnostics.readCacheProfile();
+      if (cache.profile !== profile) throw new Error('所选缓存档位未生效');
+      const needsFonts = board.header.resources.some(resource => resource.builtinSha256);
+      await restoreBoardResources(controller, board, needsFonts ? await diagnosticFiles.diagnosticFonts?.() : undefined);
+      await restoreBoardView(controller, board.header);
+    });
+    const controller = active.current?.controller;
+    if (controller) setDiagnostic({controller, cache: await controller.diagnostics.readCacheProfile(), message});
+  };
   const switchTo = async (next: DemoBoardSession) => {
     if (busy.current || !boards.includes(next)) throw new Error('画板暂不可切换');
     if (active.current === next) return;
@@ -1022,11 +1089,85 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
             key: board.controller.sessionToken, name: board.name, current: board === current,
             select: () => switchTo(board),
           }))}
-          onOpenDiagnostics={onOpenDiagnostics ? () => onOpenDiagnostics(entry.controller, replace) : undefined} />
+          onOpenDiagnostics={() => {void showDiagnostics(entry.controller);}} />
       </View>;
     })}
     {!current && <Status text="正在创建会话…" error={error} />}
+    {diagnostic && <DiagnosticsDialog key={diagnostic.controller.sessionToken} {...diagnostic} files={diagnosticFiles}
+      restore={restoreDiagnostic} onClose={() => setDiagnostic(undefined)} />}
   </DemoTheme.Provider></View>;
+}
+
+function DiagnosticsDialog({controller, cache, message, files, restore, onClose}: {
+  controller: NativeController; cache: CacheProfileState; message?: string; files: DemoFileHost;
+  restore: (profile: DemoCacheProfile, board: DiagnosticBoard, message: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const styles = useDemoStyles();
+  const [draft, setDraft] = useState(cache.profile);
+  const [status, setStatus] = useState(message ?? '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const run = async (label: string, action: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setStatus(label);
+    setError('');
+    try {
+      await action();
+    } catch (error) {
+      setStatus('');
+      setError(errorMessage(error));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  const capture = async (compression?: DiagnosticCompression) => {
+    await checkDemoBoardIdle(controller);
+    return captureBoardBytes(controller, cache.profile, PixelRatio.get(), {
+      fonts: await files.diagnosticFonts?.(), compression,
+    });
+  };
+  const profiles = ['default', ...cache.supportedProfiles] as const;
+  return <DemoDialog title="画板诊断" onClose={() => {if (!running.current) onClose();}}>
+    <Text style={styles.text}>缓存档位</Text>
+    <View style={styles.wrappingGroup}>
+      {profiles.map(profile => <DemoButton key={profile} label={DEMO_CACHE_PROFILE_LABELS[profile]}
+        active={draft === profile} disabled={busy} onPress={() => setDraft(profile)} />)}
+    </View>
+    <Text style={styles.text}>{describeDemoCacheLimits(cache.limits)}</Text>
+    <Text style={styles.text}>应用档位会重开当前画板，撤销历史重新开始。</Text>
+    <View style={styles.wrappingGroup}>
+      <DemoButton label="应用并重开" disabled={busy || draft === cache.profile} onPress={() => {
+        void run('正在用当前画板重开…', async () => {
+          await restore(draft, await readBoardBytes(await capture()), '已应用缓存档位，撤销历史重新开始。');
+        });
+      }} />
+      {files.shareDiagnostic && <DemoButton label="导出诊断文件" disabled={busy} onPress={() => {
+        void run('正在读取快照和资源…', async () => {
+          await files.shareDiagnostic!(await capture(files.diagnosticCompression));
+          setStatus('诊断文件分享已结束。');
+        });
+      }} />}
+      {files.pickDiagnostic && <DemoButton label="导入诊断文件" disabled={busy} onPress={() => {
+        void run('请选择诊断文件…', async () => {
+          const bytes = await files.pickDiagnostic!();
+          if (bytes === null) {
+            setStatus('已取消导入。');
+            return;
+          }
+          setStatus('正在校验诊断文件…');
+          await restore(draft, await readBoardBytes(bytes, files.diagnosticCompression), '画板已恢复，撤销历史重新开始。');
+        });
+      }} />}
+    </View>
+    {status ? <Text accessibilityLiveRegion="polite" style={styles.text}>{status}</Text> : null}
+    {error ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text> : null}
+    <View style={styles.dialogActions}><DemoButton label="关闭" disabled={busy} onPress={onClose} /></View>
+  </DemoDialog>;
 }
 
 export default function App({files}: {files?: DemoFileHost} = {}) {

@@ -63,7 +63,7 @@ def prepare(consumer: Path, output: Path, product: str, system_uid: bool) -> Non
     demo = (REPO / "sdk/react-native/example.tsx").read_text()
     (dest_common / "example.tsx").write_text(demo.replace("'../api/", "'./api/"))
     shutil.copy2(REPO / "sdk/react-native/android/build.gradle", dest_common / "android" / "build.gradle")
-    for name in ("demo-controls.mjs", "demo-controls.d.mts"):
+    for name in ("demo-controls.mjs", "demo-controls.d.mts", "demo-board-file.mjs", "demo-board-file.d.mts"):
         shutil.copy2(REPO / "sdk/api" / name, dest_common / "api" / name)
     app = output / "android" / "app"
     if system_uid:

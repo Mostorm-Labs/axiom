@@ -60,6 +60,33 @@ TextInstance* instance(std::uintptr_t h) {
 namespace canvas::sdk {
 constexpr auto kMaxCreationPreset = static_cast<std::uint32_t>(runtime::CanvasCreationPreset::kParallelogram);
 
+namespace {
+using CacheProfile = runtime::DiagnosticCacheProfile;
+constexpr std::pair<std::string_view, CacheProfile> kCacheProfiles[]{
+    {"low", CacheProfile::kLow}, {"medium", CacheProfile::kMedium},
+    {"high", CacheProfile::kHigh}, {"unlimited", CacheProfile::kUnlimited},
+};
+
+std::optional<CacheProfile> startupCacheProfile(const Json& options) {
+    if (options.contains("diagnosticCacheProfile"))
+        throw std::invalid_argument("Use diagnostics.cacheProfile");
+    const auto diagnostics = options.find("diagnostics");
+    if (diagnostics == options.end()) return std::nullopt;
+    if (!diagnostics->is_object()) throw std::invalid_argument("Expected diagnostics options");
+    if (diagnostics->empty()) return std::nullopt;
+    const auto profile = diagnostics->find("cacheProfile");
+    if (diagnostics->size() == 1 && profile != diagnostics->end() && profile->is_string()) {
+        for (const auto& [name, id] : kCacheProfiles)
+            if (*profile == name) return id;
+    }
+    throw std::invalid_argument("Invalid diagnostics.cacheProfile");
+}
+} // namespace
+
+void validateStartupDiagnostics(const Json& options) {
+    (void)startupCacheProfile(options);
+}
+
 void validateTransportEnums(const Json& j) {
     const auto bounded = [](const Json& value, uint64_t max) {
         if (!value.is_number_integer() || value.get<uint64_t>() > max)
@@ -97,6 +124,7 @@ class Session::Impl {
   public:
     using J = Json;
     std::unique_ptr<runtime::RuntimeComposition> owner;
+    std::optional<CacheProfile> cacheProfile;
     std::unique_ptr<SessionPlatform> adapter;
     std::map<std::pair<std::uint64_t, std::uint64_t>, input::PointerKey> contacts;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> contactTimes;
@@ -553,7 +581,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             return {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -565,6 +593,11 @@ class Session::Impl {
         if (command == "open") {
             if (owner)
                 return error("ALREADY_OPEN");
+            try {
+                cacheProfile = startupCacheProfile(j);
+            } catch (const std::invalid_argument& e) {
+                return {{"ok", false}, {"code", "INVALID_ARGUMENT"}, {"message", e.what()}};
+            }
             owner = std::make_unique<runtime::RuntimeComposition>();
             bool opened = false;
             if (j.contains("restore")) {
@@ -583,6 +616,10 @@ class Session::Impl {
             if (!opened) {
                 owner.reset();
                 return error("OPEN_REJECTED");
+            }
+            if (cacheProfile && !runtime::RuntimePlatformAccess::configureDiagnosticCache(*owner, *cacheProfile)) {
+                owner.reset();
+                return error("DIAGNOSTIC_CACHE_REJECTED");
             }
             textInstance.lifecycle.owner = owner.get();
             auto bound = adapter->open(*owner, j);
@@ -623,6 +660,22 @@ class Session::Impl {
         }
         if (!owner)
             return error("CLOSED");
+        if (command == "diagnostics") {
+            if (j.value("action", std::string{}) != "readCacheProfile")
+                return error("UNSUPPORTED");
+            const auto limits = runtime::RuntimePlatformAccess::readDiagnosticCacheLimits(*owner);
+            const auto asValue = [](const auto& limit) -> J { return limit ? J(*limit) : J(nullptr); };
+            auto supported = J::array();
+            std::string_view profile = "default";
+            for (const auto& [name, id] : kCacheProfiles) {
+                supported.push_back(name);
+                if (cacheProfile == id) profile = name;
+            }
+            return {{"ok", true}, {"value", {{"profile", profile}, {"supportedProfiles", std::move(supported)},
+                    {"limits", {{"optionalBytes", asValue(limits.optionalBytes)},
+                                {"sharedBytes", asValue(limits.sharedBytes)},
+                                {"entryBytes", asValue(limits.entryBytes)}}}}}};
+        }
         if (command == "data") {
             const auto action = j.at("action").get<std::string>();
             if (action == "attach") {

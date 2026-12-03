@@ -157,7 +157,13 @@ Unlock the iPad before launching. The Demo's keyboard dialog places text and
 applies formatting through the existing Controller text session. The canvas host
 continues to use its existing drawing and touch adapter.
 
-The [iPad diagnostic Demo](../../verification/sdk_rn_diagnostic/README.md) adds
-画板 → 诊断 in a development build. It shares the Web Demo's diagnostic file
-format and cache presets. `AxiomDemo` accepts an optional
-`onOpenDiagnostics` callback from that host.
+The shared Demo exposes cache profiles under **画板 → 诊断** on each platform.
+Use `createNativeController({diagnostics: {cacheProfile: 'low'}})` to select
+a profile in a consumer. After the view attaches, call
+`await controller.diagnostics.readCacheProfile()` for its effective limits.
+The [diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
+describes the startup options and capability readback.
+
+The Demo also offers `.axiom-debug` import and export when the host supplies
+the corresponding `DemoFileHost` adapters. The bundled iOS Demo file adapter
+provides both actions and handles shared files with the Web Demo.

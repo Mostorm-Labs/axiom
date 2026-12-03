@@ -80,6 +80,14 @@ export const DEMO_BOARD_CHROME = Object.freeze({
   themeLight: '切换为浅色', themeDark: '切换为深色', brushSettings: '颜色与线宽', eraserSettings: '擦除方式',
 });
 
+export const DEMO_CACHE_PROFILE_LABELS = Object.freeze({
+  default: '平台默认', low: '低', medium: '中', high: '高', unlimited: '不限',
+});
+export function describeDemoCacheLimits({optionalBytes, sharedBytes, entryBytes}) {
+  const display = bytes => bytes === null ? '不限' : `${bytes / (1024 * 1024)} MiB`;
+  return `缓存 ${display(optionalBytes)} · 共享上限 ${display(sharedBytes)} · 单项 ${display(entryBytes)}`;
+}
+
 // NearHub object-edit and brush layouts in axiom.pen use the same chrome in both themes.
 export const DEMO_CHROME_THEME = Object.freeze({
   light: Object.freeze({

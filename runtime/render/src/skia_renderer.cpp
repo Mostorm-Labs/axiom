@@ -1154,7 +1154,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         for(const auto& e:entries)if(!e.record.eraseMasks.empty()){
             if(maskSteps>=renderCacheOptions_.navigationMaxSteps||
                PC_NAV_NOW()-navigationStarted>=std::chrono::microseconds(options.navigationMicroseconds))return false;
-            const auto history=eraseQueries_->requestNavigationHistory(e.record.eraseMasks,resourceBudget_,std::min(options.maxEntryBytes,options.maxBytes/4));
+            const auto history=eraseQueries_->requestNavigationHistory(e.record.eraseMasks,resourceBudget_,options.maskHistoryMaxBytes());
             if(!history)return false;
             if(history->ready)continue;
             ++maskSteps;
@@ -1443,7 +1443,7 @@ SelectionGeometryHit SkiaRenderer::intersectEraseGeometry(const RuntimeSceneReco
         (void)validationService();
         if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();
         eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(renderCacheOptions_).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(renderCacheOptions_).exact:internal::maskResidencyPolicy(renderCacheOptions_).drawing);eraseQueries_->setRetentionPool(sourceRetention_);(void)validationService();
-        const auto capacity=std::min(renderCacheOptions_.maxEntryBytes,renderCacheOptions_.maxBytes/4);
+        const auto capacity=renderCacheOptions_.maskHistoryMaxBytes();
         return eraseQueries_->query(record,geometry,resourceBudget_,capacity,preparedGeometry_.get(),&renderCacheOptions_);
     }catch(const std::bad_alloc&){return canvas::render::intersectEraseGeometry(record,geometry);}
 }
@@ -1536,7 +1536,7 @@ SkiaRenderer::CpuPathPin SkiaRenderer::importCpuPendingPath(
   if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();
   eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(renderCacheOptions_).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(renderCacheOptions_).exact:internal::maskResidencyPolicy(renderCacheOptions_).drawing);eraseQueries_->setRetentionPool(sourceRetention_);(void)validationService();
   eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(renderCacheOptions_).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(renderCacheOptions_).exact:internal::maskResidencyPolicy(renderCacheOptions_).drawing);
-  return eraseQueries_->publishFinished(geometry,*path,resourceBudget_,std::min(renderCacheOptions_.maxEntryBytes,renderCacheOptions_.maxBytes/4));
+  return eraseQueries_->publishFinished(geometry,*path,resourceBudget_,renderCacheOptions_.maskHistoryMaxBytes());
  }catch(...){return {};}
 }
 SelectionGeometryHit SkiaRenderer::confirmCpuPendingErase(const RuntimeSceneRecord& record,
@@ -1553,7 +1553,7 @@ SelectionGeometryHit SkiaRenderer::confirmCpuPendingErase(const RuntimeSceneReco
   for(const auto& mask:record.eraseMasks){auto p=lookupCpuPendingPath(mask.geometry);if(!p)return SelectionGeometryHit::kInvalid;history.push_back(std::move(p));}
   const auto entry=std::static_pointer_cast<const internal::EraseMaskPathCache::Entry>(pin);
   if(!internal::EraseMaskPathCache::readyMatches(entry,geometry))return SelectionGeometryHit::kInvalid;
-  return eraseQueries_->query(record,geometry,resourceBudget_,std::min(renderCacheOptions_.maxEntryBytes,renderCacheOptions_.maxBytes/4),preparedGeometry_.get(),&renderCacheOptions_,&internal::EraseMaskPathCache::readyPath(entry),true);
+  return eraseQueries_->query(record,geometry,resourceBudget_,renderCacheOptions_.maskHistoryMaxBytes(),preparedGeometry_.get(),&renderCacheOptions_,&internal::EraseMaskPathCache::readyPath(entry),true);
  }catch(...){return SelectionGeometryHit::kInvalid;}
 }
 SelectionGeometryHit SkiaRenderer::intersectCpuPendingErase(const RuntimeSceneRecord& record,
@@ -1661,7 +1661,7 @@ SelectionGeometryHit SkiaRenderer::intersectSelectionGeometry(const RuntimeScene
         if(!eraseQueries_)eraseQueries_=std::make_shared<internal::EraseMaskPathCache>();
         eraseQueries_->setDrawingResidency(internal::maskResidencyPolicy(renderCacheOptions_).drawing);eraseQueries_->setResidentUpperBound(cpuPendingPreparation_?internal::maskResidencyPolicy(renderCacheOptions_).exact:internal::maskResidencyPolicy(renderCacheOptions_).drawing);
         return eraseQueries_->selectionQuery(record,points,resourceBudget_,
-            std::min(renderCacheOptions_.maxEntryBytes,renderCacheOptions_.maxBytes/4),preparedGeometry_.get(),&renderCacheOptions_);
+            renderCacheOptions_.maskHistoryMaxBytes(),preparedGeometry_.get(),&renderCacheOptions_);
     }catch(const std::bad_alloc&){return canvas::render::intersectVisibleSelectionGeometry(record,points);}
 }
 RenderCacheWork SkiaRenderer::renderCacheWork()const noexcept{auto result=renderCache_?renderCache_->work:RenderCacheWork{};internal::copyExecutionCounters(result,executionWork_);
@@ -2356,7 +2356,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     AXIOM_FRAME_TIMING_SCOPE(feedbackQueryTiming,feedback_query);
     if(presented.code==BackendSubmissionCode::kAccepted&&eraseQueries_&&!cpuPendingPreparation_)
         eraseQueries_->prepareQueryPrefixes(plan.referenceDrawList.entries,resourceBudget_,
-            std::min(renderCacheOptions_.maxEntryBytes,renderCacheOptions_.maxBytes/4),allowance);
+            renderCacheOptions_.maskHistoryMaxBytes(),allowance);
     return presented;
 }
 

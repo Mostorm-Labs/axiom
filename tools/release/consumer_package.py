@@ -19,6 +19,8 @@ NATIVE_REQUIRED=('bin/axiom.dll','lib/axiom.lib','include/axiom/api.h','include/
  'licenses/noto-cjk/LICENSE.txt','licenses/nlohmann-json/LICENSE.MIT')
 JS_REQUIRED=('axiom.mjs','axiom.d.mts','internal/axiom.mjs','internal/anchor-layer.mjs','api/axiom.mjs','api/axiom.d.mts','api/demo-controls.mjs','api/demo-controls.d.mts','api/internal/controller.mjs','api/internal/transport.mjs','api/internal/transport.d.mts','api/internal/values.mjs','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs','package.json','example.html','serve.py','demo-boards.mjs','licenses/nlohmann-json-LICENSE.MIT')
 
+JS_REQUIRED += ('demo-diagnostics.mjs', 'diagnostics/font-catalog.json', 'diagnostics/noto-font.json',
+                'api/demo-board-file.mjs', 'api/demo-board-file.d.mts', 'api/internal/values.d.mts')
 JS_REQUIRED += tuple(f'licenses/fonts/{name}' for name in IMPORTED_FONT_LICENSES)
 JS_REQUIRED += tuple('internal/cpu-worker-' + name for name in (
  'kernel.mjs','kernel.wasm','build.mjs','client.mjs','thread.mjs','owner.mjs'))

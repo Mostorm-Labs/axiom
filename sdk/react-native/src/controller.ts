@@ -1,6 +1,7 @@
 import type {Controller, ControllerOptions} from '../../api/axiom.mjs';
 import {AxiomError, SDK_VERSION} from '../../api/axiom.mjs';
 import {createTransportController, type TransportReply} from '../../api/internal/transport.mjs';
+import {copyDiagnosticsOptions} from '../../api/internal/values.mjs';
 import NativeAxiom from './specs/NativeAxiom';
 
 export interface NativeController extends Controller {
@@ -13,8 +14,8 @@ export async function createNativeController(options:ControllerOptions):Promise<
       options.documentId !== undefined && (!/^[0-9a-f]{32}$/.test(options.documentId) || /^0+$/.test(options.documentId))) {
     throw new AxiomError('INVALID_ARGUMENT');
   }
-  const {onError,restore,...values}=options;
-  const sessionToken=await NativeAxiom.createSession(JSON.stringify({...values,...(restore?{restore:restore.metadata}:{})}),Array.from(restore?.bytes??[]));
+  const {onError,restore,diagnostics,...values}=options;
+  const sessionToken=await NativeAxiom.createSession(JSON.stringify({...values,diagnostics:copyDiagnosticsOptions(diagnostics),...(restore?{restore:restore.metadata}:{})}),Array.from(restore?.bytes??[]));
   if(!/^[0-9a-f]{32}$/.test(sessionToken))throw new AxiomError('INCOMPATIBLE_ENGINE');
   let closed=false,draining=false;
   type Subscription={kind:'state'|'operation';fn:(event:never)=>void;paused:boolean;last?:string;cursor?:unknown;initialized?:boolean};

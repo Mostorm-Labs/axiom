@@ -40,7 +40,10 @@ def main():
     with ThreadingHTTPServer((args.host, args.port), partial(DemoHandler, directory=str(directory))) as server:
         scheme = 'http'
         if tls_context is not None:
-            server.socket = tls_context.wrap_socket(server.socket, server_side=True)
+            # Let each request thread drive its handshake. An idle browser
+            # preconnection must leave the listener free to accept other clients.
+            server.socket = tls_context.wrap_socket(
+                server.socket, server_side=True, do_handshake_on_connect=False)
             scheme = 'https'
         url_host = '127.0.0.1' if args.host == '0.0.0.0' else args.host
         suffix = '' if entry == 'index.html' else entry
