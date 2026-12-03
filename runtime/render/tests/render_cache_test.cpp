@@ -1202,6 +1202,32 @@ void checkPanDuringFrozenErase() {
     require(panOnce(crossing).code == BackendSubmissionCode::kRetry && target.presentCount() == lastCount,
             "pending pan exposed pre-erase pixels beyond the retained frame");
 
+    const auto checkZoom = [&](CanonicalViewportTransform camera, std::uint64_t generation,
+                               const NavigationSourceQuery& sources, bool pending) {
+        const WorldToViewAffine transform{camera.scale, 0, 0, camera.scale,
+                                          camera.translationX, camera.translationY};
+        const auto composition = plan(generation, {ink, emerging}, target.generation(), transform);
+        const auto preview = plan(generation, {live, emerging}, target.generation(), transform);
+        const auto count = target.presentCount();
+        for (unsigned tries = 0; target.presentCount() == count && tries < 8; ++tries) {
+            const auto result = renderer.renderNavigation(target, camera, composition.frame, sources,
+                false, pending ? &bare : nullptr, {}, &composition, false, pending ? &preview : nullptr, identity);
+            require(result.code == BackendSubmissionCode::kAccepted, result.message.c_str());
+        }
+        const auto shown = pixels(target);
+        const auto redAt = [&](int x, int y) {
+            const int px = int(x * camera.scale + camera.translationX);
+            const int py = int(y * camera.scale + camera.translationY);
+            return shown[(py * 256 + px)*4];
+        };
+        require(target.presentCount() > count && renderer.navigationWork().coverageComplete &&
+                redAt(96, 47) > 245 && redAt(120, 49) < 240,
+                "erase zoom must submit both the cut and surviving ink");
+        if (camera.scale < 1) require(redAt(277, 40) < 245, "erase zoom-out omitted exposed ink");
+    };
+    checkZoom({2, -92, -50}, 8, query, true);
+    checkZoom({.8F, -6, 10}, 8, query, true);
+
     const semantic::EraseMaskRecord permanent{ObjectId::fromUint64(86162), mask};
     const semantic::AddEraseMasksOp edit{{{ink.record.objectId, {permanent}}}};
     renderer.noteFrozenEraseCommit(identity, edit, 8, 8, 9, 9);
@@ -1218,6 +1244,8 @@ void checkPanDuringFrozenErase() {
     const auto afterCommit = pixels(target);
     require(afterCommit[at-30*4] == cut[at] && afterCommit[(40*256+247)*4] < 250,
             "committed pan lost the erase or entering path");
+    checkZoom({2, -88, -48}, 9, published, false);
+    checkZoom({.8F, -10, 10}, 9, published, false);
 }
 
 void checkLargeFrozenEraseNavigation() {
@@ -1328,6 +1356,31 @@ void checkLargeFrozenEraseNavigation() {
     const auto nextScene = plan(11, canonical, target.generation(), transform);
     const auto nextPreview = plan(11, erased, target.generation(), transform);
     require(rejects(nextScene, nextPreview, identity), "cached erase range did not reject a different scene");
+
+    semantic::AddEraseMasksOp edit;
+    std::vector<RuntimeSceneRecord> targets;
+    for (unsigned i = 0; i < strokes; ++i) {
+        auto mask = erased[i].presentationEraseMasks.front();
+        mask.id = ObjectId::fromUint64(87000 + i);
+        edit.items.push_back({canonical[i].record.objectId, {mask}});
+        targets.push_back(canonical[i].record);
+        canonical[i].record.eraseMasks.push_back(std::move(mask));
+    }
+    std::sort(edit.items.begin(), edit.items.end(), [](const auto& a, const auto& b) {
+        return a.object_id < b.object_id;
+    });
+    renderer.noteFrozenEraseCommit(identity, edit, 10, 10, 11, 11, &worldHull, targets);
+    const auto committed = plan(11, canonical, target.generation(), {2, 0, 0, 2, -84, -47});
+    // A query cannot supply new pixels here. This zoom is contained by
+    // the old frame and must use coverage qualified at the commit.
+    const NavigationSourceQuery unavailable = [](const auto&, auto&, auto&) { return false; };
+    const auto result = renderer.renderNavigation(target, {2, -84, -47}, committed.frame, unavailable,
+        false, nullptr, {}, &committed);
+    require(result.code == BackendSubmissionCode::kAccepted && target.presentCount() == lastCount + 1,
+            "dense commit discarded already painted erase coverage");
+    const auto afterCommit = pixels(target);
+    require(red(afterCommit, 108) > 245 && red(afterCommit, 156) < 80,
+            "dense commit zoom restored erased ink or lost surviving ink");
 }
 
 void checkIdleQueryDoesNotBlockFrontier() {

@@ -156,26 +156,15 @@ void drawNavigationEntry(SkCanvas& canvas,const ReferenceTraversalEntry& entry,
     canvas.restore();
 }
 }
-void SkiaNavigationTiles::retainTilesOutsideErase(std::uint64_t beforeScene, std::uint64_t afterScene,
-                                                 const foundation::WorldRect& bounds) noexcept {
-    for (auto& [key, tile] : tiles_) {
-        if (tile.backgroundOnly || tile.checkedScene != beforeScene) continue;
-        const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
-        if (damage && std::none_of(tile.valid.areas.begin(), tile.valid.areas.begin()+tile.valid.count,
-                                  [&](const auto& area){ return area.intersects(*damage); }))
-            tile.checkedScene = afterScene;
-    }
-}
-
-void SkiaNavigationTiles::retainTilesOutsideInk(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
-                                               std::uint64_t afterScene, const foundation::WorldRect& bounds) noexcept {
+void SkiaNavigationTiles::retainTilesOutsideEdit(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterScene, const foundation::WorldRect& bounds, bool maskOnly) noexcept {
     if (!last_ || last_->sceneGeneration.value() != beforeSemantic || scene_ != beforeScene) return;
     for (auto& [key, tile] : tiles_) {
         if (tile.checkedScene != beforeScene || !tile.sources->stamped) continue;
         const auto damage = maskSamplingDamage(bounds, std::ldexp(1., key.scale), grid_.bounds(key));
-        if (!damage) continue;
         auto valid = tile.valid;
-        if (valid.subtract(*damage) && valid.count) {
+        const bool stillEmpty = maskOnly && tile.backgroundOnly;
+        if ((stillEmpty || (damage && valid.subtract(*damage))) && valid.count) {
             tile.valid = valid;
             tile.checkedScene = afterScene;
             if (tile.backgroundOnly) tile.confirmedEmptyGeneration = beforeSemantic + 1;

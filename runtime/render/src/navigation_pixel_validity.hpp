@@ -21,6 +21,9 @@ std::optional<foundation::WorldRect> presentationMaskBounds(std::span<const Refe
 std::optional<foundation::WorldRect> translatedSweepBounds(
     foundation::WorldRect worldHull, std::span<const ReferenceTraversalEntry> previous,
     std::span<const ReferenceTraversalEntry> current) noexcept;
+// Every target in this verified commit received the same frozen world sweep.
+std::optional<foundation::WorldRect> translatedSweepBounds(
+    foundation::WorldRect worldHull, std::span<const RuntimeSceneRecord> targets) noexcept;
 struct MaskPixelDifference final {
     bool compatible=false;
     std::optional<foundation::WorldRect> damage;

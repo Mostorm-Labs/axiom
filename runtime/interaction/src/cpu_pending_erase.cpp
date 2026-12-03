@@ -604,7 +604,8 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
         connectorRoutingGeneration_ = commit.after_generation.value();
        skiaRenderer_.noteFrozenEraseCommit(eraseDisplayIdentity(),
            std::get<semantic::AddEraseMasksOp>(p->preparedErase->operation().payload),
-           commit.before_generation.value(), beforeScene, commit.after_generation.value(), sceneRevision());
+           commit.before_generation.value(), beforeScene, commit.after_generation.value(), sceneRevision(),
+           p->frozenWorldHull ? &*p->frozenWorldHull : nullptr, p->proofs);
       }
      } catch (const std::bad_alloc&) {
       // Canonical is committed; derived Scene recovers at the next owner opportunity.
