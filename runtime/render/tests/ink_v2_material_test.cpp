@@ -976,6 +976,54 @@ int main(int argc,char** argv){
             require(preview.retireSession(i+1,provider.generation()),"preview retirement");
         }
         std::cout<<"cache_retained_bytes="<<renderer.compactWork().retainedBytes<<" temporary_bytes="<<renderer.compactWork().temporaryBytes<<'\n';
+    }else if(mode=="transformed-material-mask"){
+        for (const auto& [profile, revision] : {
+                std::pair{"chalk-compact-v1", 5U}, std::pair{"crayon-wax-v1", 7U},
+                std::pair{"watercolor-lite-v1", 4U}}) {
+            const auto package = ink::BrushPackageCatalog{}.loadDefault(profile, revision);
+            require(bool(package), "material mask preset unavailable");
+            c = *package.package.compactConfig;
+            c.size = 32;
+            semantic::ObjectRecord object;
+            object.id = foundation::ObjectId::fromUint64(1);
+            object.kind = semantic::ObjectKind::kVectorStroke;
+            object.kind_version = 3;
+            object.transform.ty = 20;
+            object.content = semantic::CompactStrokeContent{{c, 42, knots}};
+            const auto projection = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{1});
+            require(projection.records.size() == 1, "transformed material projection");
+            render::RasterSkiaSurfaceProvider provider;
+            require(provider.resize(width, height).code == render::BackendSubmissionCode::kAccepted,
+                    "transformed material surface");
+            const render::FrameState frame{
+                render::ViewId{1}, render::CameraState{{0,0},1,0,render::CameraGeneration{1}},
+                {0,0,width,height},{width,height,width,height,1,1},semantic::SemanticGeneration{1},
+                foundation::SceneRevision{1},render::SurfaceGeneration{provider.generation()},
+                render::MetricsGeneration{1},render::FrameId{1}};
+            render::ReferenceDrawList list{frame};
+            list.viewportClip = {0,0,width,height};
+            list.entries.push_back({projection.records.front(),true,
+                render::CompactStrokeReferenceCommand{std::get<semantic::CompactStrokeContent>(object.content)}});
+            semantic::SweptCircleMask mask;
+            mask.segments.push_back({{{128, 55}, 15}, {{128, 95}, 15}, {128, 68}, {128, 82}});
+            list.entries.front().record.eraseMasks = {{foundation::ObjectId::fromUint64(2), mask}};
+            const auto plan = render::FramePlanBuilder::build(frame, list);
+            require(bool(plan), "transformed material frame plan");
+            render::SkiaRenderer renderer;
+            require(renderer.renderFrame(provider, plan.value()).code == render::BackendSubmissionCode::kAccepted,
+                    "transformed material frame submission");
+            std::vector<std::uint8_t> pixels(width * height * 4);
+            require(provider.readbackRgba(pixels).code == render::BackendSubmissionCode::kAccepted,
+                    "transformed material readback");
+            const auto white = [&](unsigned x, unsigned y) {
+                const auto offset = (y * width + x) * 4;
+                return std::all_of(pixels.begin() + offset, pixels.begin() + offset + 4,
+                    [](auto channel) { return channel == 255; });
+            };
+            require(white(128, 112), "material erase clears the backdrop outside the stroke");
+            require(white(128, 84), "material erase does not reveal the backdrop inside the stroke");
+            require(!white(80, 84), "material erase removes unmasked pigment");
+        }
     }else if(mode=="scene-mask"||mode=="wax-mask"||mode=="drywet-mask"){
         for(const auto profile:mode=="drywet-mask"?std::vector<const char*>{"chalk-compact-v1","watercolor-lite-v1"}:std::vector<const char*>{"crayon-wax-v1"}){
         if(mode=="drywet-mask"){c=*ink::BrushPackageCatalog{}.loadDefault(profile,3).package.compactConfig;c.size=32;}
