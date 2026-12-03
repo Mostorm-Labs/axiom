@@ -4,8 +4,8 @@
  * Runtime state and command execution remain owned by the SDK Controller.
  */
 export const DEMO_BRUSHES = Object.freeze([
-  Object.freeze({id: 'round', label: '圆头笔', profileId: 'round-handdrawn', revision: 4}),
-  Object.freeze({id: 'marker', label: '马克笔', profileId: 'marker-compact-v1', revision: 4}),
+  Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 5}),
+  Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 3}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 3}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 3}),
@@ -97,7 +97,7 @@ export const DEMO_CHROME_THEME = Object.freeze({
 });
 export const DEMO_BRUSH_GLYPHS = Object.freeze({
   round: Object.freeze({color:'#7054E9', width:9}),
-  marker: Object.freeze({color:'#55A88D', width:14}),
+  marker: Object.freeze({color:'#E7CB34', width:14}),
   chalk: Object.freeze({color:'#A3A7BA', width:13}),
   crayon: Object.freeze({color:'#CE7957', width:11}),
   watercolor: Object.freeze({color:'#419ED4', width:9}),
@@ -241,7 +241,7 @@ export const DEMO_BRUSH_RANGES = Object.freeze({
   smoothing: Object.freeze(['曲线平滑 Smoothing', 0, 1, .01]),
   startTaper: Object.freeze(['起笔收尖（世界单位）', 0, 128, 1]),
   endTaper: Object.freeze(['收笔收尖（世界单位）', 0, 128, 1]),
-  markerAngle: Object.freeze(['笔头角度', -3.14, 3.14, .05]),
+  markerAngle: Object.freeze(['笔头角度（度）', -360, 360, .01]),
   markerFlatness: Object.freeze(['扁率', .05, 1, .05]),
   density: Object.freeze(['粉笔覆盖率', 0, 1, .05]),
   textureScale: Object.freeze(['纸纹尺度', .25, 32, .25]),
@@ -249,6 +249,29 @@ export const DEMO_BRUSH_RANGES = Object.freeze({
   wetEdge: Object.freeze(['水彩湿边', 0, 1, .05]),
   laserTailLength: Object.freeze(['拖尾长度（画板单位）', 1, 10000, 1]),
   laserFadeMs: Object.freeze(['停留时长（毫秒）', 50, 10000, 1]),
+});
+export const DEMO_BRUSH_DESCRIPTIONS = Object.freeze({
+  pressureSource: '选择由画笔设备上报压力，或根据移动轨迹模拟压力。',
+  color: '设置新笔迹的颜色。',
+  size: '设置笔头的基准宽度，单位是画板单位。',
+  opacity: '数值越大，笔迹越实。0 完全透明，1 完全不透明。',
+  thinning: '控制压力对宽度的影响。0 关闭压力变宽，负值反转变化方向。',
+  streamline: '滤掉输入轨迹的抖动。数值越大，走线越稳，急转时笔迹跟随更慢。',
+  smoothing: '平滑笔迹轮廓。数值越大，细小的边缘起伏越少。',
+  startTaper: '在起笔处逐渐变宽的距离。0 关闭起笔收尖。',
+  endTaper: '在收笔处逐渐变细的距离。0 关闭收笔收尖。',
+  markerAngle: '扁笔头长轴相对画板横轴的角度。笔头方向会影响笔迹的可见宽度。',
+  markerFlatness: '扁笔头短轴与长轴的比例。越接近 1，转向时笔迹的宽窄差异越小。',
+  density: '控制粉笔颗粒在纸面上的覆盖程度。',
+  textureScale: '控制纸纹颗粒的大小。数值越大，纹理越粗。',
+  deposition: '控制蜡笔在纸面上的颜料沉积，影响出色深浅。',
+  wetEdge: '控制水彩笔迹边缘的积色强度。',
+  laserTailLength: '限制激光笔拖尾可见的最长距离。',
+  laserFadeMs: '控制每段光迹从画出到完全淡出的时间。',
+  easing: '调整压力映射到笔迹粗细的响应曲线。',
+  pressureModel: '选择用采样点间距或移动速度推算模拟压力。',
+  startCap: '开启后，未收尖的起点以圆弧封口。',
+  endCap: '开启后，未收尖的终点以圆弧封口。',
 });
 export const DEMO_BRUSH_OPTION_FIELDS = Object.freeze([
   Object.freeze({key: 'easing', label: '粗细响应 Easing', choices: choices([
@@ -308,6 +331,8 @@ export const DEMO_QUICK_PARAMETERS = Object.freeze({
   cornerRadius: choices([[0, '直角'], [8, '小圆角'], [16, '大圆角']]),
   fontSize: choices([[16, '正文'], [20, '小标题'], [24, '标题'], [32, '大标题']]),
 });
+export const DEMO_ROUND_BRUSH_WIDTHS = choices([4, 8, 12, 16, 20].map(size => [size, String(size)]));
+export const DEMO_HIGHLIGHTER_WIDTHS = choices([12, 18, 24, 32, 40].map(size => [size, String(size)]));
 
 export const DEMO_QUICK_COLORS = choices([
   ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],

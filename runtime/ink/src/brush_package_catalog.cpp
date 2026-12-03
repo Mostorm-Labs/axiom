@@ -1,5 +1,7 @@
 #include "canvas/ink/brush_package_catalog.hpp"
 
+#include <numbers>
+
 namespace canvas::ink {
 namespace {
 constexpr std::string_view kManifest = R"json({
@@ -104,10 +106,37 @@ constexpr std::string_view kMembranePipeline = R"json({
 
 BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
                                                      std::uint32_t revision) const {
+  if (profile == "highlighter-compact-v1" && revision == 1) {
+    auto result = loadDefault("marker-compact-v1", 4);
+    if (!result) return result;
+    auto& package = result.package;
+    package.profileId = profile;
+    package.packageId = "00000000000000000000000000000058";
+    package.revision = revision;
+    auto& config = *package.compactConfig;
+    config.size = 24;
+    config.opacity = .45;
+    config.color = {1., 235. / 255, 59. / 255, 1.};
+    config.thinning = 0;
+    config.streamline = 0;
+    config.smoothing = .5;
+    config.startTaper = config.endTaper = 0;
+    config.markerAngle = std::numbers::pi / 4;
+    config.markerFlatness = .60;
+    config.startCap = config.endCap = false;
+    package.vector.size = config.size;
+    package.paint = {config.color[0], config.color[1], config.color[2], config.color[3], config.opacity};
+    result.canonicalDigest = brushPackageCanonicalDigest(package);
+    return result;
+  }
   if(profile=="round-regular"||profile=="round-handdrawn"||profile=="laser-transient"||
      profile=="marker-compact-v1"||profile=="chalk-compact-v1"||
      profile=="crayon-wax-v1"||profile=="watercolor-lite-v1"){
-    if((revision!=1&&revision!=2&&!((revision==3||revision==4)&&(profile=="round-regular"||profile=="round-handdrawn"||profile=="marker-compact-v1"))&&!(revision==3&&(profile=="crayon-wax-v1"||profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")))||(profile=="laser-transient"&&revision!=1))return {{},{},{},"unknown_profile_or_revision"};
+    const bool vectorPreset = profile=="round-regular"||profile=="round-handdrawn"||profile=="marker-compact-v1";
+    const bool supported = revision==1 || revision==2 ||
+        (revision==3 && profile!="laser-transient") || (revision==4 && vectorPreset) ||
+        (revision==5 && profile=="round-handdrawn");
+    if(!supported||(profile=="laser-transient"&&revision!=1))return {{},{},{},"unknown_profile_or_revision"};
     BrushPackage p;p.profileId=profile;p.packageId=profile=="round-regular"?"00000000000000000000000000000051":profile=="round-handdrawn"?"00000000000000000000000000000052":"00000000000000000000000000000053";
     p.compactConfig=foundation::InkBrushConfig{};
     p.revision=revision;
@@ -129,9 +158,16 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         c.streamline=.13;c.smoothing=.61;c.pressureModel=foundation::InkPressureModel::kDistance;
         c.endTaper=profile=="round-handdrawn"?16:0;
     }
-    if(revision==4){auto& c=*p.compactConfig;c.version=2;c.algorithmVersion=4;c.signalVersion=3;
+    if((revision==4||revision==5)&&vectorPreset){auto& c=*p.compactConfig;c.version=2;c.algorithmVersion=4;c.signalVersion=3;
         c.thinning=profile=="round-regular"?0:profile=="marker-compact-v1"?.5:.99;
         c.streamline=.13;c.smoothing=.61;c.pressureModel=foundation::InkPressureModel::kDistance;c.endTaper=0;
+    }
+    if(revision==5&&profile=="round-handdrawn"){
+        auto& c=*p.compactConfig;
+        c.thinning=.5;
+        c.streamline=0;
+        c.smoothing=.5;
+        c.color={16./255,26./255,49./255,1};
     }
     if(revision==3&&profile=="crayon-wax-v1"){auto& c=*p.compactConfig;
         c.version=2;c.algorithmVersion=5;c.signalVersion=3;c.materialVersion=3;

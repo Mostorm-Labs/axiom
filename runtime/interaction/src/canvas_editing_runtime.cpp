@@ -3369,9 +3369,7 @@ interaction::SubmitResult CanvasEditingRuntime::submit(const semantic::SetTransf
 
 bool CanvasEditingRuntime::selectBrushProfile(std::string_view profileId,
                                            std::uint32_t revision) noexcept {
-  if (!brushSessions_.empty() ||
-      (revision != 1U && revision != 2U && revision != 3U && revision != 4U && !(profileId == "chalk-grain-v1" &&
-                            (revision == 2U || revision == 3U || revision == 4U)))) return false;
+  if (!brushSessions_.empty()) return false;
   const auto loaded = brushCatalog_.loadDefault(profileId, revision);
   if (!loaded) return false;
   selectedBrushProfile_ = std::string(profileId);
@@ -3416,13 +3414,20 @@ std::optional<foundation::InkBrushConfig> CanvasEditingRuntime::inkBrushConfig()
 bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& config) noexcept {
   if(closed_||std::this_thread::get_id()!=ownerThread_||publicationCallbackActive_||!foundation::validInkBrushConfig(config))return false;
   inkBrushConfig_=config;
-  selectedBrushProfile_=config.family==foundation::InkFamily::kLaser?"laser-transient":
+  const bool preserveRoundPreset = selectedBrushProfile_ == "round-handdrawn" && selectedBrushRevision_ == 5 &&
+      config.family == foundation::InkFamily::kRound && config.roundMode == foundation::InkRoundMode::kHanddrawn &&
+      config.algorithmVersion == 4;
+  const bool preserveHighlighterPreset = selectedBrushProfile_ == "highlighter-compact-v1" &&
+      selectedBrushRevision_ == 1 && config.family == foundation::InkFamily::kMarker && config.algorithmVersion == 4;
+  if (!preserveRoundPreset && !preserveHighlighterPreset) {
+    selectedBrushProfile_=config.family==foundation::InkFamily::kLaser?"laser-transient":
       config.family==foundation::InkFamily::kMarker?"marker-compact-v1":
       config.family==foundation::InkFamily::kChalk?"chalk-compact-v1":
       config.family==foundation::InkFamily::kCrayon?"crayon-wax-v1":
       config.family==foundation::InkFamily::kWatercolor?"watercolor-lite-v1":
       config.roundMode==foundation::InkRoundMode::kRegular?"round-regular":"round-handdrawn";
-  selectedBrushRevision_=(config.algorithmVersion==5||config.algorithmVersion==6)?3:config.algorithmVersion==4?4:config.algorithmVersion==3?3:config.algorithmVersion==2?2:1;
+    selectedBrushRevision_=(config.algorithmVersion==5||config.algorithmVersion==6)?3:config.algorithmVersion==4?4:config.algorithmVersion==3?3:config.algorithmVersion==2?2:1;
+  }
   inkSize_=static_cast<float>(config.size);inkOpacity_=static_cast<float>(config.opacity);
   inkRed_=static_cast<float>(config.color[0]);inkGreen_=static_cast<float>(config.color[1]);inkBlue_=static_cast<float>(config.color[2]);inkAlpha_=static_cast<float>(config.color[3]);
   return true;

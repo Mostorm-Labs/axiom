@@ -11,9 +11,9 @@ import {
   resolveDemoBrushChoices,
 } from '../../sdk/api/demo-controls.mjs';
 
-test('shared demo control model exposes the same six brushes and tool actions', () => {
+test('shared demo control model exposes Pen, Marker and the remaining brush choices', () => {
   assert.deepEqual(DEMO_BRUSHES.map(({profileId}) => profileId), [
-    'round-handdrawn', 'marker-compact-v1', 'chalk-compact-v1',
+    'round-handdrawn', 'highlighter-compact-v1', 'chalk-compact-v1',
     'crayon-wax-v1', 'watercolor-lite-v1', 'laser-transient',
   ]);
   assert.deepEqual(DEMO_DRAWING_TOOLS.map(({id}) => id), [

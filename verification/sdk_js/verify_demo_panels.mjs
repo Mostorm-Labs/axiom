@@ -82,10 +82,89 @@ try {
   await waitFor(() => document.documentElement.dataset.appearance === 'light');
 
   await open('brush-settings-toggle');
-  await control('brush-settings-panel').getByRole('button',{name:'粗',exact:true}).click();
-  await waitFor(() => sdk.readBrushConfig().size === 4);
+  const brushPanel = control('brush-settings-panel');
+  const roundButton = page.locator('[data-brush="round-handdrawn"]');
+  assert.equal(await roundButton.getAttribute('aria-pressed'), 'true');
+  const readRoundDefaults = () => page.evaluate(() => {
+    const {family, pressureSource, size, opacity, thinning, streamline, smoothing, startTaper, endTaper,
+      easing, pressureModel, startCap, endCap, color} = sdk.readBrushConfig();
+    return {family, pressureSource, size, opacity, thinning, streamline, smoothing, startTaper, endTaper,
+      easing, pressureModel, startCap, endCap, color: color.map(value => Math.round(value * 255))};
+  });
+  const roundDefaults = {
+    family: 1, pressureSource: 1, size: 16, opacity: 1, thinning: .5, streamline: 0, smoothing: .5,
+    startTaper: 0, endTaper: 0, easing: 1, pressureModel: 2, startCap: true, endCap: true, color: [16,26,49,255],
+  };
+  assert(await page.evaluate(() => sdk.brushPresets().some(preset =>
+    preset.profileId === 'round-handdrawn' && preset.revision === 5)), 'SDK must expose the new round pen preset');
+  assert.deepEqual(await readRoundDefaults(), roundDefaults);
+  const widthChoices = brushPanel.getByRole('button');
+  assert.deepEqual(await widthChoices.allTextContents(), ['4','8','12','16','20']);
+  assert.equal(await widthChoices.nth(3).getAttribute('aria-pressed'), 'true');
+  assert.equal(await control('brush-settings-width').isVisible(), false);
+  for (const width of [4,8,12,16,20]) {
+    const choice = brushPanel.getByRole('button',{name:String(width),exact:true});
+    await choice.click();
+    await waitFor(value => sdk.readBrushConfig().size === value, width);
+    assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+  }
   await page.keyboard.press('Escape');
   assert.equal(await control('brush-settings-panel').isVisible(),false);
+  const highlighterPreset = await page.evaluate(() => sdk.brushPresets().find(preset =>
+    preset.profileId === 'highlighter-compact-v1'));
+  assert.deepEqual(highlighterPreset, {profileId:'highlighter-compact-v1', revision:1});
+  const highlighter = page.getByRole('button', {name:'Marker',exact:true});
+  await highlighter.click();
+  await waitFor(() => sdk.readBrushConfig().family === 2);
+  const highlightConfig = await page.evaluate(() => sdk.readBrushConfig());
+  assert.equal(highlightConfig.size, 24);
+  assert(Math.abs(highlightConfig.opacity - .45) < .000001);
+  assert.equal(highlightConfig.markerAngle, Math.PI / 4);
+  assert.equal(highlightConfig.markerFlatness, .6);
+  assert.equal(highlightConfig.thinning, 0);
+  assert.equal(highlightConfig.streamline, 0);
+  assert.equal(highlightConfig.smoothing, .5);
+  assert.equal(highlightConfig.startTaper, 0);
+  assert.equal(highlightConfig.endTaper, 0);
+  assert.equal(highlightConfig.startCap, false);
+  assert.equal(highlightConfig.endCap, false);
+  assert.equal(highlightConfig.pressureSource, 1);
+  assert.equal(highlightConfig.pressureModel, 2);
+  assert.equal(highlightConfig.easing, 1);
+  assert.deepEqual(highlightConfig.color.map(value => Math.round(value * 255)), [255,235,59,255]);
+  await open('brush-settings-toggle');
+  assert.deepEqual(await brushPanel.getByRole('button').allTextContents(), ['12','18','24','32','40']);
+  const highlightWidth = brushPanel.getByRole('button', {name:'32', exact:true});
+  await highlightWidth.click();
+  await waitFor(() => sdk.readBrushConfig().size === 32);
+  assert.equal(await highlightWidth.getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Escape');
+  await open('parameters-toggle');
+  const angle = control('properties').getByRole('spinbutton', {name:'笔头角度（度）数值'});
+  assert.equal(await angle.inputValue(), '45');
+  assert.equal(await control('properties').getByRole('spinbutton', {name:'透明度数值'}).inputValue(), '0.45');
+  for (const field of ['ink-pressure', 'ink-color', 'ink-size', 'ink-opacity', 'ink-thinning',
+    'ink-streamline', 'ink-smoothing', 'ink-startTaper', 'ink-endTaper', 'ink-markerAngle',
+    'ink-markerFlatness', 'ink-easing', 'ink-pressure-model', 'ink-start-cap', 'ink-end-cap']) {
+    const id = await control(field).getAttribute('aria-describedby');
+    assert(id, field);
+    assert(await control(id).isVisible(), field);
+  }
+  await angle.fill('-30.25');
+  await angle.press('Tab');
+  await waitFor(() => Math.abs(sdk.readBrushConfig().markerAngle - (-30.25 * Math.PI / 180)) < .000001);
+  assert.equal(await control('ink-markerAngle').inputValue(), '-30.25');
+  await open('properties-close');
+  await roundButton.click();
+  await waitFor(() => sdk.readBrushConfig().family === 1);
+  assert.deepEqual(await readRoundDefaults(), roundDefaults);
+  await page.evaluate(() => sdk.selectBrush('round-handdrawn', 4));
+  const historicalRound = await readRoundDefaults();
+  assert.equal(historicalRound.thinning, .99);
+  assert.equal(historicalRound.streamline, .13);
+  assert.equal(historicalRound.smoothing, .61);
+  await page.evaluate(() => sdk.selectBrush('round-handdrawn', 5));
+  assert.deepEqual(await readRoundDefaults(), roundDefaults);
   assert.equal(parameters.y,pages.y);
   assert.equal(pages.y,share.y);
   assert.equal(await control('parameters-toggle').evaluate(button => button.parentElement.id),'parameters-entry');
@@ -131,6 +210,11 @@ try {
   await expectRightProperties();
   await expectGeometry(baseline);
   const brush = await page.evaluate(() => sdk.readBrushConfig());
+  const exactWidth = control('properties').getByRole('spinbutton', {name:'笔宽数值'});
+  await exactWidth.fill('23');
+  await exactWidth.press('Tab');
+  await waitFor(() => sdk.readBrushConfig().size === 23);
+  assert.equal(await control('ink-size').inputValue(), '23');
   await control('ink-easing').selectOption('4');
   await waitFor(() => sdk.readBrushConfig().easing === 4);
   await control('ink-pressure-model').selectOption(brush.pressureModel === 1 ? '2' : '1');

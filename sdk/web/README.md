@@ -631,6 +631,19 @@ Taper applies to world arc length and cap flags affect untapered endpoints.
 Replay uses persisted effective knots and config, never pressure simulation again.
 Historical config v1 bytes/interpretation remain unchanged; older readers reject v2.
 
+The Demo uses `selectBrush('round-handdrawn', 5)` for its default Pen. This
+preset uses the revision 4 evaluator with color `#101A31`, size 16, opacity 1,
+distance-based simulated pressure, linear easing, thinning and smoothing of 0.5,
+streamline 0, zero taper, and round caps. The Demo offers widths 4, 8, 12, 16, and 20
+in the brush toolbar. The parameter panel accepts precise values.
+
+The Demo uses `selectBrush('highlighter-compact-v1', 1)` for the yellow Marker.
+Its defaults are color `#FFEB3B`, opacity 0.45, size 24, a 45° nib angle,
+and a 0.6 ratio of short to long nib axes. It uses distance-based simulated
+pressure with linear easing, thinning and streamline 0, smoothing 0.5, zero
+taper, and flat ends. The Demo offers widths 12, 18, 24, 32, and 40.
+The parameter panel displays the angle in degrees. The SDK's `markerAngle`
+uses radians, so 45° is `Math.PI / 4`.
 
 ### Pressure crayon revision 3
 

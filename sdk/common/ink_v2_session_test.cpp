@@ -1,5 +1,7 @@
 #include "session.hpp"
 #include "canvas/semantic/codec.hpp"
+#include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <iostream>
 
@@ -75,6 +77,55 @@ int main(){
     const auto& stroke=std::get<semantic::CompactStrokeContent>(std::get<semantic::AddStrokeOp>(tunedOperation.operation.payload).object.content).stroke;
     require(stroke.config.algorithmVersion==4&&stroke.config.signalVersion==3,"public tuning promotion missed quality evaluator");
     require(stroke.knots.back().pressure<=stroke.knots.front().pressure,"stationary release inflated pressure");
+
+    call({{"command","control"},{"kind","preset"},{"profileId","round-handdrawn"},{"revision",5}});
+    auto round=call({{"command","readInkBrush"}}).at("value");
+    require(round.at("size")==16&&round.at("opacity")==1&&round.at("thinning")==.5&&
+        round.at("streamline")==0&&round.at("smoothing")==.5,"general round pen defaults");
+    round["size"]=8;
+    call({{"command","control"},{"kind","inkBrush"},{"value",round}});
+    ++pointer;
+    for(unsigned phase:{0U,1U,2U}){
+        timestamp+=10'000'000;
+        call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},
+            {"phase",phase},{"x",30+40*phase},{"y",195},{"pressure",.5},{"pressureAvailable",false}});
+    }
+    const auto roundOperation=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);
+    require(roundOperation.ok(),"general round pen operation encoding");
+    const auto& roundConfig=std::get<semantic::CompactStrokeContent>(
+        std::get<semantic::AddStrokeOp>(roundOperation.operation.payload).object.content).stroke.config;
+    require(roundConfig.algorithmVersion==4&&roundConfig.size==8&&roundConfig.thinning==.5&&
+        std::lround(roundConfig.color[0]*255)==16&&std::lround(roundConfig.color[2]*255)==49,
+        "general round pen did not retain its evaluator, width and color in AddStroke");
+
+    call({{"command","control"},{"kind","preset"},{"profileId","highlighter-compact-v1"},{"revision",1}});
+    auto highlighter=call({{"command","readInkBrush"}}).at("value");
+    require(highlighter.at("family")==2&&highlighter.at("size")==24&&
+        std::abs(highlighter.at("opacity").get<double>()-.45)<1e-6&&
+        highlighter.at("markerAngle")==std::numbers::pi/4&&highlighter.at("markerFlatness")==.6&&
+        highlighter.at("thinning")==0&&highlighter.at("streamline")==0&&highlighter.at("smoothing")==.5&&
+        highlighter.at("startTaper")==0&&highlighter.at("endTaper")==0&&
+        highlighter.at("startCap")==false&&highlighter.at("endCap")==false&&
+        highlighter.at("pressureSource")==1&&highlighter.at("pressureModel")==2&&highlighter.at("easing")==1,
+        "highlighter defaults");
+    highlighter["size"]=32;
+    call({{"command","control"},{"kind","inkBrush"},{"value",highlighter}});
+    ++pointer;
+    for(unsigned phase:{0U,1U,2U}){
+        timestamp+=10'000'000;
+        call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},
+            {"phase",phase},{"x",30+40*phase},{"y",220+10*phase},{"pressure",.5},{"pressureAvailable",false}});
+    }
+    const auto highlightOperation=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);
+    require(highlightOperation.ok(),"highlighter operation encoding");
+    const auto& highlightConfig=std::get<semantic::CompactStrokeContent>(
+        std::get<semantic::AddStrokeOp>(highlightOperation.operation.payload).object.content).stroke.config;
+    require(highlightConfig.family==foundation::InkFamily::kMarker&&highlightConfig.algorithmVersion==4&&
+        highlightConfig.size==32&&highlightConfig.markerAngle==std::numbers::pi/4&&highlightConfig.markerFlatness==.6&&
+        !highlightConfig.startCap&&!highlightConfig.endCap&&std::abs(highlightConfig.opacity-.45)<1e-6&&
+        std::lround(highlightConfig.color[0]*255)==255&&std::lround(highlightConfig.color[1]*255)==235&&
+        std::lround(highlightConfig.color[2]*255)==59,"highlighter stroke lost its preset parameters");
+
     call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",3}});
     auto wax=call({{"command","readInkBrush"}}).at("value");wax["size"]=24;wax["thinning"]=.5;
     call({{"command","control"},{"kind","inkBrush"},{"value",wax}});
@@ -89,11 +140,12 @@ int main(){
         ++pointer;for(unsigned phase:{0U,1U,2U}){timestamp+=10'000'000;call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},{"x",30+40*phase},{"y",210},{"pressure",.5},{"pressureAvailable",false}});}
         const auto decoded=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);require(decoded.ok(),"drywet operation codec");
         const auto& bound=std::get<semantic::CompactStrokeContent>(std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke.config;
-        require(bound.algorithmVersion==6&&bound.materialVersion==4&&bound.thinning==.4,"SDK lost pressure texture evaluator");
+        require(bound.algorithmVersion==6&&bound.materialVersion==4&&bound.thinning==.4,
+                "SDK lost pressure texture evaluator");
     }
     const auto before=call({{"command","state"}}).at("value").at("generation");
     const auto rejected=sdk::Json::parse(session.call(R"({"command":"control","kind":"inkBrush","value":{"family":7}})"));
     require(!rejected.value("ok",true)&&call({{"command","state"}}).at("value").at("generation")==before,"invalid native config mutated document");
     call({{"command","close"}});
-    std::cout<<"InkV2NativeSession: seven profiles, default simulated, real ingress, snapshot, invalid rejection PASS\n";
+    std::cout<<"InkV2NativeSession: brush presets, default simulated, real ingress, snapshot, invalid rejection PASS\n";
 }
