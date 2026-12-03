@@ -671,12 +671,14 @@ transport and session-begin capture. There is no per-dab or image API/persistenc
 Preview, canonical, image export and replay share the same Skia helper.
 
 
-### Chalk and watercolor revision 3
+### Chalk and watercolor
 
-`selectBrush("chalk-compact-v1", 3)` / `selectBrush("watercolor-lite-v1", 3)`
+`selectBrush("chalk-compact-v1", 4)` / `selectBrush("watercolor-lite-v1", 3)`
 reuse config v2 controls and simulated-pressure defaults. Pressure changes width
-and pigment concentration/contact. Chalk exposes density and textureScale;
-watercolor exposes wetEdge and textureScale. Both support thinning, streamline,
+and pigment concentration/contact. Chalk exposes density and textureScale.
+Revision 4 adds irregular flanks with faint, seeded dust grains. Earlier chalk
+revisions retain their appearance. Watercolor exposes wetEdge and textureScale.
+Both support thinning, streamline,
 easing, pressureModel, taper and caps. Smoothing remains fixed at .5 for these
 sweep materials; outline smoothing is a round/marker capability. Revision 1/2
 records replay unchanged; the new immutable evaluator/resource requires a matching

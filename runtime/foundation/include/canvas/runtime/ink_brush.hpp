@@ -19,6 +19,8 @@ inline constexpr std::string_view kInkDryEdgeCrayonResourceId="ink-crayon-dry-ed
 inline constexpr std::string_view kInkDryEdgeCrayonResourceSha256="fbf7461e90956f56db3874b22722d60d4724dca430d1f191486a420a4fcaf6aa";
 inline constexpr std::string_view kInkDryWetV3ResourceId="ink-chalk-watercolor-v3";
 inline constexpr std::string_view kInkDryWetV3ResourceSha256="ad598308c466463170e0841ef6ecb0a144097763057d31cfd0fde1076a40d3e1";
+inline constexpr std::string_view kInkChalkGrainEdgeResourceId="ink-chalk-grain-edge-v1";
+inline constexpr std::string_view kInkChalkGrainEdgeResourceSha256="4cb821de0eeac6a936bf6367f3d2b9b00c777683020473ebed4dbe8f23d3709c";
 enum class InkFamily : std::uint32_t { kRound=1, kMarker=2, kChalk=3, kCrayon=4, kWatercolor=5, kLaser=6 };
 enum class InkPressureSource : std::uint32_t { kSimulated=1, kDevice=2 };
 enum class InkEasing : std::uint32_t { kLinear=1, kEaseIn=2, kEaseOut=3, kSmoothstep=4 };
@@ -60,9 +62,11 @@ inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) 
         ((c.materialVersion==3&&c.materialResourceId==kInkCrayonV3ResourceId&&c.materialResourceSha256==kInkCrayonV3ResourceSha256)||
          (c.materialVersion==5&&c.materialResourceId==kInkDirectionalCrayonResourceId&&c.materialResourceSha256==kInkDirectionalCrayonResourceSha256)||
          (c.materialVersion==6&&c.materialResourceId==kInkDryEdgeCrayonResourceId&&c.materialResourceSha256==kInkDryEdgeCrayonResourceSha256));
-    const bool drywet=(c.family==InkFamily::kChalk||c.family==InkFamily::kWatercolor)&&c.algorithmVersion==6&&
-        c.signalVersion==3&&c.smoothing==.5&&c.materialVersion==4&&c.materialSamplingVersion==1&&
-        c.materialResourceId==kInkDryWetV3ResourceId&&c.materialResourceSha256==kInkDryWetV3ResourceSha256;
+    const bool drywet=c.algorithmVersion==6&&c.signalVersion==3&&c.smoothing==.5&&c.materialSamplingVersion==1&&
+        (((c.family==InkFamily::kChalk||c.family==InkFamily::kWatercolor)&&c.materialVersion==4&&
+          c.materialResourceId==kInkDryWetV3ResourceId&&c.materialResourceSha256==kInkDryWetV3ResourceSha256)||
+         (c.family==InkFamily::kChalk&&c.materialVersion==7&&
+          c.materialResourceId==kInkChalkGrainEdgeResourceId&&c.materialResourceSha256==kInkChalkGrainEdgeResourceSha256));
     const bool legacy=c.version==1 && (c.algorithmVersion==1||c.algorithmVersion==2) && c.signalVersion==1 &&
         c.thinning==.5 && c.streamline==.5 && c.smoothing==.5 && c.easing==InkEasing::kLinear &&
         c.pressureModel==InkPressureModel::kTimedSpeed && c.startTaper==0 && c.endTaper==0 && c.startCap && c.endCap;

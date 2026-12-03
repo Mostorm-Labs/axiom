@@ -411,15 +411,17 @@ int main(int argc,char** argv){
                 const auto& p=swatches[row*2+col];const auto offset=(y*width+x)*4;
                 for(unsigned channel=0;channel<3;++channel)file.put(char(std::min(255U,unsigned(p[offset+channel])+255-p[offset+3])));}
         }
-    }else if(mode=="wax"||mode=="directional-wax"||mode=="dry-edge-wax"||mode=="drywet-parity"){
-        const bool wax=mode!="drywet-parity";
+    }else if(mode=="wax"||mode=="directional-wax"||mode=="dry-edge-wax"||mode=="chalk-grain-edge"||mode=="drywet-parity"){
+        const bool chalkEdge=mode=="chalk-grain-edge";
+        const bool wax=mode!="drywet-parity"&&!chalkEdge;
         const bool dryEdge=mode=="dry-edge-wax";
         const bool directional=mode=="directional-wax"||dryEdge;
-        for(const auto profile:wax?std::vector<const char*>{"crayon-wax-v1"}:std::vector<const char*>{"chalk-compact-v1","watercolor-lite-v1"}){
-        const auto loaded=ink::BrushPackageCatalog{}.loadDefault(profile,dryEdge?5:directional?4:3);
+        for(const auto profile:wax?std::vector<const char*>{"crayon-wax-v1"}:chalkEdge?
+                std::vector<const char*>{"chalk-compact-v1"}:std::vector<const char*>{"chalk-compact-v1","watercolor-lite-v1"}){
+        const auto loaded=ink::BrushPackageCatalog{}.loadDefault(profile,dryEdge?5:(directional||chalkEdge)?4:3);
         require(bool(loaded),"pressure crayon revision missing");c=*loaded.package.compactConfig;
         if(wax)require(c.algorithmVersion==5&&c.signalVersion==3&&c.materialVersion==(dryEdge?6:directional?5:3),"crayon evaluator binding");
-        else require(c.algorithmVersion==6&&c.signalVersion==3&&c.materialVersion==4,"drywet evaluator binding");
+        else require(c.algorithmVersion==6&&c.signalVersion==3&&c.materialVersion==(chalkEdge?7:4),"drywet evaluator binding");
         c.size=24;c.thinning=0;c.opacity=1;
         require(ink::compactRadius(c,10000)==ink::compactRadius(c,55000),"pressure pigment fixture changed width");
         const auto light=draw(c,{{32,64,10000},{224,64,10000}});
@@ -436,6 +438,25 @@ int main(int argc,char** argv){
         for(unsigned i=0;i<=96;++i)dense.push_back({32.+i*2,64,32768});
         require(draw(c,sparse)==draw(c,dense),"sample count changes dry pigment");
         const auto pixels=draw(c,sparse);require(pixels==draw(c,sparse),"non-deterministic crayon");
+        if(chalkEdge){
+            auto old=*ink::BrushPackageCatalog{}.loadDefault(profile,3).package.compactConfig;
+            old.size=c.size;old.thinning=0;
+            const auto original=draw(old,sparse);
+            double core=0;
+            for(unsigned x=55;x<201;++x)for(unsigned y=60;y<68;++y)
+                core+=alpha(pixels,x,y);
+            require(core/(146*8)>45,"chalk has lost the dense core");
+            for(const auto first:{52U,74U}){
+                unsigned grains=0,blank=0;
+                for(unsigned x=55;x<201;++x)for(unsigned y=first;y<first+2;++y){
+                    const auto a=alpha(pixels,x,y);
+                    grains+=a>=7&&a<=50&&a>=alpha(original,x,y)+5;
+                    blank+=a<=2;
+                }
+                std::cout<<"chalk flank y="<<first<<" grains="<<grains<<" blank="<<blank<<std::endl;
+                require(grains>12&&blank>25,"chalk flank needs sparse, faint grains beyond the body");
+            }
+        }
         if(dryEdge){
             const auto span=[&](unsigned first,unsigned last){
                 double pigment=0;
@@ -517,7 +538,26 @@ int main(int argc,char** argv){
         const auto taperedLine=draw(tapered,sparse);
         if(wax)require(alpha(taperedLine,34,68)<alpha(pixels,34,68)&&alpha(taperedLine,220,68)<alpha(pixels,220,68),"wax taper ignored");
         else require(sum(taperedLine)<sum(pixels)*.96,"pressure material taper ignored");
-        if(argc>2){
+        if(argc>2&&chalkEdge){
+            const std::vector<foundation::InkKnot> curve{{18,100,30000},{63,78,34000},
+                {110,50,39000},{163,36,38000},{232,63,31000}};
+            std::ofstream file(argv[2],std::ios::binary);
+            file<<"P6\n"<<width*2<<" "<<height*2<<"\n255\n";
+            for(const auto* samples:std::array<const std::vector<foundation::InkKnot>*,2>{&sparse,&curve}){
+                auto old=*ink::BrushPackageCatalog{}.loadDefault(profile,3).package.compactConfig;
+                auto current=c;
+                for(auto* config:{&old,&current}){
+                    config->size=30;config->color={.32,.36,.43,1};config->thinning=0;
+                }
+                const auto left=draw(old,*samples,1,0,0,42),right=draw(current,*samples,1,0,0,42);
+                for(unsigned y=0;y<height;++y)for(const auto* image:{&left,&right})
+                    for(unsigned x=0;x<width;++x){
+                        const auto offset=(y*width+x)*4;
+                        for(unsigned channel=0;channel<3;++channel)
+                            file.put(char(std::min(255U,unsigned((*image)[offset+channel])+255-(*image)[offset+3])));
+                    }
+            }
+        }else if(argc>2){
             std::vector<std::vector<std::uint8_t>> swatches;
             const std::vector<foundation::InkKnot> curve{{20,84,15000},{50,40,20000},{86,80,30000},{125,40,40000},{164,80,54000},{206,42,42000},{236,65,24000}};
             for(unsigned row=0;row<4;++row)for(unsigned revision:{dryEdge?4U:directional?3U:2U,dryEdge?5U:directional?4U:3U}){

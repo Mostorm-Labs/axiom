@@ -3428,7 +3428,8 @@ bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& c
       config.family==foundation::InkFamily::kCrayon?"crayon-wax-v1":
       config.family==foundation::InkFamily::kWatercolor?"watercolor-lite-v1":
       config.roundMode==foundation::InkRoundMode::kRegular?"round-regular":"round-handdrawn";
-    selectedBrushRevision_=config.algorithmVersion==5 && config.materialVersion==6 ? 5 :
+    selectedBrushRevision_=config.algorithmVersion==6 && config.materialVersion==7 ? 4 :
+        config.algorithmVersion==5 && config.materialVersion==6 ? 5 :
         config.algorithmVersion==5 && config.materialVersion==5 ? 4 :
         (config.algorithmVersion==5||config.algorithmVersion==6)?3:config.algorithmVersion==4?4:config.algorithmVersion==3?3:config.algorithmVersion==2?2:1;
   }

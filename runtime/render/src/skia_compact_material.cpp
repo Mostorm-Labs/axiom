@@ -25,6 +25,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "crayon_coverage_v3_sksl.hpp"
 #include "crayon_directional_sksl.hpp"
 #include "crayon_dry_edge_sksl.hpp"
+#include "chalk_grain_edge_sksl.hpp"
 #include "crayon_material_v3_sksl.hpp"
 #include "drywet_coverage_v3_sksl.hpp"
 #include "drywet_material_v3_sksl.hpp"
@@ -108,15 +109,29 @@ const sk_sp<SkRuntimeEffect>& dryWetEffect(bool material){
     }();
     return material?paint:coverage;
 }
+const sk_sp<SkRuntimeEffect>& chalkGrainEdgeEffect(){
+    static const auto effect=[] {
+        auto result=SkRuntimeEffect::MakeForShader(
+            SkString(reinterpret_cast<const char*>(kChalkGrainEdge),kChalkGrainEdgeSize));
+        if(!result.effect)throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
 void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::size_t begin,std::size_t end,double distance,double total,std::uint64_t seed){
     if(knots.empty()||begin>=knots.size())return;
     if(distance<0)distance=ink::compactLength(knots.first(begin));
-    SkRuntimeShaderBuilder builder(config.algorithmVersion==6?dryWetEffect(false):crayonCoverageEffect(config.materialVersion));
+    const bool chalkGrainEdge=config.materialVersion==7;
+    SkRuntimeShaderBuilder builder(chalkGrainEdge?chalkGrainEdgeEffect():
+        config.algorithmVersion==6?dryWetEffect(false):crayonCoverageEffect(config.materialVersion));
     if(total<0)total=ink::compactLength(knots);
     builder.uniform("totalDistance")=float(total);builder.uniform("taper")=SkV2{float(config.startTaper),float(config.endTaper)};
     builder.uniform("textureScale")=float(config.textureScale);
-    if(config.algorithmVersion==6){builder.uniform("family")=float(config.family);builder.uniform("density")=float(config.density);}
+    if(config.algorithmVersion==6){
+        if(!chalkGrainEdge)builder.uniform("family")=float(config.family);
+        builder.uniform("density")=float(config.density);
+    }
     else builder.uniform("deposition")=float(config.deposition);
     builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
     SkPaint paint;paint.setBlendMode(SkBlendMode::kLighten);
@@ -255,7 +270,7 @@ void compositeCompactCoverageToSkCanvas(SkCanvas& canvas,const SkImage& image,
     SkMatrix local;
     if(!canvas.getTotalMatrix().invert(&local))return;
     local.preTranslate(float(deviceX),float(deviceY));
-    const bool dryWet=config.materialVersion==4;
+    const bool dryWet=config.algorithmVersion==6;
     const bool crayon=config.algorithmVersion==5;
     SkRuntimeShaderBuilder builder(dryWet?dryWetEffect(true):crayon?crayonMaterialEffect():config.algorithmVersion==4?vectorMaterialEffect(image.colorType()==kAlpha_8_SkColorType):config.materialVersion==2?materialV2Effect():materialEffect());
     builder.child("coverage")=image.makeShader(SkSamplingOptions(SkFilterMode::kLinear),local);
