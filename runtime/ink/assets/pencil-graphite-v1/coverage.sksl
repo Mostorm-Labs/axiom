@@ -1,0 +1,52 @@
+// Seeded paper tooth within the pressure-defined nib footprint.
+uniform float2 a;
+uniform float2 b;
+uniform float2 radii;
+uniform float2 pressures;
+uniform float startDistance;
+uniform float totalDistance;
+uniform float2 taper;
+uniform float2 clipCaps;
+uniform float2 seed;
+
+float hash(float2 p) {
+    float2 cell = mod(p, 251.);
+    float n = mod(cell.x * 17. + cell.y * 131., 251.);
+    n = mod(n * n + 43., 251.);
+    return mod(n * n + 17., 251.) / 251.;
+}
+
+float tooth(float2 p) {
+    float2 cell = floor(p);
+    float2 f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(hash(cell), hash(cell + float2(1, 0)), f.x),
+               mix(hash(cell + float2(0, 1)), hash(cell + float2(1, 1)), f.x), f.y);
+}
+
+half4 main(float2 p) {
+    float2 axis = b - a;
+    float span = length(axis);
+    float along = dot(p - a, span > .00001 ? axis / span : float2(1, 0));
+    float t = clamp(along / max(span, .00001), 0., 1.);
+    float distance = startDistance + span * t;
+    float start = taper.x > 0. ? clamp(distance / taper.x, 0., 1.) : 1.;
+    float end = taper.y > 0. ? clamp((totalDistance - distance) / taper.y, 0., 1.) : 1.;
+    float radius = mix(radii.x, radii.y, t) * min(start * (2. - start), end * (2. - end));
+    if (radius <= 0.) return half4(0, 0, 0, 1);
+
+    float pressure = mix(pressures.x, pressures.y, t);
+    float contact = 1. - length(p - mix(a, b, t)) / radius;
+    float paper = tooth(p / 2.6 + seed);
+    float fine = tooth(p / .85 + seed + float2(71, 37));
+    float grain = .56 * paper + .44 * fine;
+    float threshold = .51 - .22 * pressure;
+    float pigment = mix(.19, 1., smoothstep(threshold - .08, threshold + .12, grain));
+    float shoulder = mix(.015, .35, 1. - grain);
+    float body = smoothstep(shoulder, shoulder + .32, contact) * pigment;
+    float crumbs = smoothstep(0., .20, contact) * smoothstep(.46, .87, fine) * .24;
+    float opacity = max(body, crumbs) * mix(.42, .96, pressure);
+    if (clipCaps.x > 0.) opacity *= smoothstep(-.325, .325, along);
+    if (clipCaps.y > 0.) opacity *= 1. - smoothstep(span - .325, span + .325, along);
+    return half4(opacity, opacity, opacity, 1);
+}

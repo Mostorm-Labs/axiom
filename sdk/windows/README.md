@@ -192,7 +192,7 @@ include thinning [-1,1], streamline/smoothing [0,1], easing (1..4), pressureMode
 startCap/endCap booleans. Use `runtime.readBrushConfig()` for a copied configuration. These
 are existing owner-thread JSON transport commands, not new exported C++/STL ABI.
 Changes affect subsequent sessions; config v2 operations require a matching reader.
-Select `pencil-compact-v1` revision 1 for the Pencil preset. Its config v3 adds
+Select `pencil-compact-v1` revision 2 for textured Pencil. Its config v3 exposes
 `minWidthRatio` and `maxWidthRatio` to the same JSON calls. The values are fractions
 of `size`, satisfy `0 <= minWidthRatio <= 1` and `minWidthRatio <= maxWidthRatio <= 3`,
 and default to 0.1 and 1 for Pencil. Operations and Snapshots with config v3

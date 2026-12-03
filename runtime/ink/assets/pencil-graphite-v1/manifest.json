@@ -1,0 +1,14 @@
+{
+  "id": "ink-pencil-graphite-v1",
+  "version": 8,
+  "algorithmVersion": 6,
+  "signalVersion": 3,
+  "samplingVersion": 1,
+  "sha256": "d2244a85602159dd7ba25bfb1a8c756798280682bdbb7bf0025b107fa8154486",
+  "sources": [
+    "coverage.sksl",
+    "../chalk-watercolor-v3/material.sksl"
+  ],
+  "kind": "builtin-procedural-material",
+  "external_resource_bytes": 0
+}

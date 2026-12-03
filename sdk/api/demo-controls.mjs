@@ -7,7 +7,7 @@ export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 6}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
   Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 7}),
-  Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 1}),
+  Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 2}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 6}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 3}),
@@ -324,7 +324,7 @@ export function resolveDemoBrushControls(config, brushId) {
     pressure: !!config && family !== 6,
     ranges: version === 3 ? [...ranges, 'minWidthRatio', 'maxWidthRatio'] : ranges,
     options: vector ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || (pressureSource === 1 && !fountain)) : [],
-    hint: fountain ? '上行细 · 下行粗' : brushId === 'pencil' ? '压力控制粗细 · 可调笔宽上下限'
+    hint: fountain ? '上行细 · 下行粗' : brushId === 'pencil' ? '石墨颗粒 · 压力控制粗细和深浅'
       : family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
   };
 }

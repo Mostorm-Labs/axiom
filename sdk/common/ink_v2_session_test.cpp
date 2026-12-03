@@ -158,7 +158,7 @@ int main(){
     const auto down=verticalPressure(35,7), up=verticalPressure(119,-7);
     require(down>49000&&up<16000,"fountain pen downstroke must be thicker than its upstroke");
 
-    call({{"command","control"},{"kind","preset"},{"profileId","pencil-compact-v1"},{"revision",1}});
+    call({{"command","control"},{"kind","preset"},{"profileId","pencil-compact-v1"},{"revision",2}});
     auto pencil=call({{"command","readInkBrush"}}).at("value");
     require(pencil.at("size")==16&&pencil.at("thinning")==1&&pencil.at("minWidthRatio")==.1&&
         pencil.at("maxWidthRatio")==1,"pencil defaults");
@@ -166,6 +166,18 @@ int main(){
     call({{"command","control"},{"kind","inkBrush"},{"value",pencil}});
     const auto adjustedPencil=call({{"command","readInkBrush"}}).at("value");
     require(adjustedPencil.at("minWidthRatio")==.25&&adjustedPencil.at("maxWidthRatio")==3,"pencil limits lost in readback");
+    ++pointer;
+    for(unsigned phase:{0U,1U,2U}){
+        timestamp+=10'000'000;
+        call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},
+            {"phase",phase},{"x",30+40*phase},{"y",175},{"pressure",.5},{"pressureAvailable",false}});
+    }
+    const auto pencilOperation=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);
+    require(pencilOperation.ok(),"graphite operation encoding");
+    const auto& pencilConfig=std::get<semantic::CompactStrokeContent>(
+        std::get<semantic::AddStrokeOp>(pencilOperation.operation.payload).object.content).stroke.config;
+    require(pencilConfig.materialResourceId==foundation::kInkPencilGraphiteResourceId&&
+        pencilConfig.minWidthRatio==.25&&pencilConfig.maxWidthRatio==3,"pencil tuning lost its captured graphite binding");
     pencil["maxWidthRatio"]=.2;
     const auto invalidPencil=sdk::Json::parse(session.call(sdk::Json{{"command","control"},{"kind","inkBrush"},{"value",pencil}}.dump()));
     require(!invalidPencil.value("ok",true)&&call({{"command","readInkBrush"}}).at("value")==adjustedPencil,

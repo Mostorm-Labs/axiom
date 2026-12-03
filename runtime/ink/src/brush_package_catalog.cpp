@@ -106,7 +106,7 @@ constexpr std::string_view kMembranePipeline = R"json({
 
 BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
                                                      std::uint32_t revision) const {
-  if (profile == "pencil-compact-v1" && revision == 1) {
+  if (profile == "pencil-compact-v1" && (revision == 1 || revision == 2)) {
     auto result = loadDefault("round-handdrawn", 5);
     if (!result) return result;
     auto& package = result.package;
@@ -117,6 +117,12 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
     config.version = 3;
     config.thinning = 1;
     config.minWidthRatio = .1;
+    if (revision == 2) {
+      config.algorithmVersion = 6;
+      config.materialVersion = 8;
+      config.materialResourceId = foundation::kInkPencilGraphiteResourceId;
+      config.materialResourceSha256 = foundation::kInkPencilGraphiteResourceSha256;
+    }
     result.canonicalDigest = brushPackageCanonicalDigest(package);
     return result;
   }

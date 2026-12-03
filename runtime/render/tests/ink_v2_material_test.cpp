@@ -411,6 +411,56 @@ int main(int argc,char** argv){
                 const auto& p=swatches[row*2+col];const auto offset=(y*width+x)*4;
                 for(unsigned channel=0;channel<3;++channel)file.put(char(std::min(255U,unsigned(p[offset+channel])+255-p[offset+3])));}
         }
+    }else if(mode=="pencil-grain"){
+        auto pen=ink::BrushPackageCatalog{}.loadDefault("pencil-compact-v1",1);
+        require(bool(pen),"pencil preset unavailable");
+        auto grain=ink::BrushPackageCatalog{}.loadDefault("pencil-compact-v1",2);
+        auto plain=*pen.package.compactConfig;
+        auto graphite=grain?*grain.package.compactConfig:plain;
+        plain.size=graphite.size=28;
+        plain.thinning=graphite.thinning=0;
+        const std::vector<foundation::InkKnot> line{{24,64,32768},{232,64,32768}};
+        const auto original=draw(plain,line,1,0,0,42);
+        const auto pixels=draw(graphite,line,1,0,0,42);
+        unsigned soft=0, dark=0, flank=0;
+        for(unsigned x=40;x<216;++x){
+            for(unsigned y=61;y<67;++y){
+                const auto a=alpha(pixels,x,y);
+                soft+=a>25&&a<140;
+                dark+=a>155;
+            }
+            for(unsigned y:{57U,70U}){const auto a=alpha(pixels,x,y);flank+=a>4&&a<80;}
+        }
+        require(pixels!=original&&soft>100&&dark>100&&flank>50,"pencil lacks fine pigment and a soft granular edge");
+        require(grain&&pixels!=draw(graphite,line,1,0,0,43),"pencil grain ignores its captured seed");
+        require(pixels==draw(graphite,line,1,0,0,42),"pencil grain changes on redraw");
+        std::vector<foundation::InkKnot> dense;
+        for(unsigned x=24;x<=232;x+=2)dense.push_back({double(x),64,32768});
+        require(pixels==draw(graphite,dense,1,0,0,42),"pencil grain changes with sample density");
+        const auto light=draw(graphite,{{24,64,10000},{232,64,10000}},1,0,0,42);
+        require(sum(pixels)>sum(light)*1.35,"pencil pressure fails to increase pigment at fixed width");
+        auto package=grain.package;
+        package.compactConfig=graphite;
+        ink::BrushSession stroke(1,ink::resolveBrushState(package,42));
+        render::TransparentOverlaySkiaSurfaceProvider provider;
+        require(provider.resize(width,height).code==render::BackendSubmissionCode::kAccepted,"pencil preview surface");
+        render::SkiaRenderer renderer;
+        render::PreviewSurfaceController preview(renderer,provider);
+        require(stroke.begin()&&preview.begin(1,1,1,provider.generation()),"pencil preview begin");
+        render::PreviewStyleOverride style;
+        style.preferCapturedPaint=true;
+        ink::BrushPreviewDelta delta;
+        for(unsigned i=0;i<140;++i){
+            const ink::BrushSample sample{14+i*1.55,64+std::sin(i*.07)*23,0,false,
+                i+1,std::uint64_t(i)*8'000'000,false,i==139};
+            require(stroke.append({&sample,1},{},delta)==ink::BrushSessionError::kNone&&
+                preview.update(delta)&&preview.renderIfDirty(style),"pencil preview draw");
+        }
+        ink::BrushCommitIntent intent;
+        require(stroke.seal(intent)==ink::BrushSessionError::kNone,"pencil preview seal");
+        std::vector<std::uint8_t> live(width*height*4);
+        require(provider.readbackRgba(live).code==render::BackendSubmissionCode::kAccepted&&
+            live==draw(graphite,intent.knots,1,0,0,42),"pencil preview and committed material differ");
     }else if(mode=="wax"||mode=="directional-wax"||mode=="dry-edge-wax"||mode=="chalk-grain-edge"||mode=="drywet-parity"){
         const bool chalkEdge=mode=="chalk-grain-edge";
         const bool wax=mode!="drywet-parity"&&!chalkEdge;

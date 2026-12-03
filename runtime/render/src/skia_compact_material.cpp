@@ -26,6 +26,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "crayon_directional_sksl.hpp"
 #include "crayon_dry_edge_sksl.hpp"
 #include "chalk_grain_edge_sksl.hpp"
+#include "pencil_graphite_sksl.hpp"
 #include "crayon_material_v3_sksl.hpp"
 #include "drywet_coverage_v3_sksl.hpp"
 #include "drywet_material_v3_sksl.hpp"
@@ -118,21 +119,32 @@ const sk_sp<SkRuntimeEffect>& chalkGrainEdgeEffect(){
     }();
     return effect;
 }
+const sk_sp<SkRuntimeEffect>& pencilGraphiteEffect(){
+    static const auto effect=[] {
+        auto result=SkRuntimeEffect::MakeForShader(
+            SkString(reinterpret_cast<const char*>(kPencilGraphite),kPencilGraphiteSize));
+        if(!result.effect)throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
 void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::size_t begin,std::size_t end,double distance,double total,std::uint64_t seed){
     if(knots.empty()||begin>=knots.size())return;
     if(distance<0)distance=ink::compactLength(knots.first(begin));
     const bool chalkGrainEdge=config.materialVersion==7;
-    SkRuntimeShaderBuilder builder(chalkGrainEdge?chalkGrainEdgeEffect():
+    const bool graphite=config.materialVersion==8;
+    SkRuntimeShaderBuilder builder(graphite?pencilGraphiteEffect():chalkGrainEdge?chalkGrainEdgeEffect():
         config.algorithmVersion==6?dryWetEffect(false):crayonCoverageEffect(config.materialVersion));
     if(total<0)total=ink::compactLength(knots);
     builder.uniform("totalDistance")=float(total);builder.uniform("taper")=SkV2{float(config.startTaper),float(config.endTaper)};
-    builder.uniform("textureScale")=float(config.textureScale);
-    if(config.algorithmVersion==6){
-        if(!chalkGrainEdge)builder.uniform("family")=float(config.family);
-        builder.uniform("density")=float(config.density);
+    if(!graphite){
+        builder.uniform("textureScale")=float(config.textureScale);
+        if(config.algorithmVersion==6){
+            if(!chalkGrainEdge)builder.uniform("family")=float(config.family);
+            builder.uniform("density")=float(config.density);
+        }else builder.uniform("deposition")=float(config.deposition);
     }
-    else builder.uniform("deposition")=float(config.deposition);
     builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
     SkPaint paint;paint.setBlendMode(SkBlendMode::kLighten);
     const auto clip=canvas.getLocalClipBounds();

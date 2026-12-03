@@ -115,6 +115,12 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
               "${CANVAS_CHALK_GENERATED_DIR}/chalk_grain_edge_sksl.hpp" kChalkGrainEdge "${chalk_grain_edge}"
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${chalk_grain_edge}")
     list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/chalk_grain_edge_sksl.hpp")
+    set(pencil_graphite "${PROJECT_SOURCE_DIR}/runtime/ink/assets/pencil-graphite-v1/coverage.sksl")
+    add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/pencil_graphite_sksl.hpp"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
+              "${CANVAS_CHALK_GENERATED_DIR}/pencil_graphite_sksl.hpp" kPencilGraphite "${pencil_graphite}"
+      DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${pencil_graphite}")
+    list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/pencil_graphite_sksl.hpp")
     add_custom_target(canvas_compact_material_assets DEPENDS ${CANVAS_COMPACT_MATERIAL_HEADERS})
     add_custom_command(
       OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/ink_material_v2_sksl.hpp"
@@ -591,7 +597,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     add_executable(axiom_ink_v2_material_tests tests/ink_v2_material_test.cpp)
     target_link_libraries(axiom_ink_v2_material_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_include_directories(axiom_ink_v2_material_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}")
-    foreach(material marker chalk crayon water parity presets sampling cache scene-mask visual tuning quality wax directional-wax dry-edge-wax wax-mask drywet drywet-parity drywet-mask chalk-grain-edge chunk-range preview-locality)
+    foreach(material marker chalk crayon water parity presets sampling cache scene-mask visual tuning quality wax directional-wax dry-edge-wax wax-mask drywet drywet-parity drywet-mask chalk-grain-edge pencil-grain chunk-range preview-locality)
       add_test(NAME InkV2Material-${material} COMMAND axiom_ink_v2_material_tests ${material})
     endforeach()
 endif()

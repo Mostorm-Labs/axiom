@@ -646,10 +646,12 @@ distance-based simulated pressure, linear easing, thinning and smoothing of 0.5,
 streamline 0, zero taper, and round caps. The Demo offers widths 4, 8, 12, 16, and 20
 in the brush toolbar. The parameter panel accepts precise values.
 
-The Demo's Pencil uses `selectBrush('pencil-compact-v1', 1)`. It inherits Pen's
-revision 5 input and paint defaults, with `thinning: 1`, `minWidthRatio: 0.1` and
-`maxWidthRatio: 1`. The parameter panel exposes both ratios. With size 16, full
-thinning and no taper, the pressure-driven width ranges from 1.6 to 16.
+The Demo's Pencil uses `selectBrush('pencil-compact-v1', 2)`. It uses a built-in
+seeded graphite material. Pressure affects both width and pigment coverage, and
+fine grains soften the edge within the nib footprint. Its defaults are size 16,
+`thinning: 1`, `minWidthRatio: 0.1` and `maxWidthRatio: 1`. The parameter panel
+exposes both ratios. Revision 1 retains its solid appearance. Operations and
+Snapshots with revision 2 strokes require a reader with the graphite material.
 
 Brush config `version: 3` opts into width ratios. Supply two finite values with
 `0 <= minWidthRatio <= 1` and `minWidthRatio <= maxWidthRatio <= 3`. Each ratio
