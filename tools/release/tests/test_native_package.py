@@ -249,7 +249,7 @@ class NativePackageTest(unittest.TestCase):
                 self.module().stage_react_native(REPO, {'android-arm64-v8a': stage}, root / 'output', 'a'*40)
             self.assertFalse((root/'output').exists())
 
-    def test_apple_framework_artifact_symlink_materialization_does_not_reject_identity(self):
+    def test_macos_npm_framework_preserves_the_linkable_binary_without_symlinks(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); stage = self.apple_fixture(root, 'macos-arm64')
             # Simulate artifact transport materializing an additional framework
@@ -261,13 +261,18 @@ class NativePackageTest(unittest.TestCase):
             (stage / 'lib/axiom.framework/Versions/Current/axiom').write_bytes(b'duplicate')
             (stage / 'lib/axiom.framework/Headers').mkdir()
             (stage / 'lib/axiom.framework/Resources').mkdir()
-            result = self.module().stage_react_native_platform(REPO, 'macos',
-                {'macos-arm64': stage}, root / 'output', 'a' * 40)
+            with patch('tools.release.native_package.subprocess.run') as run:
+                result = self.module().stage_react_native_platform(REPO, 'macos',
+                    {'macos-arm64': stage}, root / 'output', 'a' * 40)
             self.assertEqual(result['platform'], 'macos')
             framework = root / 'output/native/macos/axiom.framework'
-            self.assertFalse((framework / 'Versions/Current').exists())
-            self.assertTrue((framework / 'axiom').is_symlink())
-            self.assertEqual((framework / 'axiom').readlink().as_posix(), 'Versions/A/axiom')
+            self.assertFalse((framework / 'Versions').exists())
+            self.assertFalse((framework / 'axiom').is_symlink())
+            self.assertEqual((framework / 'axiom').read_bytes(), b'canonical')
+            self.assertEqual(result['files']['native/macos/axiom.framework/axiom'],
+                             hashlib.sha256(b'canonical').hexdigest())
+            self.assertEqual([call.args[0][0] for call in run.call_args_list],
+                             ['install_name_tool', 'codesign'])
 
     def apple_fixture(self, root, target):
         stage = self.fixture(root)

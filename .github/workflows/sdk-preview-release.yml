@@ -213,15 +213,14 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
-          Axiom SDK 1.1.0 adds flowchart editing and updates the Web and React Native demos.
+          Axiom SDK 1.2.0 adds configurable render caches, new brushes, and toolbar improvements.
 
-          - Flowcharts support diamond and parallelogram shapes, curved connectors, and independent start and end markers. Connector previews follow moved endpoints, and orthogonal routing can cross an obstacle when a clear route is unavailable.
-          - The demos add standard and sketch drawing presets, board switching, floating object controls, and a parameter sidebar. NearHub handwriting uses a Chinese fallback font.
-          - Runtime updates reduce repeated rendering work when dragging connected objects, erasing on dense boards, or zooming after drawing.
+          - Set a cache profile at Runtime startup and read the effective limits from the SDK diagnostics interface. The standard Web and React Native demos expose low, medium, high, and unlimited presets. Diagnostic board files compress snapshots and can reference bundled fonts by hash.
+          - Try fountain pen, graphite pencil, mottled wax crayon, and a light blue watercolor wash. Brush settings expose pressure-driven width ranges and laser trail controls.
+          - The primary toolbar reflects the selected brush, shape, and eraser. Rendering updates preserve erase feedback through navigation and isolate erase masks on transformed material strokes.
+          - The React Native macOS npm package keeps a linkable framework after extraction.
 
-          The GitHub assets contain matching Windows x64 and Web SDKs and demos. Each archive includes integration instructions and a manifest. `SHA256SUMS` and `release.json` identify the payloads and their shared source revision and build number. The Web npm package is `@mostorm/axiom` at `http://npm.nearhub.cc/`.
-
-          The `G5SettledZoomStart` test continues to reproduce a first-zoom convergence failure with a long stroke at DPR 2.
+          The GitHub assets contain matching Windows x64 and Web SDKs and demos. `SHA256SUMS` and `release.json` identify their shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
           EOF
           display_version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
           version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["version"])')
@@ -233,7 +232,7 @@ jobs:
   publish-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: publish
-    runs-on: ubuntu-24.04
+    runs-on: macos-15
     timeout-minutes: 15
     permissions:
       contents: read
@@ -270,8 +269,9 @@ jobs:
           set -euo pipefail
           test -n "$NODE_AUTH_TOKEN" || { echo "Missing AXIOM_NPM_TOKEN repository secret"; exit 1; }
           npm whoami --registry=http://npm.nearhub.cc/
-          npm publish ./npm-package --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/
           version=$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync("npm-package/package.json", "utf8")).version)')
+          npm pack ./npm-package --ignore-scripts --pack-destination npm-assets
+          npm publish "npm-assets/mostorm-axiom-$version.tgz" --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/ --fetch-retries=0 --fetch-timeout=210000
           npm view "@mostorm/axiom@$version" version --json --registry=http://npm.nearhub.cc/
 
   react-native:

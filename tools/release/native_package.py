@@ -219,28 +219,14 @@ def _copy_tree(source, destination):
         shutil.copy2(source, destination)
 
 
-def _normalize_apple_framework(framework):
-    """Restore canonical framework symlinks after artifact transport."""
-    framework = Path(framework)
-    versions = framework / 'Versions'
-    canonical = versions / 'A'
-    if not canonical.is_dir():
-        return
-    current = versions / 'Current'
-    if current.exists() or current.is_symlink():
-        if current.is_dir() and not current.is_symlink():
-            shutil.rmtree(current)
-        else:
-            current.unlink()
-    for name in ('axiom', 'Headers', 'Resources'):
-        root = framework / name
-        if root.exists() or root.is_symlink():
-            if root.is_dir() and not root.is_symlink():
-                shutil.rmtree(root)
-            else:
-                root.unlink()
-        root.symlink_to(Path('Versions') / 'A' / name,
-                        target_is_directory=name != 'axiom')
+def _stage_macos_npm_framework(source, destination):
+    # npm omits framework symlinks. Package the canonical contents at the
+    # bundle root and bind the Mach-O install name to that layout.
+    canonical = source / 'Versions' / 'A'
+    shutil.copytree(canonical if canonical.is_dir() else source, destination)
+    subprocess.run(['install_name_tool', '-id', '@rpath/axiom.framework/axiom',
+                    str(destination / 'axiom')], check=True)
+    subprocess.run(['codesign', '--force', '--sign', '-', str(destination)], check=True)
 
 
 def _package_files(root):
@@ -388,8 +374,8 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
             _copy_tree(validated['ios-arm64'] / 'include', output / 'native/include')
             shutil.copytree(validated['ios-arm64'] / 'licenses', output / 'native/licenses')
         else:
-            _copy_tree(validated['macos-arm64'] / 'lib/axiom.framework', output / 'native/macos/axiom.framework')
-            _normalize_apple_framework(output / 'native/macos/axiom.framework')
+            _stage_macos_npm_framework(validated['macos-arm64'] / 'lib/axiom.framework',
+                                       output / 'native/macos/axiom.framework')
             _copy_published_assets(validated['macos-arm64'], output / 'native/assets')
             _copy_tree(validated['macos-arm64'] / 'include', output / 'native/include')
             shutil.copytree(validated['macos-arm64'] / 'licenses', output / 'native/licenses')
