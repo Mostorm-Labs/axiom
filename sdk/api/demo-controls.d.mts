@@ -78,7 +78,7 @@ export const DEMO_BACKGROUND_MODES: readonly Choice<DocumentBackground['mode']>[
 export const DEMO_FILL_MODES: readonly Choice<AppearanceValues['fillKind']>[];
 export const DEMO_QUICK_FILL_MODES: readonly Choice<Exclude<AppearanceValues['fillKind'], 'none'>>[];
 export const DEMO_BRUSH_FAMILIES: Readonly<Record<DemoBrush['id'], InkBrushConfig['family']>>;
-export type DemoBrushRange = 'size' | 'opacity' | 'thinning' | 'streamline' | 'smoothing'
+export type DemoBrushRange = 'size' | 'opacity' | 'colorAlpha' | 'thinning' | 'streamline' | 'smoothing'
   | 'startTaper' | 'endTaper' | 'markerAngle' | 'markerFlatness' | 'density' | 'textureScale'
   | 'deposition' | 'wetEdge' | 'laserTailLength' | 'laserFadeMs' | 'minWidthRatio' | 'maxWidthRatio';
 type DemoBrushOption = Readonly<
@@ -95,6 +95,11 @@ export function resolveDemoBrushControls(config?: InkBrushConfig | null, brushId
   options: readonly DemoBrushOption[];
   hint: string;
 };
+export function resolveDemoRoundModes(
+  available: readonly Pick<DemoBrush, 'profileId' | 'revision'>[], handdrawn?: DemoBrush,
+): readonly (Choice<1 | 2> & Pick<DemoBrush, 'profileId' | 'revision'>)[];
+export function demoBrushFieldBounds(field: DemoBrushRange, config: Required<InkBrushConfig>): readonly [number, number];
+export function demoBrushFieldPatch(config: Required<InkBrushConfig>, field: DemoBrushRange, value: number): Partial<InkBrushConfig> | null;
 export const DEMO_APPEARANCE_RANGES: Readonly<Record<
   'strokeWidth' | 'opacity' | 'roughness' | 'cornerRadius' | 'cornerRadiusValue' | 'gap' | 'hatchWidth' | 'angle', Range
 >>;

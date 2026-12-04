@@ -600,7 +600,7 @@ New persistent profiles save one compact spine plus effective pressure, config,
 seed and versioned built-in resource binding. They contain no raw/dab/outline
 copies. The internal compact-stroke-v1 reader bit is 2048 (full profile4095).
 Old brush records remain readable. Laser creates no Operations or Undo entries and
-is excluded from snapshot/export. The Demo provides seven choices across six
+is excluded from snapshot/export. The Demo provides eight choices across six
 families. Persistent brushes preview their shape and material with an amber tint
 in the independent Skia surface, then hand off to canonical ink in the selected
 color and opacity. The transient laser retains its selected color while fading.
@@ -610,8 +610,24 @@ revision for smoother midpoint-quadratic centerlines and distinct dry chalk,
 directional wax and transparent watercolor materials. Revision 1 stays readable
 with its original material. `selectBrush(profileId, 2)` selects the new version;
 later `setBrushConfig()` edits preserve that preset's internal evaluator/resource
-binding. No expanded dab/outline is stored. The Demo shows only controls relevant
-to the active brush and exposes the next stroke's color.
+binding. No expanded dab/outline is stored. The Web and React Native demos share
+the same brush controls. Open **颜色与线宽 → 全部笔刷参数** for the active
+brush. These settings apply to the next stroke.
+
+| Brush | Parameters in the demo |
+| --- | --- |
+| All eight brushes | RGB, color Alpha, whole-stroke opacity, and width |
+| Pen | Fixed-width or pressure-sensitive round tip |
+| Pressure-sensitive Pen, Marker, Fountain Pen, Pencil | Pressure source, thinning, min/max width ratios, streamline, smoothing, easing, start/end taper and cap |
+| Marker | Nib angle in degrees and short-to-long axis ratio |
+| Chalk, Crayon, Watercolor | Pressure source, thinning, min/max width ratios, streamline, easing, start/end taper and cap, and paper texture scale |
+| Chalk / Crayon / Watercolor | Chalk coverage / wax deposition / watercolor wet edge, respectively |
+| Laser | Maximum trail length and fade duration |
+
+The simulated pressure algorithm is adjustable for pressure-sensitive presets that
+derive width from travel samples. Fountain Pen uses its directional width profile.
+The precise inputs accept the SDK ranges for taper and texture scale. Editing a
+min/max width ratio activates config v3 for the next stroke on a compatible preset.
 
 ### Shared round/marker tuning
 

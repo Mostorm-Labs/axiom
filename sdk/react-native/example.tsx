@@ -94,6 +94,9 @@ import {
   positionDemoShapeToolbar,
   resolveDemoBrushChoices,
   resolveDemoBrushControls,
+  resolveDemoRoundModes,
+  demoBrushFieldBounds,
+  demoBrushFieldPatch,
   resolveDemoFontChoices,
   resolveDemoSelectionToolbar,
   type DemoAppearance,
@@ -479,13 +482,14 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom}: {
 
 const TRACK_WIDTH = ui(100);
 
-function RangeField({range, description, value, onCommit, disabled, inputMax, sliderOnly, unit = ''}: {
+function RangeField({range, description, value, onCommit, disabled, inputMax, onPreciseCommit, sliderOnly, unit = ''}: {
   range: readonly [string, number, number, number];
   description?: string;
   value: number;
   onCommit: (value: number) => void;
   disabled?: boolean;
   inputMax?: number;
+  onPreciseCommit?: (value: number) => void;
   sliderOnly?: boolean;
   unit?: string;
 }) {
@@ -539,7 +543,10 @@ function RangeField({range, description, value, onCommit, disabled, inputMax, sl
         disabled={disabled}
         onCommit={text => {
           const number = Number(text);
-          if (text && Number.isFinite(number)) commit(Math.max(min, Math.min(inputMax ?? max, number)));
+          if (text && Number.isFinite(number)) {
+            if (onPreciseCommit) onPreciseCommit(number);
+            else commit(Math.max(min, Math.min(inputMax ?? max, number)));
+          }
         }}
       />}
     </Field>
@@ -1274,6 +1281,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const canvasRef = useRef<React.ComponentRef<typeof AxiomCanvasView>>(null);
   const [importing, setImporting] = useState(false);
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
+  const [roundModes, setRoundModes] = useState<ReturnType<typeof resolveDemoRoundModes>>([]);
   const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
   const [brush, setBrush] = useState<BrushConfig | null>(null);
   const [preferredShape, setPreferredShape] = useState<Shape>('rectangle');
@@ -1333,6 +1341,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         }
         if (mounted) {
           setBrushes(choices);
+          setRoundModes(resolveDemoRoundModes(available, choices.find(({id}) => id === 'round')));
           setBrush(config);
           setSelectedBrushId(current => choices.find(({id}) => id === current && DEMO_BRUSH_FAMILIES[id] === config?.family)?.id
             ?? choices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id);
@@ -1551,10 +1560,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     setBrush(await controller.readBrushConfig());
     setSelectedBrushId(preset.id);
   });
-  const changeBrush = (patch: (config: BrushConfig) => Partial<InkBrushConfig>) => run(async () => {
+  const changeBrush = (makePatch: (config: BrushConfig) => Partial<InkBrushConfig> | null) => run(async () => {
     const config = await controller.readBrushConfig();
     if (!config) return;
-    await controller.setBrushConfig({...config, ...patch(config)});
+    const patch = makePatch(config);
+    if (!patch) return;
+    await controller.setBrushConfig({...config, ...patch});
+    setBrush(await controller.readBrushConfig());
+  });
+  const changeRoundMode = (mode: 1 | 2) => run(async () => {
+    const preset = roundModes.find(({id}) => id === mode);
+    const previous = await controller.readBrushConfig();
+    if (!preset || !previous || previous.roundMode === mode) return;
+    await controller.selectBrush(preset.profileId, preset.revision);
+    const config = await controller.readBrushConfig();
+    if (!config) return;
+    await controller.setBrushConfig({...config, color:previous.color, opacity:previous.opacity, size:previous.size});
     setBrush(await controller.readBrushConfig());
   });
   const zoom = (factor: number) => run(async () => {
@@ -1686,15 +1707,15 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const brushControls = resolveDemoBrushControls(brush, selectedBrushId);
   const brushField = (field: DemoBrushRange) => {
     if (!brush) return null;
-    const degrees = field === 'markerAngle';
     const range = DEMO_BRUSH_RANGES[field];
+    const [, max] = demoBrushFieldBounds(field, brush);
+    const value = field === 'colorAlpha' ? brush.color[3]
+      : field === 'markerAngle' ? brush.markerAngle * 180 / Math.PI : brush[field];
+    const commit = (next: number) => changeBrush(config => demoBrushFieldPatch(config, field, next));
     return <RangeField key={field}
-      range={field === 'minWidthRatio' ? [range[0], range[1], Math.min(range[2], brush.maxWidthRatio), range[3]] : range}
+      range={field === 'minWidthRatio' ? [range[0], range[1], max, range[3]] : range}
       description={DEMO_BRUSH_DESCRIPTIONS[field]}
-      value={degrees ? brush.markerAngle * 180 / Math.PI : brush[field]} disabled={!ready}
-      onCommit={value => changeBrush(config => field === 'maxWidthRatio'
-        ? {maxWidthRatio: value, minWidthRatio: Math.min(config.minWidthRatio, value)}
-        : {[field]: degrees ? value * Math.PI / 180 : field === 'laserFadeMs' ? Math.round(value) : value})} />;
+      value={value} disabled={!ready} onCommit={commit} onPreciseCommit={commit} />;
   };
   const brushWidths = selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
     : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS
@@ -1912,6 +1933,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onChoose={size => changeBrush(() => ({size}))} />
           {!brushWidths && <NumberField label="笔宽" value={brush.size}
             integerMax={DEMO_BRUSH_RANGES.size[2]} onCommit={size => changeBrush(() => ({size}))} />}
+          <DemoButton label="全部笔刷参数" onPress={() => {
+            setDockMenu(undefined);
+            setParametersOpen(true);
+          }} />
         </>
       )}
       {dockMenu === 'shape' && (
@@ -2049,6 +2074,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   );
   const brushProperties = showParameters && ink && brush && <>
     <Text style={styles.hint}>{brushControls.hint}</Text>
+    {selectedBrushId === 'round' && roundModes.length > 0 &&
+      <QuickChoices label="圆笔类型" options={roundModes} value={brush.roundMode} onChoose={changeRoundMode} />}
     {s65Preview && selectedBrushId === 'round' && (
       <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} onPress={() => setS65PreviewEnabled(value => !value)} />
     )}

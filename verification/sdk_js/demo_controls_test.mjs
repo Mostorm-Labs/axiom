@@ -90,11 +90,29 @@ test('shared brush controls distinguish family, version and pressure source', as
   assert.ok(chalk.ranges.includes('density'));
   assert.deepEqual(chalk.options.map(({key}) => key), ['easing', 'startCap', 'endCap']);
   assert.deepEqual(resolveDemoBrushControls({family: 3, version: 1, pressureSource: 1}).options, []);
+  assert.deepEqual(resolveDemoBrushControls({family: 3, version: 1}).ranges,
+    ['size', 'opacity', 'colorAlpha', 'density', 'textureScale']);
   const laser = resolveDemoBrushControls({family: 6, pressureSource: 1});
   assert.equal(laser.pressure, false);
-  assert.deepEqual(laser.ranges, ['size', 'opacity', 'laserTailLength', 'laserFadeMs']);
+  assert.deepEqual(laser.ranges, ['size', 'opacity', 'colorAlpha', 'laserTailLength', 'laserFadeMs']);
   assert.deepEqual(laser.options, []);
   assert.deepEqual(DEMO_BRUSH_RANGES.laserFadeMs.slice(1), [50, 10000, 1]);
+});
+
+test('brush controls expose Alpha and width limits while honoring fixed-width and material profiles', async () => {
+  const {resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
+  for (const family of [1, 2, 3, 4, 5]) {
+    const controls = resolveDemoBrushControls({family, version: 2, roundMode: 2, pressureSource: 1});
+    for (const field of ['colorAlpha', 'minWidthRatio', 'maxWidthRatio']) {
+      assert.ok(controls.ranges.includes(field), `family ${family} must expose ${field}`);
+    }
+    assert.equal(controls.ranges.includes('smoothing'), family <= 2);
+  }
+  const regular = resolveDemoBrushControls({family: 1, version: 1, roundMode: 1}, 'round');
+  assert.deepEqual(regular.ranges, ['size', 'opacity', 'colorAlpha']);
+  assert.equal(regular.pressure, false);
+  const laser = resolveDemoBrushControls({family: 6, version: 1});
+  assert.deepEqual(laser.ranges, ['size', 'opacity', 'colorAlpha', 'laserTailLength', 'laserFadeMs']);
 });
 
 test('demo offers SC and the fallback-enabled NearHub handwriting face', async () => {

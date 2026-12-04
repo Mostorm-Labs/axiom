@@ -325,7 +325,8 @@ import {
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_ICONS, DEMO_PARAMETER_SECTIONS, DEMO_PRIMARY_TOOLS, DEMO_QUICK_COLORS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
   DEMO_ROUND_BRUSH_WIDTHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoCreationAppearance,
   demoBoardTitle, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
-  demoQuickColor, demoQuickSelection, positionDemoShapeToolbar, resolveDemoBrushChoices, resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoSelectionToolbar,
+  demoBrushFieldBounds, demoBrushFieldPatch, demoQuickColor, demoQuickSelection, positionDemoShapeToolbar, resolveDemoBrushChoices,
+  resolveDemoBrushControls, resolveDemoFontChoices, resolveDemoRoundModes, resolveDemoSelectionToolbar,
 } from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
 const status = $('status'), tools = $('tools');
@@ -766,12 +767,9 @@ try {
   });
 
   const inkGroup = group(context, 'ink-parameters');
-  const presets = [...sdk.brushPresets().reduce((map,preset)=>{
-    const previous=map.get(preset.profileId);
-    if(!previous||preset.revision>previous.revision)map.set(preset.profileId,preset);
-    return map;
-  },new Map()).values()];
+  const presets = sdk.brushPresets();
   const brushChoices = resolveDemoBrushChoices(presets);
+  const roundModes = resolveDemoRoundModes(presets, brushChoices.find(({id}) => id === 'round'));
   let selectedBrushId;
   const brushButtons = brushChoices.map(preset => {
     const element = button(inkChoices,'',async () => {
@@ -815,8 +813,13 @@ try {
   });
   const trayWidth = numericField(brushSettings,DEMO_BRUSH_RANGES.size,'number','brush-settings-width');
   trayWidth.onchange = () => commitPositiveInteger(trayWidth,size => updateBrush('size',size));
+  button(brushSettings, '全部笔刷参数', () => {
+    closeDockPanel();
+    showProperties(true, inkGroup);
+  }, 'brush-parameters-open');
   const brushHint=document.createElement('span');brushHint.id='ink-hint';brushHint.className='hint';inkGroup.append(brushHint);
 
+  const roundMode = select(inkGroup, '圆笔类型', 'ink-round-mode', roundModes.map(({id,label}) => [String(id),label]));
   const pressureMode=select(inkGroup,'压力来源','ink-pressure',DEMO_PRESSURE_SOURCES.map(source=>[String(source.id),source.label]));
   const inkColor=field(inkGroup,'笔迹颜色','color','ink-color');
   const describeBrushField = (key, input, precise) => {
@@ -838,13 +841,22 @@ try {
   };
   const pressureRow = describeBrushField('pressureSource', pressureMode);
   describeBrushField('color', inkColor);
-  const updateBrush = (key, value) => run(async () => {
+  const changeBrush = makePatch => run(async () => {
     const config = sdk.readBrushConfig();
     if (!config) return;
-    const patch = key === 'maxWidthRatio'
-      ? {maxWidthRatio: value, minWidthRatio: Math.min(config.minWidthRatio, value)}
-      : {[key]: value};
-    await sdk.setBrushConfig({...config, ...patch});
+    const patch = makePatch(config);
+    if (patch) await sdk.setBrushConfig({...config, ...patch});
+    syncBrush();
+  });
+  const updateBrush = (key, value) => changeBrush(() => ({[key]:value}));
+  roundMode.onchange = () => run(async () => {
+    const preset = roundModes.find(({id}) => id === Number(roundMode.value));
+    const previous = sdk.readBrushConfig();
+    if (!preset || selectedBrushId !== 'round' || !previous) return;
+    await sdk.selectBrush(preset.profileId, preset.revision);
+    await sdk.setBrushConfig({
+      ...sdk.readBrushConfig(), color: previous.color, opacity: previous.opacity, size: previous.size,
+    });
     syncBrush();
   });
   for (const input of [inkColor,trayColor]) input.onchange = () => {
@@ -858,16 +870,10 @@ try {
     precise.type = 'number'; precise.step = key === 'laserFadeMs' ? '1' : 'any'; precise.min = input.min; precise.max = input.max;
     precise.setAttribute('aria-label', `${range[0]}数值`);
     const row = describeBrushField(key, input, precise);
-    const toConfig = value => key === 'markerAngle' ? value * Math.PI / 180 : value;
+    const commit = value => changeBrush(config => demoBrushFieldPatch(config, key, value));
     input.oninput = () => { precise.value = input.value; };
-    input.onchange = () => updateBrush(key, toConfig(input.valueAsNumber));
-    precise.onchange = () => {
-      const checkRange = key === 'laserFadeMs' || key === 'minWidthRatio' || key === 'maxWidthRatio';
-      if (Number.isFinite(precise.valueAsNumber) && (!checkRange || precise.validity.valid)) {
-        return updateBrush(key, toConfig(precise.valueAsNumber));
-      }
-      precise.value = renderedValues.get(precise) ?? '';
-    };
+    input.onchange = () => commit(input.valueAsNumber);
+    precise.onchange = () => commit(precise.valueAsNumber);
     inkControls[key] = {input, precise, row};
   }
   const optionIds = {easing: 'ink-easing', pressureModel: 'ink-pressure-model', startCap: 'ink-start-cap', endCap: 'ink-end-cap'};
@@ -888,12 +894,18 @@ try {
     const brushChoice = brushChoices.find(({id}) => id === selectedBrushId);
     showToolChoice(brushTool,brushChoice?.id ?? 'ink',brushChoice?.label);
     const controls = resolveDemoBrushControls(config, selectedBrushId);
+    roundMode.disabled = roundMode.parentElement.hidden = selectedBrushId !== 'round' || !roundModes.length;
+    if (config) roundMode.value = String(config.roundMode);
     for (const [key, {input, precise, row}] of Object.entries(inkControls)) {
       const available = controls.ranges.includes(key);
       precise.disabled = input.disabled = row.hidden = !available;
       if (available) {
-        if (key === 'minWidthRatio') input.max = precise.max = String(Math.min(1, config.maxWidthRatio));
-        const value = key === 'markerAngle' ? config[key] * 180 / Math.PI : config[key];
+        const [min, max] = demoBrushFieldBounds(key, config);
+        precise.min = String(min);
+        precise.max = String(max);
+        if (key === 'minWidthRatio') input.max = precise.max;
+        const value = key === 'markerAngle' ? config.markerAngle * 180 / Math.PI
+          : key === 'colorAlpha' ? config.color[3] : config[key];
         input.value = value;
         setValue(precise, Number(value.toPrecision(key === 'opacity' ? 7 : 8)));
       }

@@ -274,6 +274,7 @@ export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, fountain:
 export const DEMO_BRUSH_RANGES = Object.freeze({
   size: Object.freeze(['笔宽', 1, 128, 1]),
   opacity: Object.freeze(['透明度', 0, 1, .05]),
+  colorAlpha: Object.freeze(['颜色 Alpha', 0, 1, .01]),
   thinning: Object.freeze(['粗细变化 Thinning', -1, 1, .01]),
   minWidthRatio: Object.freeze(['最细比例', 0, 1, .01]),
   maxWidthRatio: Object.freeze(['最粗比例', 0, 3, .01]),
@@ -294,7 +295,8 @@ export const DEMO_BRUSH_DESCRIPTIONS = Object.freeze({
   pressureSource: '选择由画笔设备上报压力，或根据移动轨迹模拟压力。',
   color: '设置新笔迹的颜色。',
   size: '设置笔头的基准宽度，单位是画板单位。',
-  opacity: '数值越大，笔迹越实。0 完全透明，1 完全不透明。',
+  opacity: '控制整笔的不透明度，与颜色 Alpha 相乘。0 完全透明，1 完全不透明。',
+  colorAlpha: '设置笔迹颜色自身的 Alpha，换颜色时保留该值。',
   thinning: '控制压力对宽度的影响。0 关闭压力变宽，负值反转变化方向。',
   minWidthRatio: '压力变化时允许的最细笔宽，占设定笔宽的比例。0.1 表示 10%。',
   maxWidthRatio: '最粗笔宽为设定笔宽的 0–3 倍。低于最细比例时，最细比例随之下调。',
@@ -325,16 +327,16 @@ export const DEMO_BRUSH_OPTION_FIELDS = Object.freeze([
   Object.freeze({key: 'startCap', label: '起笔圆头 Cap'}),
   Object.freeze({key: 'endCap', label: '收笔圆头 Cap'}),
 ]);
-const baseRanges = ['size', 'opacity'];
+const baseRanges = ['size', 'opacity', 'colorAlpha'];
 const taperRanges = ['thinning', 'streamline', 'startTaper', 'endTaper'];
 const vectorRanges = ['thinning', 'streamline', 'smoothing', 'startTaper', 'endTaper'];
 const brushRangesByFamily = Object.freeze({
-  1: Object.freeze([...baseRanges, ...vectorRanges]),
-  2: Object.freeze([...baseRanges, 'markerAngle', 'markerFlatness', ...vectorRanges]),
-  3: Object.freeze([...baseRanges, 'density', 'textureScale', ...taperRanges]),
-  4: Object.freeze([...baseRanges, 'deposition', 'textureScale', ...taperRanges]),
-  5: Object.freeze([...baseRanges, 'wetEdge', 'textureScale', ...taperRanges]),
-  6: Object.freeze([...baseRanges, 'laserTailLength', 'laserFadeMs']),
+  1: [],
+  2: ['markerAngle', 'markerFlatness'],
+  3: ['density', 'textureScale'],
+  4: ['deposition', 'textureScale'],
+  5: ['wetEdge', 'textureScale'],
+  6: ['laserTailLength', 'laserFadeMs'],
 });
 const brushHints = {
   1: '平滑圆头 · 速度模拟粗细', 2: '斜切扁头 · 半透明叠色', 3: '粉笔颗粒 · 压力控制纸纹覆盖',
@@ -342,17 +344,49 @@ const brushHints = {
 };
 
 export function resolveDemoBrushControls(config, brushId) {
-  const {family, version, pressureSource, thinning} = config ?? {};
-  const vector = family === 1 || family === 2 || ([3, 4, 5].includes(family) && version >= 2);
+  const {family, version, roundMode, pressureSource, thinning} = config ?? {};
+  const fixedWidth = family === 1 && roundMode === 1 && version === 1;
+  const vector = (family === 1 && !fixedWidth) || family === 2;
+  const tuned = vector || ([3, 4, 5].includes(family) && version >= 2);
   const fountain = family === 1 && brushId === 'fountain';
-  const ranges = brushRangesByFamily[family] ?? [];
+  const ranges = config ? [...baseRanges, ...(brushRangesByFamily[family] ?? [])] : [];
+  if (tuned) ranges.push(...(vector ? vectorRanges : taperRanges), 'minWidthRatio', 'maxWidthRatio');
   return {
-    pressure: !!config && family !== 6,
-    ranges: version === 3 ? [...ranges, 'minWidthRatio', 'maxWidthRatio'] : ranges,
-    options: vector ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || (pressureSource === 1 && !fountain)) : [],
+    pressure: !!config && family !== 6 && !fixedWidth,
+    ranges,
+    options: tuned ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || (pressureSource === 1 && !fountain)) : [],
     hint: fountain ? '上行细 · 下行粗' : brushId === 'pencil' ? '石墨颗粒 · 压力控制粗细和深浅'
-      : family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
+      : fixedWidth || (family === 1 && thinning === 0) ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
   };
+}
+
+export function resolveDemoRoundModes(available, handdrawn) {
+  const regular = available.some(({profileId, revision}) => profileId === 'round-regular' && revision === 2);
+  return regular && handdrawn ? [
+    {id: 1, label: '定宽圆头', profileId: 'round-regular', revision: 2},
+    {id: 2, label: '压力圆头', profileId: handdrawn.profileId, revision: handdrawn.revision},
+  ] : [];
+}
+
+const preciseBrushBounds = {
+  size: [0, 4096], startTaper: [0, 4096], endTaper: [0, 4096],
+  textureScale: [.25, 1024], laserTailLength: [0, 10000],
+};
+export function demoBrushFieldBounds(field, config) {
+  const [, minimum, maximum] = DEMO_BRUSH_RANGES[field];
+  if (field === 'minWidthRatio') return [minimum, Math.min(maximum, config.maxWidthRatio)];
+  return preciseBrushBounds[field] ?? [minimum, maximum];
+}
+
+export function demoBrushFieldPatch(config, field, value) {
+  const [min, max] = demoBrushFieldBounds(field, config);
+  if (!Number.isFinite(value) || value < min || value > max ||
+      (field === 'laserFadeMs' && !Number.isInteger(value)) ||
+      ((field === 'size' || field === 'laserTailLength') && value === 0)) return null;
+  if (field === 'colorAlpha') return {color: [...config.color.slice(0, 3), value]};
+  if (field === 'minWidthRatio') return {version: 3, minWidthRatio: value};
+  if (field === 'maxWidthRatio') return {version: 3, maxWidthRatio: value, minWidthRatio: Math.min(config.minWidthRatio, value)};
+  return {[field]: field === 'markerAngle' ? value * (Math.PI / 180) : value};
 }
 
 export const DEMO_APPEARANCE_RANGES = Object.freeze({

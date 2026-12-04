@@ -101,7 +101,7 @@ try {
   assert(await page.evaluate(() => sdk.brushPresets().some(preset =>
     preset.profileId === 'round-handdrawn' && preset.revision === 6)), 'SDK must expose the new round pen preset');
   assert.deepEqual(await readRoundDefaults(), roundDefaults);
-  const widthChoices = brushPanel.getByRole('button');
+  const widthChoices = brushPanel.getByRole('button').and(brushPanel.locator('.group button'));
   assert.deepEqual(await widthChoices.allTextContents(), ['4','8','12','16','20']);
   assert.equal(await widthChoices.nth(3).getAttribute('aria-pressed'), 'true');
   assert.equal(await control('brush-settings-width').isVisible(), false);
@@ -113,6 +113,34 @@ try {
   }
   await page.keyboard.press('Escape');
   assert.equal(await control('brush-settings-panel').isVisible(),false);
+  const brushNumber = label => control('properties').getByRole('spinbutton', {name:`${label}数值`});
+  const setBrushNumber = async (label, value) => {
+    const input = brushNumber(label);
+    await input.fill(String(value));
+    await input.press('Tab');
+  };
+  await open('brush-settings-toggle');
+  await open('brush-parameters-open');
+  await control('ink-round-mode').waitFor();
+  assert.equal(await brushPanel.isVisible(),false);
+  await setBrushNumber('颜色 Alpha', .375);
+  await waitFor(() => sdk.readBrushConfig().color[3] === .375 && sdk.readBrushConfig().opacity === 1);
+  await setBrushNumber('笔宽', .75);
+  await waitFor(() => sdk.readBrushConfig().size === .75);
+  await setBrushNumber('笔宽', 0);
+  assert.equal(await brushNumber('笔宽').inputValue(), '0.75');
+  await control('ink-round-mode').selectOption('1');
+  await waitFor(() => sdk.readBrushConfig().roundMode === 1);
+  assert.equal(await control('ink-thinning').isVisible(),false);
+  assert.equal(await control('ink-pressure').isVisible(),false);
+  assert.deepEqual(await page.evaluate(() => {
+    const {size,color} = sdk.readBrushConfig();
+    return [size,color[3]];
+  }), [.75,.375]);
+  await control('ink-round-mode').selectOption('2');
+  await waitFor(() => sdk.readBrushConfig().roundMode === 2);
+  await control('ink-thinning').waitFor();
+  await open('properties-close');
   const highlighterPreset = await page.evaluate(() => sdk.brushPresets().find(preset =>
     preset.profileId === 'highlighter-compact-v1'));
   assert.deepEqual(highlighterPreset, {profileId:'highlighter-compact-v1', revision:1});
@@ -136,7 +164,7 @@ try {
   assert.equal(highlightConfig.easing, 1);
   assert.deepEqual(highlightConfig.color.map(value => Math.round(value * 255)), [255,235,59,255]);
   await open('brush-settings-toggle');
-  assert.deepEqual(await brushPanel.getByRole('button').allTextContents(), ['12','18','24','32','40']);
+  assert.deepEqual(await widthChoices.allTextContents(), ['12','18','24','32','40']);
   const highlightWidth = brushPanel.getByRole('button', {name:'32', exact:true});
   await highlightWidth.click();
   await waitFor(() => sdk.readBrushConfig().size === 32);
@@ -157,6 +185,8 @@ try {
   await angle.press('Tab');
   await waitFor(() => Math.abs(sdk.readBrushConfig().markerAngle - (-30.25 * Math.PI / 180)) < .000001);
   assert.equal(await control('ink-markerAngle').inputValue(), '-30.25');
+  await setBrushNumber('起笔收尖（世界单位）', 2048);
+  await waitFor(() => sdk.readBrushConfig().startTaper === 2048);
   await open('properties-close');
   const steel = page.getByRole('button', {name:'钢笔',exact:true});
   await steel.click();
@@ -166,7 +196,7 @@ try {
   assert.equal(fountain.size, 8);
   assert.deepEqual(fountain.color, [0, 0, 0, 1]);
   await open('brush-settings-toggle');
-  const fountainWidths = brushPanel.getByRole('button');
+  const fountainWidths = widthChoices;
   assert.deepEqual(await fountainWidths.allTextContents(), ['4','6','8','10','12']);
   assert.equal(await fountainWidths.nth(2).getAttribute('aria-pressed'), 'true');
   assert.equal(await control('brush-settings-width').isVisible(), false);
@@ -200,12 +230,23 @@ try {
   await pencilMaximum.press('Tab');
   await waitFor(() => sdk.readBrushConfig().maxWidthRatio === 0 && sdk.readBrushConfig().minWidthRatio === 0);
   await open('properties-close');
-  for (const [brush, family, color] of [
-    ['粉笔', 3, [47,158,68,255]], ['蜡笔', 4, [224,49,49,255]],
+  for (const [brush, family, color, field, label] of [
+    ['粉笔', 3, [47,158,68,255], 'density', '粉笔覆盖率'],
+    ['蜡笔', 4, [224,49,49,255], 'deposition', '蜡笔沉积'],
+    ['水彩笔', 5, [115,185,239,255], 'wetEdge', '水彩湿边'],
   ]) {
     await page.getByRole('button', {name:brush,exact:true}).click();
     await waitFor(family => sdk.readBrushConfig().family === family, family);
     assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig().color.map(value => Math.round(value * 255))), color);
+    await open('parameters-toggle');
+    await setBrushNumber(label, .25);
+    await waitFor(field => sdk.readBrushConfig()[field] === .25, field);
+    await setBrushNumber('纸纹尺度', 128);
+    await waitFor(() => sdk.readBrushConfig().textureScale === 128);
+    await setBrushNumber('最粗比例', 2);
+    await waitFor(() => sdk.readBrushConfig().version === 3 && sdk.readBrushConfig().maxWidthRatio === 2);
+    assert.equal(await control('ink-smoothing').isVisible(), false);
+    await open('properties-close');
   }
   await page.getByRole('button', {name:'激光笔',exact:true}).click();
   await waitFor(() => sdk.readBrushConfig().family === 6);
