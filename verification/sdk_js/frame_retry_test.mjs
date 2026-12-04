@@ -5,3 +5,6 @@ const body=source.slice(source.indexOf('sdk::Json frame(bool force)'),source.ind
 assert.match(body,/const bool wasPending/);
 assert.match(body,/if \(wasPending && result == platform::WebFrameResult::kRetry/);
 console.log('Only a completed GPU fence may prepare again in the same opportunity');
+const adapter=fs.readFileSync(new URL('../../sdk/web/web_runtime_adapter.cpp',import.meta.url),'utf8');
+const idleDecision=adapter.slice(adapter.indexOf('if (!work.canonicalWork && !work.previewWork)'),adapter.indexOf('impl_->canonicalFence.insert'));
+assert.match(idleDecision,/work\.restoredNavigationPending/, 'restored navigation must schedule the next idle opportunity without a GPU fence');

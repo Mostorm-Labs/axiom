@@ -67,6 +67,7 @@ struct RuntimeFrameOpportunity final {
   bool needsPaint = false;
   bool canonicalRequested = false;
   bool navigationPending = false;
+  bool restoredNavigationPending = false;
   bool navigationPresented = false;
   bool previewActive = false;
   bool previewDirty = false;
@@ -299,6 +300,7 @@ class RuntimeCompositionCore final {
   std::uint64_t providerEpoch_ = 0;
   std::uint64_t nextRequestId_ = 1;
   std::vector<Notification> notifications_;
+  std::optional<semantic::SemanticGeneration> restoredResourceGeneration_;
   std::unordered_map<foundation::ObjectId, ResourcePortReceipt,
                      foundation::ObjectIdHash> resourceReceipts_;
   ResourceBindingSnapshot resources_;

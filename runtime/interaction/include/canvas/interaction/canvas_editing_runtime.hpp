@@ -650,7 +650,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     resourceManifestPort_ = manifest == nullptr ? &resourceManifest_ : manifest;
   }
   void refreshResourceManifestServices() noexcept;
-  [[nodiscard]] bool refreshResourceDerivedState() noexcept;
+  [[nodiscard]] bool refreshResourceDerivedState(bool restoredResourcesReady = false) noexcept;
   [[nodiscard]] std::uint64_t canonicalFrameCount() const noexcept {
     return canonicalFrameCount_;
   }
@@ -1010,6 +1010,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool navigationActive_=false, navigationExactPreparation_=false;
   bool navigationRequested_=false;
   unsigned restoredNavigationOpportunities_ = 0;
+  unsigned restoredOverviewOpportunities_ = 0;
   bool restoredNearNavigationReady_ = false;
   std::shared_ptr<const render::FramePlan> exactDemand_;
   const render::SkiaSurfaceProvider* exactDemandProvider_=nullptr;

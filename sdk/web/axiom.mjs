@@ -43,6 +43,9 @@ export async function createRuntime({mount, documentId, restore, initialResource
   let module, closed = false, closing = false, scheduled = 0, observer, disposeInput, text, lastPresented = '0', tail = Promise.resolve();
   let boundWidth=0,boundHeight=0,boundDpr=0,pendingResize=false,resizeTimer=0;
   let retainedActive=false;
+  // A restored camera can be set as soon as createRuntime resolves. Starting
+  // the frame loop during async input/worker setup would paint the default view.
+  let openingRestore = Boolean(restore);
   let anchorLayer, submittedViewport = null;
   const updateAnchorViewport = transform => {
     if (!transform && !submittedViewport) return;
@@ -160,7 +163,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       if (moreWork) schedule();
     } catch(error) { emitError(error); }
   };
-  const schedule = () => { if(!closed && !closing && !scheduled)scheduled=requestAnimationFrame(render); };
+  const schedule = () => { if(!openingRestore && !closed && !closing && !scheduled)scheduled=requestAnimationFrame(render); };
   const terminalWaiters=new Map();
   const resolveTerminals=()=>{
     for(const [key,entry] of terminalWaiters){
@@ -495,6 +498,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       anchorLayer ??= attachAnchorLayer(mount, submittedViewport, () => { anchorLayer = undefined; }, newId);
       return anchorLayer.api;
     });
+    openingRestore = false;
     schedule();return Object.freeze(api);
   } catch(error) {try{if(module)call('close');}catch{}closed=true;cleanup();throw error;}
 }

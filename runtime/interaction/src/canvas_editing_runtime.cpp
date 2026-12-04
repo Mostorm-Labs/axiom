@@ -49,6 +49,19 @@ namespace g5 = canvas::foundation::internal::g5;
 #endif
 namespace canvas::interaction {
 namespace {
+// Restore prefetch is optional. Bound the work of building a whole-scene draw
+// list before Render checks whether it can prepare this particular document.
+constexpr std::size_t kMaxOverviewObjects = 128;
+constexpr unsigned kMaxOverviewOpportunities = 256;
+std::optional<foundation::WorldRect> documentViewBounds(const RuntimeScene& scene) {
+  std::optional<foundation::WorldRect> bounds;
+  for (const auto& record : scene.records()) {
+    if (!record.worldBounds.isFiniteAndOrdered()) return {};
+    bounds = bounds ? foundation::unionRects(*bounds, record.worldBounds) : record.worldBounds;
+  }
+  return bounds;
+}
+
 class PublicationReservation final {
     LocalOperationSink* sink_;
     bool ready_;
@@ -644,7 +657,7 @@ void CanvasEditingRuntime::refreshResourceManifestServices() noexcept {
   (void)refreshResourceDerivedState();
 }
 
-bool CanvasEditingRuntime::refreshResourceDerivedState() noexcept {
+bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesReady) noexcept {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return false;
   ++presentationResourceEpoch_;exactDemand_.reset();
   // ResourceProvider generations are external to the semantic Scene. Refresh
@@ -656,6 +669,8 @@ bool CanvasEditingRuntime::refreshResourceDerivedState() noexcept {
     const auto refreshed = sceneCoordinator_->refreshTextResources();
     if (!refreshed) return false;
   }
+  if (restoredResourcesReady && semanticObjects_.size() && semanticObjects_.size() <= kMaxOverviewObjects)
+    restoredOverviewOpportunities_ = kMaxOverviewOpportunities;
   canonicalPresentationDirty_ = true;
   return true;
 }
@@ -4253,11 +4268,7 @@ bool CanvasEditingRuntime::fitViewportToContent(
     // Fit the same complete derived scene used for drawing. The compatibility
     // Scene's staged publication bounds can describe only the latest update
     // (or unresolved Connector geometry), rather than the document extent.
-    for (const auto& record : sceneCoordinator_->runtimeScene().records()) {
-      if (!record.worldBounds.isFiniteAndOrdered()) return false;
-      target = target.has_value() ? foundation::unionRects(*target, record.worldBounds)
-                                 : record.worldBounds;
-    }
+    target = documentViewBounds(sceneCoordinator_->runtimeScene());
   }
   if (!target.has_value()) return false;
   const auto fit = interaction::computeViewportFit(
@@ -4552,6 +4563,9 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
     // number of idle opportunities to prepare its first wider viewport.
     restoredNavigationOpportunities_ = semanticObjects_.size() != 0 ? 48U : 0U;
     restoredNearNavigationReady_ = false;
+    skiaRenderer_.cancelNavigationOverview();
+    restoredOverviewOpportunities_ = semanticObjects_.size() && semanticObjects_.size() <= kMaxOverviewObjects
+        ? kMaxOverviewOpportunities : 0;
     canonicalPresentationDirty_ = true;
     return SnapshotRestoreOutcome::kRestored;
   } catch (...) { return SnapshotRestoreOutcome::kSceneFailed; }
@@ -4944,7 +4958,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
 
   auto* target = activeSurfaceProvider();
   if (prepareRestoredView) {
-    if (!restoredNavigationOpportunities_ || !platformPresentationDeferred_ || !surface_.available ||
+    if ((!restoredNavigationOpportunities_ && !restoredOverviewOpportunities_) || !platformPresentationDeferred_ || !surface_.available ||
         !target || target->describe().backend != render::RenderTargetBackend::kWebGL2 ||
         !exact || exact->surfaceGeneration.value() != surface_.generation ||
         exact->metricsGeneration.value() != surface_.metricsGeneration ||
@@ -4953,7 +4967,6 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
         pendingViewportGesture() || coordinator_->viewportClaimed() || previewActive() ||
         !brushSessions_.empty() || selectionOverlay() || !historySceneReady())
         return false;
-    --restoredNavigationOpportunities_;
   } else {
     // A live preview or its seal changes navigation eligibility, not the cost
     // of rebuilding this camera. Keep exact preparation cooperative until a
@@ -4972,7 +4985,28 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     }
   }
   auto camera=viewportController_->state();
-  if (prepareRestoredView) {
+  bool prepareOverview = false;
+  if (prepareRestoredView && restoredOverviewOpportunities_ && lastPresentedCanonicalFrameState_ &&
+      lastPresentedCanonicalFrameState_->frameId == exact->frameId) {
+    const auto& scene = sceneCoordinator_->runtimeScene();
+    const auto bounds = scene.records().size() <= kMaxOverviewObjects ? documentViewBounds(scene) : std::nullopt;
+    const auto fit = computeViewportFit(bounds, surface_.logicalWidth, surface_.logicalHeight, 0, 1);
+    const auto& viewed = exact->worldViewport;
+    const bool allContentShown = bounds && viewed.left <= bounds->left && viewed.top <= bounds->top &&
+        viewed.right >= bounds->right && viewed.bottom >= bounds->bottom;
+    if (!fit.accepted || allContentShown) {
+      restoredOverviewOpportunities_ = 0;
+    } else if (camera.scale >= 4 * fit.zoom) {
+      camera.scale = fit.zoom / 3;
+      camera.translationX = surface_.logicalWidth * .5F - camera.scale * fit.centerX;
+      camera.translationY = surface_.logicalHeight * .5F - camera.scale * fit.centerY;
+      --restoredOverviewOpportunities_;
+      prepareOverview = true;
+    }
+  }
+  if (prepareRestoredView && !prepareOverview) {
+    if (!restoredNavigationOpportunities_) return false;
+    --restoredNavigationOpportunities_;
     // Cover the near zoom-out demand before spending idle time farther out.
     const float prewarmScale = restoredNearNavigationReady_ ? .35F : .65F;
     camera.scale *= prewarmScale;
@@ -4990,10 +5024,21 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
       {0,0,surface_.logicalWidth,surface_.logicalHeight}};
   const auto visible=render::VisibilityResolver::resolve(compositionFrame,*runtimeSceneHost_,sceneCoordinator_->runtimeScene());
   if(!visible)return false;
-  const auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
+  const auto sources=prepareOverview
+      ? render::DirectReferenceSource::buildTransient(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene())
+      : render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
   if(!sources)return false;
   const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground());
   if(!composition)return false;
+  if (prepareOverview) {
+    const auto result = skiaRenderer_.prepareNavigationOverview(*target, composition.value());
+    if (result.code != render::BackendSubmissionCode::kRetry) {
+      restoredOverviewOpportunities_ = 0;
+    } else if (!restoredOverviewOpportunities_) {
+      skiaRenderer_.cancelNavigationOverview();
+    }
+    return restoredOverviewOpportunities_ != 0 || restoredNavigationOpportunities_ != 0;
+  }
   G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   const auto generation=cameraGeneration();
   if(!prepareRestoredView&&navigationCameraGeneration_!=generation){

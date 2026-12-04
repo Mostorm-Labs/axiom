@@ -171,6 +171,7 @@ DocumentRestoreStatus RuntimeCompositionCore::restoreSnapshotBeforeSurface(const
   const auto outcome = runtime_->restoreSnapshotBeforeSurface(snapshot, binding, resources_.manifest);
   if (outcome == interaction::SnapshotRestoreOutcome::kInvalid) return DocumentRestoreStatus::kInvalidSnapshot;
   if (outcome == interaction::SnapshotRestoreOutcome::kSceneFailed) return DocumentRestoreStatus::kSceneFailed;
+  if (!snapshot.manifest.entries.empty()) restoredResourceGeneration_ = runtime_->semanticGeneration();
   return DocumentRestoreStatus::kRestored;
 }
 bool RuntimeCompositionCore::bindSurface(std::uint32_t width, std::uint32_t height) noexcept {
@@ -271,6 +272,7 @@ bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& mani
     }
   }
   if (controlFacade_) controlFacade_->discardImageCrop();
+  restoredResourceGeneration_.reset();
   notifications_.clear();
   resourceReceipts_.clear();
   for (auto it = resourceReceipts_.begin(); it != resourceReceipts_.end();) {
@@ -449,7 +451,18 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
   if (derivedRefresh) {
     // Resource publication is derived state. It must request a canonical
     // redraw at the owner safe point without creating a document operation.
-    if (!runtime_->refreshResourceDerivedState()) return false;
+    // One opportunity for the final restored resource set, even if fonts
+    // arrived across several frames. Subsequent provider updates are ordinary
+    // invalidations and do not restart the optional overview.
+    if (restoredResourceGeneration_ && *restoredResourceGeneration_ != runtime_->semanticGeneration())
+      restoredResourceGeneration_.reset();
+    const bool restoredResourcesReady = restoredResourceGeneration_ &&
+        resourceReceipts_.size() == resources_.manifest.entries.size() &&
+        std::all_of(resourceReceipts_.begin(), resourceReceipts_.end(), [](const auto& entry) {
+          return entry.second.state == ResourceBindingState::kBytesValidated;
+        });
+    if (!runtime_->refreshResourceDerivedState(restoredResourcesReady)) return false;
+    if (restoredResourcesReady) restoredResourceGeneration_.reset();
   }
   return true;
 }
@@ -619,9 +632,9 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     out.canonicalWork.reset();
   }
   bool prewarmPresented = false;
-  const bool preparingRestoredView = !shouldCanonical && !editingTransient && !out.previewActive &&
+  out.restoredNavigationPending = !shouldCanonical && !editingTransient && !out.previewActive &&
       runtime_->serviceNavigationPresentation(std::chrono::steady_clock::now(), prewarmPresented, true);
-  out.needsPaint = preparingRestoredView || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
+  out.needsPaint = out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
       (editingTransient && runtime_->transientOverlayDirty()) ||
       out.pendingCanonicalHandoff != 0U || out.canonicalFrame.has_value() || runtime_->canonicalPresentationDirty();
   AXIOM_IF_EVENT("nc_route point=outcome semantic=%llu scene=%llu camera=%llu transient=%u transient_rendered=%u transient_dirty=%u nav_pending=%u nav_presented=%u canonical_requested=%u canonical_retry=%u canonical_work=%u needs_paint=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(editingTransient),unsigned(transientRendered),unsigned(runtime_->transientOverlayDirty()),unsigned(out.navigationPending),unsigned(out.navigationPresented),unsigned(out.canonicalRequested),unsigned(runtime_->canonicalPresentationRetryable()),unsigned(out.canonicalWork.has_value()),unsigned(out.needsPaint));

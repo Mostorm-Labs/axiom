@@ -198,6 +198,11 @@ class SkiaRenderer final {
     std::shared_ptr<internal::TransientDisplaySurface> transientDisplay_;
     BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true,bool retainSelectionTransform=false);
     struct NavigationCache;
+    struct OverviewPreparation;
+    std::shared_ptr<OverviewPreparation> overviewPreparation_;
+    [[nodiscard]] BackendSubmissionResult prepareNavigationOverview(
+        SkiaSurfaceProvider&, const FramePlan&);
+    void cancelNavigationOverview() noexcept { overviewPreparation_.reset(); }
     std::shared_ptr<NavigationCache> pendingNavigation_;
     bool presentPendingNavigation(SkiaSurfaceProvider&,const CanonicalViewportTransform&,const FrameState&,const NavigationBackgroundQuery&,const FramePlan&,const TransientDisplayIdentity&,bool canonical);
     std::shared_ptr<NavigationCache> navigationCache_;

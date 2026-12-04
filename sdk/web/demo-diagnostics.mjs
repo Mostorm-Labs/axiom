@@ -33,6 +33,9 @@ export async function openDemoRuntime(options, request, source) {
   if (!board) return runtime;
   let fontMount, fontRuntime, readFallbackFont;
   try {
+    // The first scheduled frame should use the saved view even when reading
+    // embedded resources or fetching the font catalog takes several frames.
+    await restoreBoardView(runtime, board.header);
     let fonts;
     if (board.header.resources.some(resource => resource.builtinSha256)) {
       const catalog = await readBuiltinFontCatalog();
@@ -54,7 +57,6 @@ export async function openDemoRuntime(options, request, source) {
       }]));
     }
     await restoreBoardResources(runtime, board, fonts);
-    await restoreBoardView(runtime, board.header);
     return runtime;
   } catch (error) {
     await runtime.close().catch(() => {});

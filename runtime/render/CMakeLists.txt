@@ -210,7 +210,7 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
     target_sources(canvas_runtime_render PRIVATE src/skia_surface_provider.cpp)
     target_sources(canvas_runtime_render PRIVATE src/cpu_exact_path_kernel.cpp src/cpu_local_exact.cpp)
     target_sources(canvas_runtime_render PRIVATE src/cpu_worker_protocol.cpp)
-    target_sources(canvas_runtime_render PRIVATE src/skia_renderer.cpp src/compact_preview_coverage.cpp src/material_preview_cache.cpp)
+    target_sources(canvas_runtime_render PRIVATE src/skia_renderer.cpp src/navigation_overview.cpp src/compact_preview_coverage.cpp src/material_preview_cache.cpp)
     target_sources(canvas_runtime_render PRIVATE src/skia_render_cache.cpp src/skia_ink_layers.cpp src/skia_mask_history.cpp src/skia_navigation_tiles.cpp src/skia_prepared_geometry.cpp
         src/prepared_body_job.cpp src/navigation_pixel_validity.cpp)
     target_sources(canvas_runtime_render PRIVATE src/skia_brush_renderer.cpp)
@@ -1077,6 +1077,12 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
  target_link_libraries(axiom_cpu_prefix_continuation_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
  add_test(NAME G5CpuPrefixContinuation COMMAND axiom_cpu_prefix_continuation_tests)
  set_tests_properties(G5CpuPrefixContinuation PROPERTIES TIMEOUT 120)
+endif()
+
+if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN)
+    add_executable(axiom_navigation_overview_tests tests/navigation_overview_test.cpp)
+    target_link_libraries(axiom_navigation_overview_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
+    add_test(NAME G5NavigationOverview COMMAND axiom_navigation_overview_tests)
 endif()
 
 if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
