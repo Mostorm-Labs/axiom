@@ -81,6 +81,42 @@ test('both hosts share the board navigation layout, title and minimap math', asy
   assert.deepEqual(demoPanToPoint(state, 300, 150), {x: 200, y: 100});
 });
 
+test('landscape controls use absolute zoom choices and keep the compact tool vocabulary', async () => {
+  const controls = await import('../../sdk/api/demo-controls.mjs');
+  assert.deepEqual(controls.DEMO_LANDSCAPE_TOOLS?.map(({id}) => id),
+    ['hand', 'select', 'ink', 'text', 'sticky', 'shape', 'insert', 'more']);
+  assert.deepEqual(controls.DEMO_ZOOM_PRESETS.map(({id}) => id), [.5, .67, 1, 2]);
+  assert.equal(controls.demoZoomPreset(Math.fround(.67)), .67);
+  assert.equal(controls.demoZoomPreset(.669), undefined);
+  assert.deepEqual(controls.DEMO_LANDSCAPE_BRUSH_WIDTHS.fountain.map(({id}) => id), [4, 6, 8, 10, 12]);
+  assert(Object.values(controls.DEMO_LANDSCAPE_BRUSH_WIDTHS).every(options => options.length === 5));
+});
+
+test('the landscape brush tray remembers widths and shares RGB after an explicit color change', async () => {
+  const {createDemoBrushTray} = await import('../../sdk/api/demo-controls.mjs');
+  const available = {
+    Pen: {family:1, size:16, color:[.1, .2, .9, 1]},
+    Marker: {family:2, size:24, color:[1, 1, 0, .8], opacity:.45},
+  };
+  let config = {...available.Pen};
+  const owner = createDemoBrushTray({
+    readBrushConfig: () => config,
+    selectBrush: async name => { config = {...available[name]}; },
+    setBrushConfig: async next => { config = next; },
+  });
+  const pen = {id:'round', profileId:'Pen', revision:6};
+  const marker = {id:'marker', profileId:'Marker', revision:1};
+  config = {...config, size:9.25};
+  await owner.select(marker, pen.id);
+  assert.deepEqual(config.color, [1, 1, 0, .8]);
+  await owner.setColor([.4, .3, .2]);
+  config = {...config, size:32};
+  await owner.select(pen, marker.id);
+  assert.deepEqual(config, {family:1, size:9.25, color:[.4, .3, .2, 1]});
+  await owner.select(marker, pen.id);
+  assert.deepEqual(config, {family:2, size:32, color:[.4, .3, .2, .8], opacity:.45});
+});
+
 test('shared brush controls distinguish family, version and pressure source', async () => {
   const {DEMO_BRUSH_RANGES, resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
   const marker = resolveDemoBrushControls({family: 2, version: 2, pressureSource: 1});

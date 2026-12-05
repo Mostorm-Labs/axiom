@@ -30,8 +30,9 @@ buffers, DPR, pointer capture, resize and WebGL context restoration. Run
 `python serve.py`, then open `/example.html` for a consumer using only this public
 module. No Emscripten or C++ compiler is required to consume the built JS package.
 The distribution can also be packed locally with `npm pack --ignore-scripts`.
-The standard Demo exposes cache profiles and `.axiom-debug` import/export
-from the board's **诊断** menu.
+The Demo exposes cache profiles and `.axiom-debug` import/export from the
+board's **诊断** menu. In landscape, that entry opens the **诊断** tab of
+the right-hand Debug panel.
 
 To select a cache profile for an SDK instance, pass
 `diagnostics: {cacheProfile: 'low'}` to `createRuntime` or `createController`.
@@ -60,11 +61,20 @@ the public root `axiom.mjs`. Keep the `internal/` directory, both input modules,
 declarations and the `licenses/` directory alongside them. For bundlers that relocate the
 data/WASM, pass `assetBaseURL` pointing to the deployed engine assets.
 
-The Web Demo groups primary tools in row one, active-tool subtypes (shape, brush,
-selection or eraser mode) as flat buttons in row two, and board actions in row
-three. Both tool rows scroll horizontally when their choices exceed the width. Object
-properties/actions remain contextual. Creation-tool appearance controls update
-new-object defaults even if a previous object remains selected. For new rectangles,
+In landscape the primary tools and their menus sit at the top. **插入** offers
+image import, and **更多工具** contains table, section, video and comment
+tools. The pen tray stays visible at the bottom. Tap the active pen again for
+width presets and exact input. Each pen remembers its width, and changing the
+tray's ink color applies that RGB to subsequent pen choices while preserving
+each brush's alpha and opacity. The map and zoom are at the lower left.
+Click the zoom percentage to choose 50%, 67%, 100% or 200% around the viewport
+center. The page drawer at the lower right shows the current page, comments and
+sections. Each Demo board session has one page. The right-hand Debug panel
+contains **参数**, **诊断**, and **绘图风格**. Use **菜单 → 导出** to output
+an image.
+
+Object properties and actions remain contextual. Creation-tool appearance
+controls update new-object defaults even if a previous object remains selected. For new rectangles,
 ellipses and triangles, the Demo pairs the fill with an outline of the same hue.
 Choosing a stroke color in the creation controls keeps that choice for subsequent
 shapes, including after switching tools. Object actions
@@ -295,13 +305,14 @@ rectangles, and content references alongside your document ID when persisting.
 Canvas erasers affect canvas objects only. Canvas History, Snapshots, Operation
 packets, fitting, and image export use the canvas document.
 
-In the Demo's 插入 menu, use `插入 YouTube` or `添加评论标记`. Click the canvas
+In the Demo's **更多工具** menu (**插入** in the narrow layout), use
+`插入 YouTube` or `添加评论标记`. Click the canvas
 to place the comment marker, then drag it from anywhere on the marker. Drag
 the video from anywhere on its surface and resize it with the lower-right
 handle or the toolbar's − and + buttons. The video toolbar offers `更换链接`
 and `操作视频` to access playback controls. Choose `移动视频` to resume dragging,
-or `穿透视频` in the 插入 menu to send gestures through to the canvas. Zoom the
-whole canvas and its anchors using `缩小` and `放大` in the 画板 menu.
+or `穿透视频` in the same menu to send gestures through to the canvas. The
+`缩小` and `放大` viewport buttons zoom the whole canvas and its anchors.
 
 | Area | Public methods |
 |---|---|

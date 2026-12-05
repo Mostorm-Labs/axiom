@@ -75,6 +75,14 @@ export const DEMO_PRIMARY_TOOLS = Object.freeze([
   ['hand',toolLabels.hand], ['select',toolLabels.select,true], ['ink',toolLabels.ink],
   ['eraser','橡皮擦',true], ['text',toolLabels.text], ['sticky','便签'], ['shape','图形',true], ['insert','插入',true],
 ].map(([id,label,submenu = false]) => Object.freeze({id,label,submenu})));
+export const DEMO_LANDSCAPE_TOOLS = Object.freeze([
+  ...DEMO_PRIMARY_TOOLS.filter(({id}) => id !== 'eraser').map(item =>
+    item.id === 'insert' ? Object.freeze({...item, submenu:false}) : item),
+  Object.freeze({id:'more', label:'更多工具', submenu:false}),
+]);
+export const DEMO_DEBUG_TABS = choices([
+  ['parameters', '参数'], ['diagnostics', '诊断'], ['drawing', '绘图风格'],
+]);
 export const DEMO_BOARD_CHROME = Object.freeze({
   create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
@@ -90,7 +98,7 @@ export function describeDemoCacheLimits({optionalBytes, sharedBytes, entryBytes}
   return `缓存 ${display(optionalBytes)} · 共享上限 ${display(sharedBytes)} · 单项 ${display(entryBytes)}`;
 }
 
-// NearHub object-edit and brush layouts in axiom.pen use the same chrome in both themes.
+// The Demo uses the same control vocabulary in both themes.
 export const DEMO_CHROME_THEME = Object.freeze({
   light: Object.freeze({
     workspace:'#F9FAFC', surface:'#FFFFFF', edge:'#E0E2EB', rule:'#E8E9F1', control:'#F5F5F9',
@@ -103,6 +111,15 @@ export const DEMO_CHROME_THEME = Object.freeze({
     ink:'#F4F3F9', icon:'#E2E2EE', muted:'#A8AABF', disabled:'#6B6E80', active:'#6A50EA', inverse:'#FFFFFF',
     tint:'#3A3057', tintEdge:'#59487F', tintInk:'#D0C1FF', selection:'#AA95FF', shade:'#08090F52',
     danger:'#FFA5B0', dangerBg:'#422936',
+  }),
+});
+export const DEMO_LANDSCAPE_THEME = Object.freeze({
+  light: DEMO_CHROME_THEME.light,
+  dark: Object.freeze({...DEMO_CHROME_THEME.dark,
+    workspace:'#14161B', surface:'#18191D', edge:'#32353D', rule:'#26282E', control:'#22242A',
+    ink:'#F7F8F8', icon:'#C7CAD0', muted:'#9CA3AF', disabled:'#666B77',
+    active:'#8173DB', tint:'#2D2A43', tintEdge:'#484165', tintInk:'#D9D0FF', selection:'#B5A2FF',
+    shade:'#00000060',
   }),
 });
 export const DEMO_BRUSH_GLYPHS = Object.freeze({
@@ -126,6 +143,9 @@ const ring = (x,y,radius) => Array.from({length:13}, (_,i) => {
   return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius];
 });
 export const DEMO_CHROME_ICONS = Object.freeze({
+  home: [[[3,11],[12,3],[21,11]], [[5,10],[5,21],[10,21],[10,15],[14,15],[14,21],[19,21],[19,10]]],
+  close: [[[6,6],[18,18]], [[18,6],[6,18]]],
+  unlock: [[[5,11],[19,11],[19,21],[5,21],[5,11]], [[8,11],[8,7],[9,4],[12,3],[15,4],[16,7]], [[12,15],[12,17]]],
   menu: [[[4, 6], [20, 6]], [[4, 12], [20, 12]], [[4, 18], [20, 18]]],
   parameters: [
     [[4, 6], [20, 6]], [[9, 3], [9, 9]],
@@ -168,11 +188,16 @@ export const DEMO_CHROME_ICONS = Object.freeze({
   diamond: [[[12,3],[21,12],[12,21],[3,12],[12,3]]],
   parallelogram: [[[8,5],[21,5],[16,19],[3,19],[8,5]]],
   insert: [[[5,12],[19,12]], [[12,5],[12,19]]],
+  circledPlus: [ring(12,12,9), [[8,12],[16,12]], [[12,8],[12,16]]],
+  pdf: [[[5,3],[14,3],[19,8],[19,21],[5,21],[5,3]], [[14,3],[14,8],[19,8]], [[8,12],[16,12]], [[8,16],[14,16]]],
   table: [[[3,5],[21,5],[21,19],[3,19],[3,5]], [[3,10],[21,10]], [[3,15],[21,15]], [[9,5],[9,19]], [[15,5],[15,19]]],
   image: [[[3,4],[21,4],[21,20],[3,20],[3,4]], ring(8,9,1.5), [[4,17],[9,13],[12,16],[16,11],[20,15]]],
   section: [[[3,10],[3,4],[9,4]], [[15,4],[21,4],[21,10]], [[21,14],[21,20],[15,20]], [[9,20],[3,20],[3,14]], [[8,10],[16,10]], [[8,14],[13,14]]],
   minus: [[[5,12],[19,12]]],
   chevron: [[[5,9],[12,16],[19,9]]],
+  chevronLeft: [[[15,5],[8,12],[15,19]]],
+  chevronRight: [[[9,5],[16,12],[9,19]]],
+  check: [[[5,12],[10,17],[19,7]]],
   fit: [[[4,9],[4,4],[9,4]], [[15,4],[20,4],[20,9]], [[20,15],[20,20],[15,20]], [[9,20],[4,20],[4,15]]],
   map: [[[3,6],[9,3],[15,6],[21,3],[21,18],[15,21],[9,18],[3,21],[3,6]], [[9,3],[9,18]], [[15,6],[15,21]]],
   pages: [[[4,4],[20,4],[20,20],[4,20],[4,4]], [[4,9],[20,9]], [[10,9],[10,20]]],
@@ -189,9 +214,11 @@ export const DEMO_CHROME_ICONS = Object.freeze({
   position: [[[3,12],[21,12]], [[12,3],[12,21]], [[9,6],[12,3],[15,6]], [[18,9],[21,12],[18,15]],
     [[15,18],[12,21],[9,18]], [[6,15],[3,12],[6,9]]],
   more: [ring(5,12,1),ring(12,12,1),ring(19,12,1)],
+  textColor: [[[5,17],[10,5],[15,17]], [[7,13],[13,13]]],
+  textFormat: [[[3,19],[8,5],[13,19]], [[5,14],[11,14]], [[15,7],[21,7]], [[15,12],[21,12]], [[17,17],[21,17]]],
 });
 export const DEMO_PARAMETER_ICONS = Object.freeze({
-  stroke:'stroke', routing:'route', fill:'fill', more:'parameters', text:'text', actions:'more',
+  stroke:'stroke', routing:'route', fill:'fill', more:'parameters', text:'text', textColor:'textColor', actions:'more',
 });
 export const DEMO_MINIMAP_SIZE = Object.freeze({width: 240, height: 150});
 export const DEMO_PAGE_TABS = choices([
@@ -259,6 +286,10 @@ export const DEMO_BOARD_ZOOM = Object.freeze([
   Object.freeze({id: 'out', label: '缩小', factor: .8}),
   Object.freeze({id: 'in', label: '放大', factor: 1.25}),
 ]);
+export const DEMO_ZOOM_PRESETS = choices([[.5,'50%'], [.67,'67%'], [1,'100%'], [2,'200%']]);
+export function demoZoomPreset(scale) {
+  return DEMO_ZOOM_PRESETS.find(({id}) => Math.fround(id) === Math.fround(scale))?.id;
+}
 export const DEMO_BACKGROUND_MODES = choices([
   ['plain', '纯色'], ['dots', '点阵'], ['grid', '方格线'],
   ['parchment', '复古羊皮纸'], ['notebook', '白色笔记纸'],
@@ -401,7 +432,7 @@ export const DEMO_APPEARANCE_RANGES = Object.freeze({
 });
 
 export const DEMO_PARAMETER_SECTIONS = Object.freeze({
-  stroke: '描边', routing: '路径与端点', fill: '填充', more: '外观与尺寸', text: '文字', actions: '操作',
+  stroke: '描边', routing: '路径与端点', fill: '填充', more: '外观与尺寸', text: '文字', textColor: '文字颜色', actions: '操作',
 });
 
 export const DEMO_QUICK_PARAMETERS = Object.freeze({
@@ -413,6 +444,44 @@ export const DEMO_QUICK_PARAMETERS = Object.freeze({
 export const DEMO_ROUND_BRUSH_WIDTHS = choices([4, 8, 12, 16, 20].map(size => [size, String(size)]));
 export const DEMO_HIGHLIGHTER_WIDTHS = choices([12, 18, 24, 32, 40].map(size => [size, String(size)]));
 export const DEMO_FOUNTAIN_BRUSH_WIDTHS = choices([4, 6, 8, 10, 12].map(size => [size, String(size)]));
+export const DEMO_LANDSCAPE_BRUSH_WIDTHS = Object.freeze({
+  round: DEMO_ROUND_BRUSH_WIDTHS,
+  marker: DEMO_HIGHLIGHTER_WIDTHS,
+  fountain: DEMO_FOUNTAIN_BRUSH_WIDTHS,
+  ...Object.fromEntries(Object.entries({
+    pencil:[1, 2, 3, 5, 8], chalk:[2, 4, 8, 14, 22], crayon:[2, 4, 7, 12, 18],
+    watercolor:[2, 4, 8, 16, 28], laser:[1, 2, 4, 6, 10],
+  }).map(([id, widths]) => [id, choices(widths.map(width => [width, String(width)]))])),
+});
+
+// The tray keeps only the next-stroke RGB and each brush's last width. The
+// Runtime still owns the brush configuration and every committed stroke.
+export function createDemoBrushTray({readBrushConfig, selectBrush, setBrushConfig}) {
+  const widths = new Map();
+  let rgb;
+  return {
+    async select({id, profileId, revision}, previousId) {
+      const previous = await readBrushConfig();
+      if (previous && previousId === id) return previous;
+      if (previous && previousId) widths.set(previousId, previous.size);
+      await selectBrush(profileId, revision);
+      const config = await readBrushConfig();
+      if (config && (widths.has(id) || rgb)) {
+        await setBrushConfig({...config, size: widths.get(id) ?? config.size,
+          color: rgb ? [...rgb, config.color[3]] : config.color});
+        return readBrushConfig();
+      }
+      return config;
+    },
+    async setColor(color) {
+      const config = await readBrushConfig();
+      if (!config) return;
+      const next = color.slice(0, 3);
+      await setBrushConfig({...config, color:[...next, config.color[3]]});
+      rgb = next;
+    },
+  };
+}
 
 export const DEMO_QUICK_COLORS = choices([
   ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
