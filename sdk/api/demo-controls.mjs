@@ -47,6 +47,8 @@ export const DEMO_SHAPES = Object.freeze([
   Object.freeze({id: 'diamond', label: '菱形', shapeCode: 8}),
   Object.freeze({id: 'parallelogram', label: '平行四边形', shapeCode: 9}),
 ]);
+export const DEMO_GEOMETRY_TOOLS = Object.freeze(
+  ['rectangle','ellipse','triangle','diamond','parallelogram','line','arrow'].map(id => DEMO_SHAPES.find(shape => shape.id === id)));
 
 export const DEMO_SELECTION_MODES = Object.freeze([
   Object.freeze({id: 'point', label: '点选', icon: 'select'}),
@@ -114,13 +116,49 @@ export const DEMO_CHROME_THEME = Object.freeze({
   }),
 });
 export const DEMO_LANDSCAPE_THEME = Object.freeze({
-  light: DEMO_CHROME_THEME.light,
+  light: Object.freeze({...DEMO_CHROME_THEME.light,
+    surface:'#FFFFFF', edge:'#D4D7DF', rule:'#E2E4EA', control:'#F0F1F5',
+    ink:'#202124', icon:'#4B5260', muted:'#687080', disabled:'#8E95A2',
+    selection:'#3B82F6', shade:'#20212414',
+  }),
   dark: Object.freeze({...DEMO_CHROME_THEME.dark,
     workspace:'#14161B', surface:'#18191D', edge:'#32353D', rule:'#26282E', control:'#22242A',
     ink:'#F7F8F8', icon:'#C7CAD0', muted:'#9CA3AF', disabled:'#666B77',
     active:'#8173DB', tint:'#2D2A43', tintEdge:'#484165', tintInk:'#D9D0FF', selection:'#B5A2FF',
     shade:'#00000060',
   }),
+});
+// Measured from the live desktop editor in canvas.pen (OGVce).
+export const DEMO_DESKTOP_TOOL_ICONS = Object.freeze({
+  home: 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8 M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  parameters: 'M21 4h-7 M10 4H3 M21 12h-9 M8 12H3 M21 20h-5 M12 20H3 M14 2v4 M8 10v4 M16 18v4',
+  share: 'm8.59 13.51 6.83 3.98 M15.41 6.51 8.59 10.49 M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M9 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  moon: 'M12 3a6 6 0 0 0 9 9 9 9 0 0 1-9-9Z',
+  sun: 'M12 2v2 M12 20v2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M2 12h2 M20 12h2 m-15.66 5.66-1.41 1.41 M19.07 4.93l-1.41 1.41 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  map: 'M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z M15 5.764v15 M9 3.236v15',
+  fit: 'M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2',
+  undo: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  redo: 'm15 14 5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+  pages: 'M15 3v18 M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
+  page: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z M14 2v4a2 2 0 0 0 2 2h4 M10 9H8 M16 13H8 M16 17H8',
+  shape: 'M6.1 2.4l4.05 7.1h-8.1z m15.1 3.7a3.7 3.7 0 1 1-7.4 0 3.7 3.7 0 1 1 7.4 0z m-18.6 7.9h7.1v7.1h-7.1z m14.95-0.65l4.25 4.25-4.25 4.25-4.25-4.25z',
+  hand: 'M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
+  select: 'M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z',
+  selectBox: 'M5 3a2 2 0 0 0-2 2 M19 3a2 2 0 0 1 2 2 M21 19a2 2 0 0 1-2 2 M5 21a2 2 0 0 1-2-2 M9 3h1 M9 21h1 M14 3h1 M14 21h1 M3 9v1 M21 9v1 M3 14v1 M21 14v1',
+  lasso: 'M7 22a5 5 0 0 1-2-4 M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1 M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  text: 'M4 7V4h16v3 M9 20h6 M12 4v16',
+  sticky: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8ZM15 3v4a2 2 0 0 0 2 2h4',
+  circledPlus: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM7.5 12h9M12 7.5v9',
+  more: 'M4 12h.4m7.4 0h.4m7.4 0h.4',
+});
+export const DEMO_GEOMETRY_ICONS = Object.freeze({
+  rectangle: 'M1.7 3.7Q1.7 1.7 3.7 1.7L22.3 1.7Q24.3 1.7 24.3 3.7L24.3 16.3Q24.3 18.3 22.3 18.3L3.7 18.3Q1.7 18.3 1.7 16.3Z',
+  ellipse: 'M24.3 10A11.3 8.3 0 1 1 1.7 10A11.3 8.3 0 1 1 24.3 10Z',
+  triangle: 'M13 1.7L24.3 18.3L1.7 18.3Z',
+  diamond: 'M13 1.7L24.3 10L13 18.3L1.7 10Z',
+  parallelogram: 'M6.38 1.7L24.3 1.7L19.62 18.3L1.7 18.3Z',
+  line: 'M2 17 24 3',
+  arrow: 'M2 17h11V4h11m-4-3 4 3-4 3',
 });
 export const DEMO_BRUSH_GLYPHS = Object.freeze({
   round: Object.freeze({color:'#0A3EDB', width:9}),
@@ -239,11 +277,10 @@ export function resolveDemoFontChoices(fonts) {
   return choices;
 }
 
-export function demoMinimapRequest(bounds, generation) {
+export function demoMinimapRequest(bounds, generation, frame = DEMO_MINIMAP_SIZE) {
   if (!bounds) return null;
   const [left, top, right, bottom] = bounds;
   const width = right - left, height = bottom - top;
-  const frame = DEMO_MINIMAP_SIZE;
   const unitsPerPixel = Math.max(Math.max(1, width) / frame.width, Math.max(1, height) / frame.height);
   const horizontal = Math.max(0, (frame.width * unitsPerPixel - width) / 2);
   const vertical = Math.max(0, (frame.height * unitsPerPixel - height) / 2);
@@ -487,6 +524,13 @@ export const DEMO_QUICK_COLORS = choices([
   ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
   ['#f2c94c', '黄'], ['#2f9e44', '绿'], ['#0c8599', '青'], ['#1971c2', '蓝'], ['#7048e8', '紫'], ['#d6336c', '粉'],
 ]);
+export const DEMO_LANDSCAPE_QUICK_COLORS = Object.freeze(DEMO_QUICK_COLORS.filter(({id}) =>
+  id !== '#0c8599' && id !== '#d6336c'));
+export const DEMO_SHARED_INK_COLORS = choices([
+  ['#f4f4f5','雪白'], ['#27303f','石墨'], ['#a7aebc','银灰'], ['#b5a2ff','紫藤'], ['#f08aa4','晚霞'],
+  ['#f2786c','朱红'], ['#e9b96e','琥珀'], ['#ecd977','柠黄'], ['#80cfa4','薄荷'], ['#71b9b5','湖青'],
+  ['#8bbcf0','天空'],
+]);
 export const DEMO_TEXT_ALIGNMENTS = choices([[2, '居中'], [1, '左对齐'], [3, '右对齐']]);
 export const DEMO_TEXT_FORMATS = choices([
   ['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线'], ['strikethrough', '删除线'], ['bulleted', '项目符号'],
@@ -527,7 +571,7 @@ export function describeDemoImage(bytes) {
   return null;
 }
 
-export function positionDemoShapeToolbar(bounds, transform, viewport, size) {
+export function positionDemoShapeToolbar(bounds, transform, viewport, size, {gapBelow = 24, panelSpace = 0} = {}) {
   const [left, top, right, bottom] = bounds;
   const [a, b, c, d, tx, ty] = transform;
   const [minX, minY, maxX, maxY] = viewport;
@@ -539,14 +583,15 @@ export function positionDemoShapeToolbar(bounds, transform, viewport, size) {
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   const y0 = Math.min(...ys), y1 = Math.max(...ys);
   if (x1 < minX || x0 > maxX || y1 < minY || y0 > maxY) return null;
-  // Leave room for the rotation grip above and the port below the selection.
-  const aboveY = y0 - 42 - height, belowY = y1 + 24;
+  // Keep room for selection handles and prefer a side that can also fit the menu.
+  const aboveY = y0 - 42 - height, belowY = y1 + gapBelow;
   const above = aboveY - minY, below = maxY - belowY - height;
-  const placeAbove = above >= 0 || (below < 0 && above >= below);
+  const placeAbove = above >= panelSpace || (below < panelSpace && above >= below);
+  const room = Math.min(panelSpace, maxY - minY - height);
   const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
   return {
     x: clamp((x0 + x1 - width) / 2, minX, maxX - width),
-    y: clamp(placeAbove ? aboveY : belowY, minY, maxY - height),
+    y: clamp(placeAbove ? aboveY : belowY, minY + (placeAbove ? room : 0), maxY - height - (placeAbove ? 0 : room)),
     placement: placeAbove ? 'above' : 'below',
     selection: [x0, y0, x1, y1],
   };

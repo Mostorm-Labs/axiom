@@ -61,26 +61,28 @@ try {
   await shape.click();
   await page.locator('#shape-options').getByRole('button',{name:'三角形',exact:true}).click();
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 2);
-  await changed(shape, rectangleIcon, '三角形');
-  const triangleIcon = await icon(shape);
+  assert.equal(await icon(shape),rectangleIcon,'desktop keeps the four-shape glyph');
+  assert.match(await shape.getAttribute('title'), /三角形/);
   await page.mouse.move(320,240);
   await page.mouse.down();
   await page.mouse.move(500,370,{steps:5});
   await page.mouse.up();
   await page.waitForFunction(() => sdk.readState().objects === 1 && !sdk.readState().creationMode);
-  assert.equal(await icon(shape), triangleIcon);
+  assert.equal(await icon(shape), rectangleIcon);
   assert.equal(await shape.getAttribute('aria-pressed'), 'false');
   await shape.click();
+  assert.equal(await page.locator('#shape-options').getByRole('button',{name:'三角形',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.evaluate(() => sdk.readState().creationMode),false);
+  await page.locator('#shape-options').getByRole('button',{name:'三角形',exact:true}).click();
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 2);
   await page.keyboard.press('Escape');
   await pan.click();
 
   const insertIcon = await icon(insert);
-  await insert.click();
+  await page.locator('#more-toggle').click();
   await page.locator('#table-open').click();
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 6);
-  await changed(insert, insertIcon, '表格');
-  const tableIcon = await icon(insert);
+  assert.equal(await icon(insert),insertIcon);
   await insert.click();
   const chooseFile = async files => {
     const picker = page.waitForEvent('filechooser');
@@ -88,7 +90,7 @@ try {
     await (await picker).setFiles(files);
   };
   await chooseFile([]);
-  assert.equal(await icon(insert), tableIcon, 'cancelled image picker preserves the previous choice');
+  assert.equal(await icon(insert), insertIcon);
   await insert.click();
   await chooseFile({name:'sample.png',mimeType:'image/png',buffer:Buffer.from(await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -99,19 +101,20 @@ try {
     return Array.from(atob(canvas.toDataURL().split(',')[1]), character => character.charCodeAt(0));
   }))});
   await page.waitForFunction(() => sdk.readState().objects === 2);
-  await changed(insert, tableIcon, '图片');
-  const imageIcon = await icon(insert);
-  assert.equal(await icon(shape), triangleIcon);
+  assert.equal(await icon(insert), insertIcon);
+  assert.equal(await icon(shape), rectangleIcon);
   assert.equal(await icon(brush), pencilIcon);
 
   await page.setViewportSize({width:390,height:800});
+  await page.waitForFunction(() => document.body.dataset.landscapeChrome === 'false');
+  const imageIcon = await icon(insert);
   await insert.click();
   await page.locator('#section-create').click();
   await changed(insert, imageIcon, '分区');
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 7);
   if (screenshot) await page.screenshot({path:screenshot});
   assert.deepEqual(errors,[]);
-  console.log('Primary toolbar follows the chosen selection mode, brush, shape and insert type on desktop and narrow layouts.');
+  console.log('Primary toolbar reports selection and brush choices, uses the desktop creation menus, and remembers compact choices.');
 } finally {
   await browser.close();
 }

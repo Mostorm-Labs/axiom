@@ -15,6 +15,7 @@ export const DEMO_DRAWING_TOOLS: readonly DemoTool[];
 export const DEMO_BOARD_ACTIONS: readonly DemoBoardAction[];
 export const DEMO_PRESSURE_SOURCES: readonly DemoPressureSource[];
 export const DEMO_SHAPES: readonly (Choice<DemoShapeIcon | 'sticky'> & {shapeCode: number})[];
+export const DEMO_GEOMETRY_TOOLS: readonly (Choice<DemoShapeIcon> & {shapeCode: number})[];
 export const DEMO_CONNECTOR_ROUTES: readonly Choice<ConnectorRoute>[];
 export const DEMO_CONNECTOR_MARKERS: readonly Choice<ConnectorMarker>[];
 export type DemoLineStyle = 'solid' | 'dash' | 'dot';
@@ -52,6 +53,8 @@ export type DemoChromeColors = Readonly<Record<
 >>;
 export const DEMO_CHROME_THEME: Readonly<Record<DemoAppearance, DemoChromeColors>>;
 export const DEMO_LANDSCAPE_THEME: typeof DEMO_CHROME_THEME;
+export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | 'page',string>>>;
+export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
 type DemoShapeIcon = 'rectangle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'diamond' | 'parallelogram';
 export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo' | 'hand' | 'select' | 'ink' | 'eraser' | 'text'
@@ -70,7 +73,7 @@ export function demoBoardTitle(value: string): string;
 export function resolveDemoFontChoices(fonts: readonly Pick<FontEntry, 'id' | 'family'>[]): DemoChoice[];
 type ViewportState = Pick<RuntimeState, 'camera' | 'surface'>;
 type WorldBounds = NonNullable<BoardOverview['bounds']>;
-export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision): ImageExportOptions | null;
+export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision, frame?: typeof DEMO_MINIMAP_SIZE): ImageExportOptions | null;
 export function demoMinimapPoint(bounds: WorldBounds, x: number, y: number): [number, number];
 export function demoMinimapViewport(bounds: WorldBounds, state: ViewportState): {left:number; top:number; width:number; height:number} | null;
 export function demoPanToPoint(state: ViewportState, x: number, y: number): {x:number; y:number};
@@ -125,6 +128,8 @@ export function createDemoBrushTray(brushes: Pick<Controller, 'selectBrush' | 's
 };
 type DemoQuickColor = 'none' | `#${string}`;
 export const DEMO_QUICK_COLORS: readonly Choice<DemoQuickColor>[];
+export const DEMO_LANDSCAPE_QUICK_COLORS: typeof DEMO_QUICK_COLORS;
+export const DEMO_SHARED_INK_COLORS: readonly Choice<`#${string}`>[];
 export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];
 export const DEMO_TEXT_FORMATS: readonly Choice<'bold' | 'italic' | 'underline' | 'strikethrough' | 'bulleted'>[];
 export function demoQuickColor(color: Color, none?: boolean, mixed?: boolean): DemoQuickColor | undefined;
@@ -136,6 +141,7 @@ export function positionDemoShapeToolbar(
   transform: readonly [number, number, number, number, number, number],
   viewport: readonly [number, number, number, number],
   size: readonly [number, number],
+  options?: {gapBelow?: number; panelSpace?: number},
 ): {x: number; y: number; placement: 'above' | 'below'; selection: [number, number, number, number]} | null;
 export function resolveDemoBrushChoices(available?: readonly {profileId:string;revision:number}[]): DemoBrush[];
 export function createDemoCreationAppearance(appearance: Pick<AppearanceAPI | Controller['appearance'], 'readDefaults' | 'setDefaults'>): {

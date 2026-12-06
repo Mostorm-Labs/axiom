@@ -225,7 +225,7 @@ test('Web demo consumes the same shape, selection and eraser vocabularies', asyn
   const source = await (await import('node:fs/promises')).readFile(new URL('../../sdk/web/example.html', import.meta.url), 'utf8');
   for (const token of [
     'DEMO_SHAPES', 'DEMO_SELECTION_MODES', 'DEMO_ERASER_MODES',
-    'DEMO_SHAPES.forEach', 'DEMO_SELECTION_MODES.map', 'DEMO_ERASER_MODES.map',
+    'DEMO_GEOMETRY_TOOLS.map', 'DEMO_SELECTION_MODES.map', 'DEMO_ERASER_MODES.map',
   ]) assert.match(source, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
@@ -238,5 +238,8 @@ test('shared shape toolbar follows camera projection and moves below a shape nea
     {x: 105, y: 84, placement: 'above', selection: [105, 170, 305, 250]});
   assert.deepEqual(positionDemoShapeToolbar([0, 0, 80, 31], matrix, viewport, toolbar),
     {x: 8, y: 96, placement: 'below', selection: [5, 10, 165, 72]});
+  assert.deepEqual(positionDemoShapeToolbar([50, 50, 150, 90], matrix, viewport, toolbar,
+    {gapBelow:44, panelSpace:47}),
+    {x: 105, y: 234, placement: 'below', selection: [105, 110, 305, 190]});
   assert.equal(positionDemoShapeToolbar([50, -100, 150, -30], matrix, viewport, toolbar), null);
 });

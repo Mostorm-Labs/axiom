@@ -94,7 +94,7 @@ try {
   assert(nibLayout.slice(1).every(({iconTop}) => iconTop === 9));
   assert.equal(nibLayout[0].background,'rgba(0, 0, 0, 0)');
   assert.equal(nibLayout[0].marker,'14px');
-  assert.equal(brushDock.width,462);
+  assert.equal(brushDock.width,459);
   assert.equal((await control('brush-settings-toggle').locator('.shared-ink').boundingBox()).width,17);
   assert((await control('identity').boundingBox()).x < 30);
   assert((await control('navigation-tools').boundingBox()).y > 750);
@@ -162,9 +162,9 @@ try {
     preset.profileId === 'round-handdrawn' && preset.revision === 6)), 'SDK must expose the new round pen preset');
   assert.deepEqual(await readRoundDefaults(), roundDefaults);
   const widthChoices = brushPanel.locator('.brush-width-choices button:visible');
-  assert.deepEqual(await widthChoices.allTextContents(), ['4','8','12','16','20']);
+  assert.deepEqual(await widthChoices.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['4','8','12','16','20']);
   assert.equal(await widthChoices.nth(3).getAttribute('aria-pressed'), 'true');
-  assert.equal(await control('brush-settings-width').isVisible(), true);
+  assert.equal(await control('brush-settings-width').isVisible(), false);
   for (const width of [4,8,12,16,20]) {
     const choice = brushPanel.getByRole('button',{name:String(width),exact:true});
     await choice.click();
@@ -224,7 +224,7 @@ try {
   assert.equal(highlightConfig.easing, 1);
   assert.deepEqual(highlightConfig.color.map(value => Math.round(value * 255)), [255,235,59,255]);
   await highlighter.click();
-  assert.deepEqual(await widthChoices.allTextContents(), ['12','18','24','32','40']);
+  assert.deepEqual(await widthChoices.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['12','18','24','32','40']);
   const highlightWidth = brushPanel.getByRole('button', {name:'32', exact:true});
   await highlightWidth.click();
   await waitFor(() => sdk.readBrushConfig().size === 32);
@@ -257,9 +257,9 @@ try {
   assert.deepEqual(fountain.color, [0, 0, 0, 1]);
   await steel.click();
   const fountainWidths = widthChoices;
-  assert.deepEqual(await fountainWidths.allTextContents(), ['4','6','8','10','12']);
+  assert.deepEqual(await fountainWidths.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['4','6','8','10','12']);
   assert.equal(await fountainWidths.nth(2).getAttribute('aria-pressed'), 'true');
-  assert.equal(await control('brush-settings-width').isVisible(), true);
+  assert.equal(await control('brush-settings-width').isVisible(), false);
   for (const width of [4,6,8,10,12]) {
     const choice = brushPanel.getByRole('button',{name:String(width),exact:true});
     await choice.click();
@@ -333,15 +333,15 @@ try {
   assert.deepEqual(await readRoundDefaults(), {...roundDefaults, size:.75});
   await open('brush-settings-toggle');
   assert.equal(await widthChoices.count(),0);
-  await control('shared-colors').getByRole('button',{name:'青',exact:true}).click();
+  await control('shared-colors').getByRole('button',{name:'湖青',exact:true}).click();
   await waitFor(() => Array.from(document.querySelectorAll('#ink-options .nib-ink')).every(
-    ink => getComputedStyle(ink).fill === 'rgb(12, 133, 153)'));
+    ink => getComputedStyle(ink).fill === 'rgb(113, 185, 181)'));
   await highlighter.click();
   await waitFor(() => sdk.readBrushConfig().family === 2);
   assert.deepEqual(await page.evaluate(() => {
     const {color,size,opacity} = sdk.readBrushConfig();
     return [color.map(value => Math.round(value*255)),size,Number(opacity.toFixed(4))];
-  }), [[12,133,153,255],32,.45]);
+  }), [[113,185,181,255],32,.45]);
   await roundButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 1);
   assert.equal(await page.evaluate(() => sdk.readBrushConfig().size),.75);
@@ -380,7 +380,7 @@ try {
   assert.equal(await control('parameters-toggle').evaluate(button => button.parentElement.id),'parameters-entry');
   for (const [id,label] of [['board-toggle','菜单'],['parameters-toggle','参数'],['undo','撤销'],['redo','重做']]) {
     assert.equal(await control(id).getAttribute('aria-label'),label);
-    assert.equal(await control(id).locator('svg').count(),1);
+    assert.equal(await control(id).locator('svg:visible').count(),1);
   }
   assert.equal(await control('undo').isDisabled(),true);
   assert.equal(await control('redo').isDisabled(),true);
@@ -390,12 +390,12 @@ try {
   await control('board-title-input').press('Enter');
   assert.equal((await control('board-name').textContent()).trim(),'导航验证');
   await open('page-toggle');
-  assert.match(await control('page-list').textContent(),/第 1 页 · 导航验证/);
+  assert.equal(await control('page-list').locator('[aria-current="page"]').innerText(),'第 1 页\n导航验证');
   const pagePanel = await control('page-panel').boundingBox();
   assert(pagePanel.y >= share.y + share.height && pagePanel.y + pagePanel.height < pages.y,
     'page drawer occupies the right edge above the page controls');
   await open('page-tab-sections');
-  assert.equal(await control('page-list').textContent(),'暂无分区');
+  await waitFor(() => document.getElementById('page-list').textContent === '暂无分区');
   await open('page-toggle');
   await control('page-panel').waitFor({state:'hidden'});
   await open('map-toggle');
@@ -404,7 +404,7 @@ try {
     const {width,height} = await control('map-frame').boundingBox();
     return [width,height];
   };
-  assert.deepEqual(await mapSize(),[240,150]);
+  assert.deepEqual(await mapSize(),[220,104]);
   await open('map-toggle');
   await control('map-panel').waitFor({state:'hidden'});
   await expectGeometry(baseline);
@@ -464,17 +464,17 @@ try {
   await control('map-preview').waitFor();
   await waitFor(() => {
     const image = document.getElementById('map-image');
-    return image.naturalWidth === 240 && image.naturalHeight === 150;
+    return image.naturalWidth === 220 && image.naturalHeight === 104;
   });
-  assert.deepEqual(await mapSize(),[240,150],'a portrait drawing keeps the landscape map');
+  assert.deepEqual(await mapSize(),[220,104],'a portrait drawing keeps the landscape map');
   await open('undo');
   await waitFor(() => sdk.readState().objects === 0 && document.getElementById('map-message').textContent === '画板为空');
-  assert.deepEqual(await mapSize(),[240,150]);
+  assert.deepEqual(await mapSize(),[220,104]);
   assert.equal(await control('undo').isDisabled(),true);
   await open('redo');
   await waitFor(() => sdk.readState().objects === 1 && !document.getElementById('map-preview').hidden);
   assert.equal(await control('redo').isDisabled(),true);
-  assert.deepEqual(await mapSize(),[240,150]);
+  assert.deepEqual(await mapSize(),[220,104]);
   const boardWithInk = await geometry();
   await open('map-preview');
   assert.notDeepEqual((await geometry()).camera,boardWithInk.camera);
@@ -488,14 +488,14 @@ try {
   await open('more-toggle');
   const moreBox = await control('more-toggle').boundingBox();
   const morePanel = await control('more-tools').boundingBox();
-  assert(Math.abs(moreBox.x + moreBox.width / 2 - morePanel.x - morePanel.width / 2) < 2,
-    'the menu follows its trigger');
+  assert(Math.abs(moreBox.x + moreBox.width - morePanel.x - morePanel.width + 6) < 2,
+    'the menu stays inside the right edge of the dock');
   const unusedInsertWidth = await control('more-tools').evaluate(panel =>
     panel.getBoundingClientRect().right - Math.max(...Array.from(panel.querySelectorAll('button'), button =>
       button.getBoundingClientRect().right)));
   assert(unusedInsertWidth < 28,'Insert fits its rows of actions');
   assert.equal(await control('anchor-video').isVisible(),true);
-  assert.equal(await control('anchor-video-mode').isDisabled(),true);
+  assert.equal(await control('anchor-video-mode').isVisible(),false);
   await open('anchor-comment');
   await control('comment-placement').waitFor();
   assert.equal(await page.locator('.anchor-note').count(),0);
@@ -519,6 +519,7 @@ try {
   await open('more-toggle');
   await open('anchor-comment');
   await note.waitFor({state:'hidden'});
+  await open('more-toggle');
   await open('anchor-video');
   const video = page.locator('.anchor-video');
   const iframe = video.locator('iframe');
@@ -550,13 +551,13 @@ try {
   const embed = page.frameLocator('.anchor-video iframe');
   await embed.getByRole('button',{name:'Play',exact:true}).click();
   await embed.getByRole('button',{name:'Playing',exact:true}).waitFor();
-  await open('more-toggle');
   await open('anchor-video-mode');
   assert.equal(await iframe.evaluate(frame => frame.inert),true);
   assert.equal(await video.evaluate(element => {
     const {x,y,width,height}=element.getBoundingClientRect();
     return document.elementFromPoint(x+width/2,y+height/2)===sdk.canvas;
   }),true);
+  await open('more-toggle');
   await open('anchor-video');
   await video.waitFor({state:'hidden'});
   await expectGeometry(boardWithInk);
@@ -632,23 +633,68 @@ try {
   await open('redo');
   await control('page-list').getByRole('button',{name:'设计稿'}).waitFor();
 
+  await page.setViewportSize({width:1536,height:960});
   await load();
+  await open('appearance-toggle');
+  await waitFor(() => document.documentElement.dataset.appearance === 'dark' && sdk.readState().camera.scale === 1);
   await open('shape-tool');
-  await drag(430,390,230,130);
+  await control('shape-options').getByRole('button',{name:'矩形',exact:true}).click();
+  await drag(440,382,248,144);
   await waitFor(() => sdk.readSelection().kind === 1);
   await page.mouse.click(540,450);
   await waitFor(() => sdk.text.read().phase !== 0);
   await page.keyboard.insertText('对照 UI');
   await page.keyboard.press('Control+Enter');
   await waitFor(() => sdk.text.read().phase === 0 && sdk.text.read().hasText);
+  await waitFor(() => sdk.appearance.read().writable);
   const shapeBar = control('shape-toolbar-buttons');
-  await shapeBar.waitFor();
+  await control('shape-actions-toggle').waitFor();
+  await control('shape-stroke-toggle').waitFor();
   const shapeBarBounds = await shapeBar.boundingBox();
   assert.equal(shapeBarBounds.height,40);
-  assert.equal(shapeBarBounds.width,258);
+  assert.equal(shapeBarBounds.width,265);
   assert.deepEqual(await shapeBar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.id)),
-    ['shape-more-toggle','shape-fill-toggle','shape-stroke-toggle','shape-textColor-toggle','shape-text-toggle','shape-actions-toggle']);
+    ['shape-changeShape-toggle','shape-fill-toggle','shape-stroke-toggle','shape-more-toggle',
+      'shape-textColor-toggle','shape-text-toggle','shape-alignment-toggle','shape-actions-toggle']);
+  assert.deepEqual(await shapeBar.locator('button:visible svg:visible').evaluateAll(icons =>
+    icons.map(icon => [icon.getBoundingClientRect().width,icon.getBoundingClientRect().height])),
+    [[20,20],[21,21],[16,16],[20,20],[20,20],[20,20],[18,18]]);
+  assert(await control('shape-changeShape-toggle').isDisabled());
+  assert.match(await control('shape-actions-toggle').locator('svg:visible path').getAttribute('d'), /^M5 12h/);
+  const commandSeparator = control('shape-actions-toggle').locator('xpath=preceding-sibling::*[1]');
+  const separatorBounds = await commandSeparator.boundingBox();
+  assert.equal(await commandSeparator.getAttribute('aria-hidden'),'true');
+  assert.deepEqual([separatorBounds.width,separatorBounds.height],[1,16]);
   assert.equal((await control('shape-fill-toggle').locator('.fill-chip').boundingBox()).width,16);
+  await page.evaluate(() => sdk.text.format({fontSize:23,alignment:1,bold:true}));
+  const selectedStyle = () => page.evaluate(() => {
+    const {generation,canUndo,canRedo,lastCommit:{ordinal}} = sdk.readState();
+    return {generation,canUndo,canRedo,ordinal,appearance:sdk.appearance.read().values,text:sdk.text.read().format};
+  });
+  const expectShapeMenuSide = (name,side) => waitFor(({name,side}) => {
+    const toolbar = document.getElementById('shape-toolbar');
+    const bar = toolbar.getBoundingClientRect();
+    const panel = document.getElementById(`shape-${name}-panel`).getBoundingClientRect();
+    return toolbar.dataset.placement === side && panel.height > 0 &&
+      Math.abs((side === 'above' ? bar.top-panel.bottom : panel.top-bar.bottom)-6) < .1;
+  },{name,side});
+  const beforeMenu = await selectedStyle();
+  for (const name of ['more','fill','stroke','textColor','text','alignment','actions']) {
+    const trigger = control(`shape-${name}-toggle`);
+    await trigger.click();
+    await expectShapeMenuSide(name,'above');
+    assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+    assert.deepEqual(await selectedStyle(),beforeMenu,`opening ${name} leaves the document and history intact`);
+    await control('shape-fill-toggle').focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+    assert.equal(await page.evaluate(() => document.activeElement.id),`shape-${name}-toggle`);
+  }
+  await open('shape-textColor-toggle');
+  await control('shape-textColor-panel').getByRole('button',{name:'红',exact:true}).click();
+  await waitFor(() => sdk.text.read().format.color.map(value => Math.round(value * 255)).join(',') === '224,49,49,255');
+  assert.deepEqual((await selectedStyle()).appearance,beforeMenu.appearance,'changing text color preserves fill and stroke');
+  await page.keyboard.press('Escape');
   await open('shape-fill-toggle');
   const fillPanel = control('shape-fill-panel');
   await waitFor(() => {
@@ -658,9 +704,8 @@ try {
   });
   const paletteLayout = await fillPanel.locator('[data-quick="color"] :is(button,input):visible').evaluateAll(controls =>
     controls.map(control => Math.round(control.getBoundingClientRect().y)));
-  assert.equal(paletteLayout.length,12);
-  assert.deepEqual(paletteLayout,[...Array(6).fill(paletteLayout[0]),...Array(6).fill(paletteLayout[6])]);
-  assert(paletteLayout[6] > paletteLayout[0]);
+  assert.deepEqual(paletteLayout,[...Array(5).fill(paletteLayout[0]),...Array(5).fill(paletteLayout[5])]);
+  assert(paletteLayout[5] > paletteLayout[0]);
   await fillPanel.getByRole('button',{name:'绿',exact:true}).click();
   await fillPanel.getByRole('button',{name:'斜线',exact:true}).click();
   await waitFor(() => sdk.appearance.read().values.fillKind === 'hachure');
@@ -692,11 +737,38 @@ try {
   await page.keyboard.press('Escape');
   await open('shape-text-toggle');
   const format = control('shape-text-panel');
+  await expectShapeMenuSide('text','above');
+  const formatBounds = await format.boundingBox();
+  assert.deepEqual([formatBounds.width,formatBounds.height],[180,136]);
+  const formatSizes = await format.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
+    const {width,height} = button.getBoundingClientRect();
+    return [width,height];
+  }));
+  assert.deepEqual(formatSizes,Array.from({length:11},()=>[32,32]));
+  assert.equal(await format.getByRole('button',{name:'粗体',exact:true}).getAttribute('aria-pressed'),'true');
   await format.getByRole('button',{name:'大标题',exact:true}).click();
   await waitFor(() => sdk.text.read().format.fontSize === 32);
   assert.equal(await format.getByRole('button',{name:'大标题',exact:true}).locator('svg').count(),1);
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => document.activeElement.id),'shape-text-toggle');
+  await open('shape-alignment-toggle');
+  assert.equal(await control('shape-alignment-panel').getByRole('button',{name:'左对齐',exact:true}).getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('Escape');
+  await open('shape-actions-toggle');
+  await expectShapeMenuSide('actions','above');
+  const moreBounds = await control('shape-actions-panel').boundingBox();
+  assert.deepEqual([moreBounds.width,moreBounds.height],[312,44]);
+  await page.keyboard.press('Escape');
+
+  // Bring the object close enough to the top that an upward menu would be clipped.
+  await page.evaluate(() => sdk.panBy(0,235));
+  await waitFor(() => !document.getElementById('shape-toolbar').hidden &&
+    document.getElementById('shape-toolbar').dataset.placement === 'below');
+  for (const name of ['text','actions']) {
+    await open(`shape-${name}-toggle`);
+    await expectShapeMenuSide(name,'below');
+    await page.keyboard.press('Escape');
+  }
 
   await page.setViewportSize({width:370,height:700});
   await load();

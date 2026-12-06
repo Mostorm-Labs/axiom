@@ -1,0 +1,484 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {chromium} from '../node_modules/playwright/index.mjs';
+
+const [url, output] = process.argv.slice(2);
+const tlsKey = process.env.AXIOM_TEST_TLS_SPKI;
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  args: ['--no-proxy-server', '--enable-unsafe-swiftshader',
+    ...(tlsKey ? ['--ignore-certificate-errors-spki-list='+tlsKey] : [])],
+});
+const errors = [];
+const screenshots = [];
+const measures = {};
+async function open(viewport, theme, touch = false) {
+  const page = await browser.newPage({viewport, hasTouch:touch, isMobile:touch, ignoreHTTPSErrors:true});
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(theme => localStorage.setItem('axiom.demo.appearance',theme),theme);
+  await page.route(request => request.pathname === new URL(url).pathname, async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const entry = 'sdk = await openDemoRuntime(';
+    assert(source.includes(entry));
+    await route.fulfill({response,body:source.replace(entry,'sdk = window.sdk = await openDemoRuntime(')});
+  });
+  await page.goto(url);
+  await page.locator('#tools[aria-busy="false"]').waitFor({timeout:30000});
+  await page.waitForFunction(() => sdk.readState().surface.available && sdk.readState().camera.scale === 1);
+  return page;
+}
+const control = (page,id) => page.locator('#'+id);
+const selection = page => page.evaluate(() => {
+  const {documentId, generation, selected, selectionRevision, camera, objects, canUndo, canRedo, lastCommit} = sdk.readState();
+  return {documentId,generation,selected,selectionRevision,camera,objects,canUndo,canRedo,
+    operation:lastCommit.operationId,page:document.getElementById('page-position').textContent};
+});
+const dimensions = locator => locator.evaluate(element => {
+  const box = element.getBoundingClientRect(), styles = getComputedStyle(element);
+  const inner = [...element.querySelectorAll('svg,.fill-chip')].find(node => node.getClientRects().length);
+  const icon = inner?.getBoundingClientRect();
+  return {x:box.x,y:box.y,width:box.width,height:box.height,radius:parseFloat(styles.borderRadius),
+    color:styles.color,background:styles.backgroundColor,
+    icon:icon ? [icon.width,icon.height] : null};
+});
+async function capture(page, name, regions) {
+  if (!output) return;
+  await page.screenshot({path:path.join(output,name+'.png')});
+  screenshots.push(name);
+  for (const [part,locator] of Object.entries(regions ?? {})) {
+    await locator.screenshot({path:path.join(output,name+'-'+part+'.png')});
+    measures[name+'-'+part] = await dimensions(locator);
+  }
+}
+async function draw(page, start, end) {
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end,{steps:8});
+  await page.mouse.up();
+}
+async function openMenu(page, trigger, panel, theme, captureName) {
+  const before = await selection(page);
+  await control(page,trigger).click();
+  const menu = control(page,panel);
+  await menu.waitFor({state:'visible'});
+  assert.deepEqual(await selection(page),before,trigger+' changes document or selection just by opening');
+  if (captureName) await capture(page,theme+'-'+captureName,{menu});
+  return menu;
+}
+async function escapeMenu(page, trigger, panel) {
+  const before = await selection(page);
+  await page.keyboard.press('Escape');
+  await control(page,panel).waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(() => document.activeElement.id),trigger);
+  assert.deepEqual(await selection(page),before,trigger+' changes document or selection on Escape');
+}
+const shapes = ['矩形','椭圆','三角形','菱形','平行四边形','直线','连线'];
+const label = locator => locator.evaluateAll(elements => elements.map(el => el.getAttribute('aria-label') || el.textContent.trim()));
+const toolbarControls = page => control(page,'shape-toolbar-buttons').locator('button:visible');
+const focusId = page => page.evaluate(() => document.activeElement.id);
+const toolbarClearOf = (page, panel) => page.waitForFunction(id =>
+  document.getElementById('shape-toolbar').getBoundingClientRect().right <
+  document.getElementById(id).getBoundingClientRect().left,panel);
+async function desktop(theme) {
+  const page = await open({width:1536,height:960},theme);
+  const top = control(page,'drawing-tools');
+  const first = top.locator('button:visible').first();
+  const main = await dimensions(first);
+  assert.deepEqual([main.width,main.height],[32,32],'desktop main-tool hit area');
+  assert((await dimensions(top)).radius >= 20,'desktop main shell is a capsule');
+  assert(main.radius >= 16 && main.icon[0] < 24,'primary control and its glyph have independent sizes');
+  measures[theme+'-main-button'] = main;
+  assert.equal(await top.locator('.chrome-chevron:visible').count(),0);
+  assert.equal(await page.locator('#arcControls').count(),0);
+  assert.equal(await control(page,'shape-toolbar').isVisible(),false);
+  await page.evaluate(async theme => {
+    const original = sdk.readBackground();
+    await sdk.setBackground({...original,mode:'dots',color:[20/255,22/255,27/255,1],
+      patternColor:[.36,.4,.52,.18]});
+  });
+  await capture(page,theme+'-empty',{top});
+
+  const selector = top.locator('[data-tool="tool:1"]');
+  await selector.hover();
+  const hovered = await dimensions(selector);
+  if (output) await selector.screenshot({path:path.join(output,theme+'-selector-hover.png')});
+  await page.mouse.down();
+  const pressed = await dimensions(selector);
+  assert.notEqual(pressed.background,hovered.background);
+  if (output) await selector.screenshot({path:path.join(output,theme+'-selector-pressed.png')});
+  await page.mouse.move(1150,150);
+  await page.mouse.up();
+  const beforeSelectionMenu = await selection(page);
+  await selector.press('ArrowDown');
+  const selectionOptions = control(page,'selection-parameters');
+  assert.deepEqual(await selectionOptions.locator('button:visible').allTextContents(),['点选','框选','套索']);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.selection),'rectangle');
+  assert.deepEqual(await selection(page),beforeSelectionMenu);
+  await capture(page,theme+'-selector',{menu:control(page,'tool-options-row')});
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => sdk.readState().selectionMode === 1 && sdk.readState().tool === 1);
+  assert.match(await selector.getAttribute('title'),/框选/);
+  await selector.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.selection),'rectangle');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => sdk.readState().selectionMode === 0);
+
+  const beforeShape = await selection(page);
+  await control(page,'shape-tool').press('ArrowDown');
+  const shapeMenu = control(page,'shape-options');
+  await shapeMenu.waitFor();
+  const shapeButtons = shapeMenu.locator('button:visible');
+  assert.deepEqual(await label(shapeButtons),shapes);
+  assert.deepEqual(await shapeButtons.evaluateAll(buttons=>buttons.map(button=>button.innerText.trim())),shapes.map(()=>''));
+  assert.equal(await shapeButtons.first().evaluate(button=>button===document.activeElement),true);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await shapeButtons.nth(1).evaluate(button=>button===document.activeElement),true);
+  assert.equal((await dimensions(shapeButtons.nth(1))).radius,6);
+  assert.deepEqual(await selection(page),beforeShape);
+  assert.deepEqual(await dimensions(control(page,'tool-options-row')).then(({width,height})=>[width,height]),[244,38]);
+  await capture(page,theme+'-shapes',{bar:top,menu:control(page,'tool-options-row')});
+  await escapeMenu(page,'shape-tool','tool-options-row');
+
+  const insert = await openMenu(page,'insert-toggle','insert-tools',theme,'insert');
+  assert.deepEqual(await label(insert.locator('button:visible')),['图片','PDF']);
+  assert.equal(await control(page,'image-import').isEnabled(),true);
+  assert.equal(await control(page,'pdf-import').isDisabled(),true);
+  await escapeMenu(page,'insert-toggle','insert-tools');
+  const more = await openMenu(page,'more-toggle','more-tools',theme,'more');
+  assert.deepEqual(await label(more.locator('button:visible')),['表格','分区','视频','评论']);
+  await escapeMenu(page,'more-toggle','more-tools');
+
+  await control(page,'shape-tool').click();
+  await shapeMenu.getByRole('button',{name:'矩形',exact:true}).click();
+  await draw(page,[440,382],[688,526]);
+  await control(page,'shape-fill-toggle').waitFor();
+  assert.equal(await control(page,'shape-text-toggle').isVisible(),false,'empty shape has no text format shortcut');
+  await page.evaluate(async theme => {
+    await sdk.text.edit(sdk.readSelection().primary);
+    await sdk.text.replace('重建笔迹');
+    await sdk.text.finish();
+    const dark = theme === 'dark';
+    await sdk.text.format({fontSize:23,bold:true,alignment:1,color:dark ? [236/255,240/255,248/255,1] : [37/255,56/255,76/255,1]});
+    await sdk.appearance.patch({fillKind:'solid',fill:dark ? [38/255,57/255,76/255,1] : [228/255,239/255,250/255,1],
+      stroke:[128/255,148/255,177/255,1],strokeWidth:2,cornerRadius:10});
+  },theme);
+  const bar = control(page,'shape-toolbar-buttons');
+  await control(page,'shape-text-toggle').waitFor();
+  assert.deepEqual(await bar.locator('button:visible').evaluateAll(v=>v.map(e=>e.id)),[
+    'shape-changeShape-toggle','shape-fill-toggle','shape-stroke-toggle','shape-more-toggle',
+    'shape-textColor-toggle','shape-text-toggle','shape-alignment-toggle','shape-actions-toggle',
+  ]);
+  assert((await dimensions(bar)).radius >= 20);
+  assert.equal(await control(page,'shape-more-toggle').locator('svg:visible').count(),1,'one appearance glyph');
+  assert.equal(await control(page,'shape-changeShape-toggle').isDisabled(),true);
+  for (const button of await bar.locator('button:visible').all()) {
+    const metrics = await dimensions(button);
+    const {width,height,radius} = metrics;
+    assert.deepEqual([width,height],[32,32]);
+    assert(radius >= 16);
+    measures[theme+'-'+await button.getAttribute('id')] = metrics;
+  }
+  await capture(page,theme+'-default',{bar});
+  const fill = await openMenu(page,'shape-fill-toggle','shape-fill-panel',theme,'fill');
+  const colors = fill.locator('[data-quick=color]:visible');
+  assert.equal((await dimensions(colors)).width,164);
+  assert.equal(await colors.locator('button:visible').count(),10);
+  const swatch = colors.locator('.quick-color').first();
+  const disc = await swatch.evaluate(el => {
+    const {width,height,borderRadius} = getComputedStyle(el,'::before');
+    return [width,height,borderRadius];
+  });
+  assert.deepEqual(disc,['20px','20px','50%']);
+  const swatchMetrics = await dimensions(swatch);
+  assert.deepEqual([swatchMetrics.width,swatchMetrics.height,swatchMetrics.radius],[32,32,6]);
+  measures[theme+'-fill-swatch'] = {...swatchMetrics,disc};
+  assert.deepEqual(await dimensions(fill).then(({width,height})=>[width,height]),[180,169]);
+  assert.equal(await control(page,'quick-opacity').evaluate(input=>input.closest('.shape-panel').id),'shape-fill-panel');
+  await escapeMenu(page,'shape-fill-toggle','shape-fill-panel');
+  for (const [id,name] of [['stroke','stroke'],['more','appearance'],['text','type'],['alignment','align'],['actions','actions']]) {
+    const panel = await openMenu(page,'shape-'+id+'-toggle','shape-'+id+'-panel',theme,name);
+    if (id === 'text') assert.deepEqual(await dimensions(panel).then(({width,height})=>[width,height]),[180,136]);
+    if (id === 'alignment') assert.equal(await panel.locator('[data-quick=verticalAlignment] button:disabled').count(),3);
+    await escapeMenu(page,'shape-'+id+'-toggle','shape-'+id+'-panel');
+  }
+  const text = await openMenu(page,'shape-textColor-toggle','shape-textColor-panel',theme,'text-color');
+  const originalPaint = await page.evaluate(()=>sdk.appearance.read().values.fill);
+  const oldColor = await page.evaluate(()=>sdk.text.read().format.color);
+  await text.getByRole('button',{name:'红',exact:true}).click();
+  const newColor = await page.evaluate(()=>sdk.text.read().format.color);
+  assert.notDeepEqual(newColor,oldColor);
+  assert.deepEqual(await page.evaluate(()=>sdk.appearance.read().values.fill),originalPaint);
+  await escapeMenu(page,'shape-textColor-toggle','shape-textColor-panel');
+  await control(page,'undo').click();
+  assert.deepEqual(await page.evaluate(()=>sdk.text.read().format.color),oldColor);
+  await control(page,'redo').click();
+  assert.deepEqual(await page.evaluate(()=>sdk.text.read().format.color),newColor);
+  await control(page,'undo').click();
+
+  await openMenu(page,'parameters-toggle','properties',theme,'parameters');
+  await control(page,'map-toggle').click();
+  await control(page,'map-preview').waitFor();
+  const map = await dimensions(control(page,'map-panel'));
+  assert.deepEqual([map.width,map.height],[236,120],'desktop map frame matches the B editor');
+  await page.waitForFunction(() => document.getElementById('map-image').naturalWidth === 220 &&
+    document.getElementById('map-image').naturalHeight === 104);
+  await capture(page,theme+'-shell',{debug:control(page,'properties'),map:control(page,'map-panel'),
+    identity:control(page,'identity'),right:control(page,'share-tools'),navigation:control(page,'navigation-tools'),
+    pages:control(page,'page-navigation')});
+  await control(page,'map-toggle').click();
+  for (const name of ['diagnostics','drawing']) {
+    await control(page,'debug-tab-'+name).click();
+    await capture(page,theme+'-debug-'+name,{panel:control(page,'properties')});
+  }
+  await escapeMenu(page,'parameters-toggle','properties');
+  await openMenu(page,'page-toggle','page-panel',theme,'sidebar');
+  const currentPage = control(page,'page-list').locator('[aria-current="page"]');
+  assert.match(await currentPage.innerText(),/第 1 页/);
+  assert.equal((await dimensions(currentPage)).height,54);
+  for (const name of ['comments','sections']) {
+    const before = await selection(page);
+    await control(page,'page-tab-'+name).click();
+    assert.deepEqual(await selection(page),before);
+    await capture(page,theme+'-'+name,{panel:control(page,'page-panel')});
+  }
+  await escapeMenu(page,'page-toggle','page-panel');
+  const zoom = await openMenu(page,'zoom-level','zoom-preset-panel',theme,'zoom');
+  assert.equal(await zoom.getByRole('button',{name:'100%'}).getAttribute('aria-pressed'),'true');
+  await escapeMenu(page,'zoom-level','zoom-preset-panel');
+  const pen = page.locator('#ink-options [data-brush="round-handdrawn"]');
+  await pen.click();
+  await pen.click();
+  const brush = control(page,'brush-settings-panel');
+  await brush.waitFor();
+  const widthSamples = brush.getByRole('group',{name:'笔宽',exact:true}).locator('button:visible svg');
+  assert.deepEqual(await widthSamples.evaluateAll(icons=>icons.map(icon=>[
+    icon.getBoundingClientRect().width,icon.getBoundingClientRect().height,
+    icon.firstElementChild.getAttribute('d'),Number(icon.getAttribute('stroke-width')),
+  ])),[1.35,2.2,3.2,4.6,6].map(weight=>[36,22,'M5 15C13 15 16 7 23 9S32 13 37 7',weight]));
+  assert.deepEqual((await dimensions(top.locator('[data-tool="tool:0"]'))).icon,[19,19]);
+  assert.deepEqual((await dimensions(pen)).icon,[24,24]);
+  measures[theme+'-main-pen'] = await dimensions(top.locator('[data-tool="tool:0"]'));
+  measures[theme+'-tray-pen'] = await dimensions(pen);
+  await capture(page,theme+'-brush',{tray:control(page,'brush-tools'),options:brush});
+  await page.keyboard.press('Escape');
+  await openMenu(page,'brush-settings-toggle','brush-settings-panel',theme,'ink');
+  const shared = control(page,'shared-custom-color'), before = await selection(page);
+  const beforeBrush = await page.evaluate(() => sdk.readBrushConfig());
+  await shared.click();
+  await brush.getByRole('slider',{name:'饱和度与明度'}).press('End');
+  await capture(page,theme+'-custom-ink',{panel:brush});
+  await page.keyboard.press('Escape');
+  assert.equal(await focusId(page),'shared-custom-color');
+  assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig()),beforeBrush);
+  await shared.click();
+  await brush.getByRole('slider',{name:'饱和度与明度'}).press('End');
+  await brush.getByRole('slider',{name:'色相'}).fill('212');
+  await brush.getByRole('button',{name:'采用自定义颜色'}).click();
+  await page.waitForFunction(before => sdk.readBrushConfig().color.some((value,index) => value !== before[index]),beforeBrush.color);
+  assert.deepEqual(await selection(page),before);
+  await escapeMenu(page,'brush-settings-toggle','brush-settings-panel');
+  const eraser = control(page,'brush-eraser');
+  await eraser.press('ArrowDown');
+  await capture(page,theme+'-eraser',{menu:control(page,'tool-options-row')});
+  await escapeMenu(page,'brush-eraser','tool-options-row');
+  await page.close();
+}
+
+async function conditionalTools() {
+  const page = await open({width:1536,height:960},'dark');
+  const toolbar = control(page,'shape-toolbar');
+  const shapeMenu = control(page,'shape-options');
+  const chooseShape = async label => {
+    await control(page,'shape-tool').click();
+    await shapeMenu.getByRole('button',{name:label,exact:true}).click();
+  };
+  const expectButtons = async expected => {
+    await toolbar.waitFor();
+    assert.deepEqual(await label(toolbarControls(page)),expected);
+  };
+  const first = [440,310], last = [640,435];
+  await chooseShape('矩形');
+  await draw(page,first,last);
+  await expectButtons(['变换图形','填充','描边','外观','更多对象操作']);
+  await capture(page,'dark-empty-shape',{bar:control(page,'shape-toolbar-buttons')});
+  const beforeLock = await selection(page);
+  await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark');
+  await control(page,'object-lock').click();
+  await expectButtons(['解锁']);
+  assert.deepEqual((await selection(page)).selected,beforeLock.selected);
+  await assert.rejects(page.evaluate(() => sdk.appearance.patch({opacity:.2})),/REJECTED|BUSY/);
+  await capture(page,'dark-locked',{bar:control(page,'shape-toolbar-buttons')});
+  await control(page,'shape-unlock').click();
+  await control(page,'shape-fill-toggle').waitFor();
+  await page.mouse.move(530,360);
+  await page.mouse.down();
+  await page.mouse.move(548,368,{steps:3});
+  await toolbar.waitFor({state:'hidden'});
+  await page.mouse.up();
+  await toolbar.waitFor();
+
+  await chooseShape('三角形');
+  await draw(page,[780,330],[960,475]);
+  await page.waitForFunction(() => sdk.readState().objects === 2 && !sdk.readState().creationMode &&
+    !sdk.readState().pending?.intents.length);
+  await page.evaluate(() => sdk.setSelectionMode('rectangle'));
+  await draw(page,[380,255],[1010,510]);
+  await page.waitForFunction(() => sdk.readSelection().count === 2);
+  const multi = await openMenu(page,'shape-fill-toggle','shape-fill-panel','dark','multi');
+  await multi.getByRole('button',{name:'绿',exact:true}).click();
+  await page.waitForFunction(() => sdk.appearance.read().objects.every(o => o.values.fill[1] > .6));
+  await escapeMenu(page,'shape-fill-toggle','shape-fill-panel');
+  const beforePermission = await selection(page);
+  const appearanceBefore = await page.evaluate(() => sdk.appearance.read());
+  await page.evaluate(() => sdk.multi.setPermission('contextUnavailable'));
+  await assert.rejects(page.evaluate(observation => sdk.appearance.patch({opacity:.3},observation),appearanceBefore),
+    /STALE_APPEARANCE|REJECTED|BUSY/);
+  await assert.rejects(page.evaluate(() => sdk.duplicateSelection()), /BUSY|REJECTED/);
+  await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark','permission');
+  assert.equal(await control(page,'shape-fill-toggle').isDisabled(),true);
+  assert.equal(await control(page,'object-duplicate').isDisabled(),true);
+  assert.deepEqual(await selection(page),beforePermission);
+  await escapeMenu(page,'shape-actions-toggle','shape-actions-panel');
+  await page.evaluate(() => sdk.multi.setPermission('localSingleUser'));
+  await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark');
+  await control(page,'shape-actions-panel').getByRole('button',{name:'组合',exact:true}).click();
+  await page.waitForFunction(() => sdk.readSelection().kind === 9);
+  await expectButtons(['更多对象操作']);
+  const group = await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark','group');
+  assert.equal(await group.getByRole('button',{name:'取消组合',exact:true}).isEnabled(),true);
+  await escapeMenu(page,'shape-actions-toggle','shape-actions-panel');
+
+  await chooseShape('连线');
+  await draw(page,[840,610],[1040,760]);
+  await page.waitForFunction(() => sdk.readSelection().kind === 7);
+  assert.equal(await control(page,'shape-fill-toggle').isVisible(),false);
+  const route = await openMenu(page,'shape-routing-toggle','shape-routing-panel','dark','connector');
+  assert.equal(await route.getByRole('group',{name:'起点',exact:true}).isVisible(),true);
+  assert.equal(await route.getByRole('group',{name:'终点',exact:true}).isVisible(),true);
+  await escapeMenu(page,'shape-routing-toggle','shape-routing-panel');
+
+  await control(page,'sticky-tool').click();
+  await page.mouse.click(260,580);
+  await page.waitForFunction(() => sdk.readSelection().kind === 8 && sdk.text.read().phase !== 0 &&
+    document.activeElement.matches('#canvas textarea'));
+  await page.keyboard.insertText('便签');
+  await page.waitForFunction(() => String.fromCharCode(...sdk.text.read().projection) === '便签');
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => sdk.text.read().phase === 0 && sdk.appearance.read().writable);
+  await control(page,'shape-edit-text').waitFor();
+  await capture(page,'dark-sticky',{bar:control(page,'shape-toolbar-buttons')});
+  await control(page,'shape-edit-text').click();
+  await page.waitForFunction(() => sdk.text.read().phase !== 0 && sdk.text.read().selection[1] === 2);
+  await control(page,'shape-alignment-toggle').waitFor();
+  await capture(page,'dark-sticky-edit',{bar:control(page,'shape-toolbar-buttons')});
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => sdk.text.read().phase === 0);
+  await page.locator('#drawing-tools [data-tool="tool:4"]').click();
+  await page.mouse.click(1110,400);
+  await page.waitForFunction(() => sdk.text.read().phase !== 0 && document.activeElement.matches('#canvas textarea'));
+  await page.keyboard.insertText('独立文字');
+  await page.waitForFunction(() => String.fromCharCode(...sdk.text.read().projection) === '独立文字');
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => sdk.readSelection().kind === 4 && sdk.text.read().phase === 0 &&
+    !sdk.readState().pending?.intents.length);
+  await control(page,'shape-edit-text').waitFor();
+  await expectButtons(['编辑文字','更多对象操作']);
+  await capture(page,'dark-text',{bar:control(page,'shape-toolbar-buttons')});
+  await control(page,'shape-edit-text').click();
+  await page.waitForFunction(() => sdk.text.read().selection[1] === 4);
+  await expectButtons(['文字颜色','文字','文字对齐']);
+  const beforeTheme = await selection(page);
+  const textBeforeTheme = await page.evaluate(() => sdk.text.read());
+  for (const theme of ['light','dark']) {
+    await control(page,'appearance-toggle').click();
+    await page.waitForFunction(theme => document.documentElement.dataset.appearance === theme,theme);
+    assert.deepEqual(await page.evaluate(() => sdk.text.read()),textBeforeTheme,
+      'switching UI theme preserves an active text session');
+    assert.deepEqual(await selection(page),beforeTheme);
+  }
+  await capture(page,'dark-text-edit',{bar:control(page,'shape-toolbar-buttons')});
+  const typography = await openMenu(page,'shape-text-toggle','shape-text-panel','dark','text-edit-type');
+  await typography.getByRole('button',{name:'粗体',exact:true}).click();
+  await page.waitForFunction(() => sdk.text.read().phase !== 0 && sdk.text.read().format.bold);
+  const color = await openMenu(page,'shape-textColor-toggle','shape-textColor-panel','dark');
+  await color.getByRole('button',{name:'红',exact:true}).click();
+  await page.waitForFunction(() => sdk.text.read().format.color[0] > .8 && sdk.text.read().format.color[1] < .25);
+  const align = await openMenu(page,'shape-alignment-toggle','shape-alignment-panel','dark');
+  await align.getByRole('button',{name:'右对齐',exact:true}).click();
+  await page.waitForFunction(() => sdk.text.read().format.alignment === 3);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+Enter');
+  await control(page,'shape-edit-text').waitFor();
+  await control(page,'shape-edit-text').click();
+  await page.waitForFunction(() => sdk.text.read().phase !== 0 && sdk.text.read().format.bold &&
+    sdk.text.read().format.alignment === 3 && sdk.text.read().format.color[0] > .8);
+  await page.keyboard.press('Control+Enter');
+  await control(page,'shape-actions-toggle').waitFor();
+  await page.evaluate(() => sdk.panBy(125,0));
+  await openMenu(page,'page-toggle','page-panel','dark');
+  await toolbarClearOf(page,'page-panel');
+  const actions = await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark');
+  await page.waitForFunction(() => document.getElementById('shape-actions-panel').getBoundingClientRect().right <
+    document.getElementById('page-panel').getBoundingClientRect().left);
+  await capture(page,'dark-drawer-avoidance',{menu:actions});
+  await escapeMenu(page,'shape-actions-toggle','shape-actions-panel');
+  await escapeMenu(page,'page-toggle','page-panel');
+  await openMenu(page,'parameters-toggle','properties','dark');
+  await toolbarClearOf(page,'properties');
+  await escapeMenu(page,'parameters-toggle','properties');
+  const inkCount = (await selection(page)).objects + 1;
+  await page.locator('#drawing-tools [data-tool="tool:0"]').click();
+  await draw(page,[535,630],[690,670]);
+  await page.waitForFunction(count => sdk.readState().objects === count && !sdk.readState().pending?.intents.length,inkCount);
+  await page.locator('#drawing-tools [data-tool="tool:1"]').click();
+  await control(page,'selection-parameters').getByRole('button',{name:'点选',exact:true}).click();
+  await page.mouse.click(610,650);
+  await page.waitForFunction(() => [5,6].includes(sdk.readSelection().kind));
+  const ink = await openMenu(page,'shape-more-toggle','properties','dark');
+  assert.equal(await ink.getByRole('spinbutton',{name:'位置 X',exact:true}).isVisible(),true);
+  await capture(page,'dark-selected-ink',{bar:control(page,'shape-toolbar-buttons'),panel:ink});
+  await escapeMenu(page,'shape-more-toggle','properties');
+  await page.close();
+}
+
+try {
+  if (output) await fs.mkdir(output,{recursive:true});
+  await desktop('dark');
+  await desktop('light');
+  await conditionalTools();
+  const narrow = await open({width:390,height:844},'light',true);
+  assert((await dimensions(control(narrow,'drawing-tools').locator('button:visible').first())).height >= 44);
+  await capture(narrow,'narrow-touch');
+  await narrow.close();
+  const tablet = await open({width:1366,height:900},'light',true);
+  const touchTargets = async areas => {
+    for (const area of areas) {
+      for (const button of await control(tablet,area).locator('button:visible').all()) {
+        const {width,height} = await dimensions(button);
+        assert(width >= 44 && height >= 44,`${(await label(button))[0]} in ${area} has ${width}×${height} touch target`);
+      }
+    }
+  };
+  await touchTargets(['drawing-tools','brush-tools']);
+  await openMenu(tablet,'shape-tool','tool-options-row','light');
+  await touchTargets(['shape-options']);
+  await escapeMenu(tablet,'shape-tool','tool-options-row');
+  await openMenu(tablet,'brush-settings-toggle','brush-settings-panel','light');
+  await touchTargets(['shared-colors']);
+  await control(tablet,'shared-custom-color').click();
+  await touchTargets(['brush-settings-panel']);
+  await tablet.keyboard.press('Escape');
+  await escapeMenu(tablet,'brush-settings-toggle','brush-settings-panel');
+  await capture(tablet,'landscape-touch',{bar:control(tablet,'drawing-tools')});
+  await tablet.close();
+  assert.deepEqual(errors,[]);
+  if (output) await fs.writeFile(path.join(output,'measurements.json'),JSON.stringify({screenshots,measures},null,2));
+  console.log('Chrome verified both editor themes, menu focus, explicit actions, undo/redo and the narrow touch layout.');
+} finally {
+  await browser.close();
+}
