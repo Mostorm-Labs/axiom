@@ -132,7 +132,7 @@ int main(){
 
     call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",6}});
     require(call({{"command","readInkBrush"}}).at("value").at("size")==10,"existing fountain pen revision changed");
-    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",7}});
+    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",8}});
     auto fountain=call({{"command","readInkBrush"}}).at("value");
     require(fountain.at("family")==1&&fountain.at("size")==8&&fountain.at("color")==sdk::Json::array({0,0,0,1}),
             "fountain pen defaults");
@@ -151,7 +151,7 @@ int main(){
         const auto& stroke=std::get<semantic::CompactStrokeContent>(
             std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke;
         require(stroke.config.size==12&&stroke.config.color==std::array<double,4>{0,0,0,1}&&
-                stroke.config.signalVersion==4&&stroke.knots.size()>4,
+                stroke.config.signalVersion==5&&stroke.knots.size()>4,
                 "fountain pen changed preset during width edit");
         return stroke.knots[stroke.knots.size()/2].pressure;
     };

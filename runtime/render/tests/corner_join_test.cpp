@@ -100,6 +100,105 @@ std::vector<std::uint8_t> coverage(const foundation::InkBrushConfig& c,const ink
  render::internal::drawCompactContourCoverageToSkCanvas(*surface->getCanvas(),c,contour);std::vector<std::uint8_t> pixels(420*240*4);
  need(surface->readPixels(surface->imageInfo(),pixels.data(),420*4,0,0),"coverage read");return pixels;
 }
+void checkFountainCrestChunks(const foundation::InkBrushConfig& config,
+                              std::span<const foundation::InkKnot> knots) {
+ const auto expected = ink::compileCompactContour(config,knots);
+ const auto total = ink::compactLength(knots);
+ ink::CompactContourCompiler compiler(config);
+ ink::CompactContour joined;
+ std::optional<ink::ContourPatch> previous;
+ for (std::size_t i = 0; i < knots.size(); ++i) {
+  const auto block = knots.subspan(i,1);
+  auto checkpoint = compiler;
+  ink::CompactContour chunk, replay;
+  compiler.append(block,total,chunk);
+  checkpoint.append(block,total,replay);
+  if (i+1==knots.size()) {
+   compiler.finish(total,chunk);
+   checkpoint.finish(total,replay);
+  }
+  need(chunk.patches==replay.patches&&chunk.caps.size()==replay.caps.size(),"fountain crest checkpoint differs");
+  if (!chunk.patches.empty()) {
+   need(!previous||chunk.patches.front()==*previous,"fountain crest lost the carried patch");
+   joined.patches.insert(joined.patches.end(),chunk.patches.begin()+(previous?1:0),chunk.patches.end());
+   previous = chunk.patches.back();
+  }
+  joined.caps.insert(joined.caps.end(),chunk.caps.begin(),chunk.caps.end());
+ }
+ need(joined.patches==expected.patches&&joined.caps.size()==expected.caps.size(),"fountain crest varies with input chunks");
+ need(joined.patches.size()<=ink::CompactContourCompiler::maxPatches(knots.size(),true),"fountain crest exceeds the contour budget");
+}
+void fountainCrest() {
+ const auto preset = ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",8);
+ need(bool(preset),"fountain crest preset missing");
+ auto c = *preset.package.compactConfig;
+ c.size = 30;
+ // Captured effective pressure and fitted positions around a fast up-to-down turn.
+ const std::vector<foundation::InkKnot> captured{
+   {89,265,10499},{110,205,10459},{125,160.667,10419},{140,116.333,10419},
+   {151.455,84.974,39195},{151.165,88.185,46441},{151.455,91.445,52928},
+   {150.678,98.405,56007},{150.730,111.708,56229},{151.545,126.273,56205},
+   {153.317,140.778,55917},{158.161,162.973,55529},
+ };
+ const std::vector<foundation::InkKnot> dense{
+   {102.118,227.497,10499},{109.933,204.977,10459},{115.613,188.371,10424},
+   {121.249,171.750,10419},{126.875,155.125,10419},{132.500,138.500,10419},
+   {138.125,121.875,10419},{143.719,105.358,10419},{148.674,91.054,12992},
+   {151.455,84.974,39195},{151.322,86.176,41901},{151.189,87.378,44613},
+   {151.201,88.593,47355},{151.310,89.815,50095},{151.419,91.038,52020},
+   {151.350,92.876,55318},{151.014,95.640,55959},{150.678,98.405,56007},
+   {150.725,103.200,56090},{150.782,108.078,56173},{150.705,113.523,56256},
+ };
+ for (const auto* trace : {&captured,&dense}) for (bool mirror : {false,true}) {
+  auto knots = *trace;
+  if (mirror) for (auto& k : knots) k.x = 400 - k.x;
+  const auto contour = ink::compileCompactContour(c,knots);
+  const auto ribbons = paths(contour);
+  const auto outerEdge = [&](double y) {
+   for (int x = 3600; x >= 2900; --x) {
+    const double worldX = x / 20.;
+    if (body(ribbons,contour,mirror ? 400 - worldX : worldX,y)) return worldX;
+   }
+   throw std::runtime_error("fountain downstroke missing beside crest");
+  };
+  if (trace==&captured) {
+   const auto above = outerEdge(84), middle = outerEdge(86), below = outerEdge(88);
+   // A flat shoulder followed by a second outward jump is the exit notch.
+   need(below - middle <= middle - above + .75,"fountain crest has a notch where the downstroke begins");
+  }
+  // Through the crest, a scanline follows one continuous nib footprint.
+  // A re-entrant gap above the upstroke is visible as a hook in dense input.
+  for (int y = 1450; y <= 1800; y += 5) {
+   bool seenInk = false, seenGap = false;
+   for (int x = 2480; x <= 3560; x += 3) {
+    const double worldX = x / 20.;
+    if (body(ribbons,contour,mirror ? 400 - worldX : worldX,y / 20.)) {
+     need(!seenGap,"fountain crest has a hook where the upstroke meets the turn");
+     seenInk = true;
+    } else {
+     seenGap = seenInk;
+    }
+   }
+  }
+  need(connectedComponents(c,contour)==1,"fountain crest disconnects the two legs");
+  need(contour.caps.size()==2,"fountain crest creates a separate cap");
+  checkFountainCrestChunks(c,knots);
+ }
+ // The live tip may stop before an ordinary anchor passes smoothing. The
+ // forced final anchor must still finish the pending turn.
+ const auto shortTurn = std::span(captured).first(6);
+ const auto shortContour = ink::compileCompactContour(c,shortTurn);
+ need(connectedComponents(c,shortContour)==1,"fountain crest breaks if the stroke ends while pending");
+ checkFountainCrestChunks(c,shortTurn);
+ const foundation::InkKnot repeatedTurns[]{
+   {70,150,10000},{90,30,39000},{94,62,53000},
+   {96,28,39000},{98,60,53000},{100,32,39000},{106,150,56000},
+ };
+ checkFountainCrestChunks(c,repeatedTurns);
+ c.startTaper = 12;
+ c.endTaper = 28;
+ checkFountainCrestChunks(c,repeatedTurns);
+}
 void streamed(){
  using namespace render::internal;
  for(auto family:{foundation::InkFamily::kRound,foundation::InkFamily::kMarker})for(bool taper:{false,true})for(unsigned lead:{28U,29U,30U,252U,253U,254U}){
@@ -258,4 +357,4 @@ void webOracle(const std::filesystem::path& snapshot,const std::filesystem::path
 }
 
 }
-int main(int argc,char**argv){try{if(argc==4&&std::string(argv[1])=="--web-oracle"){webOracle(argv[2],argv[3]);return 0;}independent(argc>1?argv[1]:"");variants();streamed();prepared();preview();exact();return 0;}catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}}
+int main(int argc,char**argv){try{if(argc==4&&std::string(argv[1])=="--web-oracle"){webOracle(argv[2],argv[3]);return 0;}if(argc==2&&std::string(argv[1])=="--fountain-crest"){fountainCrest();return 0;}independent(argc>1?argv[1]:"");variants();streamed();prepared();preview();exact();return 0;}catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}}
