@@ -289,6 +289,187 @@ async function desktop(theme) {
   await page.close();
 }
 
+async function narrowEditor() {
+  const page = await open({width:390,height:622},'light',true);
+  const view = id => control(page,id);
+  const press = id => view(id).tap();
+  const sheet = view('narrow-sheet');
+  const brush = view('brush-settings-panel');
+  const touchTargets = async areas => {
+    for (const area of areas) {
+      for (const control of await view(area).locator('button:visible').all()) {
+        const {width,height} = await dimensions(control);
+        assert(width >= 44 && height >= 44,`${(await label(control))[0]} has a ${width}×${height} touch target`);
+      }
+    }
+  };
+  const checkViewport = async (width,height) => {
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(([width,height]) => {
+      const {surface} = sdk.readState();
+      return surface.available && surface.width === width && surface.height === height;
+    },[width,height]);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width);
+    assert.equal(await view('drawing-tools').isVisible(),false);
+    assert.equal(await view('navigation-tools').isVisible(),false);
+    assert.deepEqual(await view('narrow-primary').locator('button:visible').evaluateAll(controls =>
+      controls.map(control => control.id)),['narrow-pen','narrow-more']);
+    await touchTargets(['identity','share-tools','narrow-primary']);
+    assert.deepEqual(await dimensions(view('narrow-primary')).then(({width,height})=>[width,height]),[105,54]);
+  };
+
+  await checkViewport(390,622);
+  await press('narrow-pen');
+  const widthChoices = brush.getByRole('group',{name:'笔宽',exact:true});
+  assert.equal(await widthChoices.getByRole('button').count(),5);
+  await touchTargets(['brush-settings-panel']);
+  const strip = view('ink-options');
+  assert.equal(await strip.locator('button').count(),9);
+  assert(await strip.evaluate(node=>node.scrollWidth > node.clientWidth));
+  assert.equal(await strip.evaluate(node => getComputedStyle(node).scrollbarWidth),'none');
+  const inkPosition = await dimensions(view('brush-settings-toggle'));
+  await capture(page,'narrow-390-width',{picker:brush});
+  await widthChoices.getByRole('button',{name:'12',exact:true}).tap();
+  await page.waitForFunction(() => sdk.readBrushConfig().size === 12);
+  await strip.getByRole('button',{name:'Marker',exact:true}).tap();
+  await widthChoices.getByRole('button',{name:'18',exact:true}).tap();
+  await page.waitForFunction(() => sdk.readBrushConfig().size === 18);
+  await press('brush-settings-toggle');
+  const palette = view('shared-colors');
+  assert.equal(await palette.getByRole('button').count(),11);
+  await capture(page,'narrow-390-ink',{picker:brush});
+  await palette.getByRole('button',{name:'绿',exact:true}).tap();
+  await page.waitForFunction(() => Math.round(sdk.readBrushConfig().color[1]*255) === 132);
+  await press('shared-custom-color');
+  await view('brush-settings-panel').getByRole('button',{name:'取消自定义颜色',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await focusId(page),'shared-custom-color');
+  await strip.getByRole('button',{name:'Pen',exact:true}).tap();
+  await page.waitForFunction(() => sdk.readBrushConfig().size === 12);
+  assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig().color.slice(0,3).map(value=>Math.round(value*255))),[64,132,85]);
+  await strip.getByRole('button',{name:'Marker',exact:true}).tap();
+  await page.waitForFunction(() => sdk.readBrushConfig().size === 18);
+  assert.equal((await dimensions(view('brush-settings-toggle'))).x,inkPosition.x);
+
+  await press('narrow-brush-collapse');
+  assert.equal(await focusId(page),'narrow-pen');
+  assert.equal(await page.evaluate(() => sdk.readState().tool),0);
+  await draw(page,[70,220],[210,265]);
+  await page.waitForFunction(() => sdk.readState().objects === 1 && !sdk.readState().pending?.intents.length);
+  await press('narrow-pen');
+  await view('brush-eraser').tap();
+  const local = view('eraser-parameters').getByRole('button',{name:'局部擦除',exact:true});
+  const whole = view('eraser-parameters').getByRole('button',{name:'整个对象',exact:true});
+  await local.tap();
+  await page.waitForFunction(() => sdk.readState().eraserMode === 2 && sdk.readState().tool === 2);
+  assert.equal(await local.getAttribute('aria-pressed'),'true');
+  await whole.tap();
+  await page.waitForFunction(() => sdk.readState().eraserMode === 1 && sdk.readState().tool === 2);
+  assert.equal(await whole.getAttribute('aria-pressed'),'true');
+  assert.equal(await view('brush-settings-toggle').isDisabled(),true);
+  assert.equal((await dimensions(view('brush-settings-toggle'))).x,inkPosition.x);
+  await capture(page,'narrow-390-eraser',{picker:brush});
+  await press('narrow-brush-collapse');
+  await draw(page,[110,170],[160,295]);
+  await page.waitForFunction(() => sdk.readState().objects === 0 && !sdk.readState().pending?.intents.length);
+  await press('narrow-pen');
+  await press('narrow-brush-done');
+  await page.waitForFunction(() => sdk.readState().tool === 1);
+  assert.equal(await view('narrow-pen').getAttribute('aria-pressed'),'false');
+
+  await checkViewport(580,622);
+  await openMenu(page,'narrow-settings-toggle','narrow-sheet','light','narrow-580-settings');
+  assert.deepEqual(await view('narrow-settings').getByRole('button').allTextContents(),['外观','页面','视图与历史','控制台Debug']);
+  assert.equal(await view('narrow-settings').getByRole('button',{name:'控制台',exact:true}).locator('.debug-tag').isVisible(),true);
+  assert.deepEqual(await dimensions(sheet).then(({x,y,width})=>[x,y,width]),[271,63,300]);
+  await view('narrow-settings').getByRole('button',{name:'视图与历史',exact:true}).tap();
+  await press('undo');
+  await page.waitForFunction(() => sdk.readState().objects === 1);
+  await press('redo');
+  await page.waitForFunction(() => sdk.readState().objects === 0);
+  await press('anchor-zoom-out');
+  const zoomed = await selection(page);
+  assert(zoomed.camera.scale < 1);
+  await capture(page,'narrow-580-view',{panel:sheet});
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent),'视图与历史');
+  await view('narrow-settings').getByRole('button',{name:'外观',exact:true}).tap();
+  const appearance = view('narrow-appearance');
+  await appearance.getByRole('button',{name:'短圆角',exact:true}).tap();
+  assert.equal((await dimensions(view('narrow-primary'))).radius,10);
+  await appearance.getByRole('button',{name:'胶囊型',exact:true}).tap();
+  await appearance.getByRole('button',{name:'雾调莫兰迪',exact:true}).tap();
+  assert.deepEqual(await selection(page),zoomed,'appearance preferences preserve document and camera');
+  await capture(page,'narrow-580-appearance',{panel:sheet});
+  await press('narrow-back');
+  await view('narrow-settings').getByRole('button',{name:'页面',exact:true}).tap();
+  assert.equal(await view('page-list').locator('[aria-current=page]').count(),1);
+  await press('narrow-back');
+  await view('narrow-settings').getByRole('button',{name:'控制台',exact:true}).tap();
+  await view('debug-tab-diagnostics').tap();
+  await view('diagnostic-content').waitFor();
+  await press('narrow-close');
+  assert.equal(await focusId(page),'narrow-settings-toggle');
+
+  await checkViewport(320,622);
+  await view('narrow-more').press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent),'平移');
+  const tools = view('narrow-tools');
+  await tools.getByRole('button',{name:'图形',exact:true}).tap();
+  await view('shape-options').getByRole('button',{name:'矩形',exact:true}).tap();
+  await draw(page,[79,218],[240,322]);
+  await page.waitForFunction(() => sdk.readSelection().kind === 1 && !sdk.readState().pending?.intents.length);
+  await page.evaluate(async () => {
+    await sdk.text.edit(sdk.readSelection().primary);
+    await sdk.text.replace('重建笔迹');
+    await sdk.text.finish();
+  });
+  assert.equal(await view('shape-toolbar').isVisible(),false);
+  const selected = await selection(page);
+  await openMenu(page,'narrow-more','narrow-sheet','light','narrow-320-more');
+  const selectionRow = view('narrow-current-selection');
+  assert.equal(await selectionRow.getByText('当前选区',{exact:true}).count(),0,'the object entry needs no separate selection heading');
+  const selectionEntry = selectionRow.getByRole('button',{name:'编辑「重建笔迹」',exact:true});
+  await selectionEntry.tap();
+  const objectTools = view('narrow-selection');
+  await touchTargets(['narrow-sheet']);
+  await capture(page,'narrow-320-object',{panel:sheet});
+  assert.deepEqual(await selection(page),selected);
+  assert.equal(await view('shape-changeShape-toggle').isDisabled(),true);
+  await press('shape-fill-toggle');
+  await view('shape-fill-panel').getByRole('button',{name:'蓝',exact:true}).tap();
+  await page.waitForFunction(() => Math.round(sdk.appearance.read().values.fill[2]*255) === 194);
+  await page.keyboard.press('Escape');
+  assert.equal(await focusId(page),'shape-fill-toggle');
+  await press('shape-actions-toggle');
+  await press('object-lock');
+  assert.deepEqual(await label(objectTools.locator('button:visible')),['解锁']);
+  await press('shape-unlock');
+  await page.evaluate(() => sdk.multi.setPermission('contextUnavailable'));
+  await page.waitForFunction(() => !sdk.appearance.read().writable &&
+    document.getElementById('shape-fill-toggle').disabled);
+  await press('shape-actions-toggle');
+  assert.equal(await view('object-duplicate').isDisabled(),true);
+  await page.evaluate(() => sdk.multi.setPermission('localSingleUser'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.equal(await selectionEntry.evaluate(entry=>entry===document.activeElement),true);
+  await page.keyboard.press('Escape');
+  assert.equal(await focusId(page),'narrow-more');
+
+  const beforeResize = await selection(page);
+  for (const [width,height,wide] of [[839,925,false],[1366,900,true],[1100,1280,false],[1366,900,true]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(([width,wide]) => sdk.readState().surface.width === width &&
+      document.body.dataset.landscapeChrome === String(wide),[width,wide]);
+    assert.deepEqual(await selection(page),beforeResize);
+    assert.equal(await view('drawing-tools').isVisible(),wide);
+    assert.equal(await view('narrow-primary').isVisible(),!wide);
+    if (width === 839) await capture(page,'narrow-839-after-resize',{bar:view('narrow-primary')});
+  }
+  await page.close();
+}
+
 async function conditionalTools() {
   const page = await open({width:1536,height:960},'dark');
   const toolbar = control(page,'shape-toolbar');
@@ -446,15 +627,7 @@ async function conditionalTools() {
   await page.close();
 }
 
-try {
-  if (output) await fs.mkdir(output,{recursive:true});
-  await desktop('dark');
-  await desktop('light');
-  await conditionalTools();
-  const narrow = await open({width:390,height:844},'light',true);
-  assert((await dimensions(control(narrow,'drawing-tools').locator('button:visible').first())).height >= 44);
-  await capture(narrow,'narrow-touch');
-  await narrow.close();
+async function landscapeTouch() {
   const tablet = await open({width:1366,height:900},'light',true);
   const touchTargets = async areas => {
     for (const area of areas) {
@@ -476,9 +649,123 @@ try {
   await escapeMenu(tablet,'brush-settings-toggle','brush-settings-panel');
   await capture(tablet,'landscape-touch',{bar:control(tablet,'drawing-tools')});
   await tablet.close();
+}
+
+async function responsiveFooter(touch) {
+  const page = await open({width:1366,height:820},touch ? 'light' : 'dark',touch);
+  const touchInput = touch ? await page.context().newCDPSession(page) : null;
+  const view = id => control(page,id);
+  await view('shape-tool').click();
+  await view('shape-options').getByRole('button',{name:'矩形',exact:true}).click();
+  await draw(page,[440,280],[650,405]);
+  await page.waitForFunction(() => sdk.readState().selected.length === 1 && sdk.readState().canUndo);
+  const before = await selection(page);
+  const controls = ['fit','anchor-zoom-out','anchor-zoom-in','undo','redo'];
+  let lastWidth = Infinity;
+  for (const [width,folded] of [[1366,0],[1200,1],[1150,3],[1110,3],[1060,4],[1030,5]]) {
+    await page.setViewportSize({width,height:820});
+    await page.waitForFunction(width => sdk.readState().surface.width === width,width);
+    const navigation = view('navigation-tools');
+    const overflow = await navigation.evaluate(node => [node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight]);
+    assert.deepEqual(overflow,[0,0],`${width}px navigation fits without scrolling (${touch ? 'touch' : 'mouse'})`);
+    const tray = await dimensions(view('brush-tools'));
+    assert(Math.abs(tray.x + tray.width/2 - width/2) < 1,`${width}px pen tray stays centered`);
+    assert(tray.width < lastWidth,`${width}px pen tray makes room without shrinking the pen buttons`);
+    lastWidth = tray.width;
+    const left = await dimensions(navigation), right = await dimensions(view('page-navigation'));
+    assert(left.x + left.width < tray.x && tray.x + tray.width < right.x,'bottom controls do not overlap');
+    const strip = await view('ink-options').evaluate(node => ({
+      overflow: node.scrollWidth > node.clientWidth,
+      scrollbar: getComputedStyle(node).scrollbarWidth,
+      vertical: node.scrollHeight - node.clientHeight,
+    }));
+    assert.deepEqual(strip,{overflow:folded > 0,scrollbar:'none',vertical:0});
+    for (const [index,id] of controls.entries()) {
+      assert.equal(await view(id).isVisible(),index >= folded,`${id} visibility at ${width}px`);
+    }
+    assert.deepEqual(await selection(page),before,`resizing to ${width}px preserves the board`);
+  }
+
+  const strip = view('ink-options');
+  const ink = await dimensions(view('brush-settings-toggle'));
+  if (touchInput) {
+    const {x,y,width,height} = await dimensions(strip);
+    // Chrome's synthetic gestures also check the host window's content bounds.
+    const {windowId} = await touchInput.send('Browser.getWindowForTarget');
+    await touchInput.send('Browser.setWindowBounds',{windowId,bounds:{width:1366,height:920}});
+    await touchInput.send('Input.synthesizeScrollGesture',{
+      x:Math.round(x+width-22),y:Math.round(y+height/2),xDistance:-190,
+      speed:500,gestureSourceType:'touch',preventFling:true,
+    });
+  } else {
+    await strip.hover();
+    await page.mouse.wheel(0,300);
+  }
+  await page.waitForFunction(() => document.getElementById('ink-options').scrollLeft > 80);
+  assert.equal((await dimensions(view('brush-settings-toggle'))).x,ink.x,'shared ink stays fixed while the pen strip scrolls');
+  assert.equal((await dimensions(view('brush-eraser'))).width,44);
+  assert.deepEqual(await selection(page),before,'scrolling pens leaves the board alone');
+  await capture(page,`footer-${touch ? 'touch' : 'mouse'}-1030`,{tray:view('brush-tools'),nav:view('navigation-tools')});
+
+  const zoom = await openMenu(page,'zoom-level','zoom-preset-panel',touch ? 'light' : 'dark','footer-overflow');
+  assert.equal(await view('zoom-level').getAttribute('aria-expanded'),'true');
+  for (const id of controls) assert.equal(await zoom.locator('#'+id).isVisible(),true,`${id} is available in zoom`);
+  assert.equal(await view('redo').isDisabled(),true);
+  if (touch) {
+    for (const option of await zoom.locator('button:visible').all()) {
+      const {width,height} = await dimensions(option);
+      assert(width >= 44 && height >= 44,'the zoom menu preserves touch targets');
+    }
+  }
+  await view('anchor-zoom-out').click();
+  await page.waitForFunction(() => Math.abs(sdk.readState().camera.scale - .8) < .000001);
+  await view('anchor-zoom-in').click();
+  await page.waitForFunction(() => Math.abs(sdk.readState().camera.scale - 1) < .000001);
+  await view('fit').click();
+  await page.waitForFunction(() => sdk.readState().camera.scale !== 1);
+  assert.equal((await selection(page)).operation,before.operation,'view actions do not enter history');
+  await view('undo').click();
+  await page.waitForFunction(() => sdk.readState().objects === 0 && sdk.readState().canRedo);
+  assert.equal(await view('undo').isDisabled(),true);
+  await view('redo').click();
+  await page.waitForFunction(() => sdk.readState().objects === 1 && !sdk.readState().canRedo);
+  await escapeMenu(page,'zoom-level','zoom-preset-panel');
+
+  const after = await selection(page);
+  await page.setViewportSize({width:1023,height:820});
+  await page.waitForFunction(() => sdk.readState().surface.width === 1023 && document.body.dataset.landscapeChrome === 'false');
+  await view('narrow-primary').waitFor();
+  assert.equal(await view('navigation-tools').isVisible(),false);
+  assert.deepEqual(await selection(page),after);
+  await view('narrow-settings-toggle').click();
+  await view('narrow-settings').getByRole('button',{name:'视图与历史',exact:true}).click();
+  for (const id of controls) assert.equal(await view(id).isVisible(),true,`${id} restored in narrow navigation`);
+  const sheet = view('narrow-sheet');
+  assert.equal(await sheet.evaluate(node => getComputedStyle(node).scrollbarWidth),'none');
+  assert.equal(await sheet.evaluate(node => node.scrollWidth - node.clientWidth),0);
+  await page.close();
+}
+
+try {
+  if (output) await fs.mkdir(output,{recursive:true});
+  const narrowOnly = process.env.AXIOM_EDITOR_NARROW_ONLY;
+  const footerOnly = process.env.AXIOM_EDITOR_FOOTER_ONLY;
+  if (!narrowOnly) {
+    await responsiveFooter(false);
+    await responsiveFooter(true);
+  }
+  if (!footerOnly) await narrowEditor();
+  if (!narrowOnly && !footerOnly) {
+    await desktop('dark');
+    await desktop('light');
+    await conditionalTools();
+    await landscapeTouch();
+  }
   assert.deepEqual(errors,[]);
   if (output) await fs.writeFile(path.join(output,'measurements.json'),JSON.stringify({screenshots,measures},null,2));
-  console.log('Chrome verified both editor themes, menu focus, explicit actions, undo/redo and the narrow touch layout.');
+  if (!narrowOnly) console.log('Chrome verified footer reflow, scroll-free navigation, pen scrolling and zoom overflow commands for mouse and touch.');
+  if (!footerOnly) console.log('Chrome verified narrow layouts, brush and eraser controls, both settings and selection sheets, and resize continuity.');
+  if (!narrowOnly && !footerOnly) console.log('Chrome verified both editor themes, menu focus, explicit actions and undo/redo.');
 } finally {
   await browser.close();
 }

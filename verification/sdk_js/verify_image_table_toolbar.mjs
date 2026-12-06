@@ -139,8 +139,62 @@ try {
   assert.equal(locked.editable,false);
   await assert.rejects(page.evaluate(({objectId,generation}) => sdk.table.clearContent({objectId,generation}),locked),/TABLE_REJECTED/);
   assert.deepEqual(await page.evaluate(() => sdk.table.read()),locked);
+
+  await page.setViewportSize({width:390,height:622});
+  await wait(() => sdk.readState().surface.width === 390 && document.body.dataset.landscapeChrome === 'false');
+  const openNarrowTools = async name => {
+    await click('narrow-more');
+    await control('narrow-tools').getByRole('button',{name,exact:true}).click();
+  };
+  const openNarrowSelection = async () => {
+    await click('narrow-more');
+    await control('narrow-current-selection').getByRole('button').click();
+  };
+  await openNarrowTools('插入文件');
+  assert.equal(await control('pdf-import').isDisabled(),true);
+  const narrowImport = page.waitForEvent('filechooser');
+  await click('image-import');
+  await (await narrowImport).setFiles({name:'narrow.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});
+  await wait(() => sdk.readSelectedImage().available);
+  const narrowOriginal = await page.evaluate(() => sdk.readSelectedImage());
+  await openNarrowSelection();
+  await click('image-crop');
+  await control('narrow-crop').waitFor();
+  await control('crop-zoom').fill('160');
+  await wait(() => sdk.readCrop().scale === 1.6);
+  if (output) await page.screenshot({path:path.join(output,'dark-narrow-crop.png')});
+  await click('crop-cancel');
+  await wait(() => !sdk.readCrop().active);
+  assert.deepEqual(await page.evaluate(() => sdk.readSelectedImage()),narrowOriginal);
+
+  await openNarrowTools('其他工具');
+  await click('table-open');
+  await page.mouse.click(65,195);
+  await wait(() => sdk.table.read().editable && sdk.text.read().phase === 1);
+  await page.keyboard.insertText('窄屏表格');
+  await page.keyboard.press('Control+a');
+  await wait(() => sdk.text.read().selection[1] === 4);
+  // Opening the object sheet while typing keeps the editor and its draft alive.
+  const textBefore = await page.evaluate(() => sdk.text.read());
+  await openNarrowSelection();
+  assert.deepEqual(await page.evaluate(() => sdk.text.read()),textBefore);
+  await click('shape-text-toggle');
+  await control('shape-text-panel').getByRole('button',{name:'粗体',exact:true}).click();
+  await wait(() => sdk.text.read().phase === 1 && sdk.text.read().format.bold);
+  await click('narrow-close');
+  assert.equal(await page.locator('#canvas textarea').evaluate(input=>input===document.activeElement),true);
+  await page.keyboard.press('Control+Enter');
+  await wait(() => sdk.table.read().cells[0].text === '窄屏表格' && sdk.table.read().cells[0].format.bold);
+  await openNarrowSelection();
+  await click('table-add-row');
+  await wait(() => sdk.table.read().rows.length === 3);
+  await click('shape-fill-toggle');
+  await control('shape-fill-panel').getByRole('group',{name:'表格填充',exact:true})
+    .getByRole('button',{name:'白',exact:true}).click();
+  await wait(() => sdk.table.read().cells.every(cell => cell.fill.join(',') === '1,1,1,1'));
+  if (output) await page.screenshot({path:path.join(output,'dark-narrow-table-fill.png')});
   assert.deepEqual(errors,[]);
-  console.log('Chrome verified image replacement, crop preview/cancel/commit, original download, table actions and undo.');
+  console.log('Chrome verified desktop image replacement, crop, original download and table undo, plus narrow image import, crop and table editing.');
 } finally {
   await browser.close();
 }

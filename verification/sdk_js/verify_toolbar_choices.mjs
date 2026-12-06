@@ -107,10 +107,14 @@ try {
 
   await page.setViewportSize({width:390,height:800});
   await page.waitForFunction(() => document.body.dataset.landscapeChrome === 'false');
-  const imageIcon = await icon(insert);
-  await insert.click();
+  if (process.env.AXIOM_NARROW_BASELINE) await page.screenshot({path:process.env.AXIOM_NARROW_BASELINE});
+  assert.equal(await toolbar.isVisible(),false,'narrow editor must not show the legacy top strip');
+  const compact = page.locator('#narrow-primary');
+  assert.deepEqual(await compact.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>button.id)),
+    ['narrow-pen','narrow-more']);
+  await page.locator('#narrow-more').click();
+  await page.locator('#narrow-tools').getByRole('button',{name:'其他工具',exact:true}).click();
   await page.locator('#section-create').click();
-  await changed(insert, imageIcon, '分区');
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 7);
   if (screenshot) await page.screenshot({path:screenshot});
   assert.deepEqual(errors,[]);
