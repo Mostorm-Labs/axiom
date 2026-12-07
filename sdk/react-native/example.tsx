@@ -56,6 +56,7 @@ import {
   DEMO_COMPACT_WIDTH,
   DEMO_CONNECTOR_MARKERS,
   DEMO_CONNECTOR_ROUTES,
+  DEMO_DEBUG_TABS,
   DEMO_DRAWING_PRESETS,
   DEMO_LINE_STYLES,
   DEMO_DOCK_ITEMS,
@@ -65,6 +66,9 @@ import {
   DEMO_FOUNTAIN_BRUSH_WIDTHS,
   DEMO_HIGHLIGHTER_WIDTHS,
   DEMO_INSERT_ITEMS,
+  DEMO_LANDSCAPE_BRUSH_WIDTHS,
+  DEMO_LANDSCAPE_THEME,
+  DEMO_LANDSCAPE_TOOLS,
   DEMO_MINIMAP_SIZE,
   DEMO_PAGE_TABS,
   DEMO_PARAMETER_ICONS,
@@ -80,6 +84,8 @@ import {
   DEMO_SHAPES,
   DEMO_TEXT_ALIGNMENTS,
   DEMO_TEXT_FORMATS,
+  DEMO_ZOOM_PRESETS,
+  createDemoBrushTray,
   demoBoardTitle,
   describeDemoCacheLimits,
   demoLineStyle,
@@ -90,10 +96,15 @@ import {
   demoPanToPoint,
   demoQuickColor,
   demoQuickSelection,
+  demoZoomPreset,
   describeDemoImage,
   positionDemoShapeToolbar,
   resolveDemoBrushChoices,
   resolveDemoBrushControls,
+  resolveDemoDrawingPreset,
+  resolveDemoRoundModes,
+  demoBrushFieldBounds,
+  demoBrushFieldPatch,
   resolveDemoFontChoices,
   resolveDemoSelectionToolbar,
   type DemoAppearance,
@@ -101,6 +112,7 @@ import {
   type DemoBrushRange,
   type DemoChromeColors,
   type DemoChromeIcon,
+  type DemoDebugTab,
   type DemoDockItem,
   type DemoDrawingPreset,
   type DemoPageTab,
@@ -113,6 +125,7 @@ import {
 
 const isIOS = Platform.OS === 'ios';
 const isWindows = Platform.OS === 'windows';
+const isIPad = Platform.OS === 'ios' && Platform.isPad;
 const windowsUiScale = isWindows ? 1.2 : 1;
 // RNW lays out in device-independent units and applies the monitor DPI itself.
 const ui = (size: number) => Math.round(size * windowsUiScale);
@@ -137,17 +150,21 @@ type Selection = Awaited<ReturnType<NativeController['readSelection']>>;
 type Table = Extract<Awaited<ReturnType<NativeController['table']['read']>>, {available: true}>;
 type ConnectorStyle = Awaited<ReturnType<NativeController['readConnectorDefaults']>>;
 type ShapeMenu = DemoParameterSection;
-type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text' | 'properties'> | 'map' | 'navigator' | 'brush' | 'eraserTray';
+type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text' | 'properties'> |
+  'map' | 'navigator' | 'brush' | 'eraserTray' | 'more' | 'zoom' | 'inkWidth';
 type ExportFormat = NonNullable<ImageExportOptions['format']>;
 const dockTop = 12;
 const dockHeight = ui(56);
 const navigationHeight = ui(48);
 const brushDockHeight = ui(72);
 const footerHeight = ui(50);
+const landscapeDockHeight = ui(44);
+const landscapeBrushHeight = ui(54);
 const chromeGap = 8;
 
 type DemoThemeState = {mode: DemoAppearance; toggle: () => void};
 const DemoTheme = React.createContext<DemoThemeState | null>(null);
+const LandscapeChrome = React.createContext(false);
 
 function useDemoTheme(): DemoThemeState {
   const inherited = React.useContext(DemoTheme);
@@ -157,7 +174,8 @@ function useDemoTheme(): DemoThemeState {
 }
 
 function useDemoStyles() {
-  return demoStyles[React.useContext(DemoTheme)?.mode ?? 'light'];
+  const landscape = React.useContext(LandscapeChrome);
+  return (landscape ? landscapeStyles : demoStyles)[React.useContext(DemoTheme)?.mode ?? 'light'];
 }
 
 export interface DemoComment {
@@ -288,10 +306,13 @@ function parseColor(value: string, alpha: number): Color {
   ];
 }
 
-const ChromeIcon = React.memo(function ChromeIcon({icon, color, size = ui(19)}: {icon: DemoChromeIcon; color: string; size?: number}) {
+const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size = ui(19), tilted, lifted}: {
+  icon: DemoChromeIcon; color: string; accent?: string; size?: number; tilted?: boolean; lifted?: boolean;
+}) {
   const unit = size / 24;
   const stroke = Math.max(1,2 * unit);
-  return <View pointerEvents="none" style={{width:size,height:size}}>
+  return <View pointerEvents="none" style={{width:size,height:size,
+    transform: [{rotate:tilted ? '-32deg' : '0deg'}, {translateY:lifted ? -3 : 0}]}}>
     {DEMO_CHROME_ICONS[icon].map((path, pathIndex) => path.slice(1).map(([x, y], index) => {
       const [startX, startY] = path[index];
       const dx = x - startX, dy = y - startY;
@@ -299,7 +320,8 @@ const ChromeIcon = React.memo(function ChromeIcon({icon, color, size = ui(19)}: 
       return <View key={`${pathIndex}:${index}`} style={{
         position: 'absolute', width, height: stroke, borderRadius: stroke / 2,
         left: (x + startX) * unit / 2 - width / 2, top: (y + startY) * unit / 2 - stroke / 2,
-        backgroundColor: color, transform: [{rotate: `${Math.atan2(dy, dx)}rad`}],
+        backgroundColor: pathIndex === (icon === 'laser' ? 3 : 0) ? accent ?? color : color,
+        transform: [{rotate: `${Math.atan2(dy, dx)}rad`}],
       }} />;
     }))}
   </View>;
@@ -319,7 +341,7 @@ function BrushGlyph({brush}: {brush: DemoBrush['id']}) {
 }
 
 function DemoButton({label, accessibilityLabel = label, description, active, disabled, primary, truncate, icon, swatch,
-  variant, submenu, glyph, indicator, onPress}: {
+  variant, submenu, glyph, indicator, accent, tilted, debug, withLabel, onPress}: {
   label: string;
   accessibilityLabel?: string;
   description?: string;
@@ -333,13 +355,18 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   submenu?: boolean;
   glyph?: DemoBrush['id'];
   indicator?: string;
+  accent?: string;
+  tilted?: boolean;
+  debug?: boolean;
+  withLabel?: boolean;
   onPress?: () => void;
 }) {
   const styles = useDemoStyles();
-  const colors = DEMO_CHROME_THEME[React.useContext(DemoTheme)?.mode ?? 'light'];
+  const landscape = React.useContext(LandscapeChrome);
+  const colors = (landscape ? DEMO_LANDSCAPE_THEME : DEMO_CHROME_THEME)[React.useContext(DemoTheme)?.mode ?? 'light'];
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const highlighted = primary || active && variant === 'tool';
+  const highlighted = primary || !landscape && active && variant === 'tool';
   const iconColor = highlighted ? colors.inverse : disabled ? colors.disabled : active ? colors.tintInk : colors.icon;
   return (
     <Pressable
@@ -356,6 +383,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
       style={({pressed}) => [
         styles.button,
         icon && styles.iconButton,
+        (withLabel || debug && icon) && styles.iconLabelButton,
         variant === 'tool' && styles.toolButton,
         submenu && styles.toolMenuButton,
         variant === 'object' && styles.objectButton,
@@ -368,7 +396,9 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         focused && styles.buttonFocus,
         disabled && styles.disabled,
       ]}>
-      {icon ? <ChromeIcon icon={icon} color={iconColor} size={variant === 'tool' ? ui(21) : undefined} /> : glyph ? <BrushGlyph brush={glyph} /> : swatch ? (
+      {icon ? <ChromeIcon icon={icon} color={iconColor} accent={accent} tilted={tilted}
+        lifted={landscape && variant === 'brush' && active} size={variant === 'tool' ? ui(19) : undefined} />
+        : glyph ? <BrushGlyph brush={glyph} /> : swatch ? (
         <View style={[styles.quickSwatch, {backgroundColor:swatch === 'none' ? colors.surface : swatch}]}>
           {swatch === 'none' && <View style={styles.noPaintMark} />}
         </View>
@@ -376,6 +406,8 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         <Text numberOfLines={truncate ? 1 : undefined}
           style={[styles.text, active && styles.activeText, highlighted && styles.primaryText]}>{label}</Text>
       )}
+      {icon && withLabel && <Text style={styles.text}>{label}</Text>}
+      {debug && <Text accessibilityElementsHidden style={styles.debugTag}>Debug</Text>}
       {submenu && <ChromeIcon icon="chevron" color={iconColor} size={ui(10)} />}
       {indicator !== undefined && <View pointerEvents="none" style={[styles.paintIndicator,
         indicator === 'transparent' ? styles.noPaintIndicator : {backgroundColor:indicator}]} />}
@@ -457,20 +489,21 @@ function ColorField({label, description, value, onCommit}: {
   );
 }
 
-function QuickPalette({label, color, none, mixed, onChoose, onCustom}: {
+function QuickPalette({label, color, none, mixed, onChoose, onCustom, allowNone = true}: {
   label: string;
   color: Color;
   none: boolean;
   mixed?: boolean;
   onChoose: (color: QuickColor) => void;
   onCustom: (color: string) => void;
+  allowNone?: boolean;
 }) {
   const styles = useDemoStyles();
   const current = demoQuickColor(color,none,mixed);
   return <View style={styles.quickPalette}>
     <Text style={styles.text}>{label}</Text>
     <View style={styles.wrappingGroup}>
-      {DEMO_QUICK_COLORS.map(({id,label: name}) => <DemoButton key={id} label={name} accessibilityLabel={`${label} · ${name}`}
+      {DEMO_QUICK_COLORS.filter(({id}) => allowNone || id !== 'none').map(({id,label: name}) => <DemoButton key={id} label={name} accessibilityLabel={`${label} · ${name}`}
         swatch={id} active={current === id} onPress={() => onChoose(id)} />)}
     </View>
     <ColorField label="自定义颜色" value={color} onCommit={onCustom} />
@@ -479,13 +512,14 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom}: {
 
 const TRACK_WIDTH = ui(100);
 
-function RangeField({range, description, value, onCommit, disabled, inputMax, sliderOnly, unit = ''}: {
+function RangeField({range, description, value, onCommit, disabled, inputMax, onPreciseCommit, sliderOnly, unit = ''}: {
   range: readonly [string, number, number, number];
   description?: string;
   value: number;
   onCommit: (value: number) => void;
   disabled?: boolean;
   inputMax?: number;
+  onPreciseCommit?: (value: number) => void;
   sliderOnly?: boolean;
   unit?: string;
 }) {
@@ -539,7 +573,10 @@ function RangeField({range, description, value, onCommit, disabled, inputMax, sl
         disabled={disabled}
         onCommit={text => {
           const number = Number(text);
-          if (text && Number.isFinite(number)) commit(Math.max(min, Math.min(inputMax ?? max, number)));
+          if (text && Number.isFinite(number)) {
+            if (onPreciseCommit) onPreciseCommit(number);
+            else commit(Math.max(min, Math.min(inputMax ?? max, number)));
+          }
         }}
       />}
     </Field>
@@ -821,7 +858,7 @@ function ExportDialog({onClose, onExport}: {
   );
 }
 
-function SelectionToolbar({selection, camera, width, height, topInset, bottomInset, rightInset, menus, activeMenu, appearance,
+function SelectionToolbar({selection, camera, width, height, topInset, bottomInset, rightInset, menus, activeMenu, appearance, textColor,
   onOpen, children, quick, compact, onQuickLayout}: {
   selection: Selection;
   camera: RuntimeState['camera'];
@@ -833,6 +870,7 @@ function SelectionToolbar({selection, camera, width, height, topInset, bottomIns
   menus: readonly ShapeMenu[];
   activeMenu?: ShapeMenu;
   appearance?: AppearanceValues;
+  textColor?: Color;
   onOpen: (menu: ShapeMenu) => void;
   children?: ReactNode;
   quick?: ReactNode;
@@ -852,7 +890,9 @@ function SelectionToolbar({selection, camera, width, height, topInset, bottomIns
   const left = position ? Math.min(position.x, rightEdge - (size?.[0] ?? 0)) : 0;
   const roomAbove = position ? position.y - topInset - 6 : 0;
   const roomBelow = position && size ? height - bottomInset - position.y - size[1] - 6 : 0;
-  const above = roomAbove > roomBelow;
+  const landscape = React.useContext(LandscapeChrome);
+  const sameSide = position?.placement === 'above' ? roomAbove : roomBelow;
+  const above = landscape && sameSide >= ui(44) ? position?.placement === 'above' : roomAbove > roomBelow;
   const sidebarOverlap = !compact && rightInset > 0 && rightEdge > leftOfSidebar;
   const showsPosition = resolveDemoSelectionToolbar(selection) === 'ink' && selection.actions[selectionAction.transform]?.available;
   const paint = appearance && {
@@ -864,10 +904,14 @@ function SelectionToolbar({selection, camera, width, height, topInset, bottomIns
       {children}
       {menus.map(menu => {
         const positionButton = menu === 'more' && showsPosition;
-        return <DemoButton key={menu} label={positionButton ? '位置' : DEMO_PARAMETER_SECTIONS[menu]}
-          icon={positionButton ? 'position' : DEMO_PARAMETER_ICONS[menu]} variant="object"
-          indicator={menu === 'stroke' || menu === 'fill' ? paint?.[menu] : undefined}
-          active={activeMenu === menu} onPress={() => onOpen(menu)} />;
+        return <React.Fragment key={menu}>
+          {landscape && menu === 'actions' && (menus.length > 1 || children) ? <View style={styles.chromeDivider} /> : null}
+          <DemoButton label={positionButton ? '位置' : DEMO_PARAMETER_SECTIONS[menu]}
+            icon={positionButton ? 'position' : landscape && menu === 'text' ? 'textFormat' : DEMO_PARAMETER_ICONS[menu]}
+            variant="object" indicator={menu === 'stroke' || menu === 'fill' ? paint?.[menu]
+              : menu === 'textColor' && textColor ? textColor[3] ? hexColor(textColor) : 'transparent' : undefined}
+            active={activeMenu === menu} onPress={() => onOpen(menu)} />
+        </React.Fragment>;
       })}
     </>
   );
@@ -956,6 +1000,13 @@ type BoardStartup = {
 type DemoBoardSession = {controller: NativeController; name: string; startup: BoardStartup};
 
 type DemoCacheProfile = CacheProfileState['profile'];
+type DemoDiagnosticState = {controller: NativeController; cache: CacheProfileState; message?: string; inline: boolean};
+type RestoreDemoDiagnostic = (profile: DemoCacheProfile, board: DiagnosticBoard, message: string, inline?: boolean) => Promise<void>;
+const InlineDiagnostics = React.createContext<{
+  current?: DemoDiagnosticState;
+  open: (controller: NativeController) => Promise<void>;
+  restore: RestoreDemoDiagnostic;
+} | null>(null);
 
 function diagnosticsOptions(profile: DemoCacheProfile) {
   return profile === 'default' ? undefined : {cacheProfile: profile};
@@ -996,9 +1047,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
   const [current, setCurrent] = useState<DemoBoardSession>();
   const [staging, setStaging] = useState<DemoBoardSession>();
   const [error, setError] = useState('');
-  const [diagnostic, setDiagnostic] = useState<{
-    controller: NativeController; cache: CacheProfileState; message?: string;
-  }>();
+  const [diagnostic, setDiagnostic] = useState<DemoDiagnosticState>();
   const alive = useRef(false);
   const busy = useRef(false);
   const owned = useRef(new Set<NativeController>()).current;
@@ -1056,16 +1105,16 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
 
   const replace: ReplaceDemoBoard = (open, prepare) => stage(open, undefined, prepare, true);
   const diagnosticFiles = files ?? defaultFiles;
-  const showDiagnostics = async (controller: NativeController) => {
+  const showDiagnostics = async (controller: NativeController, inline = false) => {
     if (onOpenDiagnostics) return onOpenDiagnostics(controller, replace);
     try {
       const cache = await controller.diagnostics.readCacheProfile();
-      if (active.current?.controller === controller) setDiagnostic({controller, cache});
+      if (active.current?.controller === controller) setDiagnostic({controller, cache, inline});
     } catch (error) {
       setError(errorMessage(error));
     }
   };
-  const restoreDiagnostic = async (profile: DemoCacheProfile, board: DiagnosticBoard, message: string) => {
+  const restoreDiagnostic: RestoreDemoDiagnostic = async (profile, board, message, inline = false) => {
     await replace(async () => createNativeController({
       permission: 'localSingleUser', diagnostics: diagnosticsOptions(profile),
       ...await diagnosticRestoreOptions(board),
@@ -1077,7 +1126,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
       await restoreBoardView(controller, board.header);
     });
     const controller = active.current?.controller;
-    if (controller) setDiagnostic({controller, cache: await controller.diagnostics.readCacheProfile(), message});
+    if (controller) setDiagnostic({controller, cache: await controller.diagnostics.readCacheProfile(), message, inline});
   };
   const switchTo = async (next: DemoBoardSession) => {
     if (busy.current || !boards.includes(next)) throw new Error('画板暂不可切换');
@@ -1088,6 +1137,10 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
     setError('');
   };
   return <View style={styles.root}><DemoTheme.Provider value={chromeTheme}>
+    <InlineDiagnostics.Provider value={onOpenDiagnostics ? null : {
+      current: diagnostic?.inline ? diagnostic : undefined,
+      open: controller => showDiagnostics(controller,true), restore: restoreDiagnostic,
+    }}>
     {[...boards, ...(staging && !boards.includes(staging) ? [staging] : [])].map(entry => {
       const visible = entry === current;
       const surfaceEnabled = entry === staging || visible && !(isWindows && staging);
@@ -1107,15 +1160,16 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
       </View>;
     })}
     {!current && <Status text="正在创建会话…" error={error} />}
-    {diagnostic && <DiagnosticsDialog key={diagnostic.controller.sessionToken} {...diagnostic} files={diagnosticFiles}
+    </InlineDiagnostics.Provider>
+    {diagnostic && !diagnostic.inline && <DiagnosticsDialog key={diagnostic.controller.sessionToken} {...diagnostic} files={diagnosticFiles}
       restore={restoreDiagnostic} onClose={() => setDiagnostic(undefined)} />}
   </DemoTheme.Provider></View>;
 }
 
 function DiagnosticsDialog({controller, cache, message, files, restore, onClose}: {
   controller: NativeController; cache: CacheProfileState; message?: string; files: DemoFileHost;
-  restore: (profile: DemoCacheProfile, board: DiagnosticBoard, message: string) => Promise<void>;
-  onClose: () => void;
+  restore: RestoreDemoDiagnostic;
+  onClose?: () => void;
 }) {
   const styles = useDemoStyles();
   const [draft, setDraft] = useState(cache.profile);
@@ -1146,18 +1200,19 @@ function DiagnosticsDialog({controller, cache, message, files, restore, onClose}
     });
   };
   const profiles = ['default', ...cache.supportedProfiles] as const;
-  return <DemoDialog title="画板诊断" onClose={() => {if (!running.current) onClose();}}>
+  const content = <>
     <Text style={styles.text}>缓存档位</Text>
     <View style={styles.wrappingGroup}>
       {profiles.map(profile => <DemoButton key={profile} label={DEMO_CACHE_PROFILE_LABELS[profile]}
         active={draft === profile} disabled={busy} onPress={() => setDraft(profile)} />)}
     </View>
     <Text style={styles.text}>{describeDemoCacheLimits(cache.limits)}</Text>
+    {!onClose && <Text style={styles.hint}>实时缓存占用 · SDK 未提供</Text>}
     <Text style={styles.text}>应用档位会重开当前画板，撤销历史重新开始。</Text>
     <View style={styles.wrappingGroup}>
       <DemoButton label="应用并重开" disabled={busy || draft === cache.profile} onPress={() => {
         void run('正在用当前画板重开…', async () => {
-          await restore(draft, await readBoardBytes(await capture()), '已应用缓存档位，撤销历史重新开始。');
+          await restore(draft, await readBoardBytes(await capture()), '已应用缓存档位，撤销历史重新开始。', !onClose);
         });
       }} />
       {files.shareDiagnostic && <DemoButton label="导出诊断文件" disabled={busy} onPress={() => {
@@ -1174,14 +1229,15 @@ function DiagnosticsDialog({controller, cache, message, files, restore, onClose}
             return;
           }
           setStatus('正在校验诊断文件…');
-          await restore(draft, await readBoardBytes(bytes, files.diagnosticCompression), '画板已恢复，撤销历史重新开始。');
+          await restore(draft, await readBoardBytes(bytes, files.diagnosticCompression), '画板已恢复，撤销历史重新开始。', !onClose);
         });
       }} />}
     </View>
     {status ? <Text accessibilityLiveRegion="polite" style={styles.text}>{status}</Text> : null}
     {error ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text> : null}
-    <View style={styles.dialogActions}><DemoButton label="关闭" disabled={busy} onPress={onClose} /></View>
-  </DemoDialog>;
+    {onClose && <View style={styles.dialogActions}><DemoButton label="关闭" disabled={busy} onPress={onClose} /></View>}
+  </>;
+  return onClose ? <DemoDialog title="画板诊断" onClose={() => {if (!running.current) onClose();}}>{content}</DemoDialog> : content;
 }
 
 export default function App({files}: {files?: DemoFileHost} = {}) {
@@ -1197,28 +1253,34 @@ export default function App({files}: {files?: DemoFileHost} = {}) {
   </Root>;
 }
 
-function DrawingPresetDialog({create, initial, apply, onClose}: {
+function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
   create: boolean;
   initial: DemoDrawingPreset;
   apply: (preset: DemoDrawingPreset) => Promise<void>;
-  onClose: () => void;
+  onClose?: () => void;
+  fonts?: FontEntry[];
 }) {
   const styles = useDemoStyles();
   const [sketch, setSketch] = useState(initial !== 'standard');
   const [palette, setPalette] = useState<'warm' | 'blackWhite'>(initial === 'blackWhite' ? 'blackWhite' : 'warm');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const next = sketch ? palette : 'standard';
+  let preview: ReturnType<typeof resolveDemoDrawingPreset> | undefined;
+  if (fonts) {
+    try { preview = resolveDemoDrawingPreset(next,fonts); }
+    catch { /* The apply button reflects the currently loaded font catalog. */ }
+  }
   const confirm = () => {
     if (busy) return;
     setBusy(true);
     setError('');
-    void apply(sketch ? palette : 'standard').then(onClose, cause => {
+    void apply(next).then(() => { setBusy(false); onClose?.(); }, cause => {
       setBusy(false);
       setError(errorMessage(cause));
     });
   };
-  return <DemoDialog title={create ? DEMO_BOARD_CHROME.create : DEMO_BOARD_CHROME.defaults}
-    onClose={() => {if (!busy) onClose();}}>
+  const content = <>
     <Field label="绘图风格">
       <DemoButton label={DEMO_DRAWING_PRESETS.standard} active={!sketch} disabled={busy} onPress={() => setSketch(false)} />
       <DemoButton label={DEMO_DRAWING_PRESETS.sketch} active={sketch} disabled={busy} onPress={() => setSketch(true)} />
@@ -1227,9 +1289,18 @@ function DrawingPresetDialog({create, initial, apply, onClose}: {
       {(['warm', 'blackWhite'] as const).map(value => <DemoButton key={value} label={DEMO_DRAWING_PRESETS[value]}
         active={palette === value} disabled={busy} onPress={() => setPalette(value)} />)}
     </Field>}
+    {fonts && (preview ? <View style={styles.presetPreview}>
+      <Text style={styles.text}>图形填充 · {preview.shape.fill && hexColor(preview.shape.fill)}</Text>
+      <Text style={styles.text}>连线描边 · {preview.connector.stroke && hexColor(preview.connector.stroke)}</Text>
+      <Text style={styles.text}>文字字体 · {fonts.find(({id}) => id === preview.text.font)?.family}</Text>
+      <Text style={styles.hint}>用于之后新建的图形、连线和独立文字。</Text>
+    </View> : <Text style={styles.hint}>所需字体未加载</Text>)}
     {error && <Text accessibilityLiveRegion="polite" style={styles.hint}>{error}</Text>}
-    <DemoButton label={busy ? '正在准备…' : create ? '创建' : '应用'} primary disabled={busy} onPress={confirm} />
-  </DemoDialog>;
+    <DemoButton label={busy ? '正在准备…' : create ? '创建' : fonts ? '应用绘图风格' : '应用'} primary
+      disabled={busy || !!fonts && (!preview || next === initial)} onPress={confirm} />
+  </>;
+  return onClose ? <DemoDialog title={create ? DEMO_BOARD_CHROME.create : DEMO_BOARD_CHROME.defaults}
+    onClose={() => {if (!busy) onClose();}}>{content}</DemoDialog> : content;
 }
 
 type BoardChoice = {key: string; name: string; current: boolean; select: () => Promise<void>};
@@ -1249,10 +1320,18 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   switchBoards?: () => BoardChoice[];
 }) {
   const chromeTheme = useDemoTheme();
-  const styles = demoStyles[chromeTheme.mode];
+  const [rootSize, setRootSize] = useState({width:0,height:0});
+  const landscape = isWindows || isIPad && rootSize.width > rootSize.height && rootSize.width >= 820;
+  const styles = (landscape ? landscapeStyles : demoStyles)[chromeTheme.mode];
   const shareImage = files.shareImage;
-  const [compact, setCompact] = useState(true);
+  const compact = !landscape && rootSize.width < ui(DEMO_COMPACT_WIDTH);
+  const diagnosticsHost = React.useContext(InlineDiagnostics);
+  const inlineDiagnostic = diagnosticsHost?.current?.controller === controller ? diagnosticsHost.current : undefined;
+  const [debugTab, setDebugTab] = useState<DemoDebugTab>('parameters');
+  const [diagnosticsAvailable, setDiagnosticsAvailable] = useState(false);
+  const hasInlineDiagnostics = Boolean(diagnosticsHost);
   const [dockMenu, setDockMenu] = useState<DockMenu>();
+  const [mapPinned, setMapPinned] = useState(false);
   const [parametersOpen, setParametersOpen] = useState(false);
   const [parameterSection, setParameterSection] = useState<{name: ShapeMenu}>();
   const [quickHeight, setQuickHeight] = useState(0);
@@ -1274,7 +1353,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const canvasRef = useRef<React.ComponentRef<typeof AxiomCanvasView>>(null);
   const [importing, setImporting] = useState(false);
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
+  const [roundModes, setRoundModes] = useState<ReturnType<typeof resolveDemoRoundModes>>([]);
   const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
+  const currentBrushId = useRef<DemoBrush['id'] | undefined>(undefined);
   const [brush, setBrush] = useState<BrushConfig | null>(null);
   const [preferredShape, setPreferredShape] = useState<Shape>('rectangle');
   const [preferredInsert, setPreferredInsert] = useState<(typeof DEMO_INSERT_ITEMS)[number]['id']>();
@@ -1295,6 +1376,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [imageContext, setImageContext] = useState<{key: string; image: SelectedImage; crop?: ImageCrop}>();
   const [imageRefresh, setImageRefresh] = useState(0);
   const [creationAppearance] = useState(() => createDemoCreationAppearance(controller.appearance));
+  const [brushTray] = useState(() => createDemoBrushTray(controller));
   const actions = useRef(Promise.resolve());
   const imageImportInProgress = useRef(false);
 
@@ -1319,6 +1401,26 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const initialized = state !== undefined;
   useEffect(() => {
+    if (!landscape || !initialized || !hasInlineDiagnostics) return;
+    let active = true;
+    void controller.readBuildInfo().then(info => {
+      if (active) setDiagnosticsAvailable(Boolean(info.features.diagnosticCacheProfiles));
+    }, () => { if (active) setDiagnosticsAvailable(false); });
+    return () => {active = false;};
+  }, [controller, initialized, landscape, hasInlineDiagnostics]);
+  useEffect(() => {
+    setDockMenu(undefined);
+    setShapeMenu(undefined);
+    setDebugTab('parameters');
+    setMapPinned(false);
+  }, [landscape]);
+  useEffect(() => {
+    if (landscape && inlineDiagnostic?.message) {
+      setDebugTab('diagnostics');
+      setParametersOpen(true);
+    }
+  }, [inlineDiagnostic, landscape]);
+  useEffect(() => {
     if (!initialized) return;
     let mounted = true;
     void (async () => {
@@ -1333,9 +1435,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         }
         if (mounted) {
           setBrushes(choices);
+          setRoundModes(resolveDemoRoundModes(available, choices.find(({id}) => id === 'round')));
           setBrush(config);
-          setSelectedBrushId(current => choices.find(({id}) => id === current && DEMO_BRUSH_FAMILIES[id] === config?.family)?.id
-            ?? choices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family)?.id);
+          const current = currentBrushId.current;
+          const activeBrush = choices.find(({id}) => id === current && DEMO_BRUSH_FAMILIES[id] === config?.family)
+            ?? choices.find(({id}) => DEMO_BRUSH_FAMILIES[id] === config?.family);
+          currentBrushId.current = activeBrush?.id;
+          setSelectedBrushId(activeBrush?.id);
         }
       } catch (error) {
         if (mounted) setError(errorMessage(error));
@@ -1366,10 +1472,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const boardKey = state ? [state.documentId, state.target.runtimeEpoch, state.generation].join(':') : '';
   const overview = boardSummary?.key === boardKey ? boardSummary.value : undefined;
   const minimap = mapFrame?.key === boardKey ? mapFrame.image : undefined;
-  const wantsOverview = dockMenu === 'map' || (dockMenu === 'navigator' && pageTab === 'sections');
+  const mapOpen = landscape && !isWindows ? mapPinned && dockMenu !== 'zoom' : dockMenu === 'map';
+  const wantsOverview = mapOpen || (dockMenu === 'navigator' && pageTab === 'sections');
   const presentedGeneration = state?.lastCommit.presentedGeneration;
   const generation = state?.generation;
-  const mapOpen = dockMenu === 'map';
   const editingGesture = Boolean(activeContacts || state?.pending?.intents.length);
   useEffect(() => {
     if (!wantsOverview || !ready || !generation || editingGesture || overview) return;
@@ -1415,7 +1521,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const imageKey = selection?.kind === 2 && selection.count === 1 && state
     ? `${state.primary}:${state.selectionRevision}:${state.generation}:${state.target.attachmentEpoch}`
     : undefined;
-  const floatingKind = selection ? resolveDemoSelectionToolbar(selection) : null;
+  const selectedKind = selection ? resolveDemoSelectionToolbar(selection) : null;
+  const floatingKind = selectedKind ?? (landscape && selection?.count && selection.bounds ? 'selection' : null);
   const can = (action: keyof typeof selectionAction) => selection?.actions[selectionAction[action]]?.available === true;
   const hasShapeText = floatingKind === 'shape' && inspected?.text.hasText &&
     inspected.text.formatObject === selection?.primary;
@@ -1546,20 +1653,39 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (fromInsert) setPreferredInsert(DEMO_INSERT_ITEMS.find(item => item.id === name)?.id);
   });
   const selectBrush = (preset: DemoBrush) => run(async () => {
-    await controller.selectBrush(preset.profileId, preset.revision);
+    if (landscape) await brushTray.select(preset, currentBrushId.current);
+    else await controller.selectBrush(preset.profileId, preset.revision);
+    currentBrushId.current = preset.id;
+    setSelectedBrushId(preset.id);
     await controller.selectTool('ink');
     setBrush(await controller.readBrushConfig());
-    setSelectedBrushId(preset.id);
   });
-  const changeBrush = (patch: (config: BrushConfig) => Partial<InkBrushConfig>) => run(async () => {
-    const config = await controller.readBrushConfig();
-    if (!config) return;
-    await controller.setBrushConfig({...config, ...patch(config)});
+  const changeSharedInk = (value: string) => run(async () => {
+    const [r,g,b] = parseColor(value,1);
+    await brushTray.setColor([r,g,b]);
     setBrush(await controller.readBrushConfig());
   });
-  const zoom = (factor: number) => run(async () => {
+  const changeBrush = (makePatch: (config: BrushConfig) => Partial<InkBrushConfig> | null) => run(async () => {
+    const config = await controller.readBrushConfig();
+    if (!config) return;
+    const patch = makePatch(config);
+    if (!patch) return;
+    await controller.setBrushConfig({...config, ...patch});
+    setBrush(await controller.readBrushConfig());
+  });
+  const changeRoundMode = (mode: 1 | 2) => run(async () => {
+    const preset = roundModes.find(({id}) => id === mode);
+    const previous = await controller.readBrushConfig();
+    if (!preset || !previous || previous.roundMode === mode) return;
+    await controller.selectBrush(preset.profileId, preset.revision);
+    const config = await controller.readBrushConfig();
+    if (!config) return;
+    await controller.setBrushConfig({...config, color:previous.color, opacity:previous.opacity, size:previous.size});
+    setBrush(await controller.readBrushConfig());
+  });
+  const zoom = (factor: number, absolute = false) => run(async () => {
     const {camera, surface} = await controller.readState();
-    await controller.zoomAt(surface.width / 2, surface.height / 2, camera.scale * factor);
+    await controller.zoomAt(surface.width / 2, surface.height / 2, absolute ? factor : camera.scale * factor);
   });
   const focusPoint = (x: number, y: number) => run(async () => {
     const delta = demoPanToPoint(await controller.readState(), x, y);
@@ -1686,17 +1812,18 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const brushControls = resolveDemoBrushControls(brush, selectedBrushId);
   const brushField = (field: DemoBrushRange) => {
     if (!brush) return null;
-    const degrees = field === 'markerAngle';
     const range = DEMO_BRUSH_RANGES[field];
+    const [, max] = demoBrushFieldBounds(field, brush);
+    const value = field === 'colorAlpha' ? brush.color[3]
+      : field === 'markerAngle' ? brush.markerAngle * 180 / Math.PI : brush[field];
+    const commit = (next: number) => changeBrush(config => demoBrushFieldPatch(config, field, next));
     return <RangeField key={field}
-      range={field === 'minWidthRatio' ? [range[0], range[1], Math.min(range[2], brush.maxWidthRatio), range[3]] : range}
+      range={field === 'minWidthRatio' ? [range[0], range[1], max, range[3]] : range}
       description={DEMO_BRUSH_DESCRIPTIONS[field]}
-      value={degrees ? brush.markerAngle * 180 / Math.PI : brush[field]} disabled={!ready}
-      onCommit={value => changeBrush(config => field === 'maxWidthRatio'
-        ? {maxWidthRatio: value, minWidthRatio: Math.min(config.minWidthRatio, value)}
-        : {[field]: degrees ? value * Math.PI / 180 : field === 'laserFadeMs' ? Math.round(value) : value})} />;
+      value={value} disabled={!ready} onCommit={commit} onPreciseCommit={commit} />;
   };
-  const brushWidths = selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
+  const brushWidths = landscape && selectedBrushId ? DEMO_LANDSCAPE_BRUSH_WIDTHS[selectedBrushId]
+    : selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
     : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS
     : selectedBrushId === 'fountain' ? DEMO_FOUNTAIN_BRUSH_WIDTHS : null;
   const toolName = creating
@@ -1707,16 +1834,24 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const strokeAvailable = style?.writable && (creating ? !structuralTool : style.strokeEligible.length > 0);
   const radiusAvailable = style?.writable && (connectorTool || floatingKind === 'connector' ? connectors?.routing === 2
     : creating ? [0, 2].includes(state.shape) : style.radiusEligible.length > 0);
+  const unlockOnly = landscape && can('unlock');
   const actionsAvailable = ready && selectedCount > 0 && !textSession && !crop && !activeContacts &&
     (can('delete') || can('order') || can('lock') || can('unlock') || Boolean(clipboard));
   const menus: ShapeMenu[] = [];
+  const hasFill = fillAvailable || floatingKind === 'table' && table?.editable;
+  if (landscape && hasFill) menus.push('fill');
   if (strokeAvailable && floatingKind !== 'table') menus.push('stroke');
   if (connectors && floatingKind === 'connector') menus.push('routing');
-  if (fillAvailable || (floatingKind === 'table' && table?.editable)) menus.push('fill');
-  menus.push('more');
-  if ((can('transform') && (hasShapeText || editsObjectText)) || (table?.editable && selectedCell?.text)) menus.push('text');
+  if (!landscape && hasFill) menus.push('fill');
+  if (!landscape || style?.writable && !strokeAvailable || can('size') || selectedImage?.editable || table?.editable)
+    menus.push('more');
+  if (can('transform') && (hasShapeText || editsObjectText) || table?.editable && selectedCell?.text) {
+    if (landscape && (hasShapeText || inspected?.text.hasText || selectedCell?.text)) menus.push('textColor');
+    menus.push('text');
+  }
   if (actionsAvailable) menus.push('actions');
-  const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingKind && !textSession && !crop && !activeContacts
+  const activeShapeMenu = shapeMenu && shapeMenu.key === shapeTargetKey && floatingKind && menus.includes(shapeMenu.name)
+    && !textSession && !crop && !activeContacts && !unlockOnly
     ? shapeMenu.name : undefined;
   const copy = (cut: boolean) => actOnSelection(async () => {
     const copied = await controller.copySelection();
@@ -1735,7 +1870,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     s65Preview.configure(canvasTag, s65PreviewEnabled, roundInkWidth, s65PreviewBlue);
   }, [surfaceEnabled, viewMounted, s65PreviewEnabled, roundInkWidth]);
   useEffect(() => () => s65Preview?.configure(0, false, 0, 0), []);
-  const footerVisible = ready && !textSession && !crop && !activeContacts &&
+  const footerVisible = (!landscape || !floatingKind || !selection?.bounds) && ready && !textSession && !crop && !activeContacts &&
     (objectsSelected || Boolean(clipboard || selection?.groupScope));
   const objectSize = can('size') && selection?.count === 1 && floatingKind !== 'image' && (
     <>
@@ -1756,7 +1891,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const objectActions = (
     <>
       {can('delete') && <DemoButton label="拷贝" onPress={() => copy(false)} />}
-      {(can('delete') || clipboard) && (
+      {!unlockOnly && (can('delete') || clipboard) && (
         <DemoButton label="粘贴" disabled={!clipboard} onPress={() => {
           if (clipboard) run(() => controller.pasteObjects(clipboard));
         }} />
@@ -1780,7 +1915,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {selection?.kind === 9 && can('transform') && (
         <DemoButton label="进入组合" onPress={() => actOnSelection(() => controller.enterGroup(), true)} />
       )}
-      {selection?.groupScope && <DemoButton label="退出组合" onPress={() => run(() => controller.leaveGroup())} />}
+      {!unlockOnly && selection?.groupScope && <DemoButton label="退出组合" onPress={() => run(() => controller.leaveGroup())} />}
       {can('delete') && <DemoButton label="删除" onPress={() => actOnSelection(() => controller.deleteSelection(), true)} />}
     </>
   );
@@ -1788,7 +1923,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const contextTitle = crop ? '图片裁剪' : creating ? `新建默认 · ${toolName}`
     : selecting && selectedCount > 0 ? `已选 ${selectedCount} 个对象` : toolName;
   const status = !viewMounted ? '画布已分离，会话保留'
-    : ready && state ? `${state.objects} objects · ${selectedCount} selected · 缩放 ${Math.round(state.camera.scale * 100)}%`
+    : ready && state ? landscape ? importing ? '正在导入图片…' : editingGesture ? '正在处理…' : '就绪'
+      : `${state.objects} objects · ${selectedCount} selected · 缩放 ${Math.round(state.camera.scale * 100)}%`
       : '正在连接画布…';
   const mapWidth = Math.min(DEMO_MINIMAP_SIZE.width, Math.max(1, viewport.width - 38));
   const mapHeight = mapWidth * DEMO_MINIMAP_SIZE.height / DEMO_MINIMAP_SIZE.width;
@@ -1797,6 +1933,19 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (!minimap) return;
     focusPoint(...demoMinimapPoint(minimap.bounds, locationX / mapWidth, locationY / mapHeight));
   };
+  const mapContent = <View testID="demo-minimap" style={[styles.minimap, {width:mapWidth, height:mapHeight}]}>
+    {minimap ? <Pressable accessibilityRole="button" accessibilityLabel="点击地图移动视口" onPress={jumpOnMinimap}
+      style={StyleSheet.absoluteFill}>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <Image source={{uri:minimap.uri}} resizeMode="stretch" style={StyleSheet.absoluteFill} />
+        {mapViewport && <View style={[styles.minimapViewport, {
+          left:`${mapViewport.left * 100}%`, top:`${mapViewport.top * 100}%`,
+          width:`${mapViewport.width * 100}%`, height:`${mapViewport.height * 100}%`,
+        }]} />}
+      </View>
+    </Pressable> : <Text style={styles.hint}>{minimap === null ? '地图暂时无法显示'
+      : overview?.bounds === null ? '画板为空' : '正在生成地图…'}</Text>}
+  </View>;
   const activeTitle = demoBoardTitle(boardName);
 
   const connectorFields = connectors && <ConnectorFields value={connectors}
@@ -1813,9 +1962,23 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const selectedFormat = tableCellText?.format ?? (canFormatText ? inspected?.text.format : undefined);
   const selectedFormatMixed = tableCellText ? tableCellText.mixedFormat : inspected?.text.mixedFormat;
   const formatText = tableCellText ? formatCellText : formatSelectedText;
+  const selectedTextColor: Color = selectedFormat?.color ?? [0,0,0,1];
+  const quickTextColor = selectedFormat && <QuickPalette label="文字颜色" color={selectedTextColor}
+    none={selectedTextColor[3] === 0} mixed={selectedFormatMixed}
+    onChoose={next => formatText({color:next === 'none' ? [selectedTextColor[0],selectedTextColor[1],selectedTextColor[2],0] : parseColor(next,1)})}
+    onCustom={next => formatText(() => ({color:parseColor(next,selectedTextColor[3] || 1)}))} />;
   const changeFillColor = (color: string, preserveAlpha: boolean) => changeAppearance(({fill,fillKind}) => ({
     fill:parseColor(color,preserveAlpha ? fill[3] || 1 : 1), ...(fillKind === 'none' ? {fillKind:'solid'} : {}),
   }));
+  const quickRoughness = style?.writable && <QuickChoices label="线条风格" options={DEMO_QUICK_PARAMETERS.roughness}
+    value={style.values.enabled ? style.values.roughness : 0}
+    mixed={style.mixed.includes('roughness') || style.mixed.includes('enabled')}
+    onChoose={roughness => changeAppearance({enabled:true,roughness})} />;
+  const quickRadius = style?.writable && radiusAvailable && <QuickChoices label="圆角" options={DEMO_QUICK_PARAMETERS.cornerRadius}
+    value={style.values.cornerRadius} mixed={style.mixed.includes('cornerRadius')}
+    onChoose={cornerRadius => changeAppearance({cornerRadius})} />;
+  const quickTableFill = table?.editable && tableTarget && <ColorField label="表格填充" value={table.cells[0].fill}
+    onCommit={value => actOnSelection(() => controller.table.setFill({...tableTarget,fill:parseColor(value,1)}))} />;
   const quickMenu = (() => {
     const values = style?.values, mixed = style?.mixed ?? [];
     switch (activeShapeMenu) {
@@ -1831,20 +1994,25 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <QuickChoices label="线型" options={DEMO_LINE_STYLES} value={values.strokeEnabled ? demoLineStyle(values) : undefined}
             mixed={mixed.includes('dash') || mixed.includes('strokeCap') || mixed.includes('strokeEnabled')}
             onChoose={line => changeAppearance(({strokeWidth}) => ({...demoLineStylePatch(line,strokeWidth),strokeEnabled:true}))} />
+          {landscape && quickRoughness}
+          {landscape && quickRadius}
         </>;
       case 'routing':
         return connectorFields;
       case 'fill':
-        return values && fillAvailable && <>
+        return values && fillAvailable ? <>
           <QuickPalette label="填充色" color={values.fill} none={values.fillKind === 'none'}
             mixed={mixed.includes('fill') || mixed.includes('fillKind')}
             onChoose={color => color === 'none' ? changeAppearance({fillKind:'none'}) : changeFillColor(color,false)}
             onCustom={color => changeFillColor(color,true)} />
           <QuickChoices label="填充方式" options={DEMO_QUICK_FILL_MODES} value={values.fillKind === 'none' ? undefined : values.fillKind}
             mixed={mixed.includes('fillKind')} onChoose={fillKind => changeAppearance({fillKind})} />
-        </>;
-      case 'text': {
-        const color: Color = selectedFormat?.color ?? [0, 0, 0, 1];
+          {landscape && <RangeField range={DEMO_APPEARANCE_RANGES.opacity} value={values.opacity}
+            sliderOnly onCommit={opacity => changeAppearance({opacity})} />}
+        </> : quickTableFill;
+      case 'textColor':
+        return quickTextColor;
+      case 'text':
         return <>
           {can('transform') && (editsObjectText || hasShapeText) && <DemoButton label="编辑文字" onPress={editSelectedText} />}
           {selectedFormat && <>
@@ -1852,9 +2020,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               mixed={selectedFormatMixed} onChoose={font => formatText({font})} />
             <QuickChoices label="字号" options={DEMO_QUICK_PARAMETERS.fontSize} value={selectedFormat.fontSize}
               mixed={selectedFormatMixed} onChoose={fontSize => formatText({fontSize})} />
-            <QuickPalette label="文字颜色" color={color} none={color[3] === 0} mixed={selectedFormatMixed}
-              onChoose={next => formatText({color:next === 'none' ? [color[0],color[1],color[2],0] : parseColor(next,1)})}
-              onCustom={next => formatText(() => ({color:parseColor(next,color[3] || 1)}))} />
+            {!landscape && quickTextColor}
             <QuickChoices label="水平对齐" options={DEMO_TEXT_ALIGNMENTS} value={selectedFormat.alignment}
               mixed={selectedFormatMixed} onChoose={alignment => formatText({alignment})} />
             <Field label="文本样式">
@@ -1865,8 +2031,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             </Field>
           </>}
         </>;
-      }
       case 'more': {
+        if (landscape) return !strokeAvailable && style?.writable ? <>{quickRoughness}{quickRadius}</> : null;
         const percent = floatingKind === 'connector';
         const scale = percent ? 100 : 1;
         return style?.writable && values && <>
@@ -1886,12 +2052,55 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         return null;
     }
   })();
+  const openDebug = (tab: DemoDebugTab) => {
+    setDockMenu(undefined);
+    setDebugTab(tab);
+    setParametersOpen(true);
+    if (tab === 'diagnostics' && diagnosticsAvailable && !inlineDiagnostic) void diagnosticsHost?.open(controller);
+  };
+  const openBoardList = () => {
+    if (!switchBoards) return;
+    setDockMenu(undefined);
+    if (isWindows) setParametersOpen(false);
+    setSwitchDialog(switchBoards());
+  };
+  const applyDrawingDefaults = async (preset: DemoDrawingPreset) => {
+    await checkDemoBoardIdle(controller);
+    await creationAppearance.applyPreset(preset,controller.text);
+    setDrawingPreset(preset);
+    setAppearanceRefresh(revision => revision + 1);
+  };
+  const openNavigator = () => {
+    if (landscape && dockMenu !== 'navigator') {
+      setPageTab('pages');
+      setParametersOpen(false);
+    }
+    toggleDock('navigator');
+  };
+  const selectEraserFromTray = () => {
+    if (landscape) toggleDock('eraserTray', () => selectTool(eraser));
+    else choose(() => selectTool(eraser));
+  };
+  const currentZoom = state?.camera.scale ?? 1;
+  const zoomText = `${Math.round(currentZoom * 100)}%`;
+  const historyButtons = <>
+    <DemoButton label={board.undo} icon="undo" disabled={!ready || !state?.canUndo} onPress={() => run(() => controller.undo())} />
+    <DemoButton label={board.redo} icon="redo" disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
+  </>;
+  const mapButton = <DemoButton label={DEMO_BOARD_CHROME.map} icon="map" active={mapOpen} disabled={!ready}
+    onPress={() => {
+      if (landscape && !isWindows) {
+        if (dockMenu === 'zoom') setDockMenu(undefined);
+        setMapPinned(open => !open);
+      } else toggleDock('map');
+    }} />;
   const dockContents = (
     <>
       {dockMenu === 'select' && (
         <View style={styles.wrappingGroup}>
           {DEMO_SELECTION_MODES.map(mode => (
-            <DemoButton key={mode.id} label={mode.label} active={selectionMode === mode.id} disabled={!ready}
+            <DemoButton key={mode.id} label={mode.label} icon={landscape ? mode.icon : undefined} withLabel={landscape}
+              active={selectionMode === mode.id} disabled={!ready}
               onPress={() => choose(() => run(() => controller.setSelectionMode(mode.id as SelectionMode)))} />
           ))}
         </View>
@@ -1906,64 +2115,68 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       )}
       {dockMenu === 'brush' && brush && (
         <>
-          <ColorField label="颜色" value={brush.color} onCommit={value => changeBrush(config => ({color:parseColor(value,config.color[3])}))} />
+          {landscape ? <QuickPalette label="共享墨色" color={brush.color} none={false} onChoose={changeSharedInk}
+            onCustom={changeSharedInk} allowNone={false} /> :
+            <ColorField label="颜色" value={brush.color} onCommit={value => changeBrush(config => ({color:parseColor(value,config.color[3])}))} />}
+        </>
+      )}
+      {(dockMenu === 'inkWidth' || dockMenu === 'brush' && !landscape) && brush && (
+        <>
           <QuickChoices label="笔宽" options={brushWidths ?? DEMO_QUICK_PARAMETERS.strokeWidth}
             value={brush.size}
             onChoose={size => changeBrush(() => ({size}))} />
-          {!brushWidths && <NumberField label="笔宽" value={brush.size}
+          {landscape ? <ValueInput label="笔宽数值" numeric value={String(brush.size)}
+            onCommit={value => changeBrush(config => demoBrushFieldPatch(config,'size',Number(value)))} /> :
+            !brushWidths && <NumberField label="笔宽" value={brush.size}
             integerMax={DEMO_BRUSH_RANGES.size[2]} onCommit={size => changeBrush(() => ({size}))} />}
+          <DemoButton label="全部笔刷参数" onPress={() => openDebug('parameters')} />
         </>
       )}
       {dockMenu === 'shape' && (
         <View style={styles.wrappingGroup}>
           {shapeChoices.map(shape => (
-            <DemoButton key={shape.id} label={shape.label} active={creating && state.shape === shape.shapeCode} disabled={!ready}
+            <DemoButton key={shape.id} label={shape.label} icon={landscape ? shape.id : undefined}
+              active={creating && state.shape === shape.shapeCode} disabled={!ready}
               onPress={() => choose(() => selectShape(shape.id as Shape))} />
           ))}
         </View>
       )}
-      {dockMenu === 'insert' && (
+      {(dockMenu === 'insert' || dockMenu === 'more') && (
         <View style={styles.wrappingGroup}>
-          {DEMO_INSERT_ITEMS.map(({id, label, shapeCode}) => shapeCode === null ? (
-            <DemoButton key={id} label={label} disabled={!ready || !files.pickImage || importing}
+          {DEMO_INSERT_ITEMS.filter(({id}) => !landscape || (dockMenu === 'insert' ? id === 'image' : id === 'table' || id === 'section'))
+            .map(({id, label, shapeCode}) => shapeCode === null ? (
+            <DemoButton key={id} label={label} icon={landscape ? 'image' : undefined} withLabel={landscape}
+              disabled={!ready || !files.pickImage || importing}
               onPress={() => choose(() => importImage())} />
           ) : (
-            <DemoButton key={id} label={label} active={creating && state.shape === shapeCode}
+            <DemoButton key={id} label={label} icon={landscape ? id : undefined} withLabel={landscape}
+              active={creating && state.shape === shapeCode}
               disabled={!ready} onPress={() => choose(() => selectShape(id, true))} />
           ))}
+          {landscape && dockMenu === 'insert' && <DemoButton label="PDF" icon="pdf" withLabel disabled
+            description="当前宿主未提供 PDF 导入" />}
         </View>
       )}
       {dockMenu === 'board' && (
-        <View style={styles.wrappingGroup}>
+        <View style={landscape ? styles.boardMenu : styles.wrappingGroup}>
           {onCreateBoard && <DemoButton label={DEMO_BOARD_CHROME.create} disabled={!ready}
             onPress={() => choose(() => setPresetDialog('create'))} />}
-          <DemoButton label={DEMO_BOARD_CHROME.defaults} disabled={!ready} onPress={() => choose(() => setPresetDialog('defaults'))} />
-          {switchBoards && <DemoButton label={DEMO_BOARD_CHROME.switchBoard} disabled={!ready}
-            onPress={() => choose(() => setSwitchDialog(switchBoards()))} />}
+          <DemoButton label={DEMO_BOARD_CHROME.defaults} disabled={!ready}
+            onPress={() => landscape ? openDebug('drawing') : choose(() => setPresetDialog('defaults'))} />
+          {switchBoards && <DemoButton label={DEMO_BOARD_CHROME.switchBoard} disabled={!ready} onPress={openBoardList} />}
           <DemoButton label={board.background} disabled={!ready} onPress={() => run(async () => setBackground(await controller.readBackground()))} />
           <DemoButton label={board.export} disabled={!ready || !shareImage} onPress={() => setExporting(true)} />
-          {onOpenDiagnostics && <DemoButton label="诊断" disabled={!ready} onPress={() => choose(onOpenDiagnostics)} />}
+          {landscape && diagnosticsAvailable ? <DemoButton label="诊断" debug disabled={!ready} onPress={() => openDebug('diagnostics')} />
+            : onOpenDiagnostics && (!landscape || !hasInlineDiagnostics) &&
+              <DemoButton label="诊断" debug={landscape} disabled={!ready} onPress={() => choose(onOpenDiagnostics)} />}
           <DemoButton label={viewMounted ? board.detach : '重新挂载'} onPress={() => choose(() => setViewMounted(current => !current))} />
         </View>
       )}
-      {dockMenu === 'map' && (
-        <View testID="demo-minimap" style={[styles.minimap, {width: mapWidth, height: mapHeight}]}>
-          {minimap ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="点击地图移动视口" onPress={jumpOnMinimap}
-              style={StyleSheet.absoluteFill}>
-              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                <Image source={{uri: minimap.uri}} resizeMode="stretch" style={StyleSheet.absoluteFill} />
-                {mapViewport && <View style={[styles.minimapViewport, {
-                  left: `${mapViewport.left * 100}%`, top: `${mapViewport.top * 100}%`,
-                  width: `${mapViewport.width * 100}%`, height: `${mapViewport.height * 100}%`,
-                }]} />}
-              </View>
-            </Pressable>
-          ) : (
-            <Text style={styles.hint}>{minimap === null ? '地图暂时无法显示' : overview?.bounds === null ? '画板为空' : '正在生成地图…'}</Text>
-          )}
-        </View>
-      )}
+      {dockMenu === 'map' && mapContent}
+      {dockMenu === 'zoom' && DEMO_ZOOM_PRESETS.map(({id,label}) => (
+        <DemoButton key={id} label={label} active={demoZoomPreset(currentZoom) === id}
+          onPress={() => choose(() => zoom(id,true))} />
+      ))}
       {dockMenu === 'navigator' && (
         <>
           <View style={styles.wrappingGroup}>
@@ -1991,30 +2204,37 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     shape: {active: Boolean(activeShape), onPress: () => toggleDock('shape', () => selectShape(preferredShape))},
     text: {active: !creating && tool === tools.text.toolCode, onPress: () => choose(() => selectTool('text'))},
     sticky: {active: creating && state.shape === 5, onPress: () => choose(() => selectShape('sticky'))},
-    insert: {active: dockMenu === 'insert' || Boolean(activeInsert), onPress: () => toggleDock('insert')},
+    insert: {active: dockMenu === 'insert' || !landscape && Boolean(activeInsert), onPress: () => toggleDock('insert')},
+    more: {active:dockMenu === 'more' || Boolean(activeInsert), onPress:() => toggleDock('more')},
     board: {active: dockMenu === 'board', onPress: () => toggleDock('board')},
-  } satisfies Record<Exclude<DemoDockItem,'properties'> | 'sticky', {active: boolean; onPress: () => void}>;
+  } satisfies Record<Exclude<DemoDockItem,'properties'> | 'sticky' | 'more', {active: boolean; onPress: () => void}>;
   const shapeChoice = activeShape ?? shapeChoices.find(({id}) => id === preferredShape);
   const insertChoice = activeInsert ?? DEMO_INSERT_ITEMS.find(({id}) => id === preferredInsert);
   const brushChoice = brushes.find(({id}) => id === selectedBrushId);
-  const toolbarChoices: Partial<Record<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky',
+  const toolbarChoices: Partial<Record<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky' | 'more',
     {icon?: DemoChromeIcon; label?: string}>> = {
     select: {icon: selectionChoice?.icon, label: selectionChoice?.label},
     ink: {icon: brushChoice?.id, label: brushChoice?.label},
     shape: {icon: shapeChoice?.id, label: shapeChoice?.label},
-    insert: {icon: insertChoice?.id, label: insertChoice?.label},
+    insert: landscape ? {icon:'circledPlus'} : {icon:insertChoice?.id,label:insertChoice?.label},
+    more: {label:activeInsert?.label},
   };
-  const showBrushDock = (ink || erasing) && brushes.length > 0;
+  const showBrushDock = (landscape || ink || erasing) && brushes.length > 0;
+  const dockBottom = landscape ? 20 : dockTop;
+  const dockGutter = landscape ? 20 : 8;
   const toolTop = dockTop + (compact ? navigationHeight + chromeGap : 0);
-  const panelTop = toolTop + dockHeight + chromeGap;
-  const brushBottom = dockTop + (compact ? navigationHeight + chromeGap : 0);
-  const actionBottom = (showBrushDock ? brushBottom + brushDockHeight : dockTop + navigationHeight) + chromeGap;
+  const panelTop = toolTop + (landscape ? landscapeDockHeight : dockHeight) + chromeGap;
+  const brushBottom = dockBottom + (compact ? navigationHeight + chromeGap : 0);
+  const actionBottom = (showBrushDock ? brushBottom + (landscape ? landscapeBrushHeight : brushDockHeight)
+    : dockBottom + navigationHeight) + chromeGap;
   const bottomInset = actionBottom + (footerVisible || isWindows ? footerHeight + chromeGap : 0);
-  const bottomPanel = dockMenu === 'map' || dockMenu === 'brush' || dockMenu === 'eraserTray';
+  const bottomPanel = dockMenu === 'map' || dockMenu === 'brush' || dockMenu === 'eraserTray' ||
+    dockMenu === 'inkWidth' || dockMenu === 'zoom';
   const panelTitle = dockMenu === 'board' ? DEMO_BOARD_CHROME.menu : dockMenu === 'map' ? DEMO_BOARD_CHROME.map
     : dockMenu === 'navigator' ? DEMO_BOARD_CHROME.navigator : dockMenu === 'select' ? '选择方式'
       : dockMenu === 'brush' ? DEMO_BOARD_CHROME.brushSettings : dockMenu === 'eraserTray' ? DEMO_BOARD_CHROME.eraserSettings
-        : dockMenu && dockLabels[dockMenu];
+        : dockMenu === 'inkWidth' ? '笔宽' : dockMenu === 'zoom' ? '缩放预设' : dockMenu === 'more' ? '更多工具'
+          : dockMenu && dockLabels[dockMenu];
   const saveName = (value: string) => {
     const name = value.trim();
     setBoardName(name);
@@ -2023,7 +2243,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   };
 
   const showParameters = ready && parametersOpen && !crop;
-  const parameterWidth = Math.max(1, Math.min(ui(324), viewport.width - 48));
+  const activeDebugTab = landscape ? debugTab : 'parameters';
+  const parameterWidth = Math.max(1, Math.min(ui(landscape ? 304 : 324), viewport.width - 48));
   const verticalRoom = viewport.height-panelTop-bottomInset;
   const compactParameters = !isWindows && showParameters && floatingKind && selection?.bounds && !activeContacts && !textSession &&
     viewport.width-parameterWidth-8 < ui(281) && verticalRoom >= 210
@@ -2034,8 +2255,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (isWindows) setShapeMenu(undefined);
   };
   const openParameterSection = (name: ShapeMenu) => {
-    setParametersOpen(true);
-    setParameterSection({name});
+    setDockMenu(undefined);
+    if (isWindows || !landscape || name === 'more' && strokeAvailable) {
+      openDebug('parameters');
+      setParameterSection({name:name === 'textColor' ? 'text' : name});
+    }
     if (shapeTargetKey) setShapeMenu(shapeMenu?.name === name && shapeMenu.key === shapeTargetKey
       ? undefined : {name, key:shapeTargetKey});
   };
@@ -2049,6 +2273,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   );
   const brushProperties = showParameters && ink && brush && <>
     <Text style={styles.hint}>{brushControls.hint}</Text>
+    {selectedBrushId === 'round' && roundModes.length > 0 &&
+      <QuickChoices label="圆笔类型" options={roundModes} value={brush.roundMode} onChoose={changeRoundMode} />}
     {s65Preview && selectedBrushId === 'round' && (
       <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} onPress={() => setS65PreviewEnabled(value => !value)} />
     )}
@@ -2074,12 +2300,29 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     <View testID="demo-parameters" style={[styles.panel, styles.parameterPanel, {width:parameterWidth}]}>
       <View style={styles.parameterHeader}>
         <View style={styles.parameterTitle}>
-          <Text style={styles.dialogTitle}>参数</Text>
-          <Text style={styles.contextTitle}>{creatingText || ink ? `${contextTitle} · 新建默认` : contextTitle}</Text>
+          <Text style={styles.dialogTitle}>{landscape ? '诊断调试台' : '参数'}</Text>
+          {activeDebugTab === 'parameters' && <Text style={styles.contextTitle}>
+            {ink && landscape ? `${brushChoice?.label ?? '画笔'} · 下一笔`
+              : creatingText || ink ? `${contextTitle} · 新建默认` : contextTitle}
+          </Text>}
         </View>
-        <DemoButton label="关闭" accessibilityLabel="关闭参数" onPress={closeParameters} />
+        <DemoButton label="关闭" icon={landscape ? 'close' : undefined} accessibilityLabel="关闭参数" onPress={closeParameters} />
       </View>
-      {isWindows && floatingKind && !textSession && <ScrollView style={styles.windowsQuick}
+      {landscape && <View style={styles.debugTabs}>
+        {DEMO_DEBUG_TABS.filter(({id}) => id !== 'diagnostics' || diagnosticsAvailable).map(({id,label}) =>
+          <View key={id} style={styles.debugTab}>
+            <DemoButton label={label} active={activeDebugTab === id} onPress={() => openDebug(id)} />
+          </View>)}
+      </View>}
+      {activeDebugTab === 'diagnostics' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
+        {inlineDiagnostic && diagnosticsHost
+          ? <DiagnosticsDialog key={controller.sessionToken} {...inlineDiagnostic} files={files} restore={diagnosticsHost.restore} />
+          : <Text style={styles.hint}>{error || '正在读取诊断…'}</Text>}
+      </ScrollView>}
+      {activeDebugTab === 'drawing' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
+        <DrawingPresetDialog create={false} initial={drawingPreset} fonts={fonts} apply={applyDrawingDefaults} />
+      </ScrollView>}
+      {activeDebugTab === 'parameters' && isWindows && floatingKind && !textSession && <ScrollView style={styles.windowsQuick}
         keyboardShouldPersistTaps="handled" contentContainerStyle={styles.quickContent}>
           <View style={styles.wrappingGroup}>
             {menus.map(name => <DemoButton key={name} label={DEMO_PARAMETER_SECTIONS[name]} active={activeShapeMenu === name}
@@ -2087,7 +2330,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           </View>
           {quickMenu}
       </ScrollView>}
-      <ScrollView ref={parameterScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
+      {activeDebugTab === 'parameters' && <ScrollView ref={parameterScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         <ParameterForm.Provider value>
           <React.Fragment key={parameterScope}>
             {renderParameterSection('画笔',brushProperties)}
@@ -2101,10 +2344,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               <ShapeFields menu="stroke" appearance={style} change={changeAppearance} />,'stroke')}
             {renderParameterSection(DEMO_PARAMETER_SECTIONS.routing,connectorFields,'routing')}
             {renderParameterSection(DEMO_PARAMETER_SECTIONS.fill,style && fillAvailable ?
-              <ShapeFields menu="fill" appearance={style} change={changeAppearance} /> : table?.editable && tableTarget && (
-                <ColorField label="表格填充" value={table.cells[0].fill}
-                  onCommit={value => actOnSelection(() => controller.table.setFill({...tableTarget, fill:parseColor(value,1)}))} />
-              ),'fill')}
+              <ShapeFields menu="fill" appearance={style} change={changeAppearance} /> : quickTableFill,'fill')}
             {renderParameterSection(floatingKind === 'ink' ? '位置' : DEMO_PARAMETER_SECTIONS.more,
               (style?.writable || objectSize || inkPosition || selectedImage?.editable || table?.editable) && (
               <>
@@ -2145,13 +2385,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </React.Fragment>
         </ParameterForm.Provider>
-      </ScrollView>
+      </ScrollView>}
     </View>
   );
 
   return (
-    <View style={styles.root} onLayout={({nativeEvent: {layout}}) => setCompact(layout.width < ui(DEMO_COMPACT_WIDTH))}>
+    <View style={styles.root} onLayout={({nativeEvent: {layout:{width,height}}}) => setRootSize({width,height})}>
       <DemoTheme.Provider value={chromeTheme}>
+      <LandscapeChrome.Provider value={landscape}>
       {/* Windows keeps a fixed lane for controls alongside the native child HWND. */}
       <View style={[styles.workspace, isWindows && {marginTop: panelTop, marginBottom: actionBottom + 2 * (footerHeight + chromeGap)}]}
         testID="canvas-workspace" onTouchStart={() => {setDockMenu(undefined); setShapeMenu(undefined);}}
@@ -2162,7 +2403,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession && (
         <SelectionToolbar selection={selection} camera={state.camera} width={viewport.width} height={viewport.height}
           topInset={panelTop} bottomInset={bottomInset} rightInset={showParameters ? parameterWidth + 8 : 0}
-          menus={crop ? [] : menus} activeMenu={activeShapeMenu} appearance={style?.values} onOpen={openParameterSection} quick={quickMenu}
+          menus={crop || unlockOnly ? [] : menus} activeMenu={activeShapeMenu} appearance={style?.values}
+          textColor={selectedFormatMixed ? undefined : selectedFormat?.color}
+          onOpen={openParameterSection} quick={quickMenu}
           compact={compactParameters} onQuickLayout={setQuickHeight}>
           {crop && (
             <>
@@ -2172,7 +2415,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               <DemoButton label="取消裁剪" onPress={() => runCropAction(() => controller.cancelCrop(crop.token))} />
             </>
           )}
-          {!crop && floatingKind === 'image' && selectedImage?.available && (
+          {unlockOnly && <DemoButton label="解锁" icon="unlock" variant="object"
+            onPress={() => actOnSelection(() => controller.unlockSelection(), true)} />}
+          {!crop && !unlockOnly && floatingKind === 'image' && selectedImage?.available && (
             <>
               <DemoButton label="替换图片" disabled={!selectedImage.editable || !files.pickImage || importing}
                 onPress={() => importImage({objectId: selectedImage.objectId, generation: selection.generation, selectionRevision: selection.selectionRevision})} />
@@ -2180,7 +2425,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               <DemoButton label="下载原图" disabled={!files.shareImage} onPress={downloadSelectedImage} />
             </>
           )}
-          {floatingKind === 'table' && table?.editable && tableTarget && cellTarget && (
+          {!unlockOnly && floatingKind === 'table' && table?.editable && tableTarget && cellTarget && (
             <>
               <DemoButton label="添加行" disabled={table.rows.length >= 64 || (table.rows.length+1)*table.columns.length > 1024}
                 onPress={() => actOnSelection(() => controller.table.insertRow({...tableTarget, index: tableRow + 1}))} />
@@ -2192,35 +2437,46 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         </SelectionToolbar>
       )}
 
-      <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, styles.identity,
-        {top: dockTop, maxWidth: compact ? Math.max(0, viewport.width - rightChromeWidth - 24) : '24%'}]} testID="demo-board-identity">
-        <DemoButton label={activeTitle} accessibilityLabel={`${DEMO_BOARD_CHROME.rename}（${activeTitle}）`}
-          truncate onPress={() => choose(() => { nameDraft.current = boardName; setRenaming(true); })} />
-        <DemoButton label={DEMO_BOARD_CHROME.menu} icon="menu" {...dockItems.board} />
-      </View>
-      <View style={[styles.chromeRight, {top: dockTop}]} onLayout={({nativeEvent: {layout}}) => setRightChromeWidth(layout.width)}>
-        <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-parameters-entry">
-          <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" active={showParameters} disabled={!ready || !!crop}
-            onPress={() => parametersOpen ? closeParameters() : setParametersOpen(true)} />
+      <View style={[styles.chromeLeft, styles.documentTools, {top:dockTop,left:dockGutter,
+        maxWidth: compact ? Math.max(0, viewport.width-rightChromeWidth-24) : '30%'}]}>
+        <View style={[styles.panel, styles.chromeDock, styles.identity, {maxWidth:landscape ? ui(215) : '100%'}]} testID="demo-board-identity">
+          {landscape && switchBoards && <DemoButton label="返回画板列表" icon="home" disabled={!ready} onPress={openBoardList} />}
+          <DemoButton label={activeTitle} accessibilityLabel={`${DEMO_BOARD_CHROME.rename}（${activeTitle}）`}
+            truncate onPress={() => choose(() => { nameDraft.current = boardName; setRenaming(true); })} />
+          <DemoButton label={DEMO_BOARD_CHROME.menu} icon="menu" {...dockItems.board} />
         </View>
-        <View style={[styles.panel, styles.chromeDock, styles.headerGroup]}>
+        {landscape && <Status text={status} error={error} inline />}
+      </View>
+      <View style={[styles.chromeRight, {top:dockTop,right:dockGutter}]} onLayout={({nativeEvent: {layout}}) => setRightChromeWidth(layout.width)}>
+        {landscape ? <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-parameters-entry">
+          <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" debug active={showParameters} disabled={!ready || !!crop}
+            onPress={() => parametersOpen ? closeParameters() : openDebug('parameters')} />
+          <DemoButton label={DEMO_BOARD_CHROME.share} icon="share" disabled />
           <DemoButton label={chromeTheme.mode === 'dark' ? DEMO_BOARD_CHROME.themeLight : DEMO_BOARD_CHROME.themeDark}
             icon={chromeTheme.mode === 'dark' ? 'sun' : 'moon'} onPress={chromeTheme.toggle} />
-        </View>
-        <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-share">
-          <DemoButton label={DEMO_BOARD_CHROME.navigator} icon="pages" active={dockMenu === 'navigator'} disabled={!ready}
-            onPress={() => toggleDock('navigator')} />
-          <DemoButton label={DEMO_BOARD_CHROME.share} icon="share" disabled />
-        </View>
+        </View> : <>
+          <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-parameters-entry">
+            <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" active={showParameters} disabled={!ready || !!crop}
+              onPress={() => parametersOpen ? closeParameters() : openDebug('parameters')} />
+          </View>
+          <View style={[styles.panel, styles.chromeDock, styles.headerGroup]}>
+            <DemoButton label={chromeTheme.mode === 'dark' ? DEMO_BOARD_CHROME.themeLight : DEMO_BOARD_CHROME.themeDark}
+              icon={chromeTheme.mode === 'dark' ? 'sun' : 'moon'} onPress={chromeTheme.toggle} />
+          </View>
+          <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-share">
+            <DemoButton label={DEMO_BOARD_CHROME.navigator} icon="pages" active={dockMenu === 'navigator'} disabled={!ready} onPress={openNavigator} />
+            <DemoButton label={DEMO_BOARD_CHROME.share} icon="share" disabled />
+          </View>
+        </>}
       </View>
       <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {top: toolTop}]}>
         <View style={[styles.panel, styles.drawingDock, {maxWidth: compact ? '100%' : '52%'}]} testID="demo-dock">
           <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.toolDockContent}>
-            {DEMO_PRIMARY_TOOLS.map(({id,label,submenu}) => {
+            {(landscape ? DEMO_LANDSCAPE_TOOLS : DEMO_PRIMARY_TOOLS).map(({id,label,submenu}) => {
               const choice = toolbarChoices[id];
               return <React.Fragment key={id}>
                 <DemoButton label={label} description={choice?.label} icon={choice?.icon ?? id}
-                  variant="tool" submenu={submenu} {...dockItems[id]} disabled={!ready} />
+                  variant="tool" submenu={submenu} tilted={landscape && id === 'ink'} {...dockItems[id]} disabled={!ready} />
                 {id === 'hand' && <View style={styles.chromeDivider} />}
               </React.Fragment>;
             })}
@@ -2228,43 +2484,60 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         </View>
       </View>
       <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, {
-        bottom: dockTop, maxWidth: compact ? Math.max(0, viewport.width - 16) : '36%',
+        bottom:dockBottom,left:dockGutter,maxWidth:compact ? Math.max(0, viewport.width-16) : landscape ? '32%' : '36%',
       }]} testID="demo-board-navigation">
         <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
-          <DemoButton label={board.undo} icon="undo"
-            disabled={!ready || !state?.canUndo} onPress={() => run(() => controller.undo())} />
-          <DemoButton label={board.redo} icon="redo"
-            disabled={!ready || !state?.canRedo} onPress={() => run(() => controller.redo())} />
+          {landscape ? mapButton : historyButtons}
           <View style={styles.chromeDivider} />
           {DEMO_BOARD_ZOOM.map(({id, label, factor}) => (
             <React.Fragment key={id}>
               <DemoButton label={label} icon={id === 'out' ? 'minus' : 'insert'} disabled={!ready} onPress={() => zoom(factor)} />
-              {id === 'out' && <Text accessibilityLabel="缩放比例" style={styles.zoomLevel}>{Math.round((state?.camera.scale ?? 1) * 100)}%</Text>}
+              {id === 'out' && (landscape ? <DemoButton label={zoomText} accessibilityLabel={`缩放比例 ${zoomText}`}
+                disabled={!ready} active={dockMenu === 'zoom'} onPress={() => toggleDock('zoom')} />
+                : <Text accessibilityLabel="缩放比例" style={styles.zoomLevel}>{zoomText}</Text>)}
             </React.Fragment>
           ))}
-          <View style={styles.chromeDivider} />
+          {!landscape && <View style={styles.chromeDivider} />}
           <DemoButton label={board.fit} icon="fit" disabled={!ready} onPress={() => run(() => controller.fitContent())} />
-          <DemoButton label={DEMO_BOARD_CHROME.map} icon="map" active={mapOpen} disabled={!ready} onPress={() => toggleDock('map')} />
+          {landscape && <View style={styles.chromeDivider} />}
+          {landscape ? historyButtons : mapButton}
         </ScrollView>
       </View>
+      {landscape && <View style={[styles.panel, styles.chromeDock, styles.pageNavigation, {right:dockGutter,bottom:dockBottom}]}>
+        <DemoButton label="上一页" icon="chevronLeft" disabled />
+        <Text style={styles.zoomLevel} accessibilityLabel="第 1 页，共 1 页">1 / 1</Text>
+        <DemoButton label="下一页" icon="chevronRight" disabled />
+        <View style={styles.chromeDivider} />
+        <DemoButton label={DEMO_BOARD_CHROME.navigator} icon="pages" active={dockMenu === 'navigator'} disabled={!ready} onPress={openNavigator} />
+      </View>}
+      {landscape && !isWindows && mapOpen && <View style={[styles.panel, styles.mapPanel, {left:dockGutter,bottom:dockBottom+landscapeDockHeight+8}]}>
+        {mapContent}
+      </View>}
       {showBrushDock && (
         <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: brushBottom}]}>
-          <View style={[styles.panel, styles.brushDock, {maxWidth: compact ? '100%' : '44%'}]} testID="demo-brush-tools">
+          <View style={[styles.panel, styles.brushDock, {maxWidth:landscape ? '50%' : compact ? '100%' : '44%'}]} testID="demo-brush-tools">
             <ScrollView horizontal keyboardShouldPersistTaps="handled" style={styles.brushChoices} contentContainerStyle={styles.brushDockContent}>
               {brushes.map(preset => {
-                const active = ink && selectedBrushId === preset.id;
-                return <DemoButton key={preset.id} label={preset.label} glyph={preset.id} variant="brush" active={active}
+                const active = (landscape ? !erasing : ink) && selectedBrushId === preset.id;
+                return <DemoButton key={preset.id} label={preset.label} glyph={landscape ? undefined : preset.id}
+                  icon={landscape ? preset.id : undefined} accent={landscape ? active && brush ? hexColor(brush.color) : DEMO_BRUSH_GLYPHS[preset.id].color : undefined}
+                  variant="brush" active={active}
                   indicator={active && brush ? hexColor(brush.color) : undefined}
-                  disabled={!ready} onPress={() => choose(() => selectBrush(preset))} />;
+                  disabled={!ready} onPress={() => {
+                    if (landscape && active && ink) toggleDock('inkWidth');
+                    else choose(() => selectBrush(preset));
+                  }} />;
               })}
               <DemoButton label="切换橡皮擦" icon="eraser" variant="brush" active={erasing} disabled={!ready}
-                onPress={() => choose(() => selectTool(eraser))} />
+                onPress={selectEraserFromTray} />
             </ScrollView>
             <View style={styles.chromeDivider} />
-            <DemoButton label={erasing ? DEMO_BOARD_CHROME.eraserSettings : DEMO_BOARD_CHROME.brushSettings} icon="parameters"
+            {landscape ? <DemoButton label="共享墨色" swatch={brush ? hexColor(brush.color) as QuickColor : undefined}
+              submenu active={dockMenu === 'brush'} disabled={!ready || !brush} onPress={() => toggleDock('brush')} />
+              : <DemoButton label={erasing ? DEMO_BOARD_CHROME.eraserSettings : DEMO_BOARD_CHROME.brushSettings} icon="parameters"
               active={dockMenu === 'brush' || dockMenu === 'eraserTray'} disabled={!ready || (!erasing && !brush)}
               indicator={ink && brush ? hexColor(brush.color) : undefined}
-              onPress={() => toggleDock(erasing ? 'eraserTray' : 'brush')} />
+              onPress={() => toggleDock(erasing ? 'eraserTray' : 'brush')} />}
           </View>
         </View>
       )}
@@ -2280,12 +2553,18 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <View pointerEvents="box-none" style={[styles.dockFrame, styles.panelFrame,
             bottomPanel ? {bottom: bottomInset} : {top: panelTop},
             (dockMenu === 'board' || dockMenu === 'map') && styles.leftPanel,
-            dockMenu === 'navigator' && styles.rightPanel]}>
+            dockMenu === 'navigator' && styles.rightPanel,
+            landscape && dockMenu === 'navigator' && {top:panelTop,bottom:bottomInset,right:dockGutter},
+            landscape && dockMenu === 'zoom' && [styles.leftPanel,{left:dockGutter+ui(62)}]]}>
             <View style={[styles.panel, styles.dockPanel, {
               maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 16)),
               maxHeight: Math.max(0, viewport.height - panelTop - bottomInset),
-            }]} testID="demo-dock-panel">
+            }, landscape && dockMenu === 'navigator' && {width:parameterWidth,flex:1}]} testID="demo-dock-panel">
               <ScrollView style={styles.dialogScroll} contentContainerStyle={styles.dockPanelContent} keyboardShouldPersistTaps="handled">
+                {landscape && dockMenu === 'navigator' && <View style={styles.parameterHeader}>
+                  <Text style={styles.parameterHeading}>页面导航</Text>
+                  <DemoButton label="关闭页面导航" icon="close" onPress={() => setDockMenu(undefined)} />
+                </View>}
                 {dockContents}
               </ScrollView>
             </View>
@@ -2301,7 +2580,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           </View>
         </View>
       )}
-      {(!compact || error) && (
+      {!landscape && (!compact || error) && (
         <View pointerEvents="none" style={[styles.statusPosition, {bottom: compact ? bottomInset : dockTop + navigationHeight}]}>
           <Status text={status} error={error} compact={compact} />
         </View>
@@ -2333,15 +2612,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       )}
       {presetDialog && <DrawingPresetDialog key={presetDialog} create={presetDialog === 'create'}
         initial={presetDialog === 'create' ? 'standard' : drawingPreset}
-        onClose={() => setPresetDialog(undefined)} apply={async preset => {
-          await checkDemoBoardIdle(controller);
-          if (presetDialog === 'create' && onCreateBoard) await onCreateBoard(preset);
-          else {
-            await creationAppearance.applyPreset(preset, controller.text);
-            setDrawingPreset(preset);
-            setAppearanceRefresh(revision => revision + 1);
-          }
-        }} />}
+        onClose={() => setPresetDialog(undefined)} apply={preset => presetDialog === 'create' && onCreateBoard
+          ? onCreateBoard(preset) : applyDrawingDefaults(preset)} />}
       {switchDialog && <DemoDialog title={DEMO_BOARD_CHROME.switchBoard} onClose={() => setSwitchDialog(undefined)}>
         {switchDialog.map(board => <DemoButton key={board.key} label={demoBoardTitle(board.name)} active={board.current}
           onPress={() => run(async () => {await board.select(); setSwitchDialog(undefined);})} />)}
@@ -2353,7 +2625,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         </Modal>
       ) : (
         <KeyboardAvoidingView pointerEvents="box-none" behavior={isIOS ? 'padding' : undefined}
-          style={[styles.parameterFrame, {top:parameterTop, bottom:bottomInset}]}>
+          style={[styles.parameterFrame, {top:parameterTop,bottom:bottomInset,right:dockGutter}]}>
           {propertyPanel}
         </KeyboardAvoidingView>
       ))}
@@ -2365,15 +2637,16 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           })}
           onApply={finishText} onCancel={() => editText(() => controller.text.escape())} />
       )}
+      </LandscapeChrome.Provider>
       </DemoTheme.Provider>
     </View>
   );
 }
 
-function Status({text, error, compact}: {text: string; error: string; compact?: boolean}) {
+function Status({text, error, compact, inline}: {text: string; error: string; compact?: boolean; inline?: boolean}) {
   const styles = useDemoStyles();
   return (
-    <View pointerEvents="none" style={[styles.status, compact && styles.compactStatus, !!error && styles.errorStatus]}>
+    <View pointerEvents="none" style={[styles.status, compact && styles.compactStatus, inline && styles.inlineStatus, !!error && styles.errorStatus]}>
       <Text accessibilityLiveRegion="polite" style={[styles.statusText, !!error && styles.errorText]} numberOfLines={1}>
         {error || text}
       </Text>
@@ -2381,7 +2654,7 @@ function Status({text, error, compact}: {text: string; error: string; compact?: 
   );
 }
 
-function createDemoStyles(colors: DemoChromeColors) {
+function createDemoStyles(colors: DemoChromeColors, landscape = false) {
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: colors.workspace},
     workspace: {flex: 1, minHeight: 0},
@@ -2393,24 +2666,29 @@ function createDemoStyles(colors: DemoChromeColors) {
     },
     dockFrame: {position: 'absolute', left: 8, right: 8, alignItems: 'center'},
     chromeFrame: {zIndex: 6},
-    chromeDock: {height: navigationHeight, marginHorizontal: 0},
-    drawingDock: {height: dockHeight, marginHorizontal: 0},
+    chromeDock: {height: landscape ? landscapeDockHeight : navigationHeight, marginHorizontal: 0},
+    drawingDock: {height: landscape ? landscapeDockHeight : dockHeight, marginHorizontal: 0},
     chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
     chromeRight: {position: 'absolute', right: 8, zIndex: 6, flexDirection: 'row', gap: 6},
     headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
     identity: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4},
+    documentTools: {flexDirection:'row', alignItems:'center', gap:8},
+    iconLabelButton: {width:'auto', paddingHorizontal:ui(7)},
+    debugTag: {color:colors.muted,fontSize:ui(9),paddingHorizontal:4,paddingVertical:1,
+      borderWidth:1,borderColor:colors.edge,borderRadius:4},
     chromeDivider: {width: 1, height: ui(24), backgroundColor: colors.rule},
-    iconButton: {width: ui(38), height: ui(38), paddingHorizontal: 0, paddingVertical: 0,
+    iconButton: {width: ui(landscape ? 32 : 38), height: ui(landscape ? 34 : 38), paddingHorizontal: 0, paddingVertical: 0,
       flexDirection: 'row', alignItems: 'center', gap: ui(3), borderColor: 'transparent', backgroundColor: 'transparent'},
-    toolButton: {width: ui(44), height: ui(44), borderRadius: ui(9)},
-    toolMenuButton: {width: ui(49)},
-    objectButton: {width: ui(42), height: ui(42)},
-    brushButton: {width: ui(34), height: ui(60), paddingHorizontal: 0, paddingVertical: 0, alignItems: 'center',
+    toolButton: {width: ui(landscape ? 37 : 44), height: ui(landscape ? 36 : 44), borderRadius: ui(landscape ? 6 : 9)},
+    toolMenuButton: {width: ui(landscape ? 46 : 49)},
+    objectButton: {width: ui(landscape ? 35 : 42), height: ui(landscape ? 34 : 42)},
+    brushButton: {width: ui(landscape ? 39 : 34), height: ui(landscape ? 44 : 60), paddingHorizontal: 0, paddingVertical: 0, alignItems: 'center',
       borderRadius: ui(9), backgroundColor: 'transparent', borderColor: 'transparent'},
     zoomLevel: {fontSize: ui(13), color: colors.ink, textAlign: 'center', minWidth: ui(36), fontVariant: ['tabular-nums']},
     dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
     toolDockContent: {alignItems: 'center', gap: 2, paddingHorizontal: 5},
-    brushDock: {height: brushDockHeight, marginHorizontal: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 6},
+    brushDock: {height: landscape ? landscapeBrushHeight : brushDockHeight, marginHorizontal: 0,
+      flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 6},
     brushDockContent: {alignItems: 'center', gap: 2},
     brushChoices: {flexGrow: 0, flexShrink: 1},
     brushGlyph: {marginBottom: ui(4), alignItems:'center'},
@@ -2423,6 +2701,9 @@ function createDemoStyles(colors: DemoChromeColors) {
     panelFrame: {zIndex: 8},
     leftPanel: {alignItems: 'flex-start'},
     rightPanel: {alignItems: 'flex-end'},
+    pageNavigation: {position:'absolute',zIndex:6,flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:3},
+    mapPanel: {position:'absolute',zIndex:6,marginHorizontal:0,padding:4},
+    boardMenu: {minWidth:ui(178),gap:ui(4)},
     dockPanel: {marginHorizontal: 0},
     dockPanelContent: {padding: 10, gap: 8},
     actionFrame: {zIndex: 4},
@@ -2448,6 +2729,9 @@ function createDemoStyles(colors: DemoChromeColors) {
     windowsParameterFrame: {flex:1, alignItems:'flex-end', padding:8, backgroundColor:colors.control},
     windowsQuick: {flexGrow:0, maxHeight:ui(230), borderBottomWidth:1, borderBottomColor:colors.edge},
     parameterPanel: {flex:1, marginHorizontal:0},
+    debugTabs: {flexDirection:'row',gap:3,padding:6,borderBottomWidth:1,borderBottomColor:colors.rule},
+    debugTab: {flex:1},
+    presetPreview: {padding:ui(10),gap:ui(5),borderWidth:1,borderColor:colors.rule,borderRadius:8},
     parameterHeader: {flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:8,
       backgroundColor:colors.control, borderBottomWidth:1, borderBottomColor:colors.edge, padding:ui(12)},
     parameterTitle: {flexShrink:1, gap:2},
@@ -2478,7 +2762,7 @@ function createDemoStyles(colors: DemoChromeColors) {
     },
     colorInput: {width: ui(76)},
     swatch: {width: ui(22), height: ui(24), borderRadius: 5, borderWidth: 1, borderColor: colors.edge},
-    quickColorButton: {paddingHorizontal:ui(4),paddingVertical:ui(4)},
+    quickColorButton: {paddingHorizontal:ui(4),paddingVertical:ui(4), flexDirection:'row',alignItems:'center',gap:3},
     quickSwatch: {width:ui(20),height:ui(20),borderRadius:4,borderWidth:1,borderColor:'#25364a40',
       justifyContent:'center',alignItems:'center',overflow:'hidden'},
     noPaintMark: {width:ui(25),height:1,backgroundColor:colors.muted,transform:[{rotate:'-45deg'}]},
@@ -2493,6 +2777,8 @@ function createDemoStyles(colors: DemoChromeColors) {
       borderRadius: 8, backgroundColor: colors.surface,
     },
     compactStatus: {height: ui(24), marginHorizontal: 8, marginVertical: 4, paddingHorizontal: 8},
+    inlineStatus: {flexShrink:1,minWidth:0,alignSelf:'center',marginHorizontal:0,marginVertical:0,paddingHorizontal:4,
+      backgroundColor:'transparent'},
     statusText: {fontSize: ui(12), color: colors.muted},
     errorStatus: {backgroundColor: colors.dangerBg},
     errorText: {color: colors.danger},
@@ -2523,4 +2809,8 @@ function createDemoStyles(colors: DemoChromeColors) {
 const demoStyles = {
   light: createDemoStyles(DEMO_CHROME_THEME.light),
   dark: createDemoStyles(DEMO_CHROME_THEME.dark),
+};
+const landscapeStyles = {
+  light: createDemoStyles(DEMO_LANDSCAPE_THEME.light,true),
+  dark: createDemoStyles(DEMO_LANDSCAPE_THEME.dark,true),
 };

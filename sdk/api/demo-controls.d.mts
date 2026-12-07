@@ -15,6 +15,7 @@ export const DEMO_DRAWING_TOOLS: readonly DemoTool[];
 export const DEMO_BOARD_ACTIONS: readonly DemoBoardAction[];
 export const DEMO_PRESSURE_SOURCES: readonly DemoPressureSource[];
 export const DEMO_SHAPES: readonly (Choice<DemoShapeIcon | 'sticky'> & {shapeCode: number})[];
+export const DEMO_GEOMETRY_TOOLS: readonly (Choice<DemoShapeIcon> & {shapeCode: number})[];
 export const DEMO_CONNECTOR_ROUTES: readonly Choice<ConnectorRoute>[];
 export const DEMO_CONNECTOR_MARKERS: readonly Choice<ConnectorMarker>[];
 export type DemoLineStyle = 'solid' | 'dash' | 'dot';
@@ -36,6 +37,9 @@ type Range = readonly [label: string, min: number, max: number, step: number];
 export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'text' | 'insert' | 'board' | 'properties';
 export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
 export const DEMO_PRIMARY_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky'> & {readonly submenu:boolean})[];
+export const DEMO_LANDSCAPE_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties' | 'eraser'> | 'sticky' | 'more'> & {readonly submenu:boolean})[];
+export type DemoDebugTab = 'parameters' | 'diagnostics' | 'drawing';
+export const DEMO_DEBUG_TABS: readonly Choice<DemoDebugTab>[];
 export const DEMO_BOARD_CHROME: Readonly<Record<
   'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page'
   | 'themeLight' | 'themeDark' | 'brushSettings' | 'eraserSettings', string
@@ -48,11 +52,15 @@ export type DemoChromeColors = Readonly<Record<
   | 'tint' | 'tintEdge' | 'tintInk' | 'selection' | 'shade' | 'danger' | 'dangerBg', string
 >>;
 export const DEMO_CHROME_THEME: Readonly<Record<DemoAppearance, DemoChromeColors>>;
+export const DEMO_LANDSCAPE_THEME: typeof DEMO_CHROME_THEME;
+export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | 'page',string>>>;
+export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
 type DemoShapeIcon = 'rectangle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'diamond' | 'parallelogram';
 export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo' | 'hand' | 'select' | 'ink' | 'eraser' | 'text'
   | 'sticky' | 'shape' | 'insert' | 'minus' | 'chevron' | 'fit' | 'map' | 'pages' | 'share' | 'sun' | 'moon'
-  | 'stroke' | 'route' | 'fill' | 'position' | 'more' | 'selectBox' | 'lasso'
+  | 'stroke' | 'route' | 'fill' | 'position' | 'more' | 'selectBox' | 'lasso' | 'home' | 'close'
+  | 'circledPlus' | 'pdf' | 'check' | 'chevronLeft' | 'chevronRight' | 'textColor' | 'textFormat' | 'unlock'
   | DemoBrush['id'] | DemoShapeIcon | 'table' | 'image' | 'section';
 type DemoIconPath = readonly (readonly [x: number, y: number])[];
 export const DEMO_CHROME_ICONS: Readonly<Record<DemoChromeIcon, readonly DemoIconPath[]>>;
@@ -65,7 +73,7 @@ export function demoBoardTitle(value: string): string;
 export function resolveDemoFontChoices(fonts: readonly Pick<FontEntry, 'id' | 'family'>[]): DemoChoice[];
 type ViewportState = Pick<RuntimeState, 'camera' | 'surface'>;
 type WorldBounds = NonNullable<BoardOverview['bounds']>;
-export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision): ImageExportOptions | null;
+export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision, frame?: typeof DEMO_MINIMAP_SIZE): ImageExportOptions | null;
 export function demoMinimapPoint(bounds: WorldBounds, x: number, y: number): [number, number];
 export function demoMinimapViewport(bounds: WorldBounds, state: ViewportState): {left:number; top:number; width:number; height:number} | null;
 export function demoPanToPoint(state: ViewportState, x: number, y: number): {x:number; y:number};
@@ -74,11 +82,13 @@ export const DEMO_INSERT_ITEMS: readonly Readonly<
   | (Choice<'image'> & {shapeCode: null})
 >[];
 export const DEMO_BOARD_ZOOM: readonly Readonly<Choice<'out' | 'in'> & {factor: number}>[];
+export const DEMO_ZOOM_PRESETS: readonly Choice<number>[];
+export function demoZoomPreset(scale: number): number | undefined;
 export const DEMO_BACKGROUND_MODES: readonly Choice<DocumentBackground['mode']>[];
 export const DEMO_FILL_MODES: readonly Choice<AppearanceValues['fillKind']>[];
 export const DEMO_QUICK_FILL_MODES: readonly Choice<Exclude<AppearanceValues['fillKind'], 'none'>>[];
 export const DEMO_BRUSH_FAMILIES: Readonly<Record<DemoBrush['id'], InkBrushConfig['family']>>;
-export type DemoBrushRange = 'size' | 'opacity' | 'thinning' | 'streamline' | 'smoothing'
+export type DemoBrushRange = 'size' | 'opacity' | 'colorAlpha' | 'thinning' | 'streamline' | 'smoothing'
   | 'startTaper' | 'endTaper' | 'markerAngle' | 'markerFlatness' | 'density' | 'textureScale'
   | 'deposition' | 'wetEdge' | 'laserTailLength' | 'laserFadeMs' | 'minWidthRatio' | 'maxWidthRatio';
 type DemoBrushOption = Readonly<
@@ -95,17 +105,31 @@ export function resolveDemoBrushControls(config?: InkBrushConfig | null, brushId
   options: readonly DemoBrushOption[];
   hint: string;
 };
+export function resolveDemoRoundModes(
+  available: readonly Pick<DemoBrush, 'profileId' | 'revision'>[], handdrawn?: DemoBrush,
+): readonly (Choice<1 | 2> & Pick<DemoBrush, 'profileId' | 'revision'>)[];
+export function demoBrushFieldBounds(field: DemoBrushRange, config: Required<InkBrushConfig>): readonly [number, number];
+export function demoBrushFieldPatch(config: Required<InkBrushConfig>, field: DemoBrushRange, value: number): Partial<InkBrushConfig> | null;
 export const DEMO_APPEARANCE_RANGES: Readonly<Record<
   'strokeWidth' | 'opacity' | 'roughness' | 'cornerRadius' | 'cornerRadiusValue' | 'gap' | 'hatchWidth' | 'angle', Range
 >>;
-export const DEMO_PARAMETER_SECTIONS: Readonly<Record<'stroke' | 'routing' | 'fill' | 'more' | 'text' | 'actions', string>>;
+export const DEMO_PARAMETER_SECTIONS: Readonly<Record<'stroke' | 'routing' | 'fill' | 'more' | 'text' | 'textColor' | 'actions', string>>;
 export type DemoParameterSection = keyof typeof DEMO_PARAMETER_SECTIONS;
 export const DEMO_QUICK_PARAMETERS: Readonly<Record<'strokeWidth' | 'roughness' | 'cornerRadius' | 'fontSize', readonly Choice<number>[]>>;
 export const DEMO_ROUND_BRUSH_WIDTHS: readonly Choice<number>[];
 export const DEMO_HIGHLIGHTER_WIDTHS: readonly Choice<number>[];
 export const DEMO_FOUNTAIN_BRUSH_WIDTHS: readonly Choice<number>[];
+export const DEMO_LANDSCAPE_BRUSH_WIDTHS: Readonly<Record<DemoBrush['id'], readonly Choice<number>[]>>;
+export function createDemoBrushTray(brushes: Pick<Controller, 'selectBrush' | 'setBrushConfig'> & {
+  readBrushConfig(): Required<InkBrushConfig> | null | Promise<Required<InkBrushConfig> | null>;
+}): {
+  select(preset: DemoBrush, previousId?: DemoBrush['id']): Promise<Required<InkBrushConfig> | null>;
+  setColor(rgb: readonly [number, number, number]): Promise<void>;
+};
 type DemoQuickColor = 'none' | `#${string}`;
 export const DEMO_QUICK_COLORS: readonly Choice<DemoQuickColor>[];
+export const DEMO_LANDSCAPE_QUICK_COLORS: typeof DEMO_QUICK_COLORS;
+export const DEMO_SHARED_INK_COLORS: readonly Choice<`#${string}`>[];
 export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];
 export const DEMO_TEXT_FORMATS: readonly Choice<'bold' | 'italic' | 'underline' | 'strikethrough' | 'bulleted'>[];
 export function demoQuickColor(color: Color, none?: boolean, mixed?: boolean): DemoQuickColor | undefined;
@@ -117,6 +141,7 @@ export function positionDemoShapeToolbar(
   transform: readonly [number, number, number, number, number, number],
   viewport: readonly [number, number, number, number],
   size: readonly [number, number],
+  options?: {gapBelow?: number; panelSpace?: number},
 ): {x: number; y: number; placement: 'above' | 'below'; selection: [number, number, number, number]} | null;
 export function resolveDemoBrushChoices(available?: readonly {profileId:string;revision:number}[]): DemoBrush[];
 export function createDemoCreationAppearance(appearance: Pick<AppearanceAPI | Controller['appearance'], 'readDefaults' | 'setDefaults'>): {

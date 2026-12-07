@@ -30,8 +30,9 @@ buffers, DPR, pointer capture, resize and WebGL context restoration. Run
 `python serve.py`, then open `/example.html` for a consumer using only this public
 module. No Emscripten or C++ compiler is required to consume the built JS package.
 The distribution can also be packed locally with `npm pack --ignore-scripts`.
-The standard Demo exposes cache profiles and `.axiom-debug` import/export
-from the board's **诊断** menu.
+The Demo exposes cache profiles and `.axiom-debug` import/export from the
+board's **诊断** menu. In landscape, that entry opens the **诊断** tab of
+the right-hand Debug panel.
 
 To select a cache profile for an SDK instance, pass
 `diagnostics: {cacheProfile: 'low'}` to `createRuntime` or `createController`.
@@ -60,11 +61,20 @@ the public root `axiom.mjs`. Keep the `internal/` directory, both input modules,
 declarations and the `licenses/` directory alongside them. For bundlers that relocate the
 data/WASM, pass `assetBaseURL` pointing to the deployed engine assets.
 
-The Web Demo groups primary tools in row one, active-tool subtypes (shape, brush,
-selection or eraser mode) as flat buttons in row two, and board actions in row
-three. Both tool rows scroll horizontally when their choices exceed the width. Object
-properties/actions remain contextual. Creation-tool appearance controls update
-new-object defaults even if a previous object remains selected. For new rectangles,
+In landscape the primary tools and their menus sit at the top. **插入** offers
+image import, and **更多工具** contains table, section, video and comment
+tools. The pen tray stays visible at the bottom. Tap the active pen again for
+width presets and exact input. Each pen remembers its width, and changing the
+tray's ink color applies that RGB to subsequent pen choices while preserving
+each brush's alpha and opacity. The map and zoom are at the lower left.
+Click the zoom percentage to choose 50%, 67%, 100% or 200% around the viewport
+center. The page drawer at the lower right shows the current page, comments and
+sections. Each Demo board session has one page. The right-hand Debug panel
+contains **参数**, **诊断**, and **绘图风格**. Use **菜单 → 导出** to output
+an image.
+
+Object properties and actions remain contextual. Creation-tool appearance
+controls update new-object defaults even if a previous object remains selected. For new rectangles,
 ellipses and triangles, the Demo pairs the fill with an outline of the same hue.
 Choosing a stroke color in the creation controls keeps that choice for subsequent
 shapes, including after switching tools. Object actions
@@ -295,13 +305,14 @@ rectangles, and content references alongside your document ID when persisting.
 Canvas erasers affect canvas objects only. Canvas History, Snapshots, Operation
 packets, fitting, and image export use the canvas document.
 
-In the Demo's 插入 menu, use `插入 YouTube` or `添加评论标记`. Click the canvas
+In the Demo's **更多工具** menu (**插入** in the narrow layout), use
+`插入 YouTube` or `添加评论标记`. Click the canvas
 to place the comment marker, then drag it from anywhere on the marker. Drag
 the video from anywhere on its surface and resize it with the lower-right
 handle or the toolbar's − and + buttons. The video toolbar offers `更换链接`
 and `操作视频` to access playback controls. Choose `移动视频` to resume dragging,
-or `穿透视频` in the 插入 menu to send gestures through to the canvas. Zoom the
-whole canvas and its anchors using `缩小` and `放大` in the 画板 menu.
+or `穿透视频` in the same menu to send gestures through to the canvas. The
+`缩小` and `放大` viewport buttons zoom the whole canvas and its anchors.
 
 | Area | Public methods |
 |---|---|
@@ -600,7 +611,7 @@ New persistent profiles save one compact spine plus effective pressure, config,
 seed and versioned built-in resource binding. They contain no raw/dab/outline
 copies. The internal compact-stroke-v1 reader bit is 2048 (full profile4095).
 Old brush records remain readable. Laser creates no Operations or Undo entries and
-is excluded from snapshot/export. The Demo provides seven choices across six
+is excluded from snapshot/export. The Demo provides eight choices across six
 families. Persistent brushes preview their shape and material with an amber tint
 in the independent Skia surface, then hand off to canonical ink in the selected
 color and opacity. The transient laser retains its selected color while fading.
@@ -610,8 +621,24 @@ revision for smoother midpoint-quadratic centerlines and distinct dry chalk,
 directional wax and transparent watercolor materials. Revision 1 stays readable
 with its original material. `selectBrush(profileId, 2)` selects the new version;
 later `setBrushConfig()` edits preserve that preset's internal evaluator/resource
-binding. No expanded dab/outline is stored. The Demo shows only controls relevant
-to the active brush and exposes the next stroke's color.
+binding. No expanded dab/outline is stored. The Web and React Native demos share
+the same brush controls. Open **颜色与线宽 → 全部笔刷参数** for the active
+brush. These settings apply to the next stroke.
+
+| Brush | Parameters in the demo |
+| --- | --- |
+| All eight brushes | RGB, color Alpha, whole-stroke opacity, and width |
+| Pen | Fixed-width or pressure-sensitive round tip |
+| Pressure-sensitive Pen, Marker, Fountain Pen, Pencil | Pressure source, thinning, min/max width ratios, streamline, smoothing, easing, start/end taper and cap |
+| Marker | Nib angle in degrees and short-to-long axis ratio |
+| Chalk, Crayon, Watercolor | Pressure source, thinning, min/max width ratios, streamline, easing, start/end taper and cap, and paper texture scale |
+| Chalk / Crayon / Watercolor | Chalk coverage / wax deposition / watercolor wet edge, respectively |
+| Laser | Maximum trail length and fade duration |
+
+The simulated pressure algorithm is adjustable for pressure-sensitive presets that
+derive width from travel samples. Fountain Pen uses its directional width profile.
+The precise inputs accept the SDK ranges for taper and texture scale. Editing a
+min/max width ratio activates config v3 for the next stroke on a compatible preset.
 
 ### Shared round/marker tuning
 
@@ -671,17 +698,18 @@ taper, and flat ends. The Demo offers widths 12, 18, 24, 32, and 40.
 The parameter panel displays the angle in degrees. The SDK's `markerAngle`
 uses radians, so 45° is `Math.PI / 4`.
 
-The Demo uses `selectBrush('fountain-pen-v1', 7)` for the fountain pen, with
+The Demo uses `selectBrush('fountain-pen-v1', 8)` for the fountain pen, with
 default color `#000000` and width 8. The Demo offers widths 4, 6, 8, 10, and 12.
 At its default settings, downstrokes are heavier than upstrokes and horizontal
 strokes use the nominal width. At the top of a reversal, the heavier
 downstroke covers the end of the thin upstroke and reaches full width below
-the turn. Tight upper reversals join the two edges directly with a shallow arc.
-The Runtime stores the
-rounded centerline and effective pressure in the ordinary compact stroke.
-Replay, export and object transforms preserve the authored widths. The simulated pressure algorithm selector is
-omitted for this preset because the width follows stroke direction. Device
-pressure can add variation to the directional effect.
+the turn. At tight upper reversals, the join follows the widening edge of the
+downstroke. The compact stroke stores the fitted centerline and effective
+pressure. Revision 8 uses compact signal version 5, which is required to read
+its Operations and Snapshots. Earlier strokes replay with their original
+geometry rules. The simulated pressure algorithm selector is omitted for this
+preset because the width follows stroke direction. Device pressure can add
+variation to the directional effect.
 
 ### Pressure crayon
 

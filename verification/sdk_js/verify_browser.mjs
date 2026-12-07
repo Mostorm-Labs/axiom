@@ -63,16 +63,19 @@ try {
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/example.html`});
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
   const until=async(expression,label)=>{for(let i=0;i<300;i++){if(await evaluate(expression))return;await delay(50);}throw Error('Example timeout: '+label);};
-  const rectangleButton = `(document.querySelector('#shape-tool')||document.querySelector('[data-tool="shape:0"]')||[...document.querySelectorAll('button')].find(b=>b.textContent==='rectangle'))`;
-  await until(`Boolean(${rectangleButton}) && !document.querySelector('#tools[inert], #tools[aria-busy="true"]') &&
-    document.getElementById('status')?.textContent.includes('0 objects')`,'ready drawing toolbar');
+  const rectangleButton = `document.querySelector('#shape-options [data-tool="shape:0"]')`;
+  await until(`document.querySelector('#tools[aria-busy="false"]') &&
+    document.getElementById('status').dataset.objects==='0'`,'ready drawing toolbar');
+  await evaluate(`document.getElementById('shape-tool').click()`);
+  await until(`${rectangleButton}?.getClientRects().length>0`,'visible rectangle choice');
   await evaluate(`${rectangleButton}.click()`);
-  await until(`${rectangleButton}?.getAttribute('aria-pressed')==='true'`,'tool receipt');
+  await until(`document.getElementById('shape-tool').getAttribute('aria-pressed')==='true' &&
+    ${rectangleButton}.getAttribute('aria-pressed')==='true'`,'tool receipt');
   const point=await evaluate(`(()=>{const r=document.getElementById('canvas').getBoundingClientRect();return {x:r.left+60,y:r.top+180}})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x+100,y:point.y+70,button:'left',buttons:1});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:point.x+100,y:point.y+70,button:'left',buttons:0,clickCount:1});
-  await until(`document.getElementById('status').textContent.includes('1 objects')`,'rectangle');
+  await until(`document.getElementById('status').dataset.objects==='1'`,'rectangle');
   await until(`(()=>{const c=document.querySelector('#canvas canvas'),g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING);g.bindFramebuffer(g.FRAMEBUFFER,null);g.readPixels(90,c.height-210,1,1,g.RGBA,g.UNSIGNED_BYTE,p);g.bindFramebuffer(g.FRAMEBUFFER,f);return p[2]>p[0]+20&&p[3]>0})()`,'visible rectangle');
   observation.example={versionTitle:await evaluate(`document.title`),status:await evaluate(`document.getElementById('status').textContent`),toolIndicated:true,visibleRectangle:true,input:'Chrome CDP mouse'};
   const pickers = await evaluate(`['text-font','table-cell-font'].map(id =>
@@ -111,7 +114,7 @@ try {
   await selectFont('1203fc00000000000000000000000000');
   const mixedText = 'Canvas 123 简体繁體 日本語かな Übergröße';
   await send('Input.insertText',{text:mixedText});
-  await until(`document.getElementById('status').textContent.startsWith('2 objects') &&
+  await until(`document.getElementById('status').dataset.objects==='2' &&
     document.getElementById('status').dataset.error==='false' && !document.getElementById('canvas').dataset.textError &&
     document.querySelector('#canvas textarea').value===${JSON.stringify(mixedText)} &&
     document.getElementById('text-font').value==='1203fc00000000000000000000000000'`,'mixed handwriting text');

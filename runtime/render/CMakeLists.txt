@@ -698,6 +698,7 @@ if(CANVAS_RENDER_BUILD_TESTS AND BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEA
     target_include_directories(axiom_corner_join_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}")
     target_compile_features(axiom_corner_join_tests PRIVATE cxx_std_20)
     add_test(NAME G5CornerJoin COMMAND axiom_corner_join_tests)
+    add_test(NAME G5FountainCrest COMMAND axiom_corner_join_tests --fountain-crest)
     add_executable(axiom_prepared_geometry_tests tests/prepared_geometry_test.cpp)
     target_link_libraries(axiom_prepared_geometry_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_include_directories(axiom_prepared_geometry_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}")
