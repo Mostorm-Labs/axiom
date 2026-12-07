@@ -67,7 +67,7 @@ export async function openDemoRuntime(options, request, source) {
   }
 }
 
-export function installDemoDiagnostics({runtime, board, host, download, closeMenu}) {
+export function installDemoDiagnostics({runtime, board, host, download, closeMenu, openPanel}) {
   const $ = id => document.getElementById(id);
   const dialog = $('diagnostic-tools'), select = $('cache-profile'), status = $('diagnostic-status');
   const apply = $('apply-cache'), save = $('debug-export'), load = $('debug-import'), file = $('debug-file');
@@ -116,7 +116,7 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
     report(message);
     select.value = profile;
     sync();
-    if (!dialog.open) dialog.showModal();
+    openPanel();
   };
   const entry = $('diagnostic-open');
   entry.hidden = false;

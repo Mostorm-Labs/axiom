@@ -1,4 +1,4 @@
-# @mostorm/axiom-react-native (1.1.0 package)
+# @mostorm/axiom-react-native (1.3.0 package)
 
 This package exposes the shared async Controller and Fabric `AxiomCanvasView`
 contract for the React Native development lanes below. The same TypeScript calls are used on
@@ -124,6 +124,11 @@ The relevant buttons are enabled when the host provides the capability.
 
 Windows keeps the primary and selection controls in fixed bands around its
 native canvas window. The shared menus open in RN Windows dialogs.
+On landscape iPad the tool menus and selection controls float above the canvas.
+Both layouts put brush choices at the bottom, viewport actions at the lower
+left, and page navigation at the lower right. Tap the current brush again to
+set its width. Each brush remembers its width for the session. Changing the
+tray's ink color shares its RGB across subsequent brush choices.
 
 ## Running the Android Demo on S65
 
@@ -144,6 +149,19 @@ Link the iOS system library `libz.tbd` for the Demo's gzip diagnostic files.
 This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
 sheet for exported images. Its import picker accepts files up to 32 MB.
 
+Before building, populate the consumer target's `AppIcon` asset set from the
+same SVG that supplies the Web Demo favicon. Run this from the repository root
+with the path to the asset catalog included in the consumer application target.
+
+```sh
+swift sdk/react-native/demo/ios/stage_app_icon.swift assets/demo/icon.svg \
+  /path/to/consumer/ios/AxiomSdkConsumer/Images.xcassets
+```
+
+The script renders a 1024×1024 opaque iOS icon. To change both Demo icons,
+replace `assets/demo/icon.svg`, run the command again, and rebuild. The
+matching macOS artwork is stored in `assets/demo/icon.icns`.
+
 Build the consumer in Release configuration with a development signing team and
 iPad in the target's supported device families. Release bundles JavaScript and
 assets into the app. Install it on a paired iPad with Developer Mode enabled.
@@ -157,7 +175,9 @@ Unlock the iPad before launching. The Demo's keyboard dialog places text and
 applies formatting through the existing Controller text session. The canvas host
 continues to use its existing drawing and touch adapter.
 
-The shared Demo exposes cache profiles under **画板 → 诊断** on each platform.
+The shared Demo exposes cache profiles under **菜单 → 诊断** on each platform.
+In landscape the command opens the **诊断** tab in the Debug panel, alongside
+**参数** and **绘图风格**.
 Use `createNativeController({diagnostics: {cacheProfile: 'low'}})` to select
 a profile in a consumer. After the view attaches, call
 `await controller.diagnostics.readCacheProfile()` for its effective limits.

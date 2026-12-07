@@ -81,6 +81,42 @@ test('both hosts share the board navigation layout, title and minimap math', asy
   assert.deepEqual(demoPanToPoint(state, 300, 150), {x: 200, y: 100});
 });
 
+test('landscape controls use absolute zoom choices and keep the compact tool vocabulary', async () => {
+  const controls = await import('../../sdk/api/demo-controls.mjs');
+  assert.deepEqual(controls.DEMO_LANDSCAPE_TOOLS?.map(({id}) => id),
+    ['hand', 'select', 'ink', 'text', 'sticky', 'shape', 'insert', 'more']);
+  assert.deepEqual(controls.DEMO_ZOOM_PRESETS.map(({id}) => id), [.5, .67, 1, 2]);
+  assert.equal(controls.demoZoomPreset(Math.fround(.67)), .67);
+  assert.equal(controls.demoZoomPreset(.669), undefined);
+  assert.deepEqual(controls.DEMO_LANDSCAPE_BRUSH_WIDTHS.fountain.map(({id}) => id), [4, 6, 8, 10, 12]);
+  assert(Object.values(controls.DEMO_LANDSCAPE_BRUSH_WIDTHS).every(options => options.length === 5));
+});
+
+test('the landscape brush tray remembers widths and shares RGB after an explicit color change', async () => {
+  const {createDemoBrushTray} = await import('../../sdk/api/demo-controls.mjs');
+  const available = {
+    Pen: {family:1, size:16, color:[.1, .2, .9, 1]},
+    Marker: {family:2, size:24, color:[1, 1, 0, .8], opacity:.45},
+  };
+  let config = {...available.Pen};
+  const owner = createDemoBrushTray({
+    readBrushConfig: () => config,
+    selectBrush: async name => { config = {...available[name]}; },
+    setBrushConfig: async next => { config = next; },
+  });
+  const pen = {id:'round', profileId:'Pen', revision:6};
+  const marker = {id:'marker', profileId:'Marker', revision:1};
+  config = {...config, size:9.25};
+  await owner.select(marker, pen.id);
+  assert.deepEqual(config.color, [1, 1, 0, .8]);
+  await owner.setColor([.4, .3, .2]);
+  config = {...config, size:32};
+  await owner.select(pen, marker.id);
+  assert.deepEqual(config, {family:1, size:9.25, color:[.4, .3, .2, 1]});
+  await owner.select(marker, pen.id);
+  assert.deepEqual(config, {family:2, size:32, color:[.4, .3, .2, .8], opacity:.45});
+});
+
 test('shared brush controls distinguish family, version and pressure source', async () => {
   const {DEMO_BRUSH_RANGES, resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
   const marker = resolveDemoBrushControls({family: 2, version: 2, pressureSource: 1});
@@ -90,11 +126,29 @@ test('shared brush controls distinguish family, version and pressure source', as
   assert.ok(chalk.ranges.includes('density'));
   assert.deepEqual(chalk.options.map(({key}) => key), ['easing', 'startCap', 'endCap']);
   assert.deepEqual(resolveDemoBrushControls({family: 3, version: 1, pressureSource: 1}).options, []);
+  assert.deepEqual(resolveDemoBrushControls({family: 3, version: 1}).ranges,
+    ['size', 'opacity', 'colorAlpha', 'density', 'textureScale']);
   const laser = resolveDemoBrushControls({family: 6, pressureSource: 1});
   assert.equal(laser.pressure, false);
-  assert.deepEqual(laser.ranges, ['size', 'opacity', 'laserTailLength', 'laserFadeMs']);
+  assert.deepEqual(laser.ranges, ['size', 'opacity', 'colorAlpha', 'laserTailLength', 'laserFadeMs']);
   assert.deepEqual(laser.options, []);
   assert.deepEqual(DEMO_BRUSH_RANGES.laserFadeMs.slice(1), [50, 10000, 1]);
+});
+
+test('brush controls expose Alpha and width limits while honoring fixed-width and material profiles', async () => {
+  const {resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
+  for (const family of [1, 2, 3, 4, 5]) {
+    const controls = resolveDemoBrushControls({family, version: 2, roundMode: 2, pressureSource: 1});
+    for (const field of ['colorAlpha', 'minWidthRatio', 'maxWidthRatio']) {
+      assert.ok(controls.ranges.includes(field), `family ${family} must expose ${field}`);
+    }
+    assert.equal(controls.ranges.includes('smoothing'), family <= 2);
+  }
+  const regular = resolveDemoBrushControls({family: 1, version: 1, roundMode: 1}, 'round');
+  assert.deepEqual(regular.ranges, ['size', 'opacity', 'colorAlpha']);
+  assert.equal(regular.pressure, false);
+  const laser = resolveDemoBrushControls({family: 6, version: 1});
+  assert.deepEqual(laser.ranges, ['size', 'opacity', 'colorAlpha', 'laserTailLength', 'laserFadeMs']);
 });
 
 test('demo offers SC and the fallback-enabled NearHub handwriting face', async () => {
@@ -171,7 +225,7 @@ test('Web demo consumes the same shape, selection and eraser vocabularies', asyn
   const source = await (await import('node:fs/promises')).readFile(new URL('../../sdk/web/example.html', import.meta.url), 'utf8');
   for (const token of [
     'DEMO_SHAPES', 'DEMO_SELECTION_MODES', 'DEMO_ERASER_MODES',
-    'DEMO_SHAPES.forEach', 'DEMO_SELECTION_MODES.map', 'DEMO_ERASER_MODES.map',
+    'DEMO_GEOMETRY_TOOLS.map', 'DEMO_SELECTION_MODES.map', 'DEMO_ERASER_MODES.map',
   ]) assert.match(source, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
@@ -184,5 +238,8 @@ test('shared shape toolbar follows camera projection and moves below a shape nea
     {x: 105, y: 84, placement: 'above', selection: [105, 170, 305, 250]});
   assert.deepEqual(positionDemoShapeToolbar([0, 0, 80, 31], matrix, viewport, toolbar),
     {x: 8, y: 96, placement: 'below', selection: [5, 10, 165, 72]});
+  assert.deepEqual(positionDemoShapeToolbar([50, 50, 150, 90], matrix, viewport, toolbar,
+    {gapBelow:44, panelSpace:47}),
+    {x: 105, y: 234, placement: 'below', selection: [105, 110, 305, 190]});
   assert.equal(positionDemoShapeToolbar([50, -100, 150, -30], matrix, viewport, toolbar), null);
 });

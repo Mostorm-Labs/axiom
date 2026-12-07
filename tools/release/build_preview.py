@@ -97,7 +97,7 @@ def verify_js_bundle(archive, env, emsdk, chrome):
                     'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs',
                     'internal/anchor-layer.mjs', 'axiom.wasm', 'axiom.data', 'pointer_input.mjs', 'text_input.mjs',
                     'example.html', 'demo-boards.mjs', 'serve.py', 'package.json', 'README.md', 'manifest.json']
-        required += ['demo-diagnostics.mjs', 'diagnostics/font-catalog.json', 'diagnostics/noto-font.json',
+        required += ['demo-diagnostics.mjs', 'demo-icon.svg', 'diagnostics/font-catalog.json', 'diagnostics/noto-font.json',
                      'api/demo-board-file.mjs', 'api/demo-board-file.d.mts', 'api/internal/values.d.mts']
         required += [path.relative_to(root).as_posix() for path in (root / 'internal').glob('cpu-worker-*') if path.is_file()]
         required += [path.relative_to(root).as_posix()

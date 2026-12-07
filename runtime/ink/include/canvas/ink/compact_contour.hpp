@@ -9,8 +9,8 @@ struct ContourPoint {double x=0,y=0;bool operator==(const ContourPoint&)const=de
 struct ContourPatch {ContourPoint leftStart,leftControl,leftEnd,rightStart,rightControl,rightEnd;bool operator==(const ContourPatch&)const=default;};
 struct ContourCap {double x=0,y=0,radius=0;};
 struct CompactContour {std::vector<ContourPatch> patches;std::vector<ContourCap> caps;};
-// Incremental paired boundary anchors. One pending input neighbor and one
-// quadratic anchor remain replaceable; no expanded geometry is persisted.
+// Incremental paired boundary anchors. One input neighbor, one quadratic
+// anchor and at most one fountain crest remain pending.
 class CompactContourCompiler final {
  public:
     explicit CompactContourCompiler(foundation::InkBrushConfig config={}):config_(std::move(config)){}
@@ -18,10 +18,10 @@ class CompactContourCompiler final {
     void finish(double totalDistance,CompactContour&);
     std::uint64_t visits()const noexcept{return visits_;}
     // At most two patches per ordinary knot or three with a continuous join.
-    // Include sixteen taper cuts, the carried patch and finish.
+    // Include sixteen taper cuts, the carried patch, a pending crest and finish.
     static constexpr std::size_t maxPatches(std::size_t knots,bool continuous=false) noexcept {
         constexpr auto max=std::numeric_limits<std::size_t>::max();
-        const std::size_t perKnot=continuous?3:2, extra=16*perKnot+3;
+        const std::size_t perKnot=continuous?3:2, extra=16*perKnot+(continuous?5:3);
         return knots>(max-extra)/perKnot?max:knots*perKnot+extra;
     }
     static constexpr std::size_t maxCaps(std::size_t knots) noexcept {
@@ -30,6 +30,11 @@ class CompactContourCompiler final {
     }
  private:
     struct Anchor {ContourPoint left,right;};
+    struct FountainCrest {
+        ContourPoint from,center;
+        double radius, handle;
+        bool outsideLeft;
+    };
     foundation::InkBrushConfig config_;
     std::optional<foundation::InkKnot> previous_,current_;
     std::optional<Anchor> anchor_,midpoint_;
@@ -37,7 +42,11 @@ class CompactContourCompiler final {
     unsigned anchors_=0;
     std::uint64_t visits_=0;
     std::optional<ContourPatch> lastPatch_;
+    std::optional<FountainCrest> pendingCrest_;
     Anchor makeAnchor(const foundation::InkKnot&,double,double,double,double)const;
+    void emitCrest(Anchor incoming,Anchor outgoing,ContourPoint center,
+                   bool outsideLeft,ContourPoint a,ContourPoint b,CompactContour&);
+    void emitPendingCrest(Anchor next,CompactContour&);
     void accept(Anchor,bool,CompactContour&);
     void appendKnot(const foundation::InkKnot&,double,CompactContour&);
     double radius(const foundation::InkKnot&,double,double)const;

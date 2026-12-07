@@ -57,6 +57,8 @@ foreach(file axiom.mjs axiom.d.mts package.json README.md example.html demo-boar
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${file}" "${_web_source}")
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${file}" DESTINATION js)
 endforeach()
+configure_file("${PROJECT_SOURCE_DIR}/assets/demo/icon.svg" "${CMAKE_CURRENT_BINARY_DIR}/demo-icon.svg" COPYONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/demo-icon.svg" DESTINATION js)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS internal/anchor-layer.mjs)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/internal/anchor-layer.mjs" _anchor_source)
 string(REPLACE "'../../api/" "'../api/" _anchor_source "${_anchor_source}")

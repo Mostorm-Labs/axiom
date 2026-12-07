@@ -5,6 +5,21 @@ namespace canvas::ink {
 namespace {
 ContourPoint mid(ContourPoint a,ContourPoint b){return {(a.x+b.x)*.5,(a.y+b.y)*.5};}
 double distance2(ContourPoint a,ContourPoint b){return (a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y);}
+
+ContourPoint crestControl(ContourPoint edge,ContourPoint neighbour,ContourPoint center,
+                          double radius,double handle){
+    const auto dx=edge.x-neighbour.x,dy=edge.y-neighbour.y;
+    const auto length=std::hypot(dx,dy);
+    if(length<=1e-9)return edge;
+    // Shorten the handle as a whole to preserve its direction within the
+    // support bounds used by contour culling.
+    const auto limit=[radius](double position,double origin,double direction){
+        if(direction==0)return std::numeric_limits<double>::infinity();
+        return (origin+std::copysign(radius,direction)-position)/direction;
+    };
+    const auto scale=std::max(0.,std::min({handle/length,limit(edge.x,center.x,dx),limit(edge.y,center.y,dy)}));
+    return {edge.x+dx*scale,edge.y+dy*scale};
+}
 }
 double CompactContourCompiler::radius(const foundation::InkKnot& k,double at,double total)const {
     double r=compactRadius(config_,k.pressure);
@@ -24,10 +39,54 @@ CompactContourCompiler::Anchor CompactContourCompiler::makeAnchor(const foundati
     }
     return {{k.x+nx*r,k.y+ny*r},{k.x-nx*r,k.y-ny*r}};
 }
+void CompactContourCompiler::emitCrest(Anchor incoming,Anchor outgoing,ContourPoint center,
+                                       bool outsideLeft,ContourPoint a,ContourPoint b,CompactContour& out){
+    const auto from=outsideLeft?incoming.left:incoming.right;
+    const auto to=outsideLeft?outgoing.left:outgoing.right;
+    const auto insideFrom=outsideLeft?incoming.right:incoming.left;
+    const auto insideTo=outsideLeft?outgoing.right:outgoing.left;
+    const auto middle=mid(a,b);
+    out.patches.push_back(outsideLeft
+        ?ContourPatch{from,a,middle,insideFrom,mid(insideFrom,center),center}
+        :ContourPatch{insideFrom,mid(insideFrom,center),center,from,a,middle});
+    lastPatch_=outsideLeft
+        ?ContourPatch{middle,b,to,center,mid(center,insideTo),insideTo}
+        :ContourPatch{center,mid(center,insideTo),insideTo,middle,b,to};
+    out.patches.push_back(*lastPatch_);
+}
+void CompactContourCompiler::emitPendingCrest(Anchor next,CompactContour& out){
+    if(!pendingCrest_)return;
+    const auto& [from,center,radius,handle,outsideLeft]=*pendingCrest_;
+    const auto outside=outsideLeft?anchor_->left:anchor_->right;
+    const auto inside=outsideLeft?anchor_->right:anchor_->left;
+    const auto nextOutside=outsideLeft?next.left:next.right;
+    const auto nextInside=outsideLeft?next.right:next.left;
+    const auto outerControl=crestControl(outside,nextOutside,center,radius,handle);
+
+    // The widening inner edge can cover the crest. Connect it to the
+    // incoming boundary and ease in along the actual downstroke tangent.
+    const auto dx=nextInside.x-inside.x,dy=nextInside.y-inside.y;
+    const auto length=std::hypot(dx,dy);
+    const auto projection=((inside.x-from.x)*dx+(inside.y-from.y)*dy)/std::max(length,1e-9);
+    const auto reach=std::clamp(projection*.5,0.,radius);
+    const auto innerControl=crestControl(inside,nextInside,center,radius,reach);
+    const auto entryControl=crestControl(from,innerControl,center,radius,handle);
+    const auto middle=mid(entryControl,outerControl);
+    out.patches.push_back(outsideLeft
+        ?ContourPatch{from,entryControl,middle,from,from,from}
+        :ContourPatch{from,from,from,from,entryControl,middle});
+    lastPatch_=outsideLeft
+        ?ContourPatch{middle,outerControl,outside,from,innerControl,inside}
+        :ContourPatch{from,innerControl,inside,middle,outerControl,outside};
+    out.patches.push_back(*lastPatch_);
+    pendingCrest_.reset();
+}
 void CompactContourCompiler::accept(Anchor next,bool force,CompactContour& out){
     if(!anchor_){anchor_=midpoint_=next;anchors_=1;return;}
     const auto threshold=std::pow(config_.size*config_.smoothing,2);
     if(!force&&anchors_>1&&distance2(next.left,anchor_->left)<=threshold&&distance2(next.right,anchor_->right)<=threshold)return;
+    // A skipped knot cannot determine the tangent of the finished outline.
+    emitPendingCrest(next,out);
     const Anchor end{mid(anchor_->left,next.left),mid(anchor_->right,next.right)};
     lastPatch_=ContourPatch{midpoint_->left,anchor_->left,end.left,midpoint_->right,anchor_->right,end.right};
     out.patches.push_back(*lastPatch_);
@@ -71,46 +130,41 @@ void CompactContourCompiler::appendKnot(const foundation::InkKnot& k,double tota
             const auto px=current_->x-previous_->x,py=current_->y-previous_->y,pl=std::hypot(px,py);
             const auto ox=pl>0?-py/pl:nx,oy=pl>0?px/pl:ny,dot=ox*nx+oy*ny;
             if(dot<0){
-                // The round join lives at this actual knot. Midpoint smoothing
-                // must reach its incoming support before changing direction;
-                // otherwise the separate disk can be an isolated component.
                 const auto incoming=makeAnchor(*current_,ox,oy,currentDistance_,total);
                 const auto outgoing=makeAnchor(*current_,nx,ny,currentDistance_,total);
-                lastPatch_=ContourPatch{midpoint_->left,anchor_->left,incoming.left,
-                                       midpoint_->right,anchor_->right,incoming.right};
+                const bool continuous=foundation::usesContinuousFountainJoin(config_)&&py<0&&dy>0;
+                const bool fitDownstroke=continuous&&config_.signalVersion==5;
+                const bool outsideLeft=ox*ny-oy*nx<0;
+                const auto from=outsideLeft?incoming.left:incoming.right;
+                const auto to=outsideLeft?outgoing.left:outgoing.right;
+                // Both sides share the entry point so the widening
+                // downstroke covers the end of the incoming upstroke.
+                const Anchor entry=fitDownstroke?Anchor{from,from}:incoming;
+                emitPendingCrest(entry,out);
+                // Reach the incoming support before turning so the join
+                // remains attached even when the input is sparse.
+                lastPatch_=ContourPatch{midpoint_->left,anchor_->left,entry.left,
+                                       midpoint_->right,anchor_->right,entry.right};
                 out.patches.push_back(*lastPatch_);
-                // Both support pairs and the common control are in the same
-                // round/marker-ellipse node. This bridge cannot add a miter or
-                // a bulge outside the node, even at a degenerate 180-degree U.
                 const ContourPoint center{current_->x,current_->y};
-                if(foundation::usesContinuousFountainJoin(config_)&&py<0&&dy>0){
-                    // Connect the outer offset along the incoming and outgoing
-                    // tangents. Short handles keep the turn inside the nib's
-                    // support instead of placing a full disk on the crest.
-                    const bool outsideLeft=ox*ny-oy*nx<0;
-                    const auto from=outsideLeft?incoming.left:incoming.right;
-                    const auto to=outsideLeft?outgoing.left:outgoing.right;
-                    const auto insideFrom=outsideLeft?incoming.right:incoming.left;
-                    const auto insideTo=outsideLeft?outgoing.right:outgoing.left;
+                if(continuous){
                     const double halfCos=std::sqrt(std::max(0.,(1.+dot)*.5));
                     const double halfSin=std::sqrt(std::max(0.,(1.-dot)*.5));
-                    const double handle=radius(*current_,currentDistance_,total)*.55*halfSin/(1.+halfCos);
-                    const ContourPoint a{from.x+oy*handle,from.y-ox*handle};
-                    const ContourPoint b{to.x-ny*handle,to.y+nx*handle};
-                    const auto middle=mid(a,b);
-                    const ContourPatch first=outsideLeft
-                        ?ContourPatch{from,a,middle,insideFrom,mid(insideFrom,center),center}
-                        :ContourPatch{insideFrom,mid(insideFrom,center),center,from,a,middle};
-                    lastPatch_=outsideLeft
-                        ?ContourPatch{middle,b,to,center,mid(center,insideTo),insideTo}
-                        :ContourPatch{center,mid(center,insideTo),insideTo,middle,b,to};
-                    out.patches.push_back(first);
+                    const double r=radius(*current_,currentDistance_,total);
+                    const double handle=r*.55*halfSin/(1.+halfCos);
+                    if(fitDownstroke){
+                        pendingCrest_=FountainCrest{from,center,r,handle,outsideLeft};
+                    }else{
+                        emitCrest(incoming,outgoing,center,outsideLeft,
+                                  {from.x+oy*handle,from.y-ox*handle},
+                                  {to.x-ny*handle,to.y+nx*handle},out);
+                    }
                 }else{
                     lastPatch_=ContourPatch{incoming.left,center,outgoing.left,
                                            incoming.right,center,outgoing.right};
+                    out.patches.push_back(*lastPatch_);
                     out.caps.push_back({current_->x,current_->y,radius(*current_,currentDistance_,total)});
                 }
-                out.patches.push_back(*lastPatch_);
                 anchor_=midpoint_=outgoing;++anchors_;
             }else{
                 const auto ax=nx+(ox-nx)*dot,ay=ny+(oy-ny)*dot;

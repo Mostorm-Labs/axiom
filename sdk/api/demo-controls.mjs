@@ -6,7 +6,7 @@
 export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 6}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
-  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 7}),
+  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 8}),
   Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 2}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 7}),
@@ -47,11 +47,13 @@ export const DEMO_SHAPES = Object.freeze([
   Object.freeze({id: 'diamond', label: '菱形', shapeCode: 8}),
   Object.freeze({id: 'parallelogram', label: '平行四边形', shapeCode: 9}),
 ]);
+export const DEMO_GEOMETRY_TOOLS = Object.freeze(
+  ['rectangle','ellipse','triangle','diamond','parallelogram','line','arrow'].map(id => DEMO_SHAPES.find(shape => shape.id === id)));
 
 export const DEMO_SELECTION_MODES = Object.freeze([
-  Object.freeze({id: 'point', label: '点选'}),
-  Object.freeze({id: 'rectangle', label: '框选'}),
-  Object.freeze({id: 'lasso', label: '套索'}),
+  Object.freeze({id: 'point', label: '点选', icon: 'select'}),
+  Object.freeze({id: 'rectangle', label: '框选', icon: 'selectBox'}),
+  Object.freeze({id: 'lasso', label: '套索', icon: 'lasso'}),
 ]);
 
 export const DEMO_ERASER_MODES = Object.freeze([
@@ -75,6 +77,14 @@ export const DEMO_PRIMARY_TOOLS = Object.freeze([
   ['hand',toolLabels.hand], ['select',toolLabels.select,true], ['ink',toolLabels.ink],
   ['eraser','橡皮擦',true], ['text',toolLabels.text], ['sticky','便签'], ['shape','图形',true], ['insert','插入',true],
 ].map(([id,label,submenu = false]) => Object.freeze({id,label,submenu})));
+export const DEMO_LANDSCAPE_TOOLS = Object.freeze([
+  ...DEMO_PRIMARY_TOOLS.filter(({id}) => id !== 'eraser').map(item =>
+    item.id === 'insert' ? Object.freeze({...item, submenu:false}) : item),
+  Object.freeze({id:'more', label:'更多工具', submenu:false}),
+]);
+export const DEMO_DEBUG_TABS = choices([
+  ['parameters', '参数'], ['diagnostics', '诊断'], ['drawing', '绘图风格'],
+]);
 export const DEMO_BOARD_CHROME = Object.freeze({
   create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
@@ -90,7 +100,7 @@ export function describeDemoCacheLimits({optionalBytes, sharedBytes, entryBytes}
   return `缓存 ${display(optionalBytes)} · 共享上限 ${display(sharedBytes)} · 单项 ${display(entryBytes)}`;
 }
 
-// NearHub object-edit and brush layouts in axiom.pen use the same chrome in both themes.
+// The Demo uses the same control vocabulary in both themes.
 export const DEMO_CHROME_THEME = Object.freeze({
   light: Object.freeze({
     workspace:'#F9FAFC', surface:'#FFFFFF', edge:'#E0E2EB', rule:'#E8E9F1', control:'#F5F5F9',
@@ -104,6 +114,51 @@ export const DEMO_CHROME_THEME = Object.freeze({
     tint:'#3A3057', tintEdge:'#59487F', tintInk:'#D0C1FF', selection:'#AA95FF', shade:'#08090F52',
     danger:'#FFA5B0', dangerBg:'#422936',
   }),
+});
+export const DEMO_LANDSCAPE_THEME = Object.freeze({
+  light: Object.freeze({...DEMO_CHROME_THEME.light,
+    surface:'#FFFFFF', edge:'#D4D7DF', rule:'#E2E4EA', control:'#F0F1F5',
+    ink:'#202124', icon:'#4B5260', muted:'#687080', disabled:'#8E95A2',
+    selection:'#3B82F6', shade:'#20212414',
+  }),
+  dark: Object.freeze({...DEMO_CHROME_THEME.dark,
+    workspace:'#14161B', surface:'#18191D', edge:'#32353D', rule:'#26282E', control:'#22242A',
+    ink:'#F7F8F8', icon:'#C7CAD0', muted:'#9CA3AF', disabled:'#666B77',
+    active:'#8173DB', tint:'#2D2A43', tintEdge:'#484165', tintInk:'#D9D0FF', selection:'#B5A2FF',
+    shade:'#00000060',
+  }),
+});
+// Measured from the live desktop editor in canvas.pen (OGVce).
+export const DEMO_DESKTOP_TOOL_ICONS = Object.freeze({
+  home: 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8 M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  parameters: 'M21 4h-7 M10 4H3 M21 12h-9 M8 12H3 M21 20h-5 M12 20H3 M14 2v4 M8 10v4 M16 18v4',
+  share: 'm8.59 13.51 6.83 3.98 M15.41 6.51 8.59 10.49 M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M9 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  moon: 'M12 3a6 6 0 0 0 9 9 9 9 0 0 1-9-9Z',
+  sun: 'M12 2v2 M12 20v2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M2 12h2 M20 12h2 m-15.66 5.66-1.41 1.41 M19.07 4.93l-1.41 1.41 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  map: 'M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z M15 5.764v15 M9 3.236v15',
+  fit: 'M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2',
+  undo: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  redo: 'm15 14 5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+  pages: 'M15 3v18 M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
+  page: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z M14 2v4a2 2 0 0 0 2 2h4 M10 9H8 M16 13H8 M16 17H8',
+  shape: 'M6.1 2.4l4.05 7.1h-8.1z m15.1 3.7a3.7 3.7 0 1 1-7.4 0 3.7 3.7 0 1 1 7.4 0z m-18.6 7.9h7.1v7.1h-7.1z m14.95-0.65l4.25 4.25-4.25 4.25-4.25-4.25z',
+  hand: 'M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
+  select: 'M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z',
+  selectBox: 'M5 3a2 2 0 0 0-2 2 M19 3a2 2 0 0 1 2 2 M21 19a2 2 0 0 1-2 2 M5 21a2 2 0 0 1-2-2 M9 3h1 M9 21h1 M14 3h1 M14 21h1 M3 9v1 M21 9v1 M3 14v1 M21 14v1',
+  lasso: 'M7 22a5 5 0 0 1-2-4 M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1 M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  text: 'M4 7V4h16v3 M9 20h6 M12 4v16',
+  sticky: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8ZM15 3v4a2 2 0 0 0 2 2h4',
+  circledPlus: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM7.5 12h9M12 7.5v9',
+  more: 'M4 12h.4m7.4 0h.4m7.4 0h.4',
+});
+export const DEMO_GEOMETRY_ICONS = Object.freeze({
+  rectangle: 'M1.7 3.7Q1.7 1.7 3.7 1.7L22.3 1.7Q24.3 1.7 24.3 3.7L24.3 16.3Q24.3 18.3 22.3 18.3L3.7 18.3Q1.7 18.3 1.7 16.3Z',
+  ellipse: 'M24.3 10A11.3 8.3 0 1 1 1.7 10A11.3 8.3 0 1 1 24.3 10Z',
+  triangle: 'M13 1.7L24.3 18.3L1.7 18.3Z',
+  diamond: 'M13 1.7L24.3 10L13 18.3L1.7 10Z',
+  parallelogram: 'M6.38 1.7L24.3 1.7L19.62 18.3L1.7 18.3Z',
+  line: 'M2 17 24 3',
+  arrow: 'M2 17h11V4h11m-4-3 4 3-4 3',
 });
 export const DEMO_BRUSH_GLYPHS = Object.freeze({
   round: Object.freeze({color:'#0A3EDB', width:9}),
@@ -126,6 +181,9 @@ const ring = (x,y,radius) => Array.from({length:13}, (_,i) => {
   return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius];
 });
 export const DEMO_CHROME_ICONS = Object.freeze({
+  home: [[[3,11],[12,3],[21,11]], [[5,10],[5,21],[10,21],[10,15],[14,15],[14,21],[19,21],[19,10]]],
+  close: [[[6,6],[18,18]], [[18,6],[6,18]]],
+  unlock: [[[5,11],[19,11],[19,21],[5,21],[5,11]], [[8,11],[8,7],[9,4],[12,3],[15,4],[16,7]], [[12,15],[12,17]]],
   menu: [[[4, 6], [20, 6]], [[4, 12], [20, 12]], [[4, 18], [20, 18]]],
   parameters: [
     [[4, 6], [20, 6]], [[9, 3], [9, 9]],
@@ -139,14 +197,45 @@ export const DEMO_CHROME_ICONS = Object.freeze({
      [16,11],[16,6],[18,6],[19,7],[19,15],[18,19],[15,21],[10,21],[7,19],[3,14],[3,12],[5,12],[7,14]],
   ],
   select: [[[5,3],[20,12],[13,13],[10,20],[5,3]], [[13,13],[18,19]]],
+  selectBox: [
+    [[4,8],[4,4],[8,4]], [[16,4],[20,4],[20,8]],
+    [[20,16],[20,20],[16,20]], [[8,20],[4,20],[4,16]],
+    [[11,4],[13,4]], [[11,20],[13,20]], [[4,11],[4,13]], [[20,11],[20,13]],
+  ],
+  lasso: [[[7,17],[4,15],[3,11],[5,7],[9,5],[15,5],[20,8],[21,12],[19,16],[15,18],[10,18],[7,16],[6,14],[8,13],[10,14],[10,17],[8,20],[5,21]]],
   ink: [[[4,20],[5,15],[16,4],[18,4],[20,6],[20,8],[9,19],[4,20]], [[14,6],[18,10]]],
+  round: [[[10,9],[10,4],[12,2],[14,4],[14,9]], [[9,9],[15,9],[17,13],[17,21],[7,21],[7,13],[9,9]], [[7,14],[17,14]]],
+  marker: [[[8,9],[8,5],[16,2],[16,9]], [[8,9],[16,9],[18,13],[18,21],[6,21],[6,13],[8,9]], [[6,13],[18,13]]],
+  fountain: [[[12,2],[18,10],[15,14],[9,14],[6,10],[12,2]], [[12,3],[12,9]], ring(12,10,1),
+    [[9,14],[8,17],[8,21],[16,21],[16,17],[15,14]]],
+  pencil: [[[12,2],[17,10],[17,21],[7,21],[7,10],[12,2]], [[10,6],[14,6]], [[7,10],[17,10]], [[12,11],[12,18]]],
+  chalk: [[[6,21],[6,6],[8,3],[11,5],[14,3],[18,5],[18,21],[6,21]], [[6,9],[18,9]], [[6,13],[18,13]]],
+  crayon: [[[8,21],[8,9],[11,3],[13,3],[16,9],[16,21],[8,21]], [[8,9],[16,9]], [[8,13],[16,13]], [[8,18],[16,18]]],
+  watercolor: [[[12,2],[16,7],[17,10],[16,12],[8,12],[7,10],[8,7],[12,2]],
+    [[8,12],[10,16],[11,21],[13,21],[14,16],[16,12]], [[10,16],[14,16]]],
+  laser: [[[9,21],[9,8],[10,6],[14,6],[15,8],[15,21],[9,21]], [[10,9],[14,9]], [[12,12],[12,16]], [[12,3],[12,2]]],
   eraser: [[[4,16],[4,13],[13,4],[16,4],[21,9],[21,12],[13,20],[8,20],[4,16]], [[8,9],[17,18]], [[13,20],[21,20]]],
   text: [[[5,6],[5,4],[19,4],[19,6]], [[12,4],[12,20]], [[8,20],[16,20]]],
   sticky: [[[5,3],[19,3],[21,5],[21,14],[14,21],[5,21],[3,19],[3,5],[5,3]], [[14,21],[14,14],[21,14]]],
   shape: [[[3,4],[10,4],[10,11],[3,11],[3,4]], [[16.5,12],[21,20],[12,20],[16.5,12]], ring(16.5,6.5,3.5)],
+  rectangle: [[[4,5],[20,5],[20,19],[4,19],[4,5]]],
+  ellipse: [ring(12,12,8)],
+  triangle: [[[12,4],[21,20],[3,20],[12,4]]],
+  line: [[[5,19],[19,5]]],
+  arrow: [[[5,19],[19,5]], [[11,5],[19,5],[19,13]]],
+  diamond: [[[12,3],[21,12],[12,21],[3,12],[12,3]]],
+  parallelogram: [[[8,5],[21,5],[16,19],[3,19],[8,5]]],
   insert: [[[5,12],[19,12]], [[12,5],[12,19]]],
+  circledPlus: [ring(12,12,9), [[8,12],[16,12]], [[12,8],[12,16]]],
+  pdf: [[[5,3],[14,3],[19,8],[19,21],[5,21],[5,3]], [[14,3],[14,8],[19,8]], [[8,12],[16,12]], [[8,16],[14,16]]],
+  table: [[[3,5],[21,5],[21,19],[3,19],[3,5]], [[3,10],[21,10]], [[3,15],[21,15]], [[9,5],[9,19]], [[15,5],[15,19]]],
+  image: [[[3,4],[21,4],[21,20],[3,20],[3,4]], ring(8,9,1.5), [[4,17],[9,13],[12,16],[16,11],[20,15]]],
+  section: [[[3,10],[3,4],[9,4]], [[15,4],[21,4],[21,10]], [[21,14],[21,20],[15,20]], [[9,20],[3,20],[3,14]], [[8,10],[16,10]], [[8,14],[13,14]]],
   minus: [[[5,12],[19,12]]],
   chevron: [[[5,9],[12,16],[19,9]]],
+  chevronLeft: [[[15,5],[8,12],[15,19]]],
+  chevronRight: [[[9,5],[16,12],[9,19]]],
+  check: [[[5,12],[10,17],[19,7]]],
   fit: [[[4,9],[4,4],[9,4]], [[15,4],[20,4],[20,9]], [[20,15],[20,20],[15,20]], [[9,20],[4,20],[4,15]]],
   map: [[[3,6],[9,3],[15,6],[21,3],[21,18],[15,21],[9,18],[3,21],[3,6]], [[9,3],[9,18]], [[15,6],[15,21]]],
   pages: [[[4,4],[20,4],[20,20],[4,20],[4,4]], [[4,9],[20,9]], [[10,9],[10,20]]],
@@ -163,9 +252,11 @@ export const DEMO_CHROME_ICONS = Object.freeze({
   position: [[[3,12],[21,12]], [[12,3],[12,21]], [[9,6],[12,3],[15,6]], [[18,9],[21,12],[18,15]],
     [[15,18],[12,21],[9,18]], [[6,15],[3,12],[6,9]]],
   more: [ring(5,12,1),ring(12,12,1),ring(19,12,1)],
+  textColor: [[[5,17],[10,5],[15,17]], [[7,13],[13,13]]],
+  textFormat: [[[3,19],[8,5],[13,19]], [[5,14],[11,14]], [[15,7],[21,7]], [[15,12],[21,12]], [[17,17],[21,17]]],
 });
 export const DEMO_PARAMETER_ICONS = Object.freeze({
-  stroke:'stroke', routing:'route', fill:'fill', more:'parameters', text:'text', actions:'more',
+  stroke:'stroke', routing:'route', fill:'fill', more:'parameters', text:'text', textColor:'textColor', actions:'more',
 });
 export const DEMO_MINIMAP_SIZE = Object.freeze({width: 240, height: 150});
 export const DEMO_PAGE_TABS = choices([
@@ -186,11 +277,10 @@ export function resolveDemoFontChoices(fonts) {
   return choices;
 }
 
-export function demoMinimapRequest(bounds, generation) {
+export function demoMinimapRequest(bounds, generation, frame = DEMO_MINIMAP_SIZE) {
   if (!bounds) return null;
   const [left, top, right, bottom] = bounds;
   const width = right - left, height = bottom - top;
-  const frame = DEMO_MINIMAP_SIZE;
   const unitsPerPixel = Math.max(Math.max(1, width) / frame.width, Math.max(1, height) / frame.height);
   const horizontal = Math.max(0, (frame.width * unitsPerPixel - width) / 2);
   const vertical = Math.max(0, (frame.height * unitsPerPixel - height) / 2);
@@ -233,6 +323,10 @@ export const DEMO_BOARD_ZOOM = Object.freeze([
   Object.freeze({id: 'out', label: '缩小', factor: .8}),
   Object.freeze({id: 'in', label: '放大', factor: 1.25}),
 ]);
+export const DEMO_ZOOM_PRESETS = choices([[.5,'50%'], [.67,'67%'], [1,'100%'], [2,'200%']]);
+export function demoZoomPreset(scale) {
+  return DEMO_ZOOM_PRESETS.find(({id}) => Math.fround(id) === Math.fround(scale))?.id;
+}
 export const DEMO_BACKGROUND_MODES = choices([
   ['plain', '纯色'], ['dots', '点阵'], ['grid', '方格线'],
   ['parchment', '复古羊皮纸'], ['notebook', '白色笔记纸'],
@@ -248,6 +342,7 @@ export const DEMO_BRUSH_FAMILIES = Object.freeze({round: 1, marker: 2, fountain:
 export const DEMO_BRUSH_RANGES = Object.freeze({
   size: Object.freeze(['笔宽', 1, 128, 1]),
   opacity: Object.freeze(['透明度', 0, 1, .05]),
+  colorAlpha: Object.freeze(['颜色 Alpha', 0, 1, .01]),
   thinning: Object.freeze(['粗细变化 Thinning', -1, 1, .01]),
   minWidthRatio: Object.freeze(['最细比例', 0, 1, .01]),
   maxWidthRatio: Object.freeze(['最粗比例', 0, 3, .01]),
@@ -268,7 +363,8 @@ export const DEMO_BRUSH_DESCRIPTIONS = Object.freeze({
   pressureSource: '选择由画笔设备上报压力，或根据移动轨迹模拟压力。',
   color: '设置新笔迹的颜色。',
   size: '设置笔头的基准宽度，单位是画板单位。',
-  opacity: '数值越大，笔迹越实。0 完全透明，1 完全不透明。',
+  opacity: '控制整笔的不透明度，与颜色 Alpha 相乘。0 完全透明，1 完全不透明。',
+  colorAlpha: '设置笔迹颜色自身的 Alpha，换颜色时保留该值。',
   thinning: '控制压力对宽度的影响。0 关闭压力变宽，负值反转变化方向。',
   minWidthRatio: '压力变化时允许的最细笔宽，占设定笔宽的比例。0.1 表示 10%。',
   maxWidthRatio: '最粗笔宽为设定笔宽的 0–3 倍。低于最细比例时，最细比例随之下调。',
@@ -299,16 +395,16 @@ export const DEMO_BRUSH_OPTION_FIELDS = Object.freeze([
   Object.freeze({key: 'startCap', label: '起笔圆头 Cap'}),
   Object.freeze({key: 'endCap', label: '收笔圆头 Cap'}),
 ]);
-const baseRanges = ['size', 'opacity'];
+const baseRanges = ['size', 'opacity', 'colorAlpha'];
 const taperRanges = ['thinning', 'streamline', 'startTaper', 'endTaper'];
 const vectorRanges = ['thinning', 'streamline', 'smoothing', 'startTaper', 'endTaper'];
 const brushRangesByFamily = Object.freeze({
-  1: Object.freeze([...baseRanges, ...vectorRanges]),
-  2: Object.freeze([...baseRanges, 'markerAngle', 'markerFlatness', ...vectorRanges]),
-  3: Object.freeze([...baseRanges, 'density', 'textureScale', ...taperRanges]),
-  4: Object.freeze([...baseRanges, 'deposition', 'textureScale', ...taperRanges]),
-  5: Object.freeze([...baseRanges, 'wetEdge', 'textureScale', ...taperRanges]),
-  6: Object.freeze([...baseRanges, 'laserTailLength', 'laserFadeMs']),
+  1: [],
+  2: ['markerAngle', 'markerFlatness'],
+  3: ['density', 'textureScale'],
+  4: ['deposition', 'textureScale'],
+  5: ['wetEdge', 'textureScale'],
+  6: ['laserTailLength', 'laserFadeMs'],
 });
 const brushHints = {
   1: '平滑圆头 · 速度模拟粗细', 2: '斜切扁头 · 半透明叠色', 3: '粉笔颗粒 · 压力控制纸纹覆盖',
@@ -316,17 +412,49 @@ const brushHints = {
 };
 
 export function resolveDemoBrushControls(config, brushId) {
-  const {family, version, pressureSource, thinning} = config ?? {};
-  const vector = family === 1 || family === 2 || ([3, 4, 5].includes(family) && version >= 2);
+  const {family, version, roundMode, pressureSource, thinning} = config ?? {};
+  const fixedWidth = family === 1 && roundMode === 1 && version === 1;
+  const vector = (family === 1 && !fixedWidth) || family === 2;
+  const tuned = vector || ([3, 4, 5].includes(family) && version >= 2);
   const fountain = family === 1 && brushId === 'fountain';
-  const ranges = brushRangesByFamily[family] ?? [];
+  const ranges = config ? [...baseRanges, ...(brushRangesByFamily[family] ?? [])] : [];
+  if (tuned) ranges.push(...(vector ? vectorRanges : taperRanges), 'minWidthRatio', 'maxWidthRatio');
   return {
-    pressure: !!config && family !== 6,
-    ranges: version === 3 ? [...ranges, 'minWidthRatio', 'maxWidthRatio'] : ranges,
-    options: vector ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || (pressureSource === 1 && !fountain)) : [],
+    pressure: !!config && family !== 6 && !fixedWidth,
+    ranges,
+    options: tuned ? DEMO_BRUSH_OPTION_FIELDS.filter(({key}) => key !== 'pressureModel' || (pressureSource === 1 && !fountain)) : [],
     hint: fountain ? '上行细 · 下行粗' : brushId === 'pencil' ? '石墨颗粒 · 压力控制粗细和深浅'
-      : family === 1 && thinning === 0 ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
+      : fixedWidth || (family === 1 && thinning === 0) ? '平滑圆头 · 固定笔宽' : brushHints[family] ?? '兼容笔刷',
   };
+}
+
+export function resolveDemoRoundModes(available, handdrawn) {
+  const regular = available.some(({profileId, revision}) => profileId === 'round-regular' && revision === 2);
+  return regular && handdrawn ? [
+    {id: 1, label: '定宽圆头', profileId: 'round-regular', revision: 2},
+    {id: 2, label: '压力圆头', profileId: handdrawn.profileId, revision: handdrawn.revision},
+  ] : [];
+}
+
+const preciseBrushBounds = {
+  size: [0, 4096], startTaper: [0, 4096], endTaper: [0, 4096],
+  textureScale: [.25, 1024], laserTailLength: [0, 10000],
+};
+export function demoBrushFieldBounds(field, config) {
+  const [, minimum, maximum] = DEMO_BRUSH_RANGES[field];
+  if (field === 'minWidthRatio') return [minimum, Math.min(maximum, config.maxWidthRatio)];
+  return preciseBrushBounds[field] ?? [minimum, maximum];
+}
+
+export function demoBrushFieldPatch(config, field, value) {
+  const [min, max] = demoBrushFieldBounds(field, config);
+  if (!Number.isFinite(value) || value < min || value > max ||
+      (field === 'laserFadeMs' && !Number.isInteger(value)) ||
+      ((field === 'size' || field === 'laserTailLength') && value === 0)) return null;
+  if (field === 'colorAlpha') return {color: [...config.color.slice(0, 3), value]};
+  if (field === 'minWidthRatio') return {version: 3, minWidthRatio: value};
+  if (field === 'maxWidthRatio') return {version: 3, maxWidthRatio: value, minWidthRatio: Math.min(config.minWidthRatio, value)};
+  return {[field]: field === 'markerAngle' ? value * (Math.PI / 180) : value};
 }
 
 export const DEMO_APPEARANCE_RANGES = Object.freeze({
@@ -341,7 +469,7 @@ export const DEMO_APPEARANCE_RANGES = Object.freeze({
 });
 
 export const DEMO_PARAMETER_SECTIONS = Object.freeze({
-  stroke: '描边', routing: '路径与端点', fill: '填充', more: '外观与尺寸', text: '文字', actions: '操作',
+  stroke: '描边', routing: '路径与端点', fill: '填充', more: '外观与尺寸', text: '文字', textColor: '文字颜色', actions: '操作',
 });
 
 export const DEMO_QUICK_PARAMETERS = Object.freeze({
@@ -353,10 +481,55 @@ export const DEMO_QUICK_PARAMETERS = Object.freeze({
 export const DEMO_ROUND_BRUSH_WIDTHS = choices([4, 8, 12, 16, 20].map(size => [size, String(size)]));
 export const DEMO_HIGHLIGHTER_WIDTHS = choices([12, 18, 24, 32, 40].map(size => [size, String(size)]));
 export const DEMO_FOUNTAIN_BRUSH_WIDTHS = choices([4, 6, 8, 10, 12].map(size => [size, String(size)]));
+export const DEMO_LANDSCAPE_BRUSH_WIDTHS = Object.freeze({
+  round: DEMO_ROUND_BRUSH_WIDTHS,
+  marker: DEMO_HIGHLIGHTER_WIDTHS,
+  fountain: DEMO_FOUNTAIN_BRUSH_WIDTHS,
+  ...Object.fromEntries(Object.entries({
+    pencil:[1, 2, 3, 5, 8], chalk:[2, 4, 8, 14, 22], crayon:[2, 4, 7, 12, 18],
+    watercolor:[2, 4, 8, 16, 28], laser:[1, 2, 4, 6, 10],
+  }).map(([id, widths]) => [id, choices(widths.map(width => [width, String(width)]))])),
+});
+
+// The tray keeps only the next-stroke RGB and each brush's last width. The
+// Runtime still owns the brush configuration and every committed stroke.
+export function createDemoBrushTray({readBrushConfig, selectBrush, setBrushConfig}) {
+  const widths = new Map();
+  let rgb;
+  return {
+    async select({id, profileId, revision}, previousId) {
+      const previous = await readBrushConfig();
+      if (previous && previousId === id) return previous;
+      if (previous && previousId) widths.set(previousId, previous.size);
+      await selectBrush(profileId, revision);
+      const config = await readBrushConfig();
+      if (config && (widths.has(id) || rgb)) {
+        await setBrushConfig({...config, size: widths.get(id) ?? config.size,
+          color: rgb ? [...rgb, config.color[3]] : config.color});
+        return readBrushConfig();
+      }
+      return config;
+    },
+    async setColor(color) {
+      const config = await readBrushConfig();
+      if (!config) return;
+      const next = color.slice(0, 3);
+      await setBrushConfig({...config, color:[...next, config.color[3]]});
+      rgb = next;
+    },
+  };
+}
 
 export const DEMO_QUICK_COLORS = choices([
   ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
   ['#f2c94c', '黄'], ['#2f9e44', '绿'], ['#0c8599', '青'], ['#1971c2', '蓝'], ['#7048e8', '紫'], ['#d6336c', '粉'],
+]);
+export const DEMO_LANDSCAPE_QUICK_COLORS = Object.freeze(DEMO_QUICK_COLORS.filter(({id}) =>
+  id !== '#0c8599' && id !== '#d6336c'));
+export const DEMO_SHARED_INK_COLORS = choices([
+  ['#f4f4f5','雪白'], ['#27303f','石墨'], ['#a7aebc','银灰'], ['#b5a2ff','紫藤'], ['#f08aa4','晚霞'],
+  ['#f2786c','朱红'], ['#e9b96e','琥珀'], ['#ecd977','柠黄'], ['#80cfa4','薄荷'], ['#71b9b5','湖青'],
+  ['#8bbcf0','天空'],
 ]);
 export const DEMO_TEXT_ALIGNMENTS = choices([[2, '居中'], [1, '左对齐'], [3, '右对齐']]);
 export const DEMO_TEXT_FORMATS = choices([
@@ -398,7 +571,7 @@ export function describeDemoImage(bytes) {
   return null;
 }
 
-export function positionDemoShapeToolbar(bounds, transform, viewport, size) {
+export function positionDemoShapeToolbar(bounds, transform, viewport, size, {gapBelow = 24, panelSpace = 0} = {}) {
   const [left, top, right, bottom] = bounds;
   const [a, b, c, d, tx, ty] = transform;
   const [minX, minY, maxX, maxY] = viewport;
@@ -410,14 +583,15 @@ export function positionDemoShapeToolbar(bounds, transform, viewport, size) {
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   const y0 = Math.min(...ys), y1 = Math.max(...ys);
   if (x1 < minX || x0 > maxX || y1 < minY || y0 > maxY) return null;
-  // Leave room for the rotation grip above and the port below the selection.
-  const aboveY = y0 - 42 - height, belowY = y1 + 24;
+  // Keep room for selection handles and prefer a side that can also fit the menu.
+  const aboveY = y0 - 42 - height, belowY = y1 + gapBelow;
   const above = aboveY - minY, below = maxY - belowY - height;
-  const placeAbove = above >= 0 || (below < 0 && above >= below);
+  const placeAbove = above >= panelSpace || (below < panelSpace && above >= below);
+  const room = Math.min(panelSpace, maxY - minY - height);
   const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
   return {
     x: clamp((x0 + x1 - width) / 2, minX, maxX - width),
-    y: clamp(placeAbove ? aboveY : belowY, minY, maxY - height),
+    y: clamp(placeAbove ? aboveY : belowY, minY + (placeAbove ? room : 0), maxY - height - (placeAbove ? 0 : room)),
     placement: placeAbove ? 'above' : 'below',
     selection: [x0, y0, x1, y1],
   };

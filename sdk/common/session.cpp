@@ -76,8 +76,9 @@ std::optional<CacheProfile> startupCacheProfile(const Json& options) {
     if (diagnostics->empty()) return std::nullopt;
     const auto profile = diagnostics->find("cacheProfile");
     if (diagnostics->size() == 1 && profile != diagnostics->end() && profile->is_string()) {
+        const std::string_view profileName = profile->get_ref<const std::string&>();
         for (const auto& [name, id] : kCacheProfiles)
-            if (*profile == name) return id;
+            if (profileName == name) return id;
     }
     throw std::invalid_argument("Invalid diagnostics.cacheProfile");
 }
@@ -1561,8 +1562,9 @@ class Session::Impl {
                     {"easing",static_cast<unsigned>(c.easing)},{"pressureModel",static_cast<unsigned>(c.pressureModel)},
                     {"startTaper",c.startTaper},{"endTaper",c.endTaper},{"startCap",c.startCap},{"endCap",c.endCap}};
                 for(const auto& [key,value]:currentTuning.items())if(v.contains(key)&&v.at(key)!=value)tune=true;
+                const bool fountainJoin=foundation::usesContinuousFountainJoin(c);
                 c.family=static_cast<foundation::InkFamily>(unsignedValue(v.at("family"),6));
-                if(c.family==foundation::InkFamily::kMarker&&c.algorithmVersion==4&&c.signalVersion==4)
+                if(c.family==foundation::InkFamily::kMarker&&fountainJoin)
                     c.signalVersion=3;
                 if(v.contains("roundMode"))c.roundMode=static_cast<foundation::InkRoundMode>(unsignedValue(v.at("roundMode"),2));
                 if(v.contains("pressureSource"))c.pressureSource=static_cast<foundation::InkPressureSource>(unsignedValue(v.at("pressureSource"),2));

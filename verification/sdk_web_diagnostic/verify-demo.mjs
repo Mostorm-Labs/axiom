@@ -32,7 +32,7 @@ try {
   async function waitForObjects(count, container = board) {
     const status = container.locator('#status');
     try {
-      await status.filter({hasText: new RegExp('^' + count + ' objects')}).waitFor({timeout: 45000});
+      await container.locator(`#status[data-objects="${count}"]`).waitFor({timeout: 45000});
     } catch (cause) {
       const summary = await status.textContent({timeout: 1000}).catch(() => '(missing status)');
       throw new Error(`Expected ${count} objects. Demo status: ${summary}. Page errors: ${errors.join('\n')}. Failed requests: ${failedRequests.join(', ')}`, {cause});
@@ -67,13 +67,14 @@ try {
     if (!await container.locator('#board-tools').isVisible()) await container.locator('#board-toggle').click();
   }
   async function showDiagnostics(container = board) {
-    if (await container.locator('#diagnostic-tools').isVisible()) return;
+    if (await container.locator('#diagnostic-content').isVisible()) return;
     await showBoardMenu(container);
     await container.locator('#diagnostic-open').click({timeout:5000});
-    await container.locator('#diagnostic-tools[open]').waitFor();
+    await container.locator('#diagnostic-content').waitFor();
   }
   async function closeDiagnostics(container = board) {
     if (await container.locator('#diagnostic-tools').isVisible()) await container.locator('#diagnostic-close').click();
+    else if (await container.locator('#diagnostic-page').isVisible()) await container.locator('#properties-close').click();
   }
   async function downloadBoard() {
     await showDiagnostics();
@@ -336,7 +337,7 @@ try {
   });
   await newBoard.locator('#diagnostic-status').filter({hasText: '画板已从诊断文件恢复'}).waitFor({timeout: 45000});
   assert.equal(await newBoard.locator('#cache-profile').inputValue(), 'low');
-  await newBoard.locator('#status').filter({hasText: /^4 objects/}).waitFor();
+  await waitForObjects(4,newBoard);
   await closeDiagnostics(newBoard);
   await showBoardMenu(newBoard);
   await newBoard.locator('#background-open').click();

@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SDK_VERSION: 1.1.0
+  SDK_VERSION: 1.3.0
   AXIOM_BUILD_NUMBER: ${{ inputs.release_build_number || '0' }}
   AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
 
@@ -192,8 +192,21 @@ jobs:
             --output out/rn-windows --revision "$REVISION"
           mkdir -p out/rn-tarballs
           for package in ./out/rn-common ./out/rn-macos ./out/rn-ios ./out/rn-android ./out/rn-windows; do
-            npm pack "$package" --pack-destination out/rn-tarballs
+            npm pack "$package" --ignore-scripts --pack-destination out/rn-tarballs
           done
+      - name: Link and run against the packed macOS SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/rn-verify-macos
+          tar -xzf "out/rn-tarballs/mostorm-axiom-react-native-macos-$SDK_VERSION.tgz" -C out/rn-verify-macos
+          package="$PWD/out/rn-verify-macos/package"
+          frameworks="$package/native/macos"
+          codesign --verify --strict "$frameworks/axiom.framework"
+          clang verification/sdk_controller/native_c_test.c \
+            -I "$package/native/include" -F "$frameworks" -framework axiom \
+            "-Wl,-rpath,$frameworks" -o out/rn-verify-macos/consumer
+          out/rn-verify-macos/consumer "$package/native/assets"
       - uses: actions/upload-artifact@v4
         with:
           name: rn-sdk-packages
@@ -210,7 +223,8 @@ jobs:
   publish:
     if: needs.preflight.outputs.publish == 'true'
     needs: [preflight, package]
-    runs-on: ubuntu-24.04
+    runs-on: macos-15
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -240,6 +254,8 @@ jobs:
           set -euo pipefail
           test -n "$NODE_AUTH_TOKEN"
           npm whoami --registry=http://npm.nearhub.cc/
-          for package in ./out/rn-sdk/rn-common ./out/rn-sdk/rn-macos ./out/rn-sdk/rn-ios ./out/rn-sdk/rn-android ./out/rn-sdk/rn-windows; do
-            npm publish "$package" --ignore-scripts --access restricted --tag latest --registry=http://npm.nearhub.cc/
+          for package in mostorm-axiom-react-native mostorm-axiom-react-native-{macos,ios,android,windows}; do
+            npm publish "out/rn-sdk/rn-tarballs/$package-$SDK_VERSION.tgz" \
+              --ignore-scripts --access restricted --tag latest --registry=http://npm.nearhub.cc/ \
+              --fetch-retries=0 --fetch-timeout=210000
           done

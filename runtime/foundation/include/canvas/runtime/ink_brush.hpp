@@ -61,7 +61,7 @@ inline double compactStrokeSupportRadius(const InkBrushConfig& config) noexcept 
     return config.size;
 }
 inline bool usesContinuousFountainJoin(const InkBrushConfig& c) noexcept {
-    return c.family==InkFamily::kRound&&c.algorithmVersion==4&&c.signalVersion==4;
+    return c.family==InkFamily::kRound&&c.algorithmVersion==4&&(c.signalVersion==4||c.signalVersion==5);
 }
 inline bool validInkBrushConfig(const InkBrushConfig& c, bool persistent=false) noexcept {
     const auto unit=[](double x){return std::isfinite(x)&&x>=0&&x<=1;};
