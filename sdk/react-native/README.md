@@ -124,6 +124,11 @@ The relevant buttons are enabled when the host provides the capability.
 
 Windows keeps the primary and selection controls in fixed bands around its
 native canvas window. The shared menus open in RN Windows dialogs.
+On landscape iPad the tool menus and selection controls float above the canvas.
+Both layouts put brush choices at the bottom, viewport actions at the lower
+left, and page navigation at the lower right. Tap the current brush again to
+set its width. Each brush remembers its width for the session. Changing the
+tray's ink color shares its RGB across subsequent brush choices.
 
 ## Running the Android Demo on S65
 
@@ -157,7 +162,9 @@ Unlock the iPad before launching. The Demo's keyboard dialog places text and
 applies formatting through the existing Controller text session. The canvas host
 continues to use its existing drawing and touch adapter.
 
-The shared Demo exposes cache profiles under **画板 → 诊断** on each platform.
+The shared Demo exposes cache profiles under **菜单 → 诊断** on each platform.
+In landscape the command opens the **诊断** tab in the Debug panel, alongside
+**参数** and **绘图风格**.
 Use `createNativeController({diagnostics: {cacheProfile: 'low'}})` to select
 a profile in a consumer. After the view attaches, call
 `await controller.diagnostics.readCacheProfile()` for its effective limits.
