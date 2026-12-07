@@ -213,12 +213,11 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
-          Axiom SDK 1.2.0 adds configurable render caches, new brushes, and toolbar improvements.
+          Axiom SDK 1.3.0 updates the Web and React Native Demos and improves fountain pen rendering.
 
-          - Set a cache profile at Runtime startup and read the effective limits from the SDK diagnostics interface. The standard Web and React Native demos expose low, medium, high, and unlimited presets. Diagnostic board files compress snapshots and can reference bundled fonts by hash.
-          - Try fountain pen, graphite pencil, mottled wax crayon, and a light blue watercolor wash. Brush settings expose pressure-driven width ranges and laser trail controls.
-          - The primary toolbar reflects the selected brush, shape, and eraser. Rendering updates preserve erase feedback through navigation and isolate erase masks on transformed material strokes.
-          - The React Native macOS npm package keeps a linkable framework after extraction.
+          - Web and React Native landscape Demos update the toolbars, brush tray, and selection controls. The Web Demo also reorganizes narrow-screen navigation and settings.
+          - Brush settings expose precise width and opacity controls, and the fountain pen renders smoother downstroke joins.
+          - The Web Demo uses the woodcut favicon. The iPad Demo host can build its app icon from the same artwork.
 
           The GitHub assets contain matching Windows x64 and Web SDKs and demos. `SHA256SUMS` and `release.json` identify their shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
           EOF

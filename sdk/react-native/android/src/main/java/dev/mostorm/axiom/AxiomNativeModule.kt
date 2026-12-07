@@ -24,7 +24,7 @@ class AxiomNativeModule(context: ReactApplicationContext) : NativeAxiomSpec(cont
     owner(promise) {
       val bytes=data(snapshot)
       // Assets are copied from the matching SDK release; never a network URL.
-      val root=java.io.File(reactApplicationContext.filesDir,"axiom-sdk-1.2.0.0")
+      val root=java.io.File(reactApplicationContext.filesDir,"axiom-sdk-1.3.0.0")
       val catalog=java.io.File(root,"fonts/catalog.json")
       val packagedCatalog=reactApplicationContext.assets.open("fonts/catalog.json").use { it.readBytes() }
       if (!catalog.isFile || !catalog.readBytes().contentEquals(packagedCatalog)) {
