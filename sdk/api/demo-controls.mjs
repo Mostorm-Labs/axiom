@@ -160,6 +160,81 @@ export const DEMO_GEOMETRY_ICONS = Object.freeze({
   line: 'M2 17 24 3',
   arrow: 'M2 17h11V4h11m-4-3 4 3-4 3',
 });
+// canvas.pen / 笔尖托盘 · 八笔一橡皮. Separate the ink face from the outline.
+export const DEMO_BRUSH_NIBS = Object.freeze({
+  round:['M10.35 7l0-2.65c0-1.2 0.65-2 1.65-2 1 0 1.65 0.8 1.65 2l0 2.65z',
+    'M12 2.35c1 0 1.65 0.8 1.65 2l0 2.6 2 2.95 2.45 9.7q0.2 0.95-0.75 0.95l-10.7 0q-0.95 0-0.75-0.95l2.45-9.7 2-2.95 0-2.6c0-1.2 0.65-2 1.65-2z m-3.45 8.2l6.9 0'],
+  marker:['M6.35 8.5l10.4-5.25q0.9-0.45 0.9 0.6l0 2.45-11.3 5.65z',
+    'M6.35 8.5l10.4-5.25q0.9-0.45 0.9 0.6l0 8 1.35 2.15 0 6.5-14 0 0-6.5 1.35-2.15z m-0.6 4.7l12.5 0'],
+  fountain:['M12 9.2c2.7 0 2.7 4.05 0 4.05-2.7 0-2.7-4.05 0-4.05z',
+    'M12 2.25l7.05 7.85q0.8 0.95 0.35 2.25l-3.05 8.15-8.7 0-3.05-8.15q-0.45-1.3 0.35-2.25z m0 0.9l0 6.05m0 0c2.7 0 2.7 4.05 0 4.05-2.7 0-2.7-4.05 0-4.05z'],
+  pencil:['M12 2.2l1.85 3.9q-1.85 0.85-3.7 0z',
+    'M12 2.2l7.1 13.05 0 5.35-14.2 0 0-5.35z m-7.05 13.05l3.95-1.45 3.25 2.2 3.3-2.2 3.6 1.45m-6.9 0.75l0 4.3m-1.95-14.45q1.8 1 3.6 0'],
+  chalk:['M5.6 7.4c0.25-2.8 4.3-3.8 8.1-3.35l1.55 1.5 1.5-0.45c1.35 0.6 2.35 1.75 2.1 3.05-1.1 4.55-13.4 2.8-13.25-0.75z',
+    'M5.6 7.4c0.25-2.8 4.3-3.8 8.1-3.35l1.55 1.5 1.5-0.45c1.35 0.6 2.35 1.75 2.1 3.05l-1.3 10.15c-0.35 3.35-13.3 2.6-12.85-0.75z m0 0c-0.15 3.55 12.15 5.3 13.25 0.75'],
+  crayon:['M7.15 12.5l2.5-7.55q0.35-1.3 1.55-1.3l1.6 0q1.2 0 1.55 1.3l2.5 7.55q-4.85 1.85-9.7 0z',
+    'M6.2 20.5l0-6.3q0.05-0.95 0.95-1.7l2.5-7.55q0.35-1.3 1.55-1.3l1.6 0q1.2 0 1.55 1.3l2.5 7.55q0.9 0.75 0.95 1.7l0 6.3z m0.95-8q4.85 1.85 9.7 0m-10.45 6l11.15-3.25'],
+  watercolor:['M15.25 2.2c3.25 3.65 4.05 9.5 1.3 12.8l-0.75 1.2q-2.05 0.7-3.85 0.6c3.75-4.6 5.6-9.2 3.3-14.6z',
+    'M7.45 16.2c-2.85-2.3-2.6-6.1-0.15-8.2 2.5-2.05 6.15-2.05 7.95-5.8 3.3 3.65 4.05 9.5 1.3 12.8l-0.75 1.2-0.4 4.35-7.25 0z m0 0q4.2 1.1 8.35 0'],
+  laser:['M12 4.75c2.6 0 2.6 3.9 0 3.9-2.6 0-2.6-3.9 0-3.9z',
+    'M7.7 20.6l0-3.65q0-1.4 1.4-1.4l5.8 0q1.4 0 1.4 1.4l0 3.65z m4.3-5.2l0-3.8m0-6.85c2.6 0 2.6 3.9 0 3.9-2.6 0-2.6-3.9 0-3.9z m0-2.95l0 0.7m-5.75 1.6l1.05 0.6m10.45-0.6l-1.05 0.6'],
+  eraser:[null,'M5.55 20.45l0-12.4 4.1-4.6 6.85 0q1.95 0 1.95 2l0 15z m0-7.4l12.9 0'],
+});
+// Paths used by the selection components in canvas.pen.
+export const DEMO_SELECTION_ICON_PATHS = Object.freeze({
+  chevron:'m6 9 6 6 6-6',
+  copy:'M8 8h13v13H8zM4 16H3V3h13v1',
+  paste:'M8 5H5v16h14V5h-3M9 3h6v4H9z',
+  duplicate:'M7 7h14v14H7zM3 16V3h13M10 14h8m-4-4v8',
+  cut:'M5 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 14a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM7 7l13 13M7 17 20 4',
+  front:'M3 9h11v11H3zM8 3h13v11M17 8l2-3 3 2',
+  back:'M8 3h13v13H8zM3 9v12h13M2 17l2 4 3-2',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3',
+  unlock:'M5 10h14v11H5zM9 10V7a4 4 0 0 1 8 0',
+  delete:'M3 6h18M8 6V3h8v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  group:'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M7 7h4v4H7zm6 6h4v4h-4z',
+  ungroup:'M3 3h7v7H3zm11 11h7v7h-7zM10 14l-3 3m7-7 3-3',
+  enter:'M4 4h16v16H4zM8 12h8m-3-3 3 3-3 3',
+  leave:'M20 4H4v16h16M11 12h11m-4-4 4 4-4 4',
+  textColor:'M6.6 16.8 12 2.8l5.4 14M8.4 12.2h7.2',
+  textFormat:'M2.1 19 7.5 5l5.4 14M3.9 14.4h7.2M21.6 10.6v8.4m0-4.1c0-2.5-1.5-4.1-3.5-4.1s-3.6 1.7-3.6 4.1 1.5 4.1 3.6 4.1 3.5-1.6 3.5-4.1Z',
+  alignment:'M2.1 19 7.5 5l5.4 14M3.9 14.4h7.2M12.5 5h9.4M14 9.67h7.9M15.5 14.33h6.4M17 19h4.9',
+  alignTop:'M3.5 3.5h17M12 20V7m-4.4 4.5L12 7l4.4 4.5',
+  alignMiddle:'M3.5 12h17M12 2.2V9M8.8 5.8 12 9l3.2-3.2M12 21.8V15m-3.2 3.2L12 15l3.2 3.2',
+  alignBottom:'M3.5 20.5h17M12 4v13m-4.4-4.5L12 17l4.4-4.5',
+  fontStandard:'M4 19 9.5 5 15 19M6 14h7M17 10h4m-2-2v10',
+  fontHanddrawn:'M3 18c3-3 5-11 8-13 1-1 2-.6 2 1 0 3-1.5 9 .2 12 .9 1.7 2.1 1.6 3 .2M5 14q5-2.4 10-2.2M16.5 15l3.1-4.5q1.9-.4.9 2.8L19 17q-.5 1.8 2.2.5',
+  appearance:'M3 6h7m4 0h7M3 12h2m4 0h12M3 18h12m4 0h2M10 3v6M6 9v6M16 15v6',
+  roughnessRegular:'M3.05 7.7h17.9a.75.75 0 0 1 .75.75v6.7a.75.75 0 0 1-.75.75H3.05a.75.75 0 0 1-.75-.75v-6.7a.75.75 0 0 1 .75-.75z M6.3 8v3.7m3.7-3.7v2.2m3.7-2.2v3.7m3.7-3.7v2.2',
+  roughnessLight:'M9.7 14.9l1-3.7L18.2 3.7q.8-.8 1.6 0l1.5 1.5q.8.8 0 1.6l-7.5 7.5-4.1.6Z M16.7 5.3l3.1 3.1 M3.2 19.1c2.4-3.2 5.6-3.6 8-1.1s5.5 2.6 8.9-.5',
+  roughnessStrong:'M2.4 10.5c3.9-3.4 13.8-8 15.8-6.4 1.7 1.5-15.1 10-14.3 12 .7 1.8 15.4-7.2 16.5-6 1.4 1.8-11.9 9.3-10 10.1 1 .7 7.6-2.3 10.5-4.1',
+  cornerSharp:'M5 20V5H20',
+  cornerSmall:'M5 20V10a5 5 0 0 1 5-5H20',
+  cornerLarge:'M5 20v-2A13 13 0 0 1 18 5h2',
+  actions:'M5 12h.6m6.1 0h.6m6.1 0h.6',
+  video:'M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z M16 10l5-3v10l-5-3',
+  comment:'M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  heading1:'M4 6v12M4 12h8M12 6v12m4.5-6L20 10v8',
+  heading2:'M4 6v12M4 12h8M12 6v12m4-6a2 2 0 0 1 4 0c0 3-4 3-4 6h4',
+  heading3:'M4 6v12M4 12h8M12 6v12M16 10h2.2a2 2 0 0 1 0 4h-1.4m1.4 0a2 2 0 0 1 0 4H16',
+  body:'M5.6 5.5h12.8M12 5.5v13.6',
+  left:'M4 5h16M4 10h9M4 15h15M4 20h10',
+  center:'M4 5h16M8 10h8M5 15h14M8 20h8',
+  right:'M4 5h16M11 10h9M5 15h15M10 20h10',
+  bold:'M6 12h8a4 4 0 0 1 0 8H6zM6 4h7a4 4 0 0 1 0 8H6z',
+  italic:'M10 4h9M5 20h9M15 4 9 20',
+  underline:'M6 3v7a6 6 0 0 0 12 0V3M4 21h16',
+  strikethrough:'M17 6c-1-4-10-4-10 1 0 2 2 3 5 4m2 2c6 2 3 10-6 6M2 12h20',
+  bulleted:'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
+  crop:'M6 3v15h15M3 6h15v15',
+  replace:'M4 4h16v16H4zM5 16l5-6 4 5 2-2 3 4M14 7h2',
+  download:'M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5',
+  done:'m4 12 5 5L20 6',
+  cancel:'M6 6l12 12M18 6 6 18',
+  addRow:'M4 4h16v16H4zm0 5h16M4 15h16',
+  addColumn:'M4 4h16v16H4zm5 0v16m6-16v16',
+  edit:'M3 5h6m6 0h6M3 19h6m6 0h6M12 4v16m-3 0h6M9 4h6',
+});
 export const DEMO_BRUSH_GLYPHS = Object.freeze({
   round: Object.freeze({color:'#0A3EDB', width:9}),
   marker: Object.freeze({color:'#E7CB34', width:14}),
@@ -171,6 +246,10 @@ export const DEMO_BRUSH_GLYPHS = Object.freeze({
   laser: Object.freeze({color:'#D85E76', width:7}),
 });
 
+export const DEMO_BRUSH_NIB_COLORS = Object.freeze({
+  ...Object.fromEntries(Object.entries(DEMO_BRUSH_GLYPHS).map(([id, {color}]) => [id, color])),
+  marker:'#ffeb3b', pencil:'#101a31', watercolor:'#73b9ef', laser:'#ff1b0c',
+});
 const undoIcon = [
   [[9, 5], [4, 10], [9, 15]],
   [[4, 10], [15, 10], [17.5, 10.6], [19.3, 12.4], [20, 15],
@@ -259,10 +338,20 @@ export const DEMO_PARAMETER_ICONS = Object.freeze({
   stroke:'stroke', routing:'route', fill:'fill', more:'parameters', text:'text', textColor:'textColor', actions:'more',
 });
 export const DEMO_MINIMAP_SIZE = Object.freeze({width: 240, height: 150});
+export const DEMO_LANDSCAPE_MINIMAP_SIZE = Object.freeze({width: 220, height: 104});
 export const DEMO_PAGE_TABS = choices([
   ['pages', '页面'], ['comments', '评论'], ['sections', '分区'],
 ]);
 export const DEMO_COMPACT_WIDTH = 1024;
+
+export function demoLandscapeFooter(width) {
+  const overflow = [['fit', 1240], ['zoom', 1175], ['undo', 1085], ['redo', 1048]]
+    .filter(([, breakpoint]) => width < breakpoint)
+    .map(([action]) => action);
+  // Give the centered tray 60% of the width lost below 1240.
+  const trayWidth = Math.max(112, Math.min(459, 459 + (width - 1240) * .6));
+  return {trayWidth, overflow};
+}
 
 export function demoBoardTitle(value) {
   return value.trim() || DEMO_BOARD_CHROME.title;

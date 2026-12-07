@@ -36,6 +36,8 @@ class DemoProfileTest(unittest.TestCase):
                     staged = target / "android/app"
                     self.assertIn(f'applicationId "{package}"', (staged / "build.gradle").read_text())
                     self.assertEqual((target / "App.tsx").read_text(), entry)
+                    icons = target / "node_modules/@mostorm/axiom-react-native/src/demo-icon-masks.ts"
+                    self.assertTrue(icons.is_file())
                     manifest = ET.parse(staged / "src/main/AndroidManifest.xml").getroot()
                     self.assertEqual(manifest.get(attr + "sharedUserId"), "android.uid.system" if system_uid else None)
                     if not system_uid:

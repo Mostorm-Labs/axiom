@@ -92,6 +92,21 @@ test('landscape controls use absolute zoom choices and keep the compact tool voc
   assert(Object.values(controls.DEMO_LANDSCAPE_BRUSH_WIDTHS).every(options => options.length === 5));
 });
 
+test('landscape navigation folds commands in order as the centered tray shrinks', async () => {
+  const {demoLandscapeFooter} = await import('../../sdk/api/demo-controls.mjs');
+  for (const [width, trayWidth, overflow] of [
+    [1366, 459, []],
+    [1240, 459, []],
+    [1200, 435, ['fit']],
+    [1150, 405, ['fit', 'zoom']],
+    [1060, 351, ['fit', 'zoom', 'undo']],
+    [1030, 333, ['fit', 'zoom', 'undo', 'redo']],
+    [820, 207, ['fit', 'zoom', 'undo', 'redo']],
+  ]) {
+    assert.deepEqual(demoLandscapeFooter(width), {trayWidth, overflow});
+  }
+});
+
 test('the landscape brush tray remembers widths and shares RGB after an explicit color change', async () => {
   const {createDemoBrushTray} = await import('../../sdk/api/demo-controls.mjs');
   const available = {

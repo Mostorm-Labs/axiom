@@ -56,6 +56,16 @@ export const DEMO_LANDSCAPE_THEME: typeof DEMO_CHROME_THEME;
 export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | 'page',string>>>;
 export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
+export const DEMO_BRUSH_NIBS: Readonly<Record<DemoBrush['id'] | 'eraser', readonly [ink: string | null, outline: string]>>;
+export const DEMO_BRUSH_NIB_COLORS: Readonly<Record<DemoBrush['id'], string>>;
+export const DEMO_SELECTION_ICON_PATHS: Readonly<Record<
+  'chevron' | 'copy' | 'paste' | 'duplicate' | 'cut' | 'front' | 'back' | 'lock' | 'unlock' | 'delete' | 'group'
+  | 'ungroup' | 'enter' | 'leave' | 'textColor' | 'textFormat' | 'alignment' | 'alignTop' | 'alignMiddle' | 'alignBottom'
+  | 'fontStandard' | 'fontHanddrawn' | 'appearance' | 'actions' | 'video' | 'comment' | 'heading1' | 'heading2'
+  | 'heading3' | 'body' | 'left' | 'center' | 'right' | 'bold' | 'italic' | 'underline' | 'strikethrough' | 'bulleted'
+  | 'crop' | 'replace' | 'download' | 'done' | 'cancel' | 'addRow' | 'addColumn' | 'edit'
+  | 'roughnessRegular' | 'roughnessLight' | 'roughnessStrong' | 'cornerSharp' | 'cornerSmall' | 'cornerLarge', string
+>>;
 type DemoShapeIcon = 'rectangle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'diamond' | 'parallelogram';
 export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo' | 'hand' | 'select' | 'ink' | 'eraser' | 'text'
   | 'sticky' | 'shape' | 'insert' | 'minus' | 'chevron' | 'fit' | 'map' | 'pages' | 'share' | 'sun' | 'moon'
@@ -66,9 +76,13 @@ type DemoIconPath = readonly (readonly [x: number, y: number])[];
 export const DEMO_CHROME_ICONS: Readonly<Record<DemoChromeIcon, readonly DemoIconPath[]>>;
 export const DEMO_PARAMETER_ICONS: Readonly<Record<DemoParameterSection, DemoChromeIcon>>;
 export const DEMO_MINIMAP_SIZE: Readonly<{width: number; height: number}>;
+export const DEMO_LANDSCAPE_MINIMAP_SIZE: typeof DEMO_MINIMAP_SIZE;
 export type DemoPageTab = 'pages' | 'comments' | 'sections';
 export const DEMO_PAGE_TABS: readonly Choice<DemoPageTab>[];
 export const DEMO_COMPACT_WIDTH: number;
+export function demoLandscapeFooter(width: number): {
+  trayWidth: number; overflow: ('fit' | 'zoom' | 'undo' | 'redo')[];
+};
 export function demoBoardTitle(value: string): string;
 export function resolveDemoFontChoices(fonts: readonly Pick<FontEntry, 'id' | 'family'>[]): DemoChoice[];
 type ViewportState = Pick<RuntimeState, 'camera' | 'surface'>;
