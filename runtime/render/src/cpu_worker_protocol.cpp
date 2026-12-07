@@ -112,5 +112,24 @@ std::optional<CpuRequest> cpuDecodeRequest(std::span<const std::uint8_t>b){
  else {semantic::FilledPathMask g;g.path.fill_rule=semantic::FillRule(fill);g.path.commands.reserve(count);for(unsigned i=0;i<count;++i){const auto op=read32(b,pos);pos+=4;switch(op){case 0:g.path.commands.emplace_back(semantic::MoveTo{pt()});break;case 1:g.path.commands.emplace_back(semantic::LineTo{pt()});break;case 2:{const auto a=pt(),z=pt();g.path.commands.emplace_back(semantic::QuadTo{a,z});break;}case 3:{const auto a=pt(),c=pt(),z=pt();g.path.commands.emplace_back(semantic::CubicTo{a,c,z});break;}default:g.path.commands.emplace_back(semantic::ClosePath{});}}r.geometry=std::move(g);}
  return r;
 }
+bool cpuEncodeResult(std::span<const std::uint8_t> header, const SkPath& path,
+                     std::vector<std::uint8_t>& result) {
+    if (header.size() != cpuHeaderSize) return false;
+    const auto size = path.writeToMemory(nullptr);
+    if (size > cpuOutputLimit - cpuHeaderSize) return false;
+    result.resize(cpuHeaderSize + size);
+    std::copy(header.begin(), header.end(), result.begin());
+    const auto set = [&](std::size_t at, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) result[at+i] = static_cast<std::uint8_t>(value >> (8*i));
+    };
+    const bool piece = header[4] == 3;
+    set(0, 0x31525043);
+    set(4, 1);
+    set(96, static_cast<std::uint32_t>(size));
+    set(100, piece ? 3 : 2);
+    if (!piece) std::fill(result.begin()+104, result.begin()+cpuHeaderSize, 0);
+    path.writeToMemory(result.data()+cpuHeaderSize);
+    return cpuDecodePath(std::span(result).subspan(cpuHeaderSize)).has_value();
+}
 std::optional<SkPath> cpuDecodePath(std::span<const std::uint8_t>b){if(b.empty()||b.size()>cpuOutputLimit||b.size()%4)return {};std::size_t read=0;auto p=SkPath::ReadFromMemory(b.data(),b.size(),&read);if(!p||read!=b.size()||!p->isFinite())return {};return p;}
 }

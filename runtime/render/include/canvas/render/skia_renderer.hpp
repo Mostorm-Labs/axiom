@@ -28,7 +28,7 @@ namespace canvas::interaction { class CanvasEditingRuntime; }
 namespace canvas::render {
 namespace internal {struct TransientDisplaySurface;class SkiaRenderCache;class SkiaNavigationTiles;class SourceRetentionPool;class PreparedGeometryCache;class GpuResourceRetirement;class EraseMaskPathCache;}
 namespace internal {struct ObjectInteractionWork;class ReferenceValidationCache;class MaterialPreviewCache;struct MaterialPreviewFrame;}
-namespace internal {class LocalExactJob;class LocalExactCache;
+namespace internal {class CpuCandidateExecutor;class LocalExactJob;class LocalExactCache;
 enum class LocalExactStatus {kPending,kNeedPiece,kNeedFull,kHit,kMiss,kInvalid};}
 
 struct CanonicalStrokePoint;
@@ -187,6 +187,7 @@ class SkiaRenderer final {
     [[nodiscard]] RenderDamage renderDamage() const;
 
   private:
+    [[nodiscard]] std::shared_ptr<internal::CpuCandidateExecutor> startCpuCandidateExecutor() const noexcept;
     bool drawPreviewContours(SkiaSurfaceProvider&, SkSurface&, const PreviewGeometry&,
                             const PreviewStyleOverride&, bool soleV4, const internal::MaterialPreviewFrame&);
     internal::ReferenceValidationCache* validationService() const noexcept;

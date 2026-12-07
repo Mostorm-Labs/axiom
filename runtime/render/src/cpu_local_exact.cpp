@@ -199,6 +199,7 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
     while(!body_->ready()){
         if(allowance.exhausted())return LocalExactStatus::kPending;
         bodies_.advance(body_,allowance);
+        if(!selection_ && body_->failed())return status_=LocalExactStatus::kNeedFull;
     }
     if(!body_->exactValidated())return status_=LocalExactStatus::kInvalid;
     const auto& config=std::get<semantic::CompactStrokeContent>(basis_.content.get()).stroke.config;

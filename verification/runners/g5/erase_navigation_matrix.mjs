@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { checkEraseCut, coldNavigation, openColdBoard, visiblePan, waitForCameraFrame } from './cold_erase_navigation.mjs';
+import { beginEraseAudit, finishEraseAudit, observeEraseImport, observeEraseInput, validateCandidateAudit } from './erase_commit_audit.mjs';
 
 const [url, board, gesture, output, selector = '.*'] = process.argv.slice(2);
 if (!output) {
@@ -16,6 +17,12 @@ if (!output) {
 const scenario = process.env.G5_MATRIX_SCENARIO ?? 'matrix';
 assert(['matrix', 'cold-zoom-out'].includes(scenario), 'unknown G5_MATRIX_SCENARIO');
 const cold = scenario === 'cold-zoom-out';
+// G5_ERASE_COMMIT_AUDIT=1 records canonical results. Set G5_ERASE_REFERENCE
+// to the original matrix.json to require equivalent results and pthread work.
+const referencePath = process.env.G5_ERASE_REFERENCE;
+const audit = Boolean(referencePath) || process.env.G5_ERASE_COMMIT_AUDIT === '1';
+const reference = referencePath ? JSON.parse(await fs.readFile(referencePath, 'utf8')) : null;
+if (audit) assert(!cold, 'commit audit requires the imported-board navigation matrix');
 const coldStartDelayMs = Number(process.env.G5_COLD_START_DELAY_MS ?? 1200);
 if (cold) assert(Number.isSafeInteger(coldStartDelayMs) && coldStartDelayMs >= 0,
   'G5_COLD_START_DELAY_MS must be a nonnegative integer');
@@ -54,9 +61,13 @@ for (const first of ['out', 'in']) {
 const matches = new RegExp(selector);
 const candidates = cold ? ['no-new-erase', 'fresh-erase', 'settled-erase'].map(initial =>
   ({initial, first: 'out', gap: 'immediate', pan: 'two-finger'})) : cases;
+const expected = new Map(reference?.results.map(row => [row.id,
+  !row.failure && !row.errors?.length && row.eraseAudit]));
 const chosen = candidates.map(c => ({ ...c, id: [c.initial, c.first, c.gap, c.pan].join('/') }))
-  .filter(c => matches.test(c.id));
+  .filter(c => matches.test(c.id) && (!audit || c.initial !== 'no-new-erase') &&
+    (!reference || selector !== '.*' || expected.has(c.id)));
 assert(chosen.length, 'no matrix case matched');
+if (reference) assert(chosen.every(c => expected.has(c.id) && expected.get(c.id)), 'missing reference audit');
 await fs.mkdir(output, { recursive: true });
 const results = [];
 let coldControl;
@@ -148,12 +159,14 @@ async function run(selected) {
       await instrument('demo-diagnostics.mjs', source => {
         const ready = '    return runtime;\n  } catch (error)';
         assert(source.includes(ready), 'missing Demo board import completion');
+        if (audit) source = observeEraseImport(source);
         return source.replace(ready, '    globalThis.matrixRuntime=runtime;\n' + ready);
       });
     }
     await instrument('axiom.mjs', source => {
       const frameCall = "const frame = call('frame');";
       assert(source.includes(frameCall), 'missing frame report hook');
+      if (audit) source = observeEraseInput(source);
       return source.replace(frameCall, `
         const at = performance.timeOrigin + performance.now();
         ${frameCall}
@@ -287,6 +300,7 @@ async function run(selected) {
     if (!cold) await sequence('fit', [[0, () => runtime(() => matrixRuntime.fitContent())]], 'exact');
     const initial = await read();
     record.initialState = initial;
+    const before = audit ? await beginEraseAudit(frame) : null;
     let eraseWorldPath;
     if (cold) {
       assert(initial.camera.scale === 3, 'import did not restore 300%');
@@ -376,6 +390,10 @@ async function run(selected) {
       record.eraseCommitted ? 'committed' : record.final.intents ? 'pending-at-end' : 'ended-without-commit';
     await cdp.send('Page.stopScreencast');
     const trace = await runtime(() => matrixTrace);
+    if (audit) {
+      record.eraseAudit = await finishEraseAudit(frame, before);
+      if (reference) validateCandidateAudit(record.eraseAudit, expected.get(record.id));
+    }
     if (cold) {
       errors.push(...trace.errors);
       record.finalImage = selected.id.replaceAll('/', '-') + '-final.png';
@@ -435,5 +453,5 @@ try {
 } finally {
   await browser.close();
 }
-if (results.some(r => r.failure || r.errors.length || !r.objectsPreserved || !r.eraseCommitted ||
+if (results.some(r => r.failure || r.errors.length || !r.objectsPreserved || !(r.eraseCommitted || r.eraseAudit) ||
     cold && (!r.motionAccepted || r.cutRequired && !r.accepted))) process.exitCode = 1;

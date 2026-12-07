@@ -7,7 +7,6 @@ using namespace canvas::render::internal;
 namespace {
 std::unique_ptr<CpuExactPathJob> job;std::vector<std::uint8_t> result;
 std::array<std::uint8_t,cpuHeaderSize> header{};std::uint32_t serial=0,handle=0;
-void set32(std::vector<std::uint8_t>& b,unsigned p,std::uint32_t v){for(unsigned i=0;i<4;++i)b[p+i]=v>>(i*8);}
 }
 extern "C" {
 const char* axiom_cpu_build(){return AXIOM_CPU_KERNEL_ID;}
@@ -28,13 +27,7 @@ int axiom_cpu_step(std::uint32_t token,std::uint32_t steps,std::uint32_t micros)
  try{
   if(!job->advance(steps,micros))return 4;
   if(!job->ready())return 1;
-  if(result.empty()){
-   const auto size=job->path().writeToMemory(nullptr);if(size>cpuOutputLimit-cpuHeaderSize)return 4;
-   const bool piece=header[4]==3;
-   result.resize(cpuHeaderSize+size);std::copy(header.begin(),header.end(),result.begin());set32(result,0,0x31525043);set32(result,4,1);set32(result,96,size);set32(result,100,piece?3:2);if(!piece)for(unsigned i=104;i<128;++i)result[i]=0;
-   job->path().writeToMemory(result.data()+cpuHeaderSize);
-   if(!cpuDecodePath({result.data()+cpuHeaderSize,size}))return 4;
-  }
+  if(result.empty()&&!cpuEncodeResult(header,job->path(),result))return 4;
   return 2;
  }catch(...){return 4;}
 }

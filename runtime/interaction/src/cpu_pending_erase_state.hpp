@@ -8,6 +8,7 @@
 #include <tuple>
 #include "pending_scene_preparation.hpp"
 namespace canvas::interaction {
+struct ThreadedEraseBatch;
 struct CpuPendingEraseState final {
  enum class Kind { Erase,Create,Transform,Brush,Undo,Redo,Image };
  enum class Phase { Active,Frozen,Preparing,Waiting,Confirming,ExactReady,Ready,CommitPreparing };
@@ -75,6 +76,7 @@ struct CpuPendingEraseState final {
   mutable std::size_t presentationBytes=0;
 
   std::vector<foundation::ObjectId> candidates;
+  std::shared_ptr<ThreadedEraseBatch> threaded;
   std::size_t next=0;
   std::vector<semantic::EraseMaskAddItem> hits;
   std::vector<std::size_t> processed,hitOrder;
@@ -102,6 +104,7 @@ struct CpuPendingEraseState final {
  std::uint64_t prepareNs=0,importNs=0,exactNs=0,commitNs=0,workerWaitNs=0;
  std::uint64_t targetPrepareNs=0,sceneStampPrepareNs=0,historyPrepareNs=0,publicationPrepareNs=0,publishNs=0,maximumCommitStageNs=0;
  std::uint64_t jobs=0,geometryReuse=0,exactCalls=0,opportunities=0,maxOwnerNs=0,maxExactNs=0;
+ std::uint64_t pthreadExactCandidates=0,pthreadExactHits=0;
  std::uint64_t preparedBeforeUp=0,suffixAfterUp=0,checkpointBytes=0,allUnionSteps=0;
  std::vector<CpuPendingEraseTerminal> terminals;
  std::vector<CpuPendingJobFact> jobLedger;resources::ResourceLease metadata;

@@ -47,6 +47,7 @@ struct CpuPendingEraseFacts final {
  std::uint64_t prepareNs=0,importNs=0,exactNs=0,commitNs=0,workerWaitNs=0;
  std::uint64_t targetPrepareNs=0,sceneStampPrepareNs=0,historyPrepareNs=0,publicationPrepareNs=0,publishNs=0,maximumCommitStageNs=0;
  std::uint64_t jobs=0,geometryReuse=0,exactCalls=0,opportunities=0,maxOwnerNs=0,maxExactNs=0;
+ std::uint64_t pthreadExactCandidates=0,pthreadExactHits=0;
  std::uint64_t preparedBeforeUp=0,suffixAfterUp=0,checkpointBytes=0,allUnionSteps=0;
 };
 struct CpuPendingEraseState;

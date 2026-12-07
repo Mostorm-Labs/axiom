@@ -21,9 +21,17 @@ if(AXIOM_G5_UR0_DIAGNOSTICS)
   string(APPEND _axiom_web_exports ",'_axiom_g5_trace_control','_axiom_g5_trace_bytes','_axiom_g5_trace_size'")
 endif()
 set(_axiom_engine_directory "${CMAKE_CURRENT_BINARY_DIR}/internal")
+set(_axiom_web_environment web)
+if(AXIOM_WEB_PTHREADS)
+  set(_axiom_web_environment web,worker)
+  set(_axiom_pthread_cleanup "${CMAKE_CURRENT_SOURCE_DIR}/internal/dispose-pthreads.js")
+  target_link_options(axiom_js_runtime PRIVATE -pthread -sPTHREAD_POOL_SIZE=2 -sPTHREAD_POOL_SIZE_STRICT=2
+    "--post-js=${_axiom_pthread_cleanup}")
+  set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS "${_axiom_pthread_cleanup}")
+endif()
 target_link_options(axiom_js_runtime PRIVATE
   -fexceptions
-  --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web
+  --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 "-sENVIRONMENT=${_axiom_web_environment}"
   -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
   "-sEXPORTED_FUNCTIONS=[${_axiom_web_exports}]"
   "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToNewUTF8','stringToUTF16','HEAPU8']"

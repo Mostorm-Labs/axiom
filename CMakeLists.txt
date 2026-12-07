@@ -135,6 +135,13 @@ elseif(CANVAS_SKIA_SDK_VARIANT MATCHES "^(debug|asan)$")
 endif()
 
 include(CTest)
+if(EMSCRIPTEN)
+  option(AXIOM_WEB_PTHREADS "Build the Web SDK main engine with shared memory and pthreads" OFF)
+  if(AXIOM_WEB_PTHREADS)
+    # The CPU sidecar is a separate WASM module with its own fixed, private heap.
+    add_compile_options("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,axiom_cpu_worker_kernel>>:-pthread>")
+  endif()
+endif()
 option(AXIOM_FC08_QUALIFICATION_HOOKS "Enable private FC08 owner checkpoints in explicit verification builds" OFF)
 if(AXIOM_FC08_QUALIFICATION_HOOKS AND
    (NOT BUILD_TESTING OR NOT AXIOM_BUILD_FC08_VERIFICATION))
