@@ -196,7 +196,8 @@ async function run(selected) {
             ?.textContent.includes('从诊断文件恢复');
         }, active, {timeout: 65000, polling: 30});
         frame = await (await page.locator(active).elementHandle()).contentFrame();
-        await frame.locator('#diagnostic-close').click();
+        const diagnosticClose = frame.locator('#diagnostic-close');
+        if (await diagnosticClose.isVisible()) await diagnosticClose.click();
       } else {
         const status = phrase => page.waitForFunction(text => {
           const label = document.querySelector('#diagnostic-status');
