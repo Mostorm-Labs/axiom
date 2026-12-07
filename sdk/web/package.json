@@ -23,6 +23,7 @@
     "*.wasm",
     "*.data",
     "*.html",
+    "demo-icon.svg",
     "serve.py",
     "licenses/**",
     "README.md",

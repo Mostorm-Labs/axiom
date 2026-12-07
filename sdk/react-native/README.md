@@ -149,6 +149,19 @@ Link the iOS system library `libz.tbd` for the Demo's gzip diagnostic files.
 This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
 sheet for exported images. Its import picker accepts files up to 32 MB.
 
+Before building, populate the consumer target's `AppIcon` asset set from the
+same SVG that supplies the Web Demo favicon. Run this from the repository root
+with the path to the asset catalog included in the consumer application target.
+
+```sh
+swift sdk/react-native/demo/ios/stage_app_icon.swift assets/demo/icon.svg \
+  /path/to/consumer/ios/AxiomSdkConsumer/Images.xcassets
+```
+
+The script renders a 1024×1024 opaque iOS icon. To change both Demo icons,
+replace `assets/demo/icon.svg`, run the command again, and rebuild. The
+matching macOS artwork is stored in `assets/demo/icon.icns`.
+
 Build the consumer in Release configuration with a development signing team and
 iPad in the target's supported device families. Release bundles JavaScript and
 assets into the app. Install it on a paired iPad with Developer Mode enabled.
