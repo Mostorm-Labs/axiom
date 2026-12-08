@@ -1,0 +1,16 @@
+{
+  "name": "@axiom/react-native-web-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "react-native-web": "0.21.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3"
+  }
+}

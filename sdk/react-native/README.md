@@ -130,6 +130,30 @@ left, and page navigation at the lower right. Tap the current brush again to
 set its width. Each brush remembers its width for the session. Changing the
 tray's ink color shares its RGB across subsequent brush choices.
 
+## Running the React Native Web Demo
+
+The standalone browser Demo renders the same `example.tsx` as the iPad
+Demo, including the landscape toolbar, brush tray, selection menus, and
+board actions. React Native for Web renders the UI. The browser host uses
+the installed Web SDK's `createController` for the canvas, pointer input,
+and IME. The iPad host uses its native canvas view. The browser uses the
+solid toolbar appearance and the browser's file picker and download flow.
+
+From the repository root, set `AXIOM_WEB_SDK_DIR` to the `js` directory of an
+installed Web SDK build. Use a matching set of JS, WASM, and resources.
+Set the TLS paths to a development certificate and key for the LAN address.
+
+```sh
+npm ci --prefix sdk/react-native/demo/web
+node sdk/react-native/demo/web/build.mjs "$AXIOM_WEB_SDK_DIR" out/rn-web-demo/site
+python3 verification/sdk_web_external/consumer/serve.py \
+  --directory out/rn-web-demo/site --host 0.0.0.0 --port 4511 \
+  --tls-cert "$AXIOM_DEMO_TLS_CERT" --tls-key "$AXIOM_DEMO_TLS_KEY"
+```
+
+Open `/rn-web.html` for the tab titled **Axiom SDK Demo · React Native Web**.
+The same site also serves the existing HTML Demo at `/example.html`.
+
 ## Running the Android Demo on S65
 
 Use the shared Demo entry and the application's existing Android package ID.

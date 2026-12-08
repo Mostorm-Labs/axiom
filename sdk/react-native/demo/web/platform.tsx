@@ -1,0 +1,131 @@
+import React, {useEffect, useLayoutEffect, useRef} from 'react';
+import {View, type ViewProps} from 'react-native';
+import type {Controller, ControllerOptions} from '../../../api/axiom.mjs';
+import type {DemoFileHost, ImageMime} from '../../src/demo-file-host';
+import type * as WebSDK from '../../../web/axiom.mjs';
+
+export type DemoController = Controller;
+export const isWebDemo = true;
+export const NativeDemoGlass = null;
+export const s65Preview = undefined;
+
+const installedSDK = new URL('./axiom.mjs', import.meta.url);
+const mounts = new WeakMap<Controller, {key: string; mount: HTMLElement; parking: HTMLElement}>();
+let nextBoard = 0;
+
+export async function createDemoController(options: ControllerOptions): Promise<Controller> {
+  const {createController}: typeof WebSDK = await import(installedSDK.href);
+  const parking = document.createElement('div');
+  Object.assign(parking.style, {position: 'fixed', inset: '0', visibility: 'hidden'});
+  parking.inert = true;
+  const mount = document.createElement('div');
+  Object.assign(mount.style, {position: 'absolute', inset: '0', isolation: 'isolate'});
+  parking.append(mount);
+  document.body.append(parking);
+  try {
+    const sdk = await createController({...options, mount});
+    const controller: Controller = Object.freeze({...sdk,
+      close: async () => {
+        await sdk.close();
+        mount.remove();
+        parking.remove();
+      },
+    });
+    mounts.set(controller, {key: String(++nextBoard), mount, parking});
+    return controller;
+  } catch (error) {
+    parking.remove();
+    throw error;
+  }
+}
+
+export function demoControllerKey(controller: Controller) {
+  return mounts.get(controller)?.key;
+}
+
+export function DemoCanvas({controller, style, onCanvasPress}: {
+  controller: Controller;
+  style?: ViewProps['style'];
+  onCanvasPress?: () => void;
+}) {
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const target = slot.current;
+    const surface = mounts.get(controller);
+    if (!target || !surface) return;
+    const {mount, parking} = surface;
+    target.append(mount);
+    parking.remove();
+    return () => {
+      if (mount.parentElement === target) mount.remove();
+    };
+  }, [controller]);
+  return <View style={style}>
+    <div ref={slot} style={{position: 'absolute', inset: 0}} onPointerDownCapture={onCanvasPress} />
+  </View>;
+}
+
+export function useDemoSelectionEscape(dismiss: (() => void) | undefined) {
+  useEffect(() => {
+    if (!dismiss) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      dismiss();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dismiss]);
+}
+
+export const demoSettings = {
+  get(key: string) {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved === null ? undefined : JSON.parse(saved);
+    } catch {
+      return undefined;
+    }
+  },
+  set(values: Record<string, unknown>) {
+    try {
+      for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // The editor still works when the browser blocks persistent settings.
+    }
+  },
+};
+
+const imageTypes: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
+export const defaultFiles: DemoFileHost = {
+  async pickImage() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = imageTypes.join(',');
+    input.hidden = true;
+    document.body.append(input);
+    try {
+      const file = await new Promise<File | null>(resolve => {
+        input.addEventListener('change', () => resolve(input.files?.[0] ?? null), {once: true});
+        input.addEventListener('cancel', () => resolve(null), {once: true});
+        input.click();
+      });
+      if (!file) return null;
+      const mime = imageTypes.find(type => type === file.type);
+      if (!mime) throw new Error('请选择 PNG、JPEG 或 WebP 图片。');
+      return {bytes: new Uint8Array(await file.arrayBuffer()), mime};
+    } finally {
+      input.remove();
+    }
+  },
+  async shareImage(filename, bytes) {
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+};

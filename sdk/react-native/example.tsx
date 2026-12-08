@@ -4,34 +4,25 @@ import {
   Image,
   KeyboardAvoidingView,
   Modal,
-  NativeModules,
   Platform,
   PixelRatio,
   Pressable,
-  requireNativeComponent,
   SafeAreaView,
   ScrollView,
-  Settings,
   StatusBar,
   StyleSheet,
   Switch,
   Text,
   TextInput,
-  TurboModuleRegistry,
-  UIManager,
   useWindowDimensions,
   View,
-  type ColorValue,
   type GestureResponderEvent,
   type LayoutChangeEvent,
   type LayoutRectangle,
   type StyleProp,
-  type TurboModule,
-  type ViewProps,
   type ViewStyle,
 } from 'react-native';
 import {
-  createNativeController,
   type AppearancePatch,
   type AppearanceSnapshot,
   type AppearanceValues,
@@ -43,12 +34,10 @@ import {
   type ImageExportOptions,
   type ImageExportResult,
   type InkBrushConfig,
-  type NativeController,
   type RuntimeState,
   type TextFormat,
   type TextSnapshot,
 } from '@mostorm/axiom-react-native';
-import AxiomCanvasView from './src/specs/AxiomCanvasViewNativeComponent';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutWindowsDemo} from './src/demo-windows-layout.mjs';
 import {focusSelectionTrigger, SelectionPopup, type SelectionPopupHandle} from './src/selection-popup';
@@ -136,22 +125,20 @@ import {
 } from '../api/demo-controls.mjs';
 import {
   captureBoardBytes, diagnosticRestoreOptions, readBoardBytes, restoreBoardResources, restoreBoardView,
-  type DiagnosticBoard, type DiagnosticCompression, type DiagnosticFonts,
+  type DiagnosticBoard, type DiagnosticCompression,
 } from '../api/demo-board-file.mjs';
 import {demoIconMasks} from './src/demo-icon-masks';
+import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
+import {
+  createDemoController, defaultFiles, demoControllerKey, DemoCanvas, demoSettings, isWebDemo,
+  NativeDemoGlass, s65Preview, useDemoSelectionEscape, type DemoController,
+} from './src/demo-platform';
+
+export type {DemoFileHost} from './src/demo-file-host';
 
 const isIOS = Platform.OS === 'ios';
 const isWindows = Platform.OS === 'windows';
 const isIPad = Platform.OS === 'ios' && Platform.isPad;
-const demoGlassViewName = 'AxiomDemoGlass';
-const NativeDemoGlass = isIPad && Number.parseInt(String(Platform.Version), 10) >= 26 &&
-    UIManager.hasViewManagerConfig(demoGlassViewName)
-  ? requireNativeComponent<ViewProps & {
-    darkAppearance: boolean;
-    glassTintColor?: ColorValue;
-    glassCornerRadius?: number;
-    glassAuxiliary?: boolean;
-  }>(demoGlassViewName) : null;
 const glassPreferenceKey = 'axiom.demo.liquidGlass';
 const ui = Math.round;
 const tools = Object.fromEntries(DEMO_DRAWING_TOOLS.map(tool => [tool.id, tool]));
@@ -163,17 +150,16 @@ const shapes = Object.fromEntries([
 const shapeChoices = DEMO_SHAPES.filter(shape => shape.id !== 'sticky');
 const dockLabels = Object.fromEntries(DEMO_DOCK_ITEMS.map(({id, label}) => [id, label]));
 
-type Tool = Parameters<NativeController['selectTool']>[0];
-type Shape = Parameters<NativeController['selectShape']>[0];
-type SelectionMode = Parameters<NativeController['setSelectionMode']>[0];
+type Tool = Parameters<DemoController['selectTool']>[0];
+type Shape = Parameters<DemoController['selectShape']>[0];
+type SelectionMode = Parameters<DemoController['setSelectionMode']>[0];
 type BrushConfig = Required<InkBrushConfig>;
-type ImageMime = Parameters<NativeController['importImage']>[1];
-type ImageReplaceTarget = NonNullable<Parameters<NativeController['replaceImage']>[2]>;
-type SelectedImage = Awaited<ReturnType<NativeController['readSelectedImage']>>;
-type ImageCrop = Awaited<ReturnType<NativeController['readCrop']>>;
-type Selection = Awaited<ReturnType<NativeController['readSelection']>>;
-type Table = Extract<Awaited<ReturnType<NativeController['table']['read']>>, {available: true}>;
-type ConnectorStyle = Awaited<ReturnType<NativeController['readConnectorDefaults']>>;
+type ImageReplaceTarget = NonNullable<Parameters<DemoController['replaceImage']>[2]>;
+type SelectedImage = Awaited<ReturnType<DemoController['readSelectedImage']>>;
+type ImageCrop = Awaited<ReturnType<DemoController['readCrop']>>;
+type Selection = Awaited<ReturnType<DemoController['readSelection']>>;
+type Table = Extract<Awaited<ReturnType<DemoController['table']['read']>>, {available: true}>;
+type ConnectorStyle = Awaited<ReturnType<DemoController['readConnectorDefaults']>>;
 type ShapeMenu = DemoParameterSection;
 type SelectionMenu = ShapeMenu | 'alignment';
 type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text' | 'properties'> |
@@ -212,11 +198,11 @@ function useDemoTheme(): DemoThemeState {
   const inherited = React.useContext(DemoTheme);
   const [mode,setMode] = useState<DemoAppearance>('light');
   const [glassEnabled,setGlass] = useState(() =>
-    !!NativeDemoGlass && Number(Settings.get(glassPreferenceKey) ?? 1) !== 0);
+    !!NativeDemoGlass && Number(demoSettings.get(glassPreferenceKey) ?? 1) !== 0);
   const local = React.useMemo(() => ({
     mode, toggle: () => setMode(current => current === 'light' ? 'dark' : 'light'), glassEnabled,
     setGlassEnabled: (enabled: boolean) => {
-      Settings.set({[glassPreferenceKey]: Number(enabled)});
+      demoSettings.set({[glassPreferenceKey]: Number(enabled)});
       setGlass(enabled);
     },
   }),[mode,glassEnabled]);
@@ -244,96 +230,7 @@ type DemoMinimap = Pick<ImageExportResult, 'bounds'> & {uri: string};
 
 const selectionAction = {delete: 1, lock: 2, unlock: 3, order: 4, transform: 5, size: 6, group: 9, ungroup: 10};
 
-interface DemoImagePicker extends TurboModule {
-  pickImage(): Promise<{base64: string; mime: ImageMime} | null>;
-}
-
-interface NativeDemoFiles extends DemoImagePicker {
-  shareImage(filename: string, base64: string): Promise<void>;
-  pickDiagnostic?(): Promise<string | null>;
-  shareDiagnostic?(base64: string): Promise<void>;
-  listDiagnosticFonts?(): Promise<Record<string, number>>;
-  readDiagnosticFont?(sha256: string): Promise<string>;
-  transformDiagnosticSnapshot?(base64: string, byteLength: number): Promise<string>;
-}
-
-export interface DemoFileHost {
-  pickImage?(): Promise<{bytes: Uint8Array; mime: ImageMime} | null>;
-  shareImage?(filename: string, bytes: Uint8Array): Promise<void>;
-  pickDiagnostic?(): Promise<Uint8Array | null>;
-  shareDiagnostic?(bytes: Uint8Array): Promise<void>;
-  diagnosticFonts?(): Promise<DiagnosticFonts>;
-  diagnosticCompression?: DiagnosticCompression;
-}
-
-const nativeFiles = TurboModuleRegistry.get<NativeDemoFiles>('AxiomDemoFiles');
-const nativePicker = nativeFiles ?? TurboModuleRegistry.get<DemoImagePicker>('AxiomDemoImagePicker');
-const defaultFiles: DemoFileHost = {
-  pickImage: nativePicker ? async () => {
-    const image = await nativePicker.pickImage();
-    return image && {bytes: decodeImageBytes(image.base64), mime: image.mime};
-  } : undefined,
-  shareImage: nativeFiles ? (filename, bytes) => nativeFiles.shareImage(filename, encodeImageBytes(bytes)) : undefined,
-  pickDiagnostic: nativeFiles?.pickDiagnostic ? async () => {
-    const file = await nativeFiles.pickDiagnostic!();
-    return file === null ? null : decodeImageBytes(file);
-  } : undefined,
-  shareDiagnostic: nativeFiles?.shareDiagnostic ? bytes => nativeFiles.shareDiagnostic!(encodeImageBytes(bytes)) : undefined,
-  diagnosticFonts: nativeFiles?.listDiagnosticFonts && nativeFiles.readDiagnosticFont ? async () => {
-    const entries = await nativeFiles.listDiagnosticFonts!();
-    return new Map(Object.entries(entries).map(([hash, byteLength]) =>
-      [hash, {byteLength, read: async () => decodeImageBytes(await nativeFiles.readDiagnosticFont!(hash))}]));
-  } : undefined,
-  diagnosticCompression: nativeFiles?.transformDiagnosticSnapshot ? {
-    gzip: async bytes => decodeImageBytes(await nativeFiles.transformDiagnosticSnapshot!(encodeImageBytes(bytes), 0)),
-    gunzip: async (bytes, size) => decodeImageBytes(await nativeFiles.transformDiagnosticSnapshot!(encodeImageBytes(bytes), size)),
-  } : undefined,
-};
-
-interface S65PreviewHost {
-  available: boolean;
-  configure(canvasTag: number, enabled: boolean, width: number, argb: number): void;
-}
-
-const s65PreviewHost = Platform.OS === 'android'
-  ? NativeModules.AxiomXbhInkPreview as S65PreviewHost | undefined
-  : undefined;
-const s65Preview = s65PreviewHost?.available && typeof s65PreviewHost.configure === 'function'
-  ? s65PreviewHost
-  : undefined;
 const s65PreviewBlue = 0x7a0866ff;
-
-const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-function decodeImageBytes(base64: string): Uint8Array {
-  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
-  const bytes = new Uint8Array(base64.length / 4 * 3 - padding);
-  for (let source = 0, target = 0; target < bytes.length; source += 4) {
-    const a = base64Alphabet.indexOf(base64[source]);
-    const b = base64Alphabet.indexOf(base64[source + 1]);
-    const c = base64Alphabet.indexOf(base64[source + 2]);
-    const d = base64Alphabet.indexOf(base64[source + 3]);
-    bytes[target++] = (a << 2) | (b >> 4);
-    if (target < bytes.length) bytes[target++] = (b << 4) | (c >> 2);
-    if (target < bytes.length) bytes[target++] = (c << 6) | d;
-  }
-  return bytes;
-}
-
-function encodeImageBytes(bytes: Uint8Array): string {
-  const chunks: string[] = [];
-  for (let offset = 0; offset < bytes.length; offset += 12288) {
-    let chunk = '';
-    for (let i = offset; i < Math.min(offset + 12288, bytes.length); i += 3) {
-      const a = bytes[i], b = bytes[i + 1] ?? 0, c = bytes[i + 2] ?? 0;
-      chunk += base64Alphabet[a >> 2] + base64Alphabet[((a & 3) << 4) | (b >> 4)]
-        + (i + 1 < bytes.length ? base64Alphabet[((b & 15) << 2) | (c >> 6)] : '=')
-        + (i + 2 < bytes.length ? base64Alphabet[c & 63] : '=');
-    }
-    chunks.push(chunk);
-  }
-  return chunks.join('');
-}
 
 function projectionText(projection: number[]) {
   const chunks: string[] = [];
@@ -943,7 +840,7 @@ function TextFields({value, fonts, onFormat, cell}: {
 
 function TableFields({table, controller, apply}: {
   table: Table;
-  controller: NativeController['table'];
+  controller: DemoController['table'];
   apply: (action: () => Promise<unknown>) => void;
 }) {
   const styles = useDemoStyles();
@@ -1307,8 +1204,8 @@ function ShapeFields({menu, appearance, radius, change}: {
   );
 }
 
-type OpenDemoBoard = (current?: NativeController) => Promise<NativeController>;
-type PrepareDemoBoard = (controller: NativeController) => Promise<void>;
+type OpenDemoBoard = (current?: DemoController) => Promise<DemoController>;
+type PrepareDemoBoard = (controller: DemoController) => Promise<void>;
 export type ReplaceDemoBoard = (open: OpenDemoBoard, prepare?: PrepareDemoBoard) => Promise<void>;
 type BoardStartup = {
   preset?: DemoDrawingPreset;
@@ -1316,14 +1213,14 @@ type BoardStartup = {
   resolve: () => void;
   reject: (error: unknown) => void;
 };
-type DemoBoardSession = {controller: NativeController; name: string; startup: BoardStartup};
+type DemoBoardSession = {controller: DemoController; name: string; startup: BoardStartup};
 
 type DemoCacheProfile = CacheProfileState['profile'];
-type DemoDiagnosticState = {controller: NativeController; cache: CacheProfileState; message?: string; inline: boolean};
+type DemoDiagnosticState = {controller: DemoController; cache: CacheProfileState; message?: string; inline: boolean};
 type RestoreDemoDiagnostic = (profile: DemoCacheProfile, board: DiagnosticBoard, message: string, inline?: boolean) => Promise<void>;
 const InlineDiagnostics = React.createContext<{
   current?: DemoDiagnosticState;
-  open: (controller: NativeController) => Promise<void>;
+  open: (controller: DemoController) => Promise<void>;
   restore: RestoreDemoDiagnostic;
 } | null>(null);
 
@@ -1333,10 +1230,10 @@ function diagnosticsOptions(profile: DemoCacheProfile) {
 
 const openDefaultBoard: OpenDemoBoard = async current => {
   const cache = current && await current.diagnostics.readCacheProfile();
-  return createNativeController({permission: 'localSingleUser', diagnostics: diagnosticsOptions(cache?.profile ?? 'default')});
+  return createDemoController({permission: 'localSingleUser', diagnostics: diagnosticsOptions(cache?.profile ?? 'default')});
 };
 
-async function waitForDemoSurface(controller: NativeController) {
+async function waitForDemoSurface(controller: DemoController) {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
     try {
@@ -1349,7 +1246,7 @@ async function waitForDemoSurface(controller: NativeController) {
   throw new Error('画板初始化超时');
 }
 
-async function checkDemoBoardIdle(controller: NativeController) {
+async function checkDemoBoardIdle(controller: DemoController) {
   const state = await controller.readState();
   if (state.activeContacts || state.text.phase || state.pending?.intents.length || (await controller.readCrop()).active)
     throw new Error('请先完成画板上的手势或编辑');
@@ -1358,7 +1255,7 @@ async function checkDemoBoardIdle(controller: NativeController) {
 export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiagnostics}: {
   files?: DemoFileHost;
   openBoard?: OpenDemoBoard;
-  onOpenDiagnostics?: (controller: NativeController, replace: ReplaceDemoBoard) => void;
+  onOpenDiagnostics?: (controller: DemoController, replace: ReplaceDemoBoard) => void;
 }) {
   const chromeTheme = useDemoTheme();
   const styles = demoStyles[chromeTheme.mode];
@@ -1369,14 +1266,14 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
   const [diagnostic, setDiagnostic] = useState<DemoDiagnosticState>();
   const alive = useRef(false);
   const busy = useRef(false);
-  const owned = useRef(new Set<NativeController>()).current;
+  const owned = useRef(new Set<DemoController>()).current;
   const active = useRef<DemoBoardSession | undefined>(undefined);
 
   async function stage(open: OpenDemoBoard, preset?: DemoDrawingPreset, prepare?: PrepareDemoBoard, replace = false) {
     if (busy.current) throw new Error('画板正在初始化，请稍候');
     busy.current = true;
     const previous = active.current;
-    let candidate: NativeController | undefined;
+    let candidate: DemoController | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       if (previous) await checkDemoBoardIdle(previous.controller);
@@ -1424,7 +1321,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
 
   const replace: ReplaceDemoBoard = (open, prepare) => stage(open, undefined, prepare, true);
   const diagnosticFiles = files ?? defaultFiles;
-  const showDiagnostics = async (controller: NativeController, inline = false) => {
+  const showDiagnostics = async (controller: DemoController, inline = false) => {
     if (onOpenDiagnostics) return onOpenDiagnostics(controller, replace);
     try {
       const cache = await controller.diagnostics.readCacheProfile();
@@ -1434,7 +1331,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
     }
   };
   const restoreDiagnostic: RestoreDemoDiagnostic = async (profile, board, message, inline = false) => {
-    await replace(async () => createNativeController({
+    await replace(async () => createDemoController({
       permission: 'localSingleUser', diagnostics: diagnosticsOptions(profile),
       ...await diagnosticRestoreOptions(board),
     }), async controller => {
@@ -1462,17 +1359,19 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
     }}>
     {[...boards, ...(staging && !boards.includes(staging) ? [staging] : [])].map(entry => {
       const visible = entry === current;
+      const interactive = visible && !staging;
       const surfaceEnabled = entry === staging || visible && !(isWindows && staging);
-      return <View key={entry.controller.sessionToken} accessibilityElementsHidden={!visible}
+      return <View key={demoControllerKey(entry.controller)} accessibilityElementsHidden={!visible}
         importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
-        pointerEvents={visible && !staging ? 'auto' : 'none'}
+        {...(isWebDemo && !interactive ? {inert: true, 'aria-hidden': true} : {})}
+        pointerEvents={interactive ? 'auto' : 'none'}
         style={[StyleSheet.absoluteFill, !visible && {opacity: 0}]}>
         <AxiomDemo controller={entry.controller} files={files} error={visible ? error : ''} setError={setError}
           surfaceEnabled={surfaceEnabled} startup={entry.startup}
           onNameChange={name => {entry.name = name;}}
           onCreateBoard={preset => stage(openBoard, preset)}
           switchBoards={() => boards.map(board => ({
-            key: board.controller.sessionToken, name: board.name, current: board === current,
+            key: demoControllerKey(board.controller), name: board.name, current: board === current,
             select: () => switchTo(board),
           }))}
           onOpenDiagnostics={() => {void showDiagnostics(entry.controller);}} />
@@ -1480,13 +1379,13 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
     })}
     {!current && <Status text="正在创建会话…" error={error} />}
     </InlineDiagnostics.Provider>
-    {diagnostic && !diagnostic.inline && <DiagnosticsDialog key={diagnostic.controller.sessionToken} {...diagnostic} files={diagnosticFiles}
+    {diagnostic && !diagnostic.inline && <DiagnosticsDialog key={demoControllerKey(diagnostic.controller)} {...diagnostic} files={diagnosticFiles}
       restore={restoreDiagnostic} onClose={() => setDiagnostic(undefined)} />}
   </DemoTheme.Provider></View>;
 }
 
 function DiagnosticsDialog({controller, cache, message, files, restore, onClose}: {
-  controller: NativeController; cache: CacheProfileState; message?: string; files: DemoFileHost;
+  controller: DemoController; cache: CacheProfileState; message?: string; files: DemoFileHost;
   restore: RestoreDemoDiagnostic;
   onClose?: () => void;
 }) {
@@ -1626,7 +1525,7 @@ type BoardChoice = {key: string; name: string; current: boolean; select: () => P
 
 export function AxiomDemo({controller, files = defaultFiles, error, setError, onOpenDiagnostics, comments = [],
   surfaceEnabled = true, startup, onCreateBoard, onNameChange, switchBoards}: {
-  controller: NativeController;
+  controller: DemoController;
   files?: DemoFileHost;
   error: string;
   setError: (error: string) => void;
@@ -1649,8 +1548,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     ? layoutWindowsDemo(viewport.width, viewport.height, DEMO_LANDSCAPE_TOOLS.length, brushes.length)
     : undefined, [viewport.width, viewport.height, brushes.length]);
   const chromeMetrics = windowsLayout?.chrome ?? tabletChrome;
-  const tabletLandscape = isIPad && viewport.width > viewport.height && viewport.width >= 820;
-  const landscape = isWindows || tabletLandscape;
+  const wideLandscape = viewport.width > viewport.height && viewport.width >= 820;
+  const tabletLandscape = isIPad && wideLandscape;
+  const landscape = isWindows || (isIPad || isWebDemo) && wideLandscape;
   const glassChrome = tabletLandscape && surfaceEnabled && chromeTheme.glassEnabled;
   const nextThemeIcon = chromeTheme.mode === 'dark' ? 'sun' : 'moon';
   const styles = (landscape ? landscapeStyles.get(chromeMetrics.cell) ?? demoStyles : demoStyles)[chromeTheme.mode];
@@ -1683,7 +1583,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [mapFrame, setMapFrame] = useState<{key: string; image: DemoMinimap | null}>();
   const [state, setState] = useState<RuntimeState>();
   const [s65PreviewEnabled, setS65PreviewEnabled] = useState(false);
-  const canvasRef = useRef<React.ComponentRef<typeof AxiomCanvasView>>(null);
+  const canvasRef = useRef<React.ComponentRef<typeof DemoCanvas>>(null);
   const [importing, setImporting] = useState(false);
   const [roundModes, setRoundModes] = useState<ReturnType<typeof resolveDemoRoundModes>>([]);
   const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
@@ -1699,7 +1599,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [connectorStyle, setConnectorStyle] = useState<{key: string; value: ConnectorStyle}>();
   const [editor, setEditor] = useState<TextSnapshot>();
   const [fonts, setFonts] = useState<FontEntry[]>([]);
-  const [textDefaults, setTextDefaults] = useState<Awaited<ReturnType<NativeController['text']['readCreationDefaults']>>>();
+  const [textDefaults, setTextDefaults] = useState<Awaited<ReturnType<DemoController['text']['readCreationDefaults']>>>();
   const [rightChromeWidth, setRightChromeWidth] = useState(ui(156));
   const [clipboard, setClipboard] = useState<Uint8Array>();
   const [appearance, setAppearance] = useState<{key: string; value: AppearanceSnapshot}>();
@@ -1707,9 +1607,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [imageContext, setImageContext] = useState<{key: string; image: SelectedImage; crop?: ImageCrop}>();
   const [imageRefresh, setImageRefresh] = useState(0);
   const [creationAppearance] = useState(() => createDemoCreationAppearance(controller.appearance));
-  const [brushTray] = useState(() => createDemoBrushTray(controller, isIOS ? {
-    read: key => Settings.get(key),
-    write: (key,value) => Settings.set({[key]:value}),
+  const [brushTray] = useState(() => createDemoBrushTray(controller, isIOS || isWebDemo ? {
+    read: key => demoSettings.get(key),
+    write: (key,value) => demoSettings.set({[key]:value}),
   } : undefined));
   const actions = useRef(Promise.resolve());
   const imageImportInProgress = useRef(false);
@@ -1928,7 +1828,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   }, [connectorKey, appearanceRefresh, connectorTool, controller, setError]);
 
   useEffect(() => {
-    if (!textSession) {
+    if (isWebDemo || !textSession) {
       setEditor(undefined);
       return;
     }
@@ -2728,6 +2628,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       else trigger.focus();
     });
   };
+  useDemoSelectionEscape(activeShapeMenu ? () => dismissSelectionMenu(true) : undefined);
+  const onCanvasPress = () => {
+    setDockMenu(current => landscape && current === 'navigator' ? current : undefined);
+    setShapeMenu(undefined);
+  };
   const openParameterSection = (name: SelectionMenu) => {
     setDockMenu(undefined);
     if (!landscape) {
@@ -2791,7 +2696,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </View>}
       {activeDebugTab === 'diagnostics' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         {inlineDiagnostic && diagnosticsHost
-          ? <DiagnosticsDialog key={controller.sessionToken} {...inlineDiagnostic} files={files} restore={diagnosticsHost.restore} />
+          ? <DiagnosticsDialog key={demoControllerKey(controller)} {...inlineDiagnostic} files={files} restore={diagnosticsHost.restore} />
           : <Text style={styles.hint}>{error || '正在读取诊断…'}</Text>}
       </ScrollView>}
       {activeDebugTab === 'drawing' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
@@ -2888,7 +2793,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onPress={() => actOnSelection(() => controller.unlockSelection(), true)} />}
           {landscape && !crop && !unlockOnly && editsObjectText && editableObjectText && !selectedFormat &&
             <DemoButton label="编辑文字" icon="edit" variant="object" onPress={editSelectedText} />}
-          {!crop && !unlockOnly && floatingKind === 'image' && selectedImage?.available && (
+          {!crop && !unlockOnly && floatingKind === 'image' && selection && selectedImage?.available && (
             <>
               <DemoButton label="替换图片" icon={landscape ? 'replace' : undefined} variant={landscape ? 'object' : undefined}
                 disabled={!selectedImage.editable || !files.pickImage || importing}
@@ -3143,13 +3048,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <LandscapeChrome.Provider value={landscape ? chromeMetrics.cell : null}>
           <WindowsChromeLayout.Provider value={windowsChrome.layout}>
             <View style={styles.workspace}
-              testID="canvas-workspace" onTouchStart={() => {
-                setDockMenu(current => landscape && current === 'navigator' ? current : undefined);
-                setShapeMenu(undefined);
-              }}
+              testID="canvas-workspace" onTouchStart={isWebDemo ? undefined : onCanvasPress}
               onLayout={isIPad || isWindows ? undefined : measureViewport}>
-              {surfaceEnabled && viewMounted && <AxiomCanvasView ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
-                sessionToken={controller.sessionToken} windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
+              {surfaceEnabled && viewMounted && <DemoCanvas ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
+                controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
+                windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
                 windowsSelectionMenuOpen={isWindows ? !!activeShapeMenu : undefined}
                 onWindowsSelectionMenuDismiss={isWindows ? ({nativeEvent: {restoreFocus}}) => dismissSelectionMenu(restoreFocus) : undefined} />}
             </View>
