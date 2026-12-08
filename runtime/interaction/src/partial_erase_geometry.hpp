@@ -6,6 +6,13 @@
 #include <optional>
 #include <cmath>
 namespace canvas::interaction {
+inline semantic::EraseCubicSegment partialEraseWorldSegment(
+    foundation::WorldPoint a, foundation::WorldPoint b, double radius) noexcept {
+    return {{{a.x, a.y}, radius}, {{b.x, b.y}, radius},
+            {a.x + (b.x - a.x) / 3.0F, a.y + (b.y - a.y) / 3.0F},
+            {a.x + (b.x - a.x) * 2.0F / 3.0F, a.y + (b.y - a.y) * 2.0F / 3.0F}};
+}
+
 inline std::optional<double> partialEraseSimilarityScale(const semantic::Transform2D& t) {
     const double x = std::hypot(t.a,t.b), y = std::hypot(t.c,t.d), scale = std::max(x,y);
     if (std::isfinite(x) && std::isfinite(y) && scale > 0 && std::abs(x-y) <= 1e-12 * scale &&
@@ -18,9 +25,10 @@ inline std::optional<semantic::EraseCubicSegment> partialEraseSimilaritySegment(
  const double determinant=transform.a*transform.d-transform.b*transform.c;
  const double scale=std::hypot(transform.a,transform.b);
  if(!std::isfinite(determinant)||determinant==0||!std::isfinite(scale)||scale==0)return {};
- const auto local=[&](double px,double py){const auto x=px-transform.tx,y=py-transform.ty;return semantic::Vec2{(transform.d*x-transform.c*y)/determinant,(transform.a*y-transform.b*x)/determinant};};
- return semantic::EraseCubicSegment{{local(a.x,a.y),radius/scale},{local(b.x,b.y),radius/scale},
-   local(a.x+(b.x-a.x)/3.0F,a.y+(b.y-a.y)/3.0F),local(a.x+(b.x-a.x)*2.0F/3.0F,a.y+(b.y-a.y)*2.0F/3.0F)};
+ const auto local=[&](semantic::Vec2 point){const auto x=point.x-transform.tx,y=point.y-transform.ty;return semantic::Vec2{(transform.d*x-transform.c*y)/determinant,(transform.a*y-transform.b*x)/determinant};};
+ const auto world = partialEraseWorldSegment(a, b, radius);
+ return semantic::EraseCubicSegment{{local(world.p0.position),radius/scale},{local(world.p1.position),radius/scale},
+                                    local(world.control1),local(world.control2)};
 }
 // Same local mask for live presentation and the canonical AddEraseMasks commit.
 inline std::optional<semantic::EraseMaskGeometry> partialEraseGeometry(
@@ -38,17 +46,10 @@ inline std::optional<semantic::EraseMaskGeometry> partialEraseGeometry(
       // are world-space; convert at this operation construction boundary.
       semantic::SweptCircleMask swept;
       for (std::size_t i = 1; i < trace.size(); ++i) {
-        const auto& a = trace[i - 1U];
-        const auto& b = trace[i];
-        swept.segments.push_back({
-            {{a.x, a.y}, radius}, {{b.x, b.y}, radius},
-            {a.x + (b.x - a.x) / 3.0F, a.y + (b.y - a.y) / 3.0F},
-            {a.x + (b.x - a.x) * 2.0F / 3.0F, a.y + (b.y - a.y) * 2.0F / 3.0F}});
+        swept.segments.push_back(partialEraseWorldSegment(trace[i - 1U], trace[i], radius));
       }
       if (swept.segments.empty()) {
-        const auto& p = trace.front();
-        swept.segments.push_back({{{p.x, p.y}, radius}, {{p.x, p.y}, radius},
-                                  {p.x, p.y}, {p.x, p.y}});
+        swept.segments.push_back(partialEraseWorldSegment(trace.front(), trace.front(), radius));
       }
       semantic::EraseMaskGeometry geometry;
       if (const auto scale = partialEraseSimilarityScale(transform)) {

@@ -57,6 +57,7 @@ class Surface final:public render::SkiaSurfaceProvider {
  std::string profile_;
  bool overlay_,visible_=true,lost_=false;
  std::uint64_t generation_=1,presents_=0,readbacks_=0;
+ std::shared_ptr<const NativeDrawablePresentation> lastPresentation_;
  const std::thread::id thread_=std::this_thread::get_id();
  bool create(unsigned w,unsigned h){
   MTLTextureDescriptor* desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
@@ -78,6 +79,7 @@ public:
   }
  }
  bool ready()const{return bool(surface_);}
+ std::shared_ptr<const NativeDrawablePresentation> lastPresentation()const noexcept{return lastPresentation_;}
  std::shared_ptr<render::GpuCompletionService> gpuCompletionService()const noexcept override{return completion_;}
  render::RenderTargetInfo describe()const noexcept override{return {profile_,render::RenderTargetKind::kGpuWindow,render::RenderTargetBackend::kMetal,render::RenderTargetFormat::kBgra8888,{view_.width,view_.height,static_cast<unsigned>(std::round(view_.width*view_.dpr)),static_cast<unsigned>(std::round(view_.height*view_.dpr)),view_.dpr,1},{true,false,false,true,true,true}};}
  render::SkiaSurfaceAcquireResult acquire()noexcept override{
@@ -86,18 +88,35 @@ public:
  }
  void release()noexcept override{}
  render::BackendSubmissionResult lose()noexcept override{
-  lost_=true;surface_.reset();texture_=nil;
+  lost_=true;surface_.reset();texture_=nil;lastPresentation_.reset();
   // Retired GPU work can still hold the old completion service after resize.
   completion_.reset();
   layer_.hidden=YES;return render::BackendSubmissionResult::accepted();
  }
  render::BackendSubmissionResult present()noexcept override{@autoreleasepool{
   if(std::this_thread::get_id()!=thread_||lost_||!surface_)return render::BackendSubmissionResult::rejected("Metal surface lost");
+  std::shared_ptr<NativeDrawablePresentation> observation;
+  if (!overlay_) {
+   try { observation = std::make_shared<NativeDrawablePresentation>(); }
+   catch (const std::bad_alloc&) { return render::BackendSubmissionResult::retry("Metal presentation receipt unavailable"); }
+  }
   id<CAMetalDrawable> drawable=[layer_ nextDrawable];if(!drawable)return render::BackendSubmissionResult::retry("Metal drawable unavailable");
   completion_->context()->flushAndSubmit(surface_.get(),GrSyncCpu::kNo);
   id<MTLCommandBuffer> command=[queue_ commandBuffer];id<MTLBlitCommandEncoder> blit=[command blitCommandEncoder];
+  if (!blit) return render::BackendSubmissionResult::retry("Metal blit unavailable");
+  if (observation) {
+   [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+    const auto seconds = shown.presentedTime;
+    const auto timeNs = seconds > 0 ? static_cast<std::uint64_t>(seconds * 1e9)
+                                    : NativeDrawablePresentation::kDropped;
+    observation->timeNs.store(timeNs, std::memory_order_release);
+   }];
+  }
   [blit copyFromTexture:texture_ sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(texture_.width,texture_.height,1) toTexture:drawable.texture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[blit endEncoding];[command presentDrawable:drawable];[command commit];[command waitUntilCompleted];
-  if(command.status!=MTLCommandBufferStatusCompleted)return render::BackendSubmissionResult::rejected("Metal presentation failed");++presents_;return render::BackendSubmissionResult::accepted();
+  if(command.status!=MTLCommandBufferStatusCompleted)return render::BackendSubmissionResult::rejected("Metal presentation failed");
+  lastPresentation_ = std::move(observation);
+  ++presents_;
+  return render::BackendSubmissionResult::accepted();
  }}
  render::BackendSubmissionResult activateBinding()noexcept override{layer_.hidden=overlay_&&!visible_;return render::BackendSubmissionResult::accepted();}
  void deactivateBinding()noexcept override{layer_.hidden=YES;}
@@ -114,6 +133,8 @@ NativeSurfacePair makeMetalSurfaces(const NativeView& view){
  auto canonical=std::make_unique<Surface>((__bridge CAMetalLayer*)view.canonical,view,false);
  auto preview=std::make_unique<Surface>((__bridge CAMetalLayer*)view.preview,view,true);
  if(!canonical->ready()||!preview->ready())return {};
- return {std::move(canonical),std::move(preview),"native-metal-canonical","native-metal-preview"};
+ auto* canonicalTarget = canonical.get();
+ return {std::move(canonical),std::move(preview),"native-metal-canonical","native-metal-preview",
+         [canonicalTarget] { return canonicalTarget->lastPresentation(); }};
 }
 }

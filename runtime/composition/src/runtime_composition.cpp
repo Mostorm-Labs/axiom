@@ -750,8 +750,12 @@ bool RuntimeCompositionCore::receivePlatformPresented(const CanonicalCompletion&
   const bool accepted = runtime_->receivePlatformPresented({frame.viewId, frame.frameId,
       frame.surfaceGeneration, frame.metricsGeneration, completion.outcome,
       completion.evidence, completion.presentedTimeNs});
-  G5_OBSERVE(g5::Kind::Complete,g5::Tag::canonical_receipt,true,accepted?1ULL:2ULL,completion.work.workId,completion.work.runtimeInstanceId,completion.work.lifetimeGeneration,completion.work.attachmentEpoch,frame.viewId.value(),frame.frameId.value(),frame.documentRevision,frame.sceneGeneration,frame.surfaceGeneration.value(),frame.metricsGeneration.value());
-  if (accepted) { runtime_->completeDisplayWork({current->runtimeInstanceId,current->lifetimeGeneration,current->attachmentEpoch,current->workId},frame);pendingCanonicalWork_.reset(); }
+  const bool presented = accepted && completion.outcome == render::PresentOutcome::kPresented;
+  G5_OBSERVE(g5::Kind::Complete,g5::Tag::canonical_receipt,true,presented?1ULL:2ULL,completion.work.workId,completion.work.runtimeInstanceId,completion.work.lifetimeGeneration,completion.work.attachmentEpoch,frame.viewId.value(),frame.frameId.value(),frame.documentRevision,frame.sceneGeneration,frame.surfaceGeneration.value(),frame.metricsGeneration.value());
+  if (presented) {
+    runtime_->completeDisplayWork({current->runtimeInstanceId,current->lifetimeGeneration,current->attachmentEpoch,current->workId},frame);
+  }
+  if (accepted) pendingCanonicalWork_.reset();
   return accepted;
 }
 bool RuntimeCompositionCore::loseSurface() noexcept {
@@ -912,6 +916,7 @@ bool RuntimeCompositionCore::previewProviderAvailable() const noexcept {
 bool RuntimeCompositionCore::setPlatformPresentationDeferred(bool deferred) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return false;
   runtime_->setPlatformPresentationDeferred(deferred);
+  if (deferred) runtime_->enableNativePendingErase(cpuWorkerBasis());
   return true;
 }
 bool RuntimeCompositionCore::applyViewportNavigation(

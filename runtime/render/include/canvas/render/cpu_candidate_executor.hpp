@@ -18,17 +18,20 @@ private:
 
 class CpuCandidateExecutor final {
 public:
+    enum class Evaluation { kLocal, kLocalWithFullFallback, kFull };
     static constexpr std::size_t maxOutstanding = 16;
+    static std::size_t reservationBytes(bool native) noexcept;
     static std::shared_ptr<CpuCandidateExecutor> create(
-        const std::shared_ptr<resources::ResourceBudgetManager>&, const RenderCacheOptions&) noexcept;
+        const std::shared_ptr<resources::ResourceBudgetManager>&, const RenderCacheOptions&,
+        bool native = false) noexcept;
     ~CpuCandidateExecutor();
 
     std::shared_ptr<CpuCandidateDecision> submit(
-        const RuntimeSceneRecord&, const semantic::EraseMaskGeometry&) noexcept;
+        const RuntimeSceneRecord&, const semantic::EraseMaskGeometry&, Evaluation = Evaluation::kLocal) noexcept;
 
 private:
     struct State;
     CpuCandidateExecutor();
-    std::unique_ptr<State> state_;
+    std::shared_ptr<State> state_;
 };
 }

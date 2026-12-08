@@ -23,15 +23,22 @@ inline bool feedbackMaskIntersects(const semantic::EraseCubicSegment& s,
     bounds=matrix.mapRect(bounds);bounds.outset(3,3);
     return !bounds.isFinite()||SkRect::Intersects(bounds,SkRect::Make(damage));
 }
-inline void drawFeedbackDamageMasks(SkCanvas& canvas,
+inline std::size_t drawFeedbackDamageMasks(SkCanvas& canvas,
     std::span<const semantic::EraseMaskRecord> masks,const SkIRect& damage) {
     const auto matrix=canvas.getTotalMatrix();
+    std::size_t drawn=0;
     for(const auto& mask:masks){
         if(const auto* sweep=std::get_if<semantic::SweptCircleMask>(&mask.geometry)){
             for(const auto& segment:sweep->segments)
-                if(feedbackMaskIntersects(segment,matrix,damage))drawErasePrimitive(canvas,segment);
-        }else if(const auto* filled=std::get_if<semantic::FilledPathMask>(&mask.geometry))
+                if(feedbackMaskIntersects(segment,matrix,damage)){
+                    drawErasePrimitive(canvas,segment);
+                    ++drawn;
+                }
+        }else if(const auto* filled=std::get_if<semantic::FilledPathMask>(&mask.geometry)){
             drawErasePrimitive(canvas,*filled);
+            ++drawn;
+        }
     }
+    return drawn;
 }
 }

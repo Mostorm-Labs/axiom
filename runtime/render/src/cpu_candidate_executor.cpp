@@ -1,7 +1,7 @@
 #include "canvas/render/cpu_candidate_executor.hpp"
 #include "cpu_local_exact.hpp"
 
-#if defined(__EMSCRIPTEN_PTHREADS__) || defined(AXIOM_TEST_CPU_CANDIDATE_EXECUTOR)
+#if defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__) || defined(AXIOM_TEST_CPU_CANDIDATE_EXECUTOR)
 #include <condition_variable>
 #include <deque>
 #include <thread>
@@ -15,13 +15,13 @@ constexpr std::size_t cacheBytesPerLane = 8U << 20;
 // Retained paths, contours and indices are admitted separately by the private
 // cache manager. The owner precharges all lanes and queued input in one lease.
 constexpr std::size_t scratchBytesPerLane = 3U << 20;
-constexpr std::size_t reservation = queueBytes + laneCount * (cacheBytesPerLane + scratchBytesPerLane);
 
 struct Task {
     RuntimeSceneRecord target;
     semantic::EraseMaskGeometry query;
     std::shared_ptr<CpuCandidateDecision> decision;
     std::size_t bytes;
+    CpuCandidateExecutor::Evaluation evaluation;
 };
 
 std::size_t taskBytes(const semantic::EraseMaskGeometry& query) {
@@ -56,7 +56,7 @@ bool completePiece(LocalExactJob& decision, std::uint64_t serial,
         && decision.import(result, token, nullptr);
 }
 
-LocalExactStatus evaluate(const Task& task, const RenderCacheOptions& options,
+LocalExactStatus evaluateLocal(const Task& task, const RenderCacheOptions& options,
                           const std::atomic<bool>& stopping) {
     auto budget = std::make_shared<resources::ResourceBudgetManager>(
         resources::BudgetLimits{cacheBytesPerLane, cacheBytesPerLane});
@@ -81,6 +81,18 @@ LocalExactStatus evaluate(const Task& task, const RenderCacheOptions& options,
     }
     return LocalExactStatus::kNeedFull;
 }
+
+LocalExactStatus evaluateFull(const Task& task) {
+    switch (intersectEraseGeometry(task.target, task.query)) {
+    case SelectionGeometryHit::kMiss: return LocalExactStatus::kMiss;
+    case SelectionGeometryHit::kInvalid: return LocalExactStatus::kInvalid;
+    // The immediate eraser also admits a conservative mask for ink with no
+    // exact pigment coverage oracle. Rendering clips it to the ink.
+    case SelectionGeometryHit::kUnsupported:
+    case SelectionGeometryHit::kHit: return LocalExactStatus::kHit;
+    }
+    return LocalExactStatus::kInvalid;
+}
 }
 
 struct CpuCandidateExecutor::State {
@@ -98,7 +110,14 @@ struct CpuCandidateExecutor::State {
                 queue.pop_front();
             }
             auto status = LocalExactStatus::kNeedFull;
-            try { status = evaluate(*task, options, stopping); }
+            try {
+                using Evaluation = CpuCandidateExecutor::Evaluation;
+                if (task->evaluation != Evaluation::kFull)
+                    status = evaluateLocal(*task, options, stopping);
+                if (status == LocalExactStatus::kNeedFull && task->evaluation != Evaluation::kLocal &&
+                    !stopping.load(std::memory_order_relaxed))
+                    status = evaluateFull(*task);
+            }
             catch (...) { /* Re-evaluate on the owner if private work could not finish. */ }
             std::lock_guard lock(mutex);
             const auto bytes = task->bytes;
@@ -110,16 +129,16 @@ struct CpuCandidateExecutor::State {
         }
     }
 
-    ~State() {
+    void stop() {
         {
             std::lock_guard lock(mutex);
             stopping.store(true);
             for (const auto& t : queue) t.decision->status_.store(LocalExactStatus::kNeedFull);
+            queue.clear();
         }
         ready.notify_all();
-        // Running work checks cancellation between bounded slices and never
-        // calls the renderer, JS transport, or owner. Join before releasing the
-        // admitted heap or permitting the SDK to close its Emscripten pool.
+        // Web lanes always run the bounded kernel. Native full PathOps can
+        // finish on its detached CPU lane, which still owns the lease.
         for (auto& thread : threads) if (thread.joinable()) thread.join();
     }
 
@@ -134,27 +153,37 @@ struct CpuCandidateExecutor::State {
 };
 
 std::shared_ptr<CpuCandidateExecutor> CpuCandidateExecutor::create(
-    const std::shared_ptr<resources::ResourceBudgetManager>& budget, const RenderCacheOptions& options) noexcept {
+    const std::shared_ptr<resources::ResourceBudgetManager>& budget, const RenderCacheOptions& options,
+    bool native) noexcept {
     try {
         if (!budget) return {};
-        const auto token = budget->reserve(resources::ResourceClass::kRecorded, reservation, true);
+        const auto token = budget->reserve(resources::ResourceClass::kRecorded, reservationBytes(native), true);
         if (!token) return {};
         resources::ResourceLease lease(budget, *token);
         auto executor = std::shared_ptr<CpuCandidateExecutor>(new CpuCandidateExecutor);
-        executor->state_ = std::make_unique<State>(std::move(lease), options);
-        auto* state = executor->state_.get();
-        for (auto& thread : state->threads) thread = std::thread([state] { state->service(); });
+        executor->state_ = std::make_shared<State>(std::move(lease), options);
+        if (native) {
+            std::thread([state = executor->state_] { state->service(); }).detach();
+        } else {
+            auto* state = executor->state_.get();
+            for (auto& thread : state->threads) thread = std::thread([state] { state->service(); });
+        }
         return executor;
     } catch (...) { return {}; }
 }
 
+std::size_t CpuCandidateExecutor::reservationBytes(bool native) noexcept {
+    return queueBytes + (native ? 1 : laneCount) * (cacheBytesPerLane + scratchBytesPerLane);
+}
+
 std::shared_ptr<CpuCandidateDecision> CpuCandidateExecutor::submit(
-    const RuntimeSceneRecord& record, const semantic::EraseMaskGeometry& query) noexcept {
+    const RuntimeSceneRecord& record, const semantic::EraseMaskGeometry& query, Evaluation evaluation) noexcept {
     try {
         const auto bytes = taskBytes(query);
         std::lock_guard lock(state_->mutex);
         if (state_->outstanding >= maxOutstanding || bytes > queueBytes - state_->occupiedBytes ||
-            !std::holds_alternative<semantic::CompactStrokeContent>(record.content.get())) return {};
+            (evaluation != Evaluation::kFull &&
+             !std::holds_alternative<semantic::CompactStrokeContent>(record.content.get()))) return {};
         auto decision = std::make_shared<CpuCandidateDecision>();
         // These two source values stay immutable even if the owner replaces
         // the object while the worker runs. No scene or mutable cache crosses.
@@ -165,27 +194,26 @@ std::shared_ptr<CpuCandidateDecision> CpuCandidateExecutor::submit(
         target.transform = record.transform;
         target.content = record.content;
         target.eraseMasks = record.eraseMasks;
-        state_->queue.push_back({std::move(target), query, decision, bytes});
+        state_->queue.push_back({std::move(target), query, decision, bytes, evaluation});
         state_->occupiedBytes += bytes;
         ++state_->outstanding;
         state_->ready.notify_one();
         return decision;
     } catch (...) { return {}; }
 }
+
+CpuCandidateExecutor::~CpuCandidateExecutor() {
+    if (state_) state_->stop();
+}
 #else
 namespace canvas::render::internal {
 struct CpuCandidateExecutor::State {};
+std::size_t CpuCandidateExecutor::reservationBytes(bool) noexcept { return 0; }
 std::shared_ptr<CpuCandidateExecutor> CpuCandidateExecutor::create(
-    const std::shared_ptr<resources::ResourceBudgetManager>&, const RenderCacheOptions&) noexcept { return {}; }
+    const std::shared_ptr<resources::ResourceBudgetManager>&, const RenderCacheOptions&, bool) noexcept { return {}; }
 std::shared_ptr<CpuCandidateDecision> CpuCandidateExecutor::submit(
-    const RuntimeSceneRecord&, const semantic::EraseMaskGeometry&) noexcept { return {}; }
+    const RuntimeSceneRecord&, const semantic::EraseMaskGeometry&, Evaluation) noexcept { return {}; }
+CpuCandidateExecutor::~CpuCandidateExecutor() = default;
 #endif
 CpuCandidateExecutor::CpuCandidateExecutor() = default;
-CpuCandidateExecutor::~CpuCandidateExecutor() = default;
-}
-
-namespace canvas::render {
-std::shared_ptr<internal::CpuCandidateExecutor> SkiaRenderer::startCpuCandidateExecutor() const noexcept {
-    return internal::CpuCandidateExecutor::create(resourceBudget_, renderCacheOptions_);
-}
 }

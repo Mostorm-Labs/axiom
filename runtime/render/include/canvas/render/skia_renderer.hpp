@@ -15,6 +15,7 @@
 #include "canvas/ink/programmable_brush.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 #include <map>
@@ -90,7 +91,10 @@ class SkiaRenderer final {
         std::uint64_t beforeSemantic, std::uint64_t beforeScene,
         std::uint64_t afterSemantic, std::uint64_t afterScene,
         const foundation::WorldRect* frozenWorldHull = nullptr,
-        std::span<const RuntimeSceneRecord> targets = {}) noexcept;
+        std::span<const RuntimeSceneRecord> targets = {},
+        // Engaged only for a native commit from the single matching frozen
+        // contact at beforeScene. The span can be empty if every candidate hit.
+        std::optional<std::span<const foundation::ObjectId>> nativeMisses = std::nullopt) noexcept;
     void noteIndependentInkInsert(foundation::ObjectId id, const foundation::WorldRect& bounds,
         std::uint64_t beforeSemantic, std::uint64_t beforeScene,
         std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
@@ -187,7 +191,8 @@ class SkiaRenderer final {
     [[nodiscard]] RenderDamage renderDamage() const;
 
   private:
-    [[nodiscard]] std::shared_ptr<internal::CpuCandidateExecutor> startCpuCandidateExecutor() const noexcept;
+    [[nodiscard]] std::shared_ptr<internal::CpuCandidateExecutor> startCpuCandidateExecutor(
+        bool native, bool& retry) noexcept;
     bool drawPreviewContours(SkiaSurfaceProvider&, SkSurface&, const PreviewGeometry&,
                             const PreviewStyleOverride&, bool soleV4, const internal::MaterialPreviewFrame&);
     internal::ReferenceValidationCache* validationService() const noexcept;
@@ -202,8 +207,25 @@ class SkiaRenderer final {
     struct OverviewPreparation;
     std::shared_ptr<OverviewPreparation> overviewPreparation_;
     [[nodiscard]] BackendSubmissionResult prepareNavigationOverview(
-        SkiaSurfaceProvider&, const FramePlan&);
+        SkiaSurfaceProvider&, const FrameState&, const foundation::DocumentBackground&,
+        const std::function<std::optional<FramePlan>()>&, const TransientDisplayIdentity& = {});
     void cancelNavigationOverview() noexcept { overviewPreparation_.reset(); }
+    std::shared_ptr<NavigationCache> pendingOverview_;
+    struct LiveEraseOverview;
+    std::shared_ptr<LiveEraseOverview> liveEraseOverview_;
+    bool presentLiveEraseOverview(SkiaSurfaceProvider&, const FrameState&,
+        const CanonicalViewportTransform&, const foundation::DocumentBackground&,
+        const TransientDisplayIdentity&, const EditingOverlay*, const NavigationBackgroundQuery&,
+        const std::function<semantic::EraseCubicSegment(std::size_t)>&);
+    void discardEraseOverview() noexcept;
+    bool promoteLiveEraseOverview(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
+        std::span<const RuntimeSceneRecord>, std::span<const foundation::ObjectId>,
+        const foundation::WorldRect&, std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
+    bool retireOptionalEraseWork(std::size_t bytes) noexcept;
+    bool presentNavigationPlane(SkiaSurfaceProvider&, const CanonicalViewportTransform&,
+        const FrameState&, const NavigationBackgroundQuery&, const std::shared_ptr<NavigationCache>&,
+        const LiveEraseOverview* = nullptr);
     std::shared_ptr<NavigationCache> pendingNavigation_;
     bool presentPendingNavigation(SkiaSurfaceProvider&,const CanonicalViewportTransform&,const FrameState&,const NavigationBackgroundQuery&,const FramePlan&,const TransientDisplayIdentity&,bool canonical);
     std::shared_ptr<NavigationCache> navigationCache_;

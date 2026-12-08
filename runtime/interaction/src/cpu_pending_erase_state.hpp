@@ -76,6 +76,8 @@ struct CpuPendingEraseState final {
   mutable std::size_t presentationBytes=0;
 
   std::vector<foundation::ObjectId> candidates;
+  std::uint64_t candidateSceneRevision=0;
+  std::vector<foundation::ObjectId> nativeMisses;
   std::shared_ptr<ThreadedEraseBatch> threaded;
   std::size_t next=0;
   std::vector<semantic::EraseMaskAddItem> hits;
@@ -110,7 +112,7 @@ struct CpuPendingEraseState final {
  std::vector<CpuPendingJobFact> jobLedger;resources::ResourceLease metadata;
  std::optional<std::uint64_t> legacyStrokeRevision;
  bool hasLegacyStroke = false;
- bool unavailable=false,executorSuspended=false;
+ bool unavailable=false,executorSuspended=false,native=false;
  Intent* head()const noexcept {
   Intent* out=nullptr;for(const auto& p:slots)if(p&&p->serial&&(!out||p->serial<out->serial))out=p.get();return out;
  }

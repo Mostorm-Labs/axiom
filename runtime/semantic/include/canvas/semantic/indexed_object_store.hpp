@@ -29,6 +29,8 @@ class IndexedObjectStore final : public ObjectStore {
     [[nodiscard]] std::size_t size() const noexcept override;
     [[nodiscard]] bool contains(const ObjectId& id) const noexcept override;
     [[nodiscard]] const ObjectRecord* find(const ObjectId& id) const noexcept override;
+    // Synchronous identity check over the canonical RichText records.
+    [[nodiscard]] bool containsRichTextParagraph(const ObjectId& id) const noexcept;
     [[nodiscard]] std::vector<ObjectRecord> allObjects() const override;
     [[nodiscard]] std::vector<ObjectRecord> children(
         const std::optional<ObjectId>& parent_id) const override;

@@ -23,6 +23,7 @@ constexpr std::size_t overviewMaskLimit = 64;
 constexpr std::size_t overviewKnotLimit = 512;
 constexpr std::size_t overviewSegmentLimit = 256;
 constexpr std::size_t overviewPixelLimit = 4U * 1024 * 1024;
+constexpr std::size_t mobileOverviewPixelLimit = 512U * 1024;
 constexpr std::size_t overviewPatchLimit = 512U * 1024;
 constexpr std::size_t overviewMemoryLimit = 48U * 1024 * 1024;
 
@@ -92,6 +93,7 @@ struct NavigationOverview::Job {
     std::size_t entryLimit = 0, byteLimit = 0, navigationLimit = 0, sharedLimit = 0, cached = 0;
     std::size_t entry = 0, mask = 0;
     OverviewSurface plane, object;
+    sk_sp<SkSurface> erasableInk;
     OverviewRect objectRect{};
     std::vector<Body> bodies;
     std::vector<Mask> masks;
@@ -120,7 +122,7 @@ struct NavigationOverview::Job {
     }
 
     bool start(const FramePlan& plan, const RenderCacheOptions& options,
-               const std::shared_ptr<resources::ResourceBudgetManager>& owner) {
+               const std::shared_ptr<resources::ResourceBudgetManager>& owner, bool reducedResolution) {
         const auto& frame=plan.frame;
         const auto& a=plan.referenceDrawList.worldToView;
         if (!owner || !options.enabled || plan.transparentBackground ||
@@ -128,25 +130,79 @@ struct NavigationOverview::Job {
             plan.referenceDrawList.entries.size()>overviewEntryLimit ||
             !(a.a>0 && a.a==a.d && a.b==0 && a.c==0) ||
             !(frame.metrics.logicalWidth>0 && frame.metrics.logicalHeight>0) ||
-            frame.metrics.physicalWidth>4096 || frame.metrics.physicalHeight>4096 ||
+            !frame.metrics.physicalWidth || !frame.metrics.physicalHeight ||
             plan.referenceDrawList.viewportClip!=foundation::WorldRect{0,0,frame.metrics.logicalWidth,frame.metrics.logicalHeight}) return false;
         budget=owner;
         entryLimit=options.maxEntryBytes;
         byteLimit=std::min(options.maxBytes,overviewMemoryLimit);
         navigationLimit=options.maxBytes;
-        // Leave room for the next full-size exact surface and its snapshot.
-        const auto exactBytes=std::size_t(frame.metrics.physicalWidth)*frame.metrics.physicalHeight*8;
+        // Desktop prewarm leaves room for two full-size exact buffers. Metal
+        // already keeps exact work in the shared pool and can reclaim the
+        // overview when that work needs space. Keep one coverage tile free.
+        const auto physicalPixels=std::uint64_t(frame.metrics.physicalWidth)*frame.metrics.physicalHeight;
+        if (!reducedResolution && physicalPixels>=options.sharedMaxBytes/8) return false;
+        const auto exactBytes=reducedResolution ? 256U*256U*4U : std::size_t(physicalPixels)*8;
         if (exactBytes>=options.sharedMaxBytes) return false;
         sharedLimit=options.sharedMaxBytes-exactBytes;
-        const double dx=frame.metrics.physicalWidth/double(frame.metrics.logicalWidth);
-        const double dy=frame.metrics.physicalHeight/double(frame.metrics.logicalHeight);
+        const auto metadata=sizeof(Job)+overviewBodyLimit*sizeof(Body)+overviewMaskLimit*sizeof(Mask)+
+            overviewSegmentLimit*sizeof(MaskSegment);
+        auto bytes=std::min({entryLimit, byteLimit, sharedLimit});
+        if (reducedResolution) {
+            const auto used=budget->used(), navigation=budget->used(resources::ResourceClass::kNavigation);
+            if (used>=sharedLimit || navigation>=navigationLimit) return false;
+            const auto remaining=std::min(sharedLimit-used,navigationLimit-navigation);
+            bytes=std::min(bytes,remaining/2);
+        }
+        if (bytes<=metadata+256) return false;
+        const auto pixelLimit=std::min(reducedResolution ? mobileOverviewPixelLimit : overviewPixelLimit,
+                                       (bytes-metadata-256)/8);
+        if (!pixelLimit) return false;
+        auto scale=std::min({1., std::sqrt(double(pixelLimit)/double(physicalPixels)),
+            4096./frame.metrics.physicalWidth, 4096./frame.metrics.physicalHeight});
+        if (reducedResolution)
+            scale=std::min({scale,frame.metrics.logicalWidth/(a.a*frame.metrics.physicalWidth),
+                frame.metrics.logicalHeight/(a.d*frame.metrics.physicalHeight)});
+        const auto width=std::max(1, int(frame.metrics.physicalWidth*scale));
+        const auto height=std::max(1, int(frame.metrics.physicalHeight*scale));
+        const double dx=width/double(frame.metrics.logicalWidth);
+        const double dy=height/double(frame.metrics.logicalHeight);
         sx=a.a*dx; sy=a.d*dy; tx=a.tx*dx; ty=a.ty*dy;
         if (!(sx>0 && sx<=1 && sy>0 && sy<=1 && std::isfinite(tx) && std::isfinite(ty))) return false;
-        plane=allocate(SkImageInfo::MakeN32Premul(frame.metrics.physicalWidth,frame.metrics.physicalHeight),
-                       sizeof(Job)+overviewBodyLimit*sizeof(Body)+overviewMaskLimit*sizeof(Mask)+
-                       overviewSegmentLimit*sizeof(MaskSegment),true);
+        plane=allocate(SkImageInfo::MakeN32Premul(width,height),metadata,true);
         if (!plane.surface) return false;
         cached=plane.bytes;
+        if (reducedResolution) {
+            // A single sweep can clip the whole writable ink suffix. The
+            // complete paint order must prove that every contributing ink
+            // source belongs to that suffix, including inherited locks.
+            bool sawInk = false, separable = true;
+            for (const auto& entry : plan.referenceDrawList.entries) {
+                if (!entry.contributesPixels) continue;
+                if (isInkReference(entry)) {
+                    sawInk = true;
+                    separable &= std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) &&
+                        entry.record.properties.entries.empty() && !entry.record.placement.parent_id &&
+                        !entry.presentationEraseActive && entry.presentationEraseMasks.empty();
+                } else if (sawInk) {
+                    separable = false;
+                    break;
+                }
+            }
+            if (sawInk && separable) {
+                // One raster and upload per layer. Taking the backdrop
+                // snapshot before the final blend also pins its CPU pixels.
+                const auto extra = plane.surface->imageInfo().computeMinByteSize()*4;
+                if (auto token=reserve(extra)) {
+                    resources::ResourceLease lease(budget,*token);
+                    erasableInk=SkSurfaces::Raster(plane.surface->imageInfo());
+                    if (erasableInk) {
+                        erasableInk->getCanvas()->clear(SK_ColorTRANSPARENT);
+                        layerLease=std::move(lease);
+                        cached+=extra;
+                    }
+                }
+            }
+        }
         bodies.reserve(overviewBodyLimit); masks.reserve(overviewMaskLimit);
         drawReferenceBackgroundToSkCanvas(*plane.surface->getCanvas(),plan);
         return true;
@@ -216,8 +272,12 @@ struct NavigationOverview::Job {
         }
         auto it=std::find_if(masks.begin(),masks.end(),[&](const auto& m){return m.segments==segments;});
         if (it==masks.end()) {
-            const auto rect=overviewRect(x0*sx+tx,y0*sy+ty,x1*sx+tx,y1*sy+ty,2);
+            auto rect=overviewRect(x0*sx+tx,y0*sy+ty,x1*sx+tx,y1*sy+ty,2);
             if (!rect || masks.size()>=overviewMaskLimit) return false;
+            rect->left=std::max(0,rect->left); rect->top=std::max(0,rect->top);
+            rect->right=std::min(plane.surface->width(),rect->right);
+            rect->bottom=std::min(plane.surface->height(),rect->bottom);
+            if (rect->width()<=0 || rect->height()<=0) return true;
             auto raster=allocate(SkImageInfo::MakeA8(rect->width(),rect->height()),segments.capacity()*sizeof(MaskSegment));
             if (!raster.surface) return false;
             auto* canvas=raster.surface->getCanvas();
@@ -244,7 +304,7 @@ struct NavigationOverview::Job {
     bool step(const FramePlan& plan,ImageResourceResolver* images,SkiaTextResources* text,SkiaRenderCache* cache) {
         const auto& e=plan.referenceDrawList.entries[entry];
         if (!e.contributesPixels) {++entry;return true;}
-        if (e.presentationEraseActive || !e.presentationEraseMasks.empty() || e.presentationOpacity!=1) return false;
+        if (e.presentationOpacity!=1 || (!e.presentationEraseActive && !e.presentationEraseMasks.empty())) return false;
         if (!object.surface) {
             const auto& b=e.record.worldBounds;
             auto clip=overviewRect(b.left*sx+tx,b.top*sy+ty,b.right*sx+tx,b.bottom*sy+ty,2);
@@ -254,7 +314,7 @@ struct NavigationOverview::Job {
             if (clip->width()<=0||clip->height()<=0) {++entry;return true;}
             const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&e.command);
             if (!compact) {
-                if (!overviewDirectEntry(e,text)) return false;
+                if (e.presentationEraseActive || !overviewDirectEntry(e,text)) return false;
                 // The canonical shape/connector painter may allocate an opacity
                 // layer over its clip. Reserve the full bounded device region.
                 const auto bytes=std::size_t(clip->width())*clip->height()*4;
@@ -264,10 +324,12 @@ struct NavigationOverview::Job {
                 auto* canvas=plane.surface->getCanvas();
                 SkAutoCanvasRestore restore(canvas,true);
                 canvas->clipIRect(SkIRect::MakeLTRB(clip->left,clip->top,clip->right,clip->bottom));
+                canvas->scale(float(plane.surface->width())/plan.frame.metrics.physicalWidth,
+                              float(plane.surface->height())/plan.frame.metrics.physicalHeight);
                 drawValidatedReferenceRangeToSkCanvas(*canvas,plan,entry,entry+1,images,text,true,nullptr,nullptr);
                 ++entry;return true;
             }
-            if (e.record.eraseMasks.size()>16) return false;
+            if (e.record.eraseMasks.size()>16 || e.presentationEraseMasks.size()>8) return false;
             const auto* ink=body(e,*compact,cache);
             if (!ink) return false;
             object=allocate(SkImageInfo::MakeN32Premul(clip->width(),clip->height()),0);
@@ -280,23 +342,30 @@ struct NavigationOverview::Job {
             mask=0;
         }
         if (mask<e.record.eraseMasks.size()) return addMask(e.record.eraseMasks[mask++],e.record.transform);
+        const auto suffix=mask-e.record.eraseMasks.size();
+        if (suffix<e.presentationEraseMasks.size()) {
+            ++mask;
+            return addMask(e.presentationEraseMasks[suffix],e.record.transform);
+        }
         auto image=object.surface->makeImageSnapshot();
         if (!image) return false;
-        plane.surface->getCanvas()->drawImage(image,objectRect.left,objectRect.top);
+        auto* output = erasableInk ? erasableInk.get() : plane.surface.get();
+        output->getCanvas()->drawImage(image,objectRect.left,objectRect.top);
         object={}; ++entry; return true;
     }
+    resources::ResourceLease layerLease;
 };
 
 NavigationOverview::NavigationOverview() = default;
 NavigationOverview::~NavigationOverview() = default;
 NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,const RenderCacheOptions& options,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,ImageResourceResolver* images,
-        SkiaTextResources* text,SkiaRenderCache* cache) {
+        SkiaTextResources* text,SkiaRenderCache* cache,bool reducedResolution) {
     if (image_) return Status::kReady;
     try {
         if (!job_) {
             job_=std::make_unique<Job>();
-            if (!job_->start(plan,options,budget)) {job_.reset();return Status::kUnavailable;}
+            if (!job_->start(plan,options,budget,reducedResolution)) {job_.reset();return Status::kUnavailable;}
         }
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::microseconds(
             std::min<std::uint64_t>(6000, options.navigationMicroseconds));
@@ -307,9 +376,16 @@ NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,con
             if (std::chrono::steady_clock::now()>=deadline) return Status::kPending;
         }
         if (job_->entry!=size) return Status::kPending;
+        if (job_->erasableInk) {
+            layers_={std::move(job_->layerLease),job_->plane.surface->makeImageSnapshot(),
+                job_->erasableInk->makeImageSnapshot()};
+            if (!layers_) {layers_={};job_.reset();return Status::kUnavailable;}
+            job_->plane.surface->getCanvas()->drawImage(layers_.ink,0,0);
+        }
         image_=job_->plane.surface->makeImageSnapshot();
         if (image_) lease_=std::move(job_->plane.pixels);
         job_.reset();
+        if (!image_) layers_={};
         return image_ ? Status::kReady : Status::kUnavailable;
     } catch (const std::bad_alloc&) {
         job_.reset();return Status::kUnavailable;

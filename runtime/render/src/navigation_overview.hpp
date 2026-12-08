@@ -16,18 +16,26 @@ class SkiaRenderCache;
 class NavigationOverview final {
 public:
     enum class Status { kPending, kReady, kUnavailable };
+    struct InkLayers {
+        resources::ResourceLease pixels;
+        sk_sp<SkImage> backdrop, ink;
+        explicit operator bool() const { return backdrop && ink; }
+    };
     NavigationOverview();
     ~NavigationOverview();
     Status advance(const FramePlan&, const RenderCacheOptions&,
                    const std::shared_ptr<resources::ResourceBudgetManager>&,
-                   ImageResourceResolver*, SkiaTextResources*, SkiaRenderCache*);
+                   ImageResourceResolver*, SkiaTextResources*, SkiaRenderCache*,
+                   bool reducedResolution = false);
     sk_sp<SkImage> takeImage();
     resources::ResourceLease takeLease();
+    InkLayers takeInkLayers() { return std::move(layers_); }
 private:
     struct Job;
     std::unique_ptr<Job> job_;
     sk_sp<SkImage> image_;
     resources::ResourceLease lease_;
+    InkLayers layers_;
 };
 }
 }

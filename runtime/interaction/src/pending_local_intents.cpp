@@ -17,7 +17,15 @@ struct PendingAdmission final {
 void updatePendingBounds(RuntimeSceneRecord& record){const auto& t=record.transform;const auto& b=record.visualBounds;bool first=true;foundation::WorldRect out;for(float x:{b.left,b.right})for(float y:{b.top,b.bottom}){const float wx=static_cast<float>(t.a*x+t.c*y+t.tx),wy=static_cast<float>(t.b*x+t.d*y+t.ty);if(first){out={wx,wy,wx,wy};first=false;}else{out.left=std::min(out.left,wx);out.top=std::min(out.top,wy);out.right=std::max(out.right,wx);out.bottom=std::max(out.bottom,wy);}}record.worldBounds=out;}
 }
 std::uint64_t CanvasEditingRuntime::lastPendingLocalSerial()const noexcept{return cpuPending_?cpuPending_->lastAdmitted:0;}
-bool CanvasEditingRuntime::pendingLocalEnabled()const noexcept{return cpuPending_&&cpuPending_->enabled&&!cpuPending_->headApplying;}
+bool CanvasEditingRuntime::pendingLocalEnabled()const noexcept{
+ if(!cpuPending_||!cpuPending_->enabled||cpuPending_->headApplying)return false;
+ // Metal opts into ordered edits while a deferred erase is in flight. An
+ // admitted contact keeps its reservation even if that erase commits first.
+ return !cpuPending_->native || cpuPending_->head() ||
+     std::any_of(cpuPending_->slots.begin(),cpuPending_->slots.end(),[](const auto& intent){
+       return intent && intent->kind!=CpuPendingEraseState::Kind::Erase;
+     });
+}
 bool CanvasEditingRuntime::pendingHistoryBarrier()const noexcept{
  if(!cpuPending_)return false;for(const auto& p:cpuPending_->slots)if(p&&p->serial&&(p->kind==CpuPendingEraseState::Kind::Undo||p->kind==CpuPendingEraseState::Kind::Redo))return true;return false;
 }

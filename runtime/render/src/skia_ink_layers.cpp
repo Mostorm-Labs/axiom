@@ -357,29 +357,45 @@ SkiaInkLayers::BodyPreparation SkiaInkLayers::prepareNavigationBody(const Refere
  const auto info=SkImageInfo::MakeN32Premul(crop.width(),crop.height());
  const auto key=navigationKey(*body,info,canvas.recordingContext(),normalized,SkIRect::MakeWH(crop.width(),crop.height()));
  auto found=fullBodies_.find(key);
+ const auto coverageBytes=std::size_t(std::min(256,crop.width()))*std::min(256,crop.height())*4;
+ using Availability=resources::ResourceBudgetManager::ReserveAvailability;
  if(found==fullBodies_.end()){
-  const auto count=std::min(std::size_t(1024),options.maxEntries);if(!count)return BodyPreparation::kUnavailable;
-  const auto charge=bytes*2+metadata;std::optional<std::uint64_t>token;
-  while(!token){
-   if(fullBodies_.size()+navigationBodies_.size()+tiles_.size()<count&&navigationWork_.bytes+bytes_<=options.maxBytes-charge)token=budget->reserve(resources::ResourceClass::kRaster,bytes+metadata,true);
-   if(token)break;if(!evictNavigationBody())return BodyPreparation::kPending;
+  const auto count=std::min(std::size_t(1024),options.maxEntries);
+  if(!count)return BodyPreparation::kUnavailable;
+  const auto charge=bytes*2+metadata;
+  std::optional<std::array<std::uint64_t,2>> reservation;
+  while(!reservation){
+   if(fullBodies_.size()+navigationBodies_.size()+tiles_.size()<count&&navigationWork_.bytes+bytes_<=options.maxBytes-charge){
+    reservation=budget->reserveWithStaging(resources::ResourceClass::kRaster,bytes+metadata,bytes,coverageBytes);
+    if(reservation)break;
+    if(budget->reserveAvailability(resources::ResourceClass::kRaster,charge+coverageBytes,true)==Availability::kAfterPendingRelease)
+     return BodyPreparation::kPending;
+   }
+   if(!evictNavigationBody())return BodyPreparation::kUnavailable;
   }
-  resources::ResourceLease resident(budget,*token);
-  const auto temporary=budget->reserve(resources::ResourceClass::kScratch,bytes,true,0);if(!temporary)return BodyPreparation::kPending;
-  FullBody item;item.geometry=body;item.completeSupport=completeSupport;item.matrix=normalized;item.lease=std::move(resident);item.staging=resources::ResourceLease(budget,*temporary);item.bytes=charge;item.used=++tick_;
-  item.building=canvas.makeSurface(info);if(!item.building)return BodyPreparation::kPending;
+  FullBody item;item.geometry=body;item.completeSupport=completeSupport;item.matrix=normalized;
+  item.lease=resources::ResourceLease(budget,(*reservation)[0]);
+  item.staging=resources::ResourceLease(budget,(*reservation)[1]);item.bytes=charge;item.used=++tick_;
+  item.building=canvas.makeSurface(info);if(!item.building)return BodyPreparation::kUnavailable;
   auto*draw=item.building->getCanvas();draw->clear(SK_ColorBLACK);draw->setMatrix(normalized);
   const auto&stroke=compact->content.get().stroke;
   item.raster=std::make_unique<CompactStrokeRasterJob>(*draw,stroke.config,stroke.knots,nullptr,options.gpuCoverageCandidate,budget,options.maxEntryBytes,std::function<void(std::size_t)>{},true,body,false,true);
   found=fullBodies_.emplace(key,std::move(item)).first;navigationWork_.bytes+=charge;navigationWork_.entries=fullBodies_.size()+navigationBodies_.size();
  }
- auto&item=found->second;item.used=++tick_;(void)item.lease.markGpuUse();
+ auto&item=found->second;item.used=++tick_;(void)item.lease.markGpuUse();(void)item.staging.markGpuUse();
  while(item.raster){
   if(allowance.exhausted())return BodyPreparation::kPending;
   CompactRasterWork raster;const auto&stroke=compact->content.get().stroke;
   const bool done=item.raster->step(*item.building->getCanvas(),stroke.config,stroke.knots,stroke.seed,targets,options.gpuCoverageCandidate,&raster);
   ++allowance.steps;++work.preparationCoverageSteps;work.gpuCoverageTiles+=raster.gpuTiles;work.cpuCoverageTiles+=raster.cpuTiles;
-  if(item.raster->resourcePending())return BodyPreparation::kPending;
+  if(item.raster->resourcePending()){
+   if(budget->reserveAvailability(resources::ResourceClass::kScratch,coverageBytes,true)==Availability::kAfterPendingRelease)
+    return BodyPreparation::kPending;
+   if(evictNavigationBody())continue;
+   navigationWork_.bytes-=item.bytes;
+   fullBodies_.erase(found);navigationWork_.entries=fullBodies_.size()+navigationBodies_.size();
+   return BodyPreparation::kUnavailable;
+  }
   if(!done)continue;
   item.pixels=item.building->makeImageSnapshot();if(!item.pixels)return BodyPreparation::kPending;
   item.raster.reset();item.building.reset();

@@ -3,6 +3,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "cpu_pending_erase_state.hpp"
+#include "partial_erase_geometry.hpp"
 #include "pending_scene_preparation.hpp"
 #include "canvas/semantic/table_content.hpp"
 #include "undoable_command.hpp"
@@ -2305,10 +2306,7 @@ semantic::ObjectId CanvasEditingRuntime::allocateTextIdentity() {
     auto legacyId=foundation::ObjectId::fromUint64(nextTextIdentity_++);legacyId.bytes[15]=0xF2;
     const auto id=allocateObjectIdentity(legacyId);
     if(id.isZero())return {};
-    bool found=semanticObjects_.contains(id);
-    for(const auto& object:semanticObjects_.allObjects())if(const auto* rich=std::get_if<semantic::RichTextContent>(&object.content))
-      for(const auto& paragraph:rich->document.paragraphs)found=found || paragraph.id==id;
-    if(!found)return id;
+    if (!semanticObjects_.contains(id) && !semanticObjects_.containsRichTextParagraph(id)) return id;
   }return {};
 }
 semantic::PrepareResult CanvasEditingRuntime::prepareTextOperation(const semantic::Operation& operation) const {
@@ -3607,7 +3605,7 @@ bool CanvasEditingRuntime::eraserSample(std::uint64_t pointerId, double x, doubl
   std::lock_guard lock(previewStateMutex_);
   const auto it = eraserTraces_.find(pointerId);
   if (it == eraserTraces_.end() || !std::isfinite(x) || !std::isfinite(y)) return false;
-  if(cpuPending_&&cpuPending_->enabled&&it->second.size()>=8193){
+  if(toolMode_==ToolMode::kPartialEraser&&cpuPending_&&cpuPending_->enabled&&it->second.size()>=8193){
     cpuPending_->error="ACTIVE_TRACE_CAPACITY_CANCELLED";
     (void)eraserCancel(pointerId);return false;
   }
@@ -3820,6 +3818,7 @@ bool CanvasEditingRuntime::eraserCancel(std::uint64_t pointerId) noexcept {
   transientOverlayDirty_=false;
   cancelDisplay(pointerId,DisplayKind::kErase);
   const bool erased = eraserTraces_.erase(pointerId) != 0U;
+  if (erased) skiaRenderer_.discardEraseOverview();
   cancelCpuPendingContact(pointerId);
   eraserPreviewRevisions_.erase(pointerId);
   // Hide the platform overlay before any clear/retire present. DirectComposition
@@ -4957,9 +4956,11 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
 #endif
 
   auto* target = activeSurfaceProvider();
+  const auto backend = target ? target->describe().backend : render::RenderTargetBackend::kRaster;
+  const bool metal = backend == render::RenderTargetBackend::kMetal;
   if (prepareRestoredView) {
-    if ((!restoredNavigationOpportunities_ && !restoredOverviewOpportunities_) || !platformPresentationDeferred_ || !surface_.available ||
-        !target || target->describe().backend != render::RenderTargetBackend::kWebGL2 ||
+    if ((!metal && !restoredNavigationOpportunities_ && !restoredOverviewOpportunities_) || !platformPresentationDeferred_ || !surface_.available ||
+        (backend != render::RenderTargetBackend::kWebGL2 && !metal) ||
         !exact || exact->surfaceGeneration.value() != surface_.generation ||
         exact->metricsGeneration.value() != surface_.metricsGeneration ||
         exact->sceneReadToken.value() != sceneRevision() ||
@@ -4985,26 +4986,61 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     }
   }
   auto camera=viewportController_->state();
-  bool prepareOverview = false;
-  if (prepareRestoredView && restoredOverviewOpportunities_ && lastPresentedCanonicalFrameState_ &&
-      lastPresentedCanonicalFrameState_->frameId == exact->frameId) {
+  const auto makeFrame = [&](float zoom, float x, float y) {
+    return render::FrameState{viewId_,
+      {{(surface_.logicalWidth*.5F-x)/zoom,(surface_.logicalHeight*.5F-y)/zoom},zoom,0,
+       render::CameraGeneration{cameraGeneration()}},
+      {-x/zoom,-y/zoom,(surface_.logicalWidth-x)/zoom,(surface_.logicalHeight-y)/zoom},
+      {surface_.logicalWidth,surface_.logicalHeight,surface_.width,surface_.height,surface_.devicePixelRatio,surface_.displayScale},
+      semanticGeneration_.current(),runtimeSceneHost_->revision(),render::SurfaceGeneration{surface_.generation},
+      render::MetricsGeneration{surface_.metricsGeneration},render::FrameId{frameIdHighWater_+1},
+      {0,0,surface_.logicalWidth,surface_.logicalHeight}};
+  };
+  const auto eraseIdentity = frozenErasePreview ? eraseDisplayIdentity() : render::TransientDisplayIdentity{};
+  // The whole-scene overview keeps a fixed world projection as the user's
+  // camera moves. Runtime creates its source once per scene / frozen sweep.
+  const bool metalOverview = metal && exact && (prepareRestoredView || !previewActive()) &&
+      (!frozenErasePreview || (eraseIdentity.contributionCount == 1 && eraserTraces_.empty() &&
+          transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ && cpuPending_->head() &&
+          cpuPending_->head()->kind == CpuPendingEraseState::Kind::Erase &&
+          cpuPending_->head()->activeSerial == eraseIdentity.contributions.front().session));
+  const bool webOverview = !metal && prepareRestoredView && restoredOverviewOpportunities_ &&
+      lastPresentedCanonicalFrameState_ && lastPresentedCanonicalFrameState_->frameId == exact->frameId;
+  if (metalOverview || webOverview) {
     const auto& scene = sceneCoordinator_->runtimeScene();
     const auto bounds = scene.records().size() <= kMaxOverviewObjects ? documentViewBounds(scene) : std::nullopt;
     const auto fit = computeViewportFit(bounds, surface_.logicalWidth, surface_.logicalHeight, 0, 1);
     const auto& viewed = exact->worldViewport;
-    const bool allContentShown = bounds && viewed.left <= bounds->left && viewed.top <= bounds->top &&
+    const bool allContentShown = exact->sceneReadToken.value() == sceneRevision() && !frozenErasePreview &&
+        bounds && viewed.left <= bounds->left && viewed.top <= bounds->top &&
         viewed.right >= bounds->right && viewed.bottom >= bounds->bottom;
-    if (!fit.accepted || allContentShown) {
+    if (!fit.accepted || !bounds || (allContentShown && !metal)) {
       restoredOverviewOpportunities_ = 0;
-    } else if (camera.scale >= 4 * fit.zoom) {
-      camera.scale = fit.zoom / 3;
-      camera.translationX = surface_.logicalWidth * .5F - camera.scale * fit.centerX;
-      camera.translationY = surface_.logicalHeight * .5F - camera.scale * fit.centerY;
-      --restoredOverviewOpportunities_;
-      prepareOverview = true;
+    } else if (metal || camera.scale >= 4 * fit.zoom) {
+      const auto zoom = fit.zoom / 3;
+      const auto frame = makeFrame(zoom, surface_.logicalWidth*.5F-zoom*fit.centerX,
+                                      surface_.logicalHeight*.5F-zoom*fit.centerY);
+      const auto build = [&]() -> std::optional<render::FramePlan> {
+        const auto visible = render::VisibilityResolver::resolve(frame, *runtimeSceneHost_, scene);
+        if (!visible) return {};
+        auto source = render::DirectReferenceSource::buildTransient(frame, visible.value(), scene);
+        if (!source || (frozenErasePreview && !applyPartialErasePreview(source.value()))) return {};
+        const auto plan = render::FramePlanBuilder::build(frame, source.value(), semanticObjects_.documentBackground());
+        if (!plan) return {};
+        return plan.value();
+      };
+      const auto result = skiaRenderer_.prepareNavigationOverview(*target, frame,
+          semanticObjects_.documentBackground(), build, eraseIdentity);
+      if (prepareRestoredView) {
+        if (metal) return result.code == render::BackendSubmissionCode::kRetry;
+        if (result.code != render::BackendSubmissionCode::kRetry || !--restoredOverviewOpportunities_)
+          restoredOverviewOpportunities_ = 0;
+        return restoredOverviewOpportunities_ || restoredNavigationOpportunities_;
+      }
     }
   }
-  if (prepareRestoredView && !prepareOverview) {
+  if (prepareRestoredView) {
+    if (metal) return false;
     if (!restoredNavigationOpportunities_) return false;
     --restoredNavigationOpportunities_;
     // Cover the near zoom-out demand before spending idle time farther out.
@@ -5014,31 +5050,13 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     camera.translationY = camera.translationY * prewarmScale + surface_.logicalHeight * .5F * (1 - prewarmScale);
   }
   const auto zoom=camera.scale;
-  const render::FrameState compositionFrame{viewId_,
-      {{(surface_.logicalWidth*.5F-camera.translationX)/zoom,(surface_.logicalHeight*.5F-camera.translationY)/zoom},zoom,0,
-       render::CameraGeneration{cameraGeneration()}},
-      {-camera.translationX/zoom,-camera.translationY/zoom,(surface_.logicalWidth-camera.translationX)/zoom,(surface_.logicalHeight-camera.translationY)/zoom},
-      {surface_.logicalWidth,surface_.logicalHeight,surface_.width,surface_.height,surface_.devicePixelRatio,surface_.displayScale},
-      semanticGeneration_.current(),runtimeSceneHost_->revision(),render::SurfaceGeneration{surface_.generation},
-      render::MetricsGeneration{surface_.metricsGeneration},render::FrameId{frameIdHighWater_+1},
-      {0,0,surface_.logicalWidth,surface_.logicalHeight}};
+  const auto compositionFrame = makeFrame(zoom, camera.translationX, camera.translationY);
   const auto visible=render::VisibilityResolver::resolve(compositionFrame,*runtimeSceneHost_,sceneCoordinator_->runtimeScene());
   if(!visible)return false;
-  const auto sources=prepareOverview
-      ? render::DirectReferenceSource::buildTransient(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene())
-      : render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
+  const auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
   if(!sources)return false;
   const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground());
   if(!composition)return false;
-  if (prepareOverview) {
-    const auto result = skiaRenderer_.prepareNavigationOverview(*target, composition.value());
-    if (result.code != render::BackendSubmissionCode::kRetry) {
-      restoredOverviewOpportunities_ = 0;
-    } else if (!restoredOverviewOpportunities_) {
-      skiaRenderer_.cancelNavigationOverview();
-    }
-    return restoredOverviewOpportunities_ != 0 || restoredNavigationOpportunities_ != 0;
-  }
   G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   const auto generation=cameraGeneration();
   if(!prepareRestoredView&&navigationCameraGeneration_!=generation){
@@ -5099,7 +5117,6 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   };
   auto& provider = *target;
   const auto presentsBefore = provider.presentCount();
-  const auto eraseIdentity = frozenErasePreview ? eraseDisplayIdentity() : render::TransientDisplayIdentity{};
   // Only an untransformed preview of one frozen gesture has a shared world
   // footprint. Object-local masks can move with a competing edit.
   const foundation::WorldRect* frozenWorldHull = nullptr;
@@ -5730,6 +5747,17 @@ bool CanvasEditingRuntime::receivePlatformPresented(
       feedback.metricsGeneration != identity.metricsGeneration) {
     return false;
   }
+  if (feedback.outcome == render::PresentOutcome::kDropped &&
+      feedback.evidence == render::PresentEvidenceKind::kPlatformQualified) {
+    // A skipped drawable leaves the last displayed frame and the pending
+    // editing handoffs in place. Reissue the current camera's exact demand.
+    frameCoordinator_.invalidate(render::FrameRole::kCanonical);
+    lastSubmittedCanonicalFrame_.reset();
+    lastSubmittedCanonicalFrameState_.reset();
+    submittedDisplayRoster_ = {};
+    canonicalPresentationDirty_ = true;
+    return true;
+  }
   if (tracker_->receive(feedback) != render::PresentFeedbackDisposition::kPresented) {
     return false;
   }
@@ -5879,6 +5907,49 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
        frame.sceneGeneration.value(), frame.surfaceGeneration, frame.metricsGeneration},
       frame.metrics, render::FrameRole::kPreview};
   if (frameCoordinator_.request(previewCapture) != render::RuntimeFrameDisposition::kAccepted) return false;
+  const auto completePreview = [&] {
+    if (frameCoordinator_.submit(render::FrameRole::kPreview, frame.frameId, false) !=
+        render::RuntimeFrameDisposition::kAccepted) return false;
+    if (frameCoordinator_.receive({previewCapture.identity, render::FrameRole::kPreview,
+                                   true, render::RuntimePresentEvidence::kApproximate}) !=
+        render::RuntimeFrameDisposition::kAccepted) return false;
+    transientOverlayDirty_ = false;
+    return true;
+  };
+  const auto eraseIdentity = eraseDisplayIdentity();
+  // Reproject the warm Metal overview before expanding a shared sweep into
+  // per-object preview masks. Only a single erase can use this path because
+  // other queued edits can change object placement, paint order or overlays.
+  if (drawsToCanvas && target->describe().backend == render::RenderTargetBackend::kMetal &&
+      eraseIdentity.contributionCount == 1 && !creationActive() && !selectionTransformActive() &&
+      !regionSelectionActive() && !previewActive() && !validCreationHover() && !textCreation_ &&
+      !connectorHover_ && transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
+      std::count_if(cpuPending_->slots.begin(), cpuPending_->slots.end(),
+                    [](const auto& slot) { return bool(slot); }) == 1) {
+    const auto slot = std::find_if(cpuPending_->slots.begin(), cpuPending_->slots.end(),
+                                  [](const auto& value) { return bool(value); });
+    const auto& intent = **slot;
+    std::span<const foundation::WorldPoint> trace = intent.trace;
+    if (!intent.serial) {
+      const auto active = eraserTraces_.find(intent.session);
+      if (active != eraserTraces_.end()) trace = active->second;
+    }
+    if (trace.size() == eraseIdentity.contributions.front().samples) {
+      const auto empty = [&](const foundation::WorldRect& region) {
+        const auto visible = runtimeSceneHost_->query(canvas::SceneQuery{region});
+        return visible && visible.value().backToFront.empty();
+      };
+      const auto segment = [&](std::size_t i) {
+        return partialEraseWorldSegment(trace[i], trace[std::min(i+1, trace.size()-1)], intent.radius);
+      };
+      if (skiaRenderer_.presentLiveEraseOverview(*target, frame,
+          {zoom, viewport.translationX, viewport.translationY}, semanticObjects_.documentBackground(),
+          eraseIdentity, selectionOverlay(), empty, segment)) {
+        recordSubmittedViewport({zoom, 0, 0, zoom, viewport.translationX, viewport.translationY});
+        return completePreview();
+      }
+    }
+  }
   auto visibility = render::VisibilityResolver::resolve(
       frame, *runtimeSceneHost_, sceneCoordinator_->runtimeScene());
   if (!visibility) return false;
@@ -6120,11 +6191,11 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   // or superseded preview still goes through the complete transient renderer.
   bool navigated = false;
   if (drawsToCanvas && platformPresentationDeferred_ && navigationActive_ &&
-      cpuPendingBusy() && eraserTraces_.empty() && eraseDisplayIdentity().contributionCount) {
+      cpuPendingBusy() && eraserTraces_.empty() && eraseIdentity.contributionCount) {
     (void)serviceNavigationPresentation(std::chrono::steady_clock::now(), navigated, false, &plan.value());
   }
   const auto rendered = navigated ? render::BackendSubmissionResult::accepted() :
-      renderer.renderTransientOverlay(*target, plan.value(), selectionOverlay(), eraseDisplayIdentity(),
+      renderer.renderTransientOverlay(*target, plan.value(), selectionOverlay(), eraseIdentity,
                                       drawsToCanvas && selectedTransform && selection_.selected().size() == 1);
   if (drawsToCanvas && target->presentCount() != presentsBefore)
     recordSubmittedViewport(plan.value().referenceDrawList.worldToView);
@@ -6132,13 +6203,9 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   AXIOM_IF_EVENT("nc_render role=transient semantic=%llu scene=%llu camera=%llu frame=%llu code=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),(unsigned long long)frame.frameId.value(),unsigned(rendered.code),rendered.message.c_str());
   if (rendered.code != render::BackendSubmissionCode::kAccepted) return false;
   coverBrushDisplays(plan.value());
-  if (frameCoordinator_.submit(render::FrameRole::kPreview, frame.frameId, false) !=
-      render::RuntimeFrameDisposition::kAccepted) return false;
-  if (frameCoordinator_.receive({previewCapture.identity, render::FrameRole::kPreview,
-                                 true, render::RuntimePresentEvidence::kApproximate}) !=
-      render::RuntimeFrameDisposition::kAccepted) return false;
-  if(!objectEraseFeedbackActive()&&!partialEraseFeedbackActive())previewProvider_->setOverlayVisible(!platformPresentationDeferred_);
-  transientOverlayDirty_ = false;
+  if (!completePreview()) return false;
+  if (!objectEraseFeedbackActive() && !partialEraseFeedbackActive())
+    previewProvider_->setOverlayVisible(!platformPresentationDeferred_);
   return true;
 }
 

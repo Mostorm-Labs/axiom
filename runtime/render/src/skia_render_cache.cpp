@@ -120,7 +120,7 @@ bool SkiaRenderCache::buildStaticScene(SkCanvas& canvas,const FramePlan& plan,
     OI_NOTE(++objectWork.builds;objectWork.leaseBytes=staticScene_->leaseBytes);
     return true;
 }
-std::size_t SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const ReferenceTraversalEntry& entry){
+std::size_t SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const ReferenceTraversalEntry& entry,const SkIRect* inkPixels){
     AXIOM_FRAME_TIMING_SCOPE(historyTiming,historical_mask_draw);
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
     AXIOM_FRAME_TIMING_ADD(history_draw_primitives,historicalMaskPathCount(entry));
@@ -135,12 +135,23 @@ std::size_t SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const Referenc
             after.flattenedPrimitives-before.flattenedPrimitives,after.copiedBytes-before.copiedBytes,
             after.primitiveBuilds-before.primitiveBuilds,after.prefixReuses-before.prefixReuses,after.denied-before.denied);
         if(plan){
-            for(const auto& primitive:plan->primitives)primitive->draw(canvas);
-            return plan->primitives.size();
+            const auto matrix=canvas.getTotalMatrix();
+            const bool cull=inkPixels&&matrix.isFinite()&&!matrix.hasPerspective();
+            std::size_t drawn=0;
+            for(const auto& primitive:plan->primitives){
+                if(cull&&primitive->swept){
+                    auto bounds=matrix.mapRect(primitive->bounds);
+                    bounds.outset(3,3);
+                    if(bounds.isFinite()&&!SkRect::Intersects(bounds,SkRect::Make(*inkPixels)))continue;
+                }
+                primitive->draw(canvas);++drawn;
+            }
+            return drawn;
         }
     }
     // Optional preparation denial preserves the original sequential Skia mask
     // evaluator and target. This is not a CPU coverage or whole-frame fallback.
+    if(inkPixels)return drawFeedbackDamageMasks(canvas,entry.record.eraseMasks,*inkPixels);
     drawEraseMasksToSkCanvas(canvas,entry);
     return historicalMaskPathCount(entry);
 }
@@ -684,7 +695,15 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
             if(!complete&&allowance.exhausted())return yield();
         }while(!complete);
         configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
-        const auto drawnPaths = drawHistoricalMasks(*target,entry);
+        // Clear operations cannot affect transparent pixels outside this
+        // isolated body's support. Keep the full device clip for surviving
+        // masks so Skia applies the same edge coverage.
+        const auto body=isolated&&budgetGpuHistory?readyBody(entry,PreparedConsumer::kCanonical):nullptr;
+        const auto support=body?target->getTotalMatrix().mapRect(body->support()).makeOutset(2,2):SkRect::MakeEmpty();
+        SkIRect inkPixels=SkIRect::MakeEmpty();
+        if(support.isFinite())support.roundOut(&inkPixels);
+        const bool canCull=!inkPixels.isEmpty()&&inkPixels.intersect(target->getDeviceClipBounds());
+        const auto drawnPaths = drawHistoricalMasks(*target,entry,canCull?&inkPixels:nullptr);
         if (budgetGpuHistory) historicalPaths += drawnPaths;
         drawPresentationEraseMasksToSkCanvas(*target,entry);target->restore();
         if(isolated){
@@ -722,7 +741,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
     // target/metrics/resource stamps and camera. Never retain a plan pointer.
     if(!admissionReady_){
         AXIOM_FRAME_TIMING_SCOPE(scanTiming,prepare_scan);
-        std::uint64_t bytes=0;std::size_t admitted=0;
+        std::uint64_t bytes=0;std::size_t admitted=0,missingRasterBytes=0;
         const bool isolatedInk=requiresInkIsolation(plan);
         for(const auto& entry:plan.referenceDrawList.entries){
             const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
@@ -785,7 +804,11 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                 AXIOM_FRAME_TIMING_ADD(prepare_budget,1);
                 ++work.preparationBudgetEntries;streamFrame_=true;continue;
             }
-            if(!alias)bytes+=allocation;++admitted;admissions_.insert_or_assign(entry.record.objectId,Admission{crop,AdmissionKind::kRaster});
+            if(!alias){
+                bytes+=allocation;
+                if(!hasPixels(entry))missingRasterBytes+=allocation;
+            }
+            ++admitted;admissions_.insert_or_assign(entry.record.objectId,Admission{crop,AdmissionKind::kRaster});
         }
         // Admission is deterministic for the entire demand. Drop ineligible
         // and stale residents before filling it; never evict a prepared prefix.
@@ -796,9 +819,18 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                 auto removed=it++;eraseEntry(removed);
             }else ++it;
         }
+        // Check the actual shared pool before preparing a prefix that cannot
+        // all reside. Existing resident images remain usable by the stream.
+        if(!streamFrame_&&budget&&missingRasterBytes){
+            const auto scratchBytes=scratch_?0:std::size_t(surface_->width())*surface_->height()*4;
+            const auto cap=options.sharedMaxBytes;
+            if(scratchBytes>cap||missingRasterBytes>cap-scratchBytes||
+               budget->reserveAvailability(resources::ResourceClass::kRaster,missingRasterBytes+scratchBytes,true)==
+                   resources::ResourceBudgetManager::ReserveAvailability::kUnavailable)
+                streamFrame_=true;
+        }
         admissionReady_=true;
     }
-    planRuns(canvas,plan);
     // A streamed frame needs both an ordered destination and an isolated ink
     // target. Optional cache capacity is not the admission cap for this work.
     // Reject structurally impossible requests instead of retrying forever or
@@ -822,6 +854,8 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         (buffers&&frameBytes>(options.sharedMaxBytes-coverageReserve)/buffers))return Preparation::kRejected;
     if(compositeReady_)return Preparation::kReady;
     if(streamFrame_&&!ensureComposite(canvas,plan))return allocationFailure_;
+    if(streamFrame_&&needsScratch&&!ensureScratch(canvas,true))return allocationFailure_;
+    planRuns(canvas,plan);
     ++work.preparationSlices;
     const bool budgetGpuHistory = canvas.recordingContext() != nullptr;
     std::size_t historicalPaths = 0;
@@ -876,6 +910,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             ((admission->second.crop.height()+SkiaInkLayers::tileSize-1)/SkiaInkLayers::tileSize+1);
         const bool layerFits=inkCount&&layerBytes<=options.maxBytes/std::size_t(inkCount)&&
             tileCount<=options.maxEntries/std::size_t(inkCount);
+        bool paintedLayer = false;
         if(raster&&!pending_&&!entry.presentationEraseActive&&entry.presentationEraseMasks.empty()&&entry.presentationOpacity==1.0F&&layered&&layered->content.get().stroke.config.algorithmVersion==4&&
            options.gpuCoverageCandidate&&canvas.recordingContext()&&layerFits&&
            (plan.isolateEraseMasks||requiresInkEntryIsolation(entry,requiresInkIsolation(plan)))){
@@ -891,22 +926,21 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                 options,budget,sourcePool,coverageTargets_,work,painted,resourcePending,preparedGeometry,
                 readyBody(entry,PreparedConsumer::kCanonical),maskHistory,&allowance);
             target->restore();
-            if(!complete){if(resourcePending)return yield();}
-            else {
-                const bool stored=store(canvas,entry,validity,admission->second.crop,false,true);
-                if(!stored)return yield();
-                const auto& resident=entries_.at(entry.record.objectId);
-                captureRunEntry(plan,preparationCursor_,resident.image,resident.bounds.left(),resident.bounds.top());
-                if(streamFrame_)composite_->getCanvas()->drawImage(resident.image,float(resident.bounds.left()),float(resident.bounds.top()));
-                ++built;continue;
+            if(!complete&&resourcePending){
+                if(allowance.exhausted())return yield();
+                const auto bytes=SkiaInkLayers::tileSize*SkiaInkLayers::tileSize*4U;
+                if(budget&&budget->reserveAvailability(resources::ResourceClass::kRaster,bytes,true)==
+                    resources::ResourceBudgetManager::ReserveAvailability::kAfterPendingRelease)return yield();
+                inkLayers_->clearDeviceLayers();work.inkLayerBytes=0;
             }
+            paintedLayer=complete;
         }
         const bool bodyReusable=!directComposite&&needsPreparedBody(entry)&&
             (plan.isolateEraseMasks||requiresInkEntryIsolation(entry,requiresInkIsolation(plan))||canRetainCompact(canvas,entry));
         if(!directComposite&&!ensureScratch(canvas,true))return allocationFailure_;
-        bool bodyHit=bodyReusable&&!pending_&&restoreBodyPixels(canvas,entry,admission->second.crop);
+        bool bodyHit=paintedLayer||(bodyReusable&&!pending_&&restoreBodyPixels(canvas,entry,admission->second.crop));
         auto* target=(directComposite?composite_:scratch_)->getCanvas();
-        if(!bodyHit&&bodyReusable&&!entry.geometryChunked){
+        if(!bodyHit&&bodyReusable&&!pending_&&!entry.geometryChunked){
             sk_sp<SkImage> bodyImage;SkMatrix sourceMatrix;
             const auto transform=entryMatrix(canvas,plan,entry);
             const auto status=inkLayers_->prepareNavigationBody(entry,readyBody(entry,PreparedConsumer::kCanonical),transform,*target,
@@ -967,27 +1001,38 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         // Match Direct's original destination and complete viewport clip.
         // Isolated entries clear scratch only; legacy transformed ink-only
         // entries clear the ordered composite, preserving existing semantics.
-        if(!entry.record.eraseMasks.empty()){
+        if(!paintedLayer&&!entry.record.eraseMasks.empty()){
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
-            const auto drawnPaths = drawHistoricalMasks(*target,entry);
+            const auto drawnPaths = drawHistoricalMasks(*target,entry,
+                bodyReusable&&budgetGpuHistory?&admission->second.crop:nullptr);
             if (budgetGpuHistory) historicalPaths += drawnPaths;
             target->restore();
         }
         const auto crop=admission->second.crop;pending_.reset();
         if(directComposite){++work.rasterizedGroups;++built;continue;}
-        const bool stored=raster&&store(canvas,entry,validity,crop,false,true);
+        // Leave coverage workspace available when keeping optional pixels
+        // from an already-streaming frame. The finished body can be consumed
+        // directly from scratch even if this cache allocation is unavailable.
+        const auto bytes=std::size_t(crop.width())*crop.height()*4;
+        const bool canKeep=!streamFrame_||!budget||
+            (coverageReserve<=options.sharedMaxBytes && bytes<=options.sharedMaxBytes-coverageReserve &&
+             budget->reserveAvailability(resources::ResourceClass::kRaster,bytes+coverageReserve,true)==
+                 resources::ResourceBudgetManager::ReserveAvailability::kAvailable);
+        const bool stored=raster&&canKeep&&store(canvas,entry,validity,crop,false,true);
         // Consume the already materialized source; never run coverage again to
         // warm a retained layer. Its device grid and shader origin stay intact.
         if(stored){const auto& resident=entries_.at(entry.record.objectId);
             captureRunEntry(plan,preparationCursor_,resident.image,resident.bounds.left(),resident.bounds.top());
-        }else captureRunEntry(plan,preparationCursor_,scratch_->makeImageSnapshot());
+        }
         if(streamFrame_){
             auto* compositeTarget=composite_->getCanvas();
             if(stored){const auto& cached=entries_.at(entry.record.objectId);
                 compositeTarget->drawImage(cached.image,float(cached.bounds.left()),float(cached.bounds.top()));
             }else{
+                const auto image=scratch_->makeImageSnapshot();
+                captureRunEntry(plan,preparationCursor_,image);
                 compositeTarget->save();compositeTarget->clipIRect(crop);
-                compositeTarget->drawImage(scratch_->makeImageSnapshot(),0,0);compositeTarget->restore();
+                compositeTarget->drawImage(image,0,0);compositeTarget->restore();
                 ++work.rasterizedGroups;
             }
         }else if(!stored){

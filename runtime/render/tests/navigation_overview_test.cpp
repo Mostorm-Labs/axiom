@@ -156,6 +156,48 @@ void testFallback(const FramePlan& plan, const RenderCacheOptions& options) {
     }
     check(pending > 0 && budget->used() == 0, "failed job retained its partially drawn prefix");
 }
+
+void testRetinaOverviewWithPendingErase(const FramePlan& plan) {
+    const auto& base = plan.frame;
+    const FrameState frame{base.viewId, base.camera, base.worldViewport,
+        {width, height, 2360, 1640, 2, 1}, base.sceneGeneration, base.sceneReadToken,
+        base.surfaceGeneration, base.metricsGeneration, base.frameId, base.viewportClip};
+    const auto& source = plan.referenceDrawList;
+    ReferenceDrawList list{.frame=frame, .queryWorldRect=source.queryWorldRect,
+        .worldToView=source.worldToView, .viewportClip=source.viewportClip, .entries=source.entries};
+    for (auto& entry : list.entries) {
+        if (entry.record.eraseMasks.empty()) continue;
+        entry.presentationEraseMasks.assign(entry.record.eraseMasks.begin(), entry.record.eraseMasks.end());
+        entry.record.eraseMasks = {};
+        entry.presentationEraseActive = true;
+    }
+    FramePlan pending{frame, std::move(list)};
+    auto budget = std::make_shared<Budget>(resources::BudgetLimits{32U << 20, 96U << 20});
+    RenderCacheOptions options;
+    options.navigationMicroseconds = 0;
+    Overview overview;
+    for (unsigned i = 0;; ++i) {
+        const auto result = overview.advance(pending, options, budget, nullptr, nullptr, nullptr, true);
+        if (result == Overview::Status::kReady) break;
+        check(result == Overview::Status::kPending && i < 32, "Retina overview could not prepare pending cuts within budget");
+        unpublished(overview, *budget);
+    }
+    auto image = overview.takeImage();
+    auto lease = overview.takeLease();
+    check(bool(image) && image->width() < 2360 && image->height() < 1640, "Retina overview needs fewer pixels");
+    SkBitmap actual;
+    actual.allocPixels(SkImageInfo::MakeN32Premul(image->width(), image->height()));
+    check(image->readPixels(nullptr, actual.pixmap(), 0, 0), "Retina overview readback");
+    const auto sample = [&](int x, int y) {
+        return actual.getColor(x * image->width() / width, y * image->height() / height);
+    };
+    check(sample(38, 64) == SK_ColorBLUE, "pending erase removed untouched ink");
+    check(sample(116, 64) == SK_ColorRED, "pending erase failed to expose the background object");
+    check(sample(174, 64) == SK_ColorGREEN, "pending erase altered the foreground object");
+    image.reset();
+    lease.reset();
+    check(budget->used() == 0, "Retina overview leaked its reservations");
+}
 }
 
 int main() {
@@ -172,6 +214,7 @@ int main() {
         resources::ResourceLease document(occupied, *token);
         testPublication(plan, options, occupied);
         testFallback(plan, options);
+        testRetinaOverviewWithPendingErase(plan);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
