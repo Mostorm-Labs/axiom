@@ -65,8 +65,12 @@
   :is(#ink-options,#zoom-preset-panel,#narrow-sheet,body[data-landscape-chrome=false] #brush-settings-panel) { scrollbar-width: none; }
   :is(#ink-options,#zoom-preset-panel,#narrow-sheet,body[data-landscape-chrome=false] #brush-settings-panel)::-webkit-scrollbar { display: none; }
   #brush-tools .brush-option { position: relative; display: grid; place-items: center; width: 34px; height: 60px; padding: 0; border-radius: 9px; }
-  #brush-tools .brush-option[aria-pressed=true] { background: var(--demo-tint); border-color: var(--demo-tint-edge); }
-  #brush-tools .brush-option[aria-pressed=true]::after { content: ''; position: absolute; bottom: 5px; width: 15px; height: 2px; border-radius: 2px; background: var(--brush-indicator, var(--demo-selection)); }
+  #brush-tools .nib-icon { stroke-width: 1.25; }
+  #brush-tools .brush-option[aria-pressed=true] { background: transparent; border-color: transparent; color: var(--demo-ink); }
+  #brush-tools .brush-option[aria-pressed=true]::after {
+    content: ''; position: absolute; inset-inline: 0; bottom: 5px; margin-inline: auto;
+    width: 14px; height: 2px; border-radius: 2px; background: currentColor;
+  }
   #brush-settings-toggle .shared-ink { width: 16px; height: 16px; background: var(--paint); border: 1px solid var(--demo-edge); border-radius: 5px; }
   .brush-settings { width: min(264px, calc(100vw - 16px)); }
   .brush-settings > label { display: flex; justify-content: space-between; margin-block: 3px; }
@@ -247,6 +251,10 @@
   }
   body[data-landscape-chrome=true] #tools .chrome-shell { top: 50%; transform: translateY(-50%); }
   body[data-landscape-chrome=true] #board-chrome .chrome-shell { bottom: 0; }
+  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) .chrome-shell {
+    border-color: color-mix(in srgb, var(--demo-edge) 60%, transparent);
+    box-shadow: 0 1px 5px color-mix(in srgb, var(--demo-shade) 60%, transparent);
+  }
   body[data-landscape-chrome=true] #drawing-tools { gap: 3px; padding-inline: 6px; overflow: visible; }
   body[data-landscape-chrome=true] #drawing-tools .chrome-icon {
     width: var(--chrome-cell); height: var(--chrome-cell); padding: 0;
@@ -351,8 +359,10 @@
     height: 40px; border-radius: var(--chrome-pill);
   }
   body[data-landscape-chrome=true] #brush-tools .brush-option::before { width: 38px; }
-  body[data-landscape-chrome=true] #brush-tools .brush-option[aria-pressed=true]::after { bottom: 7px; left: 15px; width: 14px; }
-  body[data-landscape-chrome=true] #brush-eraser { --brush-indicator: var(--demo-ink); }
+  body[data-landscape-chrome=true] #brush-tools button.brush-option[aria-pressed=true]::before {
+    background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  body[data-landscape-chrome=true] #brush-tools .brush-option[aria-pressed=true]::after { bottom: 7px; }
   .nib-ink { fill: var(--brush-accent, currentColor); }
   body[data-landscape-chrome=true] #brush-settings-toggle { width: 49px; height: 44px; gap: 4px; }
   body[data-landscape-chrome=true] #brush-settings-toggle .shared-ink { width: 17px; height: 17px; border-radius: 50%; }
@@ -680,6 +690,11 @@
       -webkit-backdrop-filter: blur(16px) saturate(145%);
       backdrop-filter: blur(16px) saturate(145%);
     }
+    body[data-landscape-chrome=true][data-toolbar-glass=true] :is(#navigation-tools,#page-navigation) .chrome-shell {
+      border-color: color-mix(in srgb, var(--glass-rim) 60%, transparent);
+      box-shadow: inset 0 1px color-mix(in srgb, var(--glass-sheen) 55%, transparent),
+        0 1px 5px color-mix(in srgb, var(--glass-shadow) 60%, transparent);
+    }
   }
   @media (pointer: coarse) {
     .chrome-bar button, .dock-panel button, #shape-toolbar-buttons button, .shape-panel button, #object-actions button,
@@ -907,11 +922,9 @@
   }
   body[data-landscape-chrome=false] #ink-options button { scroll-margin-inline: 2px; }
   body[data-landscape-chrome=false] #brush-tools .brush-option { width: 44px; height: 44px; border-radius: 7px; color: var(--demo-ink); }
-  body[data-landscape-chrome=false] #brush-tools .brush-option[aria-pressed=true] { border-color: var(--demo-tint-ink); }
   body[data-landscape-chrome=false] #brush-settings-panel :is(.brush-width-choices,#eraser-parameters) button[aria-pressed=true] {
     background: var(--demo-tint); color: var(--demo-tint-ink);
   }
-  body[data-landscape-chrome=false] #brush-tools .brush-option[aria-pressed=true]::after { display: none; }
   body[data-landscape-chrome=false] #brush-tools .nib-icon { width: 24px; height: 24px; }
   body[data-landscape-chrome=false] #brush-tools .chrome-chevron { display: none; }
   body[data-landscape-chrome=false] #brush-tools .chrome-divider { height: 22px; }
@@ -1203,11 +1216,18 @@ const pathIcon = (geometry, viewBox = '0 0 24 24', weight = 1.65) => {
 };
 const desktopIcon = name => pathIcon(DEMO_DESKTOP_TOOL_ICONS[name], undefined, name === 'more' ? 2.8 : 1.65);
 const geometryIcon = name => pathIcon(DEMO_GEOMETRY_ICONS[name], '0 0 26 20');
+const brushTrayInkTips = {
+  marker: 'M9.2 7.75 16.65 4v1.5l-7.45 3.75z',
+  chalk: 'M8.6 6.15c1.65-1.02 3.6-1.25 5.35-.82l.9.88c-2.08-.48-4.06-.2-5.64.76z',
+  crayon: 'M10.75 4.35h2.5l.95 2.8H9.8z',
+  watercolor: 'M15 4.3q1.65 1.78 1.65 4.55l-1.55-.55q.15-1.9-.8-2.68z',
+};
 const nibIcon = (id, colored = true, tilted = false) => {
   const [ink,outline] = DEMO_BRUSH_NIBS[id];
   const icon = pathIcon(outline);
   icon.classList.add('nib-icon');
-  if (ink) icon.prepend(svgElement('path',{d:ink,...(colored ? {class:'nib-ink'} : {fill:'currentColor'}),stroke:'none'}));
+  const tip = colored ? brushTrayInkTips[id] ?? ink : ink;
+  if (tip) icon.prepend(svgElement('path',{d:tip,...(colored ? {class:'nib-ink'} : {fill:'currentColor'}),stroke:'none'}));
   if (tilted) {
     const pose = svgElement('g',{transform:'rotate(-45 12 12)'});
     pose.append(...icon.children); icon.append(pose);
@@ -2127,7 +2147,6 @@ try {
       const color = preset.id === selectedBrushId ? config?.color : brushTray.readColor(preset.id);
       const accent = color ? hex(color) : DEMO_BRUSH_NIB_COLORS[preset.id];
       element.style.setProperty('--brush-accent',accent);
-      if (selected) element.style.setProperty('--brush-indicator',accent);
     }
     for (const {key, input, choices, row} of inkOptions) {
       const available = controls.options.some(option => option.key === key);
