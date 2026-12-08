@@ -684,12 +684,15 @@ distance-based simulated pressure, linear easing, thinning and smoothing of 0.5,
 streamline 0, zero taper, and round caps. The Demo offers widths 4, 8, 12, 16, and 20
 in the brush toolbar. The parameter panel accepts precise values.
 
-The Demo's Pencil uses `selectBrush('pencil-compact-v1', 2)`. It uses a built-in
+The Demo's Pencil uses `selectBrush('pencil-compact-v1', 3)`. It uses a built-in
 seeded graphite material. Pressure affects both width and pigment coverage, and
 fine grains soften the edge within the nib footprint. Its defaults are size 16,
-`thinning: 1`, `minWidthRatio: 0.1` and `maxWidthRatio: 1`. The parameter panel
-exposes both ratios. Revision 1 retains its solid appearance. Operations and
-Snapshots with revision 2 strokes require a reader with the graphite material.
+`thinning: 1`, `minWidthRatio: 0.1`, `maxWidthRatio: 1`, and timed-speed simulated
+pressure. This model keeps simulated pressure at or above 0.2 during fast input.
+The Demo offers widths 12, 16, 20, 24, and 28. The parameter panel exposes both
+ratios. Revision 2 uses the same graphite material with distance-based simulated
+pressure. Revision 1 has a solid appearance. Operations and Snapshots with
+graphite strokes require a reader with the graphite material.
 
 Brush config `version: 3` opts into width ratios. Supply two finite values with
 `0 <= minWidthRatio <= 1` and `minWidthRatio <= maxWidthRatio <= 3`. Each ratio
@@ -710,7 +713,7 @@ The parameter panel displays the angle in degrees. The SDK's `markerAngle`
 uses radians, so 45° is `Math.PI / 4`.
 
 The Demo uses `selectBrush('fountain-pen-v1', 8)` for the fountain pen, with
-default color `#000000` and width 8. The Demo offers widths 4, 6, 8, 10, and 12.
+default color `#000000` and width 8. The Demo offers widths 2, 4, 8, 12, and 16.
 At its default settings, downstrokes are heavier than upstrokes and horizontal
 strokes use the nominal width. At the top of a reversal, the heavier
 downstroke covers the end of the thin upstroke and reaches full width below
@@ -724,12 +727,12 @@ variation to the directional effect.
 
 ### Pressure crayon
 
-The Demo selects `selectBrush('crayon-wax-v1', 7)`. It defaults to red
-(`#E03131`) and renders mottled wax with paper gaps across the body, irregular
+The Demo selects `selectBrush('crayon-wax-v1', 8)`. It defaults to red
+(`#E03131`) and size 18, with width shortcuts 12, 18, 24, 32, and 40.
+It renders mottled wax with paper gaps across the body, irregular
 flanks, and directional rub marks that fade at the start and end. The compact
 carrier stores the centerline, effective pressure, seed, and built-in material
-binding. Reading a revision 7 stroke requires a build that supports material 9.
-Revisions 1–6 retain their appearance.
+binding. Revisions 7 and 8 use material 9. Revision 7 defaults to size 16.
 Pressure controls both width and pigment/texture contact. `deposition` controls
 wax coverage and `textureScale` paper scale. Existing width/opacity, thinning,
 streamline, easing, pressure model, taper and cap fields use the same owned control

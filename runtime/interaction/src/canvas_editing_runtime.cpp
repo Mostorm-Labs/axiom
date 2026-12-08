@@ -3473,8 +3473,10 @@ bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& c
       selectedBrushRevision_ == 2 && config.family == foundation::InkFamily::kLaser;
   const bool preserveChalkPreset = selectedBrushProfile_ == "chalk-compact-v1" && selectedBrushRevision_ == 5 &&
       config.family == foundation::InkFamily::kChalk && config.materialVersion == 7;
-  const bool preserveCrayonPreset = selectedBrushProfile_ == "crayon-wax-v1" && selectedBrushRevision_ == 6 &&
-      config.family == foundation::InkFamily::kCrayon && config.materialVersion == 6;
+  const bool preserveCrayonPreset = selectedBrushProfile_ == "crayon-wax-v1" &&
+      config.family == foundation::InkFamily::kCrayon &&
+      ((selectedBrushRevision_ == 6 && config.materialVersion == 6) ||
+       (selectedBrushRevision_ >= 7 && config.materialVersion == 9));
   if (!preserveRoundPreset && !preserveHighlighterPreset && !preserveFountainPreset && !preservePencilPreset &&
       !preserveLaserPreset && !preserveChalkPreset && !preserveCrayonPreset) {
     selectedBrushProfile_=config.family==foundation::InkFamily::kLaser?"laser-transient":

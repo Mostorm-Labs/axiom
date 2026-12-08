@@ -77,9 +77,7 @@ import {
   DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES,
   DEMO_FILL_MODES,
-  DEMO_FOUNTAIN_BRUSH_WIDTHS,
   DEMO_GEOMETRY_TOOLS,
-  DEMO_HIGHLIGHTER_WIDTHS,
   DEMO_INK_PALETTE,
   DEMO_INSERT_ITEMS,
   DEMO_LANDSCAPE_BRUSH_WIDTHS,
@@ -97,7 +95,6 @@ import {
   DEMO_QUICK_COLORS,
   DEMO_QUICK_FILL_MODES,
   DEMO_QUICK_PARAMETERS,
-  DEMO_ROUND_BRUSH_WIDTHS,
   DEMO_SELECTION_MODES,
   DEMO_SHAPES,
   DEMO_TEXT_ALIGNMENTS,
@@ -154,6 +151,7 @@ const NativeDemoGlass = isIPad && Number.parseInt(String(Platform.Version), 10) 
     darkAppearance: boolean;
     glassTintColor?: ColorValue;
     glassCornerRadius?: number;
+    glassAuxiliary?: boolean;
   }>(demoGlassViewName) : null;
 const glassPreferenceKey = 'axiom.demo.liquidGlass';
 const ui = Math.round;
@@ -380,12 +378,12 @@ function parseColor(value: string, alpha: number): Color {
   ];
 }
 
-type MaskIcon = Exclude<keyof typeof demoIconMasks, `${string}Tip`>;
+type MaskIcon = Exclude<keyof typeof demoIconMasks, `${string}Tip` | `tray_${string}`>;
 type ButtonIcon = DemoChromeIcon | MaskIcon;
 const NativeChromeIcons = React.createContext(true);
 
-const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size = ui(19), tilted, lifted}: {
-  icon: ButtonIcon; color: string; accent?: string; size?: number; tilted?: boolean; lifted?: boolean;
+const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size = ui(19), tilted, lifted, brushTray}: {
+  icon: ButtonIcon; color: string; accent?: string; size?: number; tilted?: boolean; lifted?: boolean; brushTray?: boolean;
 }) {
   const landscape = React.useContext(LandscapeChrome);
   const displayScale = React.useContext(WindowsDisplayScale);
@@ -407,9 +405,10 @@ const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size = u
         style={{width:iconSize, height:iconSize}} />
     </View>;
   }
-  const mask = landscape && demoIconMasks[icon as MaskIcon];
+  const maskName = brushTray ? `tray_${icon}` : icon;
+  const mask = landscape && demoIconMasks[maskName as keyof typeof demoIconMasks];
   if (mask) {
-    const tip = demoIconMasks[`${icon}Tip` as keyof typeof demoIconMasks];
+    const tip = demoIconMasks[`${maskName}Tip` as keyof typeof demoIconMasks];
     const tipColor = accent ?? color;
     return <View pointerEvents="none" style={{width:size, height:size,
       top:lifted ? -4 : 0, transform:tilted ? [{rotate:'-45deg'}] : undefined}}>
@@ -491,7 +490,8 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   const tabletChromeButton = isIPad && landscape && (variant === 'tool' || variant === 'header' || variant === 'footer');
   const tabletFooterButton = tabletChromeButton && variant === 'footer';
   const tabletTrayButton = isIPad && landscape && (variant === 'brush' || variant === 'chrome');
-  const glassFeedback = glass && (hasIcon || tabletChromeButton) && !disabled && !highlighted && (active || expanded);
+  const tabletBrush = tabletTrayButton && variant === 'brush';
+  const glassFeedback = glass && !tabletBrush && (hasIcon || tabletChromeButton) && !disabled && !highlighted && (active || expanded);
   const insetFeedback = tabletChromeButton || tabletTrayButton || glassFeedback;
   const highlightFrame = [
     styles.tabletChromeHighlight,
@@ -501,9 +501,9 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
     option && styles.glassOptionHighlight,
   ];
   const feedback = (pressed: boolean) => [
-    !disabled && (hovered || pressed) && styles.buttonHover,
-    expanded && styles.buttonExpanded,
-    active && (variant === 'brush' && landscape && !tabletTrayButton
+    !disabled && (hovered || pressed) && !(tabletBrush && active) && styles.buttonHover,
+    expanded && !tabletBrush && styles.buttonExpanded,
+    active && !tabletBrush && (variant === 'brush' && landscape
       ? styles.brushActive : option ? styles.optionActive : styles.buttonActive),
     highlighted && styles.buttonPrimary,
     focused && styles.buttonFocus,
@@ -551,7 +551,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
             <View style={[StyleSheet.absoluteFill, styles.glassFeedbackOutline, option && styles.glassOptionHighlight,
               focused ? styles.buttonFocus : styles.glassPressedOutline]} />}
         </View>}
-        {visual ?? (icon ? <ChromeIcon icon={icon} color={iconColor} accent={accent} tilted={tilted}
+        {visual ?? (icon ? <ChromeIcon icon={icon} color={iconColor} accent={accent} tilted={tilted} brushTray={tabletBrush}
           lifted={landscape && variant === 'brush' && !tabletTrayButton && active}
           size={iconSize ?? (landscape && variant === 'brush' ? 24 : variant === 'tool' ? 19
             : isWindows && withLabel ? 16 : isWindows && chrome ? 18 : undefined)} />
@@ -573,17 +573,18 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         {indicator !== undefined && <View pointerEvents="none" style={[styles.paintIndicator,
           variant === 'brush' && landscape && styles.brushIndicator,
           tabletTrayButton && styles.tabletBrushIndicator,
-          indicator === 'transparent' ? styles.noPaintIndicator : {backgroundColor:indicator}]} />}
+          tabletBrush ? {backgroundColor:colors.ink} :
+            indicator === 'transparent' ? styles.noPaintIndicator : {backgroundColor:indicator}]} />}
       </>}
     </Pressable>
   );
 }
 
-function DemoGlassBackdrop({selected, cornerRadius}: {selected?: boolean; cornerRadius?: number}) {
+function DemoGlassBackdrop({selected, cornerRadius, auxiliary}: {selected?: boolean; cornerRadius?: number; auxiliary?: boolean}) {
   const darkAppearance = React.useContext(DemoTheme)?.mode === 'dark';
   const tintColor = darkAppearance ? (selected ? '#514970A6' : '#18191DAD') : selected ? '#9BB9F580' : undefined;
   return NativeDemoGlass && <NativeDemoGlass pointerEvents="none" style={StyleSheet.absoluteFill}
-    darkAppearance={darkAppearance} glassTintColor={tintColor} glassCornerRadius={cornerRadius} />;
+    darkAppearance={darkAppearance} glassTintColor={tintColor} glassCornerRadius={cornerRadius} glassAuxiliary={auxiliary} />;
 }
 
 function DemoChromeBar({testID, style, shellStyle, alignBottom, children}: {
@@ -596,8 +597,8 @@ function DemoChromeBar({testID, style, shellStyle, alignBottom, children}: {
   if (isWindows) return <ChromePanel radius={999} testID={testID} style={[styles.panel, style]}>{children}</ChromePanel>;
   return <View testID={testID} style={[tablet ? styles.tabletChromeBar : styles.panel, style]}>
     {tablet && <View pointerEvents="none" testID={`${testID}-shell`}
-      style={[styles.panel, styles.tabletChromeShell, alignBottom && styles.tabletFooterShell, shellStyle, glass && styles.glassSurface]}>
-      {glass && <DemoGlassBackdrop />}
+      style={[styles.panel, styles.tabletChromeShell, shellStyle, glass && styles.glassSurface, alignBottom && styles.tabletFooterShell]}>
+      {glass && <DemoGlassBackdrop auxiliary={alignBottom} />}
     </View>}
     {children}
   </View>;
@@ -2180,10 +2181,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       description={DEMO_BRUSH_DESCRIPTIONS[field]}
       value={value} disabled={!ready} onCommit={commit} onPreciseCommit={commit} />;
   };
-  const brushWidths = landscape && selectedBrushId ? DEMO_LANDSCAPE_BRUSH_WIDTHS[selectedBrushId]
-    : selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
-    : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS
-    : selectedBrushId === 'fountain' ? DEMO_FOUNTAIN_BRUSH_WIDTHS : null;
+  const brushWidths = selectedBrushId ? DEMO_LANDSCAPE_BRUSH_WIDTHS[selectedBrushId] : undefined;
   const toolName = creating
     ? shapes[state?.shape ?? -1]
     : erasing ? dockLabels.eraser : DEMO_DRAWING_TOOLS.find(choice => choice.toolCode === tool)?.label;
@@ -2593,7 +2591,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onChoose={size => changeBrush(() => ({size}))} />
           {landscape ? <ValueInput label="笔宽数值" numeric value={String(brush.size)}
             onCommit={value => changeBrush(config => demoBrushFieldPatch(config,'size',Number(value)))} /> :
-            !brushWidths && <NumberField label="笔宽" value={brush.size}
+            (!brushWidths || brush.family > DEMO_BRUSH_FAMILIES.marker) && <NumberField label="笔宽" value={brush.size}
             integerMax={DEMO_BRUSH_RANGES.size[2]} onCommit={size => changeBrush(() => ({size}))} />}
           <DemoButton label="全部笔刷参数" onPress={() => openDebug('parameters')} />
         </>
@@ -3224,6 +3222,8 @@ function Status({text, error, compact, inline}: {text: string; error: string; co
 function createDemoStyles(colors: DemoChromeColors, landscape = false) {
   const panelSurface = isWindows && landscape && colors === DEMO_LANDSCAPE_THEME.light
     ? DEMO_CHROME_THEME.light.control : colors.surface;
+  const footerShadowAlpha = Math.round(parseInt(colors.shade.slice(-2),16) * .6).toString(16).padStart(2,'0');
+  const footerShadow = colors.shade.slice(0,-2) + footerShadowAlpha;
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: colors.workspace},
     workspace: {flex: 1, minHeight: 0},
@@ -3245,7 +3245,7 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     tabletChromeShell: {position: 'absolute', left: 0, right: 0, height: tabletChromeHeight,
       top: tabletFooterContentOffset, marginHorizontal: 0, borderRadius: 999},
     tabletDrawingDockShell: {height: landscapeCell, top: (landscapeDockHeight - landscapeCell) / 2},
-    tabletFooterShell: {top: 2 * tabletFooterContentOffset},
+    tabletFooterShell: {top: 2 * tabletFooterContentOffset, borderColor: colors.edge + '99', boxShadow: `0px 1px 5px ${footerShadow}`},
     chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
     chromeRight: {position: 'absolute', right: 8, zIndex: 6, flexDirection: 'row', gap: 6},
     headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: windowsChromeSizes.headerPadding,

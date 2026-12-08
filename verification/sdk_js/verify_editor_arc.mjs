@@ -75,6 +75,24 @@ async function escapeMenu(page, trigger, panel) {
   assert.equal(await page.evaluate(() => document.activeElement.id),trigger);
   assert.deepEqual(await selection(page),before,trigger+' changes document or selection on Escape');
 }
+async function checkBrushUnderline(button) {
+  assert.equal(await button.getAttribute('aria-pressed'),'true');
+  const appearance = await button.evaluate(el => {
+    const background = getComputedStyle(el,'::before');
+    const underline = getComputedStyle(el,'::after');
+    const icon = el.querySelector('.nib-icon').getBoundingClientRect();
+    return {
+      background:background.backgroundColor, shadow:background.boxShadow, filter:background.backdropFilter,
+      underline:underline.backgroundColor, outline:getComputedStyle(el).color,
+      gap:el.getBoundingClientRect().bottom - parseFloat(underline.bottom) - parseFloat(underline.height) - icon.bottom,
+    };
+  });
+  assert.equal(appearance.background,'rgba(0, 0, 0, 0)','selected brush has a transparent background');
+  assert.equal(appearance.shadow,'none','selected brush has no ring');
+  assert.equal(appearance.filter,'none','selected brush has no glass highlight');
+  assert.equal(appearance.underline,appearance.outline,'the underline uses the neutral icon color');
+  assert.equal(appearance.gap,1,'the underline sits below the nib');
+}
 const shapes = ['矩形','椭圆','三角形','菱形','平行四边形','直线','连线'];
 const label = locator => locator.evaluateAll(elements => elements.map(el => el.getAttribute('aria-label') || el.textContent.trim()));
 const toolbarControls = page => control(page,'shape-toolbar-buttons').locator('button:visible');
@@ -767,44 +785,35 @@ async function landscapeGlass(theme, touch = false) {
       const x = bounds.left + el.clientLeft + parseFloat(highlight.left);
       const y = bounds.top + el.clientTop + parseFloat(highlight.top);
       const width = parseFloat(highlight.width), height = parseFloat(highlight.height);
-      const strip = el.closest('#ink-options')?.getBoundingClientRect();
-      if (el.matches('.brush-option[aria-pressed=true]')) {
-        const marker = getComputedStyle(el,'::after');
-        const left = bounds.left + parseFloat(marker.left), bottom = bounds.bottom - parseFloat(marker.bottom);
-        glyphs.push({left,bottom,right:left+parseFloat(marker.width),top:bottom-parseFloat(marker.height)});
-      }
       return {
         filter: highlight.backdropFilter || highlight.webkitBackdropFilter,
         surrounds: glyphs.length > 0 && glyphs.every(glyph => glyph.left >= x-width/2-1 &&
           glyph.right <= x+width/2+1 && glyph.top >= y-height/2-1 && glyph.bottom <= y+height/2+1),
-        fitsStrip: !strip || (x-width/2 >= strip.left-1 && x+width/2 <= strip.right+1),
       };
     });
     assert.match(values.filter,/blur\(/,selector+' uses a glass highlight');
     assert(values.surrounds,selector+' highlight covers its glyphs');
-    assert(values.fitsStrip,selector+' highlight is inside the scrollable pen strip');
   };
   await triggerCheck('#drawing-tools [data-tool="tool:0"]','aria-pressed');
-  const firstPen = '#ink-options button[data-brush="round-handdrawn"]';
   const pens = await page.locator('#ink-options button[data-brush]:visible').all();
-  const selectedPen = page.locator(firstPen);
+  const selectedPen = page.locator('#ink-options button[data-brush="round-handdrawn"]');
   const neighbor = pens[1];
   const nib = button => button.locator('.nib-icon').boundingBox();
   const [penFrame,neighborFrame] = await Promise.all([nib(selectedPen),nib(neighbor)]);
   assert.equal(penFrame.y,neighborFrame.y,'the selected nib stays on the same row');
-  await triggerCheck(firstPen,'aria-pressed');
+  await checkBrushUnderline(selectedPen);
   await neighbor.click();
   assert.equal(await neighbor.getAttribute('aria-pressed'),'true');
   assert.deepEqual(await nib(neighbor),neighborFrame,'selecting a nib leaves its position unchanged');
   assert.deepEqual(await nib(selectedPen),penFrame,'deselecting a nib leaves its position unchanged');
-  await triggerCheck('#ink-options button[data-brush][aria-pressed=true]','aria-pressed');
+  await checkBrushUnderline(neighbor);
   if (touch) {
     const strip = control(page,'ink-options');
     await strip.evaluate(node => { node.scrollLeft = node.scrollWidth; });
     await pens.at(-1).tap();
     assert.equal(await pens.at(-1).getAttribute('aria-pressed'),'true');
     assert.equal((await nib(pens.at(-1))).y,penFrame.y);
-    await triggerCheck('#ink-options button[data-brush][aria-pressed=true]','aria-pressed');
+    await checkBrushUnderline(pens.at(-1));
     await pens.at(-2).hover();
     assert.equal(await pens.at(-2).evaluate(button => getComputedStyle(button,'::before').backdropFilter),'none',
       'touch layouts suppress a leftover hover highlight next to the selected pen');
@@ -867,14 +876,14 @@ async function landscapeBrushColors() {
   const marker = tray.getByRole('button',{name:'Marker',exact:true});
   const nib = button => button.locator('.nib-ink').evaluate(icon => getComputedStyle(icon).fill);
   const swatch = () => tray.locator('.shared-ink').evaluate(dot => getComputedStyle(dot).backgroundColor);
-  const markers = button => button.evaluate(el => {
-    const indicator = getComputedStyle(el,'::after');
-    const nibBounds = el.querySelector('.nib-icon').getBoundingClientRect();
-    return {
-      color:indicator.backgroundColor,
-      gap:el.getBoundingClientRect().bottom - parseFloat(indicator.bottom) - parseFloat(indicator.height) - nibBounds.bottom,
-    };
-  });
+  const penGlyphs = await tray.locator('button[data-brush] .nib-ink').evaluateAll(tips => tips.map(tip => {
+    const outline = tip.ownerSVGElement.querySelector('path:not(.nib-ink)');
+    return {tipHeight:tip.getBBox().height, weight:parseFloat(getComputedStyle(outline).strokeWidth)};
+  }));
+  assert.equal(penGlyphs.length,8);
+  assert(penGlyphs.every(({tipHeight}) => tipHeight <= 6),'each pen confines its color accent to a small tip');
+  assert(penGlyphs.every(({weight}) => weight <= 1.4),'all pen outlines use a fine stroke');
+  await checkBrushUnderline(pen);
   const before = await selection(page);
   const palette = await openMenu(page,'brush-settings-toggle','brush-settings-panel','light');
   await palette.getByRole('button',{name:'朱红',exact:true}).click();
@@ -882,7 +891,7 @@ async function landscapeBrushColors() {
   assert.equal(await nib(marker),'rgb(255, 235, 59)','changing Pen keeps Marker yellow');
   assert.equal(await nib(pen),'rgb(242, 120, 108)');
   assert.equal(await swatch(),'rgb(242, 120, 108)');
-  assert.deepEqual(await markers(pen),{color:'rgb(242, 120, 108)',gap:1});
+  await checkBrushUnderline(pen);
   assert.deepEqual(await selection(page),before);
   await draw(page,[360,280],[600,280]);
   await page.waitForFunction(() => sdk.readState().objects === 1);

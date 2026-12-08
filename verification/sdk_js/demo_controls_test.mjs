@@ -146,8 +146,19 @@ test('landscape controls use absolute zoom choices and keep the compact tool voc
   assert.deepEqual(controls.DEMO_ZOOM_PRESETS.map(({id}) => id), [.5, .67, 1, 2]);
   assert.equal(controls.demoZoomPreset(Math.fround(.67)), .67);
   assert.equal(controls.demoZoomPreset(.669), undefined);
-  assert.deepEqual(controls.DEMO_LANDSCAPE_BRUSH_WIDTHS.fountain.map(({id}) => id), [4, 6, 8, 10, 12]);
-  assert(Object.values(controls.DEMO_LANDSCAPE_BRUSH_WIDTHS).every(options => options.length === 5));
+});
+
+test('brush width shortcuts include each preset’s nominal size', async () => {
+  const {DEMO_LANDSCAPE_BRUSH_WIDTHS: widths} = await import('../../sdk/api/demo-controls.mjs');
+  for (const [id, expected] of Object.entries({
+    round: [4, 8, 12, 16, 20], marker: [12, 18, 24, 32, 40],
+    fountain: [2, 4, 8, 12, 16], pencil: [12, 16, 20, 24, 28], crayon: [12, 18, 24, 32, 40],
+  })) assert.deepEqual(widths[id].map(choice => choice.id), expected, id);
+  for (const [id, nominalSize] of Object.entries({chalk: 24, watercolor: 40, laser: 16})) {
+    assert.deepEqual(widths[id].map(choice => choice.label), ['细', '标准', '粗'], id);
+    assert.equal(widths[id][1].id, nominalSize, id);
+    assert(widths[id][0].id < nominalSize && widths[id][2].id > nominalSize, id);
+  }
 });
 
 test('landscape navigation folds commands in order as the centered tray shrinks', async () => {

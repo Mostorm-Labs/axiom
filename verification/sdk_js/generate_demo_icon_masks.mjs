@@ -3,7 +3,8 @@
 import {writeFile} from 'node:fs/promises';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import {
-  DEMO_BRUSH_NIBS, DEMO_CHROME_ICONS, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_SELECTION_ICON_PATHS,
+  DEMO_BRUSH_NIBS, DEMO_BRUSH_TRAY_INK_TIPS, DEMO_BRUSH_TRAY_OUTLINE_WIDTH, DEMO_CHROME_ICONS,
+  DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_SELECTION_ICON_PATHS,
 } from '../../sdk/api/demo-controls.mjs';
 
 const entries = [
@@ -12,6 +13,10 @@ const entries = [
   ...Object.entries(DEMO_GEOMETRY_ICONS).map(([id, path]) => ({id, path, viewBox: '0 0 26 20'})),
   ...Object.entries(DEMO_BRUSH_NIBS).flatMap(([id, [tip, outline]]) => [
     {id, path: outline}, ...(tip ? [{id: `${id}Tip`, path: tip, fill: true}] : []),
+  ]),
+  ...Object.entries(DEMO_BRUSH_NIBS).flatMap(([id, [tip, outline]]) => [
+    {id:`tray_${id}`,path:outline,weight:DEMO_BRUSH_TRAY_OUTLINE_WIDTH},
+    ...(tip ? [{id:`tray_${id}Tip`,path:DEMO_BRUSH_TRAY_INK_TIPS[id] ?? tip,fill:true}] : []),
   ]),
   {id:'chevronUp', path:DEMO_SELECTION_ICON_PATHS.chevron, angle:180},
 ];
