@@ -147,6 +147,7 @@ const NativeDemoGlass = isIPad && Number.parseInt(String(Platform.Version), 10) 
     darkAppearance: boolean;
     glassTintColor?: ColorValue;
     glassCornerRadius?: number;
+    glassAuxiliary?: boolean;
   }>(demoGlassViewName) : null;
 const glassPreferenceKey = 'axiom.demo.liquidGlass';
 const windowsUiScale = isWindows ? 1.2 : 1;
@@ -369,16 +370,17 @@ function parseColor(value: string, alpha: number): Color {
   ];
 }
 
-type MaskIcon = Exclude<keyof typeof demoIconMasks, `${string}Tip`>;
+type MaskIcon = Exclude<keyof typeof demoIconMasks, `${string}Tip` | `tray_${string}`>;
 type ButtonIcon = DemoChromeIcon | MaskIcon;
 
-const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size = ui(19), tilted, lifted}: {
-  icon: ButtonIcon; color: string; accent?: string; size?: number; tilted?: boolean; lifted?: boolean;
+const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size = ui(19), tilted, lifted, brushTray}: {
+  icon: ButtonIcon; color: string; accent?: string; size?: number; tilted?: boolean; lifted?: boolean; brushTray?: boolean;
 }) {
   const landscape = React.useContext(LandscapeChrome);
-  const mask = landscape && demoIconMasks[icon as MaskIcon];
+  const maskName = brushTray ? `tray_${icon}` : icon;
+  const mask = landscape && demoIconMasks[maskName as keyof typeof demoIconMasks];
   if (mask) {
-    const tip = demoIconMasks[`${icon}Tip` as keyof typeof demoIconMasks];
+    const tip = demoIconMasks[`${maskName}Tip` as keyof typeof demoIconMasks];
     return <View pointerEvents="none" style={{width:size, height:size,
       transform: [{rotate:tilted ? '-45deg' : '0deg'}, {translateY:lifted ? -4 : 0}]}}>
       {tip && <Image source={tip} fadeDuration={0} style={[StyleSheet.absoluteFill, {width:size,height:size,tintColor:accent ?? color}]} />}
@@ -457,7 +459,8 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   const tabletChromeButton = isIPad && landscape && (variant === 'tool' || variant === 'header' || variant === 'footer');
   const tabletFooterButton = tabletChromeButton && variant === 'footer';
   const tabletTrayButton = isIPad && landscape && (variant === 'brush' || variant === 'chrome');
-  const glassFeedback = glass && (hasIcon || tabletChromeButton) && !disabled && !highlighted && (active || expanded);
+  const tabletBrush = tabletTrayButton && variant === 'brush';
+  const glassFeedback = glass && !tabletBrush && (hasIcon || tabletChromeButton) && !disabled && !highlighted && (active || expanded);
   const insetFeedback = tabletChromeButton || tabletTrayButton || glassFeedback;
   const highlightFrame = [
     styles.tabletChromeHighlight,
@@ -467,9 +470,9 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
     option && styles.glassOptionHighlight,
   ];
   const feedback = (pressed: boolean) => [
-    !disabled && (hovered || pressed) && styles.buttonHover,
-    expanded && styles.buttonExpanded,
-    active && (variant === 'brush' && landscape && !tabletTrayButton
+    !disabled && (hovered || pressed) && !(tabletBrush && active) && styles.buttonHover,
+    expanded && !tabletBrush && styles.buttonExpanded,
+    active && !tabletBrush && (variant === 'brush' && landscape
       ? styles.brushActive : option ? styles.optionActive : styles.buttonActive),
     highlighted && styles.buttonPrimary,
     focused && styles.buttonFocus,
@@ -515,7 +518,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
             <View style={[StyleSheet.absoluteFill, styles.glassFeedbackOutline, option && styles.glassOptionHighlight,
               focused ? styles.buttonFocus : styles.glassPressedOutline]} />}
         </View>}
-        {visual ?? (icon ? <ChromeIcon icon={icon} color={iconColor} accent={accent} tilted={tilted}
+        {visual ?? (icon ? <ChromeIcon icon={icon} color={iconColor} accent={accent} tilted={tilted} brushTray={tabletBrush}
           lifted={landscape && variant === 'brush' && !tabletTrayButton && active}
           size={iconSize ?? (landscape && variant === 'brush' ? ui(24) : variant === 'tool' ? ui(19) : undefined)} />
           : glyph ? <BrushGlyph brush={glyph} accent={accent} /> : swatch ? (
@@ -534,17 +537,18 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         {indicator !== undefined && <View pointerEvents="none" style={[styles.paintIndicator,
           variant === 'brush' && landscape && styles.brushIndicator,
           tabletTrayButton && styles.tabletBrushIndicator,
-          indicator === 'transparent' ? styles.noPaintIndicator : {backgroundColor:indicator}]} />}
+          tabletBrush ? {backgroundColor:colors.ink} :
+            indicator === 'transparent' ? styles.noPaintIndicator : {backgroundColor:indicator}]} />}
       </>}
     </Pressable>
   );
 }
 
-function DemoGlassBackdrop({selected, cornerRadius}: {selected?: boolean; cornerRadius?: number}) {
+function DemoGlassBackdrop({selected, cornerRadius, auxiliary}: {selected?: boolean; cornerRadius?: number; auxiliary?: boolean}) {
   const darkAppearance = React.useContext(DemoTheme)?.mode === 'dark';
   const tintColor = darkAppearance ? (selected ? '#514970A6' : '#18191DAD') : selected ? '#9BB9F580' : undefined;
   return NativeDemoGlass && <NativeDemoGlass pointerEvents="none" style={StyleSheet.absoluteFill}
-    darkAppearance={darkAppearance} glassTintColor={tintColor} glassCornerRadius={cornerRadius} />;
+    darkAppearance={darkAppearance} glassTintColor={tintColor} glassCornerRadius={cornerRadius} glassAuxiliary={auxiliary} />;
 }
 
 function DemoChromeBar({testID, style, shellStyle, alignBottom, children}: {
@@ -556,8 +560,8 @@ function DemoChromeBar({testID, style, shellStyle, alignBottom, children}: {
   const tablet = isIPad && landscape;
   return <View testID={testID} style={[tablet ? styles.tabletChromeBar : styles.panel, style]}>
     {tablet && <View pointerEvents="none" testID={`${testID}-shell`}
-      style={[styles.panel, styles.tabletChromeShell, alignBottom && styles.tabletFooterShell, shellStyle, glass && styles.glassSurface]}>
-      {glass && <DemoGlassBackdrop />}
+      style={[styles.panel, styles.tabletChromeShell, shellStyle, glass && styles.glassSurface, alignBottom && styles.tabletFooterShell]}>
+      {glass && <DemoGlassBackdrop auxiliary={alignBottom} />}
     </View>}
     {children}
   </View>;
@@ -3081,6 +3085,8 @@ function Status({text, error, compact, inline}: {text: string; error: string; co
 }
 
 function createDemoStyles(colors: DemoChromeColors, landscape = false) {
+  const footerShadowAlpha = Math.round(parseInt(colors.shade.slice(-2),16) * .6).toString(16).padStart(2,'0');
+  const footerShadow = colors.shade.slice(0,-2) + footerShadowAlpha;
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: colors.workspace},
     workspace: {flex: 1, minHeight: 0},
@@ -3102,7 +3108,7 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     tabletChromeShell: {position: 'absolute', left: 0, right: 0, height: tabletChromeHeight,
       top: tabletFooterContentOffset, marginHorizontal: 0, borderRadius: 999},
     tabletDrawingDockShell: {height: landscapeCell, top: (landscapeDockHeight - landscapeCell) / 2},
-    tabletFooterShell: {top: 2 * tabletFooterContentOffset},
+    tabletFooterShell: {top: 2 * tabletFooterContentOffset, borderColor: colors.edge + '99', boxShadow: `0px 1px 5px ${footerShadow}`},
     chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
     chromeRight: {position: 'absolute', right: 8, zIndex: 6, flexDirection: 'row', gap: 6},
     headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: landscape ? (isIPad ? 0 : 2) : 4},

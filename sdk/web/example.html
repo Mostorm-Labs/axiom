@@ -65,7 +65,6 @@
   :is(#ink-options,#zoom-preset-panel,#narrow-sheet,body[data-landscape-chrome=false] #brush-settings-panel) { scrollbar-width: none; }
   :is(#ink-options,#zoom-preset-panel,#narrow-sheet,body[data-landscape-chrome=false] #brush-settings-panel)::-webkit-scrollbar { display: none; }
   #brush-tools .brush-option { position: relative; display: grid; place-items: center; width: 34px; height: 60px; padding: 0; border-radius: 9px; }
-  #brush-tools .nib-icon { stroke-width: 1.25; }
   #brush-tools .brush-option[aria-pressed=true] { background: transparent; border-color: transparent; color: var(--demo-ink); }
   #brush-tools .brush-option[aria-pressed=true]::after {
     content: ''; position: absolute; inset-inline: 0; bottom: 5px; margin-inline: auto;
@@ -1122,6 +1121,7 @@ import {
   DEMO_LANDSCAPE_BRUSH_WIDTHS, DEMO_LANDSCAPE_MINIMAP_SIZE, DEMO_LANDSCAPE_QUICK_COLORS, DEMO_LANDSCAPE_THEME, DEMO_LANDSCAPE_TOOLS, DEMO_ZOOM_PRESETS,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
   DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_NIB_COLORS, DEMO_BRUSH_NIBS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
+  DEMO_BRUSH_TRAY_INK_TIPS, DEMO_BRUSH_TRAY_OUTLINE_WIDTH,
   DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
   DEMO_SELECTION_ICON_PATHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_INK_PALETTE, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoBrushTray, createDemoCreationAppearance,
@@ -1216,17 +1216,11 @@ const pathIcon = (geometry, viewBox = '0 0 24 24', weight = 1.65) => {
 };
 const desktopIcon = name => pathIcon(DEMO_DESKTOP_TOOL_ICONS[name], undefined, name === 'more' ? 2.8 : 1.65);
 const geometryIcon = name => pathIcon(DEMO_GEOMETRY_ICONS[name], '0 0 26 20');
-const brushTrayInkTips = {
-  marker: 'M9.2 7.75 16.65 4v1.5l-7.45 3.75z',
-  chalk: 'M8.6 6.15c1.65-1.02 3.6-1.25 5.35-.82l.9.88c-2.08-.48-4.06-.2-5.64.76z',
-  crayon: 'M10.75 4.35h2.5l.95 2.8H9.8z',
-  watercolor: 'M15 4.3q1.65 1.78 1.65 4.55l-1.55-.55q.15-1.9-.8-2.68z',
-};
 const nibIcon = (id, colored = true, tilted = false) => {
   const [ink,outline] = DEMO_BRUSH_NIBS[id];
-  const icon = pathIcon(outline);
+  const icon = pathIcon(outline, undefined, colored ? DEMO_BRUSH_TRAY_OUTLINE_WIDTH : undefined);
   icon.classList.add('nib-icon');
-  const tip = colored ? brushTrayInkTips[id] ?? ink : ink;
+  const tip = colored ? DEMO_BRUSH_TRAY_INK_TIPS[id] ?? ink : ink;
   if (tip) icon.prepend(svgElement('path',{d:tip,...(colored ? {class:'nib-ink'} : {fill:'currentColor'}),stroke:'none'}));
   if (tilted) {
     const pose = svgElement('g',{transform:'rotate(-45 12 12)'});

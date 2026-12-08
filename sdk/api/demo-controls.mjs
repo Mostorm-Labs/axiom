@@ -180,6 +180,13 @@ export const DEMO_BRUSH_NIBS = Object.freeze({
     'M7.7 20.6l0-3.65q0-1.4 1.4-1.4l5.8 0q1.4 0 1.4 1.4l0 3.65z m4.3-5.2l0-3.8m0-6.85c2.6 0 2.6 3.9 0 3.9-2.6 0-2.6-3.9 0-3.9z m0-2.95l0 0.7m-5.75 1.6l1.05 0.6m10.45-0.6l-1.05 0.6'],
   eraser:[null,'M5.55 20.45l0-12.4 4.1-4.6 6.85 0q1.95 0 1.95 2l0 15z m0-7.4l12.9 0'],
 });
+export const DEMO_BRUSH_TRAY_OUTLINE_WIDTH = 1.25;
+export const DEMO_BRUSH_TRAY_INK_TIPS = Object.freeze({
+  marker: 'M9.2 7.75 16.65 4v1.5l-7.45 3.75z',
+  chalk: 'M8.6 6.15c1.65-1.02 3.6-1.25 5.35-.82l.9.88c-2.08-.48-4.06-.2-5.64.76z',
+  crayon: 'M10.75 4.35h2.5l.95 2.8H9.8z',
+  watercolor: 'M15 4.3q1.65 1.78 1.65 4.55l-1.55-.55q.15-1.9-.8-2.68z',
+});
 // Paths used by the selection components in canvas.pen.
 export const DEMO_SELECTION_ICON_PATHS = Object.freeze({
   chevron:'m6 9 6 6 6-6',

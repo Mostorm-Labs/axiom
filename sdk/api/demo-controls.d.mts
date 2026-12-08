@@ -57,6 +57,8 @@ export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | '
 export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
 export const DEMO_BRUSH_NIBS: Readonly<Record<DemoBrush['id'] | 'eraser', readonly [ink: string | null, outline: string]>>;
+export const DEMO_BRUSH_TRAY_OUTLINE_WIDTH: number;
+export const DEMO_BRUSH_TRAY_INK_TIPS: Readonly<Partial<Record<DemoBrush['id'], string>>>;
 export const DEMO_BRUSH_NIB_COLORS: Readonly<Record<DemoBrush['id'], string>>;
 export const DEMO_SELECTION_ICON_PATHS: Readonly<Record<
   'chevron' | 'copy' | 'paste' | 'duplicate' | 'cut' | 'front' | 'back' | 'lock' | 'unlock' | 'delete' | 'group'
