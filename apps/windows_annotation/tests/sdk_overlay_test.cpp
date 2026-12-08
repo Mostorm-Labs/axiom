@@ -6,9 +6,12 @@
 #include <dwmapi.h>
 
 #include <cmath>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 
 namespace {
 using axiom::Json;
@@ -111,20 +114,287 @@ void expectSurface(axiom::Runtime& runtime, float width, float height) {
             "annotation surface keeps its pixel-to-document mapping across display changes");
 }
 
-void expectBlueBeforeAxiomFrame(int x, int y) {
+bool isBrightBlue(COLORREF pixel) {
+    return GetBValue(pixel) >= 175 && GetBValue(pixel) < 250 && GetGValue(pixel) >= 88 &&
+        GetBValue(pixel) > GetGValue(pixel) + 42 && GetRValue(pixel) > 0 && GetRValue(pixel) < 48;
+}
+
+void expectBlueBeforeAxiomFrame(int x, int y, int farX) {
     const auto deadline = GetTickCount64() + 700;
     do {
         // Give the compositor time without dispatching the Axiom window's frame timer.
         DwmFlush();
-        const auto pixel = desktopPixel(x, y);
-        if (pixel != CLR_INVALID && GetBValue(pixel) > 110 && GetRValue(pixel) < 60) return;
+        if (isBrightBlue(desktopPixel(x, y)) && isBrightBlue(desktopPixel(farX, y))) return;
         Sleep(10);
     } while (GetTickCount64() < deadline);
-    throw std::runtime_error("the Windows preview paints a blue trail before an Axiom frame");
+    throw std::runtime_error("the Windows preview paints a translucent bright blue trail before an Axiom frame");
+}
+
+struct WindowsInput {
+    explicit WindowsInput(POINTER_INPUT_TYPE type = PT_TOUCH, UINT32 contacts = 2)
+        : device(CreateSyntheticPointerDevice(type, contacts, POINTER_FEEDBACK_NONE)) {}
+    ~WindowsInput() { if (device) DestroySyntheticPointerDevice(device); }
+
+    HSYNTHETICPOINTERDEVICE device;
+
+    void send(std::initializer_list<POINTER_TYPE_INFO> points) const {
+        require(InjectSyntheticPointerInput(device, points.begin(), static_cast<UINT32>(points.size())),
+                "inject Windows pointer input into the fixture");
+        pump();
+    }
+};
+
+POINTER_TYPE_INFO touchPoint(UINT id, int x, int y, POINTER_FLAGS flags) {
+    POINTER_TYPE_INFO point{};
+    point.type = PT_TOUCH;
+    point.touchInfo.pointerInfo.pointerType = PT_TOUCH;
+    point.touchInfo.pointerInfo.pointerId = id;
+    point.touchInfo.pointerInfo.pointerFlags = flags;
+    point.touchInfo.pointerInfo.ptPixelLocation = {
+        x - GetSystemMetrics(SM_XVIRTUALSCREEN), y - GetSystemMetrics(SM_YVIRTUALSCREEN)};
+    return point;
+}
+
+POINTER_TYPE_INFO penPoint(int x, int y, POINTER_FLAGS flags) {
+    POINTER_TYPE_INFO point{};
+    point.type = PT_PEN;
+    auto& pen = point.penInfo;
+    pen.pointerInfo.pointerType = PT_PEN;
+    pen.pointerInfo.pointerFlags = flags;
+    pen.pointerInfo.ptPixelLocation = {x - GetSystemMetrics(SM_XVIRTUALSCREEN), y - GetSystemMetrics(SM_YVIRTUALSCREEN)};
+    pen.penMask = PEN_MASK_PRESSURE;
+    pen.pressure = 512;
+    return point;
+}
+
+template <typename Predicate>
+void expectAfterMessages(Predicate matches, const char* failure) {
+    const auto deadline = GetTickCount64() + 1200;
+    do {
+        pump();
+        if (matches()) return;
+        Sleep(10);
+    } while (GetTickCount64() < deadline);
+    throw std::runtime_error(failure);
+}
+
+void verifyTouchPreview(axiom::Runtime& runtime, HWND canvas, int x, int y, float scale) {
+    WindowsInput touch;
+    require(touch.device != nullptr, "create an interactive Windows touch fixture");
+    constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    const int edge = static_cast<int>(std::lround(8 * scale));
+    for (int stroke = 0; stroke < 3; ++stroke) {
+        const int row = y + 45 + stroke * 45;
+        require(WindowFromPoint({x + 32, row}) == canvas && WindowFromPoint({x + 200, row}) == canvas,
+                "touch must land on this test's canvas");
+        touch.send({touchPoint(0, x + 32, row, POINTER_FLAG_DOWN | contact)});
+        expectAfterMessages([&] { return runtime.state().at("activeContacts") == 1; },
+                            "Windows touch contact arrives before movement");
+        for (const auto tip : {95, 168}) {
+            touch.send({touchPoint(0, x + tip - 12, row, POINTER_FLAG_UPDATE | contact)});
+            touch.send({touchPoint(0, x + tip, row, POINTER_FLAG_UPDATE | contact)});
+            expectAfterMessages([&] { return isBrightBlue(desktopPixel(x + tip - 5, row + edge)); },
+                                "native blue preview follows each confirmed touch stroke");
+        }
+        touch.send({touchPoint(0, x + 200, row, POINTER_FLAG_UP)});
+        expectAfterMessages([&] { return objects(runtime) == static_cast<unsigned>(stroke + 1); },
+                            "each touch stroke commits exactly once");
+        expectAfterMessages([&] { return !isBrightBlue(desktopPixel(x + 163, row + edge)); },
+                            "committed touch strokes clear the native preview");
+    }
+
+    control(runtime, {{"kind", "clearCanvas"}});
+    expectPixel(runtime, x + 90, y + 90, false);
+    const auto originalScale = runtime.state().at("camera").at("scale").get<double>();
+    const int row = y + 175;
+    require(WindowFromPoint({x + 24, row}) == canvas && WindowFromPoint({x + 191, row}) == canvas,
+            "both touches must land on this test's canvas");
+    touch.send({touchPoint(0, x + 55, row, POINTER_FLAG_DOWN | contact),
+                touchPoint(1, x + 145, row, POINTER_FLAG_DOWN | contact)});
+    expectAfterMessages([&] { return runtime.state().at("activeContacts") == 2; },
+                        "both touch contacts arrive for the pinch");
+    touch.send({touchPoint(0, x + 24, row, POINTER_FLAG_UPDATE | contact),
+                touchPoint(1, x + 191, row, POINTER_FLAG_UPDATE | contact)});
+    expectAfterMessages([&] { return runtime.state().at("camera").at("scale").get<double>() > originalScale; },
+                        "two touches are routed to zoom");
+    require(!isBrightBlue(desktopPixel(x + 31, row + edge)) &&
+            !isBrightBlue(desktopPixel(x + 182, row + edge)),
+            "a viewport gesture has no native blue ink");
+    touch.send({touchPoint(0, x + 24, row, POINTER_FLAG_UP), touchPoint(1, x + 191, row, POINTER_FLAG_UP)});
+    expectAfterMessages([&] { return runtime.state().at("activeContacts") == 0 && objects(runtime) == 0; },
+                        "a viewport gesture commits no strokes");
+}
+
+void verifyInkPresenter(HWND backdrop, int x, int y, bool bluePreview) {
+    for (const auto& options : {
+             Json{{"windowsAnnotationInkPresenter", true}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", 1}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", true},
+                  {"windowsAnnotationNativeInk", true}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenterBluePreview", true}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", true},
+                  {"windowsAnnotationInkPresenterBluePreview", 1}}}) {
+        bool rejected = false;
+        try {
+            axiom::Runtime invalid({backdrop, {}, options});
+        } catch (const axiom::Error& error) {
+            rejected = error.status == AXIOM_REJECTED && std::string(error.what()).find("INVALID_ARGUMENT") != std::string::npos;
+        }
+        require(rejected, "InkPresenter requires the overlay and exclusive Boolean opt-in");
+    }
+    Json options = {{"builtinFonts", false}, {"windowsAnnotationOverlay", true},
+                    {"windowsAnnotationInkPresenter", true}};
+    if (bluePreview) options["windowsAnnotationInkPresenterBluePreview"] = true;
+    axiom::Runtime runtime({backdrop, {}, options});
+    require(checked(runtime, {{"command", "version"}}).at("features").value("windowsAnnotationInkPresenter", 0) == 1,
+            "annotation session initializes Windows InkPresenter");
+    const auto canvas = static_cast<HWND>(runtime.window());
+    ShowWindow(backdrop, SW_SHOW);
+    SetWindowPos(canvas, HWND_TOPMOST, x, y, 260, 220, SWP_SHOWWINDOW);
+    SetForegroundWindow(canvas);
+    control(runtime, {{"kind", "preset"}, {"profileId", "fountain-pen-v1"}, {"revision", 8}});
+    const Json inkColor = bluePreview ? Json::array({0.86, 0.12, 0.09, 1.0})
+                                      : Json::array({0.02, 0.46, 1.0, 1.0});
+    control(runtime, {{"kind", "ink"}, {"color", inkColor}, {"size", 12}});
+    expectPixel(runtime, x + 90, y + 52, false);
+
+    WindowsInput touch;
+    require(touch.device != nullptr, "create Windows Ink touch input");
+    constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    const auto isBlue = [bluePreview](COLORREF pixel) {
+        return pixel != CLR_INVALID && GetBValue(pixel) > GetRValue(pixel) + 40 &&
+               GetBValue(pixel) > GetGValue(pixel) + 35 &&
+               (!bluePreview || (GetRValue(pixel) >= 6 && GetBValue(pixel) < 235));
+    };
+    const auto expectCommittedInk = [&](int row) {
+        expectCompositedPixel(runtime, x + 105, row, [bluePreview](COLORREF pixel) {
+            return pixel != backdropColor && (!bluePreview || GetRValue(pixel) > GetBValue(pixel) + 50);
+        }, "the selected brush color is visible in the committed stroke", 1000);
+    };
+    const auto injectTouch = [&](int px, int py, POINTER_FLAGS flags) {
+        const auto point = touchPoint(0, px, py, flags);
+        return InjectSyntheticPointerInput(touch.device, &point, 1) != FALSE;
+    };
+    const auto moveTouch = [&](int row) {
+        for (int tip = 48; tip <= 176; tip += 8) {
+            if (!injectTouch(x + tip, row, POINTER_FLAG_UPDATE | contact)) return false;
+            Sleep(8);
+        }
+        return true;
+    };
+    const auto waitForBlueWithoutOwner = [&](int row) {
+        const auto deadline = GetTickCount64() + 900;
+        do {
+            DwmFlush();
+            if (isBlue(desktopPixel(x + 154, row))) return true;
+            Sleep(8);
+        } while (GetTickCount64() < deadline);
+        return false;
+    };
+    for (int stroke = 0; stroke != 3; ++stroke) {
+        const int row = y + 52 + stroke * 45;
+        require(WindowFromPoint({x + 45, row}) == canvas, "ink targets the SDK canvas");
+        touch.send({touchPoint(0, x + 40, row, POINTER_FLAG_DOWN | contact)});
+        expectAfterMessages([&] { return runtime.state().at("activeContacts") == 1; },
+                            "Windows Ink reports its active stroke");
+        bool busy = false;
+        try {
+            runtime.invoke("control", {{"kind", "clearCanvas"}});
+        } catch (const axiom::Error& error) {
+            busy = error.status == AXIOM_BUSY;
+        }
+        require(busy, "clear waits until Windows Ink lifts");
+
+        // Join without dispatching owner window messages or calling frame.
+        // The injected movement must still render in the native compositor.
+        bool followed = false;
+        std::thread writer([&] { followed = moveTouch(row) && waitForBlueWithoutOwner(row); });
+        writer.join();
+        require(followed, bluePreview ? "translucent blue follows input with a red brush selected and the Axiom owner blocked"
+                                      : "Windows Ink follows input while the Axiom owner is blocked");
+        require(objects(runtime) == static_cast<unsigned>(stroke), "wet ink has no canonical object");
+        touch.send({touchPoint(0, x + 194, row, POINTER_FLAG_UP)});
+        expectAfterMessages([&] { return objects(runtime) == static_cast<unsigned>(stroke + 1); },
+                            "Windows Ink hands each completed stroke to Axiom exactly once");
+        expectCommittedInk(row);
+    }
+
+    control(runtime, {{"kind", "undo"}});
+    require(objects(runtime) == 2, "undo removes the latest Windows stroke from Axiom");
+    expectPixel(runtime, x + 105, y + 142, false);
+    control(runtime, {{"kind", "clearCanvas"}});
+    require(objects(runtime) == 0, "clear removes the committed strokes");
+    expectPixel(runtime, x + 105, y + 52, false);
+    expectPixel(runtime, x + 105, y + 97, false);
+
+    const auto first = y + 52;
+    const auto next = y + 97;
+    touch.send({touchPoint(0, x + 40, first, POINTER_FLAG_DOWN | contact)});
+    expectAfterMessages([&] { return runtime.state().at("activeContacts") == 1; }, "start the rapid pair");
+    bool firstCleared = false, firstRetained = false, nextFollowed = false;
+    std::thread rapidPair([&] {
+        if (!moveTouch(first) || !waitForBlueWithoutOwner(first) ||
+            !injectTouch(x + 194, first, POINTER_FLAG_UP)) return;
+        if (bluePreview) {
+            const auto deadline = GetTickCount64() + 900;
+            do {
+                DwmFlush();
+                firstCleared = desktopPixel(x + 154, first) == backdropColor;
+                if (firstCleared) break;
+                Sleep(8);
+            } while (GetTickCount64() < deadline);
+        } else {
+            Sleep(30);
+        }
+        if (!injectTouch(x + 40, next, POINTER_FLAG_DOWN | contact) || !moveTouch(next)) return;
+        nextFollowed = waitForBlueWithoutOwner(next);
+        firstRetained = isBlue(desktopPixel(x + 154, first));
+    });
+    rapidPair.join();
+    require(nextFollowed, "the next stroke starts and follows before Axiom processes the previous Up");
+    if (bluePreview) {
+        require(firstCleared && !firstRetained, "Windows removes the released blue stroke while Axiom is blocked");
+    } else {
+        require(firstRetained, "the finished Windows stroke stays visible before canonical presentation");
+    }
+    require(objects(runtime) == 0, "both Windows strokes render without an Axiom commit");
+    touch.send({touchPoint(0, x + 194, next, POINTER_FLAG_UP)});
+    expectAfterMessages([&] { return objects(runtime) == 2; }, "a rapid pair commits in order without loss");
+    control(runtime, {{"kind", "undo"}});
+    expectPixel(runtime, x + 105, next, false);
+    expectCommittedInk(first);
+
+    control(runtime, {{"kind", "preset"}, {"profileId", "round-handdrawn"}, {"revision", 6}});
+    control(runtime, {{"kind", "ink"}, {"color", inkColor}, {"size", 12}});
+    WindowsInput pen(PT_PEN, 1);
+    require(pen.device != nullptr, "create synthetic Windows pen");
+    const int penRow = y + 173;
+    pen.send({penPoint(x + 40, penRow, POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE)});
+    pen.send({penPoint(x + 40, penRow, POINTER_FLAG_DOWN | contact)});
+    expectAfterMessages([&] { return runtime.state().at("activeContacts") == 1; }, "Windows Ink receives pen down");
+    bool penFollowed = false;
+    std::thread penWriter([&] {
+        for (int tip = 48; tip <= 176; tip += 8) {
+            const auto point = penPoint(x + tip, penRow, POINTER_FLAG_UPDATE | contact);
+            if (!InjectSyntheticPointerInput(pen.device, &point, 1)) return;
+            Sleep(8);
+        }
+        penFollowed = waitForBlueWithoutOwner(penRow);
+    });
+    penWriter.join();
+    require(penFollowed && objects(runtime) == 1, "pen preview also runs independently of Axiom");
+    pen.send({penPoint(x + 194, penRow, POINTER_FLAG_UP | POINTER_FLAG_INRANGE)});
+    pen.send({penPoint(x + 194, penRow, POINTER_FLAG_UPDATE)});
+    expectAfterMessages([&] { return objects(runtime) == 2; }, "commit the pen stroke after a brush change");
+    expectCommittedInk(penRow);
+    require(runtime.close(), "close an InkPresenter overlay");
+    std::cout << (bluePreview ? "Translucent blue followed the pen and cleared on release while Axiom was blocked. "
+                             : "Windows Ink followed with the Axiom owner blocked. ")
+              << "Consecutive strokes, canonical color, undo, and clear passed.\n";
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         const auto monitor = MonitorFromPoint({}, MONITOR_DEFAULTTOPRIMARY);
@@ -142,6 +412,11 @@ int main() {
         Window backdrop{CreateWindowExW(WS_EX_TOOLWINDOW, fixtureClass.lpszClassName, L"", WS_POPUP,
                                         x, y, 260, 220, nullptr, nullptr, fixtureClass.hInstance, nullptr)};
         require(backdrop.handle != nullptr, "create controlled backdrop");
+        const std::string_view mode = argc == 2 ? argv[1] : "";
+        if (mode == "--ink-presenter" || mode == "--blue-ink-preview") {
+            verifyInkPresenter(backdrop.handle, x, y, mode == "--blue-ink-preview");
+            return 0;
+        }
         bool invalidType = false;
         try {
             axiom::Runtime invalid({backdrop.handle, {}, {{"builtinFonts", false}, {"windowsAnnotationOverlay", 1}}});
@@ -172,7 +447,9 @@ int main() {
         require(GetWindow(canvas, GW_OWNER) == backdrop.handle, "SDK uses the supplied owner");
         require((GetWindowLongPtrW(canvas, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0, "canvas uses composition transparency");
 
-        ShowWindow(backdrop.handle, SW_SHOWNA);
+        require(SetWindowPos(backdrop.handle, HWND_TOPMOST, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE),
+                "show controlled backdrop");
         UpdateWindow(backdrop.handle);
         pump();
         const auto empty = desktopPixel(x + 210, y + 170);
@@ -233,14 +510,18 @@ int main() {
         SendMessageW(canvas, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(25, 80));
         SendMessageW(canvas, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(80, 80));
         SendMessageW(canvas, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(140, 80));
-        if (checked(runtime, {{"command", "version"}}).at("features").at("windowsAnnotationNativeInk") == 1)
-            expectBlueBeforeAxiomFrame(x + 65, y + 80);
+        const int trailEdgeY = y + 80 + static_cast<int>(std::lround(9 * scale));
+        if (nativeInk == 1)
+            expectBlueBeforeAxiomFrame(x + 65, trailEdgeY, x + 115);
         require(objects(runtime) == 0, "drawing previews do not create document objects");
         SendMessageW(canvas, WM_LBUTTONUP, 0, MAKELPARAM(155, 80));
         require(objects(runtime) == 1, "Windows input commits exactly one stroke");
         expectCompositedPixel(runtime, x + 65, y + 80, [](COLORREF pixel) {
             return GetRValue(pixel) > GetGValue(pixel) + 20 && GetRValue(pixel) > GetBValue(pixel) + 20;
         }, "only red ink remains after the commit", 1500);
+        if (nativeInk == 1)
+            expectCompositedPixel(runtime, x + 65, trailEdgeY, [](COLORREF pixel) { return !isBrightBlue(pixel); },
+                "the enlarged trail clears when the committed stroke takes over", 1500);
         control(runtime, {{"kind", "clearCanvas"}});
         expectPixel(runtime, x + 65, y + 80, false);
 
@@ -249,6 +530,8 @@ int main() {
         SendMessageW(canvas, WM_CANCELMODE, 0, 0);
         require(objects(runtime) == 0, "cancelling native input leaves the document unchanged");
         expectPixel(runtime, x + 70, y + 118, false);
+
+        if (nativeInk == 1) verifyTouchPreview(runtime, canvas, x, y, scale);
 
         ShowWindow(canvas, SW_HIDE);
         for (const auto size : {SIZE{1280, 720}, SIZE{1920, 1080}, SIZE{2560, 1440}, SIZE{3840, 2160}}) {

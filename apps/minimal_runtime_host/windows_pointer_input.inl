@@ -6,8 +6,11 @@ bool isPromotedPointerMouse() noexcept {
 
 std::uint64_t nativeTimestamp(DWORD time) noexcept {
   const auto now = GetTickCount64();
-  const auto age = static_cast<DWORD>(static_cast<DWORD>(now) - time);
-  return (std::max)(std::uint64_t{1}, now >= age ? (now - age) * 1'000'000U : 1U);
+  // Extend the 32-bit stamp around the current uptime. Pointer events can be
+  // slightly ahead of the coarser GetTickCount64 clock.
+  const auto offset = static_cast<LONG>(time - static_cast<DWORD>(now));
+  const auto tick = static_cast<std::int64_t>(now) + offset;
+  return tick > 0 ? static_cast<std::uint64_t>(tick) * 1'000'000U : 1U;
 }
 
 void logInput(State& state, const char* event, bool accepted,
@@ -184,6 +187,7 @@ bool sendNativePointer(State& state, UINT message, UINT32 id) {
     if (sameNativeObservation(infoAt(i), existing->second.last)) { end = i; break; }
   }
   PlatformPointerBatch batch;
+  auto timestampNs = down ? std::uint64_t{0} : existing->second.timestampNs;
   for (std::size_t n = end; n > 0U; --n) {
     const auto i = n - 1U;
     const auto& info = infoAt(i);
@@ -198,7 +202,9 @@ bool sendNativePointer(State& state, UINT message, UINT32 id) {
     PlatformPointerSample sample{};
     sample.source = source; sample.pointer = id;
     sample.sequence = ++state.sequence;
-    sample.timestampNs = nativeTimestamp(info.dwTime);
+    // QPC orders the observations even when their millisecond stamps regress.
+    timestampNs = (std::max)(timestampNs, nativeTimestamp(info.dwTime));
+    sample.timestampNs = timestampNs;
     state.timestamp = (std::max)(state.timestamp, sample.timestampNs);
     sample.x = static_cast<float>(client.x) * surface.logicalWidth / surface.width;
     sample.y = static_cast<float>(client.y) * surface.logicalHeight / surface.height;
@@ -234,13 +240,17 @@ bool sendNativePointer(State& state, UINT message, UINT32 id) {
   if (batch.samples.empty()) return true;
   if (down && GetFocus() != state.window) SetFocus(state.window);
   const auto oldKey = down ? PointerKey{} : existing->second.key;
-  if (!down && state.platformAdapter) state.platformAdapter->updateDelegatedInk(oldKey, batch);
+  // Touch must pass Runtime's gesture arbitration before starting native ink.
+  // Up still captures the pre-commit generation for the presentation handoff.
+  const bool previewAfterAdmission = current.pointerType == PT_TOUCH && message != WM_POINTERUP;
+  if (!down && !previewAfterAdmission && state.platformAdapter)
+    state.platformAdapter->updateDelegatedInk(oldKey, batch);
   auto key = down ? state.host->publicComposition().beginContact(batch)
                   : std::optional<PointerKey>(oldKey);
   const bool accepted = down ? key.has_value()
                              : state.host->publicComposition().submitContact(oldKey, batch);
   if (accepted && state.platformAdapter && key) {
-    if (down) state.platformAdapter->updateDelegatedInk(*key, batch);
+    if (down || previewAfterAdmission) state.platformAdapter->updateDelegatedInk(*key, batch);
     else if (message == WM_POINTERUP) state.platformAdapter->finishDelegatedInk(*key, false);
   }
   state.nativeWatermarks[identity] = current;
@@ -251,7 +261,7 @@ bool sendNativePointer(State& state, UINT message, UINT32 id) {
   } else if (message == WM_POINTERUP) {
     state.nativeContacts.erase(id);
   } else if (key) {
-    state.nativeContacts[id] = {*key, current};
+    state.nativeContacts[id] = {*key, current, timestampNs};
   }
   InvalidateRect(state.window, nullptr, FALSE);
   return true;

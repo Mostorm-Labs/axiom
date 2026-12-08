@@ -10,4 +10,7 @@ axiom_deploy(axiom_annotation_test)
 
 enable_testing()
 add_test(NAME AxiomAnnotationOverlay COMMAND axiom_annotation_test)
-set_tests_properties(AxiomAnnotationOverlay PROPERTIES TIMEOUT 45)
+add_test(NAME AxiomAnnotationInkPresenter COMMAND axiom_annotation_test --ink-presenter)
+add_test(NAME AxiomAnnotationBlueInkPreview COMMAND axiom_annotation_test --blue-ink-preview)
+set_tests_properties(AxiomAnnotationOverlay AxiomAnnotationInkPresenter AxiomAnnotationBlueInkPreview
+  PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)

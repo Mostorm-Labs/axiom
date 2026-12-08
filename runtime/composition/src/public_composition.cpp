@@ -67,6 +67,25 @@ class RuntimeComposition::Impl final {
 RuntimeCompositionCore& RuntimePlatformAccess::core(RuntimeComposition& owner) noexcept {
   return owner.impl_->core;
 }
+bool RuntimePlatformAccess::submitCompletedInk(RuntimeComposition& owner,
+                                               const input::PlatformPointerBatch& batch) noexcept {
+  if (std::this_thread::get_id() != owner.impl_->ownerThread || batch.samples.size() < 2 ||
+      batch.sourceLost || batch.terminalCancel) return false;
+  const auto& first = batch.samples.front();
+  if (owner.impl_->core.platformKey(first.source, first.pointer)) return false;
+  for (std::size_t i = 0; i < batch.samples.size(); ++i) {
+    const auto& sample = batch.samples[i];
+    const auto phase = i == 0 ? input::PointerPhase::kDown :
+        i + 1 == batch.samples.size() ? input::PointerPhase::kUp : input::PointerPhase::kMove;
+    if (sample.source != first.source || sample.pointer != first.pointer || sample.phase != phase ||
+        sample.provenance == input::SampleProvenance::kPredicted ||
+        (sample.capabilities.tool != input::PointerTool::kUnknown &&
+         sample.capabilities.tool != input::PointerTool::kPen)) return false;
+  }
+  const bool accepted = owner.impl_->core.submit(batch, /*platformPresentedInk=*/true);
+  if (accepted) owner.impl_->interactionStarted = true;
+  return accepted;
+}
 bool RuntimePlatformAccess::setPreparedEncodedPublication(RuntimeComposition& owner,PreparedEncodedPublication callback)noexcept{if(std::this_thread::get_id()!=owner.impl_->ownerThread||owner.impl_->sink.active)return false;owner.impl_->sink.prepareEncoded=callback;return true;}
 void RuntimePlatformAccess::suspendCpuPendingExecutor(RuntimeComposition& o)noexcept{o.impl_->core.suspendCpuPendingExecutor();}
 void RuntimePlatformAccess::failCpuPendingExecutor(RuntimeComposition& o)noexcept{o.impl_->core.failCpuPendingExecutor();}

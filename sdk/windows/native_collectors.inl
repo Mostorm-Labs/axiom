@@ -1,6 +1,7 @@
 struct NativeContact final {
     canvas::input::PointerKey key{};
     POINTER_INFO last{};
+    std::uint64_t timestampNs = 0;
 };
 
 struct TextFact {
@@ -18,6 +19,12 @@ struct State final {
     HWND window = nullptr;
     std::optional<float> annotationScale;
     bool annotationResizePending = false;
+    bool blueInkPreview = false;
+    bool inkChanging = false, inkFault = false;
+    canvas::input::InputSourceId inkSource = 0;
+    std::uint64_t inkSequence = 0, inkTimestamp = 0;
+    std::unique_ptr<AnnotationInkPresenter> inkPresenter;
+    std::vector<InkHandoff> inkHandoffs;
     std::deque<TextFact> textFacts;
     std::optional<TextFact> pendingNativeTerminal;
     bool continuationPending = false, ownTerminalAccepted = false;

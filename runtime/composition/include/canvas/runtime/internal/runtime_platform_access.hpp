@@ -6,6 +6,7 @@
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
 
+namespace canvas::input { struct PlatformPointerBatch; }
 namespace canvas::semantic { struct Operation; }
 namespace canvas::runtime {
 class RuntimeComposition;
@@ -19,6 +20,9 @@ struct DiagnosticCacheLimits final {
 class RuntimePlatformAccess final {
  public:
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
+  // A complete stroke whose platform presentation is already owned by the host.
+  [[nodiscard]] static bool submitCompletedInk(RuntimeComposition&,
+                                               const input::PlatformPointerBatch&) noexcept;
   [[nodiscard]] static bool configureDiagnosticCache(
       RuntimeComposition&, DiagnosticCacheProfile) noexcept;
   [[nodiscard]] static DiagnosticCacheLimits readDiagnosticCacheLimits(

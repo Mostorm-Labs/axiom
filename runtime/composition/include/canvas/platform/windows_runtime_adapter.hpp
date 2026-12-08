@@ -27,7 +27,8 @@ class WindowsRuntimeAdapter final : public runtime::PlatformDiagnostics {
   WindowsRuntimeAdapter(const WindowsRuntimeAdapter&) = delete;
   WindowsRuntimeAdapter& operator=(const WindowsRuntimeAdapter&) = delete;
   [[nodiscard]] bool bind(std::uint32_t width, std::uint32_t height, float scale,
-                          bool transparentCanvas = false, bool delegatedInk = false) noexcept;
+                          bool transparentCanvas = false, bool delegatedInk = false,
+                          bool canonicalTopmost = true) noexcept;
   [[nodiscard]] bool delegatedInkAvailable() const noexcept;
   void updateDelegatedInk(const input::PointerKey&, const input::PlatformPointerBatch&) noexcept;
   void finishDelegatedInk(const input::PointerKey&, bool cancelled) noexcept;

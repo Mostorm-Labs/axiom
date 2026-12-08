@@ -47,6 +47,8 @@ namespace g5 = canvas::foundation::internal::g5;
 #else
 #define AXIOM_ERASE_REJECT(stage) ((void)0)
 #endif
+#include <utility>
+
 namespace canvas::interaction {
 namespace {
 class PublicationReservation final {
@@ -1008,13 +1010,23 @@ bool CanvasEditingRuntime::accept(const input::PointerSampleBatch& batch,
 }
 
 bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch& batch,
-                                            std::uint64_t observationTimeNs) {
+                                               std::uint64_t observationTimeNs,
+                                               bool platformPresentedInk) {
   G5_SCOPE(g5Scope,g5::Tag::input,g5::Purpose::none);
 
   if (closed_ || surfaceTransitionActive_ || !surface_.available || std::this_thread::get_id() != ownerThread_ ||
       publicationCallbackActive_) return false;
   (void)observationTimeNs;
   if (batch.samples.empty()) return false;
+  if (platformPresentedInk && (dispatchMode() != DispatchMode::kBrush ||
+      (inkBrushConfig_ && inkBrushConfig_->family == foundation::InkFamily::kLaser))) return false;
+  // A platform-owned stroke enters as one complete batch on the owner thread.
+  // Run the same BrushSession and Operation path without a second live layer.
+  struct PreviewScope {
+    bool& current;
+    bool previous;
+    ~PreviewScope() { current = previous; }
+  } previewScope{platformPresentedInk_, std::exchange(platformPresentedInk_, platformPresentedInk)};
   if(pendingHistoryBarrier()&&!panTool_&&!batch.samples.empty()&&batch.samples.front().phase==input::PointerPhase::kDown)return false;
   exactDemand_.reset();
   const auto source = batch.samples.front().source;
@@ -1804,11 +1816,12 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
   brushResolvedStateDigest_ = hashValue(brushResolvedStateDigest_, state.seed);
   auto session = std::make_unique<ink::BrushSession>(pointerId, std::move(state));
   if (!session->begin()) return false;
-  if(displayOwner_&&!reserveDisplay(pointerId,DisplayKind::kBrush))return false;
+  if (!platformPresentedInk_ && displayOwner_ && !reserveDisplay(pointerId, DisplayKind::kBrush)) return false;
   brushSessions_.emplace(pointerId, std::move(session));
   brushSessionPackages_[pointerId] = capturedPackage;
   brushSessionSeeds_[pointerId] = seed;
   brushPreviews_.erase(pointerId);
+  if (platformPresentedInk_) return true;
   // Other transient tools may override the preview paint. A subsequent
   // brush session must start with the normal transient tint; otherwise the
   // preview surface is submitted but visually indistinguishable from the
@@ -3855,6 +3868,7 @@ bool CanvasEditingRuntime::appendBrushSamples(
   ink::BrushPreviewDelta delta;
   const auto error = it->second->append(confirmed, predicted, delta);
   if (error != ink::BrushSessionError::kNone) { AXIOM_ANDROID_DIAG("BrushSession append error=%d confirmed=%zu predicted=%zu", static_cast<int>(error), confirmed.size(), predicted.size()); return false; }
+  if (platformPresentedInk_) return true;
   if (arcPreviewSink_ != nullptr) {
     const ink::PreviewIdentity identity{1U, pointerId, 1U};
     const auto disposition = arcPreviewSink_->update(identity, delta);
@@ -4095,10 +4109,13 @@ bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept 
   if(!historyEntry){(void)cancelBrushSession(pointerId);return false;}
   // Reserve map node and buckets before apply; insertion after commit cannot
   // allocate. No placeholder pending handoff is exposed during preparation.
-  decltype(pendingCanonicalIdentities_) stagedHandoff;
-  stagedHandoff.emplace(pointerId,ink::CanonicalHandoffIdentity{});
-  auto handoffNode=stagedHandoff.extract(pointerId);
-  pendingCanonicalIdentities_.reserve(pendingCanonicalIdentities_.size()+1);
+  decltype(pendingCanonicalIdentities_)::node_type handoffNode;
+  if (!platformPresentedInk_) {
+    decltype(pendingCanonicalIdentities_) stagedHandoff;
+    stagedHandoff.emplace(pointerId, ink::CanonicalHandoffIdentity{});
+    handoffNode = stagedHandoff.extract(pointerId);
+    pendingCanonicalIdentities_.reserve(pendingCanonicalIdentities_.size() + 1);
+  }
   G5_SCOPE(g5Publication,g5::Tag::publication_prepare,g5::Purpose::none);
   PublicationReservation publication(localOperationSink_, operation, verifiedBytes);
   G5_SCOPE_END(g5Publication);
@@ -4128,7 +4145,7 @@ bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept 
   }
   navigationRequested_=false;navigationActive_=false;
   canonicalPresentationDirty_ = true;
-  if (applied.commit_record.has_value()) {
+  if (!platformPresentedInk_ && applied.commit_record.has_value()) {
     const ink::CanonicalHandoffIdentity identity{
         1U, pointerId, 1U, applied.commit_record->operation_id,
         applied.commit_record->commit_stamp,
@@ -4169,6 +4186,7 @@ bool CanvasEditingRuntime::cancelBrushSession(std::uint64_t pointerId) noexcept 
   brushSessionPackages_.erase(pointerId);
   brushSessionSeeds_.erase(pointerId);
   brushPreviews_.erase(pointerId);
+  if (platformPresentedInk_) return true;
   bool cleaned = true;
   if (arcPreviewSink_ != nullptr)
     cleaned = arcPreviewSink_->cancel(ink::PreviewIdentity{1U, pointerId, 1U}) !=

@@ -10,6 +10,8 @@ class NativePlatform : public SessionPlatform {
     virtual bool finishText(bool keepEditing) = 0;
     virtual void inCallback(bool) = 0;
     virtual void pauseInputForClose() = 0;
+    virtual bool beginInkChange() = 0;
+    virtual void endInkChange() noexcept = 0;
 };
 std::unique_ptr<NativePlatform> makeNativePlatform(HWND, const std::filesystem::path&);
 } // namespace canvas::sdk

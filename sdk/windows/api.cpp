@@ -109,6 +109,15 @@ struct Guard {
         c.busy = false;
     }
 };
+struct InkChange {
+    canvas::sdk::NativePlatform* platform = nullptr;
+    ~InkChange() { if (platform) platform->endInkChange(); }
+    bool begin(canvas::sdk::NativePlatform& target) {
+        if (!target.beginInkChange()) return false;
+        platform = &target;
+        return true;
+    }
+};
 std::filesystem::path assetRoot(const wchar_t* root) {
     if (root) {
         auto p = std::filesystem::path(root);
@@ -286,9 +295,6 @@ int axiom_call(axiom_runtime id,
             return AXIOM_INVALID_ARGUMENT;
         if (!c.contacts.empty() && (cmd == "resize" || cmd == "lose"))
             return AXIOM_BUSY;
-        if (cmd == "control" && c.platform().annotationOverlay() && j.value("kind", std::string{}) == "clearCanvas" &&
-            (!c.contacts.empty() || c.platform().activeContacts()))
-            return AXIOM_BUSY;
         const bool format = cmd == "text" && j.value("action", std::string{}) == "intent" &&
                             j.contains("intent") &&
                             j["intent"].value("kind", 0) ==
@@ -301,6 +307,11 @@ int axiom_call(axiom_runtime id,
             cmd == "state" || cmd == "frame" || cmd == "selection" || cmd == "hover" ||
             cmd == "readSection" || cmd == "readBoardOverview" || cmd == "presets" || action == "list" || action == "bytes" ||
             action == "read" || action == "readCrop" || action == "token" || action == "receipt";
+        InkChange ink;
+        if ((!editing || format) && !ink.begin(c.platform())) return AXIOM_BUSY;
+        if (cmd == "control" && c.platform().annotationOverlay() && j.value("kind", std::string{}) == "clearCanvas" &&
+            (!c.contacts.empty() || c.platform().activeContacts()))
+            return AXIOM_BUSY;
         if ((!editing || format) && !c.platform().finishText(format))
             return AXIOM_BUSY;
         auto reply = c.session->call(std::string_view(data, size), {bytes, count});
@@ -339,7 +350,9 @@ int axiom_window(axiom_runtime id, void** out) {
 }
 int axiom_close(axiom_runtime id) {
     return checked(id, [&](Context& c) -> int {
-        if (!c.contacts.empty() || c.platform().activeContacts() || !c.platform().finishText(false))
+        InkChange ink;
+        if (!c.contacts.empty() || !ink.begin(c.platform()) || c.platform().activeContacts() ||
+            !c.platform().finishText(false))
             return AXIOM_BUSY;
         const auto result = Json::parse(c.session->call("{\"command\":\"close\"}"));
         if (!result.value("ok", false)) {

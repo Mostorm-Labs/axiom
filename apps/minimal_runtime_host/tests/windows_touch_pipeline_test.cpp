@@ -12,6 +12,8 @@ std::vector<POINTER_TOUCH_INFO> touchHistory;
 std::vector<POINTER_PEN_INFO> penHistory;
 bool forceNoHistory = false;
 LPARAM extraInfo = 0;
+ULONGLONG fixtureTickMs = 0;
+ULONGLONG fixtureTickCount64() { return fixtureTickMs ? fixtureTickMs : GetTickCount64(); }
 [[maybe_unused]] BOOL fixturePointerInfo(UINT32 id, POINTER_INFO* out) {
   if (id != nativePointer.pointerId) return FALSE;
   *out = nativePointer;
@@ -49,9 +51,11 @@ LPARAM extraInfo = 0;
 #define GetPointerTouchInfo fixtureTouchInfo
 #define GetPointerPenInfo fixturePenInfo
 #define GetMessageExtraInfo fixtureExtraInfo
+#define GetTickCount64 fixtureTickCount64
 #define WinMain AxiomMinimalWindowEntryForTouchTest
 #include "../windows_main.cpp"
 #undef WinMain
+#undef GetTickCount64
 #undef GetMessageExtraInfo
 #undef GetPointerPenInfoHistory
 #undef GetPointerTouchInfo
@@ -285,6 +289,43 @@ int main() {
   SendMessageW(window, WM_POINTERCAPTURECHANGED, 19U, 0);
   assert(!runtime.platformKey(penKey.source, 19U));
   checkpoint("pen-pressure/tool-capability");
+
+  // Windows can report a newer pointer timestamp than the coarse system tick.
+  // QPC still orders these observations, even when their millisecond stamps wobble.
+  struct BrushClockCase { const char* profile; std::uint32_t revision; ULONGLONG start; };
+  const BrushClockCase clockCases[] = {
+      {"round-handdrawn", 6U, 6000U},
+      {"highlighter-compact-v1", 1U, (1ULL << 32) - 1U}};
+  nativePointer.pointerId = 20U;
+  pen.penFlags = PEN_FLAG_NONE;
+  const auto penAt = [&](ULONGLONG clock, ULONGLONG stamp, LONG x, UINT message, POINTER_FLAGS flags) {
+    fixtureTickMs = clock;
+    nativePointer.dwTime = static_cast<DWORD>(stamp);
+    ++nativePointer.PerformanceCount;
+    nativePointer.ptPixelLocation = {origin.x + x, origin.y + 180};
+    nativePointer.pointerFlags = flags;
+    pen.pointerInfo = nativePointer;
+    penHistory = {pen};
+    SendMessageW(window, message, nativePointer.pointerId, 0);
+  };
+  for (const auto& preset : clockCases) {
+    assert(runtime.selectBrushProfile(preset.profile, preset.revision));
+    const auto before = runtime.submittedOperationCount();
+    const auto first = runtime.baselineTrace().size();
+    penAt(preset.start, preset.start, 100, WM_POINTERDOWN, POINTER_FLAG_DOWN | POINTER_FLAG_INCONTACT);
+    penAt(preset.start + 15U, preset.start + 16U, 140, WM_POINTERUPDATE, POINTER_FLAG_UPDATE | POINTER_FLAG_INCONTACT);
+    penAt(preset.start + 20U, preset.start + 15U, 160, WM_POINTERUPDATE, POINTER_FLAG_UPDATE | POINTER_FLAG_INCONTACT);
+    penAt(preset.start + 32U, preset.start + 32U, 185, WM_POINTERUP, POINTER_FLAG_UP);
+    assert(runtime.submittedOperationCount() == before + 1U);
+    const auto& trace = runtime.baselineTrace();
+    assert(trace.size() == first + 4U);
+    assert(trace[first + 1U].timestampNs == (preset.start + 16U) * 1'000'000U);
+    assert(trace[first + 2U].timestampNs == trace[first + 1U].timestampNs);
+    assert(trace[first + 3U].phase == canvas::input::PointerPhase::kUp);
+  }
+  fixtureTickMs = 0;
+  checkpoint("pen-clock-offset/wrap/brush-switch");
+
   assert(std::fseek(state.inputLog.get(), 0, SEEK_SET) == 0);
   std::string diagnostics;
   char buffer[4096];

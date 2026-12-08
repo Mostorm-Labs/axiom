@@ -39,6 +39,7 @@ constexpr UINT kOverlaySyncMessage = WM_APP + 1U;
 struct NativeContact final {
   canvas::input::PointerKey key{};
   POINTER_INFO last{};
+  std::uint64_t timestampNs = 0;
 };
 
 struct TextFact { int kind=0; canvas::runtime::TextInputKind input=canvas::runtime::TextInputKind::kSelection; canvas::runtime::TextIntentKind intent=canvas::runtime::TextIntentKind::kFinish; std::u16string text; std::optional<std::uint32_t> cursor; std::optional<canvas::runtime::TextSessionToken> token; std::optional<canvas::runtime::TextRange> range; float x=0,y=0; bool afterTerminal=false; };

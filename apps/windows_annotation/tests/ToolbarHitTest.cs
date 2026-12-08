@@ -65,17 +65,12 @@ internal static class ToolbarHitTest
         Require(brushButtons.Select(AutomationProperties.GetName).SequenceEqual(new[] { "钢笔", "马克笔", "激光笔", "圆头笔" }),
             "The round pen follows the laser in the toolbar.");
         var undo = (Button)toolbar.FindName("UndoButton");
+        var clear = (Button)toolbar.FindName("ClearButton");
         foreach (var button in buttons)
             RequireToolbarHit(toolbarHwnd, button);
 
-        Require(ScreenToClient(canvas, ref inkPoint), "Convert the test stroke to canvas coordinates.");
-        SendMouse(canvas, 0x0201, 1, inkPoint.X, inkPoint.Y);
-        await Task.Delay(30);
-        SendMouse(canvas, 0x0200, 1, inkPoint.X + 30, inkPoint.Y);
-        await Task.Delay(30);
-        SendMouse(canvas, 0x0202, 0, inkPoint.X + 60, inkPoint.Y);
-        for (var attempt = 0; attempt < 10 && !undo.IsEnabled; ++attempt)
-            await Task.Delay(100);
+        await DrawMouse(canvas, inkPoint);
+        await WaitUntil(() => clear.IsEnabled, "The canvas committed the fountain-pen stroke.");
         Require(undo.IsEnabled, "The canvas committed the test stroke.");
 
         foreach (var button in buttons.Skip(1).Take(5))
@@ -84,7 +79,23 @@ internal static class ToolbarHitTest
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Require(button.ReadLocalValue(Control.BackgroundProperty) != DependencyProperty.UnsetValue,
                 "Switch tool after drawing: " + AutomationProperties.GetName(button));
+            if (ReferenceEquals(button, brushButtons[1]) || ReferenceEquals(button, brushButtons[3]))
+            {
+                clear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Require(!clear.IsEnabled, "Clear before testing the newly selected brush.");
+                await DrawMouse(canvas, inkPoint);
+                await WaitUntil(() => clear.IsEnabled, "Commit a stroke with " + AutomationProperties.GetName(button));
+            }
         }
+        await DrawMouse(canvas, inkPoint);
+        await WaitUntil(() => !clear.IsEnabled, "The object eraser receives mouse input after Windows Ink.");
+    }
+
+    private static async Task WaitUntil(Func<bool> ready, string message)
+    {
+        for (var attempt = 0; attempt < 15 && !ready(); ++attempt)
+            await Task.Delay(100);
+        Require(ready(), message);
     }
 
     private static void RequireToolbarHit(IntPtr toolbar, Button button)
@@ -99,9 +110,22 @@ internal static class ToolbarHitTest
         return new NativePoint { X = (int)screen.X, Y = (int)screen.Y };
     }
 
-    private static void SendMouse(IntPtr window, uint message, int buttons, int x, int y)
+    private static async Task DrawMouse(IntPtr canvas, NativePoint start)
     {
-        SendMessage(window, message, new IntPtr(buttons), new IntPtr((y << 16) | (x & 0xffff)));
+        // Use system input so Windows Ink sees the same input route as a real
+        // mouse. Sending WM_LBUTTON messages would bypass the InkPresenter.
+        Require(WindowFromPoint(start) == canvas && SetCursorPos(start.X, start.Y), "Move the mouse to the canvas.");
+        await Task.Delay(25);
+        mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+        try
+        {
+            for (var offset = 5; offset <= 60; offset += 5)
+            {
+                await Task.Delay(12);
+                Require(SetCursorPos(start.X + offset, start.Y), "Move the mouse along the canvas.");
+            }
+        }
+        finally { mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); }
     }
 
     private static void Require(bool condition, string message)
@@ -118,6 +142,6 @@ internal static class ToolbarHitTest
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr window, ref NativePoint point);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extraInfo);
 }

@@ -24,7 +24,8 @@ class WindowsD3D12SurfaceProvider final
 #if defined(_WIN32)
   explicit WindowsD3D12SurfaceProvider(HWND owner,
                                        bool attachToOwner = false,
-                                       bool delegatedInk = false) noexcept;
+                                       bool delegatedInk = false,
+                                       bool topmostTarget = true) noexcept;
   [[nodiscard]] bool delegatedInkAvailable() const noexcept;
   [[nodiscard]] bool beginDelegatedInk() noexcept;
   [[nodiscard]] std::optional<UINT> addDelegatedInkPoints(std::span<const DCompositionInkTrailPoint>) noexcept;
@@ -72,6 +73,7 @@ class WindowsD3D12SurfaceProvider final
   bool delegatedInkRequested_ = false;
 #endif
   bool attachToOwner_ = false;
+  bool topmostTarget_ = true;
   std::uint32_t width_ = 0;
   std::uint32_t height_ = 0;
   std::atomic<std::uint64_t> generation_{0};

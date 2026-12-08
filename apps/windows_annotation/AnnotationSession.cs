@@ -25,7 +25,8 @@ namespace AxiomAnnotation
             var open = Encoding.UTF8.GetBytes(json.Serialize(new
             {
                 windowsAnnotationOverlay = true,
-                windowsAnnotationNativeInk = true,
+                windowsAnnotationInkPresenter = true,
+                windowsAnnotationInkPresenterBluePreview = true,
                 builtinFonts = false
             }) + "\0");
             var pinned = GCHandle.Alloc(open, GCHandleType.Pinned);

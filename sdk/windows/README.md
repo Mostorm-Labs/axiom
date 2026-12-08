@@ -88,13 +88,36 @@ active contact must finish before retrying. The option and command use ABI v1.
 See [Axiom Windows screen annotation](../../apps/windows_annotation/README.md) for
 the C# WPF consumer and its external SDK test.
 
+Add `"windowsAnnotationInkPresenter":true` to use Windows Ink for live round
+and marker brushes. This Boolean requires `windowsAnnotationOverlay:true` and
+is mutually exclusive with `windowsAnnotationNativeInk:true`. With the option
+enabled, `version.features.windowsAnnotationInkPresenter` is `1` when the host
+initializes and `0` when the session uses the Axiom fallback. Laser, eraser and
+other tools use Axiom input. InkPresenter reserves touch for drawing while it
+owns the brush preview.
+
+The native host copies a completed stroke to the SDK owner thread on release.
+The Runtime applies it through the ordinary brush and History path, and the
+native visual retires when the committed generation is presented. While an
+InkPresenter stroke is active, editing controls and controlled close can return
+`AXIOM_BUSY`. ABI v1 handle, buffer, HWND and thread rules still apply.
+
+For latency observation, add `"windowsAnnotationInkPresenterBluePreview":true`.
+This Boolean requires `windowsAnnotationInkPresenter:true` when enabled.
+Windows Ink draws the live contact in translucent blue and clears it on release
+on the native Ink thread. Axiom renders the committed stroke in the selected
+brush and color.
+
 Add `"windowsAnnotationNativeInk":true` to the same startup object to enable
 the annotation comparison layer. The option takes a Boolean and requires
 `windowsAnnotationOverlay:true` when enabled. For an opted-in session,
 `version.features.windowsAnnotationNativeInk` reports `1` after DirectComposition
 creates the delegated trail for the canvas and `0` when it is unavailable.
-The Windows message collector feeds the blue 50% opacity trail with confirmed
-points from pen and mouse input before Axiom builds its next preview frame.
+The Windows message collector feeds the wider, translucent blue trail with
+confirmed points from pen and mouse input, plus touch contacts that Runtime
+has classified as ink, before Axiom builds its next preview frame. The
+compositor keeps the recent points visible until the committed stroke takes
+over or the input is cancelled.
 Axiom owns brush geometry, hit testing, history and document changes.
 
 Controls cover tools/two erasers, presets/ink, selection/appearance/order, camera,

@@ -1,22 +1,24 @@
 # Axiom Windows screen annotation
 
-The x64 app uses C# and WPF (.NET Framework 4.8.1) for a floating toolbar and the public Axiom Windows SDK for the live, transparent input canvas. It opens on the monitor under the cursor. The desktop stays visible, and the canvas receives pen and mouse input while annotation is active. The close button or Esc ends annotation. The session is temporary.
+The x64 app uses C# and WPF (.NET Framework 4.8.1) for a floating toolbar and the public Axiom Windows SDK for the live, transparent input canvas. It opens on the monitor under the cursor. The desktop stays visible, and the canvas receives pen, touch and mouse input while annotation is active. The close button or Esc ends annotation. The session is temporary.
 
 The toolbar contains color, fountain pen, marker, laser, round pen, object eraser, undo, redo, clear, export and exit, in that order. New sessions start with a red fountain pen. The laser fades and creates no undo entry. Clear removes all ink in one undoable action. Export saves a PNG of the active monitor with ink and hides the toolbar for the capture. Windows resolves the destination through the current user's Pictures folder, including folder redirection.
 
 The toolbar follows the selected monitor's Windows scale and fits its current work area. The canvas tracks the monitor's physical bounds. If that monitor is disconnected, the app moves to the nearest remaining monitor. Committed strokes keep their pixel positions relative to the canvas origin. A smaller display clips strokes outside its bounds. PNG export reads the current physical bounds before capturing.
 
-## Compare live stroke layers
+## Windows Ink preview
 
-On a device with Windows Delegated Ink support, draw a fast curve with the red
-fountain pen. The compositor draws the leading trail in blue at 50% opacity
-from the same Windows pointer batches Axiom receives. Its circular radius
-follows the selected brush width and pressure curve. Axiom applies the full
-brush geometry to the red preview and to the committed stroke. The Axiom
-preview replaces acknowledged sections of the blue trail. Lift the pen to see
-the red committed stroke after the transient layers clear. The laser and eraser
-follow their normal transient or edit behavior. If delegated ink is unavailable,
-Windows uses the existing Axiom preview and committed layers.
+The desktop app enables `windowsAnnotationInkPresenter` and its
+`windowsAnnotationInkPresenterBluePreview` diagnostic option. Windows Ink
+collects and draws the live fountain pen, marker and round pen on its own thread
+in bright blue at 65% opacity. On release, Windows Ink clears the blue preview
+and queues the collected points for Axiom. Axiom renders the selected brush and
+records the stroke in History. The next stroke can begin during that handoff.
+
+Axiom handles the laser and eraser and provides the fallback if InkPresenter
+is unavailable. Windows Ink reserves touch for drawing while a supported pen is
+selected. The blue Delegated Ink comparison remains an explicit
+SDK test option named `windowsAnnotationNativeInk`.
 
 ## Distribute with RNW
 
@@ -50,13 +52,18 @@ cmake --build out/annotation-sdk-test
 ctest --test-dir out/annotation-sdk-test --output-on-failure
 ```
 
-The WPF regression test checks Windows hit testing after the canvas is raised and then switches tools after drawing. Run it against the built annotation app in an interactive desktop session.
+The WPF regression test checks Windows hit testing after the canvas is raised.
+It injects system mouse input and checks that the fountain, marker and round pens
+commit after tool selection. Run it against the built annotation app in an
+interactive desktop session.
 
 ```powershell
 msbuild apps/windows_annotation/tests/ToolbarHitTest.csproj /p:AnnotationAppDir="$PWD/out/windows-annotation/Release"
 ./out/windows-annotation/toolbar-tests/Release/ToolbarHitTest.exe
 ```
 
-The Windows SDK regression can exercise the blue trail when the compositor
-supports it. Measure pen-to-display latency and the transition from live ink
-to committed strokes on Windows 11 pen hardware.
+The InkPresenter SDK tests suspend the Axiom owner thread while injecting pen
+and touch input. They check that consecutive strokes appear, the blue preview
+clears on release during the suspension, and the selected brush color appears
+after the Axiom commit. The tests also check commit order, undo and clear.
+Use Windows 11 pen hardware to measure physical pen-to-display latency.

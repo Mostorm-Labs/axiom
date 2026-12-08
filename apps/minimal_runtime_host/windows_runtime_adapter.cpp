@@ -24,7 +24,7 @@ class WindowsRuntimeAdapter::Impl final {
     float pixelsPerViewY;
     float radiusScale;
     std::optional<UINT> newest;
-    std::optional<UINT> previewed;
+    std::array<std::optional<UINT>, 4> previewed{};
     std::uint64_t beforeUp = 0;
     std::optional<std::uint64_t> committedGeneration;
   };
@@ -58,12 +58,12 @@ WindowsRuntimeAdapter::WindowsRuntimeAdapter(runtime::RuntimeComposition& owner,
     : impl_(std::make_unique<Impl>(owner, static_cast<HWND>(hwnd))) {}
 WindowsRuntimeAdapter::~WindowsRuntimeAdapter() { (void)shutdown(); }
 bool WindowsRuntimeAdapter::bind(std::uint32_t width, std::uint32_t height, float scale,
-                                 bool transparentCanvas, bool delegatedInk) noexcept {
+                                 bool transparentCanvas, bool delegatedInk, bool canonicalTopmost) noexcept {
   if (std::this_thread::get_id() != impl_->thread || impl_->bound || !impl_->hwnd || !IsWindow(impl_->hwnd) || !width || !height ||
       !std::isfinite(scale) || scale <= 0) return false;
   try {
     auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
-        impl_->hwnd, true, transparentCanvas && delegatedInk);
+        impl_->hwnd, true, transparentCanvas && delegatedInk, canonicalTopmost);
     auto* canonicalRaw = canonical.get();
     if (canonical->resize(width, height).code != render::BackendSubmissionCode::kAccepted ||
         !impl_->core.registerSurfaceProvider("windows-d3d12-canonical", std::move(canonical))) return false;
@@ -89,8 +89,11 @@ void WindowsRuntimeAdapter::updateDelegatedInk(const input::PointerKey& key,
   if (!delegatedInkAvailable() || batch.samples.empty()) return;
   auto& active = impl_->delegatedStroke;
   const auto& first = batch.samples.front();
-  if (first.phase == input::PointerPhase::kDown) {
-    if ((active && !active->committedGeneration) || first.capabilities.tool == input::PointerTool::kFinger ||
+  const bool touch = first.capabilities.tool == input::PointerTool::kFinger;
+  const bool startsTouch = touch && (!active || active->key != key) &&
+                           batch.samples.back().phase == input::PointerPhase::kMove;
+  if (first.phase == input::PointerPhase::kDown || startsTouch) {
+    if ((active && !active->committedGeneration) || (touch && !impl_->core.platformPointerIsInk(key)) ||
         first.capabilities.tool == input::PointerTool::kEraser || first.capabilities.barrelButton) return;
     try {
       const auto& facade = impl_->core.controlFacade();
@@ -106,7 +109,7 @@ void WindowsRuntimeAdapter::updateDelegatedInk(const input::PointerKey& key,
       const auto pixelsX = surface.width / surface.logicalWidth;
       const auto pixelsY = surface.height / surface.logicalHeight;
       active = Impl::DelegatedStroke{key, *controls.brushConfig, pixelsX, pixelsY,
-                                     pixelsX * controls.cameraScale, {}, {}, 0, {}};
+                                     pixelsX * controls.cameraScale};
     } catch (...) {
       return;
     }
@@ -115,8 +118,8 @@ void WindowsRuntimeAdapter::updateDelegatedInk(const input::PointerKey& key,
   if (batch.samples.back().phase == input::PointerPhase::kUp)
     active->beforeUp = impl_->core.readback().semanticGeneration;
 
-  // Keep a bounded native tail. Axiom receives the complete coalesced batch.
-  std::array<DCompositionInkTrailPoint, 64> points{};
+  // The compositor can keep up to 128 points in its rolling trail.
+  std::array<DCompositionInkTrailPoint, 128> points{};
   const auto count = (std::min)(points.size(), batch.samples.size());
   const auto begin = batch.samples.size() - count;
   for (std::size_t i = 0; i < count; ++i) {
@@ -124,8 +127,11 @@ void WindowsRuntimeAdapter::updateDelegatedInk(const input::PointerKey& key,
     const auto pressure = sample.capabilities.pressure && std::isfinite(sample.pressure)
         ? std::clamp(sample.pressure, 0.0F, 1.0F) : 0.5F;
     const auto radius = ink::compactRadius(active->brush, static_cast<std::uint16_t>(std::lround(pressure * 65535)));
+    // Keep the comparison trail visible around the full Axiom brush preview.
+    const auto visibleRadius = (std::max)(12.0F * active->pixelsPerViewX,
+        static_cast<float>(radius) * active->radiusScale + 6.0F * active->pixelsPerViewX);
     points[i] = {sample.x * active->pixelsPerViewX, sample.y * active->pixelsPerViewY,
-                 (std::max)(0.5F, static_cast<float>(radius) * active->radiusScale)};
+                 visibleRadius};
   }
   if (const auto generation = impl_->canonical->addDelegatedInkPoints({points.data(), count}))
     active->newest = generation;
@@ -232,13 +238,17 @@ bool WindowsRuntimeAdapter::present() noexcept {
     if (active && impl_->delegatedAtPrepare && active->key == impl_->delegatedAtPrepare->first &&
         !active->committedGeneration) {
       const auto generation = impl_->delegatedAtPrepare->second;
-      // Keep the newest batch as the trail anchor until the next preview
-      // presentation acknowledges a later batch.
-      if (active->previewed && *active->previewed != generation &&
-          !impl_->canonical->retireDelegatedInkPoints(*active->previewed))
-        impl_->clearDelegatedStroke();
-      else
-        active->previewed = generation;
+      auto& history = active->previewed;
+      if (history.front() != generation) {
+        // Keep several recent previews under the tip. Retire older points
+        // only after Axiom has shown newer geometry for the same stroke.
+        if (history.back() && !impl_->canonical->retireDelegatedInkPoints(*history.back()))
+          impl_->clearDelegatedStroke();
+        else {
+          std::move_backward(history.begin(), history.end() - 1, history.end());
+          history.front() = generation;
+        }
+      }
     }
   }
   return accepted;

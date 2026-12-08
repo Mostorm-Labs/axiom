@@ -232,7 +232,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool accept(const input::PointerSampleBatch& batch,
                             std::uint64_t observationTimeNs);
   [[nodiscard]] bool acceptPlatformBatch(const input::PlatformPointerBatch& batch,
-                                         std::uint64_t observationTimeNs);
+                                         std::uint64_t observationTimeNs,
+                                         bool platformPresentedInk = false);
   [[nodiscard]] bool cancelPlatformPointer(const input::PointerKey& key,
                                            std::uint64_t sequence,
                                            std::uint64_t timestampNs) noexcept;
@@ -1039,6 +1040,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::uint64_t nextDisplaySerial_=1,previewDisplayRevision_=1;
   bool previewDisplayDirty_=false;
   input::PointerKey displayInputKey_{};
+  bool platformPresentedInk_ = false;
   struct DisplayRoster final {
     std::array<std::uint64_t,displayCapacity_> serials{};
     std::array<std::uint8_t,displayCapacity_> outcomes{};

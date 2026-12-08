@@ -67,15 +67,35 @@ canvas coordinates and client pixels. The host updates the popup bounds on
 display changes. The SDK resizes its surface pair to the new physical extent
 and preserves the pixel position of committed annotations within that popup.
 
+The optional `windowsAnnotationInkPresenter` startup Boolean requires the
+annotation overlay and is exclusive with `windowsAnnotationNativeInk`. A
+requested session reports `features.windowsAnnotationInkPresenter` as `1` when
+the Windows Ink host initializes or `0` when Axiom supplies the fallback. For
+supported round and marker brushes, Windows Ink owns touch, pen and mouse
+collection and live presentation. Touch in this route belongs to inking. The
+InkDesktopHost sends owned copies of completed points to the SDK owner thread.
+The existing Runtime input owner commits the whole stroke through BrushSession
+and OperationEngine. The native visual retires after qualified canonical
+presentation. Editing controls and controlled close can return `AXIOM_BUSY`
+while Windows owns an active stroke. ABI v1 and its existing borrowed HWND,
+owner thread and buffer lifetimes apply.
+
+The optional Boolean `windowsAnnotationInkPresenterBluePreview` requires the
+InkPresenter option when enabled. It draws a translucent blue contact indicator
+for latency observation. The InkDesktopHost clears the indicator on release
+and delivers the collected points for the regular Runtime brush commit.
+
 The annotation host can also set the optional `windowsAnnotationNativeInk`
 startup Boolean. A true value requires the annotation overlay and opts into
 the blue comparison trail. The opted-in session reports
 `features.windowsAnnotationNativeInk` as `1` when DirectComposition created
 the trail or `0` when the Axiom layers provide the fallback. The same collected
-Windows pointer batches enter the existing input owner. The comparison trail
-retires as Axiom acknowledges preview and canonical presentation. The native
-trail has no document or History identity. ABI v1 retains the same handle and
-ownership rules.
+Windows pointer batches enter the existing input owner. The widened comparison
+trail stays visible around the live Axiom preview and retires at canonical
+presentation or on cancellation. Touch enters the native trail after the
+Runtime input owner classifies its contact as ink. The native trail has no
+document or History identity. ABI v1 retains the same handle and ownership
+rules.
 
 Required proof includes the real pending-frame browser RED/GREEN, ZIP and npm
 external JS/TS consumers, strict native DLL build, import/export inspection,

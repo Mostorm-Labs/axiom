@@ -35,7 +35,7 @@ int main(void) {
                       NULL);
     CHECK(w);
     ShowWindow(w, SW_SHOWNOACTIVATE);
-    for (i = 0; i < 3; ++i) {
+    for (i = 0; i < 4; ++i) {
         HMODULE dll =
             LoadLibraryExW(L"axiom.dll",
                            NULL,
@@ -46,6 +46,7 @@ int main(void) {
         version_fn version;
         axiom_options options = {0};
         axiom_runtime runtime = 0;
+        axiom_runtime other = 0;
         axiom_buffer error = 0;
         CHECK(dll);
         /* Copy FARPROC bytes: no ISO C object/function pointer cast warning under /WX. */
@@ -71,11 +72,23 @@ int main(void) {
         options.parent_window = w;
         CHECK(create(&options, &runtime, &error) == AXIOM_INVALID_ARGUMENT && runtime == 0);
         options.abi_version = 1;
+        if (i == 3)
+            options.open_json = "{\"builtinFonts\":false,\"windowsAnnotationOverlay\":true,"
+                                "\"windowsAnnotationInkPresenter\":true}";
         CHECK(create(&options, &runtime, &error) == AXIOM_OK);
         CHECK(error == 0);
+        if (i == 3) {
+            options.open_json = "{\"builtinFonts\":false,\"windowsAnnotationOverlay\":true,"
+                                "\"windowsAnnotationInkPresenter\":true,"
+                                "\"windowsAnnotationInkPresenterBluePreview\":true}";
+            CHECK(create(&options, &other, &error) == AXIOM_OK && error == 0);
+        }
         CHECK(close(runtime) == AXIOM_OK);
         CHECK(close(runtime) == AXIOM_INVALID_HANDLE);
+        if (other)
+            CHECK(close(other) == AXIOM_OK);
         CHECK(FreeLibrary(dll));
+        CHECK(GetModuleHandleW(L"axiom.dll") == NULL);
     }
     DestroyWindow(w);
     puts("PASS pure C LoadLibrary/unload/reload and ABI version rejection");

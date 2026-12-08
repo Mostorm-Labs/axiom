@@ -300,7 +300,8 @@ bool RuntimeCompositionCore::cancelAllPointers() noexcept {
   runtime_->cancelAllPointers();
   return true;
 }
-bool RuntimeCompositionCore::submit(const input::PlatformPointerBatch& batch) noexcept {
+bool RuntimeCompositionCore::submit(const input::PlatformPointerBatch& batch,
+                                    bool platformPresentedInk) noexcept {
   G5_SCOPE(g5Input,g5::Tag::input,g5::Purpose::none);
 
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
@@ -317,8 +318,7 @@ bool RuntimeCompositionCore::submit(const input::PlatformPointerBatch& batch) no
     ++ownerPumpCount_;
     (void)controlFacade_->process(ownerPumpCount_);
   }
-  return
-      runtime_->acceptPlatformBatch(batch, batch.samples.back().timestampNs);
+  return runtime_->acceptPlatformBatch(batch, batch.samples.back().timestampNs, platformPresentedInk);
 }
 bool RuntimeCompositionCore::hoverSelectionAtViewPoint(float x, float y) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return false;
@@ -328,6 +328,10 @@ std::optional<input::PointerKey> RuntimeCompositionCore::platformKey(
     input::InputSourceId source, input::PointerId pointer) const noexcept {
   if (std::this_thread::get_id() != ownerThread_ || !runtime_) return std::nullopt;
   return runtime_->platformKey(source, pointer);
+}
+bool RuntimeCompositionCore::platformPointerIsInk(const input::PointerKey& key) const noexcept {
+  return std::this_thread::get_id() == ownerThread_ && runtime_ &&
+         runtime_->pointerDisposition(key) == interaction::ContactDisposition::kInk;
 }
 bool RuntimeCompositionCore::cancelPlatformPointer(const input::PointerKey& key,
     std::uint64_t sequence, std::uint64_t timestampNs) noexcept {
