@@ -1,6 +1,7 @@
 #include "metal_surface.hpp"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <TargetConditionals.h>
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkImage.h"
@@ -96,14 +97,17 @@ public:
  render::BackendSubmissionResult present()noexcept override{@autoreleasepool{
   if(std::this_thread::get_id()!=thread_||lost_||!surface_)return render::BackendSubmissionResult::rejected("Metal surface lost");
   std::shared_ptr<NativeDrawablePresentation> observation;
+#if !TARGET_OS_SIMULATOR
   if (!overlay_) {
    try { observation = std::make_shared<NativeDrawablePresentation>(); }
    catch (const std::bad_alloc&) { return render::BackendSubmissionResult::retry("Metal presentation receipt unavailable"); }
   }
+#endif
   id<CAMetalDrawable> drawable=[layer_ nextDrawable];if(!drawable)return render::BackendSubmissionResult::retry("Metal drawable unavailable");
   completion_->context()->flushAndSubmit(surface_.get(),GrSyncCpu::kNo);
   id<MTLCommandBuffer> command=[queue_ commandBuffer];id<MTLBlitCommandEncoder> blit=[command blitCommandEncoder];
   if (!blit) return render::BackendSubmissionResult::retry("Metal blit unavailable");
+#if !TARGET_OS_SIMULATOR
   if (observation) {
    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
     const auto seconds = shown.presentedTime;
@@ -112,6 +116,7 @@ public:
     observation->timeNs.store(timeNs, std::memory_order_release);
    }];
   }
+#endif
   [blit copyFromTexture:texture_ sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(texture_.width,texture_.height,1) toTexture:drawable.texture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];[blit endEncoding];[command presentDrawable:drawable];[command commit];[command waitUntilCompleted];
   if(command.status!=MTLCommandBufferStatusCompleted)return render::BackendSubmissionResult::rejected("Metal presentation failed");
   lastPresentation_ = std::move(observation);
@@ -133,8 +138,14 @@ NativeSurfacePair makeMetalSurfaces(const NativeView& view){
  auto canonical=std::make_unique<Surface>((__bridge CAMetalLayer*)view.canonical,view,false);
  auto preview=std::make_unique<Surface>((__bridge CAMetalLayer*)view.preview,view,true);
  if(!canonical->ready()||!preview->ready())return {};
+ // Simulator Metal has no drawable presentation callback. Use the platform's
+ // existing synchronous completion path after the command buffer completes.
+ decltype(NativeSurfacePair::latestCanonicalPresentation) latestPresentation;
+#if !TARGET_OS_SIMULATOR
  auto* canonicalTarget = canonical.get();
+ latestPresentation = [canonicalTarget] { return canonicalTarget->lastPresentation(); };
+#endif
  return {std::move(canonical),std::move(preview),"native-metal-canonical","native-metal-preview",
-         [canonicalTarget] { return canonicalTarget->lastPresentation(); }};
+         std::move(latestPresentation)};
 }
 }
