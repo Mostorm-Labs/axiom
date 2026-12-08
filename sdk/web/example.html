@@ -17,6 +17,7 @@
   [hidden] { display: none !important; }
   .group { display: flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; }
   .chrome-bar, .dock-panel { border: 1px solid var(--demo-edge); border-radius: 12px; background: var(--demo-surface); box-shadow: 0 5px 24px var(--demo-shade); }
+  .chrome-shell { display: none; }
   #tools, #board-chrome { position: fixed; z-index: 6; inset-inline: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; pointer-events: none; }
   #tools { top: 12px; grid-template-areas: "identity tools share"; align-items: start; }
   #board-chrome { bottom: 12px; grid-template-areas: "view brush ."; align-items: end; }
@@ -198,6 +199,7 @@
     --chrome-option-radius: 6px;
     --chrome-panel-radius: 9px;
     --chrome-cell: 32px;
+    --chrome-shell-height: 38px;
     --chrome-palette-width: calc(5 * var(--chrome-cell) + 4px);
     --chrome-focus: #3b82f6;
     --chrome-shadow: 0 3px 12px var(--demo-shade);
@@ -205,7 +207,7 @@
   }
   html[data-appearance=dark] body[data-landscape-chrome=true] { --chrome-focus: #60a5fa; }
   body[data-landscape-chrome=true] :is(#tools, #board-chrome) { inset-inline: var(--chrome-gutter); }
-  body[data-landscape-chrome=true] #board-chrome { bottom: 20px; grid-template-areas: "view brush page"; }
+  body[data-landscape-chrome=true] #board-chrome { bottom: max(20px, env(safe-area-inset-bottom)); grid-template-areas: "view brush page"; }
   body[data-landscape-chrome=true] :is(.chrome-bar, #shape-toolbar-buttons, #object-actions, #video-toolbar) {
     border-radius: var(--chrome-pill); box-shadow: var(--chrome-shadow);
   }
@@ -226,36 +228,67 @@
   body[data-landscape-chrome=true] .chrome-bar .chrome-icon svg { width: 16px; height: 16px; }
   body[data-landscape-chrome=true] .chrome-bar .chrome-icon:disabled { color: var(--demo-disabled); }
   body[data-landscape-chrome=true] #document-tools { gap: 16px; }
-  body[data-landscape-chrome=true] #identity { min-width: 179px; height: 42px; justify-content: space-between; padding-inline: 5px; gap: 2px; }
+  body[data-landscape-chrome=true] #identity { min-width: 179px; justify-content: space-between; padding-inline: 6px; gap: 2px; }
   body[data-landscape-chrome=true] #board-name { flex: 1; padding-inline: 4px; text-align: start; }
   body[data-landscape-chrome=true] #board-home { width: 36px; }
-  body[data-landscape-chrome=true] #identity #board-toggle { width: 34px; height: 34px; }
-  body[data-landscape-chrome=true] #share-tools { gap: 2px; height: 42px; padding: 3px 4px; }
+  body[data-landscape-chrome=true] #identity #board-toggle { width: 34px; }
+  body[data-landscape-chrome=true] #share-tools { gap: 2px; padding-inline: 5px; }
   body[data-landscape-chrome=true] #share-tools .chrome-bar { box-shadow: none; border: none; padding: 0; background: none; }
-  body[data-landscape-chrome=true] #share-tools .chrome-icon { width: 34px; height: 34px; }
+  body[data-landscape-chrome=true] #share-tools .chrome-icon { width: 34px; }
   body[data-landscape-chrome=true] #share-tools #parameters-toggle { width: auto; min-width: 36px; padding-inline: 5px; }
-  body[data-landscape-chrome=true] #drawing-tools { height: 40px; gap: 3px; padding: 3px 5px; }
+  body[data-landscape-chrome=true] :is(#tools :is(#identity,#drawing-tools,#share-tools),#navigation-tools,#page-navigation) {
+    position: relative; isolation: isolate; height: var(--chrome-shell-height); padding-block: 3px;
+    border: 0; background: transparent; box-shadow: none;
+  }
+  body[data-landscape-chrome=true] .chrome-shell {
+    display: block; position: absolute; z-index: -1; inset-inline: 0;
+    height: var(--chrome-shell-height); border: 1px solid var(--demo-edge); border-radius: var(--chrome-pill);
+    background: var(--demo-surface); box-shadow: var(--chrome-shadow); pointer-events: none;
+  }
+  body[data-landscape-chrome=true] #tools .chrome-shell { top: 50%; transform: translateY(-50%); }
+  body[data-landscape-chrome=true] #board-chrome .chrome-shell { bottom: 0; }
+  body[data-landscape-chrome=true] #drawing-tools { gap: 3px; padding-inline: 6px; overflow: visible; }
   body[data-landscape-chrome=true] #drawing-tools .chrome-icon {
-    width: var(--chrome-cell); height: var(--chrome-cell); padding: 0; border-radius: var(--chrome-pill);
+    width: var(--chrome-cell); height: var(--chrome-cell); padding: 0;
   }
   body[data-landscape-chrome=true] #drawing-tools .chrome-icon svg:not(.chrome-chevron) { width: 17px; height: 17px; }
   body[data-landscape-chrome=true] #drawing-tools #shape-tool svg:not(.chrome-chevron) { width: 20px; height: 20px; }
   body[data-landscape-chrome=true] #drawing-tools [data-tool="tool:0"] svg.nib-icon { width: 19px; height: 19px; }
   body[data-landscape-chrome=true] #drawing-tools .chrome-divider { height: 20px; }
-  body[data-landscape-chrome=true] #drawing-tools button[aria-expanded=true] {
-    background: var(--demo-control); color: var(--demo-ink);
+  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button { position: relative; isolation: isolate; }
+  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button::before {
+    content: ''; position: absolute; z-index: -1; top: calc(50% + var(--footer-content-shift, 0px));
+    left: 50%; transform: translate(-50%,-50%);
+    width: 32px; height: 32px; border-radius: 50%; pointer-events: none;
   }
-  body[data-landscape-chrome=true] #drawing-tools button[aria-pressed=true] {
-    background: var(--demo-control); color: var(--demo-ink);
+  body[data-landscape-chrome=true] :is(#tools :is(#board-name,#parameters-toggle),#navigation-tools #zoom-level)::before {
+    width: calc(100% - 4px); border-radius: var(--chrome-pill);
+  }
+  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:is(:hover:not(:disabled),:active:not(:disabled),[aria-expanded=true],[aria-pressed=true],:focus-visible) {
+    background: transparent; border-color: transparent; color: var(--demo-ink); outline: none;
+  }
+  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:is(:hover:not(:disabled),[aria-expanded=true],[aria-pressed=true])::before {
+    background: var(--demo-control);
+  }
+  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button[aria-pressed=true]::before {
     box-shadow: inset 0 0 0 1px var(--demo-selection);
   }
-  body[data-landscape-chrome=true] #drawing-tools button:active:not(:disabled) {
+  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:active:not(:disabled)::before {
     background: color-mix(in srgb, var(--demo-control) 75%, var(--demo-ink));
   }
-  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) { height: 44px; padding: 5px; gap: 2px; }
+  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:focus-visible::before {
+    outline: 2px solid var(--chrome-focus); outline-offset: -2px;
+  }
+  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) { padding-inline: 6px; gap: 2px; }
+  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) button {
+    height: var(--chrome-cell); padding-block: calc(2 * var(--footer-content-shift, 0px)) 0;
+  }
+  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) :is(.chrome-divider,#page-position) {
+    transform: translateY(var(--footer-content-shift, 0px));
+  }
   body[data-landscape-chrome=true] :is(#view-tools,#history-tools) { gap: 2px; }
   body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) .chrome-divider { height: 20px; }
-  body[data-landscape-chrome=true] #navigation-tools #zoom-level { width: 64px; padding: 0; }
+  body[data-landscape-chrome=true] #navigation-tools #zoom-level { width: 64px; padding-inline: 0; }
   body[data-landscape-chrome=true] #zoom-level svg { width: 12px; height: 12px; }
   body[data-landscape-chrome=true] #page-position { min-width: 44px; }
   body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#tool-options-row,#zoom-preset-panel) {
@@ -288,7 +321,7 @@
   body[data-landscape-chrome=true] #shape-options .chrome-icon svg { width: 19px; height: 16px; }
   body[data-landscape-chrome=true] #shape-options .chrome-icon[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--chrome-focus); }
   body[data-landscape-chrome=true] #brush-tools {
-    height: 52px; padding: 0 3.5px; gap: 2px;
+    height: 56px; padding: 0 3.5px; gap: 2px;
     max-width: var(--brush-tray-width, 459px);
   }
   body[data-landscape-chrome=true] #ink-options { gap: 0; }
@@ -593,9 +626,13 @@
     #shape-toolbar-buttons .chrome-icon, .quick-color { width: 44px; height: 44px; }
     #drawing-tools { min-width: 0; }
     body[data-landscape-chrome=true] { --chrome-cell: 44px; }
-    body[data-landscape-chrome=true] :is(#drawing-tools,#navigation-tools,#page-navigation) { height: 52px; }
-    body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) { padding-block: 3px; }
-    body[data-landscape-chrome=true] :is(#share-tools,#identity) { height: 52px; }
+    body[data-landscape-chrome=true] :is(#tools :is(#identity,#drawing-tools,#share-tools),#navigation-tools,#page-navigation) {
+      height: calc(var(--chrome-cell) + 2px); padding-block: 0;
+    }
+    body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) {
+      --footer-content-shift: calc((var(--chrome-cell) + 2px - var(--chrome-shell-height)) / 2);
+    }
+    body[data-landscape-chrome=true] #brush-tools { padding-inline: 2.5px; }
     body[data-landscape-chrome=true] :is(#shape-options .chrome-icon,#zoom-preset-panel button,#page-tabs button,#page-close,#properties-close),
     body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#selection-parameters,#eraser-parameters,.shape-panel,#brush-settings-panel) button {
       min-height: 44px;
@@ -840,11 +877,16 @@
 <div id="demo-board-root">
 <header id="tools" aria-busy="true" inert>
   <div id="document-tools">
-    <div id="identity" class="chrome-bar"></div>
+    <div id="identity" class="chrome-bar">
+      <span id="identity-shell" class="chrome-shell" aria-hidden="true"></span>
+    </div>
     <output id="status" role="status" data-error="false">正在连接画布…</output>
   </div>
-  <nav id="drawing-tools" class="chrome-bar" aria-label="画板主工具"></nav>
+  <nav id="drawing-tools" class="chrome-bar" aria-label="画板主工具">
+    <span id="drawing-tools-shell" class="chrome-shell" aria-hidden="true"></span>
+  </nav>
   <div id="share-tools" class="chrome-bar">
+    <span id="share-tools-shell" class="chrome-shell" aria-hidden="true"></span>
     <div id="parameters-entry" class="chrome-bar"></div>
     <div id="page-share" class="chrome-bar"></div>
     <div id="appearance-entry" class="chrome-bar"></div>
@@ -852,10 +894,14 @@
 </header>
 <footer id="board-chrome" inert>
   <div id="board-view">
-    <nav id="navigation-tools" class="chrome-bar" aria-label="画板导航"></nav>
+    <nav id="navigation-tools" class="chrome-bar" aria-label="画板导航">
+      <span id="navigation-tools-shell" class="chrome-shell" aria-hidden="true"></span>
+    </nav>
   </div>
   <nav id="brush-tools" class="chrome-bar" aria-label="画笔选项"></nav>
-  <nav id="page-navigation" class="chrome-bar landscape-only" aria-label="画板翻页"></nav>
+  <nav id="page-navigation" class="chrome-bar landscape-only" aria-label="画板翻页">
+    <span id="page-navigation-shell" class="chrome-shell" aria-hidden="true"></span>
+  </nav>
   <nav id="narrow-primary" class="chrome-bar" aria-label="画板主工具" hidden></nav>
 </footer>
 <section id="narrow-sheet" class="dock-panel" aria-labelledby="narrow-sheet-title" hidden>
@@ -1192,6 +1238,7 @@ const download = (bytes, mimeType, filename) => {
 
 const appearanceKey = 'axiom.demo.appearance';
 const landscape = matchMedia(`(min-width: ${DEMO_COMPACT_WIDTH}px) and (orientation: landscape)`);
+const touchChrome = matchMedia('(pointer: coarse)');
 const narrowTheme = {
   light: {...DEMO_CHROME_THEME.light, ink:'#202632', icon:'#202632', muted:'#657184',
     edge:'#d9dee6', rule:'#d9dee6', tint:'#edf0fc', tintEdge:'#c6cfee', tintInk:'#5364aa', selection:'#5364aa'},
@@ -1296,14 +1343,16 @@ try {
     const fromBottom = footer.contains(dockTrigger);
     const trigger = dockTrigger.getBoundingClientRect();
     const pageDrawer = dockPanel === $('page-panel');
+    const zoomPopup = dockPanel === $('zoom-preset-panel');
     const isAnchored = !pageDrawer && dockPanel !== $('map-panel') && dockPanel !== board;
     const top = drawing.contains(dockTrigger) || pageDrawer
       ? drawing.getBoundingClientRect().bottom + (pageDrawer ? 12 : 6)
       : tools.getBoundingClientRect().bottom + 8;
-    const panelGap = dockPanel === $('zoom-preset-panel') ? 14 : pageDrawer ? 0
+    const panelGap = zoomPopup ? 14 : pageDrawer ? 0
       : dockPanel.dataset.scope === 'color' ? 8 : 6;
+    const footerAnchor = brushTools.contains(dockTrigger) ? brushTools : zoomPopup ? $('navigation-tools') : dockTrigger;
     const bottom = (isAnchored && fromBottom
-      ? (brushTools.contains(dockTrigger) ? brushTools.getBoundingClientRect().top : trigger.top)
+      ? footerAnchor.getBoundingClientRect().top
       : popupBottom()) - panelGap;
     dockPanel.style.left = '';
     dockPanel.style.transform = '';
@@ -1316,7 +1365,7 @@ try {
       const parent = drawing.contains(dockTrigger) ? drawing.getBoundingClientRect()
         : fromBrush ? brushTools.getBoundingClientRect()
           : {left:8,right:innerWidth-8};
-      const preferred = dockTrigger === selectionTool || dockPanel === $('zoom-preset-panel')
+      const preferred = dockTrigger === selectionTool || zoomPopup
         ? trigger.left : trigger.left + (trigger.width - width) / 2;
       const left = Math.min(parent.left,innerWidth-width-8);
       const anchored = fromBrush && width > parent.width
@@ -1769,7 +1818,7 @@ try {
   trayEraser.setAttribute('aria-controls',optionsPanel.id);
   trayEraser.setAttribute('aria-expanded','false');
   onMenuArrow(trayEraser,last => toggleDockPanel(optionsPanel,trayEraser,true,last));
-  inkChoices.onkeydown = event => navigateChoices(event,inkChoices);
+  brushTools.onkeydown = event => navigateChoices(event, touchChrome.matches && landscape.matches ? brushTools : inkChoices);
   inkChoices.addEventListener('wheel',event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.deltaX || !event.deltaY ||
         inkChoices.scrollWidth <= inkChoices.clientWidth) return;
@@ -3491,12 +3540,21 @@ try {
   }
   let footerStage;
   function syncFooterNavigation() {
-    const {trayWidth,overflow} = demoLandscapeFooter(landscape.matches ? innerWidth : Infinity);
+    const touch = landscape.matches && touchChrome.matches;
+    const {trayWidth,overflow} = demoLandscapeFooter(landscape.matches ? innerWidth : Infinity,touch);
+    const active = document.activeElement;
+    if (touch && trayEraser.parentElement === inkChoices) inkChoices.after(trayEraser);
+    else if (!touch && trayEraser.parentElement !== inkChoices) inkChoices.append(trayEraser);
+    if (active === trayEraser && document.activeElement !== active) active.focus({preventScroll:true});
+    const previousWidth = brushTools.style.getPropertyValue('--brush-tray-width');
     brushTools.style.setProperty('--brush-tray-width',`${trayWidth}px`);
+    if (touch && previousWidth !== `${trayWidth}px`) {
+      const visiblePen = inkChoices.contains(active) ? active : inkChoices.querySelector('[aria-pressed=true]');
+      visiblePen?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
     const stage = overflow.length;
     if (stage === footerStage) return;
     footerStage = stage;
-    const active = document.activeElement;
     const foldFit = overflow.includes('fit'), foldZoom = overflow.includes('zoom');
     const foldUndo = overflow.includes('undo'), foldRedo = overflow.includes('redo');
     viewGroup.replaceChildren(...(foldZoom ? [zoomLevel] : [zoomOut,zoomLevel,zoomIn]));
@@ -4011,7 +4069,7 @@ try {
     brushSettingsHeader.append(brushParameters);
     morePanel.append(extraObjects,anchorGroup);
     videoToolbar.append(videoMode);
-    navigation.replaceChildren(mapToggle,mapDivider,viewGroup,historyDivider,historyGroup);
+    navigation.replaceChildren($('navigation-tools-shell'),mapToggle,mapDivider,viewGroup,historyDivider,historyGroup);
     footerStage = undefined;
     syncFooterNavigation();
     const move = (node, desktop, narrow) => (wide ? desktop : narrow).append(node);
@@ -4067,6 +4125,9 @@ try {
     show();
   }
   landscape.addEventListener('change',syncLandscape,{signal: boardSignal});
+  touchChrome.addEventListener('change',() => {
+    syncFooterNavigation(); positionDockPanel();
+  },{signal:boardSignal});
   window.addEventListener('resize',() => {
     syncFooterNavigation(); positionDockPanel(); positionProperties(); syncMapVisibility();
   },{signal:boardSignal});
