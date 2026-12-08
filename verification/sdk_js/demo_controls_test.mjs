@@ -107,6 +107,22 @@ test('landscape navigation folds commands in order as the centered tray shrinks'
   }
 });
 
+test('the touch footer gives navigation less space and shows whole pen buttons', async () => {
+  const {demoLandscapeFooter} = await import('../../sdk/api/demo-controls.mjs');
+  for (const [width, pens, overflow] of [
+    [1440, 8, []],
+    [1366, 8, ['fit', 'zoom']],
+    [1280, 5, ['fit', 'zoom']],
+    [1180, 5, ['fit', 'zoom']],
+    [1110, 4, ['fit', 'zoom']],
+    [1060, 4, ['fit', 'zoom', 'undo']],
+    [1030, 4, ['fit', 'zoom', 'undo', 'redo']],
+    [820, 3, ['fit', 'zoom', 'undo', 'redo']],
+  ]) {
+    assert.deepEqual(demoLandscapeFooter(width, true), {trayWidth:107 + 44 * pens, overflow});
+  }
+});
+
 test('the landscape brush tray remembers widths and shares RGB after an explicit color change', async () => {
   const {createDemoBrushTray} = await import('../../sdk/api/demo-controls.mjs');
   const available = {

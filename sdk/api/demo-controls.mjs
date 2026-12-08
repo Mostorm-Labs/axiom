@@ -344,10 +344,16 @@ export const DEMO_PAGE_TABS = choices([
 ]);
 export const DEMO_COMPACT_WIDTH = 1024;
 
-export function demoLandscapeFooter(width) {
-  const overflow = [['fit', 1240], ['zoom', 1175], ['undo', 1085], ['redo', 1048]]
+export function demoLandscapeFooter(width, touch = false) {
+  const overflow = [['fit', touch ? 1400 : 1240], ['zoom', touch ? 1400 : 1175], ['undo', 1085], ['redo', 1048]]
     .filter(([, breakpoint]) => width < breakpoint)
     .map(([action]) => action);
+  if (touch) {
+    const penSlots = width >= 1340 ? 8 : width >= 1320 ? 7 : width >= 1300 ? 6
+      : width >= 1150 ? 5 : width >= 1000 ? 4 : 3;
+    // Allow 44 points per pen and reserve the rest for the eraser, ink and tray edges.
+    return {trayWidth: 107 + 44 * penSlots, overflow};
+  }
   // Give the centered tray 60% of the width lost below 1240.
   const trayWidth = Math.max(112, Math.min(459, 459 + (width - 1240) * .6));
   return {trayWidth, overflow};

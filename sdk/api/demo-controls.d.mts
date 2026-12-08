@@ -80,7 +80,7 @@ export const DEMO_LANDSCAPE_MINIMAP_SIZE: typeof DEMO_MINIMAP_SIZE;
 export type DemoPageTab = 'pages' | 'comments' | 'sections';
 export const DEMO_PAGE_TABS: readonly Choice<DemoPageTab>[];
 export const DEMO_COMPACT_WIDTH: number;
-export function demoLandscapeFooter(width: number): {
+export function demoLandscapeFooter(width: number, touch?: boolean): {
   trayWidth: number; overflow: ('fit' | 'zoom' | 'undo' | 'redo')[];
 };
 export function demoBoardTitle(value: string): string;
