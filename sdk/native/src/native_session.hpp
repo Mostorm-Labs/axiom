@@ -12,6 +12,10 @@ class NativeSessionPlatform:public SessionPlatform {
 public:
  virtual bool attach(const NativeView&)=0;
  virtual bool detach()=0;
+ // Native collectors may have input in flight outside the Runtime owner thread.
+ virtual bool pausePlatformInput() { return true; }
+ virtual void resumePlatformInput() noexcept {}
+ virtual void cancelPlatformInput() {}
 };
 class NativeSessions final {
 public:

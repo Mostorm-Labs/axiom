@@ -17,3 +17,15 @@ A Host must provide the existing Runtime platform seam, not a parallel editor:
 
 The provider performs surface/context/present/readback only. It does not own
 semantic objects, selection, history, brush profiles or viewport intent.
+
+On Windows, a host can opt in with `windowsRoundInk: true` in the native
+session startup JSON. The attachment must provide a same-thread child HWND.
+The native SDK routes its round-pen hardware and mouse input to the Windows
+Ink host. Ordinary submitted pointer batches and the touch gesture path retain
+their existing semantics. Input and camera or tool changes serialize on the
+owner thread. A camera or tool change can return `BUSY` while a Windows stroke
+is active. On release the SDK delivers one completed stroke to the existing
+Runtime brush owner and retires the temporary stroke after qualified canonical
+presentation. When requested, `version.features.windowsRoundInk` is `1` for an
+initialized InkPresenter attachment and `0` for the Skia fallback. The HWND
+ownership, ABI v1 layouts and attachment generation rules apply.

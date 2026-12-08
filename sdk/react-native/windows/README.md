@@ -56,6 +56,15 @@ annotation executable uses the Windows .NET Framework 4.8.1 runtime.
 
 ## Canvas input
 
+The Windows Demo uses Windows Ink for live round-pen strokes from a digitizer
+pen or mouse. InkPresenter collects and draws on its own thread. The SDK sends
+the completed stroke to the regular Axiom brush and History path on release,
+then retires the temporary ink after the matching canonical frame is presented.
+Finger strokes and two-finger navigation use the existing Axiom input path.
+Other tools and sessions where InkPresenter cannot initialize use the Skia
+preview. `readBuildInfo().features.windowsRoundInk` reports whether the current
+attachment initialized InkPresenter.
+
 The RNW canvas forwards mouse hover and leave through the generation-checked
 `axiom_native_hover` host call. It consumes view-local DIPs on the UI thread.
 The shared Runtime owns placement previews, snapping, and alignment guides.

@@ -27,6 +27,7 @@ class SessionPlatform {
     virtual bool annotationOverlay() const noexcept { return false; }
     virtual std::optional<bool> annotationNativeInk() const noexcept { return std::nullopt; }
     virtual std::optional<bool> annotationInkPresenter() const noexcept { return std::nullopt; }
+    virtual std::optional<bool> windowsRoundInk() const noexcept { return std::nullopt; }
     virtual std::size_t activeContacts() const noexcept {
         return 0;
     }

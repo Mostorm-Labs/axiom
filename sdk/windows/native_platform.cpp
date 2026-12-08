@@ -1,5 +1,5 @@
 #include "native_platform.hpp"
-#include "annotation_ink_presenter.hpp"
+#include "windows_ink_handoff.hpp"
 
 #include <algorithm>
 #include <array>
@@ -45,138 +45,20 @@ struct HostRef {
         return owner->unregisterSource(id, seq, time);
     }
 };
-struct InkHandoff {
-    std::uint32_t id;
-    std::uint64_t generation;
-    std::uint64_t pendingSerial = 0;
-};
 #include "native_collectors.inl"
 
-runtime::CanvasControlSnapshot annotationControls(const State& s) {
-    const auto targets = s.facade->mountedCanvasTargets();
-    return targets.size() == 1 ? s.facade->readCanvasControlSnapshot(targets.front())
-                               : runtime::CanvasControlSnapshot{};
-}
-
 AnnotationInkSettings inkSettings(const State& s) {
-    AnnotationInkSettings settings;
-    const auto surface = s.host->publicComposition().surfaceMetrics();
-    if (!surface || !surface->available || surface->logicalWidth <= 0) return settings;
-    settings.width = surface->width;
-    settings.height = surface->height;
-    const auto controls = annotationControls(s);
-    if (!controls.targetAvailable || !controls.writable || controls.tool != runtime::CanvasToolKind::kInk ||
-        !controls.brushConfig) return settings;
-    const auto& brush = *controls.brushConfig;
-    const bool marker = brush.family == foundation::InkFamily::kMarker;
-    settings.rectangularTip = marker;
-    settings.opacity = static_cast<float>(brush.color[3] * brush.opacity);
-    settings.enabled = settings.opacity > 0 && (marker || brush.family == foundation::InkFamily::kRound);
-    const auto width = brush.size * controls.cameraScale * surface->width / surface->logicalWidth;
-    settings.tipWidth = static_cast<float>(std::clamp(width, 0.5, 1024.0));
-    settings.tipHeight = marker ? (std::max)(0.5F, settings.tipWidth * static_cast<float>(brush.markerFlatness))
-                                : settings.tipWidth;
-    // A square marker tip stays axis-aligned so straight horizontal and
-    // vertical strokes keep their composed width and flat ends.
-    settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
-    settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
-    const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
-    settings.r = channel(brush.color[0]);
-    settings.g = channel(brush.color[1]);
-    settings.b = channel(brush.color[2]);
-    return settings;
-}
-
-std::optional<InkHandoff> submitCollectedInk(State& s, const AnnotationInkStroke& stroke) {
-    auto& owner = s.host->publicComposition();
-    const auto metrics = owner.surfaceMetrics();
-    if (!metrics || !metrics->available || !metrics->width || !metrics->height || stroke.points.empty())
-        return std::nullopt;
-
-    const auto xScale = metrics->logicalWidth / metrics->width;
-    const auto yScale = metrics->logicalHeight / metrics->height;
-    const auto nowUs = GetTickCount64() * 1000;
-    const auto sample = [&](const AnnotationInkPoint& point, input::PointerPhase phase) {
-        // A stroke is already classified by Windows. Keep actual pen pressure
-        // and omit touch gesture arbitration when replaying the completed ink.
-        const auto time = point.timestampUs ? (std::min)(point.timestampUs, nowUs) : nowUs;
-        s.inkTimestamp = (std::max)(s.inkTimestamp + 1, time * 1000);
-        input::PlatformPointerSample out;
-        out.source = s.inkSource;
-        out.pointer = static_cast<std::uint64_t>(stroke.id) + 1;
-        out.sequence = ++s.inkSequence;
-        out.timestampNs = s.inkTimestamp;
-        out.x = point.x * xScale;
-        out.y = point.y * yScale;
-        out.pressure = point.pressure;
-        out.tiltX = point.tiltX;
-        out.tiltY = point.tiltY;
-        out.capabilities.tool = stroke.pen ? input::PointerTool::kPen : input::PointerTool::kUnknown;
-        out.capabilities.pressure = stroke.pen;
-        out.phase = phase;
-        return out;
-    };
-
-    const auto before = annotationControls(s).semanticGeneration;
-    const bool pendingEnabled = runtime::RuntimePlatformAccess::cpuPendingStatus(owner).enabled;
-    const auto latestSerial = [&]() -> std::uint64_t {
-        const auto pending = runtime::RuntimePlatformAccess::pendingLocalValue(owner);
-        if (pending.intents.empty() || pending.intents.back().phase == "active") return 0;
-        return pending.intents.back().token[2];
-    };
-    const auto beforeSerial = pendingEnabled ? latestSerial() : 0;
-    input::PlatformPointerBatch batch;
-    batch.samples.reserve((std::max)(stroke.points.size(), std::size_t{2}));
-    batch.samples.push_back(sample(stroke.points.front(), input::PointerPhase::kDown));
-    for (std::size_t i = 1; i + 1 < stroke.points.size(); ++i)
-        batch.samples.push_back(sample(stroke.points[i], input::PointerPhase::kMove));
-    batch.samples.push_back(sample(stroke.points.back(), input::PointerPhase::kUp));
-    const bool accepted = runtime::RuntimePlatformAccess::submitCompletedInk(owner, batch);
-    const auto generation = annotationControls(s).semanticGeneration;
-    if (generation > before) return InkHandoff{stroke.id, generation};
-    if (accepted && pendingEnabled) {
-        if (const auto serial = latestSerial(); serial > beforeSerial)
-            return InkHandoff{stroke.id, 0, serial};
-    }
-    return std::nullopt;
+    return windowsInkSettings(s.host->publicComposition(), WindowsInkBrushes::kRoundAndMarker);
 }
 
 void collectAnnotationInk(State& s) {
-    if (!s.inkPresenter) return;
-    for (const auto& stroke : s.inkPresenter->takeCompleted()) {
-        if (const auto handoff = submitCollectedInk(s, stroke)) {
-            if (s.inkPreview == AnnotationInkPreview::kBrushUntilPresented || handoff->pendingSerial)
-                s.inkHandoffs.push_back(*handoff);
-        } else {
-            s.inkPresenter->retire({stroke.id});
-            s.inkFault = true;
-        }
-    }
+    if (s.inkPresenter && !s.inkHandoff.collect(s.host->publicComposition(), *s.inkPresenter))
+        s.inkFault = true;
 }
 
 void retirePresentedInk(State& s) {
-    if (s.inkHandoffs.empty()) return;
-    const auto visibleGeneration = annotationControls(s).presentedSemanticGeneration;
-    std::vector<std::uint32_t> retired;
-    for (auto& stroke : s.inkHandoffs) {
-        if (stroke.pendingSerial) {
-            const auto terminal = runtime::RuntimePlatformAccess::cpuPendingTerminal(
-                s.host->publicComposition(), stroke.pendingSerial);
-            if (!terminal) continue;
-            stroke.pendingSerial = 0;
-            stroke.generation = terminal->generation;
-            if (terminal->status != "Committed") {
-                if (terminal->status != "NoOp") s.inkFault = true;
-                stroke.generation = 0;
-            }
-        }
-    }
-    std::erase_if(s.inkHandoffs, [&](const InkHandoff& stroke) {
-        if (stroke.pendingSerial || stroke.generation > visibleGeneration) return false;
-        retired.push_back(stroke.id);
-        return true;
-    });
-    s.inkPresenter->retire(std::move(retired));
+    if (s.inkPresenter && !s.inkHandoff.retirePresented(s.host->publicComposition(), *s.inkPresenter))
+        s.inkFault = true;
 }
 
 bool resizeBoundSurface(State& s, std::uint32_t width, std::uint32_t height, float scale) {
@@ -196,7 +78,7 @@ bool updateAnnotationSurface(State& s) {
     s.annotationResizePending = !alreadySized && !resizeBoundSurface(s, width, height, *s.annotationScale);
     if (!s.annotationResizePending && s.inkPresenter && !s.inkChanging && !s.inCallback &&
         !s.inkPresenter->configure(inkSettings(s))) {
-        s.inkHandoffs.clear();
+        s.inkHandoff.clear();
         s.inkPresenter.reset();
     }
     return !s.annotationResizePending;
@@ -424,7 +306,7 @@ class Platform final : public NativePlatform {
             if (state_.inkPresenter->configure(inkSettings(state_))) return;
         } catch (...) {
         }
-        state_.inkHandoffs.clear();
+        state_.inkHandoff.clear();
         state_.inkPresenter.reset();
     }
     Json open(runtime::RuntimeComposition& owner, const Json& settings) override {
@@ -503,9 +385,11 @@ class Platform final : public NativePlatform {
                 annotationNativeInk_, !annotationInkPresenter_))
             return {{"ok", false}, {"code", "SURFACE_FAILED"}};
         if (annotationInkPresenter_) {
-            state_.inkSource = state_.nextSource++;
-            if (state_.host->registerSource(state_.inkSource))
+            const auto source = state_.nextSource++;
+            if (state_.host->registerSource(source)) {
+                state_.inkHandoff = WindowsInkHandoff(source);
                 state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview);
+            }
         }
         SetTimer(w, 1, 16, nullptr);
         return {{"ok", true}};
@@ -568,7 +452,7 @@ class Platform final : public NativePlatform {
         return keep ? s.composition == 0 : s.phase == runtime::TextPhase::kClosed;
     }
     bool shutdown() override {
-        state_.inkHandoffs.clear();
+        state_.inkHandoff.clear();
         state_.inkPresenter.reset();
         return state_.platformAdapter && state_.platformAdapter->shutdown();
     }
@@ -577,7 +461,7 @@ class Platform final : public NativePlatform {
             KillTimer(state_.window, 1);
         if (state_.host)
             cancelHostPointers(state_, "release");
-        state_.inkHandoffs.clear();
+        state_.inkHandoff.clear();
         state_.inkPresenter.reset();
         state_.facade = nullptr;
         state_.platformAdapter.reset();

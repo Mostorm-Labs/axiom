@@ -595,6 +595,8 @@ class Session::Impl {
                 result["features"]["windowsAnnotationNativeInk"] = *nativeInk ? 1 : 0;
             if (const auto presenter = adapter->annotationInkPresenter())
                 result["features"]["windowsAnnotationInkPresenter"] = *presenter ? 1 : 0;
+            if (const auto roundInk = adapter->windowsRoundInk())
+                result["features"]["windowsRoundInk"] = *roundInk ? 1 : 0;
             return result;
         }
         if (command == "open") {

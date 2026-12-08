@@ -126,13 +126,13 @@ public:
         }
     }
 
-    bool initialize() {
+    bool initialize(WindowsInkDevices inputDevices) {
         const auto comStatus = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         ownsCom = SUCCEEDED(comStatus);
         if (!ownsCom && comStatus != RPC_E_CHANGED_MODE) return false;
         if (FAILED(CoCreateInstance(__uuidof(InkDesktopHost), nullptr, CLSCTX_INPROC_SERVER,
                                     IID_PPV_ARGS(&host)))) return false;
-        return run([this] {
+        return run([this, inputDevices] {
             inkThread.attach(OpenThread(SYNCHRONIZE, FALSE, GetCurrentThreadId()));
             if (!inkThread) winrt::throw_last_error();
             winrt::check_hresult(DCompositionCreateDevice3(nullptr, IID_PPV_ARGS(&composition)));
@@ -151,7 +151,9 @@ public:
             desktop = ink.as<IInkPresenterDesktop>();
             winrt::check_hresult(desktop->SetRootVisual(visual.Get(), nullptr));
             ink.IsInputEnabled(false);
-            ink.InputDeviceTypes(CoreInputDeviceTypes::Pen | CoreInputDeviceTypes::Touch | CoreInputDeviceTypes::Mouse);
+            auto devices = CoreInputDeviceTypes::Pen | CoreInputDeviceTypes::Mouse;
+            if (inputDevices == WindowsInkDevices::kPenTouchAndMouse) devices |= CoreInputDeviceTypes::Touch;
+            ink.InputDeviceTypes(devices);
             const auto input = ink.StrokeInput();
             started = input.StrokeStarted(winrt::auto_revoke, [box = box](const auto&, const auto& args) {
                 const auto point = args.CurrentPoint();
@@ -226,16 +228,18 @@ AnnotationInkPresenter::AnnotationInkPresenter(HWND window, AnnotationInkPreview
 AnnotationInkPresenter::~AnnotationInkPresenter() = default;
 
 std::unique_ptr<AnnotationInkPresenter> AnnotationInkPresenter::create(
-        HWND window, const AnnotationInkSettings& settings, AnnotationInkPreview preview) noexcept {
+        HWND window, const AnnotationInkSettings& settings, AnnotationInkPreview preview, WindowsInkDevices devices) noexcept {
     try {
         auto presenter = std::unique_ptr<AnnotationInkPresenter>(new AnnotationInkPresenter(window, preview));
-        if (presenter->impl_->initialize() && presenter->configure(settings)) return presenter;
+        if (presenter->impl_->initialize(devices) && presenter->configure(settings)) return presenter;
     } catch (...) {
     }
     return nullptr;
 }
 
 bool AnnotationInkPresenter::enabled() const noexcept { return impl_->settings.enabled; }
+
+bool AnnotationInkPresenter::retainsUntilPresented() const noexcept { return !impl_->clearsOnRelease(); }
 
 bool AnnotationInkPresenter::pauseIfIdle() noexcept {
     if (!enabled()) return true;

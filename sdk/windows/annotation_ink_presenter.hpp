@@ -31,16 +31,18 @@ struct AnnotationInkSettings {
 };
 
 enum class AnnotationInkPreview { kBrushUntilPresented, kBrushUntilRelease, kBlueUntilRelease };
+enum class WindowsInkDevices { kPenAndMouse, kPenTouchAndMouse };
 
 // The HWND owner calls this adapter. Windows owns live input and composition
 // on its InkDesktopHost. Only completed strokes cross into the HWND mailbox.
 class AnnotationInkPresenter {
 public:
-    static std::unique_ptr<AnnotationInkPresenter> create(HWND, const AnnotationInkSettings&,
-                                                         AnnotationInkPreview) noexcept;
+    static std::unique_ptr<AnnotationInkPresenter> create(HWND, const AnnotationInkSettings&, AnnotationInkPreview,
+        WindowsInkDevices = WindowsInkDevices::kPenTouchAndMouse) noexcept;
     ~AnnotationInkPresenter();
 
     bool enabled() const noexcept;
+    bool retainsUntilPresented() const noexcept;
     bool pauseIfIdle() noexcept;
     bool configure(const AnnotationInkSettings&) noexcept;
     std::size_t outstanding() const noexcept;

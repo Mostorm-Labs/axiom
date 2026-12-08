@@ -11,6 +11,17 @@ std::string error(const char* code){return Json{{"ok",false},{"code",code}}.dump
 bool validDimensions(float w,float h,float dpr){return std::isfinite(w)&&std::isfinite(h)&&std::isfinite(dpr)&&w>0&&h>0&&dpr>0&&w*dpr<=16384&&h*dpr<=16384;}
 bool valid(const NativeView& v){return v.canonical&&v.preview&&v.canonical!=v.preview&&validDimensions(v.width,v.height,v.dpr);}
 std::string opaque(){std::random_device random;std::string s;constexpr char hex[]="0123456789abcdef";for(unsigned i=0;i<16;++i){const auto b=random()&255;s+=hex[b>>4];s+=hex[b&15];}return s;}
+
+class PlatformInputPause {
+public:
+ explicit PlatformInputPause(NativeSessionPlatform& platform) : platform_(platform) {}
+ ~PlatformInputPause() { if (paused_) platform_.resumePlatformInput(); }
+ bool begin() { return paused_ = platform_.pausePlatformInput(); }
+ void keepPaused() noexcept { paused_ = false; }
+private:
+ NativeSessionPlatform& platform_;
+ bool paused_ = false;
+};
 }
 class NativeSessions::Entry final {
 public:
@@ -68,13 +79,16 @@ bool NativeSessions::detach(const std::string& token,std::uint64_t generation){
  e->attached=false;return true;
 }
 bool NativeSessions::resize(const std::string& token,std::uint64_t generation,float w,float h,float dpr){
- if(std::this_thread::get_id()!=thread_||!validDimensions(w,h,dpr))return false;
- auto* e=find(token);if(!e||!e->attached||e->generation!=generation||!e->cancel())return false;
+ if(std::this_thread::get_id()!=thread_||!validDimensions(w,h,dpr)||std::round(w*dpr)<1||std::round(h*dpr)<1)return false;
+ auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation||!e->cancel())return false;
+ e->platform().cancelPlatformInput();
  return Json::parse(e->session->call(Json{{"command","resize"},{"width",w},{"height",h},{"dpr",dpr}}.dump())).value("ok",false);
 }
 bool NativeSessions::frame(const std::string& token,std::uint64_t generation){
  if(std::this_thread::get_id()!=thread_)return false;
- auto* e=find(token);return e&&e->attached&&e->generation==generation&&Json::parse(e->session->call(R"({"command":"frame"})")).value("ok",false);
+ auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation)return false;
+ e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
+ return Json::parse(e->session->call(R"({"command":"frame"})")).value("ok",false);
 }
 bool NativeSessions::hover(const std::string& token, std::uint64_t generation, float x, float y) {
  if (std::this_thread::get_id() != thread_ || !std::isfinite(x) || !std::isfinite(y)) return false;
@@ -91,6 +105,8 @@ bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,
  auto* e=find(token);
  if(!e||e->busy||!e->attached||e->generation!=generation||!e->session)return false;
  e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
+ PlatformInputPause pause(e->platform());
+ if(e->contacts.empty()&&!pause.begin())return false;
  return runtime::RuntimePlatformAccess::core(*e->session->composition()).applyViewportNavigation(sample);
 }
 bool NativeSessions::input(const std::string& token,std::uint64_t generation,const input::PlatformPointerBatch& batch){
@@ -104,11 +120,24 @@ bool NativeSessions::input(const std::string& token,std::uint64_t generation,con
  const auto& first=copy.samples.front();const auto id=std::make_pair(first.source,first.pointer);
  if(first.phase==input::PointerPhase::kDown){
   if(e->contacts.contains(id))return false;
-  const auto key=e->session->composition()->beginContact(copy);if(!key)return false;e->contacts.emplace(id,*key);return true;
+  PlatformInputPause pause(e->platform());
+  if(e->contacts.empty()&&!pause.begin())return false;
+  const auto key=e->session->composition()->beginContact(copy);
+  if(!key)return false;
+  e->contacts.emplace(id,*key);
+  pause.keepPaused();
+  return true;
  }
  const auto i=e->contacts.find(id);if(i==e->contacts.end())return false;
- if(!e->session->composition()->submitContact(i->second,copy))return false;
- const auto phase=copy.samples.back().phase;if(phase==input::PointerPhase::kUp||phase==input::PointerPhase::kCancel)e->contacts.erase(i);return true;
+ auto& owner = *e->session->composition();
+ const bool accepted = owner.submitContact(i->second,copy);
+ const auto phase = copy.samples.back().phase;
+ if ((phase==input::PointerPhase::kUp||phase==input::PointerPhase::kCancel) &&
+     (accepted || runtime::RuntimePlatformAccess::core(owner).platformKey(first.source, first.pointer) != i->second)) {
+  e->contacts.erase(i);
+  if (e->contacts.empty()) e->platform().resumePlatformInput();
+ }
+ return accepted;
 }
 std::string NativeSessions::call(const std::string& token,std::string_view json,std::span<const std::uint8_t> bytes){
  if(std::this_thread::get_id()!=thread_)return error("WRONG_THREAD");
@@ -118,8 +147,17 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
   const auto request=Json::parse(json);const auto command=request.at("command").get<std::string>();
   if(command=="open"||command=="pointer"||command=="hover"||command=="frame"||command=="resize"||command=="lose"||command=="close")return error("HOST_ONLY");
   e->busy=true;struct Reset{bool& b;~Reset(){b=false;}}reset{e->busy};
+  const auto actionField = request.find("action");
+  const auto action = actionField != request.end() && actionField->is_string()
+      ? actionField->get<std::string>() : std::string{};
+  const bool changesToolOrCamera = command == "control" || command == "textEdit" || command == "section" ||
+      (command == "text" && action == "intent") ||
+      (command == "image" && action != "readCrop" && action != "read");
+  PlatformInputPause pause(e->platform());
+  if (changesToolOrCamera && e->contacts.empty() && !pause.begin()) return error("BUSY");
   auto result=Json::parse(e->session->call(json,bytes));
-  if(command=="state"&&result.value("ok",false))result["value"]["activeContacts"]=e->contacts.size();
+  if(command=="state"&&result.value("ok",false))
+   result["value"]["activeContacts"]=e->contacts.size()+e->platform().activeContacts();
   if(result.value("ok",false)&&!e->session->bytes().empty())result["bytes"]=e->session->bytes();
   return result.dump();
  }catch(const std::exception& ex){return Json{{"ok",false},{"code","INVALID_ARGUMENT"},{"message",ex.what()}}.dump();}
@@ -127,7 +165,11 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
 bool NativeSessions::close(const std::string& token){
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);if(!e||e->busy)return false;
- if(e->session){if(!e->cancel()||!Json::parse(e->session->call(R"({"command":"close"})")).value("ok",false))return false;}
+ if(e->session){
+  PlatformInputPause pause(e->platform());
+  if(!e->cancel()||!pause.begin()||!Json::parse(e->session->call(R"({"command":"close"})")).value("ok",false))return false;
+  pause.keepPaused();
+ }
  sessions_.erase(token);return true;
 }
 }

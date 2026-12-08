@@ -1,15 +1,205 @@
 #include "windows_surface.hpp"
 #include "skia_native_platform.hpp"
 #include "windows_d3d12_surface_provider.hpp"
+#include "windows_ink_handoff.hpp"
+
+#include <canvas/runtime/runtime_facade.hpp>
+#include <commctrl.h>
+#include <windowsx.h>
+
 #include <cmath>
+#include <utility>
+
 namespace canvas::sdk {
-std::unique_ptr<NativeSessionPlatform> makeWindowsNativePlatform(const NativeView& view,const std::filesystem::path& assets){
- return makeSkiaNativePlatform(view,[](const NativeView& target){
-  auto canonical=std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(static_cast<HWND>(target.canonical),true);
-  auto preview=std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(static_cast<HWND>(target.canonical),false);
-  const auto w=static_cast<std::uint32_t>(std::round(target.width*target.dpr)),h=static_cast<std::uint32_t>(std::round(target.height*target.dpr));
-  if(canonical->resize(w,h).code!=render::BackendSubmissionCode::kAccepted||preview->resize(w,h).code!=render::BackendSubmissionCode::kAccepted)return NativeSurfacePair{};
-  return NativeSurfacePair{std::move(canonical),std::move(preview),"windows-d3d12-canonical","windows-d3d12-preview"};
- },assets);
+namespace {
+
+NativeSurfacePair makeSurfaces(const NativeView& view, bool topmostCanonical) {
+    const auto window = static_cast<HWND>(view.canonical);
+    auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
+        window, true, false, topmostCanonical);
+    auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(window, false);
+    const auto width = static_cast<std::uint32_t>(std::round(view.width * view.dpr));
+    const auto height = static_cast<std::uint32_t>(std::round(view.height * view.dpr));
+    if (canonical->resize(width, height).code != render::BackendSubmissionCode::kAccepted ||
+        preview->resize(width, height).code != render::BackendSubmissionCode::kAccepted) return {};
+    return {std::move(canonical), std::move(preview), "windows-d3d12-canonical", "windows-d3d12-preview"};
 }
+
+class WindowsPlatform final : public NativeSessionPlatform {
+public:
+    WindowsPlatform(NativeView view, std::filesystem::path assets) : initial_(view), assets_(std::move(assets)) {}
+    ~WindowsPlatform() override { stopInk(); }
+
+    Json open(runtime::RuntimeComposition& owner, const Json& options) override {
+        const auto ink = options.find("windowsRoundInk");
+        if (ink != options.end() && !ink->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+        wantsInk_ = ink != options.end() && ink->get<bool>();
+        renderer_ = makeSkiaNativePlatform(initial_, [topmostCanonical = !wantsInk_](const NativeView& view) {
+            return makeSurfaces(view, topmostCanonical);
+        }, assets_);
+        owner_ = &owner;
+        auto result = renderer_->open(owner, options);
+        if (result.value("ok", false)) {
+            window_ = static_cast<HWND>(initial_.canonical);
+            startInk();
+        }
+        return result;
+    }
+
+    bool attach(const NativeView& view) override {
+        if (!renderer_->attach(view)) return false;
+        window_ = static_cast<HWND>(view.canonical);
+        startInk();
+        return true;
+    }
+
+    bool detach() override {
+        cancelPlatformInput();
+        if (renderer_->detach()) {
+            window_ = nullptr;
+            return true;
+        }
+        startInk();
+        return false;
+    }
+
+    bool resize(float width, float height, float dpr) override {
+        cancelPlatformInput();
+        if (!renderer_->resize(width, height, dpr)) return false;
+        startInk();
+        return true;
+    }
+
+    bool lose() override { return detach(); }
+    bool loadFonts() override { return renderer_->loadFonts(); }
+    std::uint64_t nowNs() const noexcept override { return renderer_->nowNs(); }
+
+    bool shutdown() override {
+        stopInk();
+        return renderer_->shutdown();
+    }
+
+    void release() noexcept override {
+        stopInk();
+        if (renderer_) renderer_->release();
+        owner_ = nullptr;
+        window_ = nullptr;
+    }
+
+    std::optional<bool> windowsRoundInk() const noexcept override {
+        if (!wantsInk_) return std::nullopt;
+        return presenter_ != nullptr;
+    }
+
+    std::size_t activeContacts() const noexcept override { return presenter_ ? presenter_->outstanding() : 0; }
+
+    Json frame(bool force) override {
+        collectInk();
+        auto result = renderer_->frame(force);
+        if (presenter_ && !handoff_.retirePresented(*owner_, *presenter_)) inkFault_ = true;
+        if (std::exchange(inkFault_, false) && result.value("ok", false))
+            return {{"ok", false}, {"code", "NATIVE_INPUT_FAILED"}};
+        return result;
+    }
+
+    bool pausePlatformInput() override {
+        if (paused_) return true;
+        if (presenter_ && !presenter_->pauseIfIdle()) return false;
+        paused_ = true;
+        try {
+            collectInk();
+        } catch (...) {
+            resumePlatformInput();
+            throw;
+        }
+        return true;
+    }
+
+    void resumePlatformInput() noexcept override {
+        paused_ = false;
+        if (!presenter_) return;
+        try {
+            if (presenter_->configure(settings())) return;
+        } catch (...) {
+        }
+        stopInk();
+    }
+
+    void cancelPlatformInput() override {
+        if (presenter_) (void)presenter_->pauseIfIdle();
+        collectInk();
+        stopInk();
+    }
+
+private:
+    // Source IDs 1 through 3 belong to the host's ordinary pointer batches.
+    static constexpr std::uint64_t inkSource = 4;
+    NativeView initial_;
+    std::filesystem::path assets_;
+    std::unique_ptr<NativeSessionPlatform> renderer_;
+    runtime::RuntimeComposition* owner_ = nullptr;
+    HWND window_ = nullptr;
+    std::unique_ptr<AnnotationInkPresenter> presenter_;
+    WindowsInkHandoff handoff_{inkSource};
+    bool wantsInk_ = false, sourceRegistered_ = false, subclassInstalled_ = false;
+    bool paused_ = false, inkFault_ = false;
+
+    AnnotationInkSettings settings() const {
+        auto style = windowsInkSettings(*owner_, WindowsInkBrushes::kRoundPresets);
+        if (style.enabled && (owner_->controlFacade().readImageCrop().active ||
+            owner_->controlFacade().readTextEditor().phase != runtime::TextPhase::kClosed)) style.enabled = false;
+        return style;
+    }
+
+    void startInk() noexcept {
+        if (!wantsInk_ || !window_ || GetWindowThreadProcessId(window_, nullptr) != GetCurrentThreadId() ||
+            !(GetWindowLongPtrW(window_, GWL_STYLE) & WS_CHILD)) return;
+        try {
+            if (!sourceRegistered_) sourceRegistered_ = owner_->registerSource(inkSource);
+            if (!sourceRegistered_) return;
+            presenter_ = AnnotationInkPresenter::create(window_, settings(), AnnotationInkPreview::kBrushUntilPresented,
+                                                       WindowsInkDevices::kPenAndMouse);
+            if (!presenter_) return;
+            subclassInstalled_ = SetWindowSubclass(window_, windowProc, reinterpret_cast<UINT_PTR>(this),
+                                                   reinterpret_cast<DWORD_PTR>(this)) != FALSE;
+            if (!subclassInstalled_) presenter_.reset();
+        } catch (...) {
+            stopInk();
+        }
+    }
+
+    void stopInk() noexcept {
+        if (subclassInstalled_) RemoveWindowSubclass(window_, windowProc, reinterpret_cast<UINT_PTR>(this));
+        subclassInstalled_ = false;
+        presenter_.reset();
+        handoff_.clear();
+        paused_ = false;
+    }
+
+    void collectInk() {
+        if (presenter_ && !handoff_.collect(*owner_, *presenter_)) inkFault_ = true;
+    }
+
+    static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) noexcept {
+        auto& self = *reinterpret_cast<WindowsPlatform*>(data);
+        if (message == WM_NCDESTROY) {
+            self.stopInk();
+            self.window_ = nullptr;
+        } else if (self.presenter_ && self.presenter_->enabled()) {
+            if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP ||
+                (message == WM_MOUSEMOVE && (w & MK_LBUTTON))) return 0;
+            if (message == WM_POINTERDOWN || message == WM_POINTERUPDATE || message == WM_POINTERUP) {
+                POINTER_INPUT_TYPE type = PT_POINTER;
+                if (GetPointerType(GET_POINTERID_WPARAM(w), &type) && type == PT_PEN) return 0;
+            }
+        }
+        return DefSubclassProc(window, message, w, l);
+    }
+};
+} // namespace
+
+std::unique_ptr<NativeSessionPlatform> makeWindowsNativePlatform(const NativeView& view,
+                                                                 const std::filesystem::path& assets) {
+    return std::make_unique<WindowsPlatform>(view, assets);
 }
+} // namespace canvas::sdk

@@ -21,10 +21,8 @@ struct State final {
     bool annotationResizePending = false;
     AnnotationInkPreview inkPreview = AnnotationInkPreview::kBrushUntilPresented;
     bool inkChanging = false, inkFault = false;
-    canvas::input::InputSourceId inkSource = 0;
-    std::uint64_t inkSequence = 0, inkTimestamp = 0;
     std::unique_ptr<AnnotationInkPresenter> inkPresenter;
-    std::vector<InkHandoff> inkHandoffs;
+    WindowsInkHandoff inkHandoff;
     std::deque<TextFact> textFacts;
     std::optional<TextFact> pendingNativeTerminal;
     bool continuationPending = false, ownTerminalAccepted = false;

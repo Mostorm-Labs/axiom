@@ -1,0 +1,145 @@
+#include "windows_ink_handoff.hpp"
+
+#include <canvas/runtime/internal/runtime_platform_access.hpp>
+#include <canvas/runtime/runtime_composition.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace canvas::sdk {
+namespace {
+runtime::CanvasControlSnapshot canvasControls(runtime::RuntimeComposition& owner) {
+    const auto& facade = owner.controlFacade();
+    const auto targets = facade.mountedCanvasTargets();
+    return targets.size() == 1 ? facade.readCanvasControlSnapshot(targets.front())
+                               : runtime::CanvasControlSnapshot{};
+}
+} // namespace
+
+AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, WindowsInkBrushes brushes) {
+    AnnotationInkSettings settings;
+    const auto surface = owner.surfaceMetrics();
+    if (!surface || !surface->available || surface->logicalWidth <= 0) return settings;
+    settings.width = surface->width;
+    settings.height = surface->height;
+    const auto controls = canvasControls(owner);
+    if (!controls.targetAvailable || !controls.writable || controls.tool != runtime::CanvasToolKind::kInk ||
+        controls.creationMode || controls.creationActive || !controls.brushConfig) return settings;
+    const auto& brush = *controls.brushConfig;
+    const bool marker = brush.family == foundation::InkFamily::kMarker;
+    // The Demo's textured pencil and fountain pen also use the round family.
+    const auto& profile = controls.preset.profileId;
+    const bool round = brush.family == foundation::InkFamily::kRound &&
+        (brushes == WindowsInkBrushes::kRoundAndMarker || profile == "round-regular" || profile == "round-handdrawn");
+    if (!round &&
+        !(marker && brushes == WindowsInkBrushes::kRoundAndMarker)) return settings;
+    settings.rectangularTip = marker;
+    settings.opacity = static_cast<float>(brush.color[3] * brush.opacity);
+    settings.enabled = settings.opacity > 0;
+    const auto width = brush.size * controls.cameraScale * surface->width / surface->logicalWidth;
+    settings.tipWidth = static_cast<float>(std::clamp(width, 0.5, 1024.0));
+    settings.tipHeight = marker ? (std::max)(0.5F, settings.tipWidth * static_cast<float>(brush.markerFlatness))
+                                : settings.tipWidth;
+    // A square marker tip stays axis-aligned to match straight canonical strokes.
+    settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
+    settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
+    const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
+    settings.r = channel(brush.color[0]);
+    settings.g = channel(brush.color[1]);
+    settings.b = channel(brush.color[2]);
+    return settings;
+}
+
+std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::RuntimeComposition& owner,
+                                                                  const AnnotationInkStroke& stroke) {
+    const auto metrics = owner.surfaceMetrics();
+    if (!metrics || !metrics->available || !metrics->width || !metrics->height || stroke.points.empty())
+        return std::nullopt;
+
+    const auto xScale = metrics->logicalWidth / metrics->width;
+    const auto yScale = metrics->logicalHeight / metrics->height;
+    const auto nowUs = GetTickCount64() * 1000;
+    const auto sample = [&](const AnnotationInkPoint& point, input::PointerPhase phase) {
+        // Windows already classified this stroke. Keep actual pen pressure and
+        // omit touch gesture arbitration for its completed points.
+        const auto time = point.timestampUs ? (std::min)(point.timestampUs, nowUs) : nowUs;
+        timestamp_ = (std::max)(timestamp_ + 1, time * 1000);
+        input::PlatformPointerSample result;
+        result.source = source_;
+        result.pointer = static_cast<std::uint64_t>(stroke.id) + 1;
+        result.sequence = ++sequence_;
+        result.timestampNs = timestamp_;
+        result.x = point.x * xScale;
+        result.y = point.y * yScale;
+        result.pressure = point.pressure;
+        result.tiltX = point.tiltX;
+        result.tiltY = point.tiltY;
+        result.capabilities.tool = stroke.pen ? input::PointerTool::kPen : input::PointerTool::kUnknown;
+        result.capabilities.pressure = stroke.pen;
+        result.phase = phase;
+        return result;
+    };
+
+    const auto before = canvasControls(owner).semanticGeneration;
+    const bool pendingEnabled = runtime::RuntimePlatformAccess::cpuPendingStatus(owner).enabled;
+    const auto latestSerial = [&]() -> std::uint64_t {
+        const auto pending = runtime::RuntimePlatformAccess::pendingLocalValue(owner);
+        if (pending.intents.empty() || pending.intents.back().phase == "active") return 0;
+        return pending.intents.back().token[2];
+    };
+    const auto beforeSerial = pendingEnabled ? latestSerial() : 0;
+    input::PlatformPointerBatch batch;
+    batch.samples.reserve((std::max)(stroke.points.size(), std::size_t{2}));
+    batch.samples.push_back(sample(stroke.points.front(), input::PointerPhase::kDown));
+    for (std::size_t i = 1; i + 1 < stroke.points.size(); ++i)
+        batch.samples.push_back(sample(stroke.points[i], input::PointerPhase::kMove));
+    batch.samples.push_back(sample(stroke.points.back(), input::PointerPhase::kUp));
+    const bool accepted = runtime::RuntimePlatformAccess::submitCompletedInk(owner, batch);
+    const auto generation = canvasControls(owner).semanticGeneration;
+    if (generation > before) return Stroke{stroke.id, generation};
+    if (accepted && pendingEnabled) {
+        if (const auto serial = latestSerial(); serial > beforeSerial)
+            return Stroke{stroke.id, 0, serial};
+    }
+    return std::nullopt;
+}
+
+bool WindowsInkHandoff::collect(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
+    bool ok = true;
+    for (const auto& stroke : presenter.takeCompleted()) {
+        if (const auto handoff = submit(owner, stroke)) {
+            if (presenter.retainsUntilPresented() || handoff->pendingSerial) pending_.push_back(*handoff);
+        } else {
+            presenter.retire({stroke.id});
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
+    if (pending_.empty()) return true;
+    const auto visibleGeneration = canvasControls(owner).presentedSemanticGeneration;
+    bool ok = true;
+    for (auto& stroke : pending_) {
+        if (!stroke.pendingSerial) continue;
+        const auto terminal = runtime::RuntimePlatformAccess::cpuPendingTerminal(owner, stroke.pendingSerial);
+        if (!terminal) continue;
+        stroke.pendingSerial = 0;
+        stroke.generation = terminal->generation;
+        if (terminal->status != "Committed") {
+            if (terminal->status != "NoOp") ok = false;
+            stroke.generation = 0;
+        }
+    }
+    std::vector<std::uint32_t> retired;
+    std::erase_if(pending_, [&](const Stroke& stroke) {
+        if (stroke.pendingSerial || stroke.generation > visibleGeneration) return false;
+        retired.push_back(stroke.id);
+        return true;
+    });
+    presenter.retire(std::move(retired));
+    return ok;
+}
+
+} // namespace canvas::sdk
