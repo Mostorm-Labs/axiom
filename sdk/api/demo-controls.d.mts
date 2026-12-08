@@ -74,6 +74,7 @@ export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo' | 'hand' | 
   | DemoBrush['id'] | DemoShapeIcon | 'table' | 'image' | 'section';
 type DemoIconPath = readonly (readonly [x: number, y: number])[];
 export const DEMO_CHROME_ICONS: Readonly<Record<DemoChromeIcon, readonly DemoIconPath[]>>;
+export function demoIconSvg(icon: string, pixels: number, paint: {color: string; accent?: string; tilted?: boolean}): string | undefined;
 export const DEMO_PARAMETER_ICONS: Readonly<Record<DemoParameterSection, DemoChromeIcon>>;
 export const DEMO_MINIMAP_SIZE: Readonly<{width: number; height: number}>;
 export const DEMO_LANDSCAPE_MINIMAP_SIZE: typeof DEMO_MINIMAP_SIZE;

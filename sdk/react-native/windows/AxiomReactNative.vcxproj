@@ -96,7 +96,7 @@
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(MSBuildThisFileDirectory)..\native\windows\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>axiom.lib;shell32.lib;user32.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>axiom.lib;shell32.lib;user32.lib;gdi32.lib;comctl32.lib;shlwapi.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Console</SubSystem>
       <GenerateWindowsMetadata>true</GenerateWindowsMetadata>
       <ModuleDefinitionFile>AxiomReactNative.def</ModuleDefinitionFile>
@@ -116,6 +116,10 @@
   <ItemGroup>
     <ClInclude Include="AxiomModule.h" />
     <ClInclude Include="AxiomCanvasView.h" />
+    <ClInclude Include="AxiomChromeAppearance.h" />
+    <ClInclude Include="AxiomChromeArtwork.h" />
+    <ClInclude Include="AxiomDemoIconArtwork.h" />
+    <ClInclude Include="AxiomDemoIconSource.h" />
     <ClInclude Include="ReactPackageProvider.h" />
     <ClInclude Include="pch.h" />
     <ClCompile Include="pch.cpp">

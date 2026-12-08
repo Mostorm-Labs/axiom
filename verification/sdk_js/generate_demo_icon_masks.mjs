@@ -3,7 +3,7 @@
 import {writeFile} from 'node:fs/promises';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import {
-  DEMO_BRUSH_NIBS, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_SELECTION_ICON_PATHS,
+  DEMO_BRUSH_NIBS, DEMO_CHROME_ICONS, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_SELECTION_ICON_PATHS,
 } from '../../sdk/api/demo-controls.mjs';
 
 const entries = [
@@ -13,7 +13,14 @@ const entries = [
   ...Object.entries(DEMO_BRUSH_NIBS).flatMap(([id, [tip, outline]]) => [
     {id, path: outline}, ...(tip ? [{id: `${id}Tip`, path: tip, fill: true}] : []),
   ]),
+  {id:'chevronUp', path:DEMO_SELECTION_ICON_PATHS.chevron, angle:180},
 ];
+const drawn = new Set(entries.map(({id}) => id));
+for (const [id, lines] of Object.entries(DEMO_CHROME_ICONS)) {
+  if (drawn.has(id)) continue;
+  const path = lines.map(line => `M${line.map(point => point.join(' ')).join('L')}`).join(' ');
+  entries.push({id, path, weight:2});
+}
 
 const browser = await chromium.launch({executablePath: process.env.CHROME_EXECUTABLE || undefined});
 try {

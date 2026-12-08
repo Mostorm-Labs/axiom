@@ -8,6 +8,7 @@
 #include <d3d12.h>
 #include <dcomp.h>
 #include <dxgi1_6.h>
+#include <commctrl.h>
 #include <wrl/client.h>
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkCanvas.h"
@@ -324,11 +325,7 @@ void WindowsD3D12SurfaceProvider::setOverlayVisible(bool visible) noexcept {
   // Keep visibility changes on the stable HWND path. DirectComposition
   // visual-property animation is not required for lifecycle hiding and can
   // invalidate the visual on older Windows composition implementations.
-  if (visible) {
-    ShowWindow(overlay_, SW_SHOWNOACTIVATE);
-  } else {
-    ShowWindow(overlay_, SW_HIDE);
-  }
+  if (!visible) ShowWindow(overlay_, SW_HIDE);
   // ShowWindow changes the HWND visibility, while the pixels are owned by a
   // DirectComposition visual. Commit the visibility transition immediately so
   // the last Arc frame cannot remain in the compositor until the next input
@@ -499,6 +496,11 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
   // Its client origin must match the owner-attached canonical visual before
   // its first preview can become visible.
   repositionOverlay();
+  if (!SetWindowSubclass(owner_, previewOwnerProc, reinterpret_cast<UINT_PTR>(this), 0)) {
+    destroyOverlay();
+    return false;
+  }
+  mirrorOwnerWindowRegion();
   return true;
 }
 void WindowsD3D12SurfaceProvider::destroyGpuSurface() noexcept {
@@ -556,14 +558,49 @@ void WindowsD3D12SurfaceProvider::repositionOverlay() noexcept {
   // Keeping the existing swap-chain content latched avoids exposing the
   // driver's undefined/black backbuffer during a normal window drag.
   const UINT visibility = visible_.load(std::memory_order_acquire) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
-  SetWindowPos(overlay_, HWND_TOP, origin.x, origin.y,
+  // RNW's display-only chrome shell must composite over this transient ink.
+  const auto chrome = static_cast<HWND>(GetPropW(owner_, L"Axiom.RnwChromeAppearance"));
+  SetWindowPos(overlay_, chrome ? chrome : HWND_TOP, origin.x, origin.y,
                static_cast<int>(width_), static_cast<int>(height_),
                SWP_NOACTIVATE | visibility);
 }
 void WindowsD3D12SurfaceProvider::destroyOverlay() noexcept {
-  if (overlay_) DestroyWindow(overlay_);
+  if (overlay_) {
+    RemoveWindowSubclass(owner_, previewOwnerProc, reinterpret_cast<UINT_PTR>(this));
+    DestroyWindow(overlay_);
+  }
   overlay_ = nullptr;
   if (impl_) { impl_->visual.Reset(); impl_->target.Reset(); impl_->composition.Reset(); }
+}
+
+void WindowsD3D12SurfaceProvider::mirrorOwnerWindowRegion() noexcept {
+  // A popup does not inherit its owner's window region. Keep preview ink and
+  // its input forwarding out of the same cutouts as the canonical window.
+  HRGN clip = CreateRectRgn(0, 0, 0, 0);
+  if (!clip) return;
+  if (GetWindowRgn(owner_, clip) == ERROR) {
+    if (GetWindowRgn(overlay_, clip) != ERROR) SetWindowRgn(overlay_, nullptr, TRUE);
+    DeleteObject(clip);
+    return;
+  }
+  RECT ownerBounds{};
+  POINT previewOrigin{overlayOffsetX_, overlayOffsetY_};
+  if (!GetWindowRect(owner_, &ownerBounds) || !ClientToScreen(owner_, &previewOrigin) ||
+      OffsetRgn(clip, ownerBounds.left - previewOrigin.x, ownerBounds.top - previewOrigin.y) == ERROR ||
+      !SetWindowRgn(overlay_, clip, TRUE)) {
+    DeleteObject(clip);
+  }
+}
+
+LRESULT CALLBACK WindowsD3D12SurfaceProvider::previewOwnerProc(
+    HWND owner, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR) noexcept {
+  if (message == WM_WINDOWPOSCHANGED &&
+      (reinterpret_cast<const WINDOWPOS*>(lParam)->flags & SWP_FRAMECHANGED)) {
+    reinterpret_cast<WindowsD3D12SurfaceProvider*>(id)->mirrorOwnerWindowRegion();
+  } else if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(owner, previewOwnerProc, id);
+  }
+  return DefSubclassProc(owner, message, wParam, lParam);
 }
 }  // namespace canvas::minimal_runtime_host
 #else

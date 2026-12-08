@@ -23,7 +23,6 @@ import {
   type TurboModule,
 } from 'react-native';
 import {
-  AxiomCanvasView,
   createNativeController,
   type AppearancePatch,
   type AppearanceSnapshot,
@@ -41,6 +40,9 @@ import {
   type TextFormat,
   type TextSnapshot,
 } from '@mostorm/axiom-react-native';
+import AxiomCanvasView from './src/specs/AxiomCanvasViewNativeComponent';
+import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
+import {layoutWindowsDemo, windowsChromeSizes} from './src/demo-windows-layout.mjs';
 import {
   createDemoCreationAppearance,
   DEMO_APPEARANCE_RANGES,
@@ -94,6 +96,7 @@ import {
   DEMO_ZOOM_PRESETS,
   createDemoBrushTray,
   demoBoardTitle,
+  demoIconSvg,
   demoLandscapeFooter,
   describeDemoCacheLimits,
   demoLineStyle,
@@ -135,9 +138,7 @@ import {demoIconMasks} from './src/demo-icon-masks';
 const isIOS = Platform.OS === 'ios';
 const isWindows = Platform.OS === 'windows';
 const isIPad = Platform.OS === 'ios' && Platform.isPad;
-const windowsUiScale = isWindows ? 1.2 : 1;
-// RNW lays out in device-independent units and applies the monitor DPI itself.
-const ui = (size: number) => Math.round(size * windowsUiScale);
+const ui = Math.round;
 const tools = Object.fromEntries(DEMO_DRAWING_TOOLS.map(tool => [tool.id, tool]));
 const board = Object.fromEntries(DEMO_BOARD_ACTIONS.map(action => [action.id, action.label]));
 const shapes = Object.fromEntries([
@@ -168,11 +169,16 @@ const dockHeight = ui(56);
 const navigationHeight = ui(48);
 const brushDockHeight = ui(72);
 const footerHeight = ui(50);
-const landscapeCell = isWindows ? ui(32) : 44;
+const landscapeCell = isWindows ? windowsChromeSizes.cell : 44;
 const landscapeDockHeight = landscapeCell + 8;
+const landscapeHeaderHeight = isWindows ? 42 : landscapeDockHeight;
+const landscapeNavigationHeight = isWindows ? 44 : landscapeDockHeight;
 const landscapeBrushHeight = ui(52);
+const landscapeBrushCell = isWindows ? windowsChromeSizes.brushCell : 44;
+const landscapeColorWidth = isWindows ? windowsChromeSizes.colorWidth : 49;
+const landscapeBrushPadding = isWindows ? windowsChromeSizes.brushPadding : 4;
 const paletteWidth = 5 * landscapeCell + 4;
-const chromeGap = 8;
+const chromeGap = windowsChromeSizes.gap;
 const landscapeFillModes = [
   {id:'none', label:'无填充'}, {id:'solid', label:'实心'},
   ...DEMO_QUICK_FILL_MODES.filter(({id}) => id !== 'solid'),
@@ -188,6 +194,7 @@ type DemoThemeState = {mode: DemoAppearance; toggle: () => void};
 const DemoTheme = React.createContext<DemoThemeState | null>(null);
 const LandscapeChrome = React.createContext(false);
 const ChromeOptions = React.createContext(false);
+const WindowsDisplayScale = React.createContext(1);
 
 function useDemoTheme(): DemoThemeState {
   const inherited = React.useContext(DemoTheme);
@@ -345,13 +352,32 @@ const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size = u
   icon: ButtonIcon; color: string; accent?: string; size?: number; tilted?: boolean; lifted?: boolean;
 }) {
   const landscape = React.useContext(LandscapeChrome);
+  const displayScale = React.useContext(WindowsDisplayScale);
+  const [failedUri, setFailedUri] = useState<string>();
+  const pixels = Math.max(1, Math.round(size * displayScale));
+  const nativeSource = React.useMemo(() => {
+    if (!isWindows) return undefined;
+    const svg = demoIconSvg(icon, pixels, {color, accent, tilted});
+    if (!svg) return undefined;
+    const data = encodeImageBytes(Uint8Array.from(svg, character => character.charCodeAt(0)));
+    return {uri: `axiom-demo-icon:${data}`, width: pixels, height: pixels, scale: 1};
+  }, [icon, pixels, color, accent, tilted]);
+  if (nativeSource && nativeSource.uri !== failedUri) {
+    const iconSize = pixels / displayScale;
+    return <View pointerEvents="none" style={{width:size, height:size, top:lifted ? -2 : 0,
+      justifyContent:'center', alignItems:'center'}}>
+      <Image source={nativeSource} accessible={false} fadeDuration={0} onError={() => setFailedUri(nativeSource.uri)}
+        style={{width:iconSize, height:iconSize}} />
+    </View>;
+  }
   const mask = landscape && demoIconMasks[icon as MaskIcon];
   if (mask) {
     const tip = demoIconMasks[`${icon}Tip` as keyof typeof demoIconMasks];
+    const tipColor = accent ?? color;
     return <View pointerEvents="none" style={{width:size, height:size,
-      transform: [{rotate:tilted ? '-45deg' : '0deg'}, {translateY:lifted ? -4 : 0}]}}>
-      {tip && <Image source={tip} fadeDuration={0} style={[StyleSheet.absoluteFill, {width:size,height:size,tintColor:accent ?? color}]} />}
-      <Image source={mask} fadeDuration={0} style={[StyleSheet.absoluteFill, {width:size,height:size,tintColor:color}]} />
+      top:lifted ? -4 : 0, transform:tilted ? [{rotate:'-45deg'}] : undefined}}>
+      {tip && <Image source={tip} fadeDuration={0} tintColor={tipColor} style={[StyleSheet.absoluteFill, {width:size,height:size}]} />}
+      <Image source={mask} fadeDuration={0} tintColor={color} style={[StyleSheet.absoluteFill, {width:size,height:size}]} />
     </View>;
   }
   const unit = size / 24;
@@ -386,7 +412,7 @@ function BrushGlyph({brush}: {brush: DemoBrush['id']}) {
 }
 
 function DemoButton({label, accessibilityLabel = label, description, active, disabled, primary, truncate, icon, swatch,
-  variant, submenu, glyph, indicator, accent, tilted, debug, withLabel, expanded, visual, iconSize, onPress}: {
+  variant, submenu, glyph, indicator, accent, tilted, debug, withLabel, expanded, visual, iconSize, onLayout, onPress}: {
   label: string;
   accessibilityLabel?: string;
   description?: string;
@@ -407,6 +433,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   expanded?: boolean;
   visual?: ReactNode;
   iconSize?: number;
+  onLayout?: (event: LayoutChangeEvent) => void;
   onPress?: () => void;
 }) {
   const styles = useDemoStyles();
@@ -428,6 +455,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
       accessibilityHint={description}
       accessibilityState={{selected: active, disabled, expanded}}
       disabled={disabled}
+      onLayout={onLayout}
       onPress={onPress}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
@@ -456,20 +484,19 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
       ]}>
       {visual ?? (icon ? <ChromeIcon icon={icon} color={iconColor} accent={accent} tilted={tilted}
         lifted={landscape && variant === 'brush' && active}
-        size={iconSize ?? (landscape && variant === 'brush' ? ui(24) : variant === 'tool' ? ui(19) : undefined)} />
+        size={iconSize ?? (landscape && variant === 'brush' ? 24 : variant === 'tool' ? 19
+          : isWindows && withLabel ? 16 : isWindows && chrome ? 18 : undefined)} />
         : glyph ? <BrushGlyph brush={glyph} /> : swatch ? (
         <View style={[styles.quickSwatch, {backgroundColor:swatch === 'none' ? colors.surface : swatch}]}>
           {swatch === 'none' && <View style={styles.noPaintMark} />}
         </View>
       ) : (
         <Text numberOfLines={truncate ? 1 : undefined}
-          style={[styles.text, active && styles.activeText, highlighted && styles.primaryText]}>{label}</Text>
+          style={[styles.text, active && styles.activeText, highlighted && styles.primaryText, disabled && styles.disabledText]}>{label}</Text>
       ))}
-      {icon && withLabel && <Text style={styles.text}>{label}</Text>}
+      {icon && withLabel && <Text style={[styles.text, disabled && styles.disabledText]}>{label}</Text>}
       {debug && <Text accessibilityElementsHidden style={styles.debugTag}>Debug</Text>}
-      {submenu && <View pointerEvents="none" style={landscape && swatch && styles.inkChevron}>
-        <ChromeIcon icon="chevron" color={iconColor} size={ui(10)} />
-      </View>}
+      {submenu && <ChromeIcon icon={landscape && swatch ? 'chevronUp' : 'chevron'} color={iconColor} size={isWindows ? 12 : ui(10)} />}
       {indicator !== undefined && <View pointerEvents="none" style={[styles.paintIndicator,
         variant === 'brush' && landscape && styles.brushIndicator,
         indicator === 'transparent' ? styles.noPaintIndicator : {backgroundColor:indicator}]} />}
@@ -1075,7 +1102,8 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   return (
     <View pointerEvents={visible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, styles.shapeOverlay,
       (activeMenu || sidebarOverlap) && styles.shapeOverlayExpanded]}>
-      <View testID="shape-toolbar" accessibilityElementsHidden={!visible} onAccessibilityEscape={onDismiss}
+      <ChromePanel testID="shape-toolbar" visible={visible} radius={landscape ? 999 : 12}
+        accessibilityElementsHidden={!visible} onAccessibilityEscape={onDismiss}
         style={[styles.shapeToolbar, {maxWidth: Math.max(0, width - 16)},
           isWindows ? [styles.windowsContextDock, {bottom: bottomInset}]
             : position ? compact ? [styles.compactContextDock,{top:topInset}] : {top:position.y,left}
@@ -1083,7 +1111,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
         onLayout={({nativeEvent: {layout}}) => setSize([layout.width, layout.height])}>
         {isWindows || compact ? <ScrollView horizontal showsHorizontalScrollIndicator={!landscape}
           contentContainerStyle={styles.dockContent}>{controls}</ScrollView> : controls}
-      </View>
+      </ChromePanel>
       {!!quick && position && size && (
         <ScrollView key={activeMenu} testID="demo-selection-menu" onAccessibilityEscape={onDismiss}
           style={[styles.shapeQuick, {width:menuWidth}, compact ? {
@@ -1482,7 +1510,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 }) {
   const chromeTheme = useDemoTheme();
   const [viewport, setViewport] = useState<LayoutRectangle>({x: 0, y: 0, width: 0, height: 0});
+  const [displayScale, setDisplayScale] = useState(1);
+  const [viewMounted, setViewMounted] = useState(true);
+  const windowsChrome = useWindowsChromeLayout(isWindows && surfaceEnabled && viewMounted);
+  const refreshWindowsChrome = isWindows ? windowsChrome.refresh : undefined;
   const landscape = isWindows || isIPad && viewport.width > viewport.height && viewport.width >= 820;
+  const currentThemeIcon = chromeTheme.mode === 'dark' ? 'moon' : 'sun';
+  const nextThemeIcon = chromeTheme.mode === 'dark' ? 'sun' : 'moon';
   const styles = (landscape ? landscapeStyles : demoStyles)[chromeTheme.mode];
   const chromeColors = (landscape ? DEMO_LANDSCAPE_THEME : DEMO_CHROME_THEME)[chromeTheme.mode];
   const shareImage = files.shareImage;
@@ -1493,6 +1527,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [diagnosticsAvailable, setDiagnosticsAvailable] = useState(false);
   const hasInlineDiagnostics = Boolean(diagnosticsHost);
   const [dockMenu, setDockMenu] = useState<DockMenu>();
+  const [dockPanelLayout, setDockPanelLayout] = useState<{menu: DockMenu; width: number}>();
+  const [toolCenters, setToolCenters] = useState<Partial<Record<DockMenu, number>>>({});
+  const [toolScrollOffset, setToolScrollOffset] = useState(0);
   const [mapPinned, setMapPinned] = useState(false);
   const [parametersOpen, setParametersOpen] = useState(false);
   const [parameterSection, setParameterSection] = useState<{name: ShapeMenu}>();
@@ -1510,11 +1547,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [boardSummary, setBoardSummary] = useState<{key: string; value: BoardOverview}>();
   const [mapFrame, setMapFrame] = useState<{key: string; image: DemoMinimap | null}>();
   const [state, setState] = useState<RuntimeState>();
-  const [viewMounted, setViewMounted] = useState(true);
   const [s65PreviewEnabled, setS65PreviewEnabled] = useState(false);
   const canvasRef = useRef<React.ComponentRef<typeof AxiomCanvasView>>(null);
   const [importing, setImporting] = useState(false);
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
+  const windowsLayout = React.useMemo(() => isWindows
+    ? layoutWindowsDemo(viewport.width, viewport.height, DEMO_LANDSCAPE_TOOLS.length, brushes.length)
+    : undefined, [viewport.width, viewport.height, brushes.length]);
   const [roundModes, setRoundModes] = useState<ReturnType<typeof resolveDemoRoundModes>>([]);
   const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
   const [sharedInk, setSharedInk] = useState<string>();
@@ -2334,11 +2373,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   };
   const currentZoom = state?.camera.scale ?? 1;
   const zoomText = `${Math.round(currentZoom * 100)}%`;
-  const footer = demoLandscapeFooter(landscape ? viewport.width / windowsUiScale : Infinity);
-  const foldFit = footer.overflow.includes('fit');
-  const foldZoom = footer.overflow.includes('zoom');
-  const foldUndo = footer.overflow.includes('undo');
-  const foldRedo = footer.overflow.includes('redo');
+  const footer = demoLandscapeFooter(landscape ? viewport.width : Infinity);
+  const overflow = windowsLayout?.overflow ?? footer.overflow;
+  const foldFit = overflow.includes('fit');
+  const foldZoom = overflow.includes('zoom');
+  const foldUndo = overflow.includes('undo');
+  const foldRedo = overflow.includes('redo');
   const historyButton = (id: 'undo' | 'redo', option = false) => <DemoButton label={board[id]} icon={id}
     variant={option ? 'option' : landscape ? 'chrome' : undefined}
     disabled={!ready || !(id === 'undo' ? state?.canUndo : state?.canRedo)}
@@ -2505,21 +2545,20 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     more: {label:activeInsert?.label},
   };
   const showBrushDock = (landscape || ink || erasing) && brushes.length > 0;
-  const dockBottom = landscape ? 20 : dockTop;
-  const dockGutter = landscape ? 20 : 8;
-  const toolTop = dockTop + (compact ? navigationHeight + chromeGap : 0);
+  const dockGutter = windowsLayout?.gutter ?? (landscape ? 20 : 8);
+  const dockBottom = landscape ? dockGutter : dockTop;
+  const brushTrayWidth = windowsLayout?.brushWidth ?? footer.trayWidth;
+  const brushTrayFits = windowsLayout && !windowsLayout.brushScrollable;
+  const toolTop = dockTop + (windowsLayout?.topStacked ? landscapeHeaderHeight + chromeGap : compact ? navigationHeight + chromeGap : 0);
   const panelTop = toolTop + (landscape ? landscapeDockHeight : dockHeight) + chromeGap;
-  const brushBottom = dockBottom + (compact ? navigationHeight + chromeGap : 0);
+  const brushBottom = dockBottom + (windowsLayout?.bottomStacked ? landscapeNavigationHeight + chromeGap : compact ? navigationHeight + chromeGap : 0);
   const actionBottom = (showBrushDock ? brushBottom + (landscape ? landscapeBrushHeight : brushDockHeight)
-    : dockBottom + navigationHeight) + chromeGap;
-  const bottomInset = actionBottom + (footerVisible || isWindows ? footerHeight + chromeGap : 0);
+    : dockBottom + (landscape ? landscapeNavigationHeight : navigationHeight)) + chromeGap;
+  // Keep space for the context row while the selection is being dragged or resized.
+  const contextRow = isWindows ? ready && !textSession && (objectsSelected || clipboard || selection?.groupScope || crop) : footerVisible;
+  const bottomInset = actionBottom + (contextRow ? footerHeight + chromeGap : 0);
   const bottomPanel = dockMenu === 'map' || dockMenu === 'brush' || dockMenu === 'eraserTray' ||
     dockMenu === 'inkWidth' || dockMenu === 'zoom';
-  const panelTitle = dockMenu === 'board' ? DEMO_BOARD_CHROME.menu : dockMenu === 'map' ? DEMO_BOARD_CHROME.map
-    : dockMenu === 'navigator' ? DEMO_BOARD_CHROME.navigator : dockMenu === 'select' ? '选择方式'
-      : dockMenu === 'brush' ? DEMO_BOARD_CHROME.brushSettings : dockMenu === 'eraserTray' ? DEMO_BOARD_CHROME.eraserSettings
-        : dockMenu === 'inkWidth' ? '笔宽' : dockMenu === 'zoom' ? '缩放预设' : dockMenu === 'more' ? '更多工具'
-          : dockMenu && dockLabels[dockMenu];
   const saveName = (value: string) => {
     const name = value.trim();
     setBoardName(name);
@@ -2529,8 +2568,19 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const showParameters = ready && parametersOpen && !crop;
   const activeDebugTab = landscape ? debugTab : 'parameters';
-  const parameterWidth = Math.max(1, Math.min(ui(landscape ? 304 : 324), viewport.width - 48));
+  const parameterWidth = Math.max(1, Math.min(ui(landscape ? 304 : 324),
+    isWindows ? viewport.width * .46 : viewport.width - 48));
+  const showDockPanel = Boolean(dockMenu && (!isWindows || !textSession));
+  const measuredMenu = showDockPanel && dockPanelLayout?.menu === dockMenu ? dockPanelLayout : undefined;
+  const boardMenu = showDockPanel && dockMenu === 'board';
+  const navigator = showDockPanel && dockMenu === 'navigator';
+  const toolCenter = dockMenu ? toolCenters[dockMenu] : undefined;
+  const toolPanelLeft = windowsLayout && toolCenter !== undefined && measuredMenu
+    ? Math.max(dockGutter, Math.min(viewport.width - dockGutter - measuredMenu.width,
+      (viewport.width - windowsLayout.toolWidth) / 2 + toolCenter - measuredMenu.width / 2 -
+      (windowsLayout.toolScrollable ? toolScrollOffset : 0))) : undefined;
   const verticalRoom = viewport.height-panelTop-bottomInset;
+  const dockPanelMaxHeight = Math.max(0, verticalRoom);
   const compactParameters = !isWindows && showParameters && floatingKind && selection?.bounds && !activeContacts && !textSession &&
     viewport.width-parameterWidth-8 < ui(281) && verticalRoom >= 210
     ? {maxQuickHeight:Math.max(0,verticalRoom-footerHeight-ui(156))} : undefined;
@@ -2583,7 +2633,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     ))}
   </>;
   const propertyPanel = showParameters && (
-    <View testID="demo-parameters" style={[styles.panel, styles.parameterPanel, {width:parameterWidth}]}>
+    <ChromePanel testID="demo-parameters" style={[styles.panel, styles.parameterPanel, {width:parameterWidth}]}>
       <View style={styles.parameterHeader}>
         <View style={styles.parameterTitle}>
           <Text style={styles.dialogTitle}>{landscape ? '诊断调试台' : '参数'}</Text>
@@ -2660,15 +2710,33 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           </React.Fragment>
         </ParameterForm.Provider>
       </ScrollView>}
-    </View>
+    </ChromePanel>
   );
+
+  const brushButtons = showBrushDock && <>
+    {brushes.map(preset => {
+      const active = (landscape ? !erasing : ink) && selectedBrushId === preset.id;
+      return <DemoButton key={preset.id} label={preset.label} glyph={landscape ? undefined : preset.id}
+        icon={landscape ? preset.id : undefined}
+        accent={landscape ? active && brush ? hexColor(brush.color) : sharedInk ?? DEMO_BRUSH_NIB_COLORS[preset.id] : undefined}
+        variant="brush" active={active} expanded={landscape && active ? dockMenu === 'inkWidth' : undefined}
+        indicator={active && brush ? hexColor(brush.color) : undefined}
+        disabled={!ready || !!crop} onPress={() => {
+          if (landscape && active && ink) toggleDock('inkWidth');
+          else choose(() => selectBrush(preset));
+        }} />;
+    })}
+    <DemoButton label="切换橡皮擦" icon="eraser" variant="brush" active={erasing}
+      expanded={landscape ? dockMenu === 'eraserTray' : undefined} indicator={landscape && erasing ? chromeColors.ink : undefined}
+      disabled={!ready || !!crop} onPress={selectEraserFromTray} />
+  </>;
 
   const chrome = (
     <>
       {floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession &&
         (!landscape || crop || unlockOnly || menus.length || selectedImage?.available || editableObjectText) ? (
         <SelectionToolbar selection={selection} camera={state.camera} viewport={viewport}
-          topInset={panelTop} bottomInset={bottomInset}
+          topInset={panelTop} bottomInset={isWindows ? actionBottom : bottomInset}
           rightInset={showParameters || dockMenu === 'navigator' ? parameterWidth + dockGutter : 0}
           menus={crop || unlockOnly ? [] : menus} activeMenu={activeShapeMenu} appearance={style}
           tableFill={tableColor ? {color:tableColor,mixed:tableFillMixed} : undefined}
@@ -2718,8 +2786,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       ) : null}
 
       <View style={[styles.chromeLeft, styles.documentTools, {top:dockTop,left:dockGutter,
-        maxWidth: compact ? Math.max(0, viewport.width-rightChromeWidth-24) : '30%'}]}>
-        <View style={[styles.panel, styles.chromeDock, styles.identity, {maxWidth:landscape ? ui(215) : '100%'}]} testID="demo-board-identity">
+        maxWidth: windowsLayout?.titleWidth ?? (compact ? Math.max(0, viewport.width-rightChromeWidth-2*dockGutter-chromeGap) : '30%')}]}>
+        <ChromePanel radius={999} style={[styles.panel, styles.chromeDock, styles.identity, {maxWidth:landscape ? ui(215) : '100%'},
+          windowsLayout && {minWidth:Math.min(windowsChromeSizes.titleMin, windowsLayout.titleWidth), maxWidth:windowsLayout.titleWidth}]}
+          testID="demo-board-identity">
           {landscape && switchBoards && <DemoButton label="返回画板列表" icon="home" variant="chrome"
             disabled={!ready} onPress={openBoardList} />}
           <DemoButton label={activeTitle} accessibilityLabel={`${DEMO_BOARD_CHROME.rename}（${activeTitle}）`}
@@ -2727,24 +2797,27 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onPress={() => choose(() => { nameDraft.current = boardName; setRenaming(true); })} />
           <DemoButton label={DEMO_BOARD_CHROME.menu} icon={landscape ? 'more' : 'menu'}
             variant={landscape ? 'chrome' : undefined} expanded={landscape ? dockMenu === 'board' : undefined} {...dockItems.board} />
-        </View>
-        {landscape && <Status text={status} error={error} inline />}
+        </ChromePanel>
+        {landscape && (!isWindows || !ready || importing || !!error) && <Status text={status} error={error} inline />}
       </View>
-      <View style={[styles.chromeRight, {top:dockTop,right:dockGutter}]} onLayout={({nativeEvent: {layout}}) => setRightChromeWidth(layout.width)}>
-        {landscape ? <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-parameters-entry">
-          <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" variant="chrome" debug expanded={showParameters} disabled={!ready || !!crop}
+      <View style={[styles.chromeRight, {top:dockTop,right:dockGutter}]}
+        onLayout={isWindows ? refreshWindowsChrome : ({nativeEvent: {layout}}) => setRightChromeWidth(layout.width)}>
+        {landscape ? <ChromePanel radius={999} style={[styles.panel, styles.chromeDock, styles.headerGroup,
+          windowsLayout && {width:windowsLayout.headerWidth}]}
+          testID="demo-parameters-entry">
+          <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" variant="chrome" debug={!isWindows} expanded={showParameters} disabled={!ready || !!crop}
             onPress={() => parametersOpen ? closeParameters() : openDebug('parameters')} />
           <DemoButton label={DEMO_BOARD_CHROME.share} icon="share" variant="chrome" disabled description="当前宿主未接入画板分享" />
           <DemoButton label={chromeTheme.mode === 'dark' ? DEMO_BOARD_CHROME.themeLight : DEMO_BOARD_CHROME.themeDark} variant="chrome"
-            icon={chromeTheme.mode === 'dark' ? 'sun' : 'moon'} onPress={chromeTheme.toggle} />
-        </View> : <>
+            icon={isWindows ? currentThemeIcon : nextThemeIcon} onPress={chromeTheme.toggle} />
+        </ChromePanel> : <>
           <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-parameters-entry">
             <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" active={showParameters} disabled={!ready || !!crop}
               onPress={() => parametersOpen ? closeParameters() : openDebug('parameters')} />
           </View>
           <View style={[styles.panel, styles.chromeDock, styles.headerGroup]}>
             <DemoButton label={chromeTheme.mode === 'dark' ? DEMO_BOARD_CHROME.themeLight : DEMO_BOARD_CHROME.themeDark}
-              icon={chromeTheme.mode === 'dark' ? 'sun' : 'moon'} onPress={chromeTheme.toggle} />
+              icon={nextThemeIcon} onPress={chromeTheme.toggle} />
           </View>
           <View style={[styles.panel, styles.chromeDock, styles.headerGroup]} testID="demo-share">
             <DemoButton label={DEMO_BOARD_CHROME.navigator} icon="pages" active={dockMenu === 'navigator'} disabled={!ready} onPress={openNavigator} />
@@ -2752,28 +2825,35 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           </View>
         </>}
       </View>
-      <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {top: toolTop}]}>
-        <View style={[styles.panel, styles.drawingDock, {maxWidth: compact ? '100%' : '52%'}]} testID="demo-dock">
-          <ScrollView horizontal scrollEnabled={!landscape} showsHorizontalScrollIndicator={!landscape}
+      <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {top: toolTop}]} onLayout={refreshWindowsChrome}>
+        <ChromePanel radius={999} style={[styles.panel, styles.drawingDock, windowsLayout
+          ? {width:windowsLayout.toolWidth} : {maxWidth:compact ? '100%' : '52%'}]} testID="demo-dock">
+          <ScrollView horizontal scrollEnabled={!landscape || windowsLayout?.toolScrollable === true}
+            showsHorizontalScrollIndicator={!landscape || windowsLayout?.toolScrollable === true}
+            scrollEventThrottle={16} onScroll={windowsLayout?.toolScrollable
+              ? ({nativeEvent:{contentOffset}}) => setToolScrollOffset(contentOffset.x) : undefined}
             keyboardShouldPersistTaps="handled" contentContainerStyle={styles.toolDockContent}>
             {(landscape ? DEMO_LANDSCAPE_TOOLS : DEMO_PRIMARY_TOOLS).map(({id,label,submenu}) => {
               const choice = toolbarChoices[id];
+              const hasPanel = id === 'select' || id === 'shape' || id === 'insert' || id === 'more';
               return <React.Fragment key={id}>
                 <DemoButton label={label} description={choice?.label} icon={choice?.icon ?? id}
                   variant="tool" submenu={!landscape && submenu}
-                  expanded={landscape && (id === 'select' || id === 'shape' || id === 'insert' || id === 'more')
-                    ? dockMenu === id : undefined}
-                  iconSize={landscape ? ui(id === 'shape' ? 20 : id === 'ink' ? 19 : 17) : undefined}
-                  tilted={landscape && id === 'ink'} {...dockItems[id]} disabled={!ready || !!crop} />
+                  expanded={landscape && hasPanel ? dockMenu === id : undefined}
+                  iconSize={landscape ? ui(isWindows ? id === 'shape' ? 21 : 20 : id === 'shape' ? 20 : id === 'ink' ? 19 : 17) : undefined}
+                  tilted={landscape && id === 'ink' && !!brushChoice}
+                  onLayout={isWindows && hasPanel ? ({nativeEvent:{layout}}) => {
+                    setToolCenters(centers => ({...centers, [id]:layout.x + layout.width / 2}));
+                  } : undefined} {...dockItems[id]} disabled={!ready || !!crop} />
                 {id === 'hand' && <View style={styles.chromeDivider} />}
               </React.Fragment>;
             })}
           </ScrollView>
-        </View>
+        </ChromePanel>
       </View>
-      {landscape ? <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, styles.navigationRow, {
-        bottom:dockBottom,left:dockGutter,
-      }]} testID="demo-board-navigation">
+      {landscape ? <ChromePanel radius={999} style={[styles.panel, styles.chromeDock, styles.chromeLeft, styles.navigationRow, {
+        bottom:dockBottom,left:dockGutter,height:landscapeNavigationHeight,
+      }, windowsLayout && {width:windowsLayout.navigationWidth}]} testID="demo-board-navigation">
         {mapButton}<View style={styles.chromeDivider} />
         {!foldZoom && zoomButton(DEMO_BOARD_ZOOM[0])}
         <DemoButton label={zoomText} accessibilityLabel={`缩放比例 ${zoomText}`} variant="chrome" submenu
@@ -2782,7 +2862,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         {!foldFit && fitButton()}
         {!foldRedo && <View style={styles.chromeDivider} />}
         {!foldUndo && historyButton('undo')}{!foldRedo && historyButton('redo')}
-      </View> : <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, {
+      </ChromePanel> : <View style={[styles.panel, styles.chromeDock, styles.chromeLeft, {
         bottom:dockBottom,left:dockGutter,maxWidth:compact ? Math.max(0, viewport.width-16) : '36%',
       }]} testID="demo-board-navigation">
         <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
@@ -2795,41 +2875,28 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {fitButton()}{mapButton}
         </ScrollView>
       </View>}
-      {landscape && <View style={[styles.panel, styles.chromeDock, styles.pageNavigation, {right:dockGutter,bottom:dockBottom}]}>
-        <DemoButton label="上一页" icon="chevronLeft" variant="chrome" disabled />
+      {landscape && <ChromePanel radius={999} style={[styles.panel, styles.chromeDock, styles.pageNavigation,
+        {right:dockGutter,bottom:dockBottom,height:landscapeNavigationHeight}, windowsLayout && {width:windowsLayout.pageWidth}]}>
+        <DemoButton label="上一页" icon="chevronLeft" variant="chrome" description="当前画板仅有一页" disabled />
         <Text style={styles.zoomLevel} accessibilityLabel="第 1 页，共 1 页">1 / 1</Text>
-        <DemoButton label="下一页" icon="chevronRight" variant="chrome" disabled />
+        <DemoButton label="下一页" icon="chevronRight" variant="chrome" description="当前画板仅有一页" disabled />
         <View style={styles.chromeDivider} />
         <DemoButton label={DEMO_BOARD_CHROME.navigator} icon="pages" variant="chrome"
           expanded={dockMenu === 'navigator'} disabled={!ready} onPress={openNavigator} />
-      </View>}
+      </ChromePanel>}
       {landscape && !isWindows && mapOpen && <View style={[styles.panel, styles.mapPanel, {left:dockGutter,bottom:dockBottom+landscapeDockHeight+8}]}>
         {mapContent}
       </View>}
       {showBrushDock && (
-        <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: brushBottom}]}>
-          <View style={[styles.panel, styles.brushDock, {
-            maxWidth:landscape ? ui(footer.trayWidth) : compact ? '100%' : '44%',
-          }]} testID="demo-brush-tools">
-            <ScrollView horizontal showsHorizontalScrollIndicator={!landscape} keyboardShouldPersistTaps="handled"
+        <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: brushBottom}]} onLayout={refreshWindowsChrome}>
+          <ChromePanel radius={999} style={[styles.panel, styles.brushDock, {
+            maxWidth:landscape ? brushTrayWidth : compact ? '100%' : '44%',
+          }, windowsLayout && {width:brushTrayWidth}]} testID="demo-brush-tools">
+            {brushTrayFits ? <View style={styles.brushDockContent}>{brushButtons}</View>
+              : <ScrollView horizontal showsHorizontalScrollIndicator={!landscape || windowsLayout?.brushScrollable === true} keyboardShouldPersistTaps="handled"
               style={styles.brushChoices} contentContainerStyle={styles.brushDockContent}>
-              {brushes.map(preset => {
-                const active = (landscape ? !erasing : ink) && selectedBrushId === preset.id;
-                return <DemoButton key={preset.id} label={preset.label} glyph={landscape ? undefined : preset.id}
-                  icon={landscape ? preset.id : undefined}
-                  accent={landscape ? active && brush ? hexColor(brush.color) : sharedInk ?? DEMO_BRUSH_NIB_COLORS[preset.id] : undefined}
-                  variant="brush" active={active} expanded={landscape && active ? dockMenu === 'inkWidth' : undefined}
-                  indicator={active && brush ? hexColor(brush.color) : undefined}
-                  disabled={!ready || !!crop} onPress={() => {
-                    if (landscape && active && ink) toggleDock('inkWidth');
-                    else choose(() => selectBrush(preset));
-                  }} />;
-              })}
-              <DemoButton label="切换橡皮擦" icon="eraser" variant="brush" active={erasing}
-                expanded={landscape ? dockMenu === 'eraserTray' : undefined} indicator={landscape && erasing ? chromeColors.ink : undefined}
-                disabled={!ready || !!crop}
-                onPress={selectEraserFromTray} />
-            </ScrollView>
+                {brushButtons}
+              </ScrollView>}
             <View style={styles.chromeDivider} />
             {landscape ? <DemoButton label="共享墨色" swatch={brush ? hexColor(brush.color) as QuickColor : undefined}
               variant="chrome" submenu expanded={dockMenu === 'brush'} disabled={!ready || !brush || erasing || !!crop}
@@ -2838,46 +2905,42 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               active={dockMenu === 'brush' || dockMenu === 'eraserTray'} disabled={!ready || (!erasing && !brush)}
               indicator={ink && brush ? hexColor(brush.color) : undefined}
               onPress={() => toggleDock(erasing ? 'eraserTray' : 'brush')} />}
-          </View>
+          </ChromePanel>
         </View>
       )}
-      {dockMenu && panelTitle && (isWindows
-        ? !background && !exporting && !showParameters && !textSession && (
-          <DemoDialog title={panelTitle} onClose={() => setDockMenu(undefined)}>
-            <ChromeOptions.Provider value>{dockContents}</ChromeOptions.Provider>
-            <View style={styles.dialogActions}>
-              <DemoButton label="关闭" onPress={() => setDockMenu(undefined)} />
-            </View>
-          </DemoDialog>
-        ) : (
-          <View pointerEvents="box-none" onAccessibilityEscape={() => setDockMenu(undefined)} style={[styles.dockFrame, styles.panelFrame,
-            bottomPanel ? {bottom: landscape && dockMenu === 'zoom' ? dockBottom + landscapeDockHeight + 14 : bottomInset} : {top: panelTop},
-            (dockMenu === 'board' || dockMenu === 'map') && styles.leftPanel,
-            dockMenu === 'navigator' && styles.rightPanel,
-            landscape && dockMenu === 'navigator' && {top:panelTop,bottom:bottomInset,right:dockGutter},
-            landscape && dockMenu === 'zoom' && [styles.leftPanel,{left:dockGutter + 8 + landscapeCell * (foldZoom ? 1 : 2)}]]}>
-            <View style={[styles.panel, styles.dockPanel, {
-              maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 16)),
-              maxHeight: Math.max(0, viewport.height - panelTop - bottomInset),
-            }, landscape && dockMenu === 'navigator' && {width:parameterWidth,flex:1}]} testID="demo-dock-panel">
-              <ScrollView style={styles.dialogScroll} contentContainerStyle={styles.dockPanelContent} keyboardShouldPersistTaps="handled">
-                {landscape && dockMenu === 'navigator' && <View style={styles.parameterHeader}>
-                  <Text style={styles.parameterHeading}>页面导航</Text>
-                  <DemoButton label="关闭页面导航" icon="close" onPress={() => setDockMenu(undefined)} />
-                </View>}
-                <ChromeOptions.Provider value={landscape}>{dockContents}</ChromeOptions.Provider>
-              </ScrollView>
-            </View>
-          </View>
-        )
+      {dockMenu && showDockPanel && (
+        <View pointerEvents="box-none" onLayout={refreshWindowsChrome} onAccessibilityEscape={() => setDockMenu(undefined)}
+          style={[styles.dockFrame, styles.panelFrame,
+          bottomPanel ? {bottom: !isWindows && landscape && dockMenu === 'zoom' ? dockBottom + landscapeDockHeight + 14 : bottomInset}
+            : {top:panelTop},
+          (boardMenu || dockMenu === 'map') && [styles.leftPanel, isWindows && {left:dockGutter}],
+          toolPanelLeft !== undefined && [styles.leftPanel,{left:toolPanelLeft}],
+          navigator && styles.rightPanel,
+          landscape && navigator && {bottom:bottomInset,right:dockGutter},
+          landscape && dockMenu === 'zoom' && [styles.leftPanel,{left:dockGutter + 8 + landscapeCell * (foldZoom ? 1 : 2)}]]}>
+          <ChromePanel key={dockMenu} radius={dockMenu === 'map' ? 7 : 9} style={[styles.panel, styles.dockPanel, {
+            maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 2 * dockGutter)),
+            maxHeight: dockPanelMaxHeight,
+          }, landscape && navigator && {width:parameterWidth,flex:1}, isWindows && dockMenu === 'zoom' && {width:124},
+          isWindows && dockMenu === 'map' && styles.mapDockPanel]} testID="demo-dock-panel"
+            onLayout={isWindows ? ({nativeEvent:{layout}}) => setDockPanelLayout({menu:dockMenu,width:layout.width}) : undefined}>
+            <ScrollView style={styles.dialogScroll} contentContainerStyle={styles.dockPanelContent} keyboardShouldPersistTaps="handled">
+              {landscape && navigator && <View style={styles.parameterHeader}>
+                <Text style={styles.parameterHeading}>页面导航</Text>
+                <DemoButton label="关闭页面导航" icon="close" onPress={() => setDockMenu(undefined)} />
+              </View>}
+              <ChromeOptions.Provider value={landscape}>{dockContents}</ChromeOptions.Provider>
+            </ScrollView>
+          </ChromePanel>
+        </View>
       )}
       {footerVisible && (
-        <View pointerEvents="box-none" style={[styles.dockFrame, styles.actionFrame, {bottom: actionBottom}]}>
-          <View style={[styles.panel, styles.actionDock]} testID="demo-object-actions">
+        <View pointerEvents="box-none" style={[styles.dockFrame, styles.actionFrame, {bottom: actionBottom}]} onLayout={refreshWindowsChrome}>
+          <ChromePanel style={[styles.panel, styles.actionDock]} testID="demo-object-actions">
             <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockContent}>
               {objectActions}
             </ScrollView>
-          </View>
+          </ChromePanel>
         </View>
       )}
       {!landscape && (!compact || error) && (
@@ -2918,17 +2981,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         {switchDialog.map(board => <DemoButton key={board.key} label={demoBoardTitle(board.name)} active={board.current}
           onPress={() => run(async () => {await board.select(); setSwitchDialog(undefined);})} />)}
       </DemoDialog>}
-      {propertyPanel && (isWindows ? (
-        // The native canvas HWND covers absolute RNW overlays inside the canvas area.
-        !textSession && <Modal visible onRequestClose={closeParameters}>
-          <View style={styles.windowsParameterFrame}>{propertyPanel}</View>
-        </Modal>
-      ) : (
-        <KeyboardAvoidingView pointerEvents="box-none" behavior={isIOS ? 'padding' : undefined}
+      {propertyPanel && (!isWindows || !textSession) && (
+        <KeyboardAvoidingView pointerEvents="box-none" behavior={isIOS ? 'padding' : undefined} onLayout={refreshWindowsChrome}
           style={[styles.parameterFrame, {top:parameterTop,bottom:bottomInset,right:dockGutter}]}>
           {propertyPanel}
         </KeyboardAvoidingView>
-      ))}
+      )}
       {editor?.token.session === textSession && editor && (
         <TextEditDialog key={textSession} snapshot={editor} fonts={fonts}
           onFormat={patch => editText(async () => {
@@ -2940,28 +2998,36 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     </>
   );
 
-  const measureViewport = ({nativeEvent: {layout}}: LayoutChangeEvent) => setViewport(layout);
+  const measureViewport = ({nativeEvent: {layout}}: LayoutChangeEvent) => {
+    setViewport(layout);
+    refreshWindowsChrome?.();
+  };
   return (
-    <View style={styles.root}>
+    <View ref={isWindows ? windowsChrome.root : undefined} collapsable={isWindows ? false : undefined}
+      style={styles.root} onLayout={isWindows ? measureViewport : undefined}>
       <DemoTheme.Provider value={chromeTheme}>
         <LandscapeChrome.Provider value={landscape}>
-          {/* Windows keeps a fixed lane for controls alongside the native child HWND. */}
-          <View style={[styles.workspace, isWindows && {marginTop: panelTop, marginBottom: actionBottom + 2 * (footerHeight + chromeGap)}]}
-            testID="canvas-workspace" onTouchStart={() => {
-              setDockMenu(current => landscape && current === 'navigator' ? current : undefined);
-              setShapeMenu(undefined);
-            }}
-            onLayout={isIPad ? undefined : measureViewport}>
-            {surfaceEnabled && viewMounted && <AxiomCanvasView ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
-              sessionToken={controller.sessionToken} />}
-          </View>
-          {isIPad ? (
-            <SafeAreaView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-              <View pointerEvents="box-none" style={styles.workspace} onLayout={measureViewport}>
-                {chrome}
-              </View>
-            </SafeAreaView>
-          ) : chrome}
+          <WindowsDisplayScale.Provider value={displayScale}>
+          <WindowsChromeLayout.Provider value={windowsChrome.layout}>
+            <View style={styles.workspace}
+              testID="canvas-workspace" onTouchStart={() => {
+                setDockMenu(current => landscape && current === 'navigator' ? current : undefined);
+                setShapeMenu(undefined);
+              }}
+              onLayout={isIPad || isWindows ? undefined : measureViewport}>
+              {surfaceEnabled && viewMounted && <AxiomCanvasView ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
+                sessionToken={controller.sessionToken} windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
+                onWindowsDisplayScaleChange={isWindows ? ({nativeEvent: {scale}}) => setDisplayScale(scale) : undefined} />}
+            </View>
+            {isIPad ? (
+              <SafeAreaView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+                <View pointerEvents="box-none" style={styles.workspace} onLayout={measureViewport}>
+                  {chrome}
+                </View>
+              </SafeAreaView>
+            ) : chrome}
+          </WindowsChromeLayout.Provider>
+          </WindowsDisplayScale.Provider>
         </LandscapeChrome.Provider>
       </DemoTheme.Provider>
     </View>
@@ -2971,33 +3037,37 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 function Status({text, error, compact, inline}: {text: string; error: string; compact?: boolean; inline?: boolean}) {
   const styles = useDemoStyles();
   return (
-    <View pointerEvents="none" style={[styles.status, compact && styles.compactStatus, inline && styles.inlineStatus, !!error && styles.errorStatus]}>
+    <ChromePanel radius={8} pointerEvents="none"
+      style={[styles.status, compact && styles.compactStatus, inline && styles.inlineStatus, !!error && styles.errorStatus]}>
       <Text accessibilityLiveRegion="polite" style={[styles.statusText, !!error && styles.errorText]} numberOfLines={1}>
         {error || text}
       </Text>
-    </View>
+    </ChromePanel>
   );
 }
 
 function createDemoStyles(colors: DemoChromeColors, landscape = false) {
+  const panelSurface = isWindows && landscape && colors === DEMO_LANDSCAPE_THEME.light
+    ? DEMO_CHROME_THEME.light.control : colors.surface;
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: colors.workspace},
     workspace: {flex: 1, minHeight: 0},
     canvas: {flex: 1},
     panel: {
       flexShrink: 0, marginHorizontal: 16, borderWidth: 1, borderColor: colors.edge,
-      borderRadius: 12, backgroundColor: colors.surface, overflow: 'hidden',
+      borderRadius: 12, backgroundColor: panelSurface, overflow: 'hidden',
       boxShadow: landscape ? `0px 3px 12px ${colors.shade}` : `0px 5px 24px ${colors.shade}`,
     },
     dockFrame: {position: 'absolute', left: 8, right: 8, alignItems: 'center'},
     chromeFrame: {zIndex: 6},
-    chromeDock: {height: landscape ? landscapeDockHeight : navigationHeight, marginHorizontal: 0,
+    chromeDock: {height: landscape ? landscapeHeaderHeight : navigationHeight, marginHorizontal: 0,
       borderRadius: landscape ? 999 : 12},
     drawingDock: {height: landscape ? landscapeDockHeight : dockHeight, marginHorizontal: 0,
       borderRadius: landscape ? 999 : 12},
     chromeLeft: {position: 'absolute', left: 8, zIndex: 6},
     chromeRight: {position: 'absolute', right: 8, zIndex: 6, flexDirection: 'row', gap: 6},
-    headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: landscape ? 2 : 4},
+    headerGroup: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: windowsChromeSizes.headerPadding,
+      gap: landscape ? windowsChromeSizes.itemGap : 4},
     identity: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: landscape ? 2 : 4,
       minWidth: landscape ? ui(179) : undefined, justifyContent: landscape ? 'space-between' : undefined},
     documentTools: {flexDirection:'row', alignItems:'center', gap:landscape ? 12 : 8},
@@ -3013,24 +3083,24 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
       flexDirection:'row', alignItems:'center', gap:4, borderColor:'transparent', backgroundColor:'transparent'},
     toolButton: {width: landscape ? landscapeCell : ui(44), height: landscape ? landscapeCell : ui(44),
       borderRadius: landscape ? 999 : ui(9)},
-    toolMenuButton: {width: ui(landscape ? 64 : 49), paddingHorizontal:landscape ? 0 : undefined},
-    inkMenuButton: {width:ui(49),minWidth:ui(49)},
-    inkChevron: {transform:[{rotate:'180deg'}]},
+    toolMenuButton: {width: landscape ? windowsChromeSizes.zoomMenu : ui(49), paddingHorizontal:landscape ? 0 : undefined},
+    inkMenuButton: {width:landscapeColorWidth,minWidth:landscapeColorWidth},
     objectButton: {width: landscape ? landscapeCell : ui(42), height: landscape ? landscapeCell : ui(42),
       paddingHorizontal:0},
-    brushButton: {width: ui(landscape ? 44 : 34), height: ui(landscape ? 44 : 60), paddingHorizontal: 0,
+    brushButton: {width: landscape ? landscapeBrushCell : 34, height: landscape ? landscapeBrushCell : 60, paddingHorizontal: 0,
       paddingVertical: 0, alignItems: 'center', borderRadius: landscape ? 999 : ui(9),
       backgroundColor: 'transparent', borderColor: 'transparent'},
     brushActive: {borderColor:'transparent'},
     brushIndicator: {bottom:ui(3),width:ui(14)},
-    zoomLevel: {fontSize: ui(13), color: colors.ink, textAlign: 'center', minWidth: ui(36), fontVariant: ['tabular-nums']},
+    zoomLevel: {fontSize: ui(13), color: colors.ink, textAlign: 'center', minWidth: isWindows ? windowsChromeSizes.pageLabel : 36,
+      fontVariant: ['tabular-nums']},
     dockContent: {alignItems: 'center', gap: 4, paddingHorizontal: 5},
-    toolDockContent: {alignItems: 'center', gap: landscape ? 3 : 2, paddingHorizontal: 5},
-    navigationRow: {flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:5},
+    toolDockContent: {alignItems: 'center', gap: landscape ? windowsChromeSizes.toolGap : 2, paddingHorizontal: windowsChromeSizes.toolPadding},
+    navigationRow: {flexDirection:'row',alignItems:'center',gap:windowsChromeSizes.itemGap,paddingHorizontal:windowsChromeSizes.navigationPadding},
     brushDock: {height: landscape ? landscapeBrushHeight : brushDockHeight, marginHorizontal: 0,
       borderRadius:landscape ? 999 : 12,
-      flexDirection: 'row', alignItems: 'center', paddingHorizontal: landscape ? 4 : 6, gap: landscape ? 2 : 6},
-    brushDockContent: {alignItems: 'center', gap: landscape ? 0 : 2},
+      flexDirection: 'row', alignItems: 'center', paddingHorizontal: landscape ? landscapeBrushPadding : 6, gap: landscape ? 2 : 6},
+    brushDockContent: {flexDirection:'row', alignItems: 'center', gap: landscape ? 0 : 2},
     brushChoices: {flexGrow: 0, flexShrink: 1},
     brushGlyph: {marginBottom: ui(4), alignItems:'center'},
     brushTip: {width: 0, height: 0, borderLeftWidth: ui(3.5), borderRightWidth: ui(3.5), borderBottomWidth: ui(8),
@@ -3042,8 +3112,10 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     panelFrame: {zIndex: 8},
     leftPanel: {alignItems: 'flex-start'},
     rightPanel: {alignItems: 'flex-end'},
-    pageNavigation: {position:'absolute',zIndex:6,flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:3},
+    pageNavigation: {position:'absolute',zIndex:6,flexDirection:'row',alignItems:'center',gap:windowsChromeSizes.itemGap,
+      paddingHorizontal:windowsChromeSizes.pagePadding},
     mapPanel: {position:'absolute',zIndex:6,marginHorizontal:0,padding:4},
+    mapDockPanel: {borderRadius:7},
     boardMenu: {minWidth:ui(178),gap:ui(4)},
     dockPanel: {marginHorizontal: 0, borderRadius:landscape ? 9 : 12},
     dockPanelContent: {padding: landscape ? 5 : 10, gap: landscape ? 2 : 8},
@@ -3054,7 +3126,7 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     minimapViewport: {position: 'absolute', borderWidth: 1, borderColor: colors.active, backgroundColor: colors.tint},
     group: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: ui(6)},
     wrappingGroup: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ui(6)},
-    optionRow: {flexDirection:'row',alignItems:'center',gap:1},
+    optionRow: {flexDirection:'row',flexWrap:isWindows ? 'wrap' : 'nowrap',alignItems:'center',gap:1},
     paletteGrid: {width:paletteWidth, flexDirection:'row', flexWrap:'wrap', alignItems:'center', gap:1},
     shapeOverlay: {zIndex:4},
     shapeOverlayExpanded: {zIndex:7},
@@ -3071,14 +3143,14 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     quickContent: {padding:landscape ? 8 : 10, gap:8},
     quickPalette: {gap:ui(6)},
     parameterFrame: {position:'absolute', zIndex:5, right:8, alignItems:'flex-end'},
-    windowsParameterFrame: {flex:1, alignItems:'flex-end', padding:8, backgroundColor:colors.control},
     windowsQuick: {flexGrow:0, maxHeight:ui(230), borderBottomWidth:1, borderBottomColor:colors.edge},
     parameterPanel: {flex:1, marginHorizontal:0},
     debugTabs: {flexDirection:'row',gap:3,padding:6,borderBottomWidth:1,borderBottomColor:colors.rule},
     debugTab: {flex:1},
     presetPreview: {padding:ui(10),gap:ui(5),borderWidth:1,borderColor:colors.rule,borderRadius:8},
     parameterHeader: {flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:8,
-      backgroundColor:colors.control, borderBottomWidth:1, borderBottomColor:colors.edge, padding:ui(12)},
+      backgroundColor:isWindows && landscape ? panelSurface : colors.control,
+      borderBottomWidth:1, borderBottomColor:colors.edge, padding:ui(12)},
     parameterTitle: {flexShrink:1, gap:2},
     parameterContent: {paddingHorizontal:ui(12), paddingBottom:ui(12), gap:ui(8)},
     parameterSection: {gap:ui(6), paddingVertical:ui(9), borderBottomWidth:1, borderBottomColor:colors.rule},
@@ -3101,6 +3173,7 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     buttonFocus: {borderColor: colors.selection},
     truncateButton: {flexShrink: 1, minWidth: 0},
     disabled: {opacity: .65},
+    disabledText: {color: landscape && isWindows ? colors.disabled : undefined},
     text: {fontSize: ui(13), color: colors.ink},
     activeText: {color: colors.tintInk},
     primaryText: {color: colors.inverse},
@@ -3134,7 +3207,7 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     },
     compactStatus: {height: ui(24), marginHorizontal: 8, marginVertical: 4, paddingHorizontal: 8},
     inlineStatus: {flexShrink:1,minWidth:0,alignSelf:'center',marginHorizontal:0,marginVertical:0,paddingHorizontal:4,
-      backgroundColor:'transparent'},
+      backgroundColor:isWindows ? panelSurface : 'transparent'},
     statusText: {fontSize: ui(12), color: colors.muted},
     errorStatus: {backgroundColor: colors.dangerBg},
     errorText: {color: colors.danger},

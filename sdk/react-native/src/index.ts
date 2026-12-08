@@ -1,7 +1,10 @@
+import type {HostComponent} from 'react-native';
+import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeComponent';
+
 export {createNativeController} from './controller';
 export type {NativeController} from './controller';
-export {default as AxiomCanvasView} from './specs/AxiomCanvasViewNativeComponent';
-export type {NativeProps as AxiomCanvasViewProps} from './specs/AxiomCanvasViewNativeComponent';
+export type AxiomCanvasViewProps = Omit<NativeProps, 'windowsChromeRegions' | 'onWindowsDisplayScaleChange'>;
+export const AxiomCanvasView = NativeCanvasView as HostComponent<AxiomCanvasViewProps>;
 export * from '../../api/axiom.mjs';
 // Keep the existing Demo exports compatible. Further Demo controls use the ./demo entry.
 export {

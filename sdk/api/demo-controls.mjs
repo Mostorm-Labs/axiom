@@ -334,6 +334,28 @@ export const DEMO_CHROME_ICONS = Object.freeze({
   textColor: [[[5,17],[10,5],[15,17]], [[7,13],[13,13]]],
   textFormat: [[[3,19],[8,5],[13,19]], [[5,14],[11,14]], [[15,7],[21,7]], [[15,12],[21,12]], [[17,17],[21,17]]],
 });
+
+export function demoIconSvg(icon, pixels, {color, accent = color, tilted = false}) {
+  const nib = Object.hasOwn(DEMO_BRUSH_NIBS, icon) ? DEMO_BRUSH_NIBS[icon] : undefined;
+  const geometry = Object.hasOwn(DEMO_GEOMETRY_ICONS, icon) ? DEMO_GEOMETRY_ICONS[icon] : undefined;
+  const segments = Object.hasOwn(DEMO_CHROME_ICONS, icon) ? DEMO_CHROME_ICONS[icon] : undefined;
+  const path = nib?.[1] ?? geometry ?? (icon === 'chevronUp' ? DEMO_SELECTION_ICON_PATHS.chevron :
+    Object.hasOwn(DEMO_SELECTION_ICON_PATHS, icon) ? DEMO_SELECTION_ICON_PATHS[icon] :
+    Object.hasOwn(DEMO_DESKTOP_TOOL_ICONS, icon) ? DEMO_DESKTOP_TOOL_ICONS[icon] :
+    segments?.map(points => `M${points.map(point => point.join(' ')).join('L')}`).join(' '));
+  if (!path) return undefined;
+
+  const viewBox = geometry ? '0 0 26 20' : '0 0 24 24';
+  const angle = tilted ? -45 : icon === 'chevronUp' ? 180 : icon === 'roughnessRegular' ? -32 : 0;
+  const transform = angle ? ` transform="rotate(${angle} 12 12)"` : '';
+  const weight = icon === 'more' || icon === 'actions' ? 2.6 : nib ? 1.6 : 1.85;
+  const tip = nib?.[0] ? `<path fill="${accent}" d="${nib[0]}"${transform}/>` : '';
+  const outline = `<path fill="none" stroke="${color}" stroke-width="${weight}" stroke-linecap="round" ` +
+    `stroke-linejoin="round" d="${path}"${transform}/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${pixels}" height="${pixels}" viewBox="${viewBox}">` +
+    tip + outline + '</svg>';
+}
+
 export const DEMO_PARAMETER_ICONS = Object.freeze({
   stroke:'stroke', routing:'route', fill:'fill', more:'parameters', text:'text', textColor:'textColor', actions:'more',
 });

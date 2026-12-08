@@ -79,6 +79,8 @@ class WindowsD3D12SurfaceProvider final
   void destroyGpuSurface() noexcept;
   void destroyOverlay() noexcept;
   void repositionOverlay() noexcept;
+  void mirrorOwnerWindowRegion() noexcept;
+  static LRESULT CALLBACK previewOwnerProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR) noexcept;
 #endif
 };
 

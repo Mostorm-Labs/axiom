@@ -39,7 +39,7 @@ if(WIN32 AND (CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PR
     ${PROJECT_SOURCE_DIR}/runtime/scene/include
     ${CANVAS_SKIA_SDK_ROOT})
   target_include_directories(axiom_minimal_windows_surface PRIVATE ${AXIOM_HOST_FONT_INCLUDE})
-  target_link_libraries(axiom_minimal_windows_surface PUBLIC d3d12 dxgi dcomp imm32)
+  target_link_libraries(axiom_minimal_windows_surface PUBLIC d3d12 dxgi dcomp imm32 comctl32 gdi32)
   target_link_libraries(axiom_minimal_windows_surface PUBLIC canvas_runtime_composition)
   if(TARGET CanvasSkia::Skia)
     target_link_libraries(axiom_minimal_windows_surface PUBLIC CanvasSkia::Skia)
