@@ -255,29 +255,44 @@
   body[data-landscape-chrome=true] #drawing-tools #shape-tool svg:not(.chrome-chevron) { width: 20px; height: 20px; }
   body[data-landscape-chrome=true] #drawing-tools [data-tool="tool:0"] svg.nib-icon { width: 19px; height: 19px; }
   body[data-landscape-chrome=true] #drawing-tools .chrome-divider { height: 20px; }
-  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button { position: relative; isolation: isolate; }
-  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button::before {
+  body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons) button {
+    position: relative; isolation: isolate;
+  }
+  body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons) button::before {
     content: ''; position: absolute; z-index: -1; top: calc(50% + var(--footer-content-shift, 0px));
     left: 50%; transform: translate(-50%,-50%);
     width: 32px; height: 32px; border-radius: 50%; pointer-events: none;
   }
-  body[data-landscape-chrome=true] :is(#tools :is(#board-name,#parameters-toggle),#navigation-tools #zoom-level)::before {
+  body[data-landscape-chrome=true] button:is(#board-name,#parameters-toggle,#zoom-level,#brush-settings-toggle)::before {
     width: calc(100% - 4px); border-radius: var(--chrome-pill);
   }
-  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:is(:hover:not(:disabled),:active:not(:disabled),[aria-expanded=true],[aria-pressed=true],:focus-visible) {
+  body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons)
+  button:not(:disabled,[aria-disabled=true]):is(:hover,:active,[aria-expanded=true],[aria-pressed=true],:focus-visible) {
     background: transparent; border-color: transparent; color: var(--demo-ink); outline: none;
   }
-  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:is(:hover:not(:disabled),[aria-expanded=true],[aria-pressed=true])::before {
-    background: var(--demo-control);
+  body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons)
+  button:not(:disabled,[aria-disabled=true]):is(:hover,:active,[aria-expanded=true],[aria-pressed=true])::before {
+    background: var(--glass-highlight, var(--demo-control));
+    box-shadow: var(--glass-highlight-shadow, none);
+    -webkit-backdrop-filter: var(--glass-highlight-filter, none);
+    backdrop-filter: var(--glass-highlight-filter, none);
   }
-  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button[aria-pressed=true]::before {
-    box-shadow: inset 0 0 0 1px var(--demo-selection);
+  body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons) button[aria-pressed=true]:not(:disabled,[aria-disabled=true])::before {
+    background: var(--glass-highlight-selected, var(--demo-control));
+    box-shadow: var(--glass-highlight-shadow, inset 0 0 0 1px var(--demo-selection));
   }
-  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:active:not(:disabled)::before {
-    background: color-mix(in srgb, var(--demo-control) 75%, var(--demo-ink));
+  body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons) button:active:not(:disabled,[aria-disabled=true])::before {
+    background: var(--glass-highlight-pressed, color-mix(in srgb, var(--demo-control) 75%, var(--demo-ink)));
   }
-  body[data-landscape-chrome=true] :is(#tools,#navigation-tools,#page-navigation) button:focus-visible::before {
+  body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons) button:focus-visible::before {
     outline: 2px solid var(--chrome-focus); outline-offset: -2px;
+  }
+  @media (hover: none) {
+    body[data-landscape-chrome=true] :is(.chrome-bar,#shape-toolbar-buttons)
+    button:hover:not(:active,[aria-expanded=true],[aria-pressed=true])::before {
+      background: transparent; box-shadow: none;
+      -webkit-backdrop-filter: none; backdrop-filter: none;
+    }
   }
   body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) { padding-inline: 6px; gap: 2px; }
   body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) button {
@@ -330,17 +345,16 @@
     width: 44px; height: 44px; border: 0; border-radius: var(--chrome-pill); color: var(--demo-ink);
   }
   body[data-landscape-chrome=true] #brush-tools .brush-option .nib-icon {
-    position: absolute; top: 9px; left: 10px; width: 24px; height: 24px;
+    position: absolute; top: 10px; left: 10px; width: 24px; height: 24px;
   }
-  body[data-landscape-chrome=true] #brush-tools .brush-option[aria-pressed=true] { background: transparent; }
-  body[data-landscape-chrome=true] #brush-tools .brush-option:hover { background: var(--demo-control); }
-  body[data-landscape-chrome=true] #brush-tools .brush-option:focus-visible { outline-offset: -2px; }
-  body[data-landscape-chrome=true] #brush-tools .brush-option[aria-pressed=true] .nib-icon { top: 5px; }
-  body[data-landscape-chrome=true] #brush-tools .brush-option[aria-pressed=true]::after { bottom: 3px; left: 15px; width: 14px; }
+  body[data-landscape-chrome=true] #brush-tools :is(.brush-option,#brush-settings-toggle)::before {
+    height: 40px; border-radius: var(--chrome-pill);
+  }
+  body[data-landscape-chrome=true] #brush-tools .brush-option::before { width: 38px; }
+  body[data-landscape-chrome=true] #brush-tools .brush-option[aria-pressed=true]::after { bottom: 7px; left: 15px; width: 14px; }
   body[data-landscape-chrome=true] #brush-eraser { --brush-indicator: var(--demo-ink); }
-  .nib-ink { fill: var(--next-stroke-color, var(--shared-brush-accent, var(--brush-accent))); }
+  .nib-ink { fill: var(--brush-accent, currentColor); }
   body[data-landscape-chrome=true] #brush-settings-toggle { width: 49px; height: 44px; gap: 4px; }
-  body[data-landscape-chrome=true] #brush-settings-toggle[aria-expanded=true] { background: var(--demo-control); }
   body[data-landscape-chrome=true] #brush-settings-toggle .shared-ink { width: 17px; height: 17px; border-radius: 50%; }
   body[data-landscape-chrome=true] #brush-settings-toggle .chrome-chevron { width: 10px; height: 10px; color: var(--demo-muted); transform: rotate(180deg); }
   body[data-landscape-chrome=true] #brush-settings-panel[data-scope=width] {
@@ -618,6 +632,55 @@
   body[data-landscape-chrome=true] #properties input[type=range] { flex: 1 1 100px; min-width: 80px; }
   body[data-landscape-chrome=true] #board-tools button,
   body[data-landscape-chrome=true] #page-panel button { border-radius: var(--chrome-option-radius); }
+  #toolbar-glass-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .glass-switch-track {
+    position: relative; flex: none; width: 30px; height: 18px; border-radius: 999px;
+    background: var(--demo-edge);
+  }
+  .glass-switch-track::before {
+    content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0004;
+  }
+  #toolbar-glass-toggle[aria-checked=true] .glass-switch-track { background: var(--demo-active); }
+  #toolbar-glass-toggle[aria-checked=true] .glass-switch-track::before { left: 15px; }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    body[data-landscape-chrome=true][data-toolbar-glass=true] {
+      --glass-surface: rgba(255,255,255,.68);
+      --glass-rim: rgba(100,114,136,.22);
+      --glass-sheen: rgba(255,255,255,.82);
+      --glass-shadow: rgba(32,33,36,.09);
+      --glass-highlight: rgba(255,255,255,.62);
+      --glass-highlight-selected: rgba(155,185,245,.46);
+      --glass-highlight-pressed: rgba(145,171,218,.52);
+      --glass-highlight-rim: rgba(100,121,160,.26);
+      --glass-highlight-filter: blur(8px) saturate(130%);
+      --glass-highlight-shadow: inset 0 0 0 1px var(--glass-highlight-rim), 0 1px 3px var(--glass-shadow);
+    }
+    html[data-appearance=dark] body[data-landscape-chrome=true][data-toolbar-glass=true] {
+      --glass-surface: rgba(24,25,29,.78);
+      --glass-rim: rgba(224,226,235,.20);
+      --glass-sheen: rgba(255,255,255,.13);
+      --glass-shadow: rgba(0,0,0,.23);
+      --glass-highlight: rgba(122,126,149,.22);
+      --glass-highlight-selected: rgba(128,111,186,.42);
+      --glass-highlight-pressed: rgba(142,129,183,.48);
+      --glass-highlight-rim: rgba(225,217,255,.26);
+    }
+    body[data-landscape-chrome=true][data-toolbar-glass=true] :is(#brush-tools,#shape-toolbar-buttons) {
+      position: relative; isolation: isolate; background: transparent; border-color: transparent; box-shadow: none;
+    }
+    body[data-landscape-chrome=true][data-toolbar-glass=true] :is(#brush-tools,#shape-toolbar-buttons)::before {
+      content: ''; position: absolute; z-index: -1; inset: 0;
+      border: 1px solid transparent; border-radius: inherit; pointer-events: none;
+    }
+    body[data-landscape-chrome=true][data-toolbar-glass=true] .chrome-shell,
+    body[data-landscape-chrome=true][data-toolbar-glass=true] :is(#brush-tools,#shape-toolbar-buttons)::before {
+      background: var(--glass-surface); border-color: var(--glass-rim);
+      box-shadow: inset 0 1px var(--glass-sheen), 0 3px 12px var(--glass-shadow);
+      -webkit-backdrop-filter: blur(16px) saturate(145%);
+      backdrop-filter: blur(16px) saturate(145%);
+    }
+  }
   @media (pointer: coarse) {
     .chrome-bar button, .dock-panel button, #shape-toolbar-buttons button, .shape-panel button, #object-actions button,
     #properties button, #video-toolbar button {
@@ -629,9 +692,15 @@
     body[data-landscape-chrome=true] :is(#tools :is(#identity,#drawing-tools,#share-tools),#navigation-tools,#page-navigation) {
       height: calc(var(--chrome-cell) + 2px); padding-block: 0;
     }
+    body[data-landscape-chrome=true] :is(#identity,#share-tools,#navigation-tools,#page-navigation) {
+      gap: 0; padding-inline: 4px;
+    }
+    body[data-landscape-chrome=true] #identity { min-width: 0; }
+    body[data-landscape-chrome=true] :is(#drawing-tools,#view-tools,#history-tools) { gap: 0; }
     body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) {
       --footer-content-shift: calc((var(--chrome-cell) + 2px - var(--chrome-shell-height)) / 2);
     }
+    body[data-landscape-chrome=true] #page-position { min-width: 36px; }
     body[data-landscape-chrome=true] #brush-tools { padding-inline: 2.5px; }
     body[data-landscape-chrome=true] :is(#shape-options .chrome-icon,#zoom-preset-panel button,#page-tabs button,#page-close,#properties-close),
     body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#selection-parameters,#eraser-parameters,.shape-panel,#brush-settings-panel) button {
@@ -844,7 +913,6 @@
   }
   body[data-landscape-chrome=false] #brush-tools .brush-option[aria-pressed=true]::after { display: none; }
   body[data-landscape-chrome=false] #brush-tools .nib-icon { width: 24px; height: 24px; }
-  body[data-landscape-chrome=false] #brush-tools .nib-ink { fill: currentColor; }
   body[data-landscape-chrome=false] #brush-tools .chrome-chevron { display: none; }
   body[data-landscape-chrome=false] #brush-tools .chrome-divider { height: 22px; }
   body[data-landscape-chrome=false] #brush-settings-toggle { width: 44px; height: 44px; border-radius: 7px; }
@@ -1043,7 +1111,7 @@ import {
   DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_NIB_COLORS, DEMO_BRUSH_NIBS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
-  DEMO_SELECTION_ICON_PATHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_SHARED_INK_COLORS, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoBrushTray, createDemoCreationAppearance,
+  DEMO_SELECTION_ICON_PATHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_INK_PALETTE, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoBrushTray, createDemoCreationAppearance,
   demoBoardTitle, demoLandscapeFooter, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
   demoBrushFieldBounds, demoBrushFieldPatch, demoQuickColor, demoQuickSelection, demoZoomPreset, positionDemoShapeToolbar, resolveDemoBrushChoices,
   resolveDemoBrushControls, resolveDemoDrawingPreset, resolveDemoFontChoices, resolveDemoRoundModes, resolveDemoSelectionToolbar,
@@ -1770,7 +1838,10 @@ try {
   const inkGroup = group(context, 'ink-parameters');
   const presets = sdk.brushPresets();
   const brushChoices = resolveDemoBrushChoices(presets);
-  const brushTray = createDemoBrushTray(sdk);
+  const brushTray = createDemoBrushTray(sdk, {
+    read: key => localStorage.getItem(key),
+    write: (key,value) => localStorage.setItem(key,value),
+  });
   let brushActions = Promise.resolve();
   const queueBrush = action => {
     const result = brushActions.then(action);
@@ -1797,8 +1868,6 @@ try {
     }));
     element.className = 'brush-option';
     labelIconButton(element,preset.label);
-    element.style.setProperty('--brush-accent',
-      DEMO_BRUSH_NIB_COLORS[preset.id]);
     element.append(nibIcon(preset.id));
     element.dataset.brush = preset.profileId; element.setAttribute('aria-pressed', 'false');
     element.setAttribute('aria-controls','brush-settings-panel');
@@ -1829,7 +1898,7 @@ try {
   },{passive:false,signal:boardSignal});
   chromeDivider(brushTools);
   const brushSettings = $('brush-settings-panel');
-  const brushSettingsToggle = iconButton(brushTools,'parameters',DEMO_BOARD_CHROME.brushSettings,null,'brush-settings-toggle');
+  const brushSettingsToggle = iconButton(brushTools,'parameters','画笔颜色',null,'brush-settings-toggle');
   brushSettingsToggle.setAttribute('aria-controls',brushSettings.id);
   brushSettingsToggle.setAttribute('aria-expanded','false');
   brushSettings.onkeydown = event => navigateChoices(event,brushSettings);
@@ -1866,7 +1935,7 @@ try {
     if (config) return openColorEditor(brushSettings,sharedCustomColor,hex(config.color),paintColor(config.color),'solid',setTrayColor);
   },'shared-custom-color');
   sharedCustomColor.classList.add('quick-color','quick-custom');
-  labelIconButton(sharedCustomColor,'自定义共享墨色');
+  labelIconButton(sharedCustomColor,'自定义画笔颜色');
   function renderInkPalette(colors) {
     sharedColors.replaceChildren();
     sharedColorButtons = colors.map(({id,label}) => {
@@ -1898,7 +1967,7 @@ try {
   widthUnit.textContent = 'px · 用于下一笔';
   trayWidth.parentElement.append(widthUnit);
   trayWidth.step = 'any';
-  trayWidth.onchange = () => changeBrush(config => demoBrushFieldPatch(config,'size',trayWidth.valueAsNumber));
+  trayWidth.onchange = () => run(() => changeBrush(config => demoBrushFieldPatch(config,'size',trayWidth.valueAsNumber)));
   const brushParameters = button(brushSettings, '全部笔刷参数', () => {
     const trigger = dockTrigger;
     closeDockPanel();
@@ -1955,7 +2024,7 @@ try {
     const pressed = String(!state.creationMode && (state.tool === 0 || erasing));
     if (narrowPen.getAttribute('aria-pressed') !== pressed) narrowPen.setAttribute('aria-pressed',pressed);
     const scope = brushSettings.dataset.scope;
-    const title = scope === 'color' ? '共享墨色' : scope === 'eraser' ? '橡皮 · 擦除方式' : `${name} · 笔宽`;
+    const title = scope === 'color' ? `${name} · 颜色` : scope === 'eraser' ? '橡皮 · 擦除方式' : `${name} · 笔宽`;
     if (narrowBrushTitle.textContent !== title) narrowBrushTitle.textContent = title;
   }
   const brushHint=document.createElement('span');brushHint.id='ink-hint';brushHint.className='hint';inkGroup.append(brushHint);
@@ -1982,14 +2051,11 @@ try {
   };
   const pressureRow = describeBrushField('pressureSource', pressureMode);
   describeBrushField('color', inkColor);
-  const changeBrush = makePatch => run(() => queueBrush(async () => {
-    const config = sdk.readBrushConfig();
-    if (!config) return;
-    const patch = makePatch(config);
-    if (patch) await sdk.setBrushConfig({...config, ...patch});
+  const changeBrush = makePatch => queueBrush(async () => {
+    await brushTray.patch(selectedBrushId,makePatch);
     syncBrush();
-  }));
-  const updateBrush = (key, value) => changeBrush(() => ({[key]:value}));
+  });
+  const updateBrush = (key, value) => run(() => changeBrush(() => ({[key]:value})));
   roundMode.onchange = () => {
     const preset = roundModes.find(({id}) => id === Number(roundMode.value));
     return run(() => queueBrush(async () => {
@@ -2002,15 +2068,11 @@ try {
       syncBrush();
     }));
   };
+  const setTrayColor = value => changeBrush(config => ({color:rgba(value, config.color[3])}));
   inkColor.onchange = () => {
     const color = inkColor.value;
-    return changeBrush(config => ({color:rgba(color, config.color[3])}));
+    return run(() => setTrayColor(color));
   };
-  const setTrayColor = value => queueBrush(async () => {
-    await brushTray.setColor(rgba(value));
-    inkChoices.style.setProperty('--shared-brush-accent',value);
-    syncBrush();
-  });
   const inkControls = {};
   for (const [key, range] of Object.entries(DEMO_BRUSH_RANGES)) {
     const input = numericField(inkGroup, range, 'range', 'ink-'+key);
@@ -2018,7 +2080,7 @@ try {
     precise.type = 'number'; precise.step = key === 'laserFadeMs' ? '1' : 'any'; precise.min = input.min; precise.max = input.max;
     precise.setAttribute('aria-label', `${range[0]}数值`);
     const row = describeBrushField(key, input, precise);
-    const commit = value => changeBrush(config => demoBrushFieldPatch(config, key, value));
+    const commit = value => run(() => changeBrush(config => demoBrushFieldPatch(config, key, value)));
     input.oninput = () => { precise.value = input.value; };
     input.onchange = () => commit(input.valueAsNumber);
     precise.onchange = () => commit(precise.valueAsNumber);
@@ -2062,11 +2124,10 @@ try {
     for (const [preset, element] of brushButtons) {
       const selected = !erasing && preset.id === selectedBrushId;
       element.setAttribute('aria-pressed',String(selected));
-      if (selected) {
-        element.style.setProperty('--brush-indicator',hex(config.color));
-      }
-      if (config && preset.id === selectedBrushId) element.style.setProperty('--next-stroke-color',hex(config.color));
-      else element.style.removeProperty('--next-stroke-color');
+      const color = preset.id === selectedBrushId ? config?.color : brushTray.readColor(preset.id);
+      const accent = color ? hex(color) : DEMO_BRUSH_NIB_COLORS[preset.id];
+      element.style.setProperty('--brush-accent',accent);
+      if (selected) element.style.setProperty('--brush-indicator',accent);
     }
     for (const {key, input, choices, row} of inkOptions) {
       const available = controls.options.some(option => option.key === key);
@@ -2091,7 +2152,7 @@ try {
       narrowPen.style.setProperty('--paint',erasing ? 'var(--demo-muted)' : color);
       brushSettings.style.setProperty('--paint',color);
       brushInkHex.textContent = color.toUpperCase();
-      brushInkHex.setAttribute('aria-label',`共享墨色 ${brushInkHex.textContent}`);
+      brushInkHex.setAttribute('aria-label',`画笔颜色 ${brushInkHex.textContent}`);
       for (const [value,swatch] of sharedColorButtons) swatch.setAttribute('aria-pressed',String(value === color));
       sharedCustomColor.setAttribute('aria-pressed',String(!sharedColorButtons.some(([value]) => value === color)));
     }
@@ -2101,7 +2162,7 @@ try {
   pressureMode.onchange = () => updateBrush('pressureSource', Number(pressureMode.value));
   const initialBrush=new URLSearchParams(location.search).get('brush');
   const initialPreset=brushChoices.find(p=>p.id===(initialBrush==='highlighter'?'marker':initialBrush))||brushChoices[0];
-  await sdk.selectBrush(initialPreset.profileId,initialPreset.revision);
+  await brushTray.select(initialPreset);
   selectedBrushId = initialPreset.id;
   syncBrush();
 
@@ -3719,6 +3780,31 @@ try {
   const backgroundOpen = button(boardGroup, boardLabels.background, () => $('background-panel').showModal(), 'background-open');
   const exportOpen = button(boardGroup, boardLabels.export, () => $('export-panel').showModal(), 'export-open');
   boardGroup.append($('diagnostic-open'));
+  if (CSS.supports('backdrop-filter','blur(1px)') || CSS.supports('-webkit-backdrop-filter','blur(1px)')) {
+    const preference = 'axiom.demo.toolbar-glass';
+    const glassToggle = wideOnly(button(boardGroup,'毛玻璃工具栏',null,'toolbar-glass-toggle'));
+    glassToggle.setAttribute('role','switch');
+    const track = document.createElement('span');
+    track.className = 'glass-switch-track';
+    track.setAttribute('aria-hidden','true');
+    glassToggle.append(track);
+    const setGlass = enabled => {
+      document.body.dataset.toolbarGlass = String(enabled);
+      glassToggle.setAttribute('aria-checked',String(enabled));
+    };
+    let saved;
+    try { saved = localStorage.getItem(preference); } catch { /* Preferences can still be changed in this view. */ }
+    setGlass(saved === 'true');
+    glassToggle.onpointerdown = event => { if (sdk.text.read().phase !== 0) event.preventDefault(); };
+    glassToggle.onclick = () => {
+      const enabled = glassToggle.getAttribute('aria-checked') !== 'true';
+      setGlass(enabled);
+      try { localStorage.setItem(preference,String(enabled)); } catch { /* Keep the current view's preference. */ }
+    };
+    window.addEventListener('storage', event => {
+      if (event.key === preference) setGlass(event.newValue === 'true');
+    }, {signal:boardSignal});
+  }
   const diagnosticContent = $('diagnostic-content');
   diagnosticPage.append(samplePaths,diagnosticContent);
   if (sdk.readBuildInfo().features.diagnosticCacheProfiles) {
@@ -3963,7 +4049,7 @@ try {
   const narrowThemeRow = narrowPreference('明暗主题');
   narrowThemeLabel = document.createElement('span');
   function updateInkPalette() {
-    const colors = landscape.matches ? DEMO_SHARED_INK_COLORS
+    const colors = landscape.matches ? DEMO_INK_PALETTE
       : narrowPalettes[narrowPalette].map((id,index) => ({id,label:inkLabels[index]}));
     renderInkPalette(colors);
     syncBrush();

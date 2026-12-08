@@ -123,29 +123,39 @@ test('the touch footer gives navigation less space and shows whole pen buttons',
   }
 });
 
-test('the landscape brush tray remembers widths and shares RGB after an explicit color change', async () => {
+test('the brush tray restores each pen’s own width and color', async () => {
   const {createDemoBrushTray} = await import('../../sdk/api/demo-controls.mjs');
   const available = {
     Pen: {family:1, size:16, color:[.1, .2, .9, 1]},
     Marker: {family:2, size:24, color:[1, 1, 0, .8], opacity:.45},
   };
   let config = {...available.Pen};
-  const owner = createDemoBrushTray({
+  const runtime = {
     readBrushConfig: () => config,
     selectBrush: async name => { config = {...available[name]}; },
     setBrushConfig: async next => { config = next; },
-  });
+  };
+  const saved = new Map();
+  const preferences = {read: key => saved.get(key), write: (key,value) => saved.set(key,value)};
+  const owner = createDemoBrushTray(runtime, preferences);
   const pen = {id:'round', profileId:'Pen', revision:6};
   const marker = {id:'marker', profileId:'Marker', revision:1};
   config = {...config, size:9.25};
   await owner.select(marker, pen.id);
   assert.deepEqual(config.color, [1, 1, 0, .8]);
-  await owner.setColor([.4, .3, .2]);
+  await owner.patch(marker.id, brush => ({color:[.4, .3, .2, brush.color[3]]}));
   config = {...config, size:32};
   await owner.select(pen, marker.id);
-  assert.deepEqual(config, {family:1, size:9.25, color:[.4, .3, .2, 1]});
+  assert.deepEqual(config, {family:1, size:9.25, color:[.1, .2, .9, 1]});
+  await owner.patch(pen.id, () => ({color:[.2, .1, .6, .5]}));
   await owner.select(marker, pen.id);
   assert.deepEqual(config, {family:2, size:32, color:[.4, .3, .2, .8], opacity:.45});
+  assert.deepEqual(owner.readColor(pen.id), [.2, .1, .6, .5]);
+
+  const reopened = createDemoBrushTray(runtime, preferences);
+  await reopened.select(pen);
+  assert.deepEqual(config.color, [.2, .1, .6, .5]);
+  assert.deepEqual(reopened.readColor(marker.id), [.4, .3, .2, .8]);
 });
 
 test('shared brush controls distinguish family, version and pressure source', async () => {

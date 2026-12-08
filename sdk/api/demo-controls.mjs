@@ -586,31 +586,56 @@ export const DEMO_LANDSCAPE_BRUSH_WIDTHS = Object.freeze({
   }).map(([id, widths]) => [id, choices(widths.map(width => [width, String(width)]))])),
 });
 
-// The tray keeps only the next-stroke RGB and each brush's last width. The
-// Runtime still owns the brush configuration and every committed stroke.
-export function createDemoBrushTray({readBrushConfig, selectBrush, setBrushConfig}) {
+// The Demo remembers colors by pen and widths for the current tray session.
+export function createDemoBrushTray({readBrushConfig, selectBrush, setBrushConfig}, preferences) {
   const widths = new Map();
-  let rgb;
+  const localColors = new Map();
+  const colorKey = id => `axiom.demo.brush-color.${id}`;
+  function readColor(id) {
+    const local = localColors.get(id);
+    if (local) return local.slice();
+    try {
+      const saved = JSON.parse(preferences?.read(colorKey(id)) ?? 'null');
+      if (Array.isArray(saved) && saved.length === 4 &&
+          saved.every(channel => Number.isFinite(channel) && channel >= 0 && channel <= 1)) return saved;
+    } catch { /* Ignore unavailable storage or a malformed preference. */ }
+    return undefined;
+  }
+  async function restore(id, config, size = config?.size) {
+    if (!config) return config;
+    const color = readColor(id) ?? config.color;
+    if (size === config.size && color.every((channel, index) => channel === config.color[index])) return config;
+    await setBrushConfig({...config, size, color});
+    return readBrushConfig();
+  }
   return {
+    readColor,
+    restoreColor: restore,
     async select({id, profileId, revision}, previousId) {
-      const previous = await readBrushConfig();
-      if (previous && previousId === id) return previous;
+      const previous = previousId ? await readBrushConfig() : null;
+      if (previous && previousId === id) return restore(id, previous);
       if (previous && previousId) widths.set(previousId, previous.size);
       await selectBrush(profileId, revision);
-      const config = await readBrushConfig();
-      if (config && (widths.has(id) || rgb)) {
-        await setBrushConfig({...config, size: widths.get(id) ?? config.size,
-          color: rgb ? [...rgb, config.color[3]] : config.color});
-        return readBrushConfig();
-      }
-      return config;
+      return restore(id, await readBrushConfig(), widths.get(id));
     },
-    async setColor(color) {
+    async patch(id, makePatch) {
       const config = await readBrushConfig();
-      if (!config) return;
-      const next = color.slice(0, 3);
-      await setBrushConfig({...config, color:[...next, config.color[3]]});
-      rgb = next;
+      if (!config) return config;
+      const patch = makePatch(config);
+      if (!patch) return config;
+      await setBrushConfig({...config, ...patch});
+      const updated = await readBrushConfig();
+      if (id && patch.color && updated) {
+        try {
+          if (preferences) {
+            preferences.write(colorKey(id), JSON.stringify(updated.color));
+            localColors.delete(id);
+          } else localColors.set(id, updated.color.slice());
+        } catch {
+          localColors.set(id, updated.color.slice());
+        }
+      }
+      return updated;
     },
   };
 }
@@ -621,7 +646,7 @@ export const DEMO_QUICK_COLORS = choices([
 ]);
 export const DEMO_LANDSCAPE_QUICK_COLORS = Object.freeze(DEMO_QUICK_COLORS.filter(({id}) =>
   id !== '#0c8599' && id !== '#d6336c'));
-export const DEMO_SHARED_INK_COLORS = choices([
+export const DEMO_INK_PALETTE = choices([
   ['#f4f4f5','雪白'], ['#27303f','石墨'], ['#a7aebc','银灰'], ['#b5a2ff','紫藤'], ['#f08aa4','晚霞'],
   ['#f2786c','朱红'], ['#e9b96e','琥珀'], ['#ecd977','柠黄'], ['#80cfa4','薄荷'], ['#71b9b5','湖青'],
   ['#8bbcf0','天空'],

@@ -75,7 +75,7 @@ try {
   await expectCentered('brush-tools');
   const brushDock = await control('brush-tools').boundingBox();
   assert(brushDock.y > 720 && brushDock.y + brushDock.height > 790);
-  assert.equal(brushDock.height,52,'landscape pen tray matches the design height');
+  assert.equal(brushDock.height,56,'landscape pen tray matches the design height');
   const nibs = control('ink-options').locator('.brush-option');
   const nibLayout = await nibs.evaluateAll(buttons => buttons.map(button => {
     const icon = button.querySelector('svg');
@@ -90,8 +90,7 @@ try {
   assert(nibLayout.every(({width,height,outline}) => width === 44 && height === 44 && outline));
   assert.match(nibLayout[0].tip,/^M10\.35 7l0-2\.65/,'the round pen uses the original pen.dev path');
   assert.equal(new Set(nibLayout.map(({outline}) => outline)).size,9);
-  assert.equal(nibLayout[0].iconTop,5);
-  assert(nibLayout.slice(1).every(({iconTop}) => iconTop === 9));
+  assert(nibLayout.every(({iconTop}) => iconTop === 10),'selection keeps nibs at the same height');
   assert.equal(nibLayout[0].background,'rgba(0, 0, 0, 0)');
   assert.equal(nibLayout[0].marker,'14px');
   assert(brushDock.width < 459,'the pen tray shrinks in the desktop transition');
@@ -138,7 +137,7 @@ try {
   const background = await page.evaluate(() => sdk.readBackground());
   await open('appearance-toggle');
   await waitFor(() => document.documentElement.dataset.appearance === 'dark');
-  assert.equal(await control('drawing-tools').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 25, 29)');
+  assert.equal(await control('drawing-tools-shell').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 25, 29)');
   assert.deepEqual(await page.evaluate(() => sdk.readBackground()), background, 'interface theme keeps the board background');
   await expectGeometry(baseline);
   await open('appearance-toggle');
@@ -330,18 +329,20 @@ try {
   await open('properties-close');
   await roundButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 1);
-  assert.deepEqual(await readRoundDefaults(), {...roundDefaults, size:.75});
+  assert.deepEqual(await readRoundDefaults(), {...roundDefaults, size:.75, color:[10,62,219,96]});
   await open('brush-settings-toggle');
   assert.equal(await widthChoices.count(),0);
   await control('shared-colors').getByRole('button',{name:'湖青',exact:true}).click();
-  await waitFor(() => Array.from(document.querySelectorAll('#ink-options .nib-ink')).every(
-    ink => getComputedStyle(ink).fill === 'rgb(113, 185, 181)'));
+  const readNibColor = button => button.locator('.nib-ink').evaluate(ink => getComputedStyle(ink).fill);
+  await waitFor(() => getComputedStyle(document.querySelector('[data-brush="round-handdrawn"] .nib-ink'))
+    .fill === 'rgb(113, 185, 181)');
+  assert.equal(await readNibColor(highlighter),'rgb(255, 235, 59)');
   await highlighter.click();
   await waitFor(() => sdk.readBrushConfig().family === 2);
   assert.deepEqual(await page.evaluate(() => {
     const {color,size,opacity} = sdk.readBrushConfig();
     return [color.map(value => Math.round(value*255)),size,Number(opacity.toFixed(4))];
-  }), [[113,185,181,255],32,.45]);
+  }), [[255,235,59,255],32,.45]);
   await roundButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 1);
   assert.equal(await page.evaluate(() => sdk.readBrushConfig().size),.75);
@@ -353,6 +354,7 @@ try {
   const afterRapidSwitch = await readRoundDefaults();
   assert.equal(afterRapidSwitch.family, 1);
   assert.equal(afterRapidSwitch.size, .75, 'rapid switching keeps the width attached to its brush');
+  assert.deepEqual(afterRapidSwitch.color,[113,185,181,96]);
   await page.keyboard.press('Escape');
   await page.evaluate(() => sdk.selectBrush('round-handdrawn', 4));
   const historicalRound = await readRoundDefaults();

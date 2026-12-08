@@ -136,14 +136,20 @@ export const DEMO_FOUNTAIN_BRUSH_WIDTHS: readonly Choice<number>[];
 export const DEMO_LANDSCAPE_BRUSH_WIDTHS: Readonly<Record<DemoBrush['id'], readonly Choice<number>[]>>;
 export function createDemoBrushTray(brushes: Pick<Controller, 'selectBrush' | 'setBrushConfig'> & {
   readBrushConfig(): Required<InkBrushConfig> | null | Promise<Required<InkBrushConfig> | null>;
+}, preferences?: {
+  read(key: string): string | null | undefined;
+  write(key: string, value: string): void;
 }): {
+  readColor(id: DemoBrush['id']): Color | undefined;
+  restoreColor(id: DemoBrush['id'], config: Required<InkBrushConfig>): Promise<Required<InkBrushConfig> | null>;
   select(preset: DemoBrush, previousId?: DemoBrush['id']): Promise<Required<InkBrushConfig> | null>;
-  setColor(rgb: readonly [number, number, number]): Promise<void>;
+  patch(id: DemoBrush['id'] | undefined, makePatch: (config: Required<InkBrushConfig>) => Partial<InkBrushConfig> | null):
+    Promise<Required<InkBrushConfig> | null>;
 };
 type DemoQuickColor = 'none' | `#${string}`;
 export const DEMO_QUICK_COLORS: readonly Choice<DemoQuickColor>[];
 export const DEMO_LANDSCAPE_QUICK_COLORS: typeof DEMO_QUICK_COLORS;
-export const DEMO_SHARED_INK_COLORS: readonly Choice<`#${string}`>[];
+export const DEMO_INK_PALETTE: readonly Choice<`#${string}`>[];
 export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];
 export const DEMO_TEXT_FORMATS: readonly Choice<'bold' | 'italic' | 'underline' | 'strikethrough' | 'bulleted'>[];
 export function demoQuickColor(color: Color, none?: boolean, mixed?: boolean): DemoQuickColor | undefined;
