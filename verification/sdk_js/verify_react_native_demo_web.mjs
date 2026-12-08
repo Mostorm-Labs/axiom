@@ -98,6 +98,54 @@ try {
   await menu.waitFor({state: 'hidden'});
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '填充');
   if (output) await page.screenshot({path: path.join(output, 'rn-web-ipad-size.png'), scale: 'css'});
+
+  const resize = async (width, height) => {
+    await page.setViewportSize({width, height});
+    await page.waitForFunction(async ({width, height}) => {
+      const {surface} = await window.testControllers[0].readState();
+      return surface.width === width && surface.height === height;
+    }, {width, height});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  const pageRail = page.getByTestId('demo-page-navigation');
+  for (const [width, height] of [[736, 924], [390, 844]]) {
+    await resize(width, height);
+    if (output) await page.screenshot({path: path.join(output, `rn-web-${width}-portrait.png`), scale: 'css'});
+    assert.equal(await page.getByTestId('demo-dock-shell').count(), 1,
+      `At ${width} pixels the toolbar still uses the shared rounded shell`);
+    await button(tray, '画笔颜色').waitFor();
+    const penButton = await button(tray, 'Pen').boundingBox();
+    assert(penButton.width >= 44 && penButton.height >= 44, 'Reflow keeps the brush target at least 44 × 44');
+    const [toolbarBox, brushBox, leftRail, rightRail] = await Promise.all(
+      [dock, tray, navigation, pageRail].map(region => region.boundingBox()));
+    for (const region of [toolbarBox, brushBox, leftRail, rightRail]) {
+      assert(region.x >= 0 && region.x + region.width <= width, 'Each tool group fits the viewport');
+    }
+    assert(Math.abs(brushBox.x + brushBox.width / 2 - width / 2) < 2, 'The reflowed brush tray is centered');
+    assert(leftRail.x + leftRail.width <= rightRail.x, 'The navigation and page controls do not overlap');
+    if (width === 736) {
+      assert(leftRail.x + leftRail.width <= brushBox.x && brushBox.x + brushBox.width <= rightRail.x,
+        'The portrait tablet fits three separate groups along the bottom');
+      assert.equal(brushBox.y + brushBox.height, leftRail.y + leftRail.height);
+      const zoom = navigation.getByRole('button', {name: /^缩放比例/});
+      await zoom.click();
+      await button(page.getByTestId('demo-dock-panel'), '适配').waitFor();
+      await zoom.click();
+    }
+    const scrollbars = await tray.evaluate(element => [...element.querySelectorAll('div')]
+      .filter(child => child.scrollWidth > child.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(child).overflowX))
+      .map(child => getComputedStyle(child).scrollbarWidth));
+    assert.deepEqual(scrollbars, ['none'], 'Brush choices can scroll with the scrollbar hidden');
+    const laser = button(tray, '激光笔');
+    await laser.scrollIntoViewIfNeeded();
+    const [laserBox, eraserBox] = await Promise.all([laser.boundingBox(), button(tray, '切换橡皮擦').boundingBox()]);
+    assert(laserBox.x + laserBox.width <= eraserBox.x, 'Scrolling reaches the last brush without displacing the eraser');
+  }
+  await resize(1180, 820);
+  const resized = await state();
+  assert.deepEqual([resized.documentId, resized.generation, resized.objects, resized.selected],
+    [before.documentId, before.generation, before.objects, before.selected], 'Reflow preserves the document, history and selection');
+
   await button(navigation, '撤销').click();
   await ready({objects: initialObjects + 1, canRedo: true});
   await button(navigation, '重做').click();

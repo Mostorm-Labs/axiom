@@ -19,5 +19,9 @@ export function layoutWindowsDemo(width: number, height: number, toolCount: numb
   brushScrollable: boolean;
   navigationWidth: number;
   pageWidth: number;
+  pageArrowsFit: boolean;
   overflow: Array<'fit' | 'zoom' | 'undo' | 'redo'>;
 };
+
+export function layoutWebDemo(width: number, height: number, toolCount: number, brushCount: number,
+  headerWidth: number, preferredBrushWidth: number): ReturnType<typeof layoutWindowsDemo>;

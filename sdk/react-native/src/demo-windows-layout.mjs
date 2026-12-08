@@ -15,6 +15,14 @@ export function layoutWindowsDemo(width, height, toolCount, brushCount) {
   const cell = width < 760 || height < 400 ? 32
     : width < 1080 || height < 560 ? 36
       : width < 1520 || height < 760 ? 40 : 44;
+  return layoutDemoChrome(width, height, cell, toolCount, brushCount);
+}
+
+export function layoutWebDemo(width, height, toolCount, brushCount, headerWidth, preferredBrushWidth) {
+  return layoutDemoChrome(width, height, 44, toolCount, brushCount, {headerWidth, preferredBrushWidth});
+}
+
+function layoutDemoChrome(width, height, cell, toolCount, brushCount, options = {}) {
   const chrome = landscapeChromeMetrics(cell);
   const {railInset, railPadding, toolPadding, brushPadding, brushGap, colorWidth,
     pageLabelWidth, zoomWidth, minimumZoomWidth} = chrome;
@@ -26,16 +34,25 @@ export function layoutWindowsDemo(width, height, toolCount, brushCount) {
 
   const fullToolWidth = toolCount * cell + divider + 2 * (railInset + toolPadding);
   const toolWidth = Math.min(available, fullToolWidth);
-  const headerWidth = 3 * cell + rails;
+  const headerWidth = options.headerWidth ?? (3 * cell + rails);
   const headerSide = (available - toolWidth) / 2 - gap;
   const topStacked = headerSide < Math.max(3 * cell + 20, headerWidth);
   const titleWidth = Math.max(1, Math.min(215, topStacked ? available - headerWidth - gap : headerSide));
 
   // The eraser and color are outside the scrollable brush strip.
-  const fullBrushWidth = (brushCount + 1) * cell + colorWidth + divider + 2 * brushPadding + 3 * brushGap + 2;
-  const brushWidth = Math.min(available, fullBrushWidth);
+  const brushTrayExtras = cell + colorWidth + divider + 2 * brushPadding + 3 * brushGap + 2;
+  const fullBrushWidth = brushCount * cell + brushTrayExtras;
   const minimumNavigation = cell + divider + minimumZoomWidth + rails;
-  const pageWidth = Math.max(1, Math.min(3 * cell + pageLabelWidth + divider + rails, available - minimumNavigation - gap));
+  const fullPageWidth = 3 * cell + pageLabelWidth + divider + rails;
+  const pageWidth = Math.max(1, Math.min(fullPageWidth, available - minimumNavigation - gap));
+  const singleRowBrushSpace = available - 2 * (Math.max(pageWidth, minimumNavigation) + gap);
+  // On the web we can show fewer brushes before moving the tray to a second row.
+  const minimumBrushWidth = options.preferredBrushWidth === undefined
+    ? fullBrushWidth : Math.min(fullBrushWidth, brushTrayExtras + 3 * cell);
+  const preferredBrushWidth = Math.max(minimumBrushWidth, options.preferredBrushWidth ?? fullBrushWidth);
+  const brushSpace = singleRowBrushSpace >= minimumBrushWidth
+    ? Math.min(singleRowBrushSpace, preferredBrushWidth) : available;
+  const brushWidth = Math.min(brushSpace, fullBrushWidth);
   const footerSide = (available - brushWidth) / 2 - gap;
   const bottomStacked = footerSide < Math.max(pageWidth, minimumNavigation);
   const navigationSpace = bottomStacked ? Math.max(1, available - pageWidth - gap) : footerSide;
@@ -51,5 +68,5 @@ export function layoutWindowsDemo(width, height, toolCount, brushCount) {
 
   return {chrome, gutter, topStacked, bottomStacked, titleWidth, headerWidth, toolWidth,
     toolScrollable: toolWidth < fullToolWidth, brushWidth, brushScrollable: brushWidth < fullBrushWidth,
-    navigationWidth: Math.min(navigationWidth, navigationSpace), pageWidth, overflow};
+    navigationWidth: Math.min(navigationWidth, navigationSpace), pageWidth, pageArrowsFit: pageWidth === fullPageWidth, overflow};
 }
