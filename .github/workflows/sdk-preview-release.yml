@@ -213,11 +213,11 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
-          Axiom SDK 1.3.0 updates the Web and React Native Demos and improves fountain pen rendering.
+          Axiom SDK 1.4.0 adds Windows ink features and updates the Web and React Native demos.
 
-          - Web and React Native landscape Demos update the toolbars, brush tray, and selection controls. The Web Demo also reorganizes narrow-screen navigation and settings.
-          - Brush settings expose precise width and opacity controls, and the fountain pen renders smoother downstroke joins.
-          - The Web Demo uses the woodcut favicon. The iPad Demo host can build its app icon from the same artwork.
+          - The Windows native SDK supports opt-in Windows Ink previews for the round pen. The Windows demo source includes a desktop annotation app.
+          - The repository adds a React Native Web demo built on the Web SDK. The Web, iPad, and React Native Windows toolbars share more controls and adapt to available space.
+          - Restored boards prepare overviews for zooming out, and iPad navigation stays responsive across erases. The Web SDK preloads only the registered fonts, reducing the resource bundle size.
 
           The GitHub assets contain matching Windows x64 and Web SDKs and demos. `SHA256SUMS` and `release.json` identify their shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
           EOF
