@@ -16,6 +16,104 @@ namespace {
 #if defined(__APPLE__)
 FramePlan safetyPlan(bool forcedStaged=false){auto e=source();auto c=std::get<CompactStrokeReferenceCommand>(e.command).content.get();c.stroke.knots.resize(64);e.record.content=c;e.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(e.record.content)};auto p=renderPlan(e,1,1);auto draw=p.referenceDrawList;for(unsigned i=1;i<4;++i){auto next=e;next.record.objectId=ObjectId::fromUint64(i+1);draw.entries.push_back(next);}return {p.frame,std::move(draw),{},false,true};}
 struct Completion final:GpuCompletionService{std::shared_ptr<GpuCompletionState> flags=std::make_shared<GpuCompletionState>();void service()noexcept override{}std::shared_ptr<const GpuCompletionState> state()const noexcept override{return flags;}};
+void streamedHistory(const std::shared_ptr<NativeMetalCompletion>& metal) {
+ NativeMetalTarget target(metal);
+ require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"streamed history target");
+ auto entry=source();
+ entry.record.content.update([](auto& content){
+  auto& stroke=std::get<semantic::CompactStrokeContent>(content).stroke;
+  stroke.knots={{12,64,32768},{220,64,32768}};
+ });
+ entry.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(entry.record.content)};
+ // This first stroke consumes the entire canonical group allowance if all
+ // off-ink history is mistaken for queued GPU draw commands.
+ semantic::SweptCircleMask sweep;
+ for(unsigned i=0;i<640;++i) {
+  const double x=12+i/4.;
+  sweep.segments.push_back({{{x,18},2},{{x+1,18},2},{x,18},{x+1,18}});
+ }
+ sweep.segments.push_back({{{96,56},9},{{96,72},9},{96,60},{96,68}});
+ entry.record.eraseMasks={{ObjectId::fromUint64(100),std::move(sweep)}};
+ auto base=renderPlan(entry,1,1);
+ auto list=base.referenceDrawList;
+ auto second=entry;
+ second.record.objectId=ObjectId::fromUint64(2);
+ second.record.transform.ty=28;
+ second.record.eraseMasks={};
+ list.entries.push_back(second);
+ const FramePlan plan{base.frame,std::move(list),base.background,false,true};
+ SkiaRenderCache cache;
+ cache.options.maxEntries=1; // Require ordered streaming.
+ cache.budget=std::make_shared<resources::ResourceBudgetManager>();
+ cache.sourcePool=std::make_shared<SourceRetentionPool>();
+ cache.preparedGeometry=std::make_shared<PreparedGeometryCache>();
+ cache.preparedGeometry->setRetentionPool(cache.sourcePool);
+ auto* surface=target.acquire().frame.surface;
+ cache.begin(plan,&target,*surface,0);
+ RenderPreparationBudget slice{64,500000,4096};
+ PreparationAllowance allowance(slice);
+ require(cache.prepare(*surface->getCanvas(),plan,slice,nullptr,nullptr,&allowance)==SkiaRenderCache::Preparation::kReady,
+         "off-ink history exhausted the exact Metal slice");
+ require(cache.compositePreparedFrame(*surface->getCanvas()),"streamed history composite");
+ require(target.present().code==BackendSubmissionCode::kAccepted,"streamed history present");
+ std::vector<std::uint8_t> pixels(256*128*4);
+ require(target.readbackRgba(pixels).code==BackendSubmissionCode::kAccepted,"streamed history readback");
+ const auto blue=[&](unsigned x,unsigned y){return pixels[(y*256+x)*4+2];};
+ require(blue(96,64)>240 && blue(124,64)<60 && blue(96,92)<60,"streamed history changed the cut or adjacent ink");
+ target.release();
+}
+void bodyAdmissionPressure(const std::shared_ptr<NativeMetalCompletion>& metal) {
+ using Class=resources::ResourceClass;
+ using Status=SkiaInkLayers::BodyPreparation;
+ NativeMetalTarget target(metal);
+ require(target.resize(512,128).code==BackendSubmissionCode::kAccepted,"body pressure target");
+ auto* canvas=target.acquire().frame.surface->getCanvas();
+ auto entry=source();
+ entry.record.content.update([](auto& c){std::get<semantic::CompactStrokeContent>(c).stroke.knots.resize(1800);});
+ entry.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(entry.record.content)};
+ RenderCacheOptions options;
+ auto budget=std::make_shared<resources::ResourceBudgetManager>();
+ PreparedGeometryCache geometry;
+ const auto body=geometry.request(entry,options,budget);
+ require(bool(body),"body pressure geometry");
+ for(unsigned i=0;!body->ready();++i){
+  PreparationAllowance allowance;
+  geometry.advance(body,allowance);
+  require(i<1024,"body pressure geometry progress");
+ }
+ auto bounds=body->support();bounds.outset(4,4);
+ SkIRect crop;bounds.roundOut(&crop);
+ const auto pixels=std::size_t(crop.width())*crop.height()*4;
+ require(pixels>16384,"body pressure crop too small");
+ const auto temporaryEpoch=budget->beginGpuEpoch(resources::resourceClassMask(Class::kNavigation),0);
+ require(bool(temporaryEpoch),"body pressure retirement epoch");
+ const auto token=budget->reserve(Class::kNavigation,options.sharedMaxBytes-budget->used()-pixels*3/2,true);
+ require(token&&budget->endGpuEpoch(*temporaryEpoch),"body pressure resident quota");
+ resources::ResourceLease held(budget,*token);
+ SkiaInkLayers layers;
+ CompactCoverageTargets coverage;coverage.budget=budget;
+ RenderCacheWork work;
+ sk_sp<SkImage> result;
+ SkMatrix basis;
+ const auto prepare=[&]{
+  PreparationAllowance allowance;
+  return layers.prepareNavigationBody(entry,body,SkMatrix::I(),*canvas,options,budget,coverage,work,allowance,result,basis);
+ };
+ const auto active=budget->beginGpuEpoch();
+ require(bool(active),"body pressure active epoch");
+ require(prepare()==Status::kUnavailable&&budget->used(Class::kRaster)==0&&budget->used(Class::kScratch)==0,
+     "resident pressure retried or half-admitted an optional Metal body");
+ require(budget->endGpuEpoch(*active)&&budget->completeGpuEpoch(*active),"body pressure active completion");
+ held.reset();
+ require(prepare()==Status::kPending&&budget->used(Class::kRaster)==0&&budget->used(Class::kScratch)==0,
+     "provable retirement lost the optional Metal body or charged half of it");
+ require(budget->completeGpuEpoch(*temporaryEpoch),"body pressure real retirement");
+ for(unsigned i=0;!result;++i){
+  require(prepare()!=Status::kUnavailable&&i<1024,"body did not resume after retirement");
+ }
+ require(result->width()==crop.width()&&result->height()==crop.height(),"body pressure crop changed");
+ target.release();
+}
 json cachePressure(std::shared_ptr<NativeMetalCompletion> metal,const std::string& mode){
  NativeMetalTarget target(metal);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"safety target");auto surface=target.acquire().frame.surface;auto plan=safetyPlan();SkiaRenderCache c;c.budget=std::make_shared<resources::ResourceBudgetManager>();c.preparedGeometry=std::make_shared<PreparedGeometryCache>();c.sourcePool=std::make_shared<SourceRetentionPool>();c.preparedGeometry->setRetentionPool(c.sourcePool);c.begin(plan,&target,*surface,0);
  for(unsigned i=0;;++i){PreparationAllowance a;auto s=c.prepareBodies(*surface->getCanvas(),plan,a);if(s==SkiaRenderCache::Preparation::kReady)break;require(s==SkiaRenderCache::Preparation::kPending&&i<1024,"safety bodies");}
@@ -77,6 +175,8 @@ json completionSafety(){json rows=json::array();for(std::string mode:{"failed_su
 int main(int argc,char**argv){try{
 #if defined(__APPLE__)
  auto autorelease=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");auto d=MTLCreateSystemDefaultDevice(),q=message(d,"newCommandQueue");auto metal=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(d),sk_cfp<GrMTLHandle>(q)};metal->context=GrDirectContexts::MakeMetal(backend);require(bool(metal->context),"REQUIRED_ACTUAL_METAL_CONTEXT_UNAVAILABLE");
+ streamedHistory(metal);
+ bodyAdmissionPressure(metal);
  json report={{"actual_Metal",true},{"resident",cachePressure(metal,"resident")},{"after_reclaim",cachePressure(metal,"reclaim_pending")},{"transient_stream",streamedTransientWait(metal,false)},{"canonical_staged",streamedTransientWait(metal,true)},{"completion_race",completionBetweenDenialAndQuery(metal)},{"query",querySafety()},{"completion",completionSafety()}};if(argc>1)std::ofstream(argv[1])<<report.dump(2)<<'\n';std::cout<<report.dump()<<'\n';metal.reset();message(autorelease,"drain");return 0;
 #else
  return 2;

@@ -43,6 +43,16 @@ const ObjectRecord* IndexedObjectStore::find(const ObjectId& id) const noexcept 
     return record_it == storage_->records.end() ? nullptr : &record_it->second;
 }
 
+bool IndexedObjectStore::containsRichTextParagraph(const ObjectId& id) const noexcept {
+    for (const auto& [objectId, record] : storage_->records) {
+        const auto* rich = std::get_if<RichTextContent>(&record.content);
+        if (!rich) continue;
+        for (const auto& paragraph : rich->document.paragraphs)
+            if (paragraph.id == id) return true;
+    }
+    return false;
+}
+
 std::vector<ObjectRecord> IndexedObjectStore::allObjects() const {
     if (probe_enabled) { ++probe.all_objects_calls; probe.all_objects_records_materialized += storage_->records.size(); }
     std::vector<ObjectRecord> result;

@@ -169,6 +169,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool releaseCpuWorkerGrant(std::uint64_t executor,std::uint64_t token)noexcept;
   std::size_t cpuWorkerGrantBytes()const noexcept;
   bool bindCpuPendingExecutor(std::array<std::uint64_t,4>,std::uint64_t) noexcept;
+  void enableNativePendingErase(std::array<std::uint64_t,4>) noexcept;
   std::vector<std::uint8_t> takeCpuPendingRequest() noexcept;
   bool queueCpuPendingCompletion(std::array<std::uint64_t,8>,std::span<const std::uint8_t>,bool success) noexcept;
   CpuPendingEraseFacts cpuPendingFacts()const noexcept;
@@ -653,7 +654,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     resourceManifestPort_ = manifest == nullptr ? &resourceManifest_ : manifest;
   }
   void refreshResourceManifestServices() noexcept;
-  [[nodiscard]] bool refreshResourceDerivedState() noexcept;
+  [[nodiscard]] bool refreshResourceDerivedState(bool restoredResourcesReady = false) noexcept;
   [[nodiscard]] std::uint64_t canonicalFrameCount() const noexcept {
     return canonicalFrameCount_;
   }
@@ -739,6 +740,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool readVisibleContentBounds(std::optional<foundation::WorldRect>& bounds) const;
   [[nodiscard]] bool canonicalWriteAdmission() const noexcept;
   void serviceCpuPendingEraseStep(std::chrono::steady_clock::time_point)noexcept;
+  bool bindPendingErase(std::array<std::uint64_t,4>,std::uint64_t) noexcept;
   bool reserveCpuPendingContact(std::uint64_t)noexcept;
   bool freezeCpuPendingContact(std::uint64_t)noexcept;
   void cancelCpuPendingContact(std::uint64_t)noexcept;
@@ -1014,6 +1016,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool navigationActive_=false, navigationExactPreparation_=false;
   bool navigationRequested_=false;
   unsigned restoredNavigationOpportunities_ = 0;
+  unsigned restoredOverviewOpportunities_ = 0;
   bool restoredNearNavigationReady_ = false;
   std::shared_ptr<const render::FramePlan> exactDemand_;
   const render::SkiaSurfaceProvider* exactDemandProvider_=nullptr;

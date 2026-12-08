@@ -4,14 +4,32 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { checkEraseCut, coldNavigation, openColdBoard, visiblePan, waitForCameraFrame } from './cold_erase_navigation.mjs';
+import { beginEraseAudit, finishEraseAudit, observeEraseImport, observeEraseInput, validateCandidateAudit } from './erase_commit_audit.mjs';
 
 const [url, board, gesture, output, selector = '.*'] = process.argv.slice(2);
 if (!output) {
   throw Error('usage: node erase_navigation_matrix.mjs <demo URL> <board.axiom-debug> <gesture.json> <output dir> [case regex]');
 }
-const { points, diameter } = JSON.parse(await fs.readFile(gesture, 'utf8'));
-assert(points.length > 1 && points.every(p => p.length === 2 && p.every(Number.isFinite)));
+// G5_MATRIX_SCENARIO=cold-zoom-out uses a fresh 300% restore per case. In
+// this mode '-' selects a viewport-relative sweep. A gesture file may supply
+// {camera:{x,y,scale:3}, points:[[worldX,worldY],...], diameter}.
+const scenario = process.env.G5_MATRIX_SCENARIO ?? 'matrix';
+assert(['matrix', 'cold-zoom-out'].includes(scenario), 'unknown G5_MATRIX_SCENARIO');
+const cold = scenario === 'cold-zoom-out';
+// G5_ERASE_COMMIT_AUDIT=1 records canonical results. Set G5_ERASE_REFERENCE
+// to the original matrix.json to require equivalent results and pthread work.
+const referencePath = process.env.G5_ERASE_REFERENCE;
+const audit = Boolean(referencePath) || process.env.G5_ERASE_COMMIT_AUDIT === '1';
+const reference = referencePath ? JSON.parse(await fs.readFile(referencePath, 'utf8')) : null;
+if (audit) assert(!cold, 'commit audit requires the imported-board navigation matrix');
+const coldStartDelayMs = Number(process.env.G5_COLD_START_DELAY_MS ?? 1200);
+if (cold) assert(Number.isSafeInteger(coldStartDelayMs) && coldStartDelayMs >= 0,
+  'G5_COLD_START_DELAY_MS must be a nonnegative integer');
+const { points, diameter, camera } = cold && gesture === '-' ? {diameter: 18} : JSON.parse(await fs.readFile(gesture, 'utf8'));
+assert(cold && gesture === '-' || points.length > 1 && points.every(p => p.length === 2 && p.every(Number.isFinite)));
 assert(Number.isFinite(diameter) && diameter > 0);
+if (cold && camera) assert(camera.scale === 3 && Number.isFinite(camera.x) && Number.isFinite(camera.y));
 const playwrightUrl = process.env.AXIOM_PLAYWRIGHT_MODULE
   ? pathToFileURL(path.resolve(process.env.AXIOM_PLAYWRIGHT_MODULE))
   : new URL('../../node_modules/playwright/index.mjs', import.meta.url);
@@ -28,7 +46,7 @@ const eraseInput = process.env.G5_ERASE_INPUT ?? 'touch';
 assert(['touch', 'mouse'].includes(eraseInput));
 const erasePacing = process.env.G5_ERASE_PACING ?? (eraseInput === 'mouse' ? 'fixed' : 'acknowledged');
 assert(['fixed', 'acknowledged'].includes(erasePacing));
-const viewport = { width: 1408, height: 901 };
+const viewport = { width: cold ? 711 : 1408, height: 901 };
 const cases = [];
 for (const initial of ['fresh-erase', 'settled-erase', 'no-new-erase']) {
   for (const first of ['out', 'in']) {
@@ -41,11 +59,18 @@ for (const first of ['out', 'in']) {
   for (const gap of ['immediate', 'exact']) cases.push({ initial: 'fresh-erase', first, gap, pan: 'hand' });
 }
 const matches = new RegExp(selector);
-const chosen = cases.map(c => ({ ...c, id: [c.initial, c.first, c.gap, c.pan].join('/') }))
-  .filter(c => matches.test(c.id));
+const candidates = cold ? ['no-new-erase', 'fresh-erase', 'settled-erase'].map(initial =>
+  ({initial, first: 'out', gap: 'immediate', pan: 'two-finger'})) : cases;
+const expected = new Map(reference?.results.map(row => [row.id,
+  !row.failure && !row.errors?.length && row.eraseAudit]));
+const chosen = candidates.map(c => ({ ...c, id: [c.initial, c.first, c.gap, c.pan].join('/') }))
+  .filter(c => matches.test(c.id) && (!audit || c.initial !== 'no-new-erase') &&
+    (!reference || selector !== '.*' || expected.has(c.id)));
 assert(chosen.length, 'no matrix case matched');
+if (reference) assert(chosen.every(c => expected.has(c.id) && expected.get(c.id)), 'missing reference audit');
 await fs.mkdir(output, { recursive: true });
 const results = [];
+let coldControl;
 const now = Date.now;
 const equivalent = (m, c) => m && Math.abs(m[0] - c.scale) < .002 &&
   Math.abs(m[4] - c.x) < .2 && Math.abs(m[5] - c.y) < .2;
@@ -126,33 +151,70 @@ async function run(selected) {
         await route.abort('failed').catch(() => {});
       }
     });
-    await instrument('diagnostics/demo-runtime.mjs', source => {
-      assert(source.includes('return runtime;'), 'missing Demo runtime hook');
-      return source.replace('return runtime;', 'globalThis.matrixRuntime=runtime;return runtime;');
-    });
+    if (!cold) {
+      await instrument('diagnostics/demo-runtime.mjs', source => {
+        assert(source.includes('return runtime;'), 'missing Demo runtime hook');
+        return source.replace('return runtime;', 'globalThis.matrixRuntime=runtime;return runtime;');
+      });
+      await instrument('demo-diagnostics.mjs', source => {
+        const ready = '    return runtime;\n  } catch (error)';
+        assert(source.includes(ready), 'missing Demo board import completion');
+        if (audit) source = observeEraseImport(source);
+        return source.replace(ready, '    globalThis.matrixRuntime=runtime;\n' + ready);
+      });
+    }
     await instrument('axiom.mjs', source => {
       const frameCall = "const frame = call('frame');";
       assert(source.includes(frameCall), 'missing frame report hook');
+      if (audit) source = observeEraseInput(source);
       return source.replace(frameCall, `
         const at = performance.timeOrigin + performance.now();
         ${frameCall}
-        globalThis.matrixTrace?.frames.push({at, duration: performance.timeOrigin + performance.now() - at,
+        ${cold ? "if (mount.id === 'board')" : ''} globalThis.matrixTrace?.frames.push({at, duration: performance.timeOrigin + performance.now() - at,
           viewport:frame.submittedViewport,count:Number(frame.presented),pending:frame.pending,retry:frame.retry});
       `);
     });
-    await page.goto(url);
-    const status = phrase => page.waitForFunction(text => {
-      const label = document.querySelector('#diagnostic-status');
-      if (label?.dataset.error === 'true') throw Error(label.textContent);
-      return label?.textContent.includes(text);
-    }, phrase, { timeout: 30000, polling: 30 });
-    await status('已就绪');
-    await page.locator('#debug-file').setInputFiles(board);
-    await status('从诊断文件恢复');
-    const frame = page.frames().find(f => f.url().includes('/diagnostic-board.html'));
+    let frame;
+    if (cold) {
+      record.restore = await openColdBoard(page, url, board, camera, viewport);
+      frame = page.mainFrame();
+    } else {
+      await page.goto(url);
+      const newHost = await page.locator('#demo-board-root').count();
+      if (newHost) {
+        await page.waitForFunction(() => {
+          const error = document.querySelector('#status[data-error="true"]');
+          if (error) throw Error(error.textContent);
+          return document.querySelector('#tools[aria-busy="false"]');
+        }, undefined, {timeout: 65000, polling: 30});
+        await page.locator('#debug-file').setInputFiles(board);
+        const active = 'iframe.axiom-demo-board-frame:not([data-loading]):not([inert])';
+        await page.waitForFunction(selector => {
+          const error = document.querySelector('#diagnostic-status[data-error="true"]');
+          if (error) throw Error(error.textContent);
+          return document.querySelector(selector)?.contentDocument?.querySelector('#diagnostic-status')
+            ?.textContent.includes('从诊断文件恢复');
+        }, active, {timeout: 65000, polling: 30});
+        frame = await (await page.locator(active).elementHandle()).contentFrame();
+        const diagnosticClose = frame.locator('#diagnostic-close');
+        if (await diagnosticClose.isVisible()) await diagnosticClose.click();
+      } else {
+        const status = phrase => page.waitForFunction(text => {
+          const label = document.querySelector('#diagnostic-status');
+          if (label?.dataset.error === 'true') throw Error(label.textContent);
+          return label?.textContent.includes(text);
+        }, phrase, { timeout: 30000, polling: 30 });
+        await status('已就绪');
+        await page.locator('#debug-file').setInputFiles(board);
+        await status('从诊断文件恢复');
+        frame = page.frames().find(f => f.url().includes('/diagnostic-board.html'));
+      }
+    }
     assert(frame, 'missing Demo board');
     const canvas = await frame.locator('canvas').first().boundingBox();
     assert(canvas?.width > 500, 'missing board canvas');
+    if (cold) assert(canvas.x === 0 && canvas.y === 0 && canvas.width === viewport.width && canvas.height === viewport.height,
+      'cold screencast registration requires the full-screen board');
     const runtime = (fn, arg) => frame.evaluate(fn, arg);
     const read = () => runtime(() => {
       const s = matrixRuntime.readState();
@@ -163,8 +225,8 @@ async function run(selected) {
     });
     record.build = await runtime(() => matrixRuntime.readBuildInfo());
     record.wasm = [...seenWasm];
-    await runtime(async size => {
-      window.matrixTrace = { frames: [], long: [], events: [] };
+    await runtime(async ({size, cold}) => {
+      if (!cold) window.matrixTrace = { frames: [], long: [], events: [] };
       const stamp = () => performance.timeOrigin + performance.now();
       new PerformanceObserver(data => {
         for (const e of data.getEntries()) matrixTrace.long.push({ at: performance.timeOrigin + e.startTime, duration: e.duration });
@@ -172,19 +234,20 @@ async function run(selected) {
       for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel']) {
         matrixRuntime.canvas.addEventListener(type, e => {
           matrixTrace.events.push([stamp(), type, e.clientX, e.clientY, e.deltaX, e.deltaY, e.ctrlKey, e.buttons,
-            type === 'pointerdown' || type === 'pointerup' ? matrixRuntime.readState().activeContacts : null]);
+            type === 'pointerdown' || type === 'pointerup' ? matrixRuntime.readState().activeContacts : null,
+            ...(cold ? [e.pointerType, e.pointerId, type === 'wheel' ? matrixRuntime.readState().pending?.intents?.length ?? 0 : null] : [])]);
         }, true);
       }
       await matrixRuntime.setEraser({ mode: 2, diameter: size });
       await matrixRuntime.selectTool('partialEraser');
-    }, diameter);
+    }, {size: diameter, cold});
     const cdp = await page.context().newCDPSession(page);
     cdp.on('Page.screencastFrame', e => {
       void cdp.send('Page.screencastFrameAck', { sessionId: e.sessionId }).catch(() => {});
       images.push({ at: e.metadata.timestamp * 1000, data: e.data });
     });
-    await cdp.send('Page.startScreencast', { format: 'png', maxWidth: 342, maxHeight: 238, everyNthFrame: 1 });
-    const center = { x: canvas.x + canvas.width * .52, y: canvas.y + canvas.height * .54 };
+    await cdp.send('Page.startScreencast', { format: 'png', maxWidth: cold ? 410 : 342, maxHeight: cold ? 520 : 238, everyNthFrame: 1 });
+    const center = { x: canvas.x + canvas.width * (cold ? .5 : .52), y: canvas.y + canvas.height * (cold ? .5 : .54) };
     const mouse = (type, x, y, args = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, ...args });
     const wheel = (deltaX, deltaY, ctrl = false) => mouse('mouseWheel', center.x, center.y,
       { deltaX, deltaY, modifiers: ctrl ? 2 : 0 });
@@ -208,8 +271,8 @@ async function run(selected) {
         stage.exactTimedOut = true;
       }
     };
-    const sequence = async (name, schedule, gap) => {
-      const before = await read();
+    const sequence = async (name, schedule, gap, knownBefore) => {
+      const before = knownBefore ?? await read();
       const stage = { name, gap, from: before.camera, before, count: before.count, start: now(), inputs: [] };
       record.stages.push(stage);
       const t = performance.now();
@@ -235,14 +298,28 @@ async function run(selected) {
       if (gap === 'pause') await sleep(145);
       return stage;
     };
-    await sequence('fit', [[0, () => runtime(() => matrixRuntime.fitContent())]], 'exact');
+    if (!cold) await sequence('fit', [[0, () => runtime(() => matrixRuntime.fitContent())]], 'exact');
     const initial = await read();
     record.initialState = initial;
+    const before = audit ? await beginEraseAudit(frame) : null;
+    let eraseWorldPath;
+    if (cold) {
+      assert(initial.camera.scale === 3, 'import did not restore 300%');
+      const first = await waitForCameraFrame(frame, record.restore.target);
+      const firstHighFrameAt = first.at + first.duration;
+      record.startup = {firstHighFrameAt, requestedDelayMs: coldStartDelayMs, firstHighFrame: first};
+      const firstReceipt = await runtime(() => matrixTrace.frames.find(f => f.count > 0));
+      assert.equal(firstReceipt.at, first.at, 'a different camera was presented before the saved view');
+      await sleep(Math.max(0, firstHighFrameAt + coldStartDelayMs - now()));
+    }
     if (selected.initial !== 'no-new-erase') {
-      const screen = points.map(([x, y]) => [canvas.x + initial.camera.x + x * initial.camera.scale,
-        canvas.y + initial.camera.y + y * initial.camera.scale]);
+      const screen = points ? points.map(([x, y]) => [canvas.x + initial.camera.x + x * initial.camera.scale,
+        canvas.y + initial.camera.y + y * initial.camera.scale]) : Array.from({length: 61}, (_, i) =>
+        [canvas.x + canvas.width * (.095 + .0134*i), canvas.y + canvas.height * (.371 + .00436*i + .0966*Math.sin(i*.27))]);
       assert(screen.every(([x,y]) => x > canvas.x + 5 && x < canvas.x + canvas.width - 5 &&
         y > canvas.y + 5 && y < canvas.y + canvas.height - 5), 'erase path outside camera');
+      if (cold) eraseWorldPath = screen.map(([x,y]) => [(x-canvas.x-initial.camera.x)/initial.camera.scale,
+        (y-canvas.y-initial.camera.y)/initial.camera.scale]);
       const [lastX, lastY] = screen.at(-1);
       const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type,
         touchPoints: type === 'touchEnd' ? [] : [{ id: 41, x, y, force: .65, radiusX: 3, radiusY: 3 }] });
@@ -251,7 +328,10 @@ async function run(selected) {
         : mouse(i ? 'mouseMoved' : 'mousePressed', x, y, { button: 'left', buttons: 1, clickCount: i ? 0 : 1 })]);
       erase.push([screen.length * 12, () => eraseInput === 'touch' ? touch('touchEnd')
         : mouse('mouseReleased', lastX, lastY, { button: 'left', buttons: 0, clickCount: 1 })]);
-      await sequence('erase', erase, selected.initial === 'settled-erase' ? 'exact' : 'immediate');
+      const eraseStage = await sequence('erase', erase, !cold && selected.initial === 'settled-erase' ? 'exact' : 'immediate',
+        cold ? initial : undefined);
+      if (cold && selected.initial === 'settled-erase') await waitForCameraFrame(frame, initial.camera,
+        {since: eraseStage.start, settled: true, generationBeforeEdit: initial.generation});
     }
     const pan = async (direction, suffix) => {
       const fling = selected.pan === 'flick';
@@ -282,12 +362,27 @@ async function run(selected) {
       return sequence('zoom-' + direction + '-' + suffix,
         Array.from({ length: 6 }, (_, i) => [i * 29, () => wheel(0, delta, true)]), selected.gap);
     };
-    await pan(1, 'first');
-    await zoom(selected.first, 'first');
-    await pan(-1, 'middle');
-    await zoom(selected.first === 'out' ? 'in' : 'out', 'reverse');
-    const last = await pan(1, 'last');
-    await exact(last, selected.initial !== 'no-new-erase' && (await read()).intents > 0, 12000);
+    if (cold) {
+      record.gesture = await coldNavigation({cdp, wheel, center, high: initial.camera, dpr: deviceScaleFactor,
+        trace: () => runtime(() => matrixTrace.events), state: read, sleep});
+      const {firstInputAt, firstInputType, firstWheelAt} = record.gesture;
+      const afterFirstFrame = at => at === undefined ? null : Math.round(at - record.startup.firstHighFrameAt);
+      Object.assign(record.startup, {firstInputType, firstInputReceivedMs: afterFirstFrame(firstInputAt),
+        firstInputSentMs: afterFirstFrame(record.stages[0]?.inputs[0]?.at ?? record.gesture.requested[0]),
+        firstWheelReceivedMs: afterFirstFrame(firstWheelAt)});
+      assert(!await runtime(start => matrixTrace.frames.some(f => f.at < start && f.viewport && f.viewport[0] <= .322),
+        record.gesture.requested[0]), 'restore already showed a low-zoom frame');
+      record.finalReceipt = await waitForCameraFrame(frame, record.gesture.after.camera, {
+        since: record.gesture.moves.at(-1), settled: true,
+        generationBeforeEdit: selected.initial === 'no-new-erase' ? undefined : initial.generation});
+    } else {
+      await pan(1, 'first');
+      await zoom(selected.first, 'first');
+      await pan(-1, 'middle');
+      await zoom(selected.first === 'out' ? 'in' : 'out', 'reverse');
+      const last = await pan(1, 'last');
+      await exact(last, selected.initial !== 'no-new-erase' && (await read()).intents > 0, 12000);
+    }
     await sleep(120);
     record.final = await read();
     record.objectsPreserved = record.final.objects === initial.objects;
@@ -296,6 +391,36 @@ async function run(selected) {
       record.eraseCommitted ? 'committed' : record.final.intents ? 'pending-at-end' : 'ended-without-commit';
     await cdp.send('Page.stopScreencast');
     const trace = await runtime(() => matrixTrace);
+    if (audit) {
+      record.eraseAudit = await finishEraseAudit(frame, before);
+      if (reference) validateCandidateAudit(record.eraseAudit, expected.get(record.id));
+    }
+    if (cold) {
+      errors.push(...trace.errors);
+      record.finalImage = selected.id.replaceAll('/', '-') + '-final.png';
+      const final = {image: PNG.sync.read(await page.screenshot({path: path.join(output, record.finalImage)})),
+        initial: initial.camera, camera: record.final.camera};
+      const decode = data => PNG.sync.read(Buffer.from(data, 'base64'));
+      record.visual = visiblePan(images, final.image, viewport, record.gesture.moves, decode,
+        {frames: trace.frames, origin: record.gesture.origin});
+      const firstWheel = trace.events.find(e => e[1] === 'wheel' && e[6]);
+      record.pendingAtFirstWheel = firstWheel?.[11];
+      record.motionAccepted = record.gesture.contactsOK && record.gesture.cameraOK && record.gesture.wheelCount === 6 &&
+        record.visual.visibleIntermediateStepsDuringInput >= 1 && record.visual.matchedFinal &&
+        (selected.initial === 'fresh-erase' ? record.pendingAtFirstWheel > 0 : record.pendingAtFirstWheel === 0);
+      if (selected.initial === 'no-new-erase') {
+        if (record.gesture.cameraOK && !record.final.intents && record.final.generation === initial.generation &&
+            record.objectsPreserved && !errors.length) coldControl = final;
+        record.visual.eraseCut = {status: 'not-applicable'};
+        record.accepted = record.motionAccepted;
+      } else {
+        record.cutRequired = chosen.some(c => c.initial === 'no-new-erase');
+        record.visual.eraseCut = record.eraseCommitted && !record.final.intents && record.final.generation === record.final.presented
+          ? checkEraseCut(coldControl, final, eraseWorldPath, diameter, viewport, record.visual, images, decode)
+          : {status: 'not-checked', reason: 'edited image lacks a committed final frame'};
+        record.accepted = record.cutRequired ? record.motionAccepted && record.visual.eraseCut.status === 'passed' : null;
+      }
+    }
     const pixels = images.sort((a,b) => a.at-b.at).map(f => ({ at: f.at, samples: sampleImage(f.data) }));
     for (const stage of record.stages) stage.metrics = summarize(stage, trace, pixels);
     const detailed = path.join(output, selected.id.replaceAll('/', '-') + '.json');
@@ -319,6 +444,7 @@ try {
     results.push(result);
     console.log(JSON.stringify({
       id: result.id, error: result.failure, errors: result.errors,
+      ...(cold ? {accepted: result.accepted, visual: result.visual, startup: result.startup, pendingAtFirstWheel: result.pendingAtFirstWheel} : {}),
       stages: result.stages.map(({ name, metrics, exactTimedOut }) => [name, metrics?.firstCameraSubmitMs,
         metrics?.cameraSubmissionsInWindow, metrics?.screenChangesInWindow, metrics?.maxInputAckMs, exactTimedOut]),
     }));
@@ -328,4 +454,5 @@ try {
 } finally {
   await browser.close();
 }
-if (results.some(r => r.failure || r.errors.length || !r.objectsPreserved || !r.eraseCommitted)) process.exitCode = 1;
+if (results.some(r => r.failure || r.errors.length || !r.objectsPreserved || !(r.eraseCommitted || r.eraseAudit) ||
+    cold && (!r.motionAccepted || r.cutRequired && !r.accepted))) process.exitCode = 1;

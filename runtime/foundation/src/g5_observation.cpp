@@ -103,7 +103,11 @@ bool criticalScope(unsigned tag,bool root) noexcept {
  }
 }
 }
-bool enabled() noexcept {auto* r=active.load(std::memory_order_acquire);return r&&r->on.load(std::memory_order_relaxed)&&owner==std::this_thread::get_id();}
+bool enabled() noexcept {
+ auto* r=active.load(std::memory_order_acquire);
+ // Only the observation owner can keep this run alive across a trace reset.
+ return r && owner==std::this_thread::get_id() && r->on.load(std::memory_order_relaxed);
+}
 std::uint64_t nowNs() noexcept{return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
 std::uint64_t nextId() noexcept{return ids.fetch_add(1,std::memory_order_relaxed);}
 Context context() noexcept{return local;}

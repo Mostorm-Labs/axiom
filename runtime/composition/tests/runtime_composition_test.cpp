@@ -591,6 +591,27 @@ void canonicalWorkRejectsOldUnknownAndFailedQualification() {
       render::PresentEvidenceKind::kPlatformQualified, std::nullopt}));
 }
 
+void droppedCanonicalFrameRetriesWithoutQualifying() {
+  using namespace canvas;
+  runtime::RuntimeCompositionCore composition;
+  assert(composition.open() && composition.bindSurface(128U, 128U));
+  assert(composition.setPlatformPresentationDeferred(true));
+  runtime::RuntimeFrameOpportunity submitted{}, retry{};
+  assert(composition.serviceFrameOpportunity(true, submitted) && submitted.canonicalWork);
+  const auto dropped = *submitted.canonicalWork;
+  const auto fence = composition.canonicalCommitFence();
+  assert(composition.receivePlatformPresented({dropped, render::PresentOutcome::kDropped,
+      render::PresentEvidenceKind::kPlatformQualified, std::nullopt}));
+  assert(!composition.lastSubmittedCanonicalWork());
+  assert(composition.serviceFrameOpportunity(false, retry) && retry.canonicalWork);
+  assert(retry.canonicalWork->frame.frameId > dropped.frame.frameId);
+  assert(composition.canonicalCommitFence() == fence);
+  assert(!composition.receivePlatformPresented({dropped, render::PresentOutcome::kPresented,
+      render::PresentEvidenceKind::kPlatformQualified, std::nullopt}));
+  assert(composition.receivePlatformPresented({*retry.canonicalWork, render::PresentOutcome::kPresented,
+      render::PresentEvidenceKind::kPlatformQualified, std::nullopt}));
+}
+
 void reentrantCloseCannotBecomeLost() {
   using namespace canvas;
   runtime::RuntimeCompositionCore c;
@@ -777,6 +798,7 @@ void fitIncludesEarlierUnchangedObjects() {
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "logical-input") { logicalInputMatchesCanonicalAndPreviewPixels(); return 0; }
   if (argc > 1 && std::string(argv[1]) == "native-navigation") { nativeNavigationKeepsBrushPreviewAndCanonicalAligned(); return 0; }
+  if (argc > 1 && std::string(argv[1]) == "dropped-canonical") { droppedCanonicalFrameRetriesWithoutQualifying(); return 0; }
   if (argc > 1 && std::string(argv[1]) == "live-brush-preview") { canonicalFeedbackKeepsAnUnfinishedBrushPreview(); return 0; }
   canonicalFeedbackKeepsAnUnfinishedBrushPreview();
   if (argc > 1 && std::string(argv[1]) == "fit-full-scene") { fitIncludesEarlierUnchangedObjects(); return 0; }

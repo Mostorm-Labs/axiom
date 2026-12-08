@@ -33,5 +33,7 @@ struct CpuRequest {
 std::array<std::uint8_t,16> cpuKernelId();
 std::vector<std::uint8_t> cpuEncodeRequest(const CpuRequest&);
 std::optional<CpuRequest> cpuDecodeRequest(std::span<const std::uint8_t>);
+bool cpuEncodeResult(std::span<const std::uint8_t> requestHeader, const SkPath&,
+                     std::vector<std::uint8_t>& result);
 std::optional<SkPath> cpuDecodePath(std::span<const std::uint8_t>);
 }

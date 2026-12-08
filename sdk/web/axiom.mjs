@@ -43,6 +43,9 @@ export async function createRuntime({mount, documentId, restore, initialResource
   let module, closed = false, closing = false, scheduled = 0, observer, disposeInput, text, lastPresented = '0', tail = Promise.resolve();
   let boundWidth=0,boundHeight=0,boundDpr=0,pendingResize=false,resizeTimer=0;
   let retainedActive=false;
+  // A restored camera can be set as soon as createRuntime resolves. Starting
+  // the frame loop during async input/worker setup would paint the default view.
+  let openingRestore = Boolean(restore);
   let anchorLayer, submittedViewport = null;
   const updateAnchorViewport = transform => {
     if (!transform && !submittedViewport) return;
@@ -160,7 +163,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       if (moreWork) schedule();
     } catch(error) { emitError(error); }
   };
-  const schedule = () => { if(!closed && !closing && !scheduled)scheduled=requestAnimationFrame(render); };
+  const schedule = () => { if(!openingRestore && !closed && !closing && !scheduled)scheduled=requestAnimationFrame(render); };
   const terminalWaiters=new Map();
   const resolveTerminals=()=>{
     for(const [key,entry] of terminalWaiters){
@@ -477,7 +480,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       applyReplayOperations:packets=>enqueue(()=>call('replayBatch',{packets:packets.map(p=>({operationId:p.operationId,bytes:Array.from(p.bytes)}))}).value),
       applyRemoteOperations:packets=>enqueue(()=>call('remoteBatch',{packets:packets.map(p=>({operationId:p.operationId,bytes:Array.from(p.bytes)}))}).value),
       async close(){if(closed)return;if(closing||pendingRestart||pendingReplacement)throw new AxiomError('BUSY');call('cpuPending',{action:'closePreflight'});closing=true;
-        try{await tail;await text.finish();for(const worker of [...cpuWorkers])await worker.close();call('close');unbindCpuWorkerOwner(api);disposeInput?.();disposeInput=undefined;closed=true;cleanup();text=undefined;module=null;}
+        try{await tail;await text.finish();for(const worker of [...cpuWorkers])await worker.close();call('close');unbindCpuWorkerOwner(api);disposeInput?.();disposeInput=undefined;closed=true;cleanup();module.disposeAxiomThreadPool?.();text=undefined;module=null;}
         catch(error){if(['PUBLICATION_PENDING','SHUTDOWN_FAILED','CLOSE_FAILED'].includes(error.code)){closeBarrier=true;disposeInput?.();disposeInput=undefined;text.dispose();}closing=false;schedule();throw error;}}
     };
     listen('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||text.snapshot().phase!==0)return;const t=api.table.read();if(!t.available||!t.editable)return;
@@ -495,6 +498,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       anchorLayer ??= attachAnchorLayer(mount, submittedViewport, () => { anchorLayer = undefined; }, newId);
       return anchorLayer.api;
     });
+    openingRestore = false;
     schedule();return Object.freeze(api);
-  } catch(error) {try{if(module)call('close');}catch{}closed=true;cleanup();throw error;}
+  } catch(error) {try{if(module)call('close');}catch{}module?.disposeAxiomThreadPool?.();closed=true;cleanup();throw error;}
 }

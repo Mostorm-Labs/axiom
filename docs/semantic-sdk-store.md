@@ -85,6 +85,15 @@ fall back to v1 or source bootstrap.
 
 ## Axiom CMake integration
 
+For the opt-in pthread Web build, resolve the usual `web-wasm32` host tools
+and extract the supplementary pthread runtime ZIP in its own directory. Check
+its SHA-256 against the release record. Use the extracted `package/` directory
+as the runtime prefix in `consumer_cmake_arguments`, keeping the resolved
+native `protoc`. Enable `AXIOM_WEB_PTHREADS` and `AXIOM_CPU_PENDING_ERASE`
+on the Web SDK build. The supplementary release includes its build recipe,
+package identity and two-thread consumer verification.
+[WebAssembly pthread Semantic runtime](https://github.com/Mostorm-Labs/axiom/releases/tag/semantic-runtime-web-wasm32-pthread-c9ba51a6f0bbe0ab)
+
 When `CANVAS_SEMANTIC_ENABLE_PROTOBUF=ON`, always pass both the target prefix
 and the explicit host tool. CMake requires `protobuf::libprotobuf` from the
 CONFIG package but neither requires nor executes `protobuf::protoc` from it.

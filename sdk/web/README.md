@@ -34,6 +34,17 @@ The Demo exposes cache profiles and `.axiom-debug` import/export from the
 board's **诊断** menu. In landscape, that entry opens the **诊断** tab of
 the right-hand Debug panel.
 
+The optional pthread build uses two shared-memory threads for exact hit testing
+of long partial erases on compact round and marker strokes. The editing owner
+validates their results and commits one operation for the gesture. To build this
+profile, use the pthread Semantic runtime as the CMake package prefix, the
+matching host `protoc`, and enable `AXIOM_WEB_PTHREADS` and
+`AXIOM_CPU_PENDING_ERASE` alongside `AXIOM_BUILD_JS_SDK`.
+Serve the resulting package with `python serve.py --cross-origin-isolated`.
+For LAN access, also pass the host, TLS certificate and key. An embedding host
+must enable cross-origin isolation with `Cross-Origin-Opener-Policy: same-origin`
+and `Cross-Origin-Embedder-Policy: require-corp` in a secure context.
+
 To select a cache profile for an SDK instance, pass
 `diagnostics: {cacheProfile: 'low'}` to `createRuntime` or `createController`.
 `runtime.diagnostics.readCacheProfile()` returns its effective budgets and the

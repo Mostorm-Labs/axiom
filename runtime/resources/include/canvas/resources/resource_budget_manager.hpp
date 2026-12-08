@@ -42,6 +42,29 @@ class ResourceBudgetManager final {
 #endif
       return {};
     }
+    return admit(kind,bytes,residentBytes);
+  }
+  // Admit interdependent GPU allocations before either one can become a
+  // charged lease. Headroom is for mandatory work allocated by its own owner.
+  std::optional<std::array<std::uint64_t,2>> reserveWithStaging(ResourceClass kind,
+      std::size_t resident, std::size_t staging, std::size_t headroom) {
+    std::lock_guard lock(mutex_);
+    const auto cap=limits_.hard;
+    if(closed_||static_cast<std::size_t>(kind)>=classes_.size()||next_>=UINT64_MAX-1||
+       headroom>cap||resident>cap-headroom||staging>cap-headroom-resident||
+       used_>cap-headroom-resident-staging)return {};
+    const auto image=admit(kind,resident,resident);
+    try {
+      return std::array{image,admit(ResourceClass::kScratch,staging,0)};
+    } catch (...) {
+      // No lease escaped and no GPU commands reference either allocation.
+      erase(entries_.find(image));
+      throw;
+    }
+  }
+ private:
+  std::uint64_t admit(ResourceClass kind,std::size_t bytes,std::size_t residentBytes) {
+    const auto index=static_cast<std::size_t>(kind);
     const auto id=++next_;
     const auto epoch=activeGpuEpoch_&&(activeGpuClasses_&resourceClassMask(kind))?activeGpuEpoch_:0;
     entries_.emplace(id,Entry{kind,bytes,residentBytes,epoch,false});
@@ -51,6 +74,7 @@ class ResourceBudgetManager final {
 #endif
     return id;
   }
+ public:
   // Caller must prove these bytes are no longer needed; a GPU publishing
   // scope applies its permit only from its actual finished callback.
   bool shrink(std::uint64_t id,std::size_t bytes)noexcept {

@@ -79,15 +79,42 @@ const shapes = ['矩形','椭圆','三角形','菱形','平行四边形','直线
 const label = locator => locator.evaluateAll(elements => elements.map(el => el.getAttribute('aria-label') || el.textContent.trim()));
 const toolbarControls = page => control(page,'shape-toolbar-buttons').locator('button:visible');
 const focusId = page => page.evaluate(() => document.activeElement.id);
+const headerBars = ['identity','drawing-tools','share-tools'];
+const footerBars = ['navigation-tools','brush-tools','page-navigation'];
+async function checkLandscapeBars(page, touch) {
+  const visibleBar = async id => {
+    const shell = control(page,id+'-shell');
+    return dimensions(await shell.count() ? shell : control(page,id));
+  };
+  const header = await Promise.all(headerBars.map(visibleBar));
+  const footer = await Promise.all(footerBars.map(visibleBar));
+  const {width,height} = page.viewportSize();
+  assert.deepEqual(header.map(bar => bar.height),[38,38,38],'all three visible header bars are 38 px high');
+  assert(header.every(bar => bar.y === header[1].y),'header bars align at the top');
+  assert.deepEqual(footer.map(bar => bar.height),[38,56,38],'footer side capsules are shorter than the pen tray');
+  assert(footer.every(bar => bar.y + bar.height === height - 20),'footer bars align at the bottom');
+  for (const [left,center,right] of [header,footer]) {
+    assert.equal(left.x,20);
+    assert.equal(right.x + right.width,width - 20);
+    assert.equal(center.x + center.width / 2,width / 2);
+    assert(left.x + left.width < center.x && center.x + center.width < right.x,'the three bars fit on one row');
+  }
+  const theme = await page.locator('html').getAttribute('data-appearance');
+  measures[(touch ? 'touch-' : '') + theme + '-bar-shells'] = {header,footer};
+  return {header,footer};
+}
 const toolbarClearOf = (page, panel) => page.waitForFunction(id =>
   document.getElementById('shape-toolbar').getBoundingClientRect().right <
   document.getElementById(id).getBoundingClientRect().left,panel);
 async function desktop(theme) {
   const page = await open({width:1536,height:960},theme);
+  await checkLandscapeBars(page,false);
+  await capture(page,theme+'-six-bars',{header:control(page,'tools'),footer:control(page,'board-chrome')});
   const top = control(page,'drawing-tools');
   const first = top.locator('button:visible').first();
   const main = await dimensions(first);
   assert.deepEqual([main.width,main.height],[32,32],'desktop main-tool hit area');
+  assert.deepEqual(await dimensions(top).then(({width,height}) => [width,height]),[293,38]);
   assert((await dimensions(top)).radius >= 20,'desktop main shell is a capsule');
   assert(main.radius >= 16 && main.icon[0] < 24,'primary control and its glyph have independent sizes');
   measures[theme+'-main-button'] = main;
@@ -103,11 +130,11 @@ async function desktop(theme) {
 
   const selector = top.locator('[data-tool="tool:1"]');
   await selector.hover();
-  const hovered = await dimensions(selector);
+  const feedbackColor = () => selector.evaluate(button => getComputedStyle(button,'::before').backgroundColor);
+  const hovered = await feedbackColor();
   if (output) await selector.screenshot({path:path.join(output,theme+'-selector-hover.png')});
   await page.mouse.down();
-  const pressed = await dimensions(selector);
-  assert.notEqual(pressed.background,hovered.background);
+  assert.notEqual(await feedbackColor(),hovered);
   if (output) await selector.screenshot({path:path.join(output,theme+'-selector-pressed.png')});
   await page.mouse.move(1150,150);
   await page.mouse.up();
@@ -225,6 +252,7 @@ async function desktop(theme) {
   await control(page,'map-preview').waitFor();
   const map = await dimensions(control(page,'map-panel'));
   assert.deepEqual([map.width,map.height],[236,120],'desktop map frame matches the B editor');
+  assert.equal(map.y + map.height,(await dimensions(control(page,'navigation-tools'))).y - 8);
   await page.waitForFunction(() => document.getElementById('map-image').naturalWidth === 220 &&
     document.getElementById('map-image').naturalHeight === 104);
   await capture(page,theme+'-shell',{debug:control(page,'properties'),map:control(page,'map-panel'),
@@ -248,6 +276,8 @@ async function desktop(theme) {
   }
   await escapeMenu(page,'page-toggle','page-panel');
   const zoom = await openMenu(page,'zoom-level','zoom-preset-panel',theme,'zoom');
+  const zoomBounds = await dimensions(zoom);
+  assert.equal(zoomBounds.y + zoomBounds.height,(await dimensions(control(page,'navigation-tools'))).y - 14);
   assert.equal(await zoom.getByRole('button',{name:'100%'}).getAttribute('aria-pressed'),'true');
   await escapeMenu(page,'zoom-level','zoom-preset-panel');
   const pen = page.locator('#ink-options [data-brush="round-handdrawn"]');
@@ -331,6 +361,7 @@ async function narrowEditor() {
   await capture(page,'narrow-390-width',{picker:brush});
   await widthChoices.getByRole('button',{name:'12',exact:true}).tap();
   await page.waitForFunction(() => sdk.readBrushConfig().size === 12);
+  const penColor = await page.evaluate(() => sdk.readBrushConfig().color);
   await strip.getByRole('button',{name:'Marker',exact:true}).tap();
   await widthChoices.getByRole('button',{name:'18',exact:true}).tap();
   await page.waitForFunction(() => sdk.readBrushConfig().size === 18);
@@ -346,9 +377,10 @@ async function narrowEditor() {
   assert.equal(await focusId(page),'shared-custom-color');
   await strip.getByRole('button',{name:'Pen',exact:true}).tap();
   await page.waitForFunction(() => sdk.readBrushConfig().size === 12);
-  assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig().color.slice(0,3).map(value=>Math.round(value*255))),[64,132,85]);
+  assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig().color),penColor,'choosing green for Marker keeps the original Pen color');
   await strip.getByRole('button',{name:'Marker',exact:true}).tap();
   await page.waitForFunction(() => sdk.readBrushConfig().size === 18);
+  assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig().color.slice(0,3).map(value=>Math.round(value*255))),[64,132,85]);
   assert.equal((await dimensions(view('brush-settings-toggle'))).x,inkPosition.x);
 
   await press('narrow-brush-collapse');
@@ -628,7 +660,26 @@ async function conditionalTools() {
 }
 
 async function landscapeTouch() {
-  const tablet = await open({width:1366,height:900},'light',true);
+  const tablet = await open({width:1180,height:820},'light',true);
+  const {header,footer} = await checkLandscapeBars(tablet,true);
+  const [identity,bar,share] = await Promise.all(headerBars.map(id => dimensions(control(tablet,id))));
+  assert.deepEqual([identity.height,bar.height,share.height],[46,46,46],'touch header row preserves its layout space');
+  assert.equal(identity.y,bar.y);
+  assert.equal(share.y,bar.y);
+  [identity,bar,share].forEach((row,index) => {
+    const shell = header[index];
+    assert.equal(shell.y + shell.height / 2,row.y + row.height / 2);
+  });
+  const activeTool = control(tablet,'drawing-tools').locator('button[aria-pressed=true]').first();
+  const mainButtons = await control(tablet,'drawing-tools').locator('button:visible').all();
+  const cells = await Promise.all(mainButtons.map(dimensions));
+  for (let index = 2; index < cells.length; index++) {
+    assert.equal(cells[index].x-cells[index-1].x,44,'adjacent touch controls share an edge');
+  }
+  assert.deepEqual(await activeTool.evaluate(button => {
+    const {width,height,borderRadius} = getComputedStyle(button,'::before');
+    return [width,height,borderRadius];
+  }),['32px','32px','50%']);
   const touchTargets = async areas => {
     for (const area of areas) {
       for (const button of await control(tablet,area).locator('button:visible').all()) {
@@ -637,18 +688,242 @@ async function landscapeTouch() {
       }
     }
   };
-  await touchTargets(['drawing-tools','brush-tools']);
-  await openMenu(tablet,'shape-tool','tool-options-row','light');
+  await touchTargets([...headerBars,...footerBars]);
+  await capture(tablet,'landscape-touch',{header:control(tablet,'tools'),footer:control(tablet,'board-chrome')});
+  const tapAboveShell = async (triggerId,panelId,shell) => {
+    const trigger = await dimensions(control(tablet,triggerId));
+    const panel = control(tablet,panelId);
+    const beforeMenu = await selection(tablet);
+    assert(trigger.y + 1 < shell.y,'the tap is above the visible toolbar');
+    await tablet.touchscreen.tap(trigger.x + trigger.width / 2,trigger.y + 1);
+    await panel.waitFor({state:'visible'});
+    assert.deepEqual(await selection(tablet),beforeMenu);
+    return panel;
+  };
+  await tapAboveShell('board-toggle','board-tools',header[0]);
+  await escapeMenu(tablet,'board-toggle','board-tools');
+  const shapeMenu = await tapAboveShell('shape-tool','tool-options-row',header[1]);
+  assert.equal((await dimensions(shapeMenu)).y,bar.y + bar.height + 6,'shape menu follows the top toolbar');
   await touchTargets(['shape-options']);
   await escapeMenu(tablet,'shape-tool','tool-options-row');
-  await openMenu(tablet,'brush-settings-toggle','brush-settings-panel','light');
+  const properties = await tapAboveShell('parameters-toggle','properties',header[2]);
+  assert.equal((await dimensions(properties)).y,share.y + share.height + 10,'debug panel follows the header');
+  await escapeMenu(tablet,'parameters-toggle','properties');
+  const nav = await dimensions(control(tablet,'navigation-tools'));
+  const map = await tapAboveShell('map-toggle','map-panel',footer[0]);
+  const mapBounds = await dimensions(map);
+  assert.equal(mapBounds.y + mapBounds.height,nav.y - 8);
+  await control(tablet,'map-toggle').tap();
+  await map.waitFor({state:'hidden'});
+  const zoom = await tapAboveShell('zoom-level','zoom-preset-panel',footer[0]);
+  const zoomBounds = await dimensions(zoom);
+  assert.equal(zoomBounds.y + zoomBounds.height,nav.y - 14);
+  await escapeMenu(tablet,'zoom-level','zoom-preset-panel');
+  const pages = await tapAboveShell('page-toggle','page-panel',footer[2]);
+  const pageBounds = await dimensions(pages);
+  assert.equal(pageBounds.y + pageBounds.height,footer[1].y);
+  await escapeMenu(tablet,'page-toggle','page-panel');
+  const brush = await openMenu(tablet,'brush-settings-toggle','brush-settings-panel','light','touch-brush');
+  const brushBounds = await dimensions(brush);
+  assert.equal(brushBounds.y + brushBounds.height,footer[1].y - 8);
   await touchTargets(['shared-colors']);
   await control(tablet,'shared-custom-color').click();
   await touchTargets(['brush-settings-panel']);
   await tablet.keyboard.press('Escape');
   await escapeMenu(tablet,'brush-settings-toggle','brush-settings-panel');
-  await capture(tablet,'landscape-touch',{bar:control(tablet,'drawing-tools')});
   await tablet.close();
+}
+
+async function landscapeGlass(theme, touch = false) {
+  const page = await open({width:1180,height:820},theme,touch);
+  const name = 'glass-'+theme+(touch ? '-touch' : '');
+  const board = await openMenu(page,'board-toggle','board-tools',theme);
+  const glass = board.getByRole('switch',{name:'毛玻璃工具栏'});
+  assert.equal(await glass.count(),1,'the landscape board menu offers the glass preference');
+  assert.equal(await glass.getAttribute('aria-checked'),'false');
+  const before = await selection(page);
+  const positions = async () => Promise.all([...headerBars,...footerBars].map(id => control(page,id).boundingBox()));
+  const solidPositions = await positions();
+  await glass.press('Space');
+  assert.equal(await glass.getAttribute('aria-checked'),'true');
+  assert.deepEqual(await selection(page),before,'toggling glass preserves the board, camera and history');
+  assert.deepEqual(await positions(),solidPositions,'the material does not move the controls');
+  await escapeMenu(page,'board-toggle','board-tools');
+
+  const backdrop = async (id, pseudo) => control(page,id).evaluate((el, pseudo) =>
+    getComputedStyle(el,pseudo).backdropFilter || getComputedStyle(el,pseudo).webkitBackdropFilter,pseudo);
+  for (const id of ['identity','drawing-tools','share-tools','navigation-tools','page-navigation']) {
+    assert.match(await backdrop(id+'-shell',null),/blur\(/,id+' blurs the actual backdrop');
+  }
+  assert.match(await backdrop('brush-tools','::before'),/blur\(/);
+  const triggerCheck = async (selector, state) => {
+    const trigger = page.locator(selector);
+    assert.equal(await trigger.getAttribute(state),'true');
+    const values = await trigger.evaluate(el => {
+      const glyphs = [...el.querySelectorAll('svg,.shared-ink,.debug-tag,.fill-chip,#zoom-level > span')]
+        .filter(child => child.getClientRects().length).map(child => child.getBoundingClientRect());
+      const bounds = el.getBoundingClientRect();
+      const highlight = getComputedStyle(el,'::before');
+      const x = bounds.left + el.clientLeft + parseFloat(highlight.left);
+      const y = bounds.top + el.clientTop + parseFloat(highlight.top);
+      const width = parseFloat(highlight.width), height = parseFloat(highlight.height);
+      const strip = el.closest('#ink-options')?.getBoundingClientRect();
+      if (el.matches('.brush-option[aria-pressed=true]')) {
+        const marker = getComputedStyle(el,'::after');
+        const left = bounds.left + parseFloat(marker.left), bottom = bounds.bottom - parseFloat(marker.bottom);
+        glyphs.push({left,bottom,right:left+parseFloat(marker.width),top:bottom-parseFloat(marker.height)});
+      }
+      return {
+        filter: highlight.backdropFilter || highlight.webkitBackdropFilter,
+        surrounds: glyphs.length > 0 && glyphs.every(glyph => glyph.left >= x-width/2-1 &&
+          glyph.right <= x+width/2+1 && glyph.top >= y-height/2-1 && glyph.bottom <= y+height/2+1),
+        fitsStrip: !strip || (x-width/2 >= strip.left-1 && x+width/2 <= strip.right+1),
+      };
+    });
+    assert.match(values.filter,/blur\(/,selector+' uses a glass highlight');
+    assert(values.surrounds,selector+' highlight covers its glyphs');
+    assert(values.fitsStrip,selector+' highlight is inside the scrollable pen strip');
+  };
+  await triggerCheck('#drawing-tools [data-tool="tool:0"]','aria-pressed');
+  const firstPen = '#ink-options button[data-brush="round-handdrawn"]';
+  const pens = await page.locator('#ink-options button[data-brush]:visible').all();
+  const selectedPen = page.locator(firstPen);
+  const neighbor = pens[1];
+  const nib = button => button.locator('.nib-icon').boundingBox();
+  const [penFrame,neighborFrame] = await Promise.all([nib(selectedPen),nib(neighbor)]);
+  assert.equal(penFrame.y,neighborFrame.y,'the selected nib stays on the same row');
+  await triggerCheck(firstPen,'aria-pressed');
+  await neighbor.click();
+  assert.equal(await neighbor.getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await nib(neighbor),neighborFrame,'selecting a nib leaves its position unchanged');
+  assert.deepEqual(await nib(selectedPen),penFrame,'deselecting a nib leaves its position unchanged');
+  await triggerCheck('#ink-options button[data-brush][aria-pressed=true]','aria-pressed');
+  if (touch) {
+    const strip = control(page,'ink-options');
+    await strip.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+    await pens.at(-1).tap();
+    assert.equal(await pens.at(-1).getAttribute('aria-pressed'),'true');
+    assert.equal((await nib(pens.at(-1))).y,penFrame.y);
+    await triggerCheck('#ink-options button[data-brush][aria-pressed=true]','aria-pressed');
+    await pens.at(-2).hover();
+    assert.equal(await pens.at(-2).evaluate(button => getComputedStyle(button,'::before').backdropFilter),'none',
+      'touch layouts suppress a leftover hover highlight next to the selected pen');
+    await capture(page,name+'-scrolled-pen',{tray:control(page,'brush-tools')});
+    await strip.evaluate(node => { node.scrollLeft = 0; });
+  }
+  await selectedPen.click();
+  for (const [trigger,panel] of [['board-toggle','board-tools'],['parameters-toggle','properties'],
+    ['zoom-level','zoom-preset-panel'],['page-toggle','page-panel'],['brush-settings-toggle','brush-settings-panel']]) {
+    await openMenu(page,trigger,panel,theme);
+    await triggerCheck('#'+trigger,'aria-expanded');
+    if (touch) await capture(page,name+'-'+trigger);
+    await escapeMenu(page,trigger,panel);
+  }
+  await control(page,'map-toggle').click();
+  await triggerCheck('#map-toggle','aria-expanded');
+  await control(page,'map-toggle').click();
+  assert.deepEqual(await selection(page),before);
+
+  await draw(page,[500,557],[633,617]);
+  await page.waitForFunction(() => sdk.readState().objects === 1 && sdk.readState().canUndo);
+  await control(page,'zoom-level').click();
+  await control(page,'zoom-preset-panel').getByRole('button',{name:'200%',exact:true}).click();
+  await page.waitForFunction(() => sdk.readState().camera.scale === 2);
+  await page.mouse.move(965,460);
+  await capture(page,name+'-on',{tray:control(page,'brush-tools'),header:control(page,'tools')});
+  const withStroke = await selection(page);
+  await control(page,'board-toggle').click();
+  await glass.click();
+  await escapeMenu(page,'board-toggle','board-tools');
+  assert.deepEqual(await selection(page),withStroke,'toggling back preserves the stroke and zoom');
+  assert.equal(await backdrop('identity-shell',null),'none');
+  await page.mouse.move(965,460);
+  await capture(page,name+'-off',{tray:control(page,'brush-tools'),header:control(page,'tools')});
+  await control(page,'board-toggle').click();
+  await glass.click();
+  await page.reload();
+  await page.locator('#tools[aria-busy="false"]').waitFor({timeout:30000});
+  assert.match(await backdrop('identity-shell',null),/blur\(/,'the preference is restored on reload');
+  await control(page,'shape-tool').click();
+  await control(page,'shape-options').getByRole('button',{name:'矩形',exact:true}).click();
+  await draw(page,[435,300],[616,415]);
+  await control(page,'shape-fill-toggle').waitFor();
+  const fillPanel = await openMenu(page,'shape-fill-toggle','shape-fill-panel',theme);
+  assert.match(await backdrop('shape-toolbar-buttons','::before'),/blur\(/);
+  await triggerCheck('#shape-fill-toggle','aria-expanded');
+  await capture(page,name+'-selection',{bar:control(page,'shape-toolbar-buttons'),panel:fillPanel});
+  await escapeMenu(page,'shape-fill-toggle','shape-fill-panel');
+  await page.setViewportSize({width:900,height:800});
+  await page.waitForFunction(() => document.body.dataset.landscapeChrome === 'false');
+  assert.equal(await control(page,'toolbar-glass-toggle').evaluate(button => getComputedStyle(button).display),'none');
+  assert.equal(await backdrop('brush-tools','::before'),'none','narrow layout keeps its solid controls');
+  await page.close();
+}
+
+async function landscapeBrushColors() {
+  const page = await open({width:1536,height:960},'light');
+  const tray = control(page,'brush-tools');
+  const pen = tray.getByRole('button',{name:'Pen',exact:true});
+  const marker = tray.getByRole('button',{name:'Marker',exact:true});
+  const nib = button => button.locator('.nib-ink').evaluate(icon => getComputedStyle(icon).fill);
+  const swatch = () => tray.locator('.shared-ink').evaluate(dot => getComputedStyle(dot).backgroundColor);
+  const markers = button => button.evaluate(el => {
+    const indicator = getComputedStyle(el,'::after');
+    const nibBounds = el.querySelector('.nib-icon').getBoundingClientRect();
+    return {
+      color:indicator.backgroundColor,
+      gap:el.getBoundingClientRect().bottom - parseFloat(indicator.bottom) - parseFloat(indicator.height) - nibBounds.bottom,
+    };
+  });
+  const before = await selection(page);
+  const palette = await openMenu(page,'brush-settings-toggle','brush-settings-panel','light');
+  await palette.getByRole('button',{name:'朱红',exact:true}).click();
+  await escapeMenu(page,'brush-settings-toggle','brush-settings-panel');
+  assert.equal(await nib(marker),'rgb(255, 235, 59)','changing Pen keeps Marker yellow');
+  assert.equal(await nib(pen),'rgb(242, 120, 108)');
+  assert.equal(await swatch(),'rgb(242, 120, 108)');
+  assert.deepEqual(await markers(pen),{color:'rgb(242, 120, 108)',gap:1});
+  assert.deepEqual(await selection(page),before);
+  await draw(page,[360,280],[600,280]);
+  await page.waitForFunction(() => sdk.readState().objects === 1);
+
+  await marker.click();
+  await page.waitForFunction(() => sdk.readBrushConfig().family === 2);
+  assert.equal(await swatch(),'rgb(255, 235, 59)');
+  await openMenu(page,'parameters-toggle','properties','light');
+  await control(page,'ink-color').fill('#71b9b5');
+  await page.waitForFunction(() => Math.round(sdk.readBrushConfig().color[0]*255) === 113);
+  await escapeMenu(page,'parameters-toggle','properties');
+  assert.equal(await nib(pen),'rgb(242, 120, 108)');
+  assert.equal(await swatch(),'rgb(113, 185, 181)');
+  await draw(page,[360,343],[600,343]);
+  await page.waitForFunction(() => sdk.readState().objects === 2);
+  const pixels = await page.evaluate(async () => {
+    const {bytes} = await sdk.exportImage({format:'png',bounds:[430,270,470,353],padding:0,background:'transparent'});
+    const bitmap = await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+    const canvas = new OffscreenCanvas(bitmap.width,bitmap.height);
+    const context = canvas.getContext('2d');
+    context.drawImage(bitmap,0,0);
+    return [10,73].map(y => [...context.getImageData(20,y,1,1).data]);
+  });
+  assert(pixels[0][0] > 220 && pixels[0][1] < 140 && pixels[0][3] > 230,'exported Pen stroke is red');
+  assert(pixels[1][1] > 165 && pixels[1][0] < 135 && pixels[1][3] > 60,'exported Marker stroke is teal');
+  await capture(page,'brush-colors-marker',{tray});
+
+  await pen.click();
+  await page.waitForFunction(() => sdk.readBrushConfig().family === 1);
+  assert.equal(await swatch(),'rgb(242, 120, 108)');
+  assert.equal(await nib(marker),'rgb(113, 185, 181)','inactive Marker retains its own color');
+  await capture(page,'brush-colors-pen',{tray});
+  await page.reload();
+  await page.locator('#tools[aria-busy="false"]').waitFor({timeout:30000});
+  assert.equal(await swatch(),'rgb(242, 120, 108)');
+  assert.equal(await nib(marker),'rgb(113, 185, 181)');
+  await marker.click();
+  await page.waitForFunction(() => sdk.readBrushConfig().family === 2);
+  assert.equal(await swatch(),'rgb(113, 185, 181)');
+  assert.equal(await page.evaluate(() => sdk.readState().canUndo),false);
+  await page.close();
 }
 
 async function responsiveFooter(touch) {
@@ -662,7 +937,9 @@ async function responsiveFooter(touch) {
   const before = await selection(page);
   const controls = ['fit','anchor-zoom-out','anchor-zoom-in','undo','redo'];
   let lastWidth = Infinity;
-  for (const [width,folded] of [[1366,0],[1200,1],[1150,3],[1110,3],[1060,4],[1030,5]]) {
+  const sizes = [[1366,touch ? 3 : 0],[1200,touch ? 3 : 1],[1150,3],[1110,3],[1060,4],[1030,5]];
+  if (touch) sizes.splice(2,0,[1180,3]);
+  for (const [width,folded] of sizes) {
     await page.setViewportSize({width,height:820});
     await page.waitForFunction(width => sdk.readState().surface.width === width,width);
     const navigation = view('navigation-tools');
@@ -670,16 +947,30 @@ async function responsiveFooter(touch) {
     assert.deepEqual(overflow,[0,0],`${width}px navigation fits without scrolling (${touch ? 'touch' : 'mouse'})`);
     const tray = await dimensions(view('brush-tools'));
     assert(Math.abs(tray.x + tray.width/2 - width/2) < 1,`${width}px pen tray stays centered`);
-    assert(tray.width < lastWidth,`${width}px pen tray makes room without shrinking the pen buttons`);
+    assert(touch ? tray.width <= lastWidth : tray.width < lastWidth,
+      `${width}px pen tray makes room without shrinking the pen buttons`);
     lastWidth = tray.width;
     const left = await dimensions(navigation), right = await dimensions(view('page-navigation'));
     assert(left.x + left.width < tray.x && tray.x + tray.width < right.x,'bottom controls do not overlap');
+    if (touch && width === 1180) {
+      const leftGap = tray.x - (left.x + left.width), rightGap = right.x - (tray.x + tray.width);
+      assert(Math.abs(leftGap-rightGap) <= 32,`1180px footer gaps are ${leftGap}px and ${rightGap}px`);
+      const fullPens = await view('ink-options').evaluate(strip => {
+        const bounds = strip.getBoundingClientRect();
+        return [...strip.querySelectorAll('button[data-brush]')].filter(button => {
+          const pen = button.getBoundingClientRect();
+          return pen.left >= bounds.left && pen.right <= bounds.right;
+        }).length;
+      });
+      assert.equal(fullPens,5,'the touch tray initially shows five complete pen buttons');
+      await capture(page,'footer-touch-1180',{tray:view('brush-tools'),nav:navigation});
+    }
     const strip = await view('ink-options').evaluate(node => ({
       overflow: node.scrollWidth > node.clientWidth,
       scrollbar: getComputedStyle(node).scrollbarWidth,
       vertical: node.scrollHeight - node.clientHeight,
     }));
-    assert.deepEqual(strip,{overflow:folded > 0,scrollbar:'none',vertical:0});
+    assert.deepEqual(strip,{overflow:touch ? width < 1340 : folded > 0,scrollbar:'none',vertical:0});
     for (const [index,id] of controls.entries()) {
       assert.equal(await view(id).isVisible(),index >= folded,`${id} visibility at ${width}px`);
     }
@@ -688,6 +979,8 @@ async function responsiveFooter(touch) {
 
   const strip = view('ink-options');
   const ink = await dimensions(view('brush-settings-toggle'));
+  const eraser = view('brush-eraser');
+  const eraserBefore = await dimensions(eraser);
   if (touchInput) {
     const {x,y,width,height} = await dimensions(strip);
     // Chrome's synthetic gestures also check the host window's content bounds.
@@ -702,8 +995,9 @@ async function responsiveFooter(touch) {
     await page.mouse.wheel(0,300);
   }
   await page.waitForFunction(() => document.getElementById('ink-options').scrollLeft > 80);
-  assert.equal((await dimensions(view('brush-settings-toggle'))).x,ink.x,'shared ink stays fixed while the pen strip scrolls');
-  assert.equal((await dimensions(view('brush-eraser'))).width,44);
+  assert.equal((await dimensions(view('brush-settings-toggle'))).x,ink.x,'the color swatch stays fixed while the pen strip scrolls');
+  assert.equal((await dimensions(eraser)).width,44);
+  if (touch) assert.deepEqual(await dimensions(eraser),eraserBefore,'the eraser stays fixed while the pen strip scrolls');
   assert.deepEqual(await selection(page),before,'scrolling pens leaves the board alone');
   await capture(page,`footer-${touch ? 'touch' : 'mouse'}-1030`,{tray:view('brush-tools'),nav:view('navigation-tools')});
 
@@ -760,12 +1054,17 @@ try {
     await desktop('light');
     await conditionalTools();
     await landscapeTouch();
+    await landscapeBrushColors();
+    await landscapeGlass('light');
+    await landscapeGlass('dark',true);
   }
   assert.deepEqual(errors,[]);
   if (output) await fs.writeFile(path.join(output,'measurements.json'),JSON.stringify({screenshots,measures},null,2));
   if (!narrowOnly) console.log('Chrome verified footer reflow, scroll-free navigation, pen scrolling and zoom overflow commands for mouse and touch.');
   if (!footerOnly) console.log('Chrome verified narrow layouts, brush and eraser controls, both settings and selection sheets, and resize continuity.');
   if (!narrowOnly && !footerOnly) console.log('Chrome verified both editor themes, menu focus, explicit actions and undo/redo.');
+  if (!narrowOnly && !footerOnly) console.log('Chrome verified per-brush nibs, swatches, exported stroke color and persistence.');
+  if (!narrowOnly && !footerOnly) console.log('Chrome verified glass on desktop and touch, its persistence, and solid narrow layout.');
 } finally {
   await browser.close();
 }
