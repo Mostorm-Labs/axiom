@@ -149,6 +149,11 @@ Link the iOS system library `libz.tbd` for the Demo's gzip diagnostic files.
 This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
 sheet for exported images. Its import picker accepts files up to 32 MB.
 
+Add `demo/ios/AxiomDemoGlass.mm` to the same application target with Xcode 26 or
+later to enable the system Liquid Glass material on iPadOS 26 and later. The
+landscape toolbars use it by default. The **菜单 → 毛玻璃工具栏** switch restores
+the solid surfaces and saves the preference on the device.
+
 Before building, populate the consumer target's `AppIcon` asset set from the
 same SVG that supplies the Web Demo favicon. Run this from the repository root
 with the path to the asset catalog included in the consumer application target.
