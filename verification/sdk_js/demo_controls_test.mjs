@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   DEMO_BOARD_ACTIONS,
+  DEMO_BRUSH_NIBS,
   DEMO_BRUSHES,
   DEMO_CHROME_ICONS,
   DEMO_DRAWING_TOOLS,
@@ -17,13 +18,15 @@ test('the landscape React Native demo has an image mask for every shared chrome 
   const source = readFileSync(new URL('../../sdk/react-native/src/demo-icon-masks.ts', import.meta.url), 'utf8');
   const masks = new Set([...source.matchAll(/^  (\w+): \{uri: 'data:image\/png;base64,iVBORw0KGgo[^']+'\},$/gm)]
     .map(([, name]) => name));
-  const expected = ['chevronUp', ...Object.keys(DEMO_CHROME_ICONS)];
+  const tray = Object.entries(DEMO_BRUSH_NIBS).flatMap(([id, [tip]]) =>
+    tip ? [`tray_${id}`, `tray_${id}Tip`] : [`tray_${id}`]);
+  const expected = ['chevronUp', ...Object.keys(DEMO_CHROME_ICONS), ...tray];
   assert.deepEqual(expected.filter(name => !masks.has(name)), [],
     'Missing masks use native View transformations instead of the shared icon geometry');
 });
 
 test('Windows chrome draws the brush tip and rounded outline together at the requested pixel size', async () => {
-  const {demoIconSvg, DEMO_BRUSH_NIBS} = await import('../../sdk/api/demo-controls.mjs');
+  const {demoIconSvg} = await import('../../sdk/api/demo-controls.mjs');
   const document = demoIconSvg('chalk', 30, {color:'#202124', accent:'#2F9E44', tilted:true});
   assert.match(document, /width="30" height="30" viewBox="0 0 24 24"/);
   assert.ok(document.includes(DEMO_BRUSH_NIBS.chalk[0]));
@@ -52,21 +55,41 @@ test('Windows toolbars fit in DIP space across display resolutions and system sc
   }
 });
 
+test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {
+  const {layoutWindowsDemo} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const full = layoutWindowsDemo(1920, 1080, 8, 8);
+  const {cell, railHeight, railShellHeight, brushHeight} = full.chrome;
+  assert.deepEqual([cell, railHeight, railShellHeight, brushHeight], [44, 46, 38, 56]);
+  assert.deepEqual([full.toolWidth, full.headerWidth, full.brushWidth, full.pageWidth], [365, 142, 459, 179]);
+  assert.equal(full.topStacked, false);
+  assert.equal(full.bottomStacked, false);
+  assert.deepEqual(full.overflow, []);
+  for (const [width, height, scale, expectedCell] of [[1920, 1080, 1.5, 40], [1920, 1080, 2, 36], [1366, 768, 2, 32]]) {
+    const {chrome, navigationWidth} = layoutWindowsDemo(width / scale, height / scale, 8, 8);
+    assert.equal(chrome.cell, expectedCell);
+    assert.ok(navigationWidth >= chrome.cell + chrome.minimumZoomWidth + 11);
+  }
+  assert.equal(layoutWindowsDemo(1920, 360, 8, 8).chrome.cell, 32);
+});
+
 test('tight Windows windows keep both tool trays reachable and fold only the zoom controls that do not fit', async () => {
   const {layoutWindowsDemo} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
   const full = layoutWindowsDemo(1920, 1040, 8, 8);
   assert.deepEqual(full.overflow, []);
   const wide = layoutWindowsDemo(960, 520, 8, 8);
   assert.equal(wide.bottomStacked, false);
-  assert.deepEqual(wide.overflow, ['fit', 'zoom']);
-  const twoRows = layoutWindowsDemo(720, 520, 8, 8);
+  assert.deepEqual(wide.overflow, ['fit']);
+  const twoRows = layoutWindowsDemo(540, 520, 8, 8);
   assert.equal(twoRows.topStacked, true);
   assert.equal(twoRows.bottomStacked, true);
   assert.deepEqual(twoRows.overflow, []);
   const snapped = layoutWindowsDemo(320, 520, 8, 8);
-  assert.ok(snapped.toolScrollable && snapped.brushScrollable);
-  assert.equal(snapped.toolWidth, 304);
+  assert.equal(snapped.toolScrollable, false);
+  assert.ok(snapped.brushScrollable);
+  assert.equal(snapped.toolWidth, 269);
   assert.equal(snapped.brushWidth, 304);
+  assert.deepEqual(snapped.overflow, ['fit', 'zoom', 'redo']);
+  assert.ok(layoutWindowsDemo(270, 520, 8, 8).toolScrollable);
 });
 
 test('shared demo control model exposes Pen, Marker, Fountain Pen, Pencil and the remaining brush choices', () => {

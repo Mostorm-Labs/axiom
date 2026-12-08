@@ -1,9 +1,13 @@
-export const windowsChromeSizes: Readonly<Record<
-  'cell' | 'brushCell' | 'colorWidth' | 'brushPadding' | 'gap' | 'toolGap' | 'toolPadding' | 'itemGap' |
-  'headerPadding' | 'navigationPadding' | 'pagePadding' | 'pageLabel' | 'zoomMenu' | 'titleMin' | 'titleMax', number
->>;
+export const landscapeChromeCells: readonly [32, 36, 40, 44];
+export const landscapeChromeGap: number;
+
+export function landscapeChromeMetrics(cell: number): Record<
+  'cell' | 'railHeight' | 'railShellHeight' | 'highlightHeight' | 'brushHeight' | 'brushPadding' | 'brushGap' |
+  'colorWidth' | 'railInset' | 'railPadding' | 'toolPadding' | 'zoomWidth' | 'minimumZoomWidth' | 'pageLabelWidth', number
+>;
 
 export function layoutWindowsDemo(width: number, height: number, toolCount: number, brushCount: number): {
+  chrome: ReturnType<typeof landscapeChromeMetrics>;
   gutter: number;
   topStacked: boolean;
   bottomStacked: boolean;

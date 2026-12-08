@@ -1,37 +1,47 @@
-export const windowsChromeSizes = Object.freeze({
-  cell: 36, brushCell: 44, colorWidth: 49, brushPadding: 3.5,
-  gap: 8, toolGap: 3, toolPadding: 5, itemGap: 2,
-  headerPadding: 4, navigationPadding: 5, pagePadding: 3, pageLabel: 44,
-  zoomMenu: 64, titleMin: 179, titleMax: 215,
-});
+export const landscapeChromeCells = Object.freeze([32, 36, 40, 44]);
+export const landscapeChromeGap = 8;
+
+export function landscapeChromeMetrics(cell) {
+  return {
+    cell, railHeight: cell + 2, railShellHeight: cell - 6, highlightHeight: cell - 12,
+    brushHeight: cell + 12, brushPadding: 2.5, brushGap: 2, colorWidth: cell + 5,
+    railInset: 1, railPadding: 4, toolPadding: 5, zoomWidth: cell + 20,
+    minimumZoomWidth: cell + 12, pageLabelWidth: Math.max(30, cell - 8),
+  };
+}
 
 export function layoutWindowsDemo(width, height, toolCount, brushCount) {
-  const {cell, brushCell, colorWidth, brushPadding, gap, toolGap, toolPadding, itemGap,
-    headerPadding, navigationPadding, pagePadding, pageLabel, zoomMenu, titleMin, titleMax} = windowsChromeSizes;
-  const gutter = width < 480 || height < 400 ? 8 : 20;
+  // Fabric reports the measured window in DIPs after system display scaling.
+  const cell = width < 760 || height < 400 ? 32
+    : width < 1080 || height < 560 ? 36
+      : width < 1520 || height < 760 ? 40 : 44;
+  const chrome = landscapeChromeMetrics(cell);
+  const {railInset, railPadding, toolPadding, brushPadding, brushGap, colorWidth,
+    pageLabelWidth, zoomWidth, minimumZoomWidth} = chrome;
+  const gap = landscapeChromeGap;
+  const gutter = width < 480 || height < 400 ? 8 : width < 1000 || height < 540 ? 14 : 20;
   const available = Math.max(1, width - 2 * gutter);
-  const border = 2;
+  const rails = 2 * (railInset + railPadding);
   const divider = 1;
 
-  // The tool tray stays centered. Each edge needs its own clearance from it.
-  const fullToolWidth = toolCount * (cell + toolGap) + divider + 2 * toolPadding + border;
+  const fullToolWidth = toolCount * cell + divider + 2 * (railInset + toolPadding);
   const toolWidth = Math.min(available, fullToolWidth);
-  const headerWidth = 3 * cell + 2 * (itemGap + headerPadding) + border;
+  const headerWidth = 3 * cell + rails;
   const headerSide = (available - toolWidth) / 2 - gap;
-  const topStacked = headerSide < Math.max(titleMin, headerWidth);
-  const titleWidth = Math.max(1, Math.min(titleMax, topStacked ? available - headerWidth - gap : headerSide));
+  const topStacked = headerSide < Math.max(3 * cell + 20, headerWidth);
+  const titleWidth = Math.max(1, Math.min(215, topStacked ? available - headerWidth - gap : headerSide));
 
-  const fullBrushWidth = (brushCount + 1) * brushCell + colorWidth + divider + 2 * (brushPadding + itemGap) + border;
+  // The eraser and color are outside the scrollable brush strip.
+  const fullBrushWidth = (brushCount + 1) * cell + colorWidth + divider + 2 * brushPadding + 3 * brushGap + 2;
   const brushWidth = Math.min(available, fullBrushWidth);
-  const pageWidth = 3 * cell + pageLabel + divider + 4 * itemGap + 2 * pagePadding + border;
-  const minimumNavigation = cell + divider + zoomMenu + 2 * (itemGap + navigationPadding) + border;
+  const minimumNavigation = cell + divider + minimumZoomWidth + rails;
+  const pageWidth = Math.max(1, Math.min(3 * cell + pageLabelWidth + divider + rails, available - minimumNavigation - gap));
   const footerSide = (available - brushWidth) / 2 - gap;
   const bottomStacked = footerSide < Math.max(pageWidth, minimumNavigation);
   const navigationSpace = bottomStacked ? Math.max(1, available - pageWidth - gap) : footerSide;
 
-  const commands = [['fit', cell + itemGap], ['zoom', 2 * (cell + itemGap)], ['undo', cell + itemGap],
-    ['redo', cell + divider + 2 * itemGap]];
-  let navigationWidth = commands.reduce((total, [, size]) => total + size, minimumNavigation);
+  const commands = [['fit', cell], ['zoom', 2 * cell], ['redo', cell], ['undo', cell + divider]];
+  let navigationWidth = cell + divider + zoomWidth + rails + commands.reduce((total, [, size]) => total + size, 0);
   const overflow = [];
   for (const [command, size] of commands) {
     if (navigationWidth <= navigationSpace) break;
@@ -39,7 +49,7 @@ export function layoutWindowsDemo(width, height, toolCount, brushCount) {
     navigationWidth -= size;
   }
 
-  return {gutter, topStacked, bottomStacked, titleWidth, headerWidth, toolWidth,
+  return {chrome, gutter, topStacked, bottomStacked, titleWidth, headerWidth, toolWidth,
     toolScrollable: toolWidth < fullToolWidth, brushWidth, brushScrollable: brushWidth < fullBrushWidth,
     navigationWidth: Math.min(navigationWidth, navigationSpace), pageWidth, overflow};
 }
