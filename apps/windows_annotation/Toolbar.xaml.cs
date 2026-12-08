@@ -20,7 +20,7 @@ namespace AxiomAnnotation
         private readonly ToolTip feedback = new ToolTip { Placement = PlacementMode.Top, StaysOpen = true };
         private readonly SolidColorBrush activeFill = new SolidColorBrush(Color.FromRgb(39, 85, 150));
         private readonly SolidColorBrush activeBorder = new SolidColorBrush(Color.FromRgb(106, 164, 253));
-        private Color ink = Color.FromRgb(64, 137, 253);
+        private Color ink = Colors.Red;
         private AnnotationSession session;
         private IntPtr owner;
         private HwndSource source;
@@ -57,7 +57,7 @@ namespace AxiomAnnotation
                 monitor = Desktop.MonitorAtCursor();
                 owner = Desktop.CreateOwner(monitor.Bounds);
                 session = new AnnotationSession(owner);
-                SetBrush(RoundPen);
+                SetBrush(FountainPen);
                 SetInk(ink);
                 ReadHistory();
 

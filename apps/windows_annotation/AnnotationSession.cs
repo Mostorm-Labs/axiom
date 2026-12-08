@@ -22,7 +22,12 @@ namespace AxiomAnnotation
             if (axiom_abi_version() != AbiVersion)
                 throw new InvalidOperationException("Axiom Windows SDK ABI 版本不匹配。");
 
-            var open = Encoding.UTF8.GetBytes(json.Serialize(new { windowsAnnotationOverlay = true, builtinFonts = false }) + "\0");
+            var open = Encoding.UTF8.GetBytes(json.Serialize(new
+            {
+                windowsAnnotationOverlay = true,
+                windowsAnnotationNativeInk = true,
+                builtinFonts = false
+            }) + "\0");
             var pinned = GCHandle.Alloc(open, GCHandleType.Pinned);
             try
             {

@@ -128,6 +128,8 @@ struct WindowsD3D12SurfaceProvider::Impl final {
   ComPtr<IDCompositionDevice> composition;
   ComPtr<IDCompositionTarget> target;
   ComPtr<IDCompositionVisual> visual;
+  ComPtr<IDCompositionDelegatedInkTrail> delegatedInk;
+  bool delegatedInkProbed = false;
   sk_sp<GrDirectContext> context;
   std::shared_ptr<D3D12Completion> completion;
   std::array<ComPtr<ID3D12Resource>, 3> buffers;
@@ -140,8 +142,9 @@ struct WindowsD3D12SurfaceProvider::Impl final {
 };
 
 WindowsD3D12SurfaceProvider::WindowsD3D12SurfaceProvider(
-    HWND owner, bool attachToOwner) noexcept
-    : impl_(std::make_unique<Impl>()), owner_(owner), attachToOwner_(attachToOwner) {}
+    HWND owner, bool attachToOwner, bool delegatedInk) noexcept
+    : impl_(std::make_unique<Impl>()), owner_(owner),
+      delegatedInkRequested_(attachToOwner && delegatedInk), attachToOwner_(attachToOwner) {}
 WindowsD3D12SurfaceProvider::~WindowsD3D12SurfaceProvider() {
   destroyGpuSurface();
   destroyOverlay();
@@ -149,6 +152,24 @@ WindowsD3D12SurfaceProvider::~WindowsD3D12SurfaceProvider() {
     CloseHandle(impl_->fenceEvent);
     impl_->fenceEvent = nullptr;
   }
+}
+bool WindowsD3D12SurfaceProvider::delegatedInkAvailable() const noexcept {
+  return impl_->delegatedInk.Get() != nullptr;
+}
+bool WindowsD3D12SurfaceProvider::beginDelegatedInk() noexcept {
+  constexpr D2D1_COLOR_F blue{0.0F, 0.0F, 1.0F, 0.5F};
+  return impl_->delegatedInk && SUCCEEDED(impl_->delegatedInk->StartNewTrail(blue));
+}
+std::optional<UINT> WindowsD3D12SurfaceProvider::addDelegatedInkPoints(
+    std::span<const DCompositionInkTrailPoint> points) noexcept {
+  UINT generation = 0;
+  if (impl_->delegatedInk && !points.empty() &&
+      SUCCEEDED(impl_->delegatedInk->AddTrailPoints(points.data(), static_cast<UINT>(points.size()), &generation)))
+    return generation;
+  return std::nullopt;
+}
+bool WindowsD3D12SurfaceProvider::retireDelegatedInkPoints(UINT generation) noexcept {
+  return impl_->delegatedInk && SUCCEEDED(impl_->delegatedInk->RemoveTrailPoints(generation));
 }
 canvas::render::RenderTargetInfo WindowsD3D12SurfaceProvider::describe() const noexcept {
   return {"gpu-d3d12", canvas::render::RenderTargetKind::kGpuWindow,
@@ -298,6 +319,8 @@ canvas::render::BackendSubmissionResult WindowsD3D12SurfaceProvider::activateBin
 }
 void WindowsD3D12SurfaceProvider::deactivateBinding() noexcept {
   setOverlayVisible(false);
+  impl_->delegatedInk.Reset();
+  impl_->delegatedInkProbed = false;
   if (impl_->visual) (void)impl_->visual->SetContent(nullptr);
   if (impl_->target) (void)impl_->target->SetRoot(nullptr);
   if (impl_->composition) (void)impl_->composition->Commit();
@@ -436,6 +459,13 @@ bool WindowsD3D12SurfaceProvider::createGpuSurface() noexcept {
 bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
   if (attachToOwner_) {
     if (!owner_ || !impl_->swapChain) return false;
+    if (!impl_->composition && delegatedInkRequested_) {
+      ComPtr<IDCompositionDevice> candidate;
+      ComPtr<IDCompositionInkTrailDevice> inkDevice;
+      if (SUCCEEDED(DCompositionCreateDevice3(nullptr, IID_PPV_ARGS(&candidate))) &&
+          SUCCEEDED(candidate.As(&inkDevice)))
+        impl_->composition = std::move(candidate);
+    }
     if (!impl_->composition &&
         FAILED(DCompositionCreateDevice(nullptr, IID_PPV_ARGS(&impl_->composition)))) {
       return false;
@@ -455,7 +485,14 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
     // visual in the same client-space origin as the preview popup.
     (void)impl_->visual->SetOffsetX(static_cast<float>(overlayOffsetX_));
     (void)impl_->visual->SetOffsetY(static_cast<float>(overlayOffsetY_));
-    return SUCCEEDED(impl_->composition->Commit());
+    if (FAILED(impl_->composition->Commit())) return false;
+    if (delegatedInkRequested_ && !impl_->delegatedInkProbed) {
+      impl_->delegatedInkProbed = true;
+      ComPtr<IDCompositionInkTrailDevice> device;
+      if (SUCCEEDED(impl_->composition.As(&device)))
+        (void)device->CreateDelegatedInkTrailForSwapChain(impl_->swapChain.Get(), &impl_->delegatedInk);
+    }
+    return true;
   }
   if (overlay_ && impl_->composition) {
     if (impl_->visual && impl_->swapChain) {
@@ -505,6 +542,8 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
 }
 void WindowsD3D12SurfaceProvider::destroyGpuSurface() noexcept {
   if (!impl_) return;
+  impl_->delegatedInk.Reset();
+  impl_->delegatedInkProbed = false;
   // Skia submits work to the same direct queue used by the composition
   // swap-chain. Wait for that queue before releasing wrapped backbuffers.
   if (impl_->context && impl_->queue && impl_->fence && impl_->fenceEvent) {

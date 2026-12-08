@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using AxiomAnnotation;
 
@@ -42,20 +43,31 @@ internal static class ToolbarHitTest
     private static async Task Verify(Toolbar toolbar)
     {
         var toolbarHwnd = new WindowInteropHelper(toolbar).Handle;
-        var inkPoint = ScreenPoint(toolbar, new Point(toolbar.ActualWidth / 2, -8));
-        var canvas = WindowFromPoint(inkPoint);
+        const uint Owner = 4;
+        var canvas = GetWindow(toolbarHwnd, Owner);
         Require(canvas != IntPtr.Zero && canvas != toolbarHwnd &&
             GetWindowThreadProcessId(canvas, IntPtr.Zero) == GetCurrentThreadId(), "Find the test's own native canvas window.");
 
         // Raising the canvas to its topmost band reproduces the native window order after activation.
         Require(SetWindowPos(canvas, new IntPtr(-1), 0, 0, 0, 0, 0x0013), "Raise the native canvas window.");
+        var inkPoint = ScreenPoint(toolbar, new Point(toolbar.ActualWidth / 2, -20));
+        for (var attempt = 0; attempt < 20 && WindowFromPoint(inkPoint) != canvas; ++attempt)
+            await Task.Delay(25);
+        Require(WindowFromPoint(inkPoint) == canvas, "Ink outside the toolbar still reaches the canvas.");
         var palette = (Border)toolbar.FindName("Palette");
         var buttons = ((StackPanel)palette.Child).Children.OfType<Button>().ToArray();
+        var brushButtons = buttons.Skip(1).Take(4).ToArray();
+        var activeBrush = brushButtons.Single(button =>
+            button.ReadLocalValue(Control.BackgroundProperty) != DependencyProperty.UnsetValue);
+        Require(AutomationProperties.GetName(activeBrush) == "钢笔", "The fountain pen is selected when annotation opens.");
+        var swatch = (Ellipse)toolbar.FindName("ColorSwatch");
+        Require(swatch.Fill is SolidColorBrush defaultInk && defaultInk.Color == Colors.Red, "New annotation starts with red ink.");
+        Require(brushButtons.Select(AutomationProperties.GetName).SequenceEqual(new[] { "钢笔", "马克笔", "激光笔", "圆头笔" }),
+            "The round pen follows the laser in the toolbar.");
         var undo = (Button)toolbar.FindName("UndoButton");
         foreach (var button in buttons)
             RequireToolbarHit(toolbarHwnd, button);
 
-        Require(WindowFromPoint(inkPoint) == canvas, "Ink outside the toolbar still reaches the canvas.");
         Require(ScreenToClient(canvas, ref inkPoint), "Convert the test stroke to canvas coordinates.");
         SendMouse(canvas, 0x0201, 1, inkPoint.X, inkPoint.Y);
         await Task.Delay(30);
@@ -101,6 +113,7 @@ internal static class ToolbarHitTest
     private struct NativePoint { public int X, Y; }
 
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint relationship);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(NativePoint point);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();

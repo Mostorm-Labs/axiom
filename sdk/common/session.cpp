@@ -591,6 +591,8 @@ class Session::Impl {
                     {"dirty", b.dirty},
                     {"platform", b.platform}};
             if (adapter->annotationOverlay()) result["features"]["windowsAnnotationOverlay"] = 1;
+            if (const auto nativeInk = adapter->annotationNativeInk())
+                result["features"]["windowsAnnotationNativeInk"] = *nativeInk ? 1 : 0;
             return result;
         }
         if (command == "open") {

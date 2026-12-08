@@ -8,11 +8,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dcomp.h>
 #endif
 
 #include <cstdint>
 #include <atomic>
 #include <memory>
+#include <optional>
 
 namespace canvas::minimal_runtime_host {
 
@@ -21,7 +23,12 @@ class WindowsD3D12SurfaceProvider final
  public:
 #if defined(_WIN32)
   explicit WindowsD3D12SurfaceProvider(HWND owner,
-                                           bool attachToOwner = false) noexcept;
+                                       bool attachToOwner = false,
+                                       bool delegatedInk = false) noexcept;
+  [[nodiscard]] bool delegatedInkAvailable() const noexcept;
+  [[nodiscard]] bool beginDelegatedInk() noexcept;
+  [[nodiscard]] std::optional<UINT> addDelegatedInkPoints(std::span<const DCompositionInkTrailPoint>) noexcept;
+  [[nodiscard]] bool retireDelegatedInkPoints(UINT generation) noexcept;
 #else
   explicit WindowsD3D12SurfaceProvider(void*) noexcept {}
 #endif
@@ -62,6 +69,7 @@ class WindowsD3D12SurfaceProvider final
 #if defined(_WIN32)
   HWND owner_ = nullptr;
   HWND overlay_ = nullptr;
+  bool delegatedInkRequested_ = false;
 #endif
   bool attachToOwner_ = false;
   std::uint32_t width_ = 0;

@@ -176,10 +176,18 @@ void sendPointer(State& state,
     const auto before = state.mouseKey;
     if (phase == canvas::input::PointerPhase::kDown)
         state.mouseKey = state.host->publicComposition().beginContact(batch);
+    else if (state.platformAdapter && before)
+        state.platformAdapter->updateDelegatedInk(*before, batch);
     const bool accepted = phase == canvas::input::PointerPhase::kDown
                               ? state.mouseKey.has_value()
                               : state.mouseKey && state.host->publicComposition().submitContact(
                                                       *state.mouseKey, batch);
+    if (accepted && state.platformAdapter && state.mouseKey) {
+        if (phase == canvas::input::PointerPhase::kDown)
+            state.platformAdapter->updateDelegatedInk(*state.mouseKey, batch);
+        else if (phase == canvas::input::PointerPhase::kUp)
+            state.platformAdapter->finishDelegatedInk(*state.mouseKey, false);
+    }
     logInput(state,
              "mouse",
              accepted,

@@ -67,6 +67,16 @@ canvas coordinates and client pixels. The host updates the popup bounds on
 display changes. The SDK resizes its surface pair to the new physical extent
 and preserves the pixel position of committed annotations within that popup.
 
+The annotation host can also set the optional `windowsAnnotationNativeInk`
+startup Boolean. A true value requires the annotation overlay and opts into
+the blue comparison trail. The opted-in session reports
+`features.windowsAnnotationNativeInk` as `1` when DirectComposition created
+the trail or `0` when the Axiom layers provide the fallback. The same collected
+Windows pointer batches enter the existing input owner. The comparison trail
+retires as Axiom acknowledges preview and canonical presentation. The native
+trail has no document or History identity. ABI v1 retains the same handle and
+ownership rules.
+
 Required proof includes the real pending-frame browser RED/GREEN, ZIP and npm
 external JS/TS consumers, strict native DLL build, import/export inspection,
 outside-checkout C++/LoadLibrary consumers, multiple Runtime/CRT/lifecycle and

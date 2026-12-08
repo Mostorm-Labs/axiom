@@ -63,11 +63,7 @@
         <Ellipse x:Name="ColorSwatch" Width="17" Height="17" Stroke="#CCFFFFFF" StrokeThickness="1" />
       </Button>
       <Border Style="{StaticResource Separator}" />
-      <Button x:Name="RoundPen" Style="{StaticResource IconButton}" Click="SelectBrush" Tag="round-handdrawn"
-              ToolTip="圆头笔" AutomationProperties.Name="圆头笔">
-        <Viewbox><Canvas Width="24" Height="24"><Path Style="{StaticResource Glyph}" Data="M 10,9 V 4 Q 12,0 14,4 V 9 M 9,9 H 15 L 17,13 V 21 H 7 V 13 Z M 7,14 H 17" /></Canvas></Viewbox>
-      </Button>
-      <Button Style="{StaticResource IconButton}" Click="SelectBrush" Tag="fountain-pen-v1"
+      <Button x:Name="FountainPen" Style="{StaticResource IconButton}" Click="SelectBrush" Tag="fountain-pen-v1"
               ToolTip="钢笔" AutomationProperties.Name="钢笔">
         <Viewbox><Canvas Width="24" Height="24"><Path Style="{StaticResource Glyph}" Data="M 12,2 L 18,10 15,14 H 9 L 6,10 Z M 12,3 V 9 M 12,9 A 1,1 0 1 1 12,11 A 1,1 0 1 1 12,9 M 9,14 L 8,17 V 21 H 16 V 17 L 15,14" /></Canvas></Viewbox>
       </Button>
@@ -78,6 +74,10 @@
       <Button Style="{StaticResource IconButton}" Click="SelectBrush" Tag="laser-transient"
               ToolTip="激光笔" AutomationProperties.Name="激光笔">
         <Viewbox><Canvas Width="24" Height="24"><Path Style="{StaticResource Glyph}" Data="M 9,21 V 10 L 10,8 H 14 L 15,10 V 21 Z M 9,11 H 15 M 12,14 V 17 M 12,5 V 2 M 8,6 L 6,4 M 16,6 L 18,4" /></Canvas></Viewbox>
+      </Button>
+      <Button Style="{StaticResource IconButton}" Click="SelectBrush" Tag="round-handdrawn"
+              ToolTip="圆头笔" AutomationProperties.Name="圆头笔">
+        <Viewbox><Canvas Width="24" Height="24"><Path Style="{StaticResource Glyph}" Data="M 10,9 V 4 Q 12,0 14,4 V 9 M 9,9 H 15 L 17,13 V 21 H 7 V 13 Z M 7,14 H 17" /></Canvas></Viewbox>
       </Button>
       <Button Style="{StaticResource IconButton}" Click="SelectEraser" ToolTip="对象橡皮擦" AutomationProperties.Name="对象橡皮擦">
         <Viewbox><Canvas Width="24" Height="24"><Path Style="{StaticResource Glyph}" Data="M 4,16 V 13 L 13,4 H 16 L 21,9 V 12 L 13,20 H 8 Z M 8,9 L 17,18 M 13,20 H 21" /></Canvas></Viewbox>

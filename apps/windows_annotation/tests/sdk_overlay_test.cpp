@@ -82,16 +82,26 @@ COLORREF desktopPixel(int x, int y) {
     return pixel;
 }
 
-void expectPixel(axiom::Runtime& runtime, int x, int y, bool hasInk, DWORD waitMs = 1000) {
+template <typename Matches>
+void expectCompositedPixel(axiom::Runtime& runtime, int x, int y, Matches matches,
+                           const char* failure, DWORD waitMs) {
     const auto deadline = GetTickCount64() + waitMs;
+    COLORREF pixel = CLR_INVALID;
     do {
         checked(runtime, {{"command", "frame"}, {"force", true}});
         pump();
-        const auto pixel = desktopPixel(x, y);
-        if (pixel != CLR_INVALID && (pixel != backdropColor) == hasInk) return;
+        pixel = desktopPixel(x, y);
+        if (pixel != CLR_INVALID && matches(pixel)) return;
         Sleep(15);
     } while (GetTickCount64() < deadline);
-    throw std::runtime_error(hasInk ? "visible ink pixel" : "backdrop revealed through canvas");
+    throw std::runtime_error(std::string(failure) + " at " + std::to_string(x) + "," +
+                             std::to_string(y) + " sampled COLORREF " + std::to_string(pixel));
+}
+
+void expectPixel(axiom::Runtime& runtime, int x, int y, bool hasInk, DWORD waitMs = 1000) {
+    expectCompositedPixel(runtime, x, y, [hasInk](COLORREF pixel) {
+        return (pixel != backdropColor) == hasInk;
+    }, hasInk ? "visible ink pixel" : "backdrop revealed through canvas", waitMs);
 }
 
 void expectSurface(axiom::Runtime& runtime, float width, float height) {
@@ -99,6 +109,18 @@ void expectSurface(axiom::Runtime& runtime, float width, float height) {
     require(surface.at("available") && std::abs(surface.at("width").get<float>() - width) < 0.01F &&
             std::abs(surface.at("height").get<float>() - height) < 0.01F,
             "annotation surface keeps its pixel-to-document mapping across display changes");
+}
+
+void expectBlueBeforeAxiomFrame(int x, int y) {
+    const auto deadline = GetTickCount64() + 700;
+    do {
+        // Give the compositor time without dispatching the Axiom window's frame timer.
+        DwmFlush();
+        const auto pixel = desktopPixel(x, y);
+        if (pixel != CLR_INVALID && GetBValue(pixel) > 110 && GetRValue(pixel) < 60) return;
+        Sleep(10);
+    } while (GetTickCount64() < deadline);
+    throw std::runtime_error("the Windows preview paints a blue trail before an Axiom frame");
 }
 } // namespace
 
@@ -127,11 +149,24 @@ int main() {
             invalidType = error.status == AXIOM_REJECTED && std::string(error.what()).find("INVALID_ARGUMENT") != std::string::npos;
         }
         require(invalidType, "overlay setting requires a Boolean");
+        for (const auto& settings : {
+                 Json{{"builtinFonts", false}, {"windowsAnnotationOverlay", true}, {"windowsAnnotationNativeInk", 1}},
+                 Json{{"builtinFonts", false}, {"windowsAnnotationNativeInk", true}}}) {
+            bool rejected = false;
+            try {
+                axiom::Runtime invalid({backdrop.handle, {}, settings});
+            } catch (const axiom::Error& error) {
+                rejected = error.status == AXIOM_REJECTED && std::string(error.what()).find("INVALID_ARGUMENT") != std::string::npos;
+            }
+            require(rejected, "native ink requires a Boolean and an annotation overlay");
+        }
         axiom::Runtime runtime({backdrop.handle, {},
-                                {{"builtinFonts", false}, {"windowsAnnotationOverlay", true}}});
+                                {{"builtinFonts", false}, {"windowsAnnotationOverlay", true}, {"windowsAnnotationNativeInk", true}}});
         const auto canvas = static_cast<HWND>(runtime.window());
         const auto version = checked(runtime, {{"command", "version"}});
         require(version.at("features").value("windowsAnnotationOverlay", 0) == 1, "SDK advertises the annotation overlay");
+        const auto nativeInk = version.at("features").value("windowsAnnotationNativeInk", -1);
+        require(nativeInk == 0 || nativeInk == 1, "an opted-in session reports whether native ink is available");
         require((GetWindowLongPtrW(canvas, GWL_STYLE) & (WS_POPUP | WS_CHILD | WS_VISIBLE)) == WS_POPUP,
                 "canvas begins as a hidden top-level popup");
         require(GetWindow(canvas, GW_OWNER) == backdrop.handle, "SDK uses the supplied owner");
@@ -193,6 +228,28 @@ int main() {
         control(runtime, {{"kind", "redo"}});
         require(objects(runtime) == 0, "redo clears the canvas again");
 
+        control(runtime, {{"kind", "preset"}, {"profileId", "fountain-pen-v1"}, {"revision", 8}});
+        control(runtime, {{"kind", "ink"}, {"color", {1.0, 0.0, 0.0, 1.0}}});
+        SendMessageW(canvas, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(25, 80));
+        SendMessageW(canvas, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(80, 80));
+        SendMessageW(canvas, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(140, 80));
+        if (checked(runtime, {{"command", "version"}}).at("features").at("windowsAnnotationNativeInk") == 1)
+            expectBlueBeforeAxiomFrame(x + 65, y + 80);
+        require(objects(runtime) == 0, "drawing previews do not create document objects");
+        SendMessageW(canvas, WM_LBUTTONUP, 0, MAKELPARAM(155, 80));
+        require(objects(runtime) == 1, "Windows input commits exactly one stroke");
+        expectCompositedPixel(runtime, x + 65, y + 80, [](COLORREF pixel) {
+            return GetRValue(pixel) > GetGValue(pixel) + 20 && GetRValue(pixel) > GetBValue(pixel) + 20;
+        }, "only red ink remains after the commit", 1500);
+        control(runtime, {{"kind", "clearCanvas"}});
+        expectPixel(runtime, x + 65, y + 80, false);
+
+        SendMessageW(canvas, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(25, 118));
+        SendMessageW(canvas, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(105, 118));
+        SendMessageW(canvas, WM_CANCELMODE, 0, 0);
+        require(objects(runtime) == 0, "cancelling native input leaves the document unchanged");
+        expectPixel(runtime, x + 70, y + 118, false);
+
         ShowWindow(canvas, SW_HIDE);
         for (const auto size : {SIZE{1280, 720}, SIZE{1920, 1080}, SIZE{2560, 1440}, SIZE{3840, 2160}}) {
             require(SetWindowPos(canvas, nullptr, 0, 0, size.cx, size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
@@ -214,7 +271,8 @@ int main() {
         }
         require(rejected, "clear canvas is scoped to the overlay");
         require(ordinary.close(), "close ordinary runtime");
-        std::cout << "Annotation overlay, object eraser, and clear/undo/redo passed\n";
+        std::cout << "Annotation overlay, drawing handoff, cancellation, object eraser, and clear/undo/redo passed. "
+                  << "Native ink capability: " << nativeInk << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

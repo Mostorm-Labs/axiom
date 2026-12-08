@@ -229,6 +229,7 @@ class Platform final : public NativePlatform {
     std::wstring name_ = className();
     bool registered_ = false;
     bool publicationClosing_ = false;
+    bool annotationNativeInk_ = false;
 
   public:
     Platform(HWND parent, const std::filesystem::path& assets) : parent_(parent), assets_(assets) {}
@@ -243,12 +244,23 @@ class Platform final : public NativePlatform {
     }
     void pauseInputForClose() override { publicationClosing_=true;state_.inCallback=true; }
     bool annotationOverlay() const noexcept override { return state_.annotationScale.has_value(); }
+    std::optional<bool> annotationNativeInk() const noexcept override {
+        if (!annotationNativeInk_) return std::nullopt;
+        return state_.platformAdapter && state_.platformAdapter->delegatedInkAvailable();
+    }
     Json open(runtime::RuntimeComposition& owner, const Json& settings) override {
         if (settings.contains("windowsAnnotationOverlay")) {
             const auto& overlay = settings.at("windowsAnnotationOverlay");
             if (!overlay.is_boolean())
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
             if (overlay.get<bool>()) state_.annotationScale = 1.0F;
+        }
+        if (const auto ink = settings.find("windowsAnnotationNativeInk"); ink != settings.end()) {
+            if (!ink->is_boolean())
+                return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            annotationNativeInk_ = ink->get<bool>();
+            if (annotationNativeInk_ && !annotationOverlay())
+                return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         }
         POINT origin{};
         if (annotationOverlay() && (GetAncestor(parent_, GA_ROOT) != parent_ || !ClientToScreen(parent_, &origin)))
@@ -289,7 +301,8 @@ class Platform final : public NativePlatform {
         if (annotationOverlay()) state_.annotationScale = scale;
         if (r.right <= 0 || r.bottom <= 0 ||
             !state_.platformAdapter->bind(
-                static_cast<uint32_t>(r.right), static_cast<uint32_t>(r.bottom), scale, annotationOverlay()))
+                static_cast<uint32_t>(r.right), static_cast<uint32_t>(r.bottom), scale, annotationOverlay(),
+                annotationNativeInk_))
             return {{"ok", false}, {"code", "SURFACE_FAILED"}};
         SetTimer(w, 1, 16, nullptr);
         return {{"ok", true}};

@@ -88,6 +88,15 @@ active contact must finish before retrying. The option and command use ABI v1.
 See [Axiom Windows screen annotation](../../apps/windows_annotation/README.md) for
 the C# WPF consumer and its external SDK test.
 
+Add `"windowsAnnotationNativeInk":true` to the same startup object to enable
+the annotation comparison layer. The option takes a Boolean and requires
+`windowsAnnotationOverlay:true` when enabled. For an opted-in session,
+`version.features.windowsAnnotationNativeInk` reports `1` after DirectComposition
+creates the delegated trail for the canvas and `0` when it is unavailable.
+The Windows message collector feeds the blue 50% opacity trail with confirmed
+points from pen and mouse input before Axiom builds its next preview frame.
+Axiom owns brush geometry, hit testing, history and document changes.
+
 Controls cover tools/two erasers, presets/ink, selection/appearance/order, camera,
 Undo/Redo, Group/Section, RichText/fonts, Image/replace/Crop, Connector/Sticky,
 multi-property projection/writes, snapshots, remote operation application and

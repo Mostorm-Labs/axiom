@@ -2,6 +2,7 @@
 #include <canvas/runtime/runtime_composition.hpp>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -24,6 +25,7 @@ class SessionPlatform {
     virtual void release() noexcept = 0;
     virtual std::uint64_t nowNs() const noexcept = 0;
     virtual bool annotationOverlay() const noexcept { return false; }
+    virtual std::optional<bool> annotationNativeInk() const noexcept { return std::nullopt; }
     virtual std::size_t activeContacts() const noexcept {
         return 0;
     }

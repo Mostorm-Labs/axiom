@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace canvas::runtime { class RuntimeComposition; }
+namespace canvas::input { struct PlatformPointerBatch; struct PointerKey; }
 namespace canvas::platform {
 
 struct WindowsFrameStatus final {
@@ -26,7 +27,10 @@ class WindowsRuntimeAdapter final : public runtime::PlatformDiagnostics {
   WindowsRuntimeAdapter(const WindowsRuntimeAdapter&) = delete;
   WindowsRuntimeAdapter& operator=(const WindowsRuntimeAdapter&) = delete;
   [[nodiscard]] bool bind(std::uint32_t width, std::uint32_t height, float scale,
-                          bool transparentCanvas = false) noexcept;
+                          bool transparentCanvas = false, bool delegatedInk = false) noexcept;
+  [[nodiscard]] bool delegatedInkAvailable() const noexcept;
+  void updateDelegatedInk(const input::PointerKey&, const input::PlatformPointerBatch&) noexcept;
+  void finishDelegatedInk(const input::PointerKey&, bool cancelled) noexcept;
   [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height, float scale) noexcept;
   [[nodiscard]] bool loseSurface() noexcept;
   [[nodiscard]] bool recoverSurface(std::uint32_t width, std::uint32_t height, float scale) noexcept;

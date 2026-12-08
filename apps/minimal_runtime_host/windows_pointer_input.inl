@@ -52,6 +52,7 @@ void logInput(State& state, const char* event, bool accepted,
 }
 
 void cancelKey(State& state, const canvas::input::PointerKey& key, const char* reason) {
+  if (state.platformAdapter) state.platformAdapter->finishDelegatedInk(key, true);
   state.timestamp = (std::max)(state.timestamp + 1U, nativeTimestamp(GetTickCount()));
   const bool cancelled = state.host->publicComposition().cancelContact(
       key, ++state.sequence, state.timestamp);
@@ -233,10 +234,15 @@ bool sendNativePointer(State& state, UINT message, UINT32 id) {
   if (batch.samples.empty()) return true;
   if (down && GetFocus() != state.window) SetFocus(state.window);
   const auto oldKey = down ? PointerKey{} : existing->second.key;
+  if (!down && state.platformAdapter) state.platformAdapter->updateDelegatedInk(oldKey, batch);
   auto key = down ? state.host->publicComposition().beginContact(batch)
                   : std::optional<PointerKey>(oldKey);
   const bool accepted = down ? key.has_value()
                              : state.host->publicComposition().submitContact(oldKey, batch);
+  if (accepted && state.platformAdapter && key) {
+    if (down) state.platformAdapter->updateDelegatedInk(*key, batch);
+    else if (message == WM_POINTERUP) state.platformAdapter->finishDelegatedInk(*key, false);
+  }
   state.nativeWatermarks[identity] = current;
   logInput(state, "pointer", accepted, key.value_or(PointerKey{}), &batch);
   if (!accepted) {
