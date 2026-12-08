@@ -176,13 +176,13 @@ struct NavigationOverview::Job {
             // complete paint order must prove that every contributing ink
             // source belongs to that suffix, including inherited locks.
             bool sawInk = false, separable = true;
-            for (const auto& entry : plan.referenceDrawList.entries) {
-                if (!entry.contributesPixels) continue;
-                if (isInkReference(entry)) {
+            for (const auto& candidate : plan.referenceDrawList.entries) {
+                if (!candidate.contributesPixels) continue;
+                if (isInkReference(candidate)) {
                     sawInk = true;
-                    separable &= std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) &&
-                        entry.record.properties.entries.empty() && !entry.record.placement.parent_id &&
-                        !entry.presentationEraseActive && entry.presentationEraseMasks.empty();
+                    separable &= std::holds_alternative<CompactStrokeReferenceCommand>(candidate.command) &&
+                        candidate.record.properties.entries.empty() && !candidate.record.placement.parent_id &&
+                        !candidate.presentationEraseActive && candidate.presentationEraseMasks.empty();
                 } else if (sawInk) {
                     separable = false;
                     break;
@@ -231,7 +231,8 @@ struct NavigationOverview::Job {
         if (!raster.surface) return nullptr;
         auto* canvas=raster.surface->getCanvas();
         canvas->clear(SK_ColorTRANSPARENT);
-        canvas->translate(-rect->left,-rect->top); canvas->scale(float(sx),float(sy));
+        canvas->translate(static_cast<SkScalar>(-rect->left), static_cast<SkScalar>(-rect->top));
+        canvas->scale(float(sx),float(sy));
         const auto ready=cache ? cache->readyBody(e,PreparedConsumer::kDirect) : nullptr;
         drawInkBodyToSkCanvas(*canvas,e,nullptr,nullptr,nullptr,nullptr,false,nullptr,false,ready.get());
         auto image=raster.surface->makeImageSnapshot();
@@ -297,7 +298,9 @@ struct NavigationOverview::Job {
             it=std::prev(masks.end());
         }
         SkPaint erase;erase.setColor(SK_ColorWHITE);erase.setBlendMode(SkBlendMode::kDstOut);
-        object.surface->getCanvas()->drawImage(it->image,it->rect.left-objectRect.left,it->rect.top-objectRect.top,SkSamplingOptions{},&erase);
+        object.surface->getCanvas()->drawImage(it->image,
+            static_cast<SkScalar>(it->rect.left - objectRect.left),
+            static_cast<SkScalar>(it->rect.top - objectRect.top), SkSamplingOptions{}, &erase);
         return true;
     }
 
@@ -350,7 +353,7 @@ struct NavigationOverview::Job {
         auto image=object.surface->makeImageSnapshot();
         if (!image) return false;
         auto* output = erasableInk ? erasableInk.get() : plane.surface.get();
-        output->getCanvas()->drawImage(image,objectRect.left,objectRect.top);
+        output->getCanvas()->drawImage(image, static_cast<SkScalar>(objectRect.left), static_cast<SkScalar>(objectRect.top));
         object={}; ++entry; return true;
     }
     resources::ResourceLease layerLease;

@@ -374,7 +374,7 @@ struct SkiaRenderer::NavigationCache final {
             SkPaint ink;
             ink.setShader(SkShaders::Blend(SkBlendMode::kDstOut,
                 overviewInk.ink->makeShader(sampling), cut->makeShader(sampling)));
-            canvas.drawRect(SkRect::MakeWH(image->width(), image->height()), ink);
+            canvas.drawRect(SkRect::MakeIWH(image->width(), image->height()), ink);
             return;
         }
         canvas.drawImage(image, 0, 0, SkSamplingOptions(SkFilterMode::kLinear));
@@ -419,8 +419,8 @@ struct SkiaRenderer::OverviewPreparation final {
                         const TransientDisplayIdentity& identity)
         : provider(&target), resource(epoch), frame(state), background(backdrop), erase(identity) {}
 
-    bool sameScene(const SkiaSurfaceProvider& target, const FramePlan& plan, std::uint64_t epoch) const {
-        return sameScene(target, plan.frame, plan.background, epoch);
+    bool sameScene(const SkiaSurfaceProvider& target, const FramePlan& framePlan, std::uint64_t epoch) const {
+        return sameScene(target, framePlan.frame, framePlan.background, epoch);
     }
     bool sameScene(const SkiaSurfaceProvider& target, const FrameState& f,
                    const foundation::DocumentBackground& backdrop, std::uint64_t epoch) const {
