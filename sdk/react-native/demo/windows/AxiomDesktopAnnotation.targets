@@ -1,0 +1,19 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'AxiomRNPhysical'">
+    <AxiomAnnotationProject Condition="'$(AxiomAnnotationProject)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\apps\windows_annotation\AxiomAnnotation.csproj</AxiomAnnotationProject>
+    <AxiomAnnotationBuildDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntDir)', 'DesktopAnnotation'))</AxiomAnnotationBuildDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'AxiomRNPhysical'">
+    <Content Include="$(AxiomAnnotationBuildDir)AxiomAnnotation.exe">
+      <Link>AxiomAnnotation.exe</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <DeploymentContent>true</DeploymentContent>
+    </Content>
+  </ItemGroup>
+  <Target Name="BuildAxiomDesktopAnnotation" BeforeTargets="PrepareForBuild" Condition="'$(MSBuildProjectName)' == 'AxiomRNPhysical'">
+    <Error Condition="'$(Platform)' != 'x64'" Text="Desktop annotation requires an x64 RNW app." />
+    <MSBuild Projects="$(AxiomAnnotationProject)" Targets="Build"
+      RemoveProperties="OutDir;ForceImportAfterCppTargets"
+      Properties="CopyAxiomSdk=false;Configuration=$(Configuration);Platform=x64;OutputPath=$(AxiomAnnotationBuildDir);IntermediateOutputPath=$(AxiomAnnotationBuildDir)obj\" />
+  </Target>
+</Project>

@@ -43,6 +43,24 @@ struct HostRef {
     }
 };
 #include "native_collectors.inl"
+bool resizeBoundSurface(State& s, std::uint32_t width, std::uint32_t height, float scale) {
+    const auto metrics = s.host->publicComposition().surfaceMetrics();
+    return metrics && metrics->available ? s.platformAdapter->resize(width, height, scale)
+                                         : s.platformAdapter->recoverSurface(width, height, scale);
+}
+
+bool updateAnnotationSurface(State& s) {
+    RECT client{};
+    if (!GetClientRect(s.window, &client) || client.right <= 0 || client.bottom <= 0)
+        return false;
+    const auto width = static_cast<std::uint32_t>(client.right);
+    const auto height = static_cast<std::uint32_t>(client.bottom);
+    const auto metrics = s.host->publicComposition().surfaceMetrics();
+    const bool alreadySized = metrics && metrics->available && metrics->width == width && metrics->height == height;
+    s.annotationResizePending = !alreadySized && !resizeBoundSurface(s, width, height, *s.annotationScale);
+    return !s.annotationResizePending;
+}
+
 void service(State& s) {
     if (!s.facade || s.pumping || s.inCallback)
         return;
@@ -53,6 +71,8 @@ void service(State& s) {
             value = false;
         }
     } reset{s.pumping};
+    if (s.annotationResizePending && !updateAnnotationSurface(s))
+        return;
     pumpWindowsText(s);
     if (s.platformAdapter && s.platformAdapter->prepareFrame(false))
         (void)s.platformAdapter->present();
@@ -74,6 +94,10 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             ((m >= WM_KEYFIRST && m <= WM_KEYLAST) || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) ||
              (m >= WM_POINTERUPDATE && m <= WM_POINTERUP) ||
              (m >= WM_IME_STARTCOMPOSITION && m <= WM_IME_COMPOSITION) || m==WM_IME_CHAR))
+            return 0;
+        if (s->annotationResizePending &&
+            ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || (m >= WM_POINTERUPDATE && m <= WM_POINTERUP)) &&
+            !updateAnnotationSurface(*s))
             return 0;
         if((m==WM_KILLFOCUS||m==WM_CANCELMODE)&&s->host)
             (void)s->host->publicComposition().hoverSelectionAtViewPoint(-1,-1);
@@ -101,12 +125,26 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         case WM_SIZE:
             if (s->platformAdapter && LOWORD(b) && HIWORD(b)) {
                 cancelHostPointers(*s, "resize");
-                (void)s->platformAdapter->resize(
-                    LOWORD(b), HIWORD(b), static_cast<float>(GetDpiForWindow(w)) / 96.0F);
+                if (s->annotationScale) {
+                    s->annotationResizePending = true;
+                    (void)updateAnnotationSurface(*s);
+                } else {
+                    (void)s->platformAdapter->resize(
+                        LOWORD(b), HIWORD(b), static_cast<float>(GetDpiForWindow(w)) / 96.0F);
+                }
             }
             return 0;
-        case WM_WINDOWPOSCHANGED:
+        case WM_DPICHANGED:
+            // The host owns monitor bounds. Keep the canvas mapping fixed so
+            // changing UI scale leaves committed ink at the same screen pixels.
+            if (s->annotationScale)
+                return 0;
+            break;
         case WM_MOVE:
+            if (s->annotationScale && s->platformAdapter)
+                cancelHostPointers(*s, "screen-origin-changed");
+            [[fallthrough]];
+        case WM_WINDOWPOSCHANGED:
             if (s->platformAdapter)
                 s->platformAdapter->reposition();
             break;
@@ -204,7 +242,17 @@ class Platform final : public NativePlatform {
         state_.inCallback = value || publicationClosing_;
     }
     void pauseInputForClose() override { publicationClosing_=true;state_.inCallback=true; }
-    Json open(runtime::RuntimeComposition& owner, const Json&) override {
+    bool annotationOverlay() const noexcept override { return state_.annotationScale.has_value(); }
+    Json open(runtime::RuntimeComposition& owner, const Json& settings) override {
+        if (settings.contains("windowsAnnotationOverlay")) {
+            const auto& overlay = settings.at("windowsAnnotationOverlay");
+            if (!overlay.is_boolean())
+                return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            if (overlay.get<bool>()) state_.annotationScale = 1.0F;
+        }
+        POINT origin{};
+        if (annotationOverlay() && (GetAncestor(parent_, GA_ROOT) != parent_ || !ClientToScreen(parent_, &origin)))
+            return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         std::unique_lock lock(classMutex);
         WNDCLASSW cls{};
         cls.style = CS_DBLCLKS;
@@ -219,12 +267,12 @@ class Platform final : public NativePlatform {
         state_.host = std::make_unique<HostRef>(HostRef{&owner});
         RECT r{};
         GetClientRect(parent_, &r);
-        auto w = CreateWindowExW(0,
+        auto w = CreateWindowExW(annotationOverlay() ? WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW : 0,
                                  cls.lpszClassName,
                                  L"",
-                                 WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                                 0,
-                                 0,
+                                 annotationOverlay() ? WS_POPUP : WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                                 origin.x,
+                                 origin.y,
                                  r.right,
                                  r.bottom,
                                  parent_,
@@ -238,9 +286,10 @@ class Platform final : public NativePlatform {
         state_.platformAdapter = std::make_unique<platform::WindowsRuntimeAdapter>(owner, w);
         auto dpi = GetDpiForWindow(w);
         auto scale = dpi ? static_cast<float>(dpi) / 96.0F : 1.0F;
+        if (annotationOverlay()) state_.annotationScale = scale;
         if (r.right <= 0 || r.bottom <= 0 ||
             !state_.platformAdapter->bind(
-                static_cast<uint32_t>(r.right), static_cast<uint32_t>(r.bottom), scale))
+                static_cast<uint32_t>(r.right), static_cast<uint32_t>(r.bottom), scale, annotationOverlay()))
             return {{"ok", false}, {"code", "SURFACE_FAILED"}};
         SetTimer(w, 1, 16, nullptr);
         return {{"ok", true}};
@@ -255,23 +304,22 @@ class Platform final : public NativePlatform {
             return false;
         auto width = static_cast<int>(std::round(w * scale)),
              height = static_cast<int>(std::round(h * scale));
-        if (!SetWindowPos(
-                state_.window, nullptr, 0, 0, width, height, SWP_NOACTIVATE | SWP_NOZORDER))
+        const UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | (annotationOverlay() ? SWP_NOMOVE : 0U);
+        if (!SetWindowPos(state_.window, nullptr, 0, 0, width, height, flags))
             return false;
-        const auto metrics = state_.host->publicComposition().surfaceMetrics();
-        return metrics && metrics->available
-                   ? state_.platformAdapter->resize(
-                         static_cast<uint32_t>(width), static_cast<uint32_t>(height), scale)
-                   : state_.platformAdapter->recoverSurface(
-                         static_cast<uint32_t>(width), static_cast<uint32_t>(height), scale);
+        if (annotationOverlay()) return updateAnnotationSurface(state_);
+        return resizeBoundSurface(state_, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), scale);
     }
     bool lose() override {
+        state_.annotationResizePending = false;
         cancelHostPointers(state_, "surface-lost");
         return state_.platformAdapter && state_.platformAdapter->loseSurface();
     }
     Json frame(bool force) override {
         if (!state_.window || !state_.platformAdapter)
             return {{"ok", false}, {"code", "WINDOW_DESTROYED"}};
+        if (state_.annotationResizePending && !updateAnnotationSurface(state_))
+            return {{"ok", false}, {"code", "SURFACE_REJECTED"}};
         pumpWindowsText(state_);
         bool ok = state_.platformAdapter->prepareFrame(force);
         const auto status = state_.platformAdapter->frameStatus();

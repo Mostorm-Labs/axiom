@@ -31,7 +31,8 @@ class WindowsRuntimeAdapter::Impl final {
 WindowsRuntimeAdapter::WindowsRuntimeAdapter(runtime::RuntimeComposition& owner, void* hwnd)
     : impl_(std::make_unique<Impl>(owner, static_cast<HWND>(hwnd))) {}
 WindowsRuntimeAdapter::~WindowsRuntimeAdapter() { (void)shutdown(); }
-bool WindowsRuntimeAdapter::bind(std::uint32_t width, std::uint32_t height, float scale) noexcept {
+bool WindowsRuntimeAdapter::bind(std::uint32_t width, std::uint32_t height, float scale,
+                                 bool transparentCanvas) noexcept {
   if (std::this_thread::get_id() != impl_->thread || impl_->bound || !impl_->hwnd || !IsWindow(impl_->hwnd) || !width || !height ||
       !std::isfinite(scale) || scale <= 0) return false;
   try {
@@ -44,7 +45,7 @@ bool WindowsRuntimeAdapter::bind(std::uint32_t width, std::uint32_t height, floa
     preview->setOverlayOffset(0, 0);
     if (preview->resize(width, height).code != render::BackendSubmissionCode::kAccepted ||
         !impl_->core.registerPreviewSurfaceProvider("windows-d3d12-preview", std::move(preview))) return false;
-    if (!impl_->core.bindSurface({width / scale, height / scale, width, height, scale, scale})) return false;
+    if (!impl_->core.bindSurface({width / scale, height / scale, width, height, scale, scale}, transparentCanvas)) return false;
     if (!impl_->core.setPlatformPresentationDeferred(true)) return false;
     impl_->canonical = canonicalRaw;
     impl_->preview = previewRaw;

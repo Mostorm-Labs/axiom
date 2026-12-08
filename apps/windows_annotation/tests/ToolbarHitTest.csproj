@@ -1,0 +1,28 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
+    <OutputPath>..\..\..\out\windows-annotation\toolbar-tests\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>..\..\..\out\windows-annotation\toolbar-tests\obj\$(Configuration)\</IntermediateOutputPath>
+    <AnnotationAppDir Condition="'$(AnnotationAppDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\out\windows-annotation\Release</AnnotationAppDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="AxiomAnnotation">
+      <HintPath>$(AnnotationAppDir)\AxiomAnnotation.exe</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Compile Include="ToolbarHitTest.cs" />
+  </ItemGroup>
+  <Target Name="StageRuntime" AfterTargets="Build">
+    <Copy SourceFiles="$(AnnotationAppDir)\axiom.dll;$(AnnotationAppDir)\icudtl.dat" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

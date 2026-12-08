@@ -43,7 +43,7 @@ def validate_install(root, target, version, revision):
                 *(f'assets/{name}' for name in PUBLISHED_FONT_FILES), 'licenses/skia/Skia.txt',
                 'licenses/semantic/Protobuf.txt', 'share/axiom-native/version.json']
     if target == 'windows-x64':
-        required += ['lib/axiom.lib', 'assets/icudtl.dat']
+        required += ['lib/axiom.lib', 'assets/icudtl.dat', 'include/axiom/api.h']
     if any(not (root / name).exists() for name in required):
         raise ValueError('incomplete native install: ' + target)
     native_version = json.loads((root / 'share/axiom-native/version.json').read_text())
@@ -69,6 +69,9 @@ def validate_install(root, target, version, revision):
     apple_framework = target in {'macos-arm64', 'ios-arm64', 'ios-simulator-arm64'}
     if not apple_framework and provenance.get('files') != actual:
         raise ValueError('native install bytes differ from build provenance: ' + target)
+    public_headers = {'include/axiom/native.h'}
+    if target == 'windows-x64':
+        public_headers.add('include/axiom/api.h')
     for path in root.rglob('*'):
         name = path.relative_to(root).as_posix()
         if target == 'windows-x64' and path.suffix == '.dll' and name != 'bin/axiom.dll':
@@ -77,7 +80,7 @@ def validate_install(root, target, version, revision):
             raise ValueError('unexpected Android runtime SO: ' + name)
         if path.suffix == '.a' or (path.suffix == '.lib' and name != 'lib/axiom.lib'):
             raise ValueError('internal archive in native install: ' + name)
-        if name.startswith('include/') and name != 'include/axiom/native.h' and path.is_file():
+        if name.startswith('include/') and name not in public_headers and path.is_file():
             raise ValueError('private header in native install: ' + name)
         if path.is_symlink() and not path.resolve().is_relative_to(root):
             raise ValueError('external symlink in native install: ' + name)

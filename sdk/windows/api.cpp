@@ -286,6 +286,9 @@ int axiom_call(axiom_runtime id,
             return AXIOM_INVALID_ARGUMENT;
         if (!c.contacts.empty() && (cmd == "resize" || cmd == "lose"))
             return AXIOM_BUSY;
+        if (cmd == "control" && c.platform().annotationOverlay() && j.value("kind", std::string{}) == "clearCanvas" &&
+            (!c.contacts.empty() || c.platform().activeContacts()))
+            return AXIOM_BUSY;
         const bool format = cmd == "text" && j.value("action", std::string{}) == "intent" &&
                             j.contains("intent") &&
                             j["intent"].value("kind", 0) ==

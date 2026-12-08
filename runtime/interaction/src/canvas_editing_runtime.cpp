@@ -2714,9 +2714,28 @@ bool CanvasEditingRuntime::setSelectedOrder(bool front) noexcept {
 bool CanvasEditingRuntime::deleteSelectedObjects() noexcept {
   if(selection_.primary().isZero() || selectedObjectLocked()) return false;
   if(const auto section=removeSelectedSections())return section->failure==runtime::SectionFailure::kNone;
+  try {
+    return deleteObjectBatch({selection_.selected().begin(), selection_.selected().end()});
+  } catch (const std::bad_alloc&) { return false; }
+}
+
+bool CanvasEditingRuntime::clearCanvas() noexcept {
+  if (!competingCanonicalAdmission() || !keyedStrokeIds_.empty() ||
+      !brushSessions_.empty() || !eraserTraces_.empty()) return false;
+  try {
+    const auto roots = semanticObjects_.children(std::nullopt);
+    if (roots.empty()) return true;
+    std::vector<foundation::ObjectId> ids;
+    ids.reserve(roots.size());
+    for (const auto& root : roots) ids.push_back(root.id);
+    return deleteObjectBatch(std::move(ids));
+  } catch (const std::bad_alloc&) { return false; }
+}
+
+bool CanvasEditingRuntime::deleteObjectBatch(std::vector<foundation::ObjectId> ids) {
   const auto forwardId=allocateOperationId(),inverseId=allocateOperationId();
   semantic::Operation operation{forwardId,documentId_,1,1,
-      semantic::DeleteObjectsOp{{selection_.selected().begin(),selection_.selected().end()}}};
+      semantic::DeleteObjectsOp{std::move(ids)}};
   const auto plan=operationEngine_.prepare(operation,{semanticObjects_,appliedOperations_,resourceManifestPort_});
   if(plan.disposition!=semantic::PrepareDisposition::kPrepared || !plan.plan) return false;
   semantic::RestoreObjectsOp inverse;
@@ -4764,8 +4783,10 @@ bool CanvasEditingRuntime::bindSurface(std::uint32_t width, std::uint32_t height
       static_cast<float>(height), width, height, 1.0F, 1.0F});
 }
 
-bool CanvasEditingRuntime::bindSurface(const render::SurfaceMetrics& metrics) noexcept {
+bool CanvasEditingRuntime::bindSurface(const render::SurfaceMetrics& metrics,
+                                     bool transparentCanvas) noexcept {
   if (!commitSurfaceBinding(metrics, false)) return false;
+  transparentCanvas_ = transparentCanvas;
   ++resizeEvents_;
   return true;
 }
@@ -4992,7 +5013,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   if(!visible)return false;
   const auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
   if(!sources)return false;
-  const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground());
+  const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground(),transparentCanvas_);
   if(!composition)return false;
   G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   const auto generation=cameraGeneration();
@@ -5523,7 +5544,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   applyContainerPreview(references.value());
   applySectionTitleEditor(references.value());
   AXIOM_FRAME_TIMING_END(adaptTiming);
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground());
+  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_);
   if (!plan) { AXIOM_ANDROID_DIAG("present plan failed"); return {}; }
   return std::make_shared<const render::FramePlan>(std::move(plan.value()));
   };
@@ -6013,7 +6034,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     for(auto& entry:references.value().entries)
       for(const auto& [pointer,ids]:objectEraseCandidates_){(void)pointer;if(ids.contains(entry.record.objectId)){entry.presentationOpacity=.2F;break;}}
   }
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground());
+  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_);
   if (!plan) return false;
   const bool connectorCreation = creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow);

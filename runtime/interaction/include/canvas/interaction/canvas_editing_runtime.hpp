@@ -282,6 +282,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool patchSelectedProperty(std::uint32_t fieldId,
                                             semantic::PropertyValue value) noexcept;
   [[nodiscard]] bool deleteSelectedObjects() noexcept;
+  [[nodiscard]] bool clearCanvas() noexcept;
   [[nodiscard]] bool selectedObjectLocked() const noexcept;
   [[nodiscard]] std::optional<semantic::ObjectRecord> selectedObjectRecord() const;
   [[nodiscard]] bool setSelectedTransform(const semantic::Transform2D&) noexcept;
@@ -552,7 +553,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   }
 
   [[nodiscard]] bool bindSurface(std::uint32_t width, std::uint32_t height) noexcept;
-  [[nodiscard]] bool bindSurface(const render::SurfaceMetrics& metrics) noexcept;
+  [[nodiscard]] bool bindSurface(const render::SurfaceMetrics& metrics,
+                                 bool transparentCanvas = false) noexcept;
   [[nodiscard]] bool resizeSurface(std::uint32_t width, std::uint32_t height) noexcept;
   [[nodiscard]] bool resizeSurface(const render::SurfaceMetrics& metrics) noexcept;
   [[nodiscard]] bool stageSurfaceProvider(std::string profileId,
@@ -812,6 +814,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::pair<float,float> textContentPoint(float x,float y) const noexcept override { return viewportController_->viewToContent(x,y); }
   void observeApplied(const semantic::Operation&, const semantic::ApplyResult&) noexcept;
   void observeApplied(const semantic::Operation&, semantic::ApplyResult&&) noexcept;
+  [[nodiscard]] bool deleteObjectBatch(std::vector<foundation::ObjectId> ids);
   [[nodiscard]] bool applyLocalHistoryOperation(
       semantic::Operation forward, semantic::Operation inverse,
       std::span<const std::uint8_t> verifiedBytes = {}) noexcept;
@@ -1116,6 +1119,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   // exposing the old canonical surface for one compositor refresh.
   bool transientOverlayHandoffPending_ = false;
   bool platformPresentationDeferred_ = false;
+  bool transparentCanvas_ = false;
   bool canonicalPresentationRetryable_ = false;
   bool previewPresentationRetryable_ = false;
   bool closed_ = false;

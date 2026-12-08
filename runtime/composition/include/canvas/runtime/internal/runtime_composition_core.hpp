@@ -142,7 +142,8 @@ class RuntimeCompositionCore final {
   // Reference compatibility only: these overloads mean logical=physical,
   // DPR=1. Platform consumers pass the complete accepted measurements.
   [[nodiscard]] bool bindSurface(std::uint32_t width, std::uint32_t height) noexcept;
-  [[nodiscard]] bool bindSurface(const render::SurfaceMetrics& metrics) noexcept;
+  [[nodiscard]] bool bindSurface(const render::SurfaceMetrics& metrics,
+                                 bool transparentCanvas = false) noexcept;
   [[nodiscard]] bool resizeSurface(std::uint32_t width, std::uint32_t height) noexcept;
   [[nodiscard]] bool resizeSurface(const render::SurfaceMetrics& metrics) noexcept;
   [[nodiscard]] bool registerSurfaceProvider(

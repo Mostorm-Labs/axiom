@@ -21,6 +21,11 @@ adapter binary; `axiom.dll` implements the shared native C ABI. They are built
 from different targets and must not be renamed or substituted for each other.
 The same separation exists on Android between the JNI adapter and `libaxiom.so`.
 
+The Windows `AxiomNative` install includes the public Windows SDK header
+`axiom/api.h` and implements those entry points in the same `axiom.dll`.
+The [annotation executable bundled with the Windows app](windows/README.md#desktop-annotation-on-windows-11)
+uses those exports directly.
+
 All five packages use the same numeric SDK version and exact source revision.
 `manifest.json` records the package format, target, Runtime identity, file hashes
 and `qualification = NOT_QUALIFIED` until platform release evidence is complete.

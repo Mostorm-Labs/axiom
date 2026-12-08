@@ -23,6 +23,7 @@ class SessionPlatform {
     virtual bool shutdown() = 0;
     virtual void release() noexcept = 0;
     virtual std::uint64_t nowNs() const noexcept = 0;
+    virtual bool annotationOverlay() const noexcept { return false; }
     virtual std::size_t activeContacts() const noexcept {
         return 0;
     }

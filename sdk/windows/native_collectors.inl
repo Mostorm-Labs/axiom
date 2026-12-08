@@ -16,6 +16,8 @@ struct TextFact {
 };
 struct State final {
     HWND window = nullptr;
+    std::optional<float> annotationScale;
+    bool annotationResizePending = false;
     std::deque<TextFact> textFacts;
     std::optional<TextFact> pendingNativeTerminal;
     bool continuationPending = false, ownTerminalAccepted = false;

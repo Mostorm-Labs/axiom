@@ -49,6 +49,11 @@ static void verify_preview_follows_window_region(const char* token) {
 #endif
 
 int main(int argc,char** argv){
+#ifdef AXIOM_TEST_WINDOWS_BINDING
+ HMODULE runtime=GetModuleHandleW(L"axiom.dll");
+ assert(runtime && GetProcAddress(runtime,"axiom_create") && GetProcAddress(runtime,"axiom_window") &&
+        GetProcAddress(runtime,"axiom_close"));
+#endif
  assert(argc==2);assert(axiom_native_initialize(argv[1],strlen(argv[1]))==0);
  const char* invalid="{\"diagnostics\":{\"cacheProfile\":\"unknown\"}}";
  const char* open="{\"documentId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"builtinFonts\":false,\"diagnostics\":{\"cacheProfile\":\"unlimited\"}}";

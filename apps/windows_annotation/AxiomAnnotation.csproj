@@ -1,0 +1,42 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
+    <RootNamespace>AxiomAnnotation</RootNamespace>
+    <AssemblyName>AxiomAnnotation</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <OutputPath>..\..\out\windows-annotation\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>..\..\out\windows-annotation\obj\$(Configuration)\</IntermediateOutputPath>
+    <Optimize Condition="'$(Configuration)' == 'Release'">true</Optimize>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+  </ItemGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" />
+    <Page Include="Toolbar.xaml" />
+    <Compile Include="AnnotationSession.cs" />
+    <Compile Include="Desktop.cs" />
+    <Compile Include="Toolbar.xaml.cs" />
+  </ItemGroup>
+  <Target Name="StageAxiomSdk" AfterTargets="Build" Condition="'$(CopyAxiomSdk)' != 'false'">
+    <Error Condition="'$(AxiomSdkDir)' == ''" Text="Set AxiomSdkDir to the installed Axiom Windows SDK package root." />
+    <Error Condition="!Exists('$(AxiomSdkDir)\bin\axiom.dll') Or !Exists('$(AxiomSdkDir)\bin\share\axiom\icudtl.dat')" Text="AxiomSdkDir must contain bin\axiom.dll and bin\share\axiom\icudtl.dat from the same Windows SDK package." />
+    <Copy SourceFiles="$(AxiomSdkDir)\bin\axiom.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(AxiomSdkDir)\bin\share\axiom\icudtl.dat" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

@@ -178,12 +178,13 @@ bool RuntimeCompositionCore::bindSurface(std::uint32_t width, std::uint32_t heig
                                              static_cast<float>(height), width,
                                              height, 1.0F, 1.0F});
 }
-bool RuntimeCompositionCore::bindSurface(const render::SurfaceMetrics& metrics) noexcept {
+bool RuntimeCompositionCore::bindSurface(const render::SurfaceMetrics& metrics,
+                                         bool transparentCanvas) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || surfaceTransitionActive_ ||
       !canAdvanceSurfaceBinding()) return false;
   surfaceTransitionActive_ = true;
   const bool bound = state_ == RuntimeCompositionState::kBound &&
-      runtime_->bindSurface(metrics);
+      runtime_->bindSurface(metrics, transparentCanvas);
   surfaceTransitionActive_ = false;
   if (bound && state_ == RuntimeCompositionState::kBound) {
     state_ = RuntimeCompositionState::kReady;

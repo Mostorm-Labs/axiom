@@ -25,7 +25,8 @@ class WindowsRuntimeAdapter final : public runtime::PlatformDiagnostics {
   ~WindowsRuntimeAdapter() override;
   WindowsRuntimeAdapter(const WindowsRuntimeAdapter&) = delete;
   WindowsRuntimeAdapter& operator=(const WindowsRuntimeAdapter&) = delete;
-  [[nodiscard]] bool bind(std::uint32_t width, std::uint32_t height, float scale) noexcept;
+  [[nodiscard]] bool bind(std::uint32_t width, std::uint32_t height, float scale,
+                          bool transparentCanvas = false) noexcept;
   [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height, float scale) noexcept;
   [[nodiscard]] bool loseSurface() noexcept;
   [[nodiscard]] bool recoverSurface(std::uint32_t width, std::uint32_t height, float scale) noexcept;

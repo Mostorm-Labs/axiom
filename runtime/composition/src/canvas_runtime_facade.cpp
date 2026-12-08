@@ -128,6 +128,7 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
         break;
       case CanvasControlPayloadKind::kUndo: applied = runtime.undo(); break;
       case CanvasControlPayloadKind::kRedo: applied = runtime.redo(); break;
+      case CanvasControlPayloadKind::kClearCanvas: applied = runtime.clearCanvas(); break;
       case CanvasControlPayloadKind::kSelectCreationPreset:
         applied = runtime.setPanTool(false) &&
                   runtime.selectCreationPreset(static_cast<canvas::interaction::CreationPreset>(p.creationPreset));

@@ -52,6 +52,8 @@ class NativePackageTest(unittest.TestCase):
             self.assertIn('<TargetName>MostormAxiom</TargetName>', (package/'windows/AxiomReactNative.vcxproj').read_text())
             self.assertTrue((package/'native/windows/bin/axiom.dll').is_file())
             self.assertTrue((package/'native/windows/lib/axiom.lib').is_file())
+            self.assertTrue((package/'native/windows/include/axiom/api.h').is_file())
+            self.assertEqual(list((package/'native/windows').rglob('axiom.dll')), [package/'native/windows/bin/axiom.dll'])
             self.assertEqual(result['runtime'],'axiom')
             self.assertEqual(result['adapter'],'consumer-built')
             self.assertTrue((package/'README.md').is_file())
@@ -124,7 +126,7 @@ class NativePackageTest(unittest.TestCase):
                      'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt']
         names.append('bin/axiom.dll' if target == 'windows-x64' else 'lib/libaxiom.so')
         if target == 'windows-x64':
-            names.extend(['lib/axiom.lib', 'assets/icudtl.dat'])
+            names.extend(['lib/axiom.lib', 'assets/icudtl.dat', 'include/axiom/api.h'])
         for name in names:
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)

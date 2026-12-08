@@ -52,6 +52,21 @@ The default release contains DLL, public headers, import stub, assets, CMake
 consumer config and an actual out-of-tree application. Component archives and
 full dependency SDKs are not consumer payload.
 
+The Windows annotation host uses the optional `windowsAnnotationOverlay` startup
+boolean. A true value requires a same-thread top-level owner HWND. The SDK owns
+the hidden transparent popup and returns its borrowed HWND through `axiom_window`.
+The host controls placement and visibility while the existing Windows adapter
+collects input. The opened session reports `features.windowsAnnotationOverlay: 1`.
+`clearCanvas` is a control command for that session. It uses the ordinary control
+receipt and commits one undoable delete operation for the document objects. Empty
+clear succeeds without a History entry. An active contact blocks clear. ABI v1
+handle, buffer, thread and teardown rules apply.
+
+An annotation overlay keeps its creation-time DPI mapping between logical
+canvas coordinates and client pixels. The host updates the popup bounds on
+display changes. The SDK resizes its surface pair to the new physical extent
+and preserves the pixel position of committed annotations within that popup.
+
 Required proof includes the real pending-frame browser RED/GREEN, ZIP and npm
 external JS/TS consumers, strict native DLL build, import/export inspection,
 outside-checkout C++/LoadLibrary consumers, multiple Runtime/CRT/lifecycle and

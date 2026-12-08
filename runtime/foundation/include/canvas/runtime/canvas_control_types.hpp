@@ -101,6 +101,7 @@ enum class CanvasControlPayloadKind : std::uint8_t {
   kSelectionAcquisitionMode,
   kDocumentBackground,
   kInkBrushConfig,
+  kClearCanvas,
 };
 
 enum class CanvasFitTarget : std::uint8_t { kContent, kSelection, kObject, kWorldRect };

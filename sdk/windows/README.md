@@ -62,6 +62,32 @@ Double-click and native IME share the same Runtime text session as public comman
 Format controls complete composition and retain editing; ordinary commands finish
 editing. A BUSY result means pump real messages/frames and retry, not success.
 
+### Transparent annotation surfaces
+
+Pass `{"windowsAnnotationOverlay":true}` in `axiom_options.open_json` to open a
+transparent DirectComposition canvas. In this mode `parent_window` is a top-level
+owner HWND on the runtime thread. Its client bounds set the initial screen bounds.
+`axiom_window` returns a borrowed, initially hidden popup HWND. The host places and
+shows it, manages its z-order and pumps messages. The SDK destroys it on close.
+Transparent pixels still receive input. The document and SDK image-export
+background retain their own settings. Omit the option or pass `false` to attach
+an ordinary child window.
+
+For an overlay, the Windows DPI at open establishes the mapping from client
+pixels to logical canvas coordinates for the session. Changing the system DPI
+keeps ink at the same client pixel positions. Resize the borrowed window to the
+new physical client bounds when the display changes. An explicit `resize`
+request derives physical dimensions from `width`, `height`, and `dpr` and
+retains the session's coordinate mapping.
+
+Check `version.features.windowsAnnotationOverlay == 1` on the opened session.
+On that session `{"command":"control","kind":"clearCanvas"}` removes all
+document objects in a single undoable edit. An empty canvas succeeds without a
+history entry. Check the control receipt for the result. `AXIOM_BUSY` means an
+active contact must finish before retrying. The option and command use ABI v1.
+See [Axiom Windows screen annotation](../../apps/windows_annotation/README.md) for
+the C# WPF consumer and its external SDK test.
+
 Controls cover tools/two erasers, presets/ink, selection/appearance/order, camera,
 Undo/Redo, Group/Section, RichText/fonts, Image/replace/Crop, Connector/Sticky,
 multi-property projection/writes, snapshots, remote operation application and

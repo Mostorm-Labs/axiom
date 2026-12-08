@@ -580,7 +580,7 @@ class Session::Impl {
         using K = runtime::CanvasControlPayloadKind;
         if (command == "version") {
             const auto b = runtime::readRuntimeBuildInfo();
-            return {{"ok", true},
+            J result = {{"ok", true},
                     {"apiVersion", 1},
                     {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
@@ -590,6 +590,8 @@ class Session::Impl {
                     {"sourceRevision", b.sourceRevision},
                     {"dirty", b.dirty},
                     {"platform", b.platform}};
+            if (adapter->annotationOverlay()) result["features"]["windowsAnnotationOverlay"] = 1;
+            return result;
         }
         if (command == "open") {
             if (owner)
@@ -1607,6 +1609,8 @@ class Session::Impl {
                 p.kind = K::kUndo;
             else if (kind == "redo")
                 p.kind = K::kRedo;
+            else if (kind == "clearCanvas" && adapter->annotationOverlay())
+                p.kind = K::kClearCanvas;
             else if (kind == "pan") {
                 p.kind = K::kPanBy;
                 p.x = j.at("x");
