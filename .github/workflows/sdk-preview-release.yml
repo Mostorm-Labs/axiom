@@ -213,11 +213,9 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
-          Axiom SDK 1.4.0 adds Windows ink features and updates the Web and React Native demos.
+          Axiom SDK 1.4.1 fixes the iOS Simulator build for React Native. The simulator uses synchronous Metal presentation completion. Physical Apple devices use the drawable presentation callback.
 
-          - The Windows native SDK supports opt-in Windows Ink previews for the round pen. The Windows demo source includes a desktop annotation app.
-          - The repository adds a React Native Web demo built on the Web SDK. The Web, iPad, and React Native Windows toolbars share more controls and adapt to available space.
-          - Restored boards prepare overviews for zooming out, and iPad navigation stays responsive across erases. The Web SDK preloads only the registered fonts, reducing the resource bundle size.
+          This release publishes the complete React Native package set with the Windows Ink, desktop annotation, and demo updates introduced in 1.4.0.
 
           The GitHub assets contain matching Windows x64 and Web SDKs and demos. `SHA256SUMS` and `release.json` identify their shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
           EOF

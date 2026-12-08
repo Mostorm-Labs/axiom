@@ -1,6 +1,6 @@
 {
   "name": "@mostorm/axiom-react-native-windows",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Axiom React Native Windows adapter and axiom.dll runtime package",
   "private": false,
   "publishConfig": {
@@ -31,7 +31,7 @@
     "package.json"
   ],
   "dependencies": {
-    "@mostorm/axiom-react-native": "1.4.0"
+    "@mostorm/axiom-react-native": "1.4.1"
   },
   "peerDependencies": {
     "react": "19.2.0 || 19.2.3",

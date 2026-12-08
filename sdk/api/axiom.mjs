@@ -1,6 +1,6 @@
-export const SDK_SEMVER = '1.4.0';
+export const SDK_SEMVER = '1.4.1';
 export const SDK_BUILD_NUMBER = 0;
-export const SDK_VERSION = '1.4.0.0';
+export const SDK_VERSION = '1.4.1.0';
 export class AxiomError extends Error {
   constructor(code, message = code, details = {}) {
     super(message); this.name = 'AxiomError'; this.code = code; this.details = details;
