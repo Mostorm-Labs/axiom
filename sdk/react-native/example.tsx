@@ -8,20 +8,26 @@ import {
   Platform,
   PixelRatio,
   Pressable,
+  requireNativeComponent,
   SafeAreaView,
   ScrollView,
+  Settings,
   StatusBar,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TurboModuleRegistry,
+  UIManager,
   useWindowDimensions,
   View,
+  type ColorValue,
   type GestureResponderEvent,
   type LayoutChangeEvent,
   type LayoutRectangle,
   type StyleProp,
   type TurboModule,
+  type ViewProps,
   type ViewStyle,
 } from 'react-native';
 import {
@@ -137,6 +143,15 @@ import {demoIconMasks} from './src/demo-icon-masks';
 const isIOS = Platform.OS === 'ios';
 const isWindows = Platform.OS === 'windows';
 const isIPad = Platform.OS === 'ios' && Platform.isPad;
+const demoGlassViewName = 'AxiomDemoGlass';
+const NativeDemoGlass = isIPad && Number.parseInt(String(Platform.Version), 10) >= 26 &&
+    UIManager.hasViewManagerConfig(demoGlassViewName)
+  ? requireNativeComponent<ViewProps & {
+    darkAppearance: boolean;
+    glassTintColor?: ColorValue;
+    glassCornerRadius?: number;
+  }>(demoGlassViewName) : null;
+const glassPreferenceKey = 'axiom.demo.liquidGlass';
 const windowsUiScale = isWindows ? 1.2 : 1;
 // RNW lays out in device-independent units and applies the monitor DPI itself.
 const ui = (size: number) => Math.round(size * windowsUiScale);
@@ -189,15 +204,29 @@ const alignmentIcons = {1:'left', 2:'center', 3:'right'} as const;
 const alignments = [...DEMO_TEXT_ALIGNMENTS].sort((a,b) => a.id - b.id);
 const fontSizes = [...DEMO_QUICK_PARAMETERS.fontSize].reverse();
 
-type DemoThemeState = {mode: DemoAppearance; toggle: () => void};
+type DemoThemeState = {
+  mode: DemoAppearance;
+  toggle: () => void;
+  glassEnabled: boolean;
+  setGlassEnabled: (enabled: boolean) => void;
+};
 const DemoTheme = React.createContext<DemoThemeState | null>(null);
 const LandscapeChrome = React.createContext(false);
+const GlassChrome = React.createContext(false);
 const ChromeOptions = React.createContext(false);
 
 function useDemoTheme(): DemoThemeState {
   const inherited = React.useContext(DemoTheme);
   const [mode,setMode] = useState<DemoAppearance>('light');
-  const local = React.useMemo(() => ({mode,toggle: () => setMode(current => current === 'light' ? 'dark' : 'light')}),[mode]);
+  const [glassEnabled,setGlass] = useState(() =>
+    !!NativeDemoGlass && Number(Settings.get(glassPreferenceKey) ?? 1) !== 0);
+  const local = React.useMemo(() => ({
+    mode, toggle: () => setMode(current => current === 'light' ? 'dark' : 'light'), glassEnabled,
+    setGlassEnabled: (enabled: boolean) => {
+      Settings.set({[glassPreferenceKey]: Number(enabled)});
+      setGlass(enabled);
+    },
+  }),[mode,glassEnabled]);
   return inherited ?? local;
 }
 
@@ -416,6 +445,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
 }) {
   const styles = useDemoStyles();
   const landscape = React.useContext(LandscapeChrome);
+  const glass = React.useContext(GlassChrome);
   const colors = useDemoColors();
   const options = React.useContext(ChromeOptions);
   const [hovered, setHovered] = useState(false);
@@ -428,6 +458,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   const hasIcon = Boolean(icon || visual || swatch);
   const tabletChromeButton = isIPad && landscape && (variant === 'tool' || variant === 'header' || variant === 'footer');
   const tabletFooterButton = tabletChromeButton && variant === 'footer';
+  const glassFeedback = glass && hasIcon && !disabled && !highlighted && (active || expanded);
   const feedback = (pressed: boolean) => [
     !disabled && (hovered || pressed) && styles.buttonHover,
     expanded && styles.buttonExpanded,
@@ -460,13 +491,18 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         swatch && styles.quickColorButton,
         option && styles.optionButton,
         option && hasIcon && !withLabel && styles.optionIconButton,
-        tabletChromeButton ? styles.tabletChromeButton : feedback(pressed),
+        tabletChromeButton ? styles.tabletChromeButton : glassFeedback ? styles.glassButton : feedback(pressed),
         tabletFooterButton && styles.tabletFooterButton,
         truncate && styles.truncateButton,
         disabled && styles.disabled,
       ]}>
       {({pressed}) => <>
-        {tabletChromeButton && <View pointerEvents="none" style={[styles.tabletChromeHighlight,
+        {glassFeedback ? <View pointerEvents="none" style={[styles.tabletChromeHighlight,
+          tabletFooterButton && styles.tabletFooterHighlight,
+          option && styles.glassOptionHighlight,
+          (debug || withLabel || submenu) && styles.tabletChromeLabelHighlight, styles.glassButton, focused && styles.buttonFocus]}>
+          <DemoGlassBackdrop selected={active} cornerRadius={option ? 6 : undefined} />
+        </View> : tabletChromeButton && <View pointerEvents="none" style={[styles.tabletChromeHighlight,
           tabletFooterButton && styles.tabletFooterHighlight,
           (!icon || debug || withLabel) && styles.tabletChromeLabelHighlight, feedback(pressed)]} />}
         {visual ?? (icon ? <ChromeIcon icon={icon} color={iconColor} accent={accent} tilted={tilted}
@@ -493,15 +529,25 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   );
 }
 
+function DemoGlassBackdrop({selected, cornerRadius}: {selected?: boolean; cornerRadius?: number}) {
+  const darkAppearance = React.useContext(DemoTheme)?.mode === 'dark';
+  const tintColor = darkAppearance ? (selected ? '#514970A6' : '#18191DAD') : selected ? '#9BB9F580' : undefined;
+  return NativeDemoGlass && <NativeDemoGlass pointerEvents="none" style={StyleSheet.absoluteFill}
+    darkAppearance={darkAppearance} glassTintColor={tintColor} glassCornerRadius={cornerRadius} />;
+}
+
 function DemoChromeBar({testID, style, alignBottom, children}: {
   testID: string; style: StyleProp<ViewStyle>; alignBottom?: boolean; children: ReactNode;
 }) {
   const styles = useDemoStyles();
   const landscape = React.useContext(LandscapeChrome);
+  const glass = React.useContext(GlassChrome);
   const tablet = isIPad && landscape;
   return <View testID={testID} style={[tablet ? styles.tabletChromeBar : styles.panel, style]}>
     {tablet && <View pointerEvents="none" testID={`${testID}-shell`}
-      style={[styles.panel, styles.tabletChromeShell, alignBottom && styles.tabletFooterShell]} />}
+      style={[styles.panel, styles.tabletChromeShell, alignBottom && styles.tabletFooterShell, glass && styles.glassSurface]}>
+      {glass && <DemoGlassBackdrop />}
+    </View>}
     {children}
   </View>;
 }
@@ -1025,6 +1071,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const styles = useDemoStyles();
   const colors = useDemoColors();
   const landscape = React.useContext(LandscapeChrome);
+  const glass = React.useContext(GlassChrome);
   const [size, setSize] = useState<[number, number]>();
   const [triggers, setTriggers] = useState<Partial<Record<SelectionMenu, number>>>({});
   const kind = resolveDemoSelectionToolbar(selection);
@@ -1105,11 +1152,12 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
     <View pointerEvents={visible ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, styles.shapeOverlay,
       (activeMenu || sidebarOverlap) && styles.shapeOverlayExpanded]}>
       <View testID="shape-toolbar" accessibilityElementsHidden={!visible} onAccessibilityEscape={onDismiss}
-        style={[styles.shapeToolbar, {maxWidth: Math.max(0, width - 16)},
+        style={[styles.shapeToolbar, glass && styles.glassSurface, {maxWidth: Math.max(0, width - 16)},
           isWindows ? [styles.windowsContextDock, {bottom: bottomInset}]
             : position ? compact ? [styles.compactContextDock,{top:topInset}] : {top:position.y,left}
               : {opacity:0,top:0,left:0}]}
         onLayout={({nativeEvent: {layout}}) => setSize([layout.width, layout.height])}>
+        {glass && visible && <DemoGlassBackdrop />}
         {isWindows || compact ? <ScrollView horizontal showsHorizontalScrollIndicator={!landscape}
           contentContainerStyle={styles.dockContent}>{controls}</ScrollView> : controls}
       </View>
@@ -1514,6 +1562,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [windowHeight, setWindowHeight] = useState(0);
   const tabletLandscape = isIPad && viewport.width > viewport.height && viewport.width >= 820;
   const landscape = isWindows || tabletLandscape;
+  const glassChrome = tabletLandscape && surfaceEnabled && chromeTheme.glassEnabled;
   const styles = (landscape ? landscapeStyles : demoStyles)[chromeTheme.mode];
   const chromeColors = (landscape ? DEMO_LANDSCAPE_THEME : DEMO_CHROME_THEME)[chromeTheme.mode];
   const shareImage = files.shareImage;
@@ -2480,6 +2529,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {landscape && diagnosticsAvailable ? <DemoButton label="诊断" debug disabled={!ready} onPress={() => openDebug('diagnostics')} />
             : onOpenDiagnostics && (!landscape || !hasInlineDiagnostics) &&
               <DemoButton label="诊断" debug={landscape} disabled={!ready} onPress={() => choose(onOpenDiagnostics)} />}
+          {tabletLandscape && NativeDemoGlass && <View style={styles.glassSetting}>
+            <Text style={styles.text}>毛玻璃工具栏</Text>
+            <Switch accessibilityLabel="毛玻璃工具栏" value={chromeTheme.glassEnabled} onValueChange={chromeTheme.setGlassEnabled} />
+          </View>}
           <DemoButton label={viewMounted ? board.detach : '重新挂载'} onPress={() => choose(() => setViewMounted(current => !current))} />
         </View>
       )}
@@ -2851,9 +2904,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </View>}
       {showBrushDock && (
         <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: brushBottom}]}>
-          <View style={[styles.panel, styles.brushDock, {
+          <View style={[styles.panel, styles.brushDock, glassChrome && styles.glassSurface, {
             maxWidth:landscape ? ui(footer.trayWidth) : compact ? '100%' : '44%',
           }]} testID="demo-brush-tools">
+            {glassChrome && <DemoGlassBackdrop />}
             <ScrollView horizontal showsHorizontalScrollIndicator={!landscape} keyboardShouldPersistTaps="handled"
               style={styles.brushChoices} contentContainerStyle={styles.brushDockContent}>
               {brushes.map(preset => {
@@ -2997,11 +3051,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               sessionToken={controller.sessionToken} />}
           </View>
           {isIPad ? (
-            <SafeAreaView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-              <View pointerEvents="box-none" style={styles.workspace} onLayout={measureViewport}>
-                {chrome}
-              </View>
-            </SafeAreaView>
+            <GlassChrome.Provider value={glassChrome}>
+              <SafeAreaView pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+                <View pointerEvents="box-none" style={styles.workspace} onLayout={measureViewport}>
+                  {chrome}
+                </View>
+              </SafeAreaView>
+            </GlassChrome.Provider>
           ) : chrome}
         </LandscapeChrome.Provider>
       </DemoTheme.Provider>
@@ -3030,6 +3086,8 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
       borderRadius: 12, backgroundColor: colors.surface, overflow: 'hidden',
       boxShadow: landscape ? `0px 3px 12px ${colors.shade}` : `0px 5px 24px ${colors.shade}`,
     },
+    glassSurface: {borderColor:'transparent',backgroundColor:'transparent',boxShadow:'none',overflow:'visible'},
+    glassSetting: {minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8,paddingHorizontal:8},
     dockFrame: {position: 'absolute', left: 8, right: 8, alignItems: 'center'},
     chromeFrame: {zIndex: 6},
     chromeDock: {height: landscape ? landscapeDockHeight : navigationHeight, marginHorizontal: 0,
@@ -3059,6 +3117,8 @@ function createDemoStyles(colors: DemoChromeColors, landscape = false) {
     toolButton: {width: landscape ? landscapeCell : ui(44), height: landscape ? landscapeCell : ui(44),
       borderRadius: landscape ? 999 : ui(9)},
     tabletChromeButton: {borderWidth: 0},
+    glassButton: {backgroundColor:'transparent',borderColor:'transparent'},
+    glassOptionHighlight: {borderRadius:6},
     tabletChromeHighlight: {position: 'absolute', height: tabletChromeHighlightHeight,
       top: (landscapeCell - tabletChromeHighlightHeight) / 2,
       left: (landscapeCell - tabletChromeHighlightHeight) / 2, right: (landscapeCell - tabletChromeHighlightHeight) / 2,
