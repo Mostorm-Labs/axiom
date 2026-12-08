@@ -200,8 +200,6 @@ namespace AxiomAnnotation
         private static extern uint GetDpiForWindow(IntPtr window);
         [DllImport("user32.dll")]
         internal static extern bool DestroyWindow(IntPtr window);
-        [DllImport("user32.dll")]
-        internal static extern bool EnableWindow(IntPtr window, bool enabled);
         [DllImport("dwmapi.dll")]
         private static extern int DwmFlush();
         [DllImport("user32.dll", SetLastError = true)]

@@ -19,7 +19,7 @@ struct State final {
     HWND window = nullptr;
     std::optional<float> annotationScale;
     bool annotationResizePending = false;
-    bool blueInkPreview = false;
+    AnnotationInkPreview inkPreview = AnnotationInkPreview::kBrushUntilPresented;
     bool inkChanging = false, inkFault = false;
     canvas::input::InputSourceId inkSource = 0;
     std::uint64_t inkSequence = 0, inkTimestamp = 0;

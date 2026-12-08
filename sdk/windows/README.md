@@ -79,6 +79,9 @@ keeps ink at the same client pixel positions. Resize the borrowed window to the
 new physical client bounds when the display changes. An explicit `resize`
 request derives physical dimensions from `width`, `height`, and `dpr` and
 retains the session's coordinate mapping.
+The overlay uses a fixed camera and forwards touch to the active annotation
+tool. Wheel input leaves the view fixed. The `pan`, `zoom` and `fit` controls
+and the pan tool return `UNSUPPORTED` in this mode.
 
 Check `version.features.windowsAnnotationOverlay == 1` on the opened session.
 On that session `{"command":"control","kind":"clearCanvas"}` removes all
@@ -96,11 +99,17 @@ initializes and `0` when the session uses the Axiom fallback. Laser, eraser and
 other tools use Axiom input. InkPresenter reserves touch for drawing while it
 owns the brush preview.
 
-The native host copies a completed stroke to the SDK owner thread on release.
-The Runtime applies it through the ordinary brush and History path, and the
-native visual retires when the committed generation is presented. While an
-InkPresenter stroke is active, editing controls and controlled close can return
-`AXIOM_BUSY`. ABI v1 handle, buffer, HWND and thread rules still apply.
+The native host draws with the selected brush color and opacity and copies a
+completed stroke to the SDK owner thread on release. The Runtime applies it
+through the ordinary brush and History path, and the native stroke stays visible
+until the committed generation is presented. While an InkPresenter stroke is
+active, editing controls and controlled close can return `AXIOM_BUSY`. ABI v1
+handle, buffer, HWND and thread rules still apply.
+
+Set `"windowsAnnotationInkPresenterClearOnRelease":true` to display the
+selected brush color and opacity through release. The InkDesktopHost clears
+the live visual on release and delivers the collected points for the Axiom
+commit. This Boolean requires `windowsAnnotationInkPresenter:true` when enabled.
 
 For latency observation, add `"windowsAnnotationInkPresenterBluePreview":true`.
 This Boolean requires `windowsAnnotationInkPresenter:true` when enabled.

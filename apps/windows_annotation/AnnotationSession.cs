@@ -26,7 +26,6 @@ namespace AxiomAnnotation
             {
                 windowsAnnotationOverlay = true,
                 windowsAnnotationInkPresenter = true,
-                windowsAnnotationInkPresenterBluePreview = true,
                 builtinFonts = false
             }) + "\0");
             var pinned = GCHandle.Alloc(open, GCHandleType.Pinned);

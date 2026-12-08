@@ -2,18 +2,22 @@
 
 The x64 app uses C# and WPF (.NET Framework 4.8.1) for a floating toolbar and the public Axiom Windows SDK for the live, transparent input canvas. It opens on the monitor under the cursor. The desktop stays visible, and the canvas receives pen, touch and mouse input while annotation is active. The close button or Esc ends annotation. The session is temporary.
 
-The toolbar contains color, fountain pen, marker, laser, round pen, object eraser, undo, redo, clear, export and exit, in that order. New sessions start with a red fountain pen. The laser fades and creates no undo entry. Clear removes all ink in one undoable action. Export saves a PNG of the active monitor with ink and hides the toolbar for the capture. Windows resolves the destination through the current user's Pictures folder, including folder redirection.
+The toolbar offers six colors, a marker and a round pen. The laser pointer and object eraser sit beside the writing tools, followed by undo, redo, clear, export and exit. New sessions start with a red round pen. The marker draws a translucent 13.2-DIP line with flat ends. The round pen draws a solid 6.6-DIP line with rounded ends. The laser fades and creates no undo entry. Clear removes all ink in one undoable action. Export saves a PNG of the active monitor with ink and hides the toolbar for the capture. Windows resolves the destination through the current user's Pictures folder, including folder redirection.
 
 The toolbar follows the selected monitor's Windows scale and fits its current work area. The canvas tracks the monitor's physical bounds. If that monitor is disconnected, the app moves to the nearest remaining monitor. Committed strokes keep their pixel positions relative to the canvas origin. A smaller display clips strokes outside its bounds. PNG export reads the current physical bounds before capturing.
 
+The annotation view stays fixed to the screen. Touch contacts use the active annotation tool. Wheel input leaves the view unchanged.
+
 ## Windows Ink preview
 
-The desktop app enables `windowsAnnotationInkPresenter` and its
-`windowsAnnotationInkPresenterBluePreview` diagnostic option. Windows Ink
-collects and draws the live fountain pen, marker and round pen on its own thread
-in bright blue at 65% opacity. On release, Windows Ink clears the blue preview
-and queues the collected points for Axiom. Axiom renders the selected brush and
-records the stroke in History. The next stroke can begin during that handoff.
+The desktop app enables `windowsAnnotationInkPresenter`. Windows Ink collects
+and draws the live marker and round pen on its own thread using the Axiom
+brush color and opacity. Its marker uses a square tip and its round pen uses a
+circular tip. The square tip can cover a wider band on diagonals than the
+committed marker. On release, Windows Ink queues the collected points for
+Axiom and keeps the stroke visible until Axiom presents the committed stroke.
+Axiom records the stroke in History. The next stroke can begin during that
+handoff.
 
 Axiom handles the laser and eraser and provides the fallback if InkPresenter
 is unavailable. Windows Ink reserves touch for drawing while a supported pen is
@@ -45,6 +49,7 @@ The app uses the Windows SDK C ABI through P/Invoke. Keep `axiom.dll` and `icudt
 ## Verify the Windows SDK integration
 
 From an x64 Visual Studio developer shell in an interactive desktop session, run the external consumer test against the installed SDK. It briefly shows a small test window to check composition and input hit testing.
+The test also verifies that two-finger drags, pinches, and wheel input keep the annotation camera fixed.
 
 ```powershell
 cmake -S apps/windows_annotation/tests -B out/annotation-sdk-test -G Ninja -DCMAKE_BUILD_TYPE=Release -DAxiomSDK_DIR="$PWD/out/annotation-windows-sdk/lib/cmake/AxiomSDK"
@@ -52,10 +57,12 @@ cmake --build out/annotation-sdk-test
 ctest --test-dir out/annotation-sdk-test --output-on-failure
 ```
 
-The WPF regression test checks Windows hit testing after the canvas is raised.
-It injects system mouse input and checks that the fountain, marker and round pens
-commit after tool selection. Run it against the built annotation app in an
-interactive desktop session.
+The WPF regression test checks the exit outline, the six color choices and
+Windows hit testing after the canvas is raised. It injects system pen input
+and measures the marker's flat ends, both pen widths and the displayed colors
+in their live and committed layers. It samples the desktop through pen release
+with the Axiom owner thread paused and through presentation after it resumes.
+Run it against the built annotation app in an interactive desktop session.
 
 ```powershell
 msbuild apps/windows_annotation/tests/ToolbarHitTest.csproj /p:AnnotationAppDir="$PWD/out/windows-annotation/Release"
@@ -63,7 +70,7 @@ msbuild apps/windows_annotation/tests/ToolbarHitTest.csproj /p:AnnotationAppDir=
 ```
 
 The InkPresenter SDK tests suspend the Axiom owner thread while injecting pen
-and touch input. They check that consecutive strokes appear, the blue preview
-clears on release during the suspension, and the selected brush color appears
-after the Axiom commit. The tests also check commit order, undo and clear.
+and touch input. They check that consecutive strokes appear, the default preview
+stays visible during the suspension, and the release-only test modes clear on
+release. The tests also check commit order, undo and clear.
 Use Windows 11 pen hardware to measure physical pen-to-display latency.

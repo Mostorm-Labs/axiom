@@ -68,15 +68,17 @@ AnnotationInkSettings inkSettings(const State& s) {
     if (!controls.targetAvailable || !controls.writable || controls.tool != runtime::CanvasToolKind::kInk ||
         !controls.brushConfig) return settings;
     const auto& brush = *controls.brushConfig;
-    settings.marker = brush.family == foundation::InkFamily::kMarker;
-    const auto opacity = brush.color[3] * brush.opacity;
-    settings.enabled = opacity > 0 && (settings.marker || brush.family == foundation::InkFamily::kRound);
-    settings.translucent = opacity < 1;
+    const bool marker = brush.family == foundation::InkFamily::kMarker;
+    settings.rectangularTip = marker;
+    settings.opacity = static_cast<float>(brush.color[3] * brush.opacity);
+    settings.enabled = settings.opacity > 0 && (marker || brush.family == foundation::InkFamily::kRound);
     const auto width = brush.size * controls.cameraScale * surface->width / surface->logicalWidth;
     settings.tipWidth = static_cast<float>(std::clamp(width, 0.5, 1024.0));
-    settings.tipHeight = settings.marker ? (std::max)(0.5F, settings.tipWidth * static_cast<float>(brush.markerFlatness))
-                                         : settings.tipWidth;
-    settings.angle = settings.marker ? static_cast<float>(brush.markerAngle) : 0;
+    settings.tipHeight = marker ? (std::max)(0.5F, settings.tipWidth * static_cast<float>(brush.markerFlatness))
+                                : settings.tipWidth;
+    // A square marker tip stays axis-aligned so straight horizontal and
+    // vertical strokes keep their composed width and flat ends.
+    settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
     settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
     const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
     settings.r = channel(brush.color[0]);
@@ -143,7 +145,8 @@ void collectAnnotationInk(State& s) {
     if (!s.inkPresenter) return;
     for (const auto& stroke : s.inkPresenter->takeCompleted()) {
         if (const auto handoff = submitCollectedInk(s, stroke)) {
-            if (!s.blueInkPreview || handoff->pendingSerial) s.inkHandoffs.push_back(*handoff);
+            if (s.inkPreview == AnnotationInkPreview::kBrushUntilPresented || handoff->pendingSerial)
+                s.inkHandoffs.push_back(*handoff);
         } else {
             s.inkPresenter->retire({stroke.id});
             s.inkFault = true;
@@ -297,6 +300,12 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (sendNativePointer(*s, m, GET_POINTERID_WPARAM(a)))
                 return 0;
             break;
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+        case WM_POINTERWHEEL:
+        case WM_POINTERHWHEEL:
+            if (s->annotationScale) return 0;
+            break;
         case WM_POINTERCAPTURECHANGED:
             cancelNativePointer(*s, GET_POINTERID_WPARAM(a), "capture-lost");
             return 0;
@@ -438,15 +447,22 @@ class Platform final : public NativePlatform {
             if (annotationInkPresenter_ && (!annotationOverlay() || annotationNativeInk_))
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         }
+        const auto clearOnRelease = settings.find("windowsAnnotationInkPresenterClearOnRelease");
+        if (clearOnRelease != settings.end()) {
+            if (!clearOnRelease->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            if (clearOnRelease->get<bool>()) state_.inkPreview = AnnotationInkPreview::kBrushUntilRelease;
+        }
         if (const auto blue = settings.find("windowsAnnotationInkPresenterBluePreview"); blue != settings.end()) {
             if (!blue->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
-            state_.blueInkPreview = blue->get<bool>();
-            if (state_.blueInkPreview && !annotationInkPresenter_)
-                return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            if (blue->get<bool>()) state_.inkPreview = AnnotationInkPreview::kBlueUntilRelease;
         }
+        if (state_.inkPreview != AnnotationInkPreview::kBrushUntilPresented && !annotationInkPresenter_)
+            return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         POINT origin{};
         if (annotationOverlay() && (GetAncestor(parent_, GA_ROOT) != parent_ || !ClientToScreen(parent_, &origin)))
             return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+        if (annotationOverlay() && !runtime::RuntimePlatformAccess::configureMultiInk(owner))
+            return {{"ok", false}, {"code", "OPEN_REJECTED"}};
         std::unique_lock lock(classMutex);
         WNDCLASSW cls{};
         cls.style = CS_DBLCLKS;
@@ -489,7 +505,7 @@ class Platform final : public NativePlatform {
         if (annotationInkPresenter_) {
             state_.inkSource = state_.nextSource++;
             if (state_.host->registerSource(state_.inkSource))
-                state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.blueInkPreview);
+                state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview);
         }
         SetTimer(w, 1, 16, nullptr);
         return {{"ok", true}};

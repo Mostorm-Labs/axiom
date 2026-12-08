@@ -117,6 +117,10 @@ bool RuntimeCompositionCore::configureDiagnosticCache(const render::RenderCacheO
   return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kBound &&
          runtime_->configureInitialRenderCache(options);
 }
+bool RuntimeCompositionCore::configureMultiContactPolicy(interaction::MultiContactPolicy policy) noexcept {
+  return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kBound &&
+         runtime_->setMultiContactPolicy(policy);
+}
 const render::RenderCacheOptions& RuntimeCompositionCore::renderCacheOptions() const noexcept {
   return runtime_->renderCacheOptions();
 }

@@ -24,18 +24,20 @@ struct AnnotationInkStroke {
 
 struct AnnotationInkSettings {
     std::uint32_t width = 0, height = 0;
-    float tipWidth = 1, tipHeight = 1, angle = 0;
+    float tipWidth = 1, tipHeight = 1, angle = 0, opacity = 1;
     std::uint8_t r = 0, g = 0, b = 0;
-    bool enabled = false, marker = false, translucent = false, pressure = false;
+    bool enabled = false, rectangularTip = false, pressure = false;
     bool operator==(const AnnotationInkSettings&) const = default;
 };
+
+enum class AnnotationInkPreview { kBrushUntilPresented, kBrushUntilRelease, kBlueUntilRelease };
 
 // The HWND owner calls this adapter. Windows owns live input and composition
 // on its InkDesktopHost. Only completed strokes cross into the HWND mailbox.
 class AnnotationInkPresenter {
 public:
     static std::unique_ptr<AnnotationInkPresenter> create(HWND, const AnnotationInkSettings&,
-                                                         bool bluePreview) noexcept;
+                                                         AnnotationInkPreview) noexcept;
     ~AnnotationInkPresenter();
 
     bool enabled() const noexcept;
@@ -46,7 +48,7 @@ public:
     void retire(std::vector<std::uint32_t> ids) noexcept;
 
 private:
-    AnnotationInkPresenter(HWND, bool bluePreview);
+    AnnotationInkPresenter(HWND, AnnotationInkPreview);
     class Impl;
     std::unique_ptr<Impl> impl_;
 };

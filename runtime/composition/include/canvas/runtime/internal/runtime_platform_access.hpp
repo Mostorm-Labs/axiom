@@ -20,6 +20,8 @@ struct DiagnosticCacheLimits final {
 class RuntimePlatformAccess final {
  public:
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
+  // Configure an ink-only contact policy before binding the platform surface.
+  [[nodiscard]] static bool configureMultiInk(RuntimeComposition&) noexcept;
   // A complete stroke whose platform presentation is already owned by the host.
   [[nodiscard]] static bool submitCompletedInk(RuntimeComposition&,
                                                const input::PlatformPointerBatch&) noexcept;

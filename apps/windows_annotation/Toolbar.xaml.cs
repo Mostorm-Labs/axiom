@@ -7,12 +7,14 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Forms = System.Windows.Forms;
 
 namespace AxiomAnnotation
 {
     public partial class Toolbar : Window
     {
+        // The old toolbar's 8-DIP chisel drew about 6.6 DIP across a straight stroke.
+        private const double MarkerWidth = 13.2;
+        private const double RoundPenWidth = 6.6;
         private readonly DispatcherTimer stateTimer = new DispatcherTimer(DispatcherPriority.Background)
             { Interval = TimeSpan.FromMilliseconds(125) };
         private readonly DispatcherTimer feedbackTimer = new DispatcherTimer
@@ -20,13 +22,13 @@ namespace AxiomAnnotation
         private readonly ToolTip feedback = new ToolTip { Placement = PlacementMode.Top, StaysOpen = true };
         private readonly SolidColorBrush activeFill = new SolidColorBrush(Color.FromRgb(39, 85, 150));
         private readonly SolidColorBrush activeBorder = new SolidColorBrush(Color.FromRgb(106, 164, 253));
-        private Color ink = Colors.Red;
         private AnnotationSession session;
         private IntPtr owner;
         private HwndSource source;
         private Desktop.MonitorLayout monitor;
         private DispatcherOperation displayRefresh;
         private Button activeButton;
+        private Button activeColorButton;
         private bool waitingToClose;
 
         public Toolbar()
@@ -35,12 +37,7 @@ namespace AxiomAnnotation
             Loaded += Start;
             SizeChanged += (sender, args) => QueueDisplayRefresh();
             DpiChanged += (sender, args) => QueueDisplayRefresh();
-            PreviewKeyDown += (sender, args) =>
-            {
-                if (args.Key != Key.Escape) return;
-                args.Handled = true;
-                Close();
-            };
+            PreviewKeyDown += HandleEscape;
             stateTimer.Tick += UpdateState;
             feedbackTimer.Tick += (sender, args) =>
             {
@@ -57,8 +54,9 @@ namespace AxiomAnnotation
                 monitor = Desktop.MonitorAtCursor();
                 owner = Desktop.CreateOwner(monitor.Bounds);
                 session = new AnnotationSession(owner);
-                SetBrush(FountainPen);
-                SetInk(ink);
+                SetBrush(RoundPen);
+                SetInk((SolidColorBrush)RedColor.Content);
+                MarkActive(ref activeColorButton, RedColor);
                 ReadHistory();
 
                 source = (HwndSource)PresentationSource.FromVisual(this);
@@ -107,11 +105,18 @@ namespace AxiomAnnotation
         private void PlaceToolbar()
         {
             var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-            var scale = Desktop.ToolbarScale(monitor.WorkArea.Width, dpi, Palette.Width,
+            ToolButtons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var paletteWidth = ToolButtons.DesiredSize.Width + Palette.Padding.Left + Palette.Padding.Right +
+                               Palette.BorderThickness.Left + Palette.BorderThickness.Right;
+            var scale = Desktop.ToolbarScale(monitor.WorkArea.Width, dpi, paletteWidth,
                 Palette.Margin.Left + Palette.Margin.Right);
             var existing = Palette.LayoutTransform as ScaleTransform;
-            if (existing == null || Math.Abs(existing.ScaleX - scale) > 0.001)
-                Palette.LayoutTransform = new ScaleTransform(scale, scale);
+            if (Math.Abs((existing?.ScaleX ?? 1) - scale) > 0.001)
+            {
+                var transform = new ScaleTransform(scale, scale);
+                Palette.LayoutTransform = transform;
+                ColorPickerChrome.LayoutTransform = transform;
+            }
             Desktop.PositionToolbar(source.Handle, monitor.WorkArea);
         }
 
@@ -126,32 +131,38 @@ namespace AxiomAnnotation
         }
 
         private void ChooseColor(object sender, RoutedEventArgs args)
+            => Run((Button)sender, () => ColorPicker.IsOpen = true);
+
+        private void FocusColorChoice(object sender, EventArgs args) => activeColorButton?.Focus();
+
+        private void HandleEscape(object sender, KeyEventArgs args)
         {
-            Run((Button)sender, () =>
+            if (args.Key != Key.Escape) return;
+            args.Handled = true;
+            if (ColorPicker.IsOpen)
             {
-                using (var dialog = new Forms.ColorDialog
-                {
-                    Color = System.Drawing.Color.FromArgb(ink.R, ink.G, ink.B),
-                    AnyColor = true,
-                    SolidColorOnly = true,
-                })
-                {
-                    Desktop.EnableWindow(session.Canvas, false);
-                    try
-                    {
-                        if (dialog.ShowDialog(new DialogOwner(source.Handle)) == Forms.DialogResult.OK)
-                            SetInk(Color.FromRgb(dialog.Color.R, dialog.Color.G, dialog.Color.B));
-                    }
-                    finally { Desktop.EnableWindow(session.Canvas, true); }
-                }
+                ColorPicker.IsOpen = false;
+                ColorButton.Focus();
+            }
+            else Close();
+        }
+
+        private void SelectColor(object sender, RoutedEventArgs args)
+        {
+            var button = (Button)sender;
+            ColorPicker.IsOpen = false;
+            Run(ColorButton, () =>
+            {
+                SetInk((SolidColorBrush)button.Content);
+                MarkActive(ref activeColorButton, button);
             });
         }
 
-        private void SetInk(Color color)
+        private void SetInk(SolidColorBrush brush)
         {
+            var color = brush.Color;
             session.Control(new { command = "control", kind = "ink", color = new[] { color.R / 255.0, color.G / 255.0, color.B / 255.0, 1.0 } });
-            ink = color;
-            ColorSwatch.Fill = new SolidColorBrush(color);
+            ColorSwatch.Fill = brush;
         }
 
         private void SelectBrush(object sender, RoutedEventArgs args)
@@ -163,7 +174,24 @@ namespace AxiomAnnotation
         private void SetBrush(Button button)
         {
             session.SelectBrush((string)button.Tag);
-            MarkActive(button);
+            var marker = button == MarkerPen;
+            if (marker || button == RoundPen)
+            {
+                // The marker's preset provides translucent paint and flat ends.
+                // A circular support gives each brush a constant committed width.
+                session.Control(new
+                {
+                    command = "control", kind = "inkBrush",
+                    value = new
+                    {
+                        family = marker ? 2 : 1,
+                        size = marker ? MarkerWidth : RoundPenWidth,
+                        opacity = marker ? 0.45 : 1,
+                        markerFlatness = 1
+                    }
+                });
+            }
+            MarkActive(ref activeButton, button);
         }
 
         private void SelectEraser(object sender, RoutedEventArgs args)
@@ -172,20 +200,20 @@ namespace AxiomAnnotation
             Run(button, () =>
             {
                 session.Control(new { command = "control", kind = "eraser", mode = 1 });
-                MarkActive(button);
+                MarkActive(ref activeButton, button);
             });
         }
 
-        private void MarkActive(Button button)
+        private void MarkActive(ref Button active, Button button)
         {
-            if (activeButton != null)
+            if (active != null)
             {
-                activeButton.ClearValue(BackgroundProperty);
-                activeButton.ClearValue(BorderBrushProperty);
+                active.ClearValue(BackgroundProperty);
+                active.ClearValue(BorderBrushProperty);
             }
-            activeButton = button;
-            activeButton.Background = activeFill;
-            activeButton.BorderBrush = activeBorder;
+            active = button;
+            active.Background = activeFill;
+            active.BorderBrush = activeBorder;
         }
 
         private void EditCanvas(object sender, RoutedEventArgs args)
@@ -256,16 +284,11 @@ namespace AxiomAnnotation
 
         private void Exit(object sender, RoutedEventArgs args) => Close();
 
-        private sealed class DialogOwner : Forms.IWin32Window
-        {
-            internal DialogOwner(IntPtr handle) { Handle = handle; }
-            public IntPtr Handle { get; }
-        }
-
         protected override void OnClosing(CancelEventArgs args)
         {
             base.OnClosing(args);
             if (args.Cancel || session == null) return;
+            ColorPicker.IsOpen = false;
             try
             {
                 // The SDK destroys its canvas during close. Let WPF close its own window.

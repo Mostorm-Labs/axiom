@@ -12,5 +12,6 @@ enable_testing()
 add_test(NAME AxiomAnnotationOverlay COMMAND axiom_annotation_test)
 add_test(NAME AxiomAnnotationInkPresenter COMMAND axiom_annotation_test --ink-presenter)
 add_test(NAME AxiomAnnotationBlueInkPreview COMMAND axiom_annotation_test --blue-ink-preview)
-set_tests_properties(AxiomAnnotationOverlay AxiomAnnotationInkPresenter AxiomAnnotationBlueInkPreview
+add_test(NAME AxiomAnnotationBrushUntilRelease COMMAND axiom_annotation_test --brush-until-release)
+set_tests_properties(AxiomAnnotationOverlay AxiomAnnotationInkPresenter AxiomAnnotationBlueInkPreview AxiomAnnotationBrushUntilRelease
   PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)

@@ -1677,6 +1677,10 @@ class Session::Impl {
                     p.appearance.opacity = j.at("opacity");
             } else
                 return error("UNSUPPORTED");
+            if (adapter->annotationOverlay() &&
+                (p.kind == K::kPanBy || p.kind == K::kZoomAt || p.kind == K::kFit ||
+                 (p.kind == K::kSelectTool && p.tool == runtime::CanvasToolKind::kPan)))
+                return error("UNSUPPORTED");
             return receipt(r);
         }
         if (command == "section") {

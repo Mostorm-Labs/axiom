@@ -67,6 +67,9 @@ class RuntimeComposition::Impl final {
 RuntimeCompositionCore& RuntimePlatformAccess::core(RuntimeComposition& owner) noexcept {
   return owner.impl_->core;
 }
+bool RuntimePlatformAccess::configureMultiInk(RuntimeComposition& owner) noexcept {
+  return owner.impl_->core.configureMultiContactPolicy(interaction::MultiContactPolicy::kMultiInk);
+}
 bool RuntimePlatformAccess::submitCompletedInk(RuntimeComposition& owner,
                                                const input::PlatformPointerBatch& batch) noexcept {
   if (std::this_thread::get_id() != owner.impl_->ownerThread || batch.samples.size() < 2 ||

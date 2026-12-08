@@ -66,19 +66,28 @@ An annotation overlay keeps its creation-time DPI mapping between logical
 canvas coordinates and client pixels. The host updates the popup bounds on
 display changes. The SDK resizes its surface pair to the new physical extent
 and preserves the pixel position of committed annotations within that popup.
+The overlay uses the active annotation tool for touch contacts and consumes
+wheel input. It rejects the `pan`, `zoom` and `fit` controls and selection of
+the pan tool with `UNSUPPORTED`, keeping its camera fixed to the screen.
 
 The optional `windowsAnnotationInkPresenter` startup Boolean requires the
 annotation overlay and is exclusive with `windowsAnnotationNativeInk`. A
 requested session reports `features.windowsAnnotationInkPresenter` as `1` when
 the Windows Ink host initializes or `0` when Axiom supplies the fallback. For
 supported round and marker brushes, Windows Ink owns touch, pen and mouse
-collection and live presentation. Touch in this route belongs to inking. The
-InkDesktopHost sends owned copies of completed points to the SDK owner thread.
+collection and draws with the selected brush color and opacity. Touch in this
+route belongs to inking. The InkDesktopHost sends owned copies of completed
+points to the SDK owner thread.
 The existing Runtime input owner commits the whole stroke through BrushSession
 and OperationEngine. The native visual retires after qualified canonical
 presentation. Editing controls and controlled close can return `AXIOM_BUSY`
 while Windows owns an active stroke. ABI v1 and its existing borrowed HWND,
 owner thread and buffer lifetimes apply.
+
+The optional Boolean `windowsAnnotationInkPresenterClearOnRelease` requires
+the InkPresenter option when enabled. It composites the selected brush color
+and opacity in the native layer and clears that layer on release before the
+SDK owner commits the copied stroke points.
 
 The optional Boolean `windowsAnnotationInkPresenterBluePreview` requires the
 InkPresenter option when enabled. It draws a translucent blue contact indicator

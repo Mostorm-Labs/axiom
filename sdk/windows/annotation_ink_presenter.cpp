@@ -79,7 +79,9 @@ void endContact(Mailbox& box, std::uint32_t id) {
 
 class AnnotationInkPresenter::Impl {
 public:
-    Impl(HWND window, bool showBluePreview) : box(std::make_shared<Mailbox>(window)), bluePreview(showBluePreview) {}
+    Impl(HWND window, AnnotationInkPreview preview) : box(std::make_shared<Mailbox>(window)), preview(preview) {}
+
+    bool clearsOnRelease() const noexcept { return preview != AnnotationInkPreview::kBrushUntilPresented; }
 
     ~Impl() noexcept {
         {
@@ -99,6 +101,7 @@ public:
                 if (composition) (void)composition->Commit();
                 ink = nullptr;
                 desktop = nullptr;
+                opacityVisual.Reset();
                 target.Reset();
                 composition.Reset();
             });
@@ -136,19 +139,13 @@ public:
             winrt::check_hresult(composition->CreateTargetForHwnd(box->window, TRUE, &target));
             ComPtr<IDCompositionVisual2> visual;
             winrt::check_hresult(composition->CreateVisual(&visual));
-            if (bluePreview) {
-                // Apply opacity to the visual tree so both wet and dry pixels
-                // blend with the desktop, regardless of brush attributes.
-                ComPtr<IDCompositionVisual2> root;
-                ComPtr<IDCompositionVisual3> opacityVisual;
-                winrt::check_hresult(composition->CreateVisual(&root));
-                winrt::check_hresult(root.As(&opacityVisual));
-                winrt::check_hresult(opacityVisual->SetOpacity(0.65F));
-                winrt::check_hresult(root->AddVisual(visual.Get(), TRUE, nullptr));
-                winrt::check_hresult(target->SetRoot(root.Get()));
-            } else {
-                winrt::check_hresult(target->SetRoot(visual.Get()));
-            }
+            // Apply the brush opacity to both live strokes and strokes awaiting
+            // the canonical frame, since Windows Ink colors ignore alpha.
+            ComPtr<IDCompositionVisual2> root;
+            winrt::check_hresult(composition->CreateVisual(&root));
+            winrt::check_hresult(root.As(&opacityVisual));
+            winrt::check_hresult(root->AddVisual(visual.Get(), TRUE, nullptr));
+            winrt::check_hresult(target->SetRoot(root.Get()));
             winrt::check_hresult(composition->Commit());
             winrt::check_hresult(host->CreateInkPresenter(winrt::guid_of<Ink::InkPresenter>(), winrt::put_abi(ink)));
             desktop = ink.as<IInkPresenterDesktop>();
@@ -167,7 +164,7 @@ public:
                 std::lock_guard lock(box->mutex);
                 endContact(*box, id);
             });
-            collected = ink.StrokesCollected(winrt::auto_revoke, [box = box, showBlue = bluePreview, device = composition](
+            collected = ink.StrokesCollected(winrt::auto_revoke, [box = box, clear = clearsOnRelease(), device = composition](
                                                     const auto& presenter, const auto& args) {
                 const auto strokes = args.Strokes();
                 std::vector<std::pair<std::uint32_t, AnnotationInkStroke>> completed;
@@ -184,8 +181,8 @@ public:
                     completed.emplace_back(stroke.PointerId(), std::move(copy));
                 }
                 if (completed.empty()) return;
-                if (showBlue) {
-                    // The diagnostic visual ends on release. The copied points
+                if (clear) {
+                    // The contact visual ends on release. The copied points
                     // are ready for Axiom even if native presentation fails.
                     try {
                         presenter.StrokeContainer().Clear();
@@ -211,11 +208,12 @@ public:
     ComPtr<IInkDesktopHost> host;
     winrt::handle inkThread;
     std::shared_ptr<Mailbox> box;
-    const bool bluePreview;
+    const AnnotationInkPreview preview;
     AnnotationInkSettings settings;
     // InkDesktopHost owns access to these interfaces.
     ComPtr<IDCompositionDesktopDevice> composition;
     ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual3> opacityVisual;
     winrt::com_ptr<IInkPresenterDesktop> desktop;
     Ink::InkPresenter ink{nullptr};
     Ink::InkStrokeInput::StrokeStarted_revoker started;
@@ -223,14 +221,14 @@ public:
     Ink::InkPresenter::StrokesCollected_revoker collected;
 };
 
-AnnotationInkPresenter::AnnotationInkPresenter(HWND window, bool bluePreview)
-    : impl_(std::make_unique<Impl>(window, bluePreview)) {}
+AnnotationInkPresenter::AnnotationInkPresenter(HWND window, AnnotationInkPreview preview)
+    : impl_(std::make_unique<Impl>(window, preview)) {}
 AnnotationInkPresenter::~AnnotationInkPresenter() = default;
 
 std::unique_ptr<AnnotationInkPresenter> AnnotationInkPresenter::create(
-        HWND window, const AnnotationInkSettings& settings, bool bluePreview) noexcept {
+        HWND window, const AnnotationInkSettings& settings, AnnotationInkPreview preview) noexcept {
     try {
-        auto presenter = std::unique_ptr<AnnotationInkPresenter>(new AnnotationInkPresenter(window, bluePreview));
+        auto presenter = std::unique_ptr<AnnotationInkPresenter>(new AnnotationInkPresenter(window, preview));
         if (presenter->impl_->initialize() && presenter->configure(settings)) return presenter;
     } catch (...) {
     }
@@ -262,17 +260,19 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
                                                          static_cast<float>(settings.height)));
         if (settings.enabled) {
             auto style = state->ink.CopyDefaultDrawingAttributes();
-            const winrt::Windows::UI::Color color = state->bluePreview
+            const bool blue = state->preview == AnnotationInkPreview::kBlueUntilRelease;
+            const winrt::Windows::UI::Color color = blue
                 ? winrt::Windows::UI::Color{255, 0, 110, 255}
                 : winrt::Windows::UI::Color{255, settings.r, settings.g, settings.b};
             style.Color(color);
-            // InkDrawingAttributes ignores the alpha channel on Color.
-            style.DrawAsHighlighter(!state->bluePreview && settings.translucent);
+            winrt::check_hresult(state->opacityVisual->SetOpacity(blue ? 0.65F : settings.opacity));
+            style.DrawAsHighlighter(false);
             style.Size({settings.tipWidth, settings.tipHeight});
-            style.PenTip(settings.marker ? Ink::PenTipShape::Rectangle : Ink::PenTipShape::Circle);
+            style.PenTip(settings.rectangularTip ? Ink::PenTipShape::Rectangle : Ink::PenTipShape::Circle);
             const auto cos = std::cos(settings.angle), sin = std::sin(settings.angle);
             style.PenTipTransform({cos, sin, -sin, cos, 0, 0});
             style.IgnorePressure(!settings.pressure);
+            style.IgnoreTilt(true);
             state->ink.UpdateDefaultDrawingAttributes(style);
         }
         state->ink.IsInputEnabled(settings.enabled);
@@ -295,7 +295,7 @@ std::deque<AnnotationInkStroke> AnnotationInkPresenter::takeCompleted() {
 }
 
 void AnnotationInkPresenter::retire(std::vector<std::uint32_t> ids) noexcept {
-    if (ids.empty() || impl_->bluePreview) return;
+    if (ids.empty() || impl_->clearsOnRelease()) return;
     std::sort(ids.begin(), ids.end());
     (void)impl_->run([state = impl_.get(), ids = std::move(ids)] {
         const auto container = state->ink.StrokeContainer();
