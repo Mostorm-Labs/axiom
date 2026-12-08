@@ -192,7 +192,9 @@ include thinning [-1,1], streamline/smoothing [0,1], easing (1..4), pressureMode
 startCap/endCap booleans. Use `runtime.readBrushConfig()` for a copied configuration. These
 are existing owner-thread JSON transport commands, not new exported C++/STL ABI.
 Changes affect subsequent sessions; config v2 operations require a matching reader.
-Select `pencil-compact-v1` revision 2 for textured Pencil. Its config v3 exposes
+Select `pencil-compact-v1` revision 3 for textured Pencil with timed-speed
+simulated pressure. Revision 2 uses distance-based simulated pressure.
+Pencil config v3 exposes
 `minWidthRatio` and `maxWidthRatio` to the same JSON calls. The values are fractions
 of `size`, satisfy `0 <= minWidthRatio <= 1` and `minWidthRatio <= maxWidthRatio <= 3`,
 and default to 0.1 and 1 for Pencil. Operations and Snapshots with config v3
@@ -200,10 +202,10 @@ require a reader that supports the recorded range.
 Actual Windows DLL/device qualification remains separate from native host tests.
 
 
-Crayon `crayon-wax-v1` revision 7 uses the existing brush control JSON fields
-and defaults to red (`#E03131`). It renders mottled wax and directional tip
+Crayon `crayon-wax-v1` revision 8 uses the existing brush control JSON fields
+and defaults to red (`#E03131`) and size 18. It renders mottled wax and directional tip
 marks with built-in material 9. Reading these strokes requires a build that
-supports that material. Revisions 1–6 remain available through the same DLL ABI.
+supports that material. Revision 7 uses the same material and defaults to size 16.
 
 Chalk and watercolor use the existing brush control JSON transport for pressure,
 thinning, streamline, easing, pressure model, taper and caps. Watercolor

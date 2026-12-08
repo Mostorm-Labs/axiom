@@ -1,5 +1,6 @@
 #include "session.hpp"
 #include "canvas/semantic/codec.hpp"
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -158,10 +159,33 @@ int main(){
     const auto down=verticalPressure(35,7), up=verticalPressure(119,-7);
     require(down>49000&&up<16000,"fountain pen downstroke must be thicker than its upstroke");
 
+    unsigned latestPencilRevision=0;
+    const auto presets=call({{"command","presets"}}).at("value");
+    for(const auto& preset:presets){
+        if(preset.at("profileId")=="pencil-compact-v1")
+            latestPencilRevision=std::max(latestPencilRevision,preset.at("revision").get<unsigned>());
+    }
+    call({{"command","control"},{"kind","preset"},{"profileId","pencil-compact-v1"},{"revision",latestPencilRevision}});
+    ++pointer;
+    for(unsigned i=0;i<=10;++i){
+        timestamp+=10'000'000;
+        call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},
+            {"phase",i==0?0:i==10?2:1},{"x",20+20*i},{"y",155},{"pressure",.5},{"pressureAvailable",false}});
+    }
+    const auto fastPencilOperation=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);
+    require(fastPencilOperation.ok(),"fast graphite stroke operation encoding");
+    const auto& fastPencil=std::get<semantic::CompactStrokeContent>(
+        std::get<semantic::AddStrokeOp>(fastPencilOperation.operation.payload).object.content).stroke;
+    require(fastPencil.config.materialResourceId==foundation::kInkPencilGraphiteResourceId&&
+        fastPencil.config.size==16&&fastPencil.config.thinning==1&&fastPencil.config.minWidthRatio==.1&&
+        fastPencil.config.maxWidthRatio==1,"default fast pencil stroke changed its graphite material or nominal width range");
+    require(fastPencil.knots.size()>2&&fastPencil.knots.back().pressure>=13107,
+        "fast default Pencil collapses below the simulated pressure floor");
+
     call({{"command","control"},{"kind","preset"},{"profileId","pencil-compact-v1"},{"revision",2}});
     auto pencil=call({{"command","readInkBrush"}}).at("value");
     require(pencil.at("size")==16&&pencil.at("thinning")==1&&pencil.at("minWidthRatio")==.1&&
-        pencil.at("maxWidthRatio")==1,"pencil defaults");
+        pencil.at("maxWidthRatio")==1&&pencil.at("pressureModel")==2,"historical pencil defaults");
     pencil["minWidthRatio"]=.25;pencil["maxWidthRatio"]=3;
     call({{"command","control"},{"kind","inkBrush"},{"value",pencil}});
     const auto adjustedPencil=call({{"command","readInkBrush"}}).at("value");
@@ -189,9 +213,10 @@ int main(){
     call({{"command","control"},{"kind","inkBrush"},{"value",pencil}});
     require(call({{"command","readInkBrush"}}).at("value").at("maxWidthRatio")==0,"zero pencil width limit rejected");
 
-    for(unsigned revision:{6U,7U}){
+    for(unsigned revision:{6U,7U,8U}){
         call({{"command","control"},{"kind","preset"},{"profileId","crayon-wax-v1"},{"revision",revision}});
         auto wax=call({{"command","readInkBrush"}}).at("value");
+        require(wax.at("size")== (revision==8 ? 18 : 16),"crayon preset default width");
         wax["size"]=24;
         wax["thinning"]=.5;
         call({{"command","control"},{"kind","inkBrush"},{"value",wax}});
@@ -205,7 +230,7 @@ int main(){
         require(operation.ok(),"wax operation encoding");
         const auto& bound=std::get<semantic::CompactStrokeContent>(
             std::get<semantic::AddStrokeOp>(operation.operation.payload).object.content).stroke.config;
-        const auto material=revision==7?foundation::kInkMottledCrayonResourceId:foundation::kInkDryEdgeCrayonResourceId;
+        const auto material=revision>=7?foundation::kInkMottledCrayonResourceId:foundation::kInkDryEdgeCrayonResourceId;
         require(bound.materialResourceId==material&&bound.thinning==.5,"SDK config edit discarded the selected crayon material");
         require(std::lround(bound.color[0]*255)==224&&std::lround(bound.color[1]*255)==49&&
             std::lround(bound.color[2]*255)==49,"crayon did not retain default red in AddStroke");

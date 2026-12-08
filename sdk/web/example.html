@@ -884,7 +884,7 @@
   body[data-landscape-chrome=false] #brush-settings-panel:not([data-scope=color]) #shared-colors,
   body[data-landscape-chrome=false] #brush-settings-panel:not([data-scope=width]) .brush-width-choices { display: none; }
   body[data-landscape-chrome=false] #brush-settings-panel .brush-width-choices {
-    display: grid; grid-template-columns: repeat(5,minmax(44px,1fr)); gap: 1px; margin: 0 5px 6px;
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(44px,1fr); gap: 1px; margin: 0 5px 6px;
   }
   body[data-landscape-chrome=false] .brush-width-choices button { padding: 0; }
   body[data-landscape-chrome=false] #eraser-parameters { gap: 4px; margin: 0 5px 6px; }
@@ -1947,8 +1947,8 @@ try {
     });
     sharedColors.append(sharedCustomColor);
   }
-  const widthSampleWeights = [1.35,2.2,3.2,4.6,6];
   const brushWidthGroups = Object.entries(DEMO_LANDSCAPE_BRUSH_WIDTHS).map(([brushId, choices]) => {
+    const widthSampleWeights = choices.length === 3 ? [1.35,3.2,6] : [1.35,2.2,3.2,4.6,6];
     const element = group(brushSettings);
     element.classList.add('brush-width-choices');
     element.setAttribute('role','group');

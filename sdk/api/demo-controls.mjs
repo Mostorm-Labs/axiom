@@ -7,9 +7,9 @@ export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 6}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
   Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 8}),
-  Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 2}),
+  Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 3}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
-  Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 7}),
+  Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 8}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 4}),
   Object.freeze({id: 'laser', label: '激光笔', profileId: 'laser-transient', revision: 2}),
 ]);
@@ -573,17 +573,20 @@ export const DEMO_QUICK_PARAMETERS = Object.freeze({
   cornerRadius: choices([[0, '直角'], [8, '小圆角'], [16, '大圆角']]),
   fontSize: choices([[16, '正文'], [20, '小标题'], [24, '标题'], [32, '大标题']]),
 });
-export const DEMO_ROUND_BRUSH_WIDTHS = choices([4, 8, 12, 16, 20].map(size => [size, String(size)]));
-export const DEMO_HIGHLIGHTER_WIDTHS = choices([12, 18, 24, 32, 40].map(size => [size, String(size)]));
-export const DEMO_FOUNTAIN_BRUSH_WIDTHS = choices([4, 6, 8, 10, 12].map(size => [size, String(size)]));
+const numericBrushWidths = widths => choices(widths.map(size => [size, String(size)]));
+const namedBrushWidths = size => choices([[size / 2, '细'], [size, '标准'], [size * 1.5, '粗']]);
+export const DEMO_ROUND_BRUSH_WIDTHS = numericBrushWidths([4, 8, 12, 16, 20]);
+export const DEMO_HIGHLIGHTER_WIDTHS = numericBrushWidths([12, 18, 24, 32, 40]);
+export const DEMO_FOUNTAIN_BRUSH_WIDTHS = numericBrushWidths([2, 4, 8, 12, 16]);
 export const DEMO_LANDSCAPE_BRUSH_WIDTHS = Object.freeze({
   round: DEMO_ROUND_BRUSH_WIDTHS,
   marker: DEMO_HIGHLIGHTER_WIDTHS,
   fountain: DEMO_FOUNTAIN_BRUSH_WIDTHS,
-  ...Object.fromEntries(Object.entries({
-    pencil:[1, 2, 3, 5, 8], chalk:[2, 4, 8, 14, 22], crayon:[2, 4, 7, 12, 18],
-    watercolor:[2, 4, 8, 16, 28], laser:[1, 2, 4, 6, 10],
-  }).map(([id, widths]) => [id, choices(widths.map(width => [width, String(width)]))])),
+  pencil: numericBrushWidths([12, 16, 20, 24, 28]),
+  chalk: namedBrushWidths(24),
+  crayon: numericBrushWidths([12, 18, 24, 32, 40]),
+  watercolor: namedBrushWidths(40),
+  laser: namedBrushWidths(16),
 });
 
 // The Demo remembers colors by pen and widths for the current tray session.

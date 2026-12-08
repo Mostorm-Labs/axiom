@@ -74,9 +74,7 @@ import {
   DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES,
   DEMO_FILL_MODES,
-  DEMO_FOUNTAIN_BRUSH_WIDTHS,
   DEMO_GEOMETRY_TOOLS,
-  DEMO_HIGHLIGHTER_WIDTHS,
   DEMO_INK_PALETTE,
   DEMO_INSERT_ITEMS,
   DEMO_LANDSCAPE_BRUSH_WIDTHS,
@@ -94,7 +92,6 @@ import {
   DEMO_QUICK_COLORS,
   DEMO_QUICK_FILL_MODES,
   DEMO_QUICK_PARAMETERS,
-  DEMO_ROUND_BRUSH_WIDTHS,
   DEMO_SELECTION_MODES,
   DEMO_SHAPES,
   DEMO_TEXT_ALIGNMENTS,
@@ -2077,10 +2074,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       description={DEMO_BRUSH_DESCRIPTIONS[field]}
       value={value} disabled={!ready} onCommit={commit} onPreciseCommit={commit} />;
   };
-  const brushWidths = landscape && selectedBrushId ? DEMO_LANDSCAPE_BRUSH_WIDTHS[selectedBrushId]
-    : selectedBrushId === 'round' || selectedBrushId === 'pencil' ? DEMO_ROUND_BRUSH_WIDTHS
-    : selectedBrushId === 'marker' ? DEMO_HIGHLIGHTER_WIDTHS
-    : selectedBrushId === 'fountain' ? DEMO_FOUNTAIN_BRUSH_WIDTHS : null;
+  const brushWidths = selectedBrushId ? DEMO_LANDSCAPE_BRUSH_WIDTHS[selectedBrushId] : undefined;
   const toolName = creating
     ? shapes[state?.shape ?? -1]
     : erasing ? dockLabels.eraser : DEMO_DRAWING_TOOLS.find(choice => choice.toolCode === tool)?.label;
@@ -2489,7 +2483,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onChoose={size => changeBrush(() => ({size}))} />
           {landscape ? <ValueInput label="笔宽数值" numeric value={String(brush.size)}
             onCommit={value => changeBrush(config => demoBrushFieldPatch(config,'size',Number(value)))} /> :
-            !brushWidths && <NumberField label="笔宽" value={brush.size}
+            (!brushWidths || brush.family > DEMO_BRUSH_FAMILIES.marker) && <NumberField label="笔宽" value={brush.size}
             integerMax={DEMO_BRUSH_RANGES.size[2]} onCommit={size => changeBrush(() => ({size}))} />}
           <DemoButton label="全部笔刷参数" onPress={() => openDebug('parameters')} />
         </>

@@ -253,26 +253,38 @@ try {
   assert.equal(await roundButton.getAttribute('aria-pressed'), 'false');
   const fountain = await page.evaluate(() => sdk.readBrushConfig());
   assert.equal(fountain.size, 8);
+  assert.equal(fountain.thinning, .86);
+  assert.equal(fountain.smoothing, .28);
   assert.deepEqual(fountain.color, [0, 0, 0, 1]);
   await steel.click();
   const fountainWidths = widthChoices;
-  assert.deepEqual(await fountainWidths.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['4','6','8','10','12']);
+  assert.deepEqual(await fountainWidths.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['2','4','8','12','16']);
   assert.equal(await fountainWidths.nth(2).getAttribute('aria-pressed'), 'true');
   assert.equal(await control('brush-settings-width').isVisible(), false);
-  for (const width of [4,6,8,10,12]) {
+  for (const width of [2,4,8,12,16]) {
     const choice = brushPanel.getByRole('button',{name:String(width),exact:true});
     await choice.click();
     await waitFor(value => sdk.readBrushConfig().size === value, width);
     assert.equal(await choice.getAttribute('aria-pressed'), 'true');
   }
   await page.keyboard.press('Escape');
-  await page.getByRole('button', {name:'铅笔',exact:true}).click();
+  const pencilButton = page.getByRole('button', {name:'铅笔',exact:true});
+  await pencilButton.click();
   await waitFor(() => sdk.readBrushConfig().version === 3);
   const pencil = await page.evaluate(() => sdk.readBrushConfig());
   assert.equal(pencil.size, 16);
   assert.equal(pencil.thinning, 1);
   assert.equal(pencil.minWidthRatio, .1);
   assert.equal(pencil.maxWidthRatio, 1);
+  assert.equal(pencil.pressureModel, 1);
+  assert.deepEqual(pencil.color.map(value => Math.round(value * 255)), [16,26,49,255]);
+  const expectBrushWidths = async (button, labels, selected) => {
+    await button.click();
+    assert.deepEqual(await widthChoices.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), labels);
+    assert.equal(await brushPanel.getByRole('button',{name:selected,exact:true}).getAttribute('aria-pressed'),'true');
+    await page.keyboard.press('Escape');
+  };
+  await expectBrushWidths(pencilButton, ['12','16','20','24','28'], '16');
   await open('parameters-toggle');
   for (const [label, key, initial, value] of [
     ['最细比例', 'minWidthRatio', '0.1', '0.2'], ['最粗比例', 'maxWidthRatio', '1', '3'],
@@ -289,14 +301,20 @@ try {
   await pencilMaximum.press('Tab');
   await waitFor(() => sdk.readBrushConfig().maxWidthRatio === 0 && sdk.readBrushConfig().minWidthRatio === 0);
   await open('properties-close');
-  for (const [brush, family, color, field, label] of [
-    ['粉笔', 3, [47,158,68,255], 'density', '粉笔覆盖率'],
-    ['蜡笔', 4, [224,49,49,255], 'deposition', '蜡笔沉积'],
-    ['水彩笔', 5, [115,185,239,255], 'wetEdge', '水彩湿边'],
+  for (const [brush, family, color, size, field, value, label] of [
+    ['粉笔', 3, [47,158,68,255], 24, 'density', .72, '粉笔覆盖率'],
+    ['蜡笔', 4, [224,49,49,255], 18, 'deposition', .75, '蜡笔沉积'],
+    ['水彩笔', 5, [115,185,239,255], 40, 'wetEdge', .4, '水彩湿边'],
   ]) {
-    await page.getByRole('button', {name:brush,exact:true}).click();
+    const brushButton = page.getByRole('button', {name:brush,exact:true});
+    await brushButton.click();
     await waitFor(family => sdk.readBrushConfig().family === family, family);
-    assert.deepEqual(await page.evaluate(() => sdk.readBrushConfig().color.map(value => Math.round(value * 255))), color);
+    const config = await page.evaluate(() => sdk.readBrushConfig());
+    assert.deepEqual(config.color.map(channel => Math.round(channel * 255)), color);
+    assert.equal(config.size, size, brush);
+    assert.equal(config[field], value, brush);
+    if (family === 4) await expectBrushWidths(brushButton, ['12','18','24','32','40'], '18');
+    else await expectBrushWidths(brushButton, ['细','标准','粗'], '标准');
     await open('parameters-toggle');
     await setBrushNumber(label, .25);
     await waitFor(field => sdk.readBrushConfig()[field] === .25, field);
@@ -307,7 +325,8 @@ try {
     assert.equal(await control('ink-smoothing').isVisible(), false);
     await open('properties-close');
   }
-  await page.getByRole('button', {name:'激光笔',exact:true}).click();
+  const laserButton = page.getByRole('button', {name:'激光笔',exact:true});
+  await laserButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 6);
   const laser = await page.evaluate(() => sdk.readBrushConfig());
   assert.equal(laser.size, 16);
@@ -315,6 +334,7 @@ try {
   assert.equal(laser.laserTailLength, 1500);
   assert.equal(laser.laserFadeMs, 1500);
   assert.deepEqual(laser.color.map(channel => Math.round(channel * 255)), [255, 27, 12, 255]);
+  await expectBrushWidths(laserButton, ['细','标准','粗'], '标准');
   await open('parameters-toggle');
   assert.equal(await control('ink-color').inputValue(), '#ff1b0c');
   for (const [field, key, value] of [

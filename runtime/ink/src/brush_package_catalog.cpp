@@ -106,7 +106,7 @@ constexpr std::string_view kMembranePipeline = R"json({
 
 BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
                                                      std::uint32_t revision) const {
-  if (profile == "pencil-compact-v1" && (revision == 1 || revision == 2)) {
+  if (profile == "pencil-compact-v1" && revision >= 1 && revision <= 3) {
     auto result = loadDefault("round-handdrawn", 5);
     if (!result) return result;
     auto& package = result.package;
@@ -117,12 +117,13 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
     config.version = 3;
     config.thinning = 1;
     config.minWidthRatio = .1;
-    if (revision == 2) {
+    if (revision >= 2) {
       config.algorithmVersion = 6;
       config.materialVersion = 8;
       config.materialResourceId = foundation::kInkPencilGraphiteResourceId;
       config.materialResourceSha256 = foundation::kInkPencilGraphiteResourceSha256;
     }
+    if (revision == 3) config.pressureModel = foundation::InkPressureModel::kTimedSpeed;
     result.canonicalDigest = brushPackageCanonicalDigest(package);
     return result;
   }
@@ -177,7 +178,7 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         (revision==3 && profile!="laser-transient") ||
         (revision==4 && (vectorPreset||profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")) ||
         (revision>=5 && revision<=6 && profile=="round-handdrawn") ||
-        (revision==5 && profile=="chalk-compact-v1") || (revision>=4 && revision<=7 && profile=="crayon-wax-v1");
+        (revision==5 && profile=="chalk-compact-v1") || (revision>=4 && revision<=8 && profile=="crayon-wax-v1");
     if(!supported)return {{},{},{},"unknown_profile_or_revision"};
     BrushPackage p;p.profileId=profile;p.packageId=profile=="round-regular"?"00000000000000000000000000000051":profile=="round-handdrawn"?"00000000000000000000000000000052":"00000000000000000000000000000053";
     p.compactConfig=foundation::InkBrushConfig{};
@@ -240,11 +241,12 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
             c.materialResourceSha256=foundation::kInkDryEdgeCrayonResourceSha256;
         }
         if(revision>=6)c.color={224./255,49./255,49./255,1};
-        if(revision==7){
+        if(revision>=7){
             c.materialVersion=9;
             c.materialResourceId=foundation::kInkMottledCrayonResourceId;
             c.materialResourceSha256=foundation::kInkMottledCrayonResourceSha256;
         }
+        if(revision==8)c.size=18;
     }
     if(revision>=3&&(profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")){auto& c=*p.compactConfig;
         c.version=2;c.algorithmVersion=6;c.signalVersion=3;c.materialVersion=4;
