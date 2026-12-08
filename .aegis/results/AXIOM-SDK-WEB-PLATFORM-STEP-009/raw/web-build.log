@@ -1,3 +1,0 @@
-COMMAND ["cmake", "--build", "out/sdk-cpp-first-web", "--target", "axiom_web_runtime_adapter", "axiom_canvas_demo_web", "--parallel", "6"]
-[0/2] Re-checking globbed directories...
-ninja: no work to do.

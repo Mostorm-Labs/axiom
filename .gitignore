@@ -2,6 +2,8 @@
 .cache/
 build/
 out/
+/.aegis/results/
+/verification/evidence/performance/
 node_modules/
 .gradle/
 .cxx/

@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {copySnapshot} from '../runners/g5/ur0/stream_transfer.mjs';
@@ -9,8 +8,6 @@ import {correctnessDriver} from '../runners/g5/ur0/correctness_driver.mjs';
 let contract={},transport={};
 try{contract=await import('../runners/g5/ur0/correctness_contract.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
 try{transport=await import('../runners/g5/ur0/correctness_transfer.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
-const archive=path.resolve(import.meta.dirname,'../evidence/performance/g5-unified-render-ur0b/d33166e423e7558bf4d18b87108425b2cb2553ab6ff15271fd4752a0c200d73a/resume-r4/execution-and-checks/execution/raw-runs/correctness-lower_z_translucent_drag');
-const read=n=>JSON.parse(fs.readFileSync(path.join(archive,n)));
 const frame=()=>({state:{documentId:'a'.repeat(32),objects:2,selected:['1'.repeat(32)],primary:'1'.repeat(32),generation:'2',activeContacts:0,camera:{scale:1,x:0,y:0},target:{attachmentEpoch:'2',viewId:'1',runtimeEpoch:'1'},lastCommit:{ordinal:'2',operationId:'2'.repeat(32),presentedGeneration:'2'}},selection:{count:1,primary:'1'.repeat(32),roots:['1'.repeat(32)],kind:5,generation:'2',bounds:[76,70,724,430],transform:[1,0,0,1,0,0]},metrics:{width:1600,height:1000,logical_width:800,logical_height:500,dpr:2}});
 function subject(){
  const before=frame(),live=structuredClone(before),after=structuredClone(before);live.state.activeContacts=1;
@@ -20,14 +17,6 @@ function subject(){
  const nativeAfter=structuredClone(nativeBefore);nativeAfter.document_revision='3';nativeAfter.objects[0].transform=[1,0,0,1,24,10];
  return{before,live,after,nativeBefore,nativeAfter};
 }
-test('REAL-OLD-HUD-RED: actual OFF1 remains FAILED with 16112 differences until retained public selection is handled',()=>{
- const row=read('off-1.correctness.json'),actual=fs.readFileSync(path.join(archive,'off-1.candidate.rgba')),expected=fs.readFileSync(path.join(archive,'off-1.reference.rgba')),edge=fs.readFileSync(path.join(archive,'off-1.reference.edge'));
- const old=comparePixels(actual,expected,edge,publicHudBand(row.request));assert.equal(old.status,'FAILED');assert.equal(old.interior_mismatched_pixels,16112);
- assert.equal(typeof contract.selectionHudRequest,'function','retained selection handling is missing');
- const after=read('off-1-after.json'),hud=contract.selectionHudRequest({selection:after.selection,camera:after.state.camera,caseId:row.case_id,step:1});
- const repaired=comparePixels(actual,expected,edge,publicHudBand({...row.request,...hud}));assert.equal(repaired.status,'QUALIFIED');assert.equal(repaired.interior_mismatched_pixels,0);
- assert.equal(read('off-1.correctness.json').comparison.status,'FAILED');
-});
 test('RETAINED-SELECTION: hand mode does not clear the selection; malformed bounds fail closed',()=>{
  assert.equal(typeof contract.selectionHudRequest,'function');
  const s=frame();const hud=contract.selectionHudRequest({selection:s.selection,camera:{scale:2,x:10,y:-5},caseId:'lower_z_translucent_drag',step:1});
@@ -36,9 +25,9 @@ test('RETAINED-SELECTION: hand mode does not clear the selection; malformed boun
  for(const bounds of [null,[0,0,NaN,20],[4,2,1,3]])assert.throws(()=>contract.selectionHudRequest({selection:{count:1,bounds},camera:s.state.camera}));
 });
 test('LIVE-SUBJECT: expected transform is independently fixed by before bounds and rectangle center',()=>{
- assert.equal(typeof contract.fixedLiveExpectation,'function');const b=read('off-0-before.json');
- assert.deepEqual(contract.fixedLiveExpectation(b).transform,[1,0,0,1,24,10.50576400756836]);
- const s=subject();assert.equal(contract.validateLiveSubject(s).status,'QUALIFIED');
+ const s=subject();
+ assert.deepEqual(contract.fixedLiveExpectation(s.before).transform,[1,0,0,1,24,10]);
+ assert.equal(contract.validateLiveSubject(s).status,'QUALIFIED');
  const changes=[s=>s.after.selection.transform[5]=12,s=>s.nativeAfter.objects[0].transform[4]=0,s=>s.nativeAfter.objects.reverse(),s=>s.live.state.documentId='f'.repeat(32),s=>s.after.selection.primary='f'.repeat(32),s=>s.live.state.camera.scale=2,s=>s.after.metrics.dpr=4,s=>s.live.state.generation='3',s=>s.after.state.generation='4',s=>s.after.state.activeContacts=1,s=>s.after.state.lastCommit.presentedGeneration='2',s=>s.after.state.lastCommit.ordinal='2',s=>s.before.selection.transform[4]=1];
  for(const change of changes){const x=subject();change(x);assert.throws(()=>contract.validateLiveSubject(x));}
 });

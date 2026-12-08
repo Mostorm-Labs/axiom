@@ -35,8 +35,13 @@ target_link_options(axiom_js_runtime PRIVATE
   -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
   "-sEXPORTED_FUNCTIONS=[${_axiom_web_exports}]"
   "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToNewUTF8','stringToUTF16','HEAPU8']"
-  "SHELL:--preload-file \"${AXIOM_HOST_FONT_PATH}@/axiom-font.otf\""
-  "SHELL:--preload-file \"${AXIOM_HOST_FONT_CATALOG_ROOT}@/fonts\"")
+  "SHELL:--preload-file \"${AXIOM_HOST_FONT_PATH}@/axiom-font.otf\"")
+set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS "${AXIOM_HOST_FONT_PATH}")
+foreach(file IN LISTS AXIOM_HOST_FONT_CATALOG_FILES)
+  set(font_path "${AXIOM_HOST_FONT_CATALOG_ROOT}/${file}")
+  target_link_options(axiom_js_runtime PRIVATE "SHELL:--preload-file \"${font_path}@/fonts/${file}\"")
+  set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS "${font_path}")
+endforeach()
 set_target_properties(axiom_js_runtime PROPERTIES OUTPUT_NAME axiom SUFFIX .mjs
   RUNTIME_OUTPUT_DIRECTORY "${_axiom_engine_directory}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cpu-worker.cmake")
@@ -83,7 +88,6 @@ foreach(name LICENSE.txt NOTICE.txt)
   configure_file("${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans-cjk-sc/${name}" "${CMAKE_CURRENT_BINARY_DIR}/licenses/noto-cjk-${name}" COPYONLY)
 endforeach()
 file(GLOB_RECURSE _js_font_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${AXIOM_HOST_FONT_CATALOG_ROOT}/*")
-set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS "${AXIOM_HOST_FONT_PATH}" "${_js_font_files}")
 foreach(file IN LISTS _js_font_files)
   get_filename_component(name "${file}" NAME)
   string(TOLOWER "${name}" lower_name)

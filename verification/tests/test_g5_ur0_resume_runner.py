@@ -17,12 +17,6 @@ class ResumeRunnerTest(unittest.TestCase):
  def test_frozen_new_plan_contains_only_53_ids_and_7470_seconds(self):
   m=module();rows=m.new_plan();self.assertEqual(len(rows),53);self.assertEqual(sum(r['limit_seconds'] for r in rows),7470);self.assertEqual(len({r['run_id'] for r in rows}),53)
   self.assertEqual([r['toggle'] for r in rows if r['phase']=='qualification'],['OFF','ON','ON','OFF','ON','OFF','OFF','ON','OFF','ON','ON','OFF'])
- def test_historical_debit_includes_preflights_and_missing_guard(self):
-  m=module();history=json.loads((ROOT/'.aegis/results/G5-UR0b/control-continuation-r3/historical-budget.json').read_text())
-  self.assertEqual(m.verify_history(history),597)
-  bad=copy.deepcopy(history);bad['rows']=bad['rows'][1:]
-  with self.assertRaises(RuntimeError):m.verify_history(bad)
-  self.assertEqual(m.charge(None,90),90);self.assertEqual(m.charge({'elapsed_s':32.01},90),33)
  def test_concurrent_or_relocated_window_is_not_a_new_allowance(self):
   m=module()
   with tempfile.TemporaryDirectory() as tmp:

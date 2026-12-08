@@ -1,3 +1,0 @@
-$ python tools/check_runtime_boundaries.py --root .
-Runtime module boundary check passed (103 contract files)
-exit_code=0

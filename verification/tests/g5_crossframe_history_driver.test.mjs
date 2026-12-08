@@ -105,7 +105,7 @@ test('frozen deferred branch retains failed proof without preDown host snapshot 
  assert(r.buffers.includes('table-active-missing.rgba'));
 });
 test('actual HTTP entry serves browser-only consumer and exact public SDK entry',async()=>{
- const sdkRoot=new URL('../../.aegis/results/G5-exact-history-path-residency-r1/immutable-sdk/normal/',import.meta.url).pathname;
+ const sdkRoot=new URL('../../sdk/web/',import.meta.url).pathname;
  const server=createServer({feedback:true,fixture:{path:new URL('../../out/G5-crossframe-history-pressure-r1/pairs-request.json',import.meta.url).pathname}},{sdk:sdkRoot});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));try{
   const base='http://127.0.0.1:'+server.address().port;

@@ -1,8 +1,0 @@
-{
-  "stdout": [
-    "{\"root\":\"ObjectRecord\",\"input_bytes\":144,\"accepted\":true,\"stage\":6,\"category\":\"\"}"
-  ],
-  "stderr": [],
-  "callError": null,
-  "exitCode": 0
-}

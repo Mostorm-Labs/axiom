@@ -1,1 +1,0 @@
-Assertion failed: (projected.records[0].referenceGeometryDigest != digest), function operator(), file shape_label_scene_test.cpp, line 64.
