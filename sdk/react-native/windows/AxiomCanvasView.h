@@ -3,9 +3,13 @@
 #include "AxiomChromeAppearance.h"
 #include <ComponentView.Experimental.interop.h>
 #include <axiom/native.h>
+#include <commctrl.h>
 #include <windowsx.h>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 namespace MostormAxiom {
@@ -17,6 +21,8 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
  float reportedChromeScale_=0;
  bool trackingMouseLeave_=false;
  bool chromeRegionApplied_=false;
+ std::map<UINT, axiom_native_sample> contacts_;
+ std::optional<axiom_native_sample> mouse_;
  AxiomChromeAppearance chromeAppearance_;
  void applyChromeRegion() noexcept {
   if (!window_ || width_<=0 || height_<=0) return;
@@ -60,6 +66,126 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
  void hover(float x,float y) noexcept {
   if(generation_)axiom_native_hover(token_.c_str(),generation_,x,y);
  }
+
+ static bool promotedMouse() noexcept {
+  return (GetMessageExtraInfo() & 0xFFFFFF80) == 0xFF515700;
+ }
+
+ static std::uint64_t timestamp(const POINTER_INFO& info) noexcept {
+  static const auto frequency = [] { LARGE_INTEGER value{}; QueryPerformanceFrequency(&value); return value.QuadPart; }();
+  return info.PerformanceCount && frequency > 0
+   ? static_cast<std::uint64_t>(static_cast<long double>(info.PerformanceCount) * 1e9L / frequency)
+   : GetTickCount64() * 1000000ULL;
+ }
+
+ bool submit(const axiom_native_sample* points, std::size_t count) noexcept {
+  return generation_ && axiom_native_input(token_.c_str(), generation_, points, count) == AXIOM_NATIVE_OK;
+ }
+
+ void cancel(axiom_native_sample point) noexcept {
+  point.phase = 3;
+  point.timestamp_ns = std::max<std::uint64_t>(point.timestamp_ns + 1, GetTickCount64() * 1000000ULL);
+  submit(&point, 1);
+ }
+
+ void pointer(UINT message, UINT id) {
+  const auto prior = contacts_.find(id);
+  if (message == WM_POINTERCAPTURECHANGED) {
+   if (prior != contacts_.end()) { cancel(prior->second); contacts_.erase(prior); }
+   return;
+  }
+  const bool down = message == WM_POINTERDOWN, up = message == WM_POINTERUP;
+  if (!down && prior == contacts_.end()) return;
+  POINTER_INFO info{};
+  if (!GetPointerInfo(id, &info) || (info.pointerType != PT_PEN && info.pointerType != PT_TOUCH)) return;
+  if (info.pointerFlags & POINTER_FLAG_CANCELED) {
+   if (prior != contacts_.end()) { cancel(prior->second); contacts_.erase(prior); }
+   return;
+  }
+  const bool pen = info.pointerType == PT_PEN;
+  std::vector<axiom_native_sample> samples;
+  const auto append = [&](const POINTER_INFO& point, float pressure, bool hasPressure, unsigned phase, bool historical) {
+   auto time = timestamp(point);
+   if (prior != contacts_.end() && time <= prior->second.timestamp_ns) {
+    if (phase == 1) return;
+    time = prior->second.timestamp_ns + 1;
+   }
+   POINT local = point.ptPixelLocation;
+   ScreenToClient(window_, &local);
+   samples.push_back({pen ? 3ULL : 2ULL, id, time, local.x / dpr_, local.y / dpr_, pressure, 0, 0,
+                      phase, pen ? 2U : 1U, (hasPressure ? 1U : 0U) | (historical ? 8U : 0U), 0});
+  };
+  if (pen) {
+   const auto appendPen = [&](const POINTER_PEN_INFO& point, unsigned phase, bool historical) {
+    append(point.pointerInfo, point.pressure / 1024.0F, (point.penMask & PEN_MASK_PRESSURE) != 0, phase, historical);
+   };
+   UINT32 count = 0;
+   if (!down) GetPointerPenInfoHistory(id, &count, nullptr);
+   if (count > 1 && count <= 4096) {
+    std::vector<POINTER_PEN_INFO> history(count);
+    if (GetPointerPenInfoHistory(id, &count, history.data())) {
+     for (auto i = count; i > 1; --i) appendPen(history[i - 1], 1, true);
+     if (count) appendPen(history.front(), up ? 2U : 1U, false);
+    }
+   }
+   if (samples.empty()) {
+    POINTER_PEN_INFO point{};
+    if (GetPointerPenInfo(id, &point)) appendPen(point, down ? 0U : up ? 2U : 1U, false);
+    else append(info, 0, false, down ? 0U : up ? 2U : 1U, false);
+   }
+  } else append(info, 0, false, down ? 0U : up ? 2U : 1U, false);
+  if (samples.empty()) return;
+  const bool accepted = submit(samples.data(), samples.size());
+  if (up) contacts_.erase(id);
+  else if (accepted) contacts_.insert_or_assign(id, samples.back());
+ }
+
+ void cancelInput() noexcept {
+  if (mouse_) { cancel(*mouse_); mouse_.reset(); }
+  for (const auto& [id, point] : contacts_) { (void)id; cancel(point); }
+  contacts_.clear();
+ }
+
+ void dismissSelectionMenu(bool restoreFocus) noexcept {
+  if (const auto emitter = EventEmitter()) emitter->onWindowsSelectionMenuDismiss({restoreFocus});
+ }
+
+ static bool traceInput() noexcept {
+  static const bool enabled = [] { wchar_t value[2]{}; return GetEnvironmentVariableW(L"AXIOM_RNW_TRACE_INPUT", value, 2) == 1 && value[0] == L'1'; }();
+  return enabled;
+ }
+
+ static LRESULT CALLBACK observeInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) noexcept {
+  auto& self = *reinterpret_cast<AxiomCanvasView*>(data);
+  const bool pointer = message == WM_POINTERDOWN || message == WM_POINTERUPDATE || message == WM_POINTERUP;
+  const bool mouse = (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || (message == WM_MOUSEMOVE && (w & MK_LBUTTON))) && !promotedMouse();
+  if (traceInput() && pointer) {
+   const auto id = GET_POINTERID_WPARAM(w);
+   POINTER_PEN_INFO info{};
+   if (GetPointerPenInfo(id, &info)) std::fprintf(stderr, "RNW pen hwnd=%p id=%u phase=%s pressure=%u frame=%u x=%ld y=%ld\n",
+       window, id, message == WM_POINTERDOWN ? "down" : message == WM_POINTERUP ? "up" : "move",
+       info.pressure, info.pointerInfo.frameId, info.pointerInfo.ptPixelLocation.x, info.pointerInfo.ptPixelLocation.y);
+  } else if (traceInput() && mouse) {
+   std::fprintf(stderr, "RNW mouse hwnd=%p id=1 phase=%s x=%d y=%d\n", window,
+        message == WM_LBUTTONDOWN ? "down" : message == WM_LBUTTONUP ? "up" : "move", GET_X_LPARAM(l), GET_Y_LPARAM(l));
+  }
+  if (self.Props() && self.Props()->windowsSelectionMenuOpen.value_or(false)) {
+   if (message == WM_KEYDOWN && w == VK_ESCAPE) { self.dismissSelectionMenu(true); return 0; }
+   if (message == WM_POINTERDOWN || (mouse && message == WM_LBUTTONDOWN)) {
+    if (traceInput()) std::fprintf(stderr, "RNW menu dismiss via canvas hwnd=%p\n", window);
+    self.dismissSelectionMenu(false);
+   }
+  }
+  return DefSubclassProc(window, message, w, l);
+ }
+
+ void installObserver() noexcept {
+  // Install above the Windows Ink subclass, even when the native surface rebinds.
+  const auto id = reinterpret_cast<UINT_PTR>(this);
+  RemoveWindowSubclass(window_, observeInput, id);
+  SetWindowSubclass(window_, observeInput, id, reinterpret_cast<DWORD_PTR>(this));
+ }
+
  static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l){
   auto* self=reinterpret_cast<AxiomCanvasView*>(GetWindowLongPtrW(window,GWLP_USERDATA));
   if(message==WM_NCCREATE){self=static_cast<AxiomCanvasView*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}
@@ -71,18 +197,13 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
     self->hover(-1,-1);
     return 0;
    }
-   if(message==WM_POINTERDOWN||message==WM_POINTERUPDATE||message==WM_POINTERUP){
-    const auto pointer=GET_POINTERID_WPARAM(w);POINTER_INPUT_TYPE type=PT_POINTER;GetPointerType(pointer,&type);
-    std::vector<axiom_native_sample> samples;
-    auto sample=[&](const POINTER_INFO& info,float pressure,bool hasPressure){POINT p=info.ptPixelLocation;ScreenToClient(window,&p);LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);const auto time=info.PerformanceCount?std::uint64_t((static_cast<long double>(info.PerformanceCount)*1e9L)/frequency.QuadPart):GetTickCount64()*1000000;
-      samples.push_back({type==PT_PEN?3ULL:2ULL,pointer,time,p.x/self->dpr_,p.y/self->dpr_,pressure,0,0,message==WM_POINTERDOWN?0U:message==WM_POINTERUP?2U:1U,type==PT_PEN?2U:1U,hasPressure?1U:0U,0});};
-    if(type==PT_PEN){UINT32 count=0;GetPointerPenInfoHistory(pointer,&count,nullptr);if(!count||count>4096)return 0;std::vector<POINTER_PEN_INFO> history(count);if(!GetPointerPenInfoHistory(pointer,&count,history.data()))return 0;for(auto it=history.rbegin();it!=history.rend();++it)sample(it->pointerInfo,it->pressure/1024.0F,(it->penMask&PEN_MASK_PRESSURE)!=0);}
-    else{POINTER_INFO info{};if(!GetPointerInfo(pointer,&info))return 0;sample(info,0,false);}
-    if(self->generation_)axiom_native_input(self->token_.c_str(),self->generation_,samples.data(),samples.size());return 0;
+   if(message==WM_POINTERDOWN||message==WM_POINTERUPDATE||message==WM_POINTERUP||message==WM_POINTERCAPTURECHANGED){
+    self->pointer(message, GET_POINTERID_WPARAM(w));
+    return 0;
    }
    if(message==WM_LBUTTONDOWN||message==WM_MOUSEMOVE||message==WM_LBUTTONUP){
     // Promoted WM_POINTER mouse packets are not a second input sequence.
-    if((GetMessageExtraInfo()&0xFFFFFF80)==0xFF515700)return 0;
+    if(promotedMouse())return 0;
     if(message==WM_MOUSEMOVE&&!(w&MK_LBUTTON)){
      if(!(w&(MK_RBUTTON|MK_MBUTTON|MK_XBUTTON1|MK_XBUTTON2))){
       if(!self->trackingMouseLeave_){
@@ -93,17 +214,38 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
      }
      return 0;
     }
-    if(message==WM_LBUTTONDOWN)SetCapture(window);
+    if (message != WM_LBUTTONDOWN && !self->mouse_) return 0;
     axiom_native_sample s{1,1,GetTickCount64()*1000000,GET_X_LPARAM(l)/self->dpr_,GET_Y_LPARAM(l)/self->dpr_,0,0,0,message==WM_LBUTTONDOWN?0U:message==WM_LBUTTONUP?2U:1U,0,0,0};
-    if(self->generation_)axiom_native_input(self->token_.c_str(),self->generation_,&s,1);
-    if(message==WM_LBUTTONUP)ReleaseCapture();return 0;
+    if (self->submit(&s, 1) && message != WM_LBUTTONUP) {
+     self->mouse_ = s;
+     if (message == WM_LBUTTONDOWN) SetCapture(window);
+    }
+    if (message == WM_LBUTTONUP) {
+     self->mouse_.reset();
+     if (GetCapture() == window) ReleaseCapture();
+    }
+    return 0;
    }
-   if(message==WM_KILLFOCUS||message==WM_CANCELMODE){self->hover(-1,-1);self->detach();self->attach();}
+   if (message == WM_KILLFOCUS) self->hover(-1, -1);
+   if (message == WM_CAPTURECHANGED && self->mouse_) {
+    self->cancel(*self->mouse_);
+    self->mouse_.reset();
+   }
+   if (message == WM_CANCELMODE) self->cancelInput();
   }catch(...){return 0;}}
   return DefWindowProcW(window,message,w,l);
  }
- void detach()noexcept{if(generation_&&!token_.empty())axiom_native_detach(token_.c_str(),generation_);generation_=0;}
- void attach()noexcept{if(generation_||token_.empty()||!window_||width_<=0||height_<=0)return;axiom_native_view view{sizeof(view),1,window_,this,width_,height_,dpr_};axiom_native_attach(token_.c_str(),&view,&generation_);}
+ void detach()noexcept{
+  cancelInput();
+  if(window_)RemoveWindowSubclass(window_, observeInput, reinterpret_cast<UINT_PTR>(this));
+  if(generation_&&!token_.empty())axiom_native_detach(token_.c_str(),generation_);
+  generation_=0;
+ }
+ void attach()noexcept{
+  if(generation_||token_.empty()||!window_||width_<=0||height_<=0)return;
+  axiom_native_view view{sizeof(view),1,window_,this,width_,height_,dpr_};
+  if(axiom_native_attach(token_.c_str(),&view,&generation_)==AXIOM_NATIVE_OK)installObserver();
+ }
 public:
  ~AxiomCanvasView(){detach();chromeAppearance_.reset();if(window_){KillTimer(window_,1);DestroyWindow(window_);}}
  void Initialize(const winrt::Microsoft::ReactNative::ComponentView& view)noexcept{
@@ -134,7 +276,11 @@ public:
    if (creatingWindow || updateSurface) applyChromeRegion();
    else chromeAppearance_.reposition();
    if (!generation_) attach();
-   else if (updateSurface) axiom_native_resize(token_.c_str(),generation_,width_,height_,dpr_);
+   else if (updateSurface) {
+    cancelInput();
+    axiom_native_resize(token_.c_str(),generation_,width_,height_,dpr_);
+    installObserver();
+   }
   }catch(...){detach();}
  }
 };

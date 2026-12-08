@@ -116,6 +116,7 @@
   <ItemGroup>
     <ClInclude Include="AxiomModule.h" />
     <ClInclude Include="AxiomCanvasView.h" />
+    <ClInclude Include="AxiomSelectionPopup.h" />
     <ClInclude Include="AxiomChromeAppearance.h" />
     <ClInclude Include="AxiomChromeArtwork.h" />
     <ClInclude Include="AxiomDemoIconArtwork.h" />

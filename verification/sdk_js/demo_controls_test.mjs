@@ -316,3 +316,20 @@ test('shared shape toolbar follows camera projection and moves below a shape nea
     {x: 105, y: 234, placement: 'below', selection: [105, 110, 305, 190]});
   assert.equal(positionDemoShapeToolbar([50, -100, 150, -30], matrix, viewport, toolbar), null);
 });
+
+test('selection toolbar keeps the same DIP gaps when the Windows viewport or camera changes', async () => {
+  const {positionDemoShapeToolbar} = await import('../../sdk/api/demo-controls.mjs');
+  const selection = [400, 280, 610, 375];
+  const size = [298, 52];
+  const options = {gapBelow:44, panelSpace:54};
+  for (const dpi of [1, 1.5]) {
+    const viewport = [8, 72, 1920 / dpi - 8, 1008 / dpi - 100];
+    const upper = positionDemoShapeToolbar(selection, [1.2, 0, 0, 1.2, 40, -230], viewport, size, options);
+    const lower = positionDemoShapeToolbar(selection, [1.2, 0, 0, 1.2, -40, 60], viewport, size, options);
+    assert.equal(upper.placement, 'below');
+    assert.equal(upper.y - upper.selection[3], 44);
+    assert.equal(lower.placement, 'above');
+    assert.equal(lower.selection[1] - lower.y - size[1], 42);
+    assert.equal(upper.x - lower.x, 80);
+  }
+});

@@ -6,5 +6,7 @@ export interface NativeProps extends ViewProps {
   // Demo toolbar geometry in canvas DIPs. Each entry ends with opaque fill and border RGB values.
   windowsChromeRegions?: ReadonlyArray<Float>;
   onWindowsDisplayScaleChange?: DirectEventHandler<Readonly<{scale: Float}>>;
+  windowsSelectionMenuOpen?: boolean;
+  onWindowsSelectionMenuDismiss?: DirectEventHandler<Readonly<{restoreFocus: boolean}>>;
 }
 export default codegenNativeComponent<NativeProps>('AxiomCanvasView') as HostComponent<NativeProps>;
