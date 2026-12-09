@@ -7,6 +7,7 @@ import type * as WebSDK from '../../../web/axiom.mjs';
 export type DemoController = Controller;
 export const isWebDemo = true;
 export const NativeDemoGlass = null;
+export const windowsCanvasResolution = undefined;
 export const s65Preview = undefined;
 
 const touchPointer = matchMedia('(pointer: coarse)');

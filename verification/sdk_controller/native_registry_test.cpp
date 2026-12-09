@@ -22,21 +22,49 @@ void checkWindowsCanvasResolution() {
  expect(window != nullptr, "create a Windows canvas HWND");
  struct Window { HWND handle; ~Window() { DestroyWindow(handle); } } ownedWindow{window};
  const NativeView view{window, &ownedWindow, 1920, 1010, 2};
- Session session(makeWindowsNativePlatform(view, {}));
- const auto request = [&](std::string_view command) {
-  const auto result = Json::parse(session.call(command));
+ NativeSessions sessions([](const NativeView& attached) { return makeWindowsNativePlatform(attached, {}); });
+ const auto token = sessions.create(R"({"documentId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","builtinFonts":false,"permission":"localSingleUser"})", {});
+ const auto generation = sessions.attach(token, view);
+ expect(generation != 0, "bind the actual Windows render surfaces");
+ const auto call = [&](const Json& command) { return Json::parse(sessions.call(token, command.dump(), {})); };
+ const auto request = [&](const Json& command) {
+  const auto result = call(command);
   if (!result.value("ok", false)) throw std::runtime_error(result.dump());
-  return result;
+  return result.at("value");
  };
- request(R"({"command":"open","documentId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","builtinFonts":false})");
- const auto metrics = session.composition()->surfaceMetrics();
- expect(metrics && metrics->available, "bind the actual Windows render surfaces");
- expect(metrics->logicalWidth == 1920 && metrics->logicalHeight == 1010 && metrics->devicePixelRatio == 2,
-        "keep the host logical viewport and DPI");
- if (metrics->width != 1920 || metrics->height != 1010) {
-  throw std::runtime_error("expected a 1920x1010 render target, got " +
-                           std::to_string(metrics->width) + "x" + std::to_string(metrics->height));
- }
+ const auto readResolution = [&] { return request({{"command", "windowsCanvasResolution"}, {"action", "read"}}); };
+ const auto resolution = readResolution();
+ expect(resolution.at("limit") == 1080 && resolution.at("renderWidth") == 1920 && resolution.at("renderHeight") == 1010,
+        "default to a 1920x1010 render target");
+ expect(resolution.at("windowWidth") == 3840 && resolution.at("windowHeight") == 2020,
+        "keep the host size independent of the render target");
+ const auto state = [&] { return request({{"command", "state"}}); };
+ const auto before = state();
+ const auto setResolution = [&](int limit, std::uint64_t attachment) {
+  return call({{"command", "windowsCanvasResolution"}, {"action", "set"},
+               {"limit", limit}, {"attachment", std::to_string(attachment)}});
+ };
+ expect(setResolution(-1, generation).at("code") == "INVALID_ARGUMENT", "reject an invalid limit");
+ expect(setResolution(720, generation + 1).at("code") == "STALE_ATTACHMENT", "reject an old view's request");
+ input::PlatformPointerSample sample;
+ sample.source = 1;
+ sample.pointer = 1;
+ sample.timestampNs = 1000;
+ sample.x = 30;
+ sample.y = 40;
+ sample.phase = input::PointerPhase::kDown;
+ expect(sessions.input(token, generation, {{sample}}), "start a contact");
+ expect(setResolution(720, generation).at("code") == "BUSY", "preserve an active contact");
+ sample.timestampNs = 2000;
+ sample.phase = input::PointerPhase::kCancel;
+ expect(sessions.input(token, generation, {{sample}}), "finish the contact");
+ expect(setResolution(720, generation).value("ok", false), "change the attached surface resolution");
+ const auto lower = readResolution();
+ expect(lower.at("renderWidth") == 1280 && lower.at("renderHeight") == 673,
+        "scale both axes within the 720p limit");
+ expect(state().at("surface") == before.at("surface") && state().at("camera") == before.at("camera") &&
+        state().at("lastCommit").at("ordinal") == before.at("lastCommit").at("ordinal"),
+        "changing resolution preserves logical viewport, camera and history");
  RECT preview{};
  EnumThreadWindows(GetCurrentThreadId(), [](HWND candidate, LPARAM output) -> BOOL {
   wchar_t name[64]{};
@@ -44,14 +72,17 @@ void checkWindowsCanvasResolution() {
   return !GetClientRect(candidate, reinterpret_cast<RECT*>(output));
  }, reinterpret_cast<LPARAM>(&preview));
  expect(preview.right == 3840 && preview.bottom == 2020, "present the preview across the full host canvas");
- const auto camera = request(R"({"command":"state"})").at("value").at("camera");
+ expect(setResolution(0, generation).value("ok", false), "restore native pixels");
+ expect(readResolution().at("renderWidth") == 3840 && readResolution().at("renderHeight") == 2020,
+        "native mode uses the full host area");
+ expect(setResolution(1080, generation).value("ok", false), "return to the default limit");
  expect(SetWindowPos(window, nullptr, 0, 0, 1280, 720, SWP_NOZORDER | SWP_NOACTIVATE), "resize the canvas HWND");
- request(R"({"command":"resize","width":640,"height":360,"dpr":2})");
- const auto resized = session.composition()->surfaceMetrics();
- expect(resized && resized->available && resized->width == 1280 && resized->height == 720,
-        "render the smaller window at its native resolution");
- expect(request(R"({"command":"state"})").at("value").at("camera") == camera, "resize preserves the camera");
- request(R"({"command":"close"})");
+ expect(sessions.resize(token, generation, 640, 360, 2), "resize the attached logical view");
+ const auto resized = readResolution();
+ expect(resized.at("limit") == 1080 && resized.at("renderWidth") == 1280 && resized.at("renderHeight") == 720,
+        "keep the chosen ceiling and use native resolution below it");
+ expect(state().at("camera") == before.at("camera"), "resize preserves the camera");
+ expect(sessions.close(token), "close the native test session");
 }
 #endif
 

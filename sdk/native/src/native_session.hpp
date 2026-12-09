@@ -12,6 +12,8 @@ class NativeSessionPlatform:public SessionPlatform {
 public:
  virtual bool attach(const NativeView&)=0;
  virtual bool detach()=0;
+ virtual std::optional<std::uint32_t> windowsRenderLimit() const noexcept { return std::nullopt; }
+ virtual bool setWindowsRenderLimit(std::uint32_t) { return false; }
  // Native collectors may have input in flight outside the Runtime owner thread.
  virtual bool pausePlatformInput() { return true; }
  virtual void resumePlatformInput() noexcept {}

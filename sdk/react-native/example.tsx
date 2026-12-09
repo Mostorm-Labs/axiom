@@ -131,7 +131,8 @@ import {demoIconMasks} from './src/demo-icon-masks';
 import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
 import {
   createDemoController, defaultFiles, demoControllerKey, DemoCanvas, demoSettings, isWebDemo,
-  NativeDemoGlass, s65Preview, useDemoSelectionEscape, useDemoTouchControls, type DemoController,
+  NativeDemoGlass, s65Preview, useDemoSelectionEscape, useDemoTouchControls, windowsCanvasResolution,
+  type DemoController, type WindowsCanvasResolution,
 } from './src/demo-platform';
 
 export type {DemoFileHost} from './src/demo-file-host';
@@ -1522,6 +1523,72 @@ function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
 
 type BoardChoice = {key: string; name: string; current: boolean; select: () => Promise<void>};
 
+type BoardDebugTab = DemoDebugTab | 'canvasResolution';
+
+const canvasResolutionPresets = [720, 900, 1080, 1440, 2160, 0];
+
+function WindowsCanvasResolutionControls({controller, ready, width, height, displayScale}: {
+  controller: DemoController;
+  ready: boolean;
+  width: number;
+  height: number;
+  displayScale: number;
+}) {
+  const styles = useDemoStyles();
+  const [current, setCurrent] = useState<WindowsCanvasResolution>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const applying = useRef(false);
+  useEffect(() => {
+    if (!ready || !windowsCanvasResolution) return;
+    let active = true;
+    setError('');
+    void windowsCanvasResolution(controller).then(value => {
+      if (active && !applying.current) setCurrent(value);
+    }).catch(cause => { if (active) setError(errorMessage(cause)); });
+    return () => { active = false; };
+  }, [controller, ready, width, height, displayScale]);
+
+  const applyLimit = async (limit: number) => {
+    if (!current || !ready || !windowsCanvasResolution || applying.current || limit === current.limit) return;
+    applying.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      setCurrent(await windowsCanvasResolution(controller, {attachment: current.attachment, limit}));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      applying.current = false;
+      setBusy(false);
+    }
+  };
+
+  return <>
+    {current && ready ? <View accessibilityLiveRegion="polite">
+      <Text style={styles.text}>实际渲染 {current.renderWidth} × {current.renderHeight} px</Text>
+      <Text style={styles.hint}>画布显示区域 {current.windowWidth} × {current.windowHeight} px</Text>
+    </View> : <Text style={styles.hint}>正在读取画布尺寸…</Text>}
+    <Field label="渲染分辨率上限" description="按画布比例缩放。选择原生可使用显示区域的全部像素。">
+      {canvasResolutionPresets.map(limit => <DemoButton key={limit} label={limit ? `${limit}p` : '原生'}
+        active={current?.limit === limit} disabled={busy || !current || !ready} onPress={() => void applyLimit(limit)} />)}
+    </Field>
+    <Field label="自定义上限（p）" description="240–4320。按 Enter 或离开输入框后应用。">
+      <ValueInput label="自定义分辨率上限" value={current?.limit ? String(current.limit) : ''}
+        numeric disabled={busy || !current || !ready} onCommit={text => {
+          const limit = Number(text);
+          if (!/^\d+$/.test(text) || limit < 240 || limit > 4320) {
+            setError('请输入 240–4320 之间的整数');
+            return;
+          }
+          void applyLimit(limit);
+        }} />
+    </Field>
+    {busy && <Text accessibilityLiveRegion="polite" style={styles.hint}>正在应用分辨率…</Text>}
+    {error && <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>}
+  </>;
+}
+
 export function AxiomDemo({controller, files = defaultFiles, error, setError, onOpenDiagnostics, comments = [],
   surfaceEnabled = true, startup, onCreateBoard, onNameChange, switchBoards}: {
   controller: DemoController;
@@ -1562,7 +1629,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const compact = !landscape && viewport.width < ui(DEMO_COMPACT_WIDTH);
   const diagnosticsHost = React.useContext(InlineDiagnostics);
   const inlineDiagnostic = diagnosticsHost?.current?.controller === controller ? diagnosticsHost.current : undefined;
-  const [debugTab, setDebugTab] = useState<DemoDebugTab>('parameters');
+  const [debugTab, setDebugTab] = useState<BoardDebugTab>('parameters');
+  const [windowsCanvasScale, setWindowsCanvasScale] = useState(0);
   const [diagnosticsAvailable, setDiagnosticsAvailable] = useState(false);
   const hasInlineDiagnostics = Boolean(diagnosticsHost);
   const [dockMenu, setDockMenu] = useState<DockMenu>();
@@ -2365,7 +2433,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         return null;
     }
   })();
-  const openDebug = (tab: DemoDebugTab) => {
+  const openDebug = (tab: BoardDebugTab) => {
     setDockMenu(undefined);
     setShapeMenu(undefined);
     setDebugTab(tab);
@@ -2696,7 +2764,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <View key={id} style={styles.debugTab}>
             <DemoButton label={label} active={activeDebugTab === id} onPress={() => openDebug(id)} />
           </View>)}
+        {windowsCanvasResolution && <View style={styles.debugTab}>
+          <DemoButton label="画布分辨率" active={activeDebugTab === 'canvasResolution'} onPress={() => openDebug('canvasResolution')} />
+        </View>}
       </View>}
+      {activeDebugTab === 'canvasResolution' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
+        <WindowsCanvasResolutionControls controller={controller} ready={ready} width={state?.surface.width ?? 0}
+          height={state?.surface.height ?? 0} displayScale={windowsCanvasScale} />
+      </ScrollView>}
       {activeDebugTab === 'diagnostics' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         {inlineDiagnostic && diagnosticsHost
           ? <DiagnosticsDialog key={demoControllerKey(controller)} {...inlineDiagnostic} files={files} restore={diagnosticsHost.restore} />
@@ -3058,6 +3133,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               {surfaceEnabled && viewMounted && <DemoCanvas ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
                 windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
+                onWindowsDisplayScaleChange={windowsCanvasResolution ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
                 windowsSelectionMenuOpen={isWindows ? !!activeShapeMenu : undefined}
                 onWindowsSelectionMenuDismiss={isWindows ? ({nativeEvent: {restoreFocus}}) => dismissSelectionMenu(restoreFocus) : undefined} />}
             </View>

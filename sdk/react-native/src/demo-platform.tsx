@@ -3,7 +3,9 @@ import {
   NativeModules, Platform, Settings, TurboModuleRegistry, UIManager, requireNativeComponent,
   type ColorValue, type TurboModule, type ViewProps,
 } from 'react-native';
+import {AxiomError} from '../../api/axiom.mjs';
 import type {NativeController} from './controller';
+import NativeAxiom from './specs/NativeAxiom';
 import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeComponent';
 import {decodeImageBytes, encodeImageBytes, type DemoFileHost, type ImageMime} from './demo-file-host';
 
@@ -13,6 +15,24 @@ export type {NativeController as DemoController} from './controller';
 export const isWebDemo = false;
 export const demoSettings = Settings;
 export const demoControllerKey = (controller: NativeController) => controller.sessionToken;
+export type WindowsCanvasResolution = Readonly<{
+  attachment: string;
+  limit: number;
+  windowWidth: number;
+  windowHeight: number;
+  renderWidth: number;
+  renderHeight: number;
+}>;
+
+export const windowsCanvasResolution = Platform.OS === 'windows'
+  ? async (controller: NativeController, change?: {attachment: string; limit: number}): Promise<WindowsCanvasResolution> => {
+    const request = {command: 'windowsCanvasResolution', action: change ? 'set' : 'read', ...change};
+    const reply = JSON.parse(await NativeAxiom.request(controller.sessionToken, JSON.stringify(request), []));
+    if (!reply.ok) throw new AxiomError(reply.code ?? 'REJECTED');
+    return reply.value;
+  }
+  : undefined;
+
 export function useDemoSelectionEscape(_dismiss: (() => void) | undefined) {}
 export function useDemoTouchControls() {
   return Platform.OS === 'ios' && Platform.isPad;

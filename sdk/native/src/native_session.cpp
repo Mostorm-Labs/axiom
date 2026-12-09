@@ -150,6 +150,32 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
   const auto actionField = request.find("action");
   const auto action = actionField != request.end() && actionField->is_string()
       ? actionField->get<std::string>() : std::string{};
+  if (command == "windowsCanvasResolution") {
+   auto limit = e->platform().windowsRenderLimit();
+   if (!limit) return error("UNSUPPORTED");
+   if (!bytes.empty() || (action != "read" && action != "set")) return error("INVALID_ARGUMENT");
+   if (action == "set") {
+    if (request.at("attachment").get<std::string>() != std::to_string(e->generation))
+     return error("STALE_ATTACHMENT");
+    const auto& value = request.at("limit");
+    if (!value.is_number_integer()) return error("INVALID_ARGUMENT");
+    const auto height = value.get<std::int64_t>();
+    if (height != 0 && (height < 240 || height > 4320)) return error("INVALID_ARGUMENT");
+    PlatformInputPause pause(e->platform());
+    if (!e->contacts.empty() || !pause.begin()) return error("BUSY");
+    if (!e->platform().setWindowsRenderLimit(static_cast<std::uint32_t>(height)))
+     return error("SURFACE_REJECTED");
+    limit = static_cast<std::uint32_t>(height);
+   }
+   const auto metrics = e->session->composition()->surfaceMetrics();
+   if (!metrics || !metrics->available) return error("SURFACE_REJECTED");
+   return Json{{"ok", true}, {"value", {
+     {"attachment", std::to_string(e->generation)}, {"limit", *limit},
+     {"windowWidth", std::lround(metrics->logicalWidth * metrics->devicePixelRatio)},
+     {"windowHeight", std::lround(metrics->logicalHeight * metrics->devicePixelRatio)},
+     {"renderWidth", metrics->width}, {"renderHeight", metrics->height},
+   }}}.dump();
+  }
   const bool changesToolOrCamera = command == "control" || command == "textEdit" || command == "section" ||
       (command == "text" && action == "intent") ||
       (command == "image" && action != "readCrop" && action != "read");

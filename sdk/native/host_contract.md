@@ -18,13 +18,28 @@ A Host must provide the existing Runtime platform seam, not a parallel editor:
 The provider performs surface/context/present/readback only. It does not own
 semantic objects, selection, history, brush profiles or viewport intent.
 
-The Windows native view binding keeps the HWND and logical viewport at the
-host's DPI. When the canvas exceeds 1920×1080 pixels (1080×1920 in portrait),
-the canonical and Skia preview buffers fit within that extent at the same
-aspect ratio. DirectComposition scales both buffers to the attached HWND.
-Input and Windows Ink use the host DPI, and `readState().surface` continues to
-report the logical viewport size. The separate Windows annotation host uses
-its own presentation policy.
+The Windows native view binding uses the host DPI for the HWND, logical
+viewport, input and Windows Ink. The default 1080p ceiling fits the canonical
+and Skia preview buffers into 1920×1080 pixels in landscape or 1080×1920 in
+portrait. DirectComposition scales both buffers to the attached HWND.
+
+The Windows RNW Demo uses the private `windowsCanvasResolution` command over
+`axiom_native_call`. `read` returns `attachment` as a decimal generation
+string and `limit`, `renderWidth`, `renderHeight`, `windowWidth` and
+`windowHeight` as integers. `set` requires that attachment string and an
+integer `limit`. Zero uses the host pixels directly. A value from 240 to 4320
+sets the short side of a 16:9 ceiling, transposed for portrait. The renderer
+fits the viewport into the ceiling without supersampling. The setting belongs
+to the session and applies to subsequent window resizes. The companion Windows
+annotation host has its own presentation policy.
+
+Both actions require an attached view on the owner thread and use the existing
+native transport ownership rules. A successful `set` reports the applied
+extent. An active contact returns `BUSY`, a superseded view returns
+`STALE_ATTACHMENT`, and a failed rebind returns `SURFACE_REJECTED`. The
+command configures native presentation only. The existing Runtime owners
+continue to provide document state, camera, History and the logical dimensions
+in `readState().surface`.
 
 On Windows, a host can opt in with `windowsRoundInk: true` in the native
 session startup JSON. The attachment must provide a same-thread child HWND.

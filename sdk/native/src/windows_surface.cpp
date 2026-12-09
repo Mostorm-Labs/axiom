@@ -14,20 +14,35 @@
 namespace canvas::sdk {
 namespace {
 
-NativeSurfacePair makeSurfaces(const NativeView& view, bool topmostCanonical) {
-    const auto window = static_cast<HWND>(view.canonical);
-    const SIZE presentationSize{std::lround(view.width * view.dpr), std::lround(view.height * view.dpr)};
-    if (presentationSize.cx <= 0 || presentationSize.cy <= 0) return {};
+struct SurfaceExtent final {
+    SIZE window;
+    SIZE raster;
+};
 
-    // Apply the same pixel budget to the canvas and its Skia preview. The
-    // destination is still the full-resolution HWND, including its UI cutouts.
-    const bool landscape = presentationSize.cx >= presentationSize.cy;
-    const double maxWidth = landscape ? 1920.0 : 1080.0;
-    const double maxHeight = landscape ? 1080.0 : 1920.0;
-    const double scale = (std::min)({1.0, maxWidth / presentationSize.cx, maxHeight / presentationSize.cy});
-    const auto renderWidth = static_cast<std::uint32_t>((std::max)(1L, std::lround(presentationSize.cx * scale)));
-    const auto renderHeight = static_cast<std::uint32_t>((std::max)(1L, std::lround(presentationSize.cy * scale)));
-    const SIZE scaledDestination = scale < 1.0 ? presentationSize : SIZE{};
+SurfaceExtent surfaceExtent(const NativeView& view, std::uint32_t limit) noexcept {
+    const SIZE window{std::lround(view.width * view.dpr), std::lround(view.height * view.dpr)};
+    if (!limit || window.cx <= 0 || window.cy <= 0) return {window, window};
+
+    const bool landscape = window.cx >= window.cy;
+    const double longSide = limit * (16.0 / 9.0);
+    const double maxWidth = landscape ? longSide : limit;
+    const double maxHeight = landscape ? limit : longSide;
+    const double scale = (std::min)({1.0, maxWidth / window.cx, maxHeight / window.cy});
+    return {window, {(std::max)(1L, std::lround(window.cx * scale)),
+                     (std::max)(1L, std::lround(window.cy * scale))}};
+}
+
+NativeSurfacePair makeSurfaces(const NativeView& view, bool topmostCanonical, std::uint32_t limit) {
+    const auto window = static_cast<HWND>(view.canonical);
+    const auto extent = surfaceExtent(view, limit);
+    if (extent.raster.cx <= 0 || extent.raster.cy <= 0) return {};
+
+    // Both Skia targets use the same raster size. DirectComposition fills the
+    // full-resolution HWND and keeps the host's existing UI cutouts.
+    const auto renderWidth = static_cast<std::uint32_t>(extent.raster.cx);
+    const auto renderHeight = static_cast<std::uint32_t>(extent.raster.cy);
+    const bool scaled = extent.raster.cx != extent.window.cx || extent.raster.cy != extent.window.cy;
+    const SIZE scaledDestination = scaled ? extent.window : SIZE{};
     auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
         window, true, false, topmostCanonical, scaledDestination);
     auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
@@ -39,20 +54,20 @@ NativeSurfacePair makeSurfaces(const NativeView& view, bool topmostCanonical) {
 
 class WindowsPlatform final : public NativeSessionPlatform {
 public:
-    WindowsPlatform(NativeView view, std::filesystem::path assets) : initial_(view), assets_(std::move(assets)) {}
+    WindowsPlatform(NativeView view, std::filesystem::path assets) : view_(view), assets_(std::move(assets)) {}
     ~WindowsPlatform() override { stopInk(); }
 
     Json open(runtime::RuntimeComposition& owner, const Json& options) override {
         const auto ink = options.find("windowsRoundInk");
         if (ink != options.end() && !ink->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         wantsInk_ = ink != options.end() && ink->get<bool>();
-        renderer_ = makeSkiaNativePlatform(initial_, [topmostCanonical = !wantsInk_](const NativeView& view) {
-            return makeSurfaces(view, topmostCanonical);
+        renderer_ = makeSkiaNativePlatform(view_, [this](const NativeView& view) {
+            return makeSurfaces(view, !wantsInk_, renderLimit_);
         }, assets_);
         owner_ = &owner;
         auto result = renderer_->open(owner, options);
         if (result.value("ok", false)) {
-            window_ = static_cast<HWND>(initial_.canonical);
+            window_ = static_cast<HWND>(view_.canonical);
             startInk();
         }
         return result;
@@ -60,6 +75,7 @@ public:
 
     bool attach(const NativeView& view) override {
         if (!renderer_->attach(view)) return false;
+        view_ = view;
         window_ = static_cast<HWND>(view.canonical);
         startInk();
         return true;
@@ -78,8 +94,25 @@ public:
     bool resize(float width, float height, float dpr) override {
         cancelPlatformInput();
         if (!renderer_->resize(width, height, dpr)) return false;
+        view_.width = width;
+        view_.height = height;
+        view_.dpr = dpr;
         startInk();
         return true;
+    }
+
+    std::optional<std::uint32_t> windowsRenderLimit() const noexcept override { return renderLimit_; }
+
+    bool setWindowsRenderLimit(std::uint32_t limit) override {
+        if (!window_ || !renderer_) return false;
+        const auto previous = surfaceExtent(view_, renderLimit_).raster;
+        const auto requested = surfaceExtent(view_, limit).raster;
+        const auto oldLimit = std::exchange(renderLimit_, limit);
+        if (previous.cx == requested.cx && previous.cy == requested.cy) return true;
+        if (resize(view_.width, view_.height, view_.dpr)) return true;
+        renderLimit_ = oldLimit;
+        (void)resize(view_.width, view_.height, view_.dpr);
+        return false;
     }
 
     bool lose() override { return detach(); }
@@ -146,7 +179,8 @@ public:
 private:
     // Source IDs 1 through 3 belong to the host's ordinary pointer batches.
     static constexpr std::uint64_t inkSource = 4;
-    NativeView initial_;
+    NativeView view_;
+    std::uint32_t renderLimit_ = 1080;
     std::filesystem::path assets_;
     std::unique_ptr<NativeSessionPlatform> renderer_;
     runtime::RuntimeComposition* owner_ = nullptr;
