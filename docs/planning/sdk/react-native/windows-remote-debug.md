@@ -10,12 +10,15 @@
 2. 使用功能分支名和完整提交 SHA 调用 Windows 启动入口。Windows 从 `origin` 获取该分支，在专用工作树内检出指定 SHA 并启动或刷新原生 Demo。
 3. 核对请求和实际运行的 SHA、画板就绪状态及本轮要求的交互。带回日志和可用的截图。发现问题时在 Mac 功能分支修复并推送下一笔提交，再按新 SHA 复验。验证通过后按用户的后续指令合并。
 
-配置好 `windows-dev` 和 [Windows 启动入口](#windows-启动入口) 后，可从 Mac 的仓库根目录执行下面的命令。例子使用本地功能分支 `codex/rnw-toolbar-ui` 和 Windows 的默认入口路径。按实际配置替换分支和路径。只验证已推送提交时执行 SSH 那一行，并传入目标分支和完整 SHA。
+推送功能分支后，从 Mac 的仓库根目录执行以下命令。它读取当前分支和完整 `HEAD` SHA，通过标准输入调用已验证的 [Windows 启动入口](#windows-启动入口)。验证其他已推送的提交时，将前两行分别设为目标分支的 `refs/heads/...` 引用和目标提交的完整 SHA。
 
 ```sh
-rnw_verify_sha=$(git rev-parse 'refs/heads/codex/rnw-toolbar-ui^{commit}') &&
-  git push origin "${rnw_verify_sha}:refs/heads/codex/rnw-toolbar-ui" &&
-  ssh windows-dev "powershell.exe -NoProfile -File C:\AxiomLab\Invoke-AxiomRnwVerify.ps1 -Branch codex/rnw-toolbar-ui -Commit ${rnw_verify_sha}"
+rnw_verify_ref=$(git symbolic-ref --quiet HEAD) &&
+  rnw_verify_sha=$(git rev-parse --verify HEAD) &&
+  printf '%s\n%s\n' "${rnw_verify_ref#refs/heads/}" "$rnw_verify_sha" |
+    ssh -T -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=yes \
+      -o HostKeyAlgorithms=ssh-ed25519 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+      windows-dev 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Users\NearHub\axrn\rnw-verify\Invoke-AxiomRnwVerify.ps1 -UseStdin'
 ```
 
 首次连通时先用 `ssh windows-dev hostname` 验证登录。Windows 端需能读取 `origin`，并已配置独立工作树、Metro 和交互式启动任务。遇到阻塞时报告失败的步骤和日志。
@@ -26,24 +29,34 @@ rnw_verify_sha=$(git rev-parse 'refs/heads/codex/rnw-toolbar-ui^{commit}') &&
 2. 在 Windows 启用远程桌面并授权同一个账号。用 Mac 上的 Windows App 连接一次，确认可以打开 Windows 上的 Visual Studio 和 Demo 工程。需要在物理屏幕上测笔、触控或显示表现时，保留物理会话，并通过已获授权的屏幕共享查看该会话。[Windows App 连接说明](https://learn.microsoft.com/en-us/windows-app/get-started-connect-devices-desktops-apps)
 3. 复用现有 RNW 工程。仓库验证组合为 React Native 0.84.1、React Native Windows 0.84.0、React 19.2.3 和 Node 22。Windows x64 的已有构建使用 VS 2026、MSVC v145 和 Windows SDK 10.0.26100.0。先从 x64 Developer PowerShell 验证 `MSBuild`、`node`、`python`、`cmake` 和 `ninja` 都能运行。[项目开发说明](../../../../sdk/react-native/README.md) · [已有 Windows 构建记录](evidence/2026-11-02-windows-rnw-physical-003/report.md)
 
-Mac 上的 SSH 别名可以放在自己的 `~/.ssh/config` 中。
+已验证的主机为 `NEARHUB-12450H`。Mac 的 `~/.ssh/config` 使用以下条目。
 
 ```sshconfig
 Host windows-dev
-  HostName WINDOWS_HOST
-  User WINDOWS_USER
+  HostName 192.168.18.88
+  User nearhub
+  Port 22
   IdentityFile ~/.ssh/id_ed25519
+  IdentitiesOnly yes
 ```
 
-将 `IdentityFile` 设为与 Windows 上已配置公钥配对的本机密钥。Windows 项目目录和启动脚本路径以实际安装位置为准。
+将 `IdentityFile` 设为与 Windows 上已授权公钥配对的本机密钥。首次连接前核对 ED25519 主机指纹 `SHA256:17Nr5KpNs5WAIab7mRR7rtTz3AfVCRTIljC+GFXsXbU`，匹配后记录到本机 `known_hosts`。
+
+| Windows 配置 | 实测值 |
+| --- | --- |
+| 验证工作树 | `C:\Users\NearHub\.codex\worktrees\rnw-verify\axiom` |
+| RNW 消费者 | `C:\Users\NearHub\Documents\ChatGPT\axiom\out\windows-remote\consumer` |
+| Metro 源码目录 | `C:\Users\NearHub\Documents\ChatGPT\axiom\out\windows-remote\shared\axiom-react-native` |
+| Metro 地址 | `127.0.0.1:8081` |
+| 交互式任务 | `AxiomRnwVerify`，在 `NearHub` 登录的桌面会话中运行 |
 
 ## 首次构建与运行
 
-从 Windows 的 Axiom 仓库创建独立验证工作树。例如从 `origin/main` 初始化 `C:\AxiomLab\rnw-verify`，日常验证时在该目录检出请求指定的 SHA。
+日常验证直接复用 Windows 的独立验证工作树。首次配置该目录时，从 Windows 的 Axiom 仓库运行以下命令。
 
 ```powershell
 git fetch origin
-git worktree add --detach C:/AxiomLab/rnw-verify origin/main
+git worktree add --detach C:/Users/NearHub/.codex/worktrees/rnw-verify/axiom origin/main
 ```
 
 复用已安装且配套的原生 SDK 和消费者依赖。首次准备 SDK 或改动涉及原生目标时，从验证工作树的 x64 Developer PowerShell 使用以下构建和打包入口。为每次构建指定新的输出目录。正式打包脚本要求源码干净且与传入的提交完全匹配。
@@ -82,23 +95,17 @@ if ($LASTEXITCODE) { throw "RNW build failed: $LASTEXITCODE" }
 
 ## Windows 启动入口
 
-在 Windows 主机配置接受 `-Branch` 和 `-Commit` 的 PowerShell 入口，例如 `C:\AxiomLab\Invoke-AxiomRnwVerify.ps1`。用现有的消费者和已验证的启动命令实现以下步骤。
+实测入口是 `C:\Users\NearHub\axrn\rnw-verify\Invoke-AxiomRnwVerify.ps1`。使用 `-UseStdin` 时，第一行传入分支名，第二行传入完整提交 SHA。启动入口通过已配置的消费者执行以下步骤。
 
 1. 检查专用验证工作树状态。发现本地改动时报告文件并结束本轮。在该工作树内用 `git fetch origin "refs/heads/$Branch"` 获取请求分支，用 `git merge-base --is-ancestor $Commit FETCH_HEAD` 确认请求提交位于分支历史中。以 detached HEAD 检出该完整 SHA，并用 `git rev-parse HEAD` 核对。即使分支已前进也检出请求里的提交。
 2. 更新验证消费者实际加载的开发包。按改动范围决定复用 Debug 构建还是重编，将实际源码目录、构建结果和 DLL 路径写入本轮日志。重编时也记录工具链和 DLL 哈希。
 3. 用交互式任务启动或刷新 Demo。为每轮生成运行编号和日志目录，复用本项目的 Metro，同一时间只运行一次验证。SSH 调用等待本轮结果，并返回实际 SHA、Demo PID、就绪状态及日志路径。拉取、检出、构建或启动失败时返回对应的错误和非零退出码。
 
-任务计划以登录桌面的同一个用户运行，选择「仅在用户登录时运行」，并设置已有实例运行时忽略重复启动。以下注册示例使用已配置的 Windows 启动脚本。SSH 入口把本轮的分支和 SHA 交给该任务，再读取同一运行编号的结果。[任务计划交互运行规则](https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks)
-
-```powershell
-$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-  -Argument '-NoProfile -File "C:\AxiomLab\Run-AxiomRnwVerify.ps1"' -WorkingDirectory 'C:\AxiomLab'
-$principal = New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName AxiomRnwVerify -Action $action -Principal $principal -Settings $settings
-```
+任务 `AxiomRnwVerify` 以登录桌面的 `NearHub` 账号运行。SSH 入口将本轮的分支和 SHA 交给该任务，再按请求 ID 读取 `C:\Users\NearHub\axrn\rnw-verify\logs\<请求 ID>\run.json`，并返回本轮退出码。[任务计划交互运行规则](https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks)
 
 Windows 登录后，从 Mac 用已有提交调用入口，确认返回的是本轮进程和日志。可以通过 SCP 取回构建日志和截图。需要操作 UI 或停在断点时，从 Mac 打开 Windows App，进入任务所在的用户会话。
+
+Mac 实测提交 `6dd6a59ac9f0fd9d65e473c78e5e1574cb7d3efd` 的检出 SHA 与 JS 执行 SHA 一致，画板就绪，SSH 返回 `0`。该轮请求 ID 为 `92fd45831358410f9dfb952c793a62f6`。
 
 ## 首轮验收
 
