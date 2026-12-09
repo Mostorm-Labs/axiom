@@ -14,6 +14,9 @@ export const isWebDemo = false;
 export const demoSettings = Settings;
 export const demoControllerKey = (controller: NativeController) => controller.sessionToken;
 export function useDemoSelectionEscape(_dismiss: (() => void) | undefined) {}
+export function useDemoTouchControls() {
+  return Platform.OS === 'ios' && Platform.isPad;
+}
 
 type DemoCanvasProps = Omit<NativeProps, 'sessionToken'> & {
   controller: NativeController;

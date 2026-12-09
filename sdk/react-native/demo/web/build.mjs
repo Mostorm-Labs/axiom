@@ -1,24 +1,25 @@
-import {access, copyFile, cp} from 'node:fs/promises';
+import {access, copyFile, cp, mkdir, mkdtemp, realpath, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {build} from 'esbuild';
+import {build, context} from 'esbuild';
 
-const [sdkPath, outputPath] = process.argv.slice(2);
-if (!sdkPath || !outputPath) {
+const [first, outputPath] = process.argv.slice(2);
+const preview = first === '--preview';
+const sdkPath = preview ? process.env.AXIOM_WEB_SDK_DIR : first;
+if (preview && !sdkPath) throw new Error('Set AXIOM_WEB_SDK_DIR to the installed Web SDK js directory.');
+if (!preview && (!sdkPath || !outputPath)) {
   throw new Error('Usage: npm run build -- <installed Web SDK directory> <site directory>');
 }
 
 const demoPath = fileURLToPath(new URL('.', import.meta.url));
-const sdk = path.resolve(sdkPath);
-const output = path.resolve(outputPath);
+const root = preview ? process.env.INIT_CWD ?? process.cwd() : process.cwd();
+const sdk = await realpath(path.resolve(root, sdkPath));
 await Promise.all(['axiom.mjs', 'axiom.d.mts', 'axiom.wasm', 'axiom.data', 'example.html'].map(
   file => access(path.join(sdk, file))));
-await cp(sdk, output, {recursive: true});
 
-await build({
+const options = {
   absWorkingDir: demoPath,
   entryPoints: ['main.tsx'],
-  outfile: path.join(output, 'rn-web.js'),
   bundle: true,
   target: 'es2022',
   format: 'esm',
@@ -34,5 +35,47 @@ await build({
       }));
     },
   }],
-});
-await copyFile(path.join(demoPath, 'index.html'), path.join(output, 'rn-web.html'));
+};
+
+async function stage(output) {
+  await cp(sdk, output, {recursive: true});
+  await copyFile(path.join(demoPath, 'index.html'), path.join(output, 'rn-web.html'));
+  return {...options, outfile: path.join(output, 'rn-web.js')};
+}
+
+function inside(dir, file) {
+  const relative = path.relative(dir, file);
+  return relative === '' || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..');
+}
+
+if (!preview) {
+  await build(await stage(path.resolve(outputPath)));
+} else {
+  const {AXIOM_DEMO_TLS_CERT: cert, AXIOM_DEMO_TLS_KEY: key, AXIOM_RN_WEB_PORT: portValue = '4512'} = process.env;
+  if (!cert || !key) throw new Error('Set AXIOM_DEMO_TLS_CERT and AXIOM_DEMO_TLS_KEY for LAN HTTPS.');
+  const port = Number(portValue);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('AXIOM_RN_WEB_PORT must be a valid port.');
+  const [certfile, keyfile] = await Promise.all([cert, key].map(file => realpath(path.resolve(root, file))));
+  if (inside(sdk, keyfile)) throw new Error('Keep the TLS private key outside the served SDK directory.');
+  const previews = path.resolve(demoPath, '../../../../out/rn-web-demo');
+  await mkdir(previews, {recursive: true});
+  const output = await mkdtemp(path.join(previews, 'preview-'));
+  let project;
+  const stopping = new Promise(resolve => {
+    process.once('SIGINT', resolve);
+    process.once('SIGTERM', resolve);
+  });
+  try {
+    project = await context({
+      ...await stage(output),
+      footer: {js: "new EventSource('/esbuild').addEventListener('change', () => location.reload());"},
+    });
+    await project.watch();
+    const server = await project.serve({host: '0.0.0.0', port, certfile, keyfile, servedir: output});
+    for (const host of server.hosts) console.log(`https://${host}:${server.port}/rn-web.html`);
+    await stopping;
+  } finally {
+    await project?.dispose();
+    await rm(output, {recursive: true, force: true});
+  }
+}

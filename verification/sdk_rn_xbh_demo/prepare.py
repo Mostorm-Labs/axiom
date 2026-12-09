@@ -63,7 +63,8 @@ def prepare(consumer: Path, output: Path, product: str, system_uid: bool) -> Non
     demo = (REPO / "sdk/react-native/example.tsx").read_text()
     (dest_common / "example.tsx").write_text(demo.replace("'../api/", "'./api/"))
     (dest_common / "src").mkdir(exist_ok=True)
-    shutil.copy2(REPO / "sdk/react-native/src/demo-icon-masks.ts", dest_common / "src")
+    for name in ("demo-icon-masks.ts", "demo-platform.tsx", "demo-windows-layout.mjs", "demo-windows-layout.d.mts"):
+        shutil.copy2(REPO / "sdk/react-native/src" / name, dest_common / "src" / name)
     shutil.copy2(REPO / "sdk/react-native/android/build.gradle", dest_common / "android" / "build.gradle")
     for name in ("demo-controls.mjs", "demo-controls.d.mts", "demo-board-file.mjs", "demo-board-file.d.mts"):
         shutil.copy2(REPO / "sdk/api" / name, dest_common / "api" / name)

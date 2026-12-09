@@ -7,22 +7,16 @@ export function landscapeChromeMetrics(cell) {
     brushHeight: cell + 12, brushPadding: 2.5, brushGap: 2, colorWidth: cell + 5,
     railInset: 1, railPadding: 4, toolPadding: 5, zoomWidth: cell + 20,
     minimumZoomWidth: cell + 12, pageLabelWidth: Math.max(30, cell - 8),
+    selectionMenuWidth: 5 * cell + 22, selectionMenuSpace: cell + 10,
   };
 }
 
-export function layoutWindowsDemo(width, height, toolCount, brushCount) {
-  // Fabric reports the measured window in DIPs after system display scaling.
-  const cell = width < 760 || height < 400 ? 32
-    : width < 1080 || height < 560 ? 36
-      : width < 1520 || height < 760 ? 40 : 44;
-  return layoutDemoChrome(width, height, cell, toolCount, brushCount);
-}
-
-export function layoutWebDemo(width, height, toolCount, brushCount, headerWidth, preferredBrushWidth) {
-  return layoutDemoChrome(width, height, 44, toolCount, brushCount, {headerWidth, preferredBrushWidth});
-}
-
-function layoutDemoChrome(width, height, cell, toolCount, brushCount, options = {}) {
+export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFooter, headerWidth} = {}) {
+  // Use CSS pixels or native layout points. Fabric has already applied display scaling.
+  const cell = touchFooter ? 44
+    : width < 760 || height < 400 ? 32
+      : width < 1080 || height < 560 ? 36
+        : width < 1520 || height < 760 ? 40 : 44;
   const chrome = landscapeChromeMetrics(cell);
   const {railInset, railPadding, toolPadding, brushPadding, brushGap, colorWidth,
     pageLabelWidth, zoomWidth, minimumZoomWidth} = chrome;
@@ -34,7 +28,7 @@ function layoutDemoChrome(width, height, cell, toolCount, brushCount, options = 
 
   const fullToolWidth = toolCount * cell + divider + 2 * (railInset + toolPadding);
   const toolWidth = Math.min(available, fullToolWidth);
-  const headerWidth = options.headerWidth ?? (3 * cell + rails);
+  headerWidth ||= 3 * cell + rails;
   const headerSide = (available - toolWidth) / 2 - gap;
   const topStacked = headerSide < Math.max(3 * cell + 20, headerWidth);
   const titleWidth = Math.max(1, Math.min(215, topStacked ? available - headerWidth - gap : headerSide));
@@ -43,30 +37,32 @@ function layoutDemoChrome(width, height, cell, toolCount, brushCount, options = 
   const brushTrayExtras = cell + colorWidth + divider + 2 * brushPadding + 3 * brushGap + 2;
   const fullBrushWidth = brushCount * cell + brushTrayExtras;
   const minimumNavigation = cell + divider + minimumZoomWidth + rails;
-  const fullPageWidth = 3 * cell + pageLabelWidth + divider + rails;
-  const pageWidth = Math.max(1, Math.min(fullPageWidth, available - minimumNavigation - gap));
+  const minimumPageWidth = cell + pageLabelWidth + divider + rails;
+  const fullPageWidth = minimumPageWidth + 2 * cell;
+  const pageArrowsFit = minimumNavigation + gap + fullPageWidth <= available;
+  const pageWidth = pageArrowsFit ? fullPageWidth : Math.min(minimumPageWidth, Math.max(1, available - minimumNavigation - gap));
   const singleRowBrushSpace = available - 2 * (Math.max(pageWidth, minimumNavigation) + gap);
-  // On the web we can show fewer brushes before moving the tray to a second row.
-  const minimumBrushWidth = options.preferredBrushWidth === undefined
-    ? fullBrushWidth : Math.min(fullBrushWidth, brushTrayExtras + 3 * cell);
-  const preferredBrushWidth = Math.max(minimumBrushWidth, options.preferredBrushWidth ?? fullBrushWidth);
+  const minimumBrushWidth = touchFooter ? Math.min(fullBrushWidth, brushTrayExtras + 3 * cell) : fullBrushWidth;
   const brushSpace = singleRowBrushSpace >= minimumBrushWidth
-    ? Math.min(singleRowBrushSpace, preferredBrushWidth) : available;
-  const brushWidth = Math.min(brushSpace, fullBrushWidth);
+    ? Math.min(singleRowBrushSpace, touchFooter?.trayWidth ?? fullBrushWidth) : available;
+  // Keep the edge of a touch tray aligned to a whole pen button.
+  const fittedBrushes = Math.floor((brushSpace - brushTrayExtras) / cell);
+  const brushWidth = Math.min(brushSpace, fullBrushWidth, touchFooter && fittedBrushes > 0
+    ? brushTrayExtras + fittedBrushes * cell : fullBrushWidth);
   const footerSide = (available - brushWidth) / 2 - gap;
   const bottomStacked = footerSide < Math.max(pageWidth, minimumNavigation);
   const navigationSpace = bottomStacked ? Math.max(1, available - pageWidth - gap) : footerSide;
 
-  const commands = [['fit', cell], ['zoom', 2 * cell], ['redo', cell], ['undo', cell + divider]];
+  const commands = [['fit', cell], ['zoom', 2 * cell], ['undo', cell], ['redo', cell + divider]];
   let navigationWidth = cell + divider + zoomWidth + rails + commands.reduce((total, [, size]) => total + size, 0);
   const overflow = [];
   for (const [command, size] of commands) {
-    if (navigationWidth <= navigationSpace) break;
+    if (navigationWidth <= navigationSpace && !touchFooter?.overflow.includes(command)) break;
     overflow.push(command);
     navigationWidth -= size;
   }
 
   return {chrome, gutter, topStacked, bottomStacked, titleWidth, headerWidth, toolWidth,
     toolScrollable: toolWidth < fullToolWidth, brushWidth, brushScrollable: brushWidth < fullBrushWidth,
-    navigationWidth: Math.min(navigationWidth, navigationSpace), pageWidth, pageArrowsFit: pageWidth === fullPageWidth, overflow};
+    navigationWidth: Math.min(navigationWidth, navigationSpace), pageWidth, pageArrowsFit, overflow};
 }

@@ -1,4 +1,4 @@
-import React, {useEffect, useLayoutEffect, useRef} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useSyncExternalStore} from 'react';
 import {View, type ViewProps} from 'react-native';
 import type {Controller, ControllerOptions} from '../../../api/axiom.mjs';
 import type {DemoFileHost, ImageMime} from '../../src/demo-file-host';
@@ -8,6 +8,16 @@ export type DemoController = Controller;
 export const isWebDemo = true;
 export const NativeDemoGlass = null;
 export const s65Preview = undefined;
+
+const touchPointer = matchMedia('(pointer: coarse)');
+function subscribeTouchPointer(update: () => void) {
+  touchPointer.addEventListener('change', update);
+  return () => touchPointer.removeEventListener('change', update);
+}
+
+export function useDemoTouchControls() {
+  return useSyncExternalStore(subscribeTouchPointer, () => touchPointer.matches);
+}
 
 const installedSDK = new URL('./axiom.mjs', import.meta.url);
 const mounts = new WeakMap<Controller, {key: string; mount: HTMLElement; parking: HTMLElement}>();

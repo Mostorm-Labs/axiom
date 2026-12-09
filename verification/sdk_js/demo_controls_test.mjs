@@ -38,12 +38,12 @@ test('Windows chrome draws the brush tip and rounded outline together at the req
 });
 
 test('Windows toolbars fit in DIP space across display resolutions and system scales', async () => {
-  const {layoutWindowsDemo} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
   for (const [pixels, height] of [[1024, 768], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]]) {
     for (const scale of [1, 1.25, 1.5, 1.75, 2, 2.5]) {
       const width = pixels / scale;
       const {gutter, topStacked, bottomStacked, titleWidth, toolWidth, headerWidth,
-        brushWidth, navigationWidth, pageWidth} = layoutWindowsDemo(width, height / scale, 8, 8);
+        brushWidth, navigationWidth, pageWidth} = layoutDemoChrome(width, height / scale, 8, 8);
       const gap = 8;
       assert.ok(titleWidth + headerWidth + 2 * gutter + gap <= width);
       assert.ok(navigationWidth + pageWidth + 2 * gutter + gap <= width);
@@ -56,8 +56,8 @@ test('Windows toolbars fit in DIP space across display resolutions and system sc
 });
 
 test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {
-  const {layoutWindowsDemo} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
-  const full = layoutWindowsDemo(1920, 1080, 8, 8);
+  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const full = layoutDemoChrome(1920, 1080, 8, 8);
   const {cell, railHeight, railShellHeight, brushHeight} = full.chrome;
   assert.deepEqual([cell, railHeight, railShellHeight, brushHeight], [44, 46, 38, 56]);
   assert.deepEqual([full.toolWidth, full.headerWidth, full.brushWidth, full.pageWidth], [365, 142, 459, 179]);
@@ -65,31 +65,53 @@ test('Windows keeps the landscape rail proportions while sizing to resolution an
   assert.equal(full.bottomStacked, false);
   assert.deepEqual(full.overflow, []);
   for (const [width, height, scale, expectedCell] of [[1920, 1080, 1.5, 40], [1920, 1080, 2, 36], [1366, 768, 2, 32]]) {
-    const {chrome, navigationWidth} = layoutWindowsDemo(width / scale, height / scale, 8, 8);
+    const {chrome, navigationWidth} = layoutDemoChrome(width / scale, height / scale, 8, 8);
     assert.equal(chrome.cell, expectedCell);
     assert.ok(navigationWidth >= chrome.cell + chrome.minimumZoomWidth + 11);
   }
-  assert.equal(layoutWindowsDemo(1920, 360, 8, 8).chrome.cell, 32);
+  assert.equal(layoutDemoChrome(1920, 360, 8, 8).chrome.cell, 32);
 });
 
 test('tight Windows windows keep both tool trays reachable and fold only the zoom controls that do not fit', async () => {
-  const {layoutWindowsDemo} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
-  const full = layoutWindowsDemo(1920, 1040, 8, 8);
+  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const full = layoutDemoChrome(1920, 1040, 8, 8);
   assert.deepEqual(full.overflow, []);
-  const wide = layoutWindowsDemo(960, 520, 8, 8);
+  const wide = layoutDemoChrome(960, 520, 8, 8);
   assert.equal(wide.bottomStacked, false);
   assert.deepEqual(wide.overflow, ['fit']);
-  const twoRows = layoutWindowsDemo(540, 520, 8, 8);
+  const twoRows = layoutDemoChrome(540, 520, 8, 8);
   assert.equal(twoRows.topStacked, true);
   assert.equal(twoRows.bottomStacked, true);
   assert.deepEqual(twoRows.overflow, []);
-  const snapped = layoutWindowsDemo(320, 520, 8, 8);
+  const snapped = layoutDemoChrome(320, 520, 8, 8);
   assert.equal(snapped.toolScrollable, false);
   assert.ok(snapped.brushScrollable);
   assert.equal(snapped.toolWidth, 269);
   assert.equal(snapped.brushWidth, 304);
-  assert.deepEqual(snapped.overflow, ['fit', 'zoom', 'redo']);
-  assert.ok(layoutWindowsDemo(270, 520, 8, 8).toolScrollable);
+  assert.deepEqual(snapped.overflow, ['fit', 'zoom', 'undo']);
+  assert.ok(layoutDemoChrome(270, 520, 8, 8).toolScrollable);
+});
+
+test('touch Demo packs whole pens with reachable eraser, color and side rails', async () => {
+  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const {demoLandscapeFooter} = await import('../../sdk/api/demo-controls.mjs');
+  for (const [width, height, pens, stacked] of [
+    [1180, 820, 5, false], [736, 924, 3, false], [390, 844, 6, true], [280, 720, 3, true],
+  ]) {
+    const {chrome, brushWidth, brushScrollable, bottomStacked, gutter, navigationWidth, pageWidth} =
+      layoutDemoChrome(width, height, 8, 8, {touchFooter:demoLandscapeFooter(width, true), headerWidth:174});
+    assert.equal(chrome.cell, 44);
+    assert.equal(chrome.selectionMenuWidth, 242);
+    assert.equal(brushWidth, 107 + 44 * pens);
+    assert.equal(brushScrollable, true);
+    assert.equal(bottomStacked, stacked);
+    assert.ok(navigationWidth + pageWidth + 2 * gutter + 8 <= width);
+    if (!stacked) assert.ok(brushWidth + 2 * (Math.max(navigationWidth, pageWidth) + gutter + 8) <= width);
+  }
+  const {brushWidth, overflow} = layoutDemoChrome(1180, 820, 8, 8, {touchFooter:demoLandscapeFooter(1180, true)});
+  assert.equal(brushWidth, 327);
+  assert.deepEqual(overflow, ['fit', 'zoom']);
+  assert.equal(layoutDemoChrome(1180, 820, 8, 8).chrome.cell, 40);
 });
 
 test('shared demo control model exposes Pen, Marker, Fountain Pen, Pencil and the remaining brush choices', () => {
