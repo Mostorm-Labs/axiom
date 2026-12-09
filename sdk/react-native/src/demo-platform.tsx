@@ -3,7 +3,7 @@ import {
   NativeModules, Platform, Settings, TurboModuleRegistry, UIManager, requireNativeComponent,
   type ColorValue, type TurboModule, type ViewProps,
 } from 'react-native';
-import {AxiomError} from '../../api/axiom.mjs';
+import {AxiomError} from './index';
 import type {NativeController} from './controller';
 import NativeAxiom from './specs/NativeAxiom';
 import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeComponent';
