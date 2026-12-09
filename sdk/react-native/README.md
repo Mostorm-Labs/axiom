@@ -132,27 +132,56 @@ tray's ink color shares its RGB across subsequent brush choices.
 
 ## Running the React Native Web Demo
 
-The standalone browser Demo renders the same `example.tsx` as the iPad
-Demo, including the landscape toolbar, brush tray, selection menus, and
-board actions. React Native for Web renders the UI. The browser host uses
-the installed Web SDK's `createController` for the canvas, pointer input,
-and IME. The iPad host uses its native canvas view. The browser uses the
-solid toolbar appearance and the browser's file picker and download flow.
+RN Web, landscape iPad and Windows render the shared `example.tsx`.
+The main toolbar, brush tray and selection menu use the same layout
+metrics. Landscape iPad and touch-first browsers use 44-point or
+44 CSS pixel targets. Desktop controls size to the measured window.
+The browser calls the installed WASM SDK.
+iPad and Windows load their native SDKs and retain their native surfaces.
 
-From the repository root, set `AXIOM_WEB_SDK_DIR` to the `js` directory of an
-installed Web SDK build. Use a matching set of JS, WASM, and resources.
-Set the TLS paths to a development certificate and key for the LAN address.
+Install the UI dependencies once from the repository root.
 
 ```sh
 npm ci --prefix sdk/react-native/demo/web
+```
+
+Set `AXIOM_WEB_SDK_DIR` to the `js` directory of an installed standard Web SDK with
+matching JS, WASM and resources. Set `AXIOM_DEMO_TLS_CERT` and
+`AXIOM_DEMO_TLS_KEY` to a development certificate and key for the LAN address.
+Keep the private key outside the site directory. Start the preview from
+the repository root.
+
+```sh
+npm run preview --prefix sdk/react-native/demo/web
+```
+
+Open `https://<LAN-address>:4512/rn-web.html`. Set `AXIOM_RN_WEB_PORT` to
+use another port. The browser may require trusting the development
+certificate for that address. The preview stages the SDK once at startup.
+Successful changes to imported TSX or JavaScript rebuild the UI bundle and
+reload open tabs. Reloading starts a fresh Demo board session. The standalone
+HTML SDK Demo is also available at `/example.html`.
+
+With the verification workspace installed (`npm ci --prefix verification`),
+run the Chrome checks and capture the main toolbar, brush width menu and
+selection states at desktop, landscape tablet and phone sizes.
+
+```sh
+node verification/sdk_js/verify_react_native_demo_web.mjs \
+  https://<LAN-address>:4512/rn-web.html out/rn-web-demo/screenshots
+```
+
+The static site build is also available for testing a fixed UI bundle.
+
+```sh
 node sdk/react-native/demo/web/build.mjs "$AXIOM_WEB_SDK_DIR" out/rn-web-demo/site
 python3 verification/sdk_web_external/consumer/serve.py \
   --directory out/rn-web-demo/site --host 0.0.0.0 --port 4511 \
   --tls-cert "$AXIOM_DEMO_TLS_CERT" --tls-key "$AXIOM_DEMO_TLS_KEY"
 ```
 
-Open `/rn-web.html` for the tab titled **Axiom SDK Demo · React Native Web**.
-The same site also serves the existing HTML Demo at `/example.html`.
+For an optional pthread SDK build, use the static site command with
+`serve.py --cross-origin-isolated`.
 
 ## Running the Android Demo on S65
 

@@ -3,10 +3,16 @@ export const landscapeChromeGap: number;
 
 export function landscapeChromeMetrics(cell: number): Record<
   'cell' | 'railHeight' | 'railShellHeight' | 'highlightHeight' | 'brushHeight' | 'brushPadding' | 'brushGap' |
-  'colorWidth' | 'railInset' | 'railPadding' | 'toolPadding' | 'zoomWidth' | 'minimumZoomWidth' | 'pageLabelWidth', number
+  'colorWidth' | 'railInset' | 'railPadding' | 'toolPadding' | 'zoomWidth' | 'minimumZoomWidth' | 'pageLabelWidth' |
+  'selectionMenuWidth' | 'selectionMenuSpace', number
 >;
 
-export function layoutWindowsDemo(width: number, height: number, toolCount: number, brushCount: number): {
+type NavigationCommand = 'fit' | 'zoom' | 'undo' | 'redo';
+
+export function layoutDemoChrome(width: number, height: number, toolCount: number, brushCount: number, options?: {
+  headerWidth?: number;
+  touchFooter?: {trayWidth: number; overflow: readonly NavigationCommand[]};
+}): {
   chrome: ReturnType<typeof landscapeChromeMetrics>;
   gutter: number;
   topStacked: boolean;
@@ -20,8 +26,5 @@ export function layoutWindowsDemo(width: number, height: number, toolCount: numb
   navigationWidth: number;
   pageWidth: number;
   pageArrowsFit: boolean;
-  overflow: Array<'fit' | 'zoom' | 'undo' | 'redo'>;
+  overflow: NavigationCommand[];
 };
-
-export function layoutWebDemo(width: number, height: number, toolCount: number, brushCount: number,
-  headerWidth: number, preferredBrushWidth: number): ReturnType<typeof layoutWindowsDemo>;

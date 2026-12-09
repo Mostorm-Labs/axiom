@@ -4,15 +4,29 @@ import path from 'node:path';
 import {chromium} from '../node_modules/playwright/index.mjs';
 
 const [url, output] = process.argv.slice(2);
+if (!url) throw new Error('Usage: node verify_react_native_demo_web.mjs <RN Web URL> [screenshot directory]');
 const root = new URL('.', url);
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   args: ['--no-proxy-server', '--enable-unsafe-swiftshader'],
 });
-try {
-  const page = await browser.newPage({viewport: {width: 1180, height: 820}, deviceScaleFactor: 2, ignoreHTTPSErrors: true});
+const errors = [];
+const button = (scope, name) => scope.getByRole('button', {name, exact: true});
+const state = page => page.evaluate(() => window.testControllers[0].readState());
+const ready = (page, expected = {}) => page.waitForFunction(async ({objects, selected, canUndo, canRedo, finished}) => {
+  const state = await window.testControllers?.[0]?.readState();
+  return state?.surface.available &&
+    (objects === undefined || state.objects === objects) &&
+    (selected === undefined || state.selected.length === selected) &&
+    (canUndo === undefined || state.canUndo === canUndo) &&
+    (canRedo === undefined || state.canRedo === canRedo) &&
+    (!finished || !state.text.phase);
+}, expected, {timeout: 25000});
+
+async function openDemo({width, height, touch, mobile}) {
+  const page = await browser.newPage({viewport: {width, height}, deviceScaleFactor: touch ? 2 : 1,
+    hasTouch: touch, isMobile: mobile, ignoreHTTPSErrors: true});
   page.setDefaultTimeout(10000);
-  const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const sdkURL = new URL('axiom.mjs', root).href;
   await page.route(sdkURL, route => route.fulfill({
@@ -32,72 +46,116 @@ try {
   });
 
   const response = await page.goto(url);
-  assert(response.ok(), 'The standalone React Native Web Demo page should be served');
+  assert(response?.ok(), 'The standalone React Native Web Demo page should be served');
   assert.match(await page.title(), /React Native Web/);
-  const original = await page.request.get(new URL('example.html', root).href);
-  assert(original.ok(), 'The HTML Demo should still be served alongside it');
-  assert.match(await original.text(), /<title>Axiom SDK Demo<\/title>/);
-  const state = async () => page.evaluate(() => window.testControllers[0].readState());
-  const ready = (expected = {}) => page.waitForFunction(async ({objects, selected, canUndo, canRedo, finished}) => {
-    const state = await window.testControllers?.[0]?.readState();
-    return state?.surface.available &&
-      (objects === undefined || state.objects === objects) &&
-      (selected === undefined || state.selected.length === selected) &&
-      (canUndo === undefined || state.canUndo === canUndo) &&
-      (canRedo === undefined || state.canRedo === canRedo) &&
-      (!finished || !state.text.phase);
-  }, expected, {timeout: 25000});
-  await ready();
-  const button = (scope, name) => scope.getByRole('button', {name, exact: true});
+  await ready(page);
+  assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch);
+  return page;
+}
+
+async function capture(page, name) {
+  if (output) await page.screenshot({path: path.join(output, `${name}.png`), scale: 'css'});
+}
+
+async function draw(page, [x1, y1], [x2, y2]) {
+  await page.mouse.move(x1, y1);
+  await page.mouse.down();
+  await page.mouse.move(x2, y2, {steps: 12});
+  await page.mouse.up();
+}
+
+async function verifyChrome(page, {name, width, height, target, pens}) {
   const dock = page.getByTestId('demo-dock');
   const tray = page.getByTestId('demo-brush-tools');
   const navigation = page.getByTestId('demo-board-navigation');
   const selection = page.getByTestId('shape-toolbar');
   const pen = button(tray, 'Pen');
   await pen.waitFor();
-  const box = await pen.boundingBox();
-  assert(box.width >= 44 && box.height >= 44, 'The tablet brush targets are at least 44 × 44');
+  for (const control of [button(dock, '图形'), pen, button(tray, '切换橡皮擦')]) {
+    const {width, height} = await control.boundingBox();
+    assert.deepEqual([width, height], [target, target], `${name} tool target size`);
+  }
+  const shapeIcon = button(dock, '图形').locator('img').first();
+  await shapeIcon.evaluate(image => image.decode());
+  const iconBox = await shapeIcon.boundingBox();
+  assert.deepEqual([iconBox.width, iconBox.height], Array(2).fill(Math.round(20 * target / 44)),
+    `${name} draws the shape icon at its own size inside the button`);
   const trayBox = await tray.boundingBox();
-  assert(Math.abs(trayBox.x + trayBox.width / 2 - 590) < 2, 'The tray is centered before the canvas has any content');
-  assert(Math.abs(trayBox.y + trayBox.height - 800) < 2, 'The tray sits 20 px above the view bottom');
+  assert.equal(trayBox.width, 2 * target + 19 + pens * target, `${name} tray fits whole pen buttons`);
+  assert(Math.abs(trayBox.x + trayBox.width / 2 - width / 2) < 2, 'The tray is centered before the canvas has any content');
   const toolShell = await page.getByTestId('demo-dock-shell').boundingBox();
   const navigationShell = await page.getByTestId('demo-board-navigation-shell').boundingBox();
-  assert.equal(toolShell.height, 44, 'The shared main toolbar shell is 44 px tall at tablet size');
-  assert.equal(navigationShell.height, 38, 'The shared navigation shell is 38 px tall at tablet size');
+  assert.equal(toolShell.height, target);
+  assert.equal(navigationShell.height, target - 6);
+  const navigationBox = await navigation.boundingBox();
+  const pageBox = await page.getByTestId('demo-page-navigation').boundingBox();
+  assert.equal(navigationBox.y + navigationBox.height, pageBox.y + pageBox.height);
+  if (name === 'phone') {
+    assert(trayBox.y + trayBox.height < navigationBox.y, 'Phone puts the tray above the corner rails');
+  } else {
+    assert(navigationBox.x + navigationBox.width < trayBox.x && trayBox.x + trayBox.width < pageBox.x);
+    assert.equal(trayBox.y + trayBox.height, height - 20);
+  }
 
-  const draw = async ([x1, y1], [x2, y2]) => {
-    await page.mouse.move(x1, y1);
-    await page.mouse.down();
-    await page.mouse.move(x2, y2, {steps: 12});
-    await page.mouse.up();
-  };
-  const initialObjects = (await state()).objects;
+  const initialObjects = (await state(page)).objects;
+  const panel = page.getByTestId('demo-dock-panel');
   await button(tray, '钢笔').click();
   await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig())?.size === 8);
-  await draw([330, 390], [480, 450]);
-  await ready({objects: initialObjects + 1, canUndo: true});
+  await draw(page, [width * .2, height * .55], [width * .44, height * .67]);
+  await ready(page, {objects: initialObjects + 1, canUndo: true});
+  await button(tray, '钢笔').click();
+  await button(panel, '8').waitFor();
+  await capture(page, `${name}-brush-width`);
+  await button(tray, '钢笔').click();
+  await panel.waitFor({state: 'hidden'});
   await button(dock, '图形').click();
-  await button(page.getByTestId('demo-dock-panel'), '矩形').click();
-  await draw([570, 275], [760, 400]);
-  await ready({objects: initialObjects + 2, selected: 1});
+  await button(panel, '矩形').waitFor();
+  assert.equal((await state(page)).objects, initialObjects + 1, 'Opening the tool menu leaves the board unchanged');
+  await capture(page, `${name}-shape-tools`);
+  await button(panel, '矩形').click();
+  await draw(page, [width * .42, height * .43], [width * .76, height * .59]);
+  await ready(page, {objects: initialObjects + 2, selected: 1});
   await selection.waitFor();
-  const before = await state();
+  const before = await state(page);
+  await capture(page, `${name}-selected`);
   await button(selection, '填充').click();
   const menu = page.getByTestId('demo-selection-menu');
   await menu.waitFor();
-  const opened = await state();
-  assert.deepEqual([opened.generation, opened.camera, opened.selected], [before.generation, before.camera, before.selected]);
+  const opened = await state(page);
+  const boardState = ({generation, camera, selected, canUndo, canRedo}) => [generation, camera, selected, canUndo, canRedo];
+  assert.deepEqual(boardState(opened), boardState(before), 'Opening a selection menu does not change the board');
   const menuBox = await menu.boundingBox();
   const selectionBox = await selection.boundingBox();
-  assert(menuBox.y < selectionBox.y, 'The menu opens above a toolbar placed above the object');
-  if (output) {
-    await fs.mkdir(output, {recursive: true});
-    await page.screenshot({path: path.join(output, 'rn-web-ipad-size-fill.png'), scale: 'css'});
-  }
+  assert(menuBox.y + menuBox.height <= selectionBox.y, 'The menu opens above a toolbar placed above the object');
+  assert(menuBox.x >= 0 && menuBox.x + menuBox.width <= width && menuBox.y >= 0, 'The selection menu stays on screen');
+  const fillBox = await button(selection, '填充').boundingBox();
+  assert.deepEqual([fillBox.width, fillBox.height], [target, target]);
+  await capture(page, `${name}-selection-fill`);
   await page.keyboard.press('Escape');
   await menu.waitFor({state: 'hidden'});
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '填充');
-  if (output) await page.screenshot({path: path.join(output, 'rn-web-ipad-size.png'), scale: 'css'});
+  return {before, initialObjects};
+}
+
+try {
+  if (output) await fs.mkdir(output, {recursive: true});
+  for (const profile of [
+    {name: 'desktop', width: 1440, height: 900, touch: false, target: 40, pens: 8},
+    {name: 'phone', width: 390, height: 844, touch: true, mobile: true, target: 44, pens: 6},
+  ]) {
+    const preview = await openDemo(profile);
+    await verifyChrome(preview, profile);
+    await preview.context().close();
+  }
+  const tablet = {name: 'ipad-landscape', width: 1180, height: 820, touch: true, target: 44, pens: 5};
+  const page = await openDemo(tablet);
+  const original = await page.request.get(new URL('example.html', root).href);
+  assert(original.ok(), 'The HTML Demo should still be served alongside it');
+  assert.match(await original.text(), /<title>Axiom SDK Demo<\/title>/);
+  const {before, initialObjects} = await verifyChrome(page, tablet);
+  const dock = page.getByTestId('demo-dock');
+  const tray = page.getByTestId('demo-brush-tools');
+  const navigation = page.getByTestId('demo-board-navigation');
 
   const resize = async (width, height) => {
     await page.setViewportSize({width, height});
@@ -110,7 +168,7 @@ try {
   const pageRail = page.getByTestId('demo-page-navigation');
   for (const [width, height] of [[736, 924], [390, 844]]) {
     await resize(width, height);
-    if (output) await page.screenshot({path: path.join(output, `rn-web-${width}-portrait.png`), scale: 'css'});
+    if (width === 736) await capture(page, 'tablet-portrait-reflow');
     assert.equal(await page.getByTestId('demo-dock-shell').count(), 1,
       `At ${width} pixels the toolbar still uses the shared rounded shell`);
     await button(tray, '画笔颜色').waitFor();
@@ -142,14 +200,14 @@ try {
     assert(laserBox.x + laserBox.width <= eraserBox.x, 'Scrolling reaches the last brush without displacing the eraser');
   }
   await resize(1180, 820);
-  const resized = await state();
+  const resized = await state(page);
   assert.deepEqual([resized.documentId, resized.generation, resized.objects, resized.selected],
     [before.documentId, before.generation, before.objects, before.selected], 'Reflow preserves the document, history and selection');
 
   await button(navigation, '撤销').click();
-  await ready({objects: initialObjects + 1, canRedo: true});
+  await ready(page, {objects: initialObjects + 1, canRedo: true});
   await button(navigation, '重做').click();
-  await ready({objects: initialObjects + 2});
+  await ready(page, {objects: initialObjects + 2});
 
   await button(dock, '文字').click();
   await page.mouse.click(540, 530);
@@ -163,7 +221,7 @@ try {
     return String.fromCharCode(...snapshot.projection) === 'A\nB';
   });
   await editor.press('Control+Enter');
-  await ready({objects: initialObjects + 3, finished: true});
+  await ready(page, {objects: initialObjects + 3, finished: true});
 
   await button(dock, '插入').click();
   const choosing = page.waitForEvent('filechooser');
@@ -177,7 +235,7 @@ try {
     return canvas.toDataURL('image/png').split(',')[1];
   });
   await (await choosing).setFiles({name: 'square.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64')});
-  await ready({objects: initialObjects + 4, selected: 1});
+  await ready(page, {objects: initialObjects + 4, selected: 1});
   const identity = page.getByTestId('demo-board-identity');
   await button(identity, '菜单').click();
   await button(page.getByTestId('demo-dock-panel'), '导出').click();
@@ -192,7 +250,7 @@ try {
   await button(identity, '重命名画板（无名称）').click();
   await page.getByRole('textbox', {name: '画板名称'}).fill('第一张画板');
   await button(page, '保存名称').click();
-  const previous = await state();
+  const previous = await state(page);
   await button(identity, '菜单').click();
   await button(page.getByTestId('demo-dock-panel'), '新建画板').click();
   await button(page, '创建').click();
@@ -205,13 +263,13 @@ try {
   await button(page.getByTestId('demo-dock-panel'), '切换画板').click();
   await button(page, '第一张画板').click();
   await button(identity, '重命名画板（第一张画板）').waitFor();
-  assert.equal((await state()).objects, previous.objects);
+  assert.equal((await state(page)).objects, previous.objects);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="canvas-workspace"] canvas').length === 2);
   await button(navigation, '撤销').click();
-  await ready({objects: previous.objects - 1, canRedo: true});
+  await ready(page, {objects: previous.objects - 1, canRedo: true});
 
   assert.deepEqual(errors, []);
-  console.log('React Native Web and HTML pages, tablet controls, WASM ink, shape, selection menu, undo/redo, text, image import/export and retained boards verified.');
+  console.log('Desktop, landscape tablet and narrow phone toolbars verified in Chrome. Reflow, ink, undo/redo, text, image import/export and retained boards passed.');
 } finally {
   await browser.close();
 }
