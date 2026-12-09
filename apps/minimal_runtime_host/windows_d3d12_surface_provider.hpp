@@ -25,7 +25,8 @@ class WindowsD3D12SurfaceProvider final
   explicit WindowsD3D12SurfaceProvider(HWND owner,
                                        bool attachToOwner = false,
                                        bool delegatedInk = false,
-                                       bool topmostTarget = true) noexcept;
+                                       bool topmostTarget = true,
+                                       SIZE presentationSize = {}) noexcept;
   [[nodiscard]] bool delegatedInkAvailable() const noexcept;
   [[nodiscard]] bool beginDelegatedInk() noexcept;
   [[nodiscard]] std::optional<UINT> addDelegatedInkPoints(std::span<const DCompositionInkTrailPoint>) noexcept;
@@ -70,6 +71,7 @@ class WindowsD3D12SurfaceProvider final
 #if defined(_WIN32)
   HWND owner_ = nullptr;
   HWND overlay_ = nullptr;
+  SIZE presentationSize_{};
   bool delegatedInkRequested_ = false;
 #endif
   bool attachToOwner_ = false;
@@ -84,6 +86,8 @@ class WindowsD3D12SurfaceProvider final
   bool lost_ = false;
 
 #if defined(_WIN32)
+  [[nodiscard]] SIZE presentationSize() const noexcept;
+  [[nodiscard]] bool applyPresentationScale() noexcept;
   [[nodiscard]] bool ensureOverlay() noexcept;
   [[nodiscard]] bool createGpuSurface() noexcept;
   void destroyGpuSurface() noexcept;

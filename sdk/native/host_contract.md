@@ -18,6 +18,14 @@ A Host must provide the existing Runtime platform seam, not a parallel editor:
 The provider performs surface/context/present/readback only. It does not own
 semantic objects, selection, history, brush profiles or viewport intent.
 
+The Windows native view binding keeps the HWND and logical viewport at the
+host's DPI. When the canvas exceeds 1920×1080 pixels (1080×1920 in portrait),
+the canonical and Skia preview buffers fit within that extent at the same
+aspect ratio. DirectComposition scales both buffers to the attached HWND.
+Input and Windows Ink use the host DPI, and `readState().surface` continues to
+report the logical viewport size. The separate Windows annotation host uses
+its own presentation policy.
+
 On Windows, a host can opt in with `windowsRoundInk: true` in the native
 session startup JSON. The attachment must provide a same-thread child HWND.
 The native SDK routes its round-pen hardware and mouse input to the Windows

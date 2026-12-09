@@ -6,10 +6,55 @@
 #include <stdexcept>
 #include <thread>
 #include <iostream>
+#if defined(_WIN32)
+#include "windows_surface.hpp"
+#include <windows.h>
+#include <cwchar>
+#endif
 using namespace canvas;
 using namespace canvas::sdk;
 namespace {
 void expect(bool v,const char* message){if(!v)throw std::runtime_error(message);}
+#if defined(_WIN32)
+void checkWindowsCanvasResolution() {
+ const auto window = CreateWindowExW(0, L"STATIC", L"Axiom native canvas test", WS_POPUP,
+                                    0, 0, 3840, 2020, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+ expect(window != nullptr, "create a Windows canvas HWND");
+ struct Window { HWND handle; ~Window() { DestroyWindow(handle); } } ownedWindow{window};
+ const NativeView view{window, &ownedWindow, 1920, 1010, 2};
+ Session session(makeWindowsNativePlatform(view, {}));
+ const auto request = [&](std::string_view command) {
+  const auto result = Json::parse(session.call(command));
+  if (!result.value("ok", false)) throw std::runtime_error(result.dump());
+  return result;
+ };
+ request(R"({"command":"open","documentId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","builtinFonts":false})");
+ const auto metrics = session.composition()->surfaceMetrics();
+ expect(metrics && metrics->available, "bind the actual Windows render surfaces");
+ expect(metrics->logicalWidth == 1920 && metrics->logicalHeight == 1010 && metrics->devicePixelRatio == 2,
+        "keep the host logical viewport and DPI");
+ if (metrics->width != 1920 || metrics->height != 1010) {
+  throw std::runtime_error("expected a 1920x1010 render target, got " +
+                           std::to_string(metrics->width) + "x" + std::to_string(metrics->height));
+ }
+ RECT preview{};
+ EnumThreadWindows(GetCurrentThreadId(), [](HWND candidate, LPARAM output) -> BOOL {
+  wchar_t name[64]{};
+  if (!GetClassNameW(candidate, name, 64) || std::wcscmp(name, L"AxiomD3D12PreviewOverlay") != 0) return TRUE;
+  return !GetClientRect(candidate, reinterpret_cast<RECT*>(output));
+ }, reinterpret_cast<LPARAM>(&preview));
+ expect(preview.right == 3840 && preview.bottom == 2020, "present the preview across the full host canvas");
+ const auto camera = request(R"({"command":"state"})").at("value").at("camera");
+ expect(SetWindowPos(window, nullptr, 0, 0, 1280, 720, SWP_NOZORDER | SWP_NOACTIVATE), "resize the canvas HWND");
+ request(R"({"command":"resize","width":640,"height":360,"dpr":2})");
+ const auto resized = session.composition()->surfaceMetrics();
+ expect(resized && resized->available && resized->width == 1280 && resized->height == 720,
+        "render the smaller window at its native resolution");
+ expect(request(R"({"command":"state"})").at("value").at("camera") == camera, "resize preserves the camera");
+ request(R"({"command":"close"})");
+}
+#endif
+
 class Platform final: public NativeSessionPlatform {
  runtime::RuntimeComposition* owner_=nullptr;
 public:
@@ -26,6 +71,10 @@ public:
 };
 }
 int main(){
+#if defined(_WIN32)
+ try { checkWindowsCanvasResolution(); }
+ catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+#endif
  NativeSessions sessions([](const NativeView&){return std::make_unique<Platform>();});
  const NativeView view{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1};
  constexpr auto readCache=R"({"command":"diagnostics","action":"readCacheProfile"})";

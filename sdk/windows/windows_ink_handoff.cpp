@@ -20,8 +20,9 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
     AnnotationInkSettings settings;
     const auto surface = owner.surfaceMetrics();
     if (!surface || !surface->available || surface->logicalWidth <= 0) return settings;
-    settings.width = surface->width;
-    settings.height = surface->height;
+    // InkPresenter draws in HWND pixels above the independently sized Skia targets.
+    settings.width = static_cast<std::uint32_t>(std::lround(surface->logicalWidth * surface->devicePixelRatio));
+    settings.height = static_cast<std::uint32_t>(std::lround(surface->logicalHeight * surface->devicePixelRatio));
     const auto controls = canvasControls(owner);
     if (!controls.targetAvailable || !controls.writable || controls.tool != runtime::CanvasToolKind::kInk ||
         controls.creationMode || controls.creationActive || !controls.brushConfig) return settings;
@@ -36,7 +37,7 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
     settings.rectangularTip = marker;
     settings.opacity = static_cast<float>(brush.color[3] * brush.opacity);
     settings.enabled = settings.opacity > 0;
-    const auto width = brush.size * controls.cameraScale * surface->width / surface->logicalWidth;
+    const auto width = brush.size * controls.cameraScale * surface->devicePixelRatio;
     settings.tipWidth = static_cast<float>(std::clamp(width, 0.5, 1024.0));
     settings.tipHeight = marker ? (std::max)(0.5F, settings.tipWidth * static_cast<float>(brush.markerFlatness))
                                 : settings.tipWidth;
@@ -53,11 +54,10 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
 std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::RuntimeComposition& owner,
                                                                   const AnnotationInkStroke& stroke) {
     const auto metrics = owner.surfaceMetrics();
-    if (!metrics || !metrics->available || !metrics->width || !metrics->height || stroke.points.empty())
+    if (!metrics || !metrics->available || metrics->devicePixelRatio <= 0 || stroke.points.empty())
         return std::nullopt;
 
-    const auto xScale = metrics->logicalWidth / metrics->width;
-    const auto yScale = metrics->logicalHeight / metrics->height;
+    const auto logicalPerPixel = 1.0F / metrics->devicePixelRatio;
     const auto nowUs = GetTickCount64() * 1000;
     const auto sample = [&](const AnnotationInkPoint& point, input::PointerPhase phase) {
         // Windows already classified this stroke. Keep actual pen pressure and
@@ -69,8 +69,8 @@ std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::Runt
         result.pointer = static_cast<std::uint64_t>(stroke.id) + 1;
         result.sequence = ++sequence_;
         result.timestampNs = timestamp_;
-        result.x = point.x * xScale;
-        result.y = point.y * yScale;
+        result.x = point.x * logicalPerPixel;
+        result.y = point.y * logicalPerPixel;
         result.pressure = point.pressure;
         result.tiltX = point.tiltX;
         result.tiltY = point.tiltY;

@@ -7,6 +7,7 @@
 #include <commctrl.h>
 #include <windowsx.h>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -15,13 +16,24 @@ namespace {
 
 NativeSurfacePair makeSurfaces(const NativeView& view, bool topmostCanonical) {
     const auto window = static_cast<HWND>(view.canonical);
+    const SIZE presentationSize{std::lround(view.width * view.dpr), std::lround(view.height * view.dpr)};
+    if (presentationSize.cx <= 0 || presentationSize.cy <= 0) return {};
+
+    // Apply the same pixel budget to the canvas and its Skia preview. The
+    // destination is still the full-resolution HWND, including its UI cutouts.
+    const bool landscape = presentationSize.cx >= presentationSize.cy;
+    const double maxWidth = landscape ? 1920.0 : 1080.0;
+    const double maxHeight = landscape ? 1080.0 : 1920.0;
+    const double scale = (std::min)({1.0, maxWidth / presentationSize.cx, maxHeight / presentationSize.cy});
+    const auto renderWidth = static_cast<std::uint32_t>((std::max)(1L, std::lround(presentationSize.cx * scale)));
+    const auto renderHeight = static_cast<std::uint32_t>((std::max)(1L, std::lround(presentationSize.cy * scale)));
+    const SIZE scaledDestination = scale < 1.0 ? presentationSize : SIZE{};
     auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
-        window, true, false, topmostCanonical);
-    auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(window, false);
-    const auto width = static_cast<std::uint32_t>(std::round(view.width * view.dpr));
-    const auto height = static_cast<std::uint32_t>(std::round(view.height * view.dpr));
-    if (canonical->resize(width, height).code != render::BackendSubmissionCode::kAccepted ||
-        preview->resize(width, height).code != render::BackendSubmissionCode::kAccepted) return {};
+        window, true, false, topmostCanonical, scaledDestination);
+    auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
+        window, false, false, true, scaledDestination);
+    if (canonical->resize(renderWidth, renderHeight).code != render::BackendSubmissionCode::kAccepted ||
+        preview->resize(renderWidth, renderHeight).code != render::BackendSubmissionCode::kAccepted) return {};
     return {std::move(canonical), std::move(preview), "windows-d3d12-canonical", "windows-d3d12-preview"};
 }
 

@@ -150,8 +150,8 @@ struct WindowsD3D12SurfaceProvider::Impl final {
 };
 
 WindowsD3D12SurfaceProvider::WindowsD3D12SurfaceProvider(
-    HWND owner, bool attachToOwner, bool delegatedInk, bool topmostTarget) noexcept
-    : impl_(std::make_unique<Impl>()), owner_(owner),
+    HWND owner, bool attachToOwner, bool delegatedInk, bool topmostTarget, SIZE presentationSize) noexcept
+    : impl_(std::make_unique<Impl>()), owner_(owner), presentationSize_(presentationSize),
       delegatedInkRequested_(attachToOwner && delegatedInk), attachToOwner_(attachToOwner),
       topmostTarget_(topmostTarget) {}
 WindowsD3D12SurfaceProvider::~WindowsD3D12SurfaceProvider() {
@@ -464,6 +464,20 @@ bool WindowsD3D12SurfaceProvider::createGpuSurface() noexcept {
   }
   return true;
 }
+SIZE WindowsD3D12SurfaceProvider::presentationSize() const noexcept {
+  if (presentationSize_.cx > 0 && presentationSize_.cy > 0) return presentationSize_;
+  return {static_cast<LONG>(width_), static_cast<LONG>(height_)};
+}
+
+bool WindowsD3D12SurfaceProvider::applyPresentationScale() noexcept {
+  if (presentationSize_.cx <= 0 || presentationSize_.cy <= 0) return true;
+  D2D_MATRIX_3X2_F transform{};
+  transform._11 = static_cast<float>(presentationSize_.cx) / static_cast<float>(width_);
+  transform._22 = static_cast<float>(presentationSize_.cy) / static_cast<float>(height_);
+  return SUCCEEDED(impl_->visual->SetTransform(transform)) &&
+         SUCCEEDED(impl_->visual->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR));
+}
+
 bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
   if (attachToOwner_) {
     if (!owner_ || !impl_->swapChain) return false;
@@ -493,7 +507,7 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
     // visual in the same client-space origin as the preview popup.
     (void)impl_->visual->SetOffsetX(static_cast<float>(overlayOffsetX_));
     (void)impl_->visual->SetOffsetY(static_cast<float>(overlayOffsetY_));
-    if (FAILED(impl_->composition->Commit())) return false;
+    if (!applyPresentationScale() || FAILED(impl_->composition->Commit())) return false;
     if (delegatedInkRequested_ && !impl_->delegatedInkProbed) {
       impl_->delegatedInkProbed = true;
       // A swap-chain trail needs its own visual in the composition tree.
@@ -517,11 +531,9 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
     return true;
   }
   if (overlay_ && impl_->composition) {
-    if (impl_->visual && impl_->swapChain) {
-      (void)impl_->visual->SetContent(impl_->swapChain.Get());
-      (void)impl_->composition->Commit();
-    }
-    return true;
+    return impl_->visual && impl_->swapChain &&
+           SUCCEEDED(impl_->visual->SetContent(impl_->swapChain.Get())) &&
+           applyPresentationScale() && SUCCEEDED(impl_->composition->Commit());
   }
   if (!owner_) return false;
   const auto instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(owner_, GWLP_HINSTANCE));
@@ -530,11 +542,11 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
   // transparency is required here because HTTRANSPARENT/WS_EX_TRANSPARENT
   // alone do not keep a visible popup out of Windows touch hit testing when a
   // second contact lands. The owner HWND remains the actual input target.
+  const auto extent = presentationSize();
   overlay_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
                              WS_EX_LAYERED | WS_EX_TRANSPARENT,
                              kOverlayClass, L"Axiom D3D12 Arc Preview", WS_POPUP,
-                             0, 0, static_cast<int>(width_), static_cast<int>(height_),
-                             owner_, nullptr, instance, owner_);
+                             0, 0, extent.cx, extent.cy, owner_, nullptr, instance, owner_);
   if (!overlay_) return false;
   // HTTRANSPARENT does not exclude a popup from Windows touch hit testing.
   // Initialize layered alpha while keeping the window enabled so a click landing
@@ -549,7 +561,7 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
   if (FAILED(impl_->composition->CreateTargetForHwnd(overlay_, TRUE, &impl_->target)) ||
       FAILED(impl_->composition->CreateVisual(&impl_->visual)) ||
       FAILED(impl_->visual->SetContent(impl_->swapChain.Get())) ||
-      FAILED(impl_->target->SetRoot(impl_->visual.Get())) ||
+      FAILED(impl_->target->SetRoot(impl_->visual.Get())) || !applyPresentationScale() ||
       FAILED(impl_->composition->Commit())) return false;
   // The popup is created during activation, after resize's placement pass.
   // Its client origin must match the owner-attached canonical visual before
@@ -620,8 +632,9 @@ void WindowsD3D12SurfaceProvider::repositionOverlay() noexcept {
   const UINT visibility = visible_.load(std::memory_order_acquire) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
   // RNW's display-only chrome shell must composite over this transient ink.
   const auto chrome = static_cast<HWND>(GetPropW(owner_, L"Axiom.RnwChromeAppearance"));
+  const auto extent = presentationSize();
   SetWindowPos(overlay_, chrome ? chrome : HWND_TOP, origin.x, origin.y,
-               static_cast<int>(width_), static_cast<int>(height_),
+               extent.cx, extent.cy,
                SWP_NOACTIVATE | visibility);
 }
 void WindowsD3D12SurfaceProvider::destroyOverlay() noexcept {

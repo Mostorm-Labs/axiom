@@ -4,7 +4,6 @@
 #include <canvas/runtime/internal/runtime_platform_access.hpp>
 #include <chrono>
 #include <optional>
-#include <cmath>
 
 namespace canvas::sdk {
 namespace {
@@ -55,8 +54,13 @@ public:
    if(state!=runtime::RuntimeCompositionState::kBound&&state!=runtime::RuntimeCompositionState::kLost)return false;
    auto pair=factory_(view);if(!pair.canonical||!pair.preview||pair.canonical.get()==pair.preview.get())return false;
    auto* canonical=pair.canonical.get();auto* preview=pair.preview.get();
+   const auto raster = canonical->describe().metrics;
+   const auto previewRaster = preview->describe().metrics;
+   if (raster.physicalWidth != previewRaster.physicalWidth || raster.physicalHeight != previewRaster.physicalHeight)
+    return false;
    if(!core().registerSurfaceProvider(pair.canonicalProfile,std::move(pair.canonical))||!core().registerPreviewSurfaceProvider(pair.previewProfile,std::move(pair.preview)))return false;
-   const render::SurfaceMetrics metrics{view.width,view.height,static_cast<std::uint32_t>(std::round(view.width*view.dpr)),static_cast<std::uint32_t>(std::round(view.height*view.dpr)),view.dpr,1};
+   const render::SurfaceMetrics metrics{view.width, view.height, raster.physicalWidth,
+                                        raster.physicalHeight, view.dpr, 1};
    const bool bound=state==runtime::RuntimeCompositionState::kBound?core().bindSurface(metrics):core().rebindSurface(metrics);
    if(!bound||!core().setPlatformPresentationDeferred(true))return false;
    canonical_=canonical;preview_=preview;initial_=view;confirmed_.reset();canonicalCount_=previewCount_=0;
