@@ -113,6 +113,17 @@ that the demo initializes before sharing `https://<LAN-address>:<port>/example.h
 with the user. Tell the user if the development certificate needs site-specific
 browser approval.
 
+## Windows RNW remote verification
+
+When the user asks “用 Windows 远程验证”, follow the
+[Windows RNW remote verification runbook](docs/planning/sdk/react-native/windows-remote-debug.md).
+Reuse a requested commit already on `origin`. For work that still needs to be
+sent to Windows, commit the requested changes on a Mac feature branch if needed
+and push that branch. Use SSH to run the native RNW Demo from the Windows
+verification worktree at the specified full commit SHA. Report the actual SHA,
+Demo readiness, verified interactions, and log location. Merge and release
+only when separately requested.
+
 ## Dependency policy: consume published SDKs first
 
 Axiom has accepted, locked prebuilt dependencies. Ordinary development and CI must

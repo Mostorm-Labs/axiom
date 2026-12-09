@@ -1,6 +1,24 @@
-# 从 Mac 远程调试 Axiom Windows Demo
+# 从 Mac 远程调试 Axiom RNW Demo
 
-Windows 电脑负责构建和运行 RNW Demo。Mac 用 SSH 提交一次构建和启动任务，用 Windows App 查看画板、操作 Visual Studio 和检查断点。第一次直接在 Windows 桌面跑通构建和输入测试，再把同一条命令交给任务计划程序。
+在 Mac 的功能分支开发并推送到 `origin`。Windows 在独立验证工作树中检出指定提交，用对应源码和 Windows 原生 SDK 运行 RNW Demo。Mac 通过 SSH 发起验证，用 Windows App 操作画板或在 Visual Studio 中检查断点。
+
+## 用 Windows 远程验证
+
+在 Mac 的 Axiom Codex 会话中说「用 Windows 远程验证」，按以下流程执行。
+
+1. 核对 Mac 工作树、分支和本轮改动。验证本地改动时，只提交任务范围内的文件并推送到 `origin` 的功能分支。若当前在共享分支，为本次改动建立功能分支。已有推送的目标提交直接复用。
+2. 使用功能分支名和完整提交 SHA 调用 Windows 启动入口。Windows 从 `origin` 获取该分支，在专用工作树内检出指定 SHA 并启动或刷新原生 Demo。
+3. 核对请求和实际运行的 SHA、画板就绪状态及本轮要求的交互。带回日志和可用的截图。发现问题时在 Mac 功能分支修复并推送下一笔提交，再按新 SHA 复验。验证通过后按用户的后续指令合并。
+
+配置好 `windows-dev` 和 [Windows 启动入口](#windows-启动入口) 后，可从 Mac 的仓库根目录执行下面的命令。例子使用本地功能分支 `codex/rnw-toolbar-ui` 和 Windows 的默认入口路径。按实际配置替换分支和路径。只验证已推送提交时执行 SSH 那一行，并传入目标分支和完整 SHA。
+
+```sh
+rnw_verify_sha=$(git rev-parse 'refs/heads/codex/rnw-toolbar-ui^{commit}') &&
+  git push origin "${rnw_verify_sha}:refs/heads/codex/rnw-toolbar-ui" &&
+  ssh windows-dev "powershell.exe -NoProfile -File C:\AxiomLab\Invoke-AxiomRnwVerify.ps1 -Branch codex/rnw-toolbar-ui -Commit ${rnw_verify_sha}"
+```
+
+首次连通时先用 `ssh windows-dev hostname` 验证登录。Windows 端需能读取 `origin`，并已配置独立工作树、Metro 和交互式启动任务。遇到阻塞时报告失败的步骤和日志。
 
 ## 一次配置
 
@@ -14,14 +32,21 @@ Mac 上的 SSH 别名可以放在自己的 `~/.ssh/config` 中。
 Host windows-dev
   HostName WINDOWS_HOST
   User WINDOWS_USER
-  IdentityFile ~/.ssh/id_ed25519_axiom_win
+  IdentityFile ~/.ssh/id_ed25519
 ```
+
+将 `IdentityFile` 设为与 Windows 上已配置公钥配对的本机密钥。Windows 项目目录和启动脚本路径以实际安装位置为准。
 
 ## 首次构建与运行
 
-在 Windows 使用本次确认的提交创建独立工作树，例如 `C:\AxiomLab\src`。Mac 有尚未提交的变更时，要为这次调试同步经过审查的补丁，或使用包含这些变更的指定提交。日志记录基准 SHA 和工作树状态，避免把旧 DLL 当成本次产物。正式打包脚本要求源码与传入的提交完全匹配。
+从 Windows 的 Axiom 仓库创建独立验证工作树。例如从 `origin/main` 初始化 `C:\AxiomLab\rnw-verify`，日常验证时在该目录检出请求指定的 SHA。
 
-从该仓库的 x64 Developer PowerShell 运行以下命令。为每次运行指定新的输出目录。
+```powershell
+git fetch origin
+git worktree add --detach C:/AxiomLab/rnw-verify origin/main
+```
+
+复用已安装且配套的原生 SDK 和消费者依赖。首次准备 SDK 或改动涉及原生目标时，从验证工作树的 x64 Developer PowerShell 使用以下构建和打包入口。为每次构建指定新的输出目录。正式打包脚本要求源码干净且与传入的提交完全匹配。
 
 ```powershell
 $rev = git rev-parse HEAD
@@ -49,31 +74,35 @@ if ($LASTEXITCODE) { throw "RNW build failed: $LASTEXITCODE" }
 
 在实际工程里使用它的解决方案和项目名。历史验证的解决方案是外部 RNW 消费者工程的一部分。当前仓库保存了 [参考工程源码](evidence/2026-11-02-windows-rnw-physical-003/consumer) 和 [命令记录](evidence/2026-11-02-windows-rnw-physical-003/commands.json)。启动时核对进程实际加载的 `MostormAxiom.dll`、`axiom.dll` 和同批资源。先启动 Release Demo 验证安装与画板就绪。需要 C++ 断点时，在 Visual Studio 中启动或附加进程，通过「模块」窗口核对 DLL 和符号路径。调试 SDK 内部时使用匹配同一次本机编译的 DLL 与 PDB。[Visual Studio 模块窗口](https://learn.microsoft.com/en-us/visualstudio/debugger/how-to-use-the-modules-window)
 
-## 由 Mac 一键启动
+### Metro 和 RNW Debug
 
-把首次跑通的命令收据固定成 Windows 上的 `Run-AxiomDemoDebug.ps1`。脚本记录完整 SHA、是否有补丁、所用工具链、两个 DLL 的哈希、启动命令和进程 ID，并每次写入新的日志目录。需要调用 VS 环境时，从脚本用 `cmd.exe` 执行 VS 的 `VsDevCmd.bat` 和构建入口。构建失败时记录退出码并跳过启动。通过明确配置选择当前工程的启动方式，本地 EXE 用完整路径启动，打包的应用用已验证的部署和应用入口。
+使用验证消费者的 Debug 配置，从 Metro 加载 JS 并开启 Fast Refresh。让消费者加载当前验证工作树对应的本地 RN 开发包。若通过本地包链接安装，将包的真实目录加入 Metro 的 `watchFolders`，并把消费者的 `node_modules` 加入 `resolver.nodeModulesPaths`。检查共享 TSX 和 `.windows.tsx` 实际解析到同一轮的源码。更新开发包时包含新增、删除和重命名。
 
-在 Windows 将该脚本注册为 `AxiomDemoDebug`，运行账号与登录桌面的账号一致。任务设为「仅在用户登录时运行」，并设置已有实例运行时忽略重复启动。先在 Windows 执行一次，再从 Mac 发送触发命令。[任务计划交互运行规则](https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks)
+在消费者项目里启动 Metro，例如用 `npm start -- --host 127.0.0.1 --port 8081`。端口已被其他项目占用时，为本项目选用固定端口，并同步配置 RNW 宿主。纯 JS、TSX 和样式改动可以复用配套的原生构建，更新开发包后刷新 Demo。涉及 RNW 原生适配或 Runtime 的改动则重编相应目标，并核对实际加载的 DLL。
+
+## Windows 启动入口
+
+在 Windows 主机配置接受 `-Branch` 和 `-Commit` 的 PowerShell 入口，例如 `C:\AxiomLab\Invoke-AxiomRnwVerify.ps1`。用现有的消费者和已验证的启动命令实现以下步骤。
+
+1. 检查专用验证工作树状态。发现本地改动时报告文件并结束本轮。在该工作树内用 `git fetch origin "refs/heads/$Branch"` 获取请求分支，用 `git merge-base --is-ancestor $Commit FETCH_HEAD` 确认请求提交位于分支历史中。以 detached HEAD 检出该完整 SHA，并用 `git rev-parse HEAD` 核对。即使分支已前进也检出请求里的提交。
+2. 更新验证消费者实际加载的开发包。按改动范围决定复用 Debug 构建还是重编，将实际源码目录、构建结果和 DLL 路径写入本轮日志。重编时也记录工具链和 DLL 哈希。
+3. 用交互式任务启动或刷新 Demo。为每轮生成运行编号和日志目录，复用本项目的 Metro，同一时间只运行一次验证。SSH 调用等待本轮结果，并返回实际 SHA、Demo PID、就绪状态及日志路径。拉取、检出、构建或启动失败时返回对应的错误和非零退出码。
+
+任务计划以登录桌面的同一个用户运行，选择「仅在用户登录时运行」，并设置已有实例运行时忽略重复启动。以下注册示例使用已配置的 Windows 启动脚本。SSH 入口把本轮的分支和 SHA 交给该任务，再读取同一运行编号的结果。[任务计划交互运行规则](https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks)
 
 ```powershell
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-  -Argument '-NoProfile -File "C:\AxiomLab\Run-AxiomDemoDebug.ps1"' -WorkingDirectory 'C:\AxiomLab'
+  -Argument '-NoProfile -File "C:\AxiomLab\Run-AxiomRnwVerify.ps1"' -WorkingDirectory 'C:\AxiomLab'
 $principal = New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName AxiomDemoDebug -Action $action -Principal $principal -Settings $settings
-Start-ScheduledTask -TaskName AxiomDemoDebug
+Register-ScheduledTask -TaskName AxiomRnwVerify -Action $action -Principal $principal -Settings $settings
 ```
 
-```sh
-ssh windows-dev 'schtasks /Run /TN AxiomDemoDebug'
-ssh windows-dev 'schtasks /Query /TN AxiomDemoDebug /V /FO LIST'
-```
-
-任务接受请求后等待本次运行的日志和进程 ID。可以通过 SCP 取回构建日志、截图和本次产物的哈希。需要同时操作 UI 或停在断点时，从 Mac 打开 Windows App，进入任务所在的用户会话。
+Windows 登录后，从 Mac 用已有提交调用入口，确认返回的是本轮进程和日志。可以通过 SCP 取回构建日志和截图。需要操作 UI 或停在断点时，从 Mac 打开 Windows App，进入任务所在的用户会话。
 
 ## 首轮验收
 
-- 先验证 Demo 启动、画布附着、工具切换、画板二级菜单及重挂载。
+- 用已推送的提交验证 Demo 启动、画布附着、工具切换、画板二级菜单及重挂载。再检出另一个已推送的提交，确认第二轮的源码和 Demo 对应第二个 SHA。用无效提交验证错误退出。
 - 用鼠标画一笔，观察按下时的即时预览和抬起后的正式笔迹。再核对撤销重做，以及预览在切换工具或丢失窗口焦点后正确清除。优先完成已有报告留下的 Z-order 命中和落笔复测。
 - 实机分别测鼠标、触屏和笔，再测窗口大小、DPI 变化和重启。远程桌面记录用于验证远程交互流程，物理笔压和设备显示证据来自实际设备。
 - 构建成功、任务启动、Demo 就绪和画板交互分别记录。保留最后一个已验证的产物目录，在新一轮失败时可直接运行它核对环境。遇到无法从 Mac 连接的情况，先核对账号、主机密钥、登录会话和网络，再看应用日志。
