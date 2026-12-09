@@ -109,9 +109,11 @@ public:
         const auto requested = surfaceExtent(view_, limit).raster;
         const auto oldLimit = std::exchange(renderLimit_, limit);
         if (previous.cx == requested.cx && previous.cy == requested.cy) return true;
-        if (resize(view_.width, view_.height, view_.dpr)) return true;
+        // This rebind changes only the Skia targets. The caller has paused
+        // input, and Windows Ink keeps the same HWND and host DPI.
+        if (renderer_->resize(view_.width, view_.height, view_.dpr)) return true;
         renderLimit_ = oldLimit;
-        (void)resize(view_.width, view_.height, view_.dpr);
+        (void)renderer_->resize(view_.width, view_.height, view_.dpr);
         return false;
     }
 

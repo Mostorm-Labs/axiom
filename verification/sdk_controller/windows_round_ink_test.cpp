@@ -240,6 +240,13 @@ int main(int argc, char** argv) {
         require(axiom_native_attach(host.token, &view, &host.generation) == AXIOM_NATIVE_OK, "attach to the child HWND");
         require(host.request({{"command", "version"}}).at("features").value("windowsRoundInk", 0) == 1,
                 "the native SDK initializes Windows Ink for the child HWND");
+        const auto before = host.request({{"command", "windowsCanvasResolution"}, {"action", "read"}}).at("value");
+        const auto resized = host.request({{"command", "windowsCanvasResolution"}, {"action", "set"},
+            {"attachment", before.at("attachment")}, {"limit", 240}}).at("value");
+        require(resized.at("renderWidth") == 369 && resized.at("renderHeight") == 240,
+                "the Skia targets use the lower resolution on the same HWND");
+        require(host.request({{"command", "version"}}).at("features").value("windowsRoundInk", 0) == 1,
+                "the resolution switch keeps Windows Ink available");
         host.request({{"command", "control"}, {"kind", "preset"}, {"profileId", "round-regular"}, {"revision", 2}});
         host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}});
         host.pump();
