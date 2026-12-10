@@ -41,6 +41,31 @@ command configures native presentation only. The existing Runtime owners
 continue to provide document state, camera, History and the logical dimensions
 in `readState().surface`.
 
+## Native marked text and selection
+
+`version.features.nativeTextInput = 1` advertises `textInput` over
+`axiom_native_call`. Use the current `text/snapshot` token and next `sequence`
+for each event. Both `sequence` and `composition` are unsigned 64-bit decimal
+strings. For **begin** (`kind: 0`), send the current replacement selection in
+`range` and a new positive, increasing `composition` ID for that editor session.
+For **update** (`1`), **commit** (`2`) and **cancel** (`3`), send the current
+`composition` ID and the snapshot's `replacement` range. Only commit contains
+the native IME's confirmed result. Updates may carry `preeditSelection` relative
+to the marked text. For normal **replace** (`4`) and **select** (`5`), set
+`composition` to `"0"`. Optional `effect` defaults to `"0"`; a commit after
+Runtime requests native completion must echo the snapshot's effect. A failed
+native completion may be signalled with `kind: 6` and that effect.
+
+Ranges are two nonnegative integers in UTF-16 code units (`[start, length]`).
+Pass replacement or marked text in `units`, an array of up to 65536 UTF-16
+code units. The Runtime validates session identity, sequencing and UTF-16
+boundaries. The call is synchronous on the session's owner thread. A success
+reply has `ok: true` and the Runtime `status` `2` (observed) or `3` (applied).
+The transport acknowledges successful receipts before returning. Read a fresh
+snapshot before sending another event after a rejection. A reply buffer is
+owned by the caller until `axiom_native_buffer_release`. The existing `textEdit`
+command remains available for replacement and selection.
+
 On Windows, a host can opt in with `windowsRoundInk: true` in the native
 session startup JSON. The attachment must provide a same-thread child HWND.
 The native SDK routes its round-pen hardware and mouse input to the Windows

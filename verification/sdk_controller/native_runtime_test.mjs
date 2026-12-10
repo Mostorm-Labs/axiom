@@ -32,6 +32,30 @@ try{
  const state=await c.readState();const snapshot=await c.captureSnapshot({generation:state.generation,documentRevision:'9007199254740993',recoveryFrontier:[8,1,16,1,24,1]});assert(snapshot.bytes.byteLength>0);
  const table=await c.table.create({rows:2,columns:2,x:200,y:200});assert((await c.table.read(table.objectId)).available);await c.text.finish();await c.undo();
  await c.text.create(180,100,200);await c.text.replace('Hello');assert.equal((await c.text.read()).projection.length,5);await c.text.finish();
+ await c.text.create(230, 145, 200);
+ const edit = () => c.text.read();
+ const sendIME = async (kind, fields = {}) => {
+   const current = await edit();
+   return raw('textInput', {
+     kind, token: current.token, sequence: current.sequence, range: current.replacement,
+     composition: current.composition, ...fields,
+   });
+ };
+ const editing = await edit();
+ assert.equal((await sendIME(0, {composition: '1', range: editing.selection})).status, 2);
+ assert.equal((await sendIME(1, {units: [0x6c49], preeditSelection: [1, 0]})).status, 2);
+ assert.deepEqual((await edit()).projection, []);
+ assert.deepEqual((await edit()).preedit, [0x6c49]);
+ assert.equal((await sendIME(1, {token: {...editing.token, session: '0'}, units: [0x5b57]})).ok, false);
+ assert.equal((await sendIME(1, {units: [-1]})).ok, false);
+ assert.equal((await sendIME(2, {units: [0x5b57]})).status, 3);
+ assert.deepEqual((await edit()).projection, [0x5b57]);
+ assert.equal((await edit()).composition, '0');
+ assert.equal((await sendIME(0, {composition: '2', range: [1, 0]})).status, 2);
+ assert.equal((await sendIME(1, {units: [0x6c49]})).status, 2);
+ assert.equal((await sendIME(3)).status, 2);
+ assert.deepEqual((await edit()).projection, [0x5b57]);
+ await c.text.finish();
  const sticky=await c.createSticky({size:80,x:260,y:200});assert.match(sticky.objectId,/^[0-9a-f]{32}$/);
  const connector=await c.createConnector({start:{point:[20,350]},end:{point:[200,380]},routing:1});assert.match(connector.objectId,/^[0-9a-f]{32}$/);assert.notEqual(sticky.objectId,connector.objectId);
  await c.close();console.log('Native transport → real Session/Runtime: clipboard, stamps, tools, brush, pointer, History, snapshot, text PASS');

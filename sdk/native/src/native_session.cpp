@@ -176,7 +176,7 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
      {"renderWidth", metrics->width}, {"renderHeight", metrics->height},
    }}}.dump();
   }
-  const bool changesToolOrCamera = command == "control" || command == "textEdit" || command == "section" ||
+  const bool changesToolOrCamera = command == "control" || command == "textEdit" || command == "textInput" || command == "section" ||
       (command == "text" && action == "intent") ||
       (command == "image" && action != "readCrop" && action != "read");
   PlatformInputPause pause(e->platform());

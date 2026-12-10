@@ -94,6 +94,27 @@ For the current local development workflow, use the Web/WASM SDK demo as the pri
 interactive verification path. Shared Runtime behavior belongs in the shared owner;
 a Web pass alone does not establish another platform's ABI or packaging correctness.
 
+### NearHub Canvas native consumers
+
+When a NearHub Canvas product checkout is available in the same workspace, use
+its `apps/native/README.md`, `.pm/03-information-architecture.md`, and existing
+Product Shell as the consumer scenario and acceptance reference. Reproduce SDK
+gaps through the public boundary. When a requested scenario needs an engine or
+platform adapter change, update the owning path, the public contract as needed,
+and the relevant external consumer verification. Keep navigation, authentication,
+design, and local persistence in the product Shell and Axis.
+
+Develop integration changes in a dedicated Axiom worktree. For a Native SDK
+candidate, run `tools/release/build_native_sdk.py` for the affected target using
+the locked SDK dependencies. The NearHub product targets are iPadOS/iOS,
+Android and Windows x64. Hand off the full install
+directory with its manifest, SDK version, revision, target, dirty state, and
+verification evidence. In the NearHub checkout, use `scripts/native-sdk.py smoke`
+with that directory and rerun the product scenario on the target platform. The
+Apple probe uses the native header and Metal in the iPhone or iPad Simulator.
+The Android NDK probe loads the installed SO. The WPF probe uses the Windows C
+ABI and an HWND on the Dispatcher thread.
+
 ### Share interactive Web demos on the LAN
 
 Whenever you start an interactive Web/WASM SDK demo, bind the server to `0.0.0.0`

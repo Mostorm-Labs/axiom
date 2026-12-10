@@ -59,8 +59,9 @@ AXIOM_NATIVE_API int axiom_native_hover(const char* session,uint64_t generation,
    Requires the exact current attachment generation; no buffer is retained.
    OK means camera applied, not frame presentation or document persistence. */
 AXIOM_NATIVE_API int axiom_native_navigation(const char* session,uint64_t generation,const axiom_native_navigation_sample*);
-/* Host-only input path. JS pointer/hover/surface/close JSON is rejected. Return OK
-   indicates transport succeeded; inspect JSON ok/code for semantic rejection. */
+/* JS pointer/hover/surface/close JSON is rejected. Return OK indicates transport
+   succeeded; inspect JSON ok/code for semantic rejection. For native marked text,
+   see the textInput transport contract in sdk/native/host_contract.md. */
 AXIOM_NATIVE_API int axiom_native_call(const char* session,const char* json,size_t length,const uint8_t*,size_t size,axiom_native_buffer*);
 AXIOM_NATIVE_API int axiom_native_close(const char* session);
 AXIOM_NATIVE_API int axiom_native_buffer_copy(axiom_native_buffer,void*,size_t capacity,size_t* required);
