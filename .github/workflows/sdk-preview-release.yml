@@ -183,9 +183,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  react-native:
+    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
+    needs: identity
+    uses: ./.github/workflows/rn-sdk-release.yml
+    with:
+      release_build_number: ${{ needs.identity.outputs.build_number }}
+
   publish:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: [identity, build]
+    needs: [identity, build, react-native]
     env:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
     runs-on: ubuntu-24.04
@@ -213,11 +220,9 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
-          Axiom SDK 1.4.1 fixes the iOS Simulator build for React Native. The simulator uses synchronous Metal presentation completion. Physical Apple devices use the drawable presentation callback.
+          The GitHub assets include the Web and Windows x64 SDKs and demos, plus standalone SDKs for iOS/iPadOS, macOS arm64, and Android arm64-v8a and x86_64.
 
-          This release publishes the complete React Native package set with the Windows Ink, desktop annotation, and demo updates introduced in 1.4.0.
-
-          The GitHub assets contain matching Windows x64 and Web SDKs and demos. `SHA256SUMS` and `release.json` identify their shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
+          `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
           EOF
           display_version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
           version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["version"])')
@@ -271,11 +276,35 @@ jobs:
           npm publish "./npm-assets/mostorm-axiom-$version.tgz" --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/ --fetch-retries=0 --fetch-timeout=210000
           npm view "@mostorm/axiom@$version" version --json --registry=http://npm.nearhub.cc/
 
-  react-native:
+  publish-rn-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: [identity, publish]
-    uses: ./.github/workflows/rn-sdk-release.yml
-    with:
-      release_build_number: ${{ needs.identity.outputs.build_number }}
-      publish_release: true
-    secrets: inherit
+    needs: publish
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'http://npm.nearhub.cc/'
+          scope: '@mostorm'
+          always-auth: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: rn-sdk-packages
+          path: out/rn-sdk
+      - name: Publish five packages to the restricted registry
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NODE_AUTH_TOKEN"
+          npm whoami --registry=http://npm.nearhub.cc/
+          version=${GITHUB_REF_NAME#v}
+          for package in mostorm-axiom-react-native mostorm-axiom-react-native-{macos,ios,android,windows}; do
+            npm publish "out/rn-sdk/rn-tarballs/$package-$version.tgz" \
+              --ignore-scripts --access restricted --tag latest --registry=http://npm.nearhub.cc/ \
+              --fetch-retries=0 --fetch-timeout=210000
+          done

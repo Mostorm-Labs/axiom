@@ -4,11 +4,12 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from tools.release.preview_package import IMPORTED_FONT_LICENSES, PUBLISHED_IMPORTED_FONT_FILES, package_tree, sha256
+from tools.release.preview_package import IMPORTED_FONT_LICENSES, PUBLISHED_IMPORTED_FONT_FILES, copy_file, package_tree, sha256
 from tools.release.version_identity import read_identity, manifest_identity, validate_manifest
 
 NATIVE_REQUIRED=('bin/axiom.dll','lib/axiom.lib','include/axiom/api.h','include/axiom/axiom.hpp',
@@ -24,6 +25,93 @@ JS_REQUIRED += ('demo-diagnostics.mjs', 'demo-icon.svg', 'diagnostics/font-catal
 JS_REQUIRED += tuple(f'licenses/fonts/{name}' for name in IMPORTED_FONT_LICENSES)
 JS_REQUIRED += tuple('internal/cpu-worker-' + name for name in (
  'kernel.mjs','kernel.wasm','build.mjs','client.mjs','thread.mjs','owner.mjs'))
+
+NATIVE_SDK_COMMON = {
+    'README.md', 'include/axiom/native.h', 'assets/axiom-font.otf',
+    *(f'assets/fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES),
+    'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt', 'licenses/semantic/Abseil.txt',
+    'licenses/nlohmann-json/LICENSE.MIT', 'licenses/noto-cjk/LICENSE.txt', 'licenses/noto-cjk/NOTICE.txt',
+}
+IOS_FRAMEWORKS = tuple(f'axiom.xcframework/{slice_id}/axiom.framework'
+                       for slice_id in ('ios-arm64', 'ios-arm64-simulator'))
+NATIVE_SDK_PAYLOADS = {
+    'ios': {'axiom.xcframework/Info.plist',
+            *(f'{framework}/{name}' for framework in IOS_FRAMEWORKS
+              for name in ('axiom', 'Headers/native.h', 'Info.plist'))},
+    'macos': {'axiom.framework/axiom', 'axiom.framework/Headers/native.h', 'axiom.framework/Resources/Info.plist'},
+    'android-arm64-v8a': {'lib/arm64-v8a/libaxiom.so'},
+    'android-x86_64': {'lib/x86_64/libaxiom.so'},
+}
+NATIVE_PLATFORM_TARGETS = {
+    'ios': {'ios-arm64', 'ios-simulator-arm64'},
+    'macos': {'macos-arm64'},
+    'android': {'android-arm64-v8a', 'android-x86_64'},
+}
+
+
+def validate_native_sdk_files(target, names):
+    required = NATIVE_SDK_COMMON | NATIVE_SDK_PAYLOADS[target]
+    missing = required - names
+    if missing:
+        raise ValueError(f'incomplete native SDK for {target}: {sorted(missing)}')
+    signed_frameworks = {'ios': IOS_FRAMEWORKS, 'macos': ('axiom.framework',)}.get(target, ())
+    signatures = {f'{framework}/_CodeSignature/CodeResources' for framework in signed_frameworks}
+    unexpected = {name for name in names - required - signatures
+                  if not (name.startswith('licenses/') and Path(name).suffix in {'.txt', '.MIT'})}
+    if unexpected:
+        raise ValueError(f'unexpected native SDK files for {target}: {sorted(unexpected)}')
+
+
+def package_native(packages, output, repo, revision):
+    """Package the verified, shared native payload staged by the RN package job."""
+    if output.exists() or output.is_symlink():
+        raise ValueError('refusing to overwrite native SDK archives')
+    build = read_identity(repo)
+    manifests = {}
+    for platform, targets in NATIVE_PLATFORM_TARGETS.items():
+        package_root = packages / f'rn-{platform}'
+        manifest = json.loads((package_root / 'manifest.json').read_text(encoding='utf-8'))
+        if (manifest.get('format') != 'axiom-react-native-platform-v1' or
+                manifest.get('platform') != platform or manifest.get('source_revision') != revision or
+                set(manifest.get('targets', [])) != targets or validate_manifest(manifest) != build):
+            raise ValueError(f'native package identity mismatch: {platform}')
+        manifests[platform] = manifest['files']
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.axiom-native-sdk-', dir=output.parent) as temp:
+        root = Path(temp)
+        archives = root / 'archives'
+        for target in NATIVE_SDK_PAYLOADS:
+            platform = 'android' if target.startswith('android-') else target
+            files = manifests[platform]
+            package_root = (packages / f'rn-{platform}').resolve()
+            stage = root / target
+            framework_prefix = {'ios': 'native/apple/', 'macos': 'native/macos/'}.get(platform)
+            sources = {name.removeprefix('native/'): name for name in files
+                       if name.startswith(('native/assets/', 'native/licenses/'))}
+            if framework_prefix:
+                sources.update({name.removeprefix(framework_prefix): name for name in files
+                                if name.startswith(framework_prefix)})
+                sources['include/axiom/native.h'] = 'native/include/axiom/native.h'
+            else:
+                library, = NATIVE_SDK_PAYLOADS[target]
+                sources[library] = 'native/android/' + library
+                sources['include/axiom/native.h'] = 'native/android/include/axiom/native.h'
+            names = set(sources) | {'README.md'}
+            validate_native_sdk_files(target, names)
+            for destination, name in sources.items():
+                source = package_root / name
+                if ('\\' in name or '..' in Path(name).parts or
+                        not source.resolve().is_relative_to(package_root)):
+                    raise ValueError(f'unsafe native package path: {platform}/{name}')
+                if not source.is_file() or name not in files or sha256(source) != files[name]:
+                    raise ValueError(f'native package file hash mismatch: {platform}/{name}')
+                copy_file(source, stage / destination)
+            copy_file(repo / 'sdk/native/standalone-sdk.md', stage / 'README.md')
+            package_tree(stage, archives / f'axiom-sdk-{target}.zip', names, revision, f'{target}-sdk',
+                         version=build['version'], build_number=build['buildNumber'])
+        archives.rename(output)
+
 
 def validate_native_payload(prefix):
     libs={p.relative_to(prefix).as_posix() for p in prefix.rglob('*.lib')}
@@ -64,30 +152,76 @@ def package(platform,prefix,demo,repo,output,revision):
         package_tree(app,output/name,required,revision,platform+'-demo',version=version,build_number=build['buildNumber']);assets.append(output/name)
     return assets
 
-def verify_release(directory,revision):
-    expected={'axiom-sdk-windows.zip':'windows-sdk','axiom-sdk-js.zip':'js-sdk','axiom-demo-windows.zip':'windows-demo','axiom-demo-web.zip':'web-demo'}
-    actual={p.name:p for p in directory.glob('*.zip')}
-    if set(actual)!=set(expected):raise ValueError(f'wrong consumer release assets: {sorted(actual)}')
-    versions=set()
-    for name,path in actual.items():
-        with zipfile.ZipFile(path) as z:
-            members=z.namelist()
-            if len(set(members))!=len(members) or any(n.startswith('/') or '..' in Path(n).parts or '\\' in n for n in members):raise ValueError('unsafe archive')
-            m=json.loads(z.read('manifest.json'));build=validate_manifest(m);versions.add(build['displayVersion'])
-            if m.get('source_revision')!=revision or m.get('kind')!=expected[name]:raise ValueError('release identity mismatch')
-            if set(m['files'])!=set(members)-{'manifest.json'}:raise ValueError('manifest file set mismatch')
-            for member,digest in m['files'].items():
-                if hashlib.sha256(z.read(member)).hexdigest()!=digest:raise ValueError('member hash mismatch')
-            if name=='axiom-sdk-windows.zip':
-                if {n for n in members if n.endswith(('.lib','.a'))}!={'lib/axiom.lib'}:raise ValueError('internal archives leaked')
-                if any(n.startswith('dependencies/') for n in members):raise ValueError('dependency SDK leaked')
-            if name in ('axiom-sdk-js.zip','axiom-demo-web.zip'):
-                npm=json.loads(z.read('package.json'))
-                if npm['version']!=build['version'] or npm.get('buildNumber')!=build['buildNumber']:raise ValueError('npm version/build mismatch')
-    if len(versions)!=1 or None in versions:raise ValueError('SDK release versions differ')
-    (directory/'SHA256SUMS').write_text(''.join(f'{sha256(actual[n])}  {n}\n' for n in sorted(actual)),encoding='ascii')
-    (directory/'release.json').write_text(json.dumps({'format':'axiom-consumer-release-v1','source_revision':revision,**manifest_identity(build),'assets':{n:sha256(p) for n,p in sorted(actual.items())}},indent=2)+'\n',encoding='utf-8')
+def verify_release(directory, revision, expected_build=None):
+    expected = {
+        'axiom-sdk-windows.zip': 'windows-sdk',
+        'axiom-sdk-js.zip': 'js-sdk',
+        'axiom-demo-windows.zip': 'windows-demo',
+        'axiom-demo-web.zip': 'web-demo',
+    }
+    native_targets = {f'axiom-sdk-{target}.zip': target for target in NATIVE_SDK_PAYLOADS}
+    expected.update({name: f'{target}-sdk' for name, target in native_targets.items()})
+    actual = {path.name: path for path in directory.glob('*.zip')}
+    if set(actual) != set(expected):
+        raise ValueError(f'wrong consumer release assets: {sorted(actual)}')
+
+    build = None
+    for name, path in actual.items():
+        with zipfile.ZipFile(path) as archive:
+            members = archive.namelist()
+            if len(set(members)) != len(members) or any(
+                    entry.filename.startswith('/') or '..' in Path(entry.filename).parts or
+                    '\\' in entry.filename or stat.S_ISLNK(entry.external_attr >> 16)
+                    for entry in archive.infolist()):
+                raise ValueError(f'unsafe archive: {name}')
+            manifest = json.loads(archive.read('manifest.json'))
+            asset_build = validate_manifest(manifest)
+            if manifest.get('source_revision') != revision or manifest.get('kind') != expected[name]:
+                raise ValueError(f'release source or package kind mismatch: {name}')
+            if build is not None and build != asset_build:
+                raise ValueError(f'SDK release versions differ: {name}')
+            build = asset_build
+            if expected_build is not None and build != expected_build:
+                raise ValueError(f'SDK release identity differs from the current build: {name}')
+
+            files = manifest['files']
+            if set(files) != set(members) - {'manifest.json'}:
+                raise ValueError(f'manifest file set mismatch: {name}')
+            if name in native_targets:
+                validate_native_sdk_files(native_targets[name], set(files))
+            if name == 'axiom-sdk-windows.zip':
+                if {member for member in members if member.endswith(('.lib', '.a'))} != {'lib/axiom.lib'}:
+                    raise ValueError('internal archives leaked')
+                if any(member.startswith('dependencies/') for member in members):
+                    raise ValueError('dependency SDK leaked')
+            if name in ('axiom-sdk-js.zip', 'axiom-demo-web.zip'):
+                npm = json.loads(archive.read('package.json'))
+                if npm['version'] != build['version'] or npm.get('buildNumber') != build['buildNumber']:
+                    raise ValueError(f'npm version/build mismatch: {name}')
+            for member, digest in files.items():
+                with archive.open(member) as contents:
+                    if hashlib.file_digest(contents, 'sha256').hexdigest() != digest:
+                        raise ValueError(f'member hash mismatch: {name}/{member}')
+
+    hashes = {name: sha256(path) for name, path in sorted(actual.items())}
+    checksums = ''.join(f'{digest}  {name}\n' for name, digest in hashes.items())
+    (directory / 'SHA256SUMS').write_text(checksums, encoding='ascii')
+    record = {'format': 'axiom-consumer-release-v1', 'source_revision': revision,
+              **manifest_identity(build), 'assets': hashes}
+    (directory / 'release.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--verify-release',type=Path);p.add_argument('--revision',required=True)
-    a=p.parse_args();verify_release(a.verify_release,a.revision)
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--verify-release', type=Path)
+    action.add_argument('--package-native', type=Path)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--revision', required=True)
+    args = parser.parse_args()
+    repo = Path(__file__).resolve().parents[2]
+    if args.package_native:
+        if not args.output:
+            parser.error('--package-native requires --output')
+        package_native(args.package_native, args.output, repo, args.revision)
+    else:
+        verify_release(args.verify_release, args.revision, read_identity(repo))

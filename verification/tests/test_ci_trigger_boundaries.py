@@ -155,9 +155,22 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertIn(required, builder)
 
     def test_react_native_release_reuses_product_release_record(self):
-        workflow = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
-        self.assertIn("npm publish", workflow)
-        self.assertNotIn("gh release create", workflow)
+        release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
+        rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
+        github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
+        self.assertIn("needs: [identity, build, react-native]", github_job)
+        self.assertIn("pattern: axiom-consumer-*", github_job)
+        self.assertIn("name: axiom-consumer-native", rn)
+        standalone = rn.split("- name: Package standalone native SDKs", 1)[1].split("- uses: actions/upload-artifact@v4", 2)
+        for step in standalone[:2]:
+            self.assertIn("if: inputs.release_build_number != ''", step)
+        self.assertNotIn("if: inputs.release_build_number", standalone[2])
+        self.assertNotIn("gh release create", rn)
+        self.assertNotIn("npm publish", rn)
+        npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]
+        self.assertIn("needs: publish", npm_job)
+        self.assertIn("name: rn-sdk-packages", npm_job)
+        self.assertIn("npm publish", npm_job)
 
     def test_react_native_android_and_web_probe_use_hosted_runner_contracts(self):
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")

@@ -6,12 +6,6 @@ on:
       release_build_number:
         required: true
         type: string
-      publish_release:
-        required: true
-        type: boolean
-    secrets:
-      AXIOM_NPM_TOKEN:
-        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -27,7 +21,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SDK_VERSION: 1.4.1
   AXIOM_BUILD_NUMBER: ${{ inputs.release_build_number || '0' }}
   AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
 
@@ -37,14 +30,13 @@ jobs:
     outputs:
       revision: ${{ steps.identity.outputs.revision }}
       version: ${{ steps.identity.outputs.version }}
-      publish: ${{ steps.identity.outputs.publish }}
     steps:
       - name: Enable long evidence paths before checkout
         if: runner.os == 'Windows'
         run: git config --global core.longpaths true
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: identity
@@ -53,17 +45,12 @@ jobs:
           set -euo pipefail
           revision=$(git rev-parse HEAD)
           version=$(python3 -c 'import json; print(json.load(open("sdk/version.json"))["version"])')
-          test "$version" = "$SDK_VERSION"
           python3 tools/release/version_identity.py --require-fresh-build
-          if [[ '${{ inputs.publish_release }}' == true ]]; then
-            test "$GITHUB_REF_NAME" = "v$version"
-            publish=true
-          else
-            publish=false
+          if [[ "$AXIOM_BUILD_NUMBER" != 0 ]]; then
+            test "$GITHUB_REF" = "refs/tags/v$version"
           fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "publish=$publish" >> "$GITHUB_OUTPUT"
           git diff --check
           python3 -m unittest discover -s tools/release/tests -v
 
@@ -195,6 +182,8 @@ jobs:
             npm pack "$package" --ignore-scripts --pack-destination out/rn-tarballs
           done
       - name: Link and run against the packed macOS SDK
+        env:
+          SDK_VERSION: ${{ needs.preflight.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -207,6 +196,20 @@ jobs:
             -I "$package/native/include" -F "$frameworks" -framework axiom \
             "-Wl,-rpath,$frameworks" -o out/rn-verify-macos/consumer
           out/rn-verify-macos/consumer "$package/native/assets"
+      - name: Package standalone native SDKs
+        if: inputs.release_build_number != ''
+        env:
+          SOURCE_REVISION: ${{ needs.preflight.outputs.revision }}
+        run: >-
+          python tools/release/consumer_package.py --package-native out
+          --output out/native-release-assets --revision "$SOURCE_REVISION"
+      - uses: actions/upload-artifact@v4
+        if: inputs.release_build_number != ''
+        with:
+          name: axiom-consumer-native
+          path: out/native-release-assets/*.zip
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: rn-sdk-packages
@@ -219,43 +222,3 @@ jobs:
             out/rn-tarballs
           if-no-files-found: error
           retention-days: 30
-
-  publish:
-    if: needs.preflight.outputs.publish == 'true'
-    needs: [preflight, package]
-    runs-on: macos-15
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - name: Enable long evidence paths before checkout
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.preflight.outputs.revision }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          registry-url: 'http://npm.nearhub.cc/'
-          scope: '@mostorm'
-          always-auth: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: rn-sdk-packages
-          path: out/rn-sdk
-      - name: Publish five packages to the restricted registry
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "$NODE_AUTH_TOKEN"
-          npm whoami --registry=http://npm.nearhub.cc/
-          for package in mostorm-axiom-react-native mostorm-axiom-react-native-{macos,ios,android,windows}; do
-            npm publish "out/rn-sdk/rn-tarballs/$package-$SDK_VERSION.tgz" \
-              --ignore-scripts --access restricted --tag latest --registry=http://npm.nearhub.cc/ \
-              --fetch-retries=0 --fetch-timeout=210000
-          done

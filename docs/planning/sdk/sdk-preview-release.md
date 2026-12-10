@@ -1,11 +1,11 @@
 # Consumer SDK releases
 
-`sdk-preview-release.yml` builds Windows x64 and JavaScript/WebAssembly consumers
-from one clean exact revision and `sdk/version.json`. Its historical filename and
-the `axiom-sdk-preview-v1` manifest format identifier remain for compatibility;
-version 0.0.1 is a regular GitHub Release and npm version without a prerelease suffix.
+`sdk-preview-release.yml` builds consumer SDKs from one source revision and
+`sdk/version.json`. It calls `rn-sdk-release.yml` for the native builds and
+passes the shared Build number. ZIPs use the `axiom-sdk-preview-v1` manifest
+format and ship on a regular GitHub Release.
 
-The current profile produces four assets:
+Each release ships eight ZIPs.
 
 - `axiom-sdk-windows.zip`: the DLL/import stub, public C/POD and caller-side C++
   headers, CMake consumer config, ICU/fonts/licenses and an external example.
@@ -13,34 +13,45 @@ The current profile produces four assets:
 - `axiom-sdk-js.zip`: the public ES module/types, private loader, WASM/data,
   DOM/IME adapters, licenses, server and three-row Web Demo.
 - `axiom-demo-web.zip`: the same JS SDK and Demo with `index.html`.
+- `axiom-sdk-ios.zip`: the iOS/iPadOS XCFramework with arm64 device and
+  simulator slices.
+- `axiom-sdk-macos.zip`: the macOS arm64 framework.
+- `axiom-sdk-android-arm64-v8a.zip` and `axiom-sdk-android-x86_64.zip`:
+  one NDK shared library per ABI.
+
+The standalone native ZIPs reuse the libraries staged for React Native. Each
+includes the native C header, matching assets and licenses, and the
+[integration guide](../../../sdk/native/standalone-sdk.md).
 
 Consumer packages do not contain Runtime, Semantic or Skia component archives.
 Windows callers may use /MD; only versioned POD/opaque handles and owned response
 buffers cross the DLL boundary. Source developer components remain opt-in.
 
-Every ZIP's `manifest.json` binds the exact source revision, SDK version and file
-hashes. `release.json` and `SHA256SUMS` bind all four ZIPs. Verification rejects
-mismatched versions/revisions, corrupt or unexpected files and internal archives.
+Every ZIP's `manifest.json` binds the exact source revision, SDK version, Build
+number, and file hashes. `release.json` and `SHA256SUMS` cover all eight ZIPs.
+The release verifier checks the complete set against this run's identity
+before GitHub publication.
 Earlier releases and their historical asset names remain immutable.
 
-Both platform jobs execute real external consumers before publication. Native
-verification includes out-of-tree /MD and pure C LoadLibrary/unload/reload callers,
+Windows verification includes out-of-tree /MD and pure C LoadLibrary/unload/reload callers,
 packaged consumers and public identity/background/export regressions. Web
 verification includes actual Chrome/WebGL2, real npm packing, outside-checkout
 installation, positive/negative TypeScript consumers, and packed identity,
 background and image-export APIs plus Demo downloads.
 
-Only a new `v[0-9]*` tag publishes. The tag must exactly equal
-`v<SDK version>`. After both jobs pass, CI creates a draft, uploads verified
-assets and identities, and publishes a regular Release as latest. Manual/PR runs
-build and verify without publishing. Existing releases/assets are never overwritten.
-For 0.0.1 the tag is `v0.0.1` and title is `Axiom SDK 0.0.1`.
+Publication requires a new `v<SDK version>` tag. After the Web, Windows, and
+native jobs pass, CI creates a draft, uploads all verified assets, and publishes
+it as the latest Release. Pull requests and default manual runs build Web and
+Windows for verification. A manual run of `rn-sdk-release.yml` stages the
+existing RN npm tarballs as Actions artifacts.
 
 After GitHub publication, `publish-npm` extracts that run's verified Web asset using
 `tools/release/npm_publish.py`, checks exact provenance, hashes, paths, required
 assets, stable version, namespace and registry policy, then publishes the unchanged
 payload as `@mostorm/axiom` to `http://npm.nearhub.cc/` with the `latest` tag. The npm
 whitelist retains provenance, loader, WASM/data, types, Demo and licenses.
+In parallel, `publish-rn-npm` uploads the same run's five React Native tarballs
+to the same registry with the `latest` tag.
 
 The repository Secret `AXIOM_NPM_TOKEN` supplies `NODE_AUTH_TOKEN` only to the
 publication step. setup-node supplies temporary npm configuration. Credentials must
