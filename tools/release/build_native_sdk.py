@@ -69,7 +69,8 @@ def build(target, directory, output, ndk=None, offline=False):
                  '-DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON', '-DAXIOM_BUILD_NATIVE_SDK=ON',
                  '-DAXIOM_BUILD_RUNTIME_QUALIFICATION=OFF', '-DAXIOM_INSTALL_DEVELOPER_COMPONENTS=OFF',
                  '-DAXIOM_BUILD_WINDOWS_SDK=OFF', '-DAXIOM_BUILD_DEBUG_UI=OFF',
-                 '-DCANVAS_SKIA_SDK_ROOT=' + str(skia), '-DCanvasSkia_DIR=' + str(skia / 'lib/cmake/CanvasSkia'),
+                 '-DCANVAS_SKIA_SDK_ROOT=' + skia.as_posix(),
+                 '-DCanvasSkia_DIR=' + (skia / 'lib/cmake/CanvasSkia').as_posix(),
                  *consumer_cmake_arguments(Path(env['AXIOM_SEMANTIC_RUNTIME_ROOT']), Path(env['AXIOM_PROTOC']))]
     if target.startswith('ios-'):
         configure += ['-DCMAKE_SYSTEM_NAME=iOS', '-DCMAKE_OSX_ARCHITECTURES=arm64',
