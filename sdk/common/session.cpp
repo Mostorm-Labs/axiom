@@ -114,7 +114,7 @@ void validateTransportEnums(const Json& j) {
             throw std::invalid_argument("multi action");
     } else if (command == "text" && j.value("action", std::string{}) == "intent")
         bounded(j.at("intent").at("kind"), 15);
-    else if (command == "textEdit")
+    else if (command == "textEdit" || command == "textInput")
         bounded(j.at("kind"), 6);
     else if (command == "section")
         bounded(j.at("action"), static_cast<unsigned>(runtime::SectionAction::kSetTitleEditor));
@@ -597,6 +597,7 @@ class Session::Impl {
                 result["features"]["windowsAnnotationInkPresenter"] = *presenter ? 1 : 0;
             if (const auto roundInk = adapter->windowsRoundInk())
                 result["features"]["windowsRoundInk"] = *roundInk ? 1 : 0;
+            result["features"]["nativeTextInput"] = 1;
             return result;
         }
         if (command == "open") {
@@ -899,6 +900,42 @@ class Session::Impl {
             if (ok)
                 (void)f.acknowledgeTextInput(e.token, e.sequence);
             return {{"ok", ok}, {"code", "TEXT_REJECTED"}, {"status", done->status}};
+        }
+        if (command == "textInput") {
+            auto& f = facade();
+            const auto range = [](const J& value) -> runtime::TextRange {
+                if (!value.is_array() || value.size() != 2)
+                    throw std::invalid_argument("text range");
+                return {unsignedValue(value[0], 65536), unsignedValue(value[1], 65536)};
+            };
+            runtime::TextInputEvent event;
+            event.kind = static_cast<runtime::TextInputKind>(unsignedValue(j.at("kind"), 6));
+            event.token = parseToken(j.at("token").dump().c_str());
+            event.sequence = decimal(j.at("sequence"));
+            event.composition = decimal(j.at("composition"));
+            event.finishEffect = decimal(j.value("effect", J("0")));
+            event.range = range(j.at("range"));
+            if (j.contains("preeditSelection") && !j.at("preeditSelection").is_null())
+                event.preeditSelection = range(j.at("preeditSelection"));
+            if (j.contains("units")) {
+                const auto& units = j.at("units");
+                if (!units.is_array() || units.size() > 65536) return error("TEXT_LIMIT");
+                event.text.reserve(units.size());
+                for (const auto& unit : units)
+                    event.text.push_back(static_cast<char16_t>(unsignedValue(unit, 65535)));
+            }
+            const auto accepted = f.submitTextInput(event);
+            if (accepted.status != runtime::TextStatus::kQueued)
+                return {{"ok", accepted.status == runtime::TextStatus::kObserved ||
+                                  accepted.status == runtime::TextStatus::kApplied},
+                        {"code", "TEXT_REJECTED"}, {"status", accepted.status}, {"receipt", jsonReceipt(accepted)}};
+            if (!owner->ownerPump()) return error("PUMP_FAILED");
+            const auto done = f.textInputReceipt(event.token, event.sequence);
+            if (!done) return error("TEXT_RECEIPT_MISSING");
+            const auto ok = done->status == runtime::TextStatus::kApplied ||
+                            done->status == runtime::TextStatus::kObserved;
+            if (ok) (void)f.acknowledgeTextInput(event.token, event.sequence);
+            return {{"ok", ok}, {"code", "TEXT_REJECTED"}, {"status", done->status}, {"receipt", jsonReceipt(*done)}};
         }
         if (command == "exportImage") {
             runtime::ImageExportOptions options;
