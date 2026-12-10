@@ -157,6 +157,23 @@ test('flowchart tools append shape codes and presets require the catalog font', 
   assert.throws(() => resolveDemoDrawingPreset('warm', catalog.slice(0, 1)));
 });
 
+test('the sketch preset keeps Excalifont when Xiaolai cannot be used', async () => {
+  const {resolveDemoDrawingPreset, resolveDemoFontChoices} = await import('../../sdk/api/demo-controls.mjs');
+  const noto = {id: '0202fc00000000000000000000000000', family: 'Noto Sans CJK SC'};
+  const xiaolai = {id: '1103fc00000000000000000000000000', family: 'Xiaolai'};
+  const withXiaolai = {id: '1203fc00000000000000000000000000', family: 'Excalifont', fallback: xiaolai.id};
+  const withNoto = {id: '1303fc00000000000000000000000000', family: 'Excalifont', fallback: noto.id};
+  assert.equal(resolveDemoDrawingPreset('warm', [noto, withNoto]).text.font, withNoto.id);
+  assert.equal(resolveDemoDrawingPreset('warm', [noto, {...xiaolai, family: ''}, withXiaolai, withNoto]).text.font,
+    withNoto.id);
+  assert.equal(resolveDemoDrawingPreset('blackWhite', [{...noto, family: ''}, withNoto]).text.font, withNoto.id);
+  assert.equal(resolveDemoDrawingPreset('warm', [noto, xiaolai, withXiaolai, withNoto]).text.font, withXiaolai.id);
+  assert.deepEqual(resolveDemoFontChoices([noto, withNoto]), [
+    {id: noto.id, label: 'Noto Sans CJK SC'},
+    {id: withNoto.id, label: 'NearHub 手绘'},
+  ]);
+});
+
 test('both hosts share the board navigation layout, title and minimap math', async () => {
   const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
     await import('../../sdk/api/demo-controls.mjs');

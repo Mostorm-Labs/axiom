@@ -62,14 +62,34 @@ inline bool bindHostTextFonts(runtime::RuntimeCompositionCore& composition,
     const auto cjkSize = std::filesystem::file_size(cjkPath, error);
     if (error || !add(foundation::ObjectId::fromUint64(0xFC0202), cjkPath,
                       kHostTextFontSha256, cjkSize)) return false;
-    for (const auto& font : kHostImportedFonts)
-        if (!add(foundation::ObjectId::fromUint64(font.id), catalogRoot / font.file,
-                 font.sha256, font.bytes)) return false;
-    for(const auto& font:kHostImportedFonts)if(font.fallback) {
-        const auto id=foundation::ObjectId::fromUint64(font.id);
-        const auto entry=std::find_if(manifest.entries.begin(),manifest.entries.end(),[&](const auto& e){return e.resource_id.value==id;});
-        if(entry==manifest.entries.end())return false;
-        entry->layout_version=2;entry->metadata={8,2,16,0,24,1,34,16};const auto fallback=foundation::ObjectId::fromUint64(font.fallback);entry->metadata.insert(entry->metadata.end(),fallback.bytes.begin(),fallback.bytes.end());
+    std::vector<std::uint64_t> absentOptionalFonts;
+    for (const auto& font : kHostImportedFonts) {
+        const auto path = catalogRoot / font.file;
+        if (font.optional) {
+            const bool exists = std::filesystem::exists(path, error);
+            if (error) return false;
+            if (!exists) {
+                absentOptionalFonts.push_back(font.id);
+                continue;
+            }
+        }
+        if (!add(foundation::ObjectId::fromUint64(font.id), path, font.sha256, font.bytes)) return false;
+    }
+    for (const auto& font : kHostImportedFonts) {
+        if (!font.fallback) continue;
+        const auto id = foundation::ObjectId::fromUint64(font.id);
+        const auto entry = std::find_if(manifest.entries.begin(), manifest.entries.end(),
+            [&](const auto& item) { return item.resource_id.value == id; });
+        if (entry == manifest.entries.end()) continue;
+        if (std::find(absentOptionalFonts.begin(), absentOptionalFonts.end(), font.fallback) != absentOptionalFonts.end()) {
+            manifest.entries.erase(entry);
+            std::erase_if(pending, [&](const Pending& item) { return item.id == id; });
+            continue;
+        }
+        const auto fallback = foundation::ObjectId::fromUint64(font.fallback);
+        entry->layout_version = 2;
+        entry->metadata = {8, 2, 16, 0, 24, 1, 34, 16};
+        entry->metadata.insert(entry->metadata.end(), fallback.bytes.begin(), fallback.bytes.end());
     }
     if (!semantic::normalizeResourceManifest(manifest) ||
         !composition.bindManifest(manifest, 1)) return false;

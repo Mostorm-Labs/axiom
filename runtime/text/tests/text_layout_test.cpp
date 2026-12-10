@@ -22,14 +22,28 @@ int main() {
     text::RichTextLayoutService layout(resources, {128, 1});
     const semantic::ResourceId latin{foundation::ObjectId::fromUint64(700)};
     const semantic::ResourceId cjk{foundation::ObjectId::fromUint64(701)};
+    const semantic::ResourceId latinWithCjk{foundation::ObjectId::fromUint64(702)};
     layout.registerFont({latin, std::string(text::kRobotoSha256), 0});
     layout.registerFont({cjk, std::string(text::kNotoSha256), 0});
+    layout.registerFont({latinWithCjk, std::string(text::kRobotoSha256), 0, cjk});
     const auto id = foundation::ObjectId::fromUint64(1);
     auto input = content("Canvas A9", latin);
     const auto missing = layout.resolve(id, input);
     assert(!missing->diagnostics.empty() && missing->runs.empty());
     resources.publish(latin.value, load(G47_LATIN_FONT));
+    resources.publish(latinWithCjk.value, load(G47_LATIN_FONT));
+    const auto latinOnly = layout.resolve(id, content("Canvas A9", latinWithCjk));
+    assert(latinOnly->diagnostics.empty() && !latinOnly->runs.empty());
+    const auto mixedWithFallback = content("Canvas \xe6\x98\xaf", latinWithCjk);
+    const auto fallbackPending = layout.resolve(id, mixedWithFallback);
+    assert(std::find(fallbackPending->diagnostics.begin(), fallbackPending->diagnostics.end(),
+                     "font-resource-missing") != fallbackPending->diagnostics.end());
     resources.publish(cjk.value, load(G47_CJK_FONT));
+    const auto mixedReady = layout.resolve(id, mixedWithFallback);
+    assert(mixedReady->diagnostics.empty());
+    assert(std::any_of(mixedReady->runs.begin(), mixedReady->runs.end(), [&](const auto& run) {
+        return mixedReady->fonts[run.font].resourceId == cjk;
+    }));
     const auto ready = layout.resolve(id, input);
     if (ready->runs.empty() || !ready->diagnostics.empty() || ready->localBounds.bottom <= 1) {
         std::cerr << "G47-LAYOUT-001: ready exact font did not produce shaped layout\n";

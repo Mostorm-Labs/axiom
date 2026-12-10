@@ -235,12 +235,32 @@ struct RichTextLayoutService::Impl {
         auto provider=sk_make_sp<TypefaceFontProvider>();
         std::vector<Face*> resolved,fallbacks;
         std::vector<std::size_t> primaryIndices,fallbackIndices;
+        bool fallbackPending = false;
         for(const auto& run:p.runs) {
             auto& f=font(run.style,allowSyntheticStyle); resolved.push_back(&f);primaryIndices.push_back(out->fonts.size());out->fonts.push_back(f.observation);
-            Face* fallback=nullptr;const auto descriptor=run.style.font_resource_id?descriptors.find(run.style.font_resource_id->value):descriptors.end();
-            if(descriptor!=descriptors.end()&&descriptor->second.fallback){auto fallbackStyle=run.style;fallbackStyle.font_resource_id=descriptor->second.fallback;const auto target=descriptors.find(fallbackStyle.font_resource_id->value);
-                if(target==descriptors.end()||target->second.fallback||target==descriptor)out->diagnostics.push_back("font-fallback-invalid");
-                else {fallback=&font(fallbackStyle,allowSyntheticStyle);if(!fallback->diagnostic.empty())out->diagnostics.push_back(fallback->diagnostic);else provider->registerTypeface(fallback->face,SkString((std::to_string(resolved.size()-1)+"-fallback").c_str()));}}
+            Face* fallback = nullptr;
+            const auto descriptor = run.style.font_resource_id
+                ? descriptors.find(run.style.font_resource_id->value)
+                : descriptors.end();
+            if (descriptor != descriptors.end() && descriptor->second.fallback) {
+                auto fallbackStyle = run.style;
+                fallbackStyle.font_resource_id = descriptor->second.fallback;
+                const auto target = descriptors.find(fallbackStyle.font_resource_id->value);
+                if (target == descriptors.end() || target->second.fallback || target == descriptor) {
+                    out->diagnostics.push_back("font-fallback-invalid");
+                } else {
+                    auto& candidate = font(fallbackStyle, allowSyntheticStyle);
+                    if (candidate.diagnostic == "font-resource-missing") {
+                        fallbackPending = true;
+                    } else if (!candidate.diagnostic.empty()) {
+                        out->diagnostics.push_back(candidate.diagnostic);
+                    } else {
+                        fallback = &candidate;
+                        const auto name = std::to_string(resolved.size() - 1) + "-fallback";
+                        provider->registerTypeface(fallback->face, SkString(name.c_str()));
+                    }
+                }
+            }
             fallbacks.push_back(fallback);fallbackIndices.push_back(out->fonts.size());if(fallback)out->fonts.push_back(fallback->observation);
             if(!f.diagnostic.empty()) out->diagnostics.push_back(f.diagnostic);
             else provider->registerTypeface(f.face,SkString(std::to_string(resolved.size()-1).c_str()));
@@ -284,7 +304,8 @@ struct RichTextLayoutService::Impl {
             const float indent=p.style.bulleted ? std::min(layoutContext.width*0.5F,static_cast<float>(p.runs.empty()?24:p.runs.front().style.font_size*1.5)) : 0;
             auto paragraph=builder->Build(); paragraph->layout(layoutContext.width-indent);
             out->overflow = paragraph->didExceedMaxLines();
-            if(paragraph->unresolvedGlyphs()>0) out->diagnostics.push_back("font-glyph-unavailable");
+            if (paragraph->unresolvedGlyphs() > 0)
+                out->diagnostics.push_back(fallbackPending ? "font-resource-missing" : "font-glyph-unavailable");
             std::vector<LineMetrics> lines; paragraph->getLineMetrics(lines);
             foundation::WorldRect bounds{}; bool have=false;
             auto contribute=[&](foundation::WorldRect r) { bounds=have?foundation::unionRects(bounds,r):r; have=true; };

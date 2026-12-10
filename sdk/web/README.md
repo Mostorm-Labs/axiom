@@ -605,7 +605,11 @@ New paths always retain versioned appearance metadata even with sketch disabled;
 
 Appearance values/patches add `cornerRadius` in object-local units [0,16384], independent of roughness. Radius0 clears the canonical property. Rectangle/triangle and Connector support it; `radiusEligible/radiusExcluded` report applicability, with mixed values only across eligible roots. The requested radius is clamped geometrically to prevent overlapping fillets. Existing preview/token/History semantics apply, and creation defaults materialize only on supported object kinds. Connector route/endpoints stay canonical; only its displayed interior bends round within obstacle constraints. New orthogonal connectors start with a local radius of 4. An explicit creation default, including zero, takes precedence. Existing objects retain their saved radius. Snapshot requires `rounded-corners-v1` (bit512).
 
-The demo font picker offers Noto Sans CJK SC (default) and NearHub 手绘. The handwriting option uses Excalifont with Xiaolai for missing glyphs. These original fonts ship with their licenses. Formatting uses the existing font resource IDs, and the legacy Excalifont resource remains available for older documents.
+The demo font picker offers Noto Sans CJK SC and NearHub 手绘. New handwriting
+presets prefer the Excalifont variant with Xiaolai when it is ready and use the
+variant with Noto otherwise. Each variant records its fallback through a
+distinct font resource ID. Excalifont text can be laid out while that resource is
+pending when Excalifont covers the text. The bundled fonts ship with their licenses.
 
 The Demo has tools, appearance properties, text/object properties, then board tools. Create/edit/select text to choose the font; the selector is not an implicit mutation of unrelated objects or global settings. Assets keep original upstream names and copyright; UI display labels can be separate. Renaming/modifying a font does not remove its OFL obligations or transfer upstream design ownership. SDK0.1.0 remains an unpublished candidate; Windows DLL ABI requires separate Windows evidence.
 

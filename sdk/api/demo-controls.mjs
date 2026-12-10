@@ -392,12 +392,22 @@ export function demoBoardTitle(value) {
   return value.trim() || DEMO_BOARD_CHROME.title;
 }
 
+const demoNotoFontId = '0202fc00000000000000000000000000';
+const demoXiaolaiFontId = '1103fc00000000000000000000000000';
+const demoHandwritingFontId = '1203fc00000000000000000000000000';
+const demoHandwritingNotoFontId = '1303fc00000000000000000000000000';
+
 export function resolveDemoFontChoices(fonts) {
-  const sc = fonts.find(font => font.id === '0202fc00000000000000000000000000' && font.family === 'Noto Sans CJK SC');
-  const handwriting = fonts.find(font => font.id === '1203fc00000000000000000000000000' && font.family === 'Excalifont');
+  const sc = fonts.find(font => font.id === demoNotoFontId && font.family === 'Noto Sans CJK SC');
+  const handwriting = fonts.find(font => font.id === demoHandwritingFontId && font.family === 'Excalifont');
+  const handwritingNoto = fonts.find(font => font.id === demoHandwritingNotoFontId && font.family === 'Excalifont');
+  const xiaolaiReady = fonts.some(font => font.id === demoXiaolaiFontId && font.family);
   const choices = [];
   if (sc) choices.push({id: sc.id, label: 'Noto Sans CJK SC'});
-  if (handwriting) choices.push({id: handwriting.id, label: 'NearHub 手绘'});
+  if (handwriting && xiaolaiReady) choices.push({id: handwriting.id, label: 'NearHub 手绘'});
+  if (handwritingNoto) choices.push({
+    id: handwritingNoto.id, label: handwriting && xiaolaiReady ? 'NearHub 手绘 · Noto' : 'NearHub 手绘',
+  });
   return choices;
 }
 
@@ -809,10 +819,14 @@ const sketchInk = [47 / 255, 45 / 255, 43 / 255, 1];
 export function resolveDemoDrawingPreset(preset, fonts) {
   if (!['standard', 'warm', 'blackWhite'].includes(preset)) throw new Error('未知的绘图预设');
   const enabled = preset !== 'standard';
+  const noto = fonts.find(entry => /^Noto Sans/.test(entry.family));
   const xiaolai = fonts.find(entry => /^Xiaolai|小赖|小賴/i.test(entry.family));
-  const font = enabled ? fonts.find(entry => entry.family === 'Excalifont' && xiaolai && entry.fallback === xiaolai.id)
-    : fonts.find(entry => /^Noto Sans/.test(entry.family));
-  if (!font) throw new Error(enabled ? 'Excalifont 或小赖字体未加载' : 'Noto 字体未加载');
+  const handwritingWith = fallback => fallback && fonts.find(entry =>
+    entry.family === 'Excalifont' && entry.fallback === fallback.id);
+  const font = enabled
+    ? handwritingWith(xiaolai) ?? handwritingWith(noto ?? fonts.find(entry => entry.id === demoNotoFontId))
+    : noto;
+  if (!font) throw new Error(enabled ? '手绘字体未就绪' : 'Noto 字体未加载');
   const shapeFill = enabled ? preset === 'warm' ? [1, 241 / 255, 214 / 255, 1] : [1, 1, 1, 1] : standardShapeFill;
   const connector = {
     enabled, roughness: enabled ? 1 : 0, fillKind: 'none', strokeEnabled: true,

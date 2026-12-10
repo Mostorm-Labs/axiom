@@ -4,6 +4,7 @@
 #include "host_font_resources.hpp"
 #include "../../semantic/src/g1_08_indexed_access_probe_internal.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <cmath>
 #include <gtest/gtest.h>
@@ -16,11 +17,11 @@ struct Host {
     runtime::RuntimeCompositionCore runtime;
     runtime::RuntimeFacade& facade = runtime.controlFacade();
     std::uint64_t request = 0;
-    explicit Host(bool hostFont = false) {
+    explicit Host(bool hostFont = false, const std::filesystem::path& catalogRoot = FC02_FONT_CATALOG_ROOT) {
         if (!runtime.open() || !runtime.bindSurface(256, 256))
             throw std::runtime_error("bind");
         if (hostFont) {
-            if (!minimal_runtime_host::bindHostTextFonts(runtime, FC02_HOST_FONT, FC02_FONT_CATALOG_ROOT))
+            if (!minimal_runtime_host::bindHostTextFonts(runtime, FC02_HOST_FONT, catalogRoot))
                 throw std::runtime_error("host font");
             return;
         }
@@ -1688,7 +1689,7 @@ TEST(FC02Formatting, HostHandwritingShapesMixedTextAndPreservesLegacyFontIdentit
 
     ASSERT_EQ(h.intent(TextIntentKind::kCreate).status, TextStatus::kApplied);
     const auto options = h.facade.readTextEditor().fonts;
-    ASSERT_EQ(options.size(), 4U);
+    ASSERT_EQ(options.size(), 5U);
     ASSERT_EQ(options.front().name, "Noto Sans CJK SC");
     EXPECT_EQ(h.facade.readTextEditor().format.font, sc);
     ASSERT_EQ(h.input(TextInputKind::kReplace,
@@ -1704,6 +1705,38 @@ TEST(FC02Formatting, HostHandwritingShapesMixedTextAndPreservesLegacyFontIdentit
     format.format.font = handwriting;
     ASSERT_EQ(h.facade.submitTextIntent(format).status, TextStatus::kQueued);
     ASSERT_TRUE(h.runtime.ownerPump());
+    EXPECT_EQ(h.facade.readTextEditor().format.font, handwriting);
+    const auto geometry = h.facade.readTextGeometry();
+    EXPECT_TRUE(geometry.available);
+    EXPECT_TRUE(geometry.diagnostics.empty());
+    ASSERT_EQ(h.intent(TextIntentKind::kFinish).status, TextStatus::kApplied);
+}
+
+TEST(FC02Formatting, HostHandwritingUsesNotoWhenXiaolaiIsMissing) {
+    namespace fs = std::filesystem;
+    using namespace runtime;
+    const auto root = fs::temp_directory_path() / ("axiom-font-catalog-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directories(root / "Excalifont"));
+    struct TempCatalog {
+        fs::path path;
+        ~TempCatalog() { std::error_code error; fs::remove_all(path, error); }
+    } catalog{root};
+    const fs::path fontFile = "Excalifont/Excalifont-Regular.ttf";
+    ASSERT_TRUE(fs::copy_file(fs::path(FC02_FONT_CATALOG_ROOT) / fontFile, root / fontFile));
+
+    Host h(true, root);
+    const auto noto = foundation::ObjectId::fromUint64(0xFC0202);
+    const auto handwriting = foundation::ObjectId::fromUint64(0xFC0313);
+    const auto resource = h.facade.readFontResourceStatus(handwriting);
+    ASSERT_TRUE(resource);
+    EXPECT_EQ(resource->family, "Excalifont");
+    EXPECT_EQ(resource->fallback, noto);
+    EXPECT_FALSE(h.facade.readFontResourceStatus(foundation::ObjectId::fromUint64(0xFC0311)));
+
+    ASSERT_EQ(h.facade.setTextCreationDefaults({handwriting}), TextStatus::kObserved);
+    ASSERT_EQ(h.intent(TextIntentKind::kCreate).status, TextStatus::kApplied);
+    ASSERT_EQ(h.input(TextInputKind::kReplace, u"Canvas 123 \u4e2d\u6587").status, TextStatus::kApplied);
     EXPECT_EQ(h.facade.readTextEditor().format.font, handwriting);
     const auto geometry = h.facade.readTextGeometry();
     EXPECT_TRUE(geometry.available);
