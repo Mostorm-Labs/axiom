@@ -3,6 +3,7 @@
 <div id="one" class="mount"></div><div id="two" class="mount"></div><pre id="result">PENDING</pre>
 <script type="module">
 import {createRuntime,createAnchorLayer,AxiomError,SDK_VERSION,SDK_SEMVER,SDK_BUILD_NUMBER} from './axiom.mjs';
+import {loadDemoFonts} from './demo-diagnostics.mjs';
 const results=[], errors=[], operations=[];
 const assert=(v,message)=>{if(!v)throw Error(message);results.push(message);};
 const pause=()=>new Promise(r=>setTimeout(r,50));
@@ -18,6 +19,11 @@ const draw=async(runtime,x=40,y=40,width=100,height=80)=>{
 try {
   const a=await createRuntime({mount:document.getElementById('one'),documentId:'01ff'.padStart(32,'0'),onOperation:b=>operations.push(b),onError:e=>errors.push(e)});
   const b=await createRuntime({mount:document.getElementById('two'),documentId:'02ff'.padStart(32,'0'),onError:e=>errors.push(e)});
+  const noto = '0202fc00000000000000000000000000';
+  const xiaolai = '1103fc00000000000000000000000000';
+  const handwritingNoto = '1303fc00000000000000000000000000';
+  assert(a.text.fontStatus(noto)?.status === 0 && a.text.fontStatus(xiaolai)?.status === 0,
+    'SDK starts with the full font assets unmaterialized');
   assert(a.readBuildInfo().sdkVersion===SDK_VERSION && a.version===SDK_VERSION && /^[0-9a-f]{40}$/.test(a.readBuildInfo().sourceRevision),'matching wrapper and engine build identity');
   const buildInfo=a.readBuildInfo();
   assert(buildInfo.sdkSemver===SDK_SEMVER && buildInfo.buildNumber===SDK_BUILD_NUMBER && SDK_VERSION===SDK_SEMVER+'.'+SDK_BUILD_NUMBER && Number.isSafeInteger(buildInfo.buildNumber),'separate product SemVer and lossless build number');
@@ -67,6 +73,25 @@ try {
   await replica.applyRemoteOperation(remote);assert(replica.readState().objects===2,'real remote operation apply');
   await replica.applyRemoteOperation(remote);assert(replica.readState().objects===2 && !replicaOperations.length,'remote deduplication without local echo');
   await replica.close();mount.remove();await a.undo();
+  await a.text.create(180,150);
+  await a.text.replace('Canvas 123');
+  assert(a.text.read().format.font === handwritingNoto && a.text.read().geometry.available,
+    'Excalifont can edit English before the external font files are loaded');
+  assert(await a.text.finish(), 'small-font text finishes');
+  await a.undo();
+  await loadDemoFonts(a);
+  assert(a.text.fontStatus(noto)?.family === 'Noto Sans CJK SC' && a.text.fontStatus(xiaolai)?.status === 0,
+    'host loads Noto without loading Xiaolai');
+  await a.text.create(180,150);
+  await a.text.replace('Canvas 123 中文');
+  assert(a.text.read().format.font === handwritingNoto && a.text.read().geometry.available &&
+    a.text.read().geometry.diagnostics.length === 0, 'Excalifont uses external Noto for Chinese');
+  assert(await a.text.finish(), 'Noto fallback text finishes');
+  const mixedImage = await a.exportImage({format:'png'});
+  assert(mixedImage.bytes.byteLength > 100, 'Noto fallback text exports a PNG');
+  await a.undo();
+  await loadDemoFonts(a, {handwriting: true});
+  await a.text.setCreationDefaults({font: null, color:[0,0,0,1]});
   await a.selectTool('text');await draw(a,250,210);await pause();
   const carrier=document.getElementById('one').querySelector('textarea');
   carrier.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertText',data:'你好 Axiom',bubbles:true,cancelable:true}));await pause();

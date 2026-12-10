@@ -11,4 +11,10 @@ export async function stageWebConsumer(source, destination) {
   for (const file of files) {
     await fs.cp(path.resolve(source, file), path.join(destination, file), {recursive: true});
   }
+  const fonts = path.join(destination, 'font-assets');
+  await fs.mkdir(path.join(fonts, 'fonts', 'Xiaolai'), {recursive: true});
+  await fs.copyFile(new URL('../../assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf', import.meta.url),
+    path.join(fonts, 'axiom-font.otf'));
+  await fs.copyFile(new URL('../../assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf', import.meta.url),
+    path.join(fonts, 'fonts', 'Xiaolai', 'Xiaolai-Regular.ttf'));
 }

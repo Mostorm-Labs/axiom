@@ -35,13 +35,24 @@ class NativePackageTest(unittest.TestCase):
             self.assertEqual(json.loads((package/'package.json').read_text())['name'],'@mostorm/axiom-react-native-android')
             self.assertTrue((package/'native/android/lib/arm64-v8a/libaxiom.so').is_file())
             self.assertTrue((package/'native/android/include/axiom/native.h').is_file())
-            for name in ('Xiaolai-Regular.ttf', 'OFL.txt'):
+            for name in ('OFL.txt',):
                 resource = 'native/assets/fonts/Xiaolai/' + name
                 self.assertEqual(result['files'][resource], hashlib.sha256(b'fixture').hexdigest())
                 self.assertEqual((package / resource).read_bytes(), b'fixture')
             self.assertTrue((package/'src/specs/NativeAxiom.ts').is_file())
             self.assertFalse((package/'api').exists())
             self.assertIn("sourceDir:'./android'", (package/'react-native.config.cjs').read_text())
+
+    def test_platform_package_accepts_a_small_font_payload(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = self.fixture(root)
+            package = root / 'package'
+            self.module().stage_react_native_platform(REPO, 'android',
+                {'android-arm64-v8a': stage}, package, 'a' * 40)
+            self.assertEqual((package / 'native/assets/fonts/Excalifont/Excalifont-Regular.ttf').read_bytes(), b'fixture')
+            self.assertFalse((package / 'native/assets/axiom-font.otf').exists())
+            self.assertFalse((package / 'native/assets/fonts/Xiaolai/Xiaolai-Regular.ttf').exists())
 
     def test_stage_requires_platform_specific_source_and_preserves_adapter_name(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -118,10 +129,10 @@ class NativePackageTest(unittest.TestCase):
     def fixture(self, root, target='android-arm64-v8a'):
         stage = root / 'native'
         names = ['include/axiom/native.h',
-                     'assets/axiom-font.otf', 'assets/fonts/catalog.json',
+                     'assets/fonts/catalog.json', 'assets/noto-font.json',
                      'assets/fonts/Excalifont/Excalifont-Regular.ttf',
                      'assets/fonts/Excalifont/OFL.txt', 'assets/fonts/Excalifont/README.md',
-                     'assets/fonts/Xiaolai/Xiaolai-Regular.ttf', 'assets/fonts/Xiaolai/OFL.txt',
+                     'assets/fonts/Xiaolai/OFL.txt',
                      'assets/fonts/Xiaolai/README.md',
                      'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt']
         names.append('bin/axiom.dll' if target == 'windows-x64' else 'lib/libaxiom.so')
@@ -209,20 +220,20 @@ class NativePackageTest(unittest.TestCase):
             root = Path(temp)
             first = self.fixture(root / 'one')
             second = self.fixture(root / 'two')
-            (second / 'assets/axiom-font.otf').write_bytes(b'foreign')
+            (second / 'assets/fonts/Excalifont/Excalifont-Regular.ttf').write_bytes(b'foreign')
             self.provenance(second,'android-x86_64')
             with self.assertRaises(ValueError):
                 self.module().stage_react_native(REPO, {'android-arm64-v8a': first, 'android-x86_64': second}, root / 'output', 'a' * 40)
             self.assertFalse((root / 'output').exists())
 
-    def test_missing_handwriting_fallback_rejects_before_package_output(self):
+    def test_full_font_in_sdk_rejects_before_package_output(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stage = self.fixture(root)
             fallback = stage / 'assets/fonts/Xiaolai/Xiaolai-Regular.ttf'
-            fallback.unlink()
+            fallback.write_bytes(b'external font fixture')
             self.provenance(stage)
-            with self.assertRaisesRegex(ValueError, 'incomplete native install'):
+            with self.assertRaisesRegex(ValueError, 'large fonts in SDK payload'):
                 self.module().stage_react_native_platform(REPO, 'android',
                     {'android-arm64-v8a': stage}, root / 'package', 'a' * 40)
             self.assertFalse((root / 'package').exists())
@@ -306,7 +317,7 @@ class NativePackageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             stage = self.apple_fixture(root, 'macos-arm64')
-            resources = ('Excalifont/OFL.txt', 'Xiaolai/OFL.txt', 'Xiaolai/Xiaolai-Regular.ttf')
+            resources = ('Excalifont/OFL.txt', 'Xiaolai/OFL.txt', 'Excalifont/Excalifont-Regular.ttf')
             for name in resources:
                 (stage / 'assets/fonts' / name).write_bytes(name.encode())
             self.provenance(stage, 'macos-arm64')

@@ -20,7 +20,7 @@ def run(command, cwd, records):
     if result.returncode:
         raise RuntimeError('external consumer command failed')
 
-def verify(prefix, output, export=None):
+def verify(prefix, output, export=None, font_assets=None):
     prefix = Path(prefix).resolve(strict=True)
     output = Path(output).resolve()
     records=[]
@@ -34,6 +34,8 @@ def verify(prefix, output, export=None):
             configure=['cmake','-S',root/'example','-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DAxiomSDK_DIR='+str(prefix/'lib/cmake/AxiomSDK')]
             run([*configure,'-B',root/'build','-DAXIOM_EXAMPLE_CRT=MD'],root,records)
             run(['cmake','--build',root/'build'],root,records)
+            if font_assets:
+                shutil.copytree(font_assets, root/'build/share/axiom', dirs_exist_ok=True)
             # Use an unrelated CWD: assets must resolve from the deployed DLL/exe.
             run([root/'build/axiom_example.exe','--test'],Path(tempfile.gettempdir()),records)
             identities=[json.loads(line.removeprefix('BUILD ')) for line in records[-1]['stdout'].splitlines() if line.startswith('BUILD ')]
@@ -60,6 +62,8 @@ def verify(prefix, output, export=None):
                 # /MD qualification above. Users need no VC redistributable.
                 run([*configure,'-B',root/'deploy','-DAXIOM_EXAMPLE_CRT=MT'],root,records)
                 run(['cmake','--build',root/'deploy','--target','axiom_example'],root,records)
+                if font_assets:
+                    shutil.copytree(font_assets, root/'deploy/share/axiom', dirs_exist_ok=True)
                 run([root/'deploy/axiom_example.exe','--test'],Path(tempfile.gettempdir()),records)
                 run(['dumpbin','/dependents',root/'deploy/axiom_example.exe'],root,records)
                 if any(name in records[-1]['stdout'].lower() for name in ('vcruntime','msvcp','ucrtbase')):
@@ -78,4 +82,5 @@ def verify(prefix, output, export=None):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--prefix',required=True);p.add_argument('--output',required=True);p.add_argument('--export-dir')
-    a=p.parse_args();verify(a.prefix,a.output,a.export_dir)
+    p.add_argument('--font-assets',type=Path)
+    a=p.parse_args();verify(a.prefix,a.output,a.export_dir,a.font_assets)

@@ -398,7 +398,7 @@ const demoHandwritingFontId = '1203fc00000000000000000000000000';
 const demoHandwritingNotoFontId = '1303fc00000000000000000000000000';
 
 export function resolveDemoFontChoices(fonts) {
-  const sc = fonts.find(font => font.id === demoNotoFontId && font.family === 'Noto Sans CJK SC');
+  const sc = fonts.find(font => font.id === demoNotoFontId && (!font.family || font.family === 'Noto Sans CJK SC'));
   const handwriting = fonts.find(font => font.id === demoHandwritingFontId && font.family === 'Excalifont');
   const handwritingNoto = fonts.find(font => font.id === demoHandwritingNotoFontId && font.family === 'Excalifont');
   const xiaolaiReady = fonts.some(font => font.id === demoXiaolaiFontId && font.family);
@@ -823,9 +823,10 @@ export function resolveDemoDrawingPreset(preset, fonts) {
   const xiaolai = fonts.find(entry => /^Xiaolai|小赖|小賴/i.test(entry.family));
   const handwritingWith = fallback => fallback && fonts.find(entry =>
     entry.family === 'Excalifont' && entry.fallback === fallback.id);
+  const handwritingNoto = handwritingWith(noto ?? fonts.find(entry => entry.id === demoNotoFontId));
   const font = enabled
-    ? handwritingWith(xiaolai) ?? handwritingWith(noto ?? fonts.find(entry => entry.id === demoNotoFontId))
-    : noto;
+    ? handwritingWith(xiaolai) ?? handwritingNoto
+    : noto ?? handwritingNoto;
   if (!font) throw new Error(enabled ? '手绘字体未就绪' : 'Noto 字体未加载');
   const shapeFill = enabled ? preset === 'warm' ? [1, 241 / 255, 214 / 255, 1] : [1, 1, 1, 1] : standardShapeFill;
   const connector = {

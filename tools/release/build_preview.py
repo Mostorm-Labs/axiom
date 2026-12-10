@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.semantic.cmake_consumer import consumer_cmake_arguments
-from tools.release.preview_package import build_assets, sha256
+from tools.release.preview_package import build_assets, sha256, stage_external_fonts
 from tools.release.consumer_package import package as build_consumer_assets
 from tools.release.version_identity import require_fresh_build
 
@@ -215,9 +215,11 @@ def main():
             raise RuntimeError('missing, skipped or failed required native consumer regression')
         run([build / 'runtime/semantic/tests/axiom_fc08_section_codec_tests.exe'], env)
         run(['cmake', '--install', build, '--component', 'AxiomSDK', '--prefix', prefix], env)
+        font_assets = build / 'external-font-assets'
+        stage_external_fonts(repo, font_assets)
         demo = build / ('dll-demo-' + args.revision[:12])
         run([sys.executable, '-X', 'utf8', repo / 'verification/sdk_windows_dll/run_external.py', '--prefix', prefix,
-             '--output', build / 'windows-external.json', '--export-dir', demo], env)
+             '--output', build / 'windows-external.json', '--export-dir', demo, '--font-assets', font_assets], env)
     else:
         run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/api_test.mjs'], env)
         run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/verify_browser.mjs', build / 'sdk/web', args.chrome,build/'js-browser.json'], env)
@@ -231,7 +233,7 @@ def main():
             with zipfile.ZipFile(assets[0]) as archive:
                 archive.extractall(temp)
             run([sys.executable, '-X', 'utf8', repo / 'verification/sdk_windows_dll/run_external.py', '--prefix', temp,
-                 '--output', build / 'windows-zip-external.json'], env)
+                 '--output', build / 'windows-zip-external.json', '--font-assets', font_assets], env)
 
 
 if __name__ == '__main__':

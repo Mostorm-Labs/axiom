@@ -212,7 +212,9 @@ jobs:
           path: release-assets
           merge-multiple: true
       - name: Verify all assets and source identity
-        run: python tools/release/consumer_package.py --verify-release release-assets --revision "$GITHUB_SHA"
+        run: |
+          python tools/release/consumer_package.py --package-fonts release-assets --revision "$GITHUB_SHA"
+          python tools/release/consumer_package.py --verify-release release-assets --revision "$GITHUB_SHA"
       - name: Publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -221,6 +223,8 @@ jobs:
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
           The GitHub assets include the Web and Windows x64 SDKs and demos, plus standalone SDKs for iOS/iPadOS, macOS arm64, and Android arm64-v8a and x86_64.
+
+          `axiom-font-assets.zip` supplies the full Noto Sans CJK SC and Xiaolai faces for consumers that need them. Use the font setup in the SDK README for your platform.
 
           `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
           EOF

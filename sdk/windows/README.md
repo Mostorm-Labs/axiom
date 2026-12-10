@@ -40,10 +40,12 @@ ctest --test-dir build --output-on-failure
 ```
 
 `Axiom::SDK` is an imported DLL target, and `axiom_deploy(your_app)` copies the DLL,
-ICU data and font assets next to the executable. The app's working directory may
-be unrelated. Keep `licenses/` when redistributing. Imported fonts retain their
-individual licenses under `share/axiom/fonts`. An explicit absolute assetRoot may
-override DLL-relative font discovery; ICU data must accompany the executable.
+ICU data and startup font assets next to the executable. Extract the matching
+`axiom-font-assets.zip` into the deployed `share/axiom/` directory for offline
+Chinese text. Alternatively, supply matching bytes with the resource
+publication command. Keep the licenses when redistributing. An explicit
+absolute assetRoot can select another asset directory. ICU data must accompany
+the executable.
 This 0.x release is not a cross-version C++ ABI promise.
 
 ```cpp

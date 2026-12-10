@@ -9,7 +9,8 @@ try{
   const a=await createRuntime({...options,mount:document.getElementById('one')});
   const b=await createRuntime({...options,mount:document.getElementById('two')});
   const resources=a.resources.list();
-  assert(resources.entries.length>0&&a.resources.readBytes(resources.entries[0].token).length>0,'external data owner can enumerate and retain real resource bytes');
+  const installed=resources.entries.find(entry=>[1,2,3].includes(a.resources.receipt(entry.resourceId)?.state));
+  assert(installed&&a.resources.readBytes(installed.token).length>0,'external data owner can enumerate and retain real resource bytes');
   a.data.attach({capacity:2});b.data.attach();
   const packets=[],states=[];
   const stop=a.subscribeOperations(p=>packets.push(p));

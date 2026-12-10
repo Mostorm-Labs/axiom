@@ -93,7 +93,26 @@ RCT_EXPORT_METHOD(pickDiagnostic:(RCTPromiseResolveBlock)resolve reject:(RCTProm
   NSBundle *sdk = [NSBundle bundleForClass:NSClassFromString(@"AxiomNative")];
   NSURL *bundle = [sdk URLForResource:@"AxiomAssets" withExtension:@"bundle"];
   if (!bundle) return @{};
-  NSMutableSet<NSString *> *paths = [NSMutableSet setWithObject:@"axiom-font.otf"];
+  NSMutableDictionary<NSString *, NSDictionary *> *fonts = [NSMutableDictionary dictionary];
+  void (^addFont)(NSDictionary *, NSString *) = ^(NSDictionary *entry, NSString *path) {
+    NSString *digest = entry[@"sha256"];
+    NSNumber *size = entry[@"bytes"];
+    if (![digest isKindOfClass:NSString.class] || digest.length != 64 ||
+        ![size isKindOfClass:NSNumber.class] || !size.unsignedLongLongValue ||
+        size.unsignedLongLongValue > AxiomMaxDiagnosticPart) return;
+    fonts[[@"sha256:" stringByAppendingString:digest]] =
+      @{@"url": [bundle URLByAppendingPathComponent:path], @"byteLength": size};
+  };
+  NSData *notoData = [NSData dataWithContentsOfURL:[bundle URLByAppendingPathComponent:@"noto-font.json"]];
+  id noto = notoData ? [NSJSONSerialization JSONObjectWithData:notoData options:0 error:nil] : nil;
+  if ([noto isKindOfClass:NSDictionary.class]) {
+    addFont(noto, @"axiom-font.otf");
+  } else {
+    NSURL *url = [bundle URLByAppendingPathComponent:@"axiom-font.otf"];
+    NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+    if (data.length && data.length <= AxiomMaxDiagnosticPart)
+      fonts[AxiomFontDigest(data)] = @{@"url": url, @"byteLength": @(data.length)};
+  }
   NSData *catalog = [NSData dataWithContentsOfURL:[bundle URLByAppendingPathComponent:@"fonts/catalog.json"]];
   NSDictionary *descriptor = catalog ? [NSJSONSerialization JSONObjectWithData:catalog options:0 error:nil] : nil;
   if ([descriptor isKindOfClass:NSDictionary.class] && [descriptor[@"fonts"] isKindOfClass:NSArray.class]) {
@@ -101,16 +120,9 @@ RCT_EXPORT_METHOD(pickDiagnostic:(RCTPromiseResolveBlock)resolve reject:(RCTProm
       NSString *file = [entry isKindOfClass:NSDictionary.class] ? entry[@"file"] : nil;
       if ([file isKindOfClass:NSString.class] && file.length && !file.isAbsolutePath &&
           ![file.pathComponents containsObject:@".."]) {
-        [paths addObject:[@"fonts/" stringByAppendingString:file]];
+        addFont(entry, [@"fonts/" stringByAppendingString:file]);
       }
     }
-  }
-  NSMutableDictionary *fonts = [NSMutableDictionary dictionary];
-  for (NSString *path in paths) {
-    NSURL *url = [bundle URLByAppendingPathComponent:path];
-    NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
-    if (data.length && data.length <= AxiomMaxDiagnosticPart)
-      fonts[AxiomFontDigest(data)] = @{@"url": url, @"byteLength": @(data.length)};
   }
   self.diagnosticFonts = fonts;
   return self.diagnosticFonts;
@@ -130,8 +142,9 @@ RCT_EXPORT_METHOD(readDiagnosticFont:(NSString *)sha256
   NSDictionary *entry = [self bundledFonts][sha256];
   NSURL *url = entry[@"url"];
   NSData *data = url ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil] : nil;
-  if (!data.length || data.length != [entry[@"byteLength"] unsignedLongLongValue]) {
-    reject(@"DIAGNOSTIC_FONT_UNAVAILABLE", @"无法读取匹配的内置字体", nil);
+  if (!data.length || data.length != [entry[@"byteLength"] unsignedLongLongValue] ||
+      ![AxiomFontDigest(data) isEqualToString:sha256]) {
+    reject(@"DIAGNOSTIC_FONT_UNAVAILABLE", @"无法读取匹配的字体资源", nil);
     return;
   }
   resolve([data base64EncodedStringWithOptions:0]);

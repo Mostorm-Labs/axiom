@@ -10,8 +10,13 @@ function readBuiltinFontCatalog() {
     return response.json();
   };
   return builtinFonts ??= Promise.all([load('./diagnostics/noto-font.json'), load('./diagnostics/font-catalog.json')])
-    .then(([noto, catalog]) => new Map([noto, ...catalog.fonts].map(font =>
-      ['sha256:' + font.sha256, {byteLength: font.bytes}])))
+    .then(([noto, catalog]) => new Map([
+      ['sha256:' + noto.sha256, {byteLength: noto.bytes, file: 'axiom-font.otf', external: true}],
+      ...catalog.fonts.map(font => ['sha256:' + font.sha256, {
+        byteLength: font.bytes, file: 'fonts/' + font.file,
+        external: font.optional_at_runtime === true, optional: font.optional_at_runtime === true,
+      }]),
+    ]))
     .catch(error => { builtinFonts = undefined; throw error; });
 }
 
@@ -19,8 +24,31 @@ function fontReader(runtime) {
   const fonts = runtime.resources.list().entries.filter(entry => entry.kind === 2 && entry.token);
   return (digest, size) => {
     const font = fonts.find(entry => entry.sha256 === digest && Number(entry.byteLength) === size);
-    return font ? runtime.resources.readBytes(font.token) : undefined;
+    const receipt = font && runtime.resources.receipt(font.resourceId);
+    return receipt && [1, 2, 3].includes(receipt.state) ? runtime.resources.readBytes(font.token) : undefined;
   };
+}
+
+async function readExternalFont(asset, signal) {
+  const response = await fetch(new URL('font-assets/' + asset.file, import.meta.url), {signal});
+  if (response.status === 404 && asset.optional) return undefined;
+  if (!response.ok) throw new Error('请将外置字库部署到 Demo 的 font-assets 目录。');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength !== asset.byteLength) throw new Error('外置字库版本与 SDK 字体清单不匹配。');
+  return bytes;
+}
+
+export async function loadDemoFonts(runtime, {handwriting = false, signal} = {}) {
+  const catalog = await readBuiltinFontCatalog();
+  for (const entry of runtime.resources.list().entries) {
+    const asset = entry.kind === 2 && catalog.get(entry.sha256);
+    if (!asset?.external || (asset.optional && !handwriting)) continue;
+    if ([1, 2, 3].includes(runtime.resources.receipt(entry.resourceId)?.state)) continue;
+    const bytes = await readExternalFont(asset, signal);
+    if (!bytes) continue;
+    const token = runtime.resources.token(entry.resourceId);
+    if (token && token.expectedSha256 === entry.sha256) await runtime.resources.publish(token, bytes);
+  }
 }
 
 export async function openDemoRuntime(options, request, source) {
@@ -39,12 +67,13 @@ export async function openDemoRuntime(options, request, source) {
     let fonts;
     if (board.header.resources.some(resource => resource.builtinSha256)) {
       const catalog = await readBuiltinFontCatalog();
-      fonts = new Map([...catalog].map(([hash, {byteLength}]) => [hash, {
-        byteLength,
+      fonts = new Map([...catalog].map(([hash, asset]) => [hash, {
+        byteLength: asset.byteLength,
         async read() {
-          const available = await source?.readFont(hash, byteLength);
+          const available = await source?.readFont(hash, asset.byteLength);
           if (available) return available;
-          // Load from the normal SDK data bundle if the outgoing board lacks this font.
+          if (asset.external) return readExternalFont(asset);
+          // Read Excalifont from the small SDK data bundle.
           if (!fontRuntime) {
             fontMount = document.createElement('div');
             Object.assign(fontMount.style, {position: 'fixed', width: '16px', height: '16px', visibility: 'hidden'});
@@ -52,7 +81,7 @@ export async function openDemoRuntime(options, request, source) {
             fontRuntime = await createRuntime({mount: fontMount, diagnostics: {cacheProfile: 'low'}});
             readFallbackFont = fontReader(fontRuntime);
           }
-          return readFallbackFont(hash, byteLength);
+          return readFallbackFont(hash, asset.byteLength);
         },
       }]));
     }

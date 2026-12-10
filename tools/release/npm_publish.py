@@ -15,6 +15,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.release.consumer_package import JS_REQUIRED
+from tools.release.preview_package import require_small_font_payload
 from tools.release.version_identity import validate_manifest, identity
 
 PACKAGE_NAME = '@mostorm/axiom'
@@ -52,6 +53,9 @@ def prepare_package(archive, output, revision):
             raise ValueError('manifest file set mismatch')
         if set(JS_REQUIRED) - set(names):
             raise ValueError('missing required Web SDK assets')
+        require_small_font_payload(names)
+        if z.getinfo('axiom.data').file_size > 1024 * 1024:
+            raise ValueError('Web npm package preloads a large font payload')
         for name, digest in manifest['files'].items():
             with z.open(name) as stream:
                 actual = hashlib.file_digest(stream, 'sha256').hexdigest()

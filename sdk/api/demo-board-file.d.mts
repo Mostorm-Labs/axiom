@@ -19,6 +19,7 @@ interface DiagnosticResource {
   id: string;
   byteLength: number;
   builtinSha256?: string;
+  deferred?: true;
 }
 
 export interface DiagnosticBoard {
@@ -32,7 +33,7 @@ export interface DiagnosticBoard {
     resources: DiagnosticResource[];
   };
   snapshot: DiagnosticPart;
-  resources: ReadonlyMap<string, DiagnosticPart | {readonly size: number; readonly builtinSha256: string}>;
+  resources: ReadonlyMap<string, DiagnosticPart | {readonly size: number; readonly builtinSha256: string; readonly deferred?: true}>;
 }
 
 export function readSettledBoard(runtime: Controller): Promise<RuntimeState>;

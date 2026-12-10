@@ -33,3 +33,9 @@ filesystem directory before initializing the SDK.
 Call `axiom_native_initialize` on the UI owner thread with the absolute
 asset-directory path and its UTF-8 byte length. The public header documents
 surface handles, Session lifetime, and buffer ownership.
+
+The SDK assets contain Excalifont and the font catalog. For offline Chinese
+text, extract the matching release's `axiom-font-assets.zip` into the app's
+asset directory, preserving `axiom-font.otf` and `fonts/`. A host can also
+read the document's resource tokens and supply matching external font bytes
+through the existing resource publication command after initialization.

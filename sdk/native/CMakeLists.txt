@@ -93,8 +93,9 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 endif()
 
 install(FILES "${CMAKE_BINARY_DIR}/axiom-sdk-version.json" DESTINATION share/axiom-native RENAME version.json COMPONENT AxiomNative)
-install(FILES "${AXIOM_HOST_FONT_PATH}" DESTINATION assets RENAME axiom-font.otf COMPONENT AxiomNative)
-install(DIRECTORY "${AXIOM_HOST_FONT_CATALOG_ROOT}/" DESTINATION assets/fonts COMPONENT AxiomNative)
+install(FILES "${AXIOM_HOST_FONT_ROOT}/resource.json" DESTINATION assets RENAME noto-font.json COMPONENT AxiomNative)
+install(DIRECTORY "${AXIOM_HOST_FONT_CATALOG_ROOT}/" DESTINATION assets/fonts COMPONENT AxiomNative
+ PATTERN "Xiaolai-Regular.ttf" EXCLUDE)
 install(DIRECTORY "${CANVAS_SKIA_SDK_ROOT}/licenses/" DESTINATION licenses/skia COMPONENT AxiomNative)
 get_filename_component(_native_semantic_root "${Protobuf_DIR}/../../.." ABSOLUTE)
 install(DIRECTORY "${_native_semantic_root}/licenses/" DESTINATION licenses/semantic COMPONENT AxiomNative)

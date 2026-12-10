@@ -17,11 +17,12 @@ struct Host {
     runtime::RuntimeCompositionCore runtime;
     runtime::RuntimeFacade& facade = runtime.controlFacade();
     std::uint64_t request = 0;
-    explicit Host(bool hostFont = false, const std::filesystem::path& catalogRoot = FC02_FONT_CATALOG_ROOT) {
+    explicit Host(bool hostFont = false, const std::filesystem::path& catalogRoot = FC02_FONT_CATALOG_ROOT,
+                  const std::filesystem::path& notoPath = FC02_HOST_FONT) {
         if (!runtime.open() || !runtime.bindSurface(256, 256))
             throw std::runtime_error("bind");
         if (hostFont) {
-            if (!minimal_runtime_host::bindHostTextFonts(runtime, FC02_HOST_FONT, catalogRoot))
+            if (!minimal_runtime_host::bindHostTextFonts(runtime, notoPath, catalogRoot))
                 throw std::runtime_error("host font");
             return;
         }
@@ -1725,16 +1726,24 @@ TEST(FC02Formatting, HostHandwritingUsesNotoWhenXiaolaiIsMissing) {
     const fs::path fontFile = "Excalifont/Excalifont-Regular.ttf";
     ASSERT_TRUE(fs::copy_file(fs::path(FC02_FONT_CATALOG_ROOT) / fontFile, root / fontFile));
 
-    Host h(true, root);
+    Host h(true, root, root / "axiom-font.otf");
     const auto noto = foundation::ObjectId::fromUint64(0xFC0202);
     const auto handwriting = foundation::ObjectId::fromUint64(0xFC0313);
     const auto resource = h.facade.readFontResourceStatus(handwriting);
     ASSERT_TRUE(resource);
     EXPECT_EQ(resource->family, "Excalifont");
     EXPECT_EQ(resource->fallback, noto);
-    EXPECT_FALSE(h.facade.readFontResourceStatus(foundation::ObjectId::fromUint64(0xFC0311)));
+    ASSERT_EQ(h.facade.readFontResourceStatus(noto)->status, FontResourceStatus::kMissing);
+    EXPECT_EQ(h.facade.readTextCreationDefaults().font, handwriting);
+    ASSERT_EQ(h.intent(TextIntentKind::kCreate).status, TextStatus::kApplied);
+    ASSERT_EQ(h.input(TextInputKind::kReplace, u"Canvas 123").status, TextStatus::kApplied);
+    ASSERT_TRUE(h.facade.readTextGeometry().available);
+    ASSERT_EQ(h.intent(TextIntentKind::kFinish).status, TextStatus::kApplied);
 
-    ASSERT_EQ(h.facade.setTextCreationDefaults({handwriting}), TextStatus::kObserved);
+    std::ifstream file(FC02_HOST_FONT, std::ios::binary);
+    ASSERT_TRUE(file);
+    ASSERT_TRUE(h.runtime.publishResource(noto, {std::istreambuf_iterator<char>(file), {}}));
+    ASSERT_TRUE(h.runtime.ownerPump());
     ASSERT_EQ(h.intent(TextIntentKind::kCreate).status, TextStatus::kApplied);
     ASSERT_EQ(h.input(TextInputKind::kReplace, u"Canvas 123 \u4e2d\u6587").status, TextStatus::kApplied);
     EXPECT_EQ(h.facade.readTextEditor().format.font, handwriting);

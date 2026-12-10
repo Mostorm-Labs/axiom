@@ -92,7 +92,9 @@ try {
   const settingsPoint=await evaluate(`(()=>{const r=document.getElementById('parameters-toggle').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',...settingsPoint,button:'left',buttons:1,clickCount:1});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',...settingsPoint,button:'left',buttons:0,clickCount:1});
-  await until(`!document.getElementById('properties').hidden && document.getElementById('text-font').value==='0202fc00000000000000000000000000'`,'SC text default');
+  await until(`!document.getElementById('properties').hidden &&
+    ['0202fc00000000000000000000000000','1303fc00000000000000000000000000'].includes(document.getElementById('text-font').value)`,
+    'standard or startup font is available during external loading');
   const selectFont = async id => {
     const point = await evaluate(`(() => {
       const rect = document.getElementById('text-font').getBoundingClientRect();
@@ -111,13 +113,13 @@ try {
       document.getElementById('text-font').value===${JSON.stringify(id)} &&
       !document.getElementById('canvas').dataset.textError`,'font selection returns focus to the text editor');
   };
-  await selectFont('1203fc00000000000000000000000000');
+  await selectFont('1303fc00000000000000000000000000');
   const mixedText = 'Canvas 123 简体繁體 日本語かな Übergröße';
   await send('Input.insertText',{text:mixedText});
   await until(`document.getElementById('status').dataset.objects==='2' &&
     document.getElementById('status').dataset.error==='false' && !document.getElementById('canvas').dataset.textError &&
     document.querySelector('#canvas textarea').value===${JSON.stringify(mixedText)} &&
-    document.getElementById('text-font').value==='1203fc00000000000000000000000000'`,'mixed handwriting text');
+    document.getElementById('text-font').value==='1303fc00000000000000000000000000'`,'mixed handwriting text');
   await selectFont('0202fc00000000000000000000000000');
   observation.example.fontSwitch = true;
   if(observation.example.versionTitle!==`Axiom SDK ${observation.result.buildInfo.sdkVersion}`)throw Error('Demo version title mismatch');

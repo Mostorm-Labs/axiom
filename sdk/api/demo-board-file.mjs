@@ -20,7 +20,7 @@ const failure = (code, message) => Object.assign(new Error(message), {code});
 const invalidFile = message => failure('INVALID_DEBUG_FILE', message);
 const boardBusy = () => failure('DEBUG_BOARD_BUSY', '请结束当前手势或编辑，待画板提交后重试。');
 const missingFont = id => failure('DEBUG_BUILTIN_FONT_UNAVAILABLE',
-  '当前 SDK 缺少与诊断文件完全匹配的内置字体。 ' + id);
+  '当前宿主缺少与诊断文件匹配的字体资源。 ' + id);
 
 const webCompression = {
   async gzip(bytes) {
@@ -93,9 +93,9 @@ async function captureParts(runtime, cacheProfile, dpr, packPart, {fonts, compre
     restoredBytes += byteLength;
     if (entry.kind === 2 && validSha256(entry.sha256) && fonts?.get(entry.sha256)?.byteLength === byteLength) {
       const receipt = await runtime.resources.receipt(entry.resourceId);
-      if (receipt?.byteLength !== byteLength || ![1, 2, 3].includes(receipt.state))
-        throw failure('DEBUG_RESOURCE_UNAVAILABLE', '内置字体尚未就绪。 ' + entry.resourceId);
-      resources.push({id: entry.resourceId, byteLength, builtinSha256: entry.sha256});
+      const loaded = receipt?.byteLength === byteLength && [1, 2, 3].includes(receipt.state);
+      resources.push({id: entry.resourceId, byteLength, builtinSha256: entry.sha256,
+        ...(loaded ? {} : {deferred: true})});
       continue;
     }
     const bytes = await runtime.resources.readBytes(entry.token);
@@ -219,9 +219,12 @@ async function readParts(file, compression) {
       throw invalidFile('资源表不完整或包含重复项。');
     restoredBytes += resource.byteLength;
     if (!legacy && Object.hasOwn(resource, 'builtinSha256')) {
-      if (!validSha256(resource.builtinSha256)) throw invalidFile('内置字体的 SHA-256 引用无效。');
-      resources.set(resource.id, {size: resource.byteLength, builtinSha256: resource.builtinSha256});
+      if (!validSha256(resource.builtinSha256) || (Object.hasOwn(resource, 'deferred') && resource.deferred !== true))
+        throw invalidFile('字体的 SHA-256 引用无效。');
+      resources.set(resource.id, {size: resource.byteLength, builtinSha256: resource.builtinSha256,
+        ...(resource.deferred ? {deferred: true} : {})});
     } else {
+      if (Object.hasOwn(resource, 'deferred')) throw invalidFile('未加载资源必须是字体引用。');
       if (offset + resource.byteLength > file.size) throw invalidFile('资源数据不完整。');
       resources.set(resource.id, file.slice(offset, offset + resource.byteLength));
       offset += resource.byteLength;
@@ -253,10 +256,11 @@ export async function restoreBoardResources(runtime, board, fonts) {
     if (!part.builtinSha256) continue;
     if (kind !== 2 || sha256 !== part.builtinSha256)
       throw failure('DEBUG_RESOURCE_MISMATCH', '内置字体的引用与快照清单不符。 ' + resourceId);
-    if (fonts?.get(sha256)?.byteLength !== part.size) throw missingFont(resourceId);
+    if (!part.deferred && fonts?.get(sha256)?.byteLength !== part.size) throw missingFont(resourceId);
   }
   for (const {resourceId} of entries) {
     const part = board.resources.get(resourceId);
+    if (part.deferred) continue;
     let bytes;
     if (part.builtinSha256) {
       try {

@@ -1,4 +1,4 @@
-# @mostorm/axiom-react-native (1.5.0 package)
+# @mostorm/axiom-react-native (1.6.0 package)
 
 This package exposes the shared async Controller and Fabric `AxiomCanvasView`
 contract for the React Native development lanes below. The same TypeScript calls are used on
@@ -85,6 +85,14 @@ python3 tools/release/native_package.py --platform ios --install ios-arm64=out/r
 ```
 
 Android additionally needs the accepted NDK 27.2.12479018 (`--ndk <path>`).
+Platform SDK packages ship Excalifont and the font catalog. The application
+can load the matching Noto and Xiaolai bytes from `axiom-font-assets.zip` and
+publish them using `controller.resources.token(id)` and
+`controller.resources.publish(token, bytes)`. For offline startup, add the
+extracted font files to the app's asset directory, preserving the relative
+paths. Android uses the app's assets, Apple uses `AxiomAssets.bundle`, and
+RNW uses `AxiomAssets` beside the executable.
+
 Install the common package and exactly one platform package using
 `npm install <absolute-package-path>`; source
 `sdk/react-native` intentionally contains no native binaries and is not a

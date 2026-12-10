@@ -40,61 +40,51 @@ inline bool bindHostTextFonts(runtime::RuntimeCompositionCore& composition,
     struct Pending { foundation::ObjectId id; std::vector<std::uint8_t> bytes; };
     std::vector<Pending> pending;
     semantic::ResourceManifest manifest;
-    const auto add = [&](foundation::ObjectId id, const std::filesystem::path& path,
-                         std::string_view hash, std::uint64_t size) {
-        std::ifstream file(path, std::ios::binary);
-        if (!file) return false;
-        std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
-        if (bytes.size() != size) return false;
+    const auto add = [&](const HostImportedFont& font, const std::filesystem::path& path) {
+        const auto id = foundation::ObjectId::fromUint64(font.id);
         semantic::ResourceManifestEntry entry;
         entry.resource_id = semantic::ResourceId{id};
         entry.resource_kind = semantic::ResourceKind::kFont;
         entry.resource_revision = 1;
-        entry.content_hash = "sha256:" + std::string(hash);
-        entry.byte_length = size;
+        entry.content_hash = "sha256:" + std::string(font.sha256);
+        entry.byte_length = font.bytes;
         entry.decode_version = entry.layout_version = 1;
         entry.metadata = {8, 1, 16, 0, 24, 1};
+        if (font.fallback) {
+            const auto fallback = foundation::ObjectId::fromUint64(font.fallback);
+            entry.layout_version = 2;
+            entry.metadata = {8, 2, 16, 0, 24, 1, 34, 16};
+            entry.metadata.insert(entry.metadata.end(), fallback.bytes.begin(), fallback.bytes.end());
+        }
         manifest.entries.push_back(std::move(entry));
+        if (font.optional) {
+            std::error_code error;
+            const bool exists = std::filesystem::exists(path, error);
+            if (error) return false;
+            if (!exists) return true;
+        }
+        std::ifstream file(path, std::ios::binary);
+        if (!file) return false;
+        std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
+        if (bytes.size() != font.bytes) return false;
         pending.push_back({id, std::move(bytes)});
         return true;
     };
-    std::error_code error;
-    const auto cjkSize = std::filesystem::file_size(cjkPath, error);
-    if (error || !add(foundation::ObjectId::fromUint64(0xFC0202), cjkPath,
-                      kHostTextFontSha256, cjkSize)) return false;
-    std::vector<std::uint64_t> absentOptionalFonts;
-    for (const auto& font : kHostImportedFonts) {
-        const auto path = catalogRoot / font.file;
-        if (font.optional) {
-            const bool exists = std::filesystem::exists(path, error);
-            if (error) return false;
-            if (!exists) {
-                absentOptionalFonts.push_back(font.id);
-                continue;
-            }
-        }
-        if (!add(foundation::ObjectId::fromUint64(font.id), path, font.sha256, font.bytes)) return false;
-    }
-    for (const auto& font : kHostImportedFonts) {
-        if (!font.fallback) continue;
-        const auto id = foundation::ObjectId::fromUint64(font.id);
-        const auto entry = std::find_if(manifest.entries.begin(), manifest.entries.end(),
-            [&](const auto& item) { return item.resource_id.value == id; });
-        if (entry == manifest.entries.end()) continue;
-        if (std::find(absentOptionalFonts.begin(), absentOptionalFonts.end(), font.fallback) != absentOptionalFonts.end()) {
-            manifest.entries.erase(entry);
-            std::erase_if(pending, [&](const Pending& item) { return item.id == id; });
-            continue;
-        }
-        const auto fallback = foundation::ObjectId::fromUint64(font.fallback);
-        entry->layout_version = 2;
-        entry->metadata = {8, 2, 16, 0, 24, 1, 34, 16};
-        entry->metadata.insert(entry->metadata.end(), fallback.bytes.begin(), fallback.bytes.end());
-    }
+    constexpr HostImportedFont noto{0xFC0202, {}, kHostTextFontSha256, kHostTextFontBytes, 0, true};
+    if (!add(noto, cjkPath)) return false;
+    const bool notoReady = !pending.empty();
+    for (const auto& font : kHostImportedFonts)
+        if (!add(font, catalogRoot / font.file)) return false;
     if (!semantic::normalizeResourceManifest(manifest) ||
         !composition.bindManifest(manifest, 1)) return false;
     for (auto& item : pending)
         if (!composition.publishResource(item.id, std::move(item.bytes))) return false;
-    return composition.ownerPump();
+    if (!composition.ownerPump()) return false;
+    if (notoReady) return true;
+    const auto handwriting = std::find_if(kHostImportedFonts.begin(), kHostImportedFonts.end(),
+        [&](const auto& font) { return font.fallback == noto.id; });
+    return handwriting != kHostImportedFonts.end() &&
+           composition.controlFacade().setTextCreationDefaults({foundation::ObjectId::fromUint64(handwriting->id)}) ==
+               runtime::TextStatus::kObserved;
 }
 } // namespace canvas::minimal_runtime_host

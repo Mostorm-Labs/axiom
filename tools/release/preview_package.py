@@ -71,6 +71,26 @@ PUBLISHED_IMPORTED_FONT_FILES = (
     'Xiaolai/README.md',
 )
 IMPORTED_FONT_LICENSES = tuple(name for name in PUBLISHED_IMPORTED_FONT_FILES if name.endswith('/OFL.txt'))
+SDK_IMPORTED_FONT_FILES = tuple(name for name in PUBLISHED_IMPORTED_FONT_FILES
+                                if name != 'Xiaolai/Xiaolai-Regular.ttf')
+EXTERNAL_FONT_PAYLOAD = ('axiom-font.otf', 'noto-font.json', 'axiom-font.LICENSE.txt', 'axiom-font.NOTICE.txt',
+                         *(f'fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES))
+
+
+def require_small_font_payload(names):
+    full_faces = {'axiom-font.otf', 'notosanscjksc-regular.otf', 'xiaolai-regular.ttf'}
+    embedded = sorted(name for name in names if Path(name).name.lower() in full_faces)
+    if embedded:
+        raise ValueError(f'large fonts in SDK payload: {embedded}')
+
+
+def stage_external_fonts(repo, destination):
+    source = repo / 'assets/fonts/noto-sans-cjk-sc'
+    for name, target in (('NotoSansCJKsc-Regular.otf', 'axiom-font.otf'),
+                         ('resource.json', 'noto-font.json'),
+                         ('LICENSE.txt', 'axiom-font.LICENSE.txt'), ('NOTICE.txt', 'axiom-font.NOTICE.txt')):
+        copy_file(source / name, destination / target)
+    copy_published_imported_fonts(repo / 'assets/fonts/imported', destination / 'fonts')
 
 
 def copy_published_imported_fonts(source, destination):

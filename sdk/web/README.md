@@ -72,6 +72,20 @@ the public root `axiom.mjs`. Keep the `internal/` directory, both input modules,
 declarations and the `licenses/` directory alongside them. For bundlers that relocate the
 data/WASM, pass `assetBaseURL` pointing to the deployed engine assets.
 
+`axiom.data` supplies Excalifont for startup. The release's
+`axiom-font-assets.zip` supplies the complete Noto Sans CJK SC and Xiaolai files.
+For the Demo included with the SDK, extract the archive under `font-assets/`
+next to `example.html`. The standalone Web Demo archive already has this
+directory. The Demo requests Noto when a text tool or editor needs it and can
+load Xiaolai for a handwriting preset.
+
+An SDK consumer can host those files with its other application assets and use
+`resources.list()` to find the document's font entries and binding tokens.
+Call `resources.publish(token, bytes)` with the matching font bytes before
+laying out text that needs that face. The Runtime validates the resource hash
+and refreshes affected text. Restored documents refer to their original font
+resources.
+
 In landscape the primary tools and their menus sit at the top. **插入** offers
 image import, and **更多工具** contains table, section, video and comment
 tools. The pen tray stays visible at the bottom. Tap the active pen again for

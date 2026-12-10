@@ -8,13 +8,14 @@ import tempfile
 import unittest
 import zipfile
 from tools.release.consumer_package import validate_native_payload, verify_release
-from tools.release.preview_package import package_tree
+from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, package_tree
 
 REPO = Path(__file__).resolve().parents[3]
 REVISION = 'd' * 40
 WEB_WINDOWS = {
     'axiom-sdk-windows.zip': 'windows-sdk', 'axiom-sdk-js.zip': 'js-sdk',
     'axiom-demo-windows.zip': 'windows-demo', 'axiom-demo-web.zip': 'web-demo',
+    'axiom-font-assets.zip': 'font-resources',
 }
 NATIVE_LIBRARIES = {
     'ios': 'axiom.xcframework/ios-arm64/axiom.framework/axiom',
@@ -23,9 +24,9 @@ NATIVE_LIBRARIES = {
     'android-x86_64': 'lib/x86_64/libaxiom.so',
 }
 NATIVE_RESOURCES = {
-    'assets/axiom-font.otf', 'assets/fonts/catalog.json',
+    'assets/fonts/catalog.json', 'assets/noto-font.json',
     'assets/fonts/Excalifont/Excalifont-Regular.ttf', 'assets/fonts/Excalifont/OFL.txt',
-    'assets/fonts/Excalifont/README.md', 'assets/fonts/Xiaolai/Xiaolai-Regular.ttf',
+    'assets/fonts/Excalifont/README.md',
     'assets/fonts/Xiaolai/OFL.txt', 'assets/fonts/Xiaolai/README.md',
     'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt', 'licenses/semantic/Abseil.txt',
     'licenses/nlohmann-json/LICENSE.MIT', 'licenses/noto-cjk/LICENSE.txt', 'licenses/noto-cjk/NOTICE.txt',
@@ -41,12 +42,19 @@ def write_file(root, name, data):
 def web_windows_archives(root, release, version, build, *, web_demo_identity=None):
     for name, kind in WEB_WINDOWS.items():
         stage = root / kind
+        if kind == 'font-resources':
+            for file in EXTERNAL_FONT_PAYLOAD:
+                write_file(stage, file, b'fixture')
+            package_tree(stage, release / name, EXTERNAL_FONT_PAYLOAD, REVISION, kind,
+                         version=version, build_number=build)
+            continue
         write_file(stage, 'payload', b'fixture')
         package_version, package_build = web_demo_identity if kind == 'web-demo' and web_demo_identity else (version, build)
         if kind == 'windows-sdk':
             write_file(stage, 'lib/axiom.lib', b'fixture')
         if kind in ('js-sdk', 'web-demo'):
             write_file(stage, 'package.json', json.dumps({'version': package_version, 'buildNumber': package_build}).encode())
+            write_file(stage, 'axiom.data', b'fixture')
         package_tree(stage, release / name, ['payload'], REVISION, kind, version=package_version, build_number=package_build)
 
 
@@ -74,7 +82,7 @@ def rn_package_fixtures(root, version, build):
         include_root = 'native/android/include' if platform == 'android' else 'native/include'
         payload[f'{include_root}/axiom/native.h'] = b'public header'
         payload.update({'src/specs/NativeAxiom.ts': b'adapter', 'package.json': b'{}',
-                        'native/AxiomAssets.bundle/axiom-font.otf': b'copy for RN'})
+                        'native/AxiomAssets.bundle/fonts/Excalifont/Excalifont-Regular.ttf': b'copy for RN'})
         for name, data in payload.items():
             write_file(package, name, data)
         manifest = {'format': 'axiom-react-native-platform-v1', 'platform': platform,

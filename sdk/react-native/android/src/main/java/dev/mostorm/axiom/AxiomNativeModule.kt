@@ -24,7 +24,7 @@ class AxiomNativeModule(context: ReactApplicationContext) : NativeAxiomSpec(cont
     owner(promise) {
       val bytes=data(snapshot)
       // Assets are copied from the matching SDK release; never a network URL.
-      val root=java.io.File(reactApplicationContext.filesDir,"axiom-sdk-1.5.0.0")
+      val root=java.io.File(reactApplicationContext.filesDir,"axiom-sdk-1.6.0.0")
       val catalog=java.io.File(root,"fonts/catalog.json")
       val packagedCatalog=reactApplicationContext.assets.open("fonts/catalog.json").use { it.readBytes() }
       if (!catalog.isFile || !catalog.readBytes().contentEquals(packagedCatalog)) {
@@ -52,9 +52,11 @@ class AxiomNativeModule(context: ReactApplicationContext) : NativeAxiomSpec(cont
             }
           }
         }
-        copyAssets("axiom-font.otf",java.io.File(root,"axiom-font.otf"))
+        if (reactApplicationContext.assets.list("")?.contains("axiom-font.otf") == true) {
+          copyAssets("axiom-font.otf",java.io.File(root,"axiom-font.otf"))
+        }
         copyAssets("fonts",java.io.File(root,"fonts"))
-        // Publish the cache identity only after all referenced files are present.
+        // Publish the cache identity after copying the app's installed assets.
         writeAsset(catalog) { it.write(packagedCatalog) }
       }
       require(initialize(root.absolutePath)==0) { "Native initialization failed" }

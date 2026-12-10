@@ -33,9 +33,10 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AxiomSDKConfigVers
 install(FILES AxiomSDKConfig.cmake "${CMAKE_CURRENT_BINARY_DIR}/AxiomSDKConfigVersion.cmake" DESTINATION lib/cmake/AxiomSDK COMPONENT AxiomSDK)
 include(${PROJECT_SOURCE_DIR}/cmake/AxiomHostTextFont.cmake)
 axiom_resolve_host_text_font()
-install(FILES "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat" "${AXIOM_HOST_FONT_PATH}" DESTINATION bin/share/axiom COMPONENT AxiomSDK)
+install(FILES "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat" DESTINATION bin/share/axiom COMPONENT AxiomSDK)
 install(CODE "file(RENAME \"\${CMAKE_INSTALL_PREFIX}/bin/share/axiom/NotoSansCJKsc-Regular.otf\" \"\${CMAKE_INSTALL_PREFIX}/bin/share/axiom/axiom-font.otf\")" COMPONENT AxiomSDK)
-install(DIRECTORY "${AXIOM_HOST_FONT_CATALOG_ROOT}/" DESTINATION bin/share/axiom/fonts COMPONENT AxiomSDK)
+install(DIRECTORY "${AXIOM_HOST_FONT_CATALOG_ROOT}/" DESTINATION bin/share/axiom/fonts COMPONENT AxiomSDK
+ PATTERN "Xiaolai-Regular.ttf" EXCLUDE)
 install(FILES "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/LICENSE.MIT" DESTINATION licenses/nlohmann-json COMPONENT AxiomSDK)
 install(FILES "${AXIOM_HOST_FONT_ROOT}/LICENSE.txt" "${AXIOM_HOST_FONT_ROOT}/NOTICE.txt" DESTINATION licenses/noto-cjk COMPONENT AxiomSDK)
 install(FILES "${CMAKE_BINARY_DIR}/axiom-sdk-version.json" DESTINATION share/axiom-sdk RENAME version.json COMPONENT AxiomSDK)

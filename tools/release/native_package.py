@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.release.preview_package import PUBLISHED_IMPORTED_FONT_FILES
+from tools.release.preview_package import SDK_IMPORTED_FONT_FILES, require_small_font_payload
 from tools.release.version_identity import read_identity, manifest_identity, render_sdk_files, identity
 
 
@@ -39,7 +39,7 @@ def validate_install(root, target, version, revision):
         raise ValueError('unknown native target: ' + target)
     root = Path(root).resolve(strict=True)
     _, binary, _ = PLATFORMS[target]
-    required = [binary, 'include/axiom/native.h', 'assets/axiom-font.otf',
+    required = [binary, 'include/axiom/native.h', 'assets/noto-font.json',
                 *(f'assets/{name}' for name in PUBLISHED_FONT_FILES), 'licenses/skia/Skia.txt',
                 'licenses/semantic/Protobuf.txt', 'share/axiom-native/version.json']
     if target == 'windows-x64':
@@ -62,6 +62,7 @@ def validate_install(root, target, version, revision):
         raise ValueError('native build provenance mismatch: ' + target)
     actual = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in root.rglob('*') if p.is_file() and p != provenance_path}
+    require_small_font_payload(actual)
     # GitHub artifact transport can materialize Apple framework symlinks as
     # regular files/directories. Keep the strict byte-for-byte install check
     # for ELF/DLL payloads, while Apple framework identity is validated below
@@ -87,7 +88,7 @@ def validate_install(root, target, version, revision):
     return root
 
 
-PUBLISHED_FONT_FILES = frozenset(f'fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES)
+PUBLISHED_FONT_FILES = frozenset(f'fonts/{name}' for name in SDK_IMPORTED_FONT_FILES)
 
 
 def _published_asset_files(root):
