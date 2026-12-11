@@ -31,9 +31,13 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
     // The Demo's textured pencil and fountain pen also use the round family.
     const auto& profile = controls.preset.profileId;
     const bool round = brush.family == foundation::InkFamily::kRound &&
-        (brushes == WindowsInkBrushes::kRoundAndMarker || profile == "round-regular" || profile == "round-handdrawn");
+        (brushes == WindowsInkBrushes::kRoundAndMarker || profile == "round-regular" || profile == "round-handdrawn" ||
+         (brushes == WindowsInkBrushes::kBoardPens && profile == "fountain-pen-v1"));
     if (!round &&
         !(marker && brushes == WindowsInkBrushes::kRoundAndMarker)) return settings;
+    if (brushes == WindowsInkBrushes::kBoardPens &&
+        (owner.controlFacade().readImageCrop().active ||
+         owner.controlFacade().readTextEditor().phase != runtime::TextPhase::kClosed)) return settings;
     settings.rectangularTip = marker;
     settings.opacity = static_cast<float>(brush.color[3] * brush.opacity);
     settings.enabled = settings.opacity > 0;
@@ -51,6 +55,27 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
     return settings;
 }
 
+input::PlatformPointerSample WindowsInkHandoff::sample(const AnnotationInkPoint& point, std::uint64_t pointer,
+        input::PointerPhase phase, float logicalPerPixel, bool pen) noexcept {
+    const auto nowUs = GetTickCount64() * 1000;
+    const auto time = point.timestampUs ? (std::min)(point.timestampUs, nowUs) : nowUs;
+    timestamp_ = (std::max)(timestamp_ + 1, time * 1000);
+    input::PlatformPointerSample result;
+    result.source = source_;
+    result.pointer = pointer;
+    result.sequence = ++sequence_;
+    result.timestampNs = timestamp_;
+    result.x = point.x * logicalPerPixel;
+    result.y = point.y * logicalPerPixel;
+    result.pressure = point.pressure;
+    result.tiltX = point.tiltX;
+    result.tiltY = point.tiltY;
+    result.capabilities.tool = pen ? input::PointerTool::kPen : input::PointerTool::kUnknown;
+    result.capabilities.pressure = pen;
+    result.phase = phase;
+    return result;
+}
+
 std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::RuntimeComposition& owner,
                                                                   const AnnotationInkStroke& stroke) {
     const auto metrics = owner.surfaceMetrics();
@@ -58,27 +83,7 @@ std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::Runt
         return std::nullopt;
 
     const auto logicalPerPixel = 1.0F / metrics->devicePixelRatio;
-    const auto nowUs = GetTickCount64() * 1000;
-    const auto sample = [&](const AnnotationInkPoint& point, input::PointerPhase phase) {
-        // Windows already classified this stroke. Keep actual pen pressure and
-        // omit touch gesture arbitration for its completed points.
-        const auto time = point.timestampUs ? (std::min)(point.timestampUs, nowUs) : nowUs;
-        timestamp_ = (std::max)(timestamp_ + 1, time * 1000);
-        input::PlatformPointerSample result;
-        result.source = source_;
-        result.pointer = static_cast<std::uint64_t>(stroke.id) + 1;
-        result.sequence = ++sequence_;
-        result.timestampNs = timestamp_;
-        result.x = point.x * logicalPerPixel;
-        result.y = point.y * logicalPerPixel;
-        result.pressure = point.pressure;
-        result.tiltX = point.tiltX;
-        result.tiltY = point.tiltY;
-        result.capabilities.tool = stroke.pen ? input::PointerTool::kPen : input::PointerTool::kUnknown;
-        result.capabilities.pressure = stroke.pen;
-        result.phase = phase;
-        return result;
-    };
+    const auto pointer = static_cast<std::uint64_t>(stroke.id) + 1;
 
     const auto before = canvasControls(owner).semanticGeneration;
     const bool pendingEnabled = runtime::RuntimePlatformAccess::cpuPendingStatus(owner).enabled;
@@ -90,10 +95,10 @@ std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::Runt
     const auto beforeSerial = pendingEnabled ? latestSerial() : 0;
     input::PlatformPointerBatch batch;
     batch.samples.reserve((std::max)(stroke.points.size(), std::size_t{2}));
-    batch.samples.push_back(sample(stroke.points.front(), input::PointerPhase::kDown));
+    batch.samples.push_back(sample(stroke.points.front(), pointer, input::PointerPhase::kDown, logicalPerPixel, stroke.pen));
     for (std::size_t i = 1; i + 1 < stroke.points.size(); ++i)
-        batch.samples.push_back(sample(stroke.points[i], input::PointerPhase::kMove));
-    batch.samples.push_back(sample(stroke.points.back(), input::PointerPhase::kUp));
+        batch.samples.push_back(sample(stroke.points[i], pointer, input::PointerPhase::kMove, logicalPerPixel, stroke.pen));
+    batch.samples.push_back(sample(stroke.points.back(), pointer, input::PointerPhase::kUp, logicalPerPixel, stroke.pen));
     const bool accepted = runtime::RuntimePlatformAccess::submitCompletedInk(owner, batch);
     const auto generation = canvasControls(owner).semanticGeneration;
     if (generation > before) return Stroke{stroke.id, generation};
@@ -115,6 +120,66 @@ bool WindowsInkHandoff::collect(runtime::RuntimeComposition& owner, AnnotationIn
         }
     }
     return ok;
+}
+
+bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
+    auto updates = presenter.takeLive();
+    if (updates.empty()) return true;
+    const auto metrics = owner.surfaceMetrics();
+    if (!metrics || !metrics->available || metrics->devicePixelRatio <= 0) {
+        cancelLive(owner);
+        return false;
+    }
+    const auto logicalPerPixel = 1.0F / metrics->devicePixelRatio;
+    bool ok = true;
+    for (const auto& update : updates) {
+        const auto pointer = static_cast<std::uint64_t>(update.pointer) + 1;
+        input::PlatformPointerBatch batch;
+        if (update.phase == WindowsInkPhase::kDown) {
+            batch.samples.push_back(sample(update.points.back(), pointer, input::PointerPhase::kDown, logicalPerPixel, update.pen));
+            if (const auto key = owner.beginContact(batch))
+                live_.emplace(update.pointer, Contact{*key, update.points.back().timestampUs});
+            else
+                ok = false;
+            continue;
+        }
+        const auto contact = live_.find(update.pointer);
+        if (contact == live_.end()) continue;
+        auto& [key, latestUs] = contact->second;
+        if (update.phase == WindowsInkPhase::kCancel) {
+            const auto terminal = sample(update.points.back(), pointer, input::PointerPhase::kCancel, logicalPerPixel, update.pen);
+            (void)owner.cancelContact(key, terminal.sequence, terminal.timestampNs);
+            live_.erase(contact);
+            continue;
+        }
+        batch.samples.reserve(update.points.size());
+        const bool up = update.phase == WindowsInkPhase::kUp;
+        for (const auto& point : update.points) {
+            const bool terminal = up && &point == &update.points.back();
+            if (!terminal && point.timestampUs && point.timestampUs <= latestUs) continue;
+            batch.samples.push_back(sample(point, pointer,
+                    terminal ? input::PointerPhase::kUp : input::PointerPhase::kMove, logicalPerPixel, update.pen));
+            latestUs = (std::max)(latestUs, point.timestampUs);
+        }
+        if (batch.samples.empty()) continue;
+        if (!owner.submitContact(key, batch)) {
+            const auto& last = batch.samples.back();
+            (void)owner.cancelContact(key, last.sequence, last.timestampNs);
+            live_.erase(contact);
+            ok = false;
+        } else if (up) {
+            live_.erase(contact);
+        }
+    }
+    return ok;
+}
+
+void WindowsInkHandoff::cancelLive(runtime::RuntimeComposition& owner) noexcept {
+    for (const auto& [pointer, contact] : live_) {
+        timestamp_ = (std::max)(timestamp_ + 1, GetTickCount64() * 1000000);
+        (void)owner.cancelContact(contact.key, ++sequence_, timestamp_);
+    }
+    live_.clear();
 }
 
 bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {

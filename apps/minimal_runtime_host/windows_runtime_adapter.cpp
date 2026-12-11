@@ -58,7 +58,8 @@ WindowsRuntimeAdapter::WindowsRuntimeAdapter(runtime::RuntimeComposition& owner,
     : impl_(std::make_unique<Impl>(owner, static_cast<HWND>(hwnd))) {}
 WindowsRuntimeAdapter::~WindowsRuntimeAdapter() { (void)shutdown(); }
 bool WindowsRuntimeAdapter::bind(std::uint32_t width, std::uint32_t height, float scale,
-                                 bool transparentCanvas, bool delegatedInk, bool canonicalTopmost) noexcept {
+                                 bool transparentCanvas, bool delegatedInk, bool canonicalTopmost,
+                                 bool previewInWindow) noexcept {
   if (std::this_thread::get_id() != impl_->thread || impl_->bound || !impl_->hwnd || !IsWindow(impl_->hwnd) || !width || !height ||
       !std::isfinite(scale) || scale <= 0) return false;
   try {
@@ -68,6 +69,7 @@ bool WindowsRuntimeAdapter::bind(std::uint32_t width, std::uint32_t height, floa
     if (canonical->resize(width, height).code != render::BackendSubmissionCode::kAccepted ||
         !impl_->core.registerSurfaceProvider("windows-d3d12-canonical", std::move(canonical))) return false;
     auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(impl_->hwnd, false);
+    if (previewInWindow) preview->composePreviewAbove(*canonicalRaw);
     auto* previewRaw = preview.get();
     preview->setOverlayOffset(0, 0);
     if (preview->resize(width, height).code != render::BackendSubmissionCode::kAccepted ||

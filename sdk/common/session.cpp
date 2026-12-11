@@ -597,6 +597,8 @@ class Session::Impl {
                 result["features"]["windowsAnnotationInkPresenter"] = *presenter ? 1 : 0;
             if (const auto roundInk = adapter->windowsRoundInk())
                 result["features"]["windowsRoundInk"] = *roundInk ? 1 : 0;
+            if (const auto boardInk = adapter->windowsBoardInkPreview())
+                result["features"]["windowsBoardInkPreview"] = *boardInk ? 1 : 0;
             result["features"]["nativeTextInput"] = 1;
             return result;
         }

@@ -42,7 +42,9 @@ typedef struct axiom_options {
     uint32_t size, abi_version;
     void* parent_window;
     const wchar_t* asset_root; /* absolute; null = DLL/share/axiom */
-    const char* open_json;     /* documentId, restore/resources etc. Same v1 vocabulary as JS. */
+    /* Includes documentId, restore/resources and Windows startup options.
+       windowsBoardInkPreview is optional for a normal child HWND. See sdk/windows/README.md. */
+    const char* open_json;
     const uint8_t* snapshot;
     size_t snapshot_size;
     void* callback_context;

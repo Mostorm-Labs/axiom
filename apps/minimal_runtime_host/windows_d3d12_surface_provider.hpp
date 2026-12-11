@@ -27,6 +27,8 @@ class WindowsD3D12SurfaceProvider final
                                        bool delegatedInk = false,
                                        bool topmostTarget = true,
                                        SIZE presentationSize = {}) noexcept;
+  // Both providers are owned by the same bound Windows surface.
+  void composePreviewAbove(WindowsD3D12SurfaceProvider& base) noexcept { previewBase_ = &base; }
   [[nodiscard]] bool delegatedInkAvailable() const noexcept;
   [[nodiscard]] bool beginDelegatedInk() noexcept;
   [[nodiscard]] std::optional<UINT> addDelegatedInkPoints(std::span<const DCompositionInkTrailPoint>) noexcept;
@@ -71,6 +73,7 @@ class WindowsD3D12SurfaceProvider final
 #if defined(_WIN32)
   HWND owner_ = nullptr;
   HWND overlay_ = nullptr;
+  WindowsD3D12SurfaceProvider* previewBase_ = nullptr;
   SIZE presentationSize_{};
   bool delegatedInkRequested_ = false;
 #endif

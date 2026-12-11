@@ -47,13 +47,41 @@ struct HostRef {
 };
 #include "native_collectors.inl"
 
+bool boardInk(const State& s) noexcept { return s.inkPreview == AnnotationInkPreview::kBoardBlue; }
+
 AnnotationInkSettings inkSettings(const State& s) {
-    return windowsInkSettings(s.host->publicComposition(), WindowsInkBrushes::kRoundAndMarker);
+    return windowsInkSettings(s.host->publicComposition(),
+        boardInk(s) ? WindowsInkBrushes::kBoardPens : WindowsInkBrushes::kRoundAndMarker);
 }
 
-void collectAnnotationInk(State& s) {
-    if (s.inkPresenter && !s.inkHandoff.collect(s.host->publicComposition(), *s.inkPresenter))
-        s.inkFault = true;
+void collectWindowsInk(State& s) {
+    if (!s.inkPresenter) return;
+    auto& owner = s.host->publicComposition();
+    const bool ok = boardInk(s) ? s.inkHandoff.collectLive(owner, *s.inkPresenter)
+                                : s.inkHandoff.collect(owner, *s.inkPresenter);
+    if (!ok) s.inkFault = true;
+}
+
+void cancelBoardInk(State& s) {
+    if (!boardInk(s) || !s.inkPresenter) return;
+    auto& owner = s.host->publicComposition();
+    // Drain samples on the old surface before retiring its contact identities.
+    if (s.inkPresenter->cancelLive()) collectWindowsInk(s);
+    else s.inkPresenter.reset();
+    s.inkHandoff.cancelLive(owner);
+}
+
+void refreshBoardInk(State& s) {
+    if (!boardInk(s) || !s.inkPresenter || s.inkChanging || s.inCallback ||
+        s.inkHandoff.liveContacts() || s.inkPresenter->outstanding()) return;
+    if (!s.inkPresenter->configure(inkSettings(s))) s.inkPresenter.reset();
+}
+
+bool presenterOwnsPointer(const State& s, UINT32 id) {
+    if (!s.inkPresenter || !s.inkPresenter->enabled()) return false;
+    if (!boardInk(s)) return true;
+    POINTER_INPUT_TYPE type{};
+    return GetPointerType(id, &type) && type == PT_PEN;
 }
 
 void retirePresentedInk(State& s) {
@@ -96,8 +124,9 @@ void service(State& s) {
     } reset{s.pumping};
     if (s.annotationResizePending && !updateAnnotationSurface(s))
         return;
-    collectAnnotationInk(s);
+    collectWindowsInk(s);
     pumpWindowsText(s);
+    refreshBoardInk(s);
     if (s.platformAdapter && s.platformAdapter->prepareFrame(false))
         (void)s.platformAdapter->present();
     retirePresentedInk(s);
@@ -155,8 +184,10 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                     s->annotationResizePending = true;
                     (void)updateAnnotationSurface(*s);
                 } else {
+                    cancelBoardInk(*s);
                     (void)s->platformAdapter->resize(
                         LOWORD(b), HIWORD(b), static_cast<float>(GetDpiForWindow(w)) / 96.0F);
+                    refreshBoardInk(*s);
                 }
             }
             return 0;
@@ -177,8 +208,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
         case WM_POINTERUP:
-            if (s->inkPresenter && s->inkPresenter->enabled())
-                return 0;
+            if (presenterOwnsPointer(*s, GET_POINTERID_WPARAM(a))) return 0;
             if (sendNativePointer(*s, m, GET_POINTERID_WPARAM(a)))
                 return 0;
             break;
@@ -235,6 +265,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             return 0;
         case WM_KILLFOCUS:
         case WM_CANCELMODE:
+            cancelBoardInk(*s);
             cancelHostPointers(*s, "focus-lost");
             break;
         case WM_ACTIVATEAPP:
@@ -287,12 +318,16 @@ class Platform final : public NativePlatform {
         if (!annotationInkPresenter_) return std::nullopt;
         return state_.inkPresenter != nullptr;
     }
+    std::optional<bool> windowsBoardInkPreview() const noexcept override {
+        if (!boardInk(state_)) return std::nullopt;
+        return state_.inkPresenter != nullptr;
+    }
     bool beginInkChange() override {
         if (!state_.inkPresenter) return true;
         if (state_.mouseKey || !state_.nativeContacts.empty() || !state_.inkPresenter->pauseIfIdle()) return false;
         state_.inkChanging = true;
         try {
-            collectAnnotationInk(state_);
+            collectWindowsInk(state_);
         } catch (...) {
             endInkChange();
             throw;
@@ -340,6 +375,11 @@ class Platform final : public NativePlatform {
         }
         if (state_.inkPreview != AnnotationInkPreview::kBrushUntilPresented && !annotationInkPresenter_)
             return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+        if (const auto ink = settings.find("windowsBoardInkPreview"); ink != settings.end()) {
+            if (!ink->is_boolean() || (ink->get<bool>() && annotationOverlay()))
+                return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            if (ink->get<bool>()) state_.inkPreview = AnnotationInkPreview::kBoardBlue;
+        }
         POINT origin{};
         if (annotationOverlay() && (GetAncestor(parent_, GA_ROOT) != parent_ || !ClientToScreen(parent_, &origin)))
             return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
@@ -382,13 +422,14 @@ class Platform final : public NativePlatform {
         if (r.right <= 0 || r.bottom <= 0 ||
             !state_.platformAdapter->bind(
                 static_cast<uint32_t>(r.right), static_cast<uint32_t>(r.bottom), scale, annotationOverlay(),
-                annotationNativeInk_, !annotationInkPresenter_))
+                annotationNativeInk_, !(annotationInkPresenter_ || boardInk(state_)), boardInk(state_)))
             return {{"ok", false}, {"code", "SURFACE_FAILED"}};
-        if (annotationInkPresenter_) {
+        if (annotationInkPresenter_ || boardInk(state_)) {
             const auto source = state_.nextSource++;
             if (state_.host->registerSource(source)) {
                 state_.inkHandoff = WindowsInkHandoff(source);
-                state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview);
+                state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview,
+                    boardInk(state_) ? WindowsInkDevices::kPenAndMouse : WindowsInkDevices::kPenTouchAndMouse);
             }
         }
         SetTimer(w, 1, 16, nullptr);
@@ -413,6 +454,7 @@ class Platform final : public NativePlatform {
     bool lose() override {
         state_.annotationResizePending = false;
         cancelHostPointers(state_, "surface-lost");
+        cancelBoardInk(state_);
         return state_.platformAdapter && state_.platformAdapter->loseSurface();
     }
     Json frame(bool force) override {
@@ -420,8 +462,9 @@ class Platform final : public NativePlatform {
             return {{"ok", false}, {"code", "WINDOW_DESTROYED"}};
         if (state_.annotationResizePending && !updateAnnotationSurface(state_))
             return {{"ok", false}, {"code", "SURFACE_REJECTED"}};
-        collectAnnotationInk(state_);
+        collectWindowsInk(state_);
         pumpWindowsText(state_);
+        refreshBoardInk(state_);
         bool ok = state_.platformAdapter->prepareFrame(force);
         const auto status = state_.platformAdapter->frameStatus();
         if (ok)
@@ -434,8 +477,9 @@ class Platform final : public NativePlatform {
                 {"canonicalWork", std::to_string(status.canonicalWorkId)}};
     }
     std::size_t activeContacts() const noexcept override {
+        const auto windowsContacts = state_.inkPresenter ? state_.inkPresenter->outstanding() : 0;
         return state_.nativeContacts.size() + (state_.mouseKey ? 1 : 0) +
-               (state_.inkPresenter ? state_.inkPresenter->outstanding() : 0);
+               (std::max)(windowsContacts, state_.inkHandoff.liveContacts());
     }
     bool finishText(bool keep) override {
         if (!state_.facade)
@@ -459,8 +503,10 @@ class Platform final : public NativePlatform {
     void release() noexcept override {
         if (state_.window)
             KillTimer(state_.window, 1);
-        if (state_.host)
+        if (state_.host) {
             cancelHostPointers(state_, "release");
+            state_.inkHandoff.cancelLive(state_.host->publicComposition());
+        }
         state_.inkHandoff.clear();
         state_.inkPresenter.reset();
         state_.facade = nullptr;
