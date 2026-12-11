@@ -1,6 +1,9 @@
 #define NOMINMAX
 #include <axiom/axiom.hpp>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <windows.h>
 
 using J = axiom::Json;
@@ -37,12 +40,23 @@ int main() {
         }
         options.open = {{"documentId", "11112222333344445555666677778888"}};
         axiom::Runtime a(options);
-        const auto resources = a.invoke("resource", {{"action", "list"}}).value.at("value");
-        require(!resources.at("entries").empty(),
-                "external data owner cannot enumerate built-in resources");
+        require(a.resourceManifest().at("entries").empty(), "new Runtime already contains resources");
+        wchar_t executable[32768]{};
+        const auto length = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
+        require(length != 0 && length < std::size(executable), "cannot locate host font fixture");
+        const auto directory = std::filesystem::path(executable).parent_path();
+        std::ifstream fontFile(directory / L"share/axiom/fonts/Excalifont/Excalifont-Regular.ttf", std::ios::binary);
+        const std::vector<uint8_t> fontBytes{std::istreambuf_iterator<char>(fontFile), {}};
+        require(!fontBytes.empty(), "cannot read host font fixture");
+        const auto font = a.importFont(fontBytes);
+        require(font.at("family") == "Excalifont", "host font family differs");
+        const auto resources = a.resourceManifest();
+        require(resources.at("entries").size() == 1 &&
+                resources.at("entries").front().at("resourceId") == font.at("fontId"),
+                "external data owner cannot enumerate the imported font");
         const auto resourceToken = resources.at("entries").front().at("token");
-        const auto blob = a.invoke("resource", {{"action", "bytes"}, {"token", resourceToken}});
-        require(!blob.bytes.empty(), "external data owner cannot retrieve resource bytes");
+        require(a.readResourceBytes(resourceToken) == fontBytes,
+                "external data owner cannot retrieve the imported font bytes");
         a.attachData({{"capacity", 2}});
         std::vector<J> metadata;
         std::vector<std::vector<uint8_t>> operations;
@@ -96,6 +110,8 @@ int main() {
         }
         require(foreign, "foreign status accepted");
         axiom::Runtime replica(options);
+        require(replica.importFont(fontBytes).at("fontId") == font.at("fontId"),
+            "same host font bytes yielded a different identity");
         const auto replicaResources=replica.resourceManifest();
         require(replicaResources.at("entries").front().at("token").at("instance")!=resourceToken.at("instance"),
             "resource instance identities collide");
