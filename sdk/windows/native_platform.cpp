@@ -81,7 +81,7 @@ bool presenterOwnsPointer(const State& s, UINT32 id) {
     if (!s.inkPresenter || !s.inkPresenter->enabled()) return false;
     if (!boardInk(s)) return true;
     POINTER_INPUT_TYPE type{};
-    return GetPointerType(id, &type) && type == PT_PEN;
+    return GetPointerType(id, &type) && (type == PT_PEN || type == PT_TOUCH);
 }
 
 void retirePresentedInk(State& s) {
@@ -428,8 +428,7 @@ class Platform final : public NativePlatform {
             const auto source = state_.nextSource++;
             if (state_.host->registerSource(source)) {
                 state_.inkHandoff = WindowsInkHandoff(source);
-                state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview,
-                    boardInk(state_) ? WindowsInkDevices::kPenAndMouse : WindowsInkDevices::kPenTouchAndMouse);
+                state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview);
             }
         }
         SetTimer(w, 1, 16, nullptr);

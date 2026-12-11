@@ -1,5 +1,6 @@
 #include "windows_ink_handoff.hpp"
 
+#include <canvas/runtime/internal/runtime_composition_core.hpp>
 #include <canvas/runtime/internal/runtime_platform_access.hpp>
 #include <canvas/runtime/runtime_composition.hpp>
 
@@ -56,7 +57,7 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
 }
 
 input::PlatformPointerSample WindowsInkHandoff::sample(const AnnotationInkPoint& point, std::uint64_t pointer,
-        input::PointerPhase phase, float logicalPerPixel, bool pen) noexcept {
+        input::PointerPhase phase, float logicalPerPixel, WindowsInkContactKind kind) noexcept {
     const auto nowUs = GetTickCount64() * 1000;
     const auto time = point.timestampUs ? (std::min)(point.timestampUs, nowUs) : nowUs;
     timestamp_ = (std::max)(timestamp_ + 1, time * 1000);
@@ -70,8 +71,17 @@ input::PlatformPointerSample WindowsInkHandoff::sample(const AnnotationInkPoint&
     result.pressure = point.pressure;
     result.tiltX = point.tiltX;
     result.tiltY = point.tiltY;
-    result.capabilities.tool = pen ? input::PointerTool::kPen : input::PointerTool::kUnknown;
-    result.capabilities.pressure = pen;
+    if (kind == WindowsInkContactKind::kPen) {
+        result.capabilities.tool = input::PointerTool::kPen;
+        result.capabilities.pressure = true;
+    } else if (kind == WindowsInkContactKind::kTouch) {
+        result.capabilities.tool = input::PointerTool::kFinger;
+        if (point.touchWidth > 0 && point.touchHeight > 0) {
+            result.capabilities.contactGeometry = true;
+            result.contact = {point.touchWidth * logicalPerPixel, point.touchHeight * logicalPerPixel,
+                              point.touchOrientation, true};
+        }
+    }
     result.phase = phase;
     return result;
 }
@@ -84,6 +94,7 @@ std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::Runt
 
     const auto logicalPerPixel = 1.0F / metrics->devicePixelRatio;
     const auto pointer = static_cast<std::uint64_t>(stroke.id) + 1;
+    const auto kind = stroke.pen ? WindowsInkContactKind::kPen : WindowsInkContactKind::kMouse;
 
     const auto before = canvasControls(owner).semanticGeneration;
     const bool pendingEnabled = runtime::RuntimePlatformAccess::cpuPendingStatus(owner).enabled;
@@ -95,10 +106,10 @@ std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::Runt
     const auto beforeSerial = pendingEnabled ? latestSerial() : 0;
     input::PlatformPointerBatch batch;
     batch.samples.reserve((std::max)(stroke.points.size(), std::size_t{2}));
-    batch.samples.push_back(sample(stroke.points.front(), pointer, input::PointerPhase::kDown, logicalPerPixel, stroke.pen));
+    batch.samples.push_back(sample(stroke.points.front(), pointer, input::PointerPhase::kDown, logicalPerPixel, kind));
     for (std::size_t i = 1; i + 1 < stroke.points.size(); ++i)
-        batch.samples.push_back(sample(stroke.points[i], pointer, input::PointerPhase::kMove, logicalPerPixel, stroke.pen));
-    batch.samples.push_back(sample(stroke.points.back(), pointer, input::PointerPhase::kUp, logicalPerPixel, stroke.pen));
+        batch.samples.push_back(sample(stroke.points[i], pointer, input::PointerPhase::kMove, logicalPerPixel, kind));
+    batch.samples.push_back(sample(stroke.points.back(), pointer, input::PointerPhase::kUp, logicalPerPixel, kind));
     const bool accepted = runtime::RuntimePlatformAccess::submitCompletedInk(owner, batch);
     const auto generation = canvasControls(owner).semanticGeneration;
     if (generation > before) return Stroke{stroke.id, generation};
@@ -132,22 +143,30 @@ bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, Annotati
     }
     const auto logicalPerPixel = 1.0F / metrics->devicePixelRatio;
     bool ok = true;
+    const auto& core = runtime::RuntimePlatformAccess::core(owner);
     for (const auto& update : updates) {
+        const auto admitTouch = [&](const input::PointerKey& key) {
+            if (update.touchGeneration && core.platformPointerIsInk(key))
+                presenter.allowTouchPreview(update.pointer, update.touchGeneration);
+        };
         const auto pointer = static_cast<std::uint64_t>(update.pointer) + 1;
         input::PlatformPointerBatch batch;
         if (update.phase == WindowsInkPhase::kDown) {
-            batch.samples.push_back(sample(update.points.back(), pointer, input::PointerPhase::kDown, logicalPerPixel, update.pen));
-            if (const auto key = owner.beginContact(batch))
+            batch.samples.push_back(sample(update.points.back(), pointer, input::PointerPhase::kDown,
+                                           logicalPerPixel, update.kind));
+            if (const auto key = owner.beginContact(batch)) {
                 live_.emplace(update.pointer, Contact{*key, update.points.back().timestampUs});
-            else
+                admitTouch(*key);
+            } else {
                 ok = false;
+            }
             continue;
         }
         const auto contact = live_.find(update.pointer);
         if (contact == live_.end()) continue;
         auto& [key, latestUs] = contact->second;
         if (update.phase == WindowsInkPhase::kCancel) {
-            const auto terminal = sample(update.points.back(), pointer, input::PointerPhase::kCancel, logicalPerPixel, update.pen);
+            const auto terminal = sample(update.points.back(), pointer, input::PointerPhase::kCancel, logicalPerPixel, update.kind);
             (void)owner.cancelContact(key, terminal.sequence, terminal.timestampNs);
             live_.erase(contact);
             continue;
@@ -158,7 +177,7 @@ bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, Annotati
             const bool terminal = up && &point == &update.points.back();
             if (!terminal && point.timestampUs && point.timestampUs <= latestUs) continue;
             batch.samples.push_back(sample(point, pointer,
-                    terminal ? input::PointerPhase::kUp : input::PointerPhase::kMove, logicalPerPixel, update.pen));
+                    terminal ? input::PointerPhase::kUp : input::PointerPhase::kMove, logicalPerPixel, update.kind));
             latestUs = (std::max)(latestUs, point.timestampUs);
         }
         if (batch.samples.empty()) continue;
@@ -169,6 +188,8 @@ bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, Annotati
             ok = false;
         } else if (up) {
             live_.erase(contact);
+        } else {
+            admitTouch(key);
         }
     }
     return ok;
