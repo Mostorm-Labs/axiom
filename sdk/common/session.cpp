@@ -626,7 +626,9 @@ class Session::Impl {
                 owner.reset();
                 return error("OPEN_REJECTED");
             }
-            if (cacheProfile && !runtime::RuntimePlatformAccess::configureDiagnosticCache(*owner, *cacheProfile)) {
+            const auto effectiveCacheProfile = cacheProfile ? cacheProfile : adapter->defaultCacheProfile();
+            if (effectiveCacheProfile &&
+                !runtime::RuntimePlatformAccess::configureDiagnosticCache(*owner, *effectiveCacheProfile)) {
                 owner.reset();
                 return error("DIAGNOSTIC_CACHE_REJECTED");
             }

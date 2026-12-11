@@ -2,7 +2,8 @@
 
 Cache profiles select the derived memory budgets of a Runtime instance. Pass
 the option when creating an empty document or restoring a Snapshot. Omit the
-option to keep the packaged platform policy. This is session configuration.
+option to use the platform policy. Native iPad sessions use the `high` limits
+by default. This is session configuration.
 Snapshot and Operation bytes retain their existing schema and identity.
 
 | `diagnostics.cacheProfile` | Optional cache | Shared budget | Per-entry budget |

@@ -89,6 +89,9 @@ void checkWindowsCanvasResolution() {
 class Platform final: public NativeSessionPlatform {
  runtime::RuntimeComposition* owner_=nullptr;
 public:
+ std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept override {
+  return runtime::DiagnosticCacheProfile::kMedium;
+ }
  Json open(runtime::RuntimeComposition& owner,const Json&)override{owner_=&owner;return {{"ok",owner.bindSurface(256,256)}};}
  bool attach(const NativeView&)override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).rebindSurface();}
  bool detach()override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).loseSurface();}
@@ -149,8 +152,8 @@ int main(){
  const auto first=sessions.attach(token,NativeView{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1});
  expect(first!=0,"initial native attachment");
  const auto defaults=Json::parse(sessions.call(token,readCache,{})).at("value");
- expect(defaults.at("profile")=="default"&&defaults.at("limits").at("sharedBytes").get<std::size_t>()>0,
-        "omitted profile reports platform default");
+ expect(defaults.at("profile")=="default"&&defaults.at("limits")==expected.at("medium"),
+        "omitted profile uses the platform's cache limits");
  expect(Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("value").at("documentId")==std::string(32,'a'),"real document owner");
  expect(sessions.attach(token,NativeView{reinterpret_cast<void*>(2),reinterpret_cast<void*>(4),256,256,1})==0,"single view binding");
  input::PlatformPointerBatch down;input::PlatformPointerSample sample;

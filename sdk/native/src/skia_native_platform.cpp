@@ -12,6 +12,7 @@ class Platform final:public NativeSessionPlatform {
  NativeView initial_;
  NativeSurfaceFactory factory_;
  std::filesystem::path assets_;
+ std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile_;
  render::SkiaSurfaceProvider* canonical_=nullptr;
  render::SkiaSurfaceProvider* preview_=nullptr;
  decltype(NativeSurfacePair::latestCanonicalPresentation) latestCanonicalPresentation_;
@@ -42,7 +43,13 @@ class Platform final:public NativeSessionPlatform {
       shown ? std::optional{time} : std::nullopt});
  }
 public:
- Platform(NativeView view,NativeSurfaceFactory factory,std::filesystem::path assets):initial_(view),factory_(std::move(factory)),assets_(std::move(assets)){}
+ Platform(NativeView view, NativeSurfaceFactory factory, std::filesystem::path assets,
+          std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile)
+     : initial_(view), factory_(std::move(factory)), assets_(std::move(assets)),
+       defaultCacheProfile_(defaultCacheProfile) {}
+ std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept override {
+  return defaultCacheProfile_;
+ }
  Json open(runtime::RuntimeComposition& owner,const Json&)override{
   owner_=&owner;
   return {{"ok",attach(initial_)},{"code","SURFACE_REJECTED"}};
@@ -113,5 +120,9 @@ public:
  std::uint64_t nowNs()const noexcept override{return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
 };
 }
-std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(const NativeView& view,NativeSurfaceFactory factory,const std::filesystem::path& assets){return std::make_unique<Platform>(view,std::move(factory),assets);}
+std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(
+    const NativeView& view, NativeSurfaceFactory factory, const std::filesystem::path& assets,
+    std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile) {
+ return std::make_unique<Platform>(view, std::move(factory), assets, defaultCacheProfile);
+}
 }

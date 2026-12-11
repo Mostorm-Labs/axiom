@@ -17,5 +17,7 @@ struct NativeSurfacePair final {
  std::function<std::shared_ptr<const NativeDrawablePresentation>()> latestCanonicalPresentation;
 };
 using NativeSurfaceFactory=std::function<NativeSurfacePair(const NativeView&)>;
-std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(const NativeView&,NativeSurfaceFactory,const std::filesystem::path& assetRoot);
+std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(
+    const NativeView&, NativeSurfaceFactory, const std::filesystem::path& assetRoot,
+    std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile = std::nullopt);
 }

@@ -34,7 +34,7 @@ int axiom_native_initialize(const char* assets,size_t length){return safe([&]() 
  owner=std::this_thread::get_id();
  registry=std::make_unique<canvas::sdk::NativeSessions>([path](const canvas::sdk::NativeView& view){
 #if defined(__APPLE__)
- return canvas::sdk::makeSkiaNativePlatform(view,canvas::sdk::makeMetalSurfaces,path);
+ return canvas::sdk::makeMetalNativePlatform(view,path);
 #elif defined(__ANDROID__)
  return canvas::sdk::makeSkiaNativePlatform(view,canvas::sdk::makeAndroidSurfaces,path);
 #elif defined(_WIN32)
