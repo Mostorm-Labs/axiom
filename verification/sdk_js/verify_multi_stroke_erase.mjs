@@ -3,7 +3,7 @@ import{createHash}from'node:crypto';
 import fs from'node:fs/promises';import http from'node:http';import path from'node:path';
 const root=path.resolve(process.argv[2]),out=path.resolve(process.argv[3]).replace(/\.json$/,'');
 const dpr=Number(process.argv[4]??1);
-const files=Object.fromEntries(await Promise.all(['axiom.mjs','axiom.d.mts','axiom.wasm','axiom.data','internal/axiom.mjs'].map(async name=>[name,createHash('sha256').update(await fs.readFile(path.join(root,name))).digest('hex')])));
+const files=Object.fromEntries(await Promise.all(['axiom.mjs','axiom.d.mts','axiom.wasm','internal/axiom.mjs'].map(async name=>[name,createHash('sha256').update(await fs.readFile(path.join(root,name))).digest('hex')])));
 const html=`<!doctype html><style>body{margin:0}#b{position:fixed;inset:0}</style><div id=b></div><script type=module>import{createRuntime}from'/axiom.mjs';window.sdk=await createRuntime({mount:document.getElementById('b'),permission:'localSingleUser',builtinFonts:false});</script>`;
 await fs.mkdir(path.dirname(out),{recursive:true});
 const server=http.createServer(async(req,res)=>{try{const u=new URL(req.url,'http://local').pathname;if(u==='/'){res.setHeader('Content-Type','text/html');res.end(html);return;}res.setHeader('Content-Type',u.endsWith('.mjs')?'text/javascript':u.endsWith('.wasm')?'application/wasm':'application/octet-stream');res.end(await fs.readFile(path.join(root,u)));}catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));

@@ -4,6 +4,7 @@ import os from 'node:os';
 import http from 'node:http';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
+import {stageWebConsumer} from './web_consumer_files.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'axiom-table-web-'));
 const files = path.join(root, 'consumer');
@@ -11,13 +12,11 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let browser, server, socket, failure;
 const observation = {checks: {}, errors: [], exceptions: [], input: 'Chrome CDP mouse, public JS SDK, independent WASM instances'};
 try {
-  await fs.mkdir(files);
+  await stageWebConsumer(process.argv[2], files);
   const hashes = {};
-  for (const name of ['axiom.mjs', 'api', 'internal', 'axiom.wasm', 'axiom.data', 'pointer_input.mjs', 'text_input.mjs', 'example.html']) {
-    await fs.cp(path.resolve(process.argv[2], name), path.join(files, name), {recursive: true});
-    if (!['internal','api'].includes(name)) hashes[name] = createHash('sha256').update(await fs.readFile(path.join(files, name))).digest('hex');
+  for (const name of ['axiom.mjs', 'internal/axiom.mjs', 'axiom.wasm', 'pointer_input.mjs', 'text_input.mjs', 'example.html']) {
+    hashes[name] = createHash('sha256').update(await fs.readFile(path.join(files, name))).digest('hex');
   }
-  hashes['internal/axiom.mjs'] = createHash('sha256').update(await fs.readFile(path.join(files, 'internal/axiom.mjs'))).digest('hex');
   observation.files = hashes;
   await fs.copyFile(new URL('./table.html', import.meta.url), path.join(files, 'index.html'));
   server = http.createServer(async (request, response) => {

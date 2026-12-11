@@ -27,8 +27,9 @@ template<class F>int safe(F&& f)noexcept{try{return f();}catch(const std::invali
 }
 extern "C" {
 int axiom_native_initialize(const char* assets,size_t length){return safe([&]() -> int {
- if(!assets||!length||length>32768)return AXIOM_NATIVE_INVALID_ARGUMENT;
- const std::filesystem::path path(std::string(assets,length));if(!path.is_absolute())return AXIOM_NATIVE_INVALID_ARGUMENT;
+ if((!assets&&length)||length>32768)return AXIOM_NATIVE_INVALID_ARGUMENT;
+ const std::filesystem::path path(length?std::string(assets,length):std::string{});
+ if(!path.empty()&&!path.is_absolute())return AXIOM_NATIVE_INVALID_ARGUMENT;
  std::lock_guard lock(initializationMutex);
  if(registry)return std::this_thread::get_id()==owner?AXIOM_NATIVE_OK:AXIOM_NATIVE_WRONG_THREAD;
  owner=std::this_thread::get_id();

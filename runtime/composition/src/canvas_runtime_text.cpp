@@ -1,10 +1,15 @@
 #include "canvas/interaction/text_edit_session.hpp"
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
+#include "canvas/runtime/internal/runtime_platform_access.hpp"
+#include "canvas/text/internal/font_import.hpp"
 #include "multi_selection_queue.hpp"
+#include "sha256_internal.hpp"
 
 #include <algorithm>
 #include <array>
+#include <limits>
+#include <string_view>
 
 namespace canvas::runtime {
 namespace {
@@ -20,6 +25,79 @@ TextReceipt receipt(TextStatus status, std::uint64_t id, TextSessionToken token 
     return r;
 }
 } // namespace
+FontImportResult CanvasRuntimeFacade::importFont(
+    std::vector<std::uint8_t> bytes, std::optional<foundation::ObjectId> fallback) {
+    using Error = FontImportError;
+    if (bytes.empty() || bytes.size() > kMaxFontImportBytes) return {Error::kInvalidArgument};
+    if (!ownerThread() || !composition_ || !composition_->canMutate() ||
+        !runtime_.competingCanonicalAdmission()) return {Error::kBusy};
+
+    if (fallback) {
+        const auto* entry = composition_->resources().find(*fallback);
+        if (!entry || entry->resource_kind != semantic::ResourceKind::kFont || entry->layout_version != 1)
+            return {Error::kInvalidFallback};
+    }
+    const auto family = text::internal::inspectImportFont(bytes);
+    if (!family) return {Error::kDecodeFailed};
+
+    const auto digest = semantic::internal::sha256(bytes);
+    constexpr std::string_view domain = "axiom.font.v1";
+    std::vector<std::uint8_t> identity(domain.begin(), domain.end());
+    identity.insert(identity.end(), digest.begin(), digest.end());
+    if (fallback) identity.insert(identity.end(), fallback->bytes.begin(), fallback->bytes.end());
+    const auto idDigest = semantic::internal::sha256(identity);
+    foundation::ObjectId id{};
+    std::copy_n(idDigest.begin(), id.bytes.size(), id.bytes.begin());
+    if (id.isZero()) id.bytes.back() = 1;
+
+    std::string hash = "sha256:";
+    constexpr char hex[] = "0123456789abcdef";
+    for (const auto byte : digest) {
+        hash += hex[byte >> 4U];
+        hash += hex[byte & 15U];
+    }
+    std::vector<std::uint8_t> metadata{8, 1, 16, 0, 24, 1};
+    if (fallback) {
+        metadata[1] = 2;
+        metadata.insert(metadata.end(), {34, 16});
+        metadata.insert(metadata.end(), fallback->bytes.begin(), fallback->bytes.end());
+    }
+    const semantic::ResourceManifestEntry entry{
+        semantic::ResourceId{id}, semantic::ResourceKind::kFont, 1, hash, bytes.size(),
+        1, fallback ? 2U : 1U, std::move(metadata)};
+    const auto* existing = composition_->resources().find(id);
+    if (existing && *existing != entry) return {Error::kResourceRejected};
+    if (existing) {
+        const auto bound = composition_->provider_->resolve(id);
+        const auto receipt = composition_->resourceReceipt(id);
+        if (receipt && receipt->state == ResourceBindingState::kBytesValidated &&
+            receipt->providerGeneration == bound.generation && validateResourceBytes(entry, bound))
+            return {Error::kNone, id, *family};
+    }
+    if (composition_->notifications_.size() >= 256U ||
+        composition_->resources().lifetimeGeneration == std::numeric_limits<std::uint64_t>::max())
+        return {Error::kBusy};
+    if (!existing) {
+        const auto revision = composition_->resources().manifest.manifest_revision;
+        if (revision == std::numeric_limits<std::uint64_t>::max()) return {Error::kResourceRejected};
+        semantic::UpdateResourceManifestOp update{};
+        update.expected_manifest_revision = revision;
+        update.upserts.push_back(entry);
+        update.expectations.push_back({entry.resource_id, semantic::ResourceExpectationState::kNeverUsed, 0});
+        const semantic::Operation operation{
+            runtime_.allocateOperationId(), runtime_.textDocument(), 1, 1, std::move(update)};
+        if (!runtime_.applyResourceManifestOperation(operation)) return {Error::kResourceRejected};
+        (void)runtime_.recoverHistoryScene();
+    }
+    const auto token = composition_->currentResourceToken(id);
+    if (!token || !composition_->publishResource(*token, std::move(bytes)) || !composition_->ownerPump())
+        return {Error::kResourceRejected};
+    const auto receipt = composition_->resourceReceipt(id);
+    if (!receipt || receipt->token != *token || receipt->state != ResourceBindingState::kBytesValidated)
+        return {Error::kResourceRejected};
+    return {Error::kNone, id, *family};
+}
+
 TextReceipt CanvasRuntimeFacade::submitTextIntent(const TextIntent& request) {
     if (!ownerThread() || request.clientId == 0 || request.requestId == 0)
         return receipt(TextStatus::kRejected, request.requestId);

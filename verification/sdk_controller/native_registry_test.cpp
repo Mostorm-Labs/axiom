@@ -95,7 +95,6 @@ public:
  Json open(runtime::RuntimeComposition& owner,const Json&)override{owner_=&owner;return {{"ok",owner.bindSurface(256,256)}};}
  bool attach(const NativeView&)override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).rebindSurface();}
  bool detach()override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).loseSurface();}
- bool loadFonts()override{return true;}
  bool resize(float,float,float)override{return true;}
  bool lose()override{return true;}
  Json frame(bool)override{return {{"ok",owner_&&owner_->ownerPump()}};}

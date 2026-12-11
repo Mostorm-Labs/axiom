@@ -13,6 +13,7 @@ struct App {
     axiom::Runtime* runtime = nullptr;
     std::function<void()> pending;
     bool closing = false;
+    std::string regularFont, handwritingFont;
 };
 enum {
     Ink = 100,
@@ -61,9 +62,6 @@ enum {
     FontSc = 200,
     FontHandwriting
 };
-constexpr char kScFont[] = "0202fc00000000000000000000000000";
-constexpr char kHandwritingFont[] = "1203fc00000000000000000000000000";
-
 void action(App& a, int id) {
     auto& r = *a.runtime;
     switch (id) {
@@ -223,7 +221,7 @@ void action(App& a, int id) {
         break;
     case FontSc:
     case FontHandwriting:
-        r.textFormat({{"font", id == FontSc ? kScFont : kHandwritingFont}});
+        r.textFormat({{"font", id == FontSc ? a.regularFont : a.handwritingFont}});
         break;
     }
 }
@@ -255,7 +253,7 @@ LRESULT CALLBACK appProc(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     return DefWindowProcW(w, m, a, b);
 }
-void menu(HWND w, axiom::Runtime& r) {
+void menu(HWND w, const App& app) {
     HMENU bar = CreateMenu();
     const auto add = [&](const wchar_t* name,
                          std::initializer_list<std::pair<int, const wchar_t*>> items) {
@@ -313,13 +311,8 @@ void menu(HWND w, axiom::Runtime& r) {
          {Center, L"Center"},
          {Right, L"Right"}});
     auto fonts = CreatePopupMenu();
-    const auto catalog = r.fonts().at("entries");
-    for (const auto& font : catalog) {
-        if (font.at("id") == kScFont)
-            AppendMenuW(fonts, MF_STRING, FontSc, L"Noto Sans CJK SC");
-        else if (font.at("id") == kHandwritingFont)
-            AppendMenuW(fonts, MF_STRING, FontHandwriting, L"NearHub \u624b\u7ed8");
-    }
+    if (!app.regularFont.empty()) AppendMenuW(fonts, MF_STRING, FontSc, L"Noto Sans CJK SC");
+    if (!app.handwritingFont.empty()) AppendMenuW(fonts, MF_STRING, FontHandwriting, L"NearHub \u624b\u7ed8");
     AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(fonts), L"Font");
     SetMenu(w, bar);
 }
@@ -372,7 +365,29 @@ int main(int argc, char**) {
         app.runtime = &runtime;
         std::printf("BUILD %s\n", runtime.buildInfo().dump().c_str());
         CHECK(runtime.state().at("objects") == 0);
-        menu(window, runtime);
+        CHECK(runtime.fonts().at("entries").empty());
+        wchar_t executable[32768]{};
+        CHECK(GetModuleFileNameW(nullptr, executable, 32768));
+        const auto appDir = std::filesystem::path(executable).parent_path();
+        const auto readFile = [&](const wchar_t* name) {
+            std::ifstream stream(appDir / name, std::ios::binary);
+            return std::vector<uint8_t>{std::istreambuf_iterator<char>(stream), {}};
+        };
+        const auto noto = readFile(L"share/axiom/axiom-font.otf");
+        if (!noto.empty()) {
+            app.regularFont = runtime.importFont(noto).at("fontId").get<std::string>();
+            auto defaults = runtime.readTextCreationDefaults();
+            defaults["font"] = app.regularFont;
+            runtime.setTextCreationDefaults(std::move(defaults));
+            const auto latin = readFile(L"share/axiom/fonts/Excalifont/Excalifont-Regular.ttf");
+            if (!latin.empty()) {
+                const auto cjk = readFile(L"share/axiom/fonts/Xiaolai/Xiaolai-Regular.ttf");
+                const auto fallback = cjk.empty() ? app.regularFont
+                    : runtime.importFont(cjk).at("fontId").get<std::string>();
+                app.handwritingFont = runtime.importFont(latin, fallback).at("fontId").get<std::string>();
+            }
+        }
+        menu(window, app);
         if (argc == 1) {
             MSG msg{};
             while (IsWindow(window)) {
@@ -512,10 +527,10 @@ int main(int argc, char**) {
             CHECK(GetMenuItemID(fontMenu, 1) == FontHandwriting);
             runtime.textIntent(12);
             action(app, FontHandwriting);
-            CHECK(runtime.textSnapshot().at("format").at("font") == kHandwritingFont);
+            CHECK(runtime.textSnapshot().at("format").at("font") == app.handwritingFont);
             CHECK(runtime.textSnapshot().at("geometry").at("diagnostics").empty());
             action(app, FontSc);
-            CHECK(runtime.textSnapshot().at("format").at("font") == kScFont);
+            CHECK(runtime.textSnapshot().at("format").at("font") == app.regularFont);
             runtime.textFormat({{"bold", true}, {"italic", true}, {"fontSize", 24.0}});
             CHECK(runtime.textSnapshot().at("format").at("bold") == true);
             runtime.textIntent(2);
@@ -596,16 +611,9 @@ int main(int argc, char**) {
             CHECK(runtime.connector({{"action", "read"}, {"objectId", connector.at("objectId")}})
                       .at("value")
                       .at("routing") == 2);
-            wchar_t executable[32768]{};
-            CHECK(GetModuleFileNameW(nullptr, executable, 32768));
-            const auto appDir = std::filesystem::path(executable).parent_path();
-            const auto imageBytes = [&](const wchar_t* name) {
-                std::ifstream stream(appDir / name, std::ios::binary);
-                return std::vector<uint8_t>{std::istreambuf_iterator<char>(stream), {}};
-            };
-            const auto png = imageBytes(L"sample.png");
-            const auto jpg = imageBytes(L"sample.jpg");
-            const auto webp = imageBytes(L"sample.webp");
+            const auto png = readFile(L"sample.png");
+            const auto jpg = readFile(L"sample.jpg");
+            const auto webp = readFile(L"sample.webp");
             auto imported = runtime.importImage(png, "image/png");
             CHECK(runtime.readImage().at("content").at("intrinsicWidth") == 4);
             runtime.replaceImage(jpg, "image/jpeg");

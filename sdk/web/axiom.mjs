@@ -1,6 +1,6 @@
 import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-owner.mjs';
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
-import {copyDiagnosticsOptions} from '../api/internal/values.mjs';
+import {copyDiagnosticsOptions, fontImportArgs} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
@@ -19,7 +19,7 @@ const enumValue = (values, name) => {
 let serial = 0;
 const newId=()=>{if(!globalThis.crypto?.randomUUID)throw new AxiomError('SECURE_CONTEXT_REQUIRED','Provide an Id128 or use HTTPS/localhost');return crypto.randomUUID().replaceAll('-','');};
 /** Create an isolated Runtime. Commands resolve after apply, not persistence. */
-export async function createRuntime({mount, documentId, restore, initialResources, builtinFonts = true, permission = 'unconfigured',
+export async function createRuntime({mount, documentId, restore, initialResources, permission = 'unconfigured',
   assetBaseURL = new URL('.', import.meta.url), diagnostics, onOperation, onError, onFrame, onChange} = {}) {
   if(typeof HTMLElement==='undefined')throw new AxiomError('UNSUPPORTED_ENVIRONMENT','A browser DOM and WebGL2 are required');
   diagnostics = copyDiagnosticsOptions(diagnostics);
@@ -246,7 +246,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     if(!(initial.width>0&&initial.height>0))throw new AxiomError('INVALID_SIZE');
     canonical.width=preview.width=Math.round(initial.width*dpr);canonical.height=preview.height=Math.round(initial.height*dpr);
     sizeDisplay(canonical,initial.width,initial.height);sizeDisplay(preview,initial.width,initial.height);
-    call('open',{documentId,builtinFonts,diagnostics,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
+    call('open',{documentId,diagnostics,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
     boundWidth=initial.width;boundHeight=initial.height;boundDpr=dpr;
     call('multi',{action:'permission',mode:enumValue({unconfigured:0,localSingleUser:1,contextUnavailable:2},permission)});
     resize();
@@ -429,6 +429,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
         setCellStyle:options=>tableCommand('cellStyle',options),setGridStyle:options=>tableCommand('gridStyle',options),
         setFill:options=>tableCommand('fill',options),clearContent:options=>tableCommand('clearContent',options)},
       text:{
+        importFont:async(bytes, options)=>{
+          const args = fontImportArgs(bytes, options);
+          const owned = new Uint8Array(bytes);
+          return enqueue(()=>call('text', args, owned).value, false);
+        },
         readCreationDefaults:()=>call('text',{action:'readCreationDefaults'}).value,
         setCreationDefaults:defaults=>enqueue(()=>call('text',{action:'setCreationDefaults',defaults})),
         read:()=>{if(closed)throw new AxiomError('CLOSED');return text.snapshot();},fonts:()=>{if(closed)throw new AxiomError('CLOSED');return text.fontCatalog();},fontStatus:id=>{if(closed)throw new AxiomError('CLOSED');return text.fontStatus(id);},

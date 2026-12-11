@@ -18,7 +18,7 @@ try{
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(()=>document.getElementById('result').textContent!=='PENDING',null,{timeout:60000});
   const result=JSON.parse(await page.locator('#result').textContent());
-  const sha256={};for(const name of ['axiom.mjs','axiom.wasm','axiom.data','internal/axiom.mjs'])sha256[name]=createHash('sha256').update(await fs.readFile(path.join(sdk,name))).digest('hex');
+  const sha256={};for(const name of ['axiom.mjs','axiom.wasm','internal/axiom.mjs'])sha256[name]=createHash('sha256').update(await fs.readFile(path.join(sdk,name))).digest('hex');
   const scope=fixture==='navigation_feedback.html'
     ? 'Chrome WebGL2 DPR2, synthetic ctrl-wheel and deliberately delayed completion polls; not physical input-to-photon'
     : 'Chrome WebGL2 DPR2, root SDK mixed scene with repeated image selection, synthetic wheel pan and ctrl-wheel zoom; not physical input-to-photon';

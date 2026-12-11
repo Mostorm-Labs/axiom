@@ -1,9 +1,9 @@
 # Axiom Native SDK
 
-Use `include/axiom/native.h` to call the existing Axiom C ABI. The library,
-headers, and `assets/` must come from the same SDK build. See `manifest.json`
+Use `include/axiom/native.h` to call the existing Axiom C ABI. Use the library
+and headers from the same SDK build. See `manifest.json`
 for the build number, source commit, and file hashes. Third-party notices
-are in `licenses/` and `assets/fonts/`.
+are in `licenses/`.
 
 ## Apple
 
@@ -15,7 +15,6 @@ are in `licenses/` and `assets/fonts/`.
 
 Add the SDK's `include/` directory to Header Search Paths. For Swift, add
 `#include <axiom/native.h>` to the app target's Objective-C bridging header.
-Copy `assets/` as a folder resource, preserving its `fonts/` subdirectory.
 
 ## Android
 
@@ -25,17 +24,17 @@ search path. Package the library once per ABI in your app. The SDK targets
 Android API 26 or later. A Kotlin or Java app integrates the C ABI through
 its own JNI layer and passes the host's native windows when attaching a view.
 
-Copy `assets/` into the app's resources and extract it to an app-owned
-filesystem directory before initializing the SDK.
-
 ## Initialize
 
-Call `axiom_native_initialize` on the UI owner thread with the absolute
-asset-directory path and its UTF-8 byte length. The public header documents
-surface handles, Session lifetime, and buffer ownership.
+Call `axiom_native_initialize(NULL, 0)` on the UI owner thread, then create
+the session and attach the platform view. The header documents handle
+lifetime and buffer ownership. Windows also ships the runtime's ICU data.
 
-The SDK assets contain Excalifont and the font catalog. For offline Chinese
-text, extract the matching release's `axiom-font-assets.zip` into the app's
-asset directory, preserving `axiom-font.otf` and `fonts/`. A host can also
-read the document's resource tokens and supply matching external font bytes
-through the existing resource publication command after initialization.
+The host supplies font files after the view attaches. Read a single-face
+TTF or OTF into memory and pass the bytes with
+`{"command":"text","action":"importFont"}` to `axiom_native_call`.
+The response `value` contains `fontId` and `family`. Use that ID with the
+existing `text/setCreationDefaults` or formatting command. For a fallback,
+import the secondary face first and supply its ID as `fallback` in the
+primary import JSON. Applications can use their own font files or choose the
+separately distributed Demo assets. See the Axiom native host contract for details.

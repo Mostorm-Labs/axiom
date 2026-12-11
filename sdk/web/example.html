@@ -1114,7 +1114,7 @@
 <script type="module">
 import {createAnchorLayer} from './axiom.mjs';
 import {createDemoBoardHost} from './demo-boards.mjs';
-import {installDemoDiagnostics, loadDemoFonts, openDemoRuntime} from './demo-diagnostics.mjs';
+import {installDemoDiagnostics, openDemoRuntime} from './demo-diagnostics.mjs';
 import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
   DEMO_DEBUG_TABS, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_GEOMETRY_TOOLS,
@@ -2348,51 +2348,16 @@ try {
   const textGroup = group(context, 'text-parameters');
   const textDetails=group(details,'text-details');
   const demoFonts = resolveDemoFontChoices(sdk.text.fonts().entries);
-  const fontPickers = [];
-  const fontRequests = new Map();
-  function prepareTextFonts(handwriting = false) {
-    if (!fontRequests.has(handwriting)) {
-      fontRequests.set(handwriting, loadDemoFonts(sdk, {handwriting, signal: boardSignal}).then(() => {
-        const fonts = resolveDemoFontChoices(sdk.text.fonts().entries);
-        demoFonts.splice(0, demoFonts.length, ...fonts);
-        for (const picker of fontPickers) {
-          for (const {id, label} of fonts) {
-            const option = [...picker.options].find(value => value.value === id);
-            if (option) option.textContent = label;
-            else picker.add(new Option(label, id));
-          }
-        }
-      }).catch(error => {
-        if (!boardSignal.aborted) fail(error);
-      }));
-    }
-    return fontRequests.get(handwriting);
-  }
-  async function selectTextTool() {
-    const preset = drawingPreset;
-    const previous = resolveDemoDrawingPreset(preset, sdk.text.fonts().entries).text.font;
-    const selected = await sdk.selectTool('text');
-    void prepareTextFonts(preset !== 'standard').then(async () => {
-      if (boardSignal.aborted || drawingPreset !== preset || sdk.readState().tool !== 4 ||
-          sdk.text.read().phase !== 0) return;
-      const defaults = sdk.text.readCreationDefaults();
-      const font = resolveDemoDrawingPreset(preset, sdk.text.fonts().entries).text.font;
-      if (defaults.font === previous && font !== previous)
-        await sdk.text.setCreationDefaults({...defaults, font});
-    }).catch(fail);
-    return selected;
-  }
+  const selectTextTool = () => sdk.selectTool('text');
   const fontChoices = [['', '选择字体…'], ...demoFonts.map(({id, label}) => [id, label])];
   function bindFontPicker(group, id, applyFont) {
     const picker = select(group, '字体', id, fontChoices);
-    fontPickers.push(picker);
     picker.options[0].disabled = true;
     picker.onchange = () => {
       const font = picker.value;
       if (!font) return;
       const editor = sdk.text.read();
       void run(async () => {
-        await prepareTextFonts();
         await applyFont(font);
         const current = sdk.text.read();
         if (editor.phase !== 0 && current.phase !== 0 &&
@@ -4314,7 +4279,6 @@ try {
   let propertyTarget;
   syncContext = state => {
     const selected = sdk.readSelection(), text = sdk.text.read(), image = sdk.readSelectedImage(), cropping = sdk.readCrop();
-    if (text.phase !== 0) void prepareTextFonts(drawingPreset !== 'standard');
     const capability = action => selected.actions[actionIndex[action]]?.available === true;
     const objectContext = !state.creationMode && state.tool === 1 && selected.count > 0;
     const locked = objectContext && (capability('unlock') || selected.actions[actionIndex.transform]?.reason === 10);

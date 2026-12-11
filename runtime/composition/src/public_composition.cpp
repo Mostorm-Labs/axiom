@@ -1,5 +1,6 @@
 #include "canvas/runtime/runtime_composition.hpp"
 
+#include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
 #include <thread>
@@ -66,6 +67,14 @@ class RuntimeComposition::Impl final {
 };
 RuntimeCompositionCore& RuntimePlatformAccess::core(RuntimeComposition& owner) noexcept {
   return owner.impl_->core;
+}
+FontImportResult RuntimePlatformAccess::importFont(
+    RuntimeComposition& owner, std::vector<std::uint8_t> bytes,
+    std::optional<foundation::ObjectId> fallback) {
+  if (std::this_thread::get_id() != owner.impl_->ownerThread ||
+      owner.impl_->core.state() != RuntimeCompositionState::kReady) return {FontImportError::kBusy};
+  return static_cast<CanvasRuntimeFacade&>(owner.impl_->core.controlFacade())
+      .importFont(std::move(bytes), fallback);
 }
 bool RuntimePlatformAccess::configureMultiInk(RuntimeComposition& owner) noexcept {
   return owner.impl_->core.configureMultiContactPolicy(interaction::MultiContactPolicy::kMultiInk);

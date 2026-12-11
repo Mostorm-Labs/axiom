@@ -42,8 +42,8 @@ typedef struct axiom_native_navigation_sample {
  uint32_t size,abi_version,kind;
  float delta_x,delta_y,anchor_x,anchor_y,scale_delta;
 } axiom_native_navigation_sample;
-/* asset_root UTF-8 absolute path, immutable resources/licenses from the same
-   release. One library initializes once on the platform UI thread. */
+/* Optional UTF-8 absolute host asset path. Pass NULL, 0 when unused.
+   One library initializes once on the platform UI thread. */
 AXIOM_NATIVE_API int axiom_native_initialize(const char* asset_root,size_t length);
 AXIOM_NATIVE_API int axiom_native_create(const char* json,size_t length,const uint8_t* snapshot,size_t size,char session[33]);
 AXIOM_NATIVE_API int axiom_native_attach(const char* session,const axiom_native_view*,uint64_t* generation);

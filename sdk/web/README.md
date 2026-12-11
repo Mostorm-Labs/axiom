@@ -68,25 +68,42 @@ extracted npm package in Chrome as well as the ZIP. The package is named
 `@mostorm/axiom`; `publishConfig` binds it to the private Nearhub registry and the
 `latest` distribution tag. `private: false` enables publication; access control
 is enforced by the private registry.
-The three main artifacts are `axiom.mjs`, `axiom.wasm` and `axiom.data`.
-The Emscripten loader lives in `internal/axiom.mjs`; applications import only
-the public root `axiom.mjs`. Keep the `internal/` directory, both input modules,
-declarations and the `licenses/` directory alongside them. For bundlers that relocate the
-data/WASM, pass `assetBaseURL` pointing to the deployed engine assets.
+The public entry is `axiom.mjs` and the engine is `axiom.wasm`. Keep the
+`internal/` directory, input modules, declarations and licenses alongside them.
+Pass `assetBaseURL` when the host deploys the engine at a different URL.
 
-`axiom.data` supplies Excalifont for startup. The release's
-`axiom-font-assets.zip` supplies the complete Noto Sans CJK SC and Xiaolai files.
-For the Demo included with the SDK, extract the archive under `font-assets/`
-next to `example.html`. The standalone Web Demo archive already has this
-directory. The Demo requests Noto when a text tool or editor needs it and can
-load Xiaolai for a handwriting preset.
+### Host-supplied fonts
 
-An SDK consumer can host those files with its other application assets and use
-`resources.list()` to find the document's font entries and binding tokens.
-Call `resources.publish(token, bytes)` with the matching font bytes before
-laying out text that needs that face. The Runtime validates the resource hash
-and refreshes affected text. Restored documents refer to their original font
-resources.
+A new canvas starts with an empty font catalog. Before exposing text editing,
+read the desired font from the application's files, bundle or network layer,
+then pass the bytes to the Runtime.
+
+```js
+const {fontId} = await runtime.text.importFont(new Uint8Array(await file.arrayBuffer()));
+await runtime.text.setCreationDefaults({...runtime.text.readCreationDefaults(), font: fontId});
+// For an active text editor, use await runtime.text.format({font: fontId}).
+```
+
+Import supports a single-face TTF or OTF with an upright weight-400 face,
+up to 32 MiB. The result contains a 32-digit lowercase `fontId` and the font
+`family` read from the file. Import a fallback first, then optionally pass its
+ID as `{fallback: fallback.fontId}` on the primary import. One fallback level
+is supported. The same bytes and fallback ID produce the same font ID on
+each target. The SDK copies the bytes at admission. Use `text.fonts()` for
+the current document's existing font readback.
+
+First import publishes a resource-manifest operation through the normal
+document channel, outside object Undo. Success means the face was accepted
+and its bytes are bound in this Runtime. The host owns byte persistence and
+network access. After opening a document created this way, supply the same
+bytes and fallback configuration to rebind the saved IDs locally. Axis can
+also bind a registered resource using its current `resources.publish` token.
+Invalid font files reject before registration. A busy owner or rejected
+resource publication can be retried with the same input.
+
+For `example.html`, extract the optional `axiom-font-assets.zip` archive to
+`font-assets/` next to the page. The standalone Web Demo ZIP already includes
+this directory. The Demo loads its fonts as an application at board open.
 
 In landscape the primary tools and their menus sit at the top. **插入** offers
 image import, and **更多工具** contains table, section, video and comment
@@ -346,7 +363,7 @@ or `穿透视频` in the same menu to send gestures through to the canvas. The
 | Tools and style | `selectTool`, `selectShape`, `setSelectionMode`, `brushPresets`, `selectBrush`, `setInk`, `setEraser`, `setAppearance` |
 | Document background | `readBackground`, `setBackground` |
 | View and selection | `readState`, `readBoardOverview`, `readSelection`, `panBy`, `zoomAt`, `fitContent`, `fitSelection`, `fitObject`, `resizeSelection`, `transformSelection`, `deleteSelection`, `lockSelection`, `unlockSelection`, `orderSelection`, `setSelectionVisible` |
-| Text and IME | `text.read`, `text.create`, `text.edit`, `text.editAtPoint`, `text.replace`, `text.select`, `text.selectAll`, caret/delete/paragraph/width methods, `text.format`, `text.fonts`, `text.fontStatus`, `text.completeComposition`, `text.finish`, `text.escape`, `text.resync`, `text.retry` |
+| Text and IME | `text.read`, `text.create`, `text.edit`, `text.editAtPoint`, `text.replace`, `text.select`, `text.selectAll`, caret/delete/paragraph/width methods, `text.format`, `text.importFont`, `text.fonts`, `text.fontStatus`, `text.completeComposition`, `text.finish`, `text.escape`, `text.resync`, `text.retry` |
 | Image and crop | `importImage`, `replaceImage`, `resizeImage`, `readSelectedImage`, `beginCrop`, `readCrop`, `updateCrop`, `commitCrop`, `cancelCrop` |
 | Containers | `createSection`, `wrapInSection`, `releaseSection`, `reparent`, `readSection`, `resizeSection`, `renameSection`, `setSectionTitleEditor`, `selectSection`, `selectSectionChildren`, `group`, `ungroup`, `enterGroup`, `leaveGroup` |
 | Connectors and Sticky | `createConnector`, `setConnectorRouting`, `readConnector`, `createSticky`, `readSelectedSticky` |
@@ -625,7 +642,7 @@ The demo font picker offers Noto Sans CJK SC and NearHub 手绘. New handwriting
 presets prefer the Excalifont variant with Xiaolai when it is ready and use the
 variant with Noto otherwise. Each variant records its fallback through a
 distinct font resource ID. Excalifont text can be laid out while that resource is
-pending when Excalifont covers the text. The bundled fonts ship with their licenses.
+pending when Excalifont covers the text. The external Demo font archive includes its licenses.
 
 The Demo has tools, appearance properties, text/object properties, then board tools. Create/edit/select text to choose the font; the selector is not an implicit mutation of unrelated objects or global settings. Assets keep original upstream names and copyright; UI display labels can be separate. Renaming/modifying a font does not remove its OFL obligations or transfer upstream design ownership. SDK0.1.0 remains an unpublished candidate; Windows DLL ABI requires separate Windows evidence.
 

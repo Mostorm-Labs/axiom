@@ -578,13 +578,13 @@ class Session::Impl {
               {"width", m ? m->logicalWidth : 0},
               {"height", m ? m->logicalHeight : 0}}}};
     }
-    J dispatch(const std::string& command, const J& j, const std::vector<std::uint8_t>& bytes) {
+    J dispatch(const std::string& command, const J& j, std::vector<std::uint8_t> bytes) {
         using K = runtime::CanvasControlPayloadKind;
         if (command == "version") {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -641,10 +641,8 @@ class Session::Impl {
             auto bound = adapter->open(*owner, j);
             if (!bound.value("ok", false))
                 return bound;
-            if (!j.contains("restore") && j.value("builtinFonts", true) && !adapter->loadFonts())
-                return error("FONT_LOAD_FAILED");
             if (j.contains("initialResources")) {
-                if (j.contains("restore") || j.value("builtinFonts", true))
+                if (j.contains("restore"))
                     return error("RESOURCE_STARTUP_CONFLICT");
                 const auto& spec = j.at("initialResources");
                 semantic::ResourceManifest manifest;
@@ -784,7 +782,8 @@ class Session::Impl {
             !(command=="cpuPending" && j.value("action",std::string{})=="closePreflight") &&
             !(command=="cpuWorkerGrant" && (j.value("action",std::string{})=="observe" ||
                 j.value("action",std::string{})=="basis" || j.value("action",std::string{})=="release")) &&
-            !(command=="text" && j.value("action",std::string{})!="intent"))
+            !(command=="text" && j.value("action",std::string{})!="intent" &&
+                j.value("action",std::string{})!="importFont"))
             return error("DOCUMENT_CLOSING");
         if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending){
             const bool readCommand=command=="state"||command=="frame"||command=="selection"||command=="presets"||command=="hover"||command=="cpuPending"||command=="cpuWorkerGrant"||(command=="table"&&j.value("action",std::string{})=="create")||(command=="sticky"&&j.value("action",std::string{})=="create")||(command=="image"&&j.value("action",std::string{})=="import")||command=="pendingReceipt"||command=="resize"||command=="lose";
@@ -832,6 +831,22 @@ class Session::Impl {
             return {{"ok", true}, {"value", state()}};
         if (command == "text") {
             const auto action = j.at("action").get<std::string>();
+            if (action == "importFont") {
+                std::optional<foundation::ObjectId> fallback;
+                if (j.contains("fallback")) fallback = rawId(j.at("fallback"));
+                const auto result = runtime::RuntimePlatformAccess::importFont(*owner, std::move(bytes), fallback);
+                using E = runtime::FontImportError;
+                switch (result.error) {
+                    case E::kInvalidArgument: return error("INVALID_ARGUMENT");
+                    case E::kBusy: return error("BUSY");
+                    case E::kDecodeFailed: return error("FONT_DECODE_FAILED");
+                    case E::kInvalidFallback: return error("INVALID_FONT_FALLBACK");
+                    case E::kResourceRejected: return error("RESOURCE_REJECTED");
+                    case E::kNone:
+                        return {{"ok", true}, {"value", {{"fontId", hexId(result.fontId)},
+                                                         {"family", result.family}}}};
+                }
+            }
             if (action == "readCreationDefaults") {
                 const auto defaults = facade().readTextCreationDefaults();
                 return {{"ok", true}, {"value", {{"font", defaults.font ? J(hexId(*defaults.font)) : J(nullptr)},
@@ -1949,7 +1964,7 @@ class Session::Impl {
                     auto input = byteArray(p.at("bytes"));
                     const auto lane=command=="replayBatch"?"replay":"remote";
                     J request = {{"command", lane}, {"packetId", p.at("operationId")}};
-                    results.push_back(dispatch(lane, request, input));
+                    results.push_back(dispatch(lane, request, std::move(input)));
                 } catch (...) {
                     results.push_back(error("INVALID_PACKET"));
                 }
@@ -2026,7 +2041,7 @@ std::string Session::call(std::string_view input, std::span<const std::uint8_t> 
         validateTransportEnums(j);
         std::vector<std::uint8_t> bytes(data.begin(), data.end());
         impl_->outputBytes.clear();
-        return impl_->dispatch(j.at("command"), j, bytes).dump();
+        return impl_->dispatch(j.at("command"), j, std::move(bytes)).dump();
     } catch (const std::exception& e) {
         return Json{{"ok", false}, {"code", "INVALID_REQUEST"}, {"message", e.what()}}.dump();
     } catch (...) {

@@ -1,0 +1,80 @@
+<!doctype html><meta charset="utf-8"><title>External font SDK consumer</title>
+<style>.mount{width:400px;height:300px}</style>
+<div id="board" class="mount"></div><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime, AxiomError} from './axiom.mjs';
+
+const results = [];
+const operations = [];
+const documentId = '145673289abcde00145673289abcde00';
+const open = options => createRuntime({
+  mount: document.querySelector('#board'), documentId, permission: 'localSingleUser',
+  onOperation: bytes => operations.push(bytes), ...options,
+});
+const check = (condition, message) => {
+  if (!condition) throw Error(message);
+  results.push(message);
+};
+const read = async file => {
+  const response = await fetch('font-assets/' + file);
+  if (!response.ok) throw Error('missing host fixture ' + file);
+  return new Uint8Array(await response.arrayBuffer());
+};
+try {
+  const board = await open();
+  check(board.text.fonts().entries.length === 0 && board.resources.list().entries.length === 0,
+    'A default startup contains no font resources');
+  check(!performance.getEntriesByType('resource').some(({name}) => /axiom\.data|\/font-assets\//.test(name)),
+    'The SDK requests no fonts at startup');
+  const invalid = new Uint8Array([0, 1, 0, 0, 9]);
+  let rejection;
+  try { await board.text.importFont(invalid); } catch (error) { rejection = error; }
+  check(rejection instanceof AxiomError && rejection.code === 'FONT_DECODE_FAILED' &&
+    board.resources.list().entries.length === 0 && operations.length === 0,
+    'Invalid font bytes leave the board unchanged');
+
+  const notoBytes = await read('axiom-font.otf');
+  const handwritingBytes = await read('fonts/Excalifont/Excalifont-Regular.ttf');
+  const noto = await board.text.importFont(notoBytes);
+  check(noto.family === 'Noto Sans CJK SC' && /^[0-9a-f]{32}$/.test(noto.fontId),
+    'OTF import returns a family name and full font ID');
+  const hand = await board.text.importFont(handwritingBytes, {fallback: noto.fontId});
+  check(hand.family === 'Excalifont' && board.text.fontStatus(hand.fontId)?.fallback === noto.fontId,
+    'TTF import binds the host-selected fallback');
+  check(operations.length === 2 && !board.readState().canUndo &&
+    board.text.readCreationDefaults().font === null,
+    'Registration publishes resources without editing text defaults or History');
+  const retry = await board.text.importFont(handwritingBytes, {fallback: noto.fontId});
+  check(retry.fontId === hand.fontId && operations.length === 2, 'Repeated import keeps the ID and manifest revision');
+  await board.text.setCreationDefaults({font: hand.fontId, color: [0, 0, 0, 1]});
+  await board.text.create(40, 40, 300);
+  await board.text.replace('Axiom 123 中文');
+  const editing = board.text.read();
+  check(editing.format.font === hand.fontId && editing.geometry.available &&
+    editing.geometry.diagnostics.length === 0, 'Imported primary and fallback shape real text');
+  await board.text.finish();
+  const before = await board.exportImage({format: 'png'});
+  const checkpoint = {generation: board.readState().generation, documentRevision: '1', recoveryFrontier: [8,1,16,1,24,1]};
+  const saved = await board.captureSnapshot(checkpoint);
+  await board.close();
+
+  operations.length = 0;
+  const restored = await open({restore: {bytes: saved.bytes, metadata: {
+    ...checkpoint, checkpointDigest: saved.checkpointDigest, resourceBinding: '2',
+  }}});
+  check(restored.text.fontStatus(hand.fontId)?.status === 0, 'Snapshot retains the font reference without its bytes');
+  const original = await restored.text.importFont(notoBytes);
+  const rebound = await restored.text.importFont(handwritingBytes, {fallback: original.fontId});
+  const after = await restored.exportImage({format: 'png'});
+  check(original.fontId === noto.fontId && rebound.fontId === hand.fontId &&
+    operations.length === 0 && !restored.readState().canUndo,
+    'Reimport after restore binds the saved IDs without new operations');
+  check(before.bytes.length > 100 && before.bytes.length === after.bytes.length &&
+    before.bytes.every((value, index) => value === after.bytes[index]),
+    'Rebound text renders the same exported PNG');
+  await restored.close();
+  document.querySelector('#result').textContent = JSON.stringify({status: 'PASS', results});
+} catch (error) {
+  document.querySelector('#result').textContent = JSON.stringify({status: 'FAIL', results, error: error.stack});
+}
+</script>

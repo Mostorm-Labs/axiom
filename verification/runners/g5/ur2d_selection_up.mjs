@@ -193,7 +193,7 @@ async function main(){
   for(const repetition of repetitions){
    for(const variant of variants){
     request.sdk=variant.sdk;
-    const sdkFiles={};for(const name of ['axiom.mjs','internal/axiom.mjs','axiom.wasm','axiom.data'])sdkFiles[name]=createHash('sha256').update(await fs.readFile(path.join(variant.sdk,name))).digest('hex');
+    const sdkFiles={};for(const name of ['axiom.mjs','internal/axiom.mjs','axiom.wasm'])sdkFiles[name]=createHash('sha256').update(await fs.readFile(path.join(variant.sdk,name))).digest('hex');
     await fs.appendFile(path.join(out,'variants.jsonl'),JSON.stringify({name:variant.name,repetition,sdk:variant.sdk})+'\n');
     // Fresh page prevents imported module identity from crossing old/candidate.
     if(page)await page.close();await openPage(path.join(out,variant.name+'-'+repetition));

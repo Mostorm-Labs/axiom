@@ -4,12 +4,13 @@ import os from 'node:os';
 import http from 'node:http';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
+import {stageWebConsumer} from './web_consumer_files.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-rounded-font-')),files=path.join(root,'consumer');
 const result={checks:{},errors:[],exceptions:[],files:{},input:'Chrome CDP mouse + public root SDK in an external consumer directory'};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));let server,browser,socket,send,failure;
 try {
- await fs.mkdir(files);
- for(const name of ['axiom.mjs','axiom.d.mts','package.json','internal','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs','example.html']){await fs.cp(path.resolve(process.argv[2],name),path.join(files,name),{recursive:true});if(name!=='internal')result.files[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');}
+ await stageWebConsumer(process.argv[2],files);
+ for(const name of ['axiom.mjs','axiom.d.mts','package.json','axiom.wasm','pointer_input.mjs','text_input.mjs','example.html'])result.files[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
  result.files['internal/axiom.mjs']=createHash('sha256').update(await fs.readFile(path.join(files,'internal/axiom.mjs'))).digest('hex');
  await fs.copyFile(new URL('./rounded-font.html',import.meta.url),path.join(files,'index.html'));await fs.copyFile(new URL('./rounded-font-matrix.html',import.meta.url),path.join(files,'matrix.html'));
  if(process.argv[5]){for(const name of ['fixture.bin','native-render.png'])await fs.copyFile(path.resolve(process.argv[5],name),path.join(files,name));await fs.copyFile(path.join(files,'fixture.bin'),path.join(files,'rounded-fixture.bin'));}

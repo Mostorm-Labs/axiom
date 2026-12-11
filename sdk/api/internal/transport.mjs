@@ -1,5 +1,5 @@
 import {AxiomError} from '../axiom.mjs';
-import {copyValue} from './values.mjs';
+import {copyValue, fontImportArgs} from './values.mjs';
 
 // Private native transport adapter. No raw transport is returned by the factory.
 export function createTransportController(port) {
@@ -112,6 +112,7 @@ export function createTransportController(port) {
       readBytes:async token=>(await request('resource',{action:'bytes',token:own(token)})).bytes,
       publish:async(token,bytes)=>enqueue('resource',{action:'publish',token:own(token)},bytes)},
     text:{
+      importFont:async(bytes,options)=>(await enqueue('text',fontImportArgs(bytes,options),bytes)).value,
       readCreationDefaults:()=>read('text',{action:'readCreationDefaults'}),
       setCreationDefaults:defaults=>enqueue('text',{action:'setCreationDefaults',defaults}),
       read:()=>read('text',{action:'snapshot'}),fonts:()=>read('text',{action:'fonts'}),fontStatus:id=>read('text',{action:'fontStatus',id}),

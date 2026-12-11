@@ -24,7 +24,7 @@ const observation={schema_version:'g5-preparation-v1',classification:'BLOCKED_EV
   physical:false,official_gate_pass_claimed:false,renderer_requested:renderer,checks:{},sdk_files:{},exceptions:[]};
 try {
   await fs.mkdir(files);
-  for(const name of ['axiom.mjs','axiom.d.mts','package.json','axiom.wasm','axiom.data','internal/axiom.mjs','pointer_input.mjs','text_input.mjs']) {
+  for(const name of ['axiom.mjs','axiom.d.mts','package.json','axiom.wasm','internal/axiom.mjs','pointer_input.mjs','text_input.mjs']) {
     const dest=path.join(files,name);await fs.mkdir(path.dirname(dest),{recursive:true});
     await fs.copyFile(path.join(path.resolve(sdkArg),name),dest);observation.sdk_files[name]=hash(await fs.readFile(dest));
   }

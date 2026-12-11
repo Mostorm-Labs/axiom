@@ -8,8 +8,7 @@
 #include "include/ports/SkFontMgr_data.h"
 #include <algorithm>
 namespace canvas::text::internal {
-inline sk_sp<SkTypeface> exactFace(const FontObservation& f) {
-    auto data = SkData::MakeWithCopy(f.bytes->data(),f.bytes->size());
+inline sk_sp<SkTypeface> exactFace(sk_sp<SkData> data, const FontObservation& f) {
     auto manager = SkFontMgr_New_Custom_Data({&data,1});
     auto face = manager ? manager->makeFromData(data,f.collectionIndex) : nullptr;
     if (!face) return nullptr;
@@ -36,6 +35,10 @@ inline sk_sp<SkTypeface> exactFace(const FontObservation& f) {
         face->fontStyle().slant() != (f.italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant) ||
         face->isSyntheticBold() || face->isSyntheticOblique()) return nullptr;
     return face;
+}
+
+inline sk_sp<SkTypeface> exactFace(const FontObservation& f) {
+    return exactFace(SkData::MakeWithCopy(f.bytes->data(), f.bytes->size()), f);
 }
 
 }

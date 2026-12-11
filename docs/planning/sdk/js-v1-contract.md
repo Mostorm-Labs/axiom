@@ -35,8 +35,8 @@ and sample `_sdk_*` exports are not dependencies of the public module.
   Remote operations go through the canonical remote owner and do not echo as local
   changes. Operation bytes delivered to JS are owned copies.
 - Resource delivery retains the full binding token and validates bytes through the
-  existing owner. Builtin font loading is startup-only. An external manifest is an
-  explicit alternative; neither path may silently replace a live manifest.
+  existing owner. An external manifest can initialize resources on a fresh
+  document. The external font import increment below registers individual faces.
 - The application owns DOM placement, file/database/network storage, synchronization
   policy and durable-close coordination. SDK close removes input listeners and
   borrowed surface state only after Runtime close succeeds. Forced browser teardown
@@ -46,7 +46,7 @@ Required proof: strict Emscripten build with locked SDKs; a freshly copied
 outside-repository, JS-only browser consumer exercising the real engine, isolated
 instances, input, readback, History, text, document/operation channels and rejection;
 TypeScript positive/negative consumers; packaged assets with the same factory,
-engine, wasm, data and collector modules. Physical IME/touch results and stable
+engine, WASM and collector modules. Physical IME/touch results and stable
 release acceptance remain separate evidence. Do not claim stability from merely
 enumerating declarations or a successful synthetic test name.
 
@@ -135,3 +135,17 @@ text snapshot and token lifetime. It reports the active editor projection, or
 the selected Shape label when the editor is closed. The Shell projects the
 existing world selection bounds with the submitted viewport transform. Style
 and text commands keep their existing selection stamps, scopes and receipts.
+
+
+### External font import
+
+The standard SDK startup leaves the font catalog empty. The host owns the
+files, download and persistence. Web and RN use `text.importFont` and the
+Windows and native C transports accept the same `text/importFont` command.
+The shared Runtime verifies the face before committing a ResourceManifest
+operation, derives its ID from the bytes and optional fallback ID, and binds
+bytes through the existing provider. Existing format and creation-default
+commands use that ID. Reimport at restore reuses the manifest entry; no new
+data schema, rendering owner or native export symbol is required.
+See `sdk/web/README.md` and `sdk/native/host_contract.md` for request bounds,
+result values and ownership.

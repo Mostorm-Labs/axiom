@@ -16,7 +16,6 @@ Pod::Spec.new do |s|
  # No internal Runtime/Skia headers or dependency archives are installed.
  s.ios.vendored_frameworks = 'native/apple/axiom.xcframework'
  s.osx.vendored_frameworks = 'native/macos/axiom.framework'
- s.resources = 'native/AxiomAssets.bundle'
  s.frameworks = 'Metal', 'QuartzCore'
  s.ios.frameworks = 'UIKit'
  s.osx.frameworks = 'AppKit'

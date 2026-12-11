@@ -48,9 +48,6 @@ class WebPlatform final : public sdk::SessionPlatform {
         const bool bound = resize(j.at("width"), j.at("height"), j.at("dpr"));
         return {{"ok", bound}, {"code", "SURFACE_REJECTED"}};
     }
-    bool loadFonts() override {
-        return adapter_ && adapter_->loadHostFonts("/axiom-font.otf", "/fonts");
-    }
     bool resize(float w, float h, float d) override {
         if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(d) || w <= 0 || h <= 0 ||
             d <= 0 || w * d > 16384 || h * d > 16384)

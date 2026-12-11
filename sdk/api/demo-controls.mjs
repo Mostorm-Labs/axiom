@@ -397,23 +397,32 @@ export function demoBoardTitle(value) {
   return value.trim() || DEMO_BOARD_CHROME.title;
 }
 
-const demoNotoFontId = '0202fc00000000000000000000000000';
-const demoXiaolaiFontId = '1103fc00000000000000000000000000';
-const demoHandwritingFontId = '1203fc00000000000000000000000000';
-const demoHandwritingNotoFontId = '1303fc00000000000000000000000000';
+function demoFontRoles(fonts) {
+  const standard = fonts.find(font => font.family === 'Noto Sans CJK SC');
+  const cjk = fonts.find(font => /^(Xiaolai|小赖|小賴)/i.test(font.family));
+  const handwriting = fonts.filter(font => font.family === 'Excalifont');
+  const sketch = (cjk && handwriting.find(font => font.fallback === cjk.id)) ??
+    (standard && handwriting.find(font => font.fallback === standard.id));
+  return {standard, sketch};
+}
 
 export function resolveDemoFontChoices(fonts) {
-  const sc = fonts.find(font => font.id === demoNotoFontId && (!font.family || font.family === 'Noto Sans CJK SC'));
-  const handwriting = fonts.find(font => font.id === demoHandwritingFontId && font.family === 'Excalifont');
-  const handwritingNoto = fonts.find(font => font.id === demoHandwritingNotoFontId && font.family === 'Excalifont');
-  const xiaolaiReady = fonts.some(font => font.id === demoXiaolaiFontId && font.family);
+  const {standard, sketch} = demoFontRoles(fonts);
   const choices = [];
-  if (sc) choices.push({id: sc.id, label: 'Noto Sans CJK SC'});
-  if (handwriting && xiaolaiReady) choices.push({id: handwriting.id, label: 'NearHub 手绘'});
-  if (handwritingNoto) choices.push({
-    id: handwritingNoto.id, label: handwriting && xiaolaiReady ? 'NearHub 手绘 · Noto' : 'NearHub 手绘',
-  });
+  if (standard) choices.push({id: standard.id, label: 'Noto Sans CJK SC'});
+  if (sketch) choices.push({id: sketch.id, label: 'NearHub 手绘'});
   return choices;
+}
+
+export async function importDemoFonts(text, readFont) {
+  const noto = await readFont('axiom-font.otf');
+  if (!noto) return;
+  const regular = await text.importFont(noto);
+  const latin = await readFont('fonts/Excalifont/Excalifont-Regular.ttf');
+  if (!latin) return;
+  const cjk = await readFont('fonts/Xiaolai/Xiaolai-Regular.ttf');
+  const fallback = cjk ? await text.importFont(cjk) : regular;
+  await text.importFont(latin, {fallback: fallback.fontId});
 }
 
 export function demoMinimapRequest(bounds, generation, frame = DEMO_MINIMAP_SIZE) {
@@ -824,15 +833,8 @@ const sketchInk = [47 / 255, 45 / 255, 43 / 255, 1];
 export function resolveDemoDrawingPreset(preset, fonts) {
   if (!['standard', 'warm', 'blackWhite'].includes(preset)) throw new Error('未知的绘图预设');
   const enabled = preset !== 'standard';
-  const noto = fonts.find(entry => /^Noto Sans/.test(entry.family));
-  const xiaolai = fonts.find(entry => /^Xiaolai|小赖|小賴/i.test(entry.family));
-  const handwritingWith = fallback => fallback && fonts.find(entry =>
-    entry.family === 'Excalifont' && entry.fallback === fallback.id);
-  const handwritingNoto = handwritingWith(noto ?? fonts.find(entry => entry.id === demoNotoFontId));
-  const font = enabled
-    ? handwritingWith(xiaolai) ?? handwritingNoto
-    : noto ?? handwritingNoto;
-  if (!font) throw new Error(enabled ? '手绘字体未就绪' : 'Noto 字体未加载');
+  const {standard, sketch} = demoFontRoles(fonts);
+  const font = enabled ? sketch ?? standard : standard ?? sketch;
   const shapeFill = enabled ? preset === 'warm' ? [1, 241 / 255, 214 / 255, 1] : [1, 1, 1, 1] : standardShapeFill;
   const connector = {
     enabled, roughness: enabled ? 1 : 0, fillKind: 'none', strokeEnabled: true,
@@ -841,7 +843,7 @@ export function resolveDemoDrawingPreset(preset, fonts) {
   return {
     shape: {...connector, fillKind: 'solid', fill: shapeFill, stroke: enabled ? sketchInk : shapeOutlineColor(shapeFill)},
     connector,
-    text: {font: font.id, color: enabled ? sketchInk : [0, 0, 0, 1]},
+    text: {font: font?.id ?? null, color: enabled ? sketchInk : [0, 0, 0, 1]},
   };
 }
 
