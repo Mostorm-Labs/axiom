@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
 project(AxiomDllConsumer LANGUAGES C CXX)
-find_package(AxiomSDK 1 CONFIG REQUIRED)
+find_package(AxiomSDK CONFIG REQUIRED)
 set(AXIOM_EXAMPLE_CRT "MT" CACHE STRING "Example CRT: MT deployment or MD boundary qualification")
 if(AXIOM_EXAMPLE_CRT STREQUAL "MT")
   set(_example_crt MultiThreaded)

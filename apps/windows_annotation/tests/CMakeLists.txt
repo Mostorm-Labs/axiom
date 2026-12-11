@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
 project(AxiomAnnotationConsumerTest LANGUAGES CXX)
-find_package(AxiomSDK 1 CONFIG REQUIRED)
+find_package(AxiomSDK CONFIG REQUIRED)
 
 add_executable(axiom_annotation_test sdk_overlay_test.cpp)
 target_compile_features(axiom_annotation_test PRIVATE cxx_std_20)

@@ -5,19 +5,20 @@
 passes the shared Build number. ZIPs use the `axiom-sdk-preview-v1` manifest
 format and ship on a regular GitHub Release.
 
-Each release ships eight ZIPs.
+Each release ships nine ZIPs.
 
 - `axiom-sdk-windows.zip`: the DLL/import stub, public C/POD and caller-side C++
-  headers, CMake consumer config, ICU/fonts/licenses and an external example.
+  headers, CMake consumer config, ICU, licenses and an external example.
 - `axiom-demo-windows.zip`: the actual DLL-linked example and runtime assets.
-- `axiom-sdk-js.zip`: the public ES module/types, private loader, WASM/data,
-  DOM/IME adapters, licenses, server and three-row Web Demo.
+- `axiom-sdk-js.zip`: the public ES module and types, private loader, WASM,
+  DOM/IME adapters, licenses, server and Web Demo.
 - `axiom-demo-web.zip`: the same JS SDK and Demo with `index.html`.
 - `axiom-sdk-ios.zip`: the iOS/iPadOS XCFramework with arm64 device and
   simulator slices.
 - `axiom-sdk-macos.zip`: the macOS arm64 framework.
 - `axiom-sdk-android-arm64-v8a.zip` and `axiom-sdk-android-x86_64.zip`:
   one NDK shared library per ABI.
+- `axiom-font-assets.zip`: optional host-supplied Demo fonts and their licenses.
 
 The standalone native ZIPs reuse the libraries staged for React Native. Each
 includes the native C header, matching assets and licenses, and the
@@ -28,7 +29,7 @@ Windows callers may use /MD; only versioned POD/opaque handles and owned respons
 buffers cross the DLL boundary. Source developer components remain opt-in.
 
 Every ZIP's `manifest.json` binds the exact source revision, SDK version, Build
-number, and file hashes. `release.json` and `SHA256SUMS` cover all eight ZIPs.
+number, and file hashes. `release.json` and `SHA256SUMS` cover all nine ZIPs.
 The release verifier checks the complete set against this run's identity
 before GitHub publication.
 Earlier releases and their historical asset names remain immutable.
@@ -49,7 +50,7 @@ After GitHub publication, `publish-npm` extracts that run's verified Web asset u
 `tools/release/npm_publish.py`, checks exact provenance, hashes, paths, required
 assets, stable version, namespace and registry policy, then publishes the unchanged
 payload as `@mostorm/axiom` to `http://npm.nearhub.cc/` with the `latest` tag. The npm
-whitelist retains provenance, loader, WASM/data, types, Demo and licenses.
+whitelist retains provenance, loader, WASM, types, Demo and licenses.
 In parallel, `publish-rn-npm` uploads the same run's five React Native tarballs
 to the same registry with the `latest` tag.
 

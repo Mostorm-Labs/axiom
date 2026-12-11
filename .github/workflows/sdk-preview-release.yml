@@ -224,7 +224,7 @@ jobs:
           cat > release-notes.txt <<'EOF'
           The GitHub assets include the Web and Windows x64 SDKs and demos, plus standalone SDKs for iOS/iPadOS, macOS arm64, and Android arm64-v8a and x86_64.
 
-          `axiom-font-assets.zip` supplies the full Noto Sans CJK SC and Xiaolai faces for consumers that need them. Use the font setup in the SDK README for your platform.
+          SDKs start with an empty font catalog. Load your application's TTF or OTF files and import their bytes before enabling text editing. See the SDK README for the import API. The optional `axiom-font-assets.zip` contains the Demo fonts.
 
           `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
           EOF
