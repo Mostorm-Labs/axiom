@@ -46,7 +46,7 @@ asynchronous IME or persistence guarantee. No callback or borrowed HWND access
 may continue after successful shutdown.
 
 Assets have an explicit module-relative or configured root, independent of CWD.
-Required ICU data and the provided font catalog remain shipped runtime assets
+Required ICU data remains a shipped runtime asset
 unless embedded through a separately verified loader. Licenses remain included.
 The default release contains DLL, public headers, import stub, assets, CMake
 consumer config and an actual out-of-tree application. Component archives and

@@ -1,4 +1,5 @@
 #include "canvas/text/text_layout.hpp"
+#include "canvas/text/internal/font_import.hpp"
 #include "canvas/text/section_title.hpp"
 #include "canvas/semantic/table_content.hpp"
 #include "canvas/semantic/table_content.hpp"
@@ -29,6 +30,25 @@
 #endif
 
 namespace canvas::text {
+std::optional<std::string> internal::inspectImportFont(std::span<const std::uint8_t> bytes) {
+#ifdef CANVAS_TEXT_HAS_SKIA
+    constexpr std::array<std::uint8_t, 4> trueType{0, 1, 0, 0}, openType{'O', 'T', 'T', 'O'};
+    if (bytes.size() < 12 ||
+        (!std::equal(trueType.begin(), trueType.end(), bytes.begin()) &&
+         !std::equal(openType.begin(), openType.end(), bytes.begin()))) return std::nullopt;
+    FontObservation regular{};
+    regular.weight = 400;
+    const auto face = exactFace(SkData::MakeWithCopy(bytes.data(), bytes.size()), regular);
+    if (!face || face->countGlyphs() < 2) return std::nullopt;
+    SkString name;
+    face->getFamilyName(&name);
+    if (!name.isEmpty()) return std::string{name.c_str(), name.size()};
+#else
+    (void)bytes;
+#endif
+    return std::nullopt;
+}
+
 namespace {
 // Fixed little-endian encoding, independent of native object padding or locale.
 struct Encoding {

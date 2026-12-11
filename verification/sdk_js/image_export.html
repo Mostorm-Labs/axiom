@@ -70,6 +70,10 @@ window.probe={errors,ready:null,get sdk(){return sdk;},info:()=>sdk.readBuildInf
    const saved=await checkpoint(sdk);
    const missing=await createRuntime({mount:document.getElementById('b'),documentId,builtinFonts:false,permission:'localSingleUser',restore:saved,onError:e=>errors.push({code:e.code,message:String(e)})});
    await expectReject(()=>missing.exportImage({padding:0}),'RESOURCE_UNAVAILABLE');await missing.close();
+   const font = await fetch('./font-assets/fonts/Excalifont/Excalifont-Regular.ttf');
+   if (!font.ok) throw Error('missing host font');
+   const {fontId} = await sdk.text.importFont(new Uint8Array(await font.arrayBuffer()));
+   await sdk.text.setCreationDefaults({font:fontId,color:[0,0,0,1]});
    await sdk.text.create(10,140);await sdk.text.replace('Export text');
    const before=state(sdk),editor=sdk.text.read();
    const active=await sdk.exportImage({padding:0});check(same(before,state(sdk))&&same(editor,sdk.text.read()),'export finished text');

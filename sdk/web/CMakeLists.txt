@@ -40,19 +40,13 @@ target_link_options(axiom_js_runtime PRIVATE
   -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
   "-sEXPORTED_FUNCTIONS=[${_axiom_web_exports}]"
   "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToNewUTF8','stringToUTF16','HEAPU8']")
-foreach(file IN LISTS AXIOM_HOST_FONT_CATALOG_FILES)
-  set(font_path "${AXIOM_HOST_FONT_CATALOG_ROOT}/${file}")
-  target_link_options(axiom_js_runtime PRIVATE "SHELL:--preload-file \"${font_path}@/fonts/${file}\"")
-  set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS "${font_path}")
-endforeach()
 set_target_properties(axiom_js_runtime PROPERTIES OUTPUT_NAME axiom SUFFIX .mjs
   RUNTIME_OUTPUT_DIRECTORY "${_axiom_engine_directory}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cpu-worker.cmake")
 add_custom_command(TARGET axiom_js_runtime POST_BUILD
   COMMAND ${CMAKE_COMMAND} "-DWASM_FILE=${_axiom_engine_directory}/axiom.wasm"
     "-DWASM_LOADER=$<TARGET_FILE:axiom_js_runtime>" -P "${_axiom_wasm_artifact_script}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_axiom_engine_directory}/axiom.wasm" "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_axiom_engine_directory}/axiom.data" "${CMAKE_CURRENT_BINARY_DIR}/axiom.data")
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_axiom_engine_directory}/axiom.wasm" "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm")
 set(_api_source "${PROJECT_SOURCE_DIR}/sdk/api")
 file(GLOB _api_internal RELATIVE "${_api_source}" CONFIGURE_DEPENDS
   "${_api_source}/internal/*.mjs" "${_api_source}/internal/*.mts")
@@ -78,9 +72,6 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/release/version_identity.py"
   --repo "${PROJECT_SOURCE_DIR}" --output "${CMAKE_CURRENT_BINARY_DIR}" --build-number "${AXIOM_BUILD_NUMBER}"
   COMMAND_ERROR_IS_FATAL ANY OUTPUT_QUIET)
-configure_file("${AXIOM_HOST_FONT_ROOT}/resource.json" "${CMAKE_CURRENT_BINARY_DIR}/diagnostics/noto-font.json" COPYONLY)
-configure_file("${AXIOM_HOST_FONT_CATALOG_ROOT}/catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/diagnostics/font-catalog.json" COPYONLY)
-install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/diagnostics/" DESTINATION js/diagnostics FILES_MATCHING PATTERN "*.json")
 configure_file("${PROJECT_SOURCE_DIR}/verification/sdk_web_external/consumer/pointer_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/pointer_input.mjs" COPYONLY)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/text_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/text_input.mjs" COPYONLY)
 configure_file("${PROJECT_SOURCE_DIR}/verification/sdk_web_external/consumer/serve.py" "${CMAKE_CURRENT_BINARY_DIR}/serve.py" COPYONLY)
@@ -89,27 +80,16 @@ get_filename_component(_js_semantic_root "${Protobuf_DIR}/../../.." ABSOLUTE)
 file(COPY "${_js_semantic_root}/licenses/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses/semantic")
 file(COPY "${CANVAS_SKIA_SDK_ROOT}/licenses/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/licenses/skia")
 configure_file("${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/LICENSE.MIT" "${CMAKE_CURRENT_BINARY_DIR}/licenses/nlohmann-json-LICENSE.MIT" COPYONLY)
-foreach(name LICENSE.txt NOTICE.txt)
-  configure_file("${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans-cjk-sc/${name}" "${CMAKE_CURRENT_BINARY_DIR}/licenses/noto-cjk-${name}" COPYONLY)
-endforeach()
-file(GLOB_RECURSE _js_font_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${AXIOM_HOST_FONT_CATALOG_ROOT}/*")
-foreach(file IN LISTS _js_font_files)
-  get_filename_component(name "${file}" NAME)
-  string(TOLOWER "${name}" lower_name)
-  if(lower_name MATCHES "license|ofl|notice")
-    file(RELATIVE_PATH relative "${AXIOM_HOST_FONT_CATALOG_ROOT}" "${file}")
-    configure_file("${file}" "${CMAKE_CURRENT_BINARY_DIR}/licenses/fonts/${relative}" COPYONLY)
-  endif()
-endforeach()
-install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/licenses" DESTINATION js)
+install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/licenses/semantic"
+  "${CMAKE_CURRENT_BINARY_DIR}/licenses/skia" DESTINATION js/licenses)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/licenses/nlohmann-json-LICENSE.MIT" DESTINATION js/licenses)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/pointer_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/text_input.mjs" DESTINATION js)
 install(FILES "$<TARGET_FILE:axiom_js_runtime>" DESTINATION js/internal)
 if(AXIOM_INSTALL_DEVELOPER_COMPONENTS AND CANVAS_SEMANTIC_ENABLE_PROTOBUF AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS
    AND CMAKE_BUILD_TYPE STREQUAL "Release")
   install(TARGETS axiom_sdk_web_runtime_adapter ARCHIVE DESTINATION lib)
 endif()
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm"
-  "${CMAKE_CURRENT_BINARY_DIR}/axiom.data" DESTINATION js)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm" DESTINATION js)
 
 # Explicit verification probe; excluded from ordinary SDK builds/install.
 option(AXIOM_BUILD_G5_COVERAGE_PROBE "Build private exact coverage browser probe" OFF)

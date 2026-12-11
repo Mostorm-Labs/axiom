@@ -8,13 +8,12 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import plistlib
 import shutil
 import subprocess
 import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.release.preview_package import SDK_IMPORTED_FONT_FILES, require_small_font_payload
+from tools.release.preview_package import require_font_free_payload
 from tools.release.version_identity import read_identity, manifest_identity, render_sdk_files, identity
 
 
@@ -39,8 +38,7 @@ def validate_install(root, target, version, revision):
         raise ValueError('unknown native target: ' + target)
     root = Path(root).resolve(strict=True)
     _, binary, _ = PLATFORMS[target]
-    required = [binary, 'include/axiom/native.h', 'assets/noto-font.json',
-                *(f'assets/{name}' for name in PUBLISHED_FONT_FILES), 'licenses/skia/Skia.txt',
+    required = [binary, 'include/axiom/native.h', 'licenses/skia/Skia.txt',
                 'licenses/semantic/Protobuf.txt', 'share/axiom-native/version.json']
     if target == 'windows-x64':
         required += ['lib/axiom.lib', 'assets/icudtl.dat', 'include/axiom/api.h']
@@ -62,7 +60,7 @@ def validate_install(root, target, version, revision):
         raise ValueError('native build provenance mismatch: ' + target)
     actual = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in root.rglob('*') if p.is_file() and p != provenance_path}
-    require_small_font_payload(actual)
+    require_font_free_payload(actual)
     # GitHub artifact transport can materialize Apple framework symlinks as
     # regular files/directories. Keep the strict byte-for-byte install check
     # for ELF/DLL payloads, while Apple framework identity is validated below
@@ -88,30 +86,6 @@ def validate_install(root, target, version, revision):
     return root
 
 
-PUBLISHED_FONT_FILES = frozenset(f'fonts/{name}' for name in SDK_IMPORTED_FONT_FILES)
-
-
-def _published_asset_files(root):
-    root = Path(root)
-    result = []
-    for path in (root / 'assets').rglob('*'):
-        if not path.is_file() or path.name == 'icudtl.dat':
-            continue
-        relative = path.relative_to(root / 'assets').as_posix()
-        if relative.startswith('fonts/') and relative not in PUBLISHED_FONT_FILES:
-            raise ValueError('unexpected published font asset: ' + relative)
-        result.append(path)
-    return result
-
-
-def _copy_published_assets(source, destination, *, include_icudtl=False):
-    source, destination = Path(source), Path(destination)
-    for path in _published_asset_files(source):
-        _copy_tree(path, destination / path.relative_to(source / 'assets'))
-    if include_icudtl and (source / 'assets/icudtl.dat').is_file():
-        _copy_tree(source / 'assets/icudtl.dat', destination / 'icudtl.dat')
-
-
 def _stage_react_native_demo(repo, output):
     source = (repo / 'sdk/react-native/example.tsx').read_text(encoding='utf-8')
     (output / 'example.tsx').write_text(source.replace("'../api/", "'./api/"), encoding='utf-8')
@@ -129,11 +103,6 @@ def _stage_react_native(repo, installs, output, revision):
     if ios and len(ios) != 2:
         raise ValueError('iOS delivery requires device and simulator installs')
     validated = {target: validate_install(root, target, version, revision) for target, root in installs.items()}
-    asset_sets = [{p.relative_to(root / 'assets').as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                   for p in _published_asset_files(root)}
-                  for root in validated.values()]
-    if any(value != asset_sets[0] for value in asset_sets):
-        raise ValueError('native resource set differs across targets')
     package = json.loads((repo / 'sdk/react-native/package.json').read_text())
     if (package['version'] != version or
             json.loads((repo / 'sdk/api/package.json').read_text())['version'] != version):
@@ -156,7 +125,6 @@ def _stage_react_native(repo, installs, output, revision):
     # never be published as a public consumer package.
     package['private'] = True
     (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
-    shared_assets = False
     for target, root in validated.items():
         platform, source, destination = PLATFORMS[target]
         directory = output / 'native' / platform
@@ -171,10 +139,7 @@ def _stage_react_native(repo, installs, output, revision):
         if target == 'windows-x64':
             (directory / 'lib').mkdir(exist_ok=True)
             shutil.copy2(root / 'lib/axiom.lib', directory / 'lib/axiom.lib')
-            _copy_published_assets(root, directory / 'assets', include_icudtl=True)
-        if not shared_assets:
-            shared_assets = True
-            _copy_published_assets(root, output / 'native/assets')
+            _copy_tree(root / 'assets/icudtl.dat', directory / 'assets/icudtl.dat')
     if ios:
         apple = output / 'native/apple'
         apple.mkdir()
@@ -184,15 +149,6 @@ def _stage_react_native(repo, installs, output, revision):
                         '-output', str(apple / 'axiom.xcframework')], check=True)
         shutil.rmtree(output / 'native/ios')
         shutil.rmtree(output / 'native/ios-simulator')
-    if ios or 'macos-arm64' in installs:
-        # CocoaPods expands loose resource globs into flat Copy Resources steps.
-        # Ship a complete bundle so fonts with equal basenames retain directories.
-        bundle = output / 'native/AxiomAssets.bundle'
-        shutil.copytree(output / 'native/assets', bundle)
-        with (bundle / 'Info.plist').open('wb') as file:
-            plistlib.dump({'CFBundleIdentifier': 'dev.mostorm.axiom.assets',
-                          'CFBundleName': 'AxiomAssets', 'CFBundlePackageType': 'BNDL',
-                          'CFBundleShortVersionString': version, 'CFBundleVersion': str(build['buildNumber'])}, file)
     files = {p.relative_to(output).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
              for p in output.rglob('*') if p.is_file()}
     manifest = {'format': 'axiom-react-native-development-v1', 'source_revision': revision,
@@ -236,12 +192,6 @@ def _stage_macos_npm_framework(source, destination):
 def _package_files(root):
     return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in root.rglob('*') if p.is_file() and p.name != 'manifest.json'}
-
-
-def _resource_set(validated):
-    return [{p.relative_to(root / 'assets').as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-             for p in _published_asset_files(root)}
-            for root in validated.values()]
 
 
 def _stage_react_native_common(repo, output, revision):
@@ -302,7 +252,7 @@ def _platform_podspec(platform):
     osx = "s.osx.vendored_frameworks = 'native/macos/axiom.framework'" if platform == 'macos' else ''
     ios = "s.ios.vendored_frameworks = 'native/apple/axiom.xcframework'" if platform == 'ios' else ''
     deployment = "s.platform = :ios, '17.0'" if platform == 'ios' else "s.platform = :osx, '15.0'"
-    return f"require 'json'\npackage = JSON.parse(File.read(File.join(__dir__, 'package.json')))\nPod::Spec.new do |s|\n s.name = 'AxiomReactNative'\n s.version = package['version']\n s.summary = 'Axiom React Native {platform} adapter'\n s.homepage = 'https://github.com/Mostorm-Labs/axiom'\n s.author = 'Mostorm Labs'\n s.license = {{ :type => 'Proprietary', :text => 'See the matching SDK licenses directory.' }}\n s.source = {{ :git => 'https://github.com/Mostorm-Labs/axiom.git', :tag => \"v#{{s.version}}\" }}\n {deployment}\n s.source_files = 'apple/*.{{h,mm}}'\n s.private_header_files = 'apple/*.h'\n s.requires_arc = true\n {ios}\n {osx}\n s.resources = 'native/AxiomAssets.bundle'\n s.frameworks = 'Metal', 'QuartzCore'\n s.{'ios.frameworks' if platform == 'ios' else 'osx.frameworks'} = '{'UIKit' if platform == 'ios' else 'AppKit'}'\n s.pod_target_xcconfig = {{ 'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20', 'HEADER_SEARCH_PATHS' => '$(PODS_TARGET_SRCROOT)/native/include' }}\n install_modules_dependencies(s)\nend\n"
+    return f"require 'json'\npackage = JSON.parse(File.read(File.join(__dir__, 'package.json')))\nPod::Spec.new do |s|\n s.name = 'AxiomReactNative'\n s.version = package['version']\n s.summary = 'Axiom React Native {platform} adapter'\n s.homepage = 'https://github.com/Mostorm-Labs/axiom'\n s.author = 'Mostorm Labs'\n s.license = {{ :type => 'Proprietary', :text => 'See the matching SDK licenses directory.' }}\n s.source = {{ :git => 'https://github.com/Mostorm-Labs/axiom.git', :tag => \"v#{{s.version}}\" }}\n {deployment}\n s.source_files = 'apple/*.{{h,mm}}'\n s.private_header_files = 'apple/*.h'\n s.requires_arc = true\n {ios}\n {osx}\n s.frameworks = 'Metal', 'QuartzCore'\n s.{'ios.frameworks' if platform == 'ios' else 'osx.frameworks'} = '{'UIKit' if platform == 'ios' else 'AppKit'}'\n s.pod_target_xcconfig = {{ 'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20', 'HEADER_SEARCH_PATHS' => '$(PODS_TARGET_SRCROOT)/native/include' }}\n install_modules_dependencies(s)\nend\n"
 
 
 def _stage_react_native_platform(repo, platform, installs, output, revision):
@@ -337,9 +287,6 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
             platform_package.get('dependencies', {}).get('@mostorm/axiom-react-native') != version or
             platform_package.get('private') is not False):
         raise ValueError('platform and shared React Native versions differ')
-    resources = _resource_set(validated)
-    if resources and any(value != resources[0] for value in resources):
-        raise ValueError('native resource set differs across targets')
     output.mkdir(parents=True)
     source_dir = repo / 'sdk/react-native'
     if platform == 'windows':
@@ -351,7 +298,7 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
         _copy_tree(validated['windows-x64'] / 'bin/axiom.dll', runtime / 'bin/axiom.dll')
         _copy_tree(validated['windows-x64'] / 'lib/axiom.lib', runtime / 'lib/axiom.lib')
         _copy_tree(validated['windows-x64'] / 'include', runtime / 'include')
-        _copy_published_assets(validated['windows-x64'], runtime / 'assets', include_icudtl=True)
+        _copy_tree(validated['windows-x64'] / 'assets/icudtl.dat', runtime / 'assets/icudtl.dat')
         shutil.copytree(validated['windows-x64'] / 'licenses', output / 'native/licenses')
     elif platform == 'android':
         _copy_tree(source_dir / 'android', output / 'android')
@@ -361,7 +308,6 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
             _, _, destination = PLATFORMS[target]
             _copy_tree(root / PLATFORMS[target][1], output / 'native/android' / destination)
             _copy_tree(root / 'include', output / 'native/android/include')
-        _copy_published_assets(next(iter(validated.values())), output / 'native/assets')
         shutil.copytree(next(iter(validated.values())) / 'licenses', output / 'native/licenses')
     else:
         _copy_tree(source_dir / 'apple', output / 'apple')
@@ -374,25 +320,14 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
                             '-framework', str(validated['ios-arm64'] / 'lib/axiom.framework'),
                             '-framework', str(validated['ios-simulator-arm64'] / 'lib/axiom.framework'),
                             '-output', str(apple / 'axiom.xcframework')], check=True)
-            _copy_published_assets(validated['ios-arm64'], output / 'native/assets')
             _copy_tree(validated['ios-arm64'] / 'include', output / 'native/include')
             shutil.copytree(validated['ios-arm64'] / 'licenses', output / 'native/licenses')
         else:
             _stage_macos_npm_framework(validated['macos-arm64'] / 'lib/axiom.framework',
                                        output / 'native/macos/axiom.framework')
-            _copy_published_assets(validated['macos-arm64'], output / 'native/assets')
             _copy_tree(validated['macos-arm64'] / 'include', output / 'native/include')
             shutil.copytree(validated['macos-arm64'] / 'licenses', output / 'native/licenses')
-        bundle = output / 'native/AxiomAssets.bundle'
-        shutil.copytree(output / 'native/assets', bundle)
-        with (bundle / 'Info.plist').open('wb') as file:
-            plistlib.dump({'CFBundleIdentifier': 'dev.mostorm.axiom.assets', 'CFBundleName': 'AxiomAssets',
-                           'CFBundlePackageType': 'BNDL', 'CFBundleShortVersionString': version, 'CFBundleVersion': str(build['buildNumber'])}, file)
     package = json.loads((repo / f'sdk/react-native-{platform}/package.json').read_text())
-    for path in (output / 'android').rglob('AxiomNativeModule.kt'):
-        text = path.read_text()
-        text = re.sub(r'axiom-sdk-[0-9.]+', 'axiom-sdk-' + build['displayVersion'], text)
-        path.write_text(text)
     package['version'] = version
     package['buildNumber'] = build['buildNumber']
     package['dependencies']['@mostorm/axiom-react-native'] = version

@@ -4,6 +4,7 @@ import type {DiagnosticCompression, DiagnosticFonts} from '../../api/demo-board-
 export type ImageMime = Parameters<Controller['importImage']>[1];
 
 export interface DemoFileHost {
+  readFont?(relativePath: string): Promise<Uint8Array | null>;
   pickImage?(): Promise<{bytes: Uint8Array; mime: ImageMime} | null>;
   shareImage?(filename: string, bytes: Uint8Array): Promise<void>;
   pickDiagnostic?(): Promise<Uint8Array | null>;

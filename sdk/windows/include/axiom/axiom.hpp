@@ -545,6 +545,11 @@ class Runtime final {
     Json fonts() {
         return invoke("text", {{"action", "fonts"}}).value.at("value");
     }
+    Json importFont(std::span<const uint8_t> bytes, std::string fallback = {}) {
+        Json args = {{"action", "importFont"}};
+        if (!fallback.empty()) args["fallback"] = std::move(fallback);
+        return invoke("text", std::move(args), bytes).value.at("value");
+    }
     Json textIntent(unsigned kind, Json args = Json::object()) {
         const auto s = textSnapshot();
         if (kind == 15 && !args.contains("object") && s.at("phase") == 0 && s.value("hasText", false))

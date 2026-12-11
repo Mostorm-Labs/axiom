@@ -88,7 +88,9 @@ export function demoLandscapeFooter(width: number, touch?: boolean): {
   trayWidth: number; overflow: ('fit' | 'zoom' | 'undo' | 'redo')[];
 };
 export function demoBoardTitle(value: string): string;
-export function resolveDemoFontChoices(fonts: readonly Pick<FontEntry, 'id' | 'family'>[]): DemoChoice[];
+export function resolveDemoFontChoices(fonts: readonly Pick<FontEntry, 'id' | 'family' | 'fallback'>[]): DemoChoice[];
+export function importDemoFonts(text: Pick<Controller['text'], 'importFont'>,
+  readFont: (relativePath: string) => Promise<Uint8Array | null | undefined>): Promise<void>;
 type ViewportState = Pick<RuntimeState, 'camera' | 'surface'>;
 type WorldBounds = NonNullable<BoardOverview['bounds']>;
 export function demoMinimapRequest(bounds: WorldBounds | null, generation: Revision, frame?: typeof DEMO_MINIMAP_SIZE): ImageExportOptions | null;

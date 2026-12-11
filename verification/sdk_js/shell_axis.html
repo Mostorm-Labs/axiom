@@ -8,6 +8,9 @@ try{
   const options={documentId:'1234567890abcdef1234567890abcdef',onError:e=>errors.push(e)};
   const a=await createRuntime({...options,mount:document.getElementById('one')});
   const b=await createRuntime({...options,mount:document.getElementById('two')});
+  const font = await fetch('./font-assets/fonts/Excalifont/Excalifont-Regular.ttf');
+  if (!font.ok) throw Error('missing host Latin font');
+  await a.text.importFont(new Uint8Array(await font.arrayBuffer()));
   const resources=a.resources.list();
   const installed=resources.entries.find(entry=>[1,2,3].includes(a.resources.receipt(entry.resourceId)?.state));
   assert(installed&&a.resources.readBytes(installed.token).length>0,'external data owner can enumerate and retain real resource bytes');

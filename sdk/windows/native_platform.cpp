@@ -289,7 +289,6 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
 class Platform final : public NativePlatform {
     State state_;
     HWND parent_;
-    std::filesystem::path assets_;
     HMODULE module_ = module();
     std::wstring name_ = className();
     bool registered_ = false;
@@ -298,7 +297,7 @@ class Platform final : public NativePlatform {
     bool annotationInkPresenter_ = false;
 
   public:
-    Platform(HWND parent, const std::filesystem::path& assets) : parent_(parent), assets_(assets) {}
+    explicit Platform(HWND parent) : parent_(parent) {}
     ~Platform() override {
         release();
     }
@@ -434,11 +433,6 @@ class Platform final : public NativePlatform {
         SetTimer(w, 1, 16, nullptr);
         return {{"ok", true}};
     }
-    bool loadFonts() override {
-        return state_.platformAdapter &&
-               state_.platformAdapter->loadHostFonts((assets_ / L"axiom-font.otf").c_str(),
-                                                     (assets_ / L"fonts").c_str());
-    }
     bool resize(float w, float h, float scale) override {
         if (!state_.window || !state_.platformAdapter)
             return false;
@@ -525,7 +519,7 @@ class Platform final : public NativePlatform {
     }
 };
 } // namespace
-std::unique_ptr<NativePlatform> makeNativePlatform(HWND p, const std::filesystem::path& a) {
-    return std::make_unique<Platform>(p, a);
+std::unique_ptr<NativePlatform> makeNativePlatform(HWND p, const std::filesystem::path&) {
+    return std::make_unique<Platform>(p);
 }
 } // namespace canvas::sdk

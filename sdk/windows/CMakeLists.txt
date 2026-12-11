@@ -31,13 +31,8 @@ install(FILES "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include/nlohmann
 include(CMakePackageConfigHelpers)
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AxiomSDKConfigVersion.cmake" VERSION "${AXIOM_SDK_SEMVER}" COMPATIBILITY SameMajorVersion)
 install(FILES AxiomSDKConfig.cmake "${CMAKE_CURRENT_BINARY_DIR}/AxiomSDKConfigVersion.cmake" DESTINATION lib/cmake/AxiomSDK COMPONENT AxiomSDK)
-include(${PROJECT_SOURCE_DIR}/cmake/AxiomHostTextFont.cmake)
-axiom_resolve_host_text_font()
 install(FILES "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat" DESTINATION bin/share/axiom COMPONENT AxiomSDK)
-install(DIRECTORY "${AXIOM_HOST_FONT_CATALOG_ROOT}/" DESTINATION bin/share/axiom/fonts COMPONENT AxiomSDK
- PATTERN "Xiaolai-Regular.ttf" EXCLUDE)
 install(FILES "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/LICENSE.MIT" DESTINATION licenses/nlohmann-json COMPONENT AxiomSDK)
-install(FILES "${AXIOM_HOST_FONT_ROOT}/LICENSE.txt" "${AXIOM_HOST_FONT_ROOT}/NOTICE.txt" DESTINATION licenses/noto-cjk COMPONENT AxiomSDK)
 install(FILES "${CMAKE_BINARY_DIR}/axiom-sdk-version.json" DESTINATION share/axiom-sdk RENAME version.json COMPONENT AxiomSDK)
 install(FILES "${PROJECT_SOURCE_DIR}/semantic-sdk.lock.json" "${PROJECT_SOURCE_DIR}/r1-full-skia-sdk.lock.json" DESTINATION share/axiom-sdk COMPONENT AxiomSDK)
 # Locked dependencies are linked privately; distribute their notices, never their archives.

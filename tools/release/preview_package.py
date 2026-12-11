@@ -71,17 +71,16 @@ PUBLISHED_IMPORTED_FONT_FILES = (
     'Xiaolai/README.md',
 )
 IMPORTED_FONT_LICENSES = tuple(name for name in PUBLISHED_IMPORTED_FONT_FILES if name.endswith('/OFL.txt'))
-SDK_IMPORTED_FONT_FILES = tuple(name for name in PUBLISHED_IMPORTED_FONT_FILES
-                                if name != 'Xiaolai/Xiaolai-Regular.ttf')
 EXTERNAL_FONT_PAYLOAD = ('axiom-font.otf', 'noto-font.json', 'axiom-font.LICENSE.txt', 'axiom-font.NOTICE.txt',
                          *(f'fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES))
 
 
-def require_small_font_payload(names):
-    full_faces = {'axiom-font.otf', 'notosanscjksc-regular.otf', 'xiaolai-regular.ttf'}
-    embedded = sorted(name for name in names if Path(name).name.lower() in full_faces)
+def require_font_free_payload(names):
+    suffixes = {'.otf', '.ttf', '.ttc', '.otc', '.woff', '.woff2', '.dfont'}
+    embedded = sorted(name for name in names
+                      if Path(name).suffix.lower() in suffixes or Path(name).name.lower() == 'axiom.data')
     if embedded:
-        raise ValueError(f'large fonts in SDK payload: {embedded}')
+        raise ValueError(f'font payload in SDK: {embedded}')
 
 
 def stage_external_fonts(repo, destination):
@@ -188,9 +187,10 @@ def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision)
         if platform == 'web' and (prefix / 'js').is_dir():
             js = root / 'js-package'
             shutil.copytree(prefix / 'js', js, symlinks=True)
+            require_font_free_payload(p.relative_to(js).as_posix() for p in js.rglob('*') if p.is_file())
             package_tree(js, output / js_name,
                          ['axiom.mjs', 'axiom.d.mts', 'internal/axiom.mjs', 'internal/anchor-layer.mjs', 'api/axiom.mjs', 'api/axiom.d.mts', 'api/demo-controls.mjs', 'api/demo-controls.d.mts', 'api/internal/controller.mjs', 'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs', 'axiom.wasm',
-                          'axiom.data', 'pointer_input.mjs', 'text_input.mjs', 'example.html',
+                          'pointer_input.mjs', 'text_input.mjs', 'example.html',
                           'serve.py', 'package.json', 'README.md', 'licenses/nlohmann-json-LICENSE.MIT'], revision, 'js-sdk')
     assets = [output / sdk_name, output / demo_name]
     if platform == 'web' and (prefix / 'js').is_dir():

@@ -39,13 +39,14 @@ ctest --test-dir build --output-on-failure
 ./build/axiom_example.exe
 ```
 
-`Axiom::SDK` is an imported DLL target, and `axiom_deploy(your_app)` copies the DLL,
-ICU data and startup font assets next to the executable. Extract the matching
-`axiom-font-assets.zip` into the deployed `share/axiom/` directory for offline
-Chinese text. Alternatively, supply matching bytes with the resource
-publication command. Keep the licenses when redistributing. An explicit
-absolute assetRoot can select another asset directory. ICU data must accompany
-the executable.
+`Axiom::SDK` is an imported DLL target. `axiom_deploy(your_app)` copies the
+DLL and its ICU data next to the executable. The host supplies its font files
+after startup. Call `runtime.importFont(bytes)` or
+`runtime.importFont(bytes, fallbackId)` with a single-face TTF or OTF.
+Use the returned `fontId` in `setTextCreationDefaults` or `textFormat`.
+The equivalent C command is `text/importFont` with the same binary input
+and a JSON value response. The external Demo loads its files from
+`share/axiom/`. The optional `axiom-font-assets.zip` supplies those files.
 This 0.x release is not a cross-version C++ ABI promise.
 
 ```cpp
@@ -265,7 +266,7 @@ Windows keeps the existing `appearance(Json)` creation-palette control. Versione
 
 Appearance values/patches add `cornerRadius` in object-local units [0,16384], independent of roughness. Radius0 clears the canonical property. Rectangle/triangle and Connector support it; `radiusEligible/radiusExcluded` report applicability, with mixed values only across eligible roots. The requested radius is clamped geometrically to prevent overlapping fillets. Existing preview/token/History semantics apply, and creation defaults materialize only on supported object kinds. Connector route/endpoints stay canonical; only its displayed interior bends round within obstacle constraints. Snapshot requires `rounded-corners-v1` (bit512).
 
-The demo font picker offers Noto Sans CJK SC (default) and NearHub 手绘. The handwriting option uses Excalifont with Xiaolai for missing glyphs. These original fonts ship with their licenses. Formatting uses the existing font resource IDs, and the legacy Excalifont resource remains available for older documents.
+The demo font picker offers Noto Sans CJK SC (default) and NearHub 手绘. The handwriting option uses Excalifont with Xiaolai for missing glyphs. The separate Demo font archive includes the upstream licenses. Formatting uses the existing font resource IDs, and the legacy Excalifont resource remains available for older documents.
 
 The Demo has tools, appearance properties, text/object properties, then board tools. Create/edit/select text to choose the font; the selector is not an implicit mutation of unrelated objects or global settings. Assets keep original upstream names and copyright; UI display labels can be separate. Renaming/modifying a font does not remove its OFL obligations or transfer upstream design ownership. SDK0.1.0 remains an unpublished candidate; Windows DLL ABI requires separate Windows evidence.
 

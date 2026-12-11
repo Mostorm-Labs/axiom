@@ -13,11 +13,18 @@ let browser,server,socket;let failure;let observation;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
   await stageWebConsumer(process.argv[2], files);
-  const framesOnly=process.argv[5]==='frames',controllerOnly=process.argv[5]==='controller',workerOnly=process.argv[5]==='cpu-worker';
-  const startupOnly=process.argv[5]==='startup-progress';
-  const startupFixture=startupOnly?createStartupProgressFixture(
-    await fs.readFile(path.join(files,'axiom.wasm')),await fs.readFile(path.join(files,'axiom.data'))):null;
-  await fs.copyFile(new URL(startupOnly?'./startup_progress.html':workerOnly?'./cpu_worker.html':controllerOnly?'../sdk_controller/browser.html':framesOnly?'./frame_handoff.html':'./browser.html',import.meta.url),path.join(files,'index.html'));
+  const mode = process.argv[5];
+  const framesOnly = mode === 'frames', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
+  const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
+  const startupFixture = startupOnly ? createStartupProgressFixture(await fs.readFile(path.join(files, 'axiom.wasm'))) : null;
+  const entry = {
+    'startup-progress': './startup_progress.html',
+    fonts: './external-fonts.html',
+    'cpu-worker': './cpu_worker.html',
+    controller: '../sdk_controller/browser.html',
+    frames: './frame_handoff.html',
+  }[mode] ?? './browser.html';
+  await fs.copyFile(new URL(entry, import.meta.url), path.join(files, 'index.html'));
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
   await fs.copyFile(new URL('./shell_axis.html',import.meta.url),path.join(files,'shell_axis.html'));
   server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');
@@ -48,19 +55,21 @@ try {
   let result;
   for(let i=0;i<900;i++) {const r=await send('Runtime.evaluate',{expression:`document.getElementById('result')?.textContent`,returnByValue:true});
     if(r.result.value && r.result.value!=='PENDING'){result=JSON.parse(r.result.value);break;}await delay(100);}
-  const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
+  const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
   observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:'headless Chrome/WebGL2; synthetic DOM input',files:hashes};
   if(startupFixture)observation.wasmRequests=startupFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  if(result?.status!=='PASS'||!Array.isArray(result.results)||(startupOnly?result.results.length<30:workerOnly?result.results.length<18:controllerOnly?result.results.length<15:framesOnly?!validFrames(result):result.results.length<40)||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
-  if(!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
+  const minimumChecks = startupOnly ? 30 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : 40;
+  const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
+  if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
+  if(!fontsOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
   if(startupOnly){
     for(const scenario of ['identity','gzip','gzip-unmatched','cross-origin','cross-origin-matched','initialization','legacy','parallel-a','parallel-b','listener-error'])
       assert.equal(startupFixture.requests[scenario],1,scenario+' only requests the main WASM once');
     assert.equal(startupFixture.requests.retry,2,'one fallback request recovers an interrupted transfer');
     await closeBrowser();
-  }else if(framesOnly||controllerOnly||workerOnly){await closeBrowser();}
+  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly){await closeBrowser();}
   else {
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/frame_handoff.html`});
   let handoff;
@@ -107,9 +116,11 @@ try {
   const settingsPoint=await evaluate(`(()=>{const r=document.getElementById('parameters-toggle').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',...settingsPoint,button:'left',buttons:1,clickCount:1});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',...settingsPoint,button:'left',buttons:0,clickCount:1});
+  const [notoId, handId] = await evaluate(`[...document.getElementById('text-font').options]
+    .filter(option => !option.disabled).map(option => option.value)`);
   await until(`!document.getElementById('properties').hidden &&
-    ['0202fc00000000000000000000000000','1303fc00000000000000000000000000'].includes(document.getElementById('text-font').value)`,
-    'standard or startup font is available during external loading');
+    document.getElementById('text-font').value === ${JSON.stringify(notoId)}`,
+    'Demo opens with the host-selected default font');
   const selectFont = async id => {
     const point = await evaluate(`(() => {
       const rect = document.getElementById('text-font').getBoundingClientRect();
@@ -128,14 +139,14 @@ try {
       document.getElementById('text-font').value===${JSON.stringify(id)} &&
       !document.getElementById('canvas').dataset.textError`,'font selection returns focus to the text editor');
   };
-  await selectFont('1303fc00000000000000000000000000');
+  await selectFont(handId);
   const mixedText = 'Canvas 123 简体繁體 日本語かな Übergröße';
   await send('Input.insertText',{text:mixedText});
   await until(`document.getElementById('status').dataset.objects==='2' &&
     document.getElementById('status').dataset.error==='false' && !document.getElementById('canvas').dataset.textError &&
     document.querySelector('#canvas textarea').value===${JSON.stringify(mixedText)} &&
-    document.getElementById('text-font').value==='1303fc00000000000000000000000000'`,'mixed handwriting text');
-  await selectFont('0202fc00000000000000000000000000');
+    document.getElementById('text-font').value===${JSON.stringify(handId)}`,'mixed handwriting text');
+  await selectFont(notoId);
   observation.example.fontSwitch = true;
   if(observation.example.versionTitle!==`Axiom SDK ${observation.result.buildInfo.sdkVersion}`)throw Error('Demo version title mismatch');
   if(errors.length)throw Error('Example exception');

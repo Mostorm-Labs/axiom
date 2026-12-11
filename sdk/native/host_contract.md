@@ -41,6 +41,28 @@ command configures native presentation only. The existing Runtime owners
 continue to provide document state, camera, History and the logical dimensions
 in `readState().surface`.
 
+## Host-supplied fonts
+
+`version.features.fontImport = 1` advertises `text/importFont`. The attached
+session accepts `{"command":"text","action":"importFont"}` with the font in
+the binary request span. `axiom_native_call` borrows that span for the call
+and the Runtime retains its own validated copy. The response is an owned
+buffer with `value: {fontId, family}`. Release it with the existing buffer
+release API. The Windows C ABI offers the same request via `axiom_call`.
+
+The input is a single-face TTF or OTF of up to 32 MiB with an upright
+weight-400 face. Optional `fallback` names an existing standalone font
+resource with its full 128-bit lowercase hexadecimal ID. Run calls on the
+owner thread outside callbacks. A closing, busy or detached session follows
+the existing command admission rules. `FONT_DECODE_FAILED` identifies invalid
+or incompatible font data. `INVALID_FONT_FALLBACK` identifies an unavailable
+fallback identity. `RESOURCE_REJECTED` reports a resource registration or
+binding failure. Retry with the original input if an earlier attempt registered
+its manifest entry. The same bytes and fallback reproduce the same ID;
+after snapshot or log recovery, that import rebinds the saved entry locally.
+Importing a new font publishes a resource operation and the host retains
+its bytes. Text defaults and formatting use the established text commands.
+
 ## Native marked text and selection
 
 `version.features.nativeTextInput = 1` advertises `textInput` over

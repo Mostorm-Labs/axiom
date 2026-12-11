@@ -19,7 +19,7 @@ window.cancelAnimationFrame=id=>{pendingFrames.delete(id);caf(id);};
 window.sdk=await createRuntime({mount:document.getElementById('board'),permission:'localSingleUser',builtinFonts:false});
 </script>`;
 await fs.mkdir(path.dirname(out),{recursive:true});
-result.files=Object.fromEntries(await Promise.all(['axiom.mjs','axiom.d.mts','axiom.wasm','axiom.data','internal/axiom.mjs'].map(async name=>[name,createHash('sha256').update(await fs.readFile(path.join(root,name))).digest('hex')])));
+result.files=Object.fromEntries(await Promise.all(['axiom.mjs','axiom.d.mts','axiom.wasm','internal/axiom.mjs'].map(async name=>[name,createHash('sha256').update(await fs.readFile(path.join(root,name))).digest('hex')])));
 const server=http.createServer(async(req,res)=>{
  try{const u=new URL(req.url,'http://local').pathname;
   if(u==='/'){res.setHeader('Content-Type','text/html');res.end(html);return;}

@@ -10,30 +10,27 @@ import tempfile
 import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.release.preview_package import (
-    EXTERNAL_FONT_PAYLOAD, IMPORTED_FONT_LICENSES, SDK_IMPORTED_FONT_FILES,
-    copy_file, package_tree, require_small_font_payload, sha256, stage_external_fonts,
+    EXTERNAL_FONT_PAYLOAD,
+    copy_file, package_tree, require_font_free_payload, sha256, stage_external_fonts,
 )
 from tools.release.version_identity import read_identity, manifest_identity, validate_manifest
 
 NATIVE_REQUIRED=('bin/axiom.dll','lib/axiom.lib','include/axiom/api.h','include/axiom/axiom.hpp',
  'include/axiom/detail/json.hpp','lib/cmake/AxiomSDK/AxiomSDKConfig.cmake',
  'bin/share/axiom/icudtl.dat',
- *(f'bin/share/axiom/fonts/{name}' for name in SDK_IMPORTED_FONT_FILES),
  'licenses/semantic/Protobuf.txt','licenses/semantic/Abseil.txt','licenses/skia/Skia.txt',
- 'licenses/noto-cjk/LICENSE.txt','licenses/nlohmann-json/LICENSE.MIT')
-JS_REQUIRED=('axiom.mjs','axiom.d.mts','internal/axiom.mjs','internal/anchor-layer.mjs','api/axiom.mjs','api/axiom.d.mts','api/demo-controls.mjs','api/demo-controls.d.mts','api/internal/controller.mjs','api/internal/transport.mjs','api/internal/transport.d.mts','api/internal/values.mjs','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs','package.json','example.html','serve.py','demo-boards.mjs','licenses/nlohmann-json-LICENSE.MIT')
+ 'licenses/nlohmann-json/LICENSE.MIT')
+JS_REQUIRED=('axiom.mjs','axiom.d.mts','internal/axiom.mjs','internal/anchor-layer.mjs','api/axiom.mjs','api/axiom.d.mts','api/demo-controls.mjs','api/demo-controls.d.mts','api/internal/controller.mjs','api/internal/transport.mjs','api/internal/transport.d.mts','api/internal/values.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs','package.json','example.html','serve.py','demo-boards.mjs','licenses/nlohmann-json-LICENSE.MIT')
 
-JS_REQUIRED += ('demo-diagnostics.mjs', 'demo-icon.svg', 'diagnostics/font-catalog.json', 'diagnostics/noto-font.json',
+JS_REQUIRED += ('demo-diagnostics.mjs', 'demo-icon.svg',
                 'api/demo-board-file.mjs', 'api/demo-board-file.d.mts', 'api/internal/values.d.mts')
-JS_REQUIRED += tuple(f'licenses/fonts/{name}' for name in IMPORTED_FONT_LICENSES)
 JS_REQUIRED += tuple('internal/cpu-worker-' + name for name in (
  'kernel.mjs','kernel.wasm','build.mjs','client.mjs','thread.mjs','owner.mjs'))
 
 NATIVE_SDK_COMMON = {
-    'README.md', 'include/axiom/native.h', 'assets/noto-font.json',
-    *(f'assets/fonts/{name}' for name in SDK_IMPORTED_FONT_FILES),
+    'README.md', 'include/axiom/native.h',
     'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt', 'licenses/semantic/Abseil.txt',
-    'licenses/nlohmann-json/LICENSE.MIT', 'licenses/noto-cjk/LICENSE.txt', 'licenses/noto-cjk/NOTICE.txt',
+    'licenses/nlohmann-json/LICENSE.MIT',
 }
 IOS_FRAMEWORKS = tuple(f'axiom.xcframework/{slice_id}/axiom.framework'
                        for slice_id in ('ios-arm64', 'ios-arm64-simulator'))
@@ -53,6 +50,7 @@ NATIVE_PLATFORM_TARGETS = {
 
 
 def validate_native_sdk_files(target, names):
+    require_font_free_payload(names)
     required = NATIVE_SDK_COMMON | NATIVE_SDK_PAYLOADS[target]
     missing = required - names
     if missing:
@@ -117,7 +115,7 @@ def package_native(packages, output, repo, revision):
 
 
 def validate_native_payload(prefix):
-    require_small_font_payload(path.relative_to(prefix).as_posix() for path in prefix.rglob('*') if path.is_file())
+    require_font_free_payload(path.relative_to(prefix).as_posix() for path in prefix.rglob('*') if path.is_file())
     libs={p.relative_to(prefix).as_posix() for p in prefix.rglob('*.lib')}
     if libs-{'lib/axiom.lib'} or list(prefix.rglob('*.a')) or (prefix/'dependencies').exists():
         raise ValueError('internal archives/dependency SDKs in consumer payload')
@@ -140,9 +138,7 @@ def package(platform,prefix,demo,repo,output,revision):
             name='axiom-sdk-windows.zip';required=[*NATIVE_REQUIRED,'README.md','example/CMakeLists.txt'];kind='windows-sdk'
         else:
             stage=root/'sdk';shutil.copytree(prefix/'js',stage)
-            require_small_font_payload(path.relative_to(stage).as_posix() for path in stage.rglob('*') if path.is_file())
-            if (stage / 'axiom.data').stat().st_size > 1024 * 1024:
-                raise ValueError('Web SDK preloads a large font payload')
+            require_font_free_payload(path.relative_to(stage).as_posix() for path in stage.rglob('*') if path.is_file())
             metadata=json.loads((stage/'package.json').read_text())
             if metadata['version']!=version or metadata.get('buildNumber')!=build['buildNumber']:raise ValueError('JS version/build mismatch')
             name='axiom-sdk-js.zip';required=list(JS_REQUIRED);kind='js-sdk'
@@ -210,7 +206,7 @@ def verify_release(directory, revision, expected_build=None):
             if name in native_targets:
                 validate_native_sdk_files(native_targets[name], set(files))
             if name.startswith('axiom-sdk-'):
-                require_small_font_payload(files)
+                require_font_free_payload(files)
             if name == 'axiom-font-assets.zip' and set(files) != set(EXTERNAL_FONT_PAYLOAD):
                 raise ValueError('invalid external font payload')
             if name == 'axiom-sdk-windows.zip':
@@ -219,8 +215,6 @@ def verify_release(directory, revision, expected_build=None):
                 if any(member.startswith('dependencies/') for member in members):
                     raise ValueError('dependency SDK leaked')
             if name in ('axiom-sdk-js.zip', 'axiom-demo-web.zip'):
-                if archive.getinfo('axiom.data').file_size > 1024 * 1024:
-                    raise ValueError('Web SDK preloads a large font payload')
                 npm = json.loads(archive.read('package.json'))
                 if npm['version'] != build['version'] or npm.get('buildNumber') != build['buildNumber']:
                     raise ValueError(f'npm version/build mismatch: {name}')

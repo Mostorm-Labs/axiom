@@ -3,6 +3,7 @@
 <div id="a" class="mount"></div><div id="b" class="mount"></div><div id="c" class="mount"></div>
 <script type="module">
 import {createRuntime} from './axiom.mjs';
+import {loadDemoFonts} from './demo-diagnostics.mjs';
 const documentId='99999999999999999999999999999999',owners=[],errors=[],packets=[];
 let sdk,objectId,remoteEcho=0;const remotePackets=[],checks={};
 const check=(value,name)=>{if(!value)throw Error(name);checks[name]=true;};
@@ -12,13 +13,13 @@ async function create(id,restore){const r=await createRuntime({mount:document.ge
 const target=s=>({objectId:s.objectId,rowId:s.rowId,columnId:s.columnId});
 const content=s=>({rows:s.rows,columns:s.columns,cells:s.cells,grid:s.grid});
 async function decode(image){const bitmap=await createImageBitmap(new Blob([image.bytes],{type:image.mimeType}));const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;const ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();return ctx;}
-window.probe={ready:(async()=>{sdk=await create('a');})(),info:()=>sdk.readBuildInfo(),
+window.probe={ready:(async()=>{sdk=await create('a');await loadDemoFonts(sdk);})(),info:()=>sdk.readBuildInfo(),
  async run(){
   check(typeof sdk.table?.create==='function','publicTableAPI');
   objectId=(await sdk.table.create({rows:2,columns:2,x:20,y:20})).objectId;
   let s=sdk.table.read(objectId);check(s.available&&s.rows.length===2&&s.columns.length===2&&s.cells.length===4,'create2x2');
   const row=s.rows[0].id,column=s.columns[0].id,originalColumn=s.columns[1].id;
-  const handwriting = '1203fc00000000000000000000000000';
+  const handwriting = sdk.text.fonts().entries.find(font=>font.family==='Excalifont').id;
   await sdk.table.setCellStyle({...target(s),fill:[1,0,0,1],format:{font:handwriting,fontSize:20,bold:true}});
   const png=await sdk.exportImage({bounds:[20,20,260,116],padding:0});const ctx=await decode(png);check(ctx.getImageData(90,30,1,1).data[0]>245&&ctx.getImageData(90,30,1,1).data[1]<10,'pngCellFill');
   await sdk.table.edit({objectId,rowId:row,columnId:column});

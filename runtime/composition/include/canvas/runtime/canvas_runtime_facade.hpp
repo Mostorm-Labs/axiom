@@ -19,6 +19,7 @@
 namespace canvas::runtime {
 
 class RuntimeCompositionCore;
+struct FontImportResult;
 struct MultiSelectionControlWork;
 
 // Shared product-control owner used by Minimal, Playground, Windows and Web.
@@ -40,6 +41,8 @@ class CanvasRuntimeFacade : public RuntimeFacade {
  public:
 #endif
   ~CanvasRuntimeFacade() override;
+  [[nodiscard]] FontImportResult importFont(
+      std::vector<std::uint8_t>, std::optional<foundation::ObjectId> fallback);
   [[nodiscard]] ClipboardResult clipboardCommand(const ClipboardRequest&) override;
   [[nodiscard]] ImageExportResult exportImage(const ImageExportOptions&) noexcept override;
   [[nodiscard]] std::optional<foundation::DocumentBackground> readBackground() const noexcept override;

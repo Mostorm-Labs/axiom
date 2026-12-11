@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
+#include "canvas/foundation/object_id.hpp"
 
 namespace canvas::input { struct PlatformPointerBatch; }
 namespace canvas::semantic { struct Operation; }
@@ -16,11 +18,20 @@ enum class DiagnosticCacheProfile { kLow, kMedium, kHigh, kHigher, kExtreme, kMa
 struct DiagnosticCacheLimits final {
   std::optional<std::size_t> optionalBytes, sharedBytes, entryBytes;
 };
+inline constexpr std::size_t kMaxFontImportBytes = 32U * 1024U * 1024U;
+enum class FontImportError { kNone, kInvalidArgument, kBusy, kDecodeFailed, kInvalidFallback, kResourceRejected };
+struct FontImportResult final {
+  FontImportError error;
+  foundation::ObjectId fontId{};
+  std::string family{};
+};
 
 // Transitional internal bridge for platform migration. It never owns a core.
 class RuntimePlatformAccess final {
  public:
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
+  [[nodiscard]] static FontImportResult importFont(
+      RuntimeComposition&, std::vector<std::uint8_t>, std::optional<foundation::ObjectId> fallback);
   // Configure an ink-only contact policy before binding the platform surface.
   [[nodiscard]] static bool configureMultiInk(RuntimeComposition&) noexcept;
   // A complete stroke whose platform presentation is already owned by the host.

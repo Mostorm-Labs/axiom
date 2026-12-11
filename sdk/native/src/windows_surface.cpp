@@ -118,7 +118,6 @@ public:
     }
 
     bool lose() override { return detach(); }
-    bool loadFonts() override { return renderer_->loadFonts(); }
     std::uint64_t nowNs() const noexcept override { return renderer_->nowNs(); }
 
     bool shutdown() override {

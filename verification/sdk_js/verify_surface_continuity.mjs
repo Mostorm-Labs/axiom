@@ -15,7 +15,7 @@ try{
   page.on('pageerror',e=>exceptions.push(String(e)));await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(()=>document.getElementById('result').textContent!=='PENDING',null,{timeout:60000});
   const result=JSON.parse(await page.locator('#result').textContent()),sha256={};
-  for(const name of ['axiom.mjs','internal/axiom.mjs','axiom.wasm','axiom.data'])sha256[name]=createHash('sha256').update(await fs.readFile(path.join(sdk,name))).digest('hex');
+  for(const name of ['axiom.mjs','internal/axiom.mjs','axiom.wasm'])sha256[name]=createHash('sha256').update(await fs.readFile(path.join(sdk,name))).digest('hex');
   await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,JSON.stringify({result,exceptions,sha256,scope:'Chrome WebGL2 DPR2; real GPU fences delayed; synthetic DOM input'},null,2));
   console.log(JSON.stringify({result,exceptions}));if(result.status!=='PASS'||exceptions.length)process.exitCode=1;
 }finally{await browser.close();await new Promise(r=>server.close(r));}

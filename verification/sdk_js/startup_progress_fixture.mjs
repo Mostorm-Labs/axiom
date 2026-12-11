@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 
-export function createStartupProgressFixture(wasm, data) {
+export function createStartupProgressFixture(wasm) {
   const gzip = gzipSync(wasm, {level: 1});
   const digest = createHash('sha256').update(wasm).digest('hex');
   const requests = {};
@@ -13,15 +13,10 @@ export function createStartupProgressFixture(wasm, data) {
         response.end(JSON.stringify({wasmBytes: wasm.byteLength}));
         return true;
       }
-      const match = /^\/startup\/([a-z-]+)\/(axiom\.wasm|axiom\.data)$/.exec(url.pathname);
+      const match = /^\/startup\/([a-z-]+)\/axiom\.wasm$/.exec(url.pathname);
       if (!match) return false;
-      const [, scenario, asset] = match;
+      const [, scenario] = match;
       const headers = {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'};
-      if (asset === 'axiom.data') {
-        response.writeHead(200, {...headers, 'Content-Length': data.byteLength});
-        response.end(data);
-        return true;
-      }
       requests[scenario] = (requests[scenario] ?? 0) + 1;
       const interrupt = scenario === 'truncated' || (scenario === 'retry' && requests[scenario] === 1);
       const compressed = ['gzip', 'gzip-unmatched', 'cross-origin', 'cross-origin-matched'].includes(scenario);

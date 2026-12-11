@@ -19,7 +19,6 @@ class SessionPlatform {
   public:
     virtual ~SessionPlatform() = default;
     virtual Json open(runtime::RuntimeComposition&, const Json&) = 0;
-    virtual bool loadFonts() = 0;
     virtual bool resize(float, float, float) = 0;
     virtual bool lose() = 0;
     virtual Json frame(bool) = 0;

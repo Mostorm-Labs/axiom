@@ -1,4 +1,4 @@
-import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
+import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
 export * from '../api/axiom.mjs';
 export type AnchorRect = readonly [number, number, number, number];
 export interface Anchor {
@@ -31,7 +31,7 @@ export type RuntimeStartupProgress =
 export interface RuntimeOptions {
   diagnostics?:DiagnosticsOptions;
   mount: HTMLElement; documentId?: Id128; assetBaseURL?: URL | string;
-  builtinFonts?:boolean;initialResources?:InitialResources;permission?:'unconfigured'|'localSingleUser'|'contextUnavailable';
+  initialResources?:InitialResources;permission?:'unconfigured'|'localSingleUser'|'contextUnavailable';
   onOperation?: (bytes:Uint8Array)=>void; onError?:(error:AxiomError)=>void;
   /** Observes this startup before the factory Promise settles. */
   onStartupProgress?: (event: RuntimeStartupProgress)=>void;
@@ -46,7 +46,7 @@ export interface Runtime {
   appearance:AppearanceAPI;
   readonly version:'1.6.0.0'; readonly canvas:HTMLCanvasElement;
   readonly diagnostics:{readCacheProfile():CacheProfileState;readCacheUsage():CacheUsageState};
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   readBackground():DocumentBackground;
   /** Read-only committed content; owned bytes. Default complete visible content, 16px padding. */
@@ -84,6 +84,7 @@ export interface Runtime {
   selectSection(id:Id128):Promise<CommandResult>;selectSectionChildren(id:Id128):Promise<CommandResult>;
   group():Promise<CommandResult>;ungroup(id?:Id128):Promise<CommandResult>;enterGroup(id?:Id128):Promise<CommandResult>;leaveGroup():Promise<CommandResult>;
   text:{read():TextSnapshot;fonts():FontCatalog;fontStatus(id:Id128):FontEntry|null;
+    importFont(bytes:Uint8Array, options?:FontImportOptions):Promise<ImportedFont>;
     readCreationDefaults():TextCreationDefaults;setCreationDefaults(defaults:TextCreationDefaults):Promise<CommandResult>;
     create(x:number,y:number,width?:number):Promise<TextSnapshot>;edit(id:Id128):Promise<TextSnapshot>;editAtPoint(x:number,y:number):Promise<TextSnapshot>;
     replace(text:string,range?:[number,number]):Promise<CommandResult>;select(start:number,length:number):Promise<CommandResult>;

@@ -112,6 +112,7 @@ import {
   demoBrushFieldBounds,
   demoBrushFieldPatch,
   resolveDemoFontChoices,
+  importDemoFonts,
   resolveDemoSelectionToolbar,
   type DemoAppearance,
   type DemoBrush,
@@ -1721,10 +1722,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     prepared.current = true;
     void (async () => {
       await waitForDemoSurface(controller);
-      if (startup.preset) await creationAppearance.applyPreset(startup.preset, controller.text);
+      if (startup.preset) {
+        if (files.readFont) await importDemoFonts(controller.text, files.readFont);
+        await creationAppearance.applyPreset(startup.preset, controller.text);
+      }
       await startup.prepare?.(controller);
+      setFonts((await controller.text.fonts()).entries);
     })().then(startup.resolve, startup.reject);
-  }, [controller, creationAppearance, startup, surfaceEnabled]);
+  }, [controller, creationAppearance, files, startup, surfaceEnabled]);
 
   const initialized = state !== undefined;
   useEffect(() => {

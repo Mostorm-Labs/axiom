@@ -67,8 +67,7 @@ macOS arm64/macOS 15, Windows x64. Android x86_64 has a build entry but is not
 verified in this checkpoint. Other ABIs are not advertised as supported.
 
 For Apple, staging automatically assembles device+simulator into
-`native/apple/axiom.xcframework`; supply both installs. Assets ship as a
-complete `AxiomAssets.bundle` to preserve font subdirectories. Set the consumer
+`native/apple/axiom.xcframework`; supply both installs. Set the consumer
 Podfile deployment target to at least iOS 17. Staging rejects dirty source,
 foreign revision/version/resources and modified native bytes. Each install must
 come from `build_native_sdk.py` at the same clean commit.
@@ -85,13 +84,14 @@ python3 tools/release/native_package.py --platform ios --install ios-arm64=out/r
 ```
 
 Android additionally needs the accepted NDK 27.2.12479018 (`--ndk <path>`).
-Platform SDK packages ship Excalifont and the font catalog. The application
-can load the matching Noto and Xiaolai bytes from `axiom-font-assets.zip` and
-publish them using `controller.resources.token(id)` and
-`controller.resources.publish(token, bytes)`. For offline startup, add the
-extracted font files to the app's asset directory, preserving the relative
-paths. Android uses the app's assets, Apple uses `AxiomAssets.bundle`, and
-RNW uses `AxiomAssets` beside the executable.
+After the canvas attaches, the application reads its own TTF/OTF file bytes
+and calls `controller.text.importFont(bytes, {fallback})` on each board that
+uses the face. Use the returned `fontId` for `text.setCreationDefaults` or
+`text.format`. The fallback argument is optional and uses an ID returned by
+an earlier import. Reopen a saved board by supplying the same bytes and
+fallback configuration after restore. The separate `axiom-font-assets.zip`
+contains the fonts used by the Demo. Pass `files.readFont(relativePath)`
+to the shared Demo to load them from the application's chosen storage.
 
 Install the common package and exactly one platform package using
 `npm install <absolute-package-path>`; source
@@ -206,6 +206,8 @@ The shared Runtime owns the amber EGL preview and the committed stroke.
 Use an external React Native 0.83.10 iOS consumer with a UIKit scene and matching
 staged common and iOS packages. Use the shared Demo entry in the consumer's `App.tsx`.
 Add `demo/ios/AxiomDemoFiles.mm` to the application target's Compile Sources.
+To enable text at board open, extract `axiom-font-assets.zip` into the
+Demo application's `AxiomDemoFonts` folder resource and preserve its layout.
 Link the iOS system library `libz.tbd` for the Demo's gzip diagnostic files.
 This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
 sheet for exported images. Its import picker accepts files up to 32 MB.

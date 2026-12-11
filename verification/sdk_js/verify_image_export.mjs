@@ -15,7 +15,7 @@ const observation = {checks: {}, errors: [], exceptions: [], input: 'Chrome CDP 
 try {
   await stageWebConsumer(process.argv[2], files);
   const hashes = {};
-  for (const name of ['axiom.mjs', 'internal/axiom.mjs', 'axiom.wasm', 'axiom.data', 'pointer_input.mjs',
+  for (const name of ['axiom.mjs', 'internal/axiom.mjs', 'axiom.wasm', 'pointer_input.mjs',
     'text_input.mjs', 'example.html', 'demo-boards.mjs', 'demo-diagnostics.mjs']) {
     hashes[name] = createHash('sha256').update(await fs.readFile(path.join(files, name))).digest('hex');
   }

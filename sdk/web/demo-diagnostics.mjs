@@ -1,23 +1,23 @@
 import {createRuntime} from './axiom.mjs';
 import {captureBoardFile, diagnosticRestoreOptions, readBoardFile, restoreBoardResources, restoreBoardView} from './api/demo-board-file.mjs';
-import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage} from './api/demo-controls.mjs';
+import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage, importDemoFonts} from './api/demo-controls.mjs';
 
-let builtinFonts;
-function readBuiltinFontCatalog() {
+let demoFontCatalog;
+function readDemoFontCatalog() {
   const load = async file => {
-    const response = await fetch(new URL(file, import.meta.url));
-    if (!response.ok) throw new Error('无法读取 SDK 内置字体清单。');
+    const response = await fetch(new URL('font-assets/' + file, import.meta.url));
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error('无法读取 Demo 字体清单。');
     return response.json();
   };
-  return builtinFonts ??= Promise.all([load('./diagnostics/noto-font.json'), load('./diagnostics/font-catalog.json')])
+  return demoFontCatalog ??= Promise.all([load('noto-font.json'), load('fonts/catalog.json')])
     .then(([noto, catalog]) => new Map([
-      ['sha256:' + noto.sha256, {byteLength: noto.bytes, file: 'axiom-font.otf', external: true}],
-      ...catalog.fonts.map(font => ['sha256:' + font.sha256, {
+      ...(noto ? [['sha256:' + noto.sha256, {byteLength: noto.bytes, file: 'axiom-font.otf'}]] : []),
+      ...(catalog?.fonts ?? []).map(font => ['sha256:' + font.sha256, {
         byteLength: font.bytes, file: 'fonts/' + font.file,
-        external: font.optional_at_runtime === true, optional: font.optional_at_runtime === true,
       }]),
     ]))
-    .catch(error => { builtinFonts = undefined; throw error; });
+    .catch(error => { demoFontCatalog = undefined; throw error; });
 }
 
 function fontReader(runtime) {
@@ -34,26 +34,17 @@ function fontReader(runtime) {
   };
 }
 
-async function readExternalFont(asset, signal) {
-  const response = await fetch(new URL('font-assets/' + asset.file, import.meta.url), {signal});
-  if (response.status === 404 && asset.optional) return undefined;
+async function readExternalFont(file, byteLength) {
+  const response = await fetch(new URL('font-assets/' + file, import.meta.url));
+  if (response.status === 404) return undefined;
   if (!response.ok) throw new Error('请将外置字库部署到 Demo 的 font-assets 目录。');
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength !== asset.byteLength) throw new Error('外置字库版本与 SDK 字体清单不匹配。');
+  if (byteLength !== undefined && bytes.byteLength !== byteLength) throw new Error('外置字库与 Demo 字体清单不匹配。');
   return bytes;
 }
 
-export async function loadDemoFonts(runtime, {handwriting = false, signal} = {}) {
-  const catalog = await readBuiltinFontCatalog();
-  for (const entry of runtime.resources.list().entries) {
-    const asset = entry.kind === 2 && catalog.get(entry.sha256);
-    if (!asset?.external || (asset.optional && !handwriting)) continue;
-    if ([1, 2, 3].includes(runtime.resources.receipt(entry.resourceId)?.state)) continue;
-    const bytes = await readExternalFont(asset, signal);
-    if (!bytes) continue;
-    const token = runtime.resources.token(entry.resourceId);
-    if (token && token.expectedSha256 === entry.sha256) await runtime.resources.publish(token, bytes);
-  }
+export function loadDemoFonts(runtime) {
+  return importDemoFonts(runtime.text, readExternalFont);
 }
 
 export async function openDemoRuntime(options, request, source) {
@@ -63,30 +54,23 @@ export async function openDemoRuntime(options, request, source) {
     diagnostics: profile && profile !== 'default' ? {cacheProfile: profile} : undefined,
     ...(board ? await diagnosticRestoreOptions(board) : {}),
   });
-  if (!board) return runtime;
-  let fontMount, fontRuntime, readFallbackFont;
   try {
+    if (!board) {
+      await loadDemoFonts(runtime);
+      return runtime;
+    }
     // The first scheduled frame should use the saved view even when reading
     // embedded resources or fetching the font catalog takes several frames.
     await restoreBoardView(runtime, board.header);
     let fonts;
     if (board.header.resources.some(resource => resource.builtinSha256)) {
-      const catalog = await readBuiltinFontCatalog();
+      const catalog = await readDemoFontCatalog();
       fonts = new Map([...catalog].map(([hash, asset]) => [hash, {
         byteLength: asset.byteLength,
         async read() {
           const available = await source?.readFont(hash, asset.byteLength);
           if (available) return available;
-          if (asset.external) return readExternalFont(asset);
-          // Read Excalifont from the small SDK data bundle.
-          if (!fontRuntime) {
-            fontMount = document.createElement('div');
-            Object.assign(fontMount.style, {position: 'fixed', width: '16px', height: '16px', visibility: 'hidden'});
-            document.body.append(fontMount);
-            fontRuntime = await createRuntime({mount: fontMount, diagnostics: {cacheProfile: 'low'}});
-            readFallbackFont = fontReader(fontRuntime);
-          }
-          return readFallbackFont(hash, asset.byteLength);
+          return readExternalFont(asset.file, asset.byteLength);
         },
       }]));
     }
@@ -95,9 +79,6 @@ export async function openDemoRuntime(options, request, source) {
   } catch (error) {
     await runtime.close().catch(() => {});
     throw error;
-  } finally {
-    await fontRuntime?.close().catch(() => {});
-    fontMount?.remove();
   }
 }
 
@@ -165,7 +146,7 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
   }
   const capture = async () => {
     board.assertIdle();
-    return captureBoardFile(runtime, profile, {fonts: await readBuiltinFontCatalog()});
+    return captureBoardFile(runtime, profile, {fonts: await readDemoFontCatalog()});
   };
   async function replace(imported, message) {
     await host.replace({profile: select.value, board: imported, name: board.name});

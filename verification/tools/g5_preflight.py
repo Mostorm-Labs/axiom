@@ -40,7 +40,7 @@ RECORD_PATHS = {
 REQUIRED = ["G4", "G4.4", "G4.5", "G4.6", "G4.7", "PX0-07-original-P34",
             *[f"FC-{i:02d}-independent-DEV" for i in range(1, 13)],
             "FC-13-original-physical", "FC-13-integrated-physical", "exact-integration-ancestry"]
-SDK_FILES = ["axiom.mjs", "axiom.d.mts", "package.json", "axiom.wasm", "axiom.data",
+SDK_FILES = ["axiom.mjs", "axiom.d.mts", "package.json", "axiom.wasm",
              "internal/axiom.mjs", "pointer_input.mjs", "text_input.mjs"]
 SOURCE_PREFIXES = ("runtime/", "sdk/", "schema/", "apps/", "assets/", "cmake/", "tools/",
                    "verification/runners/g5/", "verification/sdk_web_external/consumer/",

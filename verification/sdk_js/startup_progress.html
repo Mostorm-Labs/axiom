@@ -31,7 +31,7 @@ async function start(scenario, {factory = createRuntime, withoutObserver = false
   if (scenario.startsWith('cross-origin')) assetBaseURL.hostname = 'localhost';
   try {
     const runtime = await factory({
-      mount, assetBaseURL, builtinFonts: false, onError: error => errors.push(error.code),
+      mount, assetBaseURL, onError: error => errors.push(error.code),
       ...(withoutObserver ? {} : {onStartupProgress(event) {
         events.push({...event, streamCalls: streamCalls - streamsAtStart});
         if (listenerThrows && events.length === 1) throw Error('consumer callback failed');

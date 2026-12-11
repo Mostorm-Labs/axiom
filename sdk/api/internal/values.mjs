@@ -11,6 +11,19 @@ export function copyDiagnosticsOptions(options) {
   return value.cacheProfile === undefined ? {} : {cacheProfile: value.cacheProfile};
 }
 
+export function fontImportArgs(bytes, options = {}) {
+  if (Object.prototype.toString.call(bytes) !== '[object Uint8Array]' ||
+      !bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024 ||
+      Object.prototype.toString.call(options) !== '[object Object]' ||
+      Object.keys(options).some(key => key !== 'fallback')) {
+    throw new AxiomError('INVALID_ARGUMENT', 'Expected non-empty font bytes up to 32 MiB and an optional fallback');
+  }
+  const {fallback} = options;
+  if (fallback !== undefined && (typeof fallback !== 'string' || !/^[0-9a-f]{32}$/.test(fallback)))
+    throw new AxiomError('INVALID_ARGUMENT', 'Expected a fallback font ID');
+  return fallback === undefined ? {action: 'importFont'} : {action: 'importFont', fallback};
+}
+
 // The portable contract contains value DTOs and owned byte arrays only. Hermes
 // need not provide the browser structuredClone API for control admission.
 export function copyValue(value, ancestors = new Set()) {

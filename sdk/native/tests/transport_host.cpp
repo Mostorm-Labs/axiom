@@ -10,7 +10,6 @@ class Host final : public canvas::sdk::SessionPlatform {
     canvas::runtime::RuntimeComposition* owner_=nullptr;
 public:
     canvas::sdk::Json open(canvas::runtime::RuntimeComposition& owner,const canvas::sdk::Json&) override {owner_=&owner;return {{"ok",owner.bindSurface(512,512)}};}
-    bool loadFonts() override{return canvas::minimal_runtime_host::bindHostTextFonts(canvas::runtime::RuntimePlatformAccess::core(*owner_),NATIVE_TEST_CJK,NATIVE_TEST_FONTS);}
     bool resize(float w,float h,float)override{return owner_&&owner_->bindSurface(unsigned(w),unsigned(h));}
     bool lose()override{return false;}
     canvas::sdk::Json frame(bool)override{return {{"ok",owner_&&owner_->ownerPump()}};}

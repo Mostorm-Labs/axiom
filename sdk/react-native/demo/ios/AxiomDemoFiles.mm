@@ -90,8 +90,7 @@ RCT_EXPORT_METHOD(pickDiagnostic:(RCTPromiseResolveBlock)resolve reject:(RCTProm
 
 - (NSDictionary<NSString *, NSDictionary *> *)bundledFonts {
   if (self.diagnosticFonts) return self.diagnosticFonts;
-  NSBundle *sdk = [NSBundle bundleForClass:NSClassFromString(@"AxiomNative")];
-  NSURL *bundle = [sdk URLForResource:@"AxiomAssets" withExtension:@"bundle"];
+  NSURL *bundle = [NSBundle.mainBundle URLForResource:@"AxiomDemoFonts" withExtension:nil];
   if (!bundle) return @{};
   NSMutableDictionary<NSString *, NSDictionary *> *fonts = [NSMutableDictionary dictionary];
   void (^addFont)(NSDictionary *, NSString *) = ^(NSDictionary *entry, NSString *path) {
@@ -126,6 +125,23 @@ RCT_EXPORT_METHOD(pickDiagnostic:(RCTPromiseResolveBlock)resolve reject:(RCTProm
   }
   self.diagnosticFonts = fonts;
   return self.diagnosticFonts;
+}
+
+RCT_EXPORT_METHOD(readDemoFont:(NSString *)path
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  NSURL *root = [NSBundle.mainBundle URLForResource:@"AxiomDemoFonts" withExtension:nil];
+  if (!root) { resolve(nil); return; }
+  NSURL *url = [[root URLByAppendingPathComponent:path] URLByResolvingSymlinksInPath];
+  if (![url.path hasPrefix:[root.URLByResolvingSymlinksInPath.path stringByAppendingString:@"/"]]) {
+    reject(@"DEMO_FONT_PATH", @"无法读取 Demo 字体路径", nil);
+    return;
+  }
+  NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+  if (data.length > AxiomMaxDiagnosticPart) {
+    reject(@"DEMO_FONT_TOO_LARGE", @"Demo 字体超过读取限制", nil);
+    return;
+  }
+  resolve(data ? [data base64EncodedStringWithOptions:0] : nil);
 }
 
 RCT_EXPORT_METHOD(listDiagnosticFonts:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {

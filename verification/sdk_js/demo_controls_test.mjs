@@ -141,7 +141,7 @@ test('both hosts can render the same dock and insertion choices in order', async
   assert.deepEqual(DEMO_FILL_MODES.map(({id}) => id), ['none', 'solid', 'hachure', 'crosshatch']);
 });
 
-test('flowchart tools append shape codes and presets require the catalog font', async () => {
+test('flowchart presets apply drawing styles before the host imports its fonts', async () => {
   const {DEMO_SHAPES, resolveDemoDrawingPreset} = await import('../../sdk/api/demo-controls.mjs');
   assert.equal(DEMO_SHAPES.find(shape => shape.id === 'diamond')?.shapeCode, 8);
   assert.equal(DEMO_SHAPES.find(shape => shape.id === 'parallelogram')?.shapeCode, 9);
@@ -154,7 +154,8 @@ test('flowchart tools append shape codes and presets require the catalog font', 
   assert.equal(resolveDemoDrawingPreset('warm', catalog).connector.roughness, 1);
   assert.deepEqual(resolveDemoDrawingPreset('blackWhite', catalog).shape.fill, [1, 1, 1, 1]);
   assert.equal(resolveDemoDrawingPreset('warm', catalog).text.font, '2'.repeat(32));
-  assert.throws(() => resolveDemoDrawingPreset('warm', catalog.slice(0, 1)));
+  assert.equal(resolveDemoDrawingPreset('warm', catalog.slice(0, 1)).text.font, catalog[0].id);
+  assert.equal(resolveDemoDrawingPreset('warm', []).text.font, null);
 });
 
 test('the sketch preset keeps Excalifont when Xiaolai cannot be used', async () => {
@@ -166,7 +167,7 @@ test('the sketch preset keeps Excalifont when Xiaolai cannot be used', async () 
   assert.equal(resolveDemoDrawingPreset('warm', [noto, withNoto]).text.font, withNoto.id);
   assert.equal(resolveDemoDrawingPreset('warm', [noto, {...xiaolai, family: ''}, withXiaolai, withNoto]).text.font,
     withNoto.id);
-  assert.equal(resolveDemoDrawingPreset('blackWhite', [{...noto, family: ''}, withNoto]).text.font, withNoto.id);
+  assert.equal(resolveDemoDrawingPreset('blackWhite', [{...noto, family: ''}, withNoto]).text.font, null);
   assert.equal(resolveDemoDrawingPreset('warm', [noto, xiaolai, withXiaolai, withNoto]).text.font, withXiaolai.id);
   assert.deepEqual(resolveDemoFontChoices([noto, withNoto]), [
     {id: noto.id, label: 'Noto Sans CJK SC'},
@@ -328,7 +329,7 @@ test('demo offers SC and the fallback-enabled NearHub handwriting face', async (
   const sc = {id: '0202fc00000000000000000000000000', family: 'Noto Sans CJK SC'};
   const legacy = {id: '1003fc00000000000000000000000000', family: 'Excalifont'};
   const fallback = {id: '1103fc00000000000000000000000000', family: 'Xiaolai'};
-  const handwriting = {id: '1203fc00000000000000000000000000', family: 'Excalifont'};
+  const handwriting = {id: '1203fc00000000000000000000000000', family: 'Excalifont', fallback: fallback.id};
   assert.deepEqual(resolveDemoFontChoices([fallback, legacy, handwriting, sc]), [
     {id: sc.id, label: 'Noto Sans CJK SC'},
     {id: handwriting.id, label: 'NearHub 手绘'},

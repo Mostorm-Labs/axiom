@@ -29,7 +29,7 @@ def assemble(normal, normal_build, qualification_build, output, manifest):
     assert any(task in output.parts for task in ('G5-UR1d-resource-recovery','G5-UR1d-physical-loss-repair-r1','G5-UR2a-current-scene-handoff-r2'))
     shutil.copytree(normal,output)
     replacements={}
-    for name in ('internal/axiom.mjs','axiom.wasm','axiom.data'):
+    for name in ('internal/axiom.mjs','axiom.wasm'):
         source=qualification_build/'sdk/web/internal'/Path(name).name
         assert source.is_file(),source
         shutil.copyfile(source,output/name)

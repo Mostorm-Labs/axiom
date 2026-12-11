@@ -14,7 +14,7 @@ const result={scope:'Chrome WebGL2, root SDK, synthetic mouse; compare opaque in
 let server,browser;
 try {
  await fs.cp(sdk,root,{recursive:true});await fs.writeFile(path.join(root,'index.html'),html);
- for(const name of ['axiom.mjs','axiom.wasm','axiom.data','internal/axiom.mjs'])result.sha256[name]=createHash('sha256').update(await fs.readFile(path.join(root,name))).digest('hex');
+ for(const name of ['axiom.mjs','axiom.wasm','internal/axiom.mjs'])result.sha256[name]=createHash('sha256').update(await fs.readFile(path.join(root,name))).digest('hex');
  server=http.createServer(async(req,res)=>{try{
   const p=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname.replace(/\/$/,'/index.html'));
   if(!p.startsWith(root+path.sep))throw Error('path');

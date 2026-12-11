@@ -15,7 +15,6 @@ public:
     sdk::Json open(runtime::RuntimeComposition& owner,const sdk::Json&) override {
         owner_=&owner;return {{"ok",owner.bindSurface(256,256)}};
     }
-    bool loadFonts() override{return false;}
     bool resize(float w,float h,float) override{return owner_&&owner_->bindSurface(unsigned(w),unsigned(h));}
     bool lose() override{return false;}
     sdk::Json frame(bool) override{return {{"ok",owner_&&owner_->ownerPump()}};}

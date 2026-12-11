@@ -67,12 +67,17 @@ interface NativeDemoFiles extends DemoImagePicker {
   shareDiagnostic?(base64: string): Promise<void>;
   listDiagnosticFonts?(): Promise<Record<string, number>>;
   readDiagnosticFont?(sha256: string): Promise<string>;
+  readDemoFont?(relativePath: string): Promise<string | null>;
   transformDiagnosticSnapshot?(base64: string, byteLength: number): Promise<string>;
 }
 
 const nativeFiles = TurboModuleRegistry.get<NativeDemoFiles>('AxiomDemoFiles');
 const nativePicker = nativeFiles ?? TurboModuleRegistry.get<DemoImagePicker>('AxiomDemoImagePicker');
 export const defaultFiles: DemoFileHost = {
+  readFont: nativeFiles?.readDemoFont ? async path => {
+    const data = await nativeFiles.readDemoFont!(path);
+    return data == null ? null : decodeImageBytes(data);
+  } : undefined,
   pickImage: nativePicker ? async () => {
     const image = await nativePicker.pickImage();
     return image && {bytes: decodeImageBytes(image.base64), mime: image.mime};

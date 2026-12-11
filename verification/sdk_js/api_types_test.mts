@@ -60,6 +60,13 @@ const projection=sdk.multi.read(), property=projection.properties['3'];
 await sdk.multi.setProperty(3,{type:'float',value:.5},projection.stamp,property.eligible);
 const color:Color=[0,0,1,1];await sdk.text.format({color,bold:true});
 const textPresent:boolean=sdk.text.read().hasText;void textPresent;
+const fallback = await sdk.text.importFont(new Uint8Array([1]));
+const importedFont = await sdk.text.importFont(new Uint8Array([1]), {fallback: fallback.fontId});
+await sdk.text.format({font:importedFont.fontId});
+// @ts-expect-error a font import receives bytes
+await sdk.text.importFont('https://example.com/font.otf');
+// @ts-expect-error matching a fallback requires its full Id128
+await sdk.text.importFont(new Uint8Array([1]), {fallback:42});
 await sdk.setBackground({mode:'dots',color:[1,1,1,1],patternColor:[0,0,0,.5]});
 const exported=await sdk.exportImage({format:'jpg',scale:2,background:[1,1,1,1],generation:sdk.readState().generation});
 exported.bytes.slice();exported.mimeType;exported.bounds[3];exported.generation;

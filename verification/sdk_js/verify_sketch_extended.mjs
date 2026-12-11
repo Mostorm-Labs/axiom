@@ -9,7 +9,7 @@ const result={checks:{},errors:[],exceptions:[],files:{},input:'Chrome CDP mouse
 const delay=ms=>new Promise(r=>setTimeout(r,ms));let server,browser,socket,send,failure;
 try {
  await fs.mkdir(files);
- for(const name of ['axiom.mjs','axiom.d.mts','package.json','internal','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs','example.html']){await fs.cp(path.resolve(process.argv[2],name),path.join(files,name),{recursive:true});if(name!=='internal')result.files[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');}
+ for(const name of ['axiom.mjs','axiom.d.mts','package.json','internal','axiom.wasm','pointer_input.mjs','text_input.mjs','example.html']){await fs.cp(path.resolve(process.argv[2],name),path.join(files,name),{recursive:true});if(name!=='internal')result.files[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');}
  result.files['internal/axiom.mjs']=createHash('sha256').update(await fs.readFile(path.join(files,'internal/axiom.mjs'))).digest('hex');
  await fs.copyFile(new URL('./sketch-extended.html',import.meta.url),path.join(files,'index.html'));await fs.copyFile(new URL('./sketch-extended-matrix.html',import.meta.url),path.join(files,'matrix.html'));
  if(process.argv[5])for(const name of ['fixture.bin','native-render.png'])await fs.copyFile(path.resolve(process.argv[5],name),path.join(files,name));

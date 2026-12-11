@@ -46,6 +46,6 @@ try{
  checks.groupAcceptsCompactAndShapes=observations.compactGroup.ok&&observations.compactGroup.state.selected.length===1;
  if(observations.compactGroup.ok){await settle();await page.evaluate(()=>sdk.ungroup());await settle();checks.ungroupPreservesCompactAndShapes=(await page.evaluate(()=>sdk.readState().selected.length))===3;}
  await page.screenshot({path:output.replace(/\.json$/,'.png')});
- const sha256={};for(const name of ['axiom.mjs','axiom.wasm','axiom.data','internal/axiom.mjs'])sha256[name]=createHash('sha256').update(await fs.readFile(path.join(sdk,name))).digest('hex');
+ const sha256={};for(const name of ['axiom.mjs','axiom.wasm','internal/axiom.mjs'])sha256[name]=createHash('sha256').update(await fs.readFile(path.join(sdk,name))).digest('hex');
  await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,JSON.stringify({checks,observations,errors,sha256,consumer:root},null,2));console.log(JSON.stringify({checks,errors}));if(errors.length||Object.values(checks).some(x=>!x))process.exitCode=1;
 }finally{await browser.close();await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});}

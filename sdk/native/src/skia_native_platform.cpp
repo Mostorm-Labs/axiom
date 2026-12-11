@@ -1,5 +1,4 @@
 #include "skia_native_platform.hpp"
-#include "host_font_resources.hpp"
 #include <canvas/runtime/internal/runtime_composition_core.hpp>
 #include <canvas/runtime/internal/runtime_platform_access.hpp>
 #include <chrono>
@@ -11,7 +10,6 @@ class Platform final:public NativeSessionPlatform {
  runtime::RuntimeComposition* owner_=nullptr;
  NativeView initial_;
  NativeSurfaceFactory factory_;
- std::filesystem::path assets_;
  std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile_;
  render::SkiaSurfaceProvider* canonical_=nullptr;
  render::SkiaSurfaceProvider* preview_=nullptr;
@@ -43,9 +41,9 @@ class Platform final:public NativeSessionPlatform {
       shown ? std::optional{time} : std::nullopt});
  }
 public:
- Platform(NativeView view, NativeSurfaceFactory factory, std::filesystem::path assets,
+ Platform(NativeView view, NativeSurfaceFactory factory,
           std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile)
-     : initial_(view), factory_(std::move(factory)), assets_(std::move(assets)),
+     : initial_(view), factory_(std::move(factory)),
        defaultCacheProfile_(defaultCacheProfile) {}
  std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept override {
   return defaultCacheProfile_;
@@ -88,7 +86,6 @@ public:
   return detach()&&attach(view);
  }
  bool lose()override{return detach();}
- bool loadFonts()override{return minimal_runtime_host::bindHostTextFonts(core(),assets_/"axiom-font.otf",assets_/"fonts");}
  Json frame(bool force)override{
   if(!owner_||!canonical_||!preview_)return {{"ok",false},{"code","NOT_ATTACHED"}};
   serviceCanonicalPresentation();
@@ -121,8 +118,8 @@ public:
 };
 }
 std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(
-    const NativeView& view, NativeSurfaceFactory factory, const std::filesystem::path& assets,
+    const NativeView& view, NativeSurfaceFactory factory, const std::filesystem::path&,
     std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile) {
- return std::make_unique<Platform>(view, std::move(factory), assets, defaultCacheProfile);
+ return std::make_unique<Platform>(view, std::move(factory), defaultCacheProfile);
 }
 }

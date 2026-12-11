@@ -5,9 +5,7 @@
 
 BOOL AxiomInitializeNative(void){
  NSCAssert(NSThread.isMainThread,@"Axiom owner thread");
- NSString* bundle=[[NSBundle bundleForClass:NSClassFromString(@"AxiomNative")] pathForResource:@"AxiomAssets" ofType:@"bundle"];
- if(!bundle)return NO;
- const char* path=bundle.UTF8String;return axiom_native_initialize(path,strlen(path))==0;
+ return axiom_native_initialize(nullptr,0)==AXIOM_NATIVE_OK;
 }
 static std::vector<std::uint8_t> bytes(NSArray* value){
  if(value.count>134217728)throw std::invalid_argument("bytes limit");
@@ -22,7 +20,7 @@ RCT_EXPORT_MODULE(AxiomNative)
 - (dispatch_queue_t)methodQueue{return dispatch_get_main_queue();}
 - (void)createSession:(NSString*)options snapshot:(NSArray*)snapshot resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject{
  options=[options copy];snapshot=[snapshot copy];
- dispatch_async(dispatch_get_main_queue(), ^{try{if(!AxiomInitializeNative())throw std::runtime_error("Missing matching AxiomAssets bundle");const auto data=bytes(snapshot);const char* json=options.UTF8String;char token[33]{};if(axiom_native_create(json,strlen(json),data.data(),data.size(),token))throw std::runtime_error("create rejected");resolve(@(token));}catch(const std::exception& e){reject(@"CREATE_REJECTED",@(e.what()),nil);}});
+ dispatch_async(dispatch_get_main_queue(), ^{try{if(!AxiomInitializeNative())throw std::runtime_error("Axiom initialization failed");const auto data=bytes(snapshot);const char* json=options.UTF8String;char token[33]{};if(axiom_native_create(json,strlen(json),data.data(),data.size(),token))throw std::runtime_error("create rejected");resolve(@(token));}catch(const std::exception& e){reject(@"CREATE_REJECTED",@(e.what()),nil);}});
 }
 - (void)request:(NSString*)session request:(NSString*)request bytes:(NSArray*)value resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject{
  session=[session copy];request=[request copy];value=[value copy];
