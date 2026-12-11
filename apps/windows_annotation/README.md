@@ -46,6 +46,11 @@ msbuild apps/windows_annotation/AxiomAnnotation.csproj /p:Configuration=Release 
 
 The app uses the Windows SDK C ABI through P/Invoke. Keep `axiom.dll` and `icudtl.dat` alongside the executable. Keep the SDK's license files for redistribution. The WPF project has no NuGet packages.
 
+For a Windows x64 native development SDK built with
+`tools/release/build_native_sdk.py`, pass its install directory as
+`AxiomSdkDir` in the same MSBuild command. The build stages the DLL and ICU
+data from that install.
+
 ## Verify the Windows SDK integration
 
 From an x64 Visual Studio developer shell in an interactive desktop session, run the external consumer test against the installed SDK. It briefly shows a small test window to check composition and input hit testing.
