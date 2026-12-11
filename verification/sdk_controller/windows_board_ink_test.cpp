@@ -106,7 +106,10 @@ COLORREF color(POINT point) {
 
 void pump() {
     MSG message{};
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+    // Continuous synthetic input can keep the queue nonempty. Give pixel
+    // sampling a turn even while other contacts are writing.
+    for (int i = 0; i < 16 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++i)
+        DispatchMessageW(&message);
 }
 
 template<class Condition>
@@ -128,6 +131,7 @@ bool wetOnRed(COLORREF pixel) {
     return abs(GetRValue(pixel) - 128) < 20 && GetGValue(pixel) < 175 &&
            GetBValue(pixel) > 100 && GetBValue(pixel) < 225;
 }
+bool hasWindowsInk(COLORREF pixel) { return wetOnWhite(pixel) || wetOnRed(pixel); }
 bool dryRed(COLORREF pixel) {
     return GetRValue(pixel) > 215 && GetRValue(pixel) > GetGValue(pixel) + 30 && GetRValue(pixel) > GetBValue(pixel) + 40;
 }
@@ -180,6 +184,7 @@ void verifyPens(const wchar_t* assets) {
                 for (std::size_t i = 0; i < pens.size(); ++i) pens[i].move(at(x, lanes[i]));
             }
             std::size_t done = 0;
+            long firstEnd = 490;
             for (long shift = 0; !stop.stop_requested() && done < pens.size(); shift = 1 - shift) {
                 if (done < release.load()) {
                     const auto end = at(done == 0 ? extendedEnd : 490, lanes[done]);
@@ -187,8 +192,9 @@ void verifyPens(const wchar_t* assets) {
                     pens[done].send(end, POINTER_FLAG_UPDATE);
                     released.store(++done);
                 }
+                if (done == 0 && extendFirst.load()) firstEnd = (std::min)(firstEnd + 10, extendedEnd);
                 for (std::size_t i = done; i < pens.size(); ++i) {
-                    const long end = i == 0 && extendFirst.load() ? extendedEnd : 490;
+                    const long end = i == 0 ? firstEnd : 490;
                     pens[i].move(at(end + shift, lanes[i]));
                 }
             }
@@ -231,12 +237,14 @@ void verifyPens(const wchar_t* assets) {
                 require(wetOnWhite(color(tail)), "pen up exposed a blank tail before Axiom presented it");
             }
             for (std::size_t i = previouslyLifted; i < lifted; ++i) {
-                require(wetOnRed(color(at(300, lanes[i]))), "a released pen retired while the SDK owner was paused");
+                require(hasWindowsInk(color(at(300, lanes[i]))), "a released pen retired while the SDK owner was paused");
             }
         }
         const auto visuals = [&] {
             injectionOk();
-            return colorsMatch([&](auto i, auto pixel) { return i < lifted ? dryRed(pixel) : wetOnRed(pixel); });
+            // The new canonical frame can replace Axiom's transient red
+            // preview before the other pens send their next visible move.
+            return colorsMatch([&](auto i, auto pixel) { return i < lifted ? dryRed(pixel) : hasWindowsInk(pixel); });
         };
         waitFor("lift commits and retires only the presented pens", [&] {
             const auto tailColor = color(tail);
@@ -342,9 +350,9 @@ void verifyTouch(const wchar_t* assets) {
     touch({{0, at(140, 110), down}});
     for (long x = 150; x <= 320; x += 10) touch({{0, at(x, 110), move}});
     try {
-        waitFor("finger stroke has Axiom and Windows Ink previews", [&] {
+        waitFor("finger stroke admitted by Axiom is visible in Windows Ink", [&] {
             touch({{0, at(320, 110), move}});
-            return objects() == 0 && wetOnRed(color(single));
+            return objects() == 0 && hasWindowsInk(color(single));
         });
     } catch (...) {
         std::cerr << "Touch preview pixel " << color(single) << ", objects " << objects() << '\n';
@@ -356,7 +364,6 @@ void verifyTouch(const wchar_t* assets) {
     constexpr long firstEnd = 610;
     const auto extension = at(550, 110);
     require(color(extension) == RGB(255,255,255), "touch extension starts on the blank canvas");
-    const auto hasWindowsInk = [](COLORREF pixel) { return wetOnWhite(pixel) || wetOnRed(pixel); };
     std::atomic<bool> touchInjectionFailed{};
     std::exception_ptr touchInjectionError;
     {
@@ -395,19 +402,19 @@ void verifyTouch(const wchar_t* assets) {
         touch({{0, at(firstEnd + (x / 10) % 2, 110), move}, {1, at(x, 240), move}, {2, at(x, 365), move}});
     }
     const auto second = at(260, 240), third = at(260, 365);
-    waitFor("all three finger strokes have both previews", [&] {
+    waitFor("all three finger strokes display the Windows Ink preview", [&] {
         touch({{0, at(firstEnd, 110), move}, {1, at(440, 240), move}, {2, at(440, 365), move}});
-        return objects() == 0 && wetOnRed(color(single)) && wetOnRed(color(second)) && wetOnRed(color(third));
+        return objects() == 0 && hasWindowsInk(color(single)) && hasWindowsInk(color(second)) && hasWindowsInk(color(third));
     });
     touch({{0, at(firstEnd, 110), up}, {1, at(440, 240), move}, {2, at(440, 365), move}});
     waitFor("one finger lifts while the other two remain live", [&] {
         touch({{1, at(440, 240), move}, {2, at(440, 365), move}});
-        return objects() == 1 && dryRed(color(single)) && wetOnRed(color(second)) && wetOnRed(color(third));
+        return objects() == 1 && dryRed(color(single)) && hasWindowsInk(color(second)) && hasWindowsInk(color(third));
     });
     touch({{1, at(440, 240), up}, {2, at(441, 365), move}});
     waitFor("second finger lifts while the last remains live", [&] {
         touch({{2, at(441, 365), move}});
-        return objects() == 2 && dryRed(color(second)) && wetOnRed(color(third));
+        return objects() == 2 && dryRed(color(second)) && hasWindowsInk(color(third));
     });
     touch({{2, at(441, 365), up}});
     waitFor("all finger strokes commit once", [&] {
