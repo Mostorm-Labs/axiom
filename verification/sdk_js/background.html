@@ -18,9 +18,17 @@ async function snapshot(runtime){
   const saved=await runtime.captureSnapshot(metadata);
   return {saved,restore:{bytes:saved.bytes,metadata:{...metadata,checkpointDigest:saved.checkpointDigest,resourceBinding:'55'}}};
 }
-async function pixels(runtime){
-  await wait();const canvas=document.createElement('canvas');canvas.width=runtime.canvas.width;canvas.height=runtime.canvas.height;
-  const ctx=canvas.getContext('2d');ctx.drawImage(runtime.canvas,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+async function pixels(runtime, visible){
+  const canvas=document.createElement('canvas');canvas.width=runtime.canvas.width;canvas.height=runtime.canvas.height;
+  const ctx=canvas.getContext('2d');ctx.globalCompositeOperation='copy';
+  const deadline=performance.now()+5000;
+  let sample;
+  do {
+    await wait();
+    ctx.drawImage(runtime.canvas,0,0);
+    sample=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+  } while(visible&&!visible(sample)&&performance.now()<deadline);
+  return sample;
 }
 function countRed(bytes){let count=0;for(let i=0;i<bytes.length;i+=4)if(bytes[i]>60&&bytes[i+2]<230)++count;return count;}
 function hash(bytes){let result=2166136261;for(const x of bytes)result=Math.imul(result^x,16777619);return result>>>0;}
@@ -77,13 +85,18 @@ window.probe={errors,ready:null,legacyBytes:null,
       row(12,48)<row(12,36)-12;
     checks.notebookGrain=new Set(Array.from({length:90},(_,x)=>row(x,12))).size>1;
     const parchment={mode:'parchment',color:[.95,.875,.714,1],patternColor:[.53,.33,.17,.52]};
-    await a.setBackground(parchment);
-    const grain=await pixels(a);
-    checks.parchmentGrain=channelRange(grain,2)>6;
-    await a.panBy(8,0);const shiftedGrain=await pixels(a);await a.panBy(-8,0);
     const aLine=240*256*4;
-    checks.paperTracksCamera=grain.subarray(aLine+8*4,aLine+248*4).every((n,i)=>Math.abs(n-shiftedGrain[aLine+i])<=2)&&
-      hash(grain)!==hash(shiftedGrain);
+    const parchmentVisible=bytes=>bytes[aLine+120*4+2]<=Math.ceil(parchment.color[2]*255)&&channelRange(bytes,2)>6;
+    await a.setBackground(parchment);
+    const grain=await pixels(a,parchmentVisible);
+    checks.parchmentGrain=parchmentVisible(grain);
+    const grainHash=hash(grain);
+    const followsCamera=shifted=>grain.subarray(aLine+8*4,aLine+248*4).every((n,i)=>Math.abs(n-shifted[aLine+i])<=2)&&
+      grainHash!==hash(shifted);
+    // Two animation frames can elapse while the new view's GPU fence is pending.
+    await a.panBy(8,0);const shiftedGrain=await pixels(a,followsCamera);await a.panBy(-8,0);
+    checks.paperTracksCamera=followsCamera(shiftedGrain);
+    diagnostics.paper={grainHash,shiftedHash:hash(shiftedGrain)};
     const paper=await exportPixels(a), solid=await exportPixels(a,{includePattern:false});
     checks.exportPaper=channelRange(paper,2)>6&&channelRange(solid,2)===0;
     const transparent=await exportPixels(a,{background:'transparent'});
