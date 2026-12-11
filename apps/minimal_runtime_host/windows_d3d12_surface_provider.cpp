@@ -128,6 +128,7 @@ struct WindowsD3D12SurfaceProvider::Impl final {
   ComPtr<IDCompositionDevice> composition;
   ComPtr<IDCompositionTarget> target;
   ComPtr<IDCompositionVisual> visual;
+  ComPtr<IDCompositionVisual> previewParent;
   ComPtr<IDCompositionVisual> delegatedInkVisual;
   ComPtr<IDCompositionDelegatedInkTrail> delegatedInk;
   bool delegatedInkProbed = false;
@@ -140,6 +141,14 @@ struct WindowsD3D12SurfaceProvider::Impl final {
   std::uint64_t fenceValue = 0;
   std::array<std::uint64_t, 3> bufferFenceValues{};
   std::uint32_t currentBufferIndex = 0;
+
+  void detachPreview() noexcept {
+    if (previewParent && visual) {
+      (void)previewParent->RemoveVisual(visual.Get());
+      (void)composition->Commit();
+    }
+    previewParent.Reset();
+  }
 
   void detachDelegatedInk() noexcept {
     if (visual && delegatedInkVisual) (void)visual->RemoveVisual(delegatedInkVisual.Get());
@@ -329,6 +338,7 @@ canvas::render::BackendSubmissionResult WindowsD3D12SurfaceProvider::activateBin
 void WindowsD3D12SurfaceProvider::deactivateBinding() noexcept {
   setOverlayVisible(false);
   impl_->detachDelegatedInk();
+  impl_->detachPreview();
   if (impl_->visual) (void)impl_->visual->SetContent(nullptr);
   if (impl_->target) (void)impl_->target->SetRoot(nullptr);
   if (impl_->composition) (void)impl_->composition->Commit();
@@ -337,7 +347,15 @@ void WindowsD3D12SurfaceProvider::deactivateBinding() noexcept {
   impl_->composition.Reset();
 }
 void WindowsD3D12SurfaceProvider::setOverlayVisible(bool visible) noexcept {
-  visible_.store(visible, std::memory_order_release);
+  const bool wasVisible = visible_.exchange(visible, std::memory_order_acq_rel);
+  if (impl_->previewParent) {
+    if (wasVisible != visible) {
+      if (visible) (void)impl_->visual->SetClip(static_cast<IDCompositionClip*>(nullptr));
+      else (void)impl_->visual->SetClip(D2D_RECT_F{});
+      (void)impl_->composition->Commit();
+    }
+    return;
+  }
   if (attachToOwner_) {
     // The canonical provider is attached directly to the owner HWND.  It is
     // always part of the document presentation; only the transient Arc
@@ -530,6 +548,24 @@ bool WindowsD3D12SurfaceProvider::ensureOverlay() noexcept {
     }
     return true;
   }
+  if (previewBase_) {
+    auto& base = *previewBase_->impl_;
+    if (!impl_->swapChain || (!base.visual && !previewBase_->ensureOverlay())) return false;
+    if (impl_->previewParent != base.visual) {
+      impl_->detachPreview();
+      impl_->visual.Reset();
+      impl_->composition = base.composition;
+      if (FAILED(impl_->composition->CreateVisual(&impl_->visual)) ||
+          FAILED(base.visual->AddVisual(impl_->visual.Get(), TRUE, nullptr))) return false;
+      impl_->previewParent = base.visual;
+    }
+    // Keep the Axiom preview above the document and below the Windows Ink
+    // topmost target, in the same HWND instead of the separate preview popup.
+    const auto clip = overlayVisible() ? impl_->visual->SetClip(static_cast<IDCompositionClip*>(nullptr))
+                                       : impl_->visual->SetClip(D2D_RECT_F{});
+    return SUCCEEDED(clip) && SUCCEEDED(impl_->visual->SetContent(impl_->swapChain.Get())) &&
+           SUCCEEDED(impl_->composition->Commit());
+  }
   if (overlay_ && impl_->composition) {
     return impl_->visual && impl_->swapChain &&
            SUCCEEDED(impl_->visual->SetContent(impl_->swapChain.Get())) &&
@@ -643,7 +679,12 @@ void WindowsD3D12SurfaceProvider::destroyOverlay() noexcept {
     DestroyWindow(overlay_);
   }
   overlay_ = nullptr;
-  if (impl_) { impl_->visual.Reset(); impl_->target.Reset(); impl_->composition.Reset(); }
+  if (impl_) {
+    impl_->detachPreview();
+    impl_->visual.Reset();
+    impl_->target.Reset();
+    impl_->composition.Reset();
+  }
 }
 
 void WindowsD3D12SurfaceProvider::mirrorOwnerWindowRegion() noexcept {

@@ -2,13 +2,16 @@
 
 #include "annotation_ink_presenter.hpp"
 
+#include <canvas/input/platform_input_contract.hpp>
+
+#include <map>
 #include <optional>
 
 namespace canvas::runtime { class RuntimeComposition; }
 
 namespace canvas::sdk {
 
-enum class WindowsInkBrushes { kRoundPresets, kRoundAndMarker };
+enum class WindowsInkBrushes { kRoundPresets, kRoundAndMarker, kBoardPens };
 
 AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition&, WindowsInkBrushes);
 
@@ -18,6 +21,9 @@ class WindowsInkHandoff {
 public:
     explicit WindowsInkHandoff(std::uint64_t source = 0) : source_(source) {}
     bool collect(runtime::RuntimeComposition&, AnnotationInkPresenter&);
+    bool collectLive(runtime::RuntimeComposition&, AnnotationInkPresenter&);
+    void cancelLive(runtime::RuntimeComposition&) noexcept;
+    [[nodiscard]] std::size_t liveContacts() const noexcept { return live_.size(); }
     bool retirePresented(runtime::RuntimeComposition&, AnnotationInkPresenter&);
     void clear() noexcept { pending_.clear(); }
 
@@ -27,9 +33,16 @@ private:
         std::uint64_t generation;
         std::uint64_t pendingSerial = 0;
     };
+    struct Contact {
+        input::PointerKey key;
+        std::uint64_t latestUs = 0;
+    };
+    input::PlatformPointerSample sample(const AnnotationInkPoint&, std::uint64_t pointer, input::PointerPhase,
+                                        float logicalPerPixel, bool pen) noexcept;
     std::optional<Stroke> submit(runtime::RuntimeComposition&, const AnnotationInkStroke&);
     std::uint64_t source_, sequence_ = 0, timestamp_ = 0;
     std::vector<Stroke> pending_;
+    std::map<std::uint32_t, Contact> live_;
 };
 
 } // namespace canvas::sdk

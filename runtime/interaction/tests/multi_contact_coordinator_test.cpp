@@ -22,6 +22,25 @@ PointerSample sampleAt(PointerKey key, PointerPhase phase, float x, float y,
 int main() {
   const PointerKey a{1, 1, 1};
   const PointerKey b{1, 2, 1};
+
+  MultiContactCoordinator pens;
+  auto firstPen = sample(a, PointerPhase::kDown, 0, 0, 1);
+  auto secondPen = sample(b, PointerPhase::kDown, 20, 0, 2);
+  firstPen.capabilities.tool = canvas::input::PointerTool::kPen;
+  secondPen.capabilities.tool = canvas::input::PointerTool::kPen;
+  assert(pens.update(firstPen) == ContactDisposition::kInk);
+  assert(pens.update(secondPen) == ContactDisposition::kInk);
+  assert(pens.activeCount() == 2 && !pens.viewportClaimed());
+  firstPen.phase = PointerPhase::kUp;
+  assert(pens.update(firstPen) == ContactDisposition::kInk);
+  assert(pens.activeCount() == 1 && pens.disposition(b) == ContactDisposition::kInk);
+
+  MultiContactCoordinator fingers;
+  firstPen.phase = PointerPhase::kDown;
+  firstPen.capabilities.tool = canvas::input::PointerTool::kFinger;
+  secondPen.capabilities.tool = canvas::input::PointerTool::kFinger;
+  assert(fingers.update(firstPen) == ContactDisposition::kPending);
+  assert(fingers.update(secondPen) == ContactDisposition::kViewportGesture);
   MultiContactCoordinator autoIntent;
   assert(autoIntent.update(sample(a, PointerPhase::kDown, 0, 0, 1)) == ContactDisposition::kPending);
   assert(autoIntent.update(sample(b, PointerPhase::kDown, 20, 0, 2)) == ContactDisposition::kViewportGesture);

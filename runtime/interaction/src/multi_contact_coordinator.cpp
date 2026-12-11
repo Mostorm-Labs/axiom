@@ -65,11 +65,15 @@ ContactDisposition MultiContactCoordinator::update(const input::PointerSample& s
     contact.startY = contact.lastY = sample.y;
     contact.downTimestampNs = sample.timestampNs;
     if (viewportClaimed_) return ContactDisposition::kIgnored;
+    // Stylus input already expresses ink intent. Two near-simultaneous pen
+    // downs must not enter the touch chord window and claim viewport panning.
+    const bool penContact = sample.capabilities.tool == input::PointerTool::kPen ||
+                            sample.capabilities.tool == input::PointerTool::kEraser;
     if (policy_ == MultiContactPolicy::kMultiInk ||
-        (policy_ == MultiContactPolicy::kAutoIntent && !contacts_.empty() &&
-         std::any_of(contacts_.begin(), contacts_.end(), [](const auto& entry) {
+        (policy_ == MultiContactPolicy::kAutoIntent &&
+         (penContact || std::any_of(contacts_.begin(), contacts_.end(), [](const auto& entry) {
            return entry.second.disposition == ContactDisposition::kInk;
-         }))) {
+         })))) {
       contact.disposition = ContactDisposition::kInk;
       canonicalMutation_ = true;
     } else if (policy_ == MultiContactPolicy::kGesturePriority && !contacts_.empty()) {

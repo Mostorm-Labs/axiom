@@ -64,6 +64,27 @@ Double-click and native IME share the same Runtime text session as public comman
 Format controls complete composition and retain editing; ordinary commands finish
 editing. A BUSY result means pump real messages/frames and retry, not success.
 
+### Windows Ink on a child canvas
+
+Set the optional Boolean `windowsBoardInkPreview` to `true` in
+`axiom_options.open_json` for the ordinary embedded HWND. For an opted-in
+session, `version.features.windowsBoardInkPreview` is `1` when Windows Ink
+initializes or `0` when the regular Windows input and Axiom preview supply
+the fallback.
+
+While the installed round or fountain pen preset is active, InkDesktopHost
+collects pen and mouse contacts and renders a 50% opaque blue preview on its
+own thread. It posts sampled coordinates to the native owner, which renders
+the selected brush at the same time through the existing Axiom brush path.
+Several stylus contacts can be live together. On release or cancellation,
+Windows retires the corresponding transient ink. Axiom commits only a
+completed contact and publishes it through the normal Operation channel.
+
+Touch uses the existing Windows adapter. While InkDesktopHost owns an
+active contact, brush changes and controlled close can return `AXIOM_BUSY`.
+The feature uses the existing ABI v1 layout and cannot be combined with a
+transparent annotation surface.
+
 ### Transparent annotation surfaces
 
 Pass `{"windowsAnnotationOverlay":true}` in `axiom_options.open_json` to open a

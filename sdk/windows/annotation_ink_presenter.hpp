@@ -30,11 +30,19 @@ struct AnnotationInkSettings {
     bool operator==(const AnnotationInkSettings&) const = default;
 };
 
-enum class AnnotationInkPreview { kBrushUntilPresented, kBrushUntilRelease, kBlueUntilRelease };
+enum class AnnotationInkPreview { kBrushUntilPresented, kBrushUntilRelease, kBlueUntilRelease, kBoardBlue };
+enum class WindowsInkPhase : std::uint8_t { kDown, kMove, kUp, kCancel };
+
+struct WindowsInkUpdate {
+    std::uint32_t pointer;
+    WindowsInkPhase phase;
+    bool pen;
+    std::vector<AnnotationInkPoint> points;
+};
 enum class WindowsInkDevices { kPenAndMouse, kPenTouchAndMouse };
 
 // The HWND owner calls this adapter. Windows owns live input and composition
-// on its InkDesktopHost. Only completed strokes cross into the HWND mailbox.
+// on its InkDesktopHost. The board mode also publishes live samples to the HWND mailbox.
 class AnnotationInkPresenter {
 public:
     static std::unique_ptr<AnnotationInkPresenter> create(HWND, const AnnotationInkSettings&, AnnotationInkPreview,
@@ -47,6 +55,8 @@ public:
     bool configure(const AnnotationInkSettings&) noexcept;
     std::size_t outstanding() const noexcept;
     std::deque<AnnotationInkStroke> takeCompleted();
+    std::deque<WindowsInkUpdate> takeLive();
+    bool cancelLive() noexcept;
     void retire(std::vector<std::uint32_t> ids) noexcept;
 
 private:
