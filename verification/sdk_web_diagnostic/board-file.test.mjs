@@ -180,6 +180,18 @@ test('only embeds external fonts, and restores both IDs of the same bundled font
   await assert.rejects(restoreBoardResources(target, board, fonts), {code: 'DEBUG_RESOURCE_MISMATCH'});
 });
 
+test('cache profile replacement can save bundled font references after surface rebind', async () => {
+  const owner = fontRuntime();
+  owner.resources.receipt = async () => null;
+  const bytes = await boardFiles.captureBoardBytes(owner, 'ultra', 2, {fonts});
+  const board = await boardFiles.readBoardBytes(bytes);
+  assert.equal(board.header.cacheProfile, 'ultra');
+  for (const id of fontIds) assert.equal(board.resources.get(id).builtinSha256, bundleSha);
+  assert.deepEqual(new Uint8Array(await board.resources.get(customId).arrayBuffer()), customBytes);
+  owner.resources.receipt = async () => ({state: 4, byteLength: bundledBytes.byteLength});
+  await assert.rejects(boardFiles.captureBoardBytes(owner, 'ultra', 2, {fonts}), {code: 'DEBUG_RESOURCE_UNAVAILABLE'});
+});
+
 test('imports legacy version 1 including embedded fonts', async () => {
   const owner = runtime();
   const modern = await readBoardFile(await captureBoardFile(owner));

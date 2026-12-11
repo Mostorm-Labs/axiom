@@ -64,7 +64,9 @@ namespace {
 using CacheProfile = runtime::DiagnosticCacheProfile;
 constexpr std::pair<std::string_view, CacheProfile> kCacheProfiles[]{
     {"low", CacheProfile::kLow}, {"medium", CacheProfile::kMedium},
-    {"high", CacheProfile::kHigh}, {"unlimited", CacheProfile::kUnlimited},
+    {"high", CacheProfile::kHigh}, {"higher", CacheProfile::kHigher},
+    {"extreme", CacheProfile::kExtreme}, {"maximum", CacheProfile::kMaximum},
+    {"ultra", CacheProfile::kUltra}, {"unlimited", CacheProfile::kUnlimited},
 };
 
 std::optional<CacheProfile> startupCacheProfile(const Json& options) {
@@ -582,7 +584,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -672,7 +674,14 @@ class Session::Impl {
         if (!owner)
             return error("CLOSED");
         if (command == "diagnostics") {
-            if (j.value("action", std::string{}) != "readCacheProfile")
+            const auto action = j.value("action", std::string{});
+            if (action == "readCacheUsage") {
+                if (!bytes.empty()) return error("INVALID_ARGUMENT");
+                const auto [canonical, preview] = runtime::RuntimePlatformAccess::readDiagnosticCacheUsage(*owner);
+                return {{"ok", true}, {"value", {{"canonicalBytes", std::to_string(canonical)},
+                                                {"previewBytes", std::to_string(preview)}}}};
+            }
+            if (action != "readCacheProfile")
                 return error("UNSUPPORTED");
             const auto limits = runtime::RuntimePlatformAccess::readDiagnosticCacheLimits(*owner);
             const auto asValue = [](const auto& limit) -> J { return limit ? J(*limit) : J(nullptr); };

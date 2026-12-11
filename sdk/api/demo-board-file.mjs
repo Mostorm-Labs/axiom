@@ -93,7 +93,9 @@ async function captureParts(runtime, cacheProfile, dpr, packPart, {fonts, compre
     restoredBytes += byteLength;
     if (entry.kind === 2 && validSha256(entry.sha256) && fonts?.get(entry.sha256)?.byteLength === byteLength) {
       const receipt = await runtime.resources.receipt(entry.resourceId);
-      if (receipt?.byteLength !== byteLength || ![1, 2, 3].includes(receipt.state))
+      // Rebinding the surface clears old receipts. The bundled asset has
+      // already matched the snapshot's hash and length.
+      if (receipt && (receipt.byteLength !== byteLength || ![1, 2, 3].includes(receipt.state)))
         throw failure('DEBUG_RESOURCE_UNAVAILABLE', '内置字体尚未就绪。 ' + entry.resourceId);
       resources.push({id: entry.resourceId, byteLength, builtinSha256: entry.sha256});
       continue;

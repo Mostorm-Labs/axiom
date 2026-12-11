@@ -36,6 +36,7 @@ private:
     sk_sp<SkImage> image_;
     resources::ResourceLease lease_;
     InkLayers layers_;
+    bool useBaselineResolution_ = false;
 };
 }
 }

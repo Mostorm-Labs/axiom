@@ -121,12 +121,14 @@ try {
     document.body.append(mount);
     try {
       const facts = {};
-      for (const profile of ['default', 'low', 'medium', 'high', 'unlimited']) {
+      for (const profile of ['default', 'low', 'medium', 'high', 'higher', 'extreme', 'maximum', 'ultra', 'unlimited']) {
         const options = {mount, builtinFonts: false,
           diagnostics: profile === 'default' ? undefined : {cacheProfile: profile}};
         const runtime = await createRuntime(options);
         facts[profile] = runtime.diagnostics.readCacheProfile();
         if (runtime.readBuildInfo().features.diagnosticCacheProfiles !== 1) throw new Error('Missing build capability');
+        if (runtime.readBuildInfo().features.diagnosticCacheUsage !== 1) throw new Error('Missing cache usage capability');
+        facts.usage = runtime.diagnostics.readCacheUsage();
         await runtime.close();
         try { runtime.diagnostics.readCacheProfile(); throw new Error('Accepted closed Runtime'); }
         catch (error) { if (error.code !== 'CLOSED') throw error; }
@@ -138,7 +140,10 @@ try {
       }
       const controller = await createController({mount, builtinFonts: false, diagnostics: {cacheProfile: 'unlimited'}});
       facts.controller = await controller.diagnostics.readCacheProfile();
+      facts.controllerUsage = await controller.diagnostics.readCacheUsage();
       await controller.close();
+      try { await controller.diagnostics.readCacheUsage(); throw new Error('Accepted closed Controller'); }
+      catch (error) { if (error.code !== 'CLOSED') throw error; }
       return facts;
     } finally {
       mount.remove();
@@ -146,20 +151,32 @@ try {
   });
   assert(profiles.default.limits.sharedBytes > 0);
   const mib = 1024 * 1024;
-  const supportedProfiles = ['low', 'medium', 'high', 'unlimited'];
+  const supportedProfiles = ['low', 'medium', 'high', 'higher', 'extreme', 'maximum', 'ultra', 'unlimited'];
   for (const [profile, optional, shared, entry] of [
     ['low', 32, 96, 8], ['medium', 128, 256, 32], ['high', 256, 512, 64],
+    ['higher', 384, 768, 96], ['extreme', 512, 1024, 128], ['maximum', 768, 1536, 192],
+    ['ultra', 1024, 2048, 256],
   ]) assert.deepEqual(profiles[profile], {profile, supportedProfiles,
     limits: {optionalBytes: optional * mib, sharedBytes: shared * mib, entryBytes: entry * mib}});
   assert.deepEqual(profiles.unlimited, {profile: 'unlimited', supportedProfiles,
     limits: {optionalBytes: null, sharedBytes: null, entryBytes: null}});
   assert.deepEqual(profiles.controller, profiles.unlimited);
+  for (const usage of [profiles.usage, profiles.controllerUsage]) {
+    assert.match(usage.canonicalBytes, /^\d+$/);
+    assert.match(usage.previewBytes, /^\d+$/);
+  }
   const canvas = board.locator('#canvas');
   const geometry = await canvas.boundingBox();
   const {x, y} = geometry;
   assert.equal(await page.locator('#cache-profile').isVisible(),false);
   await showDiagnostics();
   assert(await page.locator('#cache-profile').isVisible());
+  await board.locator('#cache-usage').scrollIntoViewIfNeeded();
+  await board.locator('#cache-usage').filter({hasText: /SDK 渲染占用 · 画板 [\d.]+ MiB · 预览 [\d.]+ MiB/}).waitFor();
+  for (const [value, label] of [['higher', '更高'], ['extreme', '极高'], ['maximum', '最高'],
+    ['ultra', '超高'], ['unlimited', '不设上限']]) {
+    assert.equal(await board.locator(`#cache-profile option[value="${value}"]`).textContent(), label);
+  }
   assert.equal(await page.locator('#cache-profile').inputValue(), 'default');
   assert.deepEqual(await canvas.boundingBox(),geometry);
   await closeDiagnostics();
@@ -225,14 +242,18 @@ try {
     assert.equal(await board.locator('#status').getAttribute('data-error'), 'false');
   }
 
-  await board.locator('#shape-tool').click();
+  const selectRectangle = async () => {
+    await board.locator('#shape-tool').click();
+    await board.locator('#shape-options [data-tool="shape:0"]').click();
+  };
+  await selectRectangle();
   await page.mouse.move(x + 200, y + 250);
   await page.mouse.down();
   await page.mouse.move(x + 260, y + 302, {steps: 10});
   await page.mouse.up();
   await waitForObjects(1);
 
-  await board.locator('#shape-tool').click();
+  await selectRectangle();
   await board.locator('#shape-tool[aria-pressed="true"]').waitFor();
   await page.mouse.move(x + 280, y + 254);
   const clip = {x: Math.round(x + 266), y: Math.round(y + 247), width: 8, height: 6};
@@ -306,6 +327,8 @@ try {
   await changeProfile('medium', '缓存 128 MiB · 共享上限 256 MiB · 单项 32 MiB');
   assert.deepEqual(await contents(await downloadBoard()), original);
   assert.equal(hash(await exportPicture()), picture);
+  await changeProfile('ultra', '缓存 1024 MiB · 共享上限 2048 MiB · 单项 256 MiB');
+  assert.equal((await readBoardFile(new Blob([await downloadBoard()]))).header.cacheProfile, 'ultra');
   await changeProfile('unlimited', '缓存 不限 · 共享上限 不限 · 单项 不限');
   const unlimitedBytes = await downloadBoard();
   assert.equal((await readBoardFile(new Blob([unlimitedBytes]))).header.cacheProfile, 'unlimited');

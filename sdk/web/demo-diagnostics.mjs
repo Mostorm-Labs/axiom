@@ -1,6 +1,6 @@
 import {createRuntime} from './axiom.mjs';
 import {captureBoardFile, diagnosticRestoreOptions, readBoardFile, restoreBoardResources, restoreBoardView} from './api/demo-board-file.mjs';
-import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits} from './api/demo-controls.mjs';
+import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage} from './api/demo-controls.mjs';
 
 let builtinFonts;
 function readBuiltinFontCatalog() {
@@ -67,7 +67,7 @@ export async function openDemoRuntime(options, request, source) {
   }
 }
 
-export function installDemoDiagnostics({runtime, board, host, download, closeMenu, openPanel}) {
+export function installDemoDiagnostics({runtime, board, host, download, closeMenu, openPanel, signal}) {
   const $ = id => document.getElementById(id);
   const dialog = $('diagnostic-tools'), select = $('cache-profile'), status = $('diagnostic-status');
   const apply = $('apply-cache'), save = $('debug-export'), load = $('debug-import'), file = $('debug-file');
@@ -80,6 +80,33 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
   select.value = profile;
 
   let busy = false;
+  const usage = $('cache-usage');
+  if (runtime.readBuildInfo().features.diagnosticCacheUsage) {
+    let timer;
+    const sample = () => {
+      if (document.hidden || busy) return;
+      try {
+        const text = describeDemoCacheUsage(runtime.diagnostics.readCacheUsage());
+        if (usage.textContent !== text) usage.textContent = text;
+      } catch {
+        usage.textContent = 'SDK 渲染占用暂不可读';
+        clearInterval(timer);
+      }
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      clearInterval(timer);
+      if (!entry.isIntersecting || signal.aborted) return;
+      timer = setInterval(sample, 1000);
+      sample();
+    });
+    observer.observe(usage);
+    signal.addEventListener('abort', () => {
+      observer.disconnect();
+      clearInterval(timer);
+    }, {once: true});
+  } else {
+    usage.hidden = true;
+  }
   function sync() {
     save.disabled = load.disabled = file.disabled = select.disabled = close.disabled = busy;
     apply.disabled = busy || select.value === profile;

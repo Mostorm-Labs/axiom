@@ -129,6 +129,9 @@ class SkiaRenderer final {
     [[nodiscard]] const RenderCacheOptions& renderCacheOptions() const noexcept {
         return renderCacheOptions_;
     }
+    [[nodiscard]] std::size_t managedResourceBytes() const noexcept {
+        return resourceBudget_ ? resourceBudget_->used() : 0;
+    }
     void clearRenderCache() noexcept;
     [[nodiscard]] RenderCacheWork renderCacheWork() const noexcept;
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)

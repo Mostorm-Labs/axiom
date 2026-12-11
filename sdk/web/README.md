@@ -48,7 +48,9 @@ and `Cross-Origin-Embedder-Policy: require-corp` in a secure context.
 To select a cache profile for an SDK instance, pass
 `diagnostics: {cacheProfile: 'low'}` to `createRuntime` or `createController`.
 `runtime.diagnostics.readCacheProfile()` returns its effective budgets and the
-list of supported profiles. The Controller method is asynchronous.
+list of supported profiles. `runtime.diagnostics.readCacheUsage()` returns
+the bytes currently charged to the canonical and preview renderer budgets as
+decimal strings. The Controller methods are asynchronous.
 See the [cross-platform diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
 for limits and startup semantics.
 The demo canvas fills the viewport; tools, properties and status float above it

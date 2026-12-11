@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
 
@@ -11,7 +12,7 @@ namespace canvas::semantic { struct Operation; }
 namespace canvas::runtime {
 class RuntimeComposition;
 class RuntimeCompositionCore;
-enum class DiagnosticCacheProfile { kLow, kMedium, kHigh, kUnlimited };
+enum class DiagnosticCacheProfile { kLow, kMedium, kHigh, kHigher, kExtreme, kMaximum, kUltra, kUnlimited };
 struct DiagnosticCacheLimits final {
   std::optional<std::size_t> optionalBytes, sharedBytes, entryBytes;
 };
@@ -28,6 +29,9 @@ class RuntimePlatformAccess final {
   [[nodiscard]] static bool configureDiagnosticCache(
       RuntimeComposition&, DiagnosticCacheProfile) noexcept;
   [[nodiscard]] static DiagnosticCacheLimits readDiagnosticCacheLimits(
+      const RuntimeComposition&) noexcept;
+  // Canonical and preview managed bytes, respectively. Read on the owner thread.
+  [[nodiscard]] static std::pair<std::size_t, std::size_t> readDiagnosticCacheUsage(
       const RuntimeComposition&) noexcept;
   using PreparedEncodedPublication=bool(*)(void*,const semantic::Operation&,std::span<const std::uint8_t>)noexcept;
   static bool setPreparedEncodedPublication(RuntimeComposition&,PreparedEncodedPublication)noexcept;

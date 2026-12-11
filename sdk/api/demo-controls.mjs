@@ -93,11 +93,16 @@ export const DEMO_BOARD_CHROME = Object.freeze({
 });
 
 export const DEMO_CACHE_PROFILE_LABELS = Object.freeze({
-  default: '平台默认', low: '低', medium: '中', high: '高', unlimited: '不限',
+  default: '平台默认', low: '低', medium: '中', high: '高', higher: '更高',
+  extreme: '极高', maximum: '最高', ultra: '超高', unlimited: '不设上限',
 });
 export function describeDemoCacheLimits({optionalBytes, sharedBytes, entryBytes}) {
   const display = bytes => bytes === null ? '不限' : `${bytes / (1024 * 1024)} MiB`;
   return `缓存 ${display(optionalBytes)} · 共享上限 ${display(sharedBytes)} · 单项 ${display(entryBytes)}`;
+}
+export function describeDemoCacheUsage({canonicalBytes, previewBytes}) {
+  const display = bytes => (Number(bytes) / (1024 * 1024)).toFixed(1);
+  return `SDK 渲染占用 · 画板 ${display(canonicalBytes)} MiB · 预览 ${display(previewBytes)} MiB`;
 }
 
 // The Demo uses the same control vocabulary in both themes.

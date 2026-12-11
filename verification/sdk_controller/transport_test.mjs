@@ -100,7 +100,7 @@ test('Clipboard rejects malformed options and oversized bytes without native dis
 test('Controller reads the effective cache configuration via public diagnostics', async () => {
   const requests = [];
   const state = {
-    profile: 'unlimited', supportedProfiles: ['low', 'medium', 'high', 'unlimited'],
+    profile: 'unlimited', supportedProfiles: ['low', 'medium', 'high', 'higher', 'extreme', 'maximum', 'ultra', 'unlimited'],
     limits: {optionalBytes: null, sharedBytes: null, entryBytes: null},
   };
   const c = module.createTransportController({
@@ -112,4 +112,19 @@ test('Controller reads the effective cache configuration via public diagnostics'
   assert.deepEqual(requests, [{command: 'diagnostics', args: {action: 'readCacheProfile'}}]);
   await c.close();
   await assert.rejects(c.diagnostics.readCacheProfile(), {code: 'CLOSED'});
+});
+test('Controller preserves exact cache usage byte counts', async () => {
+  const usage = {canonicalBytes: '9007199254740993', previewBytes: '0'};
+  const c = module.createTransportController({
+    owner: 'opaque-session', version: 'test',
+    async request(command, args) {
+      assert.equal(command, 'diagnostics');
+      assert.deepEqual(args, {action: 'readCacheUsage'});
+      return {ok: true, value: usage};
+    },
+    subscribe() { return () => {}; }, async close() {},
+  });
+  assert.deepEqual(await c.diagnostics.readCacheUsage(), usage);
+  await c.close();
+  await assert.rejects(c.diagnostics.readCacheUsage(), {code: 'CLOSED'});
 });

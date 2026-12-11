@@ -124,6 +124,9 @@ bool RuntimeCompositionCore::configureMultiContactPolicy(interaction::MultiConta
 const render::RenderCacheOptions& RuntimeCompositionCore::renderCacheOptions() const noexcept {
   return runtime_->renderCacheOptions();
 }
+std::pair<std::size_t, std::size_t> RuntimeCompositionCore::renderCacheUsage() const noexcept {
+  return runtime_->renderCacheUsage();
+}
 
 semantic::DocumentId RuntimeCompositionCore::documentId() const noexcept {
   return runtime_->documentId();

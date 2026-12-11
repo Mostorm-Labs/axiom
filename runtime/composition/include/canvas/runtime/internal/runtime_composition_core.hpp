@@ -135,6 +135,7 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool configureDiagnosticCache(const render::RenderCacheOptions&) noexcept;
   [[nodiscard]] bool configureMultiContactPolicy(interaction::MultiContactPolicy) noexcept;
   [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept;
+  [[nodiscard]] std::pair<std::size_t, std::size_t> renderCacheUsage() const noexcept;
   [[nodiscard]] semantic::DocumentId documentId() const noexcept;
   [[nodiscard]] bool setLocalOperationSink(interaction::LocalOperationSink* sink) noexcept;
   [[nodiscard]] semantic::CanonicalCommitStamp canonicalCommitFence() const noexcept;

@@ -93,6 +93,7 @@ import {
   demoBoardTitle,
   demoLandscapeFooter,
   describeDemoCacheLimits,
+  describeDemoCacheUsage,
   demoLineStyle,
   demoLineStylePatch,
   demoMinimapPoint,
@@ -1384,6 +1385,28 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
   </DemoTheme.Provider></View>;
 }
 
+function DiagnosticCacheUsage({controller}: {controller: DemoController}) {
+  const styles = useDemoStyles();
+  const [usage, setUsage] = useState('');
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function sample() {
+      try {
+        const value = await controller.diagnostics.readCacheUsage();
+        if (!active) return;
+        setUsage(describeDemoCacheUsage(value));
+        timer = setTimeout(sample, 1000);
+      } catch {
+        if (active) setUsage('SDK 渲染占用暂不可读');
+      }
+    }
+    void sample();
+    return () => {active = false; clearTimeout(timer);};
+  }, [controller]);
+  return <Text style={styles.hint}>{usage || '正在读取 SDK 渲染占用…'}</Text>;
+}
+
 function DiagnosticsDialog({controller, cache, message, files, restore, onClose}: {
   controller: DemoController; cache: CacheProfileState; message?: string; files: DemoFileHost;
   restore: RestoreDemoDiagnostic;
@@ -1425,7 +1448,7 @@ function DiagnosticsDialog({controller, cache, message, files, restore, onClose}
         active={draft === profile} disabled={busy} onPress={() => setDraft(profile)} />)}
     </View>
     <Text style={styles.text}>{describeDemoCacheLimits(cache.limits)}</Text>
-    {!onClose && <Text style={styles.hint}>实时缓存占用 · SDK 未提供</Text>}
+    {!busy && <DiagnosticCacheUsage controller={controller} />}
     <Text style={styles.text}>应用档位会重开当前画板，撤销历史重新开始。</Text>
     <View style={styles.wrappingGroup}>
       <DemoButton label="应用并重开" disabled={busy || draft === cache.profile} onPress={() => {
