@@ -73,6 +73,9 @@ public:
     WindowsInkLiveBatch takeLive();
     void allowTouchPreview(std::uint32_t pointer, std::uint64_t generation) noexcept;
     bool cancelLive() noexcept;
+    // Start a compositor wait for the submitted generation and return the
+    // latest generation already confirmed by the background worker.
+    std::uint64_t displayedThrough(std::uint64_t submittedGeneration) noexcept;
     bool finishBoardDry(std::uint64_t batch) noexcept;
     void retire(std::vector<std::uint32_t> ids) noexcept;
 

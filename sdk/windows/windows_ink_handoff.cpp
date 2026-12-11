@@ -221,21 +221,31 @@ void WindowsInkHandoff::cancelLive(runtime::RuntimeComposition& owner) noexcept 
 bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
     bool ok = true;
     if (!pending_.empty()) {
-        const auto visibleGeneration = canvasControls(owner).presentedSemanticGeneration;
+        const auto submittedGeneration = canvasControls(owner).presentedSemanticGeneration;
+        const bool retainBrushPreview = presenter.retainsUntilPresented();
+        const auto waitsForDisplay = [retainBrushPreview](const Stroke& stroke) {
+            return retainBrushPreview || stroke.release != 0;
+        };
+        std::uint64_t waitingGeneration = 0;
         for (auto& stroke : pending_) {
-            if (!stroke.pendingSerial) continue;
-            const auto terminal = runtime::RuntimePlatformAccess::cpuPendingTerminal(owner, stroke.pendingSerial);
-            if (!terminal) continue;
-            stroke.pendingSerial = 0;
-            stroke.generation = terminal->generation;
-            if (terminal->status != "Committed") {
-                if (terminal->status != "NoOp") ok = false;
-                stroke.generation = 0;
+            if (stroke.pendingSerial) {
+                const auto terminal = runtime::RuntimePlatformAccess::cpuPendingTerminal(owner, stroke.pendingSerial);
+                if (!terminal) continue;
+                stroke.pendingSerial = 0;
+                stroke.generation = terminal->generation;
+                if (terminal->status != "Committed") {
+                    if (terminal->status != "NoOp") ok = false;
+                    stroke.generation = 0;
+                }
             }
+            if (stroke.generation <= submittedGeneration && waitsForDisplay(stroke))
+                waitingGeneration = (std::max)(waitingGeneration, stroke.generation);
         }
+        const auto displayedGeneration = presenter.displayedThrough(waitingGeneration);
         std::vector<std::uint32_t> retired;
         std::erase_if(pending_, [&](const Stroke& stroke) {
-            if (stroke.pendingSerial || stroke.generation > visibleGeneration) return false;
+            if (stroke.pendingSerial || stroke.generation > submittedGeneration ||
+                (waitsForDisplay(stroke) && stroke.generation > displayedGeneration)) return false;
             if (!stroke.release) retired.push_back(stroke.id);
             return true;
         });

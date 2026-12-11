@@ -81,7 +81,8 @@ controls the viewport.
 
 Multiple active contacts have independent previews. On release Axiom commits
 the stroke through the normal Operation channel. Windows Ink holds the completed
-preview until Axiom confirms a canonical frame that contains the stroke.
+preview until Axiom submits a canonical frame containing the stroke and Windows
+composes that frame. The compositor wait runs off both input threads.
 Cancellation clears the active preview. While InkDesktopHost
 owns an active contact, brush changes and controlled close can return `AXIOM_BUSY`.
 The feature uses the existing ABI v1 layout and cannot be combined with a
@@ -116,18 +117,19 @@ active contact must finish before retrying. The option and command use ABI v1.
 See [Axiom Windows screen annotation](../../apps/windows_annotation/README.md) for
 the C# WPF consumer and its external SDK test.
 
-Add `"windowsAnnotationInkPresenter":true` to use Windows Ink for live round
-and marker brushes. This Boolean requires `windowsAnnotationOverlay:true` and
+Add `"windowsAnnotationInkPresenter":true` to use Windows Ink for live round-tip
+pen presets. This Boolean requires `windowsAnnotationOverlay:true` and
 is mutually exclusive with `windowsAnnotationNativeInk:true`. With the option
 enabled, `version.features.windowsAnnotationInkPresenter` is `1` when the host
-initializes and `0` when the session uses the Axiom fallback. Laser, eraser and
-other tools use Axiom input. InkPresenter reserves touch for drawing while it
+initializes and `0` when the session uses the Axiom fallback. Marker, laser,
+eraser and other tools use Axiom input. InkPresenter reserves touch for drawing while it
 owns the brush preview.
 
 The native host draws with the selected brush color and opacity and copies a
 completed stroke to the SDK owner thread on release. The Runtime applies it
-through the ordinary brush and History path, and the native stroke stays visible
-until the committed generation is presented. While an InkPresenter stroke is
+through the ordinary brush and History path. The native stroke stays visible
+until Windows composes the committed frame, using the same handoff as the child
+canvas. While an InkPresenter stroke is
 active, editing controls and controlled close can return `AXIOM_BUSY`. ABI v1
 handle, buffer, HWND and thread rules still apply.
 

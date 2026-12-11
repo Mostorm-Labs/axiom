@@ -50,8 +50,11 @@ struct HostRef {
 bool boardInk(const State& s) noexcept { return s.inkPreview == AnnotationInkPreview::kBoardBlue; }
 
 AnnotationInkSettings inkSettings(const State& s) {
-    return windowsInkSettings(s.host->publicComposition(),
-        boardInk(s) ? WindowsInkBrushes::kBoardRoundPresets : WindowsInkBrushes::kRoundAndMarker);
+    auto& owner = s.host->publicComposition();
+    if (boardInk(s)) return windowsInkSettings(owner, WindowsInkBrushes::kBoardRoundPresets);
+    if (s.inkPreview == AnnotationInkPreview::kBrushUntilPresented)
+        return windowsInkSettings(owner, WindowsInkBrushes::kRoundPresets);
+    return windowsInkSettings(owner, WindowsInkBrushes::kRoundAndMarker);
 }
 
 void collectWindowsInk(State& s) {

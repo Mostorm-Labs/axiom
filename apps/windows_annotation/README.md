@@ -10,17 +10,14 @@ The annotation view stays fixed to the screen. Touch contacts use the active ann
 
 ## Windows Ink preview
 
-The desktop app enables `windowsAnnotationInkPresenter`. Windows Ink collects
-and draws the live marker and round pen on its own thread using the Axiom
-brush color and opacity. Its marker uses a square tip and its round pen uses a
-circular tip. The square tip can cover a wider band on diagonals than the
-committed marker. On release, Windows Ink queues the collected points for
-Axiom and keeps the stroke visible until Axiom presents the committed stroke.
-Axiom records the stroke in History. The next stroke can begin during that
-handoff.
+The desktop app enables `windowsAnnotationInkPresenter` for the round pen.
+Windows Ink collects and draws it on its own thread using the Axiom brush color
+and opacity. On release, Windows Ink queues the collected points for Axiom,
+which records the stroke in History. The preview stays visible until Windows
+composes the committed stroke. The next stroke can begin during that handoff.
 
-Axiom handles the laser and eraser and provides the fallback if InkPresenter
-is unavailable. Windows Ink reserves touch for drawing while a supported pen is
+Axiom handles the marker, laser and eraser and provides the fallback if InkPresenter
+is unavailable. Windows Ink reserves touch for drawing while the round pen is
 selected. The blue Delegated Ink comparison remains an explicit
 SDK test option named `windowsAnnotationNativeInk`.
 
@@ -63,10 +60,10 @@ ctest --test-dir out/annotation-sdk-test --output-on-failure
 ```
 
 The WPF regression test checks the exit outline, the six color choices and
-Windows hit testing after the canvas is raised. It injects system pen input
-and measures the marker's flat ends, both pen widths and the displayed colors
-in their live and committed layers. It samples the desktop through pen release
-with the Axiom owner thread paused and through presentation after it resumes.
+Windows hit testing after the canvas is raised. It injects system pen input,
+checks that the marker waits for Axiom's owner thread and measures its committed
+width and flat ends. It also samples the round pen through release with the
+owner thread paused and through presentation after it resumes.
 Run it against the built annotation app in an interactive desktop session.
 
 ```powershell

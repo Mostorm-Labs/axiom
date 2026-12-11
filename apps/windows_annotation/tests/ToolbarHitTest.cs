@@ -105,17 +105,27 @@ internal static class ToolbarHitTest
                 Require(!clear.IsEnabled, "Start the next width measurement with an empty canvas.");
 
                 var center = new NativePoint { X = inkPoint.X + StrokeLength / 2, Y = inkPoint.Y };
+                await WaitUntil(() => MeasureInk(center, scanRadius, out _) == 0, "The sample starts over the plain backdrop.");
+                if (marker)
+                {
+                    await DrawMarkerWhileOwnerPaused(canvas, pen, inkPoint, center, scanRadius);
+                    var markerWidth = 0;
+                    await WaitUntil(() => (markerWidth = MeasureInk(center, scanRadius, out _)) > 0 && clear.IsEnabled,
+                        "The Axiom marker commits after the owner resumes.");
+                    RequireMarkerFlatEnds(inkPoint, scanRadius, expectedWidth);
+                    Require(Math.Abs(markerWidth - expectedWidth) <= 2, "The marker retains its committed width.");
+                    Console.WriteLine("{0} ({1:P0} DPI) Axiom-only marker, committed {2}px", label, dpi, markerWidth);
+                    continue;
+                }
                 var previewWidth = 0;
                 var committedWidth = 0;
                 var previewColor = Drawing.Color.Empty;
                 var committedColor = Drawing.Color.Empty;
                 Task<Drawing.Color[]> handoff = null;
-                await WaitUntil(() => MeasureInk(center, scanRadius, out _) == 0, "The sample starts over the plain backdrop.");
                 await DrawStroke(canvas, pen, inkPoint, async () =>
                 {
                     await WaitUntil(() => (previewWidth = MeasureInk(center, scanRadius, out previewColor)) > 0,
                         "Measure the Windows Ink preview while the pen is down.");
-                    if (marker) RequireFlatEnds(inkPoint, scanRadius, expectedWidth, true);
                 }, () =>
                 {
                     handoff = RecordHandoff(pen, center, scanRadius, previewColor);
@@ -124,7 +134,6 @@ internal static class ToolbarHitTest
                 var samples = await handoff;
                 await WaitUntil(() => (committedWidth = MeasureInk(center, scanRadius, out committedColor)) > 0 && clear.IsEnabled,
                     "Measure the committed brush after pen up.");
-                if (marker) RequireFlatEnds(inkPoint, scanRadius, expectedWidth, false);
                 Console.WriteLine("{0} ({1:P0} DPI) preview {2}px, committed {3}px", label, dpi, previewWidth, committedWidth);
                 Console.WriteLine("{0} preview #{1:X6}, committed #{2:X6}", label,
                     previewColor.ToArgb() & 0xffffff, committedColor.ToArgb() & 0xffffff);
@@ -228,7 +237,7 @@ internal static class ToolbarHitTest
         }
     }
 
-    private static void RequireFlatEnds(NativePoint start, int margin, double width, bool preview)
+    private static void RequireMarkerFlatEnds(NativePoint start, int margin, double width)
     {
         // A flat end starts and ends in the same columns across the center and
         // the two rows near the outside of a horizontal stroke.
@@ -247,8 +256,8 @@ internal static class ToolbarHitTest
             var leftVariation = bounds.Max(b => b.Left) - bounds.Min(b => b.Left);
             var rightVariation = bounds.Max(b => b.Right) - bounds.Min(b => b.Right);
             Require(leftVariation <= 1 && rightVariation <= 1,
-                string.Format("The marker has flat ends {0} (edge variation {1}px / {2}px).",
-                    preview ? "in Windows Ink" : "after commit", leftVariation, rightVariation));
+                string.Format("The marker has flat ends after commit (edge variation {0}px / {1}px).",
+                    leftVariation, rightVariation));
         }
     }
 
@@ -256,6 +265,32 @@ internal static class ToolbarHitTest
 
     private static int ColorDelta(Drawing.Color a, Drawing.Color b)
         => Math.Max(Math.Abs(a.R - b.R), Math.Max(Math.Abs(a.G - b.G), Math.Abs(a.B - b.B)));
+
+    private static async Task DrawMarkerWhileOwnerPaused(IntPtr canvas, SyntheticPen pen,
+        NativePoint start, NativePoint center, int radius)
+    {
+        Require(WindowFromPoint(start) == canvas, "The marker probe targets the native canvas.");
+        pen.Hover(start);
+        await Task.Delay(25);
+        pen.Press(start);
+        try
+        {
+            await Task.Delay(25);
+            // An InkDesktopHost marker would extend while the Dispatcher is paused.
+            Task.Run(() =>
+            {
+                for (var offset = 8; offset <= StrokeLength; offset += 8)
+                {
+                    Thread.Sleep(12);
+                    pen.Move(new NativePoint { X = start.X + offset, Y = start.Y });
+                }
+                Thread.Sleep(65);
+                Require(MeasureInk(center, radius, out _) == 0, "The marker must not use the independent Windows Ink preview.");
+            }).GetAwaiter().GetResult();
+            await Task.Delay(40);
+        }
+        finally { pen.Release(); }
+    }
 
     private static Task<Drawing.Color[]> RecordHandoff(SyntheticPen pen, NativePoint center, int scanRadius,
         Drawing.Color previewColor)

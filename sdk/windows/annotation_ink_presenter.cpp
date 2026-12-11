@@ -1,6 +1,7 @@
 #include "annotation_ink_presenter.hpp"
 
 #include <dcomp.h>
+#include <dwmapi.h>
 #include <inkpresenterdesktop.h>
 #include <wrl.h>
 #include <winrt/Windows.Devices.Input.h>
@@ -92,7 +93,22 @@ struct Mailbox {
     std::uint64_t lastRelease = 0;
     WindowsInkDryBatch drying;
     bool finishQueued = false;
+    std::uint64_t waitingForDisplay = 0;
+    std::uint64_t displayedGeneration = 0;
 };
+
+void CALLBACK waitForCompositor(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK) noexcept {
+    auto& box = *static_cast<Mailbox*>(context);
+    // The canonical frame has been submitted. Wait for composition without
+    // stalling either the Axiom owner or the independent ink input thread.
+    const auto result = DwmFlush();
+    std::lock_guard lock(box.mutex);
+    if (SUCCEEDED(result)) {
+        box.displayedGeneration = box.waitingForDisplay;
+        if (box.window) PostMessageW(box.window, kAnnotationInkReady, 0, 0);
+    }
+    box.waitingForDisplay = 0;
+}
 
 void endContact(Mailbox& box, std::uint32_t id) {
     const auto found = box.contacts.find(id);
@@ -199,6 +215,10 @@ public:
             std::lock_guard lock(box->mutex);
             box->window = nullptr;
         }
+        if (displayWait) {
+            WaitForThreadpoolWorkCallbacks(displayWait, TRUE);
+            CloseThreadpoolWork(displayWait);
+        }
         if (host) {
             (void)run([this] {
                 rawPress.revoke();
@@ -256,6 +276,8 @@ public:
     }
 
     bool initialize(WindowsInkDevices inputDevices) {
+        displayWait = CreateThreadpoolWork(waitForCompositor, box.get(), nullptr);
+        if (!displayWait) return false;
         const auto comStatus = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         ownsCom = SUCCEEDED(comStatus);
         if (!ownsCom && comStatus != RPC_E_CHANGED_MODE) return false;
@@ -411,6 +433,7 @@ public:
     ComPtr<IInkDesktopHost> host;
     winrt::handle inkThread;
     std::shared_ptr<Mailbox> box;
+    PTP_WORK displayWait = nullptr;
     const AnnotationInkPreview preview;
     AnnotationInkSettings settings;
     // InkDesktopHost owns access to these interfaces.
@@ -544,6 +567,16 @@ bool AnnotationInkPresenter::cancelLive() noexcept {
     })) return false;
     impl_->settings.enabled = false;
     return true;
+}
+
+std::uint64_t AnnotationInkPresenter::displayedThrough(std::uint64_t submittedGeneration) noexcept {
+    auto& box = *impl_->box;
+    std::lock_guard lock(box.mutex);
+    if (submittedGeneration > box.displayedGeneration && !box.waitingForDisplay) {
+        box.waitingForDisplay = submittedGeneration;
+        SubmitThreadpoolWork(impl_->displayWait);
+    }
+    return box.displayedGeneration;
 }
 
 bool AnnotationInkPresenter::finishBoardDry(std::uint64_t batch) noexcept {
