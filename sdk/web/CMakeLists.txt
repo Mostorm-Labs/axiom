@@ -29,9 +29,14 @@ if(AXIOM_WEB_PTHREADS)
     "--post-js=${_axiom_pthread_cleanup}")
   set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS "${_axiom_pthread_cleanup}")
 endif()
+set(_axiom_observe_fetch "${CMAKE_CURRENT_SOURCE_DIR}/internal/observe-fetch.js")
+set(_axiom_wasm_artifact_script "${CMAKE_CURRENT_SOURCE_DIR}/internal/embed-wasm-artifact.cmake")
+set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS
+  "${_axiom_observe_fetch}" "${_axiom_wasm_artifact_script}")
 target_link_options(axiom_js_runtime PRIVATE
   -fexceptions
   --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 "-sENVIRONMENT=${_axiom_web_environment}"
+  "--pre-js=${_axiom_observe_fetch}"
   -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
   "-sEXPORTED_FUNCTIONS=[${_axiom_web_exports}]"
   "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToNewUTF8','stringToUTF16','HEAPU8']")
@@ -44,6 +49,8 @@ set_target_properties(axiom_js_runtime PROPERTIES OUTPUT_NAME axiom SUFFIX .mjs
   RUNTIME_OUTPUT_DIRECTORY "${_axiom_engine_directory}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cpu-worker.cmake")
 add_custom_command(TARGET axiom_js_runtime POST_BUILD
+  COMMAND ${CMAKE_COMMAND} "-DWASM_FILE=${_axiom_engine_directory}/axiom.wasm"
+    "-DWASM_LOADER=$<TARGET_FILE:axiom_js_runtime>" -P "${_axiom_wasm_artifact_script}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_axiom_engine_directory}/axiom.wasm" "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_axiom_engine_directory}/axiom.data" "${CMAKE_CURRENT_BINARY_DIR}/axiom.data")
 set(_api_source "${PROJECT_SOURCE_DIR}/sdk/api")

@@ -16,12 +16,95 @@ const enumValue = (values, name) => {
   if (!Object.hasOwn(values, name)) throw new AxiomError('INVALID_ARGUMENT', `Unknown value: ${name}`);
   return values[name];
 };
+function decodedWasmLength(response, artifact) {
+  if (response.status !== 200) return null;
+  if (artifact && response.headers.get('X-Axiom-Wasm-SHA256') === artifact.sha256)
+    return artifact.decodedBytes;
+  // CORS may hide Content-Encoding while exposing the encoded Content-Length.
+  const encoding = response.headers.get('Content-Encoding');
+  const identity = encoding === null ? response.type === 'basic' : encoding.toLowerCase() === 'identity';
+  const length = response.headers.get('Content-Length');
+  if (!identity || !length || !/^\d+$/.test(length)) return null;
+  const bytes = Number(length);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
+}
+
+function observeWasmStartup(wasmURL, artifact, notify) {
+  let activeAttempt = 0, finished = false;
+  let reportedBytes = -1, reportedTotal = null, nextNotification = 0;
+  const publishDownload = (loadedBytes, totalBytes, flush = false) => {
+    if (loadedBytes < reportedBytes || (loadedBytes === reportedBytes && totalBytes === reportedTotal)) return;
+    const now = performance.now();
+    if (!flush && now < nextNotification) return;
+    reportedBytes = loadedBytes;
+    reportedTotal = totalBytes;
+    nextNotification = now + 50;
+    notify({phase: 'downloading', asset: 'axiom.wasm', loadedBytes, totalBytes});
+  };
+  return {
+    observe(url, pendingResponse) {
+      if (url !== wasmURL || finished) return pendingResponse;
+      const attempt = ++activeAttempt;
+      return pendingResponse.then(response => {
+        if (!response.ok || !response.body || finished || attempt !== activeAttempt) return response;
+        let loadedBytes = 0, totalBytes = decodedWasmLength(response, artifact);
+        let reader, cancelled = false;
+        const body = new ReadableStream({
+          async pull(controller) {
+            try {
+              reader ??= response.body.getReader();
+              const {done, value} = await reader.read();
+              if (cancelled) return;
+              if (done) {
+                reader.releaseLock();
+                controller.close();
+                if (finished || attempt !== activeAttempt) return;
+                finished = true;
+                // Retries observe the largest decoded prefix without counting it twice.
+                const finalBytes = Math.max(loadedBytes, reportedBytes);
+                const finalTotal = loadedBytes === finalBytes && totalBytes === finalBytes ? totalBytes : null;
+                publishDownload(finalBytes, finalTotal, true);
+                notify({phase: 'initializing'});
+                return;
+              }
+              loadedBytes += value.byteLength;
+              if (totalBytes !== null && loadedBytes > totalBytes) totalBytes = null;
+              if (!finished && attempt === activeAttempt && loadedBytes !== totalBytes)
+                publishDownload(loadedBytes, totalBytes);
+              controller.enqueue(value);
+            } catch (error) {
+              if (cancelled) return;
+              reader?.releaseLock();
+              controller.error(error);
+            }
+          },
+          cancel(reason) {
+            cancelled = true;
+            if (!reader) return response.body.cancel(reason);
+            const cancellation = reader.cancel(reason);
+            reader.releaseLock();
+            return cancellation;
+          },
+        }, {highWaterMark: 0});
+        // Fetch has already decoded the body. Preserve the MIME decision.
+        const headers = new Headers(response.headers);
+        headers.delete('Content-Encoding');
+        headers.delete('Content-Length');
+        return new Response(body, {status: response.status, statusText: response.statusText, headers});
+      });
+    },
+    stop() { finished = true; },
+  };
+}
+
 let serial = 0;
 const newId=()=>{if(!globalThis.crypto?.randomUUID)throw new AxiomError('SECURE_CONTEXT_REQUIRED','Provide an Id128 or use HTTPS/localhost');return crypto.randomUUID().replaceAll('-','');};
 /** Create an isolated Runtime. Commands resolve after apply, not persistence. */
 export async function createRuntime({mount, documentId, restore, initialResources, builtinFonts = true, permission = 'unconfigured',
-  assetBaseURL = new URL('.', import.meta.url), diagnostics, onOperation, onError, onFrame, onChange} = {}) {
+  assetBaseURL = new URL('.', import.meta.url), diagnostics, onOperation, onError, onFrame, onChange, onStartupProgress} = {}) {
   if(typeof HTMLElement==='undefined')throw new AxiomError('UNSUPPORTED_ENVIRONMENT','A browser DOM and WebGL2 are required');
+  if(onStartupProgress!==undefined && typeof onStartupProgress!=='function')
+    throw new AxiomError('INVALID_ARGUMENT', 'onStartupProgress must be a function');
   diagnostics = copyDiagnosticsOptions(diagnostics);
   documentId ??= newId();
   if (!(mount instanceof HTMLElement) || mount.children.length || !/^[0-9a-f]{32}$/.test(documentId) || /^0+$/.test(documentId))
@@ -232,12 +315,21 @@ export async function createRuntime({mount, documentId, restore, initialResource
   };
   const events = [];
   try {
-    const factory = (await import(new URL('internal/axiom.mjs', import.meta.url))).default;
+    const {default: factory, wasmArtifact} = await import(new URL('internal/axiom.mjs', import.meta.url));
     const assets=new URL(assetBaseURL,import.meta.url);
-    module=await factory({canvas:canonical,locateFile:name=>new URL(name,assets).href,
-      onPreview:visible=>{preview.style.visibility=visible?'visible':'hidden';},
-      onLocalOperation:onOperation ? bytes=>queueMicrotask(()=>{if(!closed)try{const result=onOperation(bytes);if(result?.catch)result.catch(error=>emitError(listenerError(error)));}catch(error){emitError(listenerError(error));}}) : undefined,
-      onDeliveryError:()=>emitError(new AxiomError('OPERATION_DELIVERY_FAILED'))});
+    const locateFile=name=>new URL(name,assets).href;
+    const startup=onStartupProgress && observeWasmStartup(locateFile('axiom.wasm'), wasmArtifact, event=>{
+      try {
+        const result=onStartupProgress(event);
+        result?.catch?.(error=>emitError(listenerError(error)));
+      } catch(error) {emitError(listenerError(error));}
+    });
+    try {
+      module=await factory({canvas:canonical,locateFile,...(startup?{axiomObserveFetch:startup.observe}:{}),
+        onPreview:visible=>{preview.style.visibility=visible?'visible':'hidden';},
+        onLocalOperation:onOperation ? bytes=>queueMicrotask(()=>{if(!closed)try{const result=onOperation(bytes);if(result?.catch)result.catch(error=>emitError(listenerError(error)));}catch(error){emitError(listenerError(error));}}) : undefined,
+        onDeliveryError:()=>emitError(new AxiomError('OPERATION_DELIVERY_FAILED'))});
+    } finally {startup?.stop();}
     if(['_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free','UTF8ToString','stringToNewUTF8'].some(key=>typeof module[key]!=='function'))throw new AxiomError('INCOMPATIBLE_ENGINE');
     const buildInfo = call('version');
     if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1)

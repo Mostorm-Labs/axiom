@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
@@ -5,6 +6,7 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
 import {stageWebConsumer} from './web_consumer_files.mjs';
+import {createStartupProgressFixture} from './startup_progress_fixture.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-js-sdk-'));
 const profile=path.join(root,'profile'), files=path.join(root,'consumer');
 let browser,server,socket;let failure;let observation;
@@ -12,11 +14,18 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
   await stageWebConsumer(process.argv[2], files);
   const framesOnly=process.argv[5]==='frames',controllerOnly=process.argv[5]==='controller',workerOnly=process.argv[5]==='cpu-worker';
-  await fs.copyFile(new URL(workerOnly?'./cpu_worker.html':controllerOnly?'../sdk_controller/browser.html':framesOnly?'./frame_handoff.html':'./browser.html',import.meta.url),path.join(files,'index.html'));
+  const startupOnly=process.argv[5]==='startup-progress';
+  const startupFixture=startupOnly?createStartupProgressFixture(
+    await fs.readFile(path.join(files,'axiom.wasm')),await fs.readFile(path.join(files,'axiom.data'))):null;
+  await fs.copyFile(new URL(startupOnly?'./startup_progress.html':workerOnly?'./cpu_worker.html':controllerOnly?'../sdk_controller/browser.html':framesOnly?'./frame_handoff.html':'./browser.html',import.meta.url),path.join(files,'index.html'));
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
   await fs.copyFile(new URL('./shell_axis.html',import.meta.url),path.join(files,'shell_axis.html'));
-  server=http.createServer(async(req,res)=>{try{const p=path.resolve(files,'.'+new URL(req.url,'http://localhost').pathname.replace(/\/$/,'/index.html'));
+  server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');
+    if(startupFixture?.serve(url,res))return;
+    const pathname=startupFixture?url.pathname.replace(/^\/startup\/[a-z-]+\//,'/'):url.pathname;
+    const p=path.resolve(files,'.'+pathname.replace(/\/$/,'/index.html'));
     if(!p.startsWith(files+path.sep))throw Error('path');
+    if(pathname!==url.pathname)res.setHeader('Access-Control-Allow-Origin','*');
     res.setHeader('Content-Type',p.endsWith('.wasm')?'application/wasm':p.endsWith('.mjs')?'text/javascript':p.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(p));
   }catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const started=await launchChrome(process.argv[3],profile);browser=started.browser;const port=started.port;
@@ -41,11 +50,17 @@ try {
     if(r.result.value && r.result.value!=='PENDING'){result=JSON.parse(r.result.value);break;}await delay(100);}
   const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','axiom.data','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
   observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:'headless Chrome/WebGL2; synthetic DOM input',files:hashes};
+  if(startupFixture)observation.wasmRequests=startupFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  if(result?.status!=='PASS'||!Array.isArray(result.results)||(workerOnly?result.results.length<18:controllerOnly?result.results.length<15:framesOnly?!validFrames(result):result.results.length<40)||errors.length)throw Error('JS SDK browser acceptance failed');
+  if(result?.status!=='PASS'||!Array.isArray(result.results)||(startupOnly?result.results.length<30:workerOnly?result.results.length<18:controllerOnly?result.results.length<15:framesOnly?!validFrames(result):result.results.length<40)||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
-  if(framesOnly||controllerOnly||workerOnly){await closeBrowser();}
+  if(startupOnly){
+    for(const scenario of ['identity','gzip','gzip-unmatched','cross-origin','cross-origin-matched','initialization','legacy','parallel-a','parallel-b','listener-error'])
+      assert.equal(startupFixture.requests[scenario],1,scenario+' only requests the main WASM once');
+    assert.equal(startupFixture.requests.retry,2,'one fallback request recovers an interrupted transfer');
+    await closeBrowser();
+  }else if(framesOnly||controllerOnly||workerOnly){await closeBrowser();}
   else {
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/frame_handoff.html`});
   let handoff;

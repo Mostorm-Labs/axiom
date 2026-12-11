@@ -1,4 +1,16 @@
-import {createRuntime,createAnchorLayer,AxiomError,type AnchorRect,type Color} from '../../sdk/web/axiom.mjs';
+import {createRuntime,createAnchorLayer,AxiomError,type AnchorRect,type Color,type RuntimeStartupProgress} from '../../sdk/web/axiom.mjs';
+function onStartupProgress(event: RuntimeStartupProgress) {
+  if (event.phase === 'downloading') {
+    const bytes: number = event.loadedBytes;
+    const total: number | null = event.totalBytes;
+    const asset: 'axiom.wasm' = event.asset;
+    void [bytes, total, asset];
+  } else {
+    // @ts-expect-error only download events carry byte counts
+    void event.loadedBytes;
+  }
+}
+void createRuntime({mount:document.createElement('div'),onStartupProgress});
 const sdk=await createRuntime({mount:document.createElement('div'),permission:'localSingleUser',onOperation:bytes=>{bytes.slice();}});
 const cache=await createRuntime({mount:document.createElement('div'),diagnostics:{cacheProfile:'ultra'}});
 const optionalCacheBytes:number|null=cache.diagnostics.readCacheProfile().limits.optionalBytes;

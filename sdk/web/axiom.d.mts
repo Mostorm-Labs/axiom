@@ -18,11 +18,23 @@ export interface AnchorLayer {
   dispose(): void;
 }
 export function createAnchorLayer(options: {runtime: Runtime}): AnchorLayer;
+export type RuntimeStartupProgress =
+  | {
+      phase: 'downloading';
+      asset: 'axiom.wasm';
+      /** Decoded bytes read from the main WASM response body. */
+      loadedBytes: number;
+      /** Total decoded bytes, or null when the size cannot be determined reliably. */
+      totalBytes: number | null;
+    }
+  | {phase: 'initializing'};
 export interface RuntimeOptions {
   diagnostics?:DiagnosticsOptions;
   mount: HTMLElement; documentId?: Id128; assetBaseURL?: URL | string;
   builtinFonts?:boolean;initialResources?:InitialResources;permission?:'unconfigured'|'localSingleUser'|'contextUnavailable';
   onOperation?: (bytes:Uint8Array)=>void; onError?:(error:AxiomError)=>void;
+  /** Observes this startup before the factory Promise settles. */
+  onStartupProgress?: (event: RuntimeStartupProgress)=>void;
   onFrame?:(frame:{presented:Revision})=>void;
   onChange?:(state:RuntimeState)=>void;
   restore?: {bytes:Uint8Array;metadata:{documentRevision:Revision;recoveryFrontier:number[];checkpointDigest:number[];resourceBinding:Revision}};

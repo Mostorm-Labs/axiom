@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web SDK startup progress consumer</title>
+<pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime, createController} from './axiom.mjs';
+
+const result = document.querySelector('#result');
+const results = [];
+const checks = {};
+function check(condition, label) {
+  if (!condition) throw Error(label);
+  results.push(label);
+}
+
+let buildInfo;
+const instantiateStreaming = WebAssembly.instantiateStreaming;
+let streamCalls = 0;
+WebAssembly.instantiateStreaming = (...args) => {
+  ++streamCalls;
+  return instantiateStreaming(...args);
+};
+
+async function start(scenario, {factory = createRuntime, withoutObserver = false, listenerThrows = false} = {}) {
+  const mount = document.createElement('div');
+  mount.style.cssText = scenario === 'initialization' ? 'width:0;height:0' : 'width:320px;height:200px';
+  document.body.append(mount);
+  const events = [], errors = [];
+  const streamsAtStart = streamCalls;
+  const assetBaseURL = new URL('/startup/' + scenario + '/', location.href);
+  if (scenario.startsWith('cross-origin')) assetBaseURL.hostname = 'localhost';
+  try {
+    const runtime = await factory({
+      mount, assetBaseURL, builtinFonts: false, onError: error => errors.push(error.code),
+      ...(withoutObserver ? {} : {onStartupProgress(event) {
+        events.push({...event, streamCalls: streamCalls - streamsAtStart});
+        if (listenerThrows && events.length === 1) throw Error('consumer callback failed');
+      }}),
+    });
+    buildInfo ??= await runtime.readBuildInfo();
+    events.push({phase: 'resolved'});
+    await runtime.close();
+  } catch (error) {
+    events.push({phase: 'rejected', code: error.code ?? error.name});
+  } finally {
+    check(mount.childElementCount === 0, scenario + ' cleans up its mount');
+    mount.remove();
+  }
+  checks[scenario] = {events, errors};
+  return checks[scenario];
+}
+
+try {
+  const {wasmBytes} = await fetch('/startup-info').then(response => response.json());
+  function success(scenario, totalBytes, {streaming = true, rejection} = {}) {
+    const {events} = checks[scenario];
+    const downloads = events.slice(0, -2);
+    check(downloads.length > 1, scenario + ' publishes multiple in-flight counts');
+    check(downloads.every((event, i) => event.phase === 'downloading' && event.asset === 'axiom.wasm' &&
+      Number.isSafeInteger(event.loadedBytes) && event.loadedBytes > (downloads[i - 1]?.loadedBytes ?? 0) &&
+      event.totalBytes === totalBytes && event.loadedBytes <= wasmBytes),
+      scenario + ' uses monotonic decoded bytes and the expected total');
+    check(downloads.at(-1).loadedBytes === wasmBytes &&
+      downloads.slice(0, -1).some(event => event.loadedBytes < wasmBytes),
+      scenario + ' reports the actual unpacked WASM length at EOF');
+    if (streaming)
+      check(downloads.some(event => event.loadedBytes < wasmBytes && event.streamCalls > 0),
+        scenario + ' feeds the streaming compiler before EOF');
+    check(events.at(-2).phase === 'initializing' &&
+      (rejection ? events.at(-1).phase === 'rejected' && events.at(-1).code === rejection
+                 : events.at(-1).phase === 'resolved'),
+      scenario + ' reports initialization before the expected Promise settlement');
+  }
+
+  await start('identity');
+  success('identity', wasmBytes);
+  await start('gzip', {factory: createController});
+  success('gzip', wasmBytes);
+  await start('gzip-unmatched');
+  success('gzip-unmatched', null);
+  await start('cross-origin');
+  success('cross-origin', null);
+  await start('cross-origin-matched');
+  success('cross-origin-matched', wasmBytes);
+  await start('fallback');
+  success('fallback', wasmBytes, {streaming: false});
+  await start('retry');
+  success('retry', wasmBytes);
+  await start('initialization');
+  success('initialization', wasmBytes, {rejection: 'INVALID_SIZE'});
+
+  const interrupted = await start('truncated');
+  check(interrupted.events.some(event => event.phase === 'downloading') &&
+    interrupted.events.every((event, i) => event.phase !== 'initializing' &&
+      (event.phase !== 'downloading' || event.loadedBytes > (interrupted.events[i - 1]?.loadedBytes ?? 0))) &&
+    interrupted.events.at(-1).phase === 'rejected', 'truncated transfer rejects without completion');
+
+  const legacy = await start('legacy', {withoutObserver: true});
+  check(legacy.events.length === 1 && legacy.events[0].phase === 'resolved', 'observer is optional');
+
+  await Promise.all([start('parallel-a'), start('parallel-b')]);
+  success('parallel-a', wasmBytes);
+  success('parallel-b', wasmBytes);
+
+  const listener = await start('listener-error', {listenerThrows: true});
+  success('listener-error', wasmBytes);
+  check(listener.errors.includes('EVENT_LISTENER_FAILED'), 'progress callback exceptions use onError');
+
+  result.textContent = JSON.stringify({status: 'PASS', results, buildInfo, checks});
+} catch (error) {
+  result.textContent = JSON.stringify({status: 'FAIL', results, error: String(error), checks});
+} finally {
+  WebAssembly.instantiateStreaming = instantiateStreaming;
+}
+</script>

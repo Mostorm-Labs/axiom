@@ -50,6 +50,17 @@ engine, wasm, data and collector modules. Physical IME/touch results and stable
 release acceptance remain separate evidence. Do not claim stability from merely
 enumerating declarations or a successful synthetic test name.
 
+The Web facade accepts `RuntimeOptions.onStartupProgress` for the main WASM
+only. Each factory invocation owns its observer and emits caller-owned values
+on the Web owner thread. The loader counts decoded response bytes as the
+compiler consumes the response, coalesces intermediate updates, and keeps
+the byte count monotonic across Emscripten's normal fallback. It emits
+`initializing` once at a successful end of the body. The factory Promise still
+reports startup success or failure. Observer errors use `EVENT_LISTENER_FAILED`.
+The matching package embeds the uncompressed WASM hash and size. An exposed
+`X-Axiom-Wasm-SHA256` response header can select that total for compressed
+delivery. Unknown or inconsistent totals are represented by `null`.
+
 Web display continuity correction: Shell chrome overlays the mount rather than
 participating in its layout. Continuous mount resize observations are coalesced
 for 120 ms; drawing layers keep their previous logical pixel size and top-left

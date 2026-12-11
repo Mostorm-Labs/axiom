@@ -124,6 +124,7 @@ def verify_js_bundle(archive, env, emsdk, chrome):
         print('COMMAND', json.dumps([str(arg) for arg in typecheck]), flush=True)
         subprocess.run([str(arg) for arg in typecheck], cwd=application, env=env, check=True)
         run([node, verifier, consumer, chrome,evidence/'npm-browser.json'], env)
+        run([node, verifier, consumer, chrome, evidence/'npm-startup-progress.json', 'startup-progress'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-cpu-worker.json', 'cpu-worker'], env)
         # Exercise the current persistent-background, image-export and identity
         # capabilities through the actual packed consumer, including its Demo.

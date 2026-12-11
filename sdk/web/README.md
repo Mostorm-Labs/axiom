@@ -74,6 +74,48 @@ the public root `axiom.mjs`. Keep the `internal/` directory, both input modules,
 declarations and the `licenses/` directory alongside them. For bundlers that relocate the
 data/WASM, pass `assetBaseURL` pointing to the deployed engine assets.
 
+### Observe the engine startup
+
+Pass `onStartupProgress` to `createRuntime()` or `createController()` to update
+the host while the main WASM loads. Keep the loading UI active until the
+factory Promise settles.
+
+```js
+const status = document.getElementById('startup-status');
+const runtime = await createRuntime({
+  mount: document.getElementById('canvas'),
+  onStartupProgress(event) {
+    if (event.phase === 'initializing') {
+      status.textContent = 'Initializing canvas…';
+    } else if (event.totalBytes === null) {
+      status.textContent = `Downloading canvas engine · ${event.loadedBytes} bytes`;
+    } else {
+      const percent = Math.floor(100 * event.loadedBytes / event.totalBytes);
+      status.textContent = `Downloading canvas engine · ${percent}%`;
+    }
+  },
+});
+```
+
+`RuntimeStartupProgress` is exported from the package root. Download counts
+measure decoded bytes in the main `axiom.wasm` response. Intermediate updates
+may be coalesced, and a known total matches the final download count. The
+`initializing` event follows the completed body while the factory Promise is
+still pending. Streaming compilation can already be in progress by then.
+Advance the editor's UI using the host's readiness state. A startup failure
+rejects the Promise, and a failed transfer that never completes has no
+`initializing` event. Observer failures are reported through `onError` as
+`EVENT_LISTENER_FAILED`.
+
+For precompressed WASM, send `X-Axiom-Wasm-SHA256` with the lowercase hex
+SHA-256 of the **uncompressed** `axiom.wasm` served by that response. The SDK
+embeds the matching hash and decoded size in the loader it already requests.
+Use `files["axiom.wasm"]` in the SDK release manifest to configure the header
+on each gzip or Brotli response for that exact artifact. For a cross-origin
+`assetBaseURL`, expose the header through `Access-Control-Expose-Headers`
+along with the usual CORS setup. The SDK reports `totalBytes: null` whenever
+it lacks a reliable decoded size.
+
 `axiom.data` supplies Excalifont for startup. The release's
 `axiom-font-assets.zip` supplies the complete Noto Sans CJK SC and Xiaolai files.
 For the Demo included with the SDK, extract the archive under `font-assets/`
