@@ -113,6 +113,10 @@ bool RuntimePlatformAccess::configureDiagnosticCache(
       std::array<std::size_t, 3>{32 * mib, 96 * mib, 8 * mib},
       std::array<std::size_t, 3>{128 * mib, 256 * mib, 32 * mib},
       std::array<std::size_t, 3>{256 * mib, 512 * mib, 64 * mib},
+      std::array<std::size_t, 3>{384 * mib, 768 * mib, 96 * mib},
+      std::array<std::size_t, 3>{512 * mib, 1024 * mib, 128 * mib},
+      std::array<std::size_t, 3>{768 * mib, 1536 * mib, 192 * mib},
+      std::array<std::size_t, 3>{1024 * mib, 2048 * mib, 256 * mib},
       std::array<std::size_t, 3>{unbounded, unbounded, unbounded},
   };
   const auto index = static_cast<std::size_t>(profile);
@@ -132,6 +136,10 @@ DiagnosticCacheLimits RuntimePlatformAccess::readDiagnosticCacheLimits(
   };
   const auto& options = owner.impl_->core.renderCacheOptions();
   return {read(options.maxBytes), read(options.sharedMaxBytes), read(options.maxEntryBytes)};
+}
+std::pair<std::size_t, std::size_t> RuntimePlatformAccess::readDiagnosticCacheUsage(
+    const RuntimeComposition& owner) noexcept {
+  return owner.impl_->core.renderCacheUsage();
 }
 RuntimeComposition::~RuntimeComposition() = default;
 bool RuntimeComposition::open() noexcept { return impl_->core.open(); }

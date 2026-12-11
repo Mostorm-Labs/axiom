@@ -46,6 +46,7 @@ export const DEMO_BOARD_CHROME: Readonly<Record<
 >>;
 export const DEMO_CACHE_PROFILE_LABELS: Readonly<Record<import('./axiom.mjs').CacheProfileState['profile'], string>>;
 export function describeDemoCacheLimits(limits: import('./axiom.mjs').CacheProfileState['limits']): string;
+export function describeDemoCacheUsage(usage: import('./axiom.mjs').CacheUsageState): string;
 export type DemoAppearance = 'light' | 'dark';
 export type DemoChromeColors = Readonly<Record<
   'workspace' | 'surface' | 'edge' | 'rule' | 'control' | 'ink' | 'icon' | 'muted' | 'disabled' | 'active' | 'inverse'

@@ -1,6 +1,8 @@
 #pragma once
-#include "skia_native_platform.hpp"
+#include "native_session.hpp"
+#include <filesystem>
 namespace canvas::sdk {
 // Borrowed CAMetalLayer handles are retained by providers for the binding.
-NativeSurfacePair makeMetalSurfaces(const NativeView&);
+std::unique_ptr<NativeSessionPlatform> makeMetalNativePlatform(const NativeView&,
+                                                              const std::filesystem::path&);
 }

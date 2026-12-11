@@ -157,23 +157,52 @@ void testFallback(const FramePlan& plan, const RenderCacheOptions& options) {
     check(pending > 0 && budget->used() == 0, "failed job retained its partially drawn prefix");
 }
 
-void testRetinaOverviewWithPendingErase(const FramePlan& plan) {
+void testRetinaOverviewWithPendingErase(const FramePlan& plan, bool largerCache, bool sharedPressure = false) {
     const auto& base = plan.frame;
+    constexpr int viewWidth=1180, viewHeight=820;
+    const foundation::WorldRect clip{0, 0, viewWidth, viewHeight};
     const FrameState frame{base.viewId, base.camera, base.worldViewport,
-        {width, height, 2360, 1640, 2, 1}, base.sceneGeneration, base.sceneReadToken,
-        base.surfaceGeneration, base.metricsGeneration, base.frameId, base.viewportClip};
+        {viewWidth, viewHeight, 2360, 1640, 2, 1}, base.sceneGeneration, base.sceneReadToken,
+        base.surfaceGeneration, base.metricsGeneration, base.frameId, clip};
     const auto& source = plan.referenceDrawList;
     ReferenceDrawList list{.frame=frame, .queryWorldRect=source.queryWorldRect,
-        .worldToView=source.worldToView, .viewportClip=source.viewportClip, .entries=source.entries};
-    for (auto& entry : list.entries) {
-        if (entry.record.eraseMasks.empty()) continue;
-        entry.presentationEraseMasks.assign(entry.record.eraseMasks.begin(), entry.record.eraseMasks.end());
-        entry.record.eraseMasks = {};
-        entry.presentationEraseActive = true;
+        .worldToView=source.worldToView, .viewportClip=clip, .entries=source.entries};
+    if (sharedPressure) {
+        // The ink suffix can use a separate backdrop and ink layer. Retain
+        // committed cuts so a failed detail attempt must still preserve it.
+        list.entries.pop_back();
+    } else {
+        for (auto& entry : list.entries) {
+            if (entry.record.eraseMasks.empty()) continue;
+            entry.presentationEraseMasks.assign(entry.record.eraseMasks.begin(), entry.record.eraseMasks.end());
+            entry.record.eraseMasks = {};
+            entry.presentationEraseActive = true;
+            if (largerCache) {
+                // A long diagonal covers more than 512 Ki device pixels at
+                // the high resolution, but fits the one-channel byte budget.
+                auto& sweep=std::get<semantic::SweptCircleMask>(entry.presentationEraseMasks.front().geometry);
+                auto& cut=sweep.segments.front();
+                cut.control1={440/zoom, 293/zoom};
+                cut.control2={780/zoom, 537/zoom};
+                cut.p1.position={1120/zoom, 780/zoom};
+            }
+        }
     }
     FramePlan pending{frame, std::move(list)};
-    auto budget = std::make_shared<Budget>(resources::BudgetLimits{32U << 20, 96U << 20});
     RenderCacheOptions options;
+    if (largerCache) {
+        options.maxBytes=1024U<<20;
+        options.sharedMaxBytes=2048U<<20;
+        options.maxEntryBytes=256U<<20;
+    }
+    auto budget = std::make_shared<Budget>(resources::BudgetLimits{options.maxBytes, options.sharedMaxBytes});
+    resources::ResourceLease pressure;
+    if (sharedPressure) {
+        const auto token=budget->reserve(resources::ResourceClass::kRecorded, options.sharedMaxBytes-(24U<<20), true);
+        check(token.has_value(), "reserve most of the shared budget");
+        pressure=resources::ResourceLease(budget,*token);
+    }
+    const auto initialBytes=budget->used();
     options.navigationMicroseconds = 0;
     Overview overview;
     for (unsigned i = 0;; ++i) {
@@ -185,18 +214,22 @@ void testRetinaOverviewWithPendingErase(const FramePlan& plan) {
     auto image = overview.takeImage();
     auto lease = overview.takeLease();
     check(bool(image) && image->width() < 2360 && image->height() < 1640, "Retina overview needs fewer pixels");
+    const auto pixels=image->width()*image->height();
+    if (largerCache && !sharedPressure) check(pixels>2'000'000, "larger cache must provide a sharper pending erase overview");
+    else check(pixels<=512*1024, "ordinary cache or limited shared space uses the baseline mobile resolution");
     SkBitmap actual;
     actual.allocPixels(SkImageInfo::MakeN32Premul(image->width(), image->height()));
     check(image->readPixels(nullptr, actual.pixmap(), 0, 0), "Retina overview readback");
     const auto sample = [&](int x, int y) {
-        return actual.getColor(x * image->width() / width, y * image->height() / height);
+        return actual.getColor(x * image->width() / viewWidth, y * image->height() / viewHeight);
     };
     check(sample(38, 64) == SK_ColorBLUE, "pending erase removed untouched ink");
     check(sample(116, 64) == SK_ColorRED, "pending erase failed to expose the background object");
-    check(sample(174, 64) == SK_ColorGREEN, "pending erase altered the foreground object");
+    if (sharedPressure) check(bool(overview.takeInkLayers()), "fallback keeps the layers needed for live erase");
+    else check(sample(174, 64) == SK_ColorGREEN, "pending erase altered the foreground object");
     image.reset();
     lease.reset();
-    check(budget->used() == 0, "Retina overview leaked its reservations");
+    check(budget->used() == initialBytes, "Retina overview leaked its reservations");
 }
 }
 
@@ -214,7 +247,9 @@ int main() {
         resources::ResourceLease document(occupied, *token);
         testPublication(plan, options, occupied);
         testFallback(plan, options);
-        testRetinaOverviewWithPendingErase(plan);
+        testRetinaOverviewWithPendingErase(plan, false);
+        testRetinaOverviewWithPendingErase(plan, true);
+        testRetinaOverviewWithPendingErase(plan, true, true);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

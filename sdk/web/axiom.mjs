@@ -340,7 +340,10 @@ export async function createRuntime({mount, documentId, restore, initialResource
     const cpuWorkers=new Set();
     const api={
       version:SDK_VERSION, canvas:canonical,
-      diagnostics:Object.freeze({readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value}),
+      diagnostics:Object.freeze({
+        readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,
+        readCacheUsage:()=>call('diagnostics',{action:'readCacheUsage'}).value,
+      }),
       readBuildInfo:()=>call('version'),
       readState:()=>call('state').value,
       exportImage:async (options={})=>{

@@ -1,7 +1,12 @@
 #include "metal_surface.hpp"
+#include "skia_native_platform.hpp"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <TargetConditionals.h>
+#if TARGET_OS_IOS
+#import <UIKit/UIDevice.h>
+#include <canvas/runtime/internal/runtime_platform_access.hpp>
+#endif
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkImage.h"
@@ -133,7 +138,6 @@ public:
  void setOverlayVisible(bool v)noexcept override{visible_=v;if(overlay_)layer_.hidden=!v;}
  bool overlayVisible()const noexcept override{return visible_;}
 };
-}
 NativeSurfacePair makeMetalSurfaces(const NativeView& view){
  auto canonical=std::make_unique<Surface>((__bridge CAMetalLayer*)view.canonical,view,false);
  auto preview=std::make_unique<Surface>((__bridge CAMetalLayer*)view.preview,view,true);
@@ -147,5 +151,16 @@ NativeSurfacePair makeMetalSurfaces(const NativeView& view){
 #endif
  return {std::move(canonical),std::move(preview),"native-metal-canonical","native-metal-preview",
          std::move(latestPresentation)};
+}
+}
+
+std::unique_ptr<NativeSessionPlatform> makeMetalNativePlatform(
+    const NativeView& view, const std::filesystem::path& assets) {
+ std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile;
+#if TARGET_OS_IOS
+ if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad)
+  defaultCacheProfile = runtime::DiagnosticCacheProfile::kHigh;
+#endif
+ return makeSkiaNativePlatform(view, makeMetalSurfaces, assets, defaultCacheProfile);
 }
 }

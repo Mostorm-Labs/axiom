@@ -5058,7 +5058,12 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     if (!fit.accepted || !bounds || (allContentShown && !metal)) {
       restoredOverviewOpportunities_ = 0;
     } else if (metal || camera.scale >= 4 * fit.zoom) {
-      const auto zoom = fit.zoom / 3;
+      // Keep a margin around the fitted view for pans and a separate
+      // projection from the fitted exact frame. Spend the overview's fixed
+      // pixel budget on the document instead of distant blank space.
+      const bool fits = (bounds->right - bounds->left) * fit.zoom < surface_.logicalWidth &&
+          (bounds->bottom - bounds->top) * fit.zoom < surface_.logicalHeight;
+      const auto zoom = metal && fits ? fit.zoom * .9F : fit.zoom / 3;
       const auto frame = makeFrame(zoom, surface_.logicalWidth*.5F-zoom*fit.centerX,
                                       surface_.logicalHeight*.5F-zoom*fit.centerY);
       const auto build = [&]() -> std::optional<render::FramePlan> {
@@ -5985,7 +5990,8 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
       };
       if (skiaRenderer_.presentLiveEraseOverview(*target, frame,
           {zoom, viewport.translationX, viewport.translationY}, semanticObjects_.documentBackground(),
-          eraseIdentity, selectionOverlay(), empty, segment)) {
+          eraseIdentity, selectionOverlay(), empty, segment,
+          intent.frozenWorldHull ? &*intent.frozenWorldHull : nullptr)) {
         recordSubmittedViewport({zoom, 0, 0, zoom, viewport.translationX, viewport.translationY});
         return completePreview();
       }

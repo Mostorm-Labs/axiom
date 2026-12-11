@@ -247,6 +247,8 @@ In landscape the command opens the **诊断** tab in the Debug panel, alongside
 Use `createNativeController({diagnostics: {cacheProfile: 'low'}})` to select
 a profile in a consumer. After the view attaches, call
 `await controller.diagnostics.readCacheProfile()` for its effective limits.
+Use `await controller.diagnostics.readCacheUsage()` for the bytes charged to
+the canonical and preview renderer budgets, returned as decimal strings.
 The [diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
 describes the startup options and capability readback.
 

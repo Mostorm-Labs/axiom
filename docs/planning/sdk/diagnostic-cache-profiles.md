@@ -2,7 +2,8 @@
 
 Cache profiles select the derived memory budgets of a Runtime instance. Pass
 the option when creating an empty document or restoring a Snapshot. Omit the
-option to keep the packaged platform policy. This is session configuration.
+option to use the platform policy. Native iPad sessions use the `high` limits
+by default. This is session configuration.
 Snapshot and Operation bytes retain their existing schema and identity.
 
 | `diagnostics.cacheProfile` | Optional cache | Shared budget | Per-entry budget |
@@ -10,6 +11,10 @@ Snapshot and Operation bytes retain their existing schema and identity.
 | `low` | 32 MiB | 96 MiB | 8 MiB |
 | `medium` | 128 MiB | 256 MiB | 32 MiB |
 | `high` | 256 MiB | 512 MiB | 64 MiB |
+| `higher` | 384 MiB | 768 MiB | 96 MiB |
+| `extreme` | 512 MiB | 1,024 MiB | 128 MiB |
+| `maximum` | 768 MiB | 1,536 MiB | 192 MiB |
+| `ultra` | 1,024 MiB | 2,048 MiB | 256 MiB |
 | `unlimited` | Unbounded | Unbounded | Unbounded |
 
 The limits apply to each of the canonical and preview renderers. Memory is
@@ -18,6 +23,13 @@ limits continue to apply. The unrestricted profile can exhaust the device or
 WASM heap. These budgets describe derived caches and their managed scratch
 resources, so process memory also includes the document, fonts, images and
 host allocations.
+
+Metal's retained overview uses up to 512 Ki pixels through `high`. The four
+larger tiers allow up to 768 Ki, 1 Mi, 1.5 Mi and 2 Mi pixels, respectively.
+`unlimited` also uses the 2 Mi pixel ceiling. Available budget, the viewport,
+and the board determine the actual resolution. The renderer can retry with
+the baseline pixel allowance if the larger overview or its erase layers fail
+admission.
 
 ## Startup and readback
 
@@ -45,6 +57,18 @@ contains caller-owned values. Readback leaves selection, canonical content and
 History untouched. It is available during edits and observes the same profile
 across a surface rebind.
 
+`readBuildInfo().features.diagnosticCacheUsage === 1` indicates support for
+`diagnostics.readCacheUsage()`. The native request is
+`{"command":"diagnostics","action":"readCacheUsage"}` with no binary payload.
+The successful `value` contains `canonicalBytes` and `previewBytes` as exact
+decimal strings. They sample the bytes currently charged to the two renderer
+budgets and include managed scratch and pending GPU releases. Each counter is
+sampled independently. Overall process and GPU memory include other allocations.
+The SDK reads the counters on the established owner thread without scheduling
+render work or waiting for the GPU. Web Runtime reads return synchronously.
+Controller reads return a Promise. Session attachment and buffer lifetime rules
+are the same as for `readCacheProfile()`.
+
 ## Demo
 
 The Demo owns the file container, resource resolution and board replacement.
@@ -52,3 +76,5 @@ Applying a profile opens a new Runtime from a diagnostic checkpoint. The new
 owner uses the destination profile and restores content, resources and camera.
 The local History starts again. The source profile in a diagnostic file is
 informational. A failed restore leaves the previous board active.
+The diagnostics panel displays charged renderer bytes in MiB and samples about
+once per second while the panel is open.

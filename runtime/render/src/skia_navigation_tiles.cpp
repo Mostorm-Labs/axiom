@@ -523,13 +523,25 @@ NM_INVOCATION(navigationMasks);
     const RetainedNavigationSource* retained=retainedSource?&retainedValue:nullptr;
     std::vector<Patch> patches;std::vector<foundation::WorldRect> missing;
     work.coverageComplete=coverage(visible,scene,patches,retained,&missing);
-    if(!work.coverageComplete&&retained&&retained->extend&&retained->extend()){
-        // The callback has proved the entire extended rectangle, including
-        // background exposure. Drop the old invocation-scoped region
-        // restriction too; otherwise the proven strips still remain holes.
-        // A plane with mask holes never has an extend callback.
-        retainedValue.bounds=visible;retainedValue.regions={};
-        work.coverageComplete=coverage(visible,scene,patches,retained,&missing);
+    std::optional<RetainedNavigationSource> extendedFallback;
+    if (!work.coverageComplete && retained) {
+        bool extended = false;
+        if (retained->extend && retained->extend()) {
+            retainedValue.bounds = visible;
+            retainedValue.regions = {};
+            extended = true;
+        } else if (const auto* fallback=retained->fallback; fallback && fallback->extend &&
+                   provider.describe().backend == RenderTargetBackend::kMetal && fallback->extend()) {
+            // The wider plane can prove the exposed paper while the primary
+            // plane still contributes sharper pixels in the overlap.
+            extendedFallback = *fallback;
+            extendedFallback->bounds = visible;
+            extendedFallback->regions = {};
+            retainedValue.fallback = &*extendedFallback;
+            extended = true;
+        }
+        if (extended)
+            work.coverageComplete=coverage(visible,scene,patches,retained,&missing);
     }
     // Reserve mandatorydisplaycost under theoneoriginaldeadline. Safe
     // preparation canpublishbeforeouronlylatest-camera present below.

@@ -106,6 +106,14 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
   require(core.readCanonicalRgba(pixels),"read Retina Metal");
  };
  const auto red=[&](unsigned x,unsigned y){return pixels[(512*y+x)*4];};
+ const auto transitionPixels=[&](unsigned x) {
+  unsigned count=0;
+  for (unsigned y=76;y<128;++y) {
+   const auto value=red(x,y);
+   if (value>16 && value<240) ++count;
+  }
+  return count;
+ };
  const auto warm=[&]{
   settle();
   for(unsigned n=0;frame().restoredNavigationPending;++n)
@@ -138,6 +146,13 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
 
  const auto warmed=HidpiPreviewQualification::overview(renderer);
  require(!warmed.expired(),"Metal overview missing after cancellation");
+ if (!lowMemory) {
+  require(editor.setViewportZoomAt(.35F,128,64),"leave the fitted view");
+  settle();
+  require(editor.setViewportZoomAt(1,128,64),"return to the fitted view");
+  warm();
+  require(!warmed.expired(),"round-trip zoom discarded the prepared erase layers");
+ }
  send(input::PointerPhase::kDown,128,28);
  for(unsigned i=1;i<=72;++i) send(input::PointerPhase::kMove,128,28+i);
  send(input::PointerPhase::kUp,128,100);
@@ -156,6 +171,7 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
   frame();
   read();
   require(red(256,128)>240 && red(180,128)<64,"pending cut visible with surrounding ink");
+  require(transitionPixels(180)<=2,"pending erase zoom softened the untouched stroke edge");
  }
  const auto commit=[&]{
   const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
@@ -200,6 +216,11 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
          "Metal committed erase rebuilt the overview instead of retaining the warm pixels");
  read();
  require(red(256,128)>240 && red(199,128)<64,"commit navigation lost the cut or ink");
+ require(editor.setViewportZoomAt(2.4F,128,64),"zoom into committed cut");
+ require(frame().navigationPresented,"zoom into committed cut did not present");
+ read();
+ require(red(256,128)>240 && red(180,128)<64,"zoom into committed cut lost the cut or ink");
+ require(transitionPixels(180)<=3,"committed erase zoom ignored a sharper untouched stroke edge");
  require(editor.setViewportZoomAt(1,128,64),"return to the same pose for pixel comparison");
  frame();
  // Start another erase while the first cut still lives in the overview.

@@ -89,6 +89,9 @@ void checkWindowsCanvasResolution() {
 class Platform final: public NativeSessionPlatform {
  runtime::RuntimeComposition* owner_=nullptr;
 public:
+ std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept override {
+  return runtime::DiagnosticCacheProfile::kMedium;
+ }
  Json open(runtime::RuntimeComposition& owner,const Json&)override{owner_=&owner;return {{"ok",owner.bindSurface(256,256)}};}
  bool attach(const NativeView&)override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).rebindSurface();}
  bool detach()override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).loseSurface();}
@@ -109,7 +112,8 @@ int main(){
  NativeSessions sessions([](const NativeView&){return std::make_unique<Platform>();});
  const NativeView view{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1};
  constexpr auto readCache=R"({"command":"diagnostics","action":"readCacheProfile"})";
- const Json allProfiles={"low","medium","high","unlimited"};
+ constexpr auto readUsage=R"({"command":"diagnostics","action":"readCacheUsage"})";
+ const Json allProfiles={"low","medium","high","higher","extreme","maximum","ultra","unlimited"};
  const Json cacheOptions=Json::parse(R"({"builtinFonts":false})");
  const auto limits=[](std::uint32_t optional,std::uint32_t shared,std::uint32_t entry){
   constexpr auto mib=1024U*1024U;
@@ -117,6 +121,8 @@ int main(){
  };
  const Json expected={
   {"low",limits(32,96,8)},{"medium",limits(128,256,32)},{"high",limits(256,512,64)},
+  {"higher",limits(384,768,96)},{"extreme",limits(512,1024,128)},
+  {"maximum",limits(768,1536,192)},{"ultra",limits(1024,2048,256)},
   {"unlimited",{{"optionalBytes",nullptr},{"sharedBytes",nullptr},{"entryBytes",nullptr}}},
  };
  for(const auto& [profile,limits]:expected.items()){
@@ -124,6 +130,7 @@ int main(){
   options["diagnostics"]={{"cacheProfile",profile}};
   const auto session=sessions.create(options.dump(),{});
   expect(Json::parse(sessions.call(session,readCache,{})).at("code")=="NOT_ATTACHED","cache state waits for attachment");
+  expect(Json::parse(sessions.call(session,readUsage,{})).at("code")=="NOT_ATTACHED","usage waits for attachment");
   const auto generation=sessions.attach(session,view);
   expect(generation!=0,"attach with requested cache profile");
   const auto reply=Json::parse(sessions.call(session,readCache,{}));
@@ -149,8 +156,8 @@ int main(){
  const auto first=sessions.attach(token,NativeView{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1});
  expect(first!=0,"initial native attachment");
  const auto defaults=Json::parse(sessions.call(token,readCache,{})).at("value");
- expect(defaults.at("profile")=="default"&&defaults.at("limits").at("sharedBytes").get<std::size_t>()>0,
-        "omitted profile reports platform default");
+ expect(defaults.at("profile")=="default"&&defaults.at("limits")==expected.at("medium"),
+        "omitted profile uses the platform's cache limits");
  expect(Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("value").at("documentId")==std::string(32,'a'),"real document owner");
  expect(sessions.attach(token,NativeView{reinterpret_cast<void*>(2),reinterpret_cast<void*>(4),256,256,1})==0,"single view binding");
  input::PlatformPointerBatch down;input::PlatformPointerSample sample;
@@ -181,6 +188,15 @@ int main(){
  const auto readState=[&]{return Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("value");};
  const auto before=readState();
  expect(before.at("objects")==1,"one committed shape before hover");
+ const auto usage=Json::parse(sessions.call(token,readUsage,{}));
+ expect(usage.value("ok",false),"cache usage available on normal native transport");
+ const auto bytes=usage.at("value");
+ for (const auto* key : {"canonicalBytes", "previewBytes"}) {
+  const auto& count=bytes.at(key).get_ref<const std::string&>();
+  expect(!count.empty() && count.find_first_not_of("0123456789")==std::string::npos,
+         "usage reports exact decimal bytes");
+ }
+ expect(readState().at("lastCommit")==before.at("lastCommit"),"reading cache usage leaves the last commit unchanged");
  expect(!sessions.hover(token,first,104,49),"stale hover generation");
  expect(!sessions.hover(std::string(32,'f'),next,104,49),"unknown hover session");
  expect(!sessions.hover(token,next,std::numeric_limits<float>::infinity(),49),"nonfinite hover coordinates");

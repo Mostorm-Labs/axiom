@@ -180,6 +180,28 @@ test('only embeds external fonts, and restores both IDs of the same bundled font
   await assert.rejects(restoreBoardResources(target, board, fonts), {code: 'DEBUG_RESOURCE_MISMATCH'});
 });
 
+test('cache profile replacement reloads retained fonts and leaves unloaded fonts deferred', async () => {
+  const owner = fontRuntime();
+  owner.resources.receipt = async () => null;
+  owner.text = {fontStatus: async id => ({
+    id, family: id === fontIds[0] ? 'Retained Font' : '', revision: '1',
+    contentHash: bundleSha, byteLength: 0, status: 0, diagnostic: '', fallback: null,
+  })};
+  const bytes = await boardFiles.captureBoardBytes(owner, 'ultra', 2, {fonts});
+  const board = await boardFiles.readBoardBytes(bytes);
+  assert.equal(board.header.cacheProfile, 'ultra');
+  const target = fontRuntime();
+  const published = new Map();
+  target.resources.token = resourceId => ({resourceId});
+  target.resources.publish = async ({resourceId}, payload) => published.set(resourceId, payload);
+  await restoreBoardResources(target, board, fonts);
+  assert.deepEqual([...published.keys()], [fontIds[0], customId]);
+  assert.deepEqual(published.get(fontIds[0]), bundledBytes);
+  assert.deepEqual(published.get(customId), customBytes);
+  owner.resources.receipt = async () => ({state: 4, byteLength: bundledBytes.byteLength});
+  await assert.rejects(boardFiles.captureBoardBytes(owner, 'ultra', 2, {fonts}), {code: 'DEBUG_RESOURCE_UNAVAILABLE'});
+});
+
 test('imports legacy version 1 including embedded fonts', async () => {
   const owner = runtime();
   const modern = await readBoardFile(await captureBoardFile(owner));

@@ -129,6 +129,9 @@ class SkiaRenderer final {
     [[nodiscard]] const RenderCacheOptions& renderCacheOptions() const noexcept {
         return renderCacheOptions_;
     }
+    [[nodiscard]] std::size_t managedResourceBytes() const noexcept {
+        return resourceBudget_ ? resourceBudget_->used() : 0;
+    }
     void clearRenderCache() noexcept;
     [[nodiscard]] RenderCacheWork renderCacheWork() const noexcept;
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)
@@ -216,7 +219,8 @@ class SkiaRenderer final {
     bool presentLiveEraseOverview(SkiaSurfaceProvider&, const FrameState&,
         const CanonicalViewportTransform&, const foundation::DocumentBackground&,
         const TransientDisplayIdentity&, const EditingOverlay*, const NavigationBackgroundQuery&,
-        const std::function<semantic::EraseCubicSegment(std::size_t)>&);
+        const std::function<semantic::EraseCubicSegment(std::size_t)>&,
+        const foundation::WorldRect* frozenEraseBounds);
     void discardEraseOverview() noexcept;
     bool promoteLiveEraseOverview(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
         std::span<const RuntimeSceneRecord>, std::span<const foundation::ObjectId>,
@@ -225,7 +229,7 @@ class SkiaRenderer final {
     bool retireOptionalEraseWork(std::size_t bytes) noexcept;
     bool presentNavigationPlane(SkiaSurfaceProvider&, const CanonicalViewportTransform&,
         const FrameState&, const NavigationBackgroundQuery&, const std::shared_ptr<NavigationCache>&,
-        const LiveEraseOverview* = nullptr);
+        const LiveEraseOverview* = nullptr, const foundation::WorldRect* frozenEraseBounds = nullptr);
     std::shared_ptr<NavigationCache> pendingNavigation_;
     bool presentPendingNavigation(SkiaSurfaceProvider&,const CanonicalViewportTransform&,const FrameState&,const NavigationBackgroundQuery&,const FramePlan&,const TransientDisplayIdentity&,bool canonical);
     std::shared_ptr<NavigationCache> navigationCache_;

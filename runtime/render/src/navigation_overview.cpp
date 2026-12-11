@@ -24,6 +24,7 @@ constexpr std::size_t overviewKnotLimit = 512;
 constexpr std::size_t overviewSegmentLimit = 256;
 constexpr std::size_t overviewPixelLimit = 4U * 1024 * 1024;
 constexpr std::size_t mobileOverviewPixelLimit = 512U * 1024;
+constexpr std::size_t mobileDetailPixelLimit = 2U * 1024 * 1024;
 constexpr std::size_t overviewPatchLimit = 512U * 1024;
 constexpr std::size_t overviewMemoryLimit = 48U * 1024 * 1024;
 
@@ -98,6 +99,7 @@ struct NavigationOverview::Job {
     std::vector<Body> bodies;
     std::vector<Mask> masks;
     double sx = 0, sy = 0, tx = 0, ty = 0;
+    bool higherResolution = false;
 
     std::optional<std::uint64_t> reserve(std::size_t bytes) const {
         if (bytes > entryLimit || bytes > byteLimit || cached+object.bytes > byteLimit-bytes) return {};
@@ -110,8 +112,12 @@ struct NavigationOverview::Job {
     }
 
     OverviewSurface allocate(const SkImageInfo& info, std::size_t extra, bool final = false) {
+        // A8 masks can cover four times as many pixels within the same
+        // scratch bytes as a color patch. Keep broad erase sweeps in the job.
+        const auto patchLimit = higherResolution && info.colorType()==kAlpha_8_SkColorType
+            ? mobileDetailPixelLimit : overviewPatchLimit;
         if (info.width()<=0 || info.height()<=0 || info.width()>4096 || info.height()>4096 ||
-            std::size_t(info.width())*info.height() > (final ? overviewPixelLimit : overviewPatchLimit)) return {};
+            std::size_t(info.width())*info.height() > (final ? overviewPixelLimit : patchLimit)) return {};
         const auto pixels = info.computeMinByteSize();
         // The finished image is a CPU raster also uploaded to the device.
         const auto bytes = (final ? 2*pixels : pixels) + extra + 256;
@@ -122,7 +128,8 @@ struct NavigationOverview::Job {
     }
 
     bool start(const FramePlan& plan, const RenderCacheOptions& options,
-               const std::shared_ptr<resources::ResourceBudgetManager>& owner, bool reducedResolution) {
+               const std::shared_ptr<resources::ResourceBudgetManager>& owner, bool reducedResolution,
+               bool useBaselineResolution) {
         const auto& frame=plan.frame;
         const auto& a=plan.referenceDrawList.worldToView;
         if (!owner || !options.enabled || plan.transparentBackground ||
@@ -134,7 +141,16 @@ struct NavigationOverview::Job {
             plan.referenceDrawList.viewportClip!=foundation::WorldRect{0,0,frame.metrics.logicalWidth,frame.metrics.logicalHeight}) return false;
         budget=owner;
         entryLimit=options.maxEntryBytes;
-        byteLimit=std::min(options.maxBytes,overviewMemoryLimit);
+        // Preserve the existing mobile resolution through the high (256 MiB)
+        // cache tier. Larger budgets can retain more pixels while each paint
+        // step keeps the same scratch limit.
+        const auto mobilePixels=reducedResolution && !useBaselineResolution
+            ? std::clamp(options.maxBytes/512, mobileOverviewPixelLimit, mobileDetailPixelLimit)
+            : mobileOverviewPixelLimit;
+        // The composed image, backdrop and ink layer each charge a CPU raster
+        // and an upload. Allow the extra pixels without consuming patch space.
+        const auto detailBytes=(mobilePixels-mobileOverviewPixelLimit)*24;
+        byteLimit=std::min(options.maxBytes,overviewMemoryLimit+detailBytes);
         navigationLimit=options.maxBytes;
         // Desktop prewarm leaves room for two full-size exact buffers. Metal
         // already keeps exact work in the shared pool and can reclaim the
@@ -154,7 +170,7 @@ struct NavigationOverview::Job {
             bytes=std::min(bytes,remaining/2);
         }
         if (bytes<=metadata+256) return false;
-        const auto pixelLimit=std::min(reducedResolution ? mobileOverviewPixelLimit : overviewPixelLimit,
+        const auto pixelLimit=std::min(reducedResolution ? mobilePixels : overviewPixelLimit,
                                        (bytes-metadata-256)/8);
         if (!pixelLimit) return false;
         auto scale=std::min({1., std::sqrt(double(pixelLimit)/double(physicalPixels)),
@@ -164,6 +180,7 @@ struct NavigationOverview::Job {
                 frame.metrics.logicalHeight/(a.d*frame.metrics.physicalHeight)});
         const auto width=std::max(1, int(frame.metrics.physicalWidth*scale));
         const auto height=std::max(1, int(frame.metrics.physicalHeight*scale));
+        higherResolution=reducedResolution && std::size_t(width)*height>mobileOverviewPixelLimit;
         const double dx=width/double(frame.metrics.logicalWidth);
         const double dy=height/double(frame.metrics.logicalHeight);
         sx=a.a*dx; sy=a.d*dy; tx=a.tx*dx; ty=a.ty*dy;
@@ -201,6 +218,9 @@ struct NavigationOverview::Job {
                         cached+=extra;
                     }
                 }
+                // Keep live erase available when the board supports a split
+                // ink layer. Retry with fewer pixels if that layer won't fit.
+                if (!erasableInk && higherResolution) return false;
             }
         }
         bodies.reserve(overviewBodyLimit); masks.reserve(overviewMaskLimit);
@@ -365,37 +385,45 @@ NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,con
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,ImageResourceResolver* images,
         SkiaTextResources* text,SkiaRenderCache* cache,bool reducedResolution) {
     if (image_) return Status::kReady;
+    const auto unavailable = [&] {
+        const bool retry = job_ && job_->higherResolution;
+        job_.reset();
+        layers_={};
+        if (!retry) return Status::kUnavailable;
+        useBaselineResolution_=true;
+        return Status::kPending;
+    };
     try {
         if (!job_) {
             job_=std::make_unique<Job>();
-            if (!job_->start(plan,options,budget,reducedResolution)) {job_.reset();return Status::kUnavailable;}
+            if (!job_->start(plan,options,budget,reducedResolution,useBaselineResolution_)) return unavailable();
         }
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::microseconds(
             std::min<std::uint64_t>(6000, options.navigationMicroseconds));
         const auto size=plan.referenceDrawList.entries.size();
         // An object, a mask record or a raster composition is one bounded step.
         for (unsigned i=0; i<64 && job_->entry<size; ++i) {
-            if (!job_->step(plan,images,text,cache)) {job_.reset();return Status::kUnavailable;}
+            if (!job_->step(plan,images,text,cache)) return unavailable();
             if (std::chrono::steady_clock::now()>=deadline) return Status::kPending;
         }
         if (job_->entry!=size) return Status::kPending;
         if (job_->erasableInk) {
             layers_={std::move(job_->layerLease),job_->plane.surface->makeImageSnapshot(),
                 job_->erasableInk->makeImageSnapshot()};
-            if (!layers_) {layers_={};job_.reset();return Status::kUnavailable;}
+            if (!layers_) return unavailable();
             job_->plane.surface->getCanvas()->drawImage(layers_.ink,0,0);
         }
         image_=job_->plane.surface->makeImageSnapshot();
-        if (image_) lease_=std::move(job_->plane.pixels);
+        if (!image_) return unavailable();
+        lease_=std::move(job_->plane.pixels);
         job_.reset();
-        if (!image_) layers_={};
-        return image_ ? Status::kReady : Status::kUnavailable;
+        return Status::kReady;
     } catch (const std::bad_alloc&) {
-        job_.reset();return Status::kUnavailable;
+        return unavailable();
     } catch (const std::runtime_error&) {
         // The synchronous compact painter reports a failed scratch allocation
         // this way. The regular tile path can retry with its smaller buffers.
-        job_.reset();return Status::kUnavailable;
+        return unavailable();
     }
 }
 sk_sp<SkImage> NavigationOverview::takeImage() {return std::move(image_);}

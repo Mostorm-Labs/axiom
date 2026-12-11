@@ -5,7 +5,7 @@ export function copyDiagnosticsOptions(options) {
   const value = copyValue(options);
   if (Object.prototype.toString.call(value) !== '[object Object]' ||
       Object.keys(value).some(key => key !== 'cacheProfile') ||
-      (value.cacheProfile !== undefined && !['low', 'medium', 'high', 'unlimited'].includes(value.cacheProfile))) {
+      (value.cacheProfile !== undefined && !['low', 'medium', 'high', 'higher', 'extreme', 'maximum', 'ultra', 'unlimited'].includes(value.cacheProfile))) {
     throw new AxiomError('INVALID_ARGUMENT', 'Expected diagnostics.cacheProfile');
   }
   return value.cacheProfile === undefined ? {} : {cacheProfile: value.cacheProfile};

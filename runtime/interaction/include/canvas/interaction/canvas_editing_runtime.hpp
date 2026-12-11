@@ -362,6 +362,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept {
     return skiaRenderer_.renderCacheOptions();
   }
+  [[nodiscard]] std::pair<std::size_t, std::size_t> renderCacheUsage() const noexcept {
+    return {skiaRenderer_.managedResourceBytes(), previewRenderer_.managedResourceBytes()};
+  }
   [[nodiscard]] runtime::ImageExportResult exportImage(const runtime::ImageExportOptions&) noexcept;
   [[nodiscard]] foundation::DocumentBackground documentBackground() const noexcept { return semanticObjects_.documentBackground(); }
   [[nodiscard]] bool setDocumentBackground(const foundation::DocumentBackground&);

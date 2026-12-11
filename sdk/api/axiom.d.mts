@@ -100,8 +100,8 @@ interface ControlMethods {
   table:TableAPI;
   appearance:AppearanceAPI;
   readonly version:'1.6.0.0';
-  readonly diagnostics:{readCacheProfile():CacheProfileState};
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readonly diagnostics:{readCacheProfile():CacheProfileState;readCacheUsage():CacheUsageState};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   readBackground():DocumentBackground;
   /** Read-only committed content; owned bytes. Default complete visible content, 16px padding. */
@@ -171,7 +171,7 @@ type AsyncMethods<T> = {readonly [K in keyof T]: T[K] extends (...args:infer A)=
  ? K extends 'subscribeState'|'subscribeOperations' ? T[K] : (...args:A)=>Promise<Awaited<R>>
  : T[K] extends object ? AsyncMethods<T[K]> : T[K]};
 export type Controller = AsyncMethods<ControlMethods>;
-export type CacheProfile = 'low' | 'medium' | 'high' | 'unlimited';
+export type CacheProfile = 'low' | 'medium' | 'high' | 'higher' | 'extreme' | 'maximum' | 'ultra' | 'unlimited';
 export interface DiagnosticsOptions {
  /** Omit to use the packaged platform default. */
  readonly cacheProfile?:CacheProfile;
@@ -185,6 +185,11 @@ export interface CacheProfileState {
   readonly sharedBytes:number | null;
   readonly entryBytes:number | null;
  };
+}
+export interface CacheUsageState {
+ /** Exact decimal byte counts charged to the SDK renderer budgets. */
+ readonly canonicalBytes:string;
+ readonly previewBytes:string;
 }
 export interface ControllerOptions {
  /** Runtime-local diagnostics settings, applied before binding a surface. */
