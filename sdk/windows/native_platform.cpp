@@ -51,7 +51,7 @@ bool boardInk(const State& s) noexcept { return s.inkPreview == AnnotationInkPre
 
 AnnotationInkSettings inkSettings(const State& s) {
     return windowsInkSettings(s.host->publicComposition(),
-        boardInk(s) ? WindowsInkBrushes::kBoardPens : WindowsInkBrushes::kRoundAndMarker);
+        boardInk(s) ? WindowsInkBrushes::kBoardRoundPresets : WindowsInkBrushes::kRoundAndMarker);
 }
 
 void collectWindowsInk(State& s) {

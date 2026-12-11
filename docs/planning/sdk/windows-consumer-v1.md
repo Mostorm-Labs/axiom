@@ -57,16 +57,17 @@ startup Boolean. When requested, `version.features.windowsBoardInkPreview`
 is `1` if InkDesktopHost initialized and `0` for ordinary Windows input and
 Axiom preview fallback. A true value requires the ordinary child window.
 
-The Windows Ink thread accepts pen, mouse, and touch contacts for the round
-and fountain presets, renders a blue DirectComposition layer at opacity
+The Windows Ink thread accepts pen, mouse, and touch contacts for the round-tip
+presets and renders a blue DirectComposition layer at opacity
 0.50, and sends value samples to the HWND owner. Axiom draws its selected
 brush preview from the same samples. Axiom's touch arbitration admits finger
 strokes to the blue layer and retains its viewport gestures.
 
-Concurrent contacts each have their own preview lifetime. Windows clears a
-contact's preview at release or cancellation. Axiom commits each completed
-stroke once through History and OperationEngine. Owner-thread command and
-close rules and the ABI v1 POD layout apply.
+Concurrent contacts each have their own preview lifetime. Axiom commits each
+completed stroke once through History and OperationEngine. Windows Ink keeps
+the released preview until Axiom confirms canonical presentation for that
+stroke. Cancellation clears the active preview. Owner-thread command and close
+rules and the ABI v1 POD layout apply.
 
 The Windows annotation host uses the optional `windowsAnnotationOverlay` startup
 boolean. A true value requires a same-thread top-level owner HWND. The SDK owns

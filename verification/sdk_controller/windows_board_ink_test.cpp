@@ -164,7 +164,11 @@ void verifyPens(const wchar_t* assets) {
     waitFor("initial canvas is visible", [&] { return color(at(300, lanes[0])) == RGB(255,255,255); });
 
     std::array<Pen, 4> pens{Pen(1), Pen(2), Pen(3), Pen(4)};
+    constexpr long extendedEnd = 570;
+    const auto tail = at(535, lanes[0]);
+    std::atomic<bool> extendFirst{};
     std::atomic<std::size_t> release{};
+    std::atomic<std::size_t> released{};
     std::atomic<bool> injectionFailed{};
     std::exception_ptr injectionError;
     // Keep each contact down while the fixture observes the compositor and while
@@ -178,12 +182,14 @@ void verifyPens(const wchar_t* assets) {
             std::size_t done = 0;
             for (long shift = 0; !stop.stop_requested() && done < pens.size(); shift = 1 - shift) {
                 if (done < release.load()) {
-                    pens[done].up(at(490, lanes[done]));
-                    pens[done].send(at(490, lanes[done]), POINTER_FLAG_UPDATE);
-                    ++done;
+                    const auto end = at(done == 0 ? extendedEnd : 490, lanes[done]);
+                    pens[done].up(end);
+                    pens[done].send(end, POINTER_FLAG_UPDATE);
+                    released.store(++done);
                 }
                 for (std::size_t i = done; i < pens.size(); ++i) {
-                    pens[i].move(at(490 + shift, lanes[i]));
+                    const long end = i == 0 && extendFirst.load() ? extendedEnd : 490;
+                    pens[i].move(at(end + shift, lanes[i]));
                 }
             }
         } catch (...) {
@@ -205,49 +211,60 @@ void verifyPens(const wchar_t* assets) {
     });
     std::cout << "Axiom previews the same four contacts while Windows Ink is visible.\n";
 
-    for (std::size_t lifted = 1; lifted <= pens.size(); ++lifted) {
+    extendFirst.store(true);
+    waitFor("the first pen paints a tail while the SDK owner is paused", [&] {
+        injectionOk();
+        return wetOnWhite(color(tail));
+    }, false);
+    std::size_t previouslyLifted = 0;
+    for (const std::size_t lifted : {1U, 3U, 4U}) {
         release.store(lifted);
+        waitFor("digitizer delivered pen up", [&] {
+            injectionOk();
+            return released.load() >= lifted;
+        }, false);
+        // Keep Axiom paused across several compositor frames after Up.
+        for (int frame = 0; frame < 4; ++frame) {
+            DwmFlush();
+            if (lifted == 1) {
+                // The newest part of the first stroke exists only in Windows Ink.
+                require(wetOnWhite(color(tail)), "pen up exposed a blank tail before Axiom presented it");
+            }
+            for (std::size_t i = previouslyLifted; i < lifted; ++i) {
+                require(wetOnRed(color(at(300, lanes[i]))), "a released pen retired while the SDK owner was paused");
+            }
+        }
         const auto visuals = [&] {
             injectionOk();
             return colorsMatch([&](auto i, auto pixel) { return i < lifted ? dryRed(pixel) : wetOnRed(pixel); });
         };
-        waitFor("lift clears only the released pen before owner service", visuals, false);
-        waitFor("lift commits only the released pen", [&] {
-            return objects() == static_cast<int>(lifted) && visuals();
+        waitFor("lift commits and retires only the presented pens", [&] {
+            const auto tailColor = color(tail);
+            require(wetOnWhite(tailColor) || wetOnRed(tailColor) || dryRed(tailColor),
+                    "blank pixel during the Windows Ink to Axiom handoff");
+            return objects() == static_cast<int>(lifted) && dryRed(tailColor) && visuals();
         });
+        previouslyLifted = lifted;
     }
     writer.join();
-    std::cout << "All four pen previews cleared and committed independently.\n";
+    std::cout << "Pen-up kept the unpresented tail visible. Four pens committed once, including two releases before one Axiom frame.\n";
 
-    board.select("fountain-pen-v1");
-    Pen fountainPen(5);
-    const auto fountain = at(300, 400);
-    fountainPen.down(at(140, 400));
-    pump();
-    for (long x = 160; x <= 450; x += 15) fountainPen.move(at(x, 400));
-    try {
-        waitFor("fountain pen has a blue preview", [&] { return wetOnWhite(color(fountain)); }, false);
-    } catch (...) {
-        std::cerr << "fountain pixel " << color(fountain) << '\n';
-        std::cerr << board.call({{"command", "readInkBrush"}}).dump() << '\n';
-        std::cerr << board.call({{"command", "version"}}).at("features").dump() << '\n';
-        throw;
-    }
-    fountainPen.up(at(450, 400));
-    fountainPen.send(at(450, 400), POINTER_FLAG_UPDATE);
-    waitFor("fountain pen commits once", [&] { return objects() == 5; });
-
-    board.select("pencil-compact-v1");
-    Pen pencilPen(6);
-    const auto pencil = at(300, 450);
-    pencilPen.down(at(140, 450));
-    pump();
-    for (long x = 160; x <= 450; x += 15) pencilPen.move(at(x, 450));
-    DwmFlush();
-    require(color(pencil) == RGB(255,255,255), "pencil stays on the regular Axiom input path");
-    pencilPen.up(at(450, 450));
-    pencilPen.send(at(450, 450), POINTER_FLAG_UPDATE);
-    waitFor("pencil still commits", [&] { return objects() == 6; });
+    const auto verifyAxiomBrush = [&](const char* profile, UINT id, long lane, int expectedObjects) {
+        board.select(profile);
+        Pen pen(id);
+        pen.down(at(140, lane));
+        pump();
+        for (long x = 160; x <= 450; x += 15) pen.move(at(x, lane));
+        DwmFlush();
+        if (color(at(300, lane)) != RGB(255,255,255))
+            throw std::runtime_error(std::string(profile) + " drew a preview with Axiom paused");
+        pen.up(at(450, lane));
+        pen.send(at(450, lane), POINTER_FLAG_UPDATE);
+        waitFor("unaccelerated brush still commits once", [&] { return objects() == expectedObjects; });
+    };
+    verifyAxiomBrush("fountain-pen-v1", 5, 400, 5);
+    verifyAxiomBrush("pencil-compact-v1", 6, 450, 6);
+    std::cout << "Fountain pen and pencil use Axiom input and each commit once.\n";
 
     require(axiom_close(board.handle) == AXIOM_OK, "close board after the input handoff");
     board.handle = 0;

@@ -11,7 +11,7 @@ namespace canvas::runtime { class RuntimeComposition; }
 
 namespace canvas::sdk {
 
-enum class WindowsInkBrushes { kRoundPresets, kRoundAndMarker, kBoardPens };
+enum class WindowsInkBrushes { kRoundPresets, kRoundAndMarker, kBoardRoundPresets };
 
 AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition&, WindowsInkBrushes);
 
@@ -25,13 +25,14 @@ public:
     void cancelLive(runtime::RuntimeComposition&) noexcept;
     [[nodiscard]] std::size_t liveContacts() const noexcept { return live_.size(); }
     bool retirePresented(runtime::RuntimeComposition&, AnnotationInkPresenter&);
-    void clear() noexcept { pending_.clear(); }
+    void clear() noexcept { pending_.clear(); boardDrying_ = {}; }
 
 private:
     struct Stroke {
         std::uint32_t id;
         std::uint64_t generation;
         std::uint64_t pendingSerial = 0;
+        std::uint64_t release = 0;
     };
     struct Contact {
         input::PointerKey key;
@@ -42,6 +43,7 @@ private:
     std::optional<Stroke> submit(runtime::RuntimeComposition&, const AnnotationInkStroke&);
     std::uint64_t source_, sequence_ = 0, timestamp_ = 0;
     std::vector<Stroke> pending_;
+    WindowsInkDryBatch boardDrying_;
     std::map<std::uint32_t, Contact> live_;
 };
 
