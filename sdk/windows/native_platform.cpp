@@ -331,6 +331,8 @@ class Platform final : public NativePlatform {
         state_.inkChanging = true;
         try {
             collectWindowsInk(state_);
+            // An edit can remove the stroke, so allow its preview to retire after composition.
+            state_.inkHandoff.skipReleaseHold();
         } catch (...) {
             endInkChange();
             throw;
@@ -383,6 +385,12 @@ class Platform final : public NativePlatform {
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
             if (ink->get<bool>()) state_.inkPreview = AnnotationInkPreview::kBoardBlue;
         }
+        std::uint32_t releaseHoldMs = 0;
+        if (const auto hold = settings.find("windowsInkReleaseHoldMs"); hold != settings.end()) {
+            if (!hold->is_number_integer() || hold->get<std::uint64_t>() > 250)
+                return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            releaseHoldMs = hold->get<std::uint32_t>();
+        }
         POINT origin{};
         if (annotationOverlay() && (GetAncestor(parent_, GA_ROOT) != parent_ || !ClientToScreen(parent_, &origin)))
             return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
@@ -430,7 +438,7 @@ class Platform final : public NativePlatform {
         if (annotationInkPresenter_ || boardInk(state_)) {
             const auto source = state_.nextSource++;
             if (state_.host->registerSource(source)) {
-                state_.inkHandoff = WindowsInkHandoff(source);
+                state_.inkHandoff = WindowsInkHandoff(source, releaseHoldMs);
                 state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview);
             }
         }

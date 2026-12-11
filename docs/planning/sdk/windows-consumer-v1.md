@@ -67,6 +67,12 @@ Concurrent contacts each have their own preview lifetime. Axiom commits each
 completed stroke once through History and OperationEngine. Windows Ink keeps
 the released preview until Axiom submits the canonical frame for that stroke
 and Windows completes composition. Cancellation clears the active preview.
+
+The optional startup integer `windowsInkReleaseHoldMs` accepts 0 to 250
+milliseconds and defaults to 0. For the child canvas and the ordinary
+InkPresenter annotation preview, the SDK starts the hold when composition is
+confirmed and then retires the committed preview. New contacts can draw during
+the hold. An editing command can retire a composed preview before the hold ends.
 Owner-thread command and close rules and the ABI v1 POD layout apply.
 
 The Windows annotation host uses the optional `windowsAnnotationOverlay` startup

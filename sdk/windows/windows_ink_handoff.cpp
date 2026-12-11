@@ -218,6 +218,10 @@ void WindowsInkHandoff::cancelLive(runtime::RuntimeComposition& owner) noexcept 
     live_.clear();
 }
 
+void WindowsInkHandoff::skipReleaseHold() noexcept {
+    for (auto& stroke : pending_) stroke.retireAfterMs = 0;
+}
+
 bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
     bool ok = true;
     if (!pending_.empty()) {
@@ -242,10 +246,20 @@ bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, Anno
                 waitingGeneration = (std::max)(waitingGeneration, stroke.generation);
         }
         const auto displayedGeneration = presenter.displayedThrough(waitingGeneration);
+        const auto now = GetTickCount64();
+        if (releaseHoldMs_) {
+            // Start the hold after composition so a slow frame cannot consume the buffer.
+            for (auto& stroke : pending_) {
+                if (waitsForDisplay(stroke) && stroke.generation && stroke.generation <= displayedGeneration &&
+                    !stroke.retireAfterMs)
+                    stroke.retireAfterMs = now + releaseHoldMs_;
+            }
+        }
         std::vector<std::uint32_t> retired;
         std::erase_if(pending_, [&](const Stroke& stroke) {
             if (stroke.pendingSerial || stroke.generation > submittedGeneration ||
-                (waitsForDisplay(stroke) && stroke.generation > displayedGeneration)) return false;
+                (waitsForDisplay(stroke) && stroke.generation > displayedGeneration) ||
+                stroke.retireAfterMs.value_or(0) > now) return false;
             if (!stroke.release) retired.push_back(stroke.id);
             return true;
         });

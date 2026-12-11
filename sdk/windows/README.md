@@ -83,6 +83,10 @@ Multiple active contacts have independent previews. On release Axiom commits
 the stroke through the normal Operation channel. Windows Ink holds the completed
 preview until Axiom submits a canonical frame containing the stroke and Windows
 composes that frame. The compositor wait runs off both input threads.
+Set `windowsInkReleaseHoldMs` in `axiom_options.open_json` to keep each released
+preview for the specified number of milliseconds after composition. It accepts
+integers from 0 to 250 and defaults to 0. The next stroke can draw during the
+hold. An explicit edit can end the hold once composition is ready.
 Cancellation clears the active preview. While InkDesktopHost
 owns an active contact, brush changes and controlled close can return `AXIOM_BUSY`.
 The feature uses the existing ABI v1 layout and cannot be combined with a
@@ -128,8 +132,8 @@ owns the brush preview.
 The native host draws with the selected brush color and opacity and copies a
 completed stroke to the SDK owner thread on release. The Runtime applies it
 through the ordinary brush and History path. The native stroke stays visible
-until Windows composes the committed frame, using the same handoff as the child
-canvas. While an InkPresenter stroke is
+until Windows composes the committed frame and the optional `windowsInkReleaseHoldMs`
+has elapsed. This uses the same handoff as the child canvas. While an InkPresenter stroke is
 active, editing controls and controlled close can return `AXIOM_BUSY`. ABI v1
 handle, buffer, HWND and thread rules still apply.
 

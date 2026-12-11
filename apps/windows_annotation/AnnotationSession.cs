@@ -22,10 +22,13 @@ namespace AxiomAnnotation
             if (axiom_abi_version() != AbiVersion)
                 throw new InvalidOperationException("Axiom Windows SDK ABI 版本不匹配。");
 
+            var releaseHoldMs = uint.TryParse(Environment.GetEnvironmentVariable("AXIOM_WINDOWS_INK_RELEASE_HOLD_MS"),
+                out var configuredHoldMs) && configuredHoldMs <= 250 ? configuredHoldMs : 80u;
             var open = Encoding.UTF8.GetBytes(json.Serialize(new
             {
                 windowsAnnotationOverlay = true,
                 windowsAnnotationInkPresenter = true,
+                windowsInkReleaseHoldMs = releaseHoldMs,
                 builtinFonts = false
             }) + "\0");
             var pinned = GCHandle.Alloc(open, GCHandleType.Pinned);

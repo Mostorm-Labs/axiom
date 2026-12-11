@@ -52,6 +52,9 @@ internal static class ToolbarHitTest
         var canvas = GetWindow(toolbarHwnd, Owner);
         Require(canvas != IntPtr.Zero && canvas != toolbarHwnd &&
             GetWindowThreadProcessId(canvas, IntPtr.Zero) == GetCurrentThreadId(), "Find the test's own native canvas window.");
+        var palette = (Border)toolbar.FindName("Palette");
+        var buttons = ((StackPanel)palette.Child).Children.OfType<Button>().ToArray();
+        Require(buttons.All(button => button.ToolTip == null), "Toolbar hover does not show a tool description.");
 
         // Raising the canvas to its topmost band reproduces the native window order after activation.
         Require(SetWindowPos(canvas, new IntPtr(-1), 0, 0, 0, 0, 0x0013), "Raise the native canvas window.");
@@ -59,8 +62,6 @@ internal static class ToolbarHitTest
         for (var attempt = 0; attempt < 20 && WindowFromPoint(inkPoint) != canvas; ++attempt)
             await Task.Delay(25);
         Require(WindowFromPoint(inkPoint) == canvas, "Ink outside the toolbar still reaches the canvas.");
-        var palette = (Border)toolbar.FindName("Palette");
-        var buttons = ((StackPanel)palette.Child).Children.OfType<Button>().ToArray();
         var exit = buttons.Single(button => AutomationProperties.GetName(button) == "退出");
         await VerifyExitHover(palette, exit, pen);
         await VerifyColors(toolbar, buttons[0], pen);
@@ -146,6 +147,7 @@ internal static class ToolbarHitTest
                 Require(Math.Abs(previewWidth - expectedWidth) <= 2 && Math.Abs(committedWidth - expectedWidth) <= 2 &&
                         Math.Abs(previewWidth - committedWidth) <= 2,
                     "The live and committed widths match the selected brush's size.");
+                await VerifyQuickRoundRelease(pen, inkPoint, center, scanRadius, clear, undo);
             }
             Require(undo.IsEnabled, "The canvas committed the test stroke.");
             buttons.Single(button => AutomationProperties.GetName(button) == "对象橡皮擦")
@@ -162,11 +164,79 @@ internal static class ToolbarHitTest
         Require(right <= palette.ActualWidth - palette.Padding.Right - palette.BorderThickness.Right + 0.75,
             "The exit button keeps the right padding inside the toolbar.");
         var point = ScreenPoint(exit, new Point(exit.ActualWidth - 2, exit.ActualHeight / 2));
-        if (!SetCursorPos(point.X, point.Y)) pen.Hover(point);
+        SetCursorPos(point.X, point.Y);
+        await Task.Delay(40);
+        if (!exit.IsMouseOver) pen.Hover(point);
         await WaitUntil(() => exit.IsMouseOver, "Hover reaches the right side of the exit button.");
         var chrome = (Border)exit.Template.FindName("ButtonChrome", exit);
         Require(chrome.BorderBrush is SolidColorBrush brush && brush.Color == Color.FromRgb(100, 115, 140),
             "The exit hover uses the toolbar outline.");
+    }
+
+    private static async Task VerifyQuickRoundRelease(SyntheticPen pen, NativePoint start, NativePoint center,
+        int scanRadius, Button clear, Button undo)
+    {
+        clear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        await WaitUntil(() => MeasureInk(center, scanRadius, out _) == 0,
+            "Clear the previous stroke before sampling a quick release.");
+        var next = new NativePoint { X = start.X, Y = start.Y + scanRadius * 2 / 3 };
+        var nextCenter = new NativePoint { X = center.X, Y = next.Y };
+        pen.Hover(start);
+        await Task.Delay(25);
+        var nativePairReady = new TaskCompletionSource<bool>();
+        var sampling = Task.Run(() =>
+        {
+            try
+            {
+                pen.Press(start);
+                try
+                {
+                    Thread.Sleep(12);
+                    pen.Move(new NativePoint { X = start.X + StrokeLength, Y = start.Y });
+                    Thread.Sleep(8);
+                }
+                finally { pen.Release(); }
+
+                pen.Hover(next);
+                Thread.Sleep(8);
+                pen.Press(next);
+                try
+                {
+                    Thread.Sleep(12);
+                    pen.Move(new NativePoint { X = next.X + StrokeLength, Y = next.Y });
+                    var bothVisible = false;
+                    for (var attempt = 0; attempt < 25 && !bothVisible; ++attempt)
+                    {
+                        bothVisible = MeasureInk(center, scanRadius, out _) > 0 &&
+                                      MeasureInk(nextCenter, scanRadius, out _) > 0;
+                        if (!bothVisible) Thread.Sleep(10);
+                    }
+                    Require(bothVisible, "The next pen contact paints while the released preview is still visible.");
+                }
+                finally { pen.Release(); }
+            }
+            finally { nativePairReady.SetResult(true); }
+
+            var pixels = new Drawing.Color[48];
+            for (var i = 0; i < pixels.Length; ++i)
+            {
+                MeasureInk(center, scanRadius, out pixels[i]);
+                Thread.Sleep(4);
+            }
+            return pixels;
+        });
+        // Keep the Axiom owner paused until both independent previews have been sampled.
+        nativePairReady.Task.GetAwaiter().GetResult();
+        var samples = await sampling;
+        var visible = samples.SkipWhile(color => !IsInk(color)).ToArray();
+        Require(visible.Length > 1 && visible.All(IsInk), "Quickly released ink stays visible through the handoff.");
+        await WaitUntil(() => clear.IsEnabled, "The quickly released stroke commits to Axiom.");
+        undo.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        await WaitUntil(() => MeasureInk(nextCenter, scanRadius, out _) == 0 &&
+                              MeasureInk(center, scanRadius, out _) > 0,
+            "Undo removes the second stroke and keeps the first.");
+        Console.WriteLine("A new pen contact painted during the previous preview. Quick release had {0} visible samples.",
+            visible.Length);
     }
 
     private static async Task VerifyColors(Toolbar toolbar, Button colorButton, SyntheticPen pen)
@@ -314,7 +384,7 @@ internal static class ToolbarHitTest
             finally { ownerMayResume.SetResult(true); }
 
             // Track the same pixels through presentation and removal of the temporary stroke.
-            var pixels = new Drawing.Color[32];
+            var pixels = new Drawing.Color[48];
             for (var i = 0; i < pixels.Length; ++i)
             {
                 MeasureInk(center, scanRadius, out pixels[i]);
