@@ -10,17 +10,18 @@ The annotation view stays fixed to the screen. Touch contacts use the active ann
 
 ## Windows Ink preview
 
-The desktop app enables `windowsAnnotationInkPresenter`. Windows Ink collects
-and draws the live marker and round pen on its own thread using the Axiom
-brush color and opacity. Its marker uses a square tip and its round pen uses a
-circular tip. The square tip can cover a wider band on diagonals than the
-committed marker. On release, Windows Ink queues the collected points for
-Axiom and keeps the stroke visible until Axiom presents the committed stroke.
-Axiom records the stroke in History. The next stroke can begin during that
-handoff.
+The desktop app enables `windowsAnnotationInkPresenter` for the round pen.
+Windows Ink collects and draws it on its own thread using the Axiom brush color
+and opacity. On release, Windows Ink queues the collected points for Axiom,
+which records the stroke in History. The preview stays visible through composition
+and the release hold that follows. The next stroke can begin during that handoff.
+The app defaults to an 80 ms hold. Set the
+`AXIOM_WINDOWS_INK_RELEASE_HOLD_MS` environment variable before launch to an
+integer between 0 and 250. With 0, the preview retires as soon as the committed
+frame is composed.
 
-Axiom handles the laser and eraser and provides the fallback if InkPresenter
-is unavailable. Windows Ink reserves touch for drawing while a supported pen is
+Axiom handles the marker, laser and eraser and provides the fallback if InkPresenter
+is unavailable. Windows Ink reserves touch for drawing while the round pen is
 selected. The blue Delegated Ink comparison remains an explicit
 SDK test option named `windowsAnnotationNativeInk`.
 
@@ -46,6 +47,11 @@ msbuild apps/windows_annotation/AxiomAnnotation.csproj /p:Configuration=Release 
 
 The app uses the Windows SDK C ABI through P/Invoke. Keep `axiom.dll` and `icudtl.dat` alongside the executable. Keep the SDK's license files for redistribution. The WPF project has no NuGet packages.
 
+For a Windows x64 native development SDK built with
+`tools/release/build_native_sdk.py`, pass its install directory as
+`AxiomSdkDir` in the same MSBuild command. The build stages the DLL and ICU
+data from that install.
+
 ## Verify the Windows SDK integration
 
 From an x64 Visual Studio developer shell in an interactive desktop session, run the external consumer test against the installed SDK. It briefly shows a small test window to check composition and input hit testing.
@@ -58,10 +64,10 @@ ctest --test-dir out/annotation-sdk-test --output-on-failure
 ```
 
 The WPF regression test checks the exit outline, the six color choices and
-Windows hit testing after the canvas is raised. It injects system pen input
-and measures the marker's flat ends, both pen widths and the displayed colors
-in their live and committed layers. It samples the desktop through pen release
-with the Axiom owner thread paused and through presentation after it resumes.
+Windows hit testing after the canvas is raised. It injects system pen input,
+checks that the marker waits for Axiom's owner thread and measures its committed
+width and flat ends. It also samples the round pen through release with the
+owner thread paused and through presentation after it resumes.
 Run it against the built annotation app in an interactive desktop session.
 
 ```powershell

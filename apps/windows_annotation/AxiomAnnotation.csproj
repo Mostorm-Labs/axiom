@@ -33,9 +33,12 @@
   </ItemGroup>
   <Target Name="StageAxiomSdk" AfterTargets="Build" Condition="'$(CopyAxiomSdk)' != 'false'">
     <Error Condition="'$(AxiomSdkDir)' == ''" Text="Set AxiomSdkDir to the installed Axiom Windows SDK package root." />
-    <Error Condition="!Exists('$(AxiomSdkDir)\bin\axiom.dll') Or !Exists('$(AxiomSdkDir)\bin\share\axiom\icudtl.dat')" Text="AxiomSdkDir must contain bin\axiom.dll and bin\share\axiom\icudtl.dat from the same Windows SDK package." />
-    <Copy SourceFiles="$(AxiomSdkDir)\bin\axiom.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(AxiomSdkDir)\bin\share\axiom\icudtl.dat" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <PropertyGroup>
+      <AxiomIcuData>$(AxiomSdkDir)\bin\share\axiom\icudtl.dat</AxiomIcuData>
+      <AxiomIcuData Condition="!Exists('$(AxiomIcuData)')">$(AxiomSdkDir)\assets\icudtl.dat</AxiomIcuData>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(AxiomSdkDir)\bin\axiom.dll') Or !Exists('$(AxiomIcuData)')" Text="AxiomSdkDir must contain bin\axiom.dll and the matching icudtl.dat under bin\share\axiom or assets." />
+    <Copy SourceFiles="$(AxiomSdkDir)\bin\axiom.dll;$(AxiomIcuData)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
   </Target>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

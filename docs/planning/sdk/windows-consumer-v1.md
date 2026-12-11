@@ -57,16 +57,23 @@ startup Boolean. When requested, `version.features.windowsBoardInkPreview`
 is `1` if InkDesktopHost initialized and `0` for ordinary Windows input and
 Axiom preview fallback. A true value requires the ordinary child window.
 
-The Windows Ink thread accepts pen, mouse, and touch contacts for the round
-and fountain presets, renders a blue DirectComposition layer at opacity
+The Windows Ink thread accepts pen, mouse, and touch contacts for the round-tip
+presets and renders a blue DirectComposition layer at opacity
 0.50, and sends value samples to the HWND owner. Axiom draws its selected
 brush preview from the same samples. Axiom's touch arbitration admits finger
 strokes to the blue layer and retains its viewport gestures.
 
-Concurrent contacts each have their own preview lifetime. Windows clears a
-contact's preview at release or cancellation. Axiom commits each completed
-stroke once through History and OperationEngine. Owner-thread command and
-close rules and the ABI v1 POD layout apply.
+Concurrent contacts each have their own preview lifetime. Axiom commits each
+completed stroke once through History and OperationEngine. Windows Ink keeps
+the released preview until Axiom submits the canonical frame for that stroke
+and Windows completes composition. Cancellation clears the active preview.
+
+The optional startup integer `windowsInkReleaseHoldMs` accepts 0 to 250
+milliseconds and defaults to 0. For the child canvas and the ordinary
+InkPresenter annotation preview, the SDK starts the hold when composition is
+confirmed and then retires the committed preview. New contacts can draw during
+the hold. An editing command can retire a composed preview before the hold ends.
+Owner-thread command and close rules and the ABI v1 POD layout apply.
 
 The Windows annotation host uses the optional `windowsAnnotationOverlay` startup
 boolean. A true value requires a same-thread top-level owner HWND. The SDK owns
@@ -90,13 +97,14 @@ The optional `windowsAnnotationInkPresenter` startup Boolean requires the
 annotation overlay and is exclusive with `windowsAnnotationNativeInk`. A
 requested session reports `features.windowsAnnotationInkPresenter` as `1` when
 the Windows Ink host initializes or `0` when Axiom supplies the fallback. For
-supported round and marker brushes, Windows Ink owns touch, pen and mouse
+round-tip pen presets, Windows Ink owns touch, pen and mouse
 collection and draws with the selected brush color and opacity. Touch in this
 route belongs to inking. The InkDesktopHost sends owned copies of completed
 points to the SDK owner thread.
 The existing Runtime input owner commits the whole stroke through BrushSession
-and OperationEngine. The native visual retires after qualified canonical
-presentation. Editing controls and controlled close can return `AXIOM_BUSY`
+and OperationEngine. The native visual retires after Windows composes the
+canonical frame for that stroke, through the same handoff as the child canvas.
+Editing controls and controlled close can return `AXIOM_BUSY`
 while Windows owns an active stroke. ABI v1 and its existing borrowed HWND,
 owner thread and buffer lifetimes apply.
 

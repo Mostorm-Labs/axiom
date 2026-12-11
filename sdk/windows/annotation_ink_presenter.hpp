@@ -42,6 +42,17 @@ struct WindowsInkUpdate {
     WindowsInkContactKind kind;
     std::vector<AnnotationInkPoint> points;
     std::uint64_t touchGeneration = 0;
+    std::uint64_t release = 0;
+};
+
+struct WindowsInkDryBatch {
+    std::uint64_t id = 0;
+    std::uint64_t throughRelease = 0;
+};
+
+struct WindowsInkLiveBatch {
+    std::deque<WindowsInkUpdate> updates;
+    WindowsInkDryBatch drying;
 };
 enum class WindowsInkDevices { kPenAndMouse, kPenTouchAndMouse };
 
@@ -59,9 +70,13 @@ public:
     bool configure(const AnnotationInkSettings&) noexcept;
     std::size_t outstanding() const noexcept;
     std::deque<AnnotationInkStroke> takeCompleted();
-    std::deque<WindowsInkUpdate> takeLive();
+    WindowsInkLiveBatch takeLive();
     void allowTouchPreview(std::uint32_t pointer, std::uint64_t generation) noexcept;
     bool cancelLive() noexcept;
+    // Start a compositor wait for the submitted generation and return the
+    // latest generation already confirmed by the background worker.
+    std::uint64_t displayedThrough(std::uint64_t submittedGeneration) noexcept;
+    bool finishBoardDry(std::uint64_t batch) noexcept;
     void retire(std::vector<std::uint32_t> ids) noexcept;
 
 private:

@@ -43,7 +43,9 @@ typedef struct axiom_options {
     void* parent_window;
     const wchar_t* asset_root; /* absolute; null = DLL/share/axiom */
     /* Includes documentId, restore/resources and Windows startup options.
-       windowsBoardInkPreview is optional for a normal child HWND. See sdk/windows/README.md. */
+       windowsBoardInkPreview is optional for a normal child HWND.
+       windowsInkReleaseHoldMs is an optional integer in [0, 250] for retained Windows Ink previews.
+       See sdk/windows/README.md. */
     const char* open_json;
     const uint8_t* snapshot;
     size_t snapshot_size;

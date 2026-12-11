@@ -1,6 +1,7 @@
 #include "annotation_ink_presenter.hpp"
 
 #include <dcomp.h>
+#include <dwmapi.h>
 #include <inkpresenterdesktop.h>
 #include <wrl.h>
 #include <winrt/Windows.Devices.Input.h>
@@ -89,7 +90,25 @@ struct Mailbox {
     std::deque<WindowsInkUpdate> live;
     std::uint64_t nextTouchGeneration = 0;
     std::map<std::uint32_t, TouchPreview> touchPreviews;
+    std::uint64_t lastRelease = 0;
+    WindowsInkDryBatch drying;
+    bool finishQueued = false;
+    std::uint64_t waitingForDisplay = 0;
+    std::uint64_t displayedGeneration = 0;
 };
+
+void CALLBACK waitForCompositor(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK) noexcept {
+    auto& box = *static_cast<Mailbox*>(context);
+    // The canonical frame has been submitted. Wait for composition without
+    // stalling either the Axiom owner or the independent ink input thread.
+    const auto result = DwmFlush();
+    std::lock_guard lock(box.mutex);
+    if (SUCCEEDED(result)) {
+        box.displayedGeneration = box.waitingForDisplay;
+        if (box.window) PostMessageW(box.window, kAnnotationInkReady, 0, 0);
+    }
+    box.waitingForDisplay = 0;
+}
 
 void endContact(Mailbox& box, std::uint32_t id) {
     const auto found = box.contacts.find(id);
@@ -154,6 +173,7 @@ void publishLive(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase pha
         if (const auto preview = box.touchPreviews.find(id); preview != box.touchPreviews.end())
             update.touchGeneration = preview->second.generation;
     }
+    if (phase == WindowsInkPhase::kUp) update.release = ++box.lastRelease;
     if (phase == WindowsInkPhase::kUp || phase == WindowsInkPhase::kCancel) endContact(box, id);
     const bool wake = box.live.empty();
     box.live.push_back(std::move(update));
@@ -195,6 +215,10 @@ public:
             std::lock_guard lock(box->mutex);
             box->window = nullptr;
         }
+        if (displayWait) {
+            WaitForThreadpoolWorkCallbacks(displayWait, TRUE);
+            CloseThreadpoolWork(displayWait);
+        }
         if (host) {
             (void)run([this] {
                 rawPress.revoke();
@@ -209,6 +233,9 @@ public:
                 started.revoke();
                 cancelled.revoke();
                 collected.revoke();
+                if (boardDryActive) {
+                    try { boardSynchronizer.EndDry(); } catch (...) {}
+                }
                 if (ink) {
                     try { ink.IsInputEnabled(false); } catch (...) {}
                 }
@@ -220,6 +247,7 @@ public:
                 if (composition) (void)composition->Commit();
                 wet = nullptr;
                 raw = nullptr;
+                boardSynchronizer = nullptr;
                 ink = nullptr;
                 desktop = nullptr;
                 opacityVisual.Reset();
@@ -248,6 +276,8 @@ public:
     }
 
     bool initialize(WindowsInkDevices inputDevices) {
+        displayWait = CreateThreadpoolWork(waitForCompositor, box.get(), nullptr);
+        if (!displayWait) return false;
         const auto comStatus = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         ownsCom = SUCCEEDED(comStatus);
         if (!ownsCom && comStatus != RPC_E_CHANGED_MODE) return false;
@@ -281,7 +311,7 @@ public:
                 const auto commit = Make<InkCommitHandler>(composition);
                 if (!commit) winrt::throw_hresult(E_OUTOFMEMORY);
                 winrt::check_hresult(desktop->SetCommitRequestHandler(commit.Get()));
-                const auto synchronizer = ink.ActivateCustomDrying();
+                boardSynchronizer = ink.ActivateCustomDrying();
                 ink.SetPredefinedConfiguration(Ink::InkPresenterPredefinedConfiguration::SimpleMultiplePointer);
                 // Feed Axiom before the wet-ink filter, including contacts
                 // still pending the shared touch-gesture decision.
@@ -306,13 +336,9 @@ public:
                 };
                 wetDone = wet.WetStrokeCompleted(winrt::auto_revoke, forget);
                 wetCancel = wet.WetStrokeCanceled(winrt::auto_revoke, forget);
-                collected = ink.StrokesCollected(winrt::auto_revoke, [synchronizer, device = composition](
-                                                    const auto&, const auto&) {
-                    // Let Windows retire only the finished wet ink. Axiom already
-                    // received the Down, Move and Up on its ordinary input path.
-                    (void)synchronizer.BeginDry();
-                    synchronizer.EndDry();
-                    (void)device->Commit();
+                collected = ink.StrokesCollected(winrt::auto_revoke, [this](const auto&, const auto&) {
+                    boardDryRequested = true;
+                    if (!boardDryActive) beginBoardDry();
                 });
                 return;
             }
@@ -367,10 +393,47 @@ public:
         });
     }
 
+    void beginBoardDry() {
+        boardDryRequested = false;
+        boardDryActive = true;
+        try {
+            (void)boardSynchronizer.BeginDry();
+        } catch (...) {
+            boardDryActive = false;
+            throw;
+        }
+        std::lock_guard lock(box->mutex);
+        if (!box->window) return;
+        // The independent input callback enqueues Up before ink collection
+        // on this thread. The snapshot fences every release in this dry batch.
+        box->drying = {++nextDryBatch, box->lastRelease};
+        PostMessageW(box->window, kAnnotationInkReady, 0, 0);
+    }
+
+    void finishBoardDry(std::uint64_t batch) {
+        try {
+            boardSynchronizer.EndDry();
+        } catch (...) {
+            std::lock_guard lock(box->mutex);
+            box->finishQueued = false;
+            throw;
+        }
+        boardDryActive = false;
+        {
+            std::lock_guard lock(box->mutex);
+            if (box->drying.id == batch) box->drying = {};
+            box->finishQueued = false;
+        }
+        const auto committed = composition->Commit();
+        if (boardDryRequested) beginBoardDry();
+        winrt::check_hresult(committed);
+    }
+
     bool ownsCom = false;
     ComPtr<IInkDesktopHost> host;
     winrt::handle inkThread;
     std::shared_ptr<Mailbox> box;
+    PTP_WORK displayWait = nullptr;
     const AnnotationInkPreview preview;
     AnnotationInkSettings settings;
     // InkDesktopHost owns access to these interfaces.
@@ -379,6 +442,10 @@ public:
     ComPtr<IDCompositionVisual3> opacityVisual;
     winrt::com_ptr<IInkPresenterDesktop> desktop;
     Ink::InkPresenter ink{nullptr};
+    Ink::InkSynchronizer boardSynchronizer{nullptr};
+    std::uint64_t nextDryBatch = 0;
+    bool boardDryActive = false;
+    bool boardDryRequested = false;
     InkCore::CoreInkIndependentInputSource raw{nullptr};
     InkCore::CoreWetStrokeUpdateSource wet{nullptr};
     InkCore::CoreInkIndependentInputSource::PointerPressing_revoker rawPress;
@@ -472,11 +539,12 @@ std::deque<AnnotationInkStroke> AnnotationInkPresenter::takeCompleted() {
     return completed;
 }
 
-std::deque<WindowsInkUpdate> AnnotationInkPresenter::takeLive() {
-    std::deque<WindowsInkUpdate> updates;
+WindowsInkLiveBatch AnnotationInkPresenter::takeLive() {
+    WindowsInkLiveBatch batch;
     std::lock_guard lock(impl_->box->mutex);
-    updates.swap(impl_->box->live);
-    return updates;
+    batch.updates.swap(impl_->box->live);
+    batch.drying = impl_->box->drying;
+    return batch;
 }
 
 void AnnotationInkPresenter::allowTouchPreview(std::uint32_t pointer, std::uint64_t generation) noexcept {
@@ -499,6 +567,29 @@ bool AnnotationInkPresenter::cancelLive() noexcept {
     })) return false;
     impl_->settings.enabled = false;
     return true;
+}
+
+std::uint64_t AnnotationInkPresenter::displayedThrough(std::uint64_t submittedGeneration) noexcept {
+    auto& box = *impl_->box;
+    std::lock_guard lock(box.mutex);
+    if (submittedGeneration > box.displayedGeneration && !box.waitingForDisplay) {
+        box.waitingForDisplay = submittedGeneration;
+        SubmitThreadpoolWork(impl_->displayWait);
+    }
+    return box.displayedGeneration;
+}
+
+bool AnnotationInkPresenter::finishBoardDry(std::uint64_t batch) noexcept {
+    auto& box = *impl_->box;
+    {
+        std::lock_guard lock(box.mutex);
+        if (box.drying.id != batch || box.finishQueued) return true;
+        box.finishQueued = true;
+    }
+    if (impl_->run([state = impl_.get(), batch] { state->finishBoardDry(batch); }, false)) return true;
+    std::lock_guard lock(box.mutex);
+    box.finishQueued = false;
+    return false;
 }
 
 void AnnotationInkPresenter::retire(std::vector<std::uint32_t> ids) noexcept {

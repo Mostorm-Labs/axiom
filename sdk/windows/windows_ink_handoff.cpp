@@ -15,6 +15,21 @@ runtime::CanvasControlSnapshot canvasControls(runtime::RuntimeComposition& owner
     return targets.size() == 1 ? facade.readCanvasControlSnapshot(targets.front())
                                : runtime::CanvasControlSnapshot{};
 }
+
+struct InkCommitState {
+    std::uint64_t generation = 0;
+    std::uint64_t pendingSerial = 0;
+};
+
+InkCommitState inkCommitState(runtime::RuntimeComposition& owner) {
+    InkCommitState result{canvasControls(owner).semanticGeneration};
+    if (runtime::RuntimePlatformAccess::cpuPendingStatus(owner).enabled) {
+        const auto pending = runtime::RuntimePlatformAccess::pendingLocalValue(owner);
+        if (!pending.intents.empty() && pending.intents.back().phase != "active")
+            result.pendingSerial = pending.intents.back().token[2];
+    }
+    return result;
+}
 } // namespace
 
 AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, WindowsInkBrushes brushes) {
@@ -32,11 +47,10 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
     // The Demo's textured pencil and fountain pen also use the round family.
     const auto& profile = controls.preset.profileId;
     const bool round = brush.family == foundation::InkFamily::kRound &&
-        (brushes == WindowsInkBrushes::kRoundAndMarker || profile == "round-regular" || profile == "round-handdrawn" ||
-         (brushes == WindowsInkBrushes::kBoardPens && profile == "fountain-pen-v1"));
+        (brushes == WindowsInkBrushes::kRoundAndMarker || profile == "round-regular" || profile == "round-handdrawn");
     if (!round &&
         !(marker && brushes == WindowsInkBrushes::kRoundAndMarker)) return settings;
-    if (brushes == WindowsInkBrushes::kBoardPens &&
+    if (brushes == WindowsInkBrushes::kBoardRoundPresets &&
         (owner.controlFacade().readImageCrop().active ||
          owner.controlFacade().readTextEditor().phase != runtime::TextPhase::kClosed)) return settings;
     settings.rectangularTip = marker;
@@ -96,14 +110,7 @@ std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::Runt
     const auto pointer = static_cast<std::uint64_t>(stroke.id) + 1;
     const auto kind = stroke.pen ? WindowsInkContactKind::kPen : WindowsInkContactKind::kMouse;
 
-    const auto before = canvasControls(owner).semanticGeneration;
-    const bool pendingEnabled = runtime::RuntimePlatformAccess::cpuPendingStatus(owner).enabled;
-    const auto latestSerial = [&]() -> std::uint64_t {
-        const auto pending = runtime::RuntimePlatformAccess::pendingLocalValue(owner);
-        if (pending.intents.empty() || pending.intents.back().phase == "active") return 0;
-        return pending.intents.back().token[2];
-    };
-    const auto beforeSerial = pendingEnabled ? latestSerial() : 0;
+    const auto before = inkCommitState(owner);
     input::PlatformPointerBatch batch;
     batch.samples.reserve((std::max)(stroke.points.size(), std::size_t{2}));
     batch.samples.push_back(sample(stroke.points.front(), pointer, input::PointerPhase::kDown, logicalPerPixel, kind));
@@ -111,12 +118,10 @@ std::optional<WindowsInkHandoff::Stroke> WindowsInkHandoff::submit(runtime::Runt
         batch.samples.push_back(sample(stroke.points[i], pointer, input::PointerPhase::kMove, logicalPerPixel, kind));
     batch.samples.push_back(sample(stroke.points.back(), pointer, input::PointerPhase::kUp, logicalPerPixel, kind));
     const bool accepted = runtime::RuntimePlatformAccess::submitCompletedInk(owner, batch);
-    const auto generation = canvasControls(owner).semanticGeneration;
-    if (generation > before) return Stroke{stroke.id, generation};
-    if (accepted && pendingEnabled) {
-        if (const auto serial = latestSerial(); serial > beforeSerial)
-            return Stroke{stroke.id, 0, serial};
-    }
+    const auto after = inkCommitState(owner);
+    if (after.generation > before.generation) return Stroke{stroke.id, after.generation};
+    if (accepted && after.pendingSerial > before.pendingSerial)
+        return Stroke{stroke.id, 0, after.pendingSerial};
     return std::nullopt;
 }
 
@@ -134,7 +139,8 @@ bool WindowsInkHandoff::collect(runtime::RuntimeComposition& owner, AnnotationIn
 }
 
 bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
-    auto updates = presenter.takeLive();
+    auto [updates, drying] = presenter.takeLive();
+    boardDrying_ = drying;
     if (updates.empty()) return true;
     const auto metrics = owner.surfaceMetrics();
     if (!metrics || !metrics->available || metrics->devicePixelRatio <= 0) {
@@ -181,7 +187,16 @@ bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, Annotati
             latestUs = (std::max)(latestUs, point.timestampUs);
         }
         if (batch.samples.empty()) continue;
-        if (!owner.submitContact(key, batch)) {
+        const auto before = up ? inkCommitState(owner) : InkCommitState{};
+        const bool accepted = owner.submitContact(key, batch);
+        if (up) {
+            const auto after = inkCommitState(owner);
+            if (accepted && after.pendingSerial > before.pendingSerial)
+                pending_.push_back({0, 0, after.pendingSerial, update.release});
+            else if (after.generation > before.generation)
+                pending_.push_back({0, after.generation, 0, update.release});
+        }
+        if (!accepted) {
             const auto& last = batch.samples.back();
             (void)owner.cancelContact(key, last.sequence, last.timestampNs);
             live_.erase(contact);
@@ -203,28 +218,58 @@ void WindowsInkHandoff::cancelLive(runtime::RuntimeComposition& owner) noexcept 
     live_.clear();
 }
 
+void WindowsInkHandoff::skipReleaseHold() noexcept {
+    for (auto& stroke : pending_) stroke.retireAfterMs = 0;
+}
+
 bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
-    if (pending_.empty()) return true;
-    const auto visibleGeneration = canvasControls(owner).presentedSemanticGeneration;
     bool ok = true;
-    for (auto& stroke : pending_) {
-        if (!stroke.pendingSerial) continue;
-        const auto terminal = runtime::RuntimePlatformAccess::cpuPendingTerminal(owner, stroke.pendingSerial);
-        if (!terminal) continue;
-        stroke.pendingSerial = 0;
-        stroke.generation = terminal->generation;
-        if (terminal->status != "Committed") {
-            if (terminal->status != "NoOp") ok = false;
-            stroke.generation = 0;
+    if (!pending_.empty()) {
+        const auto submittedGeneration = canvasControls(owner).presentedSemanticGeneration;
+        const bool retainBrushPreview = presenter.retainsUntilPresented();
+        const auto waitsForDisplay = [retainBrushPreview](const Stroke& stroke) {
+            return retainBrushPreview || stroke.release != 0;
+        };
+        std::uint64_t waitingGeneration = 0;
+        for (auto& stroke : pending_) {
+            if (stroke.pendingSerial) {
+                const auto terminal = runtime::RuntimePlatformAccess::cpuPendingTerminal(owner, stroke.pendingSerial);
+                if (!terminal) continue;
+                stroke.pendingSerial = 0;
+                stroke.generation = terminal->generation;
+                if (terminal->status != "Committed") {
+                    if (terminal->status != "NoOp") ok = false;
+                    stroke.generation = 0;
+                }
+            }
+            if (stroke.generation <= submittedGeneration && waitsForDisplay(stroke))
+                waitingGeneration = (std::max)(waitingGeneration, stroke.generation);
         }
+        const auto displayedGeneration = presenter.displayedThrough(waitingGeneration);
+        const auto now = GetTickCount64();
+        if (releaseHoldMs_) {
+            // Start the hold after composition so a slow frame cannot consume the buffer.
+            for (auto& stroke : pending_) {
+                if (waitsForDisplay(stroke) && stroke.generation && stroke.generation <= displayedGeneration &&
+                    !stroke.retireAfterMs)
+                    stroke.retireAfterMs = now + releaseHoldMs_;
+            }
+        }
+        std::vector<std::uint32_t> retired;
+        std::erase_if(pending_, [&](const Stroke& stroke) {
+            if (stroke.pendingSerial || stroke.generation > submittedGeneration ||
+                (waitsForDisplay(stroke) && stroke.generation > displayedGeneration) ||
+                stroke.retireAfterMs.value_or(0) > now) return false;
+            if (!stroke.release) retired.push_back(stroke.id);
+            return true;
+        });
+        presenter.retire(std::move(retired));
     }
-    std::vector<std::uint32_t> retired;
-    std::erase_if(pending_, [&](const Stroke& stroke) {
-        if (stroke.pendingSerial || stroke.generation > visibleGeneration) return false;
-        retired.push_back(stroke.id);
-        return true;
-    });
-    presenter.retire(std::move(retired));
+    if (boardDrying_.id && std::ranges::none_of(pending_, [&](const Stroke& stroke) {
+            return stroke.release && stroke.release <= boardDrying_.throughRelease;
+        })) {
+        ok = presenter.finishBoardDry(boardDrying_.id) && ok;
+    }
     return ok;
 }
 
