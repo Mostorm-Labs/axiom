@@ -7,8 +7,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <exception>
+#include <initializer_list>
 #include <thread>
 #include <iostream>
 #include <stdexcept>
@@ -62,6 +64,8 @@ struct Runtime {
 };
 
 struct Pen {
+    Pen(const Pen&) = delete;
+    Pen& operator=(const Pen&) = delete;
     explicit Pen(UINT id) : id(id) {
         require(device != nullptr, "create a synthetic Windows digitizer pen");
     }
@@ -128,7 +132,7 @@ bool dryRed(COLORREF pixel) {
     return GetRValue(pixel) > 215 && GetRValue(pixel) > GetGValue(pixel) + 30 && GetRValue(pixel) > GetBValue(pixel) + 40;
 }
 
-void verify(const wchar_t* assets) {
+void verifyPens(const wchar_t* assets) {
     Window parent;
     require(parent.handle, "create ordinary Win32 parent");
     Runtime board(parent.handle, assets);
@@ -149,39 +153,38 @@ void verify(const wchar_t* assets) {
         ClientToScreen(hwnd, &point);
         return point;
     };
-    const auto sampleA = at(300, 130), sampleB = at(300, 290);
+    const std::array lanes{85L, 170L, 260L, 345L};
+    const auto colorsMatch = [&](auto expected) {
+        for (std::size_t i = 0; i < lanes.size(); ++i) {
+            if (!expected(i, color(at(300, lanes[i])))) return false;
+        }
+        return true;
+    };
     const auto objects = [&] { return board.call({{"command", "state"}}).at("value").at("objects").get<int>(); };
-    waitFor("initial canvas is visible", [&] { return color(sampleA) == RGB(255,255,255); });
+    waitFor("initial canvas is visible", [&] { return color(at(300, lanes[0])) == RGB(255,255,255); });
 
-    Pen first(1), second(2);
-    std::atomic<unsigned> release{};
+    std::array<Pen, 4> pens{Pen(1), Pen(2), Pen(3), Pen(4)};
+    std::atomic<std::size_t> release{};
     std::atomic<bool> injectionFailed{};
     std::exception_ptr injectionError;
-    // Continue reporting both physical contacts even while the fixture's SDK
-    // owner is blocked. An idle synthetic digitizer can time out and lift.
+    // Keep each contact down while the fixture observes the compositor and while
+    // it checks that a different contact committed exactly once.
     std::jthread writer([&](std::stop_token stop) {
         try {
-            first.down(at(140, 130));
-            second.down(at(140, 290));
+            for (std::size_t i = 0; i < pens.size(); ++i) pens[i].down(at(140, lanes[i]));
             for (long x = 168; x <= 490 && !stop.stop_requested(); x += 20) {
-                first.move(at(x, 130));
-                second.move(at(x, 290));
+                for (std::size_t i = 0; i < pens.size(); ++i) pens[i].move(at(x, lanes[i]));
             }
-            bool firstUp = false;
-            for (long shift = 0; !stop.stop_requested(); shift = 1 - shift) {
-                const auto requested = release.load();
-                if (!firstUp && requested >= 1) {
-                    first.up(at(490, 130));
-                    first.send(at(490, 130), POINTER_FLAG_UPDATE);
-                    firstUp = true;
+            std::size_t done = 0;
+            for (long shift = 0; !stop.stop_requested() && done < pens.size(); shift = 1 - shift) {
+                if (done < release.load()) {
+                    pens[done].up(at(490, lanes[done]));
+                    pens[done].send(at(490, lanes[done]), POINTER_FLAG_UPDATE);
+                    ++done;
                 }
-                if (requested >= 2) {
-                    second.up(at(540, 290));
-                    second.send(at(540, 290), POINTER_FLAG_UPDATE);
-                    return;
+                for (std::size_t i = done; i < pens.size(); ++i) {
+                    pens[i].move(at(490 + shift, lanes[i]));
                 }
-                if (!firstUp) first.move(at(490 + shift, 130));
-                second.move(at((firstUp ? 540 : 490) + shift, 290));
             }
         } catch (...) {
             injectionError = std::current_exception();
@@ -191,56 +194,37 @@ void verify(const wchar_t* assets) {
     const auto injectionOk = [&] {
         if (injectionFailed.load()) std::rethrow_exception(injectionError);
     };
-    try {
-        waitFor("both 50% blue strokes are visible with the SDK owner paused", [&] {
-            injectionOk();
-            return wetOnWhite(color(sampleA)) && wetOnWhite(color(sampleB));
-        }, false);
-    } catch (...) {
-        std::cerr << "blue probe pixels " << color(sampleA) << ", " << color(sampleB) << '\n';
-        throw;
-    }
-    std::cout << "Both pens paint in blue with the SDK owner paused.\n";
-    try {
-        waitFor("Axiom draws on both live paths underneath Windows Ink", [&] {
-            injectionOk();
-            return objects() == 0 && wetOnRed(color(sampleA)) && wetOnRed(color(sampleB));
-        });
-    } catch (...) {
-        std::cerr << "composited pixels " << color(sampleA) << ", " << color(sampleB) << '\n';
-        std::cerr << board.call({{"command", "state"}}).at("value").dump() << '\n';
-        throw;
-    }
-    std::cout << "Axiom previews both contacts while Windows Ink is visible.\n";
-    release.store(1);
-    try {
-        waitFor("first release clears just its preview, before SDK service", [&] {
-            injectionOk();
-            return dryRed(color(sampleA)) && wetOnRed(color(sampleB));
-        }, false);
-    } catch (...) {
-        std::cerr << "first release pixels " << color(sampleA) << ", " << color(sampleB) << '\n';
-        throw;
-    }
-    waitFor("first release committed one object, second remains live", [&] {
+    waitFor("four 50% blue strokes on the independent Ink thread", [&] {
         injectionOk();
-        return objects() == 1 && dryRed(color(sampleA)) && wetOnRed(color(sampleB));
-    });
-    release.store(2);
-    waitFor("second release commits one more object", [&] {
+        return colorsMatch([](auto, auto pixel) { return wetOnWhite(pixel); });
+    }, false);
+    std::cout << "Four pens paint in blue with the SDK owner paused.\n";
+    waitFor("Axiom draws the same four live strokes under Windows Ink", [&] {
         injectionOk();
-        return objects() == 2 && dryRed(color(sampleA)) && dryRed(color(sampleB));
+        return objects() == 0 && colorsMatch([](auto, auto pixel) { return wetOnRed(pixel); });
     });
-    writer.join();
+    std::cout << "Axiom previews the same four contacts while Windows Ink is visible.\n";
 
-    std::cout << "Each released pen cleared and committed independently.\n";
+    for (std::size_t lifted = 1; lifted <= pens.size(); ++lifted) {
+        release.store(lifted);
+        const auto visuals = [&] {
+            injectionOk();
+            return colorsMatch([&](auto i, auto pixel) { return i < lifted ? dryRed(pixel) : wetOnRed(pixel); });
+        };
+        waitFor("lift clears only the released pen before owner service", visuals, false);
+        waitFor("lift commits only the released pen", [&] {
+            return objects() == static_cast<int>(lifted) && visuals();
+        });
+    }
+    writer.join();
+    std::cout << "All four pen previews cleared and committed independently.\n";
 
     board.select("fountain-pen-v1");
-    Pen third(3);
-    const auto fountain = at(300, 210);
-    third.down(at(140, 210));
+    Pen fountainPen(5);
+    const auto fountain = at(300, 400);
+    fountainPen.down(at(140, 400));
     pump();
-    for (long x = 160; x <= 450; x += 15) third.move(at(x, 210));
+    for (long x = 160; x <= 450; x += 15) fountainPen.move(at(x, 400));
     try {
         waitFor("fountain pen has a blue preview", [&] { return wetOnWhite(color(fountain)); }, false);
     } catch (...) {
@@ -249,23 +233,171 @@ void verify(const wchar_t* assets) {
         std::cerr << board.call({{"command", "version"}}).at("features").dump() << '\n';
         throw;
     }
-    third.up(at(450, 210));
-    third.send(at(450, 210), POINTER_FLAG_UPDATE);
-    waitFor("fountain pen commits once", [&] { return objects() == 3; });
+    fountainPen.up(at(450, 400));
+    fountainPen.send(at(450, 400), POINTER_FLAG_UPDATE);
+    waitFor("fountain pen commits once", [&] { return objects() == 5; });
 
     board.select("pencil-compact-v1");
-    Pen fourth(4);
-    const auto pencil = at(300, 365);
-    fourth.down(at(140, 365));
+    Pen pencilPen(6);
+    const auto pencil = at(300, 450);
+    pencilPen.down(at(140, 450));
     pump();
-    for (long x = 160; x <= 450; x += 15) fourth.move(at(x, 365));
+    for (long x = 160; x <= 450; x += 15) pencilPen.move(at(x, 450));
     DwmFlush();
     require(color(pencil) == RGB(255,255,255), "pencil stays on the regular Axiom input path");
-    fourth.up(at(450, 365));
-    fourth.send(at(450, 365), POINTER_FLAG_UPDATE);
-    waitFor("pencil still commits", [&] { return objects() == 4; });
+    pencilPen.up(at(450, 450));
+    pencilPen.send(at(450, 450), POINTER_FLAG_UPDATE);
+    waitFor("pencil still commits", [&] { return objects() == 6; });
 
     require(axiom_close(board.handle) == AXIOM_OK, "close board after the input handoff");
+    board.handle = 0;
+}
+struct TouchContact {
+    UINT id;
+    POINT location;
+    POINTER_FLAGS flags;
+};
+
+void touch(std::initializer_list<TouchContact> contacts, bool dispatch = true) {
+    std::array<POINTER_TOUCH_INFO, 4> frame{};
+    std::size_t i = 0;
+    for (const auto& contact : contacts) {
+        auto& value = frame.at(i++);
+        const auto p = contact.location;
+        value.pointerInfo.pointerType = PT_TOUCH;
+        value.pointerInfo.pointerId = contact.id;
+        value.pointerInfo.ptPixelLocation = p;
+        value.pointerInfo.pointerFlags = contact.flags;
+        value.touchMask = TOUCH_MASK_CONTACTAREA;
+        value.rcContact = {p.x - 3, p.y - 3, p.x + 3, p.y + 3};
+    }
+    if (!InjectTouchInput(static_cast<UINT32>(contacts.size()), frame.data()))
+        throw std::runtime_error("inject touch frame error " + std::to_string(GetLastError()));
+    Sleep(18);
+    if (dispatch) pump();
+}
+
+void verifyTouch(const wchar_t* assets) {
+    Window parent;
+    Runtime board(parent.handle, assets);
+    void* child{};
+    require(axiom_window(board.handle, &child) == AXIOM_OK, "get touch canvas HWND");
+    const auto hwnd = static_cast<HWND>(child);
+    SetForegroundWindow(parent.handle);
+    SetFocus(hwnd);
+    board.select("round-handdrawn");
+    board.call({{"command", "frame"}, {"force", true}});
+    const auto at = [hwnd](long x, long y) {
+        POINT p{x, y};
+        ClientToScreen(hwnd, &p);
+        return p;
+    };
+    const auto state = [&] { return board.call({{"command", "state"}}).at("value"); };
+    const auto objects = [&] { return state().at("objects").get<int>(); };
+    constexpr auto down = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    constexpr auto move = POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    constexpr auto up = POINTER_FLAG_UP;
+    waitFor("touch hit test reaches the canvas", [&] { return WindowFromPoint(at(275, 220)) == hwnd; });
+    // Let the separate InkDesktopHost register its input hit area after the HWND is visible.
+    for (int i = 0; i < 6; ++i) {
+        DwmFlush();
+        Sleep(20);
+        pump();
+    }
+    require(InitializeTouchInjection(4, TOUCH_FEEDBACK_NONE), "initialize touch digitizer");
+
+    const auto previousScale = state().at("camera").at("scale").get<double>();
+    touch({{0, at(275, 220), down}, {1, at(445, 220), down}});
+    for (long step = 1; step <= 14; ++step) {
+        const auto spread = 5 * step;
+        touch({{0, at(275 - spread, 220), move}, {1, at(445 + spread, 220), move}});
+        DwmFlush();
+        require(color(at(250, 220)) == RGB(255,255,255) && color(at(470, 220)) == RGB(255,255,255),
+                "a two-finger gesture must not display blue ink");
+    }
+    touch({{0, at(205, 220), up}, {1, at(515, 220), up}});
+    waitFor("two fingers still zoom through the Axiom gesture path", [&] {
+        return state().at("camera").at("scale").get<double>() > previousScale * 1.2 && objects() == 0;
+    });
+    std::cout << "Two fingers zoom without drawing or committing a stroke.\n";
+
+    const auto single = at(260, 110);
+    touch({{0, at(140, 110), down}});
+    for (long x = 150; x <= 320; x += 10) touch({{0, at(x, 110), move}});
+    try {
+        waitFor("finger stroke has Axiom and Windows Ink previews", [&] {
+            touch({{0, at(320, 110), move}});
+            return objects() == 0 && wetOnRed(color(single));
+        });
+    } catch (...) {
+        std::cerr << "Touch preview pixel " << color(single) << ", objects " << objects() << '\n';
+        touch({{0, at(320, 110), up}});
+        throw;
+    }
+
+    // Keep the digitizer active on another thread while the SDK owner is paused.
+    constexpr long firstEnd = 610;
+    const auto extension = at(550, 110);
+    require(color(extension) == RGB(255,255,255), "touch extension starts on the blank canvas");
+    const auto hasWindowsInk = [](COLORREF pixel) { return wetOnWhite(pixel) || wetOnRed(pixel); };
+    std::atomic<bool> touchInjectionFailed{};
+    std::exception_ptr touchInjectionError;
+    {
+        std::jthread extensionWriter([&](std::stop_token stop) {
+            try {
+                for (long x = 330; x <= firstEnd && !stop.stop_requested(); x += 10)
+                    touch({{0, at(x, 110), move}}, false);
+                while (!stop.stop_requested()) touch({{0, at(firstEnd, 110), move}}, false);
+            } catch (...) {
+                touchInjectionError = std::current_exception();
+                touchInjectionFailed.store(true);
+            }
+        });
+        try {
+            waitFor("admitted touch continues painting with the SDK owner paused", [&] {
+                if (touchInjectionFailed.load()) std::rethrow_exception(touchInjectionError);
+                return hasWindowsInk(color(extension));
+            }, false);
+        } catch (...) {
+            std::cerr << "Touch while owner paused, previous " << color(single)
+                      << ", expected extension " << color(extension) << '\n';
+            throw;
+        }
+        waitFor("touch digitizer reaches its final hold position", [&] {
+            if (touchInjectionFailed.load()) std::rethrow_exception(touchInjectionError);
+            return hasWindowsInk(color(at(firstEnd - 8, 110)));
+        }, false);
+    }
+    std::cout << "Admitted touch continues painting with the SDK owner paused.\n";
+    pump();
+
+    // With the first touch classified as ink, Axiom admits additional fingers
+    // as concurrent strokes rather than starting a pinch.
+    touch({{0, at(firstEnd, 110), move}, {1, at(140, 240), down}, {2, at(140, 365), down}});
+    for (long x = 150; x <= 440; x += 10) {
+        touch({{0, at(firstEnd + (x / 10) % 2, 110), move}, {1, at(x, 240), move}, {2, at(x, 365), move}});
+    }
+    const auto second = at(260, 240), third = at(260, 365);
+    waitFor("all three finger strokes have both previews", [&] {
+        touch({{0, at(firstEnd, 110), move}, {1, at(440, 240), move}, {2, at(440, 365), move}});
+        return objects() == 0 && wetOnRed(color(single)) && wetOnRed(color(second)) && wetOnRed(color(third));
+    });
+    touch({{0, at(firstEnd, 110), up}, {1, at(440, 240), move}, {2, at(440, 365), move}});
+    waitFor("one finger lifts while the other two remain live", [&] {
+        touch({{1, at(440, 240), move}, {2, at(440, 365), move}});
+        return objects() == 1 && dryRed(color(single)) && wetOnRed(color(second)) && wetOnRed(color(third));
+    });
+    touch({{1, at(440, 240), up}, {2, at(441, 365), move}});
+    waitFor("second finger lifts while the last remains live", [&] {
+        touch({{2, at(441, 365), move}});
+        return objects() == 2 && dryRed(color(second)) && wetOnRed(color(third));
+    });
+    touch({{2, at(441, 365), up}});
+    waitFor("all finger strokes commit once", [&] {
+        return objects() == 3 && dryRed(color(third));
+    });
+    std::cout << "Three finger strokes preview and commit independently.\n";
+    require(axiom_close(board.handle) == AXIOM_OK, "close touch canvas");
     board.handle = 0;
 }
 } // namespace
@@ -274,8 +406,9 @@ int wmain(int argc, wchar_t* argv[]) {
     try {
         require(argc == 2, "provide the installed SDK assets directory");
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        verify(argv[1]);
-        std::cout << "Windows Ink and Axiom concurrent preview, two pen lifetimes, one commit per stroke, and brush gating passed.\n";
+        verifyPens(argv[1]);
+        verifyTouch(argv[1]);
+        std::cout << "Windows Ink and Axiom concurrent preview, multi-contact lifetimes, touch gestures, and brush gating passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -71,15 +71,16 @@ initializes or `0` when the regular Windows input and Axiom preview supply
 the fallback.
 
 While the installed round or fountain pen preset is active, InkDesktopHost
-collects pen and mouse contacts and renders a 50% opaque blue preview on its
-own thread. It posts sampled coordinates to the native owner, which renders
-the selected brush at the same time through the existing Axiom brush path.
-Several stylus contacts can be live together. On release or cancellation,
-Windows retires the corresponding transient ink. Axiom commits only a
-completed contact and publishes it through the normal Operation channel.
+collects pen, mouse, and touch samples. It renders a 50% opaque blue preview
+on its own thread and posts the same samples to the native owner for live
+rendering with the selected Axiom brush. Axiom arbitrates touch gestures and
+ink. Contacts admitted to ink get the blue preview, and a pinch still
+controls the viewport.
 
-Touch uses the existing Windows adapter. While InkDesktopHost owns an
-active contact, brush changes and controlled close can return `AXIOM_BUSY`.
+Multiple active contacts have independent previews. On release or
+cancellation, Windows retires the corresponding transient ink. Axiom commits
+a completed stroke through the normal Operation channel. While InkDesktopHost
+owns an active contact, brush changes and controlled close can return `AXIOM_BUSY`.
 The feature uses the existing ABI v1 layout and cannot be combined with a
 transparent annotation surface.
 

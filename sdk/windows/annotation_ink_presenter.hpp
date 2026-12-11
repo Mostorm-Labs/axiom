@@ -14,6 +14,7 @@ inline constexpr UINT kAnnotationInkReady = WM_APP + 0x51;
 struct AnnotationInkPoint {
     float x, y, pressure, tiltX, tiltY;
     std::uint64_t timestampUs;
+    float touchWidth = 0, touchHeight = 0, touchOrientation = 0;
 };
 
 struct AnnotationInkStroke {
@@ -33,11 +34,14 @@ struct AnnotationInkSettings {
 enum class AnnotationInkPreview { kBrushUntilPresented, kBrushUntilRelease, kBlueUntilRelease, kBoardBlue };
 enum class WindowsInkPhase : std::uint8_t { kDown, kMove, kUp, kCancel };
 
+enum class WindowsInkContactKind { kMouse, kPen, kTouch };
+
 struct WindowsInkUpdate {
     std::uint32_t pointer;
     WindowsInkPhase phase;
-    bool pen;
+    WindowsInkContactKind kind;
     std::vector<AnnotationInkPoint> points;
+    std::uint64_t touchGeneration = 0;
 };
 enum class WindowsInkDevices { kPenAndMouse, kPenTouchAndMouse };
 
@@ -56,6 +60,7 @@ public:
     std::size_t outstanding() const noexcept;
     std::deque<AnnotationInkStroke> takeCompleted();
     std::deque<WindowsInkUpdate> takeLive();
+    void allowTouchPreview(std::uint32_t pointer, std::uint64_t generation) noexcept;
     bool cancelLive() noexcept;
     void retire(std::vector<std::uint32_t> ids) noexcept;
 

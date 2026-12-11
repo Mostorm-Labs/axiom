@@ -8,6 +8,7 @@
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.Input.Inking.h>
+#include <winrt/Windows.UI.Input.Inking.Core.h>
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +27,7 @@ using winrt::Windows::UI::Core::CoreInputDeviceTypes;
 using winrt::Windows::UI::Core::PointerEventArgs;
 using winrt::Windows::UI::Input::PointerPoint;
 namespace Ink = winrt::Windows::UI::Input::Inking;
+namespace InkCore = Ink::Core;
 
 void waitForSignal(HANDLE handle) noexcept {
     DWORD completed = 0;
@@ -71,6 +73,12 @@ private:
     ComPtr<IDCompositionDesktopDevice> device_;
 };
 
+struct TouchPreview {
+    std::uint64_t generation;
+    bool admitted = false;
+    std::vector<Ink::InkPoint> buffered;
+};
+
 struct Mailbox {
     explicit Mailbox(HWND window) : window(window) {}
 
@@ -79,6 +87,8 @@ struct Mailbox {
     std::map<std::uint32_t, std::deque<bool>> contacts;
     std::deque<AnnotationInkStroke> completed;
     std::deque<WindowsInkUpdate> live;
+    std::uint64_t nextTouchGeneration = 0;
+    std::map<std::uint32_t, TouchPreview> touchPreviews;
 };
 
 void endContact(Mailbox& box, std::uint32_t id) {
@@ -91,14 +101,31 @@ void endContact(Mailbox& box, std::uint32_t id) {
 AnnotationInkPoint copyPoint(const PointerPoint& point) {
     const auto position = point.Position();
     const auto properties = point.Properties();
-    return {position.X, position.Y, properties.Pressure(), properties.XTilt(),
-            properties.YTilt(), point.Timestamp()};
+    AnnotationInkPoint sample{position.X, position.Y, properties.Pressure(), properties.XTilt(),
+                              properties.YTilt(), point.Timestamp()};
+    if (point.PointerDevice().PointerDeviceType() == PointerDeviceType::Touch) {
+        const auto rect = properties.ContactRect();
+        sample.touchWidth = rect.Width;
+        sample.touchHeight = rect.Height;
+        sample.touchOrientation = properties.Orientation();
+    }
+    return sample;
 }
 
 void publishLive(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase phase) {
     const auto current = args.CurrentPoint();
+    const auto properties = current.Properties();
+    if (properties.IsCanceled()) phase = WindowsInkPhase::kCancel;
+    if (phase == WindowsInkPhase::kMove && !current.IsInContact()) return;
     const auto id = current.PointerId();
-    WindowsInkUpdate update{id, phase, current.PointerDevice().PointerDeviceType() == PointerDeviceType::Pen, {}};
+    const auto device = current.PointerDevice().PointerDeviceType();
+    if (device == PointerDeviceType::Mouse &&
+        ((phase == WindowsInkPhase::kDown && !properties.IsLeftButtonPressed()) ||
+         (phase == WindowsInkPhase::kUp && properties.IsLeftButtonPressed()))) return;
+    const bool touch = device == PointerDeviceType::Touch;
+    const auto kind = touch ? WindowsInkContactKind::kTouch
+        : device == PointerDeviceType::Pen ? WindowsInkContactKind::kPen : WindowsInkContactKind::kMouse;
+    WindowsInkUpdate update{id, phase, kind, {}};
     if (phase == WindowsInkPhase::kMove || phase == WindowsInkPhase::kUp) {
         try {
             for (const auto& point : args.GetIntermediatePoints()) {
@@ -117,14 +144,42 @@ void publishLive(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase pha
     if (!box.window) return;
     if (phase == WindowsInkPhase::kDown) {
         if (box.contacts.contains(id)) return;
-        box.contacts[id].push_back(update.pen);
+        box.contacts[id].push_back(kind == WindowsInkContactKind::kPen);
     } else if (!box.contacts.contains(id)) {
         return;
+    }
+    if (touch) {
+        if (phase == WindowsInkPhase::kDown)
+            box.touchPreviews.insert_or_assign(id, TouchPreview{++box.nextTouchGeneration});
+        if (const auto preview = box.touchPreviews.find(id); preview != box.touchPreviews.end())
+            update.touchGeneration = preview->second.generation;
     }
     if (phase == WindowsInkPhase::kUp || phase == WindowsInkPhase::kCancel) endContact(box, id);
     const bool wake = box.live.empty();
     box.live.push_back(std::move(update));
     if (wake) PostMessageW(box.window, kAnnotationInkReady, 0, 0);
+}
+
+void filterTouchPreview(Mailbox& box, const InkCore::CoreWetStrokeUpdateEventArgs& args) {
+    std::lock_guard lock(box.mutex);
+    const auto found = box.touchPreviews.find(args.PointerId());
+    if (found == box.touchPreviews.end()) return;
+    auto& preview = found->second;
+    const auto points = args.NewInkPoints();
+    if (!preview.admitted) {
+        // The Runtime may still claim a pinch. Buffer a bounded prefix so
+        // the eventual blue stroke can start where the finger landed.
+        constexpr std::size_t kPendingPoints = 64;
+        for (const auto& point : points) {
+            if (preview.buffered.size() == kPendingPoints) preview.buffered.back() = point;
+            else preview.buffered.push_back(point);
+        }
+        points.Clear();
+        return;
+    }
+    for (std::uint32_t i = 0; i < preview.buffered.size(); ++i)
+        points.InsertAt(i, preview.buffered[i]);
+    preview.buffered.clear();
 }
 
 } // namespace
@@ -142,9 +197,16 @@ public:
         }
         if (host) {
             (void)run([this] {
+                rawPress.revoke();
+                rawMove.revoke();
+                rawUp.revoke();
+                rawLost.revoke();
+                wetStart.revoke();
+                wetMove.revoke();
+                wetStop.revoke();
+                wetDone.revoke();
+                wetCancel.revoke();
                 started.revoke();
-                continued.revoke();
-                ended.revoke();
                 cancelled.revoke();
                 collected.revoke();
                 if (ink) {
@@ -156,6 +218,8 @@ public:
                 }
                 if (target) (void)target->SetRoot(nullptr);
                 if (composition) (void)composition->Commit();
+                wet = nullptr;
+                raw = nullptr;
                 ink = nullptr;
                 desktop = nullptr;
                 opacityVisual.Reset();
@@ -219,18 +283,29 @@ public:
                 winrt::check_hresult(desktop->SetCommitRequestHandler(commit.Get()));
                 const auto synchronizer = ink.ActivateCustomDrying();
                 ink.SetPredefinedConfiguration(Ink::InkPresenterPredefinedConfiguration::SimpleMultiplePointer);
-                started = input.StrokeStarted(winrt::auto_revoke, [box = box](const auto&, const auto& args) {
-                    publishLive(*box, args, WindowsInkPhase::kDown);
-                });
-                continued = input.StrokeContinued(winrt::auto_revoke, [box = box](const auto&, const auto& args) {
-                    publishLive(*box, args, WindowsInkPhase::kMove);
-                });
-                ended = input.StrokeEnded(winrt::auto_revoke, [box = box](const auto&, const auto& args) {
-                    publishLive(*box, args, WindowsInkPhase::kUp);
-                });
-                cancelled = input.StrokeCanceled(winrt::auto_revoke, [box = box](const auto&, const auto& args) {
-                    publishLive(*box, args, WindowsInkPhase::kCancel);
-                });
+                // Feed Axiom before the wet-ink filter, including contacts
+                // still pending the shared touch-gesture decision.
+                const auto callback = [box = box](WindowsInkPhase phase) {
+                    return [box, phase](const auto&, const PointerEventArgs& args) {
+                        publishLive(*box, args, phase);
+                    };
+                };
+                raw = InkCore::CoreInkIndependentInputSource::Create(ink);
+                rawPress = raw.PointerPressing(winrt::auto_revoke, callback(WindowsInkPhase::kDown));
+                rawMove = raw.PointerMoving(winrt::auto_revoke, callback(WindowsInkPhase::kMove));
+                rawUp = raw.PointerReleasing(winrt::auto_revoke, callback(WindowsInkPhase::kUp));
+                rawLost = raw.PointerLost(winrt::auto_revoke, callback(WindowsInkPhase::kCancel));
+                wet = InkCore::CoreWetStrokeUpdateSource::Create(ink);
+                const auto filter = [box = box](const auto&, const auto& args) { filterTouchPreview(*box, args); };
+                wetStart = wet.WetStrokeStarting(winrt::auto_revoke, filter);
+                wetMove = wet.WetStrokeContinuing(winrt::auto_revoke, filter);
+                wetStop = wet.WetStrokeStopping(winrt::auto_revoke, filter);
+                const auto forget = [box = box](const auto&, const auto& args) {
+                    std::lock_guard lock(box->mutex);
+                    box->touchPreviews.erase(args.PointerId());
+                };
+                wetDone = wet.WetStrokeCompleted(winrt::auto_revoke, forget);
+                wetCancel = wet.WetStrokeCanceled(winrt::auto_revoke, forget);
                 collected = ink.StrokesCollected(winrt::auto_revoke, [synchronizer, device = composition](
                                                     const auto&, const auto&) {
                     // Let Windows retire only the finished wet ink. Axiom already
@@ -304,9 +379,18 @@ public:
     ComPtr<IDCompositionVisual3> opacityVisual;
     winrt::com_ptr<IInkPresenterDesktop> desktop;
     Ink::InkPresenter ink{nullptr};
+    InkCore::CoreInkIndependentInputSource raw{nullptr};
+    InkCore::CoreWetStrokeUpdateSource wet{nullptr};
+    InkCore::CoreInkIndependentInputSource::PointerPressing_revoker rawPress;
+    InkCore::CoreInkIndependentInputSource::PointerMoving_revoker rawMove;
+    InkCore::CoreInkIndependentInputSource::PointerReleasing_revoker rawUp;
+    InkCore::CoreInkIndependentInputSource::PointerLost_revoker rawLost;
+    InkCore::CoreWetStrokeUpdateSource::WetStrokeStarting_revoker wetStart;
+    InkCore::CoreWetStrokeUpdateSource::WetStrokeContinuing_revoker wetMove;
+    InkCore::CoreWetStrokeUpdateSource::WetStrokeStopping_revoker wetStop;
+    InkCore::CoreWetStrokeUpdateSource::WetStrokeCompleted_revoker wetDone;
+    InkCore::CoreWetStrokeUpdateSource::WetStrokeCanceled_revoker wetCancel;
     Ink::InkStrokeInput::StrokeStarted_revoker started;
-    Ink::InkStrokeInput::StrokeContinued_revoker continued;
-    Ink::InkStrokeInput::StrokeEnded_revoker ended;
     Ink::InkStrokeInput::StrokeCanceled_revoker cancelled;
     Ink::InkPresenter::StrokesCollected_revoker collected;
 };
@@ -395,6 +479,13 @@ std::deque<WindowsInkUpdate> AnnotationInkPresenter::takeLive() {
     return updates;
 }
 
+void AnnotationInkPresenter::allowTouchPreview(std::uint32_t pointer, std::uint64_t generation) noexcept {
+    std::lock_guard lock(impl_->box->mutex);
+    const auto found = impl_->box->touchPreviews.find(pointer);
+    if (found != impl_->box->touchPreviews.end() && found->second.generation == generation)
+        found->second.admitted = true;
+}
+
 bool AnnotationInkPresenter::cancelLive() noexcept {
     if (!impl_->run([state = impl_.get()] {
         {
@@ -403,6 +494,8 @@ bool AnnotationInkPresenter::cancelLive() noexcept {
             state->box->contacts.clear();
         }
         state->ink.IsInputEnabled(false);
+        std::lock_guard lock(state->box->mutex);
+        state->box->touchPreviews.clear();
     })) return false;
     impl_->settings.enabled = false;
     return true;

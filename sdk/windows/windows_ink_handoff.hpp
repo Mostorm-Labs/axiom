@@ -38,7 +38,7 @@ private:
         std::uint64_t latestUs = 0;
     };
     input::PlatformPointerSample sample(const AnnotationInkPoint&, std::uint64_t pointer, input::PointerPhase,
-                                        float logicalPerPixel, bool pen) noexcept;
+                                        float logicalPerPixel, WindowsInkContactKind kind) noexcept;
     std::optional<Stroke> submit(runtime::RuntimeComposition&, const AnnotationInkStroke&);
     std::uint64_t source_, sequence_ = 0, timestamp_ = 0;
     std::vector<Stroke> pending_;
