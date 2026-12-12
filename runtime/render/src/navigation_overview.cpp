@@ -29,11 +29,11 @@ constexpr std::size_t mobileDetailPixelLimit = 2U * 1024 * 1024;
 constexpr std::size_t overviewPatchLimit = 512U * 1024;
 constexpr std::size_t overviewMemoryLimit = 48U * 1024 * 1024;
 
-// The Web overview is rasterized on the input thread. A larger memory tier
+// The compact overview is rasterized on the input thread. A larger memory tier
 // can afford a larger image but does not buy more time before the next move.
 // Estimate repeated raster work from projected ink bounds and erase passes.
 // Four full planes at the ordinary 512 Ki pixel resolution are the target.
-std::size_t webInkPixelLimit(const FramePlan& plan, std::size_t limit) {
+std::size_t inkPixelLimit(const FramePlan& plan, std::size_t limit) {
     const auto& view = plan.frame.worldViewport;
     const double area = double(view.right - view.left) * (view.bottom - view.top);
     if (!(area > 0)) return limit;
@@ -144,7 +144,7 @@ struct NavigationOverview::Job {
     std::vector<Mask> masks;
     double sx = 0, sy = 0, tx = 0, ty = 0;
     bool higherResolution = false;
-    bool webRaster = false;
+    bool adaptiveRaster = false;
     bool canResume = false;
 
     std::optional<std::uint64_t> reserve(std::size_t bytes) const {
@@ -283,7 +283,7 @@ struct NavigationOverview::Job {
 
     bool start(const FramePlan& plan, const RenderCacheOptions& options,
                const std::shared_ptr<resources::ResourceBudgetManager>& owner, bool reducedResolution,
-               bool useBaselineResolution, const Previous* previous, bool webPreview) {
+               bool useBaselineResolution, const Previous* previous, bool adaptiveInk) {
         const auto& frame=plan.frame;
         const auto& a=plan.referenceDrawList.worldToView;
         if (!owner || !options.enabled || plan.transparentBackground ||
@@ -318,10 +318,10 @@ struct NavigationOverview::Job {
             plan.referenceDrawList.entries.end(), [](const auto& e) {
                 return e.presentationEraseActive || !e.presentationEraseMasks.empty();
             });
-        webRaster = webPreview && keepRasters;
+        adaptiveRaster = adaptiveInk && keepRasters;
         // Charge one insertion slot up front. Never grow an admitted replay
         // or resume a clipped replay of a previously published image.
-        canResume = webRaster && !previous && plan.referenceDrawList.entries.size() < kNavigationOverviewEntryLimit;
+        canResume = adaptiveRaster && !previous && plan.referenceDrawList.entries.size() < kNavigationOverviewEntryLimit;
         const auto slots = plan.referenceDrawList.entries.size() + (canResume ? 1U : 0U);
         const auto replayBytes = keepRasters ? sizeof(Replay) + slots*sizeof(Replay::Entry) : 0;
         const auto metadata=sizeof(Job)+replayBytes+overviewBodyLimit*sizeof(Body)+overviewMaskLimit*sizeof(Mask)+
@@ -334,7 +334,7 @@ struct NavigationOverview::Job {
             bytes=std::min(bytes,remaining/2);
         }
         if (bytes<=metadata+256) return false;
-        const auto desiredPixels = webRaster ? webInkPixelLimit(plan, mobilePixels) : mobilePixels;
+        const auto desiredPixels = adaptiveRaster ? inkPixelLimit(plan, mobilePixels) : mobilePixels;
         const auto pixelLimit=std::min(reducedResolution ? desiredPixels : overviewPixelLimit,
                                        (bytes-metadata-256)/8);
         if (!pixelLimit) return false;
@@ -521,7 +521,7 @@ struct NavigationOverview::Job {
 
     // This scratch surface is private CPU N32 premul until the stroke is
     // sealed. Repeatedly drawing sparse A8 images through the general Skia
-    // pipeline is expensive in WASM. Skip transparent pixels and preserve
+    // pipeline is expensive on the input thread. Skip transparent pixels and preserve
     // the rounding of each individual DstOut, including overlapping cuts.
     bool applyRasterMask(const Replay::Patch& patch) {
         const int left = std::max(patch.rect.left, objectRect.left);
@@ -557,7 +557,7 @@ struct NavigationOverview::Job {
     }
 
     void applyMask(const Replay::Patch& patch) {
-        if (webRaster && applyRasterMask(patch)) return;
+        if (adaptiveRaster && applyRasterMask(patch)) return;
         SkPaint erase;erase.setColor(SK_ColorWHITE);erase.setBlendMode(SkBlendMode::kDstOut);
         object.surface->getCanvas()->drawImage(patch.image,
             static_cast<SkScalar>(patch.rect.left - objectRect.left),
@@ -668,7 +668,7 @@ bool NavigationOverview::resumeInkInsert(NavigationOverview& source, const Frame
 NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,const RenderCacheOptions& options,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,ImageResourceResolver* images,
         SkiaTextResources* text,SkiaRenderCache* cache,bool reducedResolution,const Previous* previous,
-        bool webPreview) {
+        bool adaptiveInk) {
     if (image_) return Status::kReady;
     const auto unavailable = [&] {
         const bool retry = job_ && job_->higherResolution;
@@ -681,15 +681,15 @@ NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,con
     try {
         if (!job_) {
             job_=std::make_unique<Job>();
-            if (!job_->start(plan,options,budget,reducedResolution,useBaselineResolution_,previous,webPreview)) return unavailable();
+            if (!job_->start(plan,options,budget,reducedResolution,useBaselineResolution_,previous,adaptiveInk)) return unavailable();
         }
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::microseconds(
-            std::min<std::uint64_t>(6000, options.navigationMicroseconds));
+            std::min<std::uint64_t>(kNavigationOverviewBudget.count(), options.navigationMicroseconds));
         const auto size=plan.referenceDrawList.entries.size();
-        // Allow up to four cached Web mask applications per ordinary step.
+        // Allow up to four cached ink mask applications per ordinary step.
         // Keep the hard deadline after every chunk, even on cache hits.
         for (unsigned units=0; units<64*4 && job_->entry<size;) {
-            const bool continuingMask = job_->webRaster && job_->object.surface;
+            const bool continuingMask = job_->adaptiveRaster && job_->object.surface;
             const auto masks = job_->masks.size();
             if (!job_->step(plan,images,text,cache)) return unavailable();
             units += continuingMask && job_->object.surface && masks == job_->masks.size() ? 1 : 4;

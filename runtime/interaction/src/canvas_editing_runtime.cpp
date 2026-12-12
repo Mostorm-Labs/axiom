@@ -25,6 +25,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/direct_reference_source.hpp"
 #include "canvas/render/frame_plan.hpp"
 #include "canvas/render/image_resource.hpp"
+#include "canvas/render/navigation_sources.hpp"
 
 #include <cmath>
 #include <memory>
@@ -5016,7 +5017,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
 
   presented=false;
   const bool drawing = prepareRestoredView && previewActive();
-  const auto strokeDeadline = now + std::chrono::milliseconds(6);
+  const auto strokeDeadline = now + render::kNavigationOverviewBudget;
   if (drawing && (!restoredOverviewOpportunities_ || brushSessions_.size() != 1 ||
                   !eraserTraces_.empty() || frozenErasePreview ||
                   std::chrono::steady_clock::now() >= strokeDeadline)) return false;
@@ -5040,9 +5041,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     // pendingViewportGesture also covers the single pen that produced the
     // preview. Only that drawing case can prepare the committed backdrop.
     // A viewport claim always takes priority and no tiles run during ink.
-    if (drawing && backend != render::RenderTargetBackend::kWebGL2) return false;
-    if ((!metal && !restoredNavigationOpportunities_ && !restoredOverviewOpportunities_) || !platformPresentationDeferred_ || !surface_.available ||
-        (backend != render::RenderTargetBackend::kWebGL2 && !metal) ||
+    if (!render::supportsCompactOverview(backend) || !platformPresentationDeferred_ || !surface_.available ||
+        (!metal && !restoredNavigationOpportunities_ && !restoredOverviewOpportunities_) ||
         !exact || exact->surfaceGeneration.value() != surface_.generation ||
         exact->metricsGeneration.value() != surface_.metricsGeneration ||
         exact->sceneReadToken.value() != sceneRevision() ||

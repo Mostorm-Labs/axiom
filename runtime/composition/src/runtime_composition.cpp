@@ -5,6 +5,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/multi_selection_port.hpp"
 #include "canvas/render/image_resource.hpp"
+#include "canvas/render/navigation_sources.hpp"
 #include "canvas/text/text_layout.hpp"
 
 #include <cstddef>
@@ -327,7 +328,18 @@ bool RuntimeCompositionCore::submit(const input::PlatformPointerBatch& batch,
     ++ownerPumpCount_;
     (void)controlFacade_->process(ownerPumpCount_);
   }
-  return runtime_->acceptPlatformBatch(batch, batch.samples.back().timestampNs, platformPresentedInk);
+  // A Metal stroke normally commits inside Up, before the frame pump.
+  // Timestamp the transition once so a later finger Up cannot renew it.
+  const bool maySeal = batch.samples.back().phase == input::PointerPhase::kUp &&
+      !platformPresentedInk && runtime_->platformPresentationDeferred() &&
+      runtime_->pendingCanonicalHandoffCount() == 0;
+  const bool accepted = runtime_->acceptPlatformBatch(batch, batch.samples.back().timestampNs, platformPresentedInk);
+  if (accepted && maySeal && runtime_->pendingCanonicalHandoffCount() == 1 && runtime_->previewActive()) {
+    const auto* target = runtime_->activeSurfaceProvider();
+    if (target && target->describe().backend == render::RenderTargetBackend::kMetal)
+      brushClaimWindow_ = BrushClaimWindow{runtime_->semanticGeneration(), std::chrono::steady_clock::now()};
+  }
+  return accepted;
 }
 bool RuntimeCompositionCore::hoverSelectionAtViewPoint(float x, float y) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return false;
@@ -595,7 +607,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   // submits the selection frame normally.
   const bool awaitingViewportClaim = runtime_->selectionOverlay() != nullptr &&
       runtime_->pendingViewportGesture();
-  // A WebGL fence poll can run between pen-up, the two contacts and their
+  // A frame or fence poll can run between pen-up, the two contacts and their
   // first move. Count elapsed time from the seal instead of consuming the
   // claim on a poll. The preview stays visible until a real receipt arrives.
   const auto previousBrush = brushClaimWindow_;
@@ -604,17 +616,21 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   if (shouldCanonical && !forceCanonical && !out.navigationPending && !editingTransient &&
       runtime_->pendingCanonicalHandoffCount() == 1 && runtime_->previewActive()) {
     const auto* target = runtime_->activeSurfaceProvider();
-    if (target && target->describe().backend == render::RenderTargetBackend::kWebGL2) {
+    const auto backend = target ? target->describe().backend : render::RenderTargetBackend::kRaster;
+    if (render::supportsCompactOverview(backend)) {
       if (!hadBrushHandoff) {
         brushClaimWindow_ = BrushClaimWindow{runtime_->semanticGeneration(), std::chrono::steady_clock::now()};
         holdForBrush = true;
       } else if (previousBrush && previousBrush->generation == runtime_->semanticGeneration()) {
-        // One display interval for input, up to three if fingers claimed
-        // the viewport. Stationary contacts cannot extend the deadline.
+        // Web input may still be queued behind a fence poll. On Metal a
+        // standalone pen-up must remain eligible for immediate presentation.
+        // Stationary contacts cannot extend the deadline.
         const auto elapsed = std::chrono::steady_clock::now() - previousBrush->sealed;
         if (elapsed < std::chrono::milliseconds(50)) {
           brushClaimWindow_ = previousBrush;
-          holdForBrush = runtime_->viewportGestureClaimed() || elapsed < std::chrono::milliseconds(16);
+          holdForBrush = runtime_->viewportGestureClaimed() ||
+              (elapsed < std::chrono::milliseconds(16) &&
+               (backend == render::RenderTargetBackend::kWebGL2 || runtime_->pendingViewportGesture()));
         }
       }
     }

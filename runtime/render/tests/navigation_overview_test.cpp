@@ -200,8 +200,8 @@ void testInterruptedInkInsert(const FramePlan& plan, const RenderCacheOptions& o
         list.entries[1] = stroke(2, .25, 13, true);
         list.entries[2] = stroke(3, 32.75, 13, true);
         const FramePlan before{plan.frame, list};
-        const auto step = [&](Overview& painter, const FramePlan& frame, bool web) {
-            return painter.advance(frame, options, budget, nullptr, nullptr, nullptr, true, nullptr, web);
+        const auto step = [&](Overview& painter, const FramePlan& frame, bool adaptive) {
+            return painter.advance(frame, options, budget, nullptr, nullptr, nullptr, true, nullptr, adaptive);
         };
         const auto interrupt = [&](Overview& painter) {
             // One complete cut stroke and the first 256 segments of the next.
@@ -210,9 +210,9 @@ void testInterruptedInkInsert(const FramePlan& plan, const RenderCacheOptions& o
                 unpublished(painter, *budget);
             }
         };
-        const auto finish = [&](Overview& painter, const FramePlan& frame, bool web) {
+        const auto finish = [&](Overview& painter, const FramePlan& frame, bool adaptive) {
             unsigned turns = 0;
-            while (step(painter, frame, web) == Overview::Status::kPending) {
+            while (step(painter, frame, adaptive) == Overview::Status::kPending) {
                 check(++turns < 32, "interrupted insert stalled");
                 unpublished(painter, *budget);
             }
@@ -236,7 +236,7 @@ void testInterruptedInkInsert(const FramePlan& plan, const RenderCacheOptions& o
             check(image && expected && image->peekPixels(&a) && expected->peekPixels(&b), "insert readback failed");
             for (int y = 0; y < height; ++y)
                 for (int x = 0; x < width; ++x)
-                    check(*a.addr32(x, y) == *b.addr32(x, y), "resumed Web insert differs from full Skia redraw");
+                    check(*a.addr32(x, y) == *b.addr32(x, y), "resumed ink insert differs from full Skia redraw");
             check(bool(resumed.takeInkLayers()) == split, "insert changed layer separation");
         }
         Overview stale, replacement;
@@ -325,7 +325,7 @@ void testFallback(const FramePlan& plan, const RenderCacheOptions& options) {
     check(pending > 0 && budget->used() == 0, "failed job retained its partially drawn prefix");
 }
 
-void testDenseWebOverview(const FramePlan& plan) {
+void testDenseInkOverview(const FramePlan& plan) {
     // Same world, higher screen density. A small board still gets the detail
     // tier. Stacking many copies over it must bound the CPU raster workload.
     const auto& base = plan.frame;
@@ -353,16 +353,16 @@ void testDenseWebOverview(const FramePlan& plan) {
             continue;
         }
         auto image = overview.takeImage();
-        check(status==Overview::Status::kReady && image, "Web overview did not complete");
+        check(status==Overview::Status::kReady && image, "compact overview did not complete");
         const int area = image->width() * image->height();
-        check(copies ? area <= 128 * 1024 : area == 512 * 1024, "Web overview ignored ink overdraw");
+        check(copies ? area <= 128 * 1024 : area == 512 * 1024, "compact overview ignored ink overdraw");
         SkBitmap bitmap;
         bitmap.allocPixels(SkImageInfo::MakeN32Premul(image->width(), image->height()));
-        check(image->readPixels(nullptr, bitmap.pixmap(), 0, 0), "Web overview readback");
+        check(image->readPixels(nullptr, bitmap.pixmap(), 0, 0), "compact overview readback");
         const auto at = [&](int x) { return bitmap.getColor(x * image->width()/width, image->height()/2); };
-        check(at(38) == SK_ColorBLUE && at(116) == SK_ColorRED, "Web overview changed ink or its erasure");
+        check(at(38) == SK_ColorBLUE && at(116) == SK_ColorRED, "compact overview changed ink or its erasure");
     }
-    check(budget->used() == 0, "Web overview leaked reservations");
+    check(budget->used() == 0, "compact overview leaked reservations");
 }
 
 void testRetinaOverviewWithPendingErase(const FramePlan& plan, bool largerCache, bool sharedPressure = false) {
@@ -460,7 +460,7 @@ int main() {
         testLongSweepAndDistinctBodies(plan, options);
         testMaterialInk(plan, options);
         testFallback(plan, options);
-        testDenseWebOverview(plan);
+        testDenseInkOverview(plan);
         testRetinaOverviewWithPendingErase(plan, false);
         testRetinaOverviewWithPendingErase(plan, true);
         testRetinaOverviewWithPendingErase(plan, true, true);

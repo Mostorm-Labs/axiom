@@ -1,11 +1,20 @@
 #pragma once
 #include "canvas/render/reference_draw_list.hpp"
+#include "canvas/render/render_target.hpp"
+#include <chrono>
 #include <functional>
 #include <type_traits>
 
 namespace canvas::render {
 // Runtime admits whole-scene queries only up to the painter's entry limit.
 inline constexpr std::size_t kNavigationOverviewEntryLimit = 256;
+
+// Share the same time allowance and backend selection from pen moves through
+// the first viewport gesture. A live erase has its own presentation policy.
+inline constexpr std::chrono::microseconds kNavigationOverviewBudget{6000};
+inline constexpr bool supportsCompactOverview(RenderTargetBackend backend) noexcept {
+    return backend == RenderTargetBackend::kWebGL2 || backend == RenderTargetBackend::kMetal;
+}
 
 // Internal render query. The Runtime owns Scene traversal/order; Render may
 // request an expanded world region, never inspect or mutate the document.

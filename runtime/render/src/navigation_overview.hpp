@@ -31,13 +31,13 @@ public:
     };
     NavigationOverview();
     ~NavigationOverview();
-    // Take over an unpublished Web raster only after validating both plans.
+    // Take over an unpublished ink raster only after validating both plans.
     bool resumeInkInsert(NavigationOverview&, const FramePlan&, const FramePlan&);
     Status advance(const FramePlan&, const RenderCacheOptions&,
                    const std::shared_ptr<resources::ResourceBudgetManager>&,
                    ImageResourceResolver*, SkiaTextResources*, SkiaRenderCache*,
                    bool reducedResolution = false, const Previous* previous = nullptr,
-                   bool webPreview = false);
+                   bool adaptiveInk = false);
     sk_sp<SkImage> takeImage();
     resources::ResourceLease takeLease();
     InkLayers takeInkLayers() { return std::move(layers_); }

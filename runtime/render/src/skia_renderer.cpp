@@ -439,7 +439,7 @@ struct SkiaRenderer::OverviewPreparation final {
     // projection, content and order before a single patch can be used.
     bool possibleInkInsert(const SkiaSurfaceProvider& target, const FrameState& f,
                            const foundation::DocumentBackground& backdrop, std::uint64_t epoch) const {
-        return plan && !erase.owner && target.describe().backend == RenderTargetBackend::kWebGL2 &&
+        return plan && !erase.owner && supportsCompactOverview(target.describe().backend) &&
             f.sceneGeneration.value() > frame.sceneGeneration.value() &&
             f.sceneGeneration.value() - frame.sceneGeneration.value() == 1 && sameTarget(target, f, backdrop, epoch);
     }
@@ -498,7 +498,7 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
         const std::function<std::optional<FramePlan>(const FrameState&)>& build,
         const TransientDisplayIdentity& erase, std::optional<std::chrono::steady_clock::time_point> strokeDeadline) {
     const auto backend = provider.describe().backend;
-    const bool compact = backend == RenderTargetBackend::kMetal || backend == RenderTargetBackend::kWebGL2;
+    const bool compact = supportsCompactOverview(backend);
     auto& retained = erase.owner ? pendingOverview_ : navigationFallback_;
     const auto covers = [&](const foundation::WorldRect& world) {
         return world.left < documentBounds.left && world.top < documentBounds.top &&
@@ -593,7 +593,10 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
         pollGpuRetirements();
         auto& stage = preparation.painter;
         auto idleOptions = renderCacheOptions_;
-        idleOptions.navigationMicroseconds = backend == RenderTargetBackend::kMetal ? 3000 : 6000;
+        // Frozen Metal erase previews compete with live mask feedback. Keep
+        // their shorter slice and full-detail raster policy.
+        idleOptions.navigationMicroseconds = backend == RenderTargetBackend::kMetal && erase.owner
+            ? 3000 : kNavigationOverviewBudget.count();
         std::optional<internal::NavigationOverview::Previous> previous;
         if (!erase.owner && retained && retained->overviewPlan && !retained->overviewCut &&
             !retained->presentation.owner && retained->sameTarget(&provider, f) &&
@@ -609,7 +612,7 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
         }
         const auto result = stage.advance(*preparation.plan, idleOptions, resourceBudget_, images_, &textResources_,
                                           renderCache_.get(), compact, previous ? &*previous : nullptr,
-                                          backend == RenderTargetBackend::kWebGL2 && !erase.owner);
+                                          compact && !erase.owner);
         if (result == internal::NavigationOverview::Status::kPending)
             return BackendSubmissionResult::retry("restored overview progressing");
         if (result != internal::NavigationOverview::Status::kReady) {
