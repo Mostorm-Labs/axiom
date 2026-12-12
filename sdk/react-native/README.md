@@ -194,12 +194,14 @@ For an optional pthread SDK build, use the static site command with
 ## Running the Android Demo on S65
 
 Use the shared Demo entry and the application's existing Android package ID.
-The [Android Demo host setup](../../verification/sdk_rn_xbh_demo/README.md)
-adds the optional firmware module from `demo/android/java`. On the qualified
-S65 firmware, select the round brush and open 参数 → 朗国跟笔预览. The
-setting starts off each time the Demo opens. A translucent blue line mirrors
-the live stroke in a texture inside the canvas and clears on lift or cancel.
-The shared Runtime owns the amber EGL preview and the committed stroke.
+The Android SDK adapter provides the optional firmware path. Open **参数 →
+笔迹加速** in the shared Demo. The initial mode is off. After enabling, the
+preview follows the selected brush's color and opacity, and waits for
+the Axiom frame after lift. The panel also offers custom paint, show and hide
+timing, and experimental preview for all persistent writing brushes.
+See the [Android package](../react-native-android/README.md) for the public
+options and [device checks](../../verification/sdk_rn_xbh_demo/README.md)
+for the setup and acceptance procedure.
 
 ## Running the iPad Demo
 

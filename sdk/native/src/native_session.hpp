@@ -1,6 +1,7 @@
 #pragma once
 #include "session.hpp"
 #include <canvas/interaction/viewport_interaction_controller.hpp>
+#include <array>
 #include <functional>
 #include <map>
 #include <thread>
@@ -14,10 +15,18 @@ public:
  virtual bool detach()=0;
  virtual std::optional<std::uint32_t> windowsRenderLimit() const noexcept { return std::nullopt; }
  virtual bool setWindowsRenderLimit(std::uint32_t) { return false; }
+ virtual std::uint64_t presentedInkGeneration() const noexcept { return 0; }
  // Native collectors may have input in flight outside the Runtime owner thread.
  virtual bool pausePlatformInput() { return true; }
  virtual void resumePlatformInput() noexcept {}
  virtual void cancelPlatformInput() {}
+};
+struct AndroidInkFeedback {
+ bool readStyle=false,admitted=false;
+ std::uint32_t kind=0;
+ float width=0;
+ std::array<float,4> color{};
+ std::uint64_t committed=0;
 };
 class NativeSessions final {
 public:
@@ -28,8 +37,9 @@ public:
  std::uint64_t attach(const std::string&,const NativeView&);
  bool detach(const std::string&,std::uint64_t);
  bool resize(const std::string&,std::uint64_t,float,float,float);
- bool frame(const std::string&,std::uint64_t);
- bool input(const std::string&,std::uint64_t,const input::PlatformPointerBatch&);
+ bool frame(const std::string&,std::uint64_t,std::uint64_t* presented=nullptr);
+ bool input(const std::string&,std::uint64_t,const input::PlatformPointerBatch&,
+            AndroidInkFeedback* feedback=nullptr);
  bool hover(const std::string&,std::uint64_t,float x,float y);
  bool navigate(const std::string&,std::uint64_t,const interaction::ViewportNavigationSample&);
  std::string call(const std::string&,std::string_view,std::span<const std::uint8_t>);

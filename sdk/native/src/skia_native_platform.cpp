@@ -86,6 +86,9 @@ public:
   return detach()&&attach(view);
  }
  bool lose()override{return detach();}
+ std::uint64_t presentedInkGeneration() const noexcept override {
+  return confirmed_ ? confirmed_->frame.sceneGeneration : 0;
+ }
  Json frame(bool force)override{
   if(!owner_||!canonical_||!preview_)return {{"ok",false},{"code","NOT_ATTACHED"}};
   serviceCanonicalPresentation();

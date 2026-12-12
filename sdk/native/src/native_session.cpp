@@ -22,6 +22,26 @@ private:
  NativeSessionPlatform& platform_;
  bool paused_ = false;
 };
+
+void observeInk(runtime::RuntimeComposition& owner, const input::PointerKey& key,
+                AndroidInkFeedback& feedback) {
+ const auto& core = runtime::RuntimePlatformAccess::core(owner);
+ feedback.admitted = core.platformPointerIsInk(key);
+ if (!feedback.admitted || !feedback.readStyle) return;
+ const auto& facade = owner.controlFacade();
+ const auto targets = facade.mountedCanvasTargets();
+ if (targets.size() != 1) return;
+ const auto state = facade.readCanvasControlSnapshot(targets.front());
+ if (state.tool != runtime::CanvasToolKind::kInk || state.creationMode || state.creationActive ||
+     state.preset.profileId == "laser-transient" ||
+     (state.brushConfig && state.brushConfig->family == foundation::InkFamily::kLaser) ||
+     facade.readImageCrop().active || facade.readTextEditor().phase != runtime::TextPhase::kClosed) return;
+ const bool round = state.preset.profileId == "round-regular" ||
+                    state.preset.profileId == "round-handdrawn";
+ feedback.kind = round ? 1U : 2U;
+ feedback.width = state.size * state.cameraScale;
+ feedback.color = {state.color.r, state.color.g, state.color.b, state.color.a * state.opacity};
+}
 }
 class NativeSessions::Entry final {
 public:
@@ -84,11 +104,13 @@ bool NativeSessions::resize(const std::string& token,std::uint64_t generation,fl
  e->platform().cancelPlatformInput();
  return Json::parse(e->session->call(Json{{"command","resize"},{"width",w},{"height",h},{"dpr",dpr}}.dump())).value("ok",false);
 }
-bool NativeSessions::frame(const std::string& token,std::uint64_t generation){
+bool NativeSessions::frame(const std::string& token,std::uint64_t generation,std::uint64_t* presented){
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation)return false;
  e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
- return Json::parse(e->session->call(R"({"command":"frame"})")).value("ok",false);
+ const bool ok=Json::parse(e->session->call(R"({"command":"frame"})")).value("ok",false);
+ if(ok&&presented)*presented=e->platform().presentedInkGeneration();
+ return ok;
 }
 bool NativeSessions::hover(const std::string& token, std::uint64_t generation, float x, float y) {
  if (std::this_thread::get_id() != thread_ || !std::isfinite(x) || !std::isfinite(y)) return false;
@@ -109,7 +131,8 @@ bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,
  if(e->contacts.empty()&&!pause.begin())return false;
  return runtime::RuntimePlatformAccess::core(*e->session->composition()).applyViewportNavigation(sample);
 }
-bool NativeSessions::input(const std::string& token,std::uint64_t generation,const input::PlatformPointerBatch& batch){
+bool NativeSessions::input(const std::string& token,std::uint64_t generation,
+                           const input::PlatformPointerBatch& batch,AndroidInkFeedback* feedback){
  if(std::this_thread::get_id()!=thread_||batch.samples.empty()||batch.samples.size()>4096)return false;
  auto* e=find(token);if(!e||!e->attached||e->busy||e->generation!=generation)return false;
  const auto& identity=batch.samples.front();
@@ -126,14 +149,26 @@ bool NativeSessions::input(const std::string& token,std::uint64_t generation,con
   if(!key)return false;
   e->contacts.emplace(id,*key);
   pause.keepPaused();
+  if(feedback)observeInk(*e->session->composition(),*key,*feedback);
   return true;
  }
  const auto i=e->contacts.find(id);if(i==e->contacts.end())return false;
  auto& owner = *e->session->composition();
- const bool accepted = owner.submitContact(i->second,copy);
+ auto& core = runtime::RuntimePlatformAccess::core(owner);
  const auto phase = copy.samples.back().phase;
+ const bool observeCommit = feedback && phase==input::PointerPhase::kUp && core.platformPointerIsInk(i->second);
+ const auto before = observeCommit ? core.readback().semanticGeneration : 0;
+ const bool accepted = owner.submitContact(i->second,copy);
+ if (feedback && accepted) {
+  if (observeCommit) {
+   const auto after = core.readback().semanticGeneration;
+   if (after > before) feedback->committed = after;
+  } else if (phase == input::PointerPhase::kMove) {
+   observeInk(owner, i->second, *feedback);
+  }
+ }
  if ((phase==input::PointerPhase::kUp||phase==input::PointerPhase::kCancel) &&
-     (accepted || runtime::RuntimePlatformAccess::core(owner).platformKey(first.source, first.pointer) != i->second)) {
+     (accepted || core.platformKey(first.source, first.pointer) != i->second)) {
   e->contacts.erase(i);
   if (e->contacts.empty()) e->platform().resumePlatformInput();
  }

@@ -2,7 +2,9 @@ import type {HostComponent} from 'react-native';
 import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeComponent';
 
 export {createNativeController} from './controller';
-export type {NativeController} from './controller';
+export type {
+  AndroidInkPreview, AndroidInkPreviewSettings, AndroidInkPreviewState, NativeController, NativeControllerOptions,
+} from './controller';
 export type AxiomCanvasViewProps = Omit<NativeProps, 'windowsChromeRegions' | 'onWindowsDisplayScaleChange'>;
 export const AxiomCanvasView = NativeCanvasView as HostComponent<AxiomCanvasViewProps>;
 export * from '../../api/axiom.mjs';

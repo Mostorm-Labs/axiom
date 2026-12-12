@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  NativeModules, Platform, Settings, TurboModuleRegistry, UIManager, requireNativeComponent,
+  Platform, Settings, TurboModuleRegistry, UIManager, requireNativeComponent,
   type ColorValue, type TurboModule, type ViewProps,
 } from 'react-native';
 import {AxiomError} from './index';
@@ -15,6 +15,7 @@ export type {NativeController as DemoController} from './controller';
 export const isWebDemo = false;
 export const demoSettings = Settings;
 export const demoControllerKey = (controller: NativeController) => controller.sessionToken;
+export const demoAndroidInkPreview = (controller: NativeController) => controller.androidInkPreview;
 export type WindowsCanvasResolution = Readonly<{
   attachment: string;
   limit: number;
@@ -98,15 +99,3 @@ export const defaultFiles: DemoFileHost = {
     gunzip: async (bytes, size) => decodeImageBytes(await nativeFiles.transformDiagnosticSnapshot!(encodeImageBytes(bytes), size)),
   } : undefined,
 };
-
-interface S65PreviewHost {
-  available: boolean;
-  configure(canvasTag: number, enabled: boolean, width: number, argb: number): void;
-}
-
-const s65PreviewHost = Platform.OS === 'android'
-  ? NativeModules.AxiomXbhInkPreview as S65PreviewHost | undefined
-  : undefined;
-export const s65Preview = s65PreviewHost?.available && typeof s65PreviewHost.configure === 'function'
-  ? s65PreviewHost
-  : undefined;

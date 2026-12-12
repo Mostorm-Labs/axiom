@@ -9,11 +9,15 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import com.facebook.react.bridge.JavaOnlyArray;
+import com.facebook.react.bridge.PromiseImpl;
 import com.facebook.react.uimanager.ThemedReactContext;
 import dev.mostorm.axiom.AxiomCanvasView;
 import dev.mostorm.axiom.AxiomNativeModule;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /** External-consumer regression through the real View/JNI/Runtime/GLES path.
@@ -24,9 +28,17 @@ public final class CanvasInputInstrumentation extends Instrumentation {
   private AxiomNativeModule module;
   private Method call;
   private String token;
+  private boolean verifyInkPreview;
 
-  @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+  @Override public void onCreate(Bundle arguments) {
+    super.onCreate(arguments);
+    verifyInkPreview = "true".equals(arguments.getString("androidInkPreview"));
+    start();
+  }
   private static View find(View view) {
+    // The Demo attaches its staging board while it is still hidden. Test the
+    // visible board after its startup defaults have finished applying.
+    if (!view.isShown() || view.getAlpha() == 0f) return null;
     if(view instanceof AxiomCanvasView)return view;
     if(view instanceof ViewGroup) {
       ViewGroup group=(ViewGroup)view;
@@ -41,13 +53,155 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     runOnMainSync(()->{
       try {
         result[0]=new JSONObject((String)call.invoke(module,token,json,new byte[0]));
-        if(!result[0].getBoolean("ok"))throw new AssertionError(result[0].toString());
+        if(!result[0].getBoolean("ok"))throw new AssertionError(json + " -> " + result[0]);
       }catch(Throwable ex){failure[0]=ex;}
     });
     if(failure[0]!=null)throw new AssertionError(failure[0]);
     return result[0];
   }
   private JSONObject state() throws Exception { return request("{\"command\":\"state\"}").getJSONObject("value"); }
+
+  private JSONObject previewRequest(String action, String settings) throws Exception {
+    CompletableFuture<String> result = new CompletableFuture<>();
+    module.request(token, "{\"command\":\"androidInkPreview\",\"action\":\"" + action
+        + "\",\"settings\":" + settings + "}", new JavaOnlyArray(),
+        new PromiseImpl(values -> result.complete((String) values[0]),
+                        error -> result.completeExceptionally(new AssertionError(error[0]))));
+    return new JSONObject(result.get(5, TimeUnit.SECONDS));
+  }
+
+  private void checkPreviewFallback() throws Exception {
+    JSONObject before = state();
+    JSONObject reply = previewRequest("configure",
+        "{\"enabled\":true,\"brushMode\":\"allInk\",\"color\":\"#123456\",\"opacity\":0.48,\"showDelayMs\":32,\"hideDelayMs\":80}");
+    JSONObject value = reply.getJSONObject("value");
+    JSONObject settings = value.getJSONObject("settings");
+    if (!"unsupported".equals(value.getString("status")) || !settings.getBoolean("enabled")
+        || !"allInk".equals(settings.getString("brushMode")) || !"#123456".equals(settings.getString("color"))
+        || settings.getDouble("opacity") != 0.48 || settings.getInt("showDelayMs") != 32
+        || settings.getInt("hideDelayMs") != 80 || !"presented".equals(settings.getString("hideAfter"))) {
+      throw new AssertionError("Ordinary Android must accept preview settings and keep EGL: " + reply);
+    }
+    JSONObject rejected = previewRequest("configure", "{\"enabled\":false,\"hideDelayMs\":251}");
+    if (!"INVALID_ARGUMENT".equals(rejected.getString("code"))
+        || !previewRequest("read", "null").getJSONObject("value").getJSONObject("settings").getBoolean("enabled")
+        || !before.getString("generation").equals(state().getString("generation"))) {
+      throw new AssertionError("Invalid preview settings must leave the session and document intact");
+    }
+    JSONObject round = previewRequest("configure", "{\"brushMode\":\"round\"}")
+        .getJSONObject("value").getJSONObject("settings");
+    if (!"round".equals(round.getString("brushMode")) || !round.getBoolean("enabled")
+        || !"#123456".equals(round.getString("color")) || round.getDouble("opacity") != 0.48) {
+      throw new AssertionError("Switching brush modes must preserve the other settings");
+    }
+    Class<?> overlay = AxiomCanvasView.class.getClassLoader().loadClass("dev.mostorm.axiom.xbh.XbhPreviewLayer");
+    Method allowed = overlay.getDeclaredMethod("allowsBrush", long.class, boolean.class);
+    allowed.setAccessible(true);
+    if (!(Boolean) allowed.invoke(null, 1L, false) || (Boolean) allowed.invoke(null, 2L, false)
+        || !(Boolean) allowed.invoke(null, 1L, true) || !(Boolean) allowed.invoke(null, 2L, true)
+        || (Boolean) allowed.invoke(null, 0L, true) || (Boolean) allowed.invoke(null, 3L, true)) {
+      throw new AssertionError("Experimental mode must widen eligibility only to persistent brushes");
+    }
+  }
+
+  private void checkInkFeedback() throws Exception {
+    request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":6}");
+    request("{\"command\":\"control\",\"kind\":\"ink\",\"size\":24,\"color\":[0.125,0.25,0.5,0.5],\"opacity\":0.5}");
+    int before = state().getInt("objects");
+    Field field = AxiomCanvasView.class.getDeclaredField("generation");
+    field.setAccessible(true);
+    Method input = AxiomCanvasView.class.getDeclaredMethod("inkInput", String.class, long.class, long.class,
+        long[].class, float[].class, int.class, int.class, boolean.class, boolean.class, long[].class, float[].class);
+    input.setAccessible(true);
+    Method frame = AxiomCanvasView.class.getDeclaredMethod("inkFrame", String.class, long.class);
+    frame.setAccessible(true);
+    long[] commits = new long[2];
+    Throwable[] failure = {null};
+    runOnMainSync(() -> {
+      try {
+        long generation = field.getLong(canvas);
+        long time = SystemClock.uptimeMillis() * 1_000_000L;
+        long[] feedback = new long[3];
+        float[] style = new float[5];
+        if ((Boolean) input.invoke(canvas, token, generation + 1, 7L, new long[]{time},
+            new float[]{70, 180, 1}, 0, 2, true, true, feedback, style)) {
+          throw new AssertionError("A stale attachment accepted pen input");
+        }
+        for (int i = 0; i < commits.length; i++) {
+          for (int phase = 0; phase < 3; phase++) {
+            if (!(Boolean) input.invoke(canvas, token, generation, 7L, new long[]{++time},
+                new float[]{70 + phase * 35, 180 + 40 * i, 1}, phase, 2, true, phase == 0, feedback, style)) {
+              throw new AssertionError("Android ink feedback rejected stroke " + i + " phase " + phase);
+            }
+            if (phase == 0 && (feedback[0] != 1 || feedback[1] != 1 || style[0] != 24
+                || style[1] != 0.125f || style[2] != 0.25f || style[3] != 0.5f || style[4] != 0.25f)) {
+              throw new AssertionError("Round-pen feedback must carry the captured brush paint");
+            }
+          }
+          commits[i] = feedback[2];
+        }
+        if (commits[0] == 0 || commits[1] <= commits[0]) {
+          throw new AssertionError("Both strokes must commit without waiting for a render frame");
+        }
+        if ((Long) frame.invoke(canvas, token, generation + 1) != 0L) {
+          throw new AssertionError("A stale attachment reported a frame");
+        }
+      } catch (Throwable error) {
+        failure[0] = error;
+      }
+    });
+    if (failure[0] != null) throw new AssertionError(failure[0]);
+    boolean presented = false;
+    for (int retry = 0; retry < 100 && !presented; retry++) {
+      long[] observed = {0};
+      runOnMainSync(() -> {
+        try { observed[0] = (Long) frame.invoke(canvas, token, field.getLong(canvas)); }
+        catch (Throwable error) { failure[0] = error; }
+      });
+      if (failure[0] != null) throw new AssertionError(failure[0]);
+      presented = observed[0] >= commits[1];
+      if (!presented) SystemClock.sleep(30);
+    }
+    JSONObject after = state();
+    if (!presented || after.getInt("objects") != before + 2 || after.getInt("activeContacts") != 0) {
+      throw new AssertionError("Two pen strokes must reach the EGL canonical frame: " + after);
+    }
+    checkPreviewBrush(input, field, "fountain-pen-v1", 8, 2);
+    checkPreviewBrush(input, field, "marker-compact-v1", 4, 2);
+    checkPreviewBrush(input, field, "laser-transient", 2, 0);
+    if (state().getInt("objects") != before + 2 || state().getInt("activeContacts") != 0) {
+      throw new AssertionError("Cancelled brush previews must leave the document and contacts intact");
+    }
+  }
+
+  private void checkPreviewBrush(Method input, Field generation, String profile, int revision, long kind)
+      throws Exception {
+    request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"" + profile
+        + "\",\"revision\":" + revision + "}");
+    Throwable[] failure = {null};
+    runOnMainSync(() -> {
+      try {
+        long time = SystemClock.uptimeMillis() * 1_000_000L;
+        long[] feedback = new long[3];
+        float[] style = new float[5];
+        // The laser's ordinary lift finishes its transient trail without a
+        // document operation. Other brushes are cancelled to test cleanup.
+        for (int phase : new int[]{0, kind == 0 ? 2 : 3}) {
+          if (!(Boolean) input.invoke(canvas, token, generation.getLong(canvas), 7L,
+              new long[]{++time}, new float[]{72, 200, 1}, phase, 2, true, true, feedback, style)) {
+            throw new AssertionError("Unexpected input rejection for " + profile + " phase " + phase);
+          }
+          if (phase == 0 && feedback[1] != kind) {
+            throw new AssertionError(profile + " preview kind " + feedback[1] + ", expected " + kind);
+          }
+        }
+      } catch (Throwable error) {
+        failure[0] = error;
+      }
+    });
+    if (failure[0] != null) throw new AssertionError(failure[0]);
+  }
+
   private void resize(float width,float height,float density) throws Exception {
     Field generation=AxiomCanvasView.class.getDeclaredField("generation");
     generation.setAccessible(true);
@@ -99,6 +253,7 @@ public final class CanvasInputInstrumentation extends Instrumentation {
         SystemClock.sleep(100);
       }
       if(canvas==null)throw new AssertionError("RN View did not attach");
+      if (verifyInkPreview) checkPreviewFallback();
       request("{\"command\":\"control\",\"kind\":\"tool\",\"value\":0}");
       request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":4}");
       int before=state().getInt("objects");float d=density[0];long down=SystemClock.uptimeMillis();
@@ -138,6 +293,10 @@ public final class CanvasInputInstrumentation extends Instrumentation {
            resized.getInt("objects")!=before+1||resizedCamera.getDouble("scale")!=camera.getDouble("scale")||
            resizedCamera.getDouble("x")!=camera.getDouble("x")||resizedCamera.getDouble("y")!=camera.getDouble("y"))
           throw new AssertionError("Resize lost the surface, camera, or document: "+resized);
+      }
+      if (verifyInkPreview) {
+        checkInkFeedback();
+        result.putString("inkPreview", "ORDINARY_ANDROID_FALLBACK_AND_EGL_HANDOFF_PASSED");
       }
       result.putString("state",state().toString());
       result.putString("status","SYNTHETIC_VIEW_JNI_RUNTIME_PASSED");finish(Activity.RESULT_OK,result);

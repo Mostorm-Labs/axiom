@@ -51,6 +51,24 @@ AXIOM_NATIVE_API int axiom_native_detach(const char* session,uint64_t generation
 AXIOM_NATIVE_API int axiom_native_resize(const char* session,uint64_t generation,float width,float height,float dpr);
 AXIOM_NATIVE_API int axiom_native_frame(const char* session,uint64_t generation);
 AXIOM_NATIVE_API int axiom_native_input(const char* session,uint64_t generation,const axiom_native_sample*,size_t count);
+#if defined(__ANDROID__)
+/* Optional status for an Android host's temporary ink layer. Input is routed
+   exactly once. A contact admitted to persistent ink can report the captured
+   width in logical view units and straight RGBA with effective brush opacity. */
+enum axiom_android_ink_kind { AXIOM_ANDROID_INK_NONE=0, AXIOM_ANDROID_INK_ROUND=1,
+ AXIOM_ANDROID_INK_OTHER=2 };
+typedef struct axiom_android_ink_feedback {
+ uint32_t size,abi_version,admitted,kind;
+ float width,rgba[4];
+ uint64_t committed_generation;
+} axiom_android_ink_feedback;
+AXIOM_NATIVE_API int axiom_native_android_ink_input(const char* session,uint64_t generation,
+ const axiom_native_sample*,size_t count,int read_style,axiom_android_ink_feedback*);
+/* Service the normal frame and report the current attachment's last accepted
+   canonical generation. As with frame(), Android acknowledges EGL submission. */
+AXIOM_NATIVE_API int axiom_native_android_ink_frame(const char* session,uint64_t generation,
+ uint64_t* presented_generation);
+#endif
 /* Host-only mouse hover in finite, view-local logical coordinates. Pass -1,-1
    on leave. This call uses the current attachment generation and has no
    borrowed buffers. OK means the fact was accepted for transient feedback. */

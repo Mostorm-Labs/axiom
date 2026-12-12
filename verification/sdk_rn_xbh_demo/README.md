@@ -1,47 +1,53 @@
 # Android RN Demo 的 S65 跟笔预览
 
-Android 使用共享的 `@mostorm/axiom-react-native/demo` 入口。宿主代码放在
-`sdk/react-native/demo/android/java`。标准构建沿用现有 `App.tsx`、签名配置
-和应用 ID `com.axiomsdkconsumer`。Pixel 等设备使用同一个 APK。
+Android 使用共享的 `@mostorm/axiom-react-native/demo` 入口。标准构建沿用现有
+`App.tsx`、签名配置和应用 ID `com.axiomsdkconsumer`。朗国预览由
+Android SDK 适配器提供。S65 和普通 arm64 Android 设备可安装同一 APK。
 
-在 S65 上选中圆头笔，打开「参数 → 朗国跟笔预览」。选项默认关闭。当前适配的
-固件库版本为 `AML311D2 1.0.0_1.0.2`。从落笔到抬笔，模块使用原始笔事件和
-批量移动采样绘制半透明蓝线。蓝线宽度约为设置笔宽的三分之二，不透明度为 48%。
-移动采样有界，位图提交间隔至少约 16 毫秒。抬笔、取消、多点接触、切后台或
-窗口失焦时隐藏蓝线。共享 Runtime 的琥珀黄预览不透明度为 55%，已提交笔迹
-以笔刷原色展示，仍可正常撤销和重做。
+在 S65 打开「参数 → 笔迹加速 → 朗国笔迹加速」。开关默认关闭。选择「仅圆头笔」
+或「全部书写笔刷（实验）」，设置从下一笔生效。加速层默认跟随当前笔刷的颜色、
+有效不透明度和画面线宽。对照三层画面时，可把加速层设为 `#0866FF`、不透明度
+`0.48`，并调整落笔显示延时、抬笔后隐藏时机和隐藏前停留。
 
-S65 固件的 `startAccelerateDraw` 会暂停整屏合成。Demo 只使用厂商的
-`refreshSurface`，将像素提交到自己的纹理窗口。对实际笔到屏延迟的评估使用
-真笔和高帧率录像进行开关对照。
+默认等这一笔的正式画面提交到 EGL 后再经过两个帧时机，最后收起朗国预览。
+「抬笔后」可用于直接对照。每笔独立交接，可继续书写。取消、失焦、多点接触或
+切后台清理临时笔迹。普通设备或驱动不可用时由 Skia 和 EGL 继续处理输入和绘制。
+
+Android SDK 只在启用加速的 64 位 S65 上尝试加载固件库，当前适配版本为
+`AML311D2 1.0.0_1.0.2`。`refreshSurface` 把像素提交到画板自己的纹理窗口，
+因此可以继续使用画板菜单和系统 UI。用真笔和高帧率录像核对笔到屏延迟与交接。
 
 ## 笔刷适用性
 
-厂商 API 提交已经绘制好的 RGBA 位图。当前圆头预览使用固定笔宽和圆端点，
-Runtime 继续计算正式笔迹的压力、平滑与起收笔。马克笔适合用有角度的扁头轮廓
-制作轻量预览。粉笔颗粒、蜡笔纸纹与沉积、水彩湿边需要 Runtime 的材质计算。
-激光笔的轨迹按时间衰减，仍由 Runtime 驱动。纹理笔刷使用同一位图接口可以显示
-已算好的像素，净收益取决于生成与复制成本。
+厂商 API 提交已经绘制好的 RGBA 位图。实验模式给钢笔、马克笔、粉笔、水彩等
+持久笔刷使用简化圆头线条。Skia 实时预览和正式笔迹继续计算原有的压力、起收笔和
+材质。激光笔与橡皮沿原有工具流程处理。
 
 ## 本机构建
 
-使用已有的 Android RN 消费者工程和与之匹配的预编译 Axiom 运行时。以下示例
-使用本机的 `out/rn-consumer`。准备脚本注册可选模块并声明固件库，保留现有
-应用入口。APK 内置 JavaScript。
+使用已安装 React Native 依赖的 `AxiomSdkConsumer` 工程。从当前 Axiom 工作树构建
+Android SDK，再用同一工作树的适配器、公共 TS 和 Demo 打包 Release APK。
 
 ```sh
+python3.12 tools/release/build_native_sdk.py --target android-arm64-v8a \
+  --ndk "$ANDROID_HOME/ndk/27.2.12479018" \
+  --build out/xbh-acceleration/native-build \
+  --output out/xbh-acceleration/android-arm64-v8a
+
 python3 verification/sdk_rn_xbh_demo/prepare.py \
   --consumer out/rn-consumer \
   --output out/xbh-acceleration/rn-demo \
+  --native-install out/xbh-acceleration/android-arm64-v8a \
   --product S65
 
 cd out/xbh-acceleration/rn-demo/android
 ./gradlew --offline -PreactNativeArchitectures=arm64-v8a :app:assembleRelease
 ```
 
-通过 `adb install -r` 更新同签名的现有 Demo。验证打开参数、画板菜单、写一笔、
-连续写两笔、撤销与重做，再在长笔画中切到桌面并返回。在 Pixel 验证普通绘制和
-菜单。用 `adb logcat -s AxiomXbhPreview` 核对 S65 的画板内预览提交。
+通过 `adb -s <设备序列号> install -r` 更新同签名的现有 Demo。在 S65 上分别用圆头笔
+和钢笔测试两种适用范围，再写短笔和连续快速笔画，检查交接、撤销、重做、切后台及
+菜单响应。普通 Android 用[输入回归](../sdk_controller/android/README.md)验证设置和
+EGL 回退，真机画面的交接时序以 S65 测试为准。
 
 ## S65 系统签名对照包
 

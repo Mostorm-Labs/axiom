@@ -1,23 +1,59 @@
 import type {Controller, ControllerOptions} from '../../api/axiom.mjs';
 import {AxiomError, SDK_VERSION} from '../../api/axiom.mjs';
 import {createTransportController, type TransportReply} from '../../api/internal/transport.mjs';
-import {copyDiagnosticsOptions} from '../../api/internal/values.mjs';
+import {copyDiagnosticsOptions, copyValue} from '../../api/internal/values.mjs';
+import {Platform} from 'react-native';
 import NativeAxiom from './specs/NativeAxiom';
+
+export interface AndroidInkPreviewSettings {
+  /** Opt in to the firmware preview on compatible Android devices. Defaults to false. */
+  readonly enabled: boolean;
+  /** Use supported round presets, or preview any persistent writing brush as a simple stroke. */
+  readonly brushMode: 'round' | 'allInk';
+  readonly color: 'brush' | `#${string}`;
+  /** Effective brush opacity, or a number from 0 to 1. */
+  readonly opacity: 'brush' | number;
+  /** Milliseconds from pen-down to earliest display, from 0 to 250. */
+  readonly showDelayMs: number;
+  readonly hideAfter: 'presented' | 'lift';
+  /** Milliseconds after handoff or lift, from 0 to 250. */
+  readonly hideDelayMs: number;
+}
+
+export interface AndroidInkPreviewState {
+  readonly settings: AndroidInkPreviewSettings;
+  readonly status: 'unsupported' | 'unavailable' | 'disabled' | 'detached' | 'starting' | 'ready';
+}
+
+export interface AndroidInkPreview {
+  read(): Promise<AndroidInkPreviewState>;
+  configure(settings: Partial<AndroidInkPreviewSettings>): Promise<AndroidInkPreviewState>;
+}
+
+export interface NativeControllerOptions extends ControllerOptions {
+  readonly androidInkPreview?: Partial<AndroidInkPreviewSettings>;
+}
 
 export interface NativeController extends Controller {
   /** Opaque native registry token; never a pointer or JS number ID. */
   readonly sessionToken:string;
+  readonly androidInkPreview?: AndroidInkPreview;
 }
 /** Bind this Controller's token to one AxiomCanvasView. */
-export async function createNativeController(options:ControllerOptions):Promise<NativeController> {
+export async function createNativeController(options:NativeControllerOptions):Promise<NativeController> {
   if (!options || options.restore && options.documentId === undefined ||
       options.documentId !== undefined && (!/^[0-9a-f]{32}$/.test(options.documentId) || /^0+$/.test(options.documentId))) {
     throw new AxiomError('INVALID_ARGUMENT');
   }
-  const {onError,restore,diagnostics,...values}=options;
-  const sessionToken=await NativeAxiom.createSession(JSON.stringify({...values,diagnostics:copyDiagnosticsOptions(diagnostics),...(restore?{restore:restore.metadata}:{})}),Array.from(restore?.bytes??[]));
+  const {onError,restore,diagnostics,androidInkPreview,...values}=options;
+  const android=Platform.OS==='android';
+  if (!android && androidInkPreview !== undefined) throw new AxiomError('UNSUPPORTED');
+  const sessionToken=await NativeAxiom.createSession(JSON.stringify({
+    ...values,diagnostics:copyDiagnosticsOptions(diagnostics),androidInkPreview:copyValue(androidInkPreview),
+    ...(restore?{restore:restore.metadata}:{}),
+  }),Array.from(restore?.bytes??[]));
   if(!/^[0-9a-f]{32}$/.test(sessionToken))throw new AxiomError('INCOMPATIBLE_ENGINE');
-  let closed=false,draining=false;
+  let closed=false,closing=false,draining=false;
   type Subscription={kind:'state'|'operation';fn:(event:never)=>void;paused:boolean;last?:string;cursor?:unknown;initialized?:boolean};
   const listeners=new Map<number,Subscription>();let serial=0;
   let nativeTail:Promise<unknown>=Promise.resolve(),pendingCalls=0;
@@ -29,18 +65,24 @@ export async function createNativeController(options:ControllerOptions):Promise<
     if(reply.bytes)reply.bytes=new Uint8Array(reply.bytes);return reply;
     });nativeTail=task.catch(()=>{});return task.finally(()=>{--pendingCalls;});
   };
+  const requestInkPreview=async(action:'read'|'configure',settings?:Partial<AndroidInkPreviewSettings>)=>{
+    if(closed||closing)throw new AxiomError(closed?'CLOSED':'BUSY');
+    const reply=await request('androidInkPreview',{action,settings:copyValue(settings)});
+    if(!reply.ok)throw new AxiomError(reply.code??'REJECTED');
+    return reply.value as AndroidInkPreviewState;
+  };
   const dispatchEvents=async()=>{
-    if(closed||draining)return;draining=true;
+    if(closed||closing||draining)return;draining=true;
     try{
       for(const [token,s]of listeners){
-        if(closed||s.paused||!listeners.has(token))continue;
+        if(closed||closing||s.paused||!listeners.has(token))continue;
         try{
           if(s.kind==='state'){
             const r=await request('state');if(!r.ok)throw new AxiomError(r.code??'REJECTED');
             const key=JSON.stringify(r.value);if(key!==s.last&&listeners.has(token)&&!closed){const outcome=s.fn(r.value as never) as unknown as {then?:unknown;catch?:(fn:()=>void)=>unknown}|undefined;if(outcome?.then){outcome.catch?.(()=>{});throw new AxiomError('ASYNC_LISTENER');}s.last=key;}
           }else{
             if(!s.initialized){const r=await request('data',{action:'attach'});if(!r.ok)throw new AxiomError(r.code??'REJECTED');s.cursor=(r.value as {latest:unknown}).latest;s.initialized=true;}
-            for(let n=0;n<64&&!closed&&listeners.has(token);++n){
+            for(let n=0;n<64&&!closed&&!closing&&listeners.has(token);++n){
               const r=await request('data',{action:'next',after:s.cursor??null});if(!r.ok)throw new AxiomError(r.code??'REJECTED');if(!r.value||closed||!listeners.has(token))break;
               const metadata=r.value as Record<string,unknown>;const outcome=s.fn({...metadata,owner:sessionToken,bytes:r.bytes} as never) as unknown as {then?:unknown;catch?:(fn:()=>void)=>unknown}|undefined;if(outcome?.then){outcome.catch?.(()=>{});throw new AxiomError('ASYNC_LISTENER');}
               // A thrown listener retains the previous cursor for explicit retry.
@@ -57,7 +99,20 @@ export async function createNativeController(options:ControllerOptions):Promise<
     request:(command,args,bytes)=>request(command,args as object,bytes),
     subscribe(kind,fn){if(closed)throw new AxiomError('CLOSED');if(typeof fn!=='function'||listeners.size>=64)throw new AxiomError('INVALID_ARGUMENT');const token=++serial;listeners.set(token,{kind,fn,paused:false});return()=>{listeners.delete(token);};},
     dispatchEvents:async()=>{for(const s of listeners.values())s.paused=false;await dispatchEvents();},
-    close:async()=>{await NativeAxiom.close(sessionToken);closed=true;clearInterval(timer);listeners.clear();}
+    close:async()=>{
+      closing=true;
+      try {
+        await nativeTail;
+        await NativeAxiom.close(sessionToken);
+        closed=true;clearInterval(timer);listeners.clear();
+      } finally {
+        closing=false;
+      }
+    }
   });
-  return Object.freeze({...controller,sessionToken});
+  const preview:AndroidInkPreview|undefined=android?Object.freeze({
+    read:()=>requestInkPreview('read'),
+    configure:(settings:Partial<AndroidInkPreviewSettings>)=>requestInkPreview('configure',settings),
+  }):undefined;
+  return Object.freeze({...controller,sessionToken,androidInkPreview:preview});
 }

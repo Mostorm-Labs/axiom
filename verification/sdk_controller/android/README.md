@@ -48,3 +48,8 @@ result. With the broken zero-based mapping, the expected failure is
 `Android pointer ID 0 did not enter Runtime`. Installation/instrumentation
 restarts the test app and its in-memory document; run this before the separate
 manual touch checklist and retain those results independently.
+
+On an ordinary Android device or emulator, also pass `-e androidInkPreview true`
+to `am instrument` and require `inkPreview=ORDINARY_ANDROID_FALLBACK_AND_EGL_HANDOFF_PASSED`.
+This covers the brush eligibility modes, session settings, fallback and the
+canonical frame acknowledgement for two consecutive strokes.

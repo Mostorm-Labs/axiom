@@ -8,6 +8,7 @@
 #elif defined(_WIN32)
 #include "windows_surface.hpp"
 #endif
+#include <algorithm>
 #include <filesystem>
 #include <mutex>
 #include <cstring>
@@ -24,6 +25,14 @@ std::uint64_t nextBuffer=1;
 int check(){std::lock_guard lock(initializationMutex);return !registry?AXIOM_NATIVE_REJECTED:std::this_thread::get_id()!=owner?AXIOM_NATIVE_WRONG_THREAD:AXIOM_NATIVE_OK;}
 bool token(const char* s){if(!s)return false;for(unsigned i=0;i<32;++i)if(!s[i]||!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')))return false;return s[32]==0;}
 template<class F>int safe(F&& f)noexcept{try{return f();}catch(const std::invalid_argument&){return AXIOM_NATIVE_INVALID_ARGUMENT;}catch(...){return AXIOM_NATIVE_INTERNAL;}}
+int submitInput(const char* s,uint64_t g,const axiom_native_sample* samples,size_t n,
+                canvas::sdk::AndroidInkFeedback* feedback){
+ if(const int status=check())return status;if(!token(s)||!samples||!n||n>4096)return AXIOM_NATIVE_INVALID_ARGUMENT;
+ canvas::input::PlatformPointerBatch batch;batch.samples.reserve(n);
+ for(size_t i=0;i<n;++i){const auto& v=samples[i];if(v.source<1||v.source>3||v.phase>3||v.tool>3||v.flags>15||v.provenance>2)return AXIOM_NATIVE_INVALID_ARGUMENT;
+  canvas::input::PlatformPointerSample p;p.source=v.source;p.pointer=v.pointer;p.timestampNs=v.timestamp_ns;p.x=v.x;p.y=v.y;p.pressure=v.pressure;p.tiltX=v.tilt_x;p.tiltY=v.tilt_y;p.phase=static_cast<canvas::input::PointerPhase>(v.phase);p.capabilities.tool=static_cast<canvas::input::PointerTool>(v.tool);p.capabilities.pressure=(v.flags&1)!=0;p.capabilities.barrelButton=(v.flags&2)!=0;p.capabilities.hardwareEraser=(v.flags&4)!=0;p.capabilities.coalescedHistory=(v.flags&8)!=0;p.provenance=static_cast<canvas::input::SampleProvenance>(v.provenance);batch.samples.push_back(p);
+ }return registry->input(s,g,batch,feedback)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
+}
 }
 extern "C" {
 int axiom_native_initialize(const char* assets,size_t length){return safe([&]() -> int {
@@ -75,13 +84,37 @@ int axiom_native_navigation(const char* s,uint64_t g,const axiom_native_navigati
   sample->delta_x,sample->delta_y,sample->anchor_x,sample->anchor_y,sample->scale_delta};
  return registry->navigate(s,g,input)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
 });}
-int axiom_native_input(const char* s,uint64_t g,const axiom_native_sample* samples,size_t n){return safe([&]() -> int {
- if(const int status=check())return status;if(!token(s)||!samples||!n||n>4096)return AXIOM_NATIVE_INVALID_ARGUMENT;
- canvas::input::PlatformPointerBatch batch;batch.samples.reserve(n);
- for(size_t i=0;i<n;++i){const auto& v=samples[i];if(v.source<1||v.source>3||v.phase>3||v.tool>3||v.flags>15||v.provenance>2)return AXIOM_NATIVE_INVALID_ARGUMENT;
-  canvas::input::PlatformPointerSample p;p.source=v.source;p.pointer=v.pointer;p.timestampNs=v.timestamp_ns;p.x=v.x;p.y=v.y;p.pressure=v.pressure;p.tiltX=v.tilt_x;p.tiltY=v.tilt_y;p.phase=static_cast<canvas::input::PointerPhase>(v.phase);p.capabilities.tool=static_cast<canvas::input::PointerTool>(v.tool);p.capabilities.pressure=(v.flags&1)!=0;p.capabilities.barrelButton=(v.flags&2)!=0;p.capabilities.hardwareEraser=(v.flags&4)!=0;p.capabilities.coalescedHistory=(v.flags&8)!=0;p.provenance=static_cast<canvas::input::SampleProvenance>(v.provenance);batch.samples.push_back(p);
- }return registry->input(s,g,batch)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
-});}
+int axiom_native_input(const char* s,uint64_t g,const axiom_native_sample* samples,size_t n){
+ return safe([&]{return submitInput(s,g,samples,n,nullptr);});
+}
+#if defined(__ANDROID__)
+int axiom_native_android_ink_input(const char* s,uint64_t g,const axiom_native_sample* samples,
+                                  size_t n,int readStyle,axiom_android_ink_feedback* out){
+ return safe([&]() -> int {
+  if(!out||out->size!=sizeof(*out)||out->abi_version!=AXIOM_NATIVE_ABI_VERSION||
+      (readStyle!=0&&readStyle!=1))return AXIOM_NATIVE_INVALID_ARGUMENT;
+  *out={sizeof(*out), AXIOM_NATIVE_ABI_VERSION, 0, 0, 0, {}, 0};
+  canvas::sdk::AndroidInkFeedback feedback;
+  feedback.readStyle=readStyle==1;
+  const int status=submitInput(s,g,samples,n,&feedback);
+  if(status!=AXIOM_NATIVE_OK)return status;
+  out->admitted=feedback.admitted;
+  out->kind=feedback.kind;
+  out->width=feedback.width;
+  std::copy(feedback.color.begin(),feedback.color.end(),out->rgba);
+  out->committed_generation=feedback.committed;
+  return AXIOM_NATIVE_OK;
+ });
+}
+int axiom_native_android_ink_frame(const char* s,uint64_t g,uint64_t* presented){
+ return safe([&]() -> int {
+  if(const int status=check())return status;
+  if(!token(s)||!presented)return AXIOM_NATIVE_INVALID_ARGUMENT;
+  *presented=0;
+  return registry->frame(s,g,presented)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
+ });
+}
+#endif
 int axiom_native_call(const char* s,const char* json,size_t length,const uint8_t* bytes,size_t size,axiom_native_buffer* out){return safe([&]() -> int {
  if(const int status=check())return status;if(!token(s)||!json||!out||(!bytes&&size))return AXIOM_NATIVE_INVALID_ARGUMENT;
  *out=0;

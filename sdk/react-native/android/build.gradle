@@ -22,6 +22,7 @@ android {
  ndkVersion '27.2.12479018'
  defaultConfig {
   minSdk 26
+  consumerProguardFiles 'consumer-rules.pro'
   ndk { abiFilters.addAll(requestedAbis) }
   externalNativeBuild { cmake { arguments "-DAXIOM_NATIVE_SDK_ROOT=${nativeSdk}"; cppFlags '-std=c++20' } }
  }

@@ -1,9 +1,10 @@
 #include <jni.h>
 #include <android/native_window_jni.h>
 #include <axiom/native.h>
+#include <array>
+#include <stdexcept>
 #include <string>
 #include <vector>
-#include <stdexcept>
 namespace {
 // JNI's GetStringUTFChars/NewStringUTF use modified UTF-8, which corrupts
 // supplementary Unicode in JSON. Use Java's standard UTF-8 codec at this seam.
@@ -29,9 +30,25 @@ jstring string(JNIEnv* env,const std::string& text){
 }
 std::vector<std::uint8_t> bytes(JNIEnv* env,jbyteArray value){const auto count=env->GetArrayLength(value);if(count>134217728)throw std::invalid_argument("bytes");std::vector<std::uint8_t> data(count);env->GetByteArrayRegion(value,0,count,reinterpret_cast<jbyte*>(data.data()));return data;}
 void failure(JNIEnv* env,const std::exception& e){env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),e.what());}
+std::vector<axiom_native_sample> pointerSamples(JNIEnv* env, jlong pointer, jlongArray time,
+                                               jfloatArray points, jint phase, jint tool, jboolean pressure) {
+ const auto count=env->GetArrayLength(time);
+ if(count<1||count>4096||env->GetArrayLength(points)!=count*3)return {};
+ std::vector<jlong> times(count);
+ std::vector<float> values(count*3);
+ env->GetLongArrayRegion(time,0,count,times.data());
+ env->GetFloatArrayRegion(points,0,count*3,values.data());
+ if(env->ExceptionCheck())return {};
+ std::vector<axiom_native_sample> samples;
+ samples.reserve(count);
+ for(jsize i=0;i<count;++i)
+  samples.push_back({2,std::uint64_t(pointer),std::uint64_t(times[i]),values[i*3],values[i*3+1],values[i*3+2],
+                     0,0,std::uint32_t(phase),std::uint32_t(tool),std::uint32_t(pressure?1:0),0});
+ return samples;
+}
 }
 extern "C" {
-JNIEXPORT jint JNICALL Java_dev_mostorm_axiom_AxiomNativeModule_initialize(JNIEnv*,jobject){return axiom_native_initialize(nullptr,0);}
+JNIEXPORT jint JNICALL Java_dev_mostorm_axiom_AxiomNativeModule_initializeRuntime(JNIEnv*,jobject){return axiom_native_initialize(nullptr,0);}
 JNIEXPORT jstring JNICALL Java_dev_mostorm_axiom_AxiomNativeModule_create(JNIEnv* e,jobject,jstring options,jbyteArray snapshot){try{const auto json=string(e,options);const auto data=bytes(e,snapshot);char token[33]{};if(axiom_native_create(json.data(),json.size(),data.data(),data.size(),token))throw std::runtime_error("create rejected");return e->NewStringUTF(token);}catch(const std::exception& ex){failure(e,ex);return nullptr;}}
 JNIEXPORT jstring JNICALL Java_dev_mostorm_axiom_AxiomNativeModule_call(JNIEnv* e,jobject,jstring token,jstring request,jbyteArray input){try{const auto s=string(e,token),json=string(e,request);const auto data=bytes(e,input);axiom_native_buffer buffer=0;if(axiom_native_call(s.c_str(),json.data(),json.size(),data.data(),data.size(),&buffer))throw std::runtime_error("call rejected");struct Release{axiom_native_buffer b;~Release(){axiom_native_buffer_release(b);}}release{buffer};size_t n=0;axiom_native_buffer_copy(buffer,nullptr,0,&n);std::string reply(n,'\0');if(axiom_native_buffer_copy(buffer,reply.data(),reply.size(),&n))throw std::runtime_error("buffer copy");return string(e,reply);}catch(const std::exception& ex){failure(e,ex);return nullptr;}}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomNativeModule_dispose(JNIEnv* e,jobject,jstring token){try{return axiom_native_close(string(e,token).c_str())==0;}catch(const std::exception& ex){failure(e,ex);return false;}}
@@ -39,5 +56,38 @@ JNIEXPORT jlong JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_attach(JNIEnv* e,
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_detach(JNIEnv* e,jobject,jstring t,jlong g){return axiom_native_detach(string(e,t).c_str(),std::uint64_t(g))==0;}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_resize(JNIEnv* e,jobject,jstring t,jlong g,jfloat w,jfloat h,jfloat d){return axiom_native_resize(string(e,t).c_str(),std::uint64_t(g),w,h,d)==0;}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_frame(JNIEnv* e,jobject,jstring t,jlong g){return axiom_native_frame(string(e,t).c_str(),std::uint64_t(g))==0;}
-JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_input(JNIEnv* e,jobject,jstring t,jlong g,jlong pointer,jlongArray time,jfloatArray points,jint phase,jint tool,jboolean pressure){try{const auto n=e->GetArrayLength(time);if(n<1||n>4096||e->GetArrayLength(points)!=n*3)return false;std::vector<jlong> ts(n);std::vector<float> values(n*3);e->GetLongArrayRegion(time,0,n,ts.data());e->GetFloatArrayRegion(points,0,n*3,values.data());std::vector<axiom_native_sample> samples;for(jsize i=0;i<n;++i)samples.push_back({2,std::uint64_t(pointer),std::uint64_t(ts[i]),values[i*3],values[i*3+1],values[i*3+2],0,0,std::uint32_t(phase),std::uint32_t(tool),std::uint32_t(pressure?1:0),0});return axiom_native_input(string(e,t).c_str(),std::uint64_t(g),samples.data(),samples.size())==0;}catch(const std::exception& ex){failure(e,ex);return false;}}
+JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_input(
+    JNIEnv* e,jobject,jstring t,jlong g,jlong pointer,jlongArray time,jfloatArray points,
+    jint phase,jint tool,jboolean pressure) {
+ try {
+  const auto samples=pointerSamples(e,pointer,time,points,phase,tool,pressure);
+  return !samples.empty()&&axiom_native_input(string(e,t).c_str(),std::uint64_t(g),samples.data(),samples.size())==0;
+ }catch(const std::exception& ex){failure(e,ex);return false;}
+}
+JNIEXPORT jlong JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_inkFrame(JNIEnv* e,jobject,jstring t,jlong g) {
+ try {
+  std::uint64_t presented=0;
+  return axiom_native_android_ink_frame(string(e,t).c_str(),std::uint64_t(g),&presented)==0
+      ? static_cast<jlong>(presented) : 0;
+ }catch(const std::exception& ex){failure(e,ex);return 0;}
+}
+JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_inkInput(
+    JNIEnv* e,jobject,jstring t,jlong g,jlong pointer,jlongArray time,jfloatArray points,
+    jint phase,jint tool,jboolean pressure,jboolean readStyle,jlongArray feedback,jfloatArray style) {
+ try {
+  if(e->GetArrayLength(feedback)!=3||e->GetArrayLength(style)!=5)return false;
+  const auto samples=pointerSamples(e,pointer,time,points,phase,tool,pressure);
+  axiom_android_ink_feedback ink{};
+  ink.size=sizeof(ink);ink.abi_version=AXIOM_NATIVE_ABI_VERSION;
+  if(samples.empty() || axiom_native_android_ink_input(string(e,t).c_str(),std::uint64_t(g),
+      samples.data(),samples.size(),readStyle?1:0,&ink)!=AXIOM_NATIVE_OK)return false;
+  const std::array<jlong,3> facts{ink.admitted,ink.kind,static_cast<jlong>(ink.committed_generation)};
+  e->SetLongArrayRegion(feedback,0,facts.size(),facts.data());
+  if(readStyle) {
+   const std::array<jfloat,5> paint{ink.width,ink.rgba[0],ink.rgba[1],ink.rgba[2],ink.rgba[3]};
+   e->SetFloatArrayRegion(style,0,paint.size(),paint.data());
+  }
+  return !e->ExceptionCheck();
+ }catch(const std::exception& ex){failure(e,ex);return false;}
+}
 }

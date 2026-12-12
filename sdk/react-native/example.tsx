@@ -23,6 +23,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 import {
+  type AndroidInkPreview,
+  type AndroidInkPreviewSettings,
+  type AndroidInkPreviewState,
   type AppearancePatch,
   type AppearanceSnapshot,
   type AppearanceValues,
@@ -132,8 +135,8 @@ import {
 import {demoIconMasks} from './src/demo-icon-masks';
 import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
 import {
-  createDemoController, defaultFiles, demoControllerKey, DemoCanvas, demoSettings, isWebDemo,
-  NativeDemoGlass, s65Preview, useDemoSelectionEscape, useDemoTouchControls, windowsCanvasResolution,
+  createDemoController, defaultFiles, demoAndroidInkPreview, demoControllerKey, DemoCanvas, demoSettings, isWebDemo,
+  NativeDemoGlass, useDemoSelectionEscape, useDemoTouchControls, windowsCanvasResolution,
   type DemoController, type WindowsCanvasResolution,
 } from './src/demo-platform';
 
@@ -233,7 +236,6 @@ type DemoMinimap = Pick<ImageExportResult, 'bounds'> & {uri: string};
 
 const selectionAction = {delete: 1, lock: 2, unlock: 3, order: 4, transform: 5, size: 6, group: 9, ungroup: 10};
 
-const s65PreviewBlue = 0x7a0866ff;
 
 function projectionText(projection: number[]) {
   const chunks: string[] = [];
@@ -1403,7 +1405,7 @@ function DiagnosticCacheUsage({controller}: {controller: DemoController}) {
       }
     }
     void sample();
-    return () => {active = false; clearTimeout(timer);};
+    return () => {active = false; if (timer !== undefined) clearTimeout(timer);};
   }, [controller]);
   return <Text style={styles.hint}>{usage || '正在读取 SDK 渲染占用…'}</Text>;
 }
@@ -1547,7 +1549,104 @@ function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
 
 type BoardChoice = {key: string; name: string; current: boolean; select: () => Promise<void>};
 
-type BoardDebugTab = DemoDebugTab | 'canvasResolution';
+type BoardDebugTab = DemoDebugTab | 'canvasResolution' | 'androidInk';
+
+const androidInkStatus: Record<AndroidInkPreviewState['status'], string> = {
+  unsupported: '当前设备使用 EGL 笔迹预览',
+  unavailable: '厂商预览不可用，已使用 EGL 笔迹预览',
+  disabled: '朗国加速层已关闭',
+  detached: '等待画板挂载',
+  starting: '正在初始化朗国加速层',
+  ready: '朗国加速层已就绪',
+};
+
+function AndroidInkPreviewControls({preview}: {preview: AndroidInkPreview}) {
+  const styles = useDemoStyles();
+  const [current, setCurrent] = useState<AndroidInkPreviewState>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const applying = useRef(false);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const next = await preview.read();
+        if (active && !applying.current) setCurrent(next);
+      } catch (cause) {
+        if (active && !applying.current) setError(errorMessage(cause));
+      }
+      if (active) timer = setTimeout(() => void read(), 500);
+    };
+    void read();
+    return () => { active = false; clearTimeout(timer); };
+  }, [preview]);
+
+  const apply = async (patch: Partial<AndroidInkPreviewSettings>) => {
+    if (applying.current) return;
+    applying.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      setCurrent(await preview.configure(patch));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      applying.current = false;
+      setBusy(false);
+    }
+  };
+  const settings = current?.settings;
+  const adjustable = current && current.status !== 'unsupported' && settings;
+  return <>
+    <Text style={styles.hint} accessibilityLiveRegion="polite">
+      {current ? androidInkStatus[current.status] : '正在读取加速层状态…'}
+    </Text>
+    {adjustable && <>
+      <Field label="朗国笔迹加速">
+        <Switch accessibilityLabel="朗国笔迹加速" value={settings.enabled} disabled={busy}
+          onValueChange={enabled => void apply({enabled})} />
+      </Field>
+      <Field label="适用笔型" description="全部书写笔刷模式从下一笔生效，朗国层用简化线条预览。">
+        <DemoButton label="仅圆头笔" active={settings.brushMode === 'round'} disabled={busy}
+          onPress={() => void apply({brushMode:'round'})} />
+        <DemoButton label="全部书写笔刷（实验）" active={settings.brushMode === 'allInk'} disabled={busy}
+          onPress={() => void apply({brushMode:'allInk'})} />
+      </Field>
+      <Field label="预览颜色">
+        <DemoButton label="跟随笔刷" active={settings.color === 'brush'} disabled={busy}
+          onPress={() => void apply({color:'brush'})} />
+        <DemoButton label="自定义" active={settings.color !== 'brush'} disabled={busy}
+          onPress={() => void apply({color:'#0866ff'})} />
+        {settings.color !== 'brush' && <ValueInput label="预览颜色" value={settings.color} color disabled={busy}
+          onCommit={color => void apply({color:color as `#${string}`})} />}
+      </Field>
+      <Field label="预览不透明度">
+        <DemoButton label="跟随笔刷" active={settings.opacity === 'brush'} disabled={busy}
+          onPress={() => void apply({opacity:'brush'})} />
+        <DemoButton label="自定义" active={settings.opacity !== 'brush'} disabled={busy}
+          onPress={() => void apply({opacity:.48})} />
+        {settings.opacity !== 'brush' && <ValueInput label="预览不透明度（0–1）" numeric value={String(settings.opacity)} disabled={busy}
+          onCommit={opacity => void apply({opacity:opacity ? Number(opacity) : NaN})} />}
+      </Field>
+      <Field label="落笔后显示延时（毫秒）">
+        <ValueInput label="落笔后显示延时" numeric value={String(settings.showDelayMs)} disabled={busy}
+          onCommit={value => void apply({showDelayMs:value ? Number(value) : NaN})} />
+      </Field>
+      <Field label="抬笔后隐藏时机">
+        <DemoButton label="正式画面接手后" active={settings.hideAfter === 'presented'} disabled={busy}
+          onPress={() => void apply({hideAfter:'presented'})} />
+        <DemoButton label="抬笔后" active={settings.hideAfter === 'lift'} disabled={busy}
+          onPress={() => void apply({hideAfter:'lift'})} />
+      </Field>
+      <Field label="隐藏前停留（毫秒）">
+        <ValueInput label="隐藏前停留" numeric value={String(settings.hideDelayMs)} disabled={busy}
+          onCommit={value => void apply({hideDelayMs:value ? Number(value) : NaN})} />
+      </Field>
+    </>}
+    {error && <Text style={styles.errorText} accessibilityLiveRegion="polite">{error}</Text>}
+  </>;
+}
 
 const canvasResolutionPresets = [720, 900, 1080, 1440, 2160, 0];
 
@@ -1677,8 +1776,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [boardSummary, setBoardSummary] = useState<{key: string; value: BoardOverview}>();
   const [mapFrame, setMapFrame] = useState<{key: string; image: DemoMinimap | null}>();
   const [state, setState] = useState<RuntimeState>();
-  const [s65PreviewEnabled, setS65PreviewEnabled] = useState(false);
-  const canvasRef = useRef<React.ComponentRef<typeof DemoCanvas>>(null);
+  const androidPreview = demoAndroidInkPreview(controller);
   const [importing, setImporting] = useState(false);
   const [roundModes, setRoundModes] = useState<ReturnType<typeof resolveDemoRoundModes>>([]);
   const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
@@ -2194,17 +2292,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (cut) await controller.cutSelection(copied.stamp);
   }, true);
   const objectsSelected = Boolean(selection?.count);
-  const roundInkPreview = ready && ink && selectedBrushId === 'round' && brush &&
-    brush.opacity > 0 && brush.color[3] > 0 && !dockMenu && !activeShapeMenu &&
-    !textSession && !crop && !background && !exporting && !importing && !renaming && !presetDialog && !switchDialog;
-  // Leave the sides of the amber outline visible beneath the preview.
-  const roundInkWidth = roundInkPreview ? brush.size * (state?.camera.scale ?? 1) * 0.66 : 0;
-  useEffect(() => {
-    if (!s65Preview || !surfaceEnabled) return;
-    const canvasTag = viewMounted ? findNodeHandle(canvasRef.current) ?? 0 : 0;
-    s65Preview.configure(canvasTag, s65PreviewEnabled, roundInkWidth, s65PreviewBlue);
-  }, [surfaceEnabled, viewMounted, s65PreviewEnabled, roundInkWidth]);
-  useEffect(() => () => s65Preview?.configure(0, false, 0, 0), []);
   const footerVisible = (!landscape || !floatingKind || !selection?.bounds) && ready && !textSession && !crop && !activeContacts &&
     (objectsSelected || Boolean(clipboard || selection?.groupScope));
   const objectSize = can('size') && selection?.count === 1 && floatingKind !== 'image' && (
@@ -2702,7 +2789,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   };
 
   const showParameters = ready && parametersOpen && !crop;
-  const activeDebugTab = landscape ? debugTab : 'parameters';
+  const activeDebugTab = landscape || debugTab === 'androidInk' ? debugTab : 'parameters';
   const parameterWidth = Math.max(1, Math.min(ui(landscape ? 304 : 324),
     isWindows ? viewport.width * .46 : viewport.width - 48));
   const showDockPanel = Boolean(dockMenu && (!isWindows || !textSession));
@@ -2754,9 +2841,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     <Text style={styles.hint}>{brushControls.hint}</Text>
     {selectedBrushId === 'round' && roundModes.length > 0 &&
       <QuickChoices label="圆笔类型" options={roundModes} value={brush.roundMode} onChoose={changeRoundMode} />}
-    {s65Preview && selectedBrushId === 'round' && (
-      <DemoButton label="朗国跟笔预览" active={s65PreviewEnabled} onPress={() => setS65PreviewEnabled(value => !value)} />
-    )}
     {brushControls.pressure && <QuickChoices label="压力来源" description={DEMO_BRUSH_DESCRIPTIONS.pressureSource}
       options={DEMO_PRESSURE_SOURCES} value={brush.pressureSource}
       onChoose={pressureSource => changeBrush(() => ({pressureSource}))} />}
@@ -2779,7 +2863,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     <ChromePanel testID="demo-parameters" style={[styles.panel, styles.parameterPanel, {width:parameterWidth}]}>
       <View style={styles.parameterHeader}>
         <View style={styles.parameterTitle}>
-          <Text style={styles.dialogTitle}>{landscape ? '诊断调试台' : '参数'}</Text>
+          <Text style={styles.dialogTitle}>{landscape || activeDebugTab === 'androidInk' ? '诊断调试台' : '参数'}</Text>
           {activeDebugTab === 'parameters' && <Text style={styles.contextTitle}>
             {ink && landscape ? `${brushChoice?.label ?? '画笔'} · 下一笔`
               : creatingText || ink ? `${contextTitle} · 新建默认` : contextTitle}
@@ -2787,15 +2871,23 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         </View>
         <DemoButton label="关闭" icon={landscape ? 'close' : undefined} accessibilityLabel="关闭参数" onPress={closeParameters} />
       </View>
-      {landscape && <View style={styles.debugTabs}>
-        {DEMO_DEBUG_TABS.filter(({id}) => id !== 'diagnostics' || diagnosticsAvailable).map(({id,label}) =>
+      {(landscape || androidPreview) && <View style={styles.debugTabs}>
+        {DEMO_DEBUG_TABS.filter(({id}) => (landscape || id === 'parameters') &&
+          (id !== 'diagnostics' || diagnosticsAvailable)).map(({id,label}) =>
           <View key={id} style={styles.debugTab}>
             <DemoButton label={label} active={activeDebugTab === id} onPress={() => openDebug(id)} />
           </View>)}
         {windowsCanvasResolution && <View style={styles.debugTab}>
           <DemoButton label="画布分辨率" active={activeDebugTab === 'canvasResolution'} onPress={() => openDebug('canvasResolution')} />
         </View>}
+        {androidPreview && <View style={styles.debugTab}>
+          <DemoButton label="笔迹加速" active={activeDebugTab === 'androidInk'} onPress={() => openDebug('androidInk')} />
+        </View>}
       </View>}
+      {activeDebugTab === 'androidInk' && androidPreview && <ScrollView keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.parameterContent}>
+        <AndroidInkPreviewControls key={demoControllerKey(controller)} preview={androidPreview} />
+      </ScrollView>}
       {activeDebugTab === 'canvasResolution' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         <WindowsCanvasResolutionControls controller={controller} ready={ready} width={state?.surface.width ?? 0}
           height={state?.surface.height ?? 0} displayScale={windowsCanvasScale} />
@@ -3158,7 +3250,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             <View style={styles.workspace}
               testID="canvas-workspace" onTouchStart={isWebDemo ? undefined : onCanvasPress}
               onLayout={isIPad || isWindows ? undefined : measureViewport}>
-              {surfaceEnabled && viewMounted && <DemoCanvas ref={s65Preview ? canvasRef : undefined} style={styles.canvas}
+              {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
                 windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
                 onWindowsDisplayScaleChange={windowsCanvasResolution ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}

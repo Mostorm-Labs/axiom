@@ -41,6 +41,35 @@ command configures native presentation only. The existing Runtime owners
 continue to provide document state, camera, History and the logical dimensions
 in `readState().surface`.
 
+## Android ink presentation feedback
+
+Android hosts that draw an independent temporary ink layer can use
+`axiom_native_android_ink_input` in place of `axiom_native_input` for the
+same batch. Pass the same owner-thread session and current attachment
+generation. Initialize the caller-owned output with `sizeof(axiom_android_ink_feedback)`
+and `AXIOM_NATIVE_ABI_VERSION`. The function reads or writes these value
+records synchronously. It retains no caller pointer, and existing ABI v1
+layouts stay valid.
+
+`admitted` identifies live ink routing after Runtime processes a down or move.
+Request style with `read_style = 1` to also receive the eligible brush kind,
+nominal width in view units and effective paint (straight RGBA including
+brush opacity). The result distinguishes round presets and other persistent
+writing brushes. The host can acquire style when a contact first becomes ink
+and request only routing facts on subsequent moves. If a successful lift
+commits the stroke synchronously, `committed_generation` is the nonzero document
+generation following that commit. Otherwise it is zero. These facts do not
+publish a separate operation.
+
+`axiom_native_android_ink_frame` services the same frame as
+`axiom_native_frame` and returns the last acknowledged canonical EGL
+generation for the current surface. Zero means no acknowledged frame.
+Use this value with the lift receipt to retire a temporary stroke. EGL
+acknowledgement means the frame was queued to the surface, with display
+composition occurring asynchronously. Reset all retained visuals on
+detachment, resize or loss of focus. Invalid ABI records, wrong threads and
+stale attachments follow the existing native status rules.
+
 ## Host-supplied fonts
 
 `version.features.fontImport = 1` advertises `text/importFont`. The attached

@@ -8,6 +8,8 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
+import com.facebook.react.uimanager.ThemedReactContext
+import dev.mostorm.axiom.xbh.InkPreviewSession
 
 class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.FrameCallback {
   private val canonical=SurfaceView(context)
@@ -19,12 +21,20 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
   private var running=false
   private var boundWidth=0
   private var boundHeight=0
+  private var inkSession: InkPreviewSession? = null
+  private val inkFeedback by lazy { LongArray(3) }
+  private val inkStyle by lazy { FloatArray(5) }
   companion object { init { System.loadLibrary("axiom_react_native_android") } }
   private external fun attach(token: String, canonical: Surface, preview: Surface, width: Float, height: Float, dpr: Float): Long
   private external fun detach(token: String, generation: Long): Boolean
   private external fun resize(token: String, generation: Long, width: Float, height: Float, dpr: Float): Boolean
   private external fun frame(token: String, generation: Long): Boolean
   private external fun input(token: String, generation: Long, pointer: Long, times: LongArray, values: FloatArray, phase: Int, tool: Int, pressure: Boolean): Boolean
+  private external fun inkFrame(token: String, generation: Long): Long
+  private external fun inkInput(token: String, generation: Long, pointer: Long, times: LongArray,
+    values: FloatArray, phase: Int, tool: Int, pressure: Boolean, readStyle: Boolean,
+    feedback: LongArray, style: FloatArray): Boolean
+
   init {
     addView(canonical,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
     preview.setZOrderMediaOverlay(true);preview.holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -43,16 +53,48 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
     val a=canonicalSurface?:return;val b=previewSurface?:return
     if(token.isEmpty()||width<=0||height<=0||!a.isValid||!b.isValid)return
     val d=resources.displayMetrics.density
-    if(generation==0L)generation=attach(token,a,b,width/d,height/d,d)
-    else if(width!=boundWidth||height!=boundHeight)resize(token,generation,width/d,height/d,d)
+    if(generation==0L) {
+      generation=attach(token,a,b,width/d,height/d,d)
+      if (generation != 0L) {
+        inkSession = (context as? ThemedReactContext)?.reactApplicationContext
+          ?.getNativeModule(AxiomNativeModule::class.java)?.inkPreviewSession(token)
+        inkSession?.attach(this)
+      }
+    } else if(width!=boundWidth||height!=boundHeight) {
+      inkSession?.resize()
+      resize(token,generation,width/d,height/d,d)
+    }
     boundWidth=width;boundHeight=height
     if(generation!=0L&&!running){running=true;Choreographer.getInstance().postFrameCallback(this)}
   }
-  fun releaseSurface() { if(generation!=0L)detach(token,generation);generation=0;boundWidth=0;boundHeight=0;running=false;Choreographer.getInstance().removeFrameCallback(this) }
+  fun releaseSurface() {
+    inkSession?.detach()
+    inkSession = null
+    if(generation!=0L)detach(token,generation)
+    generation=0;boundWidth=0;boundHeight=0;running=false
+    Choreographer.getInstance().removeFrameCallback(this)
+  }
   override fun onAttachedToWindow() { super.onAttachedToWindow();bind() }
   override fun onDetachedFromWindow() { releaseSurface();super.onDetachedFromWindow() }
   override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) { super.onSizeChanged(w,h,oldw,oldh);bind() }
-  override fun doFrame(time: Long) { if(running&&generation!=0L){frame(token,generation);Choreographer.getInstance().postFrameCallback(this)} }
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    if (!hasWindowFocus) inkSession?.cancel()
+  }
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    if (visibility != VISIBLE) inkSession?.cancel()
+  }
+  override fun doFrame(time: Long) {
+    if (!running || generation == 0L) return
+    val ink = inkSession
+    if (ink != null && ink.hasReleasedStrokes()) ink.onFrame(inkFrame(token, generation))
+    else {
+      frame(token, generation)
+      ink?.onFrame(0)
+    }
+    Choreographer.getInstance().postFrameCallback(this)
+  }
   override fun onInterceptTouchEvent(event: MotionEvent)=true
   override fun onTouchEvent(e: MotionEvent): Boolean {
     if(generation==0L)return false
@@ -62,6 +104,7 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
     val indices=if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_CANCEL)(0 until e.pointerCount).toList() else listOf(e.actionIndex)
     val phase=when(action){MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->0;MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP->2;MotionEvent.ACTION_CANCEL->3;else->1}
     val d=resources.displayMetrics.density
+    val ink = inkSession?.takeIf { it.tracks(e, phase) }
     for(i in indices){
       val history=if(phase==1)e.historySize else 0
       val times=LongArray(history+1)
@@ -72,7 +115,13 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
       // MotionEvent ids are zero-based; shared Runtime reserves zero as invalid.
       // Widen before adding so each Android contact retains a unique identity.
       val pointer=e.getPointerId(i).toLong()+1L
-      input(token,generation,pointer,times,points,phase,if(pen)2 else 1,pen)
+      val tool = if (pen) 2 else 1
+      if (ink == null) input(token,generation,pointer,times,points,phase,tool,pen)
+      else {
+        val accepted = inkInput(token, generation, pointer, times, points, phase, tool, pen,
+          ink.needsStyle(), inkFeedback, inkStyle)
+        ink.observe(e, phase, accepted, inkFeedback, inkStyle, d)
+      }
     }
     return true
   }

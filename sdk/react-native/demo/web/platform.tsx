@@ -8,7 +8,7 @@ export type DemoController = Controller;
 export const isWebDemo = true;
 export const NativeDemoGlass = null;
 export const windowsCanvasResolution = undefined;
-export const s65Preview = undefined;
+export const demoAndroidInkPreview = (_controller: DemoController) => undefined;
 
 const touchPointer = matchMedia('(pointer: coarse)');
 function subscribeTouchPointer(update: () => void) {
