@@ -94,6 +94,62 @@ engine must match. This adds value metadata without exposing Runtime owners,
 changing DLL exports, buffer lifetime, owner-thread/reentrancy or receipt semantics.
 See sdk/VERSIONING.md for immutable npm/tag and build lifecycle rules.
 
+### Board color mode
+
+`readBuildInfo().features.boardColorMode === 1` advertises a local view
+setting. `readBoardColorMode()` returns `'light'` (authored colors, the
+default) or `'dark'`. `await setBoardColorMode(mode)` returns the applied
+mode on the owner queue. Both methods return Promises on the Controller.
+A successful write acknowledges the setting. Pixels follow on the next
+presentation. Repeating the same mode is idempotent. Unknown values reject
+with `INVALID_ARGUMENT` and leave the current mode intact.
+
+Dark mode maps HSL lightness `L` to `1 - L` for every authored paint before
+opacity, coverage and blending. It preserves hue, saturation and alpha.
+For normalized RGB, add `1 - max(R,G,B) - min(R,G,B)` to each channel.
+For example, `#474747` becomes `#B8B8B8` and `#0A3EDB` becomes `#2458F5`.
+Colors at 50% lightness stay unchanged. The same transform converts a
+displayed picker value back to the authored value for SDK commands.
+This applies to paper, pattern paint, vector fills, outlines, text, table
+cells and grids, captured ink and live ink (including a fixed tint).
+Raster image pixels, editing handles and host chrome keep their own colors.
+The Shell chooses whether its theme controls the mode.
+
+This setting works in read-only views. It survives surface reattachment.
+A new Runtime, including one restored from a Snapshot, starts in light mode.
+Background, brush and object reads, incoming and outgoing Operations,
+Snapshots, History and exported images use authored colors. Changing the
+mode does not finish text editing, change the selection or move the camera.
+Existing close, owner-thread and non-reentrancy rules apply.
+
+### Live ink preview color
+
+`readBuildInfo().features.inkPreviewColor === 1` advertises the live ink paint
+setting. `diagnostics.readInkPreviewColor()` returns an owned normalized
+`[red, green, blue, alpha]` tuple or `null`. The default, `null`, uses the
+same color, color alpha and brush opacity as the committed stroke, captured
+when the brush contact started. A fixed color uses its own alpha as the
+preview opacity. Each component of a fixed color must be a finite
+number in [0, 1]. `diagnostics.setInkPreviewColor(color)` returns the applied
+value with Runtime float precision. It updates an active brush preview on its
+next presentation opportunity. The return value acknowledges the setting.
+
+Web Runtime reads are synchronous and writes use the owner queue. Web and
+React Native Controller calls return Promises. The native owner-thread bridge
+uses `{"command":"diagnostics","action":"readInkPreviewColor"}` and
+`{"command":"diagnostics","action":"setInkPreviewColor","color":null}` with no
+binary payload. Successful replies carry `value`. Invalid colors reject with
+`INVALID_ARGUMENT`. Existing attachment, close, reentrancy, and native
+response buffer ownership rules apply. The Windows C++ wrapper exposes
+`readInkPreviewColor()` and `setInkPreviewColor(color)` through `axiom_call`.
+
+The setting belongs to the Runtime instance and survives a surface rebind.
+A fresh Runtime, including one opened from a Snapshot, follows the brush paint.
+Brush settings, committed strokes, Operations, Snapshots, image exports and
+History are unaffected. Laser and eraser feedback retain their tool paint.
+Separate host-owned ink surfaces such as Windows InkPresenter retain their
+host paint.
+
 CPU Worker candidate ordered editing (local unpublished development):
 `RuntimeState.pending` is an optional owned read-only value snapshot. It contains
 at most eight intents with decimal-string runtime/lifetime/serial tokens, kind,

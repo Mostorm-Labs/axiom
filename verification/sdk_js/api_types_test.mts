@@ -18,8 +18,14 @@ const canonicalCacheBytes:string=cache.diagnostics.readCacheUsage().canonicalByt
 void [optionalCacheBytes,canonicalCacheBytes];
 // @ts-expect-error profiles are a closed set
 await createRuntime({mount:document.createElement('div'),diagnostics:{cacheProfile:'max'}});
-// @ts-expect-error a live Runtime has read-only diagnostics
+// @ts-expect-error Cache profiles can only be configured at startup.
 void cache.diagnostics.setCacheProfile('low');
+const paint:Color|null=cache.diagnostics.readInkPreviewColor();
+const applied:Color|null=await cache.diagnostics.setInkPreviewColor([0,1,0,.5]);
+await cache.diagnostics.setInkPreviewColor(null);
+void [paint,applied];
+// @ts-expect-error Fixed ink preview paint requires all four channels.
+await cache.diagnostics.setInkPreviewColor([0,1,0]);
 const connectorOptions=sdk.readConnectorDefaults();
 const wire=sdk.readConnector();
 if(wire.available){
@@ -40,6 +46,12 @@ await sdk.duplicateSelection({parentId:'bad'});
 const imageExportVersion:1=sdk.readBuildInfo().features.imageExport;
 void imageExportVersion;
 const paperVersion:1=sdk.readBuildInfo().features.paperBackground;
+const boardColorModeVersion:1=sdk.readBuildInfo().features.boardColorMode;
+const boardMode:'dark'|'light'=sdk.readBoardColorMode();
+const nextBoardMode:'dark'|'light'=await sdk.setBoardColorMode('dark');
+void [boardColorModeVersion,boardMode,nextBoardMode];
+// @ts-expect-error Only explicit, resolved display modes are accepted.
+await sdk.setBoardColorMode('auto');
 void paperVersion;
 await sdk.setBackground({...sdk.readBackground(),mode:'parchment'});
 await sdk.setBackground({...sdk.readBackground(),mode:'notebook'});

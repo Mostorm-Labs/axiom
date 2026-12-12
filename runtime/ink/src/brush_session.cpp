@@ -42,6 +42,7 @@ bool BrushSession::begin() {
         c.smoothing=config.smoothing;c.endTaper=config.endTaper;c.geometryConfig=config;
         c.directionalPressure = state_.package.profileId == "fountain-pen-v1";
         c.roundDirectionalTurns = c.directionalPressure && state_.package.revision >= 2;
+        c.simplifyDirectionalKnots = c.directionalPressure && state_.package.revision >= 9;
         c.delayDownstrokeWeight = c.directionalPressure && state_.package.revision == 3;
         if (c.directionalPressure && state_.package.revision >= 4)
             c.fountainCrestOverlap = state_.package.revision == 4 ? 1. : .27;

@@ -1,6 +1,6 @@
 import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-owner.mjs';
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
-import {copyDiagnosticsOptions, fontImportArgs} from '../api/internal/values.mjs';
+import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
@@ -435,6 +435,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,
         readCacheUsage:()=>call('diagnostics',{action:'readCacheUsage'}).value,
+        readInkPreviewColor:()=>call('diagnostics',{action:'readInkPreviewColor'}).value,
+        setInkPreviewColor:async color=>{
+          const value=copyValue(color);
+          return enqueue(()=>call('diagnostics',{action:'setInkPreviewColor',color:value}).value,false);
+        },
       }),
       readBuildInfo:()=>call('version'),
       readState:()=>call('state').value,
@@ -457,6 +462,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
         }
         if(value.background==='transparent'&&value.format&&value.format!=='png')throw new AxiomError('INVALID_ARGUMENT','Transparent background requires PNG');
         return enqueue(()=>{const result=call('exportImage',{options:value});return {...result.value,bytes:module.HEAPU8.slice(module._axiom_js_bytes(),module._axiom_js_bytes()+module._axiom_js_size())};},false,false);
+      },
+      readBoardColorMode:()=>call('boardColorMode',{action:'read'}).value,
+      setBoardColorMode:async mode=>{
+        if(mode!=='light' && mode!=='dark')throw new AxiomError('INVALID_ARGUMENT');
+        return enqueue(()=>call('boardColorMode',{action:'set',mode}).value,false);
       },
       readBackground:()=>call('background').value,
       setBackground:async value=>{

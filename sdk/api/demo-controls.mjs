@@ -6,7 +6,7 @@
 export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 6}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
-  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 8}),
+  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 9}),
   Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 3}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 8}),
@@ -85,6 +85,10 @@ export const DEMO_LANDSCAPE_TOOLS = Object.freeze([
 export const DEMO_DEBUG_TABS = choices([
   ['parameters', '参数'], ['diagnostics', '诊断'], ['drawing', '绘图风格'],
 ]);
+export const DEMO_INK_PREVIEW_MODES = choices([
+  ['canonical', '跟随正式笔迹'], ['fixed', '指定颜色'],
+]);
+export const DEMO_INK_PREVIEW_TINT = Object.freeze([1, 0.62, 0.04, 0.55]);
 export const DEMO_BOARD_CHROME = Object.freeze({
   create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
@@ -697,13 +701,13 @@ export function createDemoBrushTray({readBrushConfig, selectBrush, setBrushConfi
 }
 
 export const DEMO_QUICK_COLORS = choices([
-  ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
+  ['none', '无'], ['#000000', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
   ['#f2c94c', '黄'], ['#2f9e44', '绿'], ['#0c8599', '青'], ['#1971c2', '蓝'], ['#7048e8', '紫'], ['#d6336c', '粉'],
 ]);
 export const DEMO_LANDSCAPE_QUICK_COLORS = Object.freeze(DEMO_QUICK_COLORS.filter(({id}) =>
   id !== '#0c8599' && id !== '#d6336c'));
 export const DEMO_INK_PALETTE = choices([
-  ['#f4f4f5','雪白'], ['#27303f','石墨'], ['#a7aebc','银灰'], ['#b5a2ff','紫藤'], ['#f08aa4','晚霞'],
+  ['#ffffff','白'], ['#000000','黑'], ['#a7aebc','银灰'], ['#b5a2ff','紫藤'], ['#f08aa4','晚霞'],
   ['#f2786c','朱红'], ['#e9b96e','琥珀'], ['#ecd977','柠黄'], ['#80cfa4','薄荷'], ['#71b9b5','湖青'],
   ['#8bbcf0','天空'],
 ]);
@@ -712,6 +716,28 @@ export const DEMO_TEXT_FORMATS = choices([
   ['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线'], ['strikethrough', '删除线'], ['bulleted', '项目符号'],
 ]);
 
+// The same HSL lightness reflection converts authored paint to a displayed
+// swatch and a picker choice back to authored paint. Match foundation::boardColor.
+function reflectLightness(r, g, b, scale) {
+  const shift = scale - Math.max(r,g,b) - Math.min(r,g,b);
+  return [r,g,b].map(channel => Math.max(0, Math.min(scale, channel + shift)));
+}
+
+export function demoBoardColor(color, mode) {
+  if (mode !== 'dark') return color;
+  const [r,g,b,a] = color;
+  return [...reflectLightness(r,g,b,1),a];
+}
+
+// Preserve "none" and leave validation of custom input to the existing picker.
+export function demoBoardSwatch(value, mode) {
+  if (mode !== 'dark') return value;
+  const digits = value.trim().replace(/^#/, '');
+  if (!/^[\da-f]{6}$/i.test(digits)) return value;
+  const rgb = [0,2,4].map(offset => Number.parseInt(digits.slice(offset, offset + 2), 16));
+  return '#' + reflectLightness(...rgb,255).map(n => n.toString(16).padStart(2,'0')).join('');
+}
+
 const paletteRgb = DEMO_QUICK_COLORS.slice(1).map(({id}) => [id, [1, 3, 5].map(offset =>
   Math.fround(Number.parseInt(id.slice(offset, offset + 2), 16) / 255))]);
 
@@ -719,7 +745,9 @@ export function demoQuickColor(color, none = false, mixed = false) {
   if (mixed) return undefined;
   if (none) return 'none';
   if (color[3] !== 1) return undefined;
-  return paletteRgb.find(([,channels]) => channels.every((channel, index) => channel === Math.fround(color[index])))?.[0];
+  // A lightness reflection after a float32 SDK round trip can differ by one float32 epsilon.
+  return paletteRgb.find(([,channels]) => channels.every((channel, index) =>
+    Math.abs(channel - color[index]) <= 2 ** -23))?.[0];
 }
 
 // A custom or mixed value has no corresponding shortcut.

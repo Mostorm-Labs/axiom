@@ -48,6 +48,8 @@ async function openDemo({width, height, touch, mobile}) {
   const response = await page.goto(url);
   assert(response?.ok(), 'The standalone React Native Web Demo page should be served');
   assert.match(await page.title(), /React Native Web/);
+  await page.waitForFunction(() => window.testControllers?.length > 0);
+  await button(page.getByTestId('demo-dock'), '图形').waitFor();
   await ready(page);
   assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch);
   return page;
@@ -62,6 +64,98 @@ async function draw(page, [x1, y1], [x2, y2]) {
   await page.mouse.down();
   await page.mouse.move(x2, y2, {steps: 12});
   await page.mouse.up();
+}
+
+async function verifyInkPreviewSettings(page, name) {
+  const readPaintState = () => page.evaluate(async () => {
+    const controller = window.testControllers[0];
+    const {generation, canUndo, canRedo} = await controller.readState();
+    return {generation, canUndo, canRedo, brush: await controller.readBrushConfig()};
+  });
+  const readPreview = () => page.evaluate(() => window.testControllers[0].diagnostics.readInkPreviewColor());
+  const before = await readPaintState();
+  for (const [action,expected] of [['切换为深色','dark'],['切换为浅色','light']]) {
+    await button(page, action).click();
+    await page.waitForFunction(async mode => await window.testControllers[0].readBoardColorMode() === mode, expected);
+    assert.deepEqual(await readPaintState(), before);
+    await capture(page, name + '-board-' + expected);
+  }
+  await button(page.getByTestId('demo-parameters-entry'), '参数').click();
+  const panel = page.getByTestId('demo-parameters');
+  const follow = button(panel, '跟随正式笔迹');
+  const fixed = button(panel, '指定颜色');
+  const sky = button(panel, '预览颜色 · 天空');
+  await follow.waitFor();
+  assert.equal(await sky.isVisible(), false);
+  assert.equal(await readPreview(), null);
+  await fixed.click();
+  await sky.click();
+  const opacity = panel.getByLabel('预览不透明度数值', {exact: true});
+  await opacity.fill('25');
+  await opacity.press('Tab');
+  const paint = await page.evaluate(async () => {
+    const deadline = performance.now() + 5000;
+    do {
+      const color = await window.testControllers[0].diagnostics.readInkPreviewColor();
+      if (color?.[3] === .25) return color;
+      await new Promise(requestAnimationFrame);
+    } while (performance.now() < deadline);
+    throw new Error('Preview opacity did not apply');
+  });
+  assert.deepEqual(paint.map(value => Math.round(value * 255)), [139, 188, 240, 64]);
+  await capture(page, `${name}-ink-preview-settings`);
+  await follow.click();
+  await sky.waitFor({state: 'hidden'});
+  assert.equal(await readPreview(), null);
+  await fixed.click();
+  await opacity.waitFor();
+  assert.equal(await opacity.inputValue(), '25');
+  assert.deepEqual(await readPreview(), paint);
+  await follow.click();
+  await button(panel, '关闭参数').click();
+  assert.deepEqual(await readPaintState(), before);
+}
+
+async function verifyBrushPalette(page) {
+  const tray = page.getByTestId('demo-brush-tools');
+  const palette = page.getByTestId('demo-dock-panel');
+  const trigger = button(tray,'画笔颜色');
+  const before = await state(page);
+  const choose = async (label, rgb) => {
+    await trigger.click();
+    await button(palette,'画笔颜色 · ' + label).click();
+    await page.waitForFunction(async rgb => {
+      const brush = await window.testControllers[0].readBrushConfig();
+      return brush.color.slice(0,3).every((c,i) => Math.round(c*255) === rgb[i]);
+    },rgb);
+    await trigger.click();
+    await palette.waitFor({state:'hidden'});
+  };
+  await choose('黑',[0,0,0]);
+  await button(page,'切换为深色').click();
+  await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
+  await choose('天空',[15,64,116]); // displayed #8bbcf0
+  await trigger.click();
+  await button(palette,'自定义颜色').click();
+  const custom = palette.getByRole('textbox',{name:'自定义颜色',exact:true});
+  assert.equal(await custom.inputValue(),'#8bbcf0');
+  await custom.fill('#474747');
+  await custom.press('Tab');
+  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig())
+    .color.slice(0,3).every(c => Math.round(c*255) === 184));
+  assert.equal(await custom.inputValue(),'#474747');
+  await trigger.click();
+  await palette.waitFor({state:'hidden'});
+  await choose('黑',[255,255,255]);
+  await button(tray,'钢笔').click();
+  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).size === 8);
+  await button(tray,'Pen').click();
+  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).color[0] === 1);
+  await choose('白',[0,0,0]);
+  await button(page,'切换为浅色').click();
+  await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'light');
+  const after = await state(page);
+  assert.deepEqual([after.generation,after.canUndo,after.objects],[before.generation,before.canUndo,before.objects]);
 }
 
 async function verifyChrome(page, {name, width, height, target, pens}) {
@@ -144,11 +238,53 @@ try {
     {name: 'phone', width: 390, height: 844, touch: true, mobile: true, target: 44, pens: 6},
   ]) {
     const preview = await openDemo(profile);
+    if (profile.name === 'desktop') {
+      await verifyInkPreviewSettings(preview, profile.name);
+      await verifyBrushPalette(preview);
+    }
     await verifyChrome(preview, profile);
+    if (profile.name === 'desktop') {
+      const toolbar = preview.getByTestId('shape-toolbar');
+      const menu = preview.getByTestId('demo-selection-menu');
+      const black = button(menu,'填充色 · 黑');
+      const white = button(menu,'填充色 · 白');
+      // The SDK commit can precede the React render that remounts the selection menu.
+      const waitForBlackSelection = () => preview.waitForFunction(() => {
+        const swatch = document.querySelector('[data-testid="demo-selection-menu"] [aria-label="填充色 · 黑"]');
+        return swatch && getComputedStyle(swatch).borderColor !== 'rgba(0, 0, 0, 0)';
+      });
+      const fill = () => preview.evaluate(async () => (await window.testControllers[0].appearance.read()).values.fill);
+      await button(toolbar,'填充').click();
+      await black.click();
+      await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 0);
+      assert.deepEqual(await fill(),[0,0,0,1]);
+      await waitForBlackSelection();
+      await preview.keyboard.press('Escape');
+      await menu.waitFor({state:'hidden'});
+      const painted = await state(preview);
+      await button(preview,'切换为深色').click();
+      await preview.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
+      assert.equal((await state(preview)).generation,painted.generation);
+      await button(toolbar,'填充').click();
+      await white.waitFor();
+      const border = swatch => swatch.evaluate(node => getComputedStyle(node).borderColor);
+      const active = await border(white);
+      const inactive = await border(black);
+      assert.notEqual(active,inactive);
+      await black.click();
+      await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 1);
+      assert.deepEqual(await fill(),[1,1,1,1]);
+      await waitForBlackSelection();
+      await preview.mouse.move(82,685);
+      assert.equal(await border(black),active);
+      assert.equal(await border(white),inactive);
+      await capture(preview,'desktop-rectangle-dark');
+    }
     await preview.context().close();
   }
   const tablet = {name: 'ipad-landscape', width: 1180, height: 820, touch: true, target: 44, pens: 5};
   const page = await openDemo(tablet);
+  await verifyInkPreviewSettings(page, tablet.name);
   const original = await page.request.get(new URL('example.html', root).href);
   assert(original.ok(), 'The HTML Demo should still be served alongside it');
   assert.match(await original.text(), /<title>Axiom SDK Demo<\/title>/);

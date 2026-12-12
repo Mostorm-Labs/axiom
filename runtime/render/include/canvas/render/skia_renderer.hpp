@@ -60,7 +60,8 @@ class SkiaRenderer final {
     void serviceResourceRetirements(ResourceServiceMode = ResourceServiceMode::kOwnerOpportunity)noexcept;
     [[nodiscard]] bool resourceRetirementPending()const noexcept;
     explicit SkiaRenderer(ImageResourceResolver* images) : SkiaRenderer() { images_ = images; }
-    void setImageResolver(ImageResourceResolver* images) noexcept { images_ = images; ++resourceEpoch_; clearRenderCache(); }
+    void invalidatePresentationResources() noexcept { ++resourceEpoch_; clearRenderCache(); }
+    void setImageResolver(ImageResourceResolver* images) noexcept { images_ = images; invalidatePresentationResources(); }
     [[nodiscard]] BackendSubmissionResult renderFrame(
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay = nullptr,

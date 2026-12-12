@@ -51,7 +51,8 @@ struct CompactRasterWork final {
 void drawCompactStrokeToSkCanvas(SkCanvas&,const foundation::InkBrushConfig&,
                                 std::span<const foundation::InkKnot>,std::uint64_t seed=0,
                                 CompactRasterWork* work=nullptr, const SkPicture* coverage=nullptr, const CompactDeviceGrid* grid=nullptr,bool compatibleCoverage=false, CompactCoverageTargets* targets=nullptr,
-                                const CompactStrokeRange* range=nullptr,const PreparedNavigationGeometry* prepared=nullptr,bool yieldOnAllocation=false);
+                                const CompactStrokeRange* range=nullptr,const PreparedNavigationGeometry* prepared=nullptr,bool yieldOnAllocation=false,
+                                foundation::BoardColorMode mode=foundation::BoardColorMode::kLight);
 // Disposable scalar distance coverage. The material is evaluated once after
 // stable prefix and replaceable tail have been combined with max coverage.
 void drawCompactContourCoverageToSkCanvas(SkCanvas&,const foundation::InkBrushConfig&,const ink::CompactContour&,bool gpuWhiteCoverage=false);
@@ -63,7 +64,8 @@ void drawCompactCoverageRangeToSkCanvas(SkCanvas&,const foundation::InkBrushConf
     std::span<const foundation::InkKnot>,std::size_t begin,std::size_t end,double beginDistance=-1,double totalDistance=-1,std::uint64_t seed=0);
 void compositeCompactCoverageToSkCanvas(SkCanvas&,const SkImage&,
                                        const foundation::InkBrushConfig&,std::uint64_t seed=0,
-                                       int deviceX=0,int deviceY=0);
+                                       int deviceX=0,int deviceY=0,
+                                       foundation::BoardColorMode mode=foundation::BoardColorMode::kLight);
 
 [[nodiscard]] BackendSubmissionResult validateReferencePlan(const FramePlan&);
 [[nodiscard]] BackendSubmissionResult validateReferencePlan(const FramePlan&,ReferenceValidationCache*,HistoryValidationPolicy);

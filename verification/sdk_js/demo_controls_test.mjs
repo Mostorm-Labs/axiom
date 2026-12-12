@@ -7,12 +7,63 @@ import {
   DEMO_BRUSH_NIBS,
   DEMO_BRUSHES,
   DEMO_CHROME_ICONS,
+  DEMO_QUICK_COLORS,
+  DEMO_INK_PALETTE,
+  DEMO_LANDSCAPE_QUICK_COLORS,
+  demoBoardColor,
+  demoBoardSwatch,
+  demoQuickColor,
   DEMO_DRAWING_TOOLS,
   DEMO_SHAPES,
   DEMO_SELECTION_MODES,
   DEMO_ERASER_MODES,
   resolveDemoBrushChoices,
 } from '../../sdk/api/demo-controls.mjs';
+
+test('both object palettes use exact black and white and keep no fill separate', () => {
+  for (const choices of [DEMO_QUICK_COLORS,DEMO_LANDSCAPE_QUICK_COLORS]) {
+    const byLabel = label => choices.find(choice => choice.label === label)?.id;
+    assert.equal(byLabel('黑'),'#000000');
+    assert.equal(byLabel('白'),'#ffffff');
+    assert.equal(byLabel('无'),'none');
+  }
+});
+
+test('board colors reflect HSL lightness and preserve hue, saturation and alpha', () => {
+  const pairs = [
+    ['#000000','#ffffff'], ['#474747','#b8b8b8'], ['#27303f','#c0c9d8'],
+    ['#f4f4f5','#0a0a0b'], ['#101a31','#ced8ef'], ['#1f2937','#c8d2e0'],
+    ['#0a3edb','#2458f5'], ['#e4effa','#05101b'], ['#ffeb3b','#c4b000'],
+    ['#ff0022','#ff0022'], ['#000001','#fefeff'],
+  ];
+  const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
+  for (const [from,to] of pairs) {
+    assert.equal(demoBoardSwatch(from,'light'),from);
+    assert.equal(demoBoardSwatch(from,'dark'),to);
+    assert.equal(demoBoardSwatch(to,'dark'),from);
+    const original = [...rgb(from),.4];
+    const shown = demoBoardColor(original,'dark');
+    assert.deepEqual(demoBoardColor(original,'light'),original);
+    assert.equal(shown[3],.4);
+    for (const i of [0,1,2]) {
+      assert(Math.abs(shown[i]-rgb(to)[i])<1e-12);
+      assert(Math.abs(demoBoardColor(shown,'dark')[i]-original[i])<1e-12);
+    }
+  }
+  assert.equal(demoBoardSwatch('FFFFFF','dark'),'#000000');
+  for (const input of ['none','invalid','#ffff','#12gg00']) assert.equal(demoBoardSwatch(input,'dark'),input);
+});
+
+test('each ink and object swatch remains selectable after conversion through SDK float precision', () => {
+  assert.deepEqual(DEMO_INK_PALETTE.slice(0,2).map(({id})=>id),['#ffffff','#000000']);
+  for (const {id} of [...DEMO_INK_PALETTE,...DEMO_QUICK_COLORS.slice(1)]) {
+    const authored = demoBoardSwatch(id,'dark');
+    assert.equal(demoBoardSwatch(authored,'dark'),id);
+    const read = [1,3,5].map(i=>Math.fround(parseInt(authored.slice(i,i+2),16)/255));
+    const visible = demoBoardColor([...read,1],'dark');
+    if (DEMO_QUICK_COLORS.some(c=>c.id===id)) assert.equal(demoQuickColor(visible),id);
+  }
+});
 
 test('the landscape React Native demo has an image mask for every shared chrome glyph', () => {
   const source = readFileSync(new URL('../../sdk/react-native/src/demo-icon-masks.ts', import.meta.url), 'utf8');

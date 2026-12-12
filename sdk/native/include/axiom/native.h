@@ -57,7 +57,8 @@ AXIOM_NATIVE_API int axiom_native_input(const char* session,uint64_t generation,
 #if defined(__ANDROID__)
 /* Optional status for an Android host's temporary ink layer. Input is routed
    exactly once. A contact admitted to persistent ink can report the captured
-   width in logical view units and straight RGBA with effective brush opacity. */
+   width in logical view units and straight RGBA with effective brush opacity.
+   RGB includes the board color mode, independent of the Skia preview tint. */
 enum axiom_android_ink_kind { AXIOM_ANDROID_INK_NONE=0, AXIOM_ANDROID_INK_ROUND=1,
  AXIOM_ANDROID_INK_OTHER=2 };
 typedef struct axiom_android_ink_feedback {

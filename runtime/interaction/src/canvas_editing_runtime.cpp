@@ -90,11 +90,26 @@ bool propertyBool(const semantic::PropertyBag& bag, std::uint32_t id, bool fallb
 }
 }
 namespace {
+bool validColor(runtime::RgbaColor color) noexcept {
+  return std::ranges::all_of(std::array{color.r, color.g, color.b, color.a},
+      [](float component) { return std::isfinite(component) && component >= 0 && component <= 1; });
+}
+render::PreviewStyleOverride inkPreviewStyle(std::optional<runtime::RgbaColor> color,
+                                            foundation::BoardColorMode mode) noexcept {
+  render::PreviewStyleOverride style;
+  style.colorMode = mode;
+  if (color) {
+    style.red = color->r;
+    style.green = color->g;
+    style.blue = color->b;
+    style.alpha = color->a;
+    style.opacityMultiplier = color->a;
+  } else {
+    style.preferCapturedPaint = true;
+  }
+  return style;
+}
 bool validAppearance(const runtime::CanvasAppearance& a) {
-  const auto validColor=[](runtime::RgbaColor c){
-    for(const auto f:{c.r,c.g,c.b,c.a})if(!std::isfinite(f)||f<0||f>1)return false;
-    return true;
-  };
   return validColor(a.fill)&&validColor(a.stroke)&&std::isfinite(a.strokeWidth)&&
       a.strokeWidth>0&&std::isfinite(a.opacity)&&a.opacity>=0&&a.opacity<=1;
 }
@@ -806,7 +821,6 @@ bool CanvasEditingRuntime::brushBatch(
     const auto now=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     if(samples.front().phase==input::PointerPhase::kDown){
         if(!transientTrails_.begin(session,*inkBrushConfig_)||!previewController_||!previewProvider_||!previewController_->begin(1,session,1,previewProvider_->generation()))return false;
-        auto style=render::PreviewStyleOverride{};style.preferCapturedPaint=true;previewController_->setPresentationStyle(style);
     }
     const auto lastTime=samples.back().timestampNs;
     for(const auto& sample:samples){
@@ -1838,24 +1852,8 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
   brushSessionSeeds_[pointerId] = seed;
   brushPreviews_.erase(pointerId);
   if (platformPresentedInk_) return true;
-  // Other transient tools may override the preview paint. A subsequent
-  // brush session must start with the normal transient tint; otherwise the
-  // preview surface is submitted but visually indistinguishable from the
-  // canonical stroke unless the host supplies a presentation tint.
-  if (previewController_ != nullptr) {
-    render::PreviewStyleOverride style;
-    style.red = 1.0F;
-    style.green = 0.62F;
-    style.blue = 0.04F;
-    style.alpha = 0.55F;
-    style.opacityMultiplier = style.alpha;
-    style.overrideColor = true;
-    style.overrideOpacity = true;
-    // Keep the product's amber handoff cue for compact and legacy brushes.
-    // The renderer preserves captured geometry/material and tints only paint.
-    style.preferCapturedPaint = false;
-    previewController_->setPresentationStyle(style);
-  }
+  if (previewController_ != nullptr)
+    previewController_->setPresentationStyle(inkPreviewStyle(inkPreviewColor_, boardColorMode_));
   if (arcPreviewSink_ != nullptr) {
     ink::BrushPreviewDelta initial;
     const auto disposition = arcPreviewSink_->begin(
@@ -3896,9 +3894,46 @@ bool CanvasEditingRuntime::appendBrushSamples(
                                   viewport.translationX,
                                   viewport.translationY)) { AXIOM_ANDROID_DIAG("preview update failed rev=%llu active=%d state_rev=%llu gen=%llu geom_gen=%llu geom_rev=%llu", static_cast<unsigned long long>(delta.revision), previewController_ != nullptr && previewController_->active() ? 1 : 0, previewController_ == nullptr ? 0ULL : static_cast<unsigned long long>(previewController_->state().contentRevision), previewProvider_ == nullptr ? 0ULL : static_cast<unsigned long long>(previewProvider_->generation()), previewController_ == nullptr ? 0ULL : static_cast<unsigned long long>(previewController_->geometry().surfaceGeneration.value()), previewController_ == nullptr ? 0ULL : static_cast<unsigned long long>(previewController_->geometry().revision)); return false; }
   if (renderPreview && !platformPresentationDeferred_ &&
-      !previewController_->renderIfDirty()) { AXIOM_ANDROID_DIAG("preview render failed rev=%llu", static_cast<unsigned long long>(delta.revision)); return false; }
+      !previewController_->renderIfDirty(previewController_->presentationStyle())) { AXIOM_ANDROID_DIAG("preview render failed rev=%llu", static_cast<unsigned long long>(delta.revision)); return false; }
   brushPreviews_[pointerId] = std::move(delta.outline);
   brushPreviewDigest_ = hashOutline(brushPreviews_[pointerId]);
+  return true;
+}
+
+bool CanvasEditingRuntime::setBoardColorMode(foundation::BoardColorMode mode) noexcept {
+  using foundation::BoardColorMode;
+  if (std::this_thread::get_id() != ownerThread_ || closed_ || publicationCallbackActive_ ||
+      (mode != BoardColorMode::kLight && mode != BoardColorMode::kDark)) return false;
+  std::lock_guard lock(previewStateMutex_);
+  if (mode == boardColorMode_) return true;
+  boardColorMode_ = mode;
+  // Drop retained pixels and queued plans even on colored paper, where the
+  // background and the document revision can both match the previous frame.
+  skiaRenderer_.invalidatePresentationResources();
+  // Keep the resource stamps of in-flight stroke handoffs intact.
+  invalidateCanonicalPixels();
+  if (creationActive() || selectionTransformActive() || regionSelectionActive() ||
+      objectEraseFeedbackActive() || partialEraseFeedbackActive()) transientOverlayDirty_ = true;
+  if (previewController_) {
+    auto style = previewController_->presentationStyle();
+    style.colorMode = mode;
+    previewController_->setPresentationStyle(style);
+    ++previewDisplayRevision_;
+  }
+  return true;
+}
+
+bool CanvasEditingRuntime::setInkPreviewColor(std::optional<runtime::RgbaColor> color) noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || closed_ || publicationCallbackActive_ ||
+      (color && !validColor(*color))) return false;
+  std::lock_guard lock(previewStateMutex_);
+  if (color == inkPreviewColor_) return true;
+  inkPreviewColor_ = color;
+  if (!platformPresentedInk_ && !brushSessions_.empty() && previewController_ && previewController_->active()) {
+    previewController_->setPresentationStyle(inkPreviewStyle(color, boardColorMode_));
+    // The sample revision is unchanged. Invalidate captures that carry the old paint.
+    ++previewDisplayRevision_;
+  }
   return true;
 }
 
@@ -4210,7 +4245,8 @@ bool CanvasEditingRuntime::cancelBrushSession(std::uint64_t pointerId) noexcept 
   if (previewController_ != nullptr && previewProvider_ != nullptr) {
     cleaned = previewController_->cancelSession(pointerId) && cleaned;
     cleaned = previewController_->retireSession(pointerId, previewProvider_->generation()) && cleaned;
-    if (!platformPresentationDeferred_) cleaned = previewController_->renderIfDirty() && cleaned;
+    if (!platformPresentationDeferred_)
+      cleaned = previewController_->renderIfDirty(previewController_->presentationStyle()) && cleaned;
   }
   return cleaned;
 }
@@ -5071,12 +5107,12 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
         if (!visible) return {};
         auto source = render::DirectReferenceSource::buildTransient(frame, visible.value(), scene);
         if (!source || (frozenErasePreview && !applyPartialErasePreview(source.value()))) return {};
-        const auto plan = render::FramePlanBuilder::build(frame, source.value(), semanticObjects_.documentBackground());
+        const auto plan = render::FramePlanBuilder::build(frame, source.value(), semanticObjects_.documentBackground(), false, false, boardColorMode_);
         if (!plan) return {};
         return plan.value();
       };
       const auto result = skiaRenderer_.prepareNavigationOverview(*target, frame,
-          semanticObjects_.documentBackground(), build, eraseIdentity);
+          foundation::boardBackground(boardColorMode_, documentBackground()), build, eraseIdentity);
       if (prepareRestoredView) {
         if (metal) return result.code == render::BackendSubmissionCode::kRetry;
         if (result.code != render::BackendSubmissionCode::kRetry || !--restoredOverviewOpportunities_)
@@ -5101,7 +5137,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   if(!visible)return false;
   const auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
   if(!sources)return false;
-  const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground(),transparentCanvas_);
+  const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground(),transparentCanvas_,false,boardColorMode_);
   if(!composition)return false;
   G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   const auto generation=cameraGeneration();
@@ -5150,7 +5186,9 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
       diagnostics.semanticGeneration=chunkFrame.sceneGeneration.value();
       diagnostics.sceneRevision=chunkFrame.sceneReadToken.value();
       if(rawSceneEmpty)diagnostics.sceneEmptyProof=render::NavigationSceneEmptyProof{region,chunkFrame.sceneGeneration.value(),chunkFrame.sceneReadToken.value(),chunkFrame.viewId.value(),chunkFrame.surfaceGeneration.value(),chunkFrame.metricsGeneration.value()};
-      entries=std::move(sources.value().entries);return true;
+      entries=std::move(sources.value().entries);
+      for (auto& entry : entries) entry.colorMode = boardColorMode_;
+      return true;
   };
   // Prove exposed strips using the authoritative Scene object query, not
   // optional geometry chunks or the set of commands a renderer can consume.
@@ -5286,7 +5324,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   if(!retainDemand || !exactDemand_ || exactDemandProvider_!=activeSurfaceProvider() ||
      exactDemandDocument_!=documentId_ || exactDemandResourceEpoch_!=presentationResourceEpoch_ ||
      exactDemandSelectionRevision_!=selection_.revision() ||
-     !sameDemand(exactDemand_->frame,requestedFrame) || exactDemand_->background!=semanticObjects_.documentBackground())
+     !sameDemand(exactDemand_->frame,requestedFrame) || exactDemand_->background!=foundation::boardBackground(boardColorMode_, documentBackground()))
     exactDemand_.reset();
   // Unsubmitted work retains its original identity and canonical byte digest.
   // Attempts consume new high-water IDs, but no new logical frame is invented.
@@ -5631,7 +5669,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   applyContainerPreview(references.value());
   applySectionTitleEditor(references.value());
   AXIOM_FRAME_TIMING_END(adaptTiming);
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_);
+  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) { AXIOM_ANDROID_DIAG("present plan failed"); return {}; }
   return std::make_shared<const render::FramePlan>(std::move(plan.value()));
   };
@@ -5989,7 +6027,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
         return partialEraseWorldSegment(trace[i], trace[std::min(i+1, trace.size()-1)], intent.radius);
       };
       if (skiaRenderer_.presentLiveEraseOverview(*target, frame,
-          {zoom, viewport.translationX, viewport.translationY}, semanticObjects_.documentBackground(),
+          {zoom, viewport.translationX, viewport.translationY}, foundation::boardBackground(boardColorMode_, documentBackground()),
           eraseIdentity, selectionOverlay(), empty, segment,
           intent.frozenWorldHull ? &*intent.frozenWorldHull : nullptr)) {
         recordSubmittedViewport({zoom, 0, 0, zoom, viewport.translationX, viewport.translationY});
@@ -6176,7 +6214,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     for(auto& entry:references.value().entries)
       for(const auto& [pointer,ids]:objectEraseCandidates_){(void)pointer;if(ids.contains(entry.record.objectId)){entry.presentationOpacity=.2F;break;}}
   }
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_);
+  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) return false;
   const bool connectorCreation = creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow);

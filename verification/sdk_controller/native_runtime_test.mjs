@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {createTransportController} from '../../sdk/api/internal/transport.mjs';
 import {SDK_VERSION, SDK_SEMVER} from '../../sdk/api/axiom.mjs';
@@ -14,6 +15,14 @@ try{
  const build=await c.readBuildInfo();
  assert.equal(build.sdkSemver,SDK_SEMVER);assert.equal(build.sdkVersion,build.sdkSemver+'.'+build.buildNumber);assert(Number.isSafeInteger(build.buildNumber));
  assert.equal((await c.readState()).documentId,'a'.repeat(32));
+ assert.equal(build.features.boardColorMode,1);
+ assert.equal(await c.readBoardColorMode(),'light');
+ const originalBackground=await c.readBackground();
+ assert.equal(await c.setBoardColorMode('dark'),'dark');
+ await assert.rejects(c.setBoardColorMode('auto'),{code:'INVALID_ARGUMENT'});
+ assert.equal(await c.readBoardColorMode(),'dark');
+ assert.deepEqual(await c.readBackground(),originalBackground);
+ assert.equal(await c.setBoardColorMode('light'),'light');
  await c.selectBrush('crayon-wax-v1',3);assert.equal((await c.readBrushConfig()).family,4);
  await c.selectTool('partialEraser');assert.equal((await c.readState()).eraserMode,2);
  await c.selectShape('rectangle');
@@ -30,7 +39,18 @@ try{
  await assert.rejects(c.cutSelection(copied.stamp),e=>e.code==='STALE_CLIPBOARD');assert.equal((await c.readState()).objects,1);
  await selectRectangle();const fresh=await c.copySelection();await c.cutSelection(fresh.stamp);assert.equal((await c.readState()).objects,0);await c.undo();assert.equal((await c.readState()).objects,1);
  const state=await c.readState();const snapshot=await c.captureSnapshot({generation:state.generation,documentRevision:'9007199254740993',recoveryFrontier:[8,1,16,1,24,1]});assert(snapshot.bytes.byteLength>0);
- const table=await c.table.create({rows:2,columns:2,x:200,y:200});assert((await c.table.read(table.objectId)).available);await c.text.finish();await c.undo();
+ // The portable host does not install a font or open a cell editor on table.create.
+ const font=await c.text.importFont(await readFile(new URL('../../assets/fonts/imported/Excalifont/Excalifont-Regular.ttf',import.meta.url)));
+ await c.text.setCreationDefaults({...await c.text.readCreationDefaults(),font:font.fontId});
+ const table=await c.table.create({rows:2,columns:2,x:200,y:200});
+ const cells=await c.table.read(table.objectId);assert(cells.available);
+ await c.table.edit({objectId:table.objectId,rowId:cells.rows[0].id,columnId:cells.columns[0].id});
+ const editingCell=await c.text.read();
+ assert.equal(editingCell.phase,1);
+ await c.setBoardColorMode('dark');
+ assert.deepEqual((await c.text.read()).token,editingCell.token);
+ await c.setBoardColorMode('light');
+ await c.text.finish();await c.undo();
  await c.text.create(180,100,200);await c.text.replace('Hello');assert.equal((await c.text.read()).projection.length,5);await c.text.finish();
  await c.text.create(230, 145, 200);
  const edit = () => c.text.read();
@@ -58,5 +78,5 @@ try{
  await c.text.finish();
  const sticky=await c.createSticky({size:80,x:260,y:200});assert.match(sticky.objectId,/^[0-9a-f]{32}$/);
  const connector=await c.createConnector({start:{point:[20,350]},end:{point:[200,380]},routing:1});assert.match(connector.objectId,/^[0-9a-f]{32}$/);assert.notEqual(sticky.objectId,connector.objectId);
- await c.close();console.log('Native transport → real Session/Runtime: clipboard, stamps, tools, brush, pointer, History, snapshot, text PASS');
+ await c.close();console.log('Native transport → real Session/Runtime: board color mode, clipboard, stamps, tools, brush, pointer, History, snapshot, text PASS');
 }finally{child.stdin.end();await new Promise(r=>child.once('exit',r));}

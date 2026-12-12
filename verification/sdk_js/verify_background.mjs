@@ -91,6 +91,12 @@ try {
   observation.checks.demoDefaultTool=await evaluate("document.querySelector('button[data-tool=\\\"tool:0\\\"]')?.getAttribute('aria-pressed')==='true'");
   let beforeDraft;
   for(let n=0;n<100;++n){beforeDraft=await demoPixel();if(beforeDraft[3]===255)break;await delay(25);}
+  for (const [mode,value] of [['dark',0],['light',255]]) {
+    await evaluate("document.getElementById('appearance-toggle').click()");
+    let pixel;
+    for(let n=0;n<100;++n){pixel=await demoPixel();if(pixel[3]===255&&pixel[0]===value)break;await delay(25);}
+    observation.checks['demoTheme_'+mode]=pixel[3]===255&&pixel.slice(0,3).every(n=>n===value);
+  }
   await evaluate(`(()=>{for(const [id,value] of [['background-mode','grid'],['background-color','#00ff00'],['background-pattern-color','#ff0000']]){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}})()`);
   observation.checks.demoDraft=JSON.stringify(await demoPixel())===JSON.stringify(beforeDraft);
   await evaluate("document.getElementById('background-cancel').click()");

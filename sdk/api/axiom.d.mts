@@ -4,6 +4,7 @@ export const SDK_VERSION: '2.0.0.0';
 export class AxiomError extends Error {code: string; details: Record<string,unknown>; constructor(code:string,message?:string,details?:Record<string,unknown>);}
 export type Id128 = string;
 export type Revision = string;
+export type BoardColorMode = 'light'|'dark';
 export interface BoardOverview {
   available:boolean; generation:Revision;
   bounds:[left:number,top:number,right:number,bottom:number]|null;
@@ -102,9 +103,19 @@ interface ControlMethods {
   table:TableAPI;
   appearance:AppearanceAPI;
   readonly version:'2.0.0.0';
-  readonly diagnostics:{readCacheProfile():CacheProfileState;readCacheUsage():CacheUsageState};
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readonly diagnostics:{
+    readCacheProfile():CacheProfileState;
+    readCacheUsage():CacheUsageState;
+    /** Live ink color override. Null follows each stroke's captured brush paint. */
+    readInkPreviewColor():Color|null;
+    /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
+    setInkPreviewColor(color:Color|null):Promise<Color|null>;
+  };
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;boardColorMode:1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
+  /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
+  readBoardColorMode():BoardColorMode;
+  setBoardColorMode(mode:BoardColorMode):Promise<BoardColorMode>;
   readBackground():DocumentBackground;
   /** Read-only committed content; owned bytes. Default complete visible content, 16px padding. */
   exportImage(options?:ImageExportOptions):Promise<ImageExportResult>;

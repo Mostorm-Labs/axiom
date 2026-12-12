@@ -300,6 +300,25 @@ Ordinary byte image import centers the image on the current mounted viewport,
 including pan and zoom. Explicit prepared source-profile image transforms and
 image replacement retain their existing semantics.
 
+Use the view's board color mode to follow a host theme. The Demo connects
+its theme button to this setting.
+
+```js
+if (runtime.readBuildInfo().features.boardColorMode === 1) {
+  await runtime.setBoardColorMode('dark');
+  const mode = runtime.readBoardColorMode(); // 'dark'
+  await runtime.setBoardColorMode('light'); // restore authored colors
+}
+```
+
+Dark mode flips HSL lightness from `L` to `1 - L` for paper, patterns,
+ink, text and object paints before blending. It preserves hue, saturation,
+alpha and imported image pixels. The Demo applies the same transform to
+convert picker choices back to authored colors before calling the SDK.
+The setting is local to the Runtime and works in read-only
+views. New instances start in light mode. Brush and background values,
+Undo, Snapshots, synchronization and image export retain the original colors.
+
 Document backgrounds use complete value DTOs:
 
 ```js
@@ -403,6 +422,7 @@ or `穿透视频` in the same menu to send gestures through to the canvas. The
 | Area | Public methods |
 |---|---|
 | Tools and style | `selectTool`, `selectShape`, `setSelectionMode`, `brushPresets`, `selectBrush`, `setInk`, `setEraser`, `setAppearance` |
+| Board display | `readBoardColorMode`, `setBoardColorMode` |
 | Document background | `readBackground`, `setBackground` |
 | View and selection | `readState`, `readBoardOverview`, `readSelection`, `panBy`, `zoomAt`, `fitContent`, `fitSelection`, `fitObject`, `resizeSelection`, `transformSelection`, `deleteSelection`, `lockSelection`, `unlockSelection`, `orderSelection`, `setSelectionVisible` |
 | Text and IME | `text.read`, `text.create`, `text.edit`, `text.editAtPoint`, `text.replace`, `text.select`, `text.selectAll`, caret/delete/paragraph/width methods, `text.format`, `text.importFont`, `text.fonts`, `text.fontStatus`, `text.completeComposition`, `text.finish`, `text.escape`, `text.resync`, `text.retry` |
@@ -702,9 +722,13 @@ seed and versioned built-in resource binding. They contain no raw/dab/outline
 copies. The internal compact-stroke-v1 reader bit is 2048 (full profile4095).
 Old brush records remain readable. Laser creates no Operations or Undo entries and
 is excluded from snapshot/export. The Demo provides eight choices across six
-families. Persistent brushes preview their shape and material with an amber tint
-in the independent Skia surface, then hand off to canonical ink in the selected
-color and opacity. The transient laser retains its selected color while fading.
+families. By default, the independent Skia preview and the committed stroke use
+the same captured brush color and opacity.
+Use **参数 → 笔迹预览** to choose **跟随正式笔迹** or set a debug color and opacity.
+From a consumer, call `await sdk.diagnostics.setInkPreviewColor(null)` to
+restore the default, or pass normalized `[r, g, b, a]` for a fixed tint.
+`sdk.diagnostics.readInkPreviewColor()` returns the current setting.
+The transient laser retains its selected color while fading.
 
 Persistent compact profiles also support package revision 2. The Demo uses this
 revision for smoother midpoint-quadratic centerlines and distinct dry chalk,
@@ -791,18 +815,19 @@ taper, and flat ends. The Demo offers widths 12, 18, 24, 32, and 40.
 The parameter panel displays the angle in degrees. The SDK's `markerAngle`
 uses radians, so 45° is `Math.PI / 4`.
 
-The Demo uses `selectBrush('fountain-pen-v1', 8)` for the fountain pen, with
+The Demo uses `selectBrush('fountain-pen-v1', 9)` for the fountain pen, with
 default color `#000000` and width 8. The Demo offers widths 2, 4, 8, 12, and 16.
 At its default settings, downstrokes are heavier than upstrokes and horizontal
 strokes use the nominal width. At the top of a reversal, the heavier
 downstroke covers the end of the thin upstroke and reaches full width below
 the turn. At tight upper reversals, the join follows the widening edge of the
 downstroke. The compact stroke stores the fitted centerline and effective
-pressure. Revision 8 uses compact signal version 5, which is required to read
-its Operations and Snapshots. Earlier strokes replay with their original
-geometry rules. The simulated pressure algorithm selector is omitted for this
-preset because the width follows stroke direction. Device pressure can add
-variation to the directional effect.
+pressure. Revision 9 simplifies dense fitted samples before deriving the
+outline, reducing visible burrs at tight turns. Revisions 8 and 9 use compact
+signal version 5 in Operations and Snapshots. Earlier strokes replay with
+their original geometry rules. The simulated pressure algorithm selector is
+omitted for this preset because the width follows stroke direction. Device
+pressure can add variation to the directional effect.
 
 ### Pressure crayon
 

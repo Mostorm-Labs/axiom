@@ -43,7 +43,8 @@ void observeInk(runtime::RuntimeComposition& owner, const input::PointerKey& key
                     state.preset.profileId == "round-handdrawn";
  feedback.kind = round ? 1U : 2U;
  feedback.width = state.size * state.cameraScale;
- feedback.color = {state.color.r, state.color.g, state.color.b, state.color.a * state.opacity};
+ feedback.color = foundation::boardColor<float>(runtime::RuntimePlatformAccess::readBoardColorMode(owner),
+     {state.color.r, state.color.g, state.color.b, state.color.a * state.opacity});
 }
 }
 class NativeSessions::Entry final {
@@ -225,6 +226,7 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
    }}}.dump();
   }
   const bool changesToolOrCamera = command == "control" || command == "textEdit" || command == "textInput" || command == "section" ||
+      (command == "boardColorMode" && action == "set") ||
       (command == "text" && action == "intent") ||
       (command == "image" && action != "readCrop" && action != "read");
   PlatformInputPause pause(e->platform());

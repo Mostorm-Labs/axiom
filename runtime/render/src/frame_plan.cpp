@@ -5,8 +5,9 @@ namespace canvas::render {
 
 foundation::Result<FramePlan> FramePlanBuilder::build(
     const FrameState& frame,
-    const ReferenceDrawList& referenceDrawList,
-    const foundation::DocumentBackground& background, bool transparentBackground, bool isolateEraseMasks) {
+    ReferenceDrawList referenceDrawList,
+    const foundation::DocumentBackground& background, bool transparentBackground, bool isolateEraseMasks,
+    foundation::BoardColorMode colorMode) {
     AXIOM_FRAME_TIMING_SCOPE(planTiming,frame_plan);
     AXIOM_FRAME_TIMING_ADD(plan_entries,referenceDrawList.entries.size());
     if (!(referenceDrawList.frame == frame) || !foundation::validDocumentBackground(background)) {
@@ -15,12 +16,14 @@ foundation::Result<FramePlan> FramePlanBuilder::build(
             "FrameState and ReferenceDrawList identity mismatch",
         });
     }
+    for (auto& entry : referenceDrawList.entries) entry.colorMode = colorMode;
     return foundation::Result<FramePlan>::success(FramePlan{
         .frame = frame,
-        .referenceDrawList = referenceDrawList,
-        .background = background,
+        .referenceDrawList = std::move(referenceDrawList),
+        .background = foundation::boardBackground(colorMode, background),
         .transparentBackground = transparentBackground,
         .isolateEraseMasks = isolateEraseMasks,
+        .colorMode = colorMode,
     });
 }
 

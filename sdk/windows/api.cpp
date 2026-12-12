@@ -314,7 +314,7 @@ int axiom_call(axiom_runtime id,
         if (cmd == "control" && c.platform().annotationOverlay() && j.value("kind", std::string{}) == "clearCanvas" &&
             (!c.contacts.empty() || c.platform().activeContacts()))
             return AXIOM_BUSY;
-        if ((!editing || format) && !c.platform().finishText(format))
+        if ((!editing || format) && cmd != "boardColorMode" && !c.platform().finishText(format))
             return AXIOM_BUSY;
         auto reply = c.session->call(std::string_view(data, size), {bytes, count});
         if (cmd == "state" && !c.contacts.empty()) {

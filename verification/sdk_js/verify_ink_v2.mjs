@@ -4,6 +4,7 @@ import os from 'node:os';
 import http from 'node:http';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
+import {stageWebConsumer} from './web_consumer_files.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'axiom-ink-v2-web-'));
 const files = path.join(root, 'consumer');
@@ -11,13 +12,10 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let browser, server, socket, failure;
 const observation = {checks: {}, errors: [], exceptions: [], input: 'Chrome CDP mouse, public JS SDK, independent WASM instances'};
 try {
-  await fs.mkdir(files);
+  await stageWebConsumer(process.argv[2], files);
   const hashes = {};
-  for (const name of ['axiom.mjs', 'internal', 'axiom.wasm', 'pointer_input.mjs', 'text_input.mjs', 'example.html']) {
-    await fs.cp(path.resolve(process.argv[2], name), path.join(files, name), {recursive: true});
-    if (name !== 'internal') hashes[name] = createHash('sha256').update(await fs.readFile(path.join(files, name))).digest('hex');
-  }
-  hashes['internal/axiom.mjs'] = createHash('sha256').update(await fs.readFile(path.join(files, 'internal/axiom.mjs'))).digest('hex');
+  for (const name of ['axiom.mjs', 'axiom.d.mts', 'internal/axiom.mjs', 'axiom.wasm', 'pointer_input.mjs', 'text_input.mjs', 'example.html'])
+    hashes[name] = createHash('sha256').update(await fs.readFile(path.join(files, name))).digest('hex');
   observation.files = hashes;
   await fs.copyFile(new URL('./ink-v2.html', import.meta.url), path.join(files, 'index.html'));
   server = http.createServer(async (request, response) => {
@@ -86,7 +84,7 @@ try {
     }
     const controls=await evaluate(`Object.fromEntries(['size','thinning','streamline','smoothing','startTaper','endTaper','easing','pressure-model'].map(k=>[k,document.getElementById('ink-'+k)?.value]))`);
     observation.demoControls=controls;
-    observation.checks.demoVectorDefaults=observation.brushRevision>=5?controls.size==='16'&&controls.thinning==='0.65'&&controls.streamline==='0.25'&&controls.endTaper==='0':controls.size==='16'&&controls.thinning==='0.99'&&controls.streamline==='0.13'&&controls.smoothing==='0.61'&&controls.endTaper===(observation.brushRevision>=4?'0':'16')&&controls.easing==='1'&&controls['pressure-model']==='2';
+    observation.checks.demoVectorDefaults=observation.brushRevision>=5?controls.size==='18'&&controls.thinning==='0.65'&&controls.streamline==='0.25'&&controls.endTaper==='0':controls.size==='16'&&controls.thinning==='0.99'&&controls.streamline==='0.13'&&controls.smoothing==='0.61'&&controls.endTaper===(observation.brushRevision>=4?'0':'16')&&controls.easing==='1'&&controls['pressure-model']==='2';
     const demo=await send('Page.captureScreenshot',{format:'png'});
     await fs.writeFile(path.resolve(process.argv[4]).replace(/\.json$/,'-demo.png'),Buffer.from(demo.data,'base64'));
     if(observation.brushRevision>=5){
@@ -105,13 +103,31 @@ try {
     if(observation.brushRevision>=5){
       await evaluate(`(()=>{const c=document.getElementById('ink-size');c.value='32';c.dispatchEvent(new Event('change'));})()`);await delay(150);
       for(let row=0;row<3;++row){
-        const base=mounted.top+40+row*75;await mouse('mousePressed',100,base);
+        const base=mounted.top+215+row*75;await mouse('mousePressed',100,base);
         let x=100;for(let k=1;k<=65;++k){x+=k<20?4:k<45?16:2;await mouse('mouseMoved',x,base+Math.sin(k*.08)*18,true);await delay(8);}
         await mouse('mouseReleased',x,base+Math.sin(65*.08)*18);await delay(200);
       }
       observation.checks.demoCrayonRepeatedStrokes=await evaluate(`document.getElementById('status').textContent.startsWith('4 objects')`);
       const swatch=await send('Page.captureScreenshot',{format:'png'});
       await fs.writeFile(path.resolve(process.argv[4]).replace(/\.json$/,'-demo-crayon.png'),Buffer.from(swatch.data,'base64'));
+      // The live Demo shares its appearance toggle with the board. Material
+      // ink must stay colored as both its paper and cached pixels are redrawn.
+      await evaluate("document.getElementById('appearance-toggle').click()");
+      for (let n=0;n<100;++n){
+        const dark=await evaluate(`(()=>{
+          const canvas=document.querySelector('#canvas canvas');
+          const copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;
+          const ctx=copy.getContext('2d');ctx.drawImage(canvas,0,0);
+          const bytes=ctx.getImageData(0,0,copy.width,copy.height).data;
+          if(bytes[0]!==0||bytes[3]!==255)return false;
+          let red=0;
+          for(let i=0;i<bytes.length;i+=4)if(bytes[i]>45 && bytes[i]>bytes[i+1]*2)++red;
+          return red>500 && document.getElementById('status').dataset.objects==='4';
+        })()`);
+        if(dark){observation.checks.demoCrayonDark=true;break;}
+        await delay(30);
+      }
+      observation.checks.demoCrayonDark??=false;
     }
 
   }

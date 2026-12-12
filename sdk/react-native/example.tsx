@@ -71,6 +71,8 @@ import {
   DEMO_FILL_MODES,
   DEMO_GEOMETRY_TOOLS,
   DEMO_INK_PALETTE,
+  DEMO_INK_PREVIEW_MODES,
+  DEMO_INK_PREVIEW_TINT,
   DEMO_INSERT_ITEMS,
   DEMO_LANDSCAPE_BRUSH_WIDTHS,
   DEMO_LANDSCAPE_MINIMAP_SIZE,
@@ -103,6 +105,8 @@ import {
   demoMinimapRequest,
   demoMinimapViewport,
   demoPanToPoint,
+  demoBoardColor,
+  demoBoardSwatch,
   demoQuickColor,
   demoQuickSelection,
   demoZoomPreset,
@@ -253,7 +257,8 @@ function hexColor(value: Color) {
   return '#' + value.slice(0, 3).map(part => Math.round(part * 255).toString(16).padStart(2, '0')).join('');
 }
 
-function paintColor(value: Color) {
+function paintColor(color: Color, mode: DemoAppearance) {
+  const value = demoBoardColor(color,mode);
   return `rgba(${value.slice(0, 3).map(part => Math.round(part * 255)).join(',')},${value[3]})`;
 }
 
@@ -527,6 +532,11 @@ function ValueInput({label, description, value, onCommit, numeric, color, disabl
   const styles = useDemoStyles();
   const [draft, setDraft] = useState<{basis: string; text: string}>();
   const editing = draft?.basis === value;
+  const finish = (text: string) => {
+    const next = text.trim();
+    setDraft(undefined);
+    if (editing && next !== value) onCommit(next);
+  };
   return (
     <TextInput
       accessibilityLabel={label}
@@ -539,11 +549,8 @@ function ValueInput({label, description, value, onCommit, numeric, color, disabl
       keyboardType={numeric ? 'numbers-and-punctuation' : 'default'}
       selectTextOnFocus
       onChangeText={text => setDraft({basis:value,text})}
-      onEndEditing={event => {
-        const next = event.nativeEvent.text.trim();
-        setDraft(undefined);
-        if (editing && next !== value) onCommit(next);
-      }}
+      onBlur={isWebDemo ? () => finish(draft?.text ?? value) : undefined}
+      onEndEditing={isWebDemo ? undefined : event => finish(event.nativeEvent.text)}
       style={[styles.input, color && styles.colorInput, disabled && styles.disabled]}
     />
   );
@@ -556,11 +563,12 @@ function ColorField({label, description, value, onCommit}: {
   onCommit: (value: string) => void;
 }) {
   const styles = useDemoStyles();
-  const hex = hexColor(value);
+  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  const hex = hexColor(demoBoardColor(value,mode));
   return (
     <Field label={label} description={description}>
       <View style={[styles.swatch, {backgroundColor: hex}]} />
-      <ValueInput label={label} description={description} value={hex} onCommit={onCommit} color />
+      <ValueInput label={label} description={description} value={hex} onCommit={next => onCommit(demoBoardSwatch(next,mode))} color />
     </Field>
   );
 }
@@ -613,12 +621,14 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom, heading, i
   const landscape = React.useContext(LandscapeChrome);
   const [custom, setCustom] = useState(false);
   const options = ink ? DEMO_INK_PALETTE : landscape ? DEMO_LANDSCAPE_QUICK_COLORS : DEMO_QUICK_COLORS;
-  const current = ink ? hexColor(color) : demoQuickColor(color,none,mixed);
+  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  const shown = demoBoardColor(color,mode);
+  const current = ink ? hexColor(shown) : demoQuickColor(shown,none,mixed);
   return <View style={styles.quickPalette}>
     {(!landscape || heading) && <Text style={styles.text}>{label}</Text>}
     <View style={landscape ? styles.paletteGrid : styles.wrappingGroup}>
       {options.map(({id,label: name}) => <DemoButton key={id} label={name} accessibilityLabel={`${label} · ${name}`}
-        swatch={id} variant={landscape ? 'option' : undefined} active={current === id} onPress={() => onChoose(id)} />)}
+        swatch={id} variant={landscape ? 'option' : undefined} active={current === id} onPress={() => onChoose(demoBoardSwatch(id,mode))} />)}
       {landscape && <DemoButton label="自定义颜色" variant="option" expanded={custom}
         active={!mixed && !options.some(option => option.id === current)}
         visual={<View style={styles.customSwatch}>
@@ -709,6 +719,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
   onApply: (value: DocumentBackground) => Promise<void>;
 }) {
   const styles = useDemoStyles();
+  const appearance = React.useContext(DemoTheme)?.mode ?? 'light';
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -730,7 +741,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
       setError(errorMessage(error));
     }
   };
-  const patternColor = hexColor(draft.patternColor)
+  const patternColor = hexColor(demoBoardColor(draft.patternColor,appearance))
     + Math.round(draft.patternColor[3] * 255).toString(16).padStart(2, '0');
   const changeMode = (mode: DocumentBackground['mode']) => {
     const preset = mode === 'parchment' || mode === 'notebook' ? DEMO_PAPER_BACKGROUNDS[mode] : undefined;
@@ -749,7 +760,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
       </View>
       <ColorField label="底色" value={draft.color} onCommit={value => changeColor('color', value)} />
       <ColorField label="点线颜色" value={draft.patternColor} onCommit={value => changeColor('patternColor', value)} />
-      <View style={[styles.backgroundPreview, {backgroundColor: hexColor(draft.color)}]}>
+      <View style={[styles.backgroundPreview, {backgroundColor: hexColor(demoBoardColor(draft.color,appearance))}]}>
         {draft.mode === 'parchment' && (
           <View style={[styles.paperSwatch, {backgroundColor: patternColor}]} />
         )}
@@ -1006,6 +1017,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const chrome = React.useContext(LandscapeChrome);
   const landscape = chrome !== null;
   const glass = React.useContext(GlassChrome);
+  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
   const [size, setSize] = useState<[number, number]>();
   const [triggers, setTriggers] = useState<Partial<Record<SelectionMenu, number>>>({});
   const toolbarView = useRef<View>(null);
@@ -1032,15 +1044,15 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const values = appearance?.values;
   const mixed = appearance?.mixed ?? [];
   const paint = {
-    stroke: values?.strokeEnabled ? paintColor(values.stroke) : 'transparent',
-    fill: values && values.fillKind !== 'none' ? paintColor(values.fill) : 'transparent',
+    stroke: values?.strokeEnabled ? paintColor(values.stroke,mode) : 'transparent',
+    fill: values && values.fillKind !== 'none' ? paintColor(values.fill,mode) : 'transparent',
   };
   const strokeMixed = (['stroke','strokeEnabled','strokeWidth','dash','strokeCap'] as const).some(field => mixed.includes(field));
   const fillKind = tableFill ? tableFill.mixed ? 'mixed' : tableFill.color[3] ? 'solid' : 'none'
     : mixed.includes('fillKind') || mixed.includes('fill') ? 'mixed' : values?.fillKind ?? 'none';
   const preview = (menu: SelectionMenu) => {
     if (!landscape) return undefined;
-    if (menu === 'fill') return <FillChip kind={fillKind} paint={tableFill ? paintColor(tableFill.color) : paint.fill} />;
+    if (menu === 'fill') return <FillChip kind={fillKind} paint={tableFill ? paintColor(tableFill.color,mode) : paint.fill} />;
     if (menu === 'stroke') return values?.strokeEnabled && !strokeMixed
       ? <StrokeChip line={demoLineStyle(values)} width={values.strokeWidth} paint={paint.stroke} />
       : <FillChip kind={strokeMixed ? 'mixed' : 'none'} paint={colors.disabled} />;
@@ -1084,7 +1096,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
             collapsable={isWindows ? false : undefined}
             onLayout={landscape && !isWindows ? ({nativeEvent:{layout}}) => setTriggerPosition(menu, layout.x) : undefined}>
             <DemoButton label={menuLabel(menu)} icon={menuIcon(menu)} visual={preview(menu)}
-              variant="object" indicator={menu === 'textColor' && textColor ? paintColor(textColor)
+              variant="object" indicator={menu === 'textColor' && textColor ? paintColor(textColor,mode)
                 : !landscape && (menu === 'stroke' || menu === 'fill') ? paint[menu] : undefined}
               active={!landscape && activeMenu === menu} expanded={landscape ? activeMenu === menu : undefined}
               buttonRef={activeMenu === menu ? activeTrigger : undefined}
@@ -1505,6 +1517,7 @@ function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
   fonts?: FontEntry[];
 }) {
   const styles = useDemoStyles();
+  const appearance = React.useContext(DemoTheme)?.mode ?? 'light';
   const [sketch, setSketch] = useState(initial !== 'standard');
   const [palette, setPalette] = useState<'warm' | 'blackWhite'>(initial === 'blackWhite' ? 'blackWhite' : 'warm');
   const [busy, setBusy] = useState(false);
@@ -1534,8 +1547,8 @@ function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
         active={palette === value} disabled={busy} onPress={() => setPalette(value)} />)}
     </Field>}
     {fonts && (preview ? <View style={styles.presetPreview}>
-      <Text style={styles.text}>图形填充 · {preview.shape.fill && hexColor(preview.shape.fill)}</Text>
-      <Text style={styles.text}>连线描边 · {preview.connector.stroke && hexColor(preview.connector.stroke)}</Text>
+      <Text style={styles.text}>图形填充 · {preview.shape.fill && hexColor(demoBoardColor(preview.shape.fill,appearance))}</Text>
+      <Text style={styles.text}>连线描边 · {preview.connector.stroke && hexColor(demoBoardColor(preview.connector.stroke,appearance))}</Text>
       <Text style={styles.text}>文字字体 · {fonts.find(({id}) => id === preview.text.font)?.family}</Text>
       <Text style={styles.hint}>用于之后新建的图形、连线和独立文字。</Text>
     </View> : <Text style={styles.hint}>所需字体未加载</Text>)}
@@ -1779,8 +1792,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const inlineDiagnostic = diagnosticsHost?.current?.controller === controller ? diagnosticsHost.current : undefined;
   const [debugTab, setDebugTab] = useState<BoardDebugTab>('parameters');
   const [windowsCanvasScale, setWindowsCanvasScale] = useState(0);
-  const [diagnosticsAvailable, setDiagnosticsAvailable] = useState(false);
+  const [cacheDiagnosticsAvailable, setCacheDiagnosticsAvailable] = useState(false);
+  const [inkPreviewColor, setInkPreviewColor] = useState<Color | null>();
+  const lastFixedInkPreviewColor = useRef<Color>([...DEMO_INK_PREVIEW_TINT]);
   const hasInlineDiagnostics = Boolean(diagnosticsHost);
+  const diagnosticsAvailable = landscape && hasInlineDiagnostics && cacheDiagnosticsAvailable;
   const [dockMenu, setDockMenu] = useState<DockMenu>();
   const [mapPinned, setMapPinned] = useState(false);
   const [parametersOpen, setParametersOpen] = useState(false);
@@ -1856,13 +1872,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const initialized = state !== undefined;
   useEffect(() => {
-    if (!landscape || !initialized || !hasInlineDiagnostics) return;
+    if (!initialized) return;
     let active = true;
-    void controller.readBuildInfo().then(info => {
-      if (active) setDiagnosticsAvailable(Boolean(info.features.diagnosticCacheProfiles));
-    }, () => { if (active) setDiagnosticsAvailable(false); });
+    void (async () => {
+      const {features} = await controller.readBuildInfo();
+      if (!active) return;
+      setCacheDiagnosticsAvailable(Boolean(features.diagnosticCacheProfiles));
+      if (!features.inkPreviewColor) return;
+      const color = await controller.diagnostics.readInkPreviewColor();
+      if (active) {
+        if (color) lastFixedInkPreviewColor.current = color;
+        setInkPreviewColor(color);
+      }
+    })().catch(cause => { if (active) setError(errorMessage(cause)); });
     return () => {active = false;};
-  }, [controller, initialized, landscape, hasInlineDiagnostics]);
+  }, [controller, initialized, setError]);
   useEffect(() => {
     setDockMenu(undefined);
     setShapeMenu(undefined);
@@ -1908,6 +1932,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   }, [brushTray, controller, initialized, setError]);
 
   const ready = surfaceEnabled && viewMounted && state?.surface.available === true;
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    void controller.setBoardColorMode(chromeTheme.mode).catch(cause => {
+      if (active) setError(errorMessage(cause));
+    });
+    return () => {active = false;};
+  }, [controller, ready, chromeTheme.mode, setError]);
   const creating = state?.creationMode === true;
   const tool = state?.tool ?? tools.ink.toolCode;
   const ink = !creating && tool === tools.ink.toolCode;
@@ -2097,6 +2129,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       }
     });
   };
+  const changeInkPreviewColor = (resolve: () => Color | null) => run(async () => {
+    const applied = await controller.diagnostics.setInkPreviewColor(resolve());
+    if (applied) lastFixedInkPreviewColor.current = applied;
+    setInkPreviewColor(applied);
+  });
   const toggleDock = (menu: DockMenu, activate?: () => void) => {
     if (landscape) setShapeMenu(undefined);
     setDockMenu(open => open === menu ? undefined : menu);
@@ -2126,6 +2163,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     setBrush(await brushTray.patch(currentBrushId.current,makePatch));
   });
   const changeBrushColor = (value: string) => changeBrush(config => ({color:parseColor(value,config.color[3])}));
+  const visibleInk = brush && demoBoardColor(brush.color,chromeTheme.mode);
+  const brushColorField = (label: string, description?: string) => brush && (
+    <ColorField label={label} description={description} value={brush.color} onCommit={changeBrushColor} />
+  );
   const changeRoundMode = (mode: 1 | 2) => run(async () => {
     const preset = roundModes.find(({id}) => id === mode);
     const previous = await controller.readBrushConfig();
@@ -2481,7 +2522,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   </>;
   const quickMenu = (() => {
     const values = style?.values, mixed = style?.mixed ?? [];
-    const strokePaint = values?.strokeEnabled && values.stroke[3] ? paintColor(values.stroke) : chromeColors.ink;
+    const strokePaint = values?.strokeEnabled && values.stroke[3] ? paintColor(values.stroke,chromeTheme.mode) : chromeColors.ink;
     switch (activeShapeMenu) {
       case 'stroke':
         return values && strokeAvailable && <>
@@ -2509,7 +2550,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onCustom={color => changeFillColor(color,true)} />
           <QuickChoices label="填充方式" options={landscape ? landscapeFillModes : DEMO_QUICK_FILL_MODES}
             value={!landscape && values.fillKind === 'none' ? undefined : values.fillKind}
-            visual={landscape ? kind => <FillChip kind={kind} paint={values.fill[3] ? paintColor(values.fill) : chromeColors.ink}
+            visual={landscape ? kind => <FillChip kind={kind} paint={values.fill[3] ? paintColor(values.fill,chromeTheme.mode) : chromeColors.ink}
               size={ui(22)} /> : undefined}
             mixed={mixed.includes('fillKind')} onChoose={fillKind => changeAppearance({fillKind})} />
           {landscape && quickOpacity}
@@ -2660,7 +2701,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <>
           {landscape ? <QuickPalette label="画笔颜色" color={brush.color} none={false} onChoose={changeBrushColor}
             onCustom={changeBrushColor} ink /> :
-            <ColorField label="颜色" value={brush.color} onCommit={changeBrushColor} />}
+            brushColorField('颜色')}
         </>
       )}
       {(dockMenu === 'inkWidth' || dockMenu === 'brush' && !landscape) && brush && (
@@ -2862,6 +2903,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {children}
     </View>
   );
+  const choosePreviewPaint = (hex: string) =>
+    changeInkPreviewColor(() => parseColor(hex, lastFixedInkPreviewColor.current[3]));
+  const inkPreviewProperties = inkPreviewColor !== undefined && <>
+    <QuickChoices label="显示颜色" options={DEMO_INK_PREVIEW_MODES}
+      value={inkPreviewColor ? 'fixed' : 'canonical'} onChoose={mode =>
+        changeInkPreviewColor(() => mode === 'canonical' ? null : lastFixedInkPreviewColor.current)} />
+    {inkPreviewColor && <>
+      <QuickPalette label="预览颜色" color={inkPreviewColor} none={false} heading ink
+        onChoose={choosePreviewPaint} onCustom={choosePreviewPaint} />
+      <RangeField range={['预览不透明度', 0, 100, 1]} value={Math.round(inkPreviewColor[3] * 100)} unit="%"
+        onCommit={percent => changeInkPreviewColor(() => {
+          const [r, g, b] = lastFixedInkPreviewColor.current;
+          return [r, g, b, percent / 100];
+        })} />
+    </>}
+  </>;
   const brushProperties = showParameters && ink && brush && <>
     <Text style={styles.hint}>{brushControls.hint}</Text>
     {selectedBrushId === 'round' && roundModes.length > 0 &&
@@ -2869,8 +2926,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     {brushControls.pressure && <QuickChoices label="压力来源" description={DEMO_BRUSH_DESCRIPTIONS.pressureSource}
       options={DEMO_PRESSURE_SOURCES} value={brush.pressureSource}
       onChoose={pressureSource => changeBrush(() => ({pressureSource}))} />}
-    <ColorField label="笔迹颜色" description={DEMO_BRUSH_DESCRIPTIONS.color} value={brush.color}
-      onCommit={changeBrushColor} />
+    {brushColorField('笔迹颜色',DEMO_BRUSH_DESCRIPTIONS.color)}
     {brushControls.ranges.map(brushField)}
     {brushControls.options.map(option => 'choices' in option ? (
       <QuickChoices key={option.key} label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]}
@@ -2928,6 +2984,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {activeDebugTab === 'parameters' && <ScrollView ref={parameterScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         <ParameterForm.Provider value>
           <React.Fragment key={parameterScope}>
+            {renderParameterSection('笔迹预览',inkPreviewProperties)}
             {renderParameterSection('画笔',brushProperties)}
             {renderParameterSection('工具选项', selecting && !selectedCount ? (
               <QuickChoices label="选择方式" options={DEMO_SELECTION_MODES} value={selectionMode}
@@ -2975,7 +3032,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     {brushes.map(preset => {
       const active = (landscape ? !erasing : ink) && selectedBrushId === preset.id;
       const color = selectedBrushId === preset.id ? brush?.color : brushTray.readColor(preset.id);
-      const accent = color ? hexColor(color) : DEMO_BRUSH_NIB_COLORS[preset.id];
+      const accent = color ? hexColor(demoBoardColor(color,chromeTheme.mode))
+        : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[preset.id],chromeTheme.mode);
       return <DemoButton key={preset.id} label={preset.label} glyph={landscape ? undefined : preset.id}
         icon={landscape ? preset.id : undefined}
         accent={accent}
@@ -3161,12 +3219,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               </ScrollView>}
             {landscape && eraserButton}
             <View style={styles.chromeDivider} />
-            {landscape ? <DemoButton label="画笔颜色" swatch={brush ? hexColor(brush.color) as QuickColor : undefined}
+            {landscape ? <DemoButton label="画笔颜色" swatch={visibleInk ? hexColor(visibleInk) as QuickColor : undefined}
               variant="chrome" submenu expanded={dockMenu === 'brush'} disabled={!ready || !brush || erasing || !!crop}
               onPress={() => toggleDock('brush')} />
               : <DemoButton label={erasing ? DEMO_BOARD_CHROME.eraserSettings : DEMO_BOARD_CHROME.brushSettings} icon="parameters"
               active={dockMenu === 'brush' || dockMenu === 'eraserTray'} disabled={!ready || (!erasing && !brush)}
-              indicator={ink && brush ? hexColor(brush.color) : undefined}
+              indicator={ink && visibleInk ? hexColor(visibleInk) : undefined}
               onPress={() => toggleDock(erasing ? 'eraserTray' : 'brush')} />}
           </ChromePanel>
         </View>

@@ -179,6 +179,36 @@ int main(){
  expect(Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("code")=="NOT_ATTACHED","no commands without view");
  const auto next=sessions.attach(token,NativeView{reinterpret_cast<void*>(2),reinterpret_cast<void*>(4),256,256,1});expect(next>first,"remount generation");
  expect(!sessions.frame(token,first),"stale frame");
+ {
+  // The Android acceleration layer follows the displayed brush, independently of the Skia debug tint.
+  const auto call = [&](const char* request) {
+   expect(Json::parse(sessions.call(token, request, {})).at("ok"), "configure round ink feedback");
+  };
+  call(R"({"command":"control","kind":"preset","profileId":"round-regular","revision":2})");
+  call(R"({"command":"control","kind":"ink","color":[0.125,0.25,0.375,0.5],"opacity":0.5,"size":8})");
+  call(R"({"command":"diagnostics","action":"setInkPreviewColor","color":[1,0,0,1]})");
+  const auto readPaint = [&](std::uint64_t time) {
+   auto pen = sample;
+   pen.capabilities.tool = input::PointerTool::kPen;
+   pen.timestampNs = time;
+   pen.phase = input::PointerPhase::kDown;
+   AndroidInkFeedback feedback;
+   feedback.readStyle = true;
+   expect(sessions.input(token, next, {{pen}}, &feedback) && feedback.admitted && feedback.kind == 1,
+          "round pen supplies platform feedback");
+   pen.timestampNs++;
+   pen.phase = input::PointerPhase::kCancel;
+   expect(sessions.input(token, next, {{pen}}), "cancel feedback probe");
+   return feedback.color;
+  };
+  const auto light = readPaint(2100);
+  expect(light == std::array<float,4>{.125f,.25f,.375f,.25f}, "use brush paint and effective opacity");
+  call(R"({"command":"boardColorMode","action":"set","mode":"dark"})");
+  expect(readPaint(2200) == std::array<float,4>{.625f,.75f,.875f,.25f}, "display dark ink without changing alpha");
+  call(R"({"command":"boardColorMode","action":"set","mode":"light"})");
+  expect(readPaint(2300) == light, "restore authored ink after a mode change");
+  call(R"({"command":"diagnostics","action":"setInkPreviewColor","color":null})");
+ }
  expect(Json::parse(sessions.call(token,R"({"command":"control","kind":"preset","profileId":"crayon-wax-v1","revision":3})",{})).at("ok"),"shared Runtime control");
  expect(Json::parse(sessions.call(token,R"({"command":"pointer","source":1,"pointer":1,"timestampNs":1,"phase":0,"x":40,"y":40})",{})).at("code")=="HOST_ONLY","no JS input shortcut");
  expect(Json::parse(sessions.call(token,R"({"command":"hover","x":40,"y":40})",{})).at("code")=="HOST_ONLY","no JS hover shortcut");

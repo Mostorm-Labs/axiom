@@ -100,6 +100,18 @@ std::vector<std::uint8_t> coverage(const foundation::InkBrushConfig& c,const ink
  render::internal::drawCompactContourCoverageToSkCanvas(*surface->getCanvas(),c,contour);std::vector<std::uint8_t> pixels(420*240*4);
  need(surface->readPixels(surface->imageInfo(),pixels.data(),420*4,0,0),"coverage read");return pixels;
 }
+ink::CompactContour previewContour(const ink::BrushPreviewDelta& delta) {
+ std::vector<const ink::BrushPreviewDelta::Chunk*> chunks;
+ for (auto chunk=delta.compactChunks.get();chunk;chunk=chunk->previous.get()) chunks.push_back(chunk);
+ ink::CompactContour contour;
+ for (auto it=chunks.rbegin();it!=chunks.rend();++it) {
+  const auto& part=(*it)->contour;
+  const bool carried=!contour.patches.empty()&&!part.patches.empty()&&contour.patches.back()==part.patches.front();
+  contour.patches.insert(contour.patches.end(),part.patches.begin()+carried,part.patches.end());
+  contour.caps.insert(contour.caps.end(),part.caps.begin(),part.caps.end());
+ }
+ return contour;
+}
 void checkFountainCrestChunks(const foundation::InkBrushConfig& config,
                               std::span<const foundation::InkKnot> knots) {
  const auto expected = ink::compileCompactContour(config,knots);
@@ -127,6 +139,69 @@ void checkFountainCrestChunks(const foundation::InkBrushConfig& config,
  }
  need(joined.patches==expected.patches&&joined.caps.size()==expected.caps.size(),"fountain crest varies with input chunks");
  need(joined.patches.size()<=ink::CompactContourCompiler::maxPatches(knots.size(),true),"fountain crest exceeds the contour budget");
+}
+void denseFountainCrest() {
+ const auto preset=ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",9);
+ need(bool(preset),"fountain pen preset missing");
+ auto package=preset.package;
+ auto& config=*package.compactConfig;
+ config.size=16;
+ // A slow, near-vertical reversal with subpixel jitter, followed by a
+ // separated upstroke. Each leg has several coalesced points per nib width.
+ const ink::ContourPoint vertices[]{{52,95},{50,18},{55,25},{57,95},{100,19},{100,101}};
+ std::vector<ink::BrushSample> samples;
+ const auto add=[&](double x,double y) {
+  const auto sequence=samples.size()+1;
+  const double jitter=.11*std::sin(double(sequence)*2.21);
+  samples.push_back({x+jitter,y+jitter*.63,.5,true,sequence,sequence*4'000'000ULL,true,false});
+ };
+ add(vertices[0].x,vertices[0].y);
+ for (std::size_t i=1;i<std::size(vertices);++i) {
+  const auto [x,y]=vertices[i-1];
+  const auto [u,v]=vertices[i];
+  const int steps=int(std::ceil(std::hypot(u-x,v-y)/.65));
+  for (int j=1;j<=steps;++j) add(std::lerp(x,u,double(j)/steps),std::lerp(y,v,double(j)/steps));
+ }
+ samples.back().terminal=true;
+ const auto draw=[&](std::size_t batchSize) {
+  ink::BrushSession session(1,ink::resolveBrushState(package,42));
+  ink::BrushPreviewDelta preview;
+  ink::BrushCommitIntent stroke;
+  need(session.begin(),"dense fountain stroke begin");
+  for (std::size_t i=0;i<samples.size();i+=batchSize)
+   need(session.append(std::span(samples).subspan(i,std::min(batchSize,samples.size()-i)),{},preview)==
+        ink::BrushSessionError::kNone,"dense fountain stroke input");
+  need(session.seal(stroke)==ink::BrushSessionError::kNone,"dense fountain stroke seal");
+  need(preview.compactChunks&&preview.compactChunks->previous,"dense fountain preview did not exercise a stable prefix");
+  const auto live=previewContour(preview);
+  const auto sealed=ink::compileCompactContour(config,stroke.knots);
+  need(live.patches==sealed.patches&&live.caps.size()==sealed.caps.size(),
+       "dense fountain preview differs from the sealed contour");
+  return stroke.knots;
+ };
+ const auto knots=draw(samples.size());
+ const auto contour=ink::compileCompactContour(config,knots);
+ const auto ribbons=paths(contour);
+ // Near the top of the first reversal, the exposed nib should be a single
+ // silhouette. A small gap between two ink spans produces visible teeth.
+ for (int row=170;row<=190;++row) {
+  bool seenInk=false,seenGap=false;
+  for (int col=344;col<=552;++col) {
+   if (body(ribbons,contour,col/8.,row/8.)) {
+    need(!seenGap,"dense fountain crest has an exposed notch");
+    seenInk=true;
+   } else {
+    seenGap=seenInk;
+   }
+  }
+ }
+ need(body(ribbons,contour,54,22.5),"dense fountain crest lost its top");
+ need(body(ribbons,contour,52,60)&&body(ribbons,contour,100,65),"dense fountain stroke lost a leg");
+ need(std::hypot(knots.front().x-samples.front().x,knots.front().y-samples.front().y)<1e-9&&
+      std::hypot(knots.back().x-samples.back().x,knots.back().y-samples.back().y)<1e-9,
+      "dense fountain endpoints moved");
+ need(knots==draw(1)&&knots==draw(7),"dense fountain stroke varies with event batching");
+ checkFountainCrestChunks(config,knots);
 }
 void fountainCrest() {
  const auto preset = ink::BrushPackageCatalog{}.loadDefault("fountain-pen-v1",8);
@@ -198,6 +273,7 @@ void fountainCrest() {
  c.startTaper = 12;
  c.endTaper = 28;
  checkFountainCrestChunks(c,repeatedTurns);
+ denseFountainCrest();
 }
 void streamed(){
  using namespace render::internal;
@@ -307,10 +383,7 @@ void preview(){
    need(session.append({&raw[i],1},predicted,delta)==ink::BrushSessionError::kNone&&controller.update(delta),"preview append");
    need(controller.renderIfDirty(style),"preview draw");}
   need(batched.append(raw,{},batchDelta)==ink::BrushSessionError::kNone,"batch append");ink::BrushCommitIntent sealed,batch;need(session.seal(sealed)==ink::BrushSessionError::kNone&&batched.seal(batch)==ink::BrushSessionError::kNone,"preview seal");need(sealed.knots==batch.knots,"predicted or batching changed persisted knots");
-  std::vector<const ink::BrushPreviewDelta::Chunk*> chunks;for(auto v=delta.compactChunks.get();v;v=v->previous.get())chunks.push_back(v);
-  ink::CompactContour collected;for(auto i=chunks.rbegin();i!=chunks.rend();++i){const auto& v=(*i)->contour;
-   for(std::size_t p=0;p<v.patches.size();++p)if(collected.patches.empty()||p||collected.patches.back()!=v.patches[p])collected.patches.push_back(v.patches[p]);
-   collected.caps.insert(collected.caps.end(),v.caps.begin(),v.caps.end());}
+  const auto collected=previewContour(delta);
   const auto full=ink::compileCompactContour(*package.compactConfig,sealed.knots);
   need(collected.patches==full.patches&&collected.caps.size()==full.caps.size(),"prefix/tail compiler geometry differs from sealed full history");
   auto expected=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(420,240));expected->getCanvas()->clear(SK_ColorTRANSPARENT);auto scalar=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(420,240));scalar->getCanvas()->clear(SK_ColorBLACK);

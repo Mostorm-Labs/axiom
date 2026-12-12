@@ -40,6 +40,8 @@ export const DEMO_PRIMARY_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' 
 export const DEMO_LANDSCAPE_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties' | 'eraser'> | 'sticky' | 'more'> & {readonly submenu:boolean})[];
 export type DemoDebugTab = 'parameters' | 'diagnostics' | 'drawing';
 export const DEMO_DEBUG_TABS: readonly Choice<DemoDebugTab>[];
+export const DEMO_INK_PREVIEW_MODES: readonly Choice<'canonical' | 'fixed'>[];
+export const DEMO_INK_PREVIEW_TINT: Readonly<Color>;
 export const DEMO_BOARD_CHROME: Readonly<Record<
   'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page'
   | 'themeLight' | 'themeDark' | 'brushSettings' | 'eraserSettings', string
@@ -158,6 +160,9 @@ export const DEMO_LANDSCAPE_QUICK_COLORS: typeof DEMO_QUICK_COLORS;
 export const DEMO_INK_PALETTE: readonly Choice<`#${string}`>[];
 export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];
 export const DEMO_TEXT_FORMATS: readonly Choice<'bold' | 'italic' | 'underline' | 'strikethrough' | 'bulleted'>[];
+export function demoBoardColor(color: Color, mode: DemoAppearance): Color;
+export function demoBoardSwatch(value: DemoQuickColor, mode: DemoAppearance): DemoQuickColor;
+export function demoBoardSwatch(value: string, mode: DemoAppearance): string;
 export function demoQuickColor(color: Color, none?: boolean, mixed?: boolean): DemoQuickColor | undefined;
 export function demoQuickSelection<T extends string | number>(options: readonly Choice<T>[], value: T | null | undefined, mixed?: boolean): T | undefined;
 export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'connector' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;

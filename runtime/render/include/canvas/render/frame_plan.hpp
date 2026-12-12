@@ -16,6 +16,7 @@ struct FramePlan final {
     const bool transparentBackground = false;
     // Image export composites per-object erase masks over its chosen background.
     const bool isolateEraseMasks = false;
+    const foundation::BoardColorMode colorMode = foundation::BoardColorMode::kLight;
 
     bool operator==(const FramePlan&) const = default;
 };
@@ -24,9 +25,10 @@ class FramePlanBuilder final {
   public:
     [[nodiscard]] static foundation::Result<FramePlan> build(
         const FrameState& frame,
-        const ReferenceDrawList& referenceDrawList,
+        ReferenceDrawList referenceDrawList,
         const foundation::DocumentBackground& background = {},
-        bool transparentBackground = false, bool isolateEraseMasks = false);
+        bool transparentBackground = false, bool isolateEraseMasks = false,
+        foundation::BoardColorMode colorMode = foundation::BoardColorMode::kLight);
 };
 
 } // namespace canvas::render

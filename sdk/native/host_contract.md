@@ -54,9 +54,11 @@ layouts stay valid.
 `admitted` identifies live ink routing after Runtime processes a down or move.
 Request style with `read_style = 1` to also receive the eligible brush kind,
 nominal width in view units and effective paint (straight RGBA including
-brush opacity). The result distinguishes round presets and other persistent
-writing brushes. The host can acquire style when a contact first becomes ink
-and request only routing facts on subsequent moves. If a successful lift
+brush opacity). RGB already reflects the current board color mode. A fixed
+platform preview color overrides this RGB directly. The result distinguishes
+round presets and other persistent writing brushes. The host can acquire
+style when a contact first becomes ink and request only routing facts on
+subsequent moves. If a successful lift
 commits the stroke synchronously, `committed_generation` is the nonzero document
 generation following that commit. Otherwise it is zero. These facts do not
 publish a separate operation.
@@ -69,6 +71,30 @@ acknowledgement means the frame was queued to the surface, with display
 composition occurring asynchronously. Reset all retained visuals on
 detachment, resize or loss of focus. Invalid ABI records, wrong threads and
 stale attachments follow the existing native status rules.
+
+## Board color mode
+
+Check `version` for `features.boardColorMode === 1`. On the Session owner
+thread use one of these complete JSON requests with no binary payload.
+
+```json
+{"command":"boardColorMode","action":"read"}
+```
+
+```json
+{"command":"boardColorMode","action":"set","mode":"dark"}
+```
+
+Both return `{"ok":true,"value":"dark"}` or the corresponding `"light"` value.
+Only these two case-sensitive strings are accepted. Invalid requests return
+`INVALID_ARGUMENT`. Existing borrowed request and owned reply buffer rules,
+non-reentrancy and native input busy checks apply. Continue servicing frames
+after a change. Every Session starts in light mode and retains the setting
+across surface reattachment. Dark mode flips HSL lightness from `L` to `1 - L`
+for all paints before blending, preserving hue, saturation and alpha.
+Apply the same transform to convert a displayed picker color to authored RGB.
+Raster images keep their pixels. Document reads, exports, Operations and History keep
+authored colors, including strokes drawn while dark mode is active.
 
 ## Host-supplied fonts
 

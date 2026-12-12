@@ -49,6 +49,22 @@ window.probe={errors,ready:null,legacyBytes:null,
   run:async()=>{
     const a=owners[0],checks={},diagnostics={};
     const initial=a.readBackground();check(initial.mode==='plain'&&same(initial.color,[1,1,1,1]),'default white');
+    const sample=(rgba,x=12,y=12)=>Array.from(rgba.slice((y*256+x)*4,(y*256+x+1)*4));
+    const black=[0,0,0,255],white=[255,255,255,255];
+    check(a.readBuildInfo().features.boardColorMode===1&&a.readBoardColorMode()==='light','board color mode capability');
+    const baseline=a.readState();
+    const dark=await a.setBoardColorMode('dark');
+    const again=await a.setBoardColorMode('dark');
+    checks.darkCanvas=dark==='dark'&&again===dark&&same(sample(await pixels(a,b=>same(sample(b),black))),black);
+    for(const invalid of ['system','Dark','',false,1,{},null,undefined]){
+      const code=await a.setBoardColorMode(invalid).then(()=>null,error=>error.code);
+      check(code==='INVALID_ARGUMENT'&&a.readBoardColorMode()==='dark','invalid mode changed board');
+    }
+    checks.displayOnly=same(a.readBackground(),initial)&&a.readState().generation===baseline.generation&&
+      !a.readState().canUndo&&a.data.readNext()===null&&same(a.readState().camera,baseline.camera);
+    checks.originalExport=same(Array.from((await exportPixels(a)).slice(0,4)),white);
+    await a.setBoardColorMode('light');
+    checks.lightCanvas=same(sample(await pixels(a,b=>same(sample(b),white))),white);
     const values={mode:'plain',color:[0,0,1,1],patternColor:[1,0,0,1]};
     await a.setBackground(values);await a.dispatchEvents();
     const plain=await pixels(a);checks.solidPixels=plain.every((n,i)=>n===(i%4>=2?255:0));
@@ -125,6 +141,101 @@ window.probe={errors,ready:null,legacyBytes:null,
     let conflict=false;try{await a.undo();}catch{conflict=true;}
     checks.undoConflict=conflict&&same(a.readBackground().color,[0,1,0,1]);
     checks.noObjects=owners.every(r=>r.readState().objects===0);
+    const patterned={color:[1,1,1,1],patternColor:[0,0,0,.5]};
+    for (const mode of ['dots','grid','notebook']) {
+      await a.setBackground({...patterned,mode});
+      const matches=(bytes,light)=>light?sample(bytes)[0]>240:sample(bytes)[0]<15;
+      const normal=await pixels(a,bytes=>matches(bytes,true));
+      const before=await snapshot(a);
+      const history=a.readState(),pending=a.data.status().pending;
+      await a.setBoardColorMode('dark');
+      const swapped=await pixels(a,bytes=>matches(bytes,false));
+      checks[mode+'BlackWhite']=matches(normal,true)&&matches(swapped,false)&&
+        channelRange(swapped,0)>35&&channelRange(swapped,0)<180;
+      check(same(a.readBackground(),{...patterned,mode})&&a.data.status().pending===pending&&
+        a.readState().generation===history.generation&&a.readState().canUndo===history.canUndo&&
+        hash((await snapshot(a)).saved.bytes)===hash(before.saved.bytes),'mode changed document or history');
+      check(b.readBoardColorMode()==='light','display mode leaked to another Runtime');
+      await a.setBoardColorMode('light');
+      const restored=await pixels(a,bytes=>matches(bytes,true));
+      checks[mode+'Restores']=hash(restored)===hash(normal);
+    }
+    // Match the full grid, including translucent lines, against its authored light-mode equivalent.
+    await a.setBackground({mode:'grid',color:[.5,.625,.875,1],patternColor:[.375,.25,.125,.75]});
+    const expectedGrid=await pixels(a,r=>sample(r)[2]===223&&channelRange(r,2)>35);
+    await a.setBackground({mode:'grid',color:[.125,.25,.5,1],patternColor:[.875,.75,.625,.75]});
+    await a.setBoardColorMode('dark');
+    const actualGrid=await pixels(a,r=>sample(r)[2]===223&&channelRange(r,2)>35);
+    checks.chromaticGrid=channelRange(expectedGrid,2)>35&&hash(expectedGrid)===hash(actualGrid);
+    await a.setBoardColorMode('light');
+    await a.setBackground({mode:'plain',color:[0,0,0,1],patternColor:[0,0,0,1]});
+    await a.setBoardColorMode('dark');
+    checks.blackBackgroundTurnsWhite=same(sample(await pixels(a,b=>same(sample(b),white))),white);
+    const pairs=[
+      [[71,71,71],[184,184,184]], [[39,48,63],[192,201,216]],
+      [[244,244,245],[10,10,11]], [[16,26,49],[206,216,239]],
+      [[10,62,219],[36,88,245]], [[228,239,250],[5,16,27]],
+      [[255,235,59],[196,176,0]], [[255,0,0],[255,0,0]],
+      [[0,0,1],[254,254,255]], [[254,255,255],[0,1,1]],
+    ];
+    for(const [source,target] of pairs){
+      await a.setBackground({...values,color:[...source.map(c=>c/255),1]});
+      const expected=[...target,255];
+      const actual=sample(await pixels(a,b=>same(sample(b),expected)));
+      check(same(actual,expected),'wrong dark paper for '+source+' got '+actual);
+    }
+    checks.fullColorLightness=true;
+
+    // Pure green paper already has lightness 0.5. Background equality
+    // alone cannot decide whether a cached frame is current.
+    const font=await fetch('./font-assets/fonts/Excalifont/Excalifont-Regular.ttf');
+    const {fontId}=await b.text.importFont(new Uint8Array(await font.arrayBuffer()));
+    await b.text.setCreationDefaults({font:fontId,color:[0,0,0,1]});
+    const {objectId}=await b.table.create({rows:1,columns:2,x:8,y:16});
+    const {rows,columns}=b.table.read(objectId);
+    const cell=i=>({objectId,rowId:rows[0].id,columnId:columns[i].id});
+    await b.table.setCellStyle({...cell(0),fill:[0,0,0,1],format:{font:fontId,fontSize:22,color:[1,1,1,1]}});
+    await b.table.setCellStyle({...cell(1),fill:[1,235/255,59/255,1]});
+    await b.table.edit(cell(0));await b.text.replace('ABC');
+    const editor=b.text.read();
+    await b.setBoardColorMode('dark');
+    checks.textEditPreserved=editor.phase===1&&same(b.text.read().token,editor.token)&&same(b.text.read().projection,editor.projection);
+    await b.text.finish();
+    await b.selectTool('hand');
+    const spot=(rgba,x=100,y=38)=>sample(rgba,x,y);
+    const textCount=(rgba,expected)=>{
+      let count=0;
+      for(let x=15;x<90;++x)for(let y=21;y<56;++y)if(same(spot(rgba,x,y),expected))++count;
+      return count;
+    };
+    const darkYellow=[196,176,0,255];
+    const darkTable=await pixels(b,r=>same(spot(r),white)&&same(spot(r,165),darkYellow)&&textCount(r,black)>15);
+    diagnostics.table={first:spot(darkTable),second:spot(darkTable,165),paper:spot(darkTable,10,90),blackText:textCount(darkTable,black)};
+    checks.tableColors=same(spot(darkTable),white)&&same(spot(darkTable,165),darkYellow)&&
+      same(spot(darkTable,10,90),[0,255,0,255])&&textCount(darkTable,black)>15;
+    const originalTable=await exportPixels(b);
+    checks.exportWhileDark=same(Array.from(originalTable.slice(4*(38*120+100),4*(38*120+101))),black);
+    await b.multi.setPermission('contextUnavailable');
+    await b.setBoardColorMode('light');
+    const lightTable=await pixels(b,r=>same(spot(r),black));
+    checks.readOnlyMode=same(spot(lightTable),black)&&same(spot(lightTable,165),[255,235,59,255])&&textCount(lightTable,white)>15;
+    await b.setBoardColorMode('dark');
+    await b.panBy(12,0);
+    // Pan the boundary at 128 left by twelve CSS pixels.
+    const panned=await pixels(b,r=>same(spot(r),white)&&same(spot(r,122),darkYellow));
+    checks.darkNavigation=same(spot(panned),white)&&same(spot(panned,122),darkYellow);
+    await b.multi.setPermission('localSingleUser');
+
+    // The original pixels of attached media remain independent of board paint.
+    const tile=document.createElement('canvas');tile.width=64;tile.height=40;
+    const ctx=tile.getContext('2d');ctx.fillRect(0,0,32,40);
+    ctx.fillStyle='white';ctx.fillRect(32,0,32,40);
+    const png=await new Promise(resolve=>tile.toBlob(resolve,'image/png'));
+    await b.importImage(new Uint8Array(await png.arrayBuffer()),'image/png');
+    const mediaUnchanged=r=>same(sample(r,112,128),black)&&same(sample(r,144,128),white);
+    checks.mediaInDark=mediaUnchanged(await pixels(b,mediaUnchanged));
+    await b.setBoardColorMode('light');
+    checks.mediaInLight=mediaUnchanged(await pixels(b,r=>same(spot(r),black)));
     return {checks,dotsCount,gridCount,errors,diagnostics};
   },
   close:async()=>{

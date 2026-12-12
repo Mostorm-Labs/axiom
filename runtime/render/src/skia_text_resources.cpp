@@ -17,7 +17,7 @@ struct SkiaTextResources::Impl {
 SkiaTextResources::SkiaTextResources() : impl_(std::make_unique<Impl>()) {}
 SkiaTextResources::~SkiaTextResources()=default;
 void SkiaTextResources::drawSectionTitle(SkCanvas& canvas,const text::TextLayoutSnapshot& layout,
-                                         float width,float height) {
+                                         float width,float height,foundation::BoardColorMode mode) {
     using namespace canvas::text;
     if (width<=0 || height<=0 || (layout.runs.empty() && !layout.overflow)) return;
     // With ellipsis, the last whole glyph may leave unused space. The caption
@@ -28,20 +28,30 @@ void SkiaTextResources::drawSectionTitle(SkCanvas& canvas,const text::TextLayout
     canvas.clipRect(SkRect::MakeWH(w,h));
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(0xfff3f5fa);
+    const auto captionPaint = [mode](SkColor color) {
+        const auto c = SkColor4f::FromColor(color);
+        const auto rgba = foundation::boardColor(mode, std::array{c.fR, c.fG, c.fB, c.fA});
+        return SkColor4f{rgba[0], rgba[1], rgba[2], rgba[3]};
+    };
+    paint.setColor4f(captionPaint(0xfff3f5fa));
     canvas.drawRoundRect(SkRect::MakeWH(w,h),kSectionTitleRadius,kSectionTitleRadius,paint);
     if (w>1 && h>1) {
-        paint.setColor(0xffd9dfe9);
+        paint.setColor4f(captionPaint(0xffd9dfe9));
         paint.setStyle(SkPaint::kStroke_Style);
         paint.setStrokeWidth(1);
         canvas.drawRoundRect(SkRect::MakeWH(w,h).makeInset(.5F,.5F),kSectionTitleRadius-.5F,kSectionTitleRadius-.5F,paint);
     }
     canvas.clipRect(SkRect::MakeLTRB(kSectionTitleInsetX,0,w-kSectionTitleInsetX,h));
     canvas.translate(kSectionTitleInsetX,kSectionTitleInsetY);
-    draw(canvas,layout);
+    draw(canvas,layout,mode);
     canvas.restore();
 }
-void SkiaTextResources::draw(SkCanvas& canvas,const text::TextLayoutSnapshot& snapshot) {
+void SkiaTextResources::draw(SkCanvas& canvas,const text::TextLayoutSnapshot& snapshot,
+                             foundation::BoardColorMode mode) {
+    const auto paintColor = [mode](const auto& color) {
+        const auto rgba = foundation::boardColor(mode, std::array{color.r, color.g, color.b, color.a});
+        return SkColor4f{rgba[0], rgba[1], rgba[2], rgba[3]};
+    };
     for(const auto& run:snapshot.runs) {
         if(run.font>=snapshot.fonts.size() || run.glyphs.size()!=run.positions.size()) continue;
         const auto& f=snapshot.fonts[run.font];
@@ -61,18 +71,18 @@ void SkiaTextResources::draw(SkCanvas& canvas,const text::TextLayoutSnapshot& sn
         std::vector<SkPoint> positions; positions.reserve(run.positions.size());
         for(const auto& p:run.positions) positions.push_back(SkPoint::Make(p.x,p.y));
         SkPaint paint; paint.setAntiAlias(true);
-        paint.setColor4f({run.color.r,run.color.g,run.color.b,run.color.a});
+        paint.setColor4f(paintColor(run.color));
         canvas.drawGlyphs(run.glyphs,positions,{0,0},font,paint);
     }
     for(const auto& p:snapshot.paragraphs) if(p.bulleted) {
-        SkPaint bullet;bullet.setAntiAlias(true);bullet.setColor(SK_ColorBLACK);bullet.setStyle(SkPaint::kFill_Style);
+        SkPaint bullet;bullet.setAntiAlias(true);bullet.setColor(mode == foundation::BoardColorMode::kDark ? SK_ColorWHITE : SK_ColorBLACK);bullet.setStyle(SkPaint::kFill_Style);
         const auto line=std::find_if(snapshot.lines.begin(),snapshot.lines.end(),[&](const auto& l){return l.paragraphId==p.paragraphId;});
         const auto y=line==snapshot.lines.end()?(p.bounds.top+p.bounds.bottom)*0.5F:(line->bounds.top+line->bounds.bottom)*0.5F;
         canvas.drawCircle(p.indent/3.0F,y,2.5F,bullet);
     }
     for(const auto& decoration:snapshot.decorations) {
         const auto& c=decoration.color; const auto& r=decoration.bounds;
-        SkPaint paint; paint.setAntiAlias(true); paint.setColor4f({c.r,c.g,c.b,c.a});
+        SkPaint paint; paint.setAntiAlias(true); paint.setColor4f(paintColor(c));
         canvas.drawRect(SkRect::MakeLTRB(r.left,r.top,r.right,r.bottom),paint);
     }
 }

@@ -143,6 +143,109 @@ try {
   await open('appearance-toggle');
   await waitFor(() => document.documentElement.dataset.appearance === 'light');
 
+  // Exercise the actual palette. A direct SDK patch with [0,0,0,1] would
+  // miss a swatch labelled black that actually writes blue-gray.
+  await open('shape-tool');
+  await control('shape-options').getByRole('button',{name:'矩形',exact:true}).click();
+  await drag(365,310,250,146);
+  await control('shape-fill-toggle').waitFor();
+  const fillSwatch = label => control('shape-fill-panel').getByRole('button',{name:label,exact:true});
+  const chooseFill = async label => {
+    await open('shape-fill-toggle');
+    await fillSwatch(label).click();
+    await waitFor(label => document.querySelector(`#shape-fill-panel button[aria-label="${label}"]`)?.getAttribute('aria-pressed')==='true',label);
+    await page.keyboard.press('Escape');
+  };
+  const checkRectangle = async (mode,visible) => {
+    await waitFor(({mode,visible}) => {
+      const src = sdk.canvas;
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(src,400,345,1,1,0,0,1,1);
+      const [r,g,b,a] = ctx.getImageData(0,0,1,1).data;
+      const chip = document.querySelector('#shape-fill-toggle .fill-chip');
+      return sdk.readBoardColorMode()===mode && a===255 && r===visible && g===r && b===r &&
+        getComputedStyle(chip).backgroundColor===`rgb(${r}, ${g}, ${b})`;
+    },{mode,visible});
+    await open('shape-fill-toggle');
+    assert.equal(await fillSwatch(visible ? '白' : '黑').getAttribute('aria-pressed'),'true');
+    await page.keyboard.press('Escape');
+  };
+  const switchBoard = async (mode,visible) => {
+    const snapshot = () => page.evaluate(() => {
+      const {generation,selected,canUndo,canRedo,camera} = sdk.readState();
+      return {generation,selected,canUndo,canRedo,camera,values:sdk.appearance.read().values};
+    });
+    const before = await snapshot();
+    await open('appearance-toggle');
+    await checkRectangle(mode,visible);
+    assert.deepEqual(await snapshot(),before);
+  };
+  await chooseFill('黑');
+  assert.deepEqual(await page.evaluate(() => sdk.appearance.read().values.fill),[0,0,0,1]);
+  await checkRectangle('light',0);
+  await switchBoard('dark',255);
+  await chooseFill('黑');
+  await checkRectangle('dark',0);
+  await switchBoard('light',255);
+  await chooseFill('黑');
+  await chooseFill('白');
+  await switchBoard('dark',0);
+  await chooseFill('白');
+  await switchBoard('light',0);
+  await open('appearance-toggle');
+  await waitFor(() => sdk.readBoardColorMode()==='dark' && document.getElementById('ink-color').value==='#2458f5');
+  await chooseFill('红');
+  const colorBytes = rgba => rgba.map(c => Math.round(c*255));
+  assert.deepEqual(colorBytes(await page.evaluate(() => sdk.appearance.read().values.fill)),[206,31,31,255]);
+  await waitFor(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(sdk.canvas,400,345,1,1,0,0,1,1);
+    return ctx.getImageData(0,0,1,1).data.join(',')==='224,49,49,255' &&
+      getComputedStyle(document.querySelector('#shape-fill-toggle .fill-chip')).backgroundColor==='rgb(224, 49, 49)';
+  });
+  await open('board-toggle');
+  await open('background-open');
+  await control('background-mode').selectOption('grid');
+  await control('background-color').fill('#474747');
+  await control('background-pattern-color').fill('#1f2937');
+  assert.equal(await control('background-preview').evaluate(el => el.style.backgroundColor),'rgb(71, 71, 71)');
+  await open('background-apply');
+  await waitFor(() => sdk.readBackground().mode==='grid');
+  const authored = await page.evaluate(() => sdk.readBackground());
+  assert.deepEqual(colorBytes(authored.color),[184,184,184,255]);
+  assert.deepEqual(colorBytes(authored.patternColor).slice(0,3),[200,210,224]);
+  await open('appearance-toggle');
+  await waitFor(() => sdk.readBoardColorMode()==='light' && document.getElementById('background-color').value==='#b8b8b8');
+  assert.equal(await control('background-pattern-color').inputValue(),'#c8d2e0');
+  assert.deepEqual(await page.evaluate(() => sdk.readBackground()),authored);
+  await load();
+  await expectGeometry(baseline);
+
+  const readPaintState = () => page.evaluate(() => {
+    const {generation, canUndo, canRedo} = sdk.readState();
+    return {generation, canUndo, canRedo, brush: sdk.readBrushConfig()};
+  });
+  const previewBaseline = await readPaintState();
+  await open('parameters-toggle');
+  assert.equal(await control('ink-preview-canonical').getAttribute('aria-pressed'), 'true');
+  assert.equal(await control('ink-preview-color').isVisible(), false);
+  await open('ink-preview-fixed');
+  await control('ink-preview-color').fill('#13a262');
+  await control('ink-preview-opacity').press('End');
+  await waitFor(() => sdk.diagnostics.readInkPreviewColor()?.[3] === 1);
+  const fixedPaint = await page.evaluate(() => sdk.diagnostics.readInkPreviewColor());
+  assert.deepEqual(fixedPaint.map(value => Math.round(value * 255)), [19, 162, 98, 255]);
+  await open('ink-preview-canonical');
+  await waitFor(() => sdk.diagnostics.readInkPreviewColor() === null);
+  assert.equal(await control('ink-preview-opacity').isVisible(), false);
+  await open('ink-preview-fixed');
+  assert.equal(await control('ink-preview-color').inputValue(), '#13a262');
+  assert.equal(await control('ink-preview-opacity').inputValue(), '100');
+  await open('ink-preview-canonical');
+  await open('properties-close');
+  assert.deepEqual(await readPaintState(), previewBaseline);
+  await expectGeometry(baseline);
+
   const brushPanel = control('brush-settings-panel');
   const roundButton = page.locator('[data-brush="round-handdrawn"]');
   assert.equal(await roundButton.getAttribute('aria-pressed'), 'true');
@@ -714,7 +817,8 @@ try {
   }
   await open('shape-textColor-toggle');
   await control('shape-textColor-panel').getByRole('button',{name:'红',exact:true}).click();
-  await waitFor(() => sdk.text.read().format.color.map(value => Math.round(value * 255)).join(',') === '224,49,49,255');
+  // The selected red is #e03131 on screen. Its authored counterpart in dark mode is #ce1f1f.
+  await waitFor(() => sdk.text.read().format.color.map(value => Math.round(value * 255)).join(',') === '206,31,31,255');
   assert.deepEqual((await selectedStyle()).appearance,beforeMenu.appearance,'changing text color preserves fill and stroke');
   await page.keyboard.press('Escape');
   await open('shape-fill-toggle');

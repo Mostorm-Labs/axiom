@@ -11,6 +11,17 @@ hosts must provide canonical and independent transparent preview Skia surfaces,
 actual input/IME/frame receipts, resize/lost/rebind handling and opaque token
 validation. No POC05 state or renderer is used as a product owner.
 
+## Board color mode
+
+Use `await controller.setBoardColorMode('dark')` to flip HSL lightness
+from `L` to `1 - L` for board paints and `'light'` to restore authored colors.
+`await controller.readBoardColorMode()` returns the applied mode. Check
+`(await controller.readBuildInfo()).features.boardColorMode === 1` when
+supporting older builds. The Demo applies its theme to each visible board.
+The setting is local to the Session and preserves hue, saturation, alpha,
+raster images, document state, History and export colors. The Demo converts
+between displayed and authored colors with the same transform.
+
 ## Development build
 
 Build a matching native install with `tools/release/build_native_sdk.py`, then stage the RN consumer with `tools/release/native_package.py`. Publish one shared TypeScript package, `@mostorm/axiom-react-native`, and one platform package per target: `@mostorm/axiom-react-native-windows`, `-android`, `-ios`, and `-macos`. The platform package includes its adapter sources plus the pure Runtime named `axiom` (`axiom.dll`, `libaxiom.so`, `axiom.xcframework`, or `axiom.framework`); the shared package has no native binaries.
@@ -300,6 +311,12 @@ Use `await controller.diagnostics.readCacheUsage()` for the bytes charged to
 the canonical and preview renderer budgets, returned as decimal strings.
 The [diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
 describes the startup options and capability readback.
+
+Under **参数 → 笔迹预览**, choose **跟随正式笔迹** (default) or **指定颜色**. The latter
+provides a palette, custom color and opacity. Consumers can call
+`await controller.diagnostics.setInkPreviewColor(null)` or pass normalized
+RGBA. See the [live ink preview contract](../../docs/planning/sdk/js-v1-contract.md#live-ink-preview-color)
+for the Runtime scope and host-preview behavior.
 
 The Demo also offers `.axiom-debug` import and export when the host supplies
 the corresponding `DemoFileHost` adapters. The bundled iOS Demo file adapter

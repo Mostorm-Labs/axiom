@@ -2,12 +2,29 @@
 
 The [cache diagnostics extension](diagnostic-cache-profiles.md) uses the
 existing startup JSON and `axiom_call` with the same C ABI.
+The [live ink preview color setting](js-v1-contract.md#live-ink-preview-color)
+also uses `axiom_call` and applies to the SDK's Skia preview surface.
 
 The user authorized JS frame closure, complete Windows DLL consumption and a
 matching prerelease in that order. This record binds the implementation choices
 for that already authorized work at base
 `0074763f2a5d167b24887c37558904e942a502a6`; the historical SDK-01 candidate and
 native Canvas C ABI proposal remain unchanged.
+
+### Board color mode
+
+When `buildInfo().features.boardColorMode` is 1, the caller-side C++ wrapper
+provides `readBoardColorMode()` and `setBoardColorMode("dark")`. Both return
+the applied mode as an application-owned string. `axiom_call` uses the
+[shared native commands](../../../sdk/native/host_contract.md#board-color-mode)
+with the existing owner-thread, callback and buffer rules. Dark mode maps
+HSL lightness `L` to `1 - L` for all board paints, preserving hue, saturation
+and alpha. Commands and reads retain authored colors. Windows InkPresenter
+refreshes the brush at an idle input boundary. A busy presenter may reject
+a change with `AXIOM_BUSY`. Retry once the contact has ended. The setting
+does not finish the text editor or publish a document edit.
+
+### Consumer boundary
 
 The consumer binary is `axiom.dll`. It statically consumes the accepted locked
 dependencies internally. Public C++ clients include the SDK header and link
@@ -99,7 +116,7 @@ and thread rules and accept no binary payload.
 | --- | --- |
 | enabled | Boolean. Disabling returns contacts to normal Axiom input. |
 | brushMode | `round` for the two round presets, `allInk` for persistent writing brushes, or `roundAndMarker` for the legacy Windows family filter. Laser is always excluded. |
-| color | `brush` or six hexadecimal RGB digits prefixed with #. |
+| color | `brush` follows the board color mode. An explicit #RRGGBB value stays fixed in both modes. |
 | opacity | `brush` for brush alpha multiplied by opacity, or a number from 0 to 1. Zero uses the ordinary input path. |
 | showDelayMs | Integer 0–250 from initial contact. Contacts overlapping a visible stroke share its layer. A stroke ending before display still delivers its input. |
 | hideAfter | `presented` waits for the matching composed frame. `lift` uses InkDesktopHost release independently of the owner render loop. |

@@ -14,6 +14,13 @@
 #include "source_retention.hpp"
 
 namespace canvas::render::internal {
+inline constexpr int kCompactCoverageTileExtent = 256;
+
+// Denser fountain coverage maps fewer output pixels to a tile of the same size.
+inline int compactCoverageScale(const foundation::InkBrushConfig& config, bool gpu) {
+    return gpu && foundation::usesContinuousFountainJoin(config) ? 2 : 1;
+}
+
 // Render-owner temporary resources only. Eight slots cover GPU/CPU full/edge
 // tile extents (up to 2 MiB before backend COW/driver residency);
 // Canonical callers use copy-on-write snapshots. A preview may sample its own
@@ -57,7 +64,8 @@ class CompactStrokeRasterJob final {
         std::size_t maxRecordedBytes=RenderCacheOptions{}.maxEntryBytes,
         std::function<void(std::size_t)> reclaim={},bool canonicalReplay=false,std::shared_ptr<const PreparedNavigationGeometry> prepared=nullptr,bool directConsumer=false,bool whiteOnly=false);
     bool step(SkCanvas&,const foundation::InkBrushConfig&,std::span<const foundation::InkKnot>,
-        std::uint64_t seed,CompactCoverageTargets&,bool compatible,CompactRasterWork*);
+        std::uint64_t seed,CompactCoverageTargets&,bool compatible,CompactRasterWork*,
+        foundation::BoardColorMode mode=foundation::BoardColorMode::kLight);
     [[nodiscard]] bool resourcePending()const noexcept{return resourcePending_;}
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
     void diagnosticCursor(std::uint64_t& primitive,std::uint64_t& knot,int& x,int& y,bool& done)const noexcept {
@@ -68,6 +76,7 @@ class CompactStrokeRasterJob final {
     std::shared_ptr<const PreparedNavigationGeometry> prepared_;
     std::size_t preparedPrimitive_=0;
     bool directConsumer_=false,whiteOnly_=false;
+    int coverageScale_=1;
     SkMatrix matrix_{};
     SkIRect clip_{},deviceClip_{};
     SkRect support_{};

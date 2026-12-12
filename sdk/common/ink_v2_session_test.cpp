@@ -34,6 +34,54 @@ int main(){
     sdk::Session session(std::make_unique<RasterHost>(),callbacks);
     const auto call=[&](sdk::Json j){const auto reply=sdk::Json::parse(session.call(j.dump()));require(reply.value("ok",false),reply.dump().c_str());return reply;};
     call({{"command","open"},{"documentId",std::string(32,'9')},{"builtinFonts",false}});
+    const auto diagnostic = [&](const char* action) {
+        return call({{"command", "diagnostics"}, {"action", action}}).at("value");
+    };
+    const auto setPreviewColor = [&](const sdk::Json& color) {
+        return call({{"command", "diagnostics"}, {"action", "setInkPreviewColor"}, {"color", color}}).at("value");
+    };
+    const auto initialState = call({{"command", "state"}}).at("value");
+    const auto initialBrush = call({{"command", "readInkBrush"}}).at("value");
+    const auto readMode = [&] {
+        return call({{"command", "boardColorMode"}, {"action", "read"}}).at("value");
+    };
+    const auto setMode = [&](const char* mode) {
+        return call({{"command", "boardColorMode"}, {"action", "set"}, {"mode", mode}}).at("value");
+    };
+    require(readMode() == "light" && call({{"command","version"}}).at("features").at("boardColorMode") == 1,
+            "original document colors must be the default");
+    require(setMode("dark") == "dark" && setMode("dark") == "dark" && readMode() == "dark",
+            "setting the same presentation mode twice must be idempotent");
+    for (const auto& mode : {sdk::Json("auto"), sdk::Json(1), sdk::Json(false), sdk::Json(nullptr)}) {
+        const sdk::Json request{{"command", "boardColorMode"}, {"action", "set"}, {"mode", mode}};
+        require(sdk::Json::parse(session.call(request.dump())).at("code") == "INVALID_ARGUMENT",
+                "unsupported board color mode accepted");
+    }
+    const std::vector<std::uint8_t> extraBytes{1};
+    require(sdk::Json::parse(session.call(R"({"command":"boardColorMode","action":"set","mode":"light"})",
+                                          extraBytes)).at("code") == "INVALID_ARGUMENT",
+            "unexpected binary payload accepted");
+    require(readMode() == "dark" && setMode("light") == "light" && lastOperation.empty() &&
+            call({{"command","state"}}).at("value") == initialState, "color mode mutated document or camera");
+    require(diagnostic("readInkPreviewColor").is_null(), "ink preview must follow committed paint by default");
+    const auto tint = sdk::Json::array({.125, .75, .25, .5});
+    require(setPreviewColor(tint) == tint && diagnostic("readInkPreviewColor") == tint,
+            "fixed ink preview paint round trip");
+    for (const auto& invalid : {sdk::Json::array({0, 1, 0}), sdk::Json::array({0, false, 0, 1}),
+                                sdk::Json::array({0, 1.1, 0, 1}), sdk::Json::array({0, 1, 0, -.01})}) {
+        const auto request = sdk::Json{{"command", "diagnostics"}, {"action", "setInkPreviewColor"}, {"color", invalid}};
+        const auto reply = sdk::Json::parse(session.call(request.dump()));
+        require(!reply.value("ok", true) && reply.at("code") == "INVALID_ARGUMENT",
+                "invalid ink preview paint must be rejected");
+        require(diagnostic("readInkPreviewColor") == tint, "invalid preview setting changed paint");
+    }
+    require(setPreviewColor(nullptr).is_null() && diagnostic("readInkPreviewColor").is_null(),
+            "captured ink preview paint round trip");
+    const auto updatedState = call({{"command", "state"}}).at("value");
+    for (const char* key : {"generation", "objects", "canUndo", "canRedo"})
+        require(updatedState.at(key) == initialState.at(key), "preview setting changed document or history");
+    require(lastOperation.empty() && call({{"command", "readInkBrush"}}).at("value") == initialBrush,
+            "preview setting published an operation or changed brush defaults");
     std::uint64_t timestamp=1'000'000;
     unsigned pointer=1;
     for(const auto profile:{"round-regular","round-handdrawn","marker-compact-v1","chalk-compact-v1","crayon-wax-v1","watercolor-lite-v1","laser-transient"}){
@@ -132,7 +180,11 @@ int main(){
 
     call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",6}});
     require(call({{"command","readInkBrush"}}).at("value").at("size")==10,"existing fountain pen revision changed");
-    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",8}});
+    const auto presets=call({{"command","presets"}}).at("value");
+    require(std::any_of(presets.begin(),presets.end(),[](const auto& preset){
+        return preset.at("profileId")=="fountain-pen-v1"&&preset.at("revision")==9;
+    }),"dense fountain preset missing from the consumer catalog");
+    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",9}});
     auto fountain=call({{"command","readInkBrush"}}).at("value");
     require(fountain.at("family")==1&&fountain.at("size")==8&&fountain.at("color")==sdk::Json::array({0,0,0,1}),
             "fountain pen defaults");
@@ -151,7 +203,7 @@ int main(){
         const auto& stroke=std::get<semantic::CompactStrokeContent>(
             std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke;
         require(stroke.config.size==12&&stroke.config.color==std::array<double,4>{0,0,0,1}&&
-                stroke.config.signalVersion==5&&stroke.knots.size()>4,
+                stroke.config.signalVersion==5&&stroke.knots.size()>=2,
                 "fountain pen changed preset during width edit");
         return stroke.knots[stroke.knots.size()/2].pressure;
     };
@@ -159,7 +211,6 @@ int main(){
     require(down>49000&&up<16000,"fountain pen downstroke must be thicker than its upstroke");
 
     unsigned latestPencilRevision=0;
-    const auto presets=call({{"command","presets"}}).at("value");
     for(const auto& preset:presets){
         if(preset.at("profileId")=="pencil-compact-v1")
             latestPencilRevision=std::max(latestPencilRevision,preset.at("revision").get<unsigned>());

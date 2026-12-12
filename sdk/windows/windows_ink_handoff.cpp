@@ -61,9 +61,11 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, con
     settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
     settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
     const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
-    settings.r = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 16) : channel(brush.color[0]);
-    settings.g = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 8) : channel(brush.color[1]);
-    settings.b = options.rgb ? static_cast<std::uint8_t>(*options.rgb) : channel(brush.color[2]);
+    // A host override is a display color. Only brush paint follows the board mode.
+    const auto color = foundation::boardColor(runtime::RuntimePlatformAccess::readBoardColorMode(owner), brush.color);
+    settings.r = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 16) : channel(color[0]);
+    settings.g = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 8) : channel(color[1]);
+    settings.b = options.rgb ? static_cast<std::uint8_t>(*options.rgb) : channel(color[2]);
     return settings;
 }
 } // namespace
