@@ -2,8 +2,9 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include <stdexcept>
 #include <iostream>
+#if defined(AXIOM_NAV_SHARING_OBSERVATION)
 #include "../../render/tests/navigation-sharing-serialize.hpp"
-#include <fstream>
+#endif
 using namespace canvas;
 void require(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 class DemandRuntime final : public interaction::CanvasEditingRuntime {
@@ -138,6 +139,10 @@ void drawAfterZoom(bool settling, bool cancel){
  require(r.capturePreviewPresentation(capture)&&r.renderPreviewPresentation(capture,&count),"live brush preview starved");
  pointer(cancel?input::PointerPhase::kCancel:input::PointerPhase::kUp,120,60);
  require(r.semanticGeneration().value()==generation.value()+(cancel?0:1),"draw terminal mutation mismatch");
+ if(!cancel){
+  require(r.serviceNavigationPresentation(r.cameraChangedAt(),presented) && !r.lastSubmittedCanonicalFrame(),
+          "pen-up forced exact rendering before interrupted navigation could resume");
+ }
  (void)r.serviceNavigationPresentation(start+std::chrono::seconds(2),presented);
  unsigned yields=0;while(!r.presentCanonicalFrame(r.nextCanonicalFrameId(),0)){
   require(r.canonicalPresentationRetryable()&&!r.lastSubmittedCanonicalFrame(),"draw partial exact acknowledged");
@@ -345,10 +350,21 @@ int main(){
  r.normalCoverage();require(r.setViewportZoomAt(1.2F,100,60),"fresh navigation camera");
  const auto freshCamera=r.cameraChangedAt();
  require(r.serviceNavigationPresentation(freshCamera,presented),"navigation work missing");
- canvas::render::internal::ns::reset();unsigned coldSteps=0;
+#if defined(AXIOM_NAV_SHARING_OBSERVATION)
+ canvas::render::internal::ns::reset();
+#endif
+ unsigned coldSteps=0;
  while(!presented){
   require(r.serviceNavigationPresentation(freshCamera,presented),"cold navigation abandoned");
-  if(coldSteps==126){std::ofstream("/Users/qing/.codex/worktrees/axiom-geometry-navigation/axiom/out/G5-post-navigation-settle-r1/correctness/cold-navigation-trace.json")<<canvas::render::internal::ns::exportRows().dump(2);const auto w=r.navWork();std::cerr<<"coldwork "<<w.queries<<" init"<<w.initializations<<" sources"<<w.sourceSteps<<" steps"<<w.knotSteps<<" built"<<w.tilesBuilt<<" yields"<<w.budgetYields<<std::endl;}require(++coldSteps<128,"complete navigation coverage never presented");
+  if(coldSteps==126){
+#if defined(AXIOM_NAV_SHARING_OBSERVATION)
+   std::cerr<<canvas::render::internal::ns::exportRows().dump(2)<<'\n';
+#endif
+   const auto w=r.navWork();
+   std::cerr<<"coldwork "<<w.queries<<" init"<<w.initializations<<" sources"<<w.sourceSteps
+            <<" steps"<<w.knotSteps<<" built"<<w.tilesBuilt<<" yields"<<w.budgetYields<<std::endl;
+  }
+  require(++coldSteps<128,"complete navigation coverage never presented");
  }
  require(!r.lastSubmittedCanonicalFrame()&&r.canonicalPresentationDirty(),"navigation created canonical coverage");
  unsigned refinementSteps=0;

@@ -59,6 +59,17 @@ struct CacheFixture {
 json temporaryPressure(std::shared_ptr<NativeMetalCompletion> completion){
  CacheFixture f(completion);auto& c=f.cache;const auto before=TemporaryRetirementWaitProbe::state(c);const auto stats=f.geometry->statistics();const auto work=c.work;
  const std::size_t hard=96U*1024U*1024U,plane=512*512*4;
+ {
+  // A retry of the same exact frame already owns its source metadata.
+  // Reserving it twice used to destroy the prefix near the end of a stroke.
+  const auto token=f.budget->reserve(resources::ResourceClass::kRaster,hard-f.budget->used(),true);
+  require(bool(token),"fill shared pool after partial preparation");
+  resources::ResourceLease pressure(f.budget,*token);
+  c.begin(f.plan,&f.target,*f.surface,0);
+  require(TemporaryRetirementWaitProbe::state(c)==before && f.budget->used()==hard &&
+          c.hasPixels(f.plan.referenceDrawList.entries[8]),
+          "same-frame metadata readmission discarded prepared ink");
+ }
  const auto epoch=f.budget->beginGpuEpoch(resources::resourceClassMask(resources::ResourceClass::kNavigation),0);require(bool(epoch),"real GPU epoch");
  const auto heldBytes=hard-f.budget->used()-plane/2;auto token=f.budget->reserve(resources::ResourceClass::kNavigation,heldBytes,true);require(bool(token),"held lease actual admission");resources::ResourceLease pressure(f.budget,*token);
  require(f.budget->endGpuEpoch(*epoch),"end pressure epoch");pressure.reset();

@@ -14,6 +14,7 @@ class Platform final:public NativeSessionPlatform {
  render::SkiaSurfaceProvider* canonical_=nullptr;
  render::SkiaSurfaceProvider* preview_=nullptr;
  decltype(NativeSurfacePair::latestCanonicalPresentation) latestCanonicalPresentation_;
+ decltype(NativeSurfacePair::primePreview) primePreview_;
  struct PendingPresentation final {
   runtime::CanonicalWork work;
   std::shared_ptr<const NativeDrawablePresentation> observation;
@@ -70,6 +71,7 @@ public:
    if(!bound||!core().setPlatformPresentationDeferred(true))return false;
    canonical_=canonical;preview_=preview;initial_=view;confirmed_.reset();canonicalCount_=previewCount_=0;
    latestCanonicalPresentation_ = std::move(pair.latestCanonicalPresentation);
+   primePreview_ = std::move(pair.primePreview);
    pendingPresentation_.reset();
    return true;
   }catch(...){return false;}
@@ -78,7 +80,7 @@ public:
   if(!owner_)return false;
   if(core().state()!=runtime::RuntimeCompositionState::kLost&&!core().loseSurface())return false;
   canonical_=preview_=nullptr;confirmed_.reset();
-  pendingPresentation_.reset();latestCanonicalPresentation_ = {};
+  pendingPresentation_.reset();latestCanonicalPresentation_ = {};primePreview_ = {};
   return true;
  }
  bool resize(float w,float h,float dpr)override{
@@ -94,6 +96,13 @@ public:
   serviceCanonicalPresentation();
   runtime::RuntimeFrameOpportunity work{};
   if(!core().serviceFrameOpportunity(force,work))return {{"ok",false},{"code","FRAME_REJECTED"}};
+  // Attach and preparation retries can precede the layer tree's first
+  // submission. Prime alongside the first canonical drawable, unless a
+  // contact has already started using this overlay.
+  if (primePreview_ && (work.canonicalRequested || work.previewActive || work.previewWork)) {
+   if (!work.previewActive && !work.previewWork && preview_->presentCount()==0) primePreview_();
+   primePreview_ = {};
+  }
   if(work.previewWork){const auto count=preview_->presentCount();if(count<=previewCount_)return {{"ok",false},{"code","PREVIEW_NOT_PRESENTED"}};
    if(!core().finishFrameOpportunity({work.previewWork,true}))return {{"ok",false},{"code","STALE_PREVIEW"}};previewCount_=count;}
   if (latestCanonicalPresentation_) {
@@ -115,7 +124,7 @@ public:
  bool shutdown()override{return !owner_||core().state()==runtime::RuntimeCompositionState::kLost||detach();}
  void release()noexcept override{
   canonical_=preview_=nullptr;owner_=nullptr;
-  pendingPresentation_.reset();latestCanonicalPresentation_ = {};
+  pendingPresentation_.reset();latestCanonicalPresentation_ = {};primePreview_ = {};
  }
  std::uint64_t nowNs()const noexcept override{return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
 };

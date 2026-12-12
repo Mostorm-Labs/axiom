@@ -173,6 +173,67 @@ void cancel(const char* profile, unsigned dpr, json& rows) {
     require(h.core.readback().semanticGeneration==before, "cancel mutates document");
     require(retained==0 && scratch==0, "HD-L1 actual deferred renderer retains inactive stable/scratch leases");
 }
+void metalMaterialWarmup(json& rows) {
+    Host h("chalk-compact-v1", 2);
+    require(h.actual().selectBrushProfile("chalk-compact-v1", 5), "select textured brush");
+    h.frame();
+    const auto generation = h.core.readback().semanticGeneration;
+    const auto presented = h.canonical->presentCount();
+    unsigned steps = 0;
+    while (h.frame().previewWarmupPending)
+        require(++steps <= 4, "Metal material preparation did not settle");
+    require(steps > 0, "idle Metal brush did not prepare its material");
+    require(h.preview->presentCount() == 0 && h.canonical->presentCount() == presented &&
+            !h.core.previewActive() && h.core.readback().semanticGeneration == generation,
+            "material warmup presented pixels or edited the document");
+    require(!h.frame().previewWarmupPending, "same Metal context repeated material preparation");
+    require(h.pointer(input::PointerPhase::kDown), "start input after warmup");
+    require(!h.frame().previewWarmupPending, "idle preparation ran during writing");
+    require(h.pointer(input::PointerPhase::kCancel), "cancel after warmup");
+    h.drain();
+    h.empty("warmup retained scratch pixels");
+    rows.push_back({{"case","metal-material-warmup"},{"steps",steps}});
+}
+void metalBrushClaim(json& rows) {
+    Host h("chalk-compact-v1", 2);
+    h.draw();
+    const auto original = h.canonical->presentCount();
+    require(h.pointer(input::PointerPhase::kUp, 1, 101), "Metal brush release");
+    require(h.core.semanticObjectCount() == 1, "expected synchronous Metal brush commit");
+    for (unsigned id : {2U, 3U}) {
+        input::PlatformPointerSample sample{};
+        sample.source = 71;
+        sample.pointer = id;
+        sample.sequence = ++h.sequence;
+        sample.timestampNs = sample.sequence * 16666667;
+        sample.capabilities.tool = input::PointerTool::kFinger;
+        sample.phase = input::PointerPhase::kDown;
+        sample.x = id == 2 ? 80 : 240;
+        sample.y = 100;
+        require(h.core.submit({{sample}}), "Metal pinch contact");
+    }
+    require(h.actual().viewportGestureClaimed(), "Metal pinch was not claimed");
+    runtime::RuntimeFrameOpportunity seal;
+    for (unsigned attempt = 0; attempt < 32 && !seal.pendingCanonicalHandoff; ++attempt)
+        seal = h.frame(false);
+    require(h.core.semanticObjectCount() == 1 && seal.pendingCanonicalHandoff == 1 && h.core.previewActive(),
+            "expected a sealed Metal stroke awaiting presentation");
+    require(!seal.canonicalRequested && !seal.canonicalWork && h.canonical->presentCount() == original,
+            "Metal seal painted the old camera before pinch input");
+    if (seal.previewWork)
+        require(h.core.finishFrameOpportunity({seal.previewWork, true}), "sealed Metal preview");
+    runtime::RuntimeFrameOpportunity forced;
+    require(h.core.serviceFrameOpportunity(true, forced) && forced.canonicalWork &&
+            forced.canonicalWork->frame.sceneGeneration == h.core.readback().semanticGeneration,
+            "forced canonical presentation was held for a pinch");
+    h.canonical->completion->drain();
+    require(h.core.receivePlatformPresented({*forced.canonicalWork, PresentOutcome::kPresented,
+            PresentEvidenceKind::kPlatformQualified, {}}), "forced Metal receipt");
+    require(h.core.cancelAllPointers(), "end stationary pinch");
+    h.drain();
+    require(!h.core.previewActive() && h.core.semanticObjectCount() == 1, "Metal handoff lost or doubled ink");
+    rows.push_back({{"case","metal-brush-claim"},{"retired",true}});
+}
 void handoff(const char* profile, unsigned dpr, bool canonicalFirst, json& rows) {
     Host h(profile,dpr);h.draw();
     require(h.pointer(input::PointerPhase::kMove,1,101),"last move");
@@ -295,6 +356,8 @@ void closeAndQuota(json& rows) {
 int main(int argc, char** argv) try {
     auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
     json rows=json::array();
+    metalMaterialWarmup(rows);
+    metalBrushClaim(rows);
     for(const auto profile:{"crayon-wax-v1","chalk-compact-v1"})for(unsigned dpr:{2U,4U}){
         cancel(profile,dpr,rows);handoff(profile,dpr,false,rows);handoff(profile,dpr,true,rows);
     }

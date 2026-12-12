@@ -530,8 +530,7 @@ NM_INVOCATION(navigationMasks);
             retainedValue.bounds = visible;
             retainedValue.regions = {};
             extended = true;
-        } else if (const auto* fallback=retained->fallback; fallback && fallback->extend &&
-                   provider.describe().backend == RenderTargetBackend::kMetal && fallback->extend()) {
+        } else if (const auto* fallback=retained->fallback; fallback && fallback->extend && fallback->extend()) {
             // The wider plane can prove the exposed paper while the primary
             // plane still contributes sharper pixels in the overlap.
             extendedFallback = *fallback;
@@ -591,7 +590,12 @@ NM_INVOCATION(navigationMasks);
     const auto gpuLimit=std::max(fineGpuLimit,coarseGpuLimit);
     const auto displayClass=[](std::size_t count){unsigned band=0;while(count>1&&band<13){count=(count+1)/2;++band;}return band;};
     const auto& comparableDisplay=displayCosts_[displayClass(patches.size())];
-    const bool displayKnown=comparableDisplay.known;
+    // A complete overview can carry a moving camera. Keep existing sharp
+    // patches, but don't queue a speculative GPU batch ahead of this present.
+    // A stationary frame can pick up refinement at its existing cursor.
+    const bool movingOverview = demandChanged && work.coverageComplete && !allowPrewarm && retained &&
+        (retained->wholeDocument || (retained->fallback && retained->fallback->wholeDocument));
+    const bool displayKnown=comparableDisplay.known && !movingOverview;
     const double displayReserve=work.coverageComplete?comparableDisplay.reserve():0;
     const auto checkpoint=[&](const Job* job){
         if(!job)return Checkpoint::Query;

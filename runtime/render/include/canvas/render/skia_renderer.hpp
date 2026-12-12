@@ -15,6 +15,7 @@
 #include "canvas/ink/programmable_brush.hpp"
 
 #include <cstdint>
+#include <chrono>
 #include <optional>
 #include <span>
 #include <vector>
@@ -211,8 +212,10 @@ class SkiaRenderer final {
     struct OverviewPreparation;
     std::shared_ptr<OverviewPreparation> overviewPreparation_;
     [[nodiscard]] BackendSubmissionResult prepareNavigationOverview(
-        SkiaSurfaceProvider&, const FrameState&, const foundation::DocumentBackground&,
-        const std::function<std::optional<FramePlan>()>&, const TransientDisplayIdentity& = {});
+        SkiaSurfaceProvider&, const FrameState&, const foundation::WorldRect& documentBounds,
+        const foundation::DocumentBackground&, const std::function<std::optional<FramePlan>(const FrameState&)>&,
+        const TransientDisplayIdentity& = {},
+        std::optional<std::chrono::steady_clock::time_point> strokeDeadline = {});
     void cancelNavigationOverview() noexcept { overviewPreparation_.reset(); }
     std::shared_ptr<NavigationCache> pendingOverview_;
     struct LiveEraseOverview;
@@ -271,6 +274,13 @@ class SkiaRenderer final {
     std::size_t compactInvalidCount_ = 0;
     bool compactInvalidAll_ = false;
     std::shared_ptr<internal::MaterialPreviewCache> materialCache_;
+    struct PreviewWarmup {
+        enum class Step { Copy, Coverage, Composite };
+        std::uint64_t lifetime = 0;
+        std::uint32_t completed = 0, selected = 0;
+        Step step = Step::Copy;
+    } previewWarmup_;
+    bool prepareMaterialPreview(SkiaSurfaceProvider&, const foundation::InkBrushConfig&) noexcept;
     struct CompactCache;
     std::shared_ptr<CompactCache> compactCache_;
     CompactWork compactWork_{};

@@ -65,6 +65,32 @@ class Surface final:public render::SkiaSurfaceProvider {
  std::uint64_t generation_=1,presents_=0,readbacks_=0;
  std::shared_ptr<const NativeDrawablePresentation> lastPresentation_;
  const std::thread::id thread_=std::this_thread::get_id();
+public:
+ // Core Animation may discard the first drawables of a newly attached
+ // overlay. Establish it with a transparent drawable before a pen arrives.
+ // This does not touch the retained Skia texture, qualify a presentation
+ // or increment the preview work counter. The first real draw uses the
+ // same queue, so it cannot be overwritten by a late clear.
+ void primePreview() noexcept {
+  if (!overlay_ || presents_ || !visible_ || !ready() || !layer_.superlayer) return;
+  @autoreleasepool {
+   id<CAMetalDrawable> drawable=[layer_ nextDrawable];
+   if (!drawable) return;
+   id<MTLCommandBuffer> command=[queue_ commandBuffer];
+   auto* pass=[MTLRenderPassDescriptor renderPassDescriptor];
+   auto* color=pass.colorAttachments[0];
+   color.texture=drawable.texture;
+   color.loadAction=MTLLoadActionClear;
+   color.storeAction=MTLStoreActionStore;
+   color.clearColor=MTLClearColorMake(0,0,0,0);
+   id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];
+   if (!encoder) return;
+   [encoder endEncoding];
+   [command presentDrawable:drawable];
+   [command commit];
+  }
+ }
+private:
  bool create(unsigned w,unsigned h){
   MTLTextureDescriptor* desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
   desc.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;desc.storageMode=MTLStorageModePrivate;
@@ -145,12 +171,15 @@ NativeSurfacePair makeMetalSurfaces(const NativeView& view){
  // Simulator Metal has no drawable presentation callback. Use the platform's
  // existing synchronous completion path after the command buffer completes.
  decltype(NativeSurfacePair::latestCanonicalPresentation) latestPresentation;
+ decltype(NativeSurfacePair::primePreview) primePreview;
 #if !TARGET_OS_SIMULATOR
  auto* canonicalTarget = canonical.get();
  latestPresentation = [canonicalTarget] { return canonicalTarget->lastPresentation(); };
+ auto* previewTarget = preview.get();
+ primePreview = [previewTarget] { previewTarget->primePreview(); };
 #endif
  return {std::move(canonical),std::move(preview),"native-metal-canonical","native-metal-preview",
-         std::move(latestPresentation)};
+         std::move(latestPresentation),std::move(primePreview)};
 }
 }
 

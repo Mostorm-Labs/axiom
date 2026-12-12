@@ -46,6 +46,39 @@ int main(){
         failures+=!value;
     };
     {
+        using namespace resources;
+        ResourceBudgetManager b;
+        const auto tile = ResourceClass::kTile;
+        const auto mask = resourceClassMask(tile);
+        const auto old = *b.reserve(tile, 1, true);
+        const auto live = *b.reserve(tile, 2, true);
+        const auto unused = *b.reserve(ResourceClass::kScratch, 4, true);
+        const auto first = *b.beginGpuEpoch(mask, mask);
+        const auto recorded = *b.reserve(tile, 8, true);
+        b.release(old);
+        b.release(unused);
+        check(b.endGpuEpoch(first) && b.used() == 11, "gpu_class_excludes_other_leases");
+        const auto later = *b.reserve(tile, 16, true);
+        b.release(later);
+        b.release(recorded);
+        check(b.snapshot(tile).pendingRelease == 9 && b.used() == 11,
+              "post_recording_allocation_does_not_inherit_previous_epoch");
+        const auto second = *b.beginGpuEpoch(mask, mask);
+        b.release(live);
+        check(b.endGpuEpoch(second) && b.completeGpuEpoch(first) && b.used() == 2 &&
+              b.snapshot(tile).pendingRelease == 2, "pending_leases_do_not_move_to_newer_epoch");
+        const auto targeted = *b.reserve(tile, 32, true);
+        const auto untouched = *b.reserve(tile, 64, true);
+        const auto third = *b.beginGpuEpoch(mask, 0);
+        check(b.markGpuUse(targeted) && b.endGpuEpoch(third), "targeted_use_when_existing_excluded");
+        b.release(targeted);
+        b.release(untouched);
+        check(b.completeGpuEpoch(third) && b.used() == 34 && b.shrink(targeted, 12) &&
+              b.snapshot(tile).pendingRelease == 14, "out_of_order_finish_keeps_pending_bytes");
+        check(b.completeGpuEpoch(second) && b.used() == 0 && !b.pendingGpuEpochCount(),
+              "ordered_finish_reclaims_only_waiting_leases");
+    }
+    {
         GpuResourceRetirement q;auto b=std::make_shared<resources::ResourceBudgetManager>();
         auto s=std::make_shared<WebGlCompletion>();
         auto t=q.begin(b,s);t->end();submitted(*t);

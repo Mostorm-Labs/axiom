@@ -37,6 +37,34 @@ void brushNavigationHandoff(bool wheelAfterUp = false) {
     require(core.serviceFrameOpportunity(false, frame) && frame.canonicalWork &&
                 acknowledge(*frame.canonicalWork),
             "qualify initial empty canvas");
+    // A settled brush-to-brush switch must not put another canonical GPU
+    // fence in front of the first preview. Keep the original pen/pinch test
+    // on the same v4 preset after switching back.
+    const auto changeBrush = [&](const char* profile, unsigned revision) {
+        ++request.requestId;
+        request.payload.preset = {profile, revision};
+        require(facade.submitCanvasControl(request).state == runtime::ProductControlState::kQueued &&
+                    core.ownerPump() && core.serviceFrameOpportunity(false, frame),
+                "switch brush");
+        require(!frame.canonicalRequested && !frame.canonicalWork && !frame.previewWork &&
+                    !frame.previewWarmupPending && !core.canonicalPresentationDirty(),
+                "idle brush switch redrew the canvas or started GPU work on a raster target");
+    };
+    changeBrush("chalk-compact-v1", 5);
+    changeBrush("crayon-wax-v1", 8);
+    const auto switchTool = [&](runtime::CanvasToolKind tool) {
+        ++request.requestId;
+        request.payload.kind = runtime::CanvasControlPayloadKind::kSelectTool;
+        request.payload.tool = tool;
+        require(facade.submitCanvasControl(request).state == runtime::ProductControlState::kQueued &&
+                    core.ownerPump() && core.serviceFrameOpportunity(false, frame) &&
+                    frame.canonicalWork && acknowledge(*frame.canonicalWork),
+                "entering or leaving selection still requires a canonical frame");
+    };
+    switchTool(runtime::CanvasToolKind::kSelect);
+    switchTool(runtime::CanvasToolKind::kInk);
+    request.payload.kind = runtime::CanvasControlPayloadKind::kSelectPreset;
+    changeBrush("round-handdrawn", 4);
     if (core.cpuPendingFacts().capability)
         require(core.bindCpuPendingExecutor(1), "enable ordered Brush commits");
     else if (wheelAfterUp)

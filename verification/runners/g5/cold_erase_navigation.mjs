@@ -1,12 +1,12 @@
 // Open the same SDK and board decoder as the Demo, in an empty full-screen
 // mount so toolbar pixels cannot be confused with board motion.
-export async function openColdBoard(page, url, board, camera, viewport) {
+export async function openColdBoard(page, url, board, camera, viewport, profile) {
   const host = new URL('g5-cold-board.html', url).href;
   await page.route(host, route => route.fulfill({contentType: 'text/html', body:
     '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="board" style="position:fixed;inset:0"></div><input id="file" type="file" hidden>'}));
   await page.goto(host);
   await page.locator('#file').setInputFiles(board);
-  return page.evaluate(async ({camera, viewport}) => {
+  return page.evaluate(async ({camera, viewport, profile}) => {
     const {openDemoRuntime} = await import('./demo-diagnostics.mjs');
     const {createAnchorLayer} = await import('./axiom.mjs');
     const {readBoardFile} = await import('./api/demo-board-file.mjs');
@@ -20,10 +20,10 @@ export async function openColdBoard(page, url, board, camera, viewport) {
     board.header.camera = {scale: 3, x: Math.fround(target.x), y: Math.fround(target.y)};
     window.matrixTrace = {frames: [], long: [], events: [], errors: []};
     window.matrixRuntime = await openDemoRuntime({mount: document.querySelector('#board'), permission: 'localSingleUser',
-      onError: e => matrixTrace.errors.push([e.code, e.message])}, {board, profile: board.header.cacheProfile});
+      onError: e => matrixTrace.errors.push([e.code, e.message])}, {board, profile: profile ?? board.header.cacheProfile});
     createAnchorLayer({runtime: matrixRuntime});
     return {saved, target: board.header.camera};
-  }, {camera, viewport});
+  }, {camera, viewport, profile});
 }
 
 export async function waitForCameraFrame(frame, camera, {since = 0, settled = false, generationBeforeEdit} = {}) {

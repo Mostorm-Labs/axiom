@@ -16,17 +16,28 @@ class SkiaRenderCache;
 class NavigationOverview final {
 public:
     enum class Status { kPending, kReady, kUnavailable };
+    struct Replay;
     struct InkLayers {
         resources::ResourceLease pixels;
         sk_sp<SkImage> backdrop, ink;
+        std::shared_ptr<const Replay> replay;
         explicit operator bool() const { return backdrop && ink; }
+    };
+    // Borrowed for the first step only, from the same target and resource epoch.
+    struct Previous {
+        const FramePlan& plan;
+        const SkImage& image;
+        const InkLayers& layers;
     };
     NavigationOverview();
     ~NavigationOverview();
+    // Take over an unpublished ink raster only after validating both plans.
+    bool resumeInkInsert(NavigationOverview&, const FramePlan&, const FramePlan&);
     Status advance(const FramePlan&, const RenderCacheOptions&,
                    const std::shared_ptr<resources::ResourceBudgetManager>&,
                    ImageResourceResolver*, SkiaTextResources*, SkiaRenderCache*,
-                   bool reducedResolution = false);
+                   bool reducedResolution = false, const Previous* previous = nullptr,
+                   bool adaptiveInk = false);
     sk_sp<SkImage> takeImage();
     resources::ResourceLease takeLease();
     InkLayers takeInkLayers() { return std::move(layers_); }

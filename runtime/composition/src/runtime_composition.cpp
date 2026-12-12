@@ -5,6 +5,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/multi_selection_port.hpp"
 #include "canvas/render/image_resource.hpp"
+#include "canvas/render/navigation_sources.hpp"
 #include "canvas/text/text_layout.hpp"
 
 #include <cstddef>
@@ -339,7 +340,18 @@ bool RuntimeCompositionCore::submit(const input::PlatformPointerBatch& batch,
     ++ownerPumpCount_;
     (void)controlFacade_->process(ownerPumpCount_);
   }
-  return runtime_->acceptPlatformBatch(batch, batch.samples.back().timestampNs, platformPresentedInk);
+  // A Metal stroke normally commits inside Up, before the frame pump.
+  // Timestamp the transition once so a later finger Up cannot renew it.
+  const bool maySeal = batch.samples.back().phase == input::PointerPhase::kUp &&
+      !platformPresentedInk && runtime_->platformPresentationDeferred() &&
+      runtime_->pendingCanonicalHandoffCount() == 0;
+  const bool accepted = runtime_->acceptPlatformBatch(batch, batch.samples.back().timestampNs, platformPresentedInk);
+  if (accepted && maySeal && runtime_->pendingCanonicalHandoffCount() == 1 && runtime_->previewActive()) {
+    const auto* target = runtime_->activeSurfaceProvider();
+    if (target && target->describe().backend == render::RenderTargetBackend::kMetal)
+      brushClaimWindow_ = BrushClaimWindow{runtime_->semanticGeneration(), std::chrono::steady_clock::now()};
+  }
+  return accepted;
 }
 bool RuntimeCompositionCore::hoverSelectionAtViewPoint(float x, float y) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return false;
@@ -567,6 +579,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   }
   // Consume controls and resource notifications first. Their application may
   // create a new canonical demand during this same frame opportunity.
+  const auto opportunityStart = std::chrono::steady_clock::now();
   {AXIOM_FRAME_TIMING_SCOPE(ownerPumpTiming,owner_pump);if (!ownerPump()) return false;}
   const bool navigationBeforeBrush = !forceCanonical &&
       runtime_->presentNavigationBeforeBrushCommit(std::chrono::steady_clock::now());
@@ -575,6 +588,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     out.navigationPresented = true;
   }
   AXIOM_IF_EVENT("nc_route point=before_pending semantic=%llu scene=%llu camera=%llu partial=%u transient_dirty=%u canonical_dirty=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(runtime_->partialEraseFeedbackActive()),unsigned(runtime_->transientOverlayDirty()),unsigned(runtime_->canonicalPresentationDirty()));
+  const bool hadBrushHandoff = runtime_->pendingCanonicalHandoffCount() != 0;
   if (!navigationBeforeBrush) {
     AXIOM_FRAME_TIMING_SCOPE(pendingTiming,pending_owner);
     runtime_->serviceCpuPendingErases();
@@ -605,8 +619,36 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   // submits the selection frame normally.
   const bool awaitingViewportClaim = runtime_->selectionOverlay() != nullptr &&
       runtime_->pendingViewportGesture();
+  // A frame or fence poll can run between pen-up, the two contacts and their
+  // first move. Count elapsed time from the seal instead of consuming the
+  // claim on a poll. The preview stays visible until a real receipt arrives.
+  const auto previousBrush = brushClaimWindow_;
+  brushClaimWindow_.reset();
+  bool holdForBrush = false;
+  if (shouldCanonical && !forceCanonical && !out.navigationPending && !editingTransient &&
+      runtime_->pendingCanonicalHandoffCount() == 1 && runtime_->previewActive()) {
+    const auto* target = runtime_->activeSurfaceProvider();
+    const auto backend = target ? target->describe().backend : render::RenderTargetBackend::kRaster;
+    if (render::supportsCompactOverview(backend)) {
+      if (!hadBrushHandoff) {
+        brushClaimWindow_ = BrushClaimWindow{runtime_->semanticGeneration(), std::chrono::steady_clock::now()};
+        holdForBrush = true;
+      } else if (previousBrush && previousBrush->generation == runtime_->semanticGeneration()) {
+        // Web input may still be queued behind a fence poll. On Metal a
+        // standalone pen-up must remain eligible for immediate presentation.
+        // Stationary contacts cannot extend the deadline.
+        const auto elapsed = std::chrono::steady_clock::now() - previousBrush->sealed;
+        if (elapsed < std::chrono::milliseconds(50)) {
+          brushClaimWindow_ = previousBrush;
+          holdForBrush = runtime_->viewportGestureClaimed() ||
+              (elapsed < std::chrono::milliseconds(16) &&
+               (backend == render::RenderTargetBackend::kWebGL2 || runtime_->pendingViewportGesture()));
+        }
+      }
+    }
+  }
   if (shouldCanonical && !out.navigationPending && !editingTransient &&
-      !awaitingViewportClaim) {
+      !awaitingViewportClaim && !holdForBrush) {
     AXIOM_FRAME_TIMING_SCOPE(canonicalTiming,canonical_frame);
     const auto frameId = runtime_->nextCanonicalFrameId();
     if (frameId == 0U) return false;
@@ -619,12 +661,15 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   }
   out.previewActive = runtime_->previewActive();
   out.previewDirty = runtime_->previewRenderState().dirty||runtime_->previewDisplayDirty();
+  bool continuedStroke = false;
   if (out.previewActive && out.previewDirty && !pendingPreviewCapture_.has_value()) {
     if (nextPreviewWorkId_ == std::numeric_limits<std::uint64_t>::max()) return false;
     interaction::PreviewPresentationCapture capture{};
     if (runtime_->capturePreviewPresentation(capture)) {
       std::uint64_t presentCount = 0U;
       if (runtime_->renderPreviewPresentation(capture, &presentCount)) {
+        continuedStroke = presentCount > 1 && capture.visible && capture.geometry.contours.size() == 1 &&
+            capture.geometry.contours.front().revision > 1;
         pendingPreviewCapture_ = std::move(capture);
         pendingPreviewPresentCount_ = presentCount;
         pendingPreviewWorkId_ = nextPreviewWorkId_++;
@@ -656,9 +701,22 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     out.canonicalWork.reset();
   }
   bool prewarmPresented = false;
-  out.restoredNavigationPending = !shouldCanonical && !editingTransient && !out.previewActive &&
+  const bool idle = !shouldCanonical && !editingTransient && !out.previewActive;
+  // At most one optional preparation step per opportunity. Existing input,
+  // editing feedback and canonical work always run before this point.
+  out.previewWarmupPending = idle && !out.previewWork && !out.pendingCanonicalHandoff &&
+      runtime_->serviceIdleBrushPreview();
+  out.restoredNavigationPending = idle && !out.previewWarmupPending &&
       runtime_->serviceNavigationPresentation(std::chrono::steady_clock::now(), prewarmPresented, true);
-  out.needsPaint = out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
+  // A pen can interrupt the restored overview before its first idle frame.
+  // After the first preview submission, use spare time on existing moves.
+  // A newer sample can supersede the prior preview before its fence signals.
+  // Never schedule extra paint, wait for completion, or qualify this as a
+  // camera submission. The live stroke stays on its own preview surface.
+  if (continuedStroke && !shouldCanonical && !editingTransient && !out.pendingCanonicalHandoff) {
+    (void)runtime_->serviceNavigationPresentation(opportunityStart, prewarmPresented, true);
+  }
+  out.needsPaint = out.previewWarmupPending || out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
       (editingTransient && runtime_->transientOverlayDirty()) ||
       out.pendingCanonicalHandoff != 0U || out.canonicalFrame.has_value() || runtime_->canonicalPresentationDirty();
   AXIOM_IF_EVENT("nc_route point=outcome semantic=%llu scene=%llu camera=%llu transient=%u transient_rendered=%u transient_dirty=%u nav_pending=%u nav_presented=%u canonical_requested=%u canonical_retry=%u canonical_work=%u needs_paint=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(editingTransient),unsigned(transientRendered),unsigned(runtime_->transientOverlayDirty()),unsigned(out.navigationPending),unsigned(out.navigationPresented),unsigned(out.canonicalRequested),unsigned(runtime_->canonicalPresentationRetryable()),unsigned(out.canonicalWork.has_value()),unsigned(out.needsPaint));

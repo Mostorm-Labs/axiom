@@ -3,6 +3,7 @@
 #include <cassert>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <string>
 #include <functional>
 #include <utility>
@@ -262,8 +263,23 @@ void nativeNavigationKeepsBrushPreviewAndCanonicalAligned(bool dark) {
   batch.samples.front().phase=input::PointerPhase::kUp;batch.samples.front().x=170;batch.samples.front().y=75;
   assert(composition.submit(batch));
   runtime::RuntimeFrameOpportunity commit{};
-  assert(composition.serviceFrameOpportunity(false,commit) && commit.canonicalWork);
-  if(commit.previewWork)assert(composition.finishFrameOpportunity({commit.previewWork,true}));
+  // Pen-up may resume the interrupted zoom before the exact frame is ready.
+  // Keep pumping normal opportunities and check that neither layer drops the
+  // stroke during the handoff. Only the exact frame earns a presentation receipt.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  do {
+    assert(composition.serviceFrameOpportunity(false,commit));
+    if (commit.previewWork) assert(composition.finishFrameOpportunity({commit.previewWork,true}));
+    if (commit.canonicalWork) break;
+    assert(commit.needsPaint && commit.pendingCanonicalHandoff == 1);
+    assert(composition.readPreviewRgba(pixels));
+    if (!inkPixel()) {
+      assert(composition.readCanonicalRgba(pixels));
+      assert(inkPixel());
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+  } while (std::chrono::steady_clock::now() < deadline);
+  assert(commit.canonicalWork && commit.canonicalWork->frame.sceneGeneration == composition.readback().semanticGeneration);
   assert(composition.receivePlatformPresented({*commit.canonicalWork,render::PresentOutcome::kPresented,
       render::PresentEvidenceKind::kPlatformQualified,std::nullopt}));
   assert(composition.readCanonicalRgba(pixels));

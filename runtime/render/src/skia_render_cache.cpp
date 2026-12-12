@@ -182,6 +182,9 @@ bool SkiaRenderCache::releaseIdleWorkBuffers(const FrameState& current,const Wor
 }
 void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& surface,std::uint64_t resourceEpoch,foundation::ObjectId activeSource,bool transient){
     const auto& f=plan.frame;
+    const bool retryingFrame = !transient && sourceAdmission_ && frame_ && *frame_ == f &&
+        target_ == target && surface_ == &surface && resourceEpoch_ == resourceEpoch &&
+        groupMetadataOwner_.lock() == budget;
     scenePixelsUnchanged_ = false;
     movingEraseBodies_=transient&&std::any_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& entry){
         const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
@@ -195,6 +198,8 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     // Validation proofs are disposable before mandatory source/work capacity.
     // A miss below may reclaim them and retry the original admission once.
     SourceRetentions candidateSources;resources::ResourceLease candidateMetadata;
+    std::size_t candidateBytes=0;
+    bool reuseMetadata=false;
     const auto retain=[&]()->bool{
         SourceRetentions holds;std::size_t bytes=0;
         for(const auto& source:plan.referenceDrawList.entries){
@@ -203,8 +208,16 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
             bytes+=sizeof(ReferenceTraversalEntry)+sourceMetadataBytes(source)+128;
         }
         bytes+=holds.capacity()*sizeof(SourceRetentions::value_type);
+        // A cooperative retry already owns this metadata. Reserving a second
+        // copy at the shared limit would clear the prepared prefix. Recheck
+        // each source above and keep the normal group/damage checks below.
+        if (retryingFrame && frame_ && bytes==groupMetadataBytes_ && holds==groupSourceLeases_) {
+            reuseMetadata=true;
+            return true;
+        }
         const auto token=reserveWithValidationReclaim(budget,validationProofs.get(),resources::ResourceClass::kRecorded,bytes);
         if(!token)return false;
+        candidateBytes=bytes;
         candidateMetadata=resources::ResourceLease(budget,*token);candidateSources=std::move(holds);return true;
     };
     sourceAdmission_=retain();
@@ -262,7 +275,11 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
         else found->second.seen=tick_+1;
     }
     std::erase_if(bodyDependencies_,[&](const auto& item){return item.second.seen!=tick_+1;});
-    groupSourceLeases_=std::move(candidateSources);groupMetadataLease_=std::move(candidateMetadata);
+    if (!reuseMetadata) {
+        groupSourceLeases_=std::move(candidateSources);groupMetadataLease_=std::move(candidateMetadata);
+        groupMetadataOwner_=budget;
+        groupMetadataBytes_=candidateBytes;
+    }
     if(changed||preparationBackground_!=plan.background||preparationTransparent_!=plan.transparentBackground||
        preparationIsolate_!=plan.isolateEraseMasks){runs_.clear();work.retainedRunBytes=0;}
     const auto runCount=runs_.size();

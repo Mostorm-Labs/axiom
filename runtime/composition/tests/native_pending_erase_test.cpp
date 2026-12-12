@@ -31,7 +31,8 @@ public:
 
 void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view mode) {
  const bool payloadPressure = mode == "payload-pressure";
- const bool lowMemory = mode != "";
+ const bool cold = mode == "cold";
+ const bool lowMemory = mode == "low-memory" || payloadPressure;
  runtime::RuntimeCompositionCore core;
  require(core.open(),"open erase fixture");
  if (lowMemory) {
@@ -119,9 +120,10 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
   for(unsigned n=0;frame().restoredNavigationPending;++n)
    require(n<128,"warm Metal overview");
  };
- warm();
+ if (cold) settle();
+ else warm();
  const auto overview=HidpiPreviewQualification::overview(renderer);
- require(!overview.expired(),"initial Metal overview missing");
+ require(overview.expired()==cold,"unexpected initial Metal overview state");
  read();
  require(red(256,128)<64 && red(180,128)<64,"initial stroke pixels");
 
@@ -136,6 +138,15 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
  send(input::PointerPhase::kDown,128,48);
  send(input::PointerPhase::kMove,128,80);
  frame();
+ if (cold) {
+  for (unsigned i=0; i<32 && HidpiPreviewQualification::overview(renderer).expired(); ++i) {
+   send(input::PointerPhase::kMove,128,81+i);
+   frame();
+  }
+  require(!HidpiPreviewQualification::overview(renderer).expired(),
+          "active Metal erase starved the committed overview");
+  require(editor.semanticGeneration().value()==generation,"preview committed an erase before Up");
+ }
  read();
  require(red(256,128)>240,"active cut was not visible before cancellation");
  send(input::PointerPhase::kCancel,128,80);

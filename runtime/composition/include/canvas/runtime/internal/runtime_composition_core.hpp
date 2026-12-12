@@ -6,6 +6,7 @@
 #include "canvas/runtime/runtime_facade.hpp"
 #include "canvas/runtime/runtime_composition.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -68,6 +69,7 @@ struct RuntimeFrameOpportunity final {
   bool canonicalRequested = false;
   bool navigationPending = false;
   bool restoredNavigationPending = false;
+  bool previewWarmupPending = false;
   bool navigationPresented = false;
   bool previewActive = false;
   bool previewDirty = false;
@@ -324,6 +326,11 @@ class RuntimeCompositionCore final {
   std::unique_ptr<CanvasRuntimeFacade> controlFacade_;
   std::unique_ptr<MultiSelectionPort> multiSelectionPort_;
   std::optional<interaction::PreviewPresentationCapture> pendingPreviewCapture_;
+  struct BrushClaimWindow {
+    semantic::SemanticGeneration generation;
+    std::chrono::steady_clock::time_point sealed;
+  };
+  std::optional<BrushClaimWindow> brushClaimWindow_;
   std::uint64_t pendingPreviewPresentCount_ = 0;
   std::uint64_t pendingPreviewWorkId_ = 0;
   std::optional<RuntimeFrameOpportunity::PreviewWork> pendingPreviewIdentity_;

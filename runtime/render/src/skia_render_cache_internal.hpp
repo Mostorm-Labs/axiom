@@ -99,6 +99,12 @@ class SkiaRenderCache final {
     // reserve the buffers needed by a renewed navigation demand.
     bool releaseIdleWorkBuffers(const FrameState&,const WorldToViewAffine&,
         const void* target,std::uint64_t resourceEpoch)noexcept;
+    void releaseIdleScratch() noexcept {
+        if (pending_ || (composite_ && !compositeReady_)) return;
+        scratch_.reset();
+        scratchLease_.reset();
+        coverageTargets_.clear();
+    }
     void noteDirect() noexcept {++work.directGroups;++work.rasterizedGroups;}
   private:
     bool scenePixelsUnchanged_ = false;
@@ -158,6 +164,8 @@ class SkiaRenderCache final {
     }
     SourceRetentions groupSourceLeases_;
     resources::ResourceLease groupMetadataLease_;
+    std::weak_ptr<resources::ResourceBudgetManager> groupMetadataOwner_;
+    std::size_t groupMetadataBytes_ = 0;
     bool sourceAdmission_=true;
     struct RunStamp {foundation::ObjectId id;RenderGroupRevisions revisions;bool operator==(const RunStamp&)const=default;};
     struct RetainedRun {
