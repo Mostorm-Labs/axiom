@@ -1,5 +1,6 @@
 #include "windows_ink_options.hpp"
 #include "windows_ink_clock.hpp"
+#include "windows_ink_probe/controls.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -42,6 +43,31 @@ void optionsAndBrushes() {
     check(configured->rgb == 0x0866ff, "validation must leave the previous settings intact");
 }
 
+void probeSettings() {
+    const auto initial = WindowsInkOptions{}.patched(ink_probe::startup().at("windowsInkPreview"));
+    check(initial && initial->rgb == 0x0866ff && initial->opacity == .6 &&
+              initial->hideDelayMs == 80 && !initial->hideOnLift,
+          "the standalone probe starts with a visible contrast preset");
+    check(ink_probe::Options::defaults().json() == WindowsInkOptions{}.json(),
+          "the probe reset should match RNW startup defaults");
+    ink_probe::Options custom;
+    custom.all = custom.onLift = true;
+    custom.show = 250;
+    custom.hold = 0;
+    custom.alpha = 37;
+    custom.rgb = 0x0012ab;
+    const auto request = ink_probe::previewPatch(custom.json());
+    check(request.at("command") == "windowsInkPreview" && request.at("action") == "configure",
+          "use the same command as RNW");
+    const auto configured = initial->patched(request.at("settings"));
+    check(configured && configured->hideOnLift && configured->opacity == .37 &&
+              configured->showDelayMs == 250 && configured->rgb == 0x0012ab,
+          "convert percentages and preserve leading zeroes in custom colors");
+    ink_probe::Options readback;
+    readback.accept(configured->json());
+    check(readback.json() == custom.json(), "probe controls round-trip through SDK settings");
+}
+
 void visibility() {
     WindowsInkClock timer;
     check(!timer.relativeDueTime100ns(100), "no deadline disarms the thread pool timer");
@@ -73,6 +99,7 @@ void visibility() {
 
 int main() {
     optionsAndBrushes();
+    probeSettings();
     visibility();
     std::cout << "Windows ink options, brush gating and preview timing passed.\n";
 }
