@@ -716,20 +716,26 @@ export const DEMO_TEXT_FORMATS = choices([
   ['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线'], ['strikethrough', '删除线'], ['bulleted', '项目符号'],
 ]);
 
-// A palette shows the visible paint, while SDK getters and setters use the
-// authored color. The same swap converts in either direction, before rounding.
+// The same HSL lightness reflection converts authored paint to a displayed
+// swatch and a picker choice back to authored paint. Match foundation::boardColor.
+function reflectLightness(r, g, b, scale) {
+  const shift = scale - Math.max(r,g,b) - Math.min(r,g,b);
+  return [r,g,b].map(channel => Math.max(0, Math.min(scale, channel + shift)));
+}
+
 export function demoBoardColor(color, mode) {
+  if (mode !== 'dark') return color;
   const [r,g,b,a] = color;
-  if (mode !== 'dark' || r !== g || g !== b || (r !== 0 && r !== 1)) return color;
-  const opposite = 1 - r;
-  return [opposite,opposite,opposite,a];
+  return [...reflectLightness(r,g,b,1),a];
 }
 
 // Preserve "none" and leave validation of custom input to the existing picker.
 export function demoBoardSwatch(value, mode) {
   if (mode !== 'dark') return value;
-  const digits = value.trim().replace(/^#/, '').toLowerCase();
-  return digits === '000000' ? '#ffffff' : digits === 'ffffff' ? '#000000' : value;
+  const digits = value.trim().replace(/^#/, '');
+  if (!/^[\da-f]{6}$/i.test(digits)) return value;
+  const rgb = [0,2,4].map(offset => Number.parseInt(digits.slice(offset, offset + 2), 16));
+  return '#' + reflectLightness(...rgb,255).map(n => n.toString(16).padStart(2,'0')).join('');
 }
 
 const paletteRgb = DEMO_QUICK_COLORS.slice(1).map(({id}) => [id, [1, 3, 5].map(offset =>
@@ -739,7 +745,9 @@ export function demoQuickColor(color, none = false, mixed = false) {
   if (mixed) return undefined;
   if (none) return 'none';
   if (color[3] !== 1) return undefined;
-  return paletteRgb.find(([,channels]) => channels.every((channel, index) => channel === Math.fround(color[index])))?.[0];
+  // A lightness reflection after a float32 SDK round trip can differ by one float32 epsilon.
+  return paletteRgb.find(([,channels]) => channels.every((channel, index) =>
+    Math.abs(channel - color[index]) <= 2 ** -23))?.[0];
 }
 
 // A custom or mixed value has no corresponding shortcut.

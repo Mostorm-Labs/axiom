@@ -818,7 +818,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 const auto fill=propertyColor(record,0x100U,{0,0,0,0});
                 if(fill.a>0)drawSolidRect(canvas,{skScalar(b.x),skScalar(b.y),skScalar(b.x+b.width),skScalar(b.y+b.height)},fill,mode);
                 // Unstyled legacy boundary presentation; versioned document appearance is above.
-                SkPaint border;border.setAntiAlias(true);border.setColor4f({.4F,.45F,.5F,.65F});border.setStyle(SkPaint::kStroke_Style);border.setStrokeWidth(1);canvas.drawRect(area,border);
+                SkPaint border;border.setAntiAlias(true);border.setColor4f(color({.4F,.45F,.5F,.65F},mode));border.setStyle(SkPaint::kStroke_Style);border.setStrokeWidth(1);canvas.drawRect(area,border);
             }
             if(command.titleLayout&&textResources) {
                 canvas.save();

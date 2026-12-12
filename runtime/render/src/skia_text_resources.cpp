@@ -28,10 +28,15 @@ void SkiaTextResources::drawSectionTitle(SkCanvas& canvas,const text::TextLayout
     canvas.clipRect(SkRect::MakeWH(w,h));
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(0xfff3f5fa);
+    const auto captionPaint = [mode](SkColor color) {
+        const auto c = SkColor4f::FromColor(color);
+        const auto rgba = foundation::boardColor(mode, std::array{c.fR, c.fG, c.fB, c.fA});
+        return SkColor4f{rgba[0], rgba[1], rgba[2], rgba[3]};
+    };
+    paint.setColor4f(captionPaint(0xfff3f5fa));
     canvas.drawRoundRect(SkRect::MakeWH(w,h),kSectionTitleRadius,kSectionTitleRadius,paint);
     if (w>1 && h>1) {
-        paint.setColor(0xffd9dfe9);
+        paint.setColor4f(captionPaint(0xffd9dfe9));
         paint.setStyle(SkPaint::kStroke_Style);
         paint.setStrokeWidth(1);
         canvas.drawRoundRect(SkRect::MakeWH(w,h).makeInset(.5F,.5F),kSectionTitleRadius-.5F,kSectionTitleRadius-.5F,paint);

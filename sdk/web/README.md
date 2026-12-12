@@ -311,9 +311,11 @@ if (runtime.readBuildInfo().features.boardColorMode === 1) {
 }
 ```
 
-Dark mode swaps only exact black and white in paper, patterns, ink, text
-and object paints before blending. It preserves alpha, other colors and
-imported image pixels. It is local to the Runtime and works in read-only
+Dark mode flips HSL lightness from `L` to `1 - L` for paper, patterns,
+ink, text and object paints before blending. It preserves hue, saturation,
+alpha and imported image pixels. The Demo applies the same transform to
+convert picker choices back to authored colors before calling the SDK.
+The setting is local to the Runtime and works in read-only
 views. New instances start in light mode. Brush and background values,
 Undo, Snapshots, synchronization and image export retain the original colors.
 

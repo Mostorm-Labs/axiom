@@ -12,6 +12,7 @@ import {
   DEMO_LANDSCAPE_QUICK_COLORS,
   demoBoardColor,
   demoBoardSwatch,
+  demoQuickColor,
   DEMO_DRAWING_TOOLS,
   DEMO_SHAPES,
   DEMO_SELECTION_MODES,
@@ -28,29 +29,39 @@ test('both object palettes use exact black and white and keep no fill separate',
   }
 });
 
-test('the first two ink swatches are pure white and black in either theme', () => {
-  const values = DEMO_INK_PALETTE.map(({id})=>id);
-  assert.deepEqual(values.slice(0,2),['#ffffff','#000000']);
-  assert.deepEqual(values.map(value=>demoBoardSwatch(value,'dark')),
-    ['#000000','#ffffff',...values.slice(2)]);
+test('board colors reflect HSL lightness and preserve hue, saturation and alpha', () => {
+  const pairs = [
+    ['#000000','#ffffff'], ['#474747','#b8b8b8'], ['#27303f','#c0c9d8'],
+    ['#f4f4f5','#0a0a0b'], ['#101a31','#ced8ef'], ['#1f2937','#c8d2e0'],
+    ['#0a3edb','#2458f5'], ['#e4effa','#05101b'], ['#ffeb3b','#c4b000'],
+    ['#ff0022','#ff0022'], ['#000001','#fefeff'],
+  ];
+  const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
+  for (const [from,to] of pairs) {
+    assert.equal(demoBoardSwatch(from,'light'),from);
+    assert.equal(demoBoardSwatch(from,'dark'),to);
+    assert.equal(demoBoardSwatch(to,'dark'),from);
+    const original = [...rgb(from),.4];
+    const shown = demoBoardColor(original,'dark');
+    assert.deepEqual(demoBoardColor(original,'light'),original);
+    assert.equal(shown[3],.4);
+    for (const i of [0,1,2]) {
+      assert(Math.abs(shown[i]-rgb(to)[i])<1e-12);
+      assert(Math.abs(demoBoardColor(shown,'dark')[i]-original[i])<1e-12);
+    }
+  }
+  assert.equal(demoBoardSwatch('FFFFFF','dark'),'#000000');
+  for (const input of ['none','invalid','#ffff','#12gg00']) assert.equal(demoBoardSwatch(input,'dark'),input);
 });
 
-test('object swatches follow the visible color from either theme without changing other paints', () => {
-  assert.equal(demoBoardSwatch('#000000','light'),'#000000');
-  assert.equal(demoBoardSwatch('FFFFFF','dark'),'#000000');
-  assert.equal(demoBoardSwatch('#000000','dark'),'#ffffff');
-  for (const input of ['none','#1f2937','#010101','#fefefe','#ff0022','invalid']) {
-    assert.equal(demoBoardSwatch(input,'dark'),input);
-  }
-  for (const color of [[0,0,0,.4],[1,1,1,.7]]) {
-    const [v,,,a] = color;
-    const visible = demoBoardColor(color,'dark');
-    assert.deepEqual(visible,[1-v,1-v,1-v,a]);
-    assert.deepEqual(demoBoardColor(visible,'dark'),color);
-    assert.deepEqual(demoBoardColor(color,'light'),color);
-  }
-  for (const other of [[31/255,41/255,55/255,1],[0,0,.001,1],[.999,.999,.999,1],[.5,.5,.5,1],[1,0,0,.5]]) {
-    assert.deepEqual(demoBoardColor(other,'dark'),other);
+test('each ink and object swatch remains selectable after conversion through SDK float precision', () => {
+  assert.deepEqual(DEMO_INK_PALETTE.slice(0,2).map(({id})=>id),['#ffffff','#000000']);
+  for (const {id} of [...DEMO_INK_PALETTE,...DEMO_QUICK_COLORS.slice(1)]) {
+    const authored = demoBoardSwatch(id,'dark');
+    assert.equal(demoBoardSwatch(authored,'dark'),id);
+    const read = [1,3,5].map(i=>Math.fround(parseInt(authored.slice(i,i+2),16)/255));
+    const visible = demoBoardColor([...read,1],'dark');
+    if (DEMO_QUICK_COLORS.some(c=>c.id===id)) assert.equal(demoQuickColor(visible),id);
   }
 });
 

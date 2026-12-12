@@ -1868,6 +1868,8 @@ try {
   const boardColor = color => demoBoardColor(color, appearance);
   const boardPaint = color => paintColor(boardColor(color));
   const authoredSwatch = value => demoBoardSwatch(value, appearance);
+  const boardHex = color => hex(boardColor(color));
+  const pickerColor = (value, alpha) => rgba(authoredSwatch(value), alpha);
   const inkGroup = group(context, 'ink-parameters');
   const presets = sdk.brushPresets();
   const brushChoices = resolveDemoBrushChoices(presets);
@@ -1965,7 +1967,7 @@ try {
   let sharedColorButtons = [];
   const sharedCustomColor = button(sharedColors,'',() => {
     const config = sdk.readBrushConfig();
-    if (config) return openColorEditor(brushSettings,sharedCustomColor,hex(boardColor(config.color)),boardPaint(config.color),'solid',setTrayColor);
+    if (config) return openColorEditor(brushSettings,sharedCustomColor,boardHex(config.color),boardPaint(config.color),'solid',setTrayColor);
   },'shared-custom-color');
   sharedCustomColor.classList.add('quick-color','quick-custom');
   labelIconButton(sharedCustomColor,'自定义画笔颜色');
@@ -2102,8 +2104,7 @@ try {
     }));
   };
   const setTrayColor = value => {
-    const authored = authoredSwatch(value);
-    return changeBrush(config => ({color:rgba(authored, config.color[3])}));
+    return changeBrush(config => ({color:pickerColor(value, config.color[3])}));
   };
   inkColor.onchange = () => {
     const color = inkColor.value;
@@ -2161,7 +2162,7 @@ try {
       const selected = !erasing && preset.id === selectedBrushId;
       element.setAttribute('aria-pressed',String(selected));
       const color = preset.id === selectedBrushId ? config?.color : brushTray.readColor(preset.id);
-      const accent = color ? hex(boardColor(color)) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[preset.id],appearance);
+      const accent = color ? boardHex(color) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[preset.id],appearance);
       element.style.setProperty('--brush-accent',accent);
     }
     for (const {key, input, choices, row} of inkOptions) {
@@ -2175,7 +2176,7 @@ try {
     inkColor.disabled = !config;
     brushSettingsToggle.disabled = !config || erasing;
     if (config) {
-      const color = hex(boardColor(config.color));
+      const color = boardHex(config.color);
       pressureMode.value = String(config.pressureSource);
       inkColor.value = color;
       setValue(trayWidth,Number(config.size.toPrecision(8)));
@@ -2266,8 +2267,8 @@ try {
   const strokeWidth = numericField(appearanceGroup, DEMO_APPEARANCE_RANGES.strokeWidth, 'number', 'object-stroke-width');
   fillEnabled.onchange = () => run(() => sdk.setAppearance({fillEnabled: fillEnabled.checked}));
   strokeEnabled.onchange = () => run(() => sdk.setAppearance({strokeEnabled: strokeEnabled.checked}));
-  fill.onchange = () => run(() => sdk.setAppearance({fill: rgba(fill.value, sdk.readSelection().appearance.fill[3])}));
-  stroke.onchange = () => run(() => sdk.setAppearance({stroke: rgba(stroke.value, sdk.readSelection().appearance.stroke[3])}));
+  fill.onchange = () => run(() => sdk.setAppearance({fill: pickerColor(fill.value, sdk.readSelection().appearance.fill[3])}));
+  stroke.onchange = () => run(() => sdk.setAppearance({stroke: pickerColor(stroke.value, sdk.readSelection().appearance.stroke[3])}));
   strokeWidth.onchange = () => commitPositiveInteger(strokeWidth,strokeWidth => sdk.setAppearance({strokeWidth}));
   const sketchGroup=group(context,'sketch-parameters');
   const styleScope=document.createElement('span');styleScope.className='hint';sketchGroup.append(styleScope);
@@ -2312,9 +2313,9 @@ try {
   roughnessValue.onchange=()=>run(()=>appearancePatch({enabled:true,roughness:roughnessValue.valueAsNumber}));
   sketchEnabled.onchange=()=>run(()=>appearancePatch({enabled:sketchEnabled.checked}));
   styleFill.onchange=()=>run(()=>appearancePatch({fillKind:styleFill.value}));
-  styleColor.onchange=()=>run(()=>applyFillColor(styleColor.value,true));
+  styleColor.onchange=()=>run(()=>applyFillColor(authoredSwatch(styleColor.value),true));
   styleStrokeEnabled.onchange=()=>run(()=>appearancePatch({strokeEnabled:styleStrokeEnabled.checked}));
-  styleStroke.onchange=()=>run(()=>appearancePatch({stroke:rgba(styleStroke.value,shapeAppearance?.values.stroke[3] || 1),strokeEnabled:true}));
+  styleStroke.onchange=()=>run(()=>appearancePatch({stroke:pickerColor(styleStroke.value,shapeAppearance?.values.stroke[3] || 1),strokeEnabled:true}));
   styleWidth.onchange=()=>commitPositiveInteger(styleWidth,strokeWidth=>appearancePatch({strokeWidth,strokeEnabled:true}));
   styleOpacity.onchange=()=>run(()=>appearancePatch({opacity:styleOpacity.valueAsNumber}));
   styleDash.onchange=()=>run(()=>appearancePatch(demoLineStylePatch(styleDash.value,Number(styleWidth.value))));
@@ -2403,9 +2404,9 @@ try {
   shapeTextColor.onchange = () => run(() => {
     if (editingTextDefaults()) {
       const defaults = sdk.text.readCreationDefaults();
-      return sdk.text.setCreationDefaults({...defaults,color:rgba(shapeTextColor.value,defaults.color[3])});
+      return sdk.text.setCreationDefaults({...defaults,color:pickerColor(shapeTextColor.value,defaults.color[3])});
     }
-    return sdk.text.format({color:rgba(shapeTextColor.value,sdk.text.read().format.color?.[3] || 1)});
+    return sdk.text.format({color:pickerColor(shapeTextColor.value,sdk.text.read().format.color?.[3] || 1)});
   });
   const shapeTextAlign = select(textGroup, '水平对齐', 'shape-text-align', DEMO_TEXT_ALIGNMENTS.map(({id,label}) => [id,label]));
   shapeTextAlign.onchange = () => run(() => sdk.text.format({alignment:Number(shapeTextAlign.value)}));
@@ -2446,7 +2447,7 @@ try {
   const tableFillGroup = group(details,'table-fill-parameters');
   const tableFill = field(tableFillGroup,'表格填充','color','table-fill');
   tableFill.onchange = () => run(() => {
-    const fill = rgba(tableFill.value);
+    const fill = pickerColor(tableFill.value);
     return updateTable(({objectId,generation}) => sdk.table.setFill({objectId,generation,fill}));
   });
   const tableEdit = button(tableQuick,'编辑文字',() => sdk.table.edit(tableTarget()),'table-edit');
@@ -2459,7 +2460,7 @@ try {
   rowHeight.onchange=()=>run(()=>sdk.table.setRowHeight({...tableTarget(),size:Number(rowHeight.value)}));
   columnWidth.onchange=()=>run(()=>sdk.table.setColumnWidth({...tableTarget(),size:Number(columnWidth.value)}));
   const cellFill=field(tableGroup,'单元格底色','color','table-cell-fill'),cellText=field(tableTextGroup,'文字颜色','color','table-cell-color'),cellSize=field(tableTextGroup,'字号','number','table-cell-size');cellSize.min='1';cellSize.max='512';
-  cellFill.onchange=()=>run(()=>sdk.table.setCellStyle({...tableTarget(),fill:rgba(cellFill.value)}));
+  cellFill.onchange=()=>run(()=>sdk.table.setCellStyle({...tableTarget(),fill:pickerColor(cellFill.value)}));
   const formatCell = patch => {
     const t = sdk.table.read(), text = sdk.text.read();
     if (!t.editable) return;
@@ -2468,13 +2469,13 @@ try {
     return active ? sdk.text.format(format) : sdk.table.setCellStyle({...tableTarget(t),format});
   };
   tableTextGroup.onpointerdown = () => { void sdk.text.completeComposition().catch(fail); };
-  cellText.onchange=()=>run(()=>formatCell({color:rgba(cellText.value)}));
+  cellText.onchange=()=>run(()=>formatCell({color:pickerColor(cellText.value)}));
   cellSize.onchange=()=>run(()=>formatCell({fontSize:Number(cellSize.value)}));
   const cellBold=button(tableTextGroup,'粗体',()=>formatCell(format=>({bold:!format.bold})),'table-cell-bold');
   const cellFont = bindFontPicker(tableTextGroup, 'table-cell-font', font => formatCell({font}));
   const cellAlign=select(tableTextGroup,'对齐','table-cell-align',[['1','左'],['2','中'],['3','右']]);cellAlign.onchange=()=>run(()=>formatCell({alignment:Number(cellAlign.value)}));
   const gridColor=field(tableGroup,'网格','color','table-grid-color'),gridWidth=field(tableGroup,'线宽','number','table-grid-width');gridWidth.min='0';gridWidth.max='16';gridWidth.step='.5';
-  const applyGrid=()=>sdk.table.setGridStyle({objectId:sdk.table.read().objectId,color:rgba(gridColor.value),width:Number(gridWidth.value)});gridColor.onchange=gridWidth.onchange=()=>run(applyGrid);
+  const applyGrid=()=>sdk.table.setGridStyle({objectId:sdk.table.read().objectId,color:pickerColor(gridColor.value),width:Number(gridWidth.value)});gridColor.onchange=gridWidth.onchange=()=>run(applyGrid);
   const imageGroup = group(toolbarButtons, 'image-parameters');
   const replace = button(imageGroup, '替换图片', () => chooseImage(true), 'image-replace');
   const crop = button(imageGroup, '裁剪', () => sdk.beginCrop(sdk.readSelectedImage().objectId), 'image-crop');
@@ -2798,13 +2799,13 @@ try {
         control.setAttribute('aria-pressed', String(id === (current ? 'fixed' : 'canonical')));
       picker.parentElement.hidden = opacityRow.hidden = current === null;
       if (current) {
-        picker.value = hex(boardColor(current));
+        picker.value = boardHex(current);
         opacity.value = String(Math.round(current[3] * 100));
         opacityValue.value = opacity.value + '%';
       }
     }
     syncPreviewPaint = showPreviewPaint;
-    picker.onchange = () => run(() => apply(rgba(authoredSwatch(picker.value), lastFixed[3])));
+    picker.onchange = () => run(() => apply(pickerColor(picker.value, lastFixed[3])));
     opacity.oninput = () => { opacityValue.value = opacity.value + '%'; };
     opacity.onchange = () => run(() => apply([...lastFixed.slice(0,3), opacity.valueAsNumber / 100]));
     showPreviewPaint();
@@ -3932,7 +3933,7 @@ try {
       for (const [label,color] of [['图形填充',sample.shape.fill],['连线描边',sample.connector.stroke]]) {
         const row = document.createElement('span'), swatch = document.createElement('i');
         row.textContent = label;
-        swatch.style.backgroundColor = hex(color); swatch.title = hex(color);
+        swatch.style.backgroundColor = swatch.title = boardHex(color);
         row.append(swatch); drawingPreview.append(row);
       }
       const font = sdk.text.fonts().entries.find(({id}) => id === sample.text.font);
@@ -4380,15 +4381,15 @@ try {
       const cell = tableCell(table), format = activeCellEditor ? text.format : cell.format;
       cellName.textContent = `单元格 ${r+1} 行 ${c+1} 列`;
       setValue(rowHeight,rows[r].size); setValue(columnWidth,columns[c].size);
-      setValue(cellFill,hex(cell.fill));
-      setValue(cellFont,format.font??''); setValue(cellText,hex(format.color??[0,0,0,1]));
+      setValue(cellFill,boardHex(cell.fill));
+      setValue(cellFont,format.font??''); setValue(cellText,boardHex(format.color??[0,0,0,1]));
       setValue(cellSize,format.fontSize??16); setValue(cellAlign,format.alignment??1);
       cellBold.setAttribute('aria-pressed',String(Boolean(format.bold)));
-      setValue(gridColor,hex(table.grid.color)); setValue(gridWidth,table.grid.width);
+      setValue(gridColor,boardHex(table.grid.color)); setValue(gridWidth,table.grid.width);
       const fill = table.cells[0].fill;
       tableFillColor = fill;
       tableFillMixed = table.cells.some(cell => cell.fill.some((n, i) => n !== fill[i]));
-      setValue(tableFill,hex(fill));
+      setValue(tableFill,boardHex(fill));
       tableFill.parentElement.dataset.mixed = String(tableFillMixed);
       tableEdit.hidden = activeCellEditor;
       tableClear.disabled = !(table.cells.some(cell => cell.text) || hasCellText);
@@ -4471,7 +4472,7 @@ try {
     if (!appearanceGroup.hidden) {
       const appearance = selected.appearance;
       fillEnabled.checked = appearance.fillEnabled; strokeEnabled.checked = appearance.strokeEnabled;
-      setValue(fill, hex(appearance.fill)); setValue(stroke, hex(appearance.stroke)); setValue(strokeWidth, appearance.strokeWidth);
+      setValue(fill, boardHex(appearance.fill)); setValue(stroke, boardHex(appearance.stroke)); setValue(strokeWidth, appearance.strokeWidth);
       fill.disabled = !appearance.fillEnabled; stroke.disabled = strokeWidth.disabled = !appearance.strokeEnabled;
     }
     const defaults=editingDefaults(),styleState=defaults?sdk.appearance.readDefaults():sdk.appearance.read();
@@ -4490,7 +4491,7 @@ try {
       styleScope.hidden=!styleScope.textContent;
       if(!styleDrag){sketchEnabled.checked=v.enabled;sketchEnabled.indeterminate=mixed.has('enabled');setValue(roughness,v.roughness);setValue(roughnessValue,v.roughness);roughLabel.value=mixed.has('roughness')?'混合':Number(v.roughness).toFixed(2);}
       styleStrokeEnabled.checked=v.strokeEnabled;styleStrokeEnabled.indeterminate=mixed.has('strokeEnabled');
-      setValue(styleFill,v.fillKind);setValue(styleColor,hex(v.fill));setValue(styleStroke,hex(v.stroke));setValue(styleWidth,v.strokeWidth);setValue(styleOpacity,v.opacity);setValue(styleDash,demoLineStyle(v));setValue(hatchGap,v.gap);setValue(hatchWidth,v.hatchWidth);setValue(hatchAngle,v.angle);
+      setValue(styleFill,v.fillKind);setValue(styleColor,boardHex(v.fill));setValue(styleStroke,boardHex(v.stroke));setValue(styleWidth,v.strokeWidth);setValue(styleOpacity,v.opacity);setValue(styleDash,demoLineStyle(v));setValue(hatchGap,v.gap);setValue(hatchWidth,v.hatchWidth);setValue(hatchAngle,v.angle);
       for(const input of styleInputs)input.disabled=!styleState.writable;
       for(const input of [radius,radiusValue]){input.parentElement.hidden=!radiusAvailable;input.disabled=!styleState.writable||!radiusAvailable;input.parentElement.dataset.mixed=String(mixed.has('cornerRadius'));}
       if(!styleDrag){radius.max=String(Math.max(DEMO_APPEARANCE_RANGES.cornerRadius[2],v.cornerRadius));setValue(radius,v.cornerRadius);setValue(radiusValue,v.cornerRadius);}
@@ -4517,7 +4518,7 @@ try {
       const format = textDefaults ? sdk.text.readCreationDefaults() : text.format;
       setValue(fontFamily,format.font??'');
       setValue(fontSize,format.fontSize??16);
-      setValue(shapeTextColor,hex(format.color??[0,0,0,1]));
+      setValue(shapeTextColor,boardHex(format.color??[0,0,0,1]));
       setValue(shapeTextAlign,text.format.alignment??2);
       for (const [name, element] of textButtons) element.setAttribute('aria-pressed', String(Boolean(text.format[name])));
     }
@@ -4637,7 +4638,7 @@ try {
     quickMarkers[0](wire?.startMarker,Boolean(wire)); quickMarkers[1](wire?.endMarker,Boolean(wire));
     if (wire) {
       routePreview.firstElementChild.setAttribute('d',routePaths[wire.routing]);
-      routePreview.style.setProperty('--paint',v.strokeEnabled ? hex(boardColor(v.stroke)) : 'var(--demo-icon)');
+      routePreview.style.setProperty('--paint',v.strokeEnabled ? boardHex(v.stroke) : 'var(--demo-icon)');
     }
     const format = hasCellText && !activeCellEditor ? tableCell(table).format : text.format;
     const textMixed = hasCellText && !activeCellEditor ? tableCell(table).mixedFormat : text.mixedFormat;
@@ -4662,7 +4663,9 @@ try {
   for (const {id, label} of DEMO_BACKGROUND_MODES) backgroundMode.add(new Option(label, id));
   let backgroundDirty = false, backgroundDraft = sdk.readBackground();
   const previewDraft = () => {
-    const channels = backgroundDraft.patternColor.slice(0, 3).map(n => Math.round(n * 255)).join(' ');
+    backgroundColor.value = boardHex(backgroundDraft.color);
+    patternColor.value = boardHex(backgroundDraft.patternColor);
+    const channels = boardColor(backgroundDraft.patternColor).slice(0, 3).map(n => Math.round(n * 255)).join(' ');
     const tint = amount => `rgb(${channels} / ${backgroundDraft.patternColor[3] * amount})`;
     const ink = tint(1), preview = $('background-preview');
     preview.style.backgroundColor = backgroundColor.value;
@@ -4681,19 +4684,19 @@ try {
       backgroundDraft.mode = input.value;
       const preset = DEMO_PAPER_BACKGROUNDS[input.value];
       if (preset) {
-        backgroundColor.value = preset.color;
-        patternColor.value = preset.patternColor;
         backgroundDraft.color = rgba(preset.color);
         backgroundDraft.patternColor = rgba(preset.patternColor, preset.opacity);
       }
-    } else if (input === backgroundColor) backgroundDraft.color = rgba(input.value);
-    else backgroundDraft.patternColor = rgba(input.value, backgroundDraft.patternColor[3]);
+    } else if (input === backgroundColor) backgroundDraft.color = pickerColor(input.value);
+    else backgroundDraft.patternColor = pickerColor(input.value, backgroundDraft.patternColor[3]);
     previewDraft();
   };
   syncBackground = () => {
-    if (backgroundDirty) return;
-    backgroundDraft = sdk.readBackground(); backgroundMode.value = backgroundDraft.mode;
-    backgroundColor.value = hex(backgroundDraft.color); patternColor.value = hex(backgroundDraft.patternColor); previewDraft();
+    if (!backgroundDirty) {
+      backgroundDraft = sdk.readBackground();
+      backgroundMode.value = backgroundDraft.mode;
+    }
+    previewDraft();
   };
   $('background-apply').onclick = () => run(async () => { await sdk.setBackground(backgroundDraft); backgroundDirty = false; $('background-panel').close(); });
   const discardBackground = () => { backgroundDirty = false; syncBackground(); };

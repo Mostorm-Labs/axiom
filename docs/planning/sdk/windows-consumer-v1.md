@@ -17,7 +17,9 @@ When `buildInfo().features.boardColorMode` is 1, the caller-side C++ wrapper
 provides `readBoardColorMode()` and `setBoardColorMode("dark")`. Both return
 the applied mode as an application-owned string. `axiom_call` uses the
 [shared native commands](../../../sdk/native/host_contract.md#board-color-mode)
-with the existing owner-thread, callback and buffer rules. Windows InkPresenter
+with the existing owner-thread, callback and buffer rules. Dark mode maps
+HSL lightness `L` to `1 - L` for all board paints, preserving hue, saturation
+and alpha. Commands and reads retain authored colors. Windows InkPresenter
 refreshes the brush at an idle input boundary. A busy presenter may reject
 a change with `AXIOM_BUSY`. Retry once the contact has ended. The setting
 does not finish the text editor or publish a document edit.

@@ -13,13 +13,14 @@ validation. No POC05 state or renderer is used as a product owner.
 
 ## Board color mode
 
-Use `await controller.setBoardColorMode('dark')` to swap pure black and
-white paints on the board and `'light'` to restore authored colors.
+Use `await controller.setBoardColorMode('dark')` to flip HSL lightness
+from `L` to `1 - L` for board paints and `'light'` to restore authored colors.
 `await controller.readBoardColorMode()` returns the applied mode. Check
 `(await controller.readBuildInfo()).features.boardColorMode === 1` when
 supporting older builds. The Demo applies its theme to each visible board.
-The setting is local to the Session and preserves alpha, non-black/white
-colors, raster images, document state, History and export colors.
+The setting is local to the Session and preserves hue, saturation, alpha,
+raster images, document state, History and export colors. The Demo converts
+between displayed and authored colors with the same transform.
 
 ## Development build
 

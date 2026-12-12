@@ -104,10 +104,14 @@ A successful write acknowledges the setting. Pixels follow on the next
 presentation. Repeating the same mode is idempotent. Unknown values reject
 with `INVALID_ARGUMENT` and leave the current mode intact.
 
-Dark mode exchanges exactly RGB (0,0,0) and (1,1,1) before opacity, coverage
-and blending. It preserves alpha, gray, near-black, near-white and chromatic
-paints. This includes paper, pattern paint, vector fills, outlines, text,
-table cells and grids, captured ink and live ink (including a fixed tint).
+Dark mode maps HSL lightness `L` to `1 - L` for every authored paint before
+opacity, coverage and blending. It preserves hue, saturation and alpha.
+For normalized RGB, add `1 - max(R,G,B) - min(R,G,B)` to each channel.
+For example, `#474747` becomes `#B8B8B8` and `#0A3EDB` becomes `#2458F5`.
+Colors at 50% lightness stay unchanged. The same transform converts a
+displayed picker value back to the authored value for SDK commands.
+This applies to paper, pattern paint, vector fills, outlines, text, table
+cells and grids, captured ink and live ink (including a fixed tint).
 Raster image pixels, editing handles and host chrome keep their own colors.
 The Shell chooses whether its theme controls the mode.
 

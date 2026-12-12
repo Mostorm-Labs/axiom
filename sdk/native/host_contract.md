@@ -59,9 +59,10 @@ Only these two case-sensitive strings are accepted. Invalid requests return
 `INVALID_ARGUMENT`. Existing borrowed request and owned reply buffer rules,
 non-reentrancy and native input busy checks apply. Continue servicing frames
 after a change. Every Session starts in light mode and retains the setting
-across surface reattachment. Dark mode exchanges pure black and white paints
-before blending, preserving alpha and all other RGB values. Raster images
-keep their pixels. Document reads, exports, Operations and History keep
+across surface reattachment. Dark mode flips HSL lightness from `L` to `1 - L`
+for all paints before blending, preserving hue, saturation and alpha.
+Apply the same transform to convert a displayed picker color to authored RGB.
+Raster images keep their pixels. Document reads, exports, Operations and History keep
 authored colors, including strokes drawn while dark mode is active.
 
 ## Host-supplied fonts

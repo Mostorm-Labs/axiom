@@ -121,25 +121,37 @@ async function verifyBrushPalette(page) {
   const palette = page.getByTestId('demo-dock-panel');
   const trigger = button(tray,'画笔颜色');
   const before = await state(page);
-  const choose = async (label, channel) => {
+  const choose = async (label, rgb) => {
     await trigger.click();
     await button(palette,'画笔颜色 · ' + label).click();
-    await page.waitForFunction(async channel => {
+    await page.waitForFunction(async rgb => {
       const brush = await window.testControllers[0].readBrushConfig();
-      return brush.color.slice(0,3).every(c => c === channel);
-    },channel);
+      return brush.color.slice(0,3).every((c,i) => Math.round(c*255) === rgb[i]);
+    },rgb);
     await trigger.click();
     await palette.waitFor({state:'hidden'});
   };
-  await choose('黑',0);
+  await choose('黑',[0,0,0]);
   await button(page,'切换为深色').click();
   await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
-  await choose('黑',1);
+  await choose('天空',[15,64,116]); // displayed #8bbcf0
+  await trigger.click();
+  await button(palette,'自定义颜色').click();
+  const custom = palette.getByRole('textbox',{name:'自定义颜色',exact:true});
+  assert.equal(await custom.inputValue(),'#8bbcf0');
+  await custom.fill('#474747');
+  await custom.press('Tab');
+  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig())
+    .color.slice(0,3).every(c => Math.round(c*255) === 184));
+  assert.equal(await custom.inputValue(),'#474747');
+  await trigger.click();
+  await palette.waitFor({state:'hidden'});
+  await choose('黑',[255,255,255]);
   await button(tray,'钢笔').click();
   await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).size === 8);
   await button(tray,'Pen').click();
   await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).color[0] === 1);
-  await choose('白',0);
+  await choose('白',[0,0,0]);
   await button(page,'切换为浅色').click();
   await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'light');
   const after = await state(page);
@@ -236,12 +248,19 @@ try {
       const menu = preview.getByTestId('demo-selection-menu');
       const black = button(menu,'填充色 · 黑');
       const white = button(menu,'填充色 · 白');
+      // The SDK commit can precede the React render that remounts the selection menu.
+      const waitForBlackSelection = () => preview.waitForFunction(() => {
+        const swatch = document.querySelector('[data-testid="demo-selection-menu"] [aria-label="填充色 · 黑"]');
+        return swatch && getComputedStyle(swatch).borderColor !== 'rgba(0, 0, 0, 0)';
+      });
       const fill = () => preview.evaluate(async () => (await window.testControllers[0].appearance.read()).values.fill);
       await button(toolbar,'填充').click();
       await black.click();
       await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 0);
       assert.deepEqual(await fill(),[0,0,0,1]);
+      await waitForBlackSelection();
       await preview.keyboard.press('Escape');
+      await menu.waitFor({state:'hidden'});
       const painted = await state(preview);
       await button(preview,'切换为深色').click();
       await preview.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
@@ -255,6 +274,7 @@ try {
       await black.click();
       await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 1);
       assert.deepEqual(await fill(),[1,1,1,1]);
+      await waitForBlackSelection();
       await preview.mouse.move(82,685);
       assert.equal(await border(black),active);
       assert.equal(await border(white),inactive);

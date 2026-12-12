@@ -561,11 +561,12 @@ function ColorField({label, description, value, onCommit}: {
   onCommit: (value: string) => void;
 }) {
   const styles = useDemoStyles();
-  const hex = hexColor(value);
+  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  const hex = hexColor(demoBoardColor(value,mode));
   return (
     <Field label={label} description={description}>
       <View style={[styles.swatch, {backgroundColor: hex}]} />
-      <ValueInput label={label} description={description} value={hex} onCommit={onCommit} color />
+      <ValueInput label={label} description={description} value={hex} onCommit={next => onCommit(demoBoardSwatch(next,mode))} color />
     </Field>
   );
 }
@@ -633,8 +634,7 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom, heading, i
             <View key={tint} style={{flex:1,backgroundColor:tint}} />)}
         </View>} onPress={() => setCustom(open => !open)} />}
     </View>
-    {(!landscape || custom) && <ColorField label="自定义颜色" value={shown}
-      onCommit={value => onCustom(demoBoardSwatch(value,mode))} />}
+    {(!landscape || custom) && <ColorField label="自定义颜色" value={color} onCommit={onCustom} />}
   </View>;
 }
 
@@ -717,6 +717,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
   onApply: (value: DocumentBackground) => Promise<void>;
 }) {
   const styles = useDemoStyles();
+  const appearance = React.useContext(DemoTheme)?.mode ?? 'light';
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -738,7 +739,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
       setError(errorMessage(error));
     }
   };
-  const patternColor = hexColor(draft.patternColor)
+  const patternColor = hexColor(demoBoardColor(draft.patternColor,appearance))
     + Math.round(draft.patternColor[3] * 255).toString(16).padStart(2, '0');
   const changeMode = (mode: DocumentBackground['mode']) => {
     const preset = mode === 'parchment' || mode === 'notebook' ? DEMO_PAPER_BACKGROUNDS[mode] : undefined;
@@ -757,7 +758,7 @@ function BackgroundDialog({value, onCancel, onApply}: {
       </View>
       <ColorField label="底色" value={draft.color} onCommit={value => changeColor('color', value)} />
       <ColorField label="点线颜色" value={draft.patternColor} onCommit={value => changeColor('patternColor', value)} />
-      <View style={[styles.backgroundPreview, {backgroundColor: hexColor(draft.color)}]}>
+      <View style={[styles.backgroundPreview, {backgroundColor: hexColor(demoBoardColor(draft.color,appearance))}]}>
         {draft.mode === 'parchment' && (
           <View style={[styles.paperSwatch, {backgroundColor: patternColor}]} />
         )}
@@ -1514,6 +1515,7 @@ function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
   fonts?: FontEntry[];
 }) {
   const styles = useDemoStyles();
+  const appearance = React.useContext(DemoTheme)?.mode ?? 'light';
   const [sketch, setSketch] = useState(initial !== 'standard');
   const [palette, setPalette] = useState<'warm' | 'blackWhite'>(initial === 'blackWhite' ? 'blackWhite' : 'warm');
   const [busy, setBusy] = useState(false);
@@ -1543,8 +1545,8 @@ function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
         active={palette === value} disabled={busy} onPress={() => setPalette(value)} />)}
     </Field>}
     {fonts && (preview ? <View style={styles.presetPreview}>
-      <Text style={styles.text}>图形填充 · {preview.shape.fill && hexColor(preview.shape.fill)}</Text>
-      <Text style={styles.text}>连线描边 · {preview.connector.stroke && hexColor(preview.connector.stroke)}</Text>
+      <Text style={styles.text}>图形填充 · {preview.shape.fill && hexColor(demoBoardColor(preview.shape.fill,appearance))}</Text>
+      <Text style={styles.text}>连线描边 · {preview.connector.stroke && hexColor(demoBoardColor(preview.connector.stroke,appearance))}</Text>
       <Text style={styles.text}>文字字体 · {fonts.find(({id}) => id === preview.text.font)?.family}</Text>
       <Text style={styles.hint}>用于之后新建的图形、连线和独立文字。</Text>
     </View> : <Text style={styles.hint}>所需字体未加载</Text>)}
@@ -2039,9 +2041,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   });
   const changeBrushColor = (value: string) => changeBrush(config => ({color:parseColor(value,config.color[3])}));
   const visibleInk = brush && demoBoardColor(brush.color,chromeTheme.mode);
-  const brushColorField = (label: string, description?: string) => visibleInk && (
-    <ColorField label={label} description={description} value={visibleInk}
-      onCommit={value => changeBrushColor(demoBoardSwatch(value,chromeTheme.mode))} />
+  const brushColorField = (label: string, description?: string) => brush && (
+    <ColorField label={label} description={description} value={brush.color} onCommit={changeBrushColor} />
   );
   const changeRoundMode = (mode: 1 | 2) => run(async () => {
     const preset = roundModes.find(({id}) => id === mode);

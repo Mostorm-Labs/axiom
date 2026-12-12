@@ -50,8 +50,8 @@ void boardColors() {
     stroke(1,40,0,0,0);
     stroke(2,80,1,1,1);
     stroke(3,120,1,0,0);
-    stroke(4,160,.25F,.25F,.25F);
-    stroke(5,200,0,0,1.F/255);
+    stroke(4,160,71.F/255,71.F/255,71.F/255);
+    stroke(5,200,10.F/255,62.F/255,219.F/255);
     const auto pixels=[&] {
         std::vector<std::uint8_t> rgba(256*256*4);
         if (!runtime.presentCanonicalFrame(runtime.nextCanonicalFrameId(),0) ||
@@ -70,8 +70,9 @@ void boardColors() {
     const auto dark=pixels();
     if (at(dark,10)!=std::array{0,0,0} || at(dark,40)!=std::array{255,255,255} ||
         at(dark,80)!=std::array{0,0,0} || at(dark,120)!=std::array{255,0,0} ||
-        at(dark,160)!=at(light,160) || at(dark,200)!=std::array{0,0,1})
-        throw std::runtime_error("only exact black and white ink and paper should swap");
+        at(light,160)!=std::array{71,71,71} || at(dark,160)!=std::array{184,184,184} ||
+        at(light,200)!=std::array{10,62,219} || at(dark,200)!=std::array{36,88,245})
+        throw std::runtime_error("dark presentation must invert lightness for gray and chromatic ink");
     if (!runtime.setBoardColorMode(BoardColorMode::kLight) || pixels()!=light ||
         runtime.objects()!=before || publication.committed!=commits ||
         !runtime.undo() || runtime.objects().size()!=4 || !runtime.redo() || runtime.objects()!=before)
@@ -135,6 +136,13 @@ void previewTint(const char* profile, std::uint32_t revision = 1){
         capture = std::move(next);
         return readPaint();
     };
+    if (!runtime.setBoardColorMode(foundation::BoardColorMode::kDark))
+        throw std::runtime_error("color preview mode");
+    const auto brighter = presentNewPaint();
+    if (brighter[0] <= red || brighter[1] <= green || brighter[2] <= blue || brighter[3] != alpha ||
+        !runtime.setBoardColorMode(foundation::BoardColorMode::kLight) ||
+        presentNewPaint() != std::array{red, green, blue, alpha})
+        throw std::runtime_error(std::string(profile) + " color preview lightness, coverage or restoration");
     if (!runtime.setInkPreviewColor(runtime::RgbaColor{.125F, .875F, .25F, .8F}))
         throw std::runtime_error("fixed ink preview paint rejected");
     const auto [fixedR, fixedG, fixedB, fixedA] = presentNewPaint();

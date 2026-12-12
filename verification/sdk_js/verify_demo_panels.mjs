@@ -192,6 +192,32 @@ try {
   await switchBoard('dark',0);
   await chooseFill('白');
   await switchBoard('light',0);
+  await open('appearance-toggle');
+  await waitFor(() => sdk.readBoardColorMode()==='dark' && document.getElementById('ink-color').value==='#2458f5');
+  await chooseFill('红');
+  const colorBytes = rgba => rgba.map(c => Math.round(c*255));
+  assert.deepEqual(colorBytes(await page.evaluate(() => sdk.appearance.read().values.fill)),[206,31,31,255]);
+  await waitFor(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(sdk.canvas,400,345,1,1,0,0,1,1);
+    return ctx.getImageData(0,0,1,1).data.join(',')==='224,49,49,255' &&
+      getComputedStyle(document.querySelector('#shape-fill-toggle .fill-chip')).backgroundColor==='rgb(224, 49, 49)';
+  });
+  await open('board-toggle');
+  await open('background-open');
+  await control('background-mode').selectOption('grid');
+  await control('background-color').fill('#474747');
+  await control('background-pattern-color').fill('#1f2937');
+  assert.equal(await control('background-preview').evaluate(el => el.style.backgroundColor),'rgb(71, 71, 71)');
+  await open('background-apply');
+  await waitFor(() => sdk.readBackground().mode==='grid');
+  const authored = await page.evaluate(() => sdk.readBackground());
+  assert.deepEqual(colorBytes(authored.color),[184,184,184,255]);
+  assert.deepEqual(colorBytes(authored.patternColor).slice(0,3),[200,210,224]);
+  await open('appearance-toggle');
+  await waitFor(() => sdk.readBoardColorMode()==='light' && document.getElementById('background-color').value==='#b8b8b8');
+  assert.equal(await control('background-pattern-color').inputValue(),'#c8d2e0');
+  assert.deepEqual(await page.evaluate(() => sdk.readBackground()),authored);
   await load();
   await expectGeometry(baseline);
 
@@ -791,7 +817,8 @@ try {
   }
   await open('shape-textColor-toggle');
   await control('shape-textColor-panel').getByRole('button',{name:'红',exact:true}).click();
-  await waitFor(() => sdk.text.read().format.color.map(value => Math.round(value * 255)).join(',') === '224,49,49,255');
+  // The selected red is #e03131 on screen. Its authored counterpart in dark mode is #ce1f1f.
+  await waitFor(() => sdk.text.read().format.color.map(value => Math.round(value * 255)).join(',') === '206,31,31,255');
   assert.deepEqual((await selectedStyle()).appearance,beforeMenu.appearance,'changing text color preserves fill and stroke');
   await page.keyboard.press('Escape');
   await open('shape-fill-toggle');

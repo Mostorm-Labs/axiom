@@ -160,19 +160,34 @@ window.probe={errors,ready:null,legacyBytes:null,
       const restored=await pixels(a,bytes=>matches(bytes,true));
       checks[mode+'Restores']=hash(restored)===hash(normal);
     }
+    // Match the full grid, including translucent lines, against its authored light-mode equivalent.
+    await a.setBackground({mode:'grid',color:[.5,.625,.875,1],patternColor:[.375,.25,.125,.75]});
+    const expectedGrid=await pixels(a,r=>sample(r)[2]===223&&channelRange(r,2)>35);
+    await a.setBackground({mode:'grid',color:[.125,.25,.5,1],patternColor:[.875,.75,.625,.75]});
+    await a.setBoardColorMode('dark');
+    const actualGrid=await pixels(a,r=>sample(r)[2]===223&&channelRange(r,2)>35);
+    checks.chromaticGrid=channelRange(expectedGrid,2)>35&&hash(expectedGrid)===hash(actualGrid);
+    await a.setBoardColorMode('light');
     await a.setBackground({mode:'plain',color:[0,0,0,1],patternColor:[0,0,0,1]});
     await a.setBoardColorMode('dark');
     checks.blackBackgroundTurnsWhite=same(sample(await pixels(a,b=>same(sample(b),white))),white);
-    for(const color of [[.5,.5,.5,1],[1,0,0,1],[0,0,1/255,1],[254/255,1,1,1]]){
-      await a.setBackground({...values,color});
-      const rgb=color.map(c=>Math.round(c*255));
-      const actual=sample(await pixels(a,b=>same(sample(b),rgb)));
-      check(same(actual,rgb),'mode altered a gray, colored or near-endpoint background');
+    const pairs=[
+      [[71,71,71],[184,184,184]], [[39,48,63],[192,201,216]],
+      [[244,244,245],[10,10,11]], [[16,26,49],[206,216,239]],
+      [[10,62,219],[36,88,245]], [[228,239,250],[5,16,27]],
+      [[255,235,59],[196,176,0]], [[255,0,0],[255,0,0]],
+      [[0,0,1],[254,254,255]], [[254,255,255],[0,1,1]],
+    ];
+    for(const [source,target] of pairs){
+      await a.setBackground({...values,color:[...source.map(c=>c/255),1]});
+      const expected=[...target,255];
+      const actual=sample(await pixels(a,b=>same(sample(b),expected)));
+      check(same(actual,expected),'wrong dark paper for '+source+' got '+actual);
     }
-    checks.otherColorsPreserved=true;
+    checks.fullColorLightness=true;
 
-    // A colored background is unchanged, so a cached frame cannot use
-    // background equality alone to decide whether its source is current.
+    // Pure green paper already has lightness 0.5. Background equality
+    // alone cannot decide whether a cached frame is current.
     const font=await fetch('./font-assets/fonts/Excalifont/Excalifont-Regular.ttf');
     const {fontId}=await b.text.importFont(new Uint8Array(await font.arrayBuffer()));
     await b.text.setCreationDefaults({font:fontId,color:[0,0,0,1]});
@@ -180,7 +195,7 @@ window.probe={errors,ready:null,legacyBytes:null,
     const {rows,columns}=b.table.read(objectId);
     const cell=i=>({objectId,rowId:rows[0].id,columnId:columns[i].id});
     await b.table.setCellStyle({...cell(0),fill:[0,0,0,1],format:{font:fontId,fontSize:22,color:[1,1,1,1]}});
-    await b.table.setCellStyle({...cell(1),fill:[1,0,0,1]});
+    await b.table.setCellStyle({...cell(1),fill:[1,235/255,59/255,1]});
     await b.table.edit(cell(0));await b.text.replace('ABC');
     const editor=b.text.read();
     await b.setBoardColorMode('dark');
@@ -193,22 +208,22 @@ window.probe={errors,ready:null,legacyBytes:null,
       for(let x=15;x<90;++x)for(let y=21;y<56;++y)if(same(spot(rgba,x,y),expected))++count;
       return count;
     };
-    const redCell=[255,0,0,255];
-    const darkTable=await pixels(b,r=>same(spot(r),white)&&same(spot(r,165),redCell)&&textCount(r,black)>15);
+    const darkYellow=[196,176,0,255];
+    const darkTable=await pixels(b,r=>same(spot(r),white)&&same(spot(r,165),darkYellow)&&textCount(r,black)>15);
     diagnostics.table={first:spot(darkTable),second:spot(darkTable,165),paper:spot(darkTable,10,90),blackText:textCount(darkTable,black)};
-    checks.tableColors=same(spot(darkTable),white)&&same(spot(darkTable,165),redCell)&&
+    checks.tableColors=same(spot(darkTable),white)&&same(spot(darkTable,165),darkYellow)&&
       same(spot(darkTable,10,90),[0,255,0,255])&&textCount(darkTable,black)>15;
     const originalTable=await exportPixels(b);
     checks.exportWhileDark=same(Array.from(originalTable.slice(4*(38*120+100),4*(38*120+101))),black);
     await b.multi.setPermission('contextUnavailable');
     await b.setBoardColorMode('light');
     const lightTable=await pixels(b,r=>same(spot(r),black));
-    checks.readOnlyMode=same(spot(lightTable),black)&&textCount(lightTable,white)>15;
+    checks.readOnlyMode=same(spot(lightTable),black)&&same(spot(lightTable,165),[255,235,59,255])&&textCount(lightTable,white)>15;
     await b.setBoardColorMode('dark');
     await b.panBy(12,0);
     // Pan the boundary at 128 left by twelve CSS pixels.
-    const panned=await pixels(b,r=>same(spot(r),white)&&same(spot(r,122),redCell));
-    checks.darkNavigation=same(spot(panned),white)&&same(spot(panned,122),redCell);
+    const panned=await pixels(b,r=>same(spot(r),white)&&same(spot(r,122),darkYellow));
+    checks.darkNavigation=same(spot(panned),white)&&same(spot(panned,122),darkYellow);
     await b.multi.setPermission('localSingleUser');
 
     // The original pixels of attached media remain independent of board paint.
