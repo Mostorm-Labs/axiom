@@ -116,6 +116,36 @@ async function verifyInkPreviewSettings(page, name) {
   assert.deepEqual(await readPaintState(), before);
 }
 
+async function verifyBrushPalette(page) {
+  const tray = page.getByTestId('demo-brush-tools');
+  const palette = page.getByTestId('demo-dock-panel');
+  const trigger = button(tray,'画笔颜色');
+  const before = await state(page);
+  const choose = async (label, channel) => {
+    await trigger.click();
+    await button(palette,'画笔颜色 · ' + label).click();
+    await page.waitForFunction(async channel => {
+      const brush = await window.testControllers[0].readBrushConfig();
+      return brush.color.slice(0,3).every(c => c === channel);
+    },channel);
+    await trigger.click();
+    await palette.waitFor({state:'hidden'});
+  };
+  await choose('黑',0);
+  await button(page,'切换为深色').click();
+  await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
+  await choose('黑',1);
+  await button(tray,'钢笔').click();
+  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).size === 8);
+  await button(tray,'Pen').click();
+  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).color[0] === 1);
+  await choose('白',0);
+  await button(page,'切换为浅色').click();
+  await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'light');
+  const after = await state(page);
+  assert.deepEqual([after.generation,after.canUndo,after.objects],[before.generation,before.canUndo,before.objects]);
+}
+
 async function verifyChrome(page, {name, width, height, target, pens}) {
   const dock = page.getByTestId('demo-dock');
   const tray = page.getByTestId('demo-brush-tools');
@@ -196,7 +226,10 @@ try {
     {name: 'phone', width: 390, height: 844, touch: true, mobile: true, target: 44, pens: 6},
   ]) {
     const preview = await openDemo(profile);
-    if (profile.name === 'desktop') await verifyInkPreviewSettings(preview, profile.name);
+    if (profile.name === 'desktop') {
+      await verifyInkPreviewSettings(preview, profile.name);
+      await verifyBrushPalette(preview);
+    }
     await verifyChrome(preview, profile);
     if (profile.name === 'desktop') {
       const toolbar = preview.getByTestId('shape-toolbar');

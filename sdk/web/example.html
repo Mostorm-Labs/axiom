@@ -1865,6 +1865,9 @@ try {
     }
   });
 
+  const boardColor = color => demoBoardColor(color, appearance);
+  const boardPaint = color => paintColor(boardColor(color));
+  const authoredSwatch = value => demoBoardSwatch(value, appearance);
   const inkGroup = group(context, 'ink-parameters');
   const presets = sdk.brushPresets();
   const brushChoices = resolveDemoBrushChoices(presets);
@@ -1962,7 +1965,7 @@ try {
   let sharedColorButtons = [];
   const sharedCustomColor = button(sharedColors,'',() => {
     const config = sdk.readBrushConfig();
-    if (config) return openColorEditor(brushSettings,sharedCustomColor,hex(config.color),paintColor(config.color),'solid',setTrayColor);
+    if (config) return openColorEditor(brushSettings,sharedCustomColor,hex(boardColor(config.color)),boardPaint(config.color),'solid',setTrayColor);
   },'shared-custom-color');
   sharedCustomColor.classList.add('quick-color','quick-custom');
   labelIconButton(sharedCustomColor,'自定义画笔颜色');
@@ -2098,7 +2101,10 @@ try {
       syncBrush();
     }));
   };
-  const setTrayColor = value => changeBrush(config => ({color:rgba(value, config.color[3])}));
+  const setTrayColor = value => {
+    const authored = authoredSwatch(value);
+    return changeBrush(config => ({color:rgba(authored, config.color[3])}));
+  };
   inkColor.onchange = () => {
     const color = inkColor.value;
     return run(() => setTrayColor(color));
@@ -2155,7 +2161,7 @@ try {
       const selected = !erasing && preset.id === selectedBrushId;
       element.setAttribute('aria-pressed',String(selected));
       const color = preset.id === selectedBrushId ? config?.color : brushTray.readColor(preset.id);
-      const accent = color ? hex(color) : DEMO_BRUSH_NIB_COLORS[preset.id];
+      const accent = color ? hex(boardColor(color)) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[preset.id],appearance);
       element.style.setProperty('--brush-accent',accent);
     }
     for (const {key, input, choices, row} of inkOptions) {
@@ -2169,7 +2175,7 @@ try {
     inkColor.disabled = !config;
     brushSettingsToggle.disabled = !config || erasing;
     if (config) {
-      const color = hex(config.color);
+      const color = hex(boardColor(config.color));
       pressureMode.value = String(config.pressureSource);
       inkColor.value = color;
       setValue(trayWidth,Number(config.size.toPrecision(8)));
@@ -2763,6 +2769,7 @@ try {
     section.append(heading,...groups); parent.append(section);
     return section;
   }
+  let syncPreviewPaint;
   if (sdk.readBuildInfo().features.inkPreviewColor) {
     const previewControls = group(propertyScroll);
     propertyScroll.prepend(propertySection(propertyScroll, '笔迹预览', previewControls));
@@ -2791,12 +2798,13 @@ try {
         control.setAttribute('aria-pressed', String(id === (current ? 'fixed' : 'canonical')));
       picker.parentElement.hidden = opacityRow.hidden = current === null;
       if (current) {
-        picker.value = hex(current);
+        picker.value = hex(boardColor(current));
         opacity.value = String(Math.round(current[3] * 100));
         opacityValue.value = opacity.value + '%';
       }
     }
-    picker.onchange = () => run(() => apply(rgba(picker.value, lastFixed[3])));
+    syncPreviewPaint = showPreviewPaint;
+    picker.onchange = () => run(() => apply(rgba(authoredSwatch(picker.value), lastFixed[3])));
     opacity.oninput = () => { opacityValue.value = opacity.value + '%'; };
     opacity.onchange = () => run(() => apply([...lastFixed.slice(0,3), opacity.valueAsNumber / 100]));
     showPreviewPaint();
@@ -3024,9 +3032,6 @@ try {
   function quickChoices(menu, key, label, choices, commit, visual) {
     return quickOptions(quickGroup(menu,key,label),choices,commit,{visual});
   }
-  const boardColor = color => demoBoardColor(color, appearance);
-  const boardPaint = color => paintColor(boardColor(color));
-  const authoredSwatch = value => demoBoardSwatch(value, appearance);
   const quickPaletteColors = new Set(DEMO_LANDSCAPE_QUICK_COLORS.map(({id}) => id));
   function quickPalette(menu, label, commit, custom, showHeading = false) {
     const row = quickGroup(menu,'color',label);
@@ -4078,8 +4083,8 @@ try {
   const narrowPreferencesKey = 'axiom.demo.narrow-preferences';
   // canvas.pen / UeBXf, shared ink choices for the narrow picker.
   const narrowPalettes = {
-    clear: ['#202b39','#ffffff','#d65345','#e38b30','#e4bf39','#408455','#168e91','#397ecc','#7754ad','#bf5888'],
-    morandi: ['#4a494f','#ffffff','#ac7375','#bc8a68','#c8b068','#85977b','#639993','#718daa','#9181a0','#b47f98'],
+    clear: ['#000000','#ffffff','#d65345','#e38b30','#e4bf39','#408455','#168e91','#397ecc','#7754ad','#bf5888'],
+    morandi: ['#000000','#ffffff','#ac7375','#bc8a68','#c8b068','#85977b','#639993','#718daa','#9181a0','#b47f98'],
   };
   const inkLabels = ['黑','白','红','橙','黄','绿','青','蓝','紫','粉'];
   let narrowChromeStyle = 'pill', narrowPalette = 'clear';
@@ -4336,7 +4341,14 @@ try {
   // Visibility and enabled states are projections of the public SDK readback.
   // The Demo does not maintain another selection or editing owner.
   let propertyTarget;
+  let lastBrushTheme = appearance;
   syncContext = state => {
+    // The SDK leaves the authored brush and document unchanged on a theme switch.
+    if (lastBrushTheme !== appearance) {
+      syncBrush();
+      syncPreviewPaint?.();
+      lastBrushTheme = appearance;
+    }
     const selected = sdk.readSelection(), text = sdk.text.read(), image = sdk.readSelectedImage(), cropping = sdk.readCrop();
     const capability = action => selected.actions[actionIndex[action]]?.available === true;
     const objectContext = !state.creationMode && state.tool === 1 && selected.count > 0;

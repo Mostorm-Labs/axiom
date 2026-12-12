@@ -618,10 +618,9 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom, heading, i
   const landscape = React.useContext(LandscapeChrome);
   const [custom, setCustom] = useState(false);
   const options = ink ? DEMO_INK_PALETTE : landscape ? DEMO_LANDSCAPE_QUICK_COLORS : DEMO_QUICK_COLORS;
-  const theme = React.useContext(DemoTheme)?.mode ?? 'light';
-  const mode = ink ? 'light' : theme;
+  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
   const shown = demoBoardColor(color,mode);
-  const current = ink ? hexColor(color) : demoQuickColor(shown,none,mixed);
+  const current = ink ? hexColor(shown) : demoQuickColor(shown,none,mixed);
   return <View style={styles.quickPalette}>
     {(!landscape || heading) && <Text style={styles.text}>{label}</Text>}
     <View style={landscape ? styles.paletteGrid : styles.wrappingGroup}>
@@ -2039,6 +2038,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     setBrush(await brushTray.patch(currentBrushId.current,makePatch));
   });
   const changeBrushColor = (value: string) => changeBrush(config => ({color:parseColor(value,config.color[3])}));
+  const visibleInk = brush && demoBoardColor(brush.color,chromeTheme.mode);
+  const brushColorField = (label: string, description?: string) => visibleInk && (
+    <ColorField label={label} description={description} value={visibleInk}
+      onCommit={value => changeBrushColor(demoBoardSwatch(value,chromeTheme.mode))} />
+  );
   const changeRoundMode = (mode: 1 | 2) => run(async () => {
     const preset = roundModes.find(({id}) => id === mode);
     const previous = await controller.readBrushConfig();
@@ -2584,7 +2588,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <>
           {landscape ? <QuickPalette label="画笔颜色" color={brush.color} none={false} onChoose={changeBrushColor}
             onCustom={changeBrushColor} ink /> :
-            <ColorField label="颜色" value={brush.color} onCommit={changeBrushColor} />}
+            brushColorField('颜色')}
         </>
       )}
       {(dockMenu === 'inkWidth' || dockMenu === 'brush' && !landscape) && brush && (
@@ -2812,8 +2816,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     {brushControls.pressure && <QuickChoices label="压力来源" description={DEMO_BRUSH_DESCRIPTIONS.pressureSource}
       options={DEMO_PRESSURE_SOURCES} value={brush.pressureSource}
       onChoose={pressureSource => changeBrush(() => ({pressureSource}))} />}
-    <ColorField label="笔迹颜色" description={DEMO_BRUSH_DESCRIPTIONS.color} value={brush.color}
-      onCommit={changeBrushColor} />
+    {brushColorField('笔迹颜色',DEMO_BRUSH_DESCRIPTIONS.color)}
     {brushControls.ranges.map(brushField)}
     {brushControls.options.map(option => 'choices' in option ? (
       <QuickChoices key={option.key} label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]}
@@ -2911,7 +2914,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     {brushes.map(preset => {
       const active = (landscape ? !erasing : ink) && selectedBrushId === preset.id;
       const color = selectedBrushId === preset.id ? brush?.color : brushTray.readColor(preset.id);
-      const accent = color ? hexColor(color) : DEMO_BRUSH_NIB_COLORS[preset.id];
+      const accent = color ? hexColor(demoBoardColor(color,chromeTheme.mode))
+        : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[preset.id],chromeTheme.mode);
       return <DemoButton key={preset.id} label={preset.label} glyph={landscape ? undefined : preset.id}
         icon={landscape ? preset.id : undefined}
         accent={accent}
@@ -3097,12 +3101,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               </ScrollView>}
             {landscape && eraserButton}
             <View style={styles.chromeDivider} />
-            {landscape ? <DemoButton label="画笔颜色" swatch={brush ? hexColor(brush.color) as QuickColor : undefined}
+            {landscape ? <DemoButton label="画笔颜色" swatch={visibleInk ? hexColor(visibleInk) as QuickColor : undefined}
               variant="chrome" submenu expanded={dockMenu === 'brush'} disabled={!ready || !brush || erasing || !!crop}
               onPress={() => toggleDock('brush')} />
               : <DemoButton label={erasing ? DEMO_BOARD_CHROME.eraserSettings : DEMO_BOARD_CHROME.brushSettings} icon="parameters"
               active={dockMenu === 'brush' || dockMenu === 'eraserTray'} disabled={!ready || (!erasing && !brush)}
-              indicator={ink && brush ? hexColor(brush.color) : undefined}
+              indicator={ink && visibleInk ? hexColor(visibleInk) : undefined}
               onPress={() => toggleDock(erasing ? 'eraserTray' : 'brush')} />}
           </ChromePanel>
         </View>

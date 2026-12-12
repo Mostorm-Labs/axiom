@@ -869,6 +869,89 @@ async function landscapeGlass(theme, touch = false) {
   await page.close();
 }
 
+async function brushBoardColors() {
+  const page = await open({width:1440,height:900},'light');
+  const tray = control(page,'brush-tools'), palette = control(page,'shared-colors');
+  const pens = tray.locator('button[data-brush]');
+  assert.equal(await pens.count(),8);
+  // Gray paper exposes both white and black ink, including translucent material brushes.
+  await page.evaluate(() => sdk.setBackground({...sdk.readBackground(),color:[.5,.5,.5,1]}));
+  await page.waitForFunction(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(sdk.canvas,100,120,1,1,0,0,1,1);
+    return ctx.getImageData(0,0,1,1).data[0]===128;
+  });
+  const pick = async (visible,dark) => {
+    await control(page,'brush-settings-toggle').click();
+    const choice = palette.getByRole('button',{name:visible ? '白' : '黑',exact:true});
+    await choice.click();
+    await page.waitForFunction(label => document.querySelector('#shared-colors [aria-pressed=true]')?.ariaLabel === label,
+      visible ? '白' : '黑');
+    await page.keyboard.press('Escape');
+    const canonical = (visible === 255) !== dark ? 1 : 0;
+    assert.deepEqual(await page.evaluate(()=>sdk.readBrushConfig().color.slice(0,3)),[canonical,canonical,canonical]);
+    assert.equal(await control(page,'ink-color').inputValue(),visible ? '#ffffff' : '#000000');
+    assert.equal(await tray.locator('.shared-ink').evaluate(el=>getComputedStyle(el).backgroundColor),
+      `rgb(${visible}, ${visible}, ${visible})`);
+  };
+  const sample = (x,y,white,live) => page.waitForFunction(({x,y,white,live}) => {
+    const src = live ? document.querySelector('#canvas canvas[id$="-preview"]') : sdk.canvas;
+    if (!src || (live && src.style.visibility !== 'visible')) return false;
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0,0,160,48);
+    ctx.drawImage(src,x+56,y-24,160,48,0,0,160,48);
+    const pixels = ctx.getImageData(0,0,160,48).data;
+    let hits=0;
+    for(let i=0;i<pixels.length;i+=4) {
+      if (white ? pixels[i]>144 : pixels[i]<112) ++hits;
+    }
+    return hits>24;
+  },{x,y,white,live});
+  const row = i => 128+i*86;
+  const drawInk = async (x,i,white) => {
+    const y=row(i), before=await selection(page);
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+224,y,{steps:16});
+    await sample(x,y,white,true);
+    await page.mouse.up();
+    if (i===7) {
+      assert.deepEqual(await selection(page),before,'the laser stays transient');
+    } else {
+      await sample(x,y,white,false);
+      await page.waitForFunction(n=>sdk.readState().objects===n,before.objects+1);
+    }
+  };
+  for (let i=0;i<8;i++) {
+    if(i) await pens.nth(i).click();
+    await pick(0,false);
+    await drawInk(180,i,false);
+    await pick(255,false);
+    await drawInk(550,i,true);
+  }
+  await capture(page,'ink-palette-light');
+  const before = await selection(page);
+  await control(page,'appearance-toggle').click();
+  await page.waitForFunction(()=>sdk.readBoardColorMode()==='dark');
+  assert.deepEqual(await selection(page),before);
+  for (let i=0;i<7;i++) {
+    await sample(180,row(i),true,false);
+    await sample(550,row(i),false,false);
+  }
+  await page.waitForFunction(()=>[...document.querySelectorAll('button[data-brush] .nib-ink')]
+    .every(n=>getComputedStyle(n).fill==='rgb(0, 0, 0)'));
+  for (let i=0;i<8;i++) {
+    await pens.nth(i).click();
+    await pick(255,true);
+    await drawInk(920,i,true);
+  }
+  await capture(page,'ink-palette-dark');
+  await control(page,'appearance-toggle').click();
+  for (let i=0;i<7;i++) await sample(920,row(i),false,false);
+  await page.close();
+}
+
 async function landscapeBrushColors() {
   const page = await open({width:1536,height:960},'light');
   const tray = control(page,'brush-tools');
@@ -1064,6 +1147,7 @@ try {
     await conditionalTools();
     await landscapeTouch();
     await landscapeBrushColors();
+    await brushBoardColors();
     await landscapeGlass('light');
     await landscapeGlass('dark',true);
   }

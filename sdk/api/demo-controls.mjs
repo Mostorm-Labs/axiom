@@ -707,7 +707,7 @@ export const DEMO_QUICK_COLORS = choices([
 export const DEMO_LANDSCAPE_QUICK_COLORS = Object.freeze(DEMO_QUICK_COLORS.filter(({id}) =>
   id !== '#0c8599' && id !== '#d6336c'));
 export const DEMO_INK_PALETTE = choices([
-  ['#f4f4f5','雪白'], ['#27303f','石墨'], ['#a7aebc','银灰'], ['#b5a2ff','紫藤'], ['#f08aa4','晚霞'],
+  ['#ffffff','白'], ['#000000','黑'], ['#a7aebc','银灰'], ['#b5a2ff','紫藤'], ['#f08aa4','晚霞'],
   ['#f2786c','朱红'], ['#e9b96e','琥珀'], ['#ecd977','柠黄'], ['#80cfa4','薄荷'], ['#71b9b5','湖青'],
   ['#8bbcf0','天空'],
 ]);

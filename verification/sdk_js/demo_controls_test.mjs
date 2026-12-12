@@ -8,6 +8,7 @@ import {
   DEMO_BRUSHES,
   DEMO_CHROME_ICONS,
   DEMO_QUICK_COLORS,
+  DEMO_INK_PALETTE,
   DEMO_LANDSCAPE_QUICK_COLORS,
   demoBoardColor,
   demoBoardSwatch,
@@ -25,6 +26,13 @@ test('both object palettes use exact black and white and keep no fill separate',
     assert.equal(byLabel('白'),'#ffffff');
     assert.equal(byLabel('无'),'none');
   }
+});
+
+test('the first two ink swatches are pure white and black in either theme', () => {
+  const values = DEMO_INK_PALETTE.map(({id})=>id);
+  assert.deepEqual(values.slice(0,2),['#ffffff','#000000']);
+  assert.deepEqual(values.map(value=>demoBoardSwatch(value,'dark')),
+    ['#000000','#ffffff',...values.slice(2)]);
 });
 
 test('object swatches follow the visible color from either theme without changing other paints', () => {
