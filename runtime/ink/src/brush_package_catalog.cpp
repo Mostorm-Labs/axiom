@@ -127,7 +127,7 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
     result.canonicalDigest = brushPackageCanonicalDigest(package);
     return result;
   }
-  if (profile == "fountain-pen-v1" && revision >= 1 && revision <= 8) {
+  if (profile == "fountain-pen-v1" && revision >= 1 && revision <= 9) {
     auto result = loadDefault("round-handdrawn", 5);
     if (!result) return result;
     auto& package = result.package;
@@ -138,7 +138,7 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
     config.size = package.vector.size = 10;
     config.thinning = .86;
     config.smoothing = .28;
-    if (revision >= 6) config.signalVersion = revision == 8 ? 5 : 4;
+    if (revision >= 6) config.signalVersion = revision >= 8 ? 5 : 4;
     if (revision >= 7) {
       config.size = package.vector.size = 8;
       config.color = {0, 0, 0, 1};

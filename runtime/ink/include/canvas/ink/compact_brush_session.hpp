@@ -36,6 +36,7 @@ struct CompactBrushConfig final {
     std::optional<foundation::InkBrushConfig> geometryConfig;
     bool directionalPressure = false;
     bool roundDirectionalTurns = false;
+    bool simplifyDirectionalKnots = false;
     bool delayDownstrokeWeight = false;
     double fountainCrestOverlap = 0.;
 };
@@ -66,6 +67,7 @@ private:
 
     bool appendQuality(std::span<const TimedBrushSample>,std::span<const TimedBrushSample>);
     void retainQuality(foundation::InkKnot);
+    void retainDirectionalKnot(foundation::InkKnot);
     [[nodiscard]] foundation::InkKnot qualityKnot(const reference::StrokePoint&, double pressure) const;
     [[nodiscard]] foundation::InkKnot roundedDirectionalKnot(const reference::StrokePoint&) const;
     void acceptQualityPoint(const reference::StrokePoint&);
@@ -74,6 +76,7 @@ private:
     std::vector<TimedBrushSample> qualityStartup_;
     std::vector<reference::StrokePoint> qualityPending_;
     std::deque<reference::StrokePoint> directionalHistory_;
+    std::vector<foundation::InkKnot> directionalFit_;
     bool qualityInitialized_=false;
     double qualityPressure_=.5,qualityRunning_=0;
     reference::StrokePoint qualityLast_{};

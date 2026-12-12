@@ -132,7 +132,11 @@ int main(){
 
     call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",6}});
     require(call({{"command","readInkBrush"}}).at("value").at("size")==10,"existing fountain pen revision changed");
-    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",8}});
+    const auto presets=call({{"command","presets"}}).at("value");
+    require(std::any_of(presets.begin(),presets.end(),[](const auto& preset){
+        return preset.at("profileId")=="fountain-pen-v1"&&preset.at("revision")==9;
+    }),"dense fountain preset missing from the consumer catalog");
+    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",9}});
     auto fountain=call({{"command","readInkBrush"}}).at("value");
     require(fountain.at("family")==1&&fountain.at("size")==8&&fountain.at("color")==sdk::Json::array({0,0,0,1}),
             "fountain pen defaults");
@@ -151,7 +155,7 @@ int main(){
         const auto& stroke=std::get<semantic::CompactStrokeContent>(
             std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke;
         require(stroke.config.size==12&&stroke.config.color==std::array<double,4>{0,0,0,1}&&
-                stroke.config.signalVersion==5&&stroke.knots.size()>4,
+                stroke.config.signalVersion==5&&stroke.knots.size()>=2,
                 "fountain pen changed preset during width edit");
         return stroke.knots[stroke.knots.size()/2].pressure;
     };
@@ -159,7 +163,6 @@ int main(){
     require(down>49000&&up<16000,"fountain pen downstroke must be thicker than its upstroke");
 
     unsigned latestPencilRevision=0;
-    const auto presets=call({{"command","presets"}}).at("value");
     for(const auto& preset:presets){
         if(preset.at("profileId")=="pencil-compact-v1")
             latestPencilRevision=std::max(latestPencilRevision,preset.at("revision").get<unsigned>());

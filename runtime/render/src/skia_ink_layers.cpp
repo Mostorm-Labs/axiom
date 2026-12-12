@@ -357,7 +357,10 @@ SkiaInkLayers::BodyPreparation SkiaInkLayers::prepareNavigationBody(const Refere
  const auto info=SkImageInfo::MakeN32Premul(crop.width(),crop.height());
  const auto key=navigationKey(*body,info,canvas.recordingContext(),normalized,SkIRect::MakeWH(crop.width(),crop.height()));
  auto found=fullBodies_.find(key);
- const auto coverageBytes=std::size_t(std::min(256,crop.width()))*std::min(256,crop.height())*4;
+ const auto sampleScale=compactCoverageScale(compact->content.get().stroke.config,options.gpuCoverageCandidate&&canvas.recordingContext());
+ const auto outputExtent=kCompactCoverageTileExtent/sampleScale;
+ const auto coverageBytes=std::size_t(std::min(outputExtent,crop.width()))*
+     std::min(outputExtent,crop.height())*sampleScale*sampleScale*4;
  using Availability=resources::ResourceBudgetManager::ReserveAvailability;
  if(found==fullBodies_.end()){
   const auto count=std::min(std::size_t(1024),options.maxEntries);

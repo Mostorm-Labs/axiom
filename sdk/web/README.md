@@ -791,18 +791,19 @@ taper, and flat ends. The Demo offers widths 12, 18, 24, 32, and 40.
 The parameter panel displays the angle in degrees. The SDK's `markerAngle`
 uses radians, so 45° is `Math.PI / 4`.
 
-The Demo uses `selectBrush('fountain-pen-v1', 8)` for the fountain pen, with
+The Demo uses `selectBrush('fountain-pen-v1', 9)` for the fountain pen, with
 default color `#000000` and width 8. The Demo offers widths 2, 4, 8, 12, and 16.
 At its default settings, downstrokes are heavier than upstrokes and horizontal
 strokes use the nominal width. At the top of a reversal, the heavier
 downstroke covers the end of the thin upstroke and reaches full width below
 the turn. At tight upper reversals, the join follows the widening edge of the
 downstroke. The compact stroke stores the fitted centerline and effective
-pressure. Revision 8 uses compact signal version 5, which is required to read
-its Operations and Snapshots. Earlier strokes replay with their original
-geometry rules. The simulated pressure algorithm selector is omitted for this
-preset because the width follows stroke direction. Device pressure can add
-variation to the directional effect.
+pressure. Revision 9 simplifies dense fitted samples before deriving the
+outline, reducing visible burrs at tight turns. Revisions 8 and 9 use compact
+signal version 5 in Operations and Snapshots. Earlier strokes replay with
+their original geometry rules. The simulated pressure algorithm selector is
+omitted for this preset because the width follows stroke direction. Device
+pressure can add variation to the directional effect.
 
 ### Pressure crayon
 

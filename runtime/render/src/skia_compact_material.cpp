@@ -302,12 +302,14 @@ void drawCompactCoverageRangeToSkCanvas(SkCanvas& canvas,const foundation::InkBr
     }
 }
 
-void compositeCompactCoverageToSkCanvas(SkCanvas& canvas,const SkImage& image,
-                                       const foundation::InkBrushConfig& config,
-                                       std::uint64_t seed,int deviceX,int deviceY){
+namespace {
+void compositeCompactCoverage(SkCanvas& canvas,const SkImage& image,
+                              const foundation::InkBrushConfig& config,
+                              std::uint64_t seed,int deviceX,int deviceY,int coverageScale){
     SkMatrix local;
     if(!canvas.getTotalMatrix().invert(&local))return;
     local.preTranslate(float(deviceX),float(deviceY));
+    if(coverageScale>1)local.preScale(1.F/coverageScale,1.F/coverageScale);
     const bool dryWet=config.algorithmVersion==6;
     const bool crayon=config.algorithmVersion==5;
     const bool watercolorWash=config.materialVersion==10;
@@ -327,6 +329,12 @@ void compositeCompactCoverageToSkCanvas(SkCanvas& canvas,const SkImage& image,
     builder.uniform("deposition")=float(config.deposition);builder.uniform("wetEdge")=float(config.wetEdge);
     builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
     SkPaint paint;paint.setShader(builder.makeShader());canvas.drawPaint(paint);
+}
+}
+void compositeCompactCoverageToSkCanvas(SkCanvas& canvas,const SkImage& image,
+                                       const foundation::InkBrushConfig& config,
+                                       std::uint64_t seed,int deviceX,int deviceY){
+    compositeCompactCoverage(canvas,image,config,seed,deviceX,deviceY,1);
 }
 
 void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConfig& config,
@@ -397,8 +405,10 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
     support=matrix.mapRect(support);
     support.outset(2,2); // Conservative device-pixel margin for image filtering.
     const bool canCull=!matrix.hasPerspective()&&support.isFinite();
-    for(int y=clip.top();y<clip.bottom();y+=256)for(int x=clip.left();x<clip.right();x+=256){
-        const auto w=std::min(256,clip.right()-x),h=std::min(256,clip.bottom()-y);
+    const auto coverageScale=compactCoverageScale(config,compatibleCoverage&&canvas.recordingContext());
+    const auto extent=kCompactCoverageTileExtent/coverageScale;
+    for(int y=clip.top();y<clip.bottom();y+=extent)for(int x=clip.left();x<clip.right();x+=extent){
+        const auto w=std::min(extent,clip.right()-x),h=std::min(extent,clip.bottom()-y);
         if(canCull&&!SkRect::Intersects(support,SkRect::MakeXYWH(float(x),float(y),float(w),float(h))))continue;
         if(!SkIRect::Intersects(SkIRect::MakeXYWH(x,y,w,h),deviceClip))continue;
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
@@ -407,11 +417,11 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
             :foundation::internal::frame_timing::Stage::cpu_coverage};
 #endif
         AXIOM_FRAME_TIMING_ADD(coverage_tiles,1);
-        AXIOM_FRAME_TIMING_ADD(coverage_pixels,std::uint64_t(w)*h);
+        AXIOM_FRAME_TIMING_ADD(coverage_pixels,std::uint64_t(w)*h*coverageScale*coverageScale);
         CompactCoverageTargets localTargets;
         auto* allocationOwner=targets?targets:(execution&&execution->targets()?execution->targets():&localTargets);
-        auto tile=decision?allocationOwner->acquire(canvas,w,h,*decision,work).surface
-                          :allocationOwner->acquire(canvas,w,h,compatibleCoverage,work);
+        auto tile=decision?allocationOwner->acquire(canvas,w*coverageScale,h*coverageScale,*decision,work).surface
+                          :allocationOwner->acquire(canvas,w*coverageScale,h*coverageScale,compatibleCoverage,work);
         G5_TARGET(tile,compatibleCoverage);
         if(!tile){
             if(decision){if(work)work->resourcePending=!execution->rejected();return;}
@@ -427,6 +437,7 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
 
         if(execution)execution->coverage(*tile,true);
         auto* target=tile->getCanvas();target->resetMatrix();target->clear(SK_ColorBLACK);
+        target->scale(float(coverageScale),float(coverageScale));
         target->translate(float(-x),float(-y));target->concat(matrix);
         if(prepared&&config.algorithmVersion==4){prepared->drawContour(*target);
             if(execution)execution->preparedUse(true);}
@@ -452,7 +463,9 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
             canvas.clipIRect(shaded);
         }
         if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
-        canvas.setMatrix(matrix);compositeCompactCoverageToSkCanvas(canvas,*allocationOwner->sample(*tile),config,seed,x,y);canvas.restore();
+        canvas.setMatrix(matrix);
+        compositeCompactCoverage(canvas,*allocationOwner->sample(*tile),config,seed,x,y,coverageScale);
+        canvas.restore();
     }
 }
 
@@ -510,7 +523,9 @@ CompactCoverageTargets::Allocation CompactCoverageTargets::acquire(SkCanvas& can
 CompactStrokeRasterJob::CompactStrokeRasterJob(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,const CompactDeviceGrid* grid,bool compatible,std::shared_ptr<resources::ResourceBudgetManager> budget,
     std::size_t maxRecordedBytes,std::function<void(std::size_t)> reclaim,bool canonicalReplay,std::shared_ptr<const PreparedNavigationGeometry> prepared,bool directConsumer,bool whiteOnly)
-    :prepared_(prepared&&config.algorithmVersion==4&&prepared->isContour()&&prepared->ready()?std::move(prepared):nullptr),directConsumer_(directConsumer),whiteOnly_(whiteOnly),matrix_(canvas.getTotalMatrix()),deviceClip_(canvas.getDeviceClipBounds()),canonicalReplay_(canonicalReplay),reclaim_(std::move(reclaim)){
+    :prepared_(prepared&&config.algorithmVersion==4&&prepared->isContour()&&prepared->ready()?std::move(prepared):nullptr),directConsumer_(directConsumer),whiteOnly_(whiteOnly),
+     coverageScale_(compactCoverageScale(config,compatible&&canvas.recordingContext())),
+     matrix_(canvas.getTotalMatrix()),deviceClip_(canvas.getDeviceClipBounds()),canonicalReplay_(canonicalReplay),reclaim_(std::move(reclaim)){
     clip_=grid?SkIRect::MakeLTRB(grid->left,grid->top,grid->right,grid->bottom):deviceClip_;
     x_=clip_.left();y_=clip_.top();done_=knots.empty()||clip_.isEmpty();
     support_=prepared_?prepared_->support():SkRect::MakeEmpty();
@@ -664,15 +679,17 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
 
     resourcePending_=false;
     if(done_)return true;
+    const auto extent=kCompactCoverageTileExtent/coverageScale_;
     if(!tile_){
         // Empty tiles do no shader work; preserve the Direct grid anchor.
         while(y_<clip_.bottom()){
-            const auto rect=SkIRect::MakeXYWH(x_,y_,std::min(256,clip_.right()-x_),std::min(256,clip_.bottom()-y_));
+            const auto rect=SkIRect::MakeXYWH(x_,y_,std::min(extent,clip_.right()-x_),std::min(extent,clip_.bottom()-y_));
             if(SkIRect::Intersects(rect,deviceClip_)&&(!canCull_||SkRect::Intersects(support_,SkRect::Make(rect))))break;
-            x_+=256;if(x_>=clip_.right()){x_=clip_.left();y_+=256;}
+            x_+=extent;if(x_>=clip_.right()){x_=clip_.left();y_+=extent;}
         }
         if(y_>=clip_.bottom()){done_=true;return true;}
-        const auto w=std::min(256,clip_.right()-x_),h=std::min(256,clip_.bottom()-y_);
+        const auto w=std::min(extent,clip_.right()-x_),h=std::min(extent,clip_.bottom()-y_);
+        const auto rasterWidth=w*coverageScale_,rasterHeight=h*coverageScale_;
         tileInterior_=interior_;tileInterior_.op(SkIRect::MakeXYWH(x_,y_,w,h),SkRegion::kIntersect_Op);
         hybrid_=compatible&&canvas.recordingContext()&&config.algorithmVersion==3&&!tileInterior_.isEmpty();
         tileInterior_.translate(-x_,-y_);
@@ -683,8 +700,8 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         if(execution&&config.algorithmVersion==4){
             const auto decision=execution->select(canvas,config.algorithmVersion,false);
             compatible=decision.route==ExecutionRoute::kGpu;
-            tile_=targets.acquire(canvas,w,h,decision,work,!compatible&&config.materialVersion<3).surface;
-        }else tile_=targets.acquire(canvas,w,h,hybrid_||(compatible&&((config.algorithmVersion==4&&canvas.recordingContext())||config.algorithmVersion==5||config.algorithmVersion==6)),work,config.algorithmVersion==4&&config.materialVersion<3);
+            tile_=targets.acquire(canvas,rasterWidth,rasterHeight,decision,work,!compatible&&config.materialVersion<3).surface;
+        }else tile_=targets.acquire(canvas,rasterWidth,rasterHeight,hybrid_||(compatible&&((config.algorithmVersion==4&&canvas.recordingContext())||config.algorithmVersion==5||config.algorithmVersion==6)),work,config.algorithmVersion==4&&config.materialVersion<3);
         if(!tile_){resourcePending_=true;return false;}
         if(execution)execution->coverage(*tile_,false);
         hybrid_=hybrid_&&tile_->getCanvas()->recordingContext();
@@ -696,7 +713,7 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         if(work){if(tile_->getCanvas()->recordingContext())++work->gpuTiles;else ++work->cpuTiles;
             if(tile_->imageInfo().colorType()==kAlpha_8_SkColorType)++work->scalarCoverageTiles;}
         if(tile_->imageInfo().colorType()==kAlpha_8_SkColorType)AXIOM_FRAME_TIMING_ADD(scalar_coverage_tiles,1);
-        AXIOM_FRAME_TIMING_ADD(coverage_tiles,1);AXIOM_FRAME_TIMING_ADD(coverage_pixels,std::uint64_t(w)*h);
+        AXIOM_FRAME_TIMING_ADD(coverage_tiles,1);AXIOM_FRAME_TIMING_ADD(coverage_pixels,std::uint64_t(rasterWidth)*rasterHeight);
         const auto blend=tile_->imageInfo().colorType()==kAlpha_8_SkColorType||
             (config.algorithmVersion==4&&tile_->getCanvas()->recordingContext())?SkBlendMode::kSrcOver:SkBlendMode::kLighten;
         // A target-format fallback must not replay pictures recorded with a
@@ -705,6 +722,7 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         contourBlend_=blend;
         G5_TARGET(tile_,compatible);
         auto* target=tile_->getCanvas();target->resetMatrix();target->clear(tile_->imageInfo().colorType()==kAlpha_8_SkColorType?SK_ColorTRANSPARENT:SK_ColorBLACK);
+        target->scale(float(coverageScale_),float(coverageScale_));
         target->translate(float(-x_),float(-y_));target->concat(matrix_);
         if(hybrid_){
             correction_=targets.acquire(canvas,w,h,false,work);
@@ -822,7 +840,8 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         AXIOM_FRAME_TIMING_SCOPE(materialTiming,material_submit);
         auto image=tile_->makeImageSnapshot();if(!image){resourcePending_=true;return false;}
         canvas.save();canvas.resetMatrix();
-        auto shaded=SkIRect::MakeXYWH(x_,y_,tile_->width(),tile_->height());
+        const auto output=SkIRect::MakeXYWH(x_,y_,tile_->width()/coverageScale_,tile_->height()/coverageScale_);
+        auto shaded=output;
         if(canCull_){SkIRect rounded;support_.roundOut(&rounded);if(!shaded.intersect(rounded))shaded=SkIRect::MakeEmpty();}
         canvas.clipIRect(shaded);canvas.setMatrix(matrix_);
         if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
@@ -830,10 +849,12 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
             // Same qualified ordered white coverage, before per-object mask and
             // material. This is an immutable producer, not another evaluator.
             canvas.resetMatrix();SkPaint copy;copy.setBlendMode(SkBlendMode::kSrc);
-            canvas.drawImage(image,float(x_),float(y_),SkSamplingOptions{},&copy);
-        }else compositeCompactCoverageToSkCanvas(canvas,*image,config,seed,x_,y_);canvas.restore();
+            if(coverageScale_==1)canvas.drawImage(image,float(x_),float(y_),SkSamplingOptions{},&copy);
+            else canvas.drawImageRect(image,SkRect::Make(output),SkSamplingOptions(SkFilterMode::kLinear),&copy);
+        }else compositeCompactCoverage(canvas,*image,config,seed,x_,y_,coverageScale_);
+        canvas.restore();
     }
-    tile_.reset();x_+=256;if(x_>=clip_.right()){x_=clip_.left();y_+=256;}
+    tile_.reset();x_+=extent;if(x_>=clip_.right()){x_=clip_.left();y_+=extent;}
     done_=y_>=clip_.bottom();return done_;
 }
 

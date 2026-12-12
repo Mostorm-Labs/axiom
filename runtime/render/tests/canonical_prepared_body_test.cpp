@@ -2,6 +2,7 @@
 #include "../src/skia_render_cache_internal.hpp"
 #include "../src/skia_geometry_internal.hpp"
 #include "../src/compact_contour_skia_path.hpp"
+#include "../src/compact_raster_internal.hpp"
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkPaint.h"
 #include "canvas/render/skia_renderer.hpp"
@@ -423,9 +424,89 @@ bool mechanism(){
     throw std::runtime_error("native GPU evidence requires Metal on this worker");
 #endif
 }
+#if defined(__APPLE__)
+void fountainEdgeCoverage(){
+    auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
+    {
+        const auto device=MTLCreateSystemDefaultDevice();
+        require(device!=nil,"Metal device");
+        const auto queue=message(device,"newCommandQueue");
+        GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};
+        auto context=GrDirectContexts::MakeMetal(backend);
+        require(bool(context),"fountain Metal context");
+        constexpr int width=550,height=650;
+        const auto info=SkImageInfo::Make(width,height,kRGBA_8888_SkColorType,kPremul_SkAlphaType);
+        auto target=SkSurfaces::RenderTarget(context.get(),skgpu::Budgeted::kNo,info);
+        auto oracle=SkSurfaces::Raster(info);
+        require(target&&oracle,"fountain coverage surfaces");
+        for (auto* canvas:{target->getCanvas(),oracle->getCanvas()}) {
+            canvas->clear(SK_ColorBLACK);
+            canvas->scale(6,6); // iPad DPR 2 at 300%.
+            canvas->translate(.125,.08);
+        }
+        foundation::InkBrushConfig brush;
+        brush.version=2;
+        brush.algorithmVersion=4;
+        brush.signalVersion=5;
+        brush.size=8;
+        brush.thinning=.86;
+        brush.smoothing=.28;
+        brush.color={1,1,1,1};
+        brush.startCap=brush.endCap=false;
+        const foundation::InkKnot knots[]{{15,95,10000},{25,80,10000},{35,65,10000},
+            {45,50,10000},{55,35,10000},{65,20,10000},{75,5,10000}};
+
+        // One continuous rectangle is the mathematical outline of this
+        // straight, constant-width stroke. Its AA has no patch boundaries.
+        constexpr double radius=8*(.5+.86*(10000./65535-.5));
+        const auto dx=radius*3/std::sqrt(13.),dy=radius*2/std::sqrt(13.);
+        SkPathBuilder ribbon;
+        ribbon.moveTo(float(15+dx),float(95+dy));
+        ribbon.lineTo(float(75+dx),float(5+dy));
+        ribbon.lineTo(float(75-dx),float(5-dy));
+        ribbon.lineTo(float(15-dx),float(95-dy));
+        ribbon.close();
+        SkPaint paint;
+        paint.setColor(SK_ColorWHITE);
+        paint.setAntiAlias(true);
+        oracle->getCanvas()->drawPath(ribbon.detach(),paint);
+        std::vector<std::uint8_t> pixels(width*height*4),expected(pixels.size());
+        require(oracle->readPixels(info,expected.data(),width*4,0,0),"fountain oracle pixels");
+
+        CompactCoverageTargets scratch;
+        for (const auto mode:{"direct","cooperative","retained coverage"}) {
+            const auto direct=std::string_view(mode)=="direct";
+            const auto whiteOnly=std::string_view(mode)=="retained coverage";
+            CompactRasterWork work;
+            auto& canvas=*target->getCanvas();
+            canvas.clear(SK_ColorBLACK);
+            if(direct){
+                drawCompactStrokeToSkCanvas(canvas,brush,knots,42,&work,nullptr,nullptr,true,&scratch);
+            }else{
+                CompactStrokeRasterJob job(canvas,brush,knots,nullptr,true,
+                    nullptr,0,{},false,nullptr,false,whiteOnly);
+                unsigned steps=0;
+                while(!job.step(canvas,brush,knots,42,scratch,true,&work))
+                    require(!job.resourcePending()&&++steps<128,"fountain tile work stalled");
+            }
+            require(target->readPixels(info,pixels.data(),width*4,0,0),"fountain Metal pixels");
+            unsigned maxDifference=0;
+            for (int y=120;y<530;++y) for (int x=90;x<465;++x) {
+                const auto index=4*(y*width+x);
+                maxDifference=std::max(maxDifference,unsigned(std::abs(int(pixels[index])-int(expected[index]))));
+            }
+            std::printf("fountain 300%% Metal %s maximum contour coverage error=%u\n",mode,maxDifference);
+            require(work.gpuTiles>0,"fountain coverage fell off the GPU");
+            require(maxDifference<=72,"visible edge steps in the 300% fountain stroke");
+        }
+    }
+    message(pool,"drain");
+}
+#endif
 }
 int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--bounded"){boundedService();boundedGeometryVariants();return 0;}
 #if defined(__APPLE__)
+if(argc>1&&std::string_view(argv[1])=="--fountain-edges"){fountainEdgeCoverage();return 0;}
 if(argc>1&&std::string_view(argv[1])=="--pixels"){realOneStepAndPixels();return 0;}
 if(argc>1&&std::string_view(argv[1])=="--working-set"){realWorkingSets();return 0;}
 #endif

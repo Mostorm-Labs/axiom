@@ -6,7 +6,7 @@
 export const DEMO_BRUSHES = Object.freeze([
   Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 6}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
-  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 8}),
+  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 9}),
   Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 3}),
   Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 8}),

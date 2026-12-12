@@ -14,6 +14,13 @@
 #include "source_retention.hpp"
 
 namespace canvas::render::internal {
+inline constexpr int kCompactCoverageTileExtent = 256;
+
+// Denser fountain coverage maps fewer output pixels to a tile of the same size.
+inline int compactCoverageScale(const foundation::InkBrushConfig& config, bool gpu) {
+    return gpu && foundation::usesContinuousFountainJoin(config) ? 2 : 1;
+}
+
 // Render-owner temporary resources only. Eight slots cover GPU/CPU full/edge
 // tile extents (up to 2 MiB before backend COW/driver residency);
 // Canonical callers use copy-on-write snapshots. A preview may sample its own
@@ -68,6 +75,7 @@ class CompactStrokeRasterJob final {
     std::shared_ptr<const PreparedNavigationGeometry> prepared_;
     std::size_t preparedPrimitive_=0;
     bool directConsumer_=false,whiteOnly_=false;
+    int coverageScale_=1;
     SkMatrix matrix_{};
     SkIRect clip_{},deviceClip_{};
     SkRect support_{};

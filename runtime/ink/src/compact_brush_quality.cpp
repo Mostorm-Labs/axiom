@@ -6,6 +6,7 @@ namespace {
 double pressureStep(double p,double distance,double size){const auto sp=std::min(1.,distance/size);return std::min(1.,p+((1-sp)-p)*(sp*.275));}
 double arc(std::span<const foundation::InkKnot> knots){return compactLength(knots);}
 double turnReach(double size){return std::clamp(size * 1.4, 3., 36.);}
+constexpr std::size_t kDirectionalFitWindow = 64;
 }
 void CompactBrushSession::retainQuality(foundation::InkKnot k){
     if(!pending_.empty()&&pending_.back()==k)return;
@@ -29,6 +30,22 @@ void CompactBrushSession::retainQuality(foundation::InkKnot k){
     if(config_.algorithmVersion==4)qualityContour_->append(chunk->knots,prefixLength_+remaining,chunk->contour);
     metrics_.generatedKnots+=chunk->knots.size();chunks_=std::move(chunk);
     pending_.erase(pending_.begin(),pending_.begin()+cut);pendingLength_=arc(pending_);
+}
+void CompactBrushSession::retainDirectionalKnot(foundation::InkKnot knot) {
+    if (!config_.simplifyDirectionalKnots) {
+        retainQuality(knot);
+        return;
+    }
+    // Simplify fitted positions and effective pressure before generating
+    // outline normals. Freeze bounded, overlapping windows so an extended
+    // stroke never refits its stable prefix or changes its taper distances.
+    directionalFit_.push_back(knot);
+    if (directionalFit_.size() < kDirectionalFitWindow) return;
+    for (const auto& fitted : simplifyInkKnots(directionalFit_, config_.geometryEpsilon,
+                                              &metrics_.simplificationVisits))
+        retainQuality(fitted);
+    directionalFit_.clear();
+    directionalFit_.push_back(knot);
 }
 foundation::InkKnot CompactBrushSession::qualityKnot(const reference::StrokePoint& q, double pressure) const {
     if (config_.directionalPressure) {
@@ -119,7 +136,13 @@ void CompactBrushSession::publishQuality(bool terminal){
     auto tail=std::make_shared<BrushPreviewDelta::Chunk>();tail->previous=chunks_;tail->startDistance=prefixLength_;tail->knots=pending_;
     // The pending points are end-noise candidates. The final observation is
     // always represented; no duplicate zero-distance up creates a pressure step.
-    if(config_.roundDirectionalTurns){
+    if (config_.simplifyDirectionalKnots) {
+        auto fit = directionalFit_;
+        fit.reserve(fit.size() + qualityPending_.size());
+        for (const auto& q : qualityPending_) fit.push_back(roundedDirectionalKnot(q));
+        for (const auto& knot : simplifyInkKnots(fit, config_.geometryEpsilon, &metrics_.simplificationVisits))
+            if (tail->knots.empty() || tail->knots.back() != knot) tail->knots.push_back(knot);
+    }else if(config_.roundDirectionalTurns){
         for(const auto& q:qualityPending_){
             const auto k=roundedDirectionalKnot(q);
             if(tail->knots.empty()||tail->knots.back()!=k)tail->knots.push_back(k);
@@ -163,7 +186,7 @@ bool CompactBrushSession::appendQuality(std::span<const TimedBrushSample> confir
             }
             const auto reach=turnReach(config_.size);
             while(qualityPending_.size()>1&&qualityRunning_-qualityPending_.front().running_length>=reach){
-                retainQuality(roundedDirectionalKnot(qualityPending_.front()));
+                retainDirectionalKnot(roundedDirectionalKnot(qualityPending_.front()));
                 directionalHistory_.push_back(qualityPending_.front());
                 qualityPending_.erase(qualityPending_.begin());
                 const auto historyReach=reach*(config_.delayDownstrokeWeight?1.35:1.);
