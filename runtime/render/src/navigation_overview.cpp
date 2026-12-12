@@ -208,8 +208,8 @@ struct NavigationOverview::Job {
 
     bool insertInk(const FramePlan& prior, const FramePlan& plan) {
         const auto& entries = plan.referenceDrawList.entries;
-        std::size_t first;
-        SkIRect dirty;
+        std::size_t first = entries.size();
+        SkIRect dirty = SkIRect::MakeEmpty();
         if (!canResume || entries.size() != prior.referenceDrawList.entries.size() + 1 ||
             entries.size() > kNavigationOverviewEntryLimit || entries.size() > replay->entries.capacity() ||
             !inkChanges(prior, plan, first, dirty)) return false;
@@ -240,8 +240,8 @@ struct NavigationOverview::Job {
     bool reuseInk(const FramePlan& plan, const Previous& old) {
         const auto& original = old.plan.referenceDrawList.entries;
         const auto& entries = plan.referenceDrawList.entries;
-        std::size_t first;
-        SkIRect dirty;
+        std::size_t first = entries.size();
+        SkIRect dirty = SkIRect::MakeEmpty();
         if (old.image.dimensions() != plane.surface->imageInfo().dimensions() ||
             bool(old.layers) != bool(erasableInk) || !inkChanges(old.plan, plan, first, dirty)) return false;
         if (replay && old.layers.replay) {
