@@ -615,10 +615,10 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             }
             SkRect destination = rect(record.visualBounds);
             if (source.isEmpty() || destination.isEmpty()) return;
-            const auto mode = command.content.get().content_mode;
-            if (mode == semantic::ImageContentMode::kFit || mode == semantic::ImageContentMode::kFill) {
+            const auto imageMode = command.content.get().content_mode;
+            if (imageMode == semantic::ImageContentMode::kFit || imageMode == semantic::ImageContentMode::kFill) {
                 const float sx = destination.width() / source.width(), sy = destination.height() / source.height();
-                const float scale = mode == semantic::ImageContentMode::kFit ? std::min(sx, sy) : std::max(sx, sy);
+                const float scale = imageMode == semantic::ImageContentMode::kFit ? std::min(sx, sy) : std::max(sx, sy);
                 const float w = source.width() * scale, h = source.height() * scale;
                 destination = SkRect::MakeXYWH(destination.centerX() - w/2, destination.centerY() - h/2, w, h);
             }

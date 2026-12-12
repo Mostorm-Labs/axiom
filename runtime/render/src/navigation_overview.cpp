@@ -536,15 +536,15 @@ struct NavigationOverview::Job {
             dst.alphaType() != kPremul_SkAlphaType) return false;
         for (int y = top; y < bottom; ++y) {
             auto* pixels = dst.writable_addr32(left - objectRect.left, y - objectRect.top);
-            const auto* mask = alpha.addr8(left - patch.rect.left, y - patch.rect.top);
+            const auto* maskRow = alpha.addr8(left - patch.rect.left, y - patch.rect.top);
             for (int x = 0; x < right - left; ++x) {
-                if (!mask[x]) continue;
-                if (mask[x] == 255) {
+                if (!maskRow[x]) continue;
+                if (maskRow[x] == 255) {
                     pixels[x] = 0;
                     continue;
                 }
                 // Two independent 16-bit lanes, rounded division by 255.
-                const auto scale = 255U - mask[x];
+                const auto scale = 255U - maskRow[x];
                 const auto attenuate = [scale](std::uint32_t channels) {
                     constexpr auto lanes = 0x00ff00ffU;
                     const auto n = (channels & lanes) * scale + 0x00800080U;
@@ -615,8 +615,8 @@ struct NavigationOverview::Job {
                               float(ty+t.ty*sy+ink->rect.top-clip->top),SkSamplingOptions(SkFilterMode::kLinear));
             mask=segment=cut=0;
             if (reused) {
-                for (const auto& cut : replay->entries[entry].cuts)
-                    if (cut) applyMask(*cut);
+                for (const auto& savedCut : replay->entries[entry].cuts)
+                    if (savedCut) applyMask(*savedCut);
                 mask = e.record.eraseMasks.size();
             } else if (replay) {
                 replay->entries[entry].body = ink;
