@@ -76,15 +76,33 @@ try {
     await send('Input.dispatchMouseEvent',{type:'mousePressed',x:r.x+x,y:r.y+y,button:'left',buttons:1,clickCount:1});await delay(30);
     if(dx||dy)await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:r.x+x+dx,y:r.y+y+dy,button:'left',buttons:1});await delay(30);
     if(release)await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:r.x+x+dx,y:r.y+y+dy,button:'left',buttons:0,clickCount:1});
-    await delay(100);
+    if (!release) await delay(100);
+  };
+  const waitForRectangle = async (count, selected) => {
+    // A mouse release can leave the shape queued on the CPU worker.
+    // Wait for the public state before switching tools or stamping appearance.
+    for (let attempt = 0; attempt < 300; ++attempt) {
+      const ready = await evaluate(`(() => {
+        const s = probe.sdk.readState();
+        return s.objects === ${count} && !s.activeContacts && !s.pending?.intents?.length &&
+          (!${selected} || s.selected.length === 1);
+      })()`);
+      if (ready) return;
+      await delay(20);
+    }
+    throw Error(`Rectangle ${count} did not finish ${selected ? 'selection' : 'creation'}`);
+  };
+  const createAndSelect = async count => {
+    await evaluate("probe.sdk.selectShape('rectangle')"); await draw(40,40);
+    await waitForRectangle(count, false);
+    await evaluate("probe.sdk.selectTool('select')"); await draw(80,80,0,0);
+    await waitForRectangle(count, true);
   };
   Object.assign(observation.checks,await evaluate('probe.initial()'));
-  await evaluate("probe.sdk.selectShape('rectangle')");await draw(40,40);
-  await evaluate("probe.sdk.selectTool('select')");await draw(80,80,0,0);
+  await createAndSelect(1);
   await evaluate("probe.sdk.setAppearance({fill:[1,0,0,1],strokeEnabled:false,fillEnabled:true})");
   await evaluate("probe.sdk.transformSelection([1,0,0,1,-100,20])");
-  await evaluate("probe.sdk.selectShape('rectangle')");await draw(40,40);
-  await evaluate("probe.sdk.selectTool('select')");await draw(80,80,0,0);
+  await createAndSelect(2);
   await evaluate("probe.sdk.setAppearance({fill:[0,0,1,1],strokeEnabled:false,fillEnabled:true})");
   await evaluate("probe.sdk.transformSelection([1,0,0,1,400,20])");
   Object.assign(observation.checks,await evaluate('probe.content()'));
