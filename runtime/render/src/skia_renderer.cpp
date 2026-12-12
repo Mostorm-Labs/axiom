@@ -484,7 +484,7 @@ std::shared_ptr<internal::CpuCandidateExecutor> SkiaRenderer::startCpuCandidateE
 BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvider& provider, const FrameState& projection,
         const foundation::WorldRect& documentBounds, const foundation::DocumentBackground& background,
         const std::function<std::optional<FramePlan>(const FrameState&)>& build,
-        const TransientDisplayIdentity& erase) {
+        const TransientDisplayIdentity& erase, std::optional<std::chrono::steady_clock::time_point> strokeDeadline) {
     const auto backend = provider.describe().backend;
     const bool compact = backend == RenderTargetBackend::kMetal || backend == RenderTargetBackend::kWebGL2;
     auto& retained = erase.owner ? pendingOverview_ : navigationFallback_;
@@ -562,6 +562,14 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
             !retained->presentation.owner && retained->sameTarget(&provider, f) &&
             retained->resource == resourceEpoch_ && retained->valid.full(retained->worldBounds()))
             previous.emplace(*retained->overviewPlan, *retained->image, retained->overviewInk);
+        if (strokeDeadline) {
+            // Charge input, preview and initial plan construction against the
+            // same allowance. Keep the admitted plan if this frame is full.
+            const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(
+                *strokeDeadline - std::chrono::steady_clock::now()).count();
+            if (remaining <= 0) return BackendSubmissionResult::retry("overview deferred for ink");
+            idleOptions.navigationMicroseconds = std::min<std::uint64_t>(idleOptions.navigationMicroseconds, remaining);
+        }
         const auto result = stage.advance(*preparation.plan, idleOptions, resourceBudget_, images_, &textResources_,
                                           renderCache_.get(), compact, previous ? &*previous : nullptr);
         if (result == internal::NavigationOverview::Status::kPending)
@@ -2890,6 +2898,88 @@ bool drawSingleRoundCap(SkCanvas& canvas, const PreviewGeometry::Contour& contou
     canvas.drawCircle(x, y, radius, paint);
     return true;
 }
+}
+
+bool SkiaRenderer::prepareMaterialPreview(SkiaSurfaceProvider& provider,
+                                          const foundation::InkBrushConfig& config) noexcept {
+    const bool textured = (config.family == foundation::InkFamily::kChalk && config.algorithmVersion == 6) ||
+        (config.family == foundation::InkFamily::kCrayon && config.algorithmVersion == 5);
+    if (!textured || config.materialVersion >= 32 || !renderCacheOptions_.enabled) return false;
+    const auto completion = provider.gpuCompletionService();
+    const auto context = completion ? completion->state() : nullptr;
+    if (!context || context->abandoned.load()) return false;
+
+    // Skia caches programs on the physical context. Brush size, color,
+    // pressure and seed are uniforms, not additional shader variants.
+    auto& warm = previewWarmup_;
+    if (warm.lifetime != context->lifetime) warm = PreviewWarmup{context->lifetime};
+    const auto key = std::uint32_t{1} << config.materialVersion;
+    if (warm.completed & key) return false;
+    using Step = PreviewWarmup::Step;
+    if (warm.selected != key) {
+        // Give selection / first presentation an opportunity to reach the
+        // browser before recording any optional work.
+        warm.selected = key;
+        warm.step = Step::Copy;
+        return true;
+    }
+
+    // One attempt per variant and context. Failure just leaves the regular
+    // preview path to compile on demand, without keeping the frame pump busy.
+    warm.completed |= key;
+    try {
+        const auto acquired = provider.acquire();
+        if (acquired.code != SkiaSurfaceAcquireCode::kAcquired) return false;
+        struct Release {
+            SkiaSurfaceProvider& provider;
+            ~Release() { provider.release(); }
+        } release{provider};
+        auto* surface = acquired.frame.surface;
+        if (!surface || acquired.frame.generation != provider.generation()) return false;
+        auto* direct = GrAsDirectContext(surface->recordingContext());
+        if (!direct || direct->abandoned()) return false;
+        const auto info = surface->imageInfo().makeWH(32, 32);
+        const auto bytes = 2 * info.computeMinByteSize();
+        if (bytes > renderCacheOptions_.maxEntryBytes) return false;
+        if (!resourceBudget_) resourceBudget_ = std::make_shared<resources::ResourceBudgetManager>(
+            resources::BudgetLimits{renderCacheOptions_.maxBytes, renderCacheOptions_.sharedMaxBytes});
+        if (!gpuRetirements_) gpuRetirements_ = std::make_shared<internal::GpuResourceRetirement>();
+        const auto token = resourceBudget_->reserve(resources::ResourceClass::kScratch, bytes, false);
+        if (!token) return false;
+        resources::ResourceLease lease(resourceBudget_, *token);
+        internal::SkiaGpuLifetime gpu(*gpuRetirements_, resourceBudget_, provider, direct,
+            resources::resourceClassMask(resources::ResourceClass::kScratch), 0);
+        if (!gpu.ready()) return false;
+        auto source = surface->makeSurface(info);
+        auto target = surface->makeSurface(info);
+        if (!source || !target || !lease.markGpuUse()) return false;
+        // Exercise the same copy, coverage and material shaders in separate
+        // idle frames. Neither the provider's pixels nor a contact's retained
+        // coverage are touched, and no presentation receipt is generated.
+        gpu.touch(true);
+        source->getCanvas()->clear(SK_ColorBLACK);
+        auto* canvas = target->getCanvas();
+        canvas->clear(SK_ColorTRANSPARENT);
+        if (warm.step == Step::Coverage) {
+            const std::array<foundation::InkKnot, 2> knots{{{5, 5, 32768}, {10, 11, 32768}}};
+            internal::drawCompactCoverageToSkCanvas(*canvas, config, knots, 0, ink::compactLength(knots), 1);
+        } else {
+            const auto image = source->makeTemporaryImage();
+            if (!image) return false;
+            if (warm.step == Step::Copy) canvas->drawImage(image, 0, 0);
+            else internal::compositeCompactCoverageToSkCanvas(*canvas, *image, config, 1);
+        }
+        if (!gpu.finish()) return false;
+        if (warm.step != Step::Composite) {
+            warm.completed &= ~key;
+            warm.step = warm.step == Step::Copy ? Step::Coverage : Step::Composite;
+        }
+        return true;
+    } catch (const std::bad_alloc&) {
+        return false;
+    } catch (const std::runtime_error&) {
+        return false;
+    }
 }
 
 BackendSubmissionResult SkiaRenderer::renderPreview(

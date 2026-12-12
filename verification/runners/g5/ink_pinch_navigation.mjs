@@ -1,5 +1,9 @@
 // Pen and two real DOM touch contacts on the installed Demo SDK. The screen
 // samples come from Chrome's compositor, separate from Runtime submissions.
+// G5_CHECK_PREVIEW_WARMUP=1 with G5_BRUSH=chalk-compact-v1 or crayon-wax-v1
+// checks a settled brush switch. Leave it off for cold or zero-delay runs.
+// For the restored board (5) run with G5_COLD_START_DELAY_MS=0 and
+// G5_MAX_INK_PINCH_GAP_MS=300 to catch a freeze after the first stroke.
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -20,9 +24,13 @@ const viewport = {width: 1194, height: 834};
 const {width, height} = viewport;
 const dpr = Number(process.env.G5_DPR ?? 2);
 const brush = process.env.G5_BRUSH ?? 'round-handdrawn';
+const checkWarmup = process.env.G5_CHECK_PREVIEW_WARMUP === '1';
+if (checkWarmup) assert(['chalk-compact-v1', 'crayon-wax-v1'].includes(brush), 'select a textured brush');
 // Decrease this on narrow drawings to keep content in view after pinch-in.
 const panPixels = Number(process.env.G5_PAN_PIXELS ?? 180);
 const delay = Number(process.env.G5_COLD_START_DELAY_MS ?? 1300);
+const maxGap = Number(process.env.G5_MAX_INK_PINCH_GAP_MS ?? Infinity);
+assert(maxGap > 0, 'G5_MAX_INK_PINCH_GAP_MS must be positive');
 assert(Number.isFinite(delay) && delay >= 0 && Number.isFinite(dpr) && dpr > 0);
 assert(panPixels > 0 && panPixels < width / 2 - 105);
 await mkdir(output, {recursive: true});
@@ -33,17 +41,22 @@ function stats(times, {start, end}) {
     maxGapMs: Math.round(Math.max(...boundaries.slice(1).map((t, i) => t - boundaries[i])))};
 }
 
-function sample({at, data}) {
+function sample({at, data}, initial) {
   const image = PNG.sync.read(Buffer.from(data, 'base64'));
-  let nonWhite = 0, red = 0;
+  let nonWhite = 0, red = 0, nearDown = 0;
   // Exclude the SDK's stationary focus border.
   for (let y = 2; y < image.height - 2; ++y) for (let x = 2; x < image.width - 2; ++x) {
     const i = (y * image.width + x) * 4;
     const r = image.data[i], g = image.data[i + 1], b = image.data[i + 2];
     if (Math.min(r, g, b) < 225) ++nonWhite;
     if (r > 120 && r > g + 45 && r > b + 45) ++red;
+    // A focus outline alone can change the screen. The preview tint can
+    // differ from the final paint, so detect a pixel change at the pen tip.
+    if (initial && Math.abs(x / image.width - .20) < .025 && Math.abs(y / image.height - .49) < .05 &&
+        Math.max(Math.abs(r - initial[i]), Math.abs(g - initial[i + 1]), Math.abs(b - initial[i + 2])) >= 24)
+      ++nearDown;
   }
-  return {at, nonWhite, red};
+  return {at, nonWhite, red, nearDown};
 }
 
 const browser = await chromium.launch({executablePath: process.env.AXIOM_CHROME,
@@ -63,7 +76,26 @@ try {
         viewport: frame.submittedViewport, count: Number(frame.presented), pending: frame.pending, retry: frame.retry});
     `)});
   });
+  if (checkWarmup) await page.addInitScript(() => {
+    // Observe only this page's preview context, independently of canonical
+    // shaders compiled while the imported document is being painted.
+    window.previewLinks = [];
+    const link = WebGL2RenderingContext.prototype.linkProgram;
+    WebGL2RenderingContext.prototype.linkProgram = function(program) {
+      if (this.canvas.id?.endsWith('-preview')) previewLinks.push(performance.timeOrigin + performance.now());
+      return link.call(this, program);
+    };
+  });
   const {target} = await openColdBoard(page, url, board, null, viewport);
+  // Start the optional check in ink mode so the normal selectTool below
+  // repeats the current tool. Neither that nor a preset change needs to
+  // present a second copy of the restored board.
+  let settledCount;
+  if (checkWarmup) {
+    await page.evaluate(() => matrixRuntime.selectTool('ink'));
+    const settled = await waitForCameraFrame(page, target, {settled: true});
+    settledCount = settled.count;
+  }
   const before = await page.evaluate(async profileId => {
     await matrixRuntime.selectTool('ink');
     const revisions = matrixRuntime.brushPresets().filter(p => p.profileId === profileId).map(p => p.revision);
@@ -87,6 +119,15 @@ try {
   });
   await cdp.send('Page.startScreencast', {format: 'png', maxWidth: 480, maxHeight: 340, everyNthFrame: 1});
   await sleep(delay);
+  if (checkWarmup) {
+    const idle = await page.evaluate(() => {
+      const {generation, objects} = matrixRuntime.readState();
+      const overlay = document.querySelector('#board canvas[id$="-preview"]');
+      return {generation, objects, hidden: getComputedStyle(overlay).visibility === 'hidden',
+        count: matrixTrace.frames.at(-1).count};
+    });
+    assert.deepEqual(idle, {generation: before.generation, objects: before.objects, hidden: true, count: settledCount});
+  }
 
   // Keep sending at the input cadence when the renderer is busy. Measure
   // through the scheduled release, without counting late frames as feedback.
@@ -127,11 +168,18 @@ try {
   await cdp.send('Page.stopScreencast');
   const finalCamera = await page.evaluate(() => matrixRuntime.readState().camera);
   await waitForCameraFrame(page, finalCamera, {settled: true, generationBeforeEdit: before.generation});
-  const {trace, after} = await page.evaluate(() => {
+  const {trace, after, previewLinks} = await page.evaluate(() => {
     const {generation, objects, activeContacts, lastCommit} = matrixRuntime.readState();
-    return {trace: matrixTrace, after: {generation, objects, activeContacts, shown: lastCommit.presentedGeneration}};
+    return {trace: matrixTrace, previewLinks: window.previewLinks,
+      after: {generation, objects, activeContacts, shown: lastCommit.presentedGeneration}};
   });
-  const pixels = images.map(sample);
+  images.sort((a, b) => a.at - b.at);
+  const initial = images.findLast(image => image.at < stages[0].start);
+  const paper = initial && PNG.sync.read(Buffer.from(initial.data, 'base64')).data;
+  const pixels = images.map(image => sample(image, image.at >= stages[0].start && image.at <= stages[0].end ? paper : null));
+  const firstInk = pixels.find(p => p.nearDown >= 4);
+  const firstInkMs = firstInk ? Math.round(firstInk.at - stages[0].start) : null;
+  console.log({brush, firstInkMs});
   const rows = stages.map(stage => {
     const during = x => x.at >= stage.start && x.at <= stage.end;
     const changed = trace.frames.filter((f, i) => {
@@ -150,17 +198,27 @@ try {
   });
   console.table(rows.map(r => ({name: r.name, ...r.screen, submits: r.submits?.updates ?? '-', empty: r.emptyFrames})));
   await writeFile(path.join(output, 'pinch.json'), JSON.stringify({before, after, finalCamera, viewport, dpr,
-    delay, panPixels, rows, pixels, trace, errors}, null, 2));
+    delay, panPixels, rows, pixels, trace, errors, previewLinks, firstInkMs}, null, 2));
   await page.screenshot({path: path.join(output, 'final.png')});
   assert.deepEqual([...errors, ...trace.errors], []);
   assert.equal(after.activeContacts, 0);
   assert.equal(after.objects, before.objects + 2);
   assert.equal(after.generation, after.shown);
+  if (checkWarmup) {
+    const firstDown = trace.events.find(e => e.type === 'pointerdown' && e.tool === 'pen').at;
+    assert.ok(previewLinks.some(at => at < firstDown), 'no preview program linked during idle frames');
+    assert.equal(previewLinks.filter(at => at >= firstDown && at <= stages[0].end).length, 0,
+      'the first stroke linked preview programs');
+    assert.ok(firstInk, 'no visible ink at the initial pen position');
+  }
   assert.equal(trace.events.filter(e => e.type === 'pointerdown' && e.tool === 'touch').length, 12);
   assert.equal(trace.events.filter(e => e.type === 'pointerdown' && e.tool === 'pen').length, 2);
   assert.ok(Math.abs(finalCamera.scale - 3 * .121 * 7.8 * .22) < .01, 'pinch did not reach its target');
   for (const row of rows) {
     assert.ok(!row.emptyFrames, row.name + ' showed blank paper, check the gesture path and G5_PAN_PIXELS');
+    assert.ok(row.screen.maxGapMs <= maxGap, row.name + ' screen gap ' + row.screen.maxGapMs + ' ms');
+    if (row.submits) assert.ok(row.submits.maxGapMs <= maxGap,
+      row.name + ' camera submission gap ' + row.submits.maxGapMs + ' ms');
     assert.ok(row.screen.updates >= 2, row.name + ' missing visible feedback');
     if (row.submits) assert.ok(row.submits.updates >= 2, row.name + ' missing intermediate camera submissions');
   }

@@ -1914,10 +1914,22 @@ bool CanvasEditingRuntime::setPanTool(bool enabled) noexcept {
   return true;
 }
 
+bool CanvasEditingRuntime::idleBrushTool() const noexcept {
+  return toolMode_ == ToolMode::kBrush && !panTool_ && !selectionMode_ && !textTool_ &&
+      !creationMode_ && !creationHover_ && !selectionView_ && !selectedObjectCount() &&
+      !selectionTransformActive() && !regionSelectionActive() && !editingPointer_.valid() &&
+      !connectorHover_ && acquisitionClickPointers_.empty() && quickConnectorStarts_.empty() &&
+      brushSessions_.empty() && eraserTraces_.empty() && keyedStrokeIds_.empty();
+}
+
 bool CanvasEditingRuntime::setSelectionMode(bool enabled) noexcept {
   if (!brushSessions_.empty() || !eraserTraces_.empty() || !keyedStrokeIds_.empty()) {
     return false;
   }
+  // Selecting another preset requests selection-off even when an idle pen
+  // already owns the tool. Cancelling empty selection sessions would submit
+  // identical canonical pixels and fence the new pen's first preview.
+  if (!enabled && idleBrushTool()) return true;
   if (selectionMode_ != enabled) {
     connectorHover_.reset();
     if (sectionTitleEditor_) { sectionTitleEditor_.reset(); markCanonicalPresentationDirty(); }
@@ -4987,11 +4999,27 @@ bool CanvasEditingRuntime::previewActive() const noexcept {
   return previewController_ != nullptr && previewController_->active();
 }
 
+bool CanvasEditingRuntime::serviceIdleBrushPreview() noexcept {
+  if (!platformPresentationDeferred_ || !surface_.available || !inkBrushConfig_ ||
+      toolMode_ != ToolMode::kBrush || panTool_ || selectionMode_ || textTool_ || creationMode_ ||
+      pendingViewportGesture() || coordinator_->viewportClaimed() || !brushSessions_.empty() ||
+      cpuPendingBusy() || !previewProvider_ ||
+      previewProvider_->describe().backend != render::RenderTargetBackend::kWebGL2) return false;
+  // WebGL's preview context is distinct from the canonical one. A brush
+  // used to draw an imported board can still be cold on the input surface.
+  return previewRenderer_.prepareMaterialPreview(*previewProvider_, *inkBrushConfig_);
+}
+
 bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented,
                                                          bool prepareRestoredView, const render::FramePlan* frozenErasePreview) noexcept {
   G5_SCOPE(g5Scope,g5::Tag::navigation,g5::Purpose::navigation);
 
   presented=false;
+  const bool drawing = prepareRestoredView && previewActive();
+  const auto strokeDeadline = now + std::chrono::milliseconds(6);
+  if (drawing && (!restoredOverviewOpportunities_ || brushSessions_.size() != 1 ||
+                  !eraserTraces_.empty() || frozenErasePreview ||
+                  std::chrono::steady_clock::now() >= strokeDeadline)) return false;
   // A locally submitted canonical frame is already a valid visual source for
   // disposable navigation feedback before platform PresentedFeedback arrives.
   // It never qualifies CanonicalVisible or retires ARC preview state.
@@ -5009,14 +5037,18 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   const auto backend = target ? target->describe().backend : render::RenderTargetBackend::kRaster;
   const bool metal = backend == render::RenderTargetBackend::kMetal;
   if (prepareRestoredView) {
+    // pendingViewportGesture also covers the single pen that produced the
+    // preview. Only that drawing case can prepare the committed backdrop.
+    // A viewport claim always takes priority and no tiles run during ink.
+    if (drawing && backend != render::RenderTargetBackend::kWebGL2) return false;
     if ((!metal && !restoredNavigationOpportunities_ && !restoredOverviewOpportunities_) || !platformPresentationDeferred_ || !surface_.available ||
         (backend != render::RenderTargetBackend::kWebGL2 && !metal) ||
         !exact || exact->surfaceGeneration.value() != surface_.generation ||
         exact->metricsGeneration.value() != surface_.metricsGeneration ||
         exact->sceneReadToken.value() != sceneRevision() ||
         exact->camera.generation.value() != cameraGeneration() || canonicalPresentationDirty() ||
-        pendingViewportGesture() || coordinator_->viewportClaimed() || previewActive() ||
-        !brushSessions_.empty() || selectionOverlay() || !historySceneReady())
+        coordinator_->viewportClaimed() || (!drawing && (pendingViewportGesture() || !brushSessions_.empty())) ||
+        selectionOverlay() || !historySceneReady())
         return false;
   } else {
     // A live preview or its seal changes navigation eligibility, not the cost
@@ -5052,7 +5084,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   // A sealed brush is still on the preview surface until handoff. The
   // overview is built from the current Scene only. A submitted navigation
   // frame covers committed ink via coverBrushDisplays below.
-  const bool canPrepare = exact && (!previewActive() || (!frozenErasePreview && brushPreviewAwaitingHandoff()));
+  const bool canPrepare = exact && (drawing || !previewActive() || (!frozenErasePreview && brushPreviewAwaitingHandoff()));
   const bool metalOverview = metal && canPrepare &&
       (!frozenErasePreview || (eraseIdentity.contributionCount == 1 && eraserTraces_.empty() &&
           transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ && cpuPending_->head() &&
@@ -5086,7 +5118,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
         return plan.value();
       };
       const auto result = skiaRenderer_.prepareNavigationOverview(*target, projection, *bounds,
-          semanticObjects_.documentBackground(), build, eraseIdentity);
+          semanticObjects_.documentBackground(), build, eraseIdentity,
+          drawing ? std::optional{strokeDeadline} : std::nullopt);
       if (prepareRestoredView) {
         if (metal) return result.code == render::BackendSubmissionCode::kRetry;
         if (result.code != render::BackendSubmissionCode::kRetry || !--restoredOverviewOpportunities_)
@@ -5096,7 +5129,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     }
   }
   if (prepareRestoredView) {
-    if (metal) return false;
+    if (metal || drawing) return false;
     if (!restoredNavigationOpportunities_) return false;
     --restoredNavigationOpportunities_;
     // Cover the near zoom-out demand before spending idle time farther out.

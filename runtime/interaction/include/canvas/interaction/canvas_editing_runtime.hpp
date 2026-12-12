@@ -205,6 +205,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void suspendCpuPendingExecutor()noexcept;
 
  private:
+  [[nodiscard]] bool idleBrushTool() const noexcept;
   [[nodiscard]] bool invalidateViewportChange(std::uint64_t previousGeneration) noexcept;
   friend class canvas::runtime::CanvasRuntimeFacade;
   friend class canvas::runtime::MultiSelectionPort;
@@ -635,6 +636,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void serviceResourceRetirements(render::ResourceServiceMode mode=render::ResourceServiceMode::kOwnerOpportunity)noexcept;
   [[nodiscard]] bool resourceRetirementPending() const noexcept;
   bool presentNavigationBeforeBrushCommit(std::chrono::steady_clock::time_point now) noexcept;
+  [[nodiscard]] bool serviceIdleBrushPreview() noexcept;
   bool serviceNavigationPresentation(std::chrono::steady_clock::time_point now, bool& presented,
                                       bool prepareRestoredView = false, const render::FramePlan* frozenErasePreview = nullptr) noexcept;
   bool serviceConnectorRouting() noexcept;

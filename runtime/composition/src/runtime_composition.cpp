@@ -555,6 +555,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   }
   // Consume controls and resource notifications first. Their application may
   // create a new canonical demand during this same frame opportunity.
+  const auto opportunityStart = std::chrono::steady_clock::now();
   {AXIOM_FRAME_TIMING_SCOPE(ownerPumpTiming,owner_pump);if (!ownerPump()) return false;}
   const bool navigationBeforeBrush = !forceCanonical &&
       runtime_->presentNavigationBeforeBrushCommit(std::chrono::steady_clock::now());
@@ -607,12 +608,15 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   }
   out.previewActive = runtime_->previewActive();
   out.previewDirty = runtime_->previewRenderState().dirty||runtime_->previewDisplayDirty();
+  bool continuedStroke = false;
   if (out.previewActive && out.previewDirty && !pendingPreviewCapture_.has_value()) {
     if (nextPreviewWorkId_ == std::numeric_limits<std::uint64_t>::max()) return false;
     interaction::PreviewPresentationCapture capture{};
     if (runtime_->capturePreviewPresentation(capture)) {
       std::uint64_t presentCount = 0U;
       if (runtime_->renderPreviewPresentation(capture, &presentCount)) {
+        continuedStroke = presentCount > 1 && capture.visible && capture.geometry.contours.size() == 1 &&
+            capture.geometry.contours.front().revision > 1;
         pendingPreviewCapture_ = std::move(capture);
         pendingPreviewPresentCount_ = presentCount;
         pendingPreviewWorkId_ = nextPreviewWorkId_++;
@@ -644,9 +648,22 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     out.canonicalWork.reset();
   }
   bool prewarmPresented = false;
-  out.restoredNavigationPending = !shouldCanonical && !editingTransient && !out.previewActive &&
+  const bool idle = !shouldCanonical && !editingTransient && !out.previewActive;
+  // At most one optional preparation step per opportunity. Existing input,
+  // editing feedback and canonical work always run before this point.
+  out.previewWarmupPending = idle && !out.previewWork && !out.pendingCanonicalHandoff &&
+      runtime_->serviceIdleBrushPreview();
+  out.restoredNavigationPending = idle && !out.previewWarmupPending &&
       runtime_->serviceNavigationPresentation(std::chrono::steady_clock::now(), prewarmPresented, true);
-  out.needsPaint = out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
+  // A pen can interrupt the restored overview before its first idle frame.
+  // After the first preview submission, use spare time on existing moves.
+  // A newer sample can supersede the prior preview before its fence signals.
+  // Never schedule extra paint, wait for completion, or qualify this as a
+  // camera submission. The live stroke stays on its own preview surface.
+  if (continuedStroke && !shouldCanonical && !editingTransient && !out.pendingCanonicalHandoff) {
+    (void)runtime_->serviceNavigationPresentation(opportunityStart, prewarmPresented, true);
+  }
+  out.needsPaint = out.previewWarmupPending || out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
       (editingTransient && runtime_->transientOverlayDirty()) ||
       out.pendingCanonicalHandoff != 0U || out.canonicalFrame.has_value() || runtime_->canonicalPresentationDirty();
   AXIOM_IF_EVENT("nc_route point=outcome semantic=%llu scene=%llu camera=%llu transient=%u transient_rendered=%u transient_dirty=%u nav_pending=%u nav_presented=%u canonical_requested=%u canonical_retry=%u canonical_work=%u needs_paint=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(editingTransient),unsigned(transientRendered),unsigned(runtime_->transientOverlayDirty()),unsigned(out.navigationPending),unsigned(out.navigationPresented),unsigned(out.canonicalRequested),unsigned(runtime_->canonicalPresentationRetryable()),unsigned(out.canonicalWork.has_value()),unsigned(out.needsPaint));

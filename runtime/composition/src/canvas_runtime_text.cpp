@@ -277,6 +277,7 @@ std::size_t CanvasRuntimeFacade::processIngress(std::uint64_t sequence) {
     flush();
     for (auto& item : work) {
         flush();
+        bool invalidatePresentation = true;
         if (auto* request = std::get_if<CanvasControlRequest>(&item)) {
             const CanvasControlReceiptKey key{request->clientId, request->requestId};
             if (!deferredControls_.empty()) {
@@ -289,6 +290,16 @@ std::size_t CanvasRuntimeFacade::processIngress(std::uint64_t sequence) {
                 continue;
             }
             const auto state = text ? text->read() : TextEditorSnapshot{};
+            // On an idle brush these controls only configure future strokes.
+            // Leave existing or newly requested repaints intact, including
+            // the frame that removes overlays when changing tools.
+            const auto& payload = request->payload;
+            const bool brushSetting = payload.kind == CanvasControlPayloadKind::kSelectPreset ||
+                payload.kind == CanvasControlPayloadKind::kInkBrushConfig ||
+                payload.kind == CanvasControlPayloadKind::kInkOptions ||
+                (payload.kind == CanvasControlPayloadKind::kSelectTool && payload.tool == CanvasToolKind::kInk);
+            if (brushSetting && state.phase == TextPhase::kClosed && runtime_.idleBrushTool())
+                invalidatePresentation = false;
             if (state.phase != TextPhase::kClosed &&
                 (request->payload.kind == CanvasControlPayloadKind::kSelectTool ||
                  request->payload.kind == CanvasControlPayloadKind::kSelectCreationPreset||
@@ -392,7 +403,7 @@ std::size_t CanvasRuntimeFacade::processIngress(std::uint64_t sequence) {
             }
             ++count;
         }
-        runtime_.canonicalPresentationDirty_=true;
+        if (invalidatePresentation) runtime_.canonicalPresentationDirty_ = true;
         --pendingWork_;
         finishTextReceipts();
     }

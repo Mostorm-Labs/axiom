@@ -68,6 +68,7 @@ struct RuntimeFrameOpportunity final {
   bool canonicalRequested = false;
   bool navigationPending = false;
   bool restoredNavigationPending = false;
+  bool previewWarmupPending = false;
   bool navigationPresented = false;
   bool previewActive = false;
   bool previewDirty = false;
