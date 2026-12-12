@@ -39,6 +39,7 @@ struct RetainedNavigationSource final {
     std::function<void(SkCanvas&,const foundation::WorldRect&)> draw;
     const RetainedNavigationSource* fallback=nullptr;
     bool translated = false;
+    bool wholeDocument = false;
 };
 class SkiaNavigationTiles final {
     friend struct ContinuousZoomProbe;

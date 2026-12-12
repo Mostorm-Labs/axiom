@@ -4159,7 +4159,16 @@ bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept 
     const auto synchronized = sceneCoordinator_->apply(*sceneCompiler_, sceneInput);
     AXIOM_ANDROID_DIAG("scene apply pointer=%llu ok=%d objects=%zu scene_gen=%llu", static_cast<unsigned long long>(pointerId), synchronized ? 1 : 0, semanticObjects_.size(), static_cast<unsigned long long>(semanticGeneration_.current().value()));
   }
-  navigationRequested_=false;navigationActive_=false;
+  // A pen can interrupt navigation before the new camera has an exact
+  // frame. Resume feedback for that camera at pen-up. Otherwise a large
+  // exact GPU submission can block the next two-finger gesture before Move.
+  if (platformPresentationDeferred_ && !platformPresentedInk_ && navigationRequested_ && navigationExactPreparation_) {
+    navigationActive_ = true;
+    navigationChangedAt_ = std::chrono::steady_clock::now();
+    navigationSubmittedGeneration_ = 0;
+  } else {
+    navigationRequested_=false;navigationActive_=false;
+  }
   canonicalPresentationDirty_ = true;
   if (!platformPresentedInk_ && applied.commit_record.has_value()) {
     const ink::CanonicalHandoffIdentity identity{
@@ -5040,33 +5049,34 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   const auto eraseIdentity = frozenErasePreview ? eraseDisplayIdentity() : render::TransientDisplayIdentity{};
   // The whole-scene overview keeps a fixed world projection as the user's
   // camera moves. Runtime creates its source once per scene / frozen sweep.
-  const bool metalOverview = metal && exact && (prepareRestoredView || !previewActive()) &&
+  // A sealed brush is still on the preview surface until handoff. The
+  // overview is built from the current Scene only. A submitted navigation
+  // frame covers committed ink via coverBrushDisplays below.
+  const bool canPrepare = exact && (!previewActive() || (!frozenErasePreview && brushPreviewAwaitingHandoff()));
+  const bool metalOverview = metal && canPrepare &&
       (!frozenErasePreview || (eraseIdentity.contributionCount == 1 && eraserTraces_.empty() &&
           transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ && cpuPending_->head() &&
           cpuPending_->head()->kind == CpuPendingEraseState::Kind::Erase &&
           cpuPending_->head()->activeSerial == eraseIdentity.contributions.front().session));
-  const bool webOverview = !metal && prepareRestoredView && restoredOverviewOpportunities_ &&
-      lastPresentedCanonicalFrameState_ && lastPresentedCanonicalFrameState_->frameId == exact->frameId;
+  const bool webOverview = backend == render::RenderTargetBackend::kWebGL2 && canPrepare && !frozenErasePreview &&
+      (!prepareRestoredView || (restoredOverviewOpportunities_ && lastPresentedCanonicalFrameState_ &&
+          lastPresentedCanonicalFrameState_->frameId == exact->frameId));
   if (metalOverview || webOverview) {
     const auto& scene = sceneCoordinator_->runtimeScene();
     const auto bounds = scene.records().size() <= kMaxOverviewObjects ? documentViewBounds(scene) : std::nullopt;
     const auto fit = computeViewportFit(bounds, surface_.logicalWidth, surface_.logicalHeight, 0, 1);
-    const auto& viewed = exact->worldViewport;
-    const bool allContentShown = exact->sceneReadToken.value() == sceneRevision() && !frozenErasePreview &&
-        bounds && viewed.left <= bounds->left && viewed.top <= bounds->top &&
-        viewed.right >= bounds->right && viewed.bottom >= bounds->bottom;
-    if (!fit.accepted || !bounds || (allContentShown && !metal)) {
+    if (!fit.accepted || !bounds) {
       restoredOverviewOpportunities_ = 0;
-    } else if (metal || camera.scale >= 4 * fit.zoom) {
+    } else {
       // Keep a margin around the fitted view for pans and a separate
       // projection from the fitted exact frame. Spend the overview's fixed
       // pixel budget on the document instead of distant blank space.
       const bool fits = (bounds->right - bounds->left) * fit.zoom < surface_.logicalWidth &&
           (bounds->bottom - bounds->top) * fit.zoom < surface_.logicalHeight;
-      const auto zoom = metal && fits ? fit.zoom * .9F : fit.zoom / 3;
-      const auto frame = makeFrame(zoom, surface_.logicalWidth*.5F-zoom*fit.centerX,
+      const auto zoom = fits ? fit.zoom * (metal ? .9F : 2.F / 3) : fit.zoom / 3;
+      const auto projection = makeFrame(zoom, surface_.logicalWidth*.5F-zoom*fit.centerX,
                                       surface_.logicalHeight*.5F-zoom*fit.centerY);
-      const auto build = [&]() -> std::optional<render::FramePlan> {
+      const auto build = [&](const render::FrameState& frame) -> std::optional<render::FramePlan> {
         const auto visible = render::VisibilityResolver::resolve(frame, *runtimeSceneHost_, scene);
         if (!visible) return {};
         auto source = render::DirectReferenceSource::buildTransient(frame, visible.value(), scene);
@@ -5075,7 +5085,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
         if (!plan) return {};
         return plan.value();
       };
-      const auto result = skiaRenderer_.prepareNavigationOverview(*target, frame,
+      const auto result = skiaRenderer_.prepareNavigationOverview(*target, projection, *bounds,
           semanticObjects_.documentBackground(), build, eraseIdentity);
       if (prepareRestoredView) {
         if (metal) return result.code == render::BackendSubmissionCode::kRetry;

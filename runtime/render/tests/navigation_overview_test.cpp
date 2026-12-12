@@ -40,7 +40,8 @@ ReferenceTraversalEntry rectangle(unsigned id, int x, int y, int w, int h, seman
     return {record, true, ShapeReferenceCommand{scene::ImmutableValue<semantic::ShapeContent>::alias(record.content)}};
 }
 
-ReferenceTraversalEntry stroke(unsigned id, double translation) {
+ReferenceTraversalEntry stroke(unsigned id, double translation, unsigned seed = 13, bool longSweep = false,
+                               std::string_view profile = "round-handdrawn", unsigned revision = 4) {
     semantic::ObjectRecord object;
     object.id = foundation::ObjectId::fromUint64(id);
     object.kind = semantic::ObjectKind::kVectorStroke;
@@ -48,15 +49,15 @@ ReferenceTraversalEntry stroke(unsigned id, double translation) {
     object.transform.tx = translation / zoom;
     object.placement.order_key = semantic::OrderKey({static_cast<std::uint8_t>(id)});
     semantic::CompactStrokeContent content;
-    const auto brush = ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 4);
-    check(bool(brush), "round brush unavailable");
+    const auto brush = ink::BrushPackageCatalog{}.loadDefault(profile, revision);
+    check(bool(brush), "brush unavailable");
     auto& ink = content.stroke;
     ink.config = *brush.package.compactConfig;
     ink.config.size = 16 / zoom;
     ink.config.opacity = 1;
     ink.config.color = {0, 0, 1, 1};
     ink.config.startTaper = ink.config.endTaper = 0;
-    ink.seed = 13;
+    ink.seed = seed;
     for (int x = 20; x <= 196; x += 2) ink.knots.push_back({x / zoom, 64 / zoom, 32768});
     object.content = std::move(content);
     // Both objects have the same local eraser sweep. The translated cut must
@@ -64,6 +65,13 @@ ReferenceTraversalEntry stroke(unsigned id, double translation) {
     semantic::SweptCircleMask sweep;
     sweep.segments.push_back({{{100 / zoom, 50 / zoom}, 22 / zoom}, {{100 / zoom, 78 / zoom}, 22 / zoom},
         {100 / zoom, 60 / zoom}, {100 / zoom, 68 / zoom}});
+    if (longSweep) {
+        const auto start = sweep.segments.front();
+        sweep.segments.resize(256, start);
+        auto last = start;
+        last.p0.position.x = last.p1.position.x = last.control1.x = last.control2.x = 44 / zoom;
+        sweep.segments.push_back(last);
+    }
     object.erase_masks = {{foundation::ObjectId::fromUint64(30), std::move(sweep)}};
     const auto record = projected(object);
     return {record, true, CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(record.content)}};
@@ -132,6 +140,101 @@ void testPublication(const FramePlan& plan, const RenderCacheOptions& options, c
     image.reset();
     lease.reset();
     check(budget->used() == initialBytes, "overview leaked a raster reservation");
+}
+
+void testInkAppend(const FramePlan& plan, const RenderCacheOptions& options, bool split) {
+    auto budget = std::make_shared<Budget>();
+    auto list = plan.referenceDrawList;
+    if (split) list.entries.pop_back(); // All ink above the backdrop.
+    const FramePlan base{plan.frame, list};
+    const auto complete = [&](Overview& job, const FramePlan& source, const Overview::Previous* previous = nullptr) {
+        int steps = 0;
+        for (;;) {
+            const auto status = job.advance(source, options, budget, nullptr, nullptr, nullptr, true, previous);
+            if (status == Overview::Status::kReady) return steps;
+            check(status == Overview::Status::kPending && ++steps < 32, "could not complete ink projection");
+            unpublished(job, *budget);
+        }
+    };
+    Overview original;
+    complete(original, base);
+    auto image = original.takeImage();
+    auto lease = original.takeLease();
+    auto layers = original.takeInkLayers();
+    check(image && bool(layers) == split, "unexpected original ink layers");
+    const Overview::Previous previous{base, *image, layers};
+    Overview unchanged;
+    check(complete(unchanged, base, &previous) == 0, "unchanged painter list was replayed");
+    list.entries.push_back(stroke(5, 48));
+    const auto paint = [&](const FramePlan& next, bool append, bool reuse) {
+        Overview updated;
+        const auto steps = complete(updated, next, &previous);
+        // One step per call. The new stroke needs only its mask and blend.
+        check(append ? steps == 2 : steps > 2, "incorrect reuse of the previous ink projection");
+        auto result = updated.takeImage();
+        auto reservation = updated.takeLease();
+        check(result && bool(updated.takeInkLayers()) == split, "ink layering changed");
+        Overview full;
+        const int fullSteps = complete(full, next);
+        check(reuse ? steps < fullSteps : steps == fullSteps, "incorrect reuse of prior ink masks");
+        SkPixmap actual, expected;
+        auto reference = full.takeImage();
+        check(result->peekPixels(&actual) && reference->peekPixels(&expected), "ink readback failed");
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                check(actual.getColor(x, y) == expected.getColor(x, y), "ink update changed pixels");
+    };
+    paint({plan.frame, list}, true, true);
+    // Imported strokes can have higher order keys than the next local stroke.
+    std::rotate(list.entries.begin() + 1, list.entries.end() - 1, list.entries.end());
+    paint({plan.frame, list}, false, true);
+    list.entries[2].record.eraseMasks = {};
+    paint({plan.frame, list}, false, false);
+}
+
+void testLongSweepAndDistinctBodies(const FramePlan& plan, const RenderCacheOptions& options) {
+    auto list = plan.referenceDrawList;
+    list.entries.resize(1);
+    for (unsigned id = 2; id < 36; ++id) list.entries.push_back(stroke(id, 0, id, true));
+    FramePlan many{plan.frame, std::move(list)};
+    auto budget = std::make_shared<Budget>();
+    Overview overview;
+    unsigned steps = 0;
+    for (;;) {
+        const auto status = overview.advance(many, options, budget, nullptr, nullptr, nullptr, true);
+        if (status == Overview::Status::kReady) break;
+        check(status == Overview::Status::kPending && ++steps < 160, "long erase or unique body rejected");
+        unpublished(overview, *budget);
+    }
+    check(steps >= 3 * 34, "long erase did not yield between segments");
+    SkPixmap pixels;
+    auto image = overview.takeImage();
+    check(image && image->peekPixels(&pixels), "long erase readback");
+    check(pixels.getColor(100, 64) == SK_ColorRED && pixels.getColor(44, 64) == SK_ColorRED &&
+          pixels.getColor(160, 64) == SK_ColorBLUE, "long erase lost a cut or untouched ink");
+}
+
+void testMaterialInk(const FramePlan& plan, const RenderCacheOptions& options) {
+    for (const auto profile : {"chalk-compact-v1", "crayon-wax-v1"}) {
+        auto list = plan.referenceDrawList;
+        list.entries = {stroke(2, 0, 13, false, profile, 3)};
+        FramePlan material{plan.frame, std::move(list)};
+        auto budget = std::make_shared<Budget>();
+        Overview job;
+        for (unsigned i = 0; ; ++i) {
+            const auto status = job.advance(material, options, budget, nullptr, nullptr, nullptr, true);
+            if (status == Overview::Status::kReady) break;
+            check(status == Overview::Status::kPending && i < 8, "material overview unavailable");
+        }
+        auto image = job.takeImage();
+        SkPixmap pixels;
+        check(image && image->peekPixels(&pixels), "missing material pixels");
+        check(pixels.getColor(100, 64) == SK_ColorWHITE, "material ignored a cut");
+        int ink = 0;
+        for (int x = 32; x < 76; ++x)
+            if (pixels.getColor(x, 64) != SK_ColorWHITE) ++ink;
+        check(ink > 0, "missing uncut material");
+    }
 }
 
 void testFallback(const FramePlan& plan, const RenderCacheOptions& options) {
@@ -246,6 +349,10 @@ int main() {
         check(token.has_value(), "reserve document data");
         resources::ResourceLease document(occupied, *token);
         testPublication(plan, options, occupied);
+        testInkAppend(plan, options, false);
+        testInkAppend(plan, options, true);
+        testLongSweepAndDistinctBodies(plan, options);
+        testMaterialInk(plan, options);
         testFallback(plan, options);
         testRetinaOverviewWithPendingErase(plan, false);
         testRetinaOverviewWithPendingErase(plan, true);

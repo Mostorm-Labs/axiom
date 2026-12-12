@@ -274,6 +274,7 @@ struct SkiaRenderer::NavigationCache final {
     internal::SourceRetentions feedbackPayloads;
     resources::ResourceLease feedbackMetadata;
     std::shared_ptr<const FramePlan> overviewPlan;
+    bool coversDocument = false;
     internal::NavigationOverview::InkLayers overviewInk;
     resources::ResourceLease overviewCutLease;
     sk_sp<SkImage> overviewCut;
@@ -480,15 +481,29 @@ std::shared_ptr<internal::CpuCandidateExecutor> SkiaRenderer::startCpuCandidateE
     return {};
 }
 
-BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvider& provider, const FrameState& f,
-        const foundation::DocumentBackground& background, const std::function<std::optional<FramePlan>()>& build,
+BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvider& provider, const FrameState& projection,
+        const foundation::WorldRect& documentBounds, const foundation::DocumentBackground& background,
+        const std::function<std::optional<FramePlan>(const FrameState&)>& build,
         const TransientDisplayIdentity& erase) {
-    const bool metal = provider.describe().backend == RenderTargetBackend::kMetal;
+    const auto backend = provider.describe().backend;
+    const bool compact = backend == RenderTargetBackend::kMetal || backend == RenderTargetBackend::kWebGL2;
     auto& retained = erase.owner ? pendingOverview_ : navigationFallback_;
+    const auto covers = [&](const foundation::WorldRect& world) {
+        return world.left < documentBounds.left && world.top < documentBounds.top &&
+            world.right > documentBounds.right && world.bottom > documentBounds.bottom;
+    };
+    // An insert may move the fitted center even though every source still
+    // fits the old projection. Keep its grid, but query the new scene.
+    const auto& grid = retained && retained->overviewPlan && retained->sameTarget(&provider, projection) &&
+        retained->resource == resourceEpoch_ && covers(retained->frame->worldViewport) &&
+        retained->frame->camera.zoom >= projection.camera.zoom * .9F ? *retained->frame : projection;
+    const FrameState f{projection.viewId, {grid.camera.worldCenter, grid.camera.zoom, 0, projection.camera.generation},
+        grid.worldViewport, projection.metrics, projection.sceneGeneration, projection.sceneReadToken,
+        projection.surfaceGeneration, projection.metricsGeneration, projection.frameId, projection.viewportClip};
     const auto unavailable = [&] {
         return BackendSubmissionResult::rejected("restored overview unavailable");
     };
-    if (!renderCacheOptions_.enabled || !resourceBudget_ || (!metal &&
+    if (!renderCacheOptions_.enabled || !resourceBudget_ || (!compact &&
         (!navigationCache_ || !navigationCache_->matches(&provider, f) || navigationCache_->resource != resourceEpoch_)) ||
         provider.generation() != f.surfaceGeneration.value() ||
         f.viewportClip != foundation::WorldRect{0, 0, f.metrics.logicalWidth, f.metrics.logicalHeight} ||
@@ -506,7 +521,7 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
             overviewPreparation_->frame.worldViewport != f.worldViewport ||
             (erase.owner ? !overviewPreparation_->erase.matches(erase) : bool(overviewPreparation_->erase.owner))) {
             overviewPreparation_ = std::make_shared<OverviewPreparation>(provider, f, background, resourceEpoch_, erase);
-            auto plan = build();
+            auto plan = build(f);
             if (!plan || plan->frame != f || plan->background != background || plan->transparentBackground ||
                 plan->referenceDrawList.viewportClip != f.viewportClip)
                 return unavailable();
@@ -541,8 +556,14 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
         pollGpuRetirements();
         auto& stage = preparation.painter;
         auto idleOptions = renderCacheOptions_;
-        idleOptions.navigationMicroseconds = metal ? 3000 : std::max<std::uint64_t>(8000, idleOptions.navigationMicroseconds);
-        const auto result = stage.advance(*preparation.plan, idleOptions, resourceBudget_, images_, &textResources_, renderCache_.get(), metal);
+        idleOptions.navigationMicroseconds = backend == RenderTargetBackend::kMetal ? 3000 : 6000;
+        std::optional<internal::NavigationOverview::Previous> previous;
+        if (!erase.owner && retained && retained->overviewPlan && !retained->overviewCut &&
+            !retained->presentation.owner && retained->sameTarget(&provider, f) &&
+            retained->resource == resourceEpoch_ && retained->valid.full(retained->worldBounds()))
+            previous.emplace(*retained->overviewPlan, *retained->image, retained->overviewInk);
+        const auto result = stage.advance(*preparation.plan, idleOptions, resourceBudget_, images_, &textResources_,
+                                          renderCache_.get(), compact, previous ? &*previous : nullptr);
         if (result == internal::NavigationOverview::Status::kPending)
             return BackendSubmissionResult::retry("restored overview progressing");
         if (result != internal::NavigationOverview::Status::kReady) {
@@ -564,12 +585,11 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
         plane->isolate = preparation.plan->isolateEraseMasks;
         plane->transform = preparation.plan->referenceDrawList.worldToView;
         plane->valid.reset(plane->worldBounds());
-        if (erase.owner || plane->overviewInk) {
-            plane->presentation = erase;
-            plane->overviewPlan = std::move(preparation.plan);
-            plane->feedbackMetadata = std::move(preparation.metadata);
-            plane->feedbackPayloads = std::move(preparation.sources);
-        }
+        plane->coversDocument = covers(f.worldViewport) && covers(plane->worldBounds());
+        plane->presentation = erase;
+        plane->overviewPlan = std::move(preparation.plan);
+        plane->feedbackMetadata = std::move(preparation.metadata);
+        plane->feedbackPayloads = std::move(preparation.sources);
         retained = std::move(plane);
         if (!erase.owner) liveEraseOverview_.reset();
         overviewPreparation_.reset();
@@ -1239,21 +1259,21 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                     // A narrow sharp zoom-in must not erase all wider coverage.
                     // These are existing admitted images, never another copy or pool.
                     std::shared_ptr<NavigationCache> fallback;
-                    bool fallbackHasEraseLayers = false;
+                    bool fallbackIsOverview = false;
                     const auto consider=[&](const std::shared_ptr<NavigationCache>& old){
                         if (!old || !old->valid.count || !old->sameTarget(&provider, plan.frame) ||
                             old->resource != resourceEpoch_ || old->background != candidate->background ||
                             old->isolate != candidate->isolate) return;
                         const bool matches = old->matches(&provider, plan.frame);
-                        const bool eraseLayers = matches && old->overviewInk && old->valid.full(old->worldBounds());
-                        // Keep a usable erase projection through fit and wider
-                        // exact frames. Losing its layers forces the next
-                        // erase to rebuild per-object feedback.
-                        if (!eraseLayers && ((!matches && !old->sources) || old->transform == candidate->transform ||
+                        // Preserve an immutable overview for prefix validation across
+                        // an edit. It cannot be drawn until the scene stamps match.
+                        const bool overview = old->overviewPlan && !old->presentation.owner &&
+                            (matches || !old->overviewCut) && old->valid.full(old->worldBounds());
+                        if (!overview && ((!matches && !old->sources) || old->transform == candidate->transform ||
                             !old->worldBounds().intersects(candidate->worldBounds()))) return;
-                        if (!fallback || (!fallbackHasEraseLayers && (eraseLayers || old->worldArea()>fallback->worldArea()))) {
+                        if (!fallback || (!fallbackIsOverview && (overview || old->worldArea()>fallback->worldArea()))) {
                             fallback=old;
-                            fallbackHasEraseLayers=eraseLayers;
+                            fallbackIsOverview=overview;
                         }
                     };
                     if (pendingNavigation_ && pendingNavigation_->context == acquired.frame.surface->recordingContext() &&
@@ -1608,8 +1628,15 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         retained.translated = translated(old);
         retained.density=cache->density();
         const bool full = cache->valid.full(covered);
-        if (canPatch || full) retained.extend=[&,cache,covered,full]{
+        // Runtime supplied the union of all Scene records. Its proof
+        // applies only to the original immutable projection and stamp.
+        const bool wholeDocument = full && cache->coversDocument &&
+            cache->frame->sceneGeneration == current.sceneGeneration &&
+            cache->frame->sceneReadToken == current.sceneReadToken;
+        retained.wholeDocument = wholeDocument;
+        if (canPatch || full) retained.extend=[&,cache,covered,full,wholeDocument]{
             if (!full && !mainInkReady) return false;
+            if (wholeDocument) return true;
             const auto& metrics = current.metrics;
             const foundation::WorldRect visible{
                 -camera.translationX / camera.scale, -camera.translationY / camera.scale,
@@ -2208,8 +2235,9 @@ void SkiaRenderer::noteIndependentInkInsert(foundation::ObjectId id, const found
         if (!cache || !cache->frame || cache->needsEditProof || !cache->valid.count ||
             cache->proofSemantic != beforeSemantic || cache->proofScene != beforeScene ||
             cache->resource != resourceEpoch_) continue;
-        // The overview's original ink roster can only advance on a verified
-        // mask-only edit. A new source may sit outside its raster footprint.
+        // Leave the original pixels and stamp together. An overview is
+        // advanced only after checking the next plan's entire prefix.
+        if (cache->overviewPlan && !cache->overviewCut) continue;
         cache->overviewPlan.reset();
         const auto covered = cache->worldBounds();
         const bool complete = cache->valid.full(covered);

@@ -210,8 +210,9 @@ class SkiaRenderer final {
     struct OverviewPreparation;
     std::shared_ptr<OverviewPreparation> overviewPreparation_;
     [[nodiscard]] BackendSubmissionResult prepareNavigationOverview(
-        SkiaSurfaceProvider&, const FrameState&, const foundation::DocumentBackground&,
-        const std::function<std::optional<FramePlan>()>&, const TransientDisplayIdentity& = {});
+        SkiaSurfaceProvider&, const FrameState&, const foundation::WorldRect& documentBounds,
+        const foundation::DocumentBackground&, const std::function<std::optional<FramePlan>(const FrameState&)>&,
+        const TransientDisplayIdentity& = {});
     void cancelNavigationOverview() noexcept { overviewPreparation_.reset(); }
     std::shared_ptr<NavigationCache> pendingOverview_;
     struct LiveEraseOverview;
