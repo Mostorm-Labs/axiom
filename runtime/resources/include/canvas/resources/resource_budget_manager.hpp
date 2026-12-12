@@ -67,7 +67,7 @@ class ResourceBudgetManager final {
     const auto index=static_cast<std::size_t>(kind);
     const auto id=++next_;
     const auto epoch=activeGpuEpoch_&&(activeGpuClasses_&resourceClassMask(kind))?activeGpuEpoch_:0;
-    entries_.emplace(id,Entry{kind,bytes,residentBytes,epoch,false});
+    entries_.emplace(id,Entry{kind,false,bytes,residentBytes,epoch});
     used_+=bytes;classes_[index].used+=bytes;classes_[index].staging+=bytes-residentBytes;
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
     G5_OBSERVE(foundation::internal::g5::Kind::Counter,foundation::internal::g5::Tag::resource_lease,false,1,observationOwner_,id,index,bytes,residentBytes,epoch,used_);
@@ -86,6 +86,7 @@ class ResourceBudgetManager final {
     used_-=freed;usage.used-=freed;usage.staging-=oldStaging-(e.bytes-e.residentBytes);
     if(e.pendingRelease)usage.pendingRelease-=freed;
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
+    if(!e.pendingRelease)e.gpuEpoch=lastUse(id,e);
     G5_OBSERVE(foundation::internal::g5::Kind::Counter,foundation::internal::g5::Tag::resource_lease,false,4,observationOwner_,id,static_cast<unsigned>(e.kind),e.bytes,e.residentBytes,e.gpuEpoch,used_);
 #endif
     return true;
@@ -93,13 +94,19 @@ class ResourceBudgetManager final {
   void release(std::uint64_t id)noexcept {
     std::lock_guard lock(mutex_);auto it=entries_.find(id);
     if(it==entries_.end()||it->second.pendingRelease)return;
+    auto& entry=it->second;
+    entry.gpuEpoch=lastUse(id,entry);
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
     G5_OBSERVE(foundation::internal::g5::Kind::Counter,foundation::internal::g5::Tag::resource_lease,false,2,observationOwner_,id,static_cast<unsigned>(it->second.kind),it->second.bytes,it->second.residentBytes,it->second.gpuEpoch,used_);
 #endif
-    if(it->second.gpuEpoch>completedGpuEpoch_){
-      it->second.pendingRelease=true;
-      classes_[static_cast<std::size_t>(it->second.kind)].pendingRelease+=it->second.bytes;
-      ++pendingReleaseCount_;
+    if(entry.gpuEpoch>completedGpuEpoch_){
+      // Freeze the dependency at release. Later submissions cannot use this
+      // lease. Link it into its live epoch without allocating in release().
+      auto& head=gpuEpochs_.find(entry.gpuEpoch)->second.pendingHead;
+      entry.pendingRelease=true;
+      entry.nextPending=head;
+      head=id;
+      classes_[static_cast<std::size_t>(entry.kind)].pendingRelease+=entry.bytes;
     }else erase(it);
   }
   std::size_t used()const noexcept {std::lock_guard lock(mutex_);return used_;}
@@ -129,16 +136,19 @@ class ResourceBudgetManager final {
     if(closed_||activeGpuEpoch_||nextGpuEpoch_==UINT64_MAX||gpuEpochs_.size()>=1024)return {};
     const auto epoch=++nextGpuEpoch_;gpuEpochs_.emplace(epoch,GpuEpoch{});
     activeGpuEpoch_=epoch;activeGpuClasses_=kinds&kPixelResourceClasses;
-    for(auto& [id,e]:entries_){(void)id;
-      if(!e.pendingRelease&&(activeGpuClasses_&existing&resourceClassMask(e.kind)))e.gpuEpoch=epoch;
-    }
+    // IDs only increase. For each covered class, this single cutoff means
+    // exactly the live entries that existed when recording began. New leases
+    // still get their own epoch in admit(), including targeted-only scopes.
+    for(std::size_t i=0;i<existingUse_.size();++i)
+      if(activeGpuClasses_&existing&resourceClassMask(static_cast<ResourceClass>(i)))
+        existingUse_[i]={next_,epoch};
     return epoch;
   }
   bool markGpuUse(std::uint64_t id)noexcept {
     std::lock_guard lock(mutex_);auto it=entries_.find(id);
     if(!activeGpuEpoch_||it==entries_.end()||it->second.pendingRelease)return false;
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
-    const auto observationPreviousEpoch=it->second.gpuEpoch;
+    const auto observationPreviousEpoch=lastUse(id,it->second);
 #endif
     it->second.gpuEpoch=activeGpuEpoch_;
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
@@ -154,15 +164,16 @@ class ResourceBudgetManager final {
   bool completeGpuEpoch(std::uint64_t epoch)noexcept {
     std::lock_guard lock(mutex_);const auto it=gpuEpochs_.find(epoch);
     if(it==gpuEpochs_.end()||!it->second.ended||it->second.done)return false;
-    it->second.done=true;const auto before=completedGpuEpoch_;
+    it->second.done=true;
     while(!gpuEpochs_.empty()&&gpuEpochs_.begin()->second.ended&&gpuEpochs_.begin()->second.done){
-      completedGpuEpoch_=gpuEpochs_.begin()->first;gpuEpochs_.erase(gpuEpochs_.begin());
-    }
-    if(before!=completedGpuEpoch_&&pendingReleaseCount_){
-      for(auto entry=entries_.begin();entry!=entries_.end();){
-        if(entry->second.pendingRelease&&entry->second.gpuEpoch<=completedGpuEpoch_)entry=erase(entry);
-        else ++entry;
+      const auto retired=gpuEpochs_.begin();
+      completedGpuEpoch_=retired->first;
+      for(auto id=retired->second.pendingHead;id;){
+        const auto entry=entries_.find(id);
+        id=entry->second.nextPending;
+        erase(entry);
       }
+      gpuEpochs_.erase(retired);
     }
     return true;
   }
@@ -175,8 +186,18 @@ class ResourceBudgetManager final {
   bool gpuEpochRetired(std::uint64_t epoch)const noexcept {std::lock_guard lock(mutex_);return epoch&&epoch<=completedGpuEpoch_;}
   std::size_t pendingGpuEpochCount()const noexcept {std::lock_guard lock(mutex_);return gpuEpochs_.size();}
  private:
-  struct Entry {ResourceClass kind;std::size_t bytes,residentBytes;std::uint64_t gpuEpoch;bool pendingRelease;};
-  struct GpuEpoch {bool ended=false,done=false;};
+  struct Entry {
+    ResourceClass kind;
+    bool pendingRelease;
+    std::size_t bytes,residentBytes;
+    std::uint64_t gpuEpoch,nextPending=0;
+  };
+  struct GpuEpoch {bool ended=false,done=false;std::uint64_t pendingHead=0;};
+  struct ExistingUse {std::uint64_t through=0,epoch=0;};
+  std::uint64_t lastUse(std::uint64_t id,const Entry& entry)const noexcept {
+    const auto use=existingUse_[static_cast<std::size_t>(entry.kind)];
+    return id<=use.through ? std::max(entry.gpuEpoch,use.epoch) : entry.gpuEpoch;
+  }
   using Entries=std::unordered_map<std::uint64_t,Entry>;
   Entries::iterator erase(Entries::iterator it)noexcept {
     const auto& e=it->second;auto& usage=classes_[static_cast<std::size_t>(e.kind)];
@@ -184,16 +205,17 @@ class ResourceBudgetManager final {
     G5_OBSERVE(foundation::internal::g5::Kind::Counter,foundation::internal::g5::Tag::resource_lease,false,3,observationOwner_,it->first,static_cast<unsigned>(e.kind),e.bytes,e.residentBytes,e.gpuEpoch,used_);
 #endif
     used_-=e.bytes;usage.used-=e.bytes;usage.staging-=e.bytes-e.residentBytes;
-    if(e.pendingRelease){usage.pendingRelease-=e.bytes;--pendingReleaseCount_;}
+    if(e.pendingRelease)usage.pendingRelease-=e.bytes;
     return entries_.erase(it);
   }
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
   const std::uint64_t observationOwner_=foundation::internal::g5::nextId();
 #endif
   bool closed_=false;
-  BudgetLimits limits_;std::size_t used_=0,pendingReleaseCount_=0;std::uint64_t next_=0;
+  BudgetLimits limits_;std::size_t used_=0;std::uint64_t next_=0;
   Entries entries_;
   std::array<ResourceBudgetUsage,static_cast<std::size_t>(ResourceClass::kCount)> classes_{};
+  std::array<ExistingUse,static_cast<std::size_t>(ResourceClass::kCount)> existingUse_{};
   std::map<std::uint64_t,GpuEpoch> gpuEpochs_;
   std::uint64_t nextGpuEpoch_=0,activeGpuEpoch_=0,completedGpuEpoch_=0;
   ResourceClassMask activeGpuClasses_=0;

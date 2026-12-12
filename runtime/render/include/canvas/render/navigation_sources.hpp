@@ -4,6 +4,9 @@
 #include <type_traits>
 
 namespace canvas::render {
+// Runtime admits whole-scene queries only up to the painter's entry limit.
+inline constexpr std::size_t kNavigationOverviewEntryLimit = 256;
+
 // Internal render query. The Runtime owns Scene traversal/order; Render may
 // request an expanded world region, never inspect or mutate the document.
 struct NavigationSceneEmptyProof final {

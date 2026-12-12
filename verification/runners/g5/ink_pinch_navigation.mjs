@@ -4,6 +4,9 @@
 // checks a settled brush switch. Leave it off for cold or zero-delay runs.
 // For the restored board (5) run with G5_COLD_START_DELAY_MS=0 and
 // G5_MAX_INK_PINCH_GAP_MS=300 to catch a freeze after the first stroke.
+// G5_EXTRA_PATHS=32 crosses the old 128-object cutoff on board (5).
+// G5_CACHE_PROFILE=extreme repeats the same gesture with a larger cache.
+// G5_FIRST_STROKE_STEPS=18 starts the pinch after just 152 ms of ink.
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -30,6 +33,11 @@ if (checkWarmup) assert(['chalk-compact-v1', 'crayon-wax-v1'].includes(brush), '
 const panPixels = Number(process.env.G5_PAN_PIXELS ?? 180);
 const delay = Number(process.env.G5_COLD_START_DELAY_MS ?? 1300);
 const maxGap = Number(process.env.G5_MAX_INK_PINCH_GAP_MS ?? Infinity);
+const cacheProfile = process.env.G5_CACHE_PROFILE;
+const firstStrokeSteps = Number(process.env.G5_FIRST_STROKE_STEPS ?? 100);
+assert(Number.isSafeInteger(firstStrokeSteps) && firstStrokeSteps > 0, 'G5_FIRST_STROKE_STEPS must be positive');
+const extraPaths = Number(process.env.G5_EXTRA_PATHS ?? 0);
+assert(Number.isSafeInteger(extraPaths) && extraPaths >= 0, 'G5_EXTRA_PATHS must be a nonnegative integer');
 assert(maxGap > 0, 'G5_MAX_INK_PINCH_GAP_MS must be positive');
 assert(Number.isFinite(delay) && delay >= 0 && Number.isFinite(dpr) && dpr > 0);
 assert(panPixels > 0 && panPixels < width / 2 - 105);
@@ -62,7 +70,37 @@ function sample({at, data}, initial) {
 const browser = await chromium.launch({executablePath: process.env.AXIOM_CHROME,
   args: process.platform === 'darwin' ? ['--use-angle=metal'] : []});
 try {
-  const page = await browser.newPage({viewport, hasTouch: true, deviceScaleFactor: dpr, ignoreHTTPSErrors: true});
+  const options = {viewport, hasTouch: true, deviceScaleFactor: dpr, ignoreHTTPSErrors: true};
+  let input = board;
+  if (extraPaths) {
+    // Generate the larger fixture with public commands in a separate browser
+    // context. The measured restore gets fresh GPU contexts and a cold cache.
+    const setup = await browser.newPage(options);
+    await openColdBoard(setup, url, board, null, viewport, cacheProfile);
+    const [file] = await Promise.all([setup.waitForEvent('download', {timeout: 90000}),
+      setup.evaluate(async count => {
+        const {captureBoardFile} = await import('./api/demo-board-file.mjs');
+        await matrixRuntime.selectTool('select');
+        const before = matrixRuntime.readState().objects;
+        const commands = [{op: 'move', point: [0, 0]}, {op: 'line', point: [18, 0]},
+          {op: 'line', point: [18, 12]}, {op: 'line', point: [0, 12]}, {op: 'close'}];
+        for (let i = 0; i < count; ++i) {
+          await matrixRuntime.createVectorPath({commands, x: 425 + 24 * (i % 8), y: 452 + 18 * Math.floor(i / 8)});
+        }
+        await matrixRuntime.selectTool('ink');
+        if (matrixRuntime.readState().objects !== before + count) throw Error('missing extra paths');
+        const blob = await captureBoardFile(matrixRuntime, matrixRuntime.diagnostics.readCacheProfile().profile);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'expanded.axiom-debug';
+        a.click();
+      }, extraPaths)]);
+    input = path.join(output, 'expanded.axiom-debug');
+    assert.notEqual(path.resolve(input), path.resolve(board), 'use a separate output directory');
+    await file.saveAs(input);
+    await setup.close();
+  }
+  const page = await browser.newPage(options);
   const errors = [], stages = [], images = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route(new URL('axiom.mjs', url).href, async route => {
@@ -86,7 +124,7 @@ try {
       return link.call(this, program);
     };
   });
-  const {target} = await openColdBoard(page, url, board, null, viewport);
+  const {target} = await openColdBoard(page, url, input, null, viewport, cacheProfile);
   // Start the optional check in ink mode so the normal selectTool below
   // repeats the current tool. Neither that nor a preset change needs to
   // present a second copy of the restored board.
@@ -111,6 +149,7 @@ try {
     return {generation, objects, profileId, revision, build: matrixRuntime.readBuildInfo(),
       profile: matrixRuntime.diagnostics.readCacheProfile().profile};
   }, brush);
+  if (cacheProfile) assert.equal(before.profile, cacheProfile);
   await waitForCameraFrame(page, target);
   const cdp = await page.context().newCDPSession(page);
   cdp.on('Page.screencastFrame', e => {
@@ -157,7 +196,7 @@ try {
     touch(i, 0, 0, width * .36 / Math.max(1, factor) * factor ** t));
   const pan = (name, sign) => gesture(name, 27, 17, (i, t) =>
     touch(i, sign * t * panPixels, sign * t * panPixels / 3, 105));
-  await pen('draw', 0, 100);
+  await pen('draw', 0, firstStrokeSteps);
   await pinch('out', .121);
   await pan('pan', 1);
   await pinch('in', 7.8);
@@ -198,7 +237,7 @@ try {
   });
   console.table(rows.map(r => ({name: r.name, ...r.screen, submits: r.submits?.updates ?? '-', empty: r.emptyFrames})));
   await writeFile(path.join(output, 'pinch.json'), JSON.stringify({before, after, finalCamera, viewport, dpr,
-    delay, panPixels, rows, pixels, trace, errors, previewLinks, firstInkMs}, null, 2));
+    delay, panPixels, firstStrokeSteps, extraPaths, rows, pixels, trace, errors, previewLinks, firstInkMs}, null, 2));
   await page.screenshot({path: path.join(output, 'final.png')});
   assert.deepEqual([...errors, ...trace.errors], []);
   assert.equal(after.activeContacts, 0);

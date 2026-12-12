@@ -321,6 +321,7 @@ class RuntimeCompositionCore final {
   std::unique_ptr<CanvasRuntimeFacade> controlFacade_;
   std::unique_ptr<MultiSelectionPort> multiSelectionPort_;
   std::optional<interaction::PreviewPresentationCapture> pendingPreviewCapture_;
+  std::optional<semantic::SemanticGeneration> brushClaimOpportunity_;
   std::uint64_t pendingPreviewPresentCount_ = 0;
   std::uint64_t pendingPreviewWorkId_ = 0;
   std::optional<RuntimeFrameOpportunity::PreviewWork> pendingPreviewIdentity_;

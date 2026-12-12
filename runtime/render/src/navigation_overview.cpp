@@ -3,6 +3,7 @@
 #include "navigation_pixel_validity.hpp"
 #include "skia_render_cache_internal.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
+#include "canvas/render/navigation_sources.hpp"
 #include "canvas/text/text_layout.hpp"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -18,7 +19,6 @@ namespace canvas::render::internal {
 namespace {
 // A single draw or lookup must fit an idle opportunity even before it can
 // yield. Larger inputs remain eligible for the regular tile scheduler.
-constexpr std::size_t overviewEntryLimit = 256;
 constexpr std::size_t overviewBodyLimit = 32;
 constexpr std::size_t overviewMaskLimit = 64;
 constexpr std::size_t overviewKnotLimit = 512;
@@ -28,6 +28,30 @@ constexpr std::size_t mobileOverviewPixelLimit = 512U * 1024;
 constexpr std::size_t mobileDetailPixelLimit = 2U * 1024 * 1024;
 constexpr std::size_t overviewPatchLimit = 512U * 1024;
 constexpr std::size_t overviewMemoryLimit = 48U * 1024 * 1024;
+
+// The Web overview is rasterized on the input thread. A larger memory tier
+// can afford a larger image but does not buy more time before the next move.
+// Estimate repeated raster work from projected ink bounds and erase passes.
+// Four full planes at the ordinary 512 Ki pixel resolution are the target.
+std::size_t webInkPixelLimit(const FramePlan& plan, std::size_t limit) {
+    const auto& view = plan.frame.worldViewport;
+    const double area = double(view.right - view.left) * (view.bottom - view.top);
+    if (!(area > 0)) return limit;
+    double work = 0;
+    for (const auto& entry : plan.referenceDrawList.entries) {
+        if (!entry.contributesPixels || !isInkReference(entry)) continue;
+        const auto& b = entry.record.worldBounds;
+        const auto width = std::min(b.right, view.right) - std::max(b.left, view.left);
+        const auto height = std::min(b.bottom, view.bottom) - std::max(b.top, view.top);
+        if (width > 0 && height > 0)
+            work += double(width) * height * (1. + entry.record.eraseMasks.size());
+    }
+    if (!(work > 0)) return limit;
+    // Use discrete sizes so a small insertion can reuse the prior pixel grid.
+    while (limit > 128U * 1024 && work * limit > area * (4 * mobileOverviewPixelLimit))
+        limit = std::max<std::size_t>(128U * 1024, limit / 2);
+    return limit;
+}
 
 struct OverviewRect {
     int left, top, right, bottom;
@@ -219,12 +243,12 @@ struct NavigationOverview::Job {
 
     bool start(const FramePlan& plan, const RenderCacheOptions& options,
                const std::shared_ptr<resources::ResourceBudgetManager>& owner, bool reducedResolution,
-               bool useBaselineResolution, const Previous* previous) {
+               bool useBaselineResolution, const Previous* previous, bool webPreview) {
         const auto& frame=plan.frame;
         const auto& a=plan.referenceDrawList.worldToView;
         if (!owner || !options.enabled || plan.transparentBackground ||
             plan.background.mode!=foundation::BackgroundMode::kPlain || plan.background.color[3]!=1 ||
-            plan.referenceDrawList.entries.size()>overviewEntryLimit ||
+            plan.referenceDrawList.entries.size()>kNavigationOverviewEntryLimit ||
             !(a.a>0 && a.a==a.d && a.b==0 && a.c==0) ||
             !(frame.metrics.logicalWidth>0 && frame.metrics.logicalHeight>0) ||
             !frame.metrics.physicalWidth || !frame.metrics.physicalHeight ||
@@ -265,7 +289,8 @@ struct NavigationOverview::Job {
             bytes=std::min(bytes,remaining/2);
         }
         if (bytes<=metadata+256) return false;
-        const auto pixelLimit=std::min(reducedResolution ? mobilePixels : overviewPixelLimit,
+        const auto desiredPixels = webPreview && keepRasters ? webInkPixelLimit(plan, mobilePixels) : mobilePixels;
+        const auto pixelLimit=std::min(reducedResolution ? desiredPixels : overviewPixelLimit,
                                        (bytes-metadata-256)/8);
         if (!pixelLimit) return false;
         auto scale=std::min({1., std::sqrt(double(pixelLimit)/double(physicalPixels)),
@@ -550,7 +575,8 @@ NavigationOverview::NavigationOverview() = default;
 NavigationOverview::~NavigationOverview() = default;
 NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,const RenderCacheOptions& options,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,ImageResourceResolver* images,
-        SkiaTextResources* text,SkiaRenderCache* cache,bool reducedResolution,const Previous* previous) {
+        SkiaTextResources* text,SkiaRenderCache* cache,bool reducedResolution,const Previous* previous,
+        bool webPreview) {
     if (image_) return Status::kReady;
     const auto unavailable = [&] {
         const bool retry = job_ && job_->higherResolution;
@@ -563,7 +589,7 @@ NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,con
     try {
         if (!job_) {
             job_=std::make_unique<Job>();
-            if (!job_->start(plan,options,budget,reducedResolution,useBaselineResolution_,previous)) return unavailable();
+            if (!job_->start(plan,options,budget,reducedResolution,useBaselineResolution_,previous,webPreview)) return unavailable();
         }
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::microseconds(
             std::min<std::uint64_t>(6000, options.navigationMicroseconds));

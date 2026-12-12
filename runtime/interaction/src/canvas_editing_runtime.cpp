@@ -54,7 +54,7 @@ namespace canvas::interaction {
 namespace {
 // Restore prefetch is optional. Bound the work of building a whole-scene draw
 // list before Render checks whether it can prepare this particular document.
-constexpr std::size_t kMaxOverviewObjects = 128;
+constexpr auto kMaxOverviewObjects = render::kNavigationOverviewEntryLimit;
 constexpr unsigned kMaxOverviewOpportunities = 256;
 std::optional<foundation::WorldRect> documentViewBounds(const RuntimeScene& scene) {
   std::optional<foundation::WorldRect> bounds;

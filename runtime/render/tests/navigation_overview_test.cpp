@@ -260,6 +260,46 @@ void testFallback(const FramePlan& plan, const RenderCacheOptions& options) {
     check(pending > 0 && budget->used() == 0, "failed job retained its partially drawn prefix");
 }
 
+void testDenseWebOverview(const FramePlan& plan) {
+    // Same world, higher screen density. A small board still gets the detail
+    // tier. Stacking many copies over it must bound the CPU raster workload.
+    const auto& base = plan.frame;
+    FrameState frame{base.viewId, base.camera, base.worldViewport,
+        {width, height, width * 8, height * 8, 8, 1}, base.sceneGeneration, base.sceneReadToken,
+        base.surfaceGeneration, base.metricsGeneration, base.frameId, base.viewportClip};
+    RenderCacheOptions options;
+    options.maxBytes = 512U << 20;
+    options.sharedMaxBytes = 1024U << 20;
+    options.maxEntryBytes = 128U << 20;
+    auto budget = std::make_shared<Budget>(resources::BudgetLimits{options.maxBytes, options.sharedMaxBytes});
+    for (const unsigned copies : {0U, 128U, 253U}) {
+        const auto& original = plan.referenceDrawList;
+        ReferenceDrawList list{.frame=frame, .queryWorldRect=original.queryWorldRect,
+            .worldToView=original.worldToView, .viewportClip=base.viewportClip, .entries=original.entries};
+        for (unsigned i=0; i<copies; ++i) list.entries.push_back(stroke(100+i, 0));
+        const FramePlan source{frame, std::move(list)};
+        Overview overview;
+        auto status = Overview::Status::kPending;
+        for (unsigned i=0; i<1024 && status==Overview::Status::kPending; ++i)
+            status = overview.advance(source, options, budget, nullptr, nullptr, nullptr, true, nullptr, true);
+        if (copies == 253) {
+            check(status == Overview::Status::kUnavailable, "oversize overview was admitted");
+            unpublished(overview, *budget);
+            continue;
+        }
+        auto image = overview.takeImage();
+        check(status==Overview::Status::kReady && image, "Web overview did not complete");
+        const int area = image->width() * image->height();
+        check(copies ? area <= 128 * 1024 : area == 512 * 1024, "Web overview ignored ink overdraw");
+        SkBitmap bitmap;
+        bitmap.allocPixels(SkImageInfo::MakeN32Premul(image->width(), image->height()));
+        check(image->readPixels(nullptr, bitmap.pixmap(), 0, 0), "Web overview readback");
+        const auto at = [&](int x) { return bitmap.getColor(x * image->width()/width, image->height()/2); };
+        check(at(38) == SK_ColorBLUE && at(116) == SK_ColorRED, "Web overview changed ink or its erasure");
+    }
+    check(budget->used() == 0, "Web overview leaked reservations");
+}
+
 void testRetinaOverviewWithPendingErase(const FramePlan& plan, bool largerCache, bool sharedPressure = false) {
     const auto& base = plan.frame;
     constexpr int viewWidth=1180, viewHeight=820;
@@ -354,6 +394,7 @@ int main() {
         testLongSweepAndDistinctBodies(plan, options);
         testMaterialInk(plan, options);
         testFallback(plan, options);
+        testDenseWebOverview(plan);
         testRetinaOverviewWithPendingErase(plan, false);
         testRetinaOverviewWithPendingErase(plan, true);
         testRetinaOverviewWithPendingErase(plan, true, true);

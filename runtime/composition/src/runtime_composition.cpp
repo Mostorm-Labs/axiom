@@ -564,6 +564,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     out.navigationPresented = true;
   }
   AXIOM_IF_EVENT("nc_route point=before_pending semantic=%llu scene=%llu camera=%llu partial=%u transient_dirty=%u canonical_dirty=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(runtime_->partialEraseFeedbackActive()),unsigned(runtime_->transientOverlayDirty()),unsigned(runtime_->canonicalPresentationDirty()));
+  const bool hadBrushHandoff = runtime_->pendingCanonicalHandoffCount() != 0;
   if (!navigationBeforeBrush) {
     AXIOM_FRAME_TIMING_SCOPE(pendingTiming,pending_owner);
     runtime_->serviceCpuPendingErases();
@@ -594,8 +595,27 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   // submits the selection frame normally.
   const bool awaitingViewportClaim = runtime_->selectionOverlay() != nullptr &&
       runtime_->pendingViewportGesture();
+  // A just-committed stroke is still on the WebGL preview plane. Let input
+  // run before preparing the old camera. If two fingers arrived in that
+  // turn, allow their first move as well. A stationary claim cannot keep
+  // renewing this deferral. Only an actual receipt completes the handoff.
+  const auto previousBrush = brushClaimOpportunity_;
+  brushClaimOpportunity_.reset();
+  bool holdForBrush = false;
+  if (shouldCanonical && !forceCanonical && !out.navigationPending && !editingTransient &&
+      runtime_->pendingCanonicalHandoffCount() == 1 && runtime_->previewActive()) {
+    const auto* target = runtime_->activeSurfaceProvider();
+    if (target && target->describe().backend == render::RenderTargetBackend::kWebGL2) {
+      if (!hadBrushHandoff) {
+        brushClaimOpportunity_ = runtime_->semanticGeneration();
+        holdForBrush = true;
+      } else if (previousBrush == runtime_->semanticGeneration() && runtime_->viewportGestureClaimed()) {
+        holdForBrush = true;
+      }
+    }
+  }
   if (shouldCanonical && !out.navigationPending && !editingTransient &&
-      !awaitingViewportClaim) {
+      !awaitingViewportClaim && !holdForBrush) {
     AXIOM_FRAME_TIMING_SCOPE(canonicalTiming,canonical_frame);
     const auto frameId = runtime_->nextCanonicalFrameId();
     if (frameId == 0U) return false;

@@ -520,6 +520,20 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
         if (!overviewPreparation_ || !overviewPreparation_->sameScene(provider, f, background, resourceEpoch_) ||
             overviewPreparation_->frame.worldViewport != f.worldViewport ||
             (erase.owner ? !overviewPreparation_->erase.matches(erase) : bool(overviewPreparation_->erase.owner))) {
+            // Two small interaction planes, their layers and uploads need
+            // headroom even when the previous exact frame filled the pool.
+            // Drop only idle work surfaces in their owning WebGL context.
+            // Outstanding GPU leases remain charged until actual completion.
+            constexpr std::size_t overviewHeadroom = 8U * 1024 * 1024;
+            if (backend == RenderTargetBackend::kWebGL2 && !erase.owner && renderCache_ &&
+                resourceBudget_->reserveAvailability(resources::ResourceClass::kNavigation, overviewHeadroom, true)
+                    == resources::ResourceBudgetManager::ReserveAvailability::kUnavailable) {
+                const auto acquired = provider.acquire();
+                if (acquired.code != SkiaSurfaceAcquireCode::kAcquired)
+                    return BackendSubmissionResult::retry("overview target busy");
+                if (acquired.frame.generation == f.surfaceGeneration.value()) renderCache_->releaseIdleScratch();
+                provider.release();
+            }
             overviewPreparation_ = std::make_shared<OverviewPreparation>(provider, f, background, resourceEpoch_, erase);
             auto plan = build(f);
             if (!plan || plan->frame != f || plan->background != background || plan->transparentBackground ||
@@ -571,7 +585,8 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
             idleOptions.navigationMicroseconds = std::min<std::uint64_t>(idleOptions.navigationMicroseconds, remaining);
         }
         const auto result = stage.advance(*preparation.plan, idleOptions, resourceBudget_, images_, &textResources_,
-                                          renderCache_.get(), compact, previous ? &*previous : nullptr);
+                                          renderCache_.get(), compact, previous ? &*previous : nullptr,
+                                          backend == RenderTargetBackend::kWebGL2 && !erase.owner);
         if (result == internal::NavigationOverview::Status::kPending)
             return BackendSubmissionResult::retry("restored overview progressing");
         if (result != internal::NavigationOverview::Status::kReady) {

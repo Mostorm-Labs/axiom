@@ -34,7 +34,8 @@ public:
     Status advance(const FramePlan&, const RenderCacheOptions&,
                    const std::shared_ptr<resources::ResourceBudgetManager>&,
                    ImageResourceResolver*, SkiaTextResources*, SkiaRenderCache*,
-                   bool reducedResolution = false, const Previous* previous = nullptr);
+                   bool reducedResolution = false, const Previous* previous = nullptr,
+                   bool webPreview = false);
     sk_sp<SkImage> takeImage();
     resources::ResourceLease takeLease();
     InkLayers takeInkLayers() { return std::move(layers_); }
