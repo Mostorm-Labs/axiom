@@ -15,6 +15,8 @@ struct NativeSurfacePair final {
  std::unique_ptr<render::SkiaSurfaceProvider> canonical,preview;
  std::string canonicalProfile,previewProfile;
  std::function<std::shared_ptr<const NativeDrawablePresentation>()> latestCanonicalPresentation;
+ // Optional one-shot work on the owner thread of the newly bound pair.
+ std::function<void()> primePreview{};
 };
 using NativeSurfaceFactory=std::function<NativeSurfacePair(const NativeView&)>;
 std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(

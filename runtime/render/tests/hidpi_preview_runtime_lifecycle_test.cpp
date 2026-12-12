@@ -173,6 +173,27 @@ void cancel(const char* profile, unsigned dpr, json& rows) {
     require(h.core.readback().semanticGeneration==before, "cancel mutates document");
     require(retained==0 && scratch==0, "HD-L1 actual deferred renderer retains inactive stable/scratch leases");
 }
+void metalMaterialWarmup(json& rows) {
+    Host h("chalk-compact-v1", 2);
+    require(h.actual().selectBrushProfile("chalk-compact-v1", 5), "select textured brush");
+    h.frame();
+    const auto generation = h.core.readback().semanticGeneration;
+    const auto presented = h.canonical->presentCount();
+    unsigned steps = 0;
+    while (h.frame().previewWarmupPending)
+        require(++steps <= 4, "Metal material preparation did not settle");
+    require(steps > 0, "idle Metal brush did not prepare its material");
+    require(h.preview->presentCount() == 0 && h.canonical->presentCount() == presented &&
+            !h.core.previewActive() && h.core.readback().semanticGeneration == generation,
+            "material warmup presented pixels or edited the document");
+    require(!h.frame().previewWarmupPending, "same Metal context repeated material preparation");
+    require(h.pointer(input::PointerPhase::kDown), "start input after warmup");
+    require(!h.frame().previewWarmupPending, "idle preparation ran during writing");
+    require(h.pointer(input::PointerPhase::kCancel), "cancel after warmup");
+    h.drain();
+    h.empty("warmup retained scratch pixels");
+    rows.push_back({{"case","metal-material-warmup"},{"steps",steps}});
+}
 void metalBrushClaim(json& rows) {
     Host h("chalk-compact-v1", 2);
     h.draw();
@@ -335,6 +356,7 @@ void closeAndQuota(json& rows) {
 int main(int argc, char** argv) try {
     auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
     json rows=json::array();
+    metalMaterialWarmup(rows);
     metalBrushClaim(rows);
     for(const auto profile:{"crayon-wax-v1","chalk-compact-v1"})for(unsigned dpr:{2U,4U}){
         cancel(profile,dpr,rows);handoff(profile,dpr,false,rows);handoff(profile,dpr,true,rows);

@@ -5004,9 +5004,9 @@ bool CanvasEditingRuntime::serviceIdleBrushPreview() noexcept {
   if (!platformPresentationDeferred_ || !surface_.available || !inkBrushConfig_ ||
       toolMode_ != ToolMode::kBrush || panTool_ || selectionMode_ || textTool_ || creationMode_ ||
       pendingViewportGesture() || coordinator_->viewportClaimed() || !brushSessions_.empty() ||
-      cpuPendingBusy() || !previewProvider_ ||
-      previewProvider_->describe().backend != render::RenderTargetBackend::kWebGL2) return false;
-  // WebGL's preview context is distinct from the canonical one. A brush
+      cpuPendingBusy() || previewActive() || !previewProvider_ ||
+      !render::supportsCompactOverview(previewProvider_->describe().backend)) return false;
+  // The preview context is distinct from the canonical one. A brush
   // used to draw an imported board can still be cold on the input surface.
   return previewRenderer_.prepareMaterialPreview(*previewProvider_, *inkBrushConfig_);
 }
@@ -5037,18 +5037,20 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   auto* target = activeSurfaceProvider();
   const auto backend = target ? target->describe().backend : render::RenderTargetBackend::kRaster;
   const bool metal = backend == render::RenderTargetBackend::kMetal;
+  const bool liveErase = prepareRestoredView && metal && !drawing && !frozenErasePreview &&
+      toolMode_ == ToolMode::kPartialEraser && eraserTraces_.size() == 1 && brushSessions_.empty();
   if (prepareRestoredView) {
-    // pendingViewportGesture also covers the single pen that produced the
-    // preview. Only that drawing case can prepare the committed backdrop.
-    // A viewport claim always takes priority and no tiles run during ink.
+    // A single active eraser can own both the pending contact and an empty
+    // selection view. Prepare only the unchanged backdrop here. Actual
+    // presentation still requires the live mask and compatible overlays.
     if (!render::supportsCompactOverview(backend) || !platformPresentationDeferred_ || !surface_.available ||
         (!metal && !restoredNavigationOpportunities_ && !restoredOverviewOpportunities_) ||
         !exact || exact->surfaceGeneration.value() != surface_.generation ||
         exact->metricsGeneration.value() != surface_.metricsGeneration ||
         exact->sceneReadToken.value() != sceneRevision() ||
         exact->camera.generation.value() != cameraGeneration() || canonicalPresentationDirty() ||
-        coordinator_->viewportClaimed() || (!drawing && (pendingViewportGesture() || !brushSessions_.empty())) ||
-        selectionOverlay() || !historySceneReady())
+        coordinator_->viewportClaimed() || (!drawing && !liveErase && (pendingViewportGesture() || !brushSessions_.empty())) ||
+        (!liveErase && selectionOverlay()) || !historySceneReady())
         return false;
   } else {
     // A live preview or its seal changes navigation eligibility, not the cost
@@ -5119,7 +5121,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
       };
       const auto result = skiaRenderer_.prepareNavigationOverview(*target, projection, *bounds,
           semanticObjects_.documentBackground(), build, eraseIdentity,
-          drawing ? std::optional{strokeDeadline} : std::nullopt);
+          drawing || liveErase ? std::optional{strokeDeadline} : std::nullopt);
       if (prepareRestoredView) {
         if (metal) return result.code == render::BackendSubmissionCode::kRetry;
         if (result.code != render::BackendSubmissionCode::kRetry || !--restoredOverviewOpportunities_)
@@ -5749,8 +5751,15 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   if (rendered.code != render::BackendSubmissionCode::kAccepted) {
     canonicalPresentationRetryable_ = rendered.code == render::BackendSubmissionCode::kRetry;
     AXIOM_FRAME_TIMING_OUTCOME(canonicalPresentationRetryable_?"retry":"rejected");
-    if (canonicalPresentationRetryable_) canonicalPresentationDirty_ = true;
-    else exactDemand_.reset();
+    if (canonicalPresentationRetryable_) {
+      canonicalPresentationDirty_ = true;
+      // A restored board can take many opportunities to show its first
+      // frame. Prepare one offscreen material step between Metal retries,
+      // before the user can start writing on the first visible frame.
+      if (!lastSubmittedCanonicalFrameState_ && !lastPresentedCanonicalFrameState_ &&
+          activeSurfaceProvider()->describe().backend == render::RenderTargetBackend::kMetal)
+        (void)serviceIdleBrushPreview();
+    } else exactDemand_.reset();
     AXIOM_ANDROID_DIAG("present skia failed: %s framegen=%llu providergen=%llu",
                        rendered.message.c_str(),
                        static_cast<unsigned long long>(frame.surfaceGeneration.value()),
@@ -6037,6 +6046,12 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
           intent.frozenWorldHull ? &*intent.frozenWorldHull : nullptr)) {
         recordSubmittedViewport({zoom, 0, 0, zoom, viewport.translationX, viewport.translationY});
         return completePreview();
+      }
+      // Idle work stops during the gesture. Advance a missing backdrop on
+      // each move while the regular transient renderer still shows the cut.
+      if (!intent.serial && eraserTraces_.contains(intent.session)) {
+        bool ignored = false;
+        (void)serviceNavigationPresentation(std::chrono::steady_clock::now(), ignored, true);
       }
     }
   }
