@@ -40,6 +40,8 @@ export const DEMO_PRIMARY_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' 
 export const DEMO_LANDSCAPE_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties' | 'eraser'> | 'sticky' | 'more'> & {readonly submenu:boolean})[];
 export type DemoDebugTab = 'parameters' | 'diagnostics' | 'drawing';
 export const DEMO_DEBUG_TABS: readonly Choice<DemoDebugTab>[];
+export const DEMO_INK_PREVIEW_MODES: readonly Choice<'canonical' | 'fixed'>[];
+export const DEMO_INK_PREVIEW_TINT: Readonly<Color>;
 export const DEMO_BOARD_CHROME: Readonly<Record<
   'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page'
   | 'themeLight' | 'themeDark' | 'brushSettings' | 'eraserSettings', string

@@ -1,6 +1,6 @@
 import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-owner.mjs';
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
-import {copyDiagnosticsOptions, fontImportArgs} from '../api/internal/values.mjs';
+import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
@@ -435,6 +435,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,
         readCacheUsage:()=>call('diagnostics',{action:'readCacheUsage'}).value,
+        readInkPreviewColor:()=>call('diagnostics',{action:'readInkPreviewColor'}).value,
+        setInkPreviewColor:async color=>{
+          const value=copyValue(color);
+          return enqueue(()=>call('diagnostics',{action:'setInkPreviewColor',color:value}).value,false);
+        },
       }),
       readBuildInfo:()=>call('version'),
       readState:()=>call('state').value,

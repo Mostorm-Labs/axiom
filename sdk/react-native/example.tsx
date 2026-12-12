@@ -68,6 +68,8 @@ import {
   DEMO_FILL_MODES,
   DEMO_GEOMETRY_TOOLS,
   DEMO_INK_PALETTE,
+  DEMO_INK_PREVIEW_MODES,
+  DEMO_INK_PREVIEW_TINT,
   DEMO_INSERT_ITEMS,
   DEMO_LANDSCAPE_BRUSH_WIDTHS,
   DEMO_LANDSCAPE_MINIMAP_SIZE,
@@ -525,6 +527,11 @@ function ValueInput({label, description, value, onCommit, numeric, color, disabl
   const styles = useDemoStyles();
   const [draft, setDraft] = useState<{basis: string; text: string}>();
   const editing = draft?.basis === value;
+  const finish = (text: string) => {
+    const next = text.trim();
+    setDraft(undefined);
+    if (editing && next !== value) onCommit(next);
+  };
   return (
     <TextInput
       accessibilityLabel={label}
@@ -537,11 +544,8 @@ function ValueInput({label, description, value, onCommit, numeric, color, disabl
       keyboardType={numeric ? 'numbers-and-punctuation' : 'default'}
       selectTextOnFocus
       onChangeText={text => setDraft({basis:value,text})}
-      onEndEditing={event => {
-        const next = event.nativeEvent.text.trim();
-        setDraft(undefined);
-        if (editing && next !== value) onCommit(next);
-      }}
+      onBlur={isWebDemo ? () => finish(draft?.text ?? value) : undefined}
+      onEndEditing={isWebDemo ? undefined : event => finish(event.nativeEvent.text)}
       style={[styles.input, color && styles.colorInput, disabled && styles.disabled]}
     />
   );
@@ -1655,8 +1659,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const inlineDiagnostic = diagnosticsHost?.current?.controller === controller ? diagnosticsHost.current : undefined;
   const [debugTab, setDebugTab] = useState<BoardDebugTab>('parameters');
   const [windowsCanvasScale, setWindowsCanvasScale] = useState(0);
-  const [diagnosticsAvailable, setDiagnosticsAvailable] = useState(false);
+  const [cacheDiagnosticsAvailable, setCacheDiagnosticsAvailable] = useState(false);
+  const [inkPreviewColor, setInkPreviewColor] = useState<Color | null>();
+  const lastFixedInkPreviewColor = useRef<Color>([...DEMO_INK_PREVIEW_TINT]);
   const hasInlineDiagnostics = Boolean(diagnosticsHost);
+  const diagnosticsAvailable = landscape && hasInlineDiagnostics && cacheDiagnosticsAvailable;
   const [dockMenu, setDockMenu] = useState<DockMenu>();
   const [mapPinned, setMapPinned] = useState(false);
   const [parametersOpen, setParametersOpen] = useState(false);
@@ -1733,13 +1740,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const initialized = state !== undefined;
   useEffect(() => {
-    if (!landscape || !initialized || !hasInlineDiagnostics) return;
+    if (!initialized) return;
     let active = true;
-    void controller.readBuildInfo().then(info => {
-      if (active) setDiagnosticsAvailable(Boolean(info.features.diagnosticCacheProfiles));
-    }, () => { if (active) setDiagnosticsAvailable(false); });
+    void (async () => {
+      const {features} = await controller.readBuildInfo();
+      if (!active) return;
+      setCacheDiagnosticsAvailable(Boolean(features.diagnosticCacheProfiles));
+      if (!features.inkPreviewColor) return;
+      const color = await controller.diagnostics.readInkPreviewColor();
+      if (active) {
+        if (color) lastFixedInkPreviewColor.current = color;
+        setInkPreviewColor(color);
+      }
+    })().catch(cause => { if (active) setError(errorMessage(cause)); });
     return () => {active = false;};
-  }, [controller, initialized, landscape, hasInlineDiagnostics]);
+  }, [controller, initialized, setError]);
   useEffect(() => {
     setDockMenu(undefined);
     setShapeMenu(undefined);
@@ -1974,6 +1989,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       }
     });
   };
+  const changeInkPreviewColor = (resolve: () => Color | null) => run(async () => {
+    const applied = await controller.diagnostics.setInkPreviewColor(resolve());
+    if (applied) lastFixedInkPreviewColor.current = applied;
+    setInkPreviewColor(applied);
+  });
   const toggleDock = (menu: DockMenu, activate?: () => void) => {
     if (landscape) setShapeMenu(undefined);
     setDockMenu(open => open === menu ? undefined : menu);
@@ -2197,7 +2217,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const roundInkPreview = ready && ink && selectedBrushId === 'round' && brush &&
     brush.opacity > 0 && brush.color[3] > 0 && !dockMenu && !activeShapeMenu &&
     !textSession && !crop && !background && !exporting && !importing && !renaming && !presetDialog && !switchDialog;
-  // Leave the sides of the amber outline visible beneath the preview.
+  // Leave the sides of the SDK outline visible beneath the hardware preview.
   const roundInkWidth = roundInkPreview ? brush.size * (state?.camera.scale ?? 1) * 0.66 : 0;
   useEffect(() => {
     if (!s65Preview || !surfaceEnabled) return;
@@ -2750,6 +2770,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {children}
     </View>
   );
+  const choosePreviewPaint = (hex: string) =>
+    changeInkPreviewColor(() => parseColor(hex, lastFixedInkPreviewColor.current[3]));
+  const inkPreviewProperties = inkPreviewColor !== undefined && <>
+    <QuickChoices label="显示颜色" options={DEMO_INK_PREVIEW_MODES}
+      value={inkPreviewColor ? 'fixed' : 'canonical'} onChoose={mode =>
+        changeInkPreviewColor(() => mode === 'canonical' ? null : lastFixedInkPreviewColor.current)} />
+    {inkPreviewColor && <>
+      <QuickPalette label="预览颜色" color={inkPreviewColor} none={false} heading ink
+        onChoose={choosePreviewPaint} onCustom={choosePreviewPaint} />
+      <RangeField range={['预览不透明度', 0, 100, 1]} value={Math.round(inkPreviewColor[3] * 100)} unit="%"
+        onCommit={percent => changeInkPreviewColor(() => {
+          const [r, g, b] = lastFixedInkPreviewColor.current;
+          return [r, g, b, percent / 100];
+        })} />
+    </>}
+  </>;
   const brushProperties = showParameters && ink && brush && <>
     <Text style={styles.hint}>{brushControls.hint}</Text>
     {selectedBrushId === 'round' && roundModes.length > 0 &&
@@ -2811,6 +2847,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {activeDebugTab === 'parameters' && <ScrollView ref={parameterScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         <ParameterForm.Provider value>
           <React.Fragment key={parameterScope}>
+            {renderParameterSection('笔迹预览',inkPreviewProperties)}
             {renderParameterSection('画笔',brushProperties)}
             {renderParameterSection('工具选项', selecting && !selectedCount ? (
               <QuickChoices label="选择方式" options={DEMO_SELECTION_MODES} value={selectionMode}

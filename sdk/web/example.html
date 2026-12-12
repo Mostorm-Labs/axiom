@@ -1118,6 +1118,7 @@ import {installDemoDiagnostics, openDemoRuntime} from './demo-diagnostics.mjs';
 import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
   DEMO_DEBUG_TABS, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_GEOMETRY_TOOLS,
+  DEMO_INK_PREVIEW_MODES, DEMO_INK_PREVIEW_TINT,
   DEMO_LANDSCAPE_BRUSH_WIDTHS, DEMO_LANDSCAPE_MINIMAP_SIZE, DEMO_LANDSCAPE_QUICK_COLORS, DEMO_LANDSCAPE_THEME, DEMO_LANDSCAPE_TOOLS, DEMO_ZOOM_PRESETS,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
   DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_NIB_COLORS, DEMO_BRUSH_NIBS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
@@ -2758,6 +2759,44 @@ try {
     section.className = 'property-section'; heading.textContent = label;
     section.append(heading,...groups); parent.append(section);
     return section;
+  }
+  if (sdk.readBuildInfo().features.inkPreviewColor) {
+    const previewControls = group(propertyScroll);
+    propertyScroll.prepend(propertySection(propertyScroll, '笔迹预览', previewControls));
+    const modeRow = group(previewControls);
+    modeRow.classList.add('parameter-buttons');
+    let current = sdk.diagnostics.readInkPreviewColor();
+    let lastFixed = current ?? [...DEMO_INK_PREVIEW_TINT];
+    const apply = async color => {
+      current = await sdk.diagnostics.setInkPreviewColor(color);
+      if (current) lastFixed = current;
+      showPreviewPaint();
+    };
+    const modes = DEMO_INK_PREVIEW_MODES.map(({id,label}) => [
+      id, button(modeRow, label, () => apply(id === 'canonical' ? null : lastFixed), `ink-preview-${id}`),
+    ]);
+    const picker = field(previewControls, '预览颜色', 'color', 'ink-preview-color');
+    const opacityRow = document.createElement('div');
+    opacityRow.className = 'brush-parameter-controls';
+    previewControls.append(opacityRow);
+    const opacity = numericField(opacityRow, ['预览不透明度', 0, 100, 1], 'range', 'ink-preview-opacity');
+    const opacityValue = document.createElement('output');
+    opacityValue.setAttribute('for', opacity.id);
+    opacityRow.append(opacityValue);
+    function showPreviewPaint() {
+      for (const [id, control] of modes)
+        control.setAttribute('aria-pressed', String(id === (current ? 'fixed' : 'canonical')));
+      picker.parentElement.hidden = opacityRow.hidden = current === null;
+      if (current) {
+        picker.value = hex(current);
+        opacity.value = String(Math.round(current[3] * 100));
+        opacityValue.value = opacity.value + '%';
+      }
+    }
+    picker.onchange = () => run(() => apply(rgba(picker.value, lastFixed[3])));
+    opacity.oninput = () => { opacityValue.value = opacity.value + '%'; };
+    opacity.onchange = () => run(() => apply([...lastFixed.slice(0,3), opacity.valueAsNumber / 100]));
+    showPreviewPaint();
   }
   const parameterActions = group(details,'parameter-actions');
   const syncParameterActions = mirrorObjectActions(parameterActions);

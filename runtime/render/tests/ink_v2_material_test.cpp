@@ -928,7 +928,7 @@ int main(int argc,char** argv){
             require(provider.resize(width,height).code==render::BackendSubmissionCode::kAccepted&&preview.rebind(provider.generation())&&preview.renderIfDirty(style),"rebind preview");
             require(provider.readbackRgba(rebuilt).code==render::BackendSubmissionCode::kAccepted&&rebuilt==draw(c,knots,1.5F,8.F,-12.F),"generation rebind changed pixels");
             const auto submits=renderer.submissionCount();require(preview.renderIfDirty(style)&&renderer.submissionCount()==submits,"clean preview resubmitted");
-            // The product's amber tint changes presentation paint only. Keep
+            // An explicit amber tint changes presentation paint only. Keep
             // the same pressure coverage and material, applying opacity once.
             delta.revision=3;
             render::PreviewStyleOverride amber;

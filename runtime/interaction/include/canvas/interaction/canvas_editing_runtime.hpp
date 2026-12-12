@@ -365,6 +365,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] std::pair<std::size_t, std::size_t> renderCacheUsage() const noexcept {
     return {skiaRenderer_.managedResourceBytes(), previewRenderer_.managedResourceBytes()};
   }
+  [[nodiscard]] std::optional<runtime::RgbaColor> inkPreviewColor() const noexcept {
+    return inkPreviewColor_;
+  }
+  [[nodiscard]] bool setInkPreviewColor(std::optional<runtime::RgbaColor>) noexcept;
   [[nodiscard]] runtime::ImageExportResult exportImage(const runtime::ImageExportOptions&) noexcept;
   [[nodiscard]] foundation::DocumentBackground documentBackground() const noexcept { return semanticObjects_.documentBackground(); }
   [[nodiscard]] bool setDocumentBackground(const foundation::DocumentBackground&);
@@ -1004,6 +1008,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::uint64_t erasePresentationInputRevision_=1;
   [[nodiscard]] render::TransientDisplayIdentity eraseDisplayIdentity()const noexcept;
   render::SkiaRenderer previewRenderer_;
+  std::optional<runtime::RgbaColor> inkPreviewColor_;
   mutable std::mutex previewRenderMutex_;
   mutable std::mutex previewProviderMutex_;
   std::uint64_t canonicalFrameCount_ = 0;

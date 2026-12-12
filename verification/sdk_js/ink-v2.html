@@ -10,6 +10,36 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(n=>n.toString(16).padStart(2,'0')).join('');
 const png=(owner=sdk)=>owner.exportImage({bounds:[0,0,800,550],padding:0});
 const create=async(id,restore)=>{const owner=await createRuntime({mount:document.getElementById(id),documentId,permission:'localSingleUser',builtinFonts:false,...(restore?{restore}:{}),onError:e=>errors.push(String(e)),onOperation:b=>{if(id==='a')packets.push(b);}});owners.push(owner);return owner;};
+const previewCanvas = () => document.querySelector('#a canvas[id$="-preview"]');
+function canvasPixels(canvas) {
+  const gl = canvas.getContext('webgl2');
+  const framebuffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+  return pixels;
+}
+function previewPixel(x, y) {
+  const canvas = previewCanvas(), dpr = canvas.width / 800;
+  const gl = canvas.getContext('webgl2');
+  const framebuffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  const pixel = new Uint8Array(4);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+  gl.readPixels(Math.floor(x * dpr), canvas.height - 1 - Math.floor(y * dpr), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+  return pixel;
+}
+async function waitForPreviewPixel(test, name) {
+  const deadline = performance.now() + 5000;
+  do {
+    // Midpoint of the sampled round-pen line, away from either end of the stroke.
+    const pixel = previewPixel(230, 40 + 14 * Math.sin(3));
+    if (test(pixel)) return check(true, name);
+    await new Promise(requestAnimationFrame);
+  } while (performance.now() < deadline);
+  check(false, name);
+}
 window.probe={
  revision:value=>{brushRevision=value;},
  ready:(async()=>{sdk=await create('a');remote=await create('b');})(),info:()=>sdk.readBuildInfo(),diagnostics:()=>({checks,errors,state:sdk?.readState()}),
@@ -17,7 +47,7 @@ window.probe={
    if(brushRevision>=5&&index===4){await sdk.setBrushConfig({...sdk.readBrushConfig(),deposition:.8,thinning:.55,streamline:.2});const wax=sdk.readBrushConfig();check(wax.version===2&&wax.deposition===.8&&wax.thinning===.55,'crayonPressureMaterialReadback');}
    if(brushRevision>=6&&(index===3||index===5)){await sdk.setBrushConfig({...sdk.readBrushConfig(),thinning:.45,streamline:.2});const c=sdk.readBrushConfig();check(c.version===2&&c.thinning===.45&&c.streamline===.2,profile+'PressureMaterialReadback');}
    check(sdk.readBrushConfig().size===(index===5?40:24),profile+'ConfigReadback');liveBefore={objects:sdk.readState().objects,operations:packets.length,generation:sdk.readState().generation};},
- async down(index){check(sdk.readState().objects===liveBefore.objects&&packets.length===liveBefore.operations,'previewTransient'+index);const p=document.querySelector('#a canvas:last-of-type');const g=p.getContext('webgl2'),pixels=new Uint8Array(p.width*p.height*4);g.readPixels(0,0,p.width,p.height,g.RGBA,g.UNSIGNED_BYTE,pixels);check(p.style.visibility!=='hidden'&&pixels.some((v,i)=>i%4===3&&v>0),'actualMaterialPreview'+index);
+ async down(index){check(sdk.readState().objects===liveBefore.objects&&packets.length===liveBefore.operations,'previewTransient'+index);const p=previewCanvas(),pixels=canvasPixels(p);check(p.style.visibility!=='hidden'&&pixels.some((v,i)=>i%4===3&&v>0),'actualMaterialPreview'+index);
    // Nonzero alpha somewhere cannot prove that the stroke follows the pointer.
    // Check the held pointer's final path segment in framebuffer coordinates.
    const dpr=p.width/800,cy=(40+index*70+Math.sin(6)*14)*dpr;
@@ -25,13 +55,40 @@ window.probe={
      for(let x=Math.floor(380*dpr);x<Math.min(p.width,410*dpr);++x)nearPointer+=pixels[((p.height-1-y)*p.width+x)*4+3];
    check(nearPointer>0,'previewAtPointer'+index);
    if(index<6){let red=0,green=0,blue=0;for(let i=0;i<pixels.length;i+=4){red+=pixels[i];green+=pixels[i+1];blue+=pixels[i+2];}
-     check(red>green&&green>blue,'amberPreview'+index);
+     check(blue>green&&green>red,'capturedPreviewPaint'+index);
+   }
+   if (index === 0) {
+     const {diagnostics} = sdk;
+     const brush = sdk.readBrushConfig(), brushAlpha = Math.round(brush.color[3] * brush.opacity * 255);
+     const capturedBlue = ([r, g, b, a]) => b > g && g > r && Math.abs(a - brushAlpha) <= 1;
+     const fixedGreen = alpha => ([r, g, b, a]) => g > b && b > r && Math.abs(a - alpha) <= 1;
+     check(sdk.readBuildInfo().features.inkPreviewColor === 1 && diagnostics.readInkPreviewColor() === null,
+       'inkPreviewDefaultAndCapability');
+     await waitForPreviewPixel(capturedBlue, 'capturedPreviewOpacity');
+     const fixed = [.125, .875, .25, .5];
+     const applied = diagnostics.setInkPreviewColor(fixed);
+     fixed[1] = 0;
+     check(JSON.stringify(await applied) === '[0.125,0.875,0.25,0.5]', 'ownedInkPreviewColorRequest');
+     await waitForPreviewPixel(fixedGreen(128), 'fixedPreviewRgbaOnHeldStroke');
+     const lowerOpacity = [.125, .875, .25, .25];
+     await diagnostics.setInkPreviewColor(lowerOpacity);
+     await waitForPreviewPixel(fixedGreen(64), 'fixedPreviewOpacityOnHeldStroke');
+     for (const invalid of [undefined, [1, 0, 0], [1, 0, 0, NaN], [1, 0, 0, 1.1]]) {
+       const code = await diagnostics.setInkPreviewColor(invalid).then(() => null, error => error.code);
+       check(code === 'INVALID_ARGUMENT', 'invalidPreviewRgbaRejected');
+     }
+     check(JSON.stringify(diagnostics.readInkPreviewColor()) === JSON.stringify(lowerOpacity), 'invalidPreviewRgbaLeavesSetting');
+     check(remote.diagnostics.readInkPreviewColor() === null, 'previewSettingIsPerRuntime');
+     await diagnostics.setInkPreviewColor(null);
+     await waitForPreviewPixel(capturedBlue, 'clearPreviewOverrideWhileHeld');
+     check(JSON.stringify(sdk.readBrushConfig()) === JSON.stringify(brush) &&
+       sdk.readState().generation === liveBefore.generation && packets.length === liveBefore.operations,
+       'previewControlsLeaveBrushAndDocumentIntact');
    }
  },
  async up(index){if(index<6){
    check(sdk.readState().objects===liveBefore.objects+1&&packets.length===liveBefore.operations+1,'singleAddStroke'+index);
-   const c=sdk.canvas,g=c.getContext('webgl2'),pixels=new Uint8Array(c.width*c.height*4),dpr=c.width/800;
-   g.readPixels(0,0,c.width,c.height,g.RGBA,g.UNSIGNED_BYTE,pixels);
+   const c=sdk.canvas,pixels=canvasPixels(c),dpr=c.width/800;
    let red=0,green=0,blue=0;for(let y=Math.floor((20+index*70)*dpr);y<Math.min(c.height,(60+index*70)*dpr);++y)
      for(let x=Math.floor(50*dpr);x<410*dpr;++x){const i=((c.height-1-y)*c.width+x)*4;red+=pixels[i];green+=pixels[i+1];blue+=pixels[i+2];}
    check(blue>green&&green>red,'canonicalSelectedPaint'+index);

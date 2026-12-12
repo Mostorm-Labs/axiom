@@ -127,6 +127,12 @@ const render::RenderCacheOptions& RuntimeCompositionCore::renderCacheOptions() c
 std::pair<std::size_t, std::size_t> RuntimeCompositionCore::renderCacheUsage() const noexcept {
   return runtime_->renderCacheUsage();
 }
+std::optional<RgbaColor> RuntimeCompositionCore::inkPreviewColor() const noexcept {
+  return runtime_->inkPreviewColor();
+}
+bool RuntimeCompositionCore::setInkPreviewColor(std::optional<RgbaColor> color) noexcept {
+  return runtime_->setInkPreviewColor(color);
+}
 
 semantic::DocumentId RuntimeCompositionCore::documentId() const noexcept {
   return runtime_->documentId();

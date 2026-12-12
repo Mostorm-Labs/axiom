@@ -702,9 +702,13 @@ seed and versioned built-in resource binding. They contain no raw/dab/outline
 copies. The internal compact-stroke-v1 reader bit is 2048 (full profile4095).
 Old brush records remain readable. Laser creates no Operations or Undo entries and
 is excluded from snapshot/export. The Demo provides eight choices across six
-families. Persistent brushes preview their shape and material with an amber tint
-in the independent Skia surface, then hand off to canonical ink in the selected
-color and opacity. The transient laser retains its selected color while fading.
+families. By default, the independent Skia preview and the committed stroke use
+the same captured brush color and opacity.
+Use **参数 → 笔迹预览** to choose **跟随正式笔迹** or set a debug color and opacity.
+From a consumer, call `await sdk.diagnostics.setInkPreviewColor(null)` to
+restore the default, or pass normalized `[r, g, b, a]` for a fixed tint.
+`sdk.diagnostics.readInkPreviewColor()` returns the current setting.
+The transient laser retains its selected color while fading.
 
 Persistent compact profiles also support package revision 2. The Demo uses this
 revision for smoother midpoint-quadratic centerlines and distinct dry chalk,

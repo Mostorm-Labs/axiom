@@ -169,6 +169,13 @@ class Runtime final {
     Json state() {
         return invoke("state").value.at("value");
     }
+    Json readInkPreviewColor() {
+        return invoke("diagnostics", {{"action", "readInkPreviewColor"}}).value.at("value");
+    }
+    // Pass normalized RGBA or nullptr to follow the captured brush paint.
+    Json setInkPreviewColor(Json color) {
+        return invoke("diagnostics", {{"action", "setInkPreviewColor"}, {"color", std::move(color)}}).value.at("value");
+    }
     Json frame(bool force = false) {
         auto result = invoke("frame", {{"force", force}}).value;
         dispatchEvents();

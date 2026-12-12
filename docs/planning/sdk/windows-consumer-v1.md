@@ -2,6 +2,8 @@
 
 The [cache diagnostics extension](diagnostic-cache-profiles.md) uses the
 existing startup JSON and `axiom_call` with the same C ABI.
+The [live ink preview color setting](js-v1-contract.md#live-ink-preview-color)
+also uses `axiom_call` and applies to the SDK's Skia preview surface.
 
 The user authorized JS frame closure, complete Windows DLL consumption and a
 matching prerelease in that order. This record binds the implementation choices

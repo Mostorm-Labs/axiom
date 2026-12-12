@@ -143,6 +143,31 @@ try {
   await open('appearance-toggle');
   await waitFor(() => document.documentElement.dataset.appearance === 'light');
 
+  const readPaintState = () => page.evaluate(() => {
+    const {generation, canUndo, canRedo} = sdk.readState();
+    return {generation, canUndo, canRedo, brush: sdk.readBrushConfig()};
+  });
+  const previewBaseline = await readPaintState();
+  await open('parameters-toggle');
+  assert.equal(await control('ink-preview-canonical').getAttribute('aria-pressed'), 'true');
+  assert.equal(await control('ink-preview-color').isVisible(), false);
+  await open('ink-preview-fixed');
+  await control('ink-preview-color').fill('#13a262');
+  await control('ink-preview-opacity').press('End');
+  await waitFor(() => sdk.diagnostics.readInkPreviewColor()?.[3] === 1);
+  const fixedPaint = await page.evaluate(() => sdk.diagnostics.readInkPreviewColor());
+  assert.deepEqual(fixedPaint.map(value => Math.round(value * 255)), [19, 162, 98, 255]);
+  await open('ink-preview-canonical');
+  await waitFor(() => sdk.diagnostics.readInkPreviewColor() === null);
+  assert.equal(await control('ink-preview-opacity').isVisible(), false);
+  await open('ink-preview-fixed');
+  assert.equal(await control('ink-preview-color').inputValue(), '#13a262');
+  assert.equal(await control('ink-preview-opacity').inputValue(), '100');
+  await open('ink-preview-canonical');
+  await open('properties-close');
+  assert.deepEqual(await readPaintState(), previewBaseline);
+  await expectGeometry(baseline);
+
   const brushPanel = control('brush-settings-panel');
   const roundButton = page.locator('[data-brush="round-handdrawn"]');
   assert.equal(await roundButton.getAttribute('aria-pressed'), 'true');

@@ -34,6 +34,33 @@ int main(){
     sdk::Session session(std::make_unique<RasterHost>(),callbacks);
     const auto call=[&](sdk::Json j){const auto reply=sdk::Json::parse(session.call(j.dump()));require(reply.value("ok",false),reply.dump().c_str());return reply;};
     call({{"command","open"},{"documentId",std::string(32,'9')},{"builtinFonts",false}});
+    const auto diagnostic = [&](const char* action) {
+        return call({{"command", "diagnostics"}, {"action", action}}).at("value");
+    };
+    const auto setPreviewColor = [&](const sdk::Json& color) {
+        return call({{"command", "diagnostics"}, {"action", "setInkPreviewColor"}, {"color", color}}).at("value");
+    };
+    const auto initialState = call({{"command", "state"}}).at("value");
+    const auto initialBrush = call({{"command", "readInkBrush"}}).at("value");
+    require(diagnostic("readInkPreviewColor").is_null(), "ink preview must follow committed paint by default");
+    const auto tint = sdk::Json::array({.125, .75, .25, .5});
+    require(setPreviewColor(tint) == tint && diagnostic("readInkPreviewColor") == tint,
+            "fixed ink preview paint round trip");
+    for (const auto& invalid : {sdk::Json::array({0, 1, 0}), sdk::Json::array({0, false, 0, 1}),
+                                sdk::Json::array({0, 1.1, 0, 1}), sdk::Json::array({0, 1, 0, -.01})}) {
+        const auto request = sdk::Json{{"command", "diagnostics"}, {"action", "setInkPreviewColor"}, {"color", invalid}};
+        const auto reply = sdk::Json::parse(session.call(request.dump()));
+        require(!reply.value("ok", true) && reply.at("code") == "INVALID_ARGUMENT",
+                "invalid ink preview paint must be rejected");
+        require(diagnostic("readInkPreviewColor") == tint, "invalid preview setting changed paint");
+    }
+    require(setPreviewColor(nullptr).is_null() && diagnostic("readInkPreviewColor").is_null(),
+            "captured ink preview paint round trip");
+    const auto updatedState = call({{"command", "state"}}).at("value");
+    for (const char* key : {"generation", "objects", "canUndo", "canRedo"})
+        require(updatedState.at(key) == initialState.at(key), "preview setting changed document or history");
+    require(lastOperation.empty() && call({{"command", "readInkBrush"}}).at("value") == initialBrush,
+            "preview setting published an operation or changed brush defaults");
     std::uint64_t timestamp=1'000'000;
     unsigned pointer=1;
     for(const auto profile:{"round-regular","round-handdrawn","marker-compact-v1","chalk-compact-v1","crayon-wax-v1","watercolor-lite-v1","laser-transient"}){

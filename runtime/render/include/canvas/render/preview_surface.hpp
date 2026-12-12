@@ -111,6 +111,7 @@ class PreviewSurfaceController final {
         const PreviewStyleOverride& style = {}) noexcept;
     void setPresentationStyle(const PreviewStyleOverride& style) noexcept {
         presentationStyle_ = style;
+        if (active_) state_.dirty = true;
     }
     [[nodiscard]] const PreviewStyleOverride& presentationStyle() const noexcept {
         return presentationStyle_;

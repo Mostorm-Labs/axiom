@@ -94,6 +94,34 @@ engine must match. This adds value metadata without exposing Runtime owners,
 changing DLL exports, buffer lifetime, owner-thread/reentrancy or receipt semantics.
 See sdk/VERSIONING.md for immutable npm/tag and build lifecycle rules.
 
+### Live ink preview color
+
+`readBuildInfo().features.inkPreviewColor === 1` advertises the live ink paint
+setting. `diagnostics.readInkPreviewColor()` returns an owned normalized
+`[red, green, blue, alpha]` tuple or `null`. The default, `null`, uses the
+same color, color alpha and brush opacity as the committed stroke, captured
+when the brush contact started. A fixed color uses its own alpha as the
+preview opacity. Each component of a fixed color must be a finite
+number in [0, 1]. `diagnostics.setInkPreviewColor(color)` returns the applied
+value with Runtime float precision. It updates an active brush preview on its
+next presentation opportunity. The return value acknowledges the setting.
+
+Web Runtime reads are synchronous and writes use the owner queue. Web and
+React Native Controller calls return Promises. The native owner-thread bridge
+uses `{"command":"diagnostics","action":"readInkPreviewColor"}` and
+`{"command":"diagnostics","action":"setInkPreviewColor","color":null}` with no
+binary payload. Successful replies carry `value`. Invalid colors reject with
+`INVALID_ARGUMENT`. Existing attachment, close, reentrancy, and native
+response buffer ownership rules apply. The Windows C++ wrapper exposes
+`readInkPreviewColor()` and `setInkPreviewColor(color)` through `axiom_call`.
+
+The setting belongs to the Runtime instance and survives a surface rebind.
+A fresh Runtime, including one opened from a Snapshot, follows the brush paint.
+Brush settings, committed strokes, Operations, Snapshots, image exports and
+History are unaffected. Laser and eraser feedback retain their tool paint.
+Separate host-owned ink surfaces such as Windows InkPresenter retain their
+host paint.
+
 CPU Worker candidate ordered editing (local unpublished development):
 `RuntimeState.pending` is an optional owned read-only value snapshot. It contains
 at most eight intents with decimal-string runtime/lifetime/serial tokens, kind,

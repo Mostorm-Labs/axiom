@@ -117,6 +117,7 @@ void brush_preview_uses_distinct_amber_tint() {
   Host host;
   assert(host.bindSurface(256U, 256U));
   host.setPlatformPresentationDeferred(true);
+  assert(host.setInkPreviewColor(canvas::runtime::RgbaColor{1.0F, 0.62F, 0.04F, 0.55F}));
   assert(host.beginBrushSession(1703U, 1U));
   assert(host.appendBrushSample(1703U, 32.0, 96.0, 0.5, 1U));
   assert(host.appendBrushSample(1703U, 160.0, 96.0, 0.5, 2U));
@@ -138,7 +139,7 @@ void brush_preview_uses_distinct_amber_tint() {
       break;
     }
   }
-  assert(foundAmber && "brush preview must use an amber tint distinct from canonical ink");
+  assert(foundAmber && "brush preview must use the configured tint");
   assert(host.cancelBrushSession(1703U));
 }
 
@@ -1042,7 +1043,7 @@ int main(int argc, char** argv) {
 
   // A new sample after a settled pinch must keep the same viewport on the
   // retained preview geometry.  Passing the append API's default transform
-  // would silently reset amber preview to scale=1 while canonical uses the
+  // would silently reset preview to scale=1 while canonical uses the
   // zoomed camera.
   canvas::input::PlatformPointerBatch zoomedStroke;
   zoomedStroke.samples.push_back(platformSample(21U, 10U, 80.0F, 80.0F,
@@ -1125,7 +1126,7 @@ int main(int argc, char** argv) {
 
   // Two ink contacts must retain two independent preview contours. Finishing
   // either contact before the canonical frame is presented must not erase the
-  // other contact's amber preview.
+  // other contact's preview.
   canvas::ink_playground::InkPlaygroundHost concurrent;
   assert(concurrent.bindSurface(256, 256));
   assert(concurrent.beginBrushSession(101U, 1U));

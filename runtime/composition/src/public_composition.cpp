@@ -150,6 +150,14 @@ std::pair<std::size_t, std::size_t> RuntimePlatformAccess::readDiagnosticCacheUs
     const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.renderCacheUsage();
 }
+std::optional<RgbaColor> RuntimePlatformAccess::readInkPreviewColor(
+    const RuntimeComposition& owner) noexcept {
+  return owner.impl_->core.inkPreviewColor();
+}
+bool RuntimePlatformAccess::setInkPreviewColor(
+    RuntimeComposition& owner, std::optional<RgbaColor> color) noexcept {
+  return owner.impl_->core.setInkPreviewColor(color);
+}
 RuntimeComposition::~RuntimeComposition() = default;
 bool RuntimeComposition::open() noexcept { return impl_->core.open(); }
 bool RuntimeComposition::openDocument(foundation::ObjectId id) noexcept {

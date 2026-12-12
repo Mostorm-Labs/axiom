@@ -58,6 +58,8 @@ export function createTransportController(port) {
     diagnostics:Object.freeze({
       readCacheProfile:()=>read('diagnostics',{action:'readCacheProfile'}),
       readCacheUsage:()=>read('diagnostics',{action:'readCacheUsage'}),
+      readInkPreviewColor:()=>read('diagnostics',{action:'readInkPreviewColor'}),
+      setInkPreviewColor:color=>enqueue('diagnostics',{action:'setInkPreviewColor',color}).then(r=>r.value),
     }),
     readBackground:()=>read('background'),setBackground:value=>control({kind:'background',value}),
     exportImage:options=>enqueue('exportImage',{options:options||{}}).then(r=>({...r.value,bytes:r.bytes})),

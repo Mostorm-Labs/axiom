@@ -254,6 +254,12 @@ the canonical and preview renderer budgets, returned as decimal strings.
 The [diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
 describes the startup options and capability readback.
 
+Under **参数 → 笔迹预览**, choose **跟随正式笔迹** (default) or **指定颜色**. The latter
+provides a palette, custom color and opacity. Consumers can call
+`await controller.diagnostics.setInkPreviewColor(null)` or pass normalized
+RGBA. See the [live ink preview contract](../../docs/planning/sdk/js-v1-contract.md#live-ink-preview-color)
+for the Runtime scope and host-preview behavior.
+
 The Demo also offers `.axiom-debug` import and export when the host supplies
 the corresponding `DemoFileHost` adapters. The bundled iOS Demo file adapter
 provides both actions and handles shared files with the Web Demo.

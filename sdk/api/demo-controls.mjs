@@ -85,6 +85,10 @@ export const DEMO_LANDSCAPE_TOOLS = Object.freeze([
 export const DEMO_DEBUG_TABS = choices([
   ['parameters', '参数'], ['diagnostics', '诊断'], ['drawing', '绘图风格'],
 ]);
+export const DEMO_INK_PREVIEW_MODES = choices([
+  ['canonical', '跟随正式笔迹'], ['fixed', '指定颜色'],
+]);
+export const DEMO_INK_PREVIEW_TINT = Object.freeze([1, 0.62, 0.04, 0.55]);
 export const DEMO_BOARD_CHROME = Object.freeze({
   create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',

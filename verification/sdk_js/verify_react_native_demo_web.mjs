@@ -48,6 +48,8 @@ async function openDemo({width, height, touch, mobile}) {
   const response = await page.goto(url);
   assert(response?.ok(), 'The standalone React Native Web Demo page should be served');
   assert.match(await page.title(), /React Native Web/);
+  await page.waitForFunction(() => window.testControllers?.length > 0);
+  await button(page.getByTestId('demo-dock'), '图形').waitFor();
   await ready(page);
   assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch);
   return page;
@@ -62,6 +64,50 @@ async function draw(page, [x1, y1], [x2, y2]) {
   await page.mouse.down();
   await page.mouse.move(x2, y2, {steps: 12});
   await page.mouse.up();
+}
+
+async function verifyInkPreviewSettings(page, name) {
+  const readPaintState = () => page.evaluate(async () => {
+    const controller = window.testControllers[0];
+    const {generation, canUndo, canRedo} = await controller.readState();
+    return {generation, canUndo, canRedo, brush: await controller.readBrushConfig()};
+  });
+  const readPreview = () => page.evaluate(() => window.testControllers[0].diagnostics.readInkPreviewColor());
+  const before = await readPaintState();
+  await button(page.getByTestId('demo-parameters-entry'), '参数').click();
+  const panel = page.getByTestId('demo-parameters');
+  const follow = button(panel, '跟随正式笔迹');
+  const fixed = button(panel, '指定颜色');
+  const sky = button(panel, '预览颜色 · 天空');
+  await follow.waitFor();
+  assert.equal(await sky.isVisible(), false);
+  assert.equal(await readPreview(), null);
+  await fixed.click();
+  await sky.click();
+  const opacity = panel.getByLabel('预览不透明度数值', {exact: true});
+  await opacity.fill('25');
+  await opacity.press('Tab');
+  const paint = await page.evaluate(async () => {
+    const deadline = performance.now() + 5000;
+    do {
+      const color = await window.testControllers[0].diagnostics.readInkPreviewColor();
+      if (color?.[3] === .25) return color;
+      await new Promise(requestAnimationFrame);
+    } while (performance.now() < deadline);
+    throw new Error('Preview opacity did not apply');
+  });
+  assert.deepEqual(paint.map(value => Math.round(value * 255)), [139, 188, 240, 64]);
+  await capture(page, `${name}-ink-preview-settings`);
+  await follow.click();
+  await sky.waitFor({state: 'hidden'});
+  assert.equal(await readPreview(), null);
+  await fixed.click();
+  await opacity.waitFor();
+  assert.equal(await opacity.inputValue(), '25');
+  assert.deepEqual(await readPreview(), paint);
+  await follow.click();
+  await button(panel, '关闭参数').click();
+  assert.deepEqual(await readPaintState(), before);
 }
 
 async function verifyChrome(page, {name, width, height, target, pens}) {
@@ -144,11 +190,13 @@ try {
     {name: 'phone', width: 390, height: 844, touch: true, mobile: true, target: 44, pens: 6},
   ]) {
     const preview = await openDemo(profile);
+    if (profile.name === 'desktop') await verifyInkPreviewSettings(preview, profile.name);
     await verifyChrome(preview, profile);
     await preview.context().close();
   }
   const tablet = {name: 'ipad-landscape', width: 1180, height: 820, touch: true, target: 44, pens: 5};
   const page = await openDemo(tablet);
+  await verifyInkPreviewSettings(page, tablet.name);
   const original = await page.request.get(new URL('example.html', root).href);
   assert(original.ok(), 'The HTML Demo should still be served alongside it');
   assert.match(await original.text(), /<title>Axiom SDK Demo<\/title>/);

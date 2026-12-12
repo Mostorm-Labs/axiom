@@ -1,9 +1,11 @@
-import type {Controller,InkBrushConfig} from '../../sdk/api/axiom.mjs';
+import type {Color,Controller,InkBrushConfig} from '../../sdk/api/axiom.mjs';
 import {createController} from '../../sdk/web/axiom.mjs';
 async function controls(c:Controller) {
  const state=await c.readState();
  const id:string=state.documentId;
  const config:Required<InkBrushConfig>|null=await c.readBrushConfig();
+ const preview:Color|null=await c.diagnostics.readInkPreviewColor();
+ await c.diagnostics.setInkPreviewColor(preview);
  const selected=await c.readSelection();
  await c.selectTool('ink'); await c.selectBrush('crayon-wax-v1',3);
  await c.undo();await c.redo();await c.resources.readBytes((await c.resources.token(id))!);
