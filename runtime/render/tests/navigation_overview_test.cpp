@@ -192,6 +192,71 @@ void testInkAppend(const FramePlan& plan, const RenderCacheOptions& options, boo
     paint({plan.frame, list}, false, false);
 }
 
+void testInterruptedInkInsert(const FramePlan& plan, const RenderCacheOptions& options) {
+    auto budget = std::make_shared<Budget>();
+    for (bool split : {false, true}) {
+        auto list = plan.referenceDrawList;
+        if (split) list.entries.pop_back();
+        list.entries[1] = stroke(2, .25, 13, true);
+        list.entries[2] = stroke(3, 32.75, 13, true);
+        const FramePlan before{plan.frame, list};
+        const auto step = [&](Overview& painter, const FramePlan& frame, bool web) {
+            return painter.advance(frame, options, budget, nullptr, nullptr, nullptr, true, nullptr, web);
+        };
+        const auto interrupt = [&](Overview& painter) {
+            // One complete cut stroke and the first 256 segments of the next.
+            for (unsigned i = 0; i < 5; ++i) {
+                check(step(painter, before, true) == Overview::Status::kPending, "expected an interrupted sweep");
+                unpublished(painter, *budget);
+            }
+        };
+        const auto finish = [&](Overview& painter, const FramePlan& frame, bool web) {
+            unsigned turns = 0;
+            while (step(painter, frame, web) == Overview::Status::kPending) {
+                check(++turns < 32, "interrupted insert stalled");
+                unpublished(painter, *budget);
+            }
+            return turns;
+        };
+        // Insert below a completed stroke, just before the partly cut
+        // stroke, or beyond the current cursor.
+        for (const auto index : {std::size_t{1}, std::size_t{2}, list.entries.size()}) {
+            auto next = list;
+            next.entries.insert(next.entries.begin() + index, stroke(5, 17.5, 29, false, "chalk-compact-v1", 3));
+            const FramePlan after{plan.frame, next};
+            Overview interrupted, resumed, reference;
+            interrupt(interrupted);
+            check(resumed.resumeInkInsert(interrupted, before, after), "lost the in-progress ink raster");
+            unpublished(interrupted, *budget);
+            unpublished(resumed, *budget);
+            const auto turns = finish(resumed, after, true);
+            check(turns < finish(reference, after, false), "continued insert did as much work as a full paint");
+            auto image = resumed.takeImage(), expected = reference.takeImage();
+            SkPixmap a, b;
+            check(image && expected && image->peekPixels(&a) && expected->peekPixels(&b), "insert readback failed");
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    check(*a.addr32(x, y) == *b.addr32(x, y), "resumed Web insert differs from full Skia redraw");
+            check(bool(resumed.takeInkLayers()) == split, "insert changed layer separation");
+        }
+        Overview stale, replacement;
+        interrupt(stale);
+        list.entries.push_back(stroke(6, 18));
+        auto shifted = list;
+        shifted.worldToView.tx += 1;
+        check(!replacement.resumeInkInsert(stale, before, {plan.frame, shifted}), "reused a shifted raster");
+        if (split) {
+            auto behind = list;
+            std::rotate(behind.entries.begin(), behind.entries.end() - 1, behind.entries.end());
+            check(!replacement.resumeInkInsert(stale, before, {plan.frame, behind}), "ink crossed the backdrop");
+        }
+        list.entries[1].record.eraseMasks = {};
+        check(!replacement.resumeInkInsert(stale, before, {plan.frame, list}), "reused a changed erase history");
+        unpublished(replacement, *budget);
+    }
+    check(budget->used() == 0, "interrupted insert leaked reservations");
+}
+
 void testLongSweepAndDistinctBodies(const FramePlan& plan, const RenderCacheOptions& options) {
     auto list = plan.referenceDrawList;
     list.entries.resize(1);
@@ -391,6 +456,7 @@ int main() {
         testPublication(plan, options, occupied);
         testInkAppend(plan, options, false);
         testInkAppend(plan, options, true);
+        testInterruptedInkInsert(plan, options);
         testLongSweepAndDistinctBodies(plan, options);
         testMaterialInk(plan, options);
         testFallback(plan, options);

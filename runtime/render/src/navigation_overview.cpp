@@ -123,7 +123,7 @@ struct NavigationOverview::Replay {
 
 struct NavigationOverview::Job {
     struct Body {
-        std::shared_ptr<const semantic::CompactStrokeContent> content;
+        std::size_t source;
         std::shared_ptr<const Replay::Patch> patch;
     };
     using MaskSegment = std::array<float,9>; // radius and four world-space points
@@ -144,6 +144,8 @@ struct NavigationOverview::Job {
     std::vector<Mask> masks;
     double sx = 0, sy = 0, tx = 0, ty = 0;
     bool higherResolution = false;
+    bool webRaster = false;
+    bool canResume = false;
 
     std::optional<std::uint64_t> reserve(std::size_t bytes) const {
         if (bytes > entryLimit || bytes > byteLimit || cached+object.bytes > byteLimit-bytes) return {};
@@ -171,22 +173,20 @@ struct NavigationOverview::Job {
         return result;
     }
 
-    bool reuseInk(const FramePlan& plan, const Previous& old) {
-        const auto& prior = old.plan;
+    bool inkChanges(const FramePlan& prior, const FramePlan& plan, std::size_t& first, SkIRect& dirty) const {
         const auto& before = prior.referenceDrawList;
         const auto& after = plan.referenceDrawList;
         if (prior.frame.metrics != plan.frame.metrics || prior.frame.worldViewport != plan.frame.worldViewport ||
             before.worldToView != after.worldToView || before.viewportClip != after.viewportClip ||
-            prior.background != plan.background || prior.transparentBackground ||
-            prior.isolateEraseMasks != plan.isolateEraseMasks ||
-            old.image.dimensions() != plane.surface->imageInfo().dimensions() ||
-            bool(old.layers) != bool(erasableInk) || before.entries.size() > after.entries.size()) return false;
+            prior.background != plan.background || prior.transparentBackground || plan.transparentBackground ||
+            prior.isolateEraseMasks != plan.isolateEraseMasks || before.entries.size() > after.entries.size()) return false;
         // Every old source must be unchanged and in the same relative order.
         // In particular, adding a stroke may have rerouted a connector.
         const std::span<const ReferenceTraversalEntry> entries = after.entries;
         const std::span<const ReferenceTraversalEntry> original = before.entries;
-        std::size_t i = 0, first = entries.size();
-        SkIRect dirty = SkIRect::MakeEmpty();
+        std::size_t i = 0;
+        first = entries.size();
+        dirty = SkIRect::MakeEmpty();
         for (std::size_t j = 0; j < entries.size(); ++j) {
             const auto& next = entries[j];
             if (i < original.size() && original[i].record.objectId == next.record.objectId) {
@@ -203,11 +203,51 @@ struct NavigationOverview::Job {
             dirty.join(SkIRect::MakeLTRB(rect->left, rect->top, rect->right, rect->bottom));
             first = std::min(first, j);
         }
-        if (i != original.size()) return false;
+        return i == original.size();
+    }
+
+    bool insertInk(const FramePlan& prior, const FramePlan& plan) {
+        const auto& entries = plan.referenceDrawList.entries;
+        std::size_t first;
+        SkIRect dirty;
+        if (!canResume || entries.size() != prior.referenceDrawList.entries.size() + 1 ||
+            entries.size() > kNavigationOverviewEntryLimit || entries.size() > replay->entries.capacity() ||
+            !inkChanges(prior, plan, first, dirty)) return false;
+        // A split raster can only accept an insertion in its writable ink suffix.
+        if (erasableInk && (entries[first].record.placement.parent_id ||
+            !entries[first].record.properties.entries.empty() ||
+            std::any_of(entries.begin() + first, entries.end(), [](const auto& e) {
+                return e.contributesPixels && !isInkReference(e);
+            }))) return false;
+        canResume = false;
+        if (first <= entry && object.surface) {
+            // A half-applied sweep is not a reusable body with complete cuts.
+            replay->entries[entry] = {};
+            object = {};
+        }
+        if (first < entry) {
+            // The new stroke belongs behind painted ink. Replay the completed
+            // patches in order, keeping the expensive body and mask rasters.
+            drawReferenceBackgroundToSkCanvas(*plane.surface->getCanvas(), plan);
+            if (erasableInk) erasableInk->getCanvas()->clear(SK_ColorTRANSPARENT);
+            entry = 0;
+        }
+        replay->entries.insert(replay->entries.begin() + first, Replay::Entry{});
+        for (auto& body : bodies) if (body.source >= first) ++body.source;
+        return true;
+    }
+
+    bool reuseInk(const FramePlan& plan, const Previous& old) {
+        const auto& original = old.plan.referenceDrawList.entries;
+        const auto& entries = plan.referenceDrawList.entries;
+        std::size_t first;
+        SkIRect dirty;
+        if (old.image.dimensions() != plane.surface->imageInfo().dimensions() ||
+            bool(old.layers) != bool(erasableInk) || !inkChanges(old.plan, plan, first, dirty)) return false;
         if (replay && old.layers.replay) {
             const auto& source = *old.layers.replay;
             if (source.entries.size() != original.size() || source.bytes > byteLimit - cached) return false;
-            i = 0;
+            std::size_t i = 0;
             for (std::size_t j = 0; j < entries.size() && i < original.size(); ++j)
                 if (original[i].record.objectId == entries[j].record.objectId)
                     replay->entries[j] = source.entries[i++];
@@ -278,7 +318,12 @@ struct NavigationOverview::Job {
             plan.referenceDrawList.entries.end(), [](const auto& e) {
                 return e.presentationEraseActive || !e.presentationEraseMasks.empty();
             });
-        const auto replayBytes = keepRasters ? sizeof(Replay) + plan.referenceDrawList.entries.size()*sizeof(Replay::Entry) : 0;
+        webRaster = webPreview && keepRasters;
+        // Charge one insertion slot up front. Never grow an admitted replay
+        // or resume a clipped replay of a previously published image.
+        canResume = webRaster && !previous && plan.referenceDrawList.entries.size() < kNavigationOverviewEntryLimit;
+        const auto slots = plan.referenceDrawList.entries.size() + (canResume ? 1U : 0U);
+        const auto replayBytes = keepRasters ? sizeof(Replay) + slots*sizeof(Replay::Entry) : 0;
         const auto metadata=sizeof(Job)+replayBytes+overviewBodyLimit*sizeof(Body)+overviewMaskLimit*sizeof(Mask)+
             overviewSegmentLimit*sizeof(MaskSegment);
         auto bytes=std::min({entryLimit, byteLimit, sharedLimit});
@@ -289,7 +334,7 @@ struct NavigationOverview::Job {
             bytes=std::min(bytes,remaining/2);
         }
         if (bytes<=metadata+256) return false;
-        const auto desiredPixels = webPreview && keepRasters ? webInkPixelLimit(plan, mobilePixels) : mobilePixels;
+        const auto desiredPixels = webRaster ? webInkPixelLimit(plan, mobilePixels) : mobilePixels;
         const auto pixelLimit=std::min(reducedResolution ? desiredPixels : overviewPixelLimit,
                                        (bytes-metadata-256)/8);
         if (!pixelLimit) return false;
@@ -318,6 +363,7 @@ struct NavigationOverview::Job {
         damage = {0, 0, width, height};
         if (keepRasters) {
             replay = std::make_shared<Replay>();
+            replay->entries.reserve(slots);
             replay->entries.resize(plan.referenceDrawList.entries.size());
         }
         if (reducedResolution && (!previous || previous->layers || !keepRasters)) {
@@ -361,8 +407,9 @@ struct NavigationOverview::Job {
         return true;
     }
 
-    std::shared_ptr<const Replay::Patch> body(const ReferenceTraversalEntry& e, const CompactStrokeReferenceCommand& compact,
+    std::shared_ptr<const Replay::Patch> body(const FramePlan& plan, const CompactStrokeReferenceCommand& compact,
                      SkiaRenderCache* cache) {
+        const auto& e=plan.referenceDrawList.entries[entry];
         const auto& t=e.record.transform;
         const auto& b=e.record.worldBounds;
         const auto& content=compact.content.get();
@@ -382,7 +429,9 @@ struct NavigationOverview::Job {
         // Limit a synchronous textured draw to one coverage tile's area.
         if (textured && std::size_t(rect->width()) * rect->height() > 256U * 256U) return nullptr;
         for (const auto& item:bodies) {
-            if (item.patch->rect==*rect && (item.content.get()==&content || *item.content==content)) return item.patch;
+            if (item.patch->rect != *rect) continue;
+            const auto& source = std::get<CompactStrokeReferenceCommand>(plan.referenceDrawList.entries[item.source].command);
+            if (&source.content.get()==&content || source.content.get()==content) return item.patch;
         }
         // A translated copy can use the raster above even if it was offscreen
         // in the exact frame. Only a new body needs prepared geometry.
@@ -406,7 +455,7 @@ struct NavigationOverview::Job {
         cached+=raster.bytes;
         if (replay) replay->bytes += raster.bytes;
         auto patch = std::make_shared<Replay::Patch>(*rect, std::move(raster.pixels), std::move(image));
-        bodies.push_back({compact.content.shared(), patch});
+        bodies.push_back({entry, patch});
         return patch;
     }
 
@@ -470,7 +519,45 @@ struct NavigationOverview::Job {
         return true;
     }
 
+    // This scratch surface is private CPU N32 premul until the stroke is
+    // sealed. Repeatedly drawing sparse A8 images through the general Skia
+    // pipeline is expensive in WASM. Skip transparent pixels and preserve
+    // the rounding of each individual DstOut, including overlapping cuts.
+    bool applyRasterMask(const Replay::Patch& patch) {
+        const int left = std::max(patch.rect.left, objectRect.left);
+        const int right = std::min(patch.rect.right, objectRect.right);
+        const int top = std::max(patch.rect.top, objectRect.top);
+        const int bottom = std::min(patch.rect.bottom, objectRect.bottom);
+        if (left >= right || top >= bottom) return true;
+        SkPixmap dst, alpha;
+        if (!patch.image->peekPixels(&alpha) || alpha.colorType() != kAlpha_8_SkColorType) return false;
+        object.surface->notifyContentWillChange(SkSurface::kRetain_ContentChangeMode);
+        if (!object.surface->peekPixels(&dst) || dst.colorType() != kN32_SkColorType ||
+            dst.alphaType() != kPremul_SkAlphaType) return false;
+        for (int y = top; y < bottom; ++y) {
+            auto* pixels = dst.writable_addr32(left - objectRect.left, y - objectRect.top);
+            const auto* mask = alpha.addr8(left - patch.rect.left, y - patch.rect.top);
+            for (int x = 0; x < right - left; ++x) {
+                if (!mask[x]) continue;
+                if (mask[x] == 255) {
+                    pixels[x] = 0;
+                    continue;
+                }
+                // Two independent 16-bit lanes, rounded division by 255.
+                const auto scale = 255U - mask[x];
+                const auto attenuate = [scale](std::uint32_t channels) {
+                    constexpr auto lanes = 0x00ff00ffU;
+                    const auto n = (channels & lanes) * scale + 0x00800080U;
+                    return ((n + ((n >> 8) & lanes)) >> 8) & lanes;
+                };
+                pixels[x] = attenuate(pixels[x]) | (attenuate(pixels[x] >> 8) << 8);
+            }
+        }
+        return true;
+    }
+
     void applyMask(const Replay::Patch& patch) {
+        if (webRaster && applyRasterMask(patch)) return;
         SkPaint erase;erase.setColor(SK_ColorWHITE);erase.setBlendMode(SkBlendMode::kDstOut);
         object.surface->getCanvas()->drawImage(patch.image,
             static_cast<SkScalar>(patch.rect.left - objectRect.left),
@@ -517,7 +604,7 @@ struct NavigationOverview::Job {
                 return true;
             }
             const bool reused = replay && replay->entries[entry].body;
-            const auto ink = reused ? replay->entries[entry].body : body(e, *compact, cache);
+            const auto ink = reused ? replay->entries[entry].body : body(plan, *compact, cache);
             if (!ink) return false;
             object=allocate(SkImageInfo::MakeN32Premul(clip->width(),clip->height()),0);
             if (!object.surface) return false;
@@ -573,6 +660,11 @@ struct NavigationOverview::Job {
 
 NavigationOverview::NavigationOverview() = default;
 NavigationOverview::~NavigationOverview() = default;
+bool NavigationOverview::resumeInkInsert(NavigationOverview& source, const FramePlan& before, const FramePlan& after) {
+    if (job_ || image_ || !source.job_ || !source.job_->insertInk(before, after)) return false;
+    job_ = std::move(source.job_);
+    return true;
+}
 NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,const RenderCacheOptions& options,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,ImageResourceResolver* images,
         SkiaTextResources* text,SkiaRenderCache* cache,bool reducedResolution,const Previous* previous,
@@ -594,9 +686,13 @@ NavigationOverview::Status NavigationOverview::advance(const FramePlan& plan,con
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::microseconds(
             std::min<std::uint64_t>(6000, options.navigationMicroseconds));
         const auto size=plan.referenceDrawList.entries.size();
-        // An object, a mask record or a raster composition is one bounded step.
-        for (unsigned i=0; i<64 && job_->entry<size; ++i) {
+        // Allow up to four cached Web mask applications per ordinary step.
+        // Keep the hard deadline after every chunk, even on cache hits.
+        for (unsigned units=0; units<64*4 && job_->entry<size;) {
+            const bool continuingMask = job_->webRaster && job_->object.surface;
+            const auto masks = job_->masks.size();
             if (!job_->step(plan,images,text,cache)) return unavailable();
+            units += continuingMask && job_->object.surface && masks == job_->masks.size() ? 1 : 4;
             if (std::chrono::steady_clock::now()>=deadline) return Status::kPending;
         }
         if (job_->entry!=size) return Status::kPending;

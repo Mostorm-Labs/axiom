@@ -6,7 +6,10 @@
 // G5_MAX_INK_PINCH_GAP_MS=300 to catch a freeze after the first stroke.
 // G5_EXTRA_PATHS=32 crosses the old 128-object cutoff on board (5).
 // G5_CACHE_PROFILE=extreme repeats the same gesture with a larger cache.
-// G5_FIRST_STROKE_STEPS=18 starts the pinch after just 152 ms of ink.
+// G5_FIRST_STROKE_STEPS=18 starts the pinch after just 152 ms of ink. On
+// board (5) pair it with zero delay and G5_MAX_INK_PINCH_GAP_MS=150.
+// Separately, G5_CHECK_STATIONARY_HANDOFF=1 holds both contacts until the
+// first stroke is presented. That run measures a delayed first move.
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -28,6 +31,7 @@ const {width, height} = viewport;
 const dpr = Number(process.env.G5_DPR ?? 2);
 const brush = process.env.G5_BRUSH ?? 'round-handdrawn';
 const checkWarmup = process.env.G5_CHECK_PREVIEW_WARMUP === '1';
+const checkStationary = process.env.G5_CHECK_STATIONARY_HANDOFF === '1';
 if (checkWarmup) assert(['chalk-compact-v1', 'crayon-wax-v1'].includes(brush), 'select a textured brush');
 // Decrease this on narrow drawings to keep content in view after pinch-in.
 const panPixels = Number(process.env.G5_PAN_PIXELS ?? 180);
@@ -192,12 +196,28 @@ try {
       id: 11 + j, x: width / 2 + dx + side * half, y: height / 2 + dy, radiusX: 8, radiusY: 8,
     })),
   });
-  const pinch = (name, factor) => gesture(name, 44, 17, (i, t) =>
-    touch(i, 0, 0, width * .36 / Math.max(1, factor) * factor ** t));
+  const pinch = (name, factor, started = false) => gesture(name, 44, 17, (i, t) =>
+    started && i === 0 ? Promise.resolve() : touch(i, 0, 0, width * .36 / Math.max(1, factor) * factor ** t));
   const pan = (name, sign) => gesture(name, 27, 17, (i, t) =>
     touch(i, sign * t * panPixels, sign * t * panPixels / 3, 105));
   await pen('draw', 0, firstStrokeSteps);
-  await pinch('out', .121);
+  let stationaryHandoffMs;
+  if (checkStationary) {
+    const down = Date.now();
+    await touch(0, 0, 0, width * .36);
+    // Holding still must eventually retire the preview without waiting
+    // for a camera change or lifting either finger.
+    await page.waitForFunction(({generation, objects}) => {
+      const state = matrixRuntime.readState();
+      const preview = document.querySelector('#board canvas[id$="-preview"]');
+      return state.activeContacts === 2 && state.objects === objects + 1 &&
+        state.generation !== generation && state.lastCommit.presentedGeneration === state.generation &&
+        getComputedStyle(preview).visibility === 'hidden';
+    }, before, {timeout: 10000});
+    stationaryHandoffMs = Date.now() - down;
+    assert.equal(await page.evaluate(() => matrixRuntime.readState().camera.scale), target.scale);
+  }
+  await pinch('out', .121, checkStationary);
   await pan('pan', 1);
   await pinch('in', 7.8);
   await pan('pan-back', -1);
@@ -237,7 +257,8 @@ try {
   });
   console.table(rows.map(r => ({name: r.name, ...r.screen, submits: r.submits?.updates ?? '-', empty: r.emptyFrames})));
   await writeFile(path.join(output, 'pinch.json'), JSON.stringify({before, after, finalCamera, viewport, dpr,
-    delay, panPixels, firstStrokeSteps, extraPaths, rows, pixels, trace, errors, previewLinks, firstInkMs}, null, 2));
+    delay, panPixels, firstStrokeSteps, extraPaths, rows, pixels, trace, errors, previewLinks, firstInkMs,
+    stationaryHandoffMs}, null, 2));
   await page.screenshot({path: path.join(output, 'final.png')});
   assert.deepEqual([...errors, ...trace.errors], []);
   assert.equal(after.activeContacts, 0);

@@ -425,11 +425,23 @@ struct SkiaRenderer::OverviewPreparation final {
     }
     bool sameScene(const SkiaSurfaceProvider& target, const FrameState& f,
                    const foundation::DocumentBackground& backdrop, std::uint64_t epoch) const {
+        return frame.sceneGeneration == f.sceneGeneration && frame.sceneReadToken == f.sceneReadToken &&
+            sameTarget(target, f, backdrop, epoch);
+    }
+    bool sameTarget(const SkiaSurfaceProvider& target, const FrameState& f,
+                    const foundation::DocumentBackground& backdrop, std::uint64_t epoch) const {
         return provider == &target && resource == epoch && frame.viewId == f.viewId &&
-            frame.sceneGeneration == f.sceneGeneration && frame.sceneReadToken == f.sceneReadToken &&
             frame.surfaceGeneration == f.surfaceGeneration && frame.metricsGeneration == f.metricsGeneration &&
             frame.metrics == f.metrics && frame.viewportClip == f.viewportClip &&
             background == backdrop;
+    }
+    // Keep only a candidate. The new validated plan must still prove the
+    // projection, content and order before a single patch can be used.
+    bool possibleInkInsert(const SkiaSurfaceProvider& target, const FrameState& f,
+                           const foundation::DocumentBackground& backdrop, std::uint64_t epoch) const {
+        return plan && !erase.owner && target.describe().backend == RenderTargetBackend::kWebGL2 &&
+            f.sceneGeneration.value() > frame.sceneGeneration.value() &&
+            f.sceneGeneration.value() - frame.sceneGeneration.value() == 1 && sameTarget(target, f, backdrop, epoch);
     }
 };
 
@@ -534,6 +546,10 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
                 if (acquired.frame.generation == f.surfaceGeneration.value()) renderCache_->releaseIdleScratch();
                 provider.release();
             }
+            std::shared_ptr<OverviewPreparation> interrupted;
+            if (!erase.owner && overviewPreparation_ && overviewPreparation_->frame.worldViewport == f.worldViewport &&
+                overviewPreparation_->possibleInkInsert(provider, f, background, resourceEpoch_))
+                interrupted = std::move(overviewPreparation_);
             overviewPreparation_ = std::make_shared<OverviewPreparation>(provider, f, background, resourceEpoch_, erase);
             auto plan = build(f);
             if (!plan || plan->frame != f || plan->background != background || plan->transparentBackground ||
@@ -550,7 +566,11 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
                 entries.size() * (sizeof(ReferenceTraversalEntry) + 8 * sizeof(internal::SourceRetentions::value_type));
             for (const auto& e : entries) bytes += internal::sourceMetadataBytes(e);
             if (bytes > renderCacheOptions_.maxEntryBytes) return unavailable();
-            const auto token = resourceBudget_->reserve(resources::ResourceClass::kRecorded, bytes, true);
+            auto token = resourceBudget_->reserve(resources::ResourceClass::kRecorded, bytes, true);
+            if (!token && interrupted) {
+                interrupted.reset();
+                token = resourceBudget_->reserve(resources::ResourceClass::kRecorded, bytes, true);
+            }
             if (!token) return unavailable();
             resources::ResourceLease metadata(resourceBudget_, *token);
             internal::SourceRetentions sources;
@@ -564,6 +584,9 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
             overviewPreparation_->metadata = std::move(metadata);
             overviewPreparation_->sources = std::move(sources);
             overviewPreparation_->plan = std::make_shared<FramePlan>(std::move(*plan));
+            if (interrupted)
+                overviewPreparation_->painter.resumeInkInsert(interrupted->painter, *interrupted->plan,
+                                                              *overviewPreparation_->plan);
         }
         auto& preparation = *overviewPreparation_;
         if (!preparation.plan) return unavailable();
@@ -1099,7 +1122,8 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     // context before dropping the previous disposable frame or polling leases.
     partialEraseFrame_.reset();transientDisplay_.reset();
     discardEraseOverview();
-    if (overviewPreparation_ && !overviewPreparation_->sameScene(provider, plan, resourceEpoch_))
+    if (overviewPreparation_ && !overviewPreparation_->sameScene(provider, plan, resourceEpoch_) &&
+        !overviewPreparation_->possibleInkInsert(provider, plan.frame, plan.background, resourceEpoch_))
         overviewPreparation_.reset();
     pollGpuRetirements();
     if (plan.referenceDrawList.frame.surfaceGeneration != plan.frame.surfaceGeneration ||

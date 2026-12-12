@@ -31,6 +31,8 @@ public:
     };
     NavigationOverview();
     ~NavigationOverview();
+    // Take over an unpublished Web raster only after validating both plans.
+    bool resumeInkInsert(NavigationOverview&, const FramePlan&, const FramePlan&);
     Status advance(const FramePlan&, const RenderCacheOptions&,
                    const std::shared_ptr<resources::ResourceBudgetManager>&,
                    ImageResourceResolver*, SkiaTextResources*, SkiaRenderCache*,

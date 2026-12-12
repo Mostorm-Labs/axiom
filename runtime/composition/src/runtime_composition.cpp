@@ -595,22 +595,27 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   // submits the selection frame normally.
   const bool awaitingViewportClaim = runtime_->selectionOverlay() != nullptr &&
       runtime_->pendingViewportGesture();
-  // A just-committed stroke is still on the WebGL preview plane. Let input
-  // run before preparing the old camera. If two fingers arrived in that
-  // turn, allow their first move as well. A stationary claim cannot keep
-  // renewing this deferral. Only an actual receipt completes the handoff.
-  const auto previousBrush = brushClaimOpportunity_;
-  brushClaimOpportunity_.reset();
+  // A WebGL fence poll can run between pen-up, the two contacts and their
+  // first move. Count elapsed time from the seal instead of consuming the
+  // claim on a poll. The preview stays visible until a real receipt arrives.
+  const auto previousBrush = brushClaimWindow_;
+  brushClaimWindow_.reset();
   bool holdForBrush = false;
   if (shouldCanonical && !forceCanonical && !out.navigationPending && !editingTransient &&
       runtime_->pendingCanonicalHandoffCount() == 1 && runtime_->previewActive()) {
     const auto* target = runtime_->activeSurfaceProvider();
     if (target && target->describe().backend == render::RenderTargetBackend::kWebGL2) {
       if (!hadBrushHandoff) {
-        brushClaimOpportunity_ = runtime_->semanticGeneration();
+        brushClaimWindow_ = BrushClaimWindow{runtime_->semanticGeneration(), std::chrono::steady_clock::now()};
         holdForBrush = true;
-      } else if (previousBrush == runtime_->semanticGeneration() && runtime_->viewportGestureClaimed()) {
-        holdForBrush = true;
+      } else if (previousBrush && previousBrush->generation == runtime_->semanticGeneration()) {
+        // One display interval for input, up to three if fingers claimed
+        // the viewport. Stationary contacts cannot extend the deadline.
+        const auto elapsed = std::chrono::steady_clock::now() - previousBrush->sealed;
+        if (elapsed < std::chrono::milliseconds(50)) {
+          brushClaimWindow_ = previousBrush;
+          holdForBrush = runtime_->viewportGestureClaimed() || elapsed < std::chrono::milliseconds(16);
+        }
       }
     }
   }
