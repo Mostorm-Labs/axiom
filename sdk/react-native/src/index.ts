@@ -4,6 +4,8 @@ import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeC
 export {createNativeController} from './controller';
 export type {
   AndroidInkPreview, AndroidInkPreviewSettings, AndroidInkPreviewState, NativeController, NativeControllerOptions,
+  NativeInkPreview, NativeInkPreviewSettings, NativeInkPreviewState,
+  WindowsInkPreview, WindowsInkPreviewSettings, WindowsInkPreviewState,
 } from './controller';
 export type AxiomCanvasViewProps = Omit<NativeProps, 'windowsChromeRegions' | 'onWindowsDisplayScaleChange'>;
 export const AxiomCanvasView = NativeCanvasView as HostComponent<AxiomCanvasViewProps>;

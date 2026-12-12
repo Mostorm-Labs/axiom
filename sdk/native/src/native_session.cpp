@@ -1,4 +1,7 @@
 #include "native_session.hpp"
+#if defined(_WIN32)
+#include "windows_ink_options.hpp"
+#endif
 #include <canvas/runtime/internal/runtime_platform_access.hpp>
 #include <canvas/runtime/internal/runtime_composition_core.hpp>
 #include <random>
@@ -68,6 +71,15 @@ std::string NativeSessions::create(std::string_view json,std::span<const std::ui
  if(json.size()>1048576||bytes.size()>134217728||sessions_.size()>=32)throw std::runtime_error("CAPACITY");
  auto options=Json::parse(json);
  validateStartupDiagnostics(options);
+ if (const auto preview = options.find("windowsInkPreview"); preview != options.end()) {
+#if defined(_WIN32)
+  if (!WindowsInkOptions{}.patched(*preview) ||
+      (options.contains("windowsRoundInk") && options.at("windowsRoundInk") != true))
+   throw std::invalid_argument("Invalid windowsInkPreview");
+#else
+  throw std::invalid_argument("Windows Ink preview requires a Windows host");
+#endif
+ }
  if (!options.contains("documentId")) {
   if (options.contains("restore") || !bytes.empty()) throw std::invalid_argument("documentId required for restore");
   do { options["documentId"] = opaque(); } while (options["documentId"].get<std::string>().find_first_not_of('0') == std::string::npos);
@@ -185,6 +197,7 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
   const auto actionField = request.find("action");
   const auto action = actionField != request.end() && actionField->is_string()
       ? actionField->get<std::string>() : std::string{};
+  if (command == "windowsInkPreview" && action == "configure" && !e->contacts.empty()) return error("BUSY");
   if (command == "windowsCanvasResolution") {
    auto limit = e->platform().windowsRenderLimit();
    if (!limit) return error("UNSUPPORTED");

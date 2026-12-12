@@ -19,7 +19,7 @@ struct State final {
     HWND window = nullptr;
     std::optional<float> annotationScale;
     bool annotationResizePending = false;
-    AnnotationInkPreview inkPreview = AnnotationInkPreview::kBrushUntilPresented;
+    AnnotationInkPreview inkPreview = AnnotationInkPreview::kCompletedStroke;
     bool inkChanging = false, inkFault = false;
     std::unique_ptr<AnnotationInkPresenter> inkPresenter;
     WindowsInkHandoff inkHandoff;

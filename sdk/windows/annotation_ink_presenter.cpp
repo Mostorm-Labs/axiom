@@ -1,4 +1,5 @@
 #include "annotation_ink_presenter.hpp"
+#include "windows_ink_clock.hpp"
 
 #include <dcomp.h>
 #include <dwmapi.h>
@@ -17,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace canvas::sdk {
@@ -131,16 +133,16 @@ AnnotationInkPoint copyPoint(const PointerPoint& point) {
     return sample;
 }
 
-void publishLive(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase phase) {
+std::optional<WindowsInkPhase> publishLive(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase phase) {
     const auto current = args.CurrentPoint();
     const auto properties = current.Properties();
     if (properties.IsCanceled()) phase = WindowsInkPhase::kCancel;
-    if (phase == WindowsInkPhase::kMove && !current.IsInContact()) return;
+    if (phase == WindowsInkPhase::kMove && !current.IsInContact()) return std::nullopt;
     const auto id = current.PointerId();
     const auto device = current.PointerDevice().PointerDeviceType();
     if (device == PointerDeviceType::Mouse &&
         ((phase == WindowsInkPhase::kDown && !properties.IsLeftButtonPressed()) ||
-         (phase == WindowsInkPhase::kUp && properties.IsLeftButtonPressed()))) return;
+         (phase == WindowsInkPhase::kUp && properties.IsLeftButtonPressed()))) return std::nullopt;
     const bool touch = device == PointerDeviceType::Touch;
     const auto kind = touch ? WindowsInkContactKind::kTouch
         : device == PointerDeviceType::Pen ? WindowsInkContactKind::kPen : WindowsInkContactKind::kMouse;
@@ -160,12 +162,12 @@ void publishLive(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase pha
     }
     update.points.push_back(copyPoint(current));
     std::lock_guard lock(box.mutex);
-    if (!box.window) return;
+    if (!box.window) return std::nullopt;
     if (phase == WindowsInkPhase::kDown) {
-        if (box.contacts.contains(id)) return;
+        if (box.contacts.contains(id)) return std::nullopt;
         box.contacts[id].push_back(kind == WindowsInkContactKind::kPen);
     } else if (!box.contacts.contains(id)) {
-        return;
+        return std::nullopt;
     }
     if (touch) {
         if (phase == WindowsInkPhase::kDown)
@@ -178,6 +180,7 @@ void publishLive(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase pha
     const bool wake = box.live.empty();
     box.live.push_back(std::move(update));
     if (wake) PostMessageW(box.window, kAnnotationInkReady, 0, 0);
+    return phase;
 }
 
 void filterTouchPreview(Mailbox& box, const InkCore::CoreWetStrokeUpdateEventArgs& args) {
@@ -208,12 +211,92 @@ class AnnotationInkPresenter::Impl {
 public:
     Impl(HWND window, AnnotationInkPreview preview) : box(std::make_shared<Mailbox>(window)), preview(preview) {}
 
-    bool clearsOnRelease() const noexcept { return preview != AnnotationInkPreview::kBrushUntilPresented; }
+    // The timer only posts to InkDesktopHost. All drawing attributes, wet
+    // visuals and drying state remain owned by the independent Ink thread.
+    static void CALLBACK timerFired(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) noexcept {
+        auto* self = static_cast<Impl*>(context);
+        (void)self->run([self] { self->serveDeadlines(); }, false);
+    }
+
+    void scheduleDeadline() {
+        const auto next = clock.next();
+        std::lock_guard lock(box->mutex);
+        if (!box->window) return;
+        if (!next) {
+            SetThreadpoolTimer(timer, nullptr, 0, 0);
+            return;
+        }
+        const auto now = GetTickCount64();
+        LARGE_INTEGER relative{};
+        relative.QuadPart = -static_cast<LONGLONG>(next > now ? next - now : 1) * 10000;
+        FILETIME due{relative.LowPart, static_cast<DWORD>(relative.HighPart)};
+        SetThreadpoolTimer(timer, &due, 0, 0);
+    }
+
+    void setVisible(bool show) {
+        winrt::check_hresult(opacityVisual->SetOpacity(show ? inkSettings.opacity : 0.0F));
+        winrt::check_hresult(composition->Commit());
+        visible = show;
+    }
+
+    void contactStarted() {
+        // One InkPresenter has one opacity visual. Overlapping contacts
+        // share its reveal so a new contact never blanks an older stroke.
+        if (!inkSettings.showDelayMs || visible || clock.waitingToShow()) return;
+        clock.begin(GetTickCount64(), inkSettings.showDelayMs);
+        scheduleDeadline();
+    }
+
+    void contactEnded() {
+        if (!clock.waitingToShow()) return;
+        {
+            std::lock_guard lock(box->mutex);
+            if (!box->contacts.empty()) return;
+        }
+        clock.cancelReveal();
+        scheduleDeadline();
+    }
+
+    void resetVisibilityIfIdle() {
+        if (!inkSettings.showDelayMs || !visible || boardDryActive || boardDryRequested) return;
+        {
+            std::lock_guard lock(box->mutex);
+            if (!box->contacts.empty()) return;
+        }
+        if (preview != AnnotationInkPreview::kLiveBoard && ink.StrokeContainer().GetStrokes().Size()) return;
+        setVisible(false);
+    }
+
+    void removeStrokes(const std::vector<std::uint32_t>& ids) {
+        if (ids.empty()) return;
+        const auto container = ink.StrokeContainer();
+        for (const auto& stroke : container.GetStrokes())
+            stroke.Selected(std::binary_search(ids.begin(), ids.end(), stroke.Id()));
+        container.DeleteSelected();
+        winrt::check_hresult(composition->Commit());
+        resetVisibilityIfIdle();
+    }
+
+    void serveDeadlines() {
+        if (clock.reveal(GetTickCount64())) setVisible(true);
+        const auto due = clock.takeDue(GetTickCount64());
+        if (preview == AnnotationInkPreview::kLiveBoard) {
+            if (!due.empty() && boardDryActive) finishBoardDry(0);
+        } else {
+            removeStrokes(due);
+        }
+        scheduleDeadline();
+    }
 
     ~Impl() noexcept {
         {
             std::lock_guard lock(box->mutex);
             box->window = nullptr;
+        }
+        if (timer) {
+            SetThreadpoolTimer(timer, nullptr, 0, 0);
+            WaitForThreadpoolTimerCallbacks(timer, TRUE);
+            CloseThreadpoolTimer(timer);
         }
         if (displayWait) {
             WaitForThreadpoolWorkCallbacks(displayWait, TRUE);
@@ -240,7 +323,7 @@ public:
                     try { ink.IsInputEnabled(false); } catch (...) {}
                 }
                 if (desktop) {
-                    if (preview == AnnotationInkPreview::kBoardBlue) (void)desktop->SetCommitRequestHandler(nullptr);
+                    if (preview == AnnotationInkPreview::kLiveBoard) (void)desktop->SetCommitRequestHandler(nullptr);
                     (void)desktop->SetRootVisual(nullptr, nullptr);
                 }
                 if (target) (void)target->SetRoot(nullptr);
@@ -276,6 +359,8 @@ public:
     }
 
     bool initialize(WindowsInkDevices inputDevices) {
+        timer = CreateThreadpoolTimer(timerFired, this, nullptr);
+        if (!timer) return false;
         displayWait = CreateThreadpoolWork(waitForCompositor, box.get(), nullptr);
         if (!displayWait) return false;
         const auto comStatus = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -300,7 +385,7 @@ public:
             winrt::check_hresult(composition->Commit());
             winrt::check_hresult(host->CreateInkPresenter(winrt::guid_of<Ink::InkPresenter>(), winrt::put_abi(ink)));
             desktop = ink.as<IInkPresenterDesktop>();
-            const bool board = preview == AnnotationInkPreview::kBoardBlue;
+            const bool board = preview == AnnotationInkPreview::kLiveBoard;
             winrt::check_hresult(desktop->SetRootVisual(visual.Get(), board ? composition.Get() : nullptr));
             ink.IsInputEnabled(false);
             auto devices = CoreInputDeviceTypes::Pen | CoreInputDeviceTypes::Mouse;
@@ -315,9 +400,12 @@ public:
                 ink.SetPredefinedConfiguration(Ink::InkPresenterPredefinedConfiguration::SimpleMultiplePointer);
                 // Feed Axiom before the wet-ink filter, including contacts
                 // still pending the shared touch-gesture decision.
-                const auto callback = [box = box](WindowsInkPhase phase) {
-                    return [box, phase](const auto&, const PointerEventArgs& args) {
-                        publishLive(*box, args, phase);
+                const auto callback = [this](WindowsInkPhase phase) {
+                    return [this, phase](const auto&, const PointerEventArgs& args) {
+                        const auto accepted = publishLive(*box, args, phase);
+                        if (accepted == WindowsInkPhase::kDown) contactStarted();
+                        if (accepted == WindowsInkPhase::kUp || accepted == WindowsInkPhase::kCancel) contactEnded();
+                        if (accepted == WindowsInkPhase::kCancel) resetVisibilityIfIdle();
                     };
                 };
                 raw = InkCore::CoreInkIndependentInputSource::Create(ink);
@@ -337,24 +425,32 @@ public:
                 wetDone = wet.WetStrokeCompleted(winrt::auto_revoke, forget);
                 wetCancel = wet.WetStrokeCanceled(winrt::auto_revoke, forget);
                 collected = ink.StrokesCollected(winrt::auto_revoke, [this](const auto&, const auto&) {
+                    boardReleasedAt = GetTickCount64();
                     boardDryRequested = true;
                     if (!boardDryActive) beginBoardDry();
                 });
                 return;
             }
-            started = input.StrokeStarted(winrt::auto_revoke, [box = box](const auto&, const auto& args) {
+            started = input.StrokeStarted(winrt::auto_revoke, [this](const auto&, const auto& args) {
                 const auto point = args.CurrentPoint();
                 const bool pen = point.PointerDevice().PointerDeviceType() == PointerDeviceType::Pen;
-                std::lock_guard lock(box->mutex);
-                if (box->window) box->contacts[point.PointerId()].push_back(pen);
+                {
+                    std::lock_guard lock(box->mutex);
+                    if (!box->window) return;
+                    box->contacts[point.PointerId()].push_back(pen);
+                }
+                contactStarted();
             });
-            cancelled = input.StrokeCanceled(winrt::auto_revoke, [box = box](const auto&, const auto& args) {
-                const auto id = args.CurrentPoint().PointerId();
-                std::lock_guard lock(box->mutex);
-                endContact(*box, id);
+            cancelled = input.StrokeCanceled(winrt::auto_revoke, [this](const auto&, const auto& args) {
+                {
+                    std::lock_guard lock(box->mutex);
+                    endContact(*box, args.CurrentPoint().PointerId());
+                }
+                contactEnded();
+                resetVisibilityIfIdle();
             });
-            collected = ink.StrokesCollected(winrt::auto_revoke, [box = box, clear = clearsOnRelease(), device = composition](
-                                                    const auto& presenter, const auto& args) {
+            collected = ink.StrokesCollected(winrt::auto_revoke, [this](const auto&, const auto& args) {
+                const auto releasedAt = GetTickCount64();
                 const auto strokes = args.Strokes();
                 std::vector<std::pair<std::uint32_t, AnnotationInkStroke>> completed;
                 completed.reserve(strokes.Size());
@@ -370,24 +466,28 @@ public:
                     completed.emplace_back(stroke.PointerId(), std::move(copy));
                 }
                 if (completed.empty()) return;
-                if (clear) {
-                    // The contact visual ends on release. The copied points
-                    // are ready for Axiom even if native presentation fails.
-                    try {
-                        presenter.StrokeContainer().Clear();
-                        (void)device->Commit();
-                    } catch (const winrt::hresult_error&) {
+                std::vector<std::uint32_t> remove;
+                {
+                    std::lock_guard lock(box->mutex);
+                    if (!box->window) return;
+                    for (auto& [id, copy] : completed) {
+                        if (const auto found = box->contacts.find(id); found != box->contacts.end())
+                            copy.pen = found->second.front();
+                        if (!visible || (inkSettings.hideOnLift && !inkSettings.hideDelayMs))
+                            remove.push_back(copy.id);
+                        else if (inkSettings.hideOnLift)
+                            clock.hold(copy.id, releasedAt, inkSettings.hideDelayMs);
+                        box->completed.push_back(std::move(copy));
+                        endContact(*box, id);
                     }
+                    PostMessageW(box->window, kAnnotationInkReady, 0, 0);
                 }
-                std::lock_guard lock(box->mutex);
-                if (!box->window) return;
-                for (auto& [id, copy] : completed) {
-                    if (const auto found = box->contacts.find(id); found != box->contacts.end())
-                        copy.pen = found->second.front();
-                    box->completed.push_back(std::move(copy));
-                    endContact(*box, id);
-                }
-                PostMessageW(box->window, kAnnotationInkReady, 0, 0);
+                // Keep all original stroke points, even for a tap that ended
+                // before the preview became visible.
+                contactEnded();
+                if (inkSettings.hideOnLift && inkSettings.hideDelayMs) scheduleDeadline();
+                std::sort(remove.begin(), remove.end());
+                removeStrokes(remove);
             });
             winrt::check_hresult(composition->Commit());
         });
@@ -401,6 +501,15 @@ public:
         } catch (...) {
             boardDryActive = false;
             throw;
+        }
+        if (inkSettings.hideOnLift || !visible) {
+            if (visible && inkSettings.hideDelayMs) {
+                clock.hold(0, boardReleasedAt, inkSettings.hideDelayMs);
+                scheduleDeadline();
+            } else {
+                finishBoardDry(0);
+            }
+            return;
         }
         std::lock_guard lock(box->mutex);
         if (!box->window) return;
@@ -426,6 +535,7 @@ public:
         }
         const auto committed = composition->Commit();
         if (boardDryRequested) beginBoardDry();
+        resetVisibilityIfIdle();
         winrt::check_hresult(committed);
     }
 
@@ -434,9 +544,14 @@ public:
     winrt::handle inkThread;
     std::shared_ptr<Mailbox> box;
     PTP_WORK displayWait = nullptr;
+    PTP_TIMER timer = nullptr;
     const AnnotationInkPreview preview;
     AnnotationInkSettings settings;
-    // InkDesktopHost owns access to these interfaces.
+    // Only the Ink thread reads or changes these values and interfaces.
+    AnnotationInkSettings inkSettings;
+    WindowsInkClock clock;
+    bool visible = false;
+    std::uint64_t boardReleasedAt = 0;
     ComPtr<IDCompositionDesktopDevice> composition;
     ComPtr<IDCompositionTarget> target;
     ComPtr<IDCompositionVisual3> opacityVisual;
@@ -478,15 +593,15 @@ std::unique_ptr<AnnotationInkPresenter> AnnotationInkPresenter::create(
 
 bool AnnotationInkPresenter::enabled() const noexcept { return impl_->settings.enabled; }
 
-bool AnnotationInkPresenter::retainsUntilPresented() const noexcept { return !impl_->clearsOnRelease(); }
-
-bool AnnotationInkPresenter::pauseIfIdle() noexcept {
-    if (!enabled()) return true;
+bool AnnotationInkPresenter::pauseIfIdle(bool requireDry) noexcept {
+    if (!enabled() && !requireDry) return true;
     bool paused = false;
-    if (!impl_->run([state = impl_.get(), &paused] {
+    if (!impl_->run([state = impl_.get(), &paused, requireDry] {
         {
             std::lock_guard lock(state->box->mutex);
             if (!state->box->contacts.empty()) return;
+            if (requireDry && (!state->box->live.empty() || !state->box->completed.empty() ||
+                state->boardDryActive || state->boardDryRequested || state->clock.next())) return;
         }
         state->ink.IsInputEnabled(false);
         paused = true;
@@ -503,14 +618,9 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
                                                          static_cast<float>(settings.height)));
         if (settings.enabled) {
             auto style = state->ink.CopyDefaultDrawingAttributes();
-            const bool board = state->preview == AnnotationInkPreview::kBoardBlue;
-            const bool blue = board || state->preview == AnnotationInkPreview::kBlueUntilRelease;
-            const winrt::Windows::UI::Color color = blue
-                ? winrt::Windows::UI::Color{255, 0, 110, 255}
-                : winrt::Windows::UI::Color{255, settings.r, settings.g, settings.b};
-            style.Color(color);
-            const auto opacity = board ? 0.5F : (blue ? 0.65F : settings.opacity);
-            winrt::check_hresult(state->opacityVisual->SetOpacity(opacity));
+            style.Color(winrt::Windows::UI::Color{255, settings.r, settings.g, settings.b});
+            state->visible = !settings.showDelayMs;
+            winrt::check_hresult(state->opacityVisual->SetOpacity(state->visible ? settings.opacity : 0.0F));
             style.DrawAsHighlighter(false);
             style.Size({settings.tipWidth, settings.tipHeight});
             style.PenTip(settings.rectangularTip ? Ink::PenTipShape::Rectangle : Ink::PenTipShape::Circle);
@@ -520,6 +630,7 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
             style.IgnoreTilt(true);
             state->ink.UpdateDefaultDrawingAttributes(style);
         }
+        state->inkSettings = settings;
         state->ink.IsInputEnabled(settings.enabled);
         winrt::check_hresult(state->composition->Commit());
     })) return false;
@@ -562,6 +673,8 @@ bool AnnotationInkPresenter::cancelLive() noexcept {
             state->box->contacts.clear();
         }
         state->ink.IsInputEnabled(false);
+        state->clock.cancelReveal();
+        state->resetVisibilityIfIdle();
         std::lock_guard lock(state->box->mutex);
         state->box->touchPreviews.clear();
     })) return false;
@@ -593,14 +706,11 @@ bool AnnotationInkPresenter::finishBoardDry(std::uint64_t batch) noexcept {
 }
 
 void AnnotationInkPresenter::retire(std::vector<std::uint32_t> ids) noexcept {
-    if (ids.empty() || impl_->clearsOnRelease()) return;
+    if (ids.empty()) return;
     std::sort(ids.begin(), ids.end());
     (void)impl_->run([state = impl_.get(), ids = std::move(ids)] {
-        const auto container = state->ink.StrokeContainer();
-        for (const auto& stroke : container.GetStrokes())
-            stroke.Selected(std::binary_search(ids.begin(), ids.end(), stroke.Id()));
-        container.DeleteSelected();
-        winrt::check_hresult(state->composition->Commit());
+        for (const auto id : ids) state->clock.forget(id);
+        state->removeStrokes(ids);
     }, false);
 }
 

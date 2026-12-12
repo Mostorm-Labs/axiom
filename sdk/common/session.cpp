@@ -601,6 +601,8 @@ class Session::Impl {
                 result["features"]["windowsRoundInk"] = *roundInk ? 1 : 0;
             if (const auto boardInk = adapter->windowsBoardInkPreview())
                 result["features"]["windowsBoardInkPreview"] = *boardInk ? 1 : 0;
+            if (adapter->windowsRoundInk() || adapter->windowsBoardInkPreview() || adapter->annotationInkPresenter())
+                result["features"]["windowsInkPreview"] = 1;
             result["features"]["nativeTextInput"] = 1;
             return result;
         }
@@ -790,6 +792,11 @@ class Session::Impl {
             const auto action=j.value("action",std::string{});
             const bool readOnlyAction=command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
             if(!readCommand&&command!="control"&&command!="pointer"&&!readOnlyAction)return error("BUSY");
+        }
+        if (command == "windowsInkPreview") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            if (!contacts.empty() && j.value("action", std::string{}) == "configure") return error("BUSY");
+            return adapter->windowsInkPreview(j);
         }
         if (command == "resize") {
             if (!contacts.empty() || adapter->activeContacts() != 0)

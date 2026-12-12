@@ -33,6 +33,7 @@ class SessionPlatform {
     virtual std::optional<bool> annotationInkPresenter() const noexcept { return std::nullopt; }
     virtual std::optional<bool> windowsRoundInk() const noexcept { return std::nullopt; }
     virtual std::optional<bool> windowsBoardInkPreview() const noexcept { return std::nullopt; }
+    virtual Json windowsInkPreview(const Json&) { return {{"ok", false}, {"code", "UNSUPPORTED"}}; }
     virtual std::size_t activeContacts() const noexcept {
         return 0;
     }

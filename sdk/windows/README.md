@@ -93,6 +93,32 @@ owns an active contact, brush changes and controlled close can return `AXIOM_BUS
 The feature uses the existing ABI v1 layout and cannot be combined with a
 transparent annotation surface.
 
+Both the child canvas and an opted-in annotation InkPresenter accept
+`windowsInkPreview` in `open_json` and subsequent partial updates. For example,
+use these settings with the existing C++ wrapper.
+
+```cpp
+axiom::Options options;
+options.parentWindow = parentHwnd;
+options.open = {{"windowsBoardInkPreview", true},
+                {"windowsInkPreview", {{"brushMode", "allInk"}, {"color", "#0866ff"}, {"opacity", 0.48}}}};
+axiom::Runtime canvas(std::move(options));
+auto state = canvas.configureWindowsInkPreview({
+    {"showDelayMs", 25}, {"hideAfter", "lift"}, {"hideDelayMs", 60}});
+auto settings = canvas.readWindowsInkPreview().at("settings");
+```
+
+Use `enabled` to switch between Windows Ink and regular input. Use `round` for
+the round presets or `allInk` for simplified previews of all persistent writing
+brushes. The laser and eraser remain separate. Set `color` to `brush` or
+`#RRGGBB`, and `opacity` to `brush` or 0–1. Both delays are 0–250 integer
+milliseconds. The hide delay counts from lift or from composition of the
+matching frame (`presented`). Overlapping contacts share a visible layer.
+The C ABI accepts `{"command":"windowsInkPreview","action":"read"}` and
+`{"command":"windowsInkPreview","action":"configure","settings":{"enabled":false}}`.
+Inspect `value.status` and `value.settings` on success. A `BUSY` response
+requires waiting for the current input or handoff to finish.
+
 ### Transparent annotation surfaces
 
 Pass `{"windowsAnnotationOverlay":true}` in `axiom_options.open_json` to open a

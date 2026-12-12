@@ -57,7 +57,7 @@ struct Fixture {
         return DefWindowProcW(window, message, w, l);
     }
 
-    Json request(Json request) const {
+    Json reply(Json request) const {
         const auto json = request.dump();
         axiom_native_buffer output = 0;
         require(axiom_native_call(token, json.data(), json.size(), nullptr, 0, &output) == AXIOM_NATIVE_OK,
@@ -67,7 +67,11 @@ struct Fixture {
         require(axiom_native_buffer_copy(output, nullptr, 0, &size) == AXIOM_NATIVE_BUFFER_TOO_SMALL, "read reply size");
         std::string reply(size, '\0');
         require(axiom_native_buffer_copy(output, reply.data(), size, &size) == AXIOM_NATIVE_OK, "read reply");
-        auto result = Json::parse(reply);
+        return Json::parse(reply);
+    }
+
+    Json request(Json request) const {
+        auto result = reply(std::move(request));
         if (!result.at("ok").get<bool>()) throw std::runtime_error(result.dump());
         return result;
     }
@@ -212,6 +216,62 @@ void checkPencilFallback(const Fixture& host, const Pen& pen, int x, int y) {
     host.waitFor([&] { return host.state().at("objects") == 1; }, "the fallback pencil still commits");
     require(moved && !nativeInkAppeared, "the textured pencil keeps its Skia preview");
 }
+
+void checkConfiguredPreview(const Fixture& host, const Pen& pen, int x, int y) {
+    const auto configure = [&](Json settings) {
+        return host.reply({{"command", "windowsInkPreview"}, {"action", "configure"},
+                           {"settings", std::move(settings)}});
+    };
+    const auto read = [&] {
+        return host.request({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
+    };
+    const auto initial = read();
+    require(initial.at("status") == "ready" && initial.at("settings").at("brushMode") == "round",
+            "round pens are the default");
+    require(configure({{"enabled", false}, {"opacity", 1.1}}).at("code") == "INVALID_ARGUMENT" &&
+            read() == initial, "reject an invalid patch atomically");
+    const auto before = host.state().at("lastCommit");
+    const auto settings = configure({{"brushMode", "allInk"}, {"color", "#0000ff"}, {"opacity", 0.5},
+                                     {"showDelayMs", 200}, {"hideAfter", "lift"}, {"hideDelayMs", 180}});
+    require(settings.at("ok") && read() == settings.at("value") && host.state().at("lastCommit") == before,
+            "changing a preview does not commit a document edit");
+    constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    require(pen.send(x, y, POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE), "hover the pencil");
+    host.pump();
+    require(pen.send(x, y, contact | POINTER_FLAG_DOWN), "touch down with the pencil");
+    host.pump();
+    const auto blue = [&] {
+        const auto dc = GetDC(nullptr);
+        const auto pixel = GetPixel(dc, x + 40, y);
+        ReleaseDC(nullptr, dc);
+        return pixel != CLR_INVALID && GetBValue(pixel) > GetRValue(pixel) + 40 &&
+               GetRValue(pixel) > 55 && GetRValue(pixel) < 215;
+    };
+    for (int dx = 10; dx <= 100; dx += 10) {
+        require(pen.send(x + dx, y, contact | POINTER_FLAG_UPDATE), "move the configured pencil");
+        Sleep(5);
+    }
+    DwmFlush();
+    require(!blue(), "delay Windows Ink without dropping the beginning of the stroke");
+    require(configure({{"enabled", false}}).at("code") == "BUSY", "a live gesture keeps its settings");
+    Sleep(230);
+    DwmFlush();
+    require(blue(), "the delayed translucent preview appears while the owner is paused");
+    require(pen.send(x + 100, y, POINTER_FLAG_INRANGE | POINTER_FLAG_UP) &&
+            pen.send(x + 100, y, POINTER_FLAG_UPDATE), "lift the pencil");
+    Sleep(45);
+    DwmFlush();
+    require(blue(), "keep the released preview through the lift hold");
+    Sleep(240);
+    DwmFlush();
+    require(!blue(), "the lift deadline is independent of the owner frame");
+    host.waitFor([&] { return host.state().at("objects") == 2; }, "commit the full pencil stroke once");
+    host.request({{"command", "control"}, {"kind", "undo"}});
+    host.waitFor([&] { return host.state().at("objects") == 1; }, "undo just the latest pencil stroke");
+    require(configure({{"enabled", false}}).at("value").at("status") == "disabled",
+            "disable the native overlay without replacing the document");
+    require(configure({{"enabled", true}}).at("value") == settings.at("value"), "preserve settings on re-enable");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -268,6 +328,7 @@ int main(int argc, char** argv) {
         host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}});
         checkNativeStroke(host, pen, x, y + 96);
         checkPencilFallback(host, pen, x, y);
+        checkConfiguredPreview(host, pen, x, y + 52);
         std::cout << "RNW-style round pens, ink handoff, undo, touch zoom, reattach, and pencil fallback passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

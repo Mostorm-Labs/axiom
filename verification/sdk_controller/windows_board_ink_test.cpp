@@ -142,6 +142,9 @@ void verifyPens(const wchar_t* assets) {
     Runtime board(parent.handle, assets);
     const auto features = board.call({{"command", "version"}}).at("features");
     require(features.value("windowsBoardInkPreview", 0) == 1, "ordinary HWND initializes Windows Ink preview");
+    const auto initial = board.call({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
+    require(initial.at("settings").at("color") == "#006eff" && initial.at("settings").at("opacity") == .5,
+            "preserve the blue preview of existing board hosts");
     void* child{};
     require(axiom_window(board.handle, &child) == AXIOM_OK, "get the SDK-owned child HWND");
     const auto hwnd = static_cast<HWND>(child);
@@ -273,6 +276,10 @@ void verifyPens(const wchar_t* assets) {
     verifyAxiomBrush("fountain-pen-v1", 5, 400, 5);
     verifyAxiomBrush("pencil-compact-v1", 6, 450, 6);
     std::cout << "Fountain pen and pencil use Axiom input and each commit once.\n";
+    const auto changed = board.call({{"command", "windowsInkPreview"}, {"action", "configure"},
+        {"settings", {{"color", "brush"}, {"opacity", .25}, {"brushMode", "allInk"}, {"hideDelayMs", 40}}}});
+    require(changed.at("value").at("settings").at("hideAfter") == "presented" && objects() == 6,
+            "updating the board preview preserves handoff policy and document content");
 
     require(axiom_close(board.handle) == AXIOM_OK, "close board after the input handoff");
     board.handle = 0;

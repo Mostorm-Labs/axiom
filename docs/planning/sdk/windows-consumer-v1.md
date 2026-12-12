@@ -57,7 +57,7 @@ startup Boolean. When requested, `version.features.windowsBoardInkPreview`
 is `1` if InkDesktopHost initialized and `0` for ordinary Windows input and
 Axiom preview fallback. A true value requires the ordinary child window.
 
-The Windows Ink thread accepts pen, mouse, and touch contacts for the round-tip
+By default the Windows Ink thread accepts pen, mouse, and touch contacts for the round-tip
 presets and renders a blue DirectComposition layer at opacity
 0.50, and sends value samples to the HWND owner. Axiom draws its selected
 brush preview from the same samples. Axiom's touch arbitration admits finger
@@ -74,6 +74,45 @@ InkPresenter annotation preview, the SDK starts the hold when composition is
 confirmed and then retires the committed preview. New contacts can draw during
 the hold. An editing command can retire a composed preview before the hold ends.
 Owner-thread command and close rules and the ABI v1 POD layout apply.
+
+### Windows Ink preview settings
+
+An opted-in child canvas or annotation InkPresenter accepts
+`windowsInkPreview` at startup. Its fields override the legacy options
+independently. Existing board callers start with `#006eff` and 0.5 opacity.
+The native RNW binding and regular annotation host start with brush paint.
+The legacy annotation blue and clear-on-release switches keep their original
+defaults, including round-family and marker eligibility (`roundAndMarker`).
+The delegated annotation trail is a separate capability.
+
+The owner thread uses `axiom_call` or `axiom_native_call` with
+`{"command":"windowsInkPreview","action":"read"}` or
+`{"command":"windowsInkPreview","action":"configure","settings":{...}}`.
+`version.features.windowsInkPreview = 1` advertises the command.
+Success returns `{ok:true,value:{settings,status}}`. Status is `ready` for an
+initialized presenter, `disabled` when switched off, or `unavailable` for a
+failed initialization with regular input. Availability and brush eligibility
+are independent. Both requests use the existing UTF-8 JSON buffer ownership
+and thread rules and accept no binary payload.
+
+| Field | Accepted value and effect |
+| --- | --- |
+| enabled | Boolean. Disabling returns contacts to normal Axiom input. |
+| brushMode | `round` for the two round presets, `allInk` for persistent writing brushes, or `roundAndMarker` for the legacy Windows family filter. Laser is always excluded. |
+| color | `brush` or six hexadecimal RGB digits prefixed with #. |
+| opacity | `brush` for brush alpha multiplied by opacity, or a number from 0 to 1. Zero uses the ordinary input path. |
+| showDelayMs | Integer 0–250 from initial contact. Contacts overlapping a visible stroke share its layer. A stroke ending before display still delivers its input. |
+| hideAfter | `presented` waits for the matching composed frame. `lift` uses InkDesktopHost release independently of the owner render loop. |
+| hideDelayMs | Integer 0–250 added after the selected event. The board retires each Windows custom-drying batch together. |
+
+Both delays default to zero. A valid patch updates only supplied fields and
+applies to subsequent strokes on this session. Unknown fields, invalid values
+or malformed requests reject atomically with `INVALID_ARGUMENT`. Unrequested
+hosts return `UNSUPPORTED`. An active contact or pending handoff can return
+`BUSY`. A failed presenter update returns `SURFACE_REJECTED` and falls back to
+regular input. The setting produces no Operation, undo entry or snapshot data.
+
+### Annotation host
 
 The Windows annotation host uses the optional `windowsAnnotationOverlay` startup
 boolean. A true value requires a same-thread top-level owner HWND. The SDK owns

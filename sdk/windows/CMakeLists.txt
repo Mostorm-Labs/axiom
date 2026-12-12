@@ -9,6 +9,7 @@ target_compile_features(axiom_windows_ink PRIVATE cxx_std_20)
 target_compile_definitions(axiom_windows_ink PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(axiom_windows_ink PRIVATE /W4 /WX /permissive- /EHsc)
 target_include_directories(axiom_windows_ink PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(axiom_windows_ink PRIVATE "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
 target_link_libraries(axiom_windows_ink PRIVATE canvas_runtime_composition ole32 user32 dcomp dwmapi runtimeobject windowsapp)
 
 add_library(axiom_windows_binding OBJECT api.cpp native_platform.cpp)

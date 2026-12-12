@@ -47,14 +47,10 @@ struct HostRef {
 };
 #include "native_collectors.inl"
 
-bool boardInk(const State& s) noexcept { return s.inkPreview == AnnotationInkPreview::kBoardBlue; }
+bool boardInk(const State& s) noexcept { return s.inkPreview == AnnotationInkPreview::kLiveBoard; }
 
 AnnotationInkSettings inkSettings(const State& s) {
-    auto& owner = s.host->publicComposition();
-    if (boardInk(s)) return windowsInkSettings(owner, WindowsInkBrushes::kBoardRoundPresets);
-    if (s.inkPreview == AnnotationInkPreview::kBrushUntilPresented)
-        return windowsInkSettings(owner, WindowsInkBrushes::kRoundPresets);
-    return windowsInkSettings(owner, WindowsInkBrushes::kRoundAndMarker);
+    return s.inkHandoff.settings(s.host->publicComposition());
 }
 
 void collectWindowsInk(State& s) {
@@ -324,6 +320,12 @@ class Platform final : public NativePlatform {
         if (!boardInk(state_)) return std::nullopt;
         return state_.inkPresenter != nullptr;
     }
+    Json windowsInkPreview(const Json& request) override {
+        if (!annotationInkPresenter_ && !boardInk(state_)) return {{"ok", false}, {"code", "UNSUPPORTED"}};
+        if ((state_.mouseKey || !state_.nativeContacts.empty() || state_.inkChanging) &&
+            request.value("action", Json{}) == "configure") return {{"ok", false}, {"code", "BUSY"}};
+        return state_.inkHandoff.previewCommand(state_.host->publicComposition(), state_.inkPresenter, request);
+    }
     bool beginInkChange() override {
         if (!state_.inkPresenter) return true;
         if (state_.mouseKey || !state_.nativeContacts.empty() || !state_.inkPresenter->pauseIfIdle()) return false;
@@ -368,27 +370,41 @@ class Platform final : public NativePlatform {
             if (annotationInkPresenter_ && (!annotationOverlay() || annotationNativeInk_))
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         }
+        WindowsInkOptions preview;
         const auto clearOnRelease = settings.find("windowsAnnotationInkPresenterClearOnRelease");
         if (clearOnRelease != settings.end()) {
             if (!clearOnRelease->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
-            if (clearOnRelease->get<bool>()) state_.inkPreview = AnnotationInkPreview::kBrushUntilRelease;
+            if (clearOnRelease->get<bool>()) preview.hideOnLift = true;
         }
         if (const auto blue = settings.find("windowsAnnotationInkPresenterBluePreview"); blue != settings.end()) {
             if (!blue->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
-            if (blue->get<bool>()) state_.inkPreview = AnnotationInkPreview::kBlueUntilRelease;
+            if (blue->get<bool>()) {
+                preview.hideOnLift = true;
+                preview.rgb = 0x006eff;
+                preview.opacity = 0.65;
+            }
         }
-        if (state_.inkPreview != AnnotationInkPreview::kBrushUntilPresented && !annotationInkPresenter_)
-            return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+        if (preview.hideOnLift && !annotationInkPresenter_) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+        if (preview.hideOnLift) preview.brushes = WindowsInkBrushes::kRoundAndMarker;
         if (const auto ink = settings.find("windowsBoardInkPreview"); ink != settings.end()) {
             if (!ink->is_boolean() || (ink->get<bool>() && annotationOverlay()))
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
-            if (ink->get<bool>()) state_.inkPreview = AnnotationInkPreview::kBoardBlue;
+            if (ink->get<bool>()) {
+                state_.inkPreview = AnnotationInkPreview::kLiveBoard;
+                preview.rgb = 0x006eff;
+                preview.opacity = 0.5;
+            }
         }
-        std::uint32_t releaseHoldMs = 0;
         if (const auto hold = settings.find("windowsInkReleaseHoldMs"); hold != settings.end()) {
             if (!hold->is_number_integer() || hold->get<std::uint64_t>() > 250)
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
-            releaseHoldMs = hold->get<std::uint32_t>();
+            if (!preview.hideOnLift) preview.hideDelayMs = hold->get<std::uint32_t>();
+        }
+        if (const auto config = settings.find("windowsInkPreview"); config != settings.end()) {
+            if (!annotationInkPresenter_ && !boardInk(state_)) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            const auto next = preview.patched(*config);
+            if (!next) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            preview = *next;
         }
         POINT origin{};
         if (annotationOverlay() && (GetAncestor(parent_, GA_ROOT) != parent_ || !ClientToScreen(parent_, &origin)))
@@ -436,8 +452,8 @@ class Platform final : public NativePlatform {
             return {{"ok", false}, {"code", "SURFACE_FAILED"}};
         if (annotationInkPresenter_ || boardInk(state_)) {
             const auto source = state_.nextSource++;
+            state_.inkHandoff = WindowsInkHandoff(source, preview);
             if (state_.host->registerSource(source)) {
-                state_.inkHandoff = WindowsInkHandoff(source, releaseHoldMs);
                 state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview);
             }
         }

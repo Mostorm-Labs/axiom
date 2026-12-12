@@ -45,6 +45,8 @@ typedef struct axiom_options {
     /* Includes documentId, restore/resources and Windows startup options.
        windowsBoardInkPreview is optional for a normal child HWND.
        windowsInkReleaseHoldMs is an optional integer in [0, 250] for retained Windows Ink previews.
+       windowsInkPreview supplies per-session overlay settings. Use the same
+       command with action read/configure through axiom_call to inspect or update them.
        See sdk/windows/README.md. */
     const char* open_json;
     const uint8_t* snapshot;

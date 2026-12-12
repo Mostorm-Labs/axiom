@@ -301,6 +301,13 @@ class Runtime final {
     }
     void setBrushConfig(Json config) { control("inkBrush",{{"value",std::move(config)}}); }
     Json readBrushConfig() { return invoke("readInkBrush").value.at("value"); }
+    Json readWindowsInkPreview() {
+        return invoke("windowsInkPreview", {{"action", "read"}}).value.at("value");
+    }
+    Json configureWindowsInkPreview(Json settings) {
+        return invoke("windowsInkPreview", {{"action", "configure"}, {"settings", std::move(settings)}})
+            .value.at("value");
+    }
     void brush(std::string profile, uint32_t revision) {
         control("preset", {{"profileId", profile}, {"revision", revision}});
     }

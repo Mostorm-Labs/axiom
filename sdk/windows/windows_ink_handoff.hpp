@@ -1,6 +1,7 @@
 #pragma once
 
 #include "annotation_ink_presenter.hpp"
+#include "windows_ink_options.hpp"
 
 #include <canvas/input/platform_input_contract.hpp>
 
@@ -11,16 +12,15 @@ namespace canvas::runtime { class RuntimeComposition; }
 
 namespace canvas::sdk {
 
-enum class WindowsInkBrushes { kRoundPresets, kRoundAndMarker, kBoardRoundPresets };
-
-AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition&, WindowsInkBrushes);
-
 // The host owns the input source and calls this on the Runtime owner thread.
 // A completed Windows stroke stays visible through its hold and canonical presentation.
 class WindowsInkHandoff {
 public:
-    explicit WindowsInkHandoff(std::uint64_t source = 0, std::uint32_t releaseHoldMs = 0)
-        : source_(source), releaseHoldMs_(releaseHoldMs) {}
+    explicit WindowsInkHandoff(std::uint64_t source = 0, WindowsInkOptions options = {})
+        : source_(source), options_(options) {}
+    AnnotationInkSettings settings(runtime::RuntimeComposition&) const;
+    nlohmann::json previewCommand(runtime::RuntimeComposition&, std::unique_ptr<AnnotationInkPresenter>&,
+                                  const nlohmann::json& request);
     bool collect(runtime::RuntimeComposition&, AnnotationInkPresenter&);
     bool collectLive(runtime::RuntimeComposition&, AnnotationInkPresenter&);
     void cancelLive(runtime::RuntimeComposition&) noexcept;
@@ -45,7 +45,7 @@ private:
                                         float logicalPerPixel, WindowsInkContactKind kind) noexcept;
     std::optional<Stroke> submit(runtime::RuntimeComposition&, const AnnotationInkStroke&);
     std::uint64_t source_, sequence_ = 0, timestamp_ = 0;
-    std::uint32_t releaseHoldMs_;
+    WindowsInkOptions options_;
     std::vector<Stroke> pending_;
     WindowsInkDryBatch boardDrying_;
     std::map<std::uint32_t, Contact> live_;

@@ -1,4 +1,5 @@
 #include "windows_ink_handoff.hpp"
+#include "windows_ink_clock.hpp"
 
 #include <canvas/runtime/internal/runtime_composition_core.hpp>
 #include <canvas/runtime/internal/runtime_platform_access.hpp>
@@ -30,10 +31,12 @@ InkCommitState inkCommitState(runtime::RuntimeComposition& owner) {
     }
     return result;
 }
-} // namespace
 
-AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, WindowsInkBrushes brushes) {
+AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, const WindowsInkOptions& options) {
     AnnotationInkSettings settings;
+    settings.showDelayMs = options.showDelayMs;
+    settings.hideOnLift = options.hideOnLift;
+    settings.hideDelayMs = options.hideDelayMs;
     const auto surface = owner.surfaceMetrics();
     if (!surface || !surface->available || surface->logicalWidth <= 0) return settings;
     // InkPresenter draws in HWND pixels above the independently sized Skia targets.
@@ -44,17 +47,11 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
         controls.creationMode || controls.creationActive || !controls.brushConfig) return settings;
     const auto& brush = *controls.brushConfig;
     const bool marker = brush.family == foundation::InkFamily::kMarker;
-    // The Demo's textured pencil and fountain pen also use the round family.
-    const auto& profile = controls.preset.profileId;
-    const bool round = brush.family == foundation::InkFamily::kRound &&
-        (brushes == WindowsInkBrushes::kRoundAndMarker || profile == "round-regular" || profile == "round-handdrawn");
-    if (!round &&
-        !(marker && brushes == WindowsInkBrushes::kRoundAndMarker)) return settings;
-    if (brushes == WindowsInkBrushes::kBoardRoundPresets &&
-        (owner.controlFacade().readImageCrop().active ||
-         owner.controlFacade().readTextEditor().phase != runtime::TextPhase::kClosed)) return settings;
+    if (!options.allows(controls.preset.profileId, brush.family) ||
+        owner.controlFacade().readImageCrop().active ||
+        owner.controlFacade().readTextEditor().phase != runtime::TextPhase::kClosed) return settings;
     settings.rectangularTip = marker;
-    settings.opacity = static_cast<float>(brush.color[3] * brush.opacity);
+    settings.opacity = static_cast<float>(options.opacity.value_or(brush.color[3] * brush.opacity));
     settings.enabled = settings.opacity > 0;
     const auto width = brush.size * controls.cameraScale * surface->devicePixelRatio;
     settings.tipWidth = static_cast<float>(std::clamp(width, 0.5, 1024.0));
@@ -64,10 +61,44 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
     settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
     settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
     const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
-    settings.r = channel(brush.color[0]);
-    settings.g = channel(brush.color[1]);
-    settings.b = channel(brush.color[2]);
+    settings.r = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 16) : channel(brush.color[0]);
+    settings.g = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 8) : channel(brush.color[1]);
+    settings.b = options.rgb ? static_cast<std::uint8_t>(*options.rgb) : channel(brush.color[2]);
     return settings;
+}
+} // namespace
+
+AnnotationInkSettings WindowsInkHandoff::settings(runtime::RuntimeComposition& owner) const {
+    return windowsInkSettings(owner, options_);
+}
+
+nlohmann::json WindowsInkHandoff::previewCommand(runtime::RuntimeComposition& owner,
+        std::unique_ptr<AnnotationInkPresenter>& presenter, const nlohmann::json& request) {
+    const auto invalid = [] { return nlohmann::json{{"ok", false}, {"code", "INVALID_ARGUMENT"}}; };
+    const auto action = request.find("action");
+    if (action == request.end()) return invalid();
+    if (*action == "configure") {
+        if (request.size() != 3 || !request.contains("settings")) return invalid();
+        const auto next = options_.patched(request.at("settings"));
+        if (!next) return invalid();
+        if (*next != options_) {
+            if (!pending_.empty() || !live_.empty()) return {{"ok", false}, {"code", "BUSY"}};
+            if (presenter) {
+                const auto desired = windowsInkSettings(owner, *next);
+                // Check for newly arrived contacts and pending drying on the independent Ink thread.
+                if (!presenter->pauseIfIdle(true)) return {{"ok", false}, {"code", "BUSY"}};
+                if (!presenter->configure(desired)) {
+                    presenter.reset();
+                    return {{"ok", false}, {"code", "SURFACE_REJECTED"}};
+                }
+            }
+            options_ = *next;
+        }
+    } else if (*action != "read" || request.size() != 2) {
+        return invalid();
+    }
+    const auto status = !options_.enabled ? "disabled" : presenter ? "ready" : "unavailable";
+    return {{"ok", true}, {"value", {{"settings", options_.json()}, {"status", status}}}};
 }
 
 input::PlatformPointerSample WindowsInkHandoff::sample(const AnnotationInkPoint& point, std::uint64_t pointer,
@@ -129,7 +160,7 @@ bool WindowsInkHandoff::collect(runtime::RuntimeComposition& owner, AnnotationIn
     bool ok = true;
     for (const auto& stroke : presenter.takeCompleted()) {
         if (const auto handoff = submit(owner, stroke)) {
-            if (presenter.retainsUntilPresented() || handoff->pendingSerial) pending_.push_back(*handoff);
+            if (!options_.hideOnLift || handoff->pendingSerial) pending_.push_back(*handoff);
         } else {
             presenter.retire({stroke.id});
             ok = false;
@@ -226,10 +257,7 @@ bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, Anno
     bool ok = true;
     if (!pending_.empty()) {
         const auto submittedGeneration = canvasControls(owner).presentedSemanticGeneration;
-        const bool retainBrushPreview = presenter.retainsUntilPresented();
-        const auto waitsForDisplay = [retainBrushPreview](const Stroke& stroke) {
-            return retainBrushPreview || stroke.release != 0;
-        };
+        const bool waitForDisplay = !options_.hideOnLift;
         std::uint64_t waitingGeneration = 0;
         for (auto& stroke : pending_) {
             if (stroke.pendingSerial) {
@@ -242,27 +270,23 @@ bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, Anno
                     stroke.generation = 0;
                 }
             }
-            if (stroke.generation <= submittedGeneration && waitsForDisplay(stroke))
+            if (waitForDisplay && stroke.generation <= submittedGeneration)
                 waitingGeneration = (std::max)(waitingGeneration, stroke.generation);
         }
         const auto displayedGeneration = presenter.displayedThrough(waitingGeneration);
         const auto now = GetTickCount64();
-        if (releaseHoldMs_) {
-            // Start the hold after composition so a slow frame cannot consume the buffer.
-            for (auto& stroke : pending_) {
-                if (waitsForDisplay(stroke) && stroke.generation && stroke.generation <= displayedGeneration &&
-                    !stroke.retireAfterMs)
-                    stroke.retireAfterMs = now + releaseHoldMs_;
+        std::vector<std::uint32_t> retired;
+        auto keep = pending_.begin();
+        for (auto& stroke : pending_) {
+            if (stroke.pendingSerial || (waitForDisplay && (stroke.generation > submittedGeneration ||
+                !inkPresentationComplete(stroke.generation, displayedGeneration, now, options_.hideDelayMs,
+                                         stroke.retireAfterMs)))) {
+                *keep++ = stroke;
+            } else if (waitForDisplay && !stroke.release) {
+                retired.push_back(stroke.id);
             }
         }
-        std::vector<std::uint32_t> retired;
-        std::erase_if(pending_, [&](const Stroke& stroke) {
-            if (stroke.pendingSerial || stroke.generation > submittedGeneration ||
-                (waitsForDisplay(stroke) && stroke.generation > displayedGeneration) ||
-                stroke.retireAfterMs.value_or(0) > now) return false;
-            if (!stroke.release) retired.push_back(stroke.id);
-            return true;
-        });
+        pending_.erase(keep, pending_.end());
         presenter.retire(std::move(retired));
     }
     if (boardDrying_.id && std::ranges::none_of(pending_, [&](const Stroke& stroke) {

@@ -60,7 +60,13 @@ public:
     Json open(runtime::RuntimeComposition& owner, const Json& options) override {
         const auto ink = options.find("windowsRoundInk");
         if (ink != options.end() && !ink->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
-        wantsInk_ = ink != options.end() && ink->get<bool>();
+        const auto config = options.find("windowsInkPreview");
+        wantsInk_ = ink != options.end() ? ink->get<bool>() : config != options.end();
+        if (config != options.end()) {
+            const auto preview = WindowsInkOptions{}.patched(*config);
+            if (!wantsInk_ || !preview) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
+            handoff_ = WindowsInkHandoff(inkSource, *preview);
+        }
         renderer_ = makeSkiaNativePlatform(view_, [this](const NativeView& view) {
             return makeSurfaces(view, !wantsInk_, renderLimit_);
         }, assets_);
@@ -137,6 +143,12 @@ public:
         return presenter_ != nullptr;
     }
 
+    Json windowsInkPreview(const Json& request) override {
+        if (!wantsInk_) return {{"ok", false}, {"code", "UNSUPPORTED"}};
+        if (paused_ && request.value("action", Json{}) == "configure") return {{"ok", false}, {"code", "BUSY"}};
+        return handoff_.previewCommand(*owner_, presenter_, request);
+    }
+
     std::size_t activeContacts() const noexcept override { return presenter_ ? presenter_->outstanding() : 0; }
 
     Json frame(bool force) override {
@@ -154,6 +166,7 @@ public:
         paused_ = true;
         try {
             collectInk();
+            handoff_.skipReleaseHold();
         } catch (...) {
             resumePlatformInput();
             throw;
@@ -192,10 +205,7 @@ private:
     bool paused_ = false, inkFault_ = false;
 
     AnnotationInkSettings settings() const {
-        auto style = windowsInkSettings(*owner_, WindowsInkBrushes::kRoundPresets);
-        if (style.enabled && (owner_->controlFacade().readImageCrop().active ||
-            owner_->controlFacade().readTextEditor().phase != runtime::TextPhase::kClosed)) style.enabled = false;
-        return style;
+        return handoff_.settings(*owner_);
     }
 
     void startInk() noexcept {
@@ -204,7 +214,7 @@ private:
         try {
             if (!sourceRegistered_) sourceRegistered_ = owner_->registerSource(inkSource);
             if (!sourceRegistered_) return;
-            presenter_ = AnnotationInkPresenter::create(window_, settings(), AnnotationInkPreview::kBrushUntilPresented,
+            presenter_ = AnnotationInkPresenter::create(window_, settings(), AnnotationInkPreview::kCompletedStroke,
                                                        WindowsInkDevices::kPenAndMouse);
             if (!presenter_) return;
             subclassInstalled_ = SetWindowSubclass(window_, windowProc, reinterpret_cast<UINT_PTR>(this),

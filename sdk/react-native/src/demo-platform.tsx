@@ -15,7 +15,7 @@ export type {NativeController as DemoController} from './controller';
 export const isWebDemo = false;
 export const demoSettings = Settings;
 export const demoControllerKey = (controller: NativeController) => controller.sessionToken;
-export const demoAndroidInkPreview = (controller: NativeController) => controller.androidInkPreview;
+export const demoInkPreview = (controller: NativeController) => controller.windowsInkPreview ?? controller.androidInkPreview;
 export type WindowsCanvasResolution = Readonly<{
   attachment: string;
   limit: number;

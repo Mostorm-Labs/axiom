@@ -293,7 +293,8 @@ int axiom_call(axiom_runtime id,
         }
         if (cmd == "open" || cmd == "close" || cmd == "pointer")
             return AXIOM_INVALID_ARGUMENT;
-        if (!c.contacts.empty() && (cmd == "resize" || cmd == "lose"))
+        if (!c.contacts.empty() && (cmd == "resize" || cmd == "lose" ||
+            (cmd == "windowsInkPreview" && j.value("action", Json{}) == "configure")))
             return AXIOM_BUSY;
         const bool format = cmd == "text" && j.value("action", std::string{}) == "intent" &&
                             j.contains("intent") &&
@@ -303,7 +304,8 @@ int axiom_call(axiom_runtime id,
                                 ? j["action"].get<std::string>()
                                 : std::string{};
         const bool editing =
-            cmd == "data" || cmd == "version" || cmd == "diagnostics" || cmd == "text" || cmd == "textEdit" ||
+            cmd == "data" || cmd == "version" || cmd == "diagnostics" || cmd == "windowsInkPreview" ||
+            cmd == "text" || cmd == "textEdit" ||
             cmd == "state" || cmd == "frame" || cmd == "selection" || cmd == "hover" ||
             cmd == "readSection" || cmd == "readBoardOverview" || cmd == "presets" || action == "list" || action == "bytes" ||
             action == "read" || action == "readCrop" || action == "token" || action == "receipt";

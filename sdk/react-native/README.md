@@ -191,6 +191,41 @@ python3 verification/sdk_web_external/consumer/serve.py \
 For an optional pthread SDK build, use the static site command with
 `serve.py --cross-origin-isolated`.
 
+## Configuring the Windows Ink preview
+
+On Windows, open **参数 → 笔迹加速**. RNW enables InkPresenter for the two round
+pen presets by default. The accelerated pen and mouse preview follows the brush
+color and effective opacity. Finger input and pinch gestures stay with Axiom.
+
+```ts
+const controller = await createNativeController({
+  windowsInkPreview: {enabled: true, brushMode: 'round'},
+});
+// After AxiomCanvasView attaches
+const preview = controller.windowsInkPreview;
+if (preview) {
+  const state = await preview.configure({
+    brushMode: 'allInk', color: '#0866ff', opacity: 0.48,
+    showDelayMs: 20, hideAfter: 'presented', hideDelayMs: 40,
+  });
+  console.log(state.status, (await preview.read()).settings);
+}
+```
+
+`allInk` previews persistent writing brushes with simplified Windows tips.
+Laser, eraser and non-writing tools retain their existing paths. Set either
+paint field to `'brush'` to follow the brush again. Opacity accepts 0–1.
+Both delays accept integer milliseconds from 0 to 250 and default to 0.
+`lift` starts the hide delay at release. The default `presented` starts it
+after the corresponding document frame reaches the compositor. Contacts
+sharing a visible InkPresenter layer also share its initial reveal.
+
+Settings belong to the session. A patch preserves omitted values and never
+edits the selected brush, document or History. Read `ready`, `disabled` or
+`unavailable` from the result. A disabled or unavailable preview uses Skia.
+Retry `BUSY` after the active stroke and handoff finish. Windows-specific
+startup options on another platform reject with `UNSUPPORTED`.
+
 ## Running the Android Demo on S65
 
 Use the shared Demo entry and the application's existing Android package ID.

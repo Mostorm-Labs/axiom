@@ -45,6 +45,9 @@ typedef struct axiom_native_navigation_sample {
 /* Optional UTF-8 absolute host asset path. Pass NULL, 0 when unused.
    One library initializes once on the platform UI thread. */
 AXIOM_NATIVE_API int axiom_native_initialize(const char* asset_root,size_t length);
+/* A Windows child HWND can opt into Windows Ink with windowsInkPreview settings.
+   Use the windowsInkPreview read/configure command through axiom_native_call
+   on the attached session. See sdk/native/host_contract.md. */
 AXIOM_NATIVE_API int axiom_native_create(const char* json,size_t length,const uint8_t* snapshot,size_t size,char session[33]);
 AXIOM_NATIVE_API int axiom_native_attach(const char* session,const axiom_native_view*,uint64_t* generation);
 AXIOM_NATIVE_API int axiom_native_detach(const char* session,uint64_t generation);

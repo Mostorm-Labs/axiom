@@ -5,6 +5,12 @@ target_include_directories(axiom_sdk_native_transport PUBLIC "${CMAKE_CURRENT_SO
 target_compile_features(axiom_sdk_native_transport PUBLIC cxx_std_20)
 set_target_properties(axiom_sdk_native_transport PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(BUILD_TESTING AND NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+ add_executable(axiom_windows_ink_options_tests "${PROJECT_SOURCE_DIR}/verification/sdk_controller/windows_ink_options_test.cpp")
+ target_include_directories(axiom_windows_ink_options_tests PRIVATE
+    "${PROJECT_SOURCE_DIR}/sdk/windows" "${PROJECT_SOURCE_DIR}/runtime/foundation/include"
+    "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
+ target_compile_features(axiom_windows_ink_options_tests PRIVATE cxx_std_20)
+ add_test(NAME SDKWindowsInkOptions COMMAND axiom_windows_ink_options_tests)
  add_executable(axiom_native_registry_tests "${PROJECT_SOURCE_DIR}/verification/sdk_controller/native_registry_test.cpp")
  target_link_libraries(axiom_native_registry_tests PRIVATE axiom_sdk_native_transport)
  add_test(NAME SDKNativeRegistry COMMAND axiom_native_registry_tests)

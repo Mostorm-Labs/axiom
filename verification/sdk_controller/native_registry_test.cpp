@@ -110,6 +110,13 @@ int main(){
 #endif
  NativeSessions sessions([](const NativeView&){return std::make_unique<Platform>();});
  const NativeView view{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1};
+ {
+  const auto token = sessions.create(R"({"builtinFonts":false})", {});
+  expect(sessions.attach(token, view) != 0, "mount a non-Ink platform");
+  const auto read = sessions.call(token, R"({"command":"windowsInkPreview","action":"read"})", {});
+  expect(Json::parse(read).at("code") == "UNSUPPORTED", "preserve unsupported Windows preview capability");
+  expect(sessions.close(token), "close non-Ink session");
+ }
  constexpr auto readCache=R"({"command":"diagnostics","action":"readCacheProfile"})";
  constexpr auto readUsage=R"({"command":"diagnostics","action":"readCacheUsage"})";
  const Json allProfiles={"low","medium","high","higher","extreme","maximum","ultra","unlimited"};

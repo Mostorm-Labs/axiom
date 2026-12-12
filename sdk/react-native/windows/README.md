@@ -65,6 +65,10 @@ Other tools and sessions where InkPresenter cannot initialize use the Skia
 preview. `readBuildInfo().features.windowsRoundInk` reports whether the current
 attachment initialized InkPresenter.
 
+The **参数 → 笔迹加速** panel and `controller.windowsInkPreview` both use
+the attached native session. Configure color, opacity, eligible brushes and
+show/hide timing there. See the [shared Demo and SDK options](../README.md#configuring-the-windows-ink-preview).
+
 The RNW canvas forwards mouse hover and leave through the generation-checked
 `axiom_native_hover` host call. It consumes view-local DIPs on the UI thread.
 The shared Runtime owns placement previews, snapping, and alignment guides.

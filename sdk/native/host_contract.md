@@ -128,3 +128,15 @@ Runtime brush owner and retires the temporary stroke after qualified canonical
 presentation. When requested, `version.features.windowsRoundInk` is `1` for an
 initialized InkPresenter attachment and `0` for the Skia fallback. The HWND
 ownership, ABI v1 layouts and attachment generation rules apply.
+
+An optional `windowsInkPreview` object at native session creation also opts the
+host into Windows Ink. Explicit `windowsRoundInk: false` conflicts with this
+object. The initial settings are enabled, round presets, brush paint, both
+delays zero and handoff after presentation. RNW supplies the opt-in by default.
+The attached owner can use `axiom_native_call` with the
+[`windowsInkPreview` command](../../docs/planning/sdk/windows-consumer-v1.md#windows-ink-preview-settings).
+This command is scoped to the session token. Detach stops the presenter and its
+timers, calls while detached return `NOT_ATTACHED`, and reattachment reuses
+the settings. Ordinary pointer batches keep their attachment generation.
+The call borrows JSON only for its duration and returns a caller-released
+reply buffer. ABI v1 and the existing UI-thread and reentrancy rules apply.

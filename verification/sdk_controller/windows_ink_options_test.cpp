@@ -1,0 +1,73 @@
+#include "windows_ink_options.hpp"
+#include "windows_ink_clock.hpp"
+
+#include <iostream>
+#include <stdexcept>
+
+using namespace canvas::sdk;
+using Json = nlohmann::json;
+using canvas::foundation::InkFamily;
+
+namespace {
+void check(bool result, const char* message) {
+    if (!result) throw std::runtime_error(message);
+}
+
+void optionsAndBrushes() {
+    const WindowsInkOptions defaults;
+    check(defaults.allows("round-handdrawn", InkFamily::kRound), "allow the hand-drawn round preset");
+    check(!defaults.allows("pencil-compact-v1", InkFamily::kRound), "pencil shares a family but is not a round preset");
+    const auto configured = defaults.patched({
+        {"brushMode", "allInk"}, {"color", "#0866Ff"}, {"opacity", .48}, {"showDelayMs", 40},
+        {"hideAfter", "lift"}, {"hideDelayMs", 120},
+    });
+    check(configured && configured->allows("pencil-compact-v1", InkFamily::kRound), "allow a graphite pencil");
+    check(configured->allows("watercolor", InkFamily::kWatercolor), "allow a material brush");
+    check(!configured->allows("laser-transient", InkFamily::kLaser), "exclude the transient laser");
+    check(configured->rgb == 0x0866ff && configured->opacity == .48, "independent RGB and opacity");
+    check(configured->patched({{"color", "brush"}})->opacity == .48, "partial update preserves opacity");
+    const auto clear = configured->patched({{"color", "brush"}, {"opacity", "brush"}});
+    check(clear && !clear->rgb && !clear->opacity, "restore brush paint");
+    check(clear->json().at("showDelayMs") == 40 && clear->json().at("hideDelayMs") == 120,
+          "preserve both timing controls");
+    check(!clear->patched({{"enabled", false}})->allows("round-regular", InkFamily::kRound), "disable the overlay");
+    check(!clear->patched({{"opacity", 0}})->allows("round-regular", InkFamily::kRound), "zero opacity uses normal input");
+    for (const auto& invalid : std::vector<Json>{
+             nullptr, Json::array(), {{"enabled", 1}}, {{"brushMode", "laser"}}, {{"color", "red"}},
+             {{"color", "#12345g"}}, {{"opacity", 1.01}}, {{"opacity", nullptr}}, {{"opacity", -0.2}},
+             {{"showDelayMs", -1}}, {{"showDelayMs", 1.5}}, {{"hideDelayMs", 251}}, {{"hideAfter", "commit"}},
+             {{"showDelayMs", 4294967296ULL}}, {{"color", "#000000"}, {"unknown", 1}}}) {
+        check(!configured->patched(invalid), "reject invalid settings as a unit");
+    }
+    check(configured->rgb == 0x0866ff, "validation must leave the previous settings intact");
+}
+
+void visibility() {
+    WindowsInkClock timer;
+    timer.begin(100, 50);
+    check(!timer.reveal(149), "respect delayed display");
+    check(timer.reveal(150) && !timer.reveal(171), "display once at the deadline");
+    timer.hold(9, 175, 80);
+    timer.hold(10, 200, 80);
+    check(timer.next() == 255 && timer.takeDue(254).empty(), "earliest held stroke stays visible");
+    check(timer.takeDue(255) == std::vector<std::uint32_t>{9}, "only retire the first stroke");
+    check(timer.takeDue(280) == std::vector<std::uint32_t>{10}, "retire the later stroke independently");
+    timer.begin(300, 90);
+    timer.cancelReveal();
+    check(!timer.reveal(400) && !timer.next(), "fast tap or cancelled stroke never flashes later");
+    timer.begin(401, 20);
+    check(!timer.reveal(403) && timer.reveal(421), "an old timer cannot reveal a new stroke early");
+    std::optional<std::uint64_t> deadline;
+    check(!inkPresentationComplete(7, 6, 200, 10, deadline) && !deadline, "do not consume the hold before composition");
+    check(!inkPresentationComplete(7, 7, 500, 10, deadline), "start the hold on the visible frame");
+    check(inkPresentationComplete(7, 8, 510, 10, deadline), "further frames do not reset the hold");
+    deadline = 0;
+    check(inkPresentationComplete(7, 7, 501, 100, deadline), "undo can end a composed hold");
+}
+}
+
+int main() {
+    optionsAndBrushes();
+    visibility();
+    std::cout << "Windows ink options, brush gating and preview timing passed.\n";
+}
