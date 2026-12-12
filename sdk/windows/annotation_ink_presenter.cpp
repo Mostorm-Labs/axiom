@@ -219,16 +219,15 @@ public:
     }
 
     void scheduleDeadline() {
-        const auto next = clock.next();
         std::lock_guard lock(box->mutex);
         if (!box->window) return;
-        if (!next) {
+        const auto delay = clock.relativeDueTime100ns(GetTickCount64());
+        if (!delay) {
             SetThreadpoolTimer(timer, nullptr, 0, 0);
             return;
         }
-        const auto now = GetTickCount64();
         LARGE_INTEGER relative{};
-        relative.QuadPart = -static_cast<LONGLONG>(next > now ? next - now : 1) * 10000;
+        relative.QuadPart = *delay;
         FILETIME due{relative.LowPart, static_cast<DWORD>(relative.HighPart)};
         SetThreadpoolTimer(timer, &due, 0, 0);
     }

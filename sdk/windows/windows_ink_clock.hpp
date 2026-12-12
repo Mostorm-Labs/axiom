@@ -40,6 +40,13 @@ class WindowsInkClock {
             if (!deadline || entry.second < *deadline) deadline = entry.second;
         return deadline;
     }
+    std::optional<std::int64_t> relativeDueTime100ns(std::uint64_t now) const noexcept {
+        const auto deadline = next();
+        if (!deadline) return std::nullopt;
+        // SetThreadpoolTimer interprets nonnegative FILETIME values as absolute time.
+        if (*deadline <= now) return -1;
+        return -static_cast<std::int64_t>(*deadline - now) * 10000;
+    }
 
   private:
     std::optional<std::uint64_t> revealAt_;

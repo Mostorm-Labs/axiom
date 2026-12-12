@@ -44,11 +44,16 @@ void optionsAndBrushes() {
 
 void visibility() {
     WindowsInkClock timer;
+    check(!timer.relativeDueTime100ns(100), "no deadline disarms the thread pool timer");
     timer.begin(100, 50);
+    check(timer.relativeDueTime100ns(110) == -400000, "Windows relative due time uses negative 100 ns units");
+    check(timer.relativeDueTime100ns(150) == -1 && timer.relativeDueTime100ns(151) == -1,
+          "a due or overdue deadline remains relative without unsigned wrap");
     check(!timer.reveal(149), "respect delayed display");
     check(timer.reveal(150) && !timer.reveal(171), "display once at the deadline");
     timer.hold(9, 175, 80);
     timer.hold(10, 200, 80);
+    check(timer.relativeDueTime100ns(200) == -550000, "schedule the first outstanding lift");
     check(timer.next() == 255 && timer.takeDue(254).empty(), "earliest held stroke stays visible");
     check(timer.takeDue(255) == std::vector<std::uint32_t>{9}, "only retire the first stroke");
     check(timer.takeDue(280) == std::vector<std::uint32_t>{10}, "retire the later stroke independently");
