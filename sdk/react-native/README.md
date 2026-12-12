@@ -193,23 +193,31 @@ For an optional pthread SDK build, use the static site command with
 
 ## Configuring the Windows Ink preview
 
-On Windows, open **参数 → 笔迹加速**. RNW enables InkPresenter for the two round
-pen presets by default. The accelerated pen and mouse preview follows the brush
-color and effective opacity. Finger input and pinch gestures stay with Axiom.
+### Product defaults
+
+RNW enables InkPresenter by default for the round pen only. This includes
+both `round-regular` and `round-handdrawn`. The accelerated pen and mouse
+preview follows the brush color, effective opacity and width. Other brushes,
+finger input and pinch gestures stay with Axiom.
 
 ```ts
-const controller = await createNativeController({
-  windowsInkPreview: {enabled: true, brushMode: 'round'},
-});
+const controller = await createNativeController({});
 // After AxiomCanvasView attaches
-const preview = controller.windowsInkPreview;
-if (preview) {
-  const state = await preview.configure({
-    brushMode: 'allInk', color: '#0866ff', opacity: 0.48,
-    showDelayMs: 20, hideAfter: 'presented', hideDelayMs: 40,
-  });
-  console.log(state.status, (await preview.read()).settings);
-}
+const state = await controller.windowsInkPreview?.read();
+```
+
+### Demo calibration
+
+Open **参数 → 笔迹加速** to compare brushes, custom paint and handoff timing.
+The Demo uses the same public `configure()` method as a host. These overrides
+are available in any build. Keep them out of product defaults. To return a
+calibration session to the RNW defaults, reset every field explicitly.
+
+```ts
+await controller.windowsInkPreview?.configure({
+  enabled: true, brushMode: 'round', color: 'brush', opacity: 'brush',
+  showDelayMs: 0, hideAfter: 'presented', hideDelayMs: 0,
+});
 ```
 
 `allInk` previews persistent writing brushes with simplified Windows tips.
@@ -231,9 +239,11 @@ startup options on another platform reject with `UNSUPPORTED`.
 Use the shared Demo entry and the application's existing Android package ID.
 The Android SDK adapter provides the optional firmware path. Open **参数 →
 笔迹加速** in the shared Demo. The initial mode is off. After enabling, the
-preview follows the selected brush's color and opacity, and waits for
-the Axiom frame after lift. The panel also offers custom paint, show and hide
-timing, and experimental preview for all persistent writing brushes.
+preview accelerates only the two round pen presets, follows their color,
+effective opacity and width, and waits for the Axiom frame after lift.
+The panel offers custom paint, timing and experimental preview for other
+persistent writing brushes for calibration. As on RNW, a partial update
+preserves earlier overrides in the same session.
 See the [Android package](../react-native-android/README.md) for the public
 options and [device checks](../../verification/sdk_rn_xbh_demo/README.md)
 for the setup and acceptance procedure.

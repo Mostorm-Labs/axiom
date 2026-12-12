@@ -2,6 +2,8 @@
 > JavaScript `axiom.mjs`/`axiom.wasm`/`axiom.data`. See
 > [consumer delivery](consumer-delivery-20261031.md),
 > [preview packaging](sdk-preview-release.md) and the shipped SDK READMEs.
+> [Product, diagnostics and platform API inventory](evidence/20261212-sdk-inventory/README.md)
+> records the implementation at `1d0cd20e8`, including round-pen preview defaults.
 > Earlier drafts below retain their historical scope/status.
 
 Windows performance work is tracked in the

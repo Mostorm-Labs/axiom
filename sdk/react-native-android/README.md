@@ -7,8 +7,10 @@ runtime libraries are stripped of debug/unneeded ELF sections.
 
 ## Optional S65 ink preview
 
-Pass the Android option when creating a controller, or adjust it later with a
-partial update. Bind the controller to an `AxiomCanvasView` as usual.
+The product path opts in on compatible devices. Keep the default round pen
+filter (`round-regular` and `round-handdrawn`) and follow the current brush
+color, effective opacity and width. Bind the controller to an `AxiomCanvasView`
+before reading the active preview status.
 
 ```ts
 const controller = await createNativeController({
@@ -16,6 +18,15 @@ const controller = await createNativeController({
   androidInkPreview: {enabled: true},
 });
 const state = await controller.androidInkPreview?.read();
+```
+
+### Demo calibration
+
+The Demo uses the public configuration method to compare custom paint,
+additional brush types and timing. These overrides are available in any build.
+Use them in a separate test session or restore all changed fields afterward.
+
+```ts
 await controller.androidInkPreview?.configure({
   brushMode: 'allInk',
   color: '#0866ff',

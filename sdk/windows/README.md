@@ -73,12 +73,15 @@ session, `version.features.windowsBoardInkPreview` is `1` when Windows Ink
 initializes or `0` when the regular Windows input and Axiom preview supply
 the fallback.
 
-While a round-tip pen preset is active, InkDesktopHost
-collects pen, mouse, and touch samples. It renders a 50% opaque blue preview
-on its own thread and posts the same samples to the native owner for live
-rendering with the selected Axiom brush. Axiom arbitrates touch gestures and
-ink. Contacts admitted to ink get the blue preview, and a pinch still
-controls the viewport.
+While a round-tip pen preset is active, InkDesktopHost collects pen, mouse,
+and touch samples. It draws a preview on its own thread and posts the same
+samples to the native owner for live rendering with the selected Axiom brush.
+Axiom arbitrates touch drawing and pinch gestures.
+
+For compatibility, setting only `windowsBoardInkPreview: true` on this DLL
+entry point selects blue (`#006eff`) at 50% opacity. For product drawing,
+explicitly follow the brush as shown below. The RNW native controller already
+uses brush paint by default.
 
 Multiple active contacts have independent previews. On release Axiom commits
 the stroke through the normal Operation channel. Windows Ink holds the completed
@@ -94,19 +97,24 @@ The feature uses the existing ABI v1 layout and cannot be combined with a
 transparent annotation surface.
 
 Both the child canvas and an opted-in annotation InkPresenter accept
-`windowsInkPreview` in `open_json` and subsequent partial updates. For example,
-use these settings with the existing C++ wrapper.
+`windowsInkPreview` in `open_json` and subsequent partial updates. The
+following child canvas uses only the round pen presets, with brush color,
+effective opacity and width.
 
 ```cpp
 axiom::Options options;
 options.parentWindow = parentHwnd;
 options.open = {{"windowsBoardInkPreview", true},
-                {"windowsInkPreview", {{"brushMode", "allInk"}, {"color", "#0866ff"}, {"opacity", 0.48}}}};
+                {"windowsInkPreview", {{"brushMode", "round"}, {"color", "brush"},
+                                       {"opacity", "brush"}, {"showDelayMs", 0},
+                                       {"hideAfter", "presented"}, {"hideDelayMs", 0}}}};
 axiom::Runtime canvas(std::move(options));
-auto state = canvas.configureWindowsInkPreview({
-    {"showDelayMs", 25}, {"hideAfter", "lift"}, {"hideDelayMs", 60}});
 auto settings = canvas.readWindowsInkPreview().at("settings");
 ```
+
+For calibration, `canvas.configureWindowsInkPreview(patch)` can override
+brush eligibility, color, opacity and timing. The SDK preserves omitted
+fields, including any overrides already applied in this session.
 
 Use `enabled` to switch between Windows Ink and regular input. Use `round` for
 the round presets or `allInk` for simplified previews of all persistent writing
