@@ -254,7 +254,7 @@ struct SkiaRenderer::NavigationCache final {
         auto* color = paint->getCanvas();
         color->clear(SK_ColorTRANSPARENT);
         color->setMatrix(canvas->getTotalMatrix());
-        internal::compositeCompactCoverageToSkCanvas(*color,*mask,stroke.config,stroke.seed);
+        internal::compositeCompactCoverageToSkCanvas(*color,*mask,stroke.config,stroke.seed,0,0,inserted->colorMode);
         auto patchImage = paint->makeImageSnapshot();
         if (!patchImage || !gpu.publish(patchLease, bytes)) return false;
         patch.image = std::move(patchImage);
@@ -2356,7 +2356,7 @@ BackendSubmissionResult SkiaRenderer::renderTransientOverlay(SkiaSurfaceProvider
             const auto& f=plan.frame;const auto& prior=*old->frame;
             FrameState fixed{f.viewId,prior.camera,prior.worldViewport,f.metrics,f.sceneGeneration,f.sceneReadToken,f.surfaceGeneration,f.metricsGeneration,f.frameId,f.viewportClip};
             auto draw=plan.referenceDrawList;ReferenceDrawList stable{.frame=fixed,.entries={},.canonicalBytes={},.digest={}};stable.entries=std::move(draw.entries);stable.viewportClip=plan.referenceDrawList.viewportClip;stable.worldToView=old->transform;
-            FramePlan prepared{fixed,std::move(stable),plan.background,plan.transparentBackground,plan.isolateEraseMasks};EditingOverlay bare{fixed};
+            FramePlan prepared{fixed,std::move(stable),plan.background,plan.transparentBackground,plan.isolateEraseMasks,plan.colorMode};EditingOverlay bare{fixed};
             const auto result=prepareTransientFrame(provider,prepared,&bare,identity,false);
             if(result.code==BackendSubmissionCode::kAccepted&&presentPendingNavigation(provider,{float(affine.a),float(affine.tx),float(affine.ty)},plan.frame,empty,plan,identity,false))return BackendSubmissionResult::accepted();
             return result.code==BackendSubmissionCode::kRejected?result:BackendSubmissionResult::retry("current pending feedback preparation");
@@ -3034,9 +3034,13 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
         : 1.0F;
     // The default PreviewStyleOverride is an amber transient tint;
     // callers such as the partial eraser can still provide an explicit color.
-    paint.setColor4f({style.overrideColor ? style.red : 1.0F,
-                      style.overrideColor ? style.green : 0.62F,
-                      style.overrideColor ? style.blue : 0.04F, alpha}, nullptr);
+    const auto displayPaint = [&](float red, float green, float blue, float opacity) {
+        const auto rgba = foundation::boardColor(style.colorMode, std::array{red, green, blue, opacity});
+        return SkColor4f{rgba[0], rgba[1], rgba[2], rgba[3]};
+    };
+    paint.setColor4f(displayPaint(style.overrideColor ? style.red : 1.0F,
+                                  style.overrideColor ? style.green : 0.62F,
+                                  style.overrideColor ? style.blue : 0.04F, alpha), nullptr);
     auto drawOutline = [&](const auto& outline, const SkPaint& outlinePaint) {
         if (outline.empty()) return;
         canvas->drawPath(buildVectorBrushOutlineSkPath(
@@ -3130,12 +3134,11 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
         SkPaint contourPaint = paint;
         if (contour.hasPaint && style.preferCapturedPaint) {
             const float effectiveAlpha = std::clamp(contour.alpha * contour.opacity, 0.0F, 1.0F);
-            contourPaint.setColor4f({contour.red, contour.green, contour.blue,
-                                     effectiveAlpha}, nullptr);
+            contourPaint.setColor4f(displayPaint(contour.red, contour.green, contour.blue, effectiveAlpha), nullptr);
         }
         if (contour.fadingTrail) {
             drawFadingTrail(*canvas,*contour.fadingTrail,
-                {contour.red,contour.green,contour.blue,std::clamp(contour.alpha*contour.opacity,0.0F,1.0F)});
+                displayPaint(contour.red,contour.green,contour.blue,std::clamp(contour.alpha*contour.opacity,0.0F,1.0F)));
         } else if (contour.roundStroke) {
             const auto& stroke = *contour.roundStroke;
             if (stroke.points.empty() || !std::isfinite(stroke.radius) || stroke.radius <= 0) return;

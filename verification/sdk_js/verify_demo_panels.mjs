@@ -143,6 +143,58 @@ try {
   await open('appearance-toggle');
   await waitFor(() => document.documentElement.dataset.appearance === 'light');
 
+  // Exercise the actual palette. A direct SDK patch with [0,0,0,1] would
+  // miss a swatch labelled black that actually writes blue-gray.
+  await open('shape-tool');
+  await control('shape-options').getByRole('button',{name:'矩形',exact:true}).click();
+  await drag(365,310,250,146);
+  await control('shape-fill-toggle').waitFor();
+  const fillSwatch = label => control('shape-fill-panel').getByRole('button',{name:label,exact:true});
+  const chooseFill = async label => {
+    await open('shape-fill-toggle');
+    await fillSwatch(label).click();
+    await waitFor(label => document.querySelector(`#shape-fill-panel button[aria-label="${label}"]`)?.getAttribute('aria-pressed')==='true',label);
+    await page.keyboard.press('Escape');
+  };
+  const checkRectangle = async (mode,visible) => {
+    await waitFor(({mode,visible}) => {
+      const src = sdk.canvas;
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(src,400,345,1,1,0,0,1,1);
+      const [r,g,b,a] = ctx.getImageData(0,0,1,1).data;
+      const chip = document.querySelector('#shape-fill-toggle .fill-chip');
+      return sdk.readBoardColorMode()===mode && a===255 && r===visible && g===r && b===r &&
+        getComputedStyle(chip).backgroundColor===`rgb(${r}, ${g}, ${b})`;
+    },{mode,visible});
+    await open('shape-fill-toggle');
+    assert.equal(await fillSwatch(visible ? '白' : '黑').getAttribute('aria-pressed'),'true');
+    await page.keyboard.press('Escape');
+  };
+  const switchBoard = async (mode,visible) => {
+    const snapshot = () => page.evaluate(() => {
+      const {generation,selected,canUndo,canRedo,camera} = sdk.readState();
+      return {generation,selected,canUndo,canRedo,camera,values:sdk.appearance.read().values};
+    });
+    const before = await snapshot();
+    await open('appearance-toggle');
+    await checkRectangle(mode,visible);
+    assert.deepEqual(await snapshot(),before);
+  };
+  await chooseFill('黑');
+  assert.deepEqual(await page.evaluate(() => sdk.appearance.read().values.fill),[0,0,0,1]);
+  await checkRectangle('light',0);
+  await switchBoard('dark',255);
+  await chooseFill('黑');
+  await checkRectangle('dark',0);
+  await switchBoard('light',255);
+  await chooseFill('黑');
+  await chooseFill('白');
+  await switchBoard('dark',0);
+  await chooseFill('白');
+  await switchBoard('light',0);
+  await load();
+  await expectGeometry(baseline);
+
   const readPaintState = () => page.evaluate(() => {
     const {generation, canUndo, canRedo} = sdk.readState();
     return {generation, canUndo, canRedo, brush: sdk.readBrushConfig()};

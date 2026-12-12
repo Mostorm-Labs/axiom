@@ -365,6 +365,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] std::pair<std::size_t, std::size_t> renderCacheUsage() const noexcept {
     return {skiaRenderer_.managedResourceBytes(), previewRenderer_.managedResourceBytes()};
   }
+  [[nodiscard]] foundation::BoardColorMode boardColorMode() const noexcept { return boardColorMode_; }
+  [[nodiscard]] bool setBoardColorMode(foundation::BoardColorMode) noexcept;
   [[nodiscard]] std::optional<runtime::RgbaColor> inkPreviewColor() const noexcept {
     return inkPreviewColor_;
   }
@@ -653,7 +655,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   }
   // Owner-side derived resources can invalidate the current pixels without
   // mutating the semantic document or history.
-  void markCanonicalPresentationDirty() noexcept { ++presentationResourceEpoch_;exactDemand_.reset(); canonicalPresentationDirty_ = true; navigationActive_=false; navigationExactPreparation_=false; navigationCameraGeneration_=cameraGeneration(); }
+  void markCanonicalPresentationDirty() noexcept { ++presentationResourceEpoch_; invalidateCanonicalPixels(); }
   void cancelConnectorRouting() noexcept;
   void bindResourceServices(render::ImageResourceResolver* images,
                             text::RichTextLayoutService* textService) noexcept;
@@ -1008,6 +1010,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::uint64_t erasePresentationInputRevision_=1;
   [[nodiscard]] render::TransientDisplayIdentity eraseDisplayIdentity()const noexcept;
   render::SkiaRenderer previewRenderer_;
+  foundation::BoardColorMode boardColorMode_ = foundation::BoardColorMode::kLight;
   std::optional<runtime::RgbaColor> inkPreviewColor_;
   mutable std::mutex previewRenderMutex_;
   mutable std::mutex previewProviderMutex_;
@@ -1073,6 +1076,13 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void freezeDisplayRoster(const render::FramePlan&) noexcept;
   void coverBrushDisplays(const render::FramePlan&) noexcept;
   void cancelDisplayDemands() noexcept;
+  void invalidateCanonicalPixels() noexcept {
+    exactDemand_.reset();
+    canonicalPresentationDirty_ = true;
+    navigationActive_ = false;
+    navigationExactPreparation_ = false;
+    navigationCameraGeneration_ = cameraGeneration();
+  }
   bool canonicalPresentationDirty_ = false;
   bool connectorRoutingPending_ = false;
   [[nodiscard]] bool connectorFollowsTransformPreview(const semantic::ObjectRecord&) const noexcept;

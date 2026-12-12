@@ -412,7 +412,7 @@ bool SkiaRenderCache::drawTiles(SkCanvas& canvas,const FramePlan& plan){
         // tile's shading region. No local-origin shader rebasing.
         auto tileList=plan.referenceDrawList;const auto worldBounds=tiles_->bounds(key);
         std::erase_if(tileList.entries,[&](const auto& e){const auto& b=e.record.worldBounds;return b.right<worldBounds.left||b.left>worldBounds.right||b.bottom<worldBounds.top||b.top>worldBounds.bottom;});
-        const FramePlan tilePlan{plan.frame,std::move(tileList),plan.background,plan.transparentBackground,plan.isolateEraseMasks};
+        const FramePlan tilePlan{plan.frame,std::move(tileList),plan.background,plan.transparentBackground,plan.isolateEraseMasks,plan.colorMode};
         const auto result=drawReferencePlanToSkCanvas(*draw,tilePlan,nullptr,nullptr,true,nullptr,&grid,validationProofs.get());
         draw->restore();if(result.code!=BackendSubmissionCode::kAccepted)return false;
         auto crop=canvas.makeSurface(info.makeWH(rect.width(),rect.height()));if(!crop)return false;
@@ -682,7 +682,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         bool complete=false;
         do{
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));CompactRasterWork rasterWork;
-            try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,coverageTargets_,options.gpuCoverageCandidate,&rasterWork);}
+            try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode);}
             catch(...){target->restore();throw;}
             target->restore();noteCoverage(rasterWork);++allowance.steps;++work.preparationCoverageSteps;
             if(pending_->raster->resourcePending()){
@@ -952,7 +952,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                 compositeCompactCoverageToSkCanvas(*target,*bodyImage,std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke.config,
                     std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke.seed,
                     int(std::round(transform.getTranslateX()-sourceMatrix.getTranslateX())),
-                    int(std::round(transform.getTranslateY()-sourceMatrix.getTranslateY())));
+                    int(std::round(transform.getTranslateY()-sourceMatrix.getTranslateY())),entry.colorMode);
                 target->restore();bodyHit=true;
             }
         }
@@ -979,7 +979,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                 configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
                 CompactRasterWork rasterWork;
                 try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,
-                        coverageTargets_,options.gpuCoverageCandidate,&rasterWork);}
+                        coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode);}
                 catch(...){target->restore();pending_.reset();throw;}
                 target->restore();noteCoverage(rasterWork);++allowance.steps;++work.preparationCoverageSteps;
                 if(pending_->raster->resourcePending()){

@@ -584,7 +584,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"boardColorMode",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -810,6 +810,22 @@ class Session::Impl {
             !(command=="text" && j.value("action",std::string{})!="intent" &&
                 j.value("action",std::string{})!="importFont"))
             return error("DOCUMENT_CLOSING");
+        if (command == "boardColorMode") {
+            using foundation::BoardColorMode;
+            if (!bytes.empty() || !j.contains("action"))
+                return error("INVALID_ARGUMENT");
+            if (j.at("action") == "set") {
+                if (j.size() != 3 || !j.contains("mode") || (j.at("mode") != "light" && j.at("mode") != "dark"))
+                    return error("INVALID_ARGUMENT");
+                const auto mode = j.at("mode") == "dark" ? BoardColorMode::kDark : BoardColorMode::kLight;
+                if (!runtime::RuntimePlatformAccess::setBoardColorMode(*owner, mode))
+                    return error("BUSY");
+            } else if (j.at("action") != "read" || j.size() != 2) {
+                return error("INVALID_ARGUMENT");
+            }
+            const auto mode = runtime::RuntimePlatformAccess::readBoardColorMode(*owner);
+            return {{"ok", true}, {"value", mode == BoardColorMode::kDark ? "dark" : "light"}};
+        }
         if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending){
             const bool readCommand=command=="state"||command=="frame"||command=="selection"||command=="presets"||command=="hover"||command=="cpuPending"||command=="cpuWorkerGrant"||(command=="table"&&j.value("action",std::string{})=="create")||(command=="sticky"&&j.value("action",std::string{})=="create")||(command=="image"&&j.value("action",std::string{})=="import")||command=="pendingReceipt"||command=="resize"||command=="lose";
             const auto action=j.value("action",std::string{});

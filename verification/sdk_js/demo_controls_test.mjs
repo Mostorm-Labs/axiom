@@ -7,12 +7,44 @@ import {
   DEMO_BRUSH_NIBS,
   DEMO_BRUSHES,
   DEMO_CHROME_ICONS,
+  DEMO_QUICK_COLORS,
+  DEMO_LANDSCAPE_QUICK_COLORS,
+  demoBoardColor,
+  demoBoardSwatch,
   DEMO_DRAWING_TOOLS,
   DEMO_SHAPES,
   DEMO_SELECTION_MODES,
   DEMO_ERASER_MODES,
   resolveDemoBrushChoices,
 } from '../../sdk/api/demo-controls.mjs';
+
+test('both object palettes use exact black and white and keep no fill separate', () => {
+  for (const choices of [DEMO_QUICK_COLORS,DEMO_LANDSCAPE_QUICK_COLORS]) {
+    const byLabel = label => choices.find(choice => choice.label === label)?.id;
+    assert.equal(byLabel('黑'),'#000000');
+    assert.equal(byLabel('白'),'#ffffff');
+    assert.equal(byLabel('无'),'none');
+  }
+});
+
+test('object swatches follow the visible color from either theme without changing other paints', () => {
+  assert.equal(demoBoardSwatch('#000000','light'),'#000000');
+  assert.equal(demoBoardSwatch('FFFFFF','dark'),'#000000');
+  assert.equal(demoBoardSwatch('#000000','dark'),'#ffffff');
+  for (const input of ['none','#1f2937','#010101','#fefefe','#ff0022','invalid']) {
+    assert.equal(demoBoardSwatch(input,'dark'),input);
+  }
+  for (const color of [[0,0,0,.4],[1,1,1,.7]]) {
+    const [v,,,a] = color;
+    const visible = demoBoardColor(color,'dark');
+    assert.deepEqual(visible,[1-v,1-v,1-v,a]);
+    assert.deepEqual(demoBoardColor(visible,'dark'),color);
+    assert.deepEqual(demoBoardColor(color,'light'),color);
+  }
+  for (const other of [[31/255,41/255,55/255,1],[0,0,.001,1],[.999,.999,.999,1],[.5,.5,.5,1],[1,0,0,.5]]) {
+    assert.deepEqual(demoBoardColor(other,'dark'),other);
+  }
+});
 
 test('the landscape React Native demo has an image mask for every shared chrome glyph', () => {
   const source = readFileSync(new URL('../../sdk/react-native/src/demo-icon-masks.ts', import.meta.url), 'utf8');

@@ -212,11 +212,20 @@ void canonicalFeedbackKeepsAnUnfinishedBrushPreview() {
   assert(!composition.previewActive() && !provider->overlayVisible());
 }
 
-void nativeNavigationKeepsBrushPreviewAndCanonicalAligned() {
+void nativeNavigationKeepsBrushPreviewAndCanonicalAligned(bool dark) {
   using namespace canvas;
   runtime::RuntimeCompositionCore composition;
   assert(composition.open() && composition.bindSurface(256U, 256U));
   assert(composition.registerSource(95U) && composition.setPlatformPresentationDeferred(true));
+  auto& facade = composition.controlFacade();
+  runtime::CanvasControlRequest ink{};
+  ink.clientId = 95U;
+  ink.requestId = 1U;
+  ink.target = facade.mountedCanvasTargets().front();
+  ink.payload.kind = runtime::CanvasControlPayloadKind::kInkOptions;
+  ink.payload.ink.color = runtime::OptionPatch<runtime::RgbaColor>::set({0,0,0,1});
+  assert(facade.submitCanvasControl(ink).state == runtime::ProductControlState::kQueued);
+  assert(composition.ownerPump());
   input::PlatformPointerBatch batch;
   batch.samples.push_back({95U, 1U, 1U, 1000U, 20.0F, 40.0F, 0.5F, 0.0F, 0.0F,
       {}, {}, input::SampleProvenance::kConfirmedCurrent, input::PointerPhase::kDown});
@@ -227,6 +236,7 @@ void nativeNavigationKeepsBrushPreviewAndCanonicalAligned() {
   runtime::RuntimeFrameOpportunity before{};
   assert(composition.serviceFrameOpportunity(false,before) && before.previewWork);
   assert(composition.finishFrameOpportunity({before.previewWork,true}));
+  if (dark) assert(composition.setBoardColorMode(foundation::BoardColorMode::kDark));
   assert(composition.applyViewportNavigation({interaction::ViewportNavigationKind::kBrowserGesture,
       0,0,0,0,2}));
   assert(composition.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,
@@ -238,7 +248,11 @@ void nativeNavigationKeepsBrushPreviewAndCanonicalAligned() {
   assert(composition.readPreviewRgba(pixels));
   // World (50,40) -> view (110,75): both presenters must use this same camera.
   const auto at=(75U*256U+110U)*4U;
-  assert(pixels[at+3]>0 && pixels[at]>pixels[at+1] && pixels[at+1]>pixels[at+2]);
+  const auto inkPixel = [&] {
+    return pixels[at+3] > 0 && pixels[at] == pixels[at+1] && pixels[at+1] == pixels[at+2] &&
+           (dark ? pixels[at] > 180 : pixels[at] < 75);
+  };
+  assert(inkPixel());
   assert(pixels[(40U*256U+50U)*4U+3U]==0);
   const auto previewPresents=composition.previewRenderState().presentCount;
   runtime::RuntimeFrameOpportunity idle{};
@@ -253,8 +267,8 @@ void nativeNavigationKeepsBrushPreviewAndCanonicalAligned() {
   assert(composition.receivePlatformPresented({*commit.canonicalWork,render::PresentOutcome::kPresented,
       render::PresentEvidenceKind::kPlatformQualified,std::nullopt}));
   assert(composition.readCanonicalRgba(pixels));
-  assert(pixels[at]<180 && pixels[at+3]>0);
-  assert(pixels[(40U*256U+50U)*4U]>245);
+  assert(inkPixel());
+  assert(pixels[(40U*256U+50U)*4U] == (dark ? 0 : 255));
   assert(!composition.previewActive());
 }
 
@@ -797,7 +811,10 @@ void fitIncludesEarlierUnchangedObjects() {
 
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "logical-input") { logicalInputMatchesCanonicalAndPreviewPixels(); return 0; }
-  if (argc > 1 && std::string(argv[1]) == "native-navigation") { nativeNavigationKeepsBrushPreviewAndCanonicalAligned(); return 0; }
+  if (argc > 1 && std::string(argv[1]) == "native-navigation") {
+    for (bool dark : {false,true}) nativeNavigationKeepsBrushPreviewAndCanonicalAligned(dark);
+    return 0;
+  }
   if (argc > 1 && std::string(argv[1]) == "dropped-canonical") { droppedCanonicalFrameRetriesWithoutQualifying(); return 0; }
   if (argc > 1 && std::string(argv[1]) == "live-brush-preview") { canonicalFeedbackKeepsAnUnfinishedBrushPreview(); return 0; }
   canonicalFeedbackKeepsAnUnfinishedBrushPreview();

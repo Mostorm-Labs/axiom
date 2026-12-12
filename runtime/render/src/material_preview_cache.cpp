@@ -32,6 +32,7 @@ foundation::InkBrushConfig previewCompactConfig(foundation::InkBrushConfig confi
             config.opacity = std::clamp(style.opacityMultiplier, 0.0F, 1.0F);
         }
     }
+    config.color = foundation::boardColor(style.colorMode, config.color);
     return config;
 }
 bool isGpuMaterialContour(const PreviewGeometry::Contour& c, const SkSurface& target) {

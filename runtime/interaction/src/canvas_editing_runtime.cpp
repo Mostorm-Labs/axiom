@@ -94,8 +94,10 @@ bool validColor(runtime::RgbaColor color) noexcept {
   return std::ranges::all_of(std::array{color.r, color.g, color.b, color.a},
       [](float component) { return std::isfinite(component) && component >= 0 && component <= 1; });
 }
-render::PreviewStyleOverride inkPreviewStyle(std::optional<runtime::RgbaColor> color) noexcept {
+render::PreviewStyleOverride inkPreviewStyle(std::optional<runtime::RgbaColor> color,
+                                            foundation::BoardColorMode mode) noexcept {
   render::PreviewStyleOverride style;
+  style.colorMode = mode;
   if (color) {
     style.red = color->r;
     style.green = color->g;
@@ -1851,7 +1853,7 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
   brushPreviews_.erase(pointerId);
   if (platformPresentedInk_) return true;
   if (previewController_ != nullptr)
-    previewController_->setPresentationStyle(inkPreviewStyle(inkPreviewColor_));
+    previewController_->setPresentationStyle(inkPreviewStyle(inkPreviewColor_, boardColorMode_));
   if (arcPreviewSink_ != nullptr) {
     ink::BrushPreviewDelta initial;
     const auto disposition = arcPreviewSink_->begin(
@@ -3898,6 +3900,29 @@ bool CanvasEditingRuntime::appendBrushSamples(
   return true;
 }
 
+bool CanvasEditingRuntime::setBoardColorMode(foundation::BoardColorMode mode) noexcept {
+  using foundation::BoardColorMode;
+  if (std::this_thread::get_id() != ownerThread_ || closed_ || publicationCallbackActive_ ||
+      (mode != BoardColorMode::kLight && mode != BoardColorMode::kDark)) return false;
+  std::lock_guard lock(previewStateMutex_);
+  if (mode == boardColorMode_) return true;
+  boardColorMode_ = mode;
+  // Drop retained pixels and queued plans even on colored paper, where the
+  // background and the document revision can both match the previous frame.
+  skiaRenderer_.invalidatePresentationResources();
+  // Keep the resource stamps of in-flight stroke handoffs intact.
+  invalidateCanonicalPixels();
+  if (creationActive() || selectionTransformActive() || regionSelectionActive() ||
+      objectEraseFeedbackActive() || partialEraseFeedbackActive()) transientOverlayDirty_ = true;
+  if (previewController_) {
+    auto style = previewController_->presentationStyle();
+    style.colorMode = mode;
+    previewController_->setPresentationStyle(style);
+    ++previewDisplayRevision_;
+  }
+  return true;
+}
+
 bool CanvasEditingRuntime::setInkPreviewColor(std::optional<runtime::RgbaColor> color) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || closed_ || publicationCallbackActive_ ||
       (color && !validColor(*color))) return false;
@@ -3905,7 +3930,7 @@ bool CanvasEditingRuntime::setInkPreviewColor(std::optional<runtime::RgbaColor> 
   if (color == inkPreviewColor_) return true;
   inkPreviewColor_ = color;
   if (!platformPresentedInk_ && !brushSessions_.empty() && previewController_ && previewController_->active()) {
-    previewController_->setPresentationStyle(inkPreviewStyle(color));
+    previewController_->setPresentationStyle(inkPreviewStyle(color, boardColorMode_));
     // The sample revision is unchanged. Invalidate captures that carry the old paint.
     ++previewDisplayRevision_;
   }
@@ -5082,12 +5107,12 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
         if (!visible) return {};
         auto source = render::DirectReferenceSource::buildTransient(frame, visible.value(), scene);
         if (!source || (frozenErasePreview && !applyPartialErasePreview(source.value()))) return {};
-        const auto plan = render::FramePlanBuilder::build(frame, source.value(), semanticObjects_.documentBackground());
+        const auto plan = render::FramePlanBuilder::build(frame, source.value(), semanticObjects_.documentBackground(), false, false, boardColorMode_);
         if (!plan) return {};
         return plan.value();
       };
       const auto result = skiaRenderer_.prepareNavigationOverview(*target, frame,
-          semanticObjects_.documentBackground(), build, eraseIdentity);
+          foundation::boardBackground(boardColorMode_, documentBackground()), build, eraseIdentity);
       if (prepareRestoredView) {
         if (metal) return result.code == render::BackendSubmissionCode::kRetry;
         if (result.code != render::BackendSubmissionCode::kRetry || !--restoredOverviewOpportunities_)
@@ -5112,7 +5137,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   if(!visible)return false;
   const auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
   if(!sources)return false;
-  const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground(),transparentCanvas_);
+  const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground(),transparentCanvas_,false,boardColorMode_);
   if(!composition)return false;
   G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   const auto generation=cameraGeneration();
@@ -5161,7 +5186,9 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
       diagnostics.semanticGeneration=chunkFrame.sceneGeneration.value();
       diagnostics.sceneRevision=chunkFrame.sceneReadToken.value();
       if(rawSceneEmpty)diagnostics.sceneEmptyProof=render::NavigationSceneEmptyProof{region,chunkFrame.sceneGeneration.value(),chunkFrame.sceneReadToken.value(),chunkFrame.viewId.value(),chunkFrame.surfaceGeneration.value(),chunkFrame.metricsGeneration.value()};
-      entries=std::move(sources.value().entries);return true;
+      entries=std::move(sources.value().entries);
+      for (auto& entry : entries) entry.colorMode = boardColorMode_;
+      return true;
   };
   // Prove exposed strips using the authoritative Scene object query, not
   // optional geometry chunks or the set of commands a renderer can consume.
@@ -5297,7 +5324,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   if(!retainDemand || !exactDemand_ || exactDemandProvider_!=activeSurfaceProvider() ||
      exactDemandDocument_!=documentId_ || exactDemandResourceEpoch_!=presentationResourceEpoch_ ||
      exactDemandSelectionRevision_!=selection_.revision() ||
-     !sameDemand(exactDemand_->frame,requestedFrame) || exactDemand_->background!=semanticObjects_.documentBackground())
+     !sameDemand(exactDemand_->frame,requestedFrame) || exactDemand_->background!=foundation::boardBackground(boardColorMode_, documentBackground()))
     exactDemand_.reset();
   // Unsubmitted work retains its original identity and canonical byte digest.
   // Attempts consume new high-water IDs, but no new logical frame is invented.
@@ -5642,7 +5669,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   applyContainerPreview(references.value());
   applySectionTitleEditor(references.value());
   AXIOM_FRAME_TIMING_END(adaptTiming);
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_);
+  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) { AXIOM_ANDROID_DIAG("present plan failed"); return {}; }
   return std::make_shared<const render::FramePlan>(std::move(plan.value()));
   };
@@ -6000,7 +6027,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
         return partialEraseWorldSegment(trace[i], trace[std::min(i+1, trace.size()-1)], intent.radius);
       };
       if (skiaRenderer_.presentLiveEraseOverview(*target, frame,
-          {zoom, viewport.translationX, viewport.translationY}, semanticObjects_.documentBackground(),
+          {zoom, viewport.translationX, viewport.translationY}, foundation::boardBackground(boardColorMode_, documentBackground()),
           eraseIdentity, selectionOverlay(), empty, segment,
           intent.frozenWorldHull ? &*intent.frozenWorldHull : nullptr)) {
         recordSubmittedViewport({zoom, 0, 0, zoom, viewport.translationX, viewport.translationY});
@@ -6187,7 +6214,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     for(auto& entry:references.value().entries)
       for(const auto& [pointer,ids]:objectEraseCandidates_){(void)pointer;if(ids.contains(entry.record.objectId)){entry.presentationOpacity=.2F;break;}}
   }
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_);
+  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) return false;
   const bool connectorCreation = creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow);

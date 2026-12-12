@@ -102,6 +102,8 @@ import {
   demoMinimapRequest,
   demoMinimapViewport,
   demoPanToPoint,
+  demoBoardColor,
+  demoBoardSwatch,
   demoQuickColor,
   demoQuickSelection,
   demoZoomPreset,
@@ -253,7 +255,8 @@ function hexColor(value: Color) {
   return '#' + value.slice(0, 3).map(part => Math.round(part * 255).toString(16).padStart(2, '0')).join('');
 }
 
-function paintColor(value: Color) {
+function paintColor(color: Color, mode: DemoAppearance) {
+  const value = demoBoardColor(color,mode);
   return `rgba(${value.slice(0, 3).map(part => Math.round(part * 255)).join(',')},${value[3]})`;
 }
 
@@ -615,12 +618,15 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom, heading, i
   const landscape = React.useContext(LandscapeChrome);
   const [custom, setCustom] = useState(false);
   const options = ink ? DEMO_INK_PALETTE : landscape ? DEMO_LANDSCAPE_QUICK_COLORS : DEMO_QUICK_COLORS;
-  const current = ink ? hexColor(color) : demoQuickColor(color,none,mixed);
+  const theme = React.useContext(DemoTheme)?.mode ?? 'light';
+  const mode = ink ? 'light' : theme;
+  const shown = demoBoardColor(color,mode);
+  const current = ink ? hexColor(color) : demoQuickColor(shown,none,mixed);
   return <View style={styles.quickPalette}>
     {(!landscape || heading) && <Text style={styles.text}>{label}</Text>}
     <View style={landscape ? styles.paletteGrid : styles.wrappingGroup}>
       {options.map(({id,label: name}) => <DemoButton key={id} label={name} accessibilityLabel={`${label} · ${name}`}
-        swatch={id} variant={landscape ? 'option' : undefined} active={current === id} onPress={() => onChoose(id)} />)}
+        swatch={id} variant={landscape ? 'option' : undefined} active={current === id} onPress={() => onChoose(demoBoardSwatch(id,mode))} />)}
       {landscape && <DemoButton label="自定义颜色" variant="option" expanded={custom}
         active={!mixed && !options.some(option => option.id === current)}
         visual={<View style={styles.customSwatch}>
@@ -628,7 +634,8 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom, heading, i
             <View key={tint} style={{flex:1,backgroundColor:tint}} />)}
         </View>} onPress={() => setCustom(open => !open)} />}
     </View>
-    {(!landscape || custom) && <ColorField label="自定义颜色" value={color} onCommit={onCustom} />}
+    {(!landscape || custom) && <ColorField label="自定义颜色" value={shown}
+      onCommit={value => onCustom(demoBoardSwatch(value,mode))} />}
   </View>;
 }
 
@@ -1008,6 +1015,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const chrome = React.useContext(LandscapeChrome);
   const landscape = chrome !== null;
   const glass = React.useContext(GlassChrome);
+  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
   const [size, setSize] = useState<[number, number]>();
   const [triggers, setTriggers] = useState<Partial<Record<SelectionMenu, number>>>({});
   const toolbarView = useRef<View>(null);
@@ -1034,15 +1042,15 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const values = appearance?.values;
   const mixed = appearance?.mixed ?? [];
   const paint = {
-    stroke: values?.strokeEnabled ? paintColor(values.stroke) : 'transparent',
-    fill: values && values.fillKind !== 'none' ? paintColor(values.fill) : 'transparent',
+    stroke: values?.strokeEnabled ? paintColor(values.stroke,mode) : 'transparent',
+    fill: values && values.fillKind !== 'none' ? paintColor(values.fill,mode) : 'transparent',
   };
   const strokeMixed = (['stroke','strokeEnabled','strokeWidth','dash','strokeCap'] as const).some(field => mixed.includes(field));
   const fillKind = tableFill ? tableFill.mixed ? 'mixed' : tableFill.color[3] ? 'solid' : 'none'
     : mixed.includes('fillKind') || mixed.includes('fill') ? 'mixed' : values?.fillKind ?? 'none';
   const preview = (menu: SelectionMenu) => {
     if (!landscape) return undefined;
-    if (menu === 'fill') return <FillChip kind={fillKind} paint={tableFill ? paintColor(tableFill.color) : paint.fill} />;
+    if (menu === 'fill') return <FillChip kind={fillKind} paint={tableFill ? paintColor(tableFill.color,mode) : paint.fill} />;
     if (menu === 'stroke') return values?.strokeEnabled && !strokeMixed
       ? <StrokeChip line={demoLineStyle(values)} width={values.strokeWidth} paint={paint.stroke} />
       : <FillChip kind={strokeMixed ? 'mixed' : 'none'} paint={colors.disabled} />;
@@ -1086,7 +1094,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
             collapsable={isWindows ? false : undefined}
             onLayout={landscape && !isWindows ? ({nativeEvent:{layout}}) => setTriggerPosition(menu, layout.x) : undefined}>
             <DemoButton label={menuLabel(menu)} icon={menuIcon(menu)} visual={preview(menu)}
-              variant="object" indicator={menu === 'textColor' && textColor ? paintColor(textColor)
+              variant="object" indicator={menu === 'textColor' && textColor ? paintColor(textColor,mode)
                 : !landscape && (menu === 'stroke' || menu === 'fill') ? paint[menu] : undefined}
               active={!landscape && activeMenu === menu} expanded={landscape ? activeMenu === menu : undefined}
               buttonRef={activeMenu === menu ? activeTrigger : undefined}
@@ -1800,6 +1808,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   }, [brushTray, controller, initialized, setError]);
 
   const ready = surfaceEnabled && viewMounted && state?.surface.available === true;
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    void controller.setBoardColorMode(chromeTheme.mode).catch(cause => {
+      if (active) setError(errorMessage(cause));
+    });
+    return () => {active = false;};
+  }, [controller, ready, chromeTheme.mode, setError]);
   const creating = state?.creationMode === true;
   const tool = state?.tool ?? tools.ink.toolCode;
   const ink = !creating && tool === tools.ink.toolCode;
@@ -2389,7 +2405,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   </>;
   const quickMenu = (() => {
     const values = style?.values, mixed = style?.mixed ?? [];
-    const strokePaint = values?.strokeEnabled && values.stroke[3] ? paintColor(values.stroke) : chromeColors.ink;
+    const strokePaint = values?.strokeEnabled && values.stroke[3] ? paintColor(values.stroke,chromeTheme.mode) : chromeColors.ink;
     switch (activeShapeMenu) {
       case 'stroke':
         return values && strokeAvailable && <>
@@ -2417,7 +2433,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onCustom={color => changeFillColor(color,true)} />
           <QuickChoices label="填充方式" options={landscape ? landscapeFillModes : DEMO_QUICK_FILL_MODES}
             value={!landscape && values.fillKind === 'none' ? undefined : values.fillKind}
-            visual={landscape ? kind => <FillChip kind={kind} paint={values.fill[3] ? paintColor(values.fill) : chromeColors.ink}
+            visual={landscape ? kind => <FillChip kind={kind} paint={values.fill[3] ? paintColor(values.fill,chromeTheme.mode) : chromeColors.ink}
               size={ui(22)} /> : undefined}
             mixed={mixed.includes('fillKind')} onChoose={fillKind => changeAppearance({fillKind})} />
           {landscape && quickOpacity}

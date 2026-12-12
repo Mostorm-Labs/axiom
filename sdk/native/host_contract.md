@@ -41,6 +41,29 @@ command configures native presentation only. The existing Runtime owners
 continue to provide document state, camera, History and the logical dimensions
 in `readState().surface`.
 
+## Board color mode
+
+Check `version` for `features.boardColorMode === 1`. On the Session owner
+thread use one of these complete JSON requests with no binary payload.
+
+```json
+{"command":"boardColorMode","action":"read"}
+```
+
+```json
+{"command":"boardColorMode","action":"set","mode":"dark"}
+```
+
+Both return `{"ok":true,"value":"dark"}` or the corresponding `"light"` value.
+Only these two case-sensitive strings are accepted. Invalid requests return
+`INVALID_ARGUMENT`. Existing borrowed request and owned reply buffer rules,
+non-reentrancy and native input busy checks apply. Continue servicing frames
+after a change. Every Session starts in light mode and retains the setting
+across surface reattachment. Dark mode exchanges pure black and white paints
+before blending, preserving alpha and all other RGB values. Raster images
+keep their pixels. Document reads, exports, Operations and History keep
+authored colors, including strokes drawn while dark mode is active.
+
 ## Host-supplied fonts
 
 `version.features.fontImport = 1` advertises `text/importFont`. The attached

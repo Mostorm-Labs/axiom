@@ -94,6 +94,30 @@ engine must match. This adds value metadata without exposing Runtime owners,
 changing DLL exports, buffer lifetime, owner-thread/reentrancy or receipt semantics.
 See sdk/VERSIONING.md for immutable npm/tag and build lifecycle rules.
 
+### Board color mode
+
+`readBuildInfo().features.boardColorMode === 1` advertises a local view
+setting. `readBoardColorMode()` returns `'light'` (authored colors, the
+default) or `'dark'`. `await setBoardColorMode(mode)` returns the applied
+mode on the owner queue. Both methods return Promises on the Controller.
+A successful write acknowledges the setting. Pixels follow on the next
+presentation. Repeating the same mode is idempotent. Unknown values reject
+with `INVALID_ARGUMENT` and leave the current mode intact.
+
+Dark mode exchanges exactly RGB (0,0,0) and (1,1,1) before opacity, coverage
+and blending. It preserves alpha, gray, near-black, near-white and chromatic
+paints. This includes paper, pattern paint, vector fills, outlines, text,
+table cells and grids, captured ink and live ink (including a fixed tint).
+Raster image pixels, editing handles and host chrome keep their own colors.
+The Shell chooses whether its theme controls the mode.
+
+This setting works in read-only views. It survives surface reattachment.
+A new Runtime, including one restored from a Snapshot, starts in light mode.
+Background, brush and object reads, incoming and outgoing Operations,
+Snapshots, History and exported images use authored colors. Changing the
+mode does not finish text editing, change the selection or move the camera.
+Existing close, owner-thread and non-reentrancy rules apply.
+
 ### Live ink preview color
 
 `readBuildInfo().features.inkPreviewColor === 1` advertises the live ink paint

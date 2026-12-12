@@ -8,6 +8,7 @@
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
 #include "canvas/foundation/object_id.hpp"
+#include "canvas/foundation/board_color_mode.hpp"
 #include "canvas/runtime/canvas_control_types.hpp"
 
 namespace canvas::input { struct PlatformPointerBatch; }
@@ -45,6 +46,8 @@ class RuntimePlatformAccess final {
   // Canonical and preview managed bytes, respectively. Read on the owner thread.
   [[nodiscard]] static std::pair<std::size_t, std::size_t> readDiagnosticCacheUsage(
       const RuntimeComposition&) noexcept;
+  [[nodiscard]] static foundation::BoardColorMode readBoardColorMode(const RuntimeComposition&) noexcept;
+  [[nodiscard]] static bool setBoardColorMode(RuntimeComposition&, foundation::BoardColorMode) noexcept;
   [[nodiscard]] static std::optional<RgbaColor> readInkPreviewColor(
       const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setInkPreviewColor(

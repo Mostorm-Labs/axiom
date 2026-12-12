@@ -61,6 +61,11 @@ export function createTransportController(port) {
       readInkPreviewColor:()=>read('diagnostics',{action:'readInkPreviewColor'}),
       setInkPreviewColor:color=>enqueue('diagnostics',{action:'setInkPreviewColor',color}).then(r=>r.value),
     }),
+    readBoardColorMode:()=>read('boardColorMode',{action:'read'}),
+    setBoardColorMode:async mode=>{
+      if(mode!=='light' && mode!=='dark')throw new AxiomError('INVALID_ARGUMENT');
+      return (await enqueue('boardColorMode',{action:'set',mode})).value;
+    },
     readBackground:()=>read('background'),setBackground:value=>control({kind:'background',value}),
     exportImage:options=>enqueue('exportImage',{options:options||{}}).then(r=>({...r.value,bytes:r.bytes})),
     copySelection:()=>request('clipboard',{action:'copy'}).then(r=>({...r.value,stamp:{owner:port.owner,token:copy(r.value.stamp)},bytes:new Uint8Array(r.bytes)})),

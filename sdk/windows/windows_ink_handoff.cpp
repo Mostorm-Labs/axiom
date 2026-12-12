@@ -64,9 +64,10 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, Win
     settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
     settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
     const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
-    settings.r = channel(brush.color[0]);
-    settings.g = channel(brush.color[1]);
-    settings.b = channel(brush.color[2]);
+    const auto color = foundation::boardColor(runtime::RuntimePlatformAccess::readBoardColorMode(owner), brush.color);
+    settings.r = channel(color[0]);
+    settings.g = channel(color[1]);
+    settings.b = channel(color[2]);
     return settings;
 }
 

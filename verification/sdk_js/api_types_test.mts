@@ -46,6 +46,12 @@ await sdk.duplicateSelection({parentId:'bad'});
 const imageExportVersion:1=sdk.readBuildInfo().features.imageExport;
 void imageExportVersion;
 const paperVersion:1=sdk.readBuildInfo().features.paperBackground;
+const boardColorModeVersion:1=sdk.readBuildInfo().features.boardColorMode;
+const boardMode:'dark'|'light'=sdk.readBoardColorMode();
+const nextBoardMode:'dark'|'light'=await sdk.setBoardColorMode('dark');
+void [boardColorModeVersion,boardMode,nextBoardMode];
+// @ts-expect-error Only explicit, resolved display modes are accepted.
+await sdk.setBoardColorMode('auto');
 void paperVersion;
 await sdk.setBackground({...sdk.readBackground(),mode:'parchment'});
 await sdk.setBackground({...sdk.readBackground(),mode:'notebook'});

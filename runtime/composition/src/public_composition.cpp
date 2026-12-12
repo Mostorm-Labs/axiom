@@ -150,6 +150,12 @@ std::pair<std::size_t, std::size_t> RuntimePlatformAccess::readDiagnosticCacheUs
     const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.renderCacheUsage();
 }
+foundation::BoardColorMode RuntimePlatformAccess::readBoardColorMode(const RuntimeComposition& owner) noexcept {
+  return owner.impl_->core.boardColorMode();
+}
+bool RuntimePlatformAccess::setBoardColorMode(RuntimeComposition& owner, foundation::BoardColorMode mode) noexcept {
+  return owner.impl_->core.setBoardColorMode(mode);
+}
 std::optional<RgbaColor> RuntimePlatformAccess::readInkPreviewColor(
     const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.inkPreviewColor();

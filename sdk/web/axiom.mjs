@@ -463,6 +463,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
         if(value.background==='transparent'&&value.format&&value.format!=='png')throw new AxiomError('INVALID_ARGUMENT','Transparent background requires PNG');
         return enqueue(()=>{const result=call('exportImage',{options:value});return {...result.value,bytes:module.HEAPU8.slice(module._axiom_js_bytes(),module._axiom_js_bytes()+module._axiom_js_size())};},false,false);
       },
+      readBoardColorMode:()=>call('boardColorMode',{action:'read'}).value,
+      setBoardColorMode:async mode=>{
+        if(mode!=='light' && mode!=='dark')throw new AxiomError('INVALID_ARGUMENT');
+        return enqueue(()=>call('boardColorMode',{action:'set',mode}).value,false);
+      },
       readBackground:()=>call('background').value,
       setBackground:async value=>{
         if(!value||typeof value!=='object'||Object.keys(value).length!==3||

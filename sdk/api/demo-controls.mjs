@@ -701,7 +701,7 @@ export function createDemoBrushTray({readBrushConfig, selectBrush, setBrushConfi
 }
 
 export const DEMO_QUICK_COLORS = choices([
-  ['none', '无'], ['#1f2937', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
+  ['none', '无'], ['#000000', '黑'], ['#ffffff', '白'], ['#e03131', '红'], ['#f08c00', '橙'],
   ['#f2c94c', '黄'], ['#2f9e44', '绿'], ['#0c8599', '青'], ['#1971c2', '蓝'], ['#7048e8', '紫'], ['#d6336c', '粉'],
 ]);
 export const DEMO_LANDSCAPE_QUICK_COLORS = Object.freeze(DEMO_QUICK_COLORS.filter(({id}) =>
@@ -715,6 +715,22 @@ export const DEMO_TEXT_ALIGNMENTS = choices([[2, '居中'], [1, '左对齐'], [3
 export const DEMO_TEXT_FORMATS = choices([
   ['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线'], ['strikethrough', '删除线'], ['bulleted', '项目符号'],
 ]);
+
+// A palette shows the visible paint, while SDK getters and setters use the
+// authored color. The same swap converts in either direction, before rounding.
+export function demoBoardColor(color, mode) {
+  const [r,g,b,a] = color;
+  if (mode !== 'dark' || r !== g || g !== b || (r !== 0 && r !== 1)) return color;
+  const opposite = 1 - r;
+  return [opposite,opposite,opposite,a];
+}
+
+// Preserve "none" and leave validation of custom input to the existing picker.
+export function demoBoardSwatch(value, mode) {
+  if (mode !== 'dark') return value;
+  const digits = value.trim().replace(/^#/, '').toLowerCase();
+  return digits === '000000' ? '#ffffff' : digits === 'ffffff' ? '#000000' : value;
+}
 
 const paletteRgb = DEMO_QUICK_COLORS.slice(1).map(({id}) => [id, [1, 3, 5].map(offset =>
   Math.fround(Number.parseInt(id.slice(offset, offset + 2), 16) / 255))]);

@@ -42,6 +42,27 @@ int main(){
     };
     const auto initialState = call({{"command", "state"}}).at("value");
     const auto initialBrush = call({{"command", "readInkBrush"}}).at("value");
+    const auto readMode = [&] {
+        return call({{"command", "boardColorMode"}, {"action", "read"}}).at("value");
+    };
+    const auto setMode = [&](const char* mode) {
+        return call({{"command", "boardColorMode"}, {"action", "set"}, {"mode", mode}}).at("value");
+    };
+    require(readMode() == "light" && call({{"command","version"}}).at("features").at("boardColorMode") == 1,
+            "original document colors must be the default");
+    require(setMode("dark") == "dark" && setMode("dark") == "dark" && readMode() == "dark",
+            "setting the same presentation mode twice must be idempotent");
+    for (const auto& mode : {sdk::Json("auto"), sdk::Json(1), sdk::Json(false), sdk::Json(nullptr)}) {
+        const sdk::Json request{{"command", "boardColorMode"}, {"action", "set"}, {"mode", mode}};
+        require(sdk::Json::parse(session.call(request.dump())).at("code") == "INVALID_ARGUMENT",
+                "unsupported board color mode accepted");
+    }
+    const std::vector<std::uint8_t> extraBytes{1};
+    require(sdk::Json::parse(session.call(R"({"command":"boardColorMode","action":"set","mode":"light"})",
+                                          extraBytes)).at("code") == "INVALID_ARGUMENT",
+            "unexpected binary payload accepted");
+    require(readMode() == "dark" && setMode("light") == "light" && lastOperation.empty() &&
+            call({{"command","state"}}).at("value") == initialState, "color mode mutated document or camera");
     require(diagnostic("readInkPreviewColor").is_null(), "ink preview must follow committed paint by default");
     const auto tint = sdk::Json::array({.125, .75, .25, .5});
     require(setPreviewColor(tint) == tint && diagnostic("readInkPreviewColor") == tint,

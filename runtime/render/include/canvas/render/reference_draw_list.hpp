@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas/render/frame_state.hpp"
+#include "canvas/foundation/board_color_mode.hpp"
 #include "canvas/scene/scene_types.hpp"
 
 #include <cstdint>
@@ -131,6 +132,9 @@ struct ReferenceTraversalEntry final {
     std::vector<semantic::EraseMaskRecord> presentationEraseMasks{};
     // Erase feedback can cache isolated ink before the trace reaches its body.
     bool presentationEraseActive = false;
+    // Paint follows this view even when the navigation worker draws entries
+    // outside their parent plan. Immutable content and geometry stay shared.
+    foundation::BoardColorMode colorMode = foundation::BoardColorMode::kLight;
     bool operator==(const ReferenceTraversalEntry&) const = default;
 };
 

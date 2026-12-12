@@ -2,6 +2,10 @@ import type {Color,Controller,InkBrushConfig} from '../../sdk/api/axiom.mjs';
 import {createController} from '../../sdk/web/axiom.mjs';
 async function controls(c:Controller) {
  const state=await c.readState();
+ const mode:'light'|'dark'=await c.readBoardColorMode();
+ await c.setBoardColorMode(mode);
+ // @ts-expect-error The application resolves system appearance.
+ await c.setBoardColorMode('system');
  const id:string=state.documentId;
  const config:Required<InkBrushConfig>|null=await c.readBrushConfig();
  const preview:Color|null=await c.diagnostics.readInkPreviewColor();

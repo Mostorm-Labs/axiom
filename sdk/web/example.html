@@ -1127,7 +1127,7 @@ import {
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
   DEMO_SELECTION_ICON_PATHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_INK_PALETTE, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoBrushTray, createDemoCreationAppearance,
   demoBoardTitle, demoLandscapeFooter, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
-  demoBrushFieldBounds, demoBrushFieldPatch, demoQuickColor, demoQuickSelection, demoZoomPreset, positionDemoShapeToolbar, resolveDemoBrushChoices,
+  demoBrushFieldBounds, demoBrushFieldPatch, demoBoardColor, demoBoardSwatch, demoQuickColor, demoQuickSelection, demoZoomPreset, positionDemoShapeToolbar, resolveDemoBrushChoices,
   resolveDemoBrushControls, resolveDemoDrawingPreset, resolveDemoFontChoices, resolveDemoRoundModes, resolveDemoSelectionToolbar,
 } from './api/demo-controls.mjs';
 const $ = id => document.getElementById(id);
@@ -1363,11 +1363,13 @@ window.addEventListener('storage', event => {
   if (event.key !== appearanceKey) return;
   appearance = event.newValue === 'dark' ? 'dark' : 'light';
   paintAppearance();
+  if (sdk) void run(() => sdk.setBoardColorMode(appearance));
 }, {signal: boardSignal});
 try {
   sdk = await openDemoRuntime({mount: $('canvas'), permission: 'localSingleUser', onError: fail, onChange: show,
     onStartupProgress: showStartupProgress,
     onFrame: () => { scheduleShapeToolbar(); scheduleVideoToolbar(); }}, stagedBoard?.options, boardHost.current);
+  if (appearance !== sdk.readBoardColorMode()) await sdk.setBoardColorMode(appearance);
   const anchors = createAnchorLayer({runtime: sdk});
   document.title = `Axiom SDK ${sdk.version}`;
   const drawing = $('drawing-tools'), toolOptions = $('tool-options'), context = $('context-tools'), details = $('detail-tools'), board = $('board-tools');
@@ -1674,6 +1676,7 @@ try {
   appearanceButton.onpointerdown = event => { if (sdk.text.read().phase !== 0) event.preventDefault(); };
   appearanceButton.onclick = () => {
     appearance = appearance === 'dark' ? 'light' : 'dark';
+    void run(() => sdk.setBoardColorMode(appearance));
     try { localStorage.setItem(appearanceKey,appearance); } catch { /* The current view still changes. */ }
     paintAppearance();
   };
@@ -3021,24 +3024,29 @@ try {
   function quickChoices(menu, key, label, choices, commit, visual) {
     return quickOptions(quickGroup(menu,key,label),choices,commit,{visual});
   }
+  const boardColor = color => demoBoardColor(color, appearance);
+  const boardPaint = color => paintColor(boardColor(color));
+  const authoredSwatch = value => demoBoardSwatch(value, appearance);
   const quickPaletteColors = new Set(DEMO_LANDSCAPE_QUICK_COLORS.map(({id}) => id));
   function quickPalette(menu, label, commit, custom, showHeading = false) {
     const row = quickGroup(menu,'color',label);
-    const update = quickOptions(row,DEMO_LANDSCAPE_QUICK_COLORS,commit,{swatches:true});
+    const update = quickOptions(row,DEMO_LANDSCAPE_QUICK_COLORS,choice => commit(authoredSwatch(choice)),{swatches:true});
     if (showHeading) {
       row.firstElementChild.dataset.visual = 'false';
       row.firstElementChild.classList.add('table-palette-label');
     }
     let value, original, kind;
-    const customButton = button(row,'',() => openColorEditor(shapeMenus[menu].panel,customButton,value,original,kind,custom));
+    const customButton = button(row,'',() => openColorEditor(shapeMenus[menu].panel,customButton,value,original,kind,
+      choice => custom(authoredSwatch(choice))));
     customButton.classList.add('quick-color','quick-custom');
     labelIconButton(customButton,'自定义颜色');
     return (color, available, none, mixed) => {
-      const match = demoQuickColor(color,none,mixed);
+      const shown = boardColor(color);
+      const match = demoQuickColor(shown,none,mixed);
       update(match,available);
       if (!available) return;
-      value = hex(color);
-      original = paintColor(color);
+      value = hex(shown);
+      original = paintColor(shown);
       kind = mixed ? 'mixed' : none ? 'none' : 'solid';
       customButton.setAttribute('aria-pressed',String(!mixed && !quickPaletteColors.has(match)));
     };
@@ -4577,15 +4585,15 @@ try {
       const fillKind = tableFillEditable ? (color[3] === 0 ? 'none' : 'solid') : v.fillKind;
       const mixedFill = tableFillEditable ? tableFillMixed : mixed.has('fill') || mixed.has('fillKind');
       fillPreview.dataset.fillKind = mixedFill ? 'mixed' : fillKind;
-      fillPreview.style.setProperty('--paint',paintColor(color));
-      shapeMenus.fill.panel.style.setProperty('--paint',paintColor(color));
+      fillPreview.style.setProperty('--paint',boardPaint(color));
+      shapeMenus.fill.panel.style.setProperty('--paint',boardPaint(color));
       const mixedStroke = ['stroke','strokeEnabled','strokeWidth','dash','strokeCap'].some(field => mixed.has(field));
       const drawStroke = v.strokeEnabled && !mixedStroke;
       strokePreview.toggleAttribute('hidden',!drawStroke);
       disabledStroke.hidden = drawStroke;
       disabledStroke.dataset.fillKind = mixedStroke ? 'mixed' : 'none';
-      strokePreview.style.setProperty('--paint',paintColor(v.stroke));
-      shapeMenus.stroke.panel.style.setProperty('--sample-ink', v.strokeEnabled && v.stroke[3] > 0 ? paintColor(v.stroke) : 'var(--demo-ink)');
+      strokePreview.style.setProperty('--paint',boardPaint(v.stroke));
+      shapeMenus.stroke.panel.style.setProperty('--sample-ink', v.strokeEnabled && v.stroke[3] > 0 ? boardPaint(v.stroke) : 'var(--demo-ink)');
       const strokePath = strokePreview.firstElementChild;
       strokePath.setAttribute('stroke-width',Math.max(1,Math.min(6,v.strokeWidth)));
       strokePath.setAttribute('stroke-linecap',v.strokeCap === 2 ? 'round' : 'butt');
@@ -4617,7 +4625,7 @@ try {
     quickMarkers[0](wire?.startMarker,Boolean(wire)); quickMarkers[1](wire?.endMarker,Boolean(wire));
     if (wire) {
       routePreview.firstElementChild.setAttribute('d',routePaths[wire.routing]);
-      routePreview.style.setProperty('--paint',v.strokeEnabled ? hex(v.stroke) : 'var(--demo-icon)');
+      routePreview.style.setProperty('--paint',v.strokeEnabled ? hex(boardColor(v.stroke)) : 'var(--demo-icon)');
     }
     const format = hasCellText && !activeCellEditor ? tableCell(table).format : text.format;
     const textMixed = hasCellText && !activeCellEditor ? tableCell(table).mixedFormat : text.mixedFormat;
@@ -4625,7 +4633,7 @@ try {
     quickFont(format.font,showQuickFormat,textMixed);
     quickFontSize(format.fontSize,showQuickFormat,textMixed);
     separateTextColor(textColor,showQuickFormat,textColor[3]===0,textMixed);
-    textInkMark.style.setProperty('--paint',textMixed ? 'transparent' : paintColor(textColor));
+    textInkMark.style.setProperty('--paint',textMixed ? 'transparent' : boardPaint(textColor));
     textInkNone.toggleAttribute('hidden',textMixed || textColor[3] !== 0);
     textInkMixed.toggleAttribute('hidden',!textMixed);
     horizontalAlignment(format.alignment,showQuickFormat,textMixed);

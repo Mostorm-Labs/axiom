@@ -136,6 +136,8 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool configureMultiContactPolicy(interaction::MultiContactPolicy) noexcept;
   [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept;
   [[nodiscard]] std::pair<std::size_t, std::size_t> renderCacheUsage() const noexcept;
+  [[nodiscard]] foundation::BoardColorMode boardColorMode() const noexcept;
+  [[nodiscard]] bool setBoardColorMode(foundation::BoardColorMode) noexcept;
   [[nodiscard]] std::optional<RgbaColor> inkPreviewColor() const noexcept;
   [[nodiscard]] bool setInkPreviewColor(std::optional<RgbaColor>) noexcept;
   [[nodiscard]] semantic::DocumentId documentId() const noexcept;

@@ -11,6 +11,19 @@ for that already authorized work at base
 `0074763f2a5d167b24887c37558904e942a502a6`; the historical SDK-01 candidate and
 native Canvas C ABI proposal remain unchanged.
 
+### Board color mode
+
+When `buildInfo().features.boardColorMode` is 1, the caller-side C++ wrapper
+provides `readBoardColorMode()` and `setBoardColorMode("dark")`. Both return
+the applied mode as an application-owned string. `axiom_call` uses the
+[shared native commands](../../../sdk/native/host_contract.md#board-color-mode)
+with the existing owner-thread, callback and buffer rules. Windows InkPresenter
+refreshes the brush at an idle input boundary. A busy presenter may reject
+a change with `AXIOM_BUSY`. Retry once the contact has ended. The setting
+does not finish the text editor or publish a document edit.
+
+### Consumer boundary
+
 The consumer binary is `axiom.dll`. It statically consumes the accepted locked
 dependencies internally. Public C++ clients include the SDK header and link
 only its import stub; explicit LoadLibrary clients may use the C entry points.

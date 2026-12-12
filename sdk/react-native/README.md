@@ -11,6 +11,16 @@ hosts must provide canonical and independent transparent preview Skia surfaces,
 actual input/IME/frame receipts, resize/lost/rebind handling and opaque token
 validation. No POC05 state or renderer is used as a product owner.
 
+## Board color mode
+
+Use `await controller.setBoardColorMode('dark')` to swap pure black and
+white paints on the board and `'light'` to restore authored colors.
+`await controller.readBoardColorMode()` returns the applied mode. Check
+`(await controller.readBuildInfo()).features.boardColorMode === 1` when
+supporting older builds. The Demo applies its theme to each visible board.
+The setting is local to the Session and preserves alpha, non-black/white
+colors, raster images, document state, History and export colors.
+
 ## Development build
 
 Build a matching native install with `tools/release/build_native_sdk.py`, then stage the RN consumer with `tools/release/native_package.py`. Publish one shared TypeScript package, `@mostorm/axiom-react-native`, and one platform package per target: `@mostorm/axiom-react-native-windows`, `-android`, `-ios`, and `-macos`. The platform package includes its adapter sources plus the pure Runtime named `axiom` (`axiom.dll`, `libaxiom.so`, `axiom.xcframework`, or `axiom.framework`); the shared package has no native binaries.

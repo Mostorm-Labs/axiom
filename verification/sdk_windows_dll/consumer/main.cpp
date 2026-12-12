@@ -365,6 +365,10 @@ int main(int argc, char**) {
         app.runtime = &runtime;
         std::printf("BUILD %s\n", runtime.buildInfo().dump().c_str());
         CHECK(runtime.state().at("objects") == 0);
+        CHECK(runtime.buildInfo().at("features").at("boardColorMode") == 1);
+        CHECK(runtime.readBoardColorMode() == "light");
+        CHECK(runtime.setBoardColorMode("dark") == "dark" && runtime.readBoardColorMode() == "dark");
+        CHECK(runtime.setBoardColorMode("light") == "light" && lastOperation.empty());
         CHECK(runtime.fonts().at("entries").empty());
         wchar_t executable[32768]{};
         CHECK(GetModuleFileNameW(nullptr, executable, 32768));

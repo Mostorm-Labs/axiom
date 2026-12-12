@@ -127,6 +127,12 @@ const render::RenderCacheOptions& RuntimeCompositionCore::renderCacheOptions() c
 std::pair<std::size_t, std::size_t> RuntimeCompositionCore::renderCacheUsage() const noexcept {
   return runtime_->renderCacheUsage();
 }
+foundation::BoardColorMode RuntimeCompositionCore::boardColorMode() const noexcept {
+  return runtime_->boardColorMode();
+}
+bool RuntimeCompositionCore::setBoardColorMode(foundation::BoardColorMode mode) noexcept {
+  return runtime_->setBoardColorMode(mode);
+}
 std::optional<RgbaColor> RuntimeCompositionCore::inkPreviewColor() const noexcept {
   return runtime_->inkPreviewColor();
 }

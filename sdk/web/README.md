@@ -300,6 +300,23 @@ Ordinary byte image import centers the image on the current mounted viewport,
 including pan and zoom. Explicit prepared source-profile image transforms and
 image replacement retain their existing semantics.
 
+Use the view's board color mode to follow a host theme. The Demo connects
+its theme button to this setting.
+
+```js
+if (runtime.readBuildInfo().features.boardColorMode === 1) {
+  await runtime.setBoardColorMode('dark');
+  const mode = runtime.readBoardColorMode(); // 'dark'
+  await runtime.setBoardColorMode('light'); // restore authored colors
+}
+```
+
+Dark mode swaps only exact black and white in paper, patterns, ink, text
+and object paints before blending. It preserves alpha, other colors and
+imported image pixels. It is local to the Runtime and works in read-only
+views. New instances start in light mode. Brush and background values,
+Undo, Snapshots, synchronization and image export retain the original colors.
+
 Document backgrounds use complete value DTOs:
 
 ```js
@@ -403,6 +420,7 @@ or `穿透视频` in the same menu to send gestures through to the canvas. The
 | Area | Public methods |
 |---|---|
 | Tools and style | `selectTool`, `selectShape`, `setSelectionMode`, `brushPresets`, `selectBrush`, `setInk`, `setEraser`, `setAppearance` |
+| Board display | `readBoardColorMode`, `setBoardColorMode` |
 | Document background | `readBackground`, `setBackground` |
 | View and selection | `readState`, `readBoardOverview`, `readSelection`, `panBy`, `zoomAt`, `fitContent`, `fitSelection`, `fitObject`, `resizeSelection`, `transformSelection`, `deleteSelection`, `lockSelection`, `unlockSelection`, `orderSelection`, `setSelectionVisible` |
 | Text and IME | `text.read`, `text.create`, `text.edit`, `text.editAtPoint`, `text.replace`, `text.select`, `text.selectAll`, caret/delete/paragraph/width methods, `text.format`, `text.importFont`, `text.fonts`, `text.fontStatus`, `text.completeComposition`, `text.finish`, `text.escape`, `text.resync`, `text.retry` |

@@ -305,7 +305,8 @@ void drawCompactCoverageRangeToSkCanvas(SkCanvas& canvas,const foundation::InkBr
 namespace {
 void compositeCompactCoverage(SkCanvas& canvas,const SkImage& image,
                               const foundation::InkBrushConfig& config,
-                              std::uint64_t seed,int deviceX,int deviceY,int coverageScale){
+                              std::uint64_t seed,int deviceX,int deviceY,int coverageScale,
+                              foundation::BoardColorMode mode){
     SkMatrix local;
     if(!canvas.getTotalMatrix().invert(&local))return;
     local.preTranslate(float(deviceX),float(deviceY));
@@ -316,7 +317,8 @@ void compositeCompactCoverage(SkCanvas& canvas,const SkImage& image,
     SkRuntimeShaderBuilder builder(watercolorWash?watercolorWashEffect(true):dryWet?dryWetEffect(true):
         crayon?crayonMaterialEffect():config.algorithmVersion==4?vectorMaterialEffect(image.colorType()==kAlpha_8_SkColorType):config.materialVersion==2?materialV2Effect():materialEffect());
     builder.child("coverage")=image.makeShader(SkSamplingOptions(SkFilterMode::kLinear),local);
-    builder.uniform("paint")=SkV4{float(config.color[0]),float(config.color[1]),float(config.color[2]),float(config.color[3]*config.opacity)};
+    const auto rgba=foundation::boardColor(mode,config.color);
+    builder.uniform("paint")=SkV4{float(rgba[0]),float(rgba[1]),float(rgba[2]),float(rgba[3]*config.opacity)};
     if(dryWet){
         if(!watercolorWash)builder.uniform("family")=float(config.family);
         builder.uniform("textureScale")=float(config.textureScale);
@@ -333,14 +335,15 @@ void compositeCompactCoverage(SkCanvas& canvas,const SkImage& image,
 }
 void compositeCompactCoverageToSkCanvas(SkCanvas& canvas,const SkImage& image,
                                        const foundation::InkBrushConfig& config,
-                                       std::uint64_t seed,int deviceX,int deviceY){
-    compositeCompactCoverage(canvas,image,config,seed,deviceX,deviceY,1);
+                                       std::uint64_t seed,int deviceX,int deviceY,foundation::BoardColorMode mode){
+    compositeCompactCoverage(canvas,image,config,seed,deviceX,deviceY,1,mode);
 }
 
 void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConfig& config,
                                 std::span<const foundation::InkKnot> knots,std::uint64_t seed,
                                 CompactRasterWork* work,const SkPicture* coverage,const CompactDeviceGrid* grid,bool compatibleCoverage,CompactCoverageTargets* targets,
-                                const CompactStrokeRange* range,const PreparedNavigationGeometry* prepared,bool yieldOnAllocation){
+                                const CompactStrokeRange* range,const PreparedNavigationGeometry* prepared,bool yieldOnAllocation,
+                                foundation::BoardColorMode mode){
     G5_SCOPE(g5Coverage,g5::Tag::coverage,g5::Purpose::none);
 
     if(knots.empty())return;
@@ -377,7 +380,7 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         CompactStrokeRasterJob job(canvas,config,knots,grid,true,targets->budget);
         // Legacy synchronous callers have no resumable owner. Preserve their
         // explicit allocation failure instead of spinning on a denied token.
-        while(!job.step(canvas,config,knots,seed,*targets,true,work))
+        while(!job.step(canvas,config,knots,seed,*targets,true,work,mode))
             if(job.resourcePending()){
                 if(yieldOnAllocation&&work){work->resourcePending=true;return;}
                 throw std::bad_alloc();
@@ -464,7 +467,7 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         }
         if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
         canvas.setMatrix(matrix);
-        compositeCompactCoverage(canvas,*allocationOwner->sample(*tile),config,seed,x,y,coverageScale);
+        compositeCompactCoverage(canvas,*allocationOwner->sample(*tile),config,seed,x,y,coverageScale,mode);
         canvas.restore();
     }
 }
@@ -674,7 +677,7 @@ void CompactStrokeRasterJob::recordContour(const foundation::InkBrushConfig& con
 }
 bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::uint64_t seed,CompactCoverageTargets& targets,
-    bool compatible,CompactRasterWork* work){
+    bool compatible,CompactRasterWork* work,foundation::BoardColorMode mode){
     G5_SCOPE(g5Coverage,g5::Tag::coverage,g5::Purpose::none);
 
     resourcePending_=false;
@@ -851,7 +854,7 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
             canvas.resetMatrix();SkPaint copy;copy.setBlendMode(SkBlendMode::kSrc);
             if(coverageScale_==1)canvas.drawImage(image,float(x_),float(y_),SkSamplingOptions{},&copy);
             else canvas.drawImageRect(image,SkRect::Make(output),SkSamplingOptions(SkFilterMode::kLinear),&copy);
-        }else compositeCompactCoverage(canvas,*image,config,seed,x_,y_,coverageScale_);
+        }else compositeCompactCoverage(canvas,*image,config,seed,x_,y_,coverageScale_,mode);
         canvas.restore();
     }
     tile_.reset();x_+=extent;if(x_>=clip_.right()){x_=clip_.left();y_+=extent;}

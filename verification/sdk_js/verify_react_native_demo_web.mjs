@@ -74,6 +74,12 @@ async function verifyInkPreviewSettings(page, name) {
   });
   const readPreview = () => page.evaluate(() => window.testControllers[0].diagnostics.readInkPreviewColor());
   const before = await readPaintState();
+  for (const [action,expected] of [['切换为深色','dark'],['切换为浅色','light']]) {
+    await button(page, action).click();
+    await page.waitForFunction(async mode => await window.testControllers[0].readBoardColorMode() === mode, expected);
+    assert.deepEqual(await readPaintState(), before);
+    await capture(page, name + '-board-' + expected);
+  }
   await button(page.getByTestId('demo-parameters-entry'), '参数').click();
   const panel = page.getByTestId('demo-parameters');
   const follow = button(panel, '跟随正式笔迹');
@@ -192,6 +198,35 @@ try {
     const preview = await openDemo(profile);
     if (profile.name === 'desktop') await verifyInkPreviewSettings(preview, profile.name);
     await verifyChrome(preview, profile);
+    if (profile.name === 'desktop') {
+      const toolbar = preview.getByTestId('shape-toolbar');
+      const menu = preview.getByTestId('demo-selection-menu');
+      const black = button(menu,'填充色 · 黑');
+      const white = button(menu,'填充色 · 白');
+      const fill = () => preview.evaluate(async () => (await window.testControllers[0].appearance.read()).values.fill);
+      await button(toolbar,'填充').click();
+      await black.click();
+      await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 0);
+      assert.deepEqual(await fill(),[0,0,0,1]);
+      await preview.keyboard.press('Escape');
+      const painted = await state(preview);
+      await button(preview,'切换为深色').click();
+      await preview.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
+      assert.equal((await state(preview)).generation,painted.generation);
+      await button(toolbar,'填充').click();
+      await white.waitFor();
+      const border = swatch => swatch.evaluate(node => getComputedStyle(node).borderColor);
+      const active = await border(white);
+      const inactive = await border(black);
+      assert.notEqual(active,inactive);
+      await black.click();
+      await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 1);
+      assert.deepEqual(await fill(),[1,1,1,1]);
+      await preview.mouse.move(82,685);
+      assert.equal(await border(black),active);
+      assert.equal(await border(white),inactive);
+      await capture(preview,'desktop-rectangle-dark');
+    }
     await preview.context().close();
   }
   const tablet = {name: 'ipad-landscape', width: 1180, height: 820, touch: true, target: 44, pens: 5};

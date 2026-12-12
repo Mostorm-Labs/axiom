@@ -29,6 +29,68 @@ public:
         return {};
     }
 };
+void boardColors() {
+    using foundation::BoardColorMode;
+    CompactPublication publication;
+    Inspect runtime;
+    runtime.setLocalOperationSink(&publication);
+    if (!runtime.bindSurface(256,256) || !runtime.registerInputSource(71,"board-color") ||
+        !runtime.selectBrushProfile("round-handdrawn",6)) throw std::runtime_error("board color setup");
+    const auto sample = [&](float y, unsigned pointer, unsigned phase) {
+        input::PlatformPointerSample s;
+        s.source=71; s.pointer=pointer; s.sequence=pointer*3+phase;
+        s.timestampNs=s.sequence*10'000'000; s.x=40+70*phase; s.y=y;
+        s.phase=static_cast<input::PointerPhase>(phase);
+        if (!runtime.acceptPlatformBatch({{s}},s.timestampNs)) throw std::runtime_error("board ink input");
+    };
+    const auto stroke = [&](unsigned pointer, float y, float r, float g, float b) {
+        if (!runtime.setInkOptions(20,r,g,b,1,1)) throw std::runtime_error("board ink options");
+        for (unsigned phase : {0U,1U,2U}) sample(y,pointer,phase);
+    };
+    stroke(1,40,0,0,0);
+    stroke(2,80,1,1,1);
+    stroke(3,120,1,0,0);
+    stroke(4,160,.25F,.25F,.25F);
+    stroke(5,200,0,0,1.F/255);
+    const auto pixels=[&] {
+        std::vector<std::uint8_t> rgba(256*256*4);
+        if (!runtime.presentCanonicalFrame(runtime.nextCanonicalFrameId(),0) ||
+            runtime.activeSurfaceProvider()->readbackRgba(rgba).code!=render::BackendSubmissionCode::kAccepted)
+            throw std::runtime_error("board color readback");
+        return rgba;
+    };
+    const auto at=[](const auto& image, unsigned y) {
+        const auto offset=4*(256*y+105);
+        return std::array{int(image[offset]),int(image[offset+1]),int(image[offset+2])};
+    };
+    const auto light=pixels();
+    const auto before=runtime.objects();
+    const auto commits=publication.committed;
+    if (!runtime.setBoardColorMode(BoardColorMode::kDark)) throw std::runtime_error("dark presentation");
+    const auto dark=pixels();
+    if (at(dark,10)!=std::array{0,0,0} || at(dark,40)!=std::array{255,255,255} ||
+        at(dark,80)!=std::array{0,0,0} || at(dark,120)!=std::array{255,0,0} ||
+        at(dark,160)!=at(light,160) || at(dark,200)!=std::array{0,0,1})
+        throw std::runtime_error("only exact black and white ink and paper should swap");
+    if (!runtime.setBoardColorMode(BoardColorMode::kLight) || pixels()!=light ||
+        runtime.objects()!=before || publication.committed!=commits ||
+        !runtime.undo() || runtime.objects().size()!=4 || !runtime.redo() || runtime.objects()!=before)
+        throw std::runtime_error("board color round trip changed paint or History");
+
+    foundation::DocumentBackground paper;
+    paper.color = {.25F, .5F, .75F, 1};
+    if (!runtime.setDocumentBackground(paper)) throw std::runtime_error("colored paper setup");
+    const auto colored = pixels();
+    if (!runtime.setBoardColorMode(BoardColorMode::kDark)) throw std::runtime_error("dark mode on colored paper");
+    const auto swapped = pixels();
+    if (at(swapped,10) != at(colored,10) || at(swapped,40) != at(colored,80) ||
+        at(swapped,80) != at(colored,40) || at(swapped,120) != at(colored,120))
+        throw std::runtime_error("colored paper retained stale ink");
+    stroke(6,230,0,0,0);
+    if (at(pixels(),230) != std::array{255,255,255} ||
+        !runtime.setBoardColorMode(BoardColorMode::kLight) || at(pixels(),230) != std::array{0,0,0})
+        throw std::runtime_error("drawing in dark mode altered authored ink");
+}
 void previewTint(const char* profile, std::uint32_t revision = 1){
     CompactPublication publication;
     Inspect runtime;
@@ -83,6 +145,16 @@ void previewTint(const char* profile, std::uint32_t revision = 1){
     const auto [fadedR, fadedG, fadedB, fadedA] = presentNewPaint();
     if (fadedG <= fadedB || fadedB <= fadedR || !fadedA || fadedA >= alpha)
         throw std::runtime_error(std::string(profile) + " fixed opacity must change coverage alpha");
+    if (!runtime.setInkPreviewColor(runtime::RgbaColor{0, 0, 0, .5F}))
+        throw std::runtime_error("black preview color rejected");
+    const auto black = presentNewPaint();
+    if (!runtime.setBoardColorMode(foundation::BoardColorMode::kDark))
+        throw std::runtime_error("dark mode during live input rejected");
+    const auto white = presentNewPaint();
+    if (!black[3] || black[0] || black[1] || black[2] || !white[0] || white[0] != white[1] ||
+        white[1] != white[2] || white[3] != black[3] ||
+        !runtime.setBoardColorMode(foundation::BoardColorMode::kLight) || presentNewPaint() != black)
+        throw std::runtime_error(std::string(profile) + " live black/white switch changed coverage or opacity");
     if (!runtime.setInkPreviewColor(std::nullopt))
         throw std::runtime_error("captured ink preview paint rejected");
     if (presentNewPaint() != std::array{red, green, blue, alpha})
@@ -130,6 +202,7 @@ void run(const char* profile){
 }
 
 int main(){
+    boardColors();
     for(const char* profile:{"round-regular","round-handdrawn","marker-compact-v1","chalk-compact-v1","crayon-wax-v1","watercolor-lite-v1"}){
         previewTint(profile);
         run(profile);

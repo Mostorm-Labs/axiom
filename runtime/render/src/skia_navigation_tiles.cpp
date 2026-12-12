@@ -1348,7 +1348,7 @@ NM_INVOCATION(navigationMasks);
                 if(status==EraseMaskPathCache::NavigationMaskStatus::kInvalid){material->restore();return ns::result(BackendSubmissionResult::rejected("invalid navigation history"));}
                 if(status!=EraseMaskPathCache::NavigationMaskStatus::kReady){material->restore();continue;}
             }
-            compositeCompactCoverageToSkCanvas(*material,*job.coverage->makeImageSnapshot(),stroke.config,stroke.seed);
+            compositeCompactCoverageToSkCanvas(*material,*job.coverage->makeImageSnapshot(),stroke.config,stroke.seed,0,0,entry.colorMode);
             material->restore();
         }else if(!entry.record.eraseMasks.empty()){
             auto* draw=job.coverage->getCanvas();

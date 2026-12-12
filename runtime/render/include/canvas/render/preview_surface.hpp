@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas/ink/brush_preview_delta.hpp"
+#include "canvas/foundation/board_color_mode.hpp"
 #include "canvas/render/skia_ink_backend.hpp"
 #include "canvas/render/skia_surface_provider.hpp"
 
@@ -28,6 +29,7 @@ struct PreviewStyleOverride final {
     // so the amber overlay cannot silently erase its own surface.
     std::uint8_t blendMode = 1U; // SkBlendMode::kSrcOver
     bool preferCapturedPaint = false;
+    foundation::BoardColorMode colorMode = foundation::BoardColorMode::kLight;
 };
 
 struct PreviewGeometry final {

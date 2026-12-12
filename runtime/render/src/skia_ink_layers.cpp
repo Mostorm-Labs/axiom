@@ -173,7 +173,7 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
             if(sharedWhite){
                 compositeCompactCoverageToSkCanvas(*canvas,*sharedWhite,stroke.config,stroke.seed,
                     int(std::round(matrix.getTranslateX()-whiteBasis.getTranslateX()))-x,
-                    int(std::round(matrix.getTranslateY()-whiteBasis.getTranslateY()))-y);
+                    int(std::round(matrix.getTranslateY()-whiteBasis.getTranslateY()))-y,entry.colorMode);
             }else if(allowance){
                 // Canonical preparation consumes the same ready body through
                 // the existing cooperative raster leaf; its prepared-use and
@@ -183,7 +183,7 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
                     limits.gpuCoverageCandidate,budget,limits.maxEntryBytes,std::function<void(std::size_t)>{},true,source.geometry);
                 candidate.bytes=bytes+metadataBytes;candidate.used=++tick_;
                 tile=tiles_.emplace(key,std::move(candidate)).first;bytes_+=bytes+metadataBytes;
-            }else drawCompactStrokeToSkCanvas(*canvas,stroke.config,stroke.knots,stroke.seed,&raster,nullptr,&localGrid,limits.gpuCoverageCandidate,&targets,nullptr,source.geometry.get(),true);
+            }else drawCompactStrokeToSkCanvas(*canvas,stroke.config,stroke.knots,stroke.seed,&raster,nullptr,&localGrid,limits.gpuCoverageCandidate,&targets,nullptr,source.geometry.get(),true,entry.colorMode);
             if(!allowance||sharedWhite){
                 if(raster.resourcePending)return pending();
                 work.gpuCoverageTiles+=raster.gpuTiles;work.cpuCoverageTiles+=raster.cpuTiles;work.coverageTargetAllocations+=raster.allocatedTiles;work.coverageTargetReuses+=raster.targetReuses;
@@ -198,7 +198,7 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
             do{
                 if(allowance&&allowance->exhausted())return pending();
                 CompactRasterWork raster;complete=t.raster->step(*t.building->getCanvas(),stroke.config,stroke.knots,
-                    stroke.seed,targets,limits.gpuCoverageCandidate,&raster);
+                    stroke.seed,targets,limits.gpuCoverageCandidate,&raster,entry.colorMode);
                 work.gpuCoverageTiles+=raster.gpuTiles;work.cpuCoverageTiles+=raster.cpuTiles;
                 work.coverageTargetAllocations+=raster.allocatedTiles;work.coverageTargetReuses+=raster.targetReuses;
                 ++work.preparationCoverageSteps;if(allowance)++allowance->steps;
