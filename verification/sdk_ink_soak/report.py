@@ -40,6 +40,9 @@ def summarize(info, rows):
     phases = defaultdict(Counter)
     actions, previews, lifecycle, statuses, inputs = (Counter() for _ in range(5))
     recoveries = []
+    sdk_recoveries = {}
+    status_reasons = Counter()
+    status_events = 0
     timeline = []
     pixel_pair = []
     probe_count = 0
@@ -141,6 +144,25 @@ def summarize(info, rows):
             elif kind == "lifecycle":
                 lifecycle[row["action"]] += 1
                 require(row["status"] == expected_status, "生命周期恢复失败")
+            elif kind == "inkStatus":
+                epoch, status, reason, n = (row[k] for k in ("epoch","status","reason","recoveryCount"))
+                require(start and start.get("previewEvents"), "未声明的加速通知")
+                require(isinstance(epoch,int) and 1 <= epoch <= len(sdk_recoveries)+1, "会话编号无效")
+                require(epoch >= max(sdk_recoveries, default=0), "过期会话发出了加速事件")
+                require(isinstance(n,int) and n >= sdk_recoveries.get(epoch,0), "会话内恢复计数倒退")
+                if mode == "fallback":
+                    require(status=="unsupported" and reason=="deviceUnsupported" and n==0,
+                            "设备不支持时回退原因或恢复计数不符")
+                else:
+                    expected_reason = ("presenterUnavailable" if mode=="windows" else "driverUnavailable")
+                    require(status in ("ready","disabled","detached","starting","unavailable") and
+                            reason == (expected_reason if status=="unavailable" else None),
+                            "加速状态与原因不符")
+                if reason or n > sdk_recoveries.get(epoch,0):
+                    timeline.append(dict(t=t,phase=row["phase"],detail=f"session {epoch} / {status} / {reason} / {n}"))
+                sdk_recoveries[epoch]=n
+                status_reasons[reason or status]+=1
+                status_events+=1
             elif kind == "waiting":
                 waits += 1
                 timeline.append({"t": t, "phase": row["phase"], "detail": row["status"]})
@@ -189,6 +211,11 @@ def summarize(info, rows):
     if info["seconds"] >= 300 and info["profile"] == "mixed":
         require(all(actions[k] for k in ("marker", "off", "cancel", "eraser", "concurrent",
                                          "navigation", "history", "line", "style", "tap")), "关键动作缺失")
+    if start and start.get("previewEvents"):
+        expected_epochs = 1 + actions["reopen"] + (2*actions["annotation"] if mode == "windows" else 0)
+        require(len(sdk_recoveries)==expected_epochs, "部分会话缺少加速订阅")
+    if sum(sdk_recoveries.values()):
+        warnings.append(f"SDK 报告 {sum(sdk_recoveries.values())} 次成功恢复，包括两次采样之间的恢复")
     if waits:
         warnings.append(f"记录到 {waits} 次加速恢复，最长 {max(recoveries, default=0)} ms")
     comparison = {}
@@ -207,7 +234,9 @@ def summarize(info, rows):
                 increase = comparable_growth(samples, key)
                 if increase:
                     warnings.append(f"相同负载下 {key} 中位数连续四轮增长，{increase[0]} → {increase[1]}")
-    return dict(timeline=timeline, pixelChecks=probe_count, widthChecks=width_checks,
+    return dict(sdkRecoveries=sum(sdk_recoveries.values()) if status_events else None,
+                previewSessions=len(sdk_recoveries), previewEvents=status_events, previewReasons=status_reasons,
+                timeline=timeline, pixelChecks=probe_count, widthChecks=width_checks,
                 accelerationProbes=eligible, accelerationRate=previews["seen"]/eligible if eligible else None,
                  presentTrend=[percentile(v) for v in latency.values()],
                 verdict="FAIL" if failures else "PASS", info=info, start=start or {}, elapsedMs=last,
@@ -277,6 +306,8 @@ td:first-child,th:first-child{{text-align:left}}h2,h3{{margin:6px 0}}svg{{max-he
 <p>{ratio} · 笔宽核对 {r["widthChecks"]} 次</p><p>输入 {source}</p>
 <p>加速层像素可见 {previews.get("seen",0)} 次，确认未出现 {previews.get("absent",0)} 次。
 未抽查 {previews.get("unchecked",0)} 次。恢复 {len(r["recoveries"])} 次。</p>
+<p>加速通知 {r["previewEvents"]} 次 · SDK 恢复 {r["sdkRecoveries"] if r["sdkRecoveries"] is not None else "未提供"}
+ · 主动等待和 SDK 回调分别计数，不相加。</p>
 <p>{cycles}</p><ul>{timeline}</ul><p>{comparison}</p>
 <small>取消不计笔数，并发计两笔。时间从派发抬笔到观察到提交和呈现，包含轮询与测试开销。
 像素抽查无法衡量物理屏幕闪烁或端到端跟手延迟。</small></section>

@@ -3,6 +3,12 @@
 测试独立于 Demo 和产品。Windows 使用公开 C ABI、真实子 HWND 和系统合成指针，Android 使用 AAR 的
 `AxiomAndroidSession` 与 `AxiomCanvasView`。只操作新建的临时文档。测试包带运行程序和报告脚本，无需源码及编译环境。
 
+## 跨端画板负载
+
+[RN iPhone、iPad、Android 和 Chrome 的统一入口](board/README.md) 支持设备发现、并行执行、累积大画板、对象编辑、
+快照恢复和独立复测。通过 `--profile board` 或 `--matrix` 选择。移动端使用独立的测试应用。
+原生笔迹专项测试使用下面的入口，Android 可加 `--adb-port`。
+
 ## 用测试包跑 10 分钟
 
 将对应 ZIP 完整解压到可写目录，在解压目录运行。使用 Python 3.10+，仅依赖标准库。
@@ -62,6 +68,9 @@ python3 run.py --platform android --device S65 --duration 10m
 - 记录的提交和呈现时间包含注入抬笔、SDK 回读和轮询成本。真实笔尖到屏幕的延迟及物理屏幕黑块需要实屏录像。
   锁屏唤醒由现场单独验证，脚本不解锁设备。软件触控不能替代真笔、实际面板和固件验证。
 
+加速通知按会话统计 `reason` 和 `recoveryCount`，活动重建沿用原会话计数。计时器检测到的等待单独统计。
+旧版 Windows SDK 未声明笔迹事件时只报告轮询，恢复计数明确显示未提供。
+
 结束后查看 `report.html`、`summary.json`、`run.json` 和 `events.jsonl`。退出码 0 表示该模式的检查通过，
 失败返回非零。可用 `python3 report.py PATH` 从原始数据重新生成报告。Windows 另保留 `probe.log` 和
 `probe.jsonl`。Android 设备端原始记录在应用私有目录 `files/<运行 ID>.jsonl`，可通过
@@ -80,7 +89,7 @@ py -3 verification/sdk_ink_soak/bundle.py --sdk "$env:WINDOWS_SDK" --output out/
 ```
 
 **Android**　使用 JDK 17、Gradle 8.13、Android SDK 36、NDK 27.2.12479018、CMake 3.22+。
-已有匹配版本的 AAR 可以直接运行后半段。开发用 SDK 打包时需要干净构建的 native-manifest.json。
+使用支持 `subscribeInkPreview` 的当前 Android SDK，已有匹配版本的 AAR 可以直接运行后半段。开发用 SDK 打包时需要干净构建的 native-manifest.json。
 
 ```sh
 python3 tools/release/build_native_sdk.py --target android-arm64-v8a --ndk "$ANDROID_HOME/ndk/27.2.12479018" \

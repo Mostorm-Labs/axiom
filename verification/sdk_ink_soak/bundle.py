@@ -36,6 +36,8 @@ def compile_windows(app, sdk, zig):
     includes = [sdk / "include", ROOT / ".deps/nlohmann-json/single_include"]
     inputs = [source, sdk / "lib/axiom.lib"]
     defines = ["UNICODE", "_UNICODE", "WINVER=0x0A00", "NTDDI_VERSION=0x0A000006"]
+    if "AXIOM_EVENT_INK_PREVIEW" in (sdk / "include/axiom/api.h").read_text(encoding="utf-8"):
+        defines.append("AXIOM_SOAK_PREVIEW_EVENTS")
     libs = ["user32", "gdi32", "dwmapi", "psapi", "pdh"]
     exe = app / "AxiomInkSoak.exe"
     if zig:
@@ -67,7 +69,7 @@ def bundle(args):
     with tempfile.TemporaryDirectory() as work:
         stage = Path(work) / "kit"
         app = stage / platform
-        required = ["run.py", "report.py", "README.md"]
+        required = ["run.py", "report.py", "board_driver.py", "README.md", "board/README.md"]
         for item in required:
             copy_file(HERE / item, stage / item)
         shutil.copytree(sdk / "licenses", app / "licenses")

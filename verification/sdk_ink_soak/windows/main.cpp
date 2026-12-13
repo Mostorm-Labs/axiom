@@ -9,6 +9,7 @@
 #include <fstream>
 #include <memory>
 #include <sstream>
+#include <utility>
 
 namespace {
 using Ms = ULONGLONG;
@@ -94,6 +95,42 @@ struct Mouse {
 
 struct Probe {
     GpuMemory gpu;
+    int sessionEpoch = 0;
+    bool previewEvents = false;
+#if defined(AXIOM_SOAK_PREVIEW_EVENTS)
+    axiom_subscription watch{};
+    Json notification;
+    static int receive(void* self, uint32_t kind, const char* bytes, size_t length,
+                       const uint8_t*, size_t count) noexcept {
+        if (kind != AXIOM_EVENT_INK_PREVIEW || count || !bytes) return AXIOM_INVALID_ARGUMENT;
+        try {
+            // Borrowed for this callback only. Logging and SDK calls stay outside the callback.
+            static_cast<Probe*>(self)->notification=Json::parse(bytes,bytes+length);
+            return AXIOM_OK;
+        } catch (...) { return AXIOM_INTERNAL_ERROR; }
+    }
+#endif
+    void watchPreview() {
+        ++sessionEpoch;
+#if defined(AXIOM_SOAK_PREVIEW_EVENTS)
+        if (previewEvents) {
+            require(axiom_subscribe(board->handle,AXIOM_EVENT_INK_PREVIEW,receive,this,&watch)==AXIOM_OK,
+                    "subscribe Windows Ink");
+            dispatchPreview();
+        }
+#endif
+    }
+    void dispatchPreview() {
+#if defined(AXIOM_SOAK_PREVIEW_EVENTS)
+        if (!watch) return;
+        require(axiom_dispatch_events(board->handle)==AXIOM_OK,"dispatch Windows Ink");
+        if (notification.is_null()) return;
+        Json value=std::exchange(notification,Json{});
+        emit("inkStatus", {{"epoch",sessionEpoch},{"status",value.at("status")},
+             {"reason",value.at("reason")},{"recoveryCount",value.at("recoveryCount")},
+             {"enabled",value.at("settings").at("enabled")}});
+#endif
+    }
     std::ofstream log;
     Window parent;
     std::unique_ptr<Runtime> board;
@@ -179,6 +216,13 @@ struct Probe {
     }
     void close() {
         const auto handle = board->handle;
+#if defined(AXIOM_SOAK_PREVIEW_EVENTS)
+        if (watch) {
+            dispatchPreview();
+            require(axiom_unsubscribe(handle,watch)==AXIOM_OK,"unsubscribe Windows Ink");
+            watch=0;
+        }
+#endif
         waitFor("close timed out", [&] {
             const auto code = axiom_close(handle);
             require(code == AXIOM_OK || code == AXIOM_BUSY, "close rejected");
@@ -217,6 +261,7 @@ struct Probe {
         if (action == "reopen" || action == "annotation") {
             close();
             open();
+            watchPreview();
         } else {
             if (action == "background") {
                 // Only minimize this test child. Keep the foreground guard on the parent.
@@ -331,6 +376,7 @@ struct Probe {
         if (action == "annotation") {
             close();
             open(true);
+            watchPreview();
         }
         const bool contrast = action == "line";
         const bool style = action == "style";
@@ -457,6 +503,7 @@ struct Probe {
             require(state().at("objects") == before,"restore count");
         }
         if (action != "off") recover();
+        dispatchPreview();
         emit("op", {{"index",++index},{"action",action},{"strokes",expected},{"input",finger ? "touch" : input == "mouse" ? "mouse" : "pen"},
              {"preview",preview},{"commitMs",commit},{"presentMs",presented},{"status",status()}});
         if (action == "off") settings({{"enabled",true}});
@@ -473,10 +520,14 @@ struct Probe {
         }
         open();
         const auto version = board->call({{"command","version"}});
+#if defined(AXIOM_SOAK_PREVIEW_EVENTS)
+        previewEvents = version.at("features").value("windowsInkPreviewEvents",0)==1;
+#endif
         start = GetTickCount64();
         emit("start", {{"sdk",version.at("sdkVersion")},{"revision",version.at("sourceRevision")},
             {"dirty",version.at("dirty")},{"device","Win32 HWND"},{"mode","windows"},{"pid",GetCurrentProcessId()},
-            {"status",status()},{"seconds",seconds}});
+            {"status",status()},{"seconds",seconds},{"previewEvents",previewEvents}});
+        watchPreview();
         sample();
         while (elapsed()<Ms(seconds)*1000) {
             awake();

@@ -33,6 +33,30 @@ public final class SoakActivity extends Activity {
     private static final String TAG = "AxiomSoak";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private AxiomAndroidSession session;
+    private AutoCloseable previewWatch;
+    private int sessionEpoch, recoveries;
+
+    private void watchPreview() {
+        final int epoch = sessionEpoch;
+        previewWatch = session.subscribeInkPreview(value -> {
+            try {
+                check(epoch == sessionEpoch && previewWatch != null, "expired preview callback");
+                int count = value.getInt("recoveryCount");
+                check(count >= recoveries, "same-session recovery counter regressed");
+                recoveries = count;
+                emit("inkStatus", "epoch", epoch, "status", value.getString("status"),
+                        "enabled", value.getJSONObject("settings").getBoolean("enabled"),
+                        "reason", value.get("reason"), "recoveryCount", count);
+            } catch (Exception | AssertionError error) {
+                fail(error);
+            }
+        });
+    }
+
+    private void unwatchPreview() throws Exception {
+        if (previewWatch != null) previewWatch.close();
+        previewWatch = null;
+    }
     private AxiomCanvasView view;
     private FileOutputStream log;
     private boolean driver, stopped, background, paused;
@@ -50,10 +74,12 @@ public final class SoakActivity extends Activity {
     private static final class Continuation {
         final AxiomAndroidSession session;
         final JSONObject state;
-        final int index, iteration, revisionRound, revisionMarker, before;
+        final int index, iteration, revisionRound, revisionMarker, before, epoch, recoveries;
         final long started, nextSample, commitMs, presentedMs;
         Continuation(SoakActivity source) {
             session = source.session;
+            epoch = source.sessionEpoch;
+            recoveries = source.recoveries;
             state = source.reattachState;
             index = source.index;
             iteration = source.iteration;
@@ -144,6 +170,8 @@ public final class SoakActivity extends Activity {
                 return;
             }
             session = prior.session;
+            sessionEpoch = prior.epoch;
+            recoveries = prior.recoveries;
             reattachState = prior.state;
             index = prior.index;
             iteration = prior.iteration;
@@ -157,6 +185,7 @@ public final class SoakActivity extends Activity {
             preview = "unchecked";
             commitMs = prior.commitMs;
             presentedMs = prior.presentedMs;
+            watchPreview();
             later(Math.max(0, prior.nextSample-now()), this::sample);
             attach();
         });
@@ -164,6 +193,8 @@ public final class SoakActivity extends Activity {
 
     private void open() throws Exception {
         session = AxiomAndroidSession.create();
+        ++sessionEpoch;
+        recoveries = 0;
         JSONObject defaults = session.readInkPreview().getJSONObject("settings");
         check(defaults.getBoolean("enabled") && defaults.getString("refreshStrategy").equals("surface")
                 && defaults.getString("brushMode").equals("round") && defaults.getString("color").equals("brush")
@@ -214,9 +245,10 @@ public final class SoakActivity extends Activity {
             started = now();
             emit("start", "sdk", version.getString("sdkVersion"), "revision", version.getString("sourceRevision"),
                 "dirty", version.getBoolean("dirty"), "device", Build.MODEL, "product", Build.PRODUCT, "status", mode,
-                "mode", driver ? "s65" : "fallback", "pixelPairs", true, "pid", Process.myPid(), "seconds", seconds);
+                "mode", driver ? "s65" : "fallback", "pixelPairs", true, "previewEvents", true, "pid", Process.myPid(), "seconds", seconds);
             sample();
         } else emit("lifecycle", "action", "reopen", "status", mode);
+        watchPreview();
         later(40, this::next);
     }
 
@@ -247,7 +279,8 @@ public final class SoakActivity extends Activity {
         later(5000, this::sample);
     }
 
-    private void closeSession() {
+    private void closeSession() throws Exception {
+        unwatchPreview();
         view.setSession(null);
         session.close();
         try { session.readInkPreview(); throw new AssertionError("closed session accepted"); }
@@ -478,6 +511,7 @@ public final class SoakActivity extends Activity {
         } else if (action.equals("recreate")) {
             reattachState = state();
             view.setSession(null);
+            unwatchPreview();
             recreating = true;
             recreate();
         } else if (action.equals("reattach")) {
@@ -523,6 +557,7 @@ public final class SoakActivity extends Activity {
         stopped=true;
         ui.removeCallbacksAndMessages(null);
         try {
+            unwatchPreview();
             if (session != null) session.close();
             if (log != null) log.close();
         } catch (Exception error) { Log.e(TAG,"cleanup",error); }

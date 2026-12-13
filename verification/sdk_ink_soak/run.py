@@ -52,11 +52,12 @@ def execute(*args, timeout=15):
     return result.stdout
 
 
-def serial(adb, requested):
-    devices = [row.split()[0] for row in execute(adb, "devices").decode().splitlines()
+def serial(adb, requested, port=None):
+    prefix = [adb, "-P", str(port)] if port else [adb]
+    devices = [row.split()[0] for row in execute(*prefix, "devices").decode().splitlines()
                if len(row.split()) >= 2 and row.split()[1] == "device"]
     if requested == "S65":
-        devices = [s for s in devices if execute(adb, "-s", s, "shell", "getprop",
+        devices = [s for s in devices if execute(*prefix, "-s", s, "shell", "getprop",
                    "ro.product.name").decode().strip().upper() == "S65"]
     elif requested:
         devices = [s for s in devices if s == requested]
@@ -68,8 +69,8 @@ def serial(adb, requested):
 class Android:
     def __init__(self, args, run, output):
         self.args = args
-        self.target = serial(args.adb, args.device)
-        self.adb = [args.adb, "-s", self.target]
+        self.target = serial(args.adb, args.device, args.port)
+        self.adb = [args.adb, *(["-P",str(args.port)] if args.port else []), "-s", self.target]
         self.run = run
         self.file = f"files/{run}.jsonl"
         self.offset = 0
@@ -176,12 +177,22 @@ def collect(host, stream, seconds):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--platform", choices=("windows", "android"), required=True)
+    p.add_argument("--platform", choices=("windows", "android", "web", "ios"))
+    p.add_argument("--matrix", type=Path, help="JSON array of named board targets")
+    p.add_argument("--list-devices", action="store_true")
+    p.add_argument("--adb-port", type=int, action="append", help="repeat for inventory")
+    p.add_argument("--app", type=Path, help="signed iOS board probe")
+    p.add_argument("--url", help="HTTPS RN Web Demo root")
+    p.add_argument("--fixtures", type=Path, help="clipboard fixtures from the matching Web SDK")
+    p.add_argument("--name",help="board target name, also used for a retry")
+    p.add_argument("--objects", type=int, default=10000)
+    p.add_argument("--layout", choices=["flat","grouped"],default="grouped")
+    p.add_argument("--cache",choices=["default","low","medium","high","higher","extreme","maximum","ultra","unlimited"],default="default")
     p.add_argument("--duration", type=duration, default="10m")
-    p.add_argument("--profile", choices=PROFILES, default="mixed")
+    p.add_argument("--profile", choices=[*PROFILES,"board"], default="mixed")
     p.add_argument("--output", type=Path)
     p.add_argument("--min-cycles", type=int, default=0, help="minimum completed cycles per lifecycle action")
-    p.add_argument("--device", help="ADB serial or S65")
+    p.add_argument("--device", help="ADB serial, S65, or named board probe device")
     p.add_argument("--adb", default="adb")
     p.add_argument("--expect", choices=("s65", "fallback"), default="s65")
     packaged = HERE / "android" / "AxiomInkSoak.apk"
@@ -190,6 +201,44 @@ def main(argv=None):
     p.add_argument("--exe", type=Path, default=HERE / "windows" / "AxiomInkSoak.exe")
     p.add_argument("--input", choices=("pen", "touch", "both", "mouse"), default="both")
     args = p.parse_args(argv)
+    if args.list_devices:
+        from board_driver import inventory, running_ports
+        inventory(args.adb,args.adb_port or running_ports())
+        return 0
+    if len(args.adb_port or [])>1:
+        p.error("Use one --adb-port per target or use --matrix")
+    args.port = args.adb_port[0] if args.adb_port else None
+    if args.matrix or args.profile=="board":
+        if not (HERE/"board_report.py").exists():
+            p.error("Use the source runner for board scenarios. This kit only contains native ink probes.")
+        from board_driver import matrix
+        if not 100 <= args.objects <= 10000:
+            p.error("--objects must be between 100 and 10000")
+        if args.matrix:
+            if args.platform:
+                p.error("Use --matrix or --platform")
+            devices=json.loads(args.matrix.read_text(encoding="utf-8"))
+        else:
+            if args.platform not in ("web","android","ios"):
+                p.error("Board workloads require web, android or ios")
+            device=dict(name=args.name or args.platform,platform=args.platform)
+            if args.platform=="web":
+                if not args.url or not args.fixtures:
+                    p.error("Web requires --url and --fixtures")
+                device.update(url=args.url,fixtures=args.fixtures)
+            else:
+                if not args.device:
+                    p.error("Select an explicit --device")
+                device.update(device=args.device,port=args.port or 5037,adb=args.adb,apk=args.apk,app=args.app)
+            devices=[device]
+        path=(args.output or Path("out/board-soak")/secrets.token_hex(8)).resolve()
+        print("Evidence",path,flush=True)
+        try:
+            return matrix(devices,path,dict(seconds=args.duration,target=args.objects,layout=args.layout,cache=args.cache))
+        except ValueError as error:
+            p.error(str(error))
+    if args.platform not in ("windows","android"):
+        p.error("Choose --platform windows|android or --profile board")
     if args.input == "mouse" and (args.profile != "continuous" or args.platform != "windows"):
         p.error("Mouse input requires --platform windows --profile continuous")
     if args.min_cycles < 0 or (args.min_cycles and args.profile == "continuous"):
