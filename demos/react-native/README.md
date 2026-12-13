@@ -1,8 +1,55 @@
 # Axiom React Native Demo
 
-## Shared Demo
+## Preparing a host
 
-All four RN hosts can use the same `App.tsx`.
+The [host projects](hosts) share [one board UI](example.tsx). Each native host is
+a standard React Native app with an independent dependency lock. Run commands
+from the repository root with Python 3.12+, Node 22.14+ and npm. Use a machine
+with the target platform toolchain. Windows can substitute `py -3.12` for
+`python3.12`.
+
+```sh
+python3.12 demos/react-native/prepare.py android
+```
+
+Choose `android`, `ios`, `macos`, `windows` or `web`. The four native hosts
+accept one of these SDK sources.
+
+| Input | What appears in the Demo |
+| --- | --- |
+| Default | The version from [sdk/version.json](../../sdk/version.json), resolved via your existing `@mostorm` npm configuration. The Demo UI is the version in that release |
+| `--packages DIR` | A matching `DIR/rn-common` and `DIR/rn-<platform>` pair from SDK packaging. The preparer checks build, revision and file hashes |
+| `--native-install DIR` | Current checkout UI, JS and adapter, plus the matching native install from [build_native_sdk.py](../../tools/release/build_native_sdk.py). iOS needs the device and simulator directories, each passed with this option. Android accepts one or both ABIs |
+
+A local development build accepts worktree changes at the same HEAD.
+Rebuild the native install after changing native code. Rerun preparation
+after changing the shared UI or adapter. Development packages are private.
+The release packaging gates still require clean, matching source revisions.
+
+For example, to preview UI changes on Apple platforms before publishing,
+use the existing native install directories produced from this checkout.
+Run only the command for the host you want.
+
+```sh
+python3.12 demos/react-native/prepare.py macos --native-install out/demo-installs/macos-arm64
+python3.12 demos/react-native/prepare.py ios \
+  --native-install out/demo-installs/ios-arm64 \
+  --native-install out/demo-installs/ios-simulator-arm64
+```
+
+Open the corresponding Xcode workspace below and build Release. Preparing
+the host again without a source option switches it back to the npm release.
+
+The prepared `vendor` directory is managed by the script. `npm ci` installs
+actual copies of the packages and replaces the host's `node_modules`.
+Do not edit generated dependencies. Use `--offline` to use the local npm
+cache. CocoaPods, Gradle and other toolchains have their own caches.
+Use `--stage-only` to prepare the native package pair without installing it.
+
+### Shared Demo
+
+All four native entry points register the same public component. An external
+app can also use this single-line entry in its own `App.tsx`.
 
 ```tsx
 export {default} from '@mostorm/axiom-react-native/demo';
@@ -26,6 +73,7 @@ file UI. The iOS Demo module supplies both callbacks. The Windows sample
 supplies the image picker. Other RN hosts can provide their own callbacks.
 The relevant buttons are enabled when the host provides the capability.
 
+macOS and RN Web use the desktop toolbars, which adapt as the window resizes.
 Windows keeps the primary and selection controls in fixed bands around its
 native canvas window. The shared menus open in RN Windows dialogs.
 Android and iPad use the same floating toolbars in landscape when the app
@@ -39,12 +87,12 @@ the brush tray. Page navigation is at the lower right.
 
 ## Running the React Native Web Demo
 
-RN Web, Android, iPad and Windows render the shared `example.tsx`.
+RN Web, Android, iOS, macOS and Windows render the shared `example.tsx`.
 The main toolbar, brush tray and selection menu use the same layout
 metrics. The touch layout uses 44 dp on Android, 44 points on iPad and
 44 CSS pixels in touch-first browsers. Desktop controls size to the measured window.
 The browser calls the installed WASM SDK.
-Android, iPad and Windows load their native SDKs and retain their native surfaces.
+Android, iOS, macOS and Windows load their native SDKs and retain their native surfaces.
 
 Use Python 3 and Node.js 22 or newer. Install the UI dependencies from the repository root.
 
@@ -90,9 +138,44 @@ python3 demos/web/serve.py \
 For an optional pthread SDK build, use the static site command with
 `serve.py --cross-origin-isolated`.
 
+## Running the Android Demo
+
+Use JDK 17, Android SDK 36 and NDK 27.2.12479018. The [Gradle project](hosts/android/android/settings.gradle)
+uses the same application ID `com.axiomsdkconsumer` and default arm64 ABI on
+ordinary Android and S65. To build the current checkout with the locked SDKs
+already in the Store, choose a fresh install directory and run the following.
+
+```sh
+python3.12 tools/release/build_native_sdk.py --offline --target android-arm64-v8a \
+  --ndk "$ANDROID_HOME/ndk/27.2.12479018" --build out/demo-native/android \
+  --output out/demo-installs/android-arm64-v8a
+python3.12 demos/react-native/prepare.py android --native-install out/demo-installs/android-arm64-v8a
+cd demos/react-native/hosts/android/android
+./gradlew :app:assembleRelease :app:assembleReleaseAndroidTest
+```
+
+For an installed SDK pair, start at the `cd` command after preparation.
+The standalone APK is `app/build/outputs/apk/release/app-release.apk`.
+The default local Demo uses AGP's debug signing configuration, including for
+the bundled Release variant. To update an existing installation made with
+another standard Android debug key, set `AXIOM_DEMO_DEBUG_KEYSTORE` to its
+absolute path before running Gradle. Keep keys outside the checkout.
+For an already paired wireless device, run `adb connect <host>:<port>` with
+the address shown under Wireless debugging. Use `adb devices -l` to
+identify the target. An emulator's guest address may map to a localhost
+port. When several devices are connected, pass the exact serial for
+every command and use the same signing certificate for an update.
+
+```sh
+adb -s "$SERIAL" install -r app/build/outputs/apk/release/app-release.apk
+adb -s "$SERIAL" shell am start -W -n com.axiomsdkconsumer/.MainActivity
+```
+
+[Input verification](../../verification/sdk_controller/android/README.md)
+uses the test APK and restarts its own test session.
+
 ## Running the Android Demo on S65
 
-Use the shared Demo entry and the application's existing Android package ID.
 The Android SDK adapter automatically checks for a compatible S65 firmware.
 Open **参数 → 笔迹加速** in the shared Demo. By default the
 preview accelerates only the two round pen presets, follows their color,
@@ -114,75 +197,61 @@ for the setup and acceptance procedure.
 
 ## Running the iPad Demo
 
-Use an external React Native 0.83.10 iOS consumer with a UIKit scene and matching
-staged common and iOS packages. Use the shared Demo entry in the consumer's `App.tsx`.
-Add `demos/react-native/hosts/ios/AxiomDemoFiles.mm` to the application target's Compile Sources.
-To enable text at board open, extract `axiom-font-assets.zip` into the
-Demo application's `AxiomDemoFonts` folder resource and preserve its layout.
-Link the iOS system library `libz.tbd` for the Demo's gzip diagnostic files.
-This Demo module opens Files for PNG, JPEG and WebP imports and the iPad share
-sheet for exported images. Its import picker accepts files up to 32 MB.
-
-Add `demos/react-native/hosts/ios/AxiomDemoGlass.mm` to the same application target with Xcode 26 or
-later to enable the system Liquid Glass material on iPadOS 26 and later. The
-landscape toolbars use it by default. The **菜单 → 毛玻璃工具栏** switch restores
-the solid surfaces and saves the preference on the device.
-
-Before building, populate the consumer target's `AppIcon` asset set from the
-same SVG that supplies the Web Demo favicon. Run this from the repository root
-with the path to the asset catalog included in the consumer application target.
+Use macOS, Xcode 26+ and CocoaPods. The same app supports iPhone and iPad.
+The [iOS target](hosts/ios/ios/AxiomSdkConsumer.xcodeproj/project.pbxproj)
+includes the scene delegate, file picker, share sheet, diagnostic file
+support and glass controls. Preparation builds the app icon from the shared
+SVG and copies the external fonts and their notices into the app.
 
 ```sh
-swift demos/react-native/hosts/ios/stage_app_icon.swift demos/assets/icon.svg \
-  /path/to/consumer/ios/AxiomSdkConsumer/Images.xcassets
+python3.12 demos/react-native/prepare.py ios
+open demos/react-native/hosts/ios/ios/AxiomSdkConsumer.xcworkspace
 ```
 
-The script renders a 1024×1024 opaque iOS icon. To change both Demo icons,
-replace `demos/assets/icon.svg`, run the command again, and rebuild. The
-matching macOS artwork is stored in `demos/assets/icon.icns`.
-
-Build the consumer in Release configuration with a development signing team and
-iPad in the target's supported device families. Release bundles JavaScript and
-assets into the app. Install it on a paired iPad with Developer Mode enabled.
+Choose the AxiomSdkConsumer scheme and an arm64 Simulator. For a device,
+choose your own signing team and a suitable bundle ID locally. Use Release
+for bundled JS, or run `npm start` from `hosts/ios` for a Debug session.
+A connected, unlocked development device can also install an already signed app.
 
 ```sh
-xcrun devicectl device install app --device <iPad> <path-to-app>
-xcrun devicectl device process launch --device <iPad> <bundle-id>
+xcrun devicectl device install app --device <device> <path-to-app>
+xcrun devicectl device process launch --device <device> <bundle-id>
 ```
 
-Unlock the iPad before launching. The Demo's keyboard dialog places text and
-applies formatting through the existing Controller text session. The canvas host
-continues to use its existing drawing and touch adapter.
+## Running the macOS Demo
+
+Use macOS 15+ on Apple silicon, Xcode and CocoaPods.
+
+```sh
+python3.12 demos/react-native/prepare.py macos
+open demos/react-native/hosts/macos/macos/AxiomSdkConsumer.xcworkspace
+```
+
+Choose the AxiomSdkConsumer scheme, My Mac and Release. npm distributes
+a flat framework. Preparation restores its versioned directory and symlinks
+in the installed copy before CocoaPods embeds it. The SDK archive is unchanged.
 
 ## Running the Windows Demo
 
-For the local Windows demo, generate the RNW `cpp-app` host with name and
-namespace `AxiomRNPhysical`. Use [the demo entry point](hosts/windows/AxiomRNPhysical.cpp)
-in its native project and re-export the shared Demo in `App.tsx`.
+The [RNW solution](hosts/windows/windows/AxiomRNPhysical.sln) and
+[application entry](hosts/windows/AxiomRNPhysical.cpp) are included.
+Use an x64 Visual Studio developer PowerShell with MSVC v145, the
+Windows 10.0.26100.0 SDK, RN 0.84.1 and RNW 0.84.0.
 
-```tsx
-export {default} from '@mostorm/axiom-react-native/demo';
+```powershell
+py -3.12 demos/react-native/prepare.py windows
+./demos/react-native/hosts/windows/build.ps1
 ```
+
+The [build script](hosts/windows/build.ps1) runs RNW autolinking, restores
+NuGet packages and imports [AxiomDemo.targets](hosts/windows/AxiomDemo.targets).
+Run `AxiomRNPhysical.exe` from its output directory alongside the DLLs
+and bundle. Debug builds use `-Configuration Debug` and Metro from the
+Windows host directory.
 
 The demo opens maximized with its native title bar hidden. Press Alt+F4 to
 close it. The host registers the demo's file picker for PNG, JPEG, and WebP files
 up to 16 MiB.
-
-For the native selection windows, toolbar edges and icon provider, import
-[AxiomDemo.targets](hosts/windows/AxiomDemo.targets) from the matching checkout.
-The Demo app needs `@react-native-windows/codegen` 0.84.0 in its `node_modules`.
-If dependencies are hoisted, set `/p:AxiomDemoCodegen` to the full path to that
-package's `bin.js`. From the repository root, set `$rnwSolution` to the generated
-solution and use a Visual Studio developer shell.
-
-```powershell
-$demoTargets = (Resolve-Path demos/react-native/hosts/windows/AxiomDemo.targets).Path
-msbuild $rnwSolution /t:AxiomRNPhysical /p:Configuration=Release /p:Platform=x64 "/p:ForceImportAfterCppTargets=$demoTargets"
-```
-
-The target generates the popup in the build's intermediate directory. Without
-this import the shared Demo uses React Native panels in canvas window cutouts.
-The platform SDK builds without the Demo checkout.
 
 ### Desktop annotation on Windows 11
 
@@ -191,17 +260,11 @@ It opens the transparent desktop canvas and floating toolbar in a separate
 process with its own temporary document. Exit from the toolbar or press Esc.
 Both executables load the same `axiom.dll` from the app directory.
 
-Stage the Windows RNW package from the matching `AxiomNative` install produced
-by a Release x64 build of `axiom_native`. This Windows build exports both the
-native Controller and Windows SDK C entry points. Install the .NET Framework
-4.8.1 developer pack on the build machine. To include the annotation
-executable, import the companion targets when building the generated RNW
-project. From the repository root in a Visual Studio developer shell, set
-`$rnwSolution` to the generated solution path and run the following command.
+For the companion app, install the .NET Framework 4.8.1 developer pack.
+Use a matching SDK with both the native Controller and the Windows C exports.
 
 ```powershell
-$annotationTargets = (Resolve-Path demos/react-native/hosts/windows/AxiomDesktopAnnotation.targets).Path
-msbuild $rnwSolution /t:AxiomRNPhysical /p:Configuration=Release /p:Platform=x64 "/p:ForceImportAfterCppTargets=$annotationTargets"
+./demos/react-native/hosts/windows/build.ps1 -WithAnnotation
 ```
 
 This single import includes the Demo targets above and builds the

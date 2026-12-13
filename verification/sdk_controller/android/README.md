@@ -19,8 +19,10 @@ touch, visible preview/canonical pixels, latency, IME or platform qualification.
 Private reflection is confined to the test for reading the existing Session
 state; no inspection API or business input shortcut is added to the SDK.
 
-Use an RN Android consumer with bundled Release JS and controls/state startup
-equivalent to the physical-test consumer. Copy this Java file into its
+The [managed Android RN Demo](../../../demos/react-native/README.md#running-the-android-demo)
+already includes this directory in its androidTest source set. After preparing
+the host, run the build commands from `demos/react-native/hosts/android`.
+For another RN Android consumer with bundled Release JS, copy this Java file into its
 `android/app/src/androidTest/java/dev/mostorm/axiom/verification/` directory.
 Configure the **consumer** (not the distributed SDK):
 

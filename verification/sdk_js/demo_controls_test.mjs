@@ -502,3 +502,18 @@ test('selection toolbar keeps the same DIP gaps when the Windows viewport or cam
     assert.equal(upper.x - lower.x, 80);
   }
 });
+
+test('macOS and Web use the same responsive toolbars in wide and narrow windows', async () => {
+  const {demoChromeMode} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  for (const [width,height] of [[1280,720],[640,800],[375,560]]) {
+    for (const platform of ['web','windows','macos']) {
+      assert.equal(demoChromeMode(platform, width, height, false), 'desktop');
+    }
+  }
+  assert.equal(demoChromeMode('web', 900, 1200, true), 'desktop');
+  for (const platform of ['ios','android']) {
+    assert.equal(demoChromeMode(platform, 1180, 820, true), 'tablet');
+    assert.equal(demoChromeMode(platform, 820, 1180, true), 'compact');
+    assert.equal(demoChromeMode(platform, 820, 580, false), 'compact');
+  }
+});

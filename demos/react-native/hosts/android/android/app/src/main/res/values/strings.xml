@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Axiom Demo</string>
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar"/>
+</resources>

@@ -5,8 +5,28 @@
 | 入口 | 源码 | 使用方式 |
 | --- | --- | --- |
 | Web | [example.html](web/example.html) | 解压同版本的 `axiom-demo-web.zip`，或按下方命令组装 |
-| RN、RNW、RN Web | [example.tsx](react-native/example.tsx) | [各端宿主说明](react-native/README.md) |
+| RN Android（普通设备和 S65） | [Android 工程](react-native/hosts/android/android/settings.gradle) | [构建 APK](react-native/README.md#running-the-android-demo) |
+| RN iPhone、iPad | [iOS 工程](react-native/hosts/ios/ios/AxiomSdkConsumer.xcodeproj/project.pbxproj) | [运行 iOS Demo](react-native/README.md#running-the-ipad-demo) |
+| RN macOS | [macOS 工程](react-native/hosts/macos/macos/AxiomSdkConsumer.xcodeproj/project.pbxproj) | [运行 macOS Demo](react-native/README.md#running-the-macos-demo) |
+| RN Windows | [RNW 解决方案](react-native/hosts/windows/windows/AxiomRNPhysical.sln) | [构建 RNW Demo](react-native/README.md#running-the-windows-demo) |
+| RN Web | [浏览器入口](react-native/hosts/web/main.tsx) | [运行 RN Web](react-native/README.md#running-the-react-native-web-demo) |
 | Windows C++ | [main.cpp](windows-cpp/main.cpp) | 解压 `axiom-demo-windows.zip` 运行 `axiom_example.exe`。用 [SDK 说明](../sdk/windows/README.md) 编译包内的 `example/` |
+
+## 统一管理 RN 宿主
+
+五端共用 [example.tsx](react-native/example.tsx)。每端的工程、依赖锁文件、入口和平台专属代码都在 [hosts](react-native/hosts) 下。原生端通过公共包的 `/demo` 入口加载 UI。Web 端通过同一份源码调用 WASM SDK。新增控件和交互先改共享 UI，设备加速留在 SDK 适配层。
+
+在仓库根目录运行以下命令之一。原生端默认按 [SDK 版本](../sdk/version.json) 从已配置的 `@mostorm` npm 源读取公共包及对应平台包。也可以使用[同次构建的本地 SDK](react-native/README.md#preparing-a-host)，在发布前测试本工作树的改动。无需复制其他工作树的工程。
+
+```sh
+python3.12 demos/react-native/prepare.py android
+python3.12 demos/react-native/prepare.py ios
+python3.12 demos/react-native/prepare.py macos
+python3.12 demos/react-native/prepare.py windows
+python3.12 demos/react-native/prepare.py web
+```
+
+签名、私钥、`vendor/`、`node_modules/`、Pods 和本地构建产物留在本机。仓库保留 Gradle Wrapper 和 Xcode 共享 Scheme。Android 同一 APK 在普通设备使用 EGL，在支持的 S65 上自动尝试朗国加速。
 
 ## 本地组装 Web Demo
 
@@ -24,5 +44,5 @@ python3 demos/web/serve.py --directory "$AXIOM_WEB_DEMO_DIR" --host 0.0.0.0 --po
 ## 打包和验证
 
 - Web SDK ZIP 和 npm 包只含库及其配套文件。Demo 组装和浏览器验证使用同一个文件清单。发布校验会逐项比对 Demo 和 SDK 的文件哈希。
-- RN 的公共包保留 `@mostorm/axiom-react-native/demo` 和现有根导出，组装时从这里复制一次界面源码。四个平台依赖公共包，宿主工程独立维护。Android 的标准与 S65 调试包复用同一组装函数。
+- RN 的公共包保留 `@mostorm/axiom-react-native/demo` 和现有根导出，组装时从这里复制一次界面源码。四个原生宿主分别安装公共包和对应平台包。Android 的标准与 S65 调试包复用同一组装函数。
 - Windows C++ Demo 和外部 DLL 验证使用同一份示例源码。C 加载器和桥接测试只在 `verification/sdk_windows_dll` 中构建。独立的 [WPF 批注调试应用](../apps/windows_annotation/README.md) 也可随 RNW Demo 一起构建。

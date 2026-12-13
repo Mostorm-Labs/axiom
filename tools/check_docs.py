@@ -19,6 +19,10 @@ def source_markdown():
         # Local SDK installs and restored historical checkouts live under out/.
         directories[:] = [name for name in directories if name not in {".git", ".deps", "node_modules"}
                           and not (Path(base) == ROOT and name == "out")]
+        # Prepared RN apps contain third-party Pods and SDK packages with their own docs.
+        if Path(base).is_relative_to(ROOT / "demos/react-native/hosts"):
+            directories[:] = [name for name in directories if name not in {"Pods", "vendor"}
+                              and not name.startswith(".assemble-")]
         for name in names:
             if name.endswith(".md"):
                 yield Path(base) / name

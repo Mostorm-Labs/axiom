@@ -23,6 +23,13 @@ export function landscapeChromeMetrics(cell) {
   };
 }
 
+// Desktop windows reflow at every width. Only touch-first native devices
+// switch to the compact phone layout in portrait or when split-screen is narrow.
+export function demoChromeMode(platform, width, height, touch) {
+  if (platform === 'web' || platform === 'windows' || platform === 'macos') return 'desktop';
+  return touch && width > height && width >= 820 ? 'tablet' : 'compact';
+}
+
 export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFooter, headerWidth} = {}) {
   // Use CSS pixels or native layout points. Fabric has already applied display scaling.
   const cell = touchFooter ? 44

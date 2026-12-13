@@ -1,0 +1,37 @@
+{
+  "name": "AxiomRNPhysical",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "start": "react-native start",
+    "prepare:sdk": "python ../../prepare.py windows",
+    "windows": "powershell -File build.ps1"
+  },
+  "dependencies": {
+    "@mostorm/axiom-react-native": "file:vendor/common",
+    "@mostorm/axiom-react-native-windows": "file:vendor/platform",
+    "react": "19.2.3",
+    "react-native": "0.84.1",
+    "react-native-windows": "0.84.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "20.1.0",
+    "@react-native-community/cli-platform-android": "20.1.0",
+    "@react-native-community/cli-platform-ios": "20.1.0",
+    "@react-native/babel-preset": "0.84.1",
+    "@react-native/metro-config": "0.84.1",
+    "@react-native-windows/codegen": "0.84.0"
+  },
+  "engines": {
+    "node": ">=22.14"
+  },
+  "react-native-windows": {
+    "init-windows": {
+      "name": "AxiomRNPhysical",
+      "namespace": "AxiomRNPhysical",
+      "template": "cpp-app"
+    }
+  }
+}

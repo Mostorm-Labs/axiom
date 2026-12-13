@@ -1,0 +1,28 @@
+{
+  "name": "AxiomSdkConsumer",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "start": "react-native start",
+    "prepare:sdk": "python3 ../../prepare.py android",
+    "android": "react-native run-android"
+  },
+  "dependencies": {
+    "@mostorm/axiom-react-native": "file:vendor/common",
+    "@mostorm/axiom-react-native-android": "file:vendor/platform",
+    "react": "19.2.0",
+    "react-native": "0.83.10"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "20.0.0",
+    "@react-native-community/cli-platform-android": "20.0.0",
+    "@react-native-community/cli-platform-ios": "20.0.0",
+    "@react-native/babel-preset": "0.83.10",
+    "@react-native/metro-config": "0.83.10"
+  },
+  "engines": {
+    "node": ">=22.14"
+  }
+}

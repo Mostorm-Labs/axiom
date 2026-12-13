@@ -59,6 +59,8 @@ git fetch origin
 git worktree add --detach C:/Users/NearHub/.codex/worktrees/rnw-verify/axiom origin/main
 ```
 
+新环境可以直接使用[仓库中的 RNW 工程](../../../../demos/react-native/README.md#running-the-windows-demo)，通过 `demos/react-native/prepare.py windows` 准备依赖，随后从开发者 PowerShell 运行 `demos/react-native/hosts/windows/build.ps1`。下文保留已有远程验证任务的独立目录和提交校验流程。
+
 复用已安装且配套的原生 SDK 和消费者依赖。首次准备 SDK 或改动涉及原生目标时，从验证工作树的 x64 Developer PowerShell 使用以下构建和打包入口。为每次构建指定新的输出目录。正式打包脚本要求源码干净且与传入的提交完全匹配。
 
 ```powershell
@@ -111,6 +113,7 @@ Mac 实测提交 `6dd6a59ac9f0fd9d65e473c78e5e1574cb7d3efd` 的检出 SHA 与 JS
 ## 首轮验收
 
 - 用已推送的提交验证 Demo 启动、画布附着、工具切换、画板二级菜单及重挂载。再检出另一个已推送的提交，确认第二轮的源码和 Demo 对应第二个 SHA。用无效提交验证错误退出。
-- 用鼠标画一笔，观察按下时的即时预览和抬起后的正式笔迹。再核对撤销重做，以及预览在切换工具或丢失窗口焦点后正确清除。优先完成已有报告留下的 Z-order 命中和落笔复测。
+- 用鼠标画一笔，观察按下时的即时预览和抬起后的正式笔迹。再核对撤销重做，以及预览在切换工具或丢失窗口焦点后正确清除。既有实屏结果见[加速验收记录](../evidence/20261213-sdk-inventory/acceptance.md)。
 - 实机分别测鼠标、触屏和笔，再测窗口大小、DPI 变化和重启。远程桌面记录用于验证远程交互流程，物理笔压和设备显示证据来自实际设备。
+- 支持状态订阅的版本还需关闭参数面板，切换圆头笔、马克笔和激光笔核对笔盘标记。检查启用、回退和恢复过程中提示与设置一致，关闭或切板后旧会话不再更新当前 UI。
 - 构建成功、任务启动、Demo 就绪和画板交互分别记录。保留最后一个已验证的产物目录，在新一轮失败时可直接运行它核对环境。遇到无法从 Mac 连接的情况，先核对账号、主机密钥、登录会话和网络，再看应用日志。

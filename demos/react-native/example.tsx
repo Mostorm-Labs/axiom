@@ -44,7 +44,7 @@ import {
 import {inkPreviewBadge} from './src/ink-preview-badge';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {
-  landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
+  demoChromeMode, landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
 } from './src/demo-windows-layout.mjs';
 import {focusSelectionTrigger, hasNativePopup, SelectionPopup, type SelectionPopupHandle} from './src/selection-popup';
 import {
@@ -1821,9 +1821,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [rightChromeWidth, setRightChromeWidth] = useState(ui(156));
   const touch = useDemoTouchControls();
   // Measure the app viewport in layout points, including on high-density Android displays.
-  const tabletLandscape = !isWebDemo && touch && viewport.width > viewport.height && viewport.width >= 820;
-  // The browser keeps the current toolbars in both orientations and reflows them by width.
-  const landscape = isWindows || isWebDemo || tabletLandscape;
+  const chromeMode = demoChromeMode(Platform.OS, viewport.width, viewport.height, touch);
+  const tabletLandscape = chromeMode === 'tablet';
+  const landscape = chromeMode !== 'compact';
   const responsiveLayout = React.useMemo(() => landscape
     ? layoutDemoChrome(viewport.width, viewport.height, DEMO_LANDSCAPE_TOOLS.length, brushes.length, {
       headerWidth:isWindows ? undefined : rightChromeWidth,

@@ -29,6 +29,15 @@ PLATFORMS = {
 }
 
 
+# An iOS RN adapter ships both native SDK targets in one XCFramework.
+RN_TARGETS = {
+    'android': {'android-arm64-v8a', 'android-x86_64'},
+    'windows': {'windows-x64'},
+    'ios': {'ios-arm64', 'ios-simulator-arm64'},
+    'macos': {'macos-arm64'},
+}
+
+
 def source_identity(repo):
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=repo, text=True).strip())
@@ -262,11 +271,7 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
     build = read_identity(repo)
     version = build['version']
     targets = set(installs)
-    expected = {
-        'android': {'android-arm64-v8a', 'android-x86_64'},
-        'windows': {'windows-x64'},
-        'ios': {'ios-arm64', 'ios-simulator-arm64'}, 'macos': {'macos-arm64'},
-    }[platform]
+    expected = RN_TARGETS[platform]
     if platform in {'windows', 'macos'} and targets != expected:
         raise ValueError(f'{platform} delivery requires exactly {sorted(expected)}')
     if platform == 'ios' and targets != expected:
@@ -282,6 +287,31 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
             platform_package.get('dependencies', {}).get('@mostorm/axiom-react-native') != version or
             platform_package.get('private') is not False):
         raise ValueError('platform and shared React Native versions differ')
+    copy_platform_payload(repo, platform, validated, output)
+    package = json.loads((repo / f'sdk/react-native-{platform}/package.json').read_text())
+    package['version'] = version
+    package['buildNumber'] = build['buildNumber']
+    package['dependencies']['@mostorm/axiom-react-native'] = version
+    package['files'] = [name for name in package.get('files', []) if name != 'manifest.json'] + ['manifest.json']
+    (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
+    readme_platform = 'android' if platform.startswith('android-') else platform
+    shutil.copy2(repo / f'sdk/react-native-{readme_platform}/README.md', output / 'README.md')
+    manifest = {'format': 'axiom-react-native-platform-v1', 'platform': platform,
+                'source_revision': revision, **manifest_identity(build), 'targets': sorted(targets),
+                'runtime': 'axiom', 'adapter': 'consumer-built',
+                'runtime_files': {
+                    'windows': ['native/windows/bin/axiom.dll', 'native/windows/lib/axiom.lib'],
+                    'android': sorted(str(p.relative_to(output)) for p in (output / 'native/android').rglob('libaxiom.so')),
+                    'ios': ['native/apple/axiom.xcframework'],
+                    'macos': ['native/macos/axiom.framework'],
+                }[platform],
+                'qualification': 'NOT_QUALIFIED', 'files': _package_files(output)}
+    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    return manifest
+
+
+def copy_platform_payload(repo, platform, validated, output):
+    """Copy adapter and Runtime files after the caller validates its install set."""
     output.mkdir(parents=True)
     source_dir = repo / 'sdk/react-native'
     if platform == 'windows':
@@ -323,26 +353,6 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
                                        output / 'native/macos/axiom.framework')
             _copy_tree(validated['macos-arm64'] / 'include', output / 'native/include')
             shutil.copytree(validated['macos-arm64'] / 'licenses', output / 'native/licenses')
-    package = json.loads((repo / f'sdk/react-native-{platform}/package.json').read_text())
-    package['version'] = version
-    package['buildNumber'] = build['buildNumber']
-    package['dependencies']['@mostorm/axiom-react-native'] = version
-    package['files'] = [name for name in package.get('files', []) if name != 'manifest.json'] + ['manifest.json']
-    (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
-    readme_platform = 'android' if platform.startswith('android-') else platform
-    shutil.copy2(repo / f'sdk/react-native-{readme_platform}/README.md', output / 'README.md')
-    manifest = {'format': 'axiom-react-native-platform-v1', 'platform': platform,
-                'source_revision': revision, **manifest_identity(build), 'targets': sorted(targets),
-                'runtime': 'axiom', 'adapter': 'consumer-built',
-                'runtime_files': {
-                    'windows': ['native/windows/bin/axiom.dll', 'native/windows/lib/axiom.lib'],
-                    'android': sorted(str(p.relative_to(output)) for p in (output / 'native/android').rglob('libaxiom.so')),
-                    'ios': ['native/apple/axiom.xcframework'],
-                    'macos': ['native/macos/axiom.framework'],
-                }[platform],
-                'qualification': 'NOT_QUALIFIED', 'files': _package_files(output)}
-    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    return manifest
 
 
 def stage_react_native_platform(repo, platform, installs, output, revision):

@@ -1,0 +1,38 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+react { autolinkLibrariesWithApp() }
+
+android {
+    namespace "com.axiomsdkconsumer"
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+    testBuildType "release"
+    sourceSets.androidTest.java.srcDir rootProject.file("../../../../../verification/sdk_controller/android")
+    defaultConfig {
+        testInstrumentationRunner "dev.mostorm.axiom.verification.CanvasInputInstrumentation"
+        applicationId "com.axiomsdkconsumer"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+    }
+    // Reuse an existing standard Android debug key for in-place upgrades.
+    // Keep keystores out of source control. The OEM signing flow is separate.
+    def existingKey = providers.environmentVariable("AXIOM_DEMO_DEBUG_KEYSTORE").orNull
+    if (existingKey) {
+        if (!file(existingKey).isFile()) throw new GradleException("Missing AXIOM_DEMO_DEBUG_KEYSTORE")
+        signingConfigs.debug.storeFile = file(existingKey)
+    }
+    buildTypes {
+        // Local standalone Demo with bundled JS. AGP creates the per-user debug key.
+        release { signingConfig signingConfigs.debug }
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+}

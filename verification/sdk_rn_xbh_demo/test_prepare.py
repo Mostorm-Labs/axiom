@@ -25,6 +25,7 @@ class DemoProfileTest(unittest.TestCase):
             (consumer / "App.tsx").write_text(entry)
             (consumer / "node_modules/react-native").mkdir(parents=True)
             native = root / "sdk"
+            (native / "licenses").mkdir(parents=True)
             files = {}
             for name in NATIVE_FILES:
                 path = native / name
@@ -58,8 +59,12 @@ class DemoProfileTest(unittest.TestCase):
                     pkg = target / "node_modules/@mostorm/axiom-react-native"
                     self.assertEqual(json.loads((pkg / "package.json").read_text())["version"], build["version"])
                     self.assertIn("androidInkPreview", (pkg / "src/controller.ts").read_text())
+                    adapter = target / "node_modules/@mostorm/axiom-react-native-android"
+                    self.assertFalse((pkg / "android").exists())
+                    self.assertTrue((adapter / "src/specs/AxiomCanvasViewNativeComponent.ts").is_file())
+                    self.assertFalse((adapter / "src/specs/AxiomSelectionPopupNativeComponent.ts").exists())
                     for source, dest in NATIVE_FILES.items():
-                        self.assertEqual((pkg / "native/android" / dest).read_bytes(), (native / source).read_bytes())
+                        self.assertEqual((adapter / "native/android" / dest).read_bytes(), (native / source).read_bytes())
                     demo_source = pkg / "src"
                     for name in ("demo-icon-masks.ts", "demo-platform.tsx",
                                  "demo-windows-layout.mjs", "demo-windows-layout.d.mts"):
@@ -70,7 +75,7 @@ class DemoProfileTest(unittest.TestCase):
                         self.assertEqual(manifest.find("application").get(attr + "label"), "@string/app_name")
                     else:
                         self.assertEqual(manifest.find("application/meta-data").get(attr + "value"), "S65")
-                    host = pkg / "android/host"
+                    host = adapter / "android/host"
                     sdk = host / "src/main"
                     self.assertTrue((host / "build.gradle").is_file())
                     self.assertTrue((host / "CMakeLists.txt").is_file())
@@ -79,7 +84,7 @@ class DemoProfileTest(unittest.TestCase):
                         if path.suffix in (".kt", ".java", ".cpp"):
                             self.assertNotIn("com.facebook.react", path.read_text(), str(path))
                     self.assertTrue((sdk / "java/dev/mostorm/axiom/AxiomAndroidSession.kt").is_file())
-                    self.assertFalse((pkg / "android/src/main/java/dev/mostorm/axiom/xbh").exists())
+                    self.assertFalse((adapter / "android/src/main/java/dev/mostorm/axiom/xbh").exists())
                     library = ET.parse(sdk / "AndroidManifest.xml").find("application/uses-native-library")
                     self.assertEqual(library.get(attr + "name"), "libAccelerateDraw.so")
                     self.assertEqual(library.get(attr + "required"), "false")

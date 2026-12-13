@@ -1,0 +1,28 @@
+*/vendor/
+*/Pods/
+**/Pods/
+*.xcworkspace/
+xcuserdata/
+.xcode.env.local
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.pfx
+local.properties
+.kotlin/
+DerivedData/
+*.xcuserstate
+.gradle/
+.bundle/
+.metro-health-check*
+ios/ios/AxiomDemoFonts/
+ios/ios/AxiomSdkConsumer/Images.xcassets/AppIcon.appiconset/
+windows/windows/x64/
+windows/windows/ARM64/
+windows/windows/Generated Files/
+windows/windows/packages/
+windows/windows/AxiomRNPhysical/Generated Files/
+windows/windows/AxiomRNPhysical/Bundle/
+windows/windows/AxiomRNPhysical/AutolinkedNativeModules.g.*
+.assemble-*/

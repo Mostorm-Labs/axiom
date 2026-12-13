@@ -53,8 +53,7 @@ java -cp out/s65/checks dev.mostorm.axiom.xbh.InkRegionDriverTest
 
 ## 本机构建
 
-使用已安装 React Native 依赖的 `AxiomSdkConsumer` 工程。从当前 Axiom 工作树构建
-Android SDK，再用同一工作树的适配器、公共 TS 和 Demo 打包 Release APK。
+使用仓库内的 [Android RN 宿主](../../demos/react-native/README.md#running-the-android-demo)。普通设备和 S65 共用同一个 APK。默认配置不需要系统签名。以下命令从当前工作树准备两个 SDK 包及 RN 依赖。
 
 ```sh
 python3.12 tools/release/build_native_sdk.py --target android-arm64-v8a \
@@ -62,14 +61,10 @@ python3.12 tools/release/build_native_sdk.py --target android-arm64-v8a \
   --build out/xbh-acceleration/native-build \
   --output out/xbh-acceleration/android-arm64-v8a
 
-python3 verification/sdk_rn_xbh_demo/prepare.py \
-  --consumer out/rn-consumer \
-  --output out/xbh-acceleration/rn-demo \
-  --native-install out/xbh-acceleration/android-arm64-v8a \
-  --product S65
-
-cd out/xbh-acceleration/rn-demo/android
-./gradlew --offline -PreactNativeArchitectures=arm64-v8a :app:assembleRelease
+python3.12 demos/react-native/prepare.py android \
+  --native-install out/xbh-acceleration/android-arm64-v8a
+cd demos/react-native/hosts/android/android
+./gradlew :app:assembleRelease :app:assembleReleaseAndroidTest
 ```
 
 通过 `adb -s <设备序列号> install -r` 更新同签名的现有 Demo。在 S65 上分别用圆头笔
@@ -79,8 +74,16 @@ EGL 回退，真机画面的交接时序以 S65 测试为准。
 
 ## S65 系统签名对照包
 
-若需对照系统签名，使用新输出目录和 `--product S65 --system-uid`。此包的
-应用 ID 为 `com.mostorm.axiom.xbhpreview`，可与标准 Demo 并排安装。同一
+若需对照系统签名，准备上述标准宿主后，在仓库根目录使用独立输出目录。验证脚本默认读取同一个安卓工程。`--consumer` 仍可指向其他兼容宿主。
+
+```sh
+python3.12 verification/sdk_rn_xbh_demo/prepare.py \
+  --native-install out/xbh-acceleration/android-arm64-v8a \
+  --output out/xbh-acceleration/rn-s65 --product S65 --system-uid
+(cd out/xbh-acceleration/rn-s65/android && ./gradlew :app:assembleRelease)
+```
+
+此包的应用 ID 为 `com.mostorm.axiom.xbhpreview`，可与标准 Demo 并排安装。同一
 签名配置适用于整个 APK，私钥只在本机签名时读取。将密码设置到当前进程的
 `AXIOM_XBH_STORE_PASSWORD` 和 `AXIOM_XBH_KEY_PASSWORD`。在仓库根目录执行
 以下命令。[Android 应用签名](https://developer.android.com/studio/publish/app-signing)
