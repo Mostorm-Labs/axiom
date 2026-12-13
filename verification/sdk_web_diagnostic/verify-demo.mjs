@@ -112,6 +112,17 @@ try {
     }, Array.from(png));
   }
 
+  // A pointer release can precede presentation. Only positive samples wait for
+  // a frame, leaving the fade deadline and all absence checks unchanged.
+  async function laserAppearsAt(x, y) {
+    const deadline = Date.now() + 500;
+    do {
+      if (await hasLaserAt(x, y)) return true;
+      await page.waitForTimeout(16);
+    } while (Date.now() < deadline);
+    return false;
+  }
+
   await page.goto(url);
   await waitForObjects(0);
   const profiles = await page.evaluate(async () => {
@@ -190,8 +201,9 @@ try {
     await showParameters();
     await tailLength.waitFor({timeout: 3000});
     await lifetime.waitFor({timeout: 3000});
-    assert.equal(await tailLength.inputValue(), '300');
-    assert.equal(await lifetime.inputValue(), '1000');
+    // The Demo starts from the catalog's laser preset, as checked by the native Session.
+    assert.equal(await tailLength.inputValue(), '1500');
+    assert.equal(await lifetime.inputValue(), '1500');
     const drawLaser = async row => {
       await page.mouse.move(x + 320, y + row);
       await page.mouse.down();
@@ -201,12 +213,12 @@ try {
     await lifetime.fill('3000');
     await tailLength.fill('80');
     await drawLaser(320);
-    assert(await hasLaserAt(x + 632, y + 320), 'short tail must still draw near its tip');
+    assert(await laserAppearsAt(x + 632, y + 320), 'short tail must still draw near its tip');
     assert(!await hasLaserAt(x + 440, y + 320), 'short tail must drop the older part of the stroke');
     await showParameters();
     await tailLength.fill('600');
     await drawLaser(385);
-    assert(await hasLaserAt(x + 440, y + 385), 'long tail must keep more of the stroke visible');
+    assert(await laserAppearsAt(x + 440, y + 385), 'long tail must keep more of the stroke visible');
 
     await showParameters();
     await lifetime.fill('100');
@@ -223,12 +235,15 @@ try {
     await showParameters();
     await board.locator('#ink-size').fill('9');
     await lifetime.fill('3000');
+    // The sampled corner at x=1030 is under the right-hand inspector.
+    await board.locator('#parameters-toggle').click();
+    await board.locator('#properties').waitFor({state: 'hidden'});
     await page.mouse.move(x + 840, y + 330);
     await page.mouse.down();
     await page.mouse.move(x + 1030, y + 330);
     await page.mouse.move(x + 1030, y + 520);
     await page.mouse.up();
-    assert(await hasLaserAt(x + 1016, y + 344), 'sparse turn should draw through the rounded bend');
+    assert(await laserAppearsAt(x + 1016, y + 344), 'sparse turn should draw through the rounded bend');
     assert(!await hasLaserAt(x + 1030, y + 330), 'the sharp corner of the sampled polyline should be rounded away');
     assert(await hasLaserAt(x + 1030, y + 520), 'the laser tip must reach the last pointer sample');
 

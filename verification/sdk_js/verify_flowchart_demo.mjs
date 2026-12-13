@@ -91,6 +91,9 @@ try {
     window.packets = [];
     window.sdk = await createRuntime({mount: document.querySelector('#board'), permission: 'localSingleUser',
       onOperation: bytes => packets.push(new Uint8Array(bytes))});
+    // This independent consumer has an empty font catalog until the host loads its assets.
+    const {loadDemoFonts} = await import('./demo-diagnostics.mjs');
+    await loadDemoFonts(sdk);
   });
   const sdkEval = (fn, args) => page.evaluate(fn, args);
   const state = () => sdkEval(() => sdk.readState());
@@ -217,10 +220,14 @@ try {
       restore: {bytes: checkpoint.bytes, metadata: {...metadata, checkpointDigest: checkpoint.checkpointDigest, resourceBinding: '1'}}});
     const synced = await createRuntime({mount: mount(), documentId, permission: 'localSingleUser'});
     try {
-      for (const {resourceId} of restored.resources.list().entries) {
-        await restored.resources.publish(restored.resources.token(resourceId), sdk.resources.readBytes(sdk.resources.token(resourceId)));
-      }
       for (const packet of packets) await synced.applyRemoteOperation(packet);
+      // Both transports carry resource references. Supply the bytes to each receiver.
+      for (const receiver of [restored, synced]) {
+        for (const {resourceId} of receiver.resources.list().entries) {
+          const bytes = sdk.resources.readBytes(sdk.resources.token(resourceId));
+          await receiver.resources.publish(receiver.resources.token(resourceId), bytes);
+        }
+      }
       const image = runtime => runtime.exportImage({format: 'png', bounds: [130,180,980,610], padding: 0});
       const checks = await Promise.all([sdk, restored, synced].map(async (runtime, index) => {
         const result = await image(runtime).catch(error => {
