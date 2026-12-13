@@ -1,6 +1,7 @@
 #pragma once
 
 #include "annotation_ink_presenter.hpp"
+#include "windows_ink_clock.hpp"
 #include "windows_ink_options.hpp"
 
 #include <canvas/input/platform_input_contract.hpp>
@@ -19,6 +20,10 @@ public:
     explicit WindowsInkHandoff(std::uint64_t source = 0, WindowsInkOptions options = {})
         : source_(source), options_(options) {}
     AnnotationInkSettings settings(runtime::RuntimeComposition&) const;
+    bool retryDue() noexcept {
+        return source_ && options_.enabled && live_.empty() && retry_.due(GetTickCount64());
+    }
+    void resetRetry() noexcept { retry_.reset(); }
     nlohmann::json previewCommand(runtime::RuntimeComposition&, std::unique_ptr<AnnotationInkPresenter>&,
                                   const nlohmann::json& request);
     bool collect(runtime::RuntimeComposition&, AnnotationInkPresenter&);
@@ -47,6 +52,7 @@ private:
     std::optional<Stroke> submit(runtime::RuntimeComposition&, const AnnotationInkStroke&);
     std::uint64_t source_, sequence_ = 0, timestamp_ = 0;
     WindowsInkOptions options_;
+    WindowsInkRetry retry_;
     std::vector<Stroke> pending_;
     WindowsInkDryBatch boardDrying_;
     bool needsHandoffFrame_ = false;

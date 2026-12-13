@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace canvas::sdk {
 using Microsoft::WRL::ComPtr;
@@ -124,7 +125,15 @@ void WindowsInkSurface::drawRegion(RECT dirty, bool initialize) {
     if (!IntersectRect(&dirty, &viewport_, &dirty)) return;
     POINT offset{};
     ComPtr<ID2D1DeviceContext> context;
-    winrt::check_hresult(surface_->BeginDraw(initialize ? nullptr : &dirty, IID_PPV_ARGS(&context), &offset));
+    const auto check = [&](HRESULT result, const char* stage) {
+        if (FAILED(result)) {
+            std::fprintf(stderr, "[axiom-ink] %s failed hr=0x%08lx region=%ldx%ld viewport=%ldx%ld\n",
+                         stage, static_cast<unsigned long>(result), dirty.right - dirty.left, dirty.bottom - dirty.top,
+                         viewport_.right, viewport_.bottom);
+            winrt::throw_hresult(result);
+        }
+    };
+    check(surface_->BeginDraw(initialize ? nullptr : &dirty, IID_PPV_ARGS(&context), &offset), "BeginDraw");
     // BeginDraw may return a different backing region with undefined pixels.
     // Reconstruct the entire rectangle, including any intersecting older ink.
     context->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
@@ -139,9 +148,9 @@ void WindowsInkSurface::drawRegion(RECT dirty, bool initialize) {
         for (const auto& stroke : strokes_) stroke.draw(context.Get(), brush.Get(), dirty);
     }
     context->PopAxisAlignedClip();
-    winrt::check_hresult(surface_->EndDraw());
-    winrt::check_hresult(hr);
-    winrt::check_hresult(device_->Commit());
+    check(surface_->EndDraw(), "EndDraw");
+    check(hr, "CreateSolidColorBrush");
+    check(device_->Commit(), "Commit");
 }
 
 void WindowsInkSurface::update(const WindowsInkUpdate& update, bool admitted, const AnnotationInkSettings& settings) {

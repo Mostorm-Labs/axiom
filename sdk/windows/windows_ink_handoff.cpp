@@ -98,6 +98,8 @@ nlohmann::json WindowsInkHandoff::previewCommand(runtime::RuntimeComposition& ow
             }
             options_ = *next;
         }
+        // Allow a deliberate re-enable after automatic attempts ran out.
+        if (!presenter && options_.enabled && request.at("settings").contains("enabled")) resetRetry();
     } else if (*action != "read" || request.size() != 2) {
         return invalid();
     }

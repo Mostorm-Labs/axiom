@@ -110,6 +110,12 @@ void tipPrediction() {
 }
 
 void visibility() {
+    WindowsInkRetry retry;
+    check(!retry.due(1) && !retry.due(100) && retry.due(251), "defer the first retry");
+    check(!retry.due(252) && retry.due(1251) && retry.due(4251) && !retry.due(50000),
+          "bound retry cost while Ink is unavailable");
+    retry.reset();
+    check(!retry.due(50001) && retry.due(50251), "a later outage has its own retry budget");
     WindowsInkClock timer;
     check(timer.relativeDueTime100ns(100, 132) == -320000,
           "a stationary predicted tip expires without another input event");

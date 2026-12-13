@@ -131,9 +131,12 @@ The owner thread uses `axiom_call` or `axiom_native_call` with
 `{"command":"windowsInkPreview","action":"configure","settings":{...}}`.
 `version.features.windowsInkPreview = 1` advertises the command.
 Success returns `{ok:true,value:{settings,status}}`. Status is `ready` for an
-initialized presenter, `disabled` when switched off, or `unavailable` for a
-failed initialization with regular input. Availability and brush eligibility
-are independent. Both requests use the existing UTF-8 JSON buffer ownership
+initialized presenter, `disabled` when switched off, or `unavailable` while
+ordinary input handles a missing or failed presenter. Enabled hosts retry on
+idle frames with bounded backoff, preserving the document, viewport and
+settings. An explicit `enabled: true` can request another retry cycle. A
+fallback contact keeps its input path through release or cancellation.
+Availability and brush eligibility are independent. Both requests use the existing UTF-8 JSON buffer ownership
 and thread rules and accept no binary payload.
 
 | Field | Accepted value and effect |

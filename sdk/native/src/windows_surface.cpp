@@ -155,10 +155,16 @@ public:
     std::size_t activeContacts() const noexcept override { return presenter_ ? presenter_->outstanding() : 0; }
 
     Json frame(bool force) override {
+        // pausePlatformInput holds paused_ through the entire fallback contact.
+        // Keep the existing source, session, surfaces and view generation.
+        if (!presenter_ && !paused_ && sourceRegistered_ && window_ && handoff_.retryDue()) {
+            handoff_.clear();
+            startInk();
+        }
         const bool hadContacts = handoff_.liveContacts() != 0;
         collectInk();
         // A completed pinch may have changed the brush's physical width.
-        if (hadContacts && !handoff_.liveContacts() && !paused_ && presenter_ &&
+        if (presenter_ && (hadContacts || presenter_->surfaceFailed()) && !handoff_.liveContacts() && !paused_ &&
             !presenter_->outstanding() && !presenter_->configure(settings())) stopInk();
         auto result = renderer_->frame(force || handoff_.needsHandoffFrame());
         if (presenter_ && !handoff_.retirePresented(*owner_, *presenter_)) inkFault_ = true;
@@ -228,6 +234,7 @@ private:
             subclassInstalled_ = SetWindowSubclass(window_, windowProc, reinterpret_cast<UINT_PTR>(this),
                                                    reinterpret_cast<DWORD_PTR>(this)) != FALSE;
             if (!subclassInstalled_) presenter_.reset();
+            else handoff_.resetRetry();
         } catch (...) {
             stopInk();
         }

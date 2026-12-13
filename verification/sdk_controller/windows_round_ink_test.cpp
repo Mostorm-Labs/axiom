@@ -2,6 +2,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include <dwmapi.h>
+#include <dcomp.h>
+#include <wrl/client.h>
 #include <windowsx.h>
 
 #include <axiom/native.h>
@@ -403,6 +405,55 @@ void checkConfiguredPreview(const Fixture& host, const Pen& pen, int x, int y) {
 }
 }  // namespace
 
+static void checkInkRecovery(const Fixture& host, const axiom_native_view& view) {
+    // The normal Skia target remains usable if another visual temporarily
+    // owns the topmost slot on this child HWND.
+    Microsoft::WRL::ComPtr<IDCompositionDesktopDevice> blocker;
+    Microsoft::WRL::ComPtr<IDCompositionTarget> topmost;
+    require(SUCCEEDED(DCompositionCreateDevice3(nullptr, IID_PPV_ARGS(&blocker))) &&
+            SUCCEEDED(blocker->CreateTargetForHwnd(host.canvas, TRUE, &topmost)), "reserve the Ink target");
+    std::uint64_t generation{};
+    require(axiom_native_attach(host.token, &view, &generation) == AXIOM_NATIVE_OK,
+            "the board attaches even if Ink is unavailable");
+    const auto preview = [&] {
+        return host.request({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
+    };
+    require(preview().at("status") == "unavailable", "target conflict uses fallback");
+    host.request({{"command", "control"}, {"kind", "zoom"}, {"x", 100}, {"y", 100}, {"scale", 0.3297}});
+    const auto camera = host.state().at("camera");
+    const auto count = host.state().at("objects");
+    const auto configuration = host.request({{"command", "windowsInkPreview"}, {"action", "configure"},
+        {"settings", {{"color", "#0866ff"}, {"opacity", 0.48}}}}).at("value").at("settings");
+    const auto frame = [&] {
+        require(axiom_native_frame(host.token, generation) == AXIOM_NATIVE_OK, "existing attachment stays valid");
+    };
+    frame();
+    topmost.Reset();
+    blocker.Reset();
+    const auto contact = [&](std::uint32_t phase) {
+        axiom_native_sample event{2, 42, GetTickCount64() * 1000000, 50.f, 80.f, .5F, 0, 0,
+                                  phase, 2, 1, 0};
+        require(axiom_native_input(host.token, generation, &event, 1) == AXIOM_NATIVE_OK,
+                "the fallback contact keeps ownership");
+    };
+    contact(0);
+    Sleep(300);
+    frame();
+    require(preview().at("status") == "unavailable", "recovery waits for a fallback stroke to end");
+    contact(3);
+    const auto deadline = GetTickCount64() + 1800;
+    do {
+        frame();
+        if (preview().at("status") == "ready") break;
+        Sleep(16);
+    } while (GetTickCount64() < deadline);
+    require(preview().at("status") == "ready" && preview().at("settings") == configuration,
+            "the same board regains Ink and its overrides without resizing");
+    require(host.state().at("camera") == camera && host.state().at("objects") == count,
+            "recovery preserves camera and content");
+    require(axiom_native_detach(host.token, generation) == AXIOM_NATIVE_OK, "detach recovered board");
+}
+
 int main(int argc, char** argv) {
     try {
         require(argc == 2, "pass the installed native SDK assets directory");
@@ -458,8 +509,12 @@ int main(int argc, char** argv) {
 
         const auto oldGeneration = host.generation;
         require(axiom_native_detach(host.token, oldGeneration) == AXIOM_NATIVE_OK, "detach the ink presenter and canvas");
+        host.generation = 0;
+        checkInkRecovery(host, view);
         require(axiom_native_attach(host.token, &view, &host.generation) == AXIOM_NATIVE_OK &&
                 host.generation != oldGeneration, "reattach on the same native session");
+        configureIdleInk(host, {{"color", "brush"}, {"opacity", "brush"}});
+        host.request({{"command", "control"}, {"kind", "zoom"}, {"x", 100}, {"y", 100}, {"scale", 1}});
         require(axiom_native_frame(host.token, oldGeneration) == AXIOM_NATIVE_REJECTED, "reject the stale attachment");
         host.request({{"command", "control"}, {"kind", "preset"}, {"profileId", "round-handdrawn"}, {"revision", 6}});
         host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}});

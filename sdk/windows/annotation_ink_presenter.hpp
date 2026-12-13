@@ -67,6 +67,7 @@ public:
     ~AnnotationInkPresenter();
 
     bool enabled() const noexcept;
+    bool surfaceFailed() const noexcept;
     bool pauseIfIdle(bool requireDry = false) noexcept;
     bool configure(const AnnotationInkSettings&) noexcept;
     std::size_t outstanding() const noexcept;

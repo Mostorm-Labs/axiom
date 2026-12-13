@@ -7,6 +7,24 @@
 
 namespace canvas::sdk {
 
+// Polled by the HWND owner only while the presenter is missing and input
+// is idle. A permanently unsupported device pays for three attempts at most.
+class WindowsInkRetry {
+  public:
+    bool due(std::uint64_t now) noexcept {
+        if (attempts_ == 3) return false;
+        if (!next_) next_ = now + 250;
+        if (now < *next_) return false;
+        next_ = now + (++attempts_ == 1 ? 1000 : 3000);
+        return true;
+    }
+    void reset() noexcept { next_.reset(); attempts_ = 0; }
+
+  private:
+    std::optional<std::uint64_t> next_;
+    unsigned attempts_ = 0;
+};
+
 // The Ink thread owns this clock. The HWND thread can be busy rendering or
 // committing a stroke when a display or lift deadline expires.
 class WindowsInkClock {

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -406,7 +407,9 @@ public:
             if (!work || FAILED(host->QueueWorkItem(work.Get()))) return false;
             if (!wait) return true;
             waitForSignal(work->done);
-            return SUCCEEDED(work->result.load());
+            const auto hr = work->result.load();
+            if (FAILED(hr)) std::fprintf(stderr, "[axiom-ink] Ink thread operation failed hr=0x%08lx\n", static_cast<unsigned long>(hr));
+            return SUCCEEDED(hr);
         } catch (...) {
             return false;
         }
@@ -683,6 +686,7 @@ std::unique_ptr<AnnotationInkPresenter> AnnotationInkPresenter::create(
 }
 
 bool AnnotationInkPresenter::enabled() const noexcept { return impl_->settings.enabled; }
+bool AnnotationInkPresenter::surfaceFailed() const noexcept { return impl_->surface->failed(); }
 
 bool AnnotationInkPresenter::pauseIfIdle(bool requireDry) noexcept {
     if (!enabled() && !requireDry) return true;
@@ -702,10 +706,11 @@ bool AnnotationInkPresenter::pauseIfIdle(bool requireDry) noexcept {
 }
 
 bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) noexcept {
-    if (impl_->surface->failed()) return false;
+    if (surfaceFailed()) return false;
     if (settings == impl_->settings) return true;
     if (!impl_->run([state = impl_.get(), settings] {
-        if (settings.width && settings.height)
+        if (settings.width && settings.height &&
+            (settings.width != state->inkSettings.width || settings.height != state->inkSettings.height))
             winrt::check_hresult(state->desktop->SetSize(static_cast<float>(settings.width),
                                                          static_cast<float>(settings.height)));
         // Rotation and flat marker tips stay with the system presenter.
@@ -717,13 +722,17 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
         }
         if (independent && settings.enabled) state->surface->resize(settings);
         if (settings.enabled) {
-            auto style = state->ink.CopyDefaultDrawingAttributes();
-            style.Color(winrt::Windows::UI::Color{255, settings.r, settings.g, settings.b});
             state->visible = !settings.showDelayMs;
             winrt::check_hresult(state->opacityVisual->SetOpacity(state->visible ? settings.opacity : kWaitingForInkOpacity));
+        }
+        // The independent round renderer consumes inkSettings directly. Only
+        // system-rendered markers need WinRT tip attributes when zoom changes.
+        if (settings.enabled && !independent) {
+            auto style = state->ink.CopyDefaultDrawingAttributes();
+            style.Color(winrt::Windows::UI::Color{255, settings.r, settings.g, settings.b});
             style.DrawAsHighlighter(false);
             style.Size({settings.tipWidth, settings.tipHeight});
-            style.PenTip(settings.rectangularTip ? Ink::PenTipShape::Rectangle : Ink::PenTipShape::Circle);
+            style.PenTip(Ink::PenTipShape::Rectangle);
             const auto cos = std::cos(settings.angle), sin = std::sin(settings.angle);
             style.PenTipTransform({cos, sin, -sin, cos, 0, 0});
             style.IgnorePressure(!settings.pressure);
@@ -731,7 +740,8 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
             state->ink.UpdateDefaultDrawingAttributes(style);
         }
         state->inkSettings = settings;
-        state->ink.IsInputEnabled(settings.enabled);
+        if (state->ink.IsInputEnabled() != settings.enabled)
+            state->ink.IsInputEnabled(settings.enabled);
         winrt::check_hresult(state->composition->Commit());
     })) return false;
     impl_->settings = settings;

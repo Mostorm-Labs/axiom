@@ -70,10 +70,21 @@ void cancelBoardInk(State& s) {
     s.inkHandoff.cancelLive(owner);
 }
 
-void refreshBoardInk(State& s) {
-    if (!boardInk(s) || !s.inkPresenter || s.inkChanging || s.inCallback ||
-        s.inkHandoff.liveContacts() || s.inkPresenter->outstanding()) return;
-    if (!s.inkPresenter->configure(inkSettings(s))) s.inkPresenter.reset();
+void refreshWindowsInk(State& s) {
+    if (s.inkChanging || s.inCallback || s.mouseKey || !s.nativeContacts.empty() ||
+        s.inkHandoff.liveContacts() || !s.window) return;
+    if (!s.inkPresenter) {
+        if (!s.inkHandoff.retryDue()) return;
+        s.inkHandoff.clear();
+        s.inkPresenter = AnnotationInkPresenter::create(s.window, inkSettings(s), s.inkPreview);
+        if (s.inkPresenter) s.inkHandoff.resetRetry();
+        return;
+    }
+    if ((!boardInk(s) && !s.inkPresenter->surfaceFailed()) || s.inkPresenter->outstanding()) return;
+    if (!s.inkPresenter->configure(inkSettings(s))) {
+        s.inkHandoff.clear();
+        s.inkPresenter.reset();
+    }
 }
 
 bool presenterOwnsPointer(const State& s, UINT32 id) {
@@ -125,7 +136,7 @@ void service(State& s) {
         return;
     collectWindowsInk(s);
     pumpWindowsText(s);
-    refreshBoardInk(s);
+    refreshWindowsInk(s);
     if (s.platformAdapter && s.platformAdapter->prepareFrame(s.inkHandoff.needsHandoffFrame()))
         (void)s.platformAdapter->present();
     retirePresentedInk(s);
@@ -186,7 +197,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                     cancelBoardInk(*s);
                     (void)s->platformAdapter->resize(
                         LOWORD(b), HIWORD(b), static_cast<float>(GetDpiForWindow(w)) / 96.0F);
-                    refreshBoardInk(*s);
+                    refreshWindowsInk(*s);
                 }
             }
             return 0;
@@ -453,8 +464,9 @@ class Platform final : public NativePlatform {
             return {{"ok", false}, {"code", "SURFACE_FAILED"}};
         if (annotationInkPresenter_ || boardInk(state_)) {
             const auto source = state_.nextSource++;
-            state_.inkHandoff = WindowsInkHandoff(source, preview);
-            if (state_.host->registerSource(source)) {
+            const bool registered = state_.host->registerSource(source);
+            state_.inkHandoff = WindowsInkHandoff(registered ? source : 0, preview);
+            if (registered) {
                 state_.inkPresenter = AnnotationInkPresenter::create(w, inkSettings(state_), state_.inkPreview);
             }
         }
@@ -485,7 +497,7 @@ class Platform final : public NativePlatform {
             return {{"ok", false}, {"code", "SURFACE_REJECTED"}};
         collectWindowsInk(state_);
         pumpWindowsText(state_);
-        refreshBoardInk(state_);
+        refreshWindowsInk(state_);
         bool ok = state_.platformAdapter->prepareFrame(force || state_.inkHandoff.needsHandoffFrame());
         const auto status = state_.platformAdapter->frameStatus();
         if (ok)
