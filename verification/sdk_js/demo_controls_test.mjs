@@ -147,7 +147,7 @@ test('touch Demo packs whole pens with reachable eraser, color and side rails', 
   const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
   const {demoLandscapeFooter} = await import('../../sdk/api/demo-controls.mjs');
   for (const [width, height, pens, stacked] of [
-    [1180, 820, 5, false], [736, 924, 3, false], [390, 844, 6, true], [280, 720, 3, true],
+    [1280, 680, 5, false], [1180, 820, 5, false], [736, 924, 3, false], [390, 844, 6, true], [280, 720, 3, true],
   ]) {
     const {chrome, brushWidth, brushScrollable, bottomStacked, gutter, navigationWidth, pageWidth} =
       layoutDemoChrome(width, height, 8, 8, {touchFooter:demoLandscapeFooter(width, true), headerWidth:174});
@@ -163,6 +163,24 @@ test('touch Demo packs whole pens with reachable eraser, color and side rails', 
   assert.equal(brushWidth, 327);
   assert.deepEqual(overflow, ['fit', 'zoom']);
   assert.equal(layoutDemoChrome(1180, 820, 8, 8).chrome.cell, 40);
+});
+
+test('tablet selection menu clears the object and the right panel on a short landscape canvas', async () => {
+  const {tabletMenuFallback} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  // S65: 3840 x 2040 physical canvas pixels at density 3. The first palette would show one row.
+  const layout = {left:488, width:234, menuWidth:242, menuLeft:440,
+    rightEdge:1272, roomAbove:64, roomBelow:402, above:true};
+  const left = tabletMenuFallback([416,220,794,469], layout);
+  assert.ok(left.left >= 8 && left.left + layout.menuWidth < 416);
+  assert.equal(left.above,false);
+  const right = tabletMenuFallback([80,220,415,469], {...layout,left:131,menuLeft:165,rightEdge:900});
+  assert.ok(right.left > 415 && right.left + layout.menuWidth <= 900);
+  const narrow = tabletMenuFallback([80,220,850,469], {...layout,rightEdge:900});
+  assert.deepEqual(narrow,{left:440,above:false});
+  const lower = tabletMenuFallback([80,220,850,469],
+    {...layout,rightEdge:900,above:false,roomBelow:64,roomAbove:402});
+  assert.deepEqual(lower,{left:440,above:true});
+  assert.equal(tabletMenuFallback([416,310,794,469], {...layout,roomAbove:300}),undefined);
 });
 
 test('shared demo control model exposes Pen, Marker, Fountain Pen, Pencil and the remaining brush choices', () => {

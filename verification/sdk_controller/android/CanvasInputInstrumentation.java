@@ -77,20 +77,32 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     JSONObject value = reply.getJSONObject("value");
     JSONObject settings = value.getJSONObject("settings");
     if (!"unsupported".equals(value.getString("status")) || !settings.getBoolean("enabled")
+        || !"surface".equals(settings.getString("refreshStrategy"))
         || !"allInk".equals(settings.getString("brushMode")) || !"#123456".equals(settings.getString("color"))
         || settings.getDouble("opacity") != 0.48 || settings.getInt("showDelayMs") != 32
         || settings.getInt("hideDelayMs") != 80 || !"presented".equals(settings.getString("hideAfter"))) {
       throw new AssertionError("Ordinary Android must accept preview settings and keep EGL: " + reply);
     }
+    JSONObject region = previewRequest("configure", "{\"refreshStrategy\":\"region\"}").getJSONObject("value");
+    if (!"unsupported".equals(region.getString("status"))
+        || !"region".equals(region.getJSONObject("settings").getString("refreshStrategy"))
+        || !region.getJSONObject("settings").getBoolean("enabled")) {
+      throw new AssertionError("Ordinary Android must keep EGL when region refresh is selected");
+    }
+    JSONObject invalidStrategy = previewRequest("configure", "{\"enabled\":false,\"refreshStrategy\":\"auto\"}");
+    if (!"INVALID_ARGUMENT".equals(invalidStrategy.optString("code"))
+        || !"region".equals(previewRequest("read", "null").getJSONObject("value").getJSONObject("settings")
+            .getString("refreshStrategy"))) throw new AssertionError("Invalid strategy was accepted");
     JSONObject rejected = previewRequest("configure", "{\"enabled\":false,\"hideDelayMs\":251}");
     if (!"INVALID_ARGUMENT".equals(rejected.getString("code"))
         || !previewRequest("read", "null").getJSONObject("value").getJSONObject("settings").getBoolean("enabled")
         || !before.getString("generation").equals(state().getString("generation"))) {
       throw new AssertionError("Invalid preview settings must leave the session and document intact");
     }
-    JSONObject round = previewRequest("configure", "{\"brushMode\":\"round\"}")
+    JSONObject round = previewRequest("configure", "{\"brushMode\":\"round\",\"refreshStrategy\":\"surface\"}")
         .getJSONObject("value").getJSONObject("settings");
     if (!"round".equals(round.getString("brushMode")) || !round.getBoolean("enabled")
+        || !"surface".equals(round.getString("refreshStrategy")) || round.getInt("hideDelayMs") != 80
         || !"#123456".equals(round.getString("color")) || round.getDouble("opacity") != 0.48) {
       throw new AssertionError("Switching brush modes must preserve the other settings");
     }

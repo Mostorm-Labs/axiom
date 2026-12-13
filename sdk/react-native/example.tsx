@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 import {
   type NativeInkPreview,
-  type NativeInkPreviewSettings,
+  type AndroidInkPreviewSettings,
   type NativeInkPreviewState,
   type AppearancePatch,
   type AppearanceSnapshot,
@@ -42,7 +42,9 @@ import {
   type TextSnapshot,
 } from '@mostorm/axiom-react-native';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
-import {landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome} from './src/demo-windows-layout.mjs';
+import {
+  landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
+} from './src/demo-windows-layout.mjs';
 import {focusSelectionTrigger, SelectionPopup, type SelectionPopupHandle} from './src/selection-popup';
 import {
   createDemoCreationAppearance,
@@ -147,6 +149,7 @@ import {
 export type {DemoFileHost} from './src/demo-file-host';
 
 const isIOS = Platform.OS === 'ios';
+const isAndroid = Platform.OS === 'android';
 const isWindows = Platform.OS === 'windows';
 const isIPad = Platform.OS === 'ios' && Platform.isPad;
 const glassPreferenceKey = 'axiom.demo.liquidGlass';
@@ -1038,7 +1041,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const left = position ? Math.min(position.x, rightEdge - (size?.[0] ?? 0)) : 0;
   const roomAbove = position ? position.y - topInset - 6 : 0;
   const roomBelow = position && size ? height - bottomInset - position.y - size[1] - 6 : 0;
-  const above = landscape ? position?.placement === 'above' : roomAbove > roomBelow;
+  const preferAbove = landscape ? position?.placement === 'above' : roomAbove > roomBelow;
   const sidebarOverlap = !compact && rightInset > 0 && rightEdge > leftOfSidebar;
   const showsPosition = kind === 'ink' && selection?.actions[selectionAction.transform]?.available;
   const values = appearance?.values;
@@ -1107,7 +1110,13 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
     </>
   );
   const menuLeft = chrome && activeMenu ? left + (triggers[activeMenu] ?? 0) + (chrome.cell - menuWidth) / 2 : left;
-  const clampedMenuLeft = Math.max(8, Math.min(menuLeft, rightEdge - menuWidth));
+  const anchorLeft = Math.max(8, Math.min(menuLeft, rightEdge - menuWidth));
+  const fallback = isAndroid && landscape && position && size && activeMenu
+    ? tabletMenuFallback(position.selection, {
+      left, width:size[0], menuWidth, menuLeft:anchorLeft, rightEdge, roomAbove, roomBelow, above:preferAbove,
+    }) : undefined;
+  const clampedMenuLeft = fallback?.left ?? anchorLeft;
+  const above = fallback?.above ?? preferAbove;
   const roomForMenu = Math.max(0, above ? roomAbove : roomBelow);
   const measureToolbar = (width: number, height: number) => {
     if (width > 0 && height > 0)
@@ -1500,7 +1509,7 @@ export default function App({files}: {files?: DemoFileHost} = {}) {
   const chromeTheme = useDemoTheme();
   const styles = demoStyles[chromeTheme.mode];
   const Root = isIOS && !isIPad ? SafeAreaView : View;
-  const extendsBehindStatusBar = Platform.OS === 'android' && Number(Platform.Version) >= 35;
+  const extendsBehindStatusBar = isAndroid && Number(Platform.Version) >= 35;
   return <Root style={[styles.root, extendsBehindStatusBar && {paddingTop: StatusBar.currentHeight ?? 0}]}>
     <DemoTheme.Provider value={chromeTheme}>
       <StatusBar barStyle={chromeTheme.mode === 'dark' ? 'light-content' : 'dark-content'} />
@@ -1586,6 +1595,8 @@ function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; 
   const status = isWindows ? windowsInkStatus : androidInkStatus;
   const title = isWindows ? 'Windows Ink 加速' : '朗国笔迹加速';
   const styles = useDemoStyles();
+  const colors = useDemoColors();
+  const tablet = React.useContext(LandscapeChrome) !== null && isAndroid;
   const [current, setCurrent] = useState<NativeInkPreviewState>();
   const [readError, setReadError] = useState('');
   const [error, setError] = useState('');
@@ -1617,7 +1628,7 @@ function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; 
     return () => { active = false; clearTimeout(timer); };
   }, [preview, status]);
 
-  const apply = async (patch: Partial<NativeInkPreviewSettings>) => {
+  const apply = async (patch: Partial<AndroidInkPreviewSettings>) => {
     if (applying.current) return;
     applying.current = true;
     setBusy(true);
@@ -1631,42 +1642,57 @@ function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; 
       setBusy(false);
     }
   };
-  const settings = current?.settings;
+  const settings: AndroidInkPreviewSettings | undefined = current?.settings;
   const adjustable = !readError && current && current.status !== 'unsupported' && settings;
-  return <>
-    <Text style={styles.hint} accessibilityLiveRegion="polite">
-      {readError || (current ? status[current.status] : '正在读取加速层状态…')}
-    </Text>
-    {adjustable && <>
-      <Field label={title}>
-        <Switch accessibilityLabel={title} value={settings.enabled} disabled={busy}
-          onValueChange={enabled => void apply({enabled})} />
-      </Field>
+  const message = <Text style={styles.hint} accessibilityLiveRegion="polite">
+    {readError || (current ? status[current.status] : '正在读取加速层状态…')}
+  </Text>;
+  if (!adjustable) return message;
+  const strategy = isAndroid ? settings.refreshStrategy : undefined;
+  const region = strategy === 'region';
+  const toggle = <Switch accessibilityLabel={title} value={settings.enabled} disabled={busy}
+    trackColor={tablet ? {false:colors.edge, true:colors.selection} : undefined}
+    thumbColor={tablet ? colors.surface : undefined} onValueChange={enabled => void apply({enabled})} />;
+  return <ParameterForm.Provider value={tablet}>
+    {tablet ? <View style={[styles.parameterRow, styles.parameterSection]}>
+      <View style={styles.parameterTitle}>
+        <Text style={styles.parameterHeading}>{title}</Text>
+        {message}
+      </View>
+      {toggle}
+    </View> : <>{message}<Field label={title}>{toggle}</Field></>}
+    <View style={tablet ? styles.parameterSection : styles.inkPreviewFields}>
+      {strategy && <Field label="刷新策略" description={region
+        ? '实验模式会在书写时暂时接管整屏，抬笔立即释放。' : undefined}>
+        <DemoButton label="画板内刷新" active={strategy === 'surface'} disabled={busy}
+          onPress={() => void apply({refreshStrategy:'surface'})} />
+        <DemoButton label="局部直刷" active={region} disabled={busy}
+          description="实验模式，书写期间暂时接管整屏" onPress={() => void apply({refreshStrategy:'region'})} />
+      </Field>}
       <Field label="适用笔型" description="从下一笔生效。加速层用简化线条预览，激光笔除外。">
         <DemoButton label="仅圆头笔" active={settings.brushMode === 'round'} disabled={busy}
           onPress={() => void apply({brushMode:'round'})} />
         <DemoButton label="全部书写笔刷（实验）" active={settings.brushMode === 'allInk'} disabled={busy}
           onPress={() => void apply({brushMode:'allInk'})} />
       </Field>
-      {isWindows && <Field label="预览笔宽" description="在画笔参数中调整基础笔宽。手绘笔迹的粗细还会随速度或压力变化。">
+      {tablet && <Text style={styles.parameterHeading}>预览外观</Text>}
+      <Field label="预览笔宽" description="在画笔参数中调整基础笔宽。手绘笔迹的粗细还会随速度或压力变化。">
         <Text style={styles.text}>跟随正式画笔{brush ? ` · ${Number(brush.size.toFixed(2))}` : ''}</Text>
-      </Field>}
-      <Field label="预览颜色" description={settings.color === 'brush' ? undefined : '请输入 #RRGGBB'}>
+      </Field>
+      <Field label="预览颜色" description={tablet || settings.color === 'brush' ? undefined : '请输入 #RRGGBB'}>
         <DemoButton label="跟随笔刷" active={settings.color === 'brush'} disabled={busy}
           onPress={() => void apply({color:'brush'})} />
         <DemoButton label="自定义" active={settings.color !== 'brush'} disabled={busy}
           onPress={() => void apply({color:'#0866ff'})} />
         {settings.color !== 'brush' && <>
           <View style={[styles.swatch, {backgroundColor: settings.color}]} />
-          <ValueInput label="预览颜色" value={settings.color} color disabled={busy}
+          <ValueInput label="预览颜色" description="请输入 #RRGGBB" value={settings.color} color disabled={busy}
             onCommit={color => void apply({color:color as `#${string}`})} />
         </>}
       </Field>
-      <Field label="预览不透明度" description={isWindows
-        ? settings.opacity === 'brush'
-          ? '跟随正式画笔的颜色 Alpha 和整笔不透明度。'
-          : '当前为固定值。选择“跟随笔刷”即可随正式画笔调整。'
-        : undefined}>
+      <Field label="预览不透明度" description={settings.opacity === 'brush'
+        ? '跟随正式画笔的颜色 Alpha 和整笔不透明度。'
+        : '当前为固定值。选择“跟随笔刷”即可随正式画笔调整。'}>
         <DemoButton label="跟随笔刷" active={settings.opacity === 'brush'} disabled={busy}
           onPress={() => void apply({opacity:'brush'})} />
         <DemoButton label="自定义" active={settings.opacity !== 'brush'} disabled={busy}
@@ -1674,23 +1700,28 @@ function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; 
         {settings.opacity !== 'brush' && <ValueInput label="预览不透明度（0–1）" numeric value={String(settings.opacity)} disabled={busy}
           onCommit={opacity => void apply({opacity:opacity ? Number(opacity) : NaN})} />}
       </Field>
-      <Field label="落笔后显示延时（毫秒）" description="0–250，0 表示立即显示">
+    </View>
+    <View style={styles.inkPreviewFields}>
+      {tablet && <Text style={styles.parameterHeading}>显示与隐藏</Text>}
+      <Field label="落笔后显示延时（毫秒）" description={tablet ? undefined : '0–250，0 表示立即显示'}>
         <ValueInput label="落笔后显示延时" numeric value={String(settings.showDelayMs)} disabled={busy}
           onCommit={value => void apply({showDelayMs:value ? Number(value) : NaN})} />
       </Field>
+      {region ? <Text style={styles.hint}>显示延时可设为 0–250 毫秒。切回画板内刷新后恢复隐藏设置。</Text> : <>
       <Field label="抬笔后隐藏时机">
         <DemoButton label="正式画面接手后" active={settings.hideAfter === 'presented'} disabled={busy}
           onPress={() => void apply({hideAfter:'presented'})} />
         <DemoButton label="抬笔后" active={settings.hideAfter === 'lift'} disabled={busy}
           onPress={() => void apply({hideAfter:'lift'})} />
       </Field>
-      <Field label="隐藏前停留（毫秒）" description="0–250，从选定的隐藏时机开始计时">
+      <Field label="隐藏前停留（毫秒）" description={tablet ? '延时与停留均可设为 0–250 毫秒。' : '0–250，从选定的隐藏时机开始计时'}>
         <ValueInput label="隐藏前停留" numeric value={String(settings.hideDelayMs)} disabled={busy}
           onCommit={value => void apply({hideDelayMs:value ? Number(value) : NaN})} />
       </Field>
-    </>}
+      </>}
+    </View>
     {error && <Text style={styles.errorText} accessibilityLiveRegion="polite">{error}</Text>}
-  </>;
+  </ParameterForm.Provider>;
 }
 
 const canvasResolutionPresets = [720, 900, 1080, 1440, 2160, 0];
@@ -1779,17 +1810,18 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [windowHeight, setWindowHeight] = useState(0);
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
   const [rightChromeWidth, setRightChromeWidth] = useState(ui(156));
-  const tabletLandscape = isIPad && viewport.width > viewport.height && viewport.width >= 820;
+  const touch = useDemoTouchControls();
+  // Measure the app viewport in layout points, including on high-density Android displays.
+  const tabletLandscape = !isWebDemo && touch && viewport.width > viewport.height && viewport.width >= 820;
   // The browser keeps the current toolbars in both orientations and reflows them by width.
   const landscape = isWindows || isWebDemo || tabletLandscape;
-  const touch = useDemoTouchControls();
   const responsiveLayout = React.useMemo(() => landscape
     ? layoutDemoChrome(viewport.width, viewport.height, DEMO_LANDSCAPE_TOOLS.length, brushes.length, {
       headerWidth:isWindows ? undefined : rightChromeWidth,
       touchFooter:touch ? demoLandscapeFooter(viewport.width, true) : undefined,
     }) : undefined, [landscape, viewport.width, viewport.height, brushes.length, rightChromeWidth, touch]);
   const chromeMetrics = responsiveLayout?.chrome ?? tabletChrome;
-  const glassChrome = tabletLandscape && surfaceEnabled && chromeTheme.glassEnabled;
+  const glassChrome = isIPad && tabletLandscape && surfaceEnabled && chromeTheme.glassEnabled;
   const nextThemeIcon = chromeTheme.mode === 'dark' ? 'sun' : 'moon';
   const styles = (landscape ? landscapeStyles.get(chromeMetrics.cell) ?? demoStyles : demoStyles)[chromeTheme.mode];
   const chromeColors = (landscape ? DEMO_LANDSCAPE_THEME : DEMO_CHROME_THEME)[chromeTheme.mode];
@@ -2838,7 +2870,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   // The measured iPad viewport is inside the safe area. Count the bottom inset toward the margin.
   const safeBottom = Math.max(0, windowHeight - (viewport.y + viewport.height));
   const dockGutter = responsiveLayout?.gutter ?? 8;
-  const dockBottom = tabletLandscape ? Math.max(0, dockGutter - safeBottom) : landscape ? dockGutter : dockTop;
+  const dockBottom = isIPad && tabletLandscape ? Math.max(0, dockGutter - safeBottom) : landscape ? dockGutter : dockTop;
   const brushTrayWidth = responsiveLayout?.brushWidth;
   const brushTrayFits = responsiveLayout && !responsiveLayout.brushScrollable;
   const showPageArrows = responsiveLayout?.pageArrowsFit ?? true;
@@ -2863,7 +2895,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const showParameters = ready && parametersOpen && !crop;
   const activeDebugTab = landscape || debugTab === 'inkPreview' ? debugTab : 'parameters';
-  const parameterWidth = Math.max(1, Math.min(ui(landscape ? 304 : 324),
+  // Android's extra pen acceleration tab and inline paint controls need a little more room.
+  const panelWidth = isAndroid && tabletLandscape ? 344 : landscape ? 304 : 324;
+  const parameterWidth = Math.max(1, Math.min(ui(panelWidth),
     isWindows ? viewport.width * .46 : viewport.width - 48));
   const showDockPanel = Boolean(dockMenu && (!isWindows || !textSession));
   const boardMenu = showDockPanel && dockMenu === 'board';
@@ -3508,6 +3542,7 @@ function createDemoStyles(colors: DemoChromeColors, chrome?: ReturnType<typeof l
       borderBottomWidth:1, borderBottomColor:colors.edge, padding:ui(12)},
     parameterTitle: {flexShrink:1, gap:2},
     parameterContent: {paddingHorizontal:ui(12), paddingBottom:ui(12), gap:ui(8)},
+    inkPreviewFields: {gap:ui(8)},
     parameterSection: {gap:ui(6), paddingVertical:ui(9), borderBottomWidth:1, borderBottomColor:colors.rule},
     parameterHeading: {fontSize:ui(13), color:colors.ink, fontWeight:'600'},
     parameterRow: {minHeight:ui(32), flexDirection:'row', justifyContent:'space-between', flexWrap:'wrap', alignItems:'center', gap:ui(5)},

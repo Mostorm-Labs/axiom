@@ -1,6 +1,18 @@
 export const landscapeChromeCells = Object.freeze([32, 36, 40, 44]);
 export const landscapeChromeGap = 8;
 
+// When an outward-opening palette would be cramped, keep its trigger fixed and
+// use the taller side of the toolbar. Prefer the nearest clear side of the shape.
+export function tabletMenuFallback(selection, {left, width, menuWidth, menuLeft, rightEdge, roomAbove, roomBelow, above}) {
+  const outward = above ? roomAbove : roomBelow;
+  if (outward >= menuWidth || outward >= Math.max(roomAbove, roomBelow)) return;
+  const before = Math.min(left, selection[0]) - landscapeChromeGap - menuWidth;
+  const after = Math.max(left + width, selection[2]) + landscapeChromeGap;
+  const candidates = [before, after].filter(x => x >= landscapeChromeGap && x + menuWidth <= rightEdge);
+  candidates.sort((a, b) => Math.abs(a - menuLeft) - Math.abs(b - menuLeft));
+  return {left: candidates[0] ?? menuLeft, above: !above};
+}
+
 export function landscapeChromeMetrics(cell) {
   return {
     cell, railHeight: cell + 2, railShellHeight: cell - 6, highlightHeight: cell - 12,
