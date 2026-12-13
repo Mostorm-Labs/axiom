@@ -15,6 +15,12 @@ test("Android instrumentation build declares ELF and APK 16 KB gates", async () 
     resolve(repositoryRoot, "sdk/native/CMakeLists.txt"),
     "utf8",
   );
+  const androidHost = await readFile(
+    resolve(repositoryRoot, "sdk/android/CMakeLists.txt"), "utf8",
+  );
+  const rnAdapter = await readFile(
+    resolve(repositoryRoot, "sdk/react-native/android/build.gradle"), "utf8",
+  );
   const gradle = await readFile(
     resolve(
       repositoryRoot,
@@ -31,6 +37,11 @@ test("Android instrumentation build declares ELF and APK 16 KB gates", async () 
   assert.match(cmake, /-z,common-page-size=16384/);
   assert.match(nativeRuntimeCmake, /if\(ANDROID\)[\s\S]*target_link_options\(axiom_native[\s\S]*-z,max-page-size=16384/);
   assert.match(nativeRuntimeCmake, /if\(ANDROID\)[\s\S]*target_link_options\(axiom_native[\s\S]*-z,common-page-size=16384/);
+  // The JNI library is linked independently of the runtime and installed in both hosts.
+  const jniOptions = androidHost.match(/target_link_options\(axiom_android_jni\b[^)]*\)/)?.[0] ?? "";
+  assert.match(jniOptions, /-z,max-page-size=16384/);
+  assert.match(jniOptions, /-z,common-page-size=16384/);
+  assert.match(rnAdapter, /apply from: new File\(axiomHostDir, 'host.gradle'\)/);
   assert.match(gradle, /useLegacyPackaging\s*=\s*false/);
   assert.match(workflow, /"\$ZIPALIGN"\s+-c\s+-P\s+16\s+-v\s+4/);
   assert.match(workflow, /app-debug\.apk/);

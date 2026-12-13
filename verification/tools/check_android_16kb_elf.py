@@ -9,6 +9,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
+import zipfile
 
 
 def find_readelf(explicit: str | None) -> str:
@@ -37,25 +39,45 @@ def load_alignments(readelf: str, elf: Path) -> list[int]:
     return alignments
 
 
+def inspect(readelf: str, path: Path) -> list[tuple[str, list[int]]]:
+    if path.suffix.lower() not in (".apk", ".aar", ".aab"):
+        return [(path.name, load_alignments(readelf, path))]
+    result = []
+    with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as tmp:
+        lib = Path(tmp) / "library.so"
+        for entry in archive.infolist():
+            if not entry.filename.endswith(".so"):
+                continue
+            # Do not extract paths from an application archive into the checkout.
+            with archive.open(entry) as source, lib.open("wb") as destination:
+                shutil.copyfileobj(source, destination)
+            result.append((entry.filename, load_alignments(readelf, lib)))
+    if not result:
+        raise RuntimeError(f"{path.name}: archive contains no native libraries")
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path)
+    parser.add_argument("elf", type=Path, help="ELF file, APK, AAR, or Android App Bundle")
     parser.add_argument("--readelf")
     args = parser.parse_args(argv)
     elf = args.elf.resolve(strict=True)
     try:
         readelf = find_readelf(args.readelf)
-        alignments = load_alignments(readelf, elf)
-        if any(alignment < 0x4000 or alignment % 0x4000 != 0 for alignment in alignments):
-            raise RuntimeError(
-                f"{elf}: LOAD segment alignment is not 16 KB compatible: "
-                + ", ".join(hex(value) for value in alignments)
-            )
-    except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError) as exc:
+        failed = []
+        libraries = inspect(readelf, elf)
+        for name, alignments in libraries:
+            values = ",".join(hex(value) for value in alignments)
+            if any(alignment < 0x4000 or alignment % 0x4000 != 0 for alignment in alignments):
+                failed.append(f"{name}: LOAD segment alignment is not 16 KB compatible: {values}")
+            else:
+                print(f"android 16 KB ELF check passed: {name} LOAD alignments={values}")
+        if failed:
+            raise RuntimeError("; ".join(failed))
+    except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError, zipfile.BadZipFile) as exc:
         print(f"android 16 KB ELF check failed: {exc}", file=sys.stderr)
         return 1
-    print(f"android 16 KB ELF check passed: {elf} LOAD alignments="
-          + ",".join(hex(value) for value in alignments))
     return 0
 
 
