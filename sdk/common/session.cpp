@@ -603,6 +603,8 @@ class Session::Impl {
                 result["features"]["windowsBoardInkPreview"] = *boardInk ? 1 : 0;
             if (adapter->windowsRoundInk() || adapter->windowsBoardInkPreview() || adapter->annotationInkPresenter())
                 result["features"]["windowsInkPreview"] = 1;
+            if (adapter->windowsBoardInkPreview() || adapter->annotationInkPresenter())
+                result["features"]["windowsInkPreviewEvents"] = 1;
             result["features"]["nativeTextInput"] = 1;
             return result;
         }

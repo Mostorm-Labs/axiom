@@ -1,8 +1,9 @@
 # Windows 低延迟绘制实施计划
 
-日期：2026-12-08（Asia/Shanghai）。源码基线：`334bb047077752d1b93e9188d37a7cd0048a7691`。
-状态：用户已确认实施顺序；源码路径调研和计划编写已完成，代码实施、基准测量和
-Windows 11 实机验收待执行。本文件属于仓库实施计划；当前架构 authority 由
+初版于 2026-12-08 编写，原调研基线为 `334bb047077752d1b93e9188d37a7cd0048a7691`。
+2026-12-13 更新。普通 HWND、批注与 RNW 已接入 Windows Ink，默认仅加速圆头笔，跟随笔刷颜色、有效不透明度和基础笔宽。
+RNW 已在 Windows 11 大屏验证连续书写和缩放。新增状态订阅的 Windows 运行验证与物理延迟分位测量仍待完成。
+详见[分版本验收记录](evidence/20261213-sdk-inventory/acceptance.md)。当前架构依据由
 [manifest](../../notion/manifest.yaml) 定位，架构边界依据
 [Architecture Baseline v0.4](../../notion/authority/05-runtime-architecture/axiom-architecture-baseline-v0.4.md)。
 各阶段的性能结论随实测证据更新。
@@ -26,17 +27,23 @@ Axiom 文档和笔刷的功能继续走共享 Runtime；标准墨迹原型用于
 
 | 阶段 | 交付内容 | 当前状态 |
 | --- | --- | --- |
-| 0 | 两个宿主的可重复基线、分段时序及实笔测量方法 | 待执行 |
-| 1 | 两端可共享的 Windows 预览调度优化 | 首个实施阶段，待执行 |
-| 2 | 与原生 `InkDesktopHost/InkPresenter` 做同条件对照 | 待执行 |
+| 0 | 两个宿主的可重复基线、分段时序及实笔测量方法 | 已有交互、像素与合成回归，待采集物理延迟分布 |
+| 1 | 两端可共享的 Windows 预览调度优化 | 共享交接、图层同步和自动恢复已落地，原计划的独立调度实验仍待验 |
+| 2 | 与原生 `InkDesktopHost/InkPresenter` 做同条件对照 | 已接入，待做同条件时延比较 |
 | 3 | 分别评估 delegated ink trail 和 Direct2D 的增量收益 | 待执行 |
-| 4 | 在真实 RNW 与透明批注窗口中完成回归和验收 | 待执行 |
+| 4 | 在真实 RNW 与透明批注窗口中完成回归和验收 | 两种窗口均已做功能回归，新增状态回调待复测 |
 
 阶段 0 先固定测量方法与源码/产物身份。阶段 1 保留改动前后对照。阶段 2 提供系统
 原生参考。阶段 3 的两个实验分别比较，记录各自带来的变化。每个阶段完成后更新
 本计划中的结果和证据链接。
 
-## 当前实现与 ownership
+## 当前实现与原始调研范围
+
+[WindowsInkHandoff](../../../sdk/windows/windows_ink_handoff.cpp) 统一笔型、颜色、宽度和交接判定。
+[Windows 原生画板](../../../sdk/windows/native_platform.cpp) 和 [RNW 平台适配器](../../../sdk/native/src/windows_surface.cpp) 各自管理窗口。
+普通画板、批注与 RNW 的实际启动配置及回调边界见[消费者契约](windows-consumer-v1.md#windows-ink-preview-settings)。
+
+以下表格和实验设计保留初版调研上下文。
 
 | 模块/入口 | 源码中确认的现状 | 对实施的影响 |
 | --- | --- | --- |
@@ -217,11 +224,11 @@ Windows Skia 使用 `r1-full-skia-sdk.lock.json` 的已发布包。复用其环�
 | --- | --- |
 | 实施顺序和两个目标场景 | 用户已确认 |
 | 当前路径与 ownership 调研 | 已完成，源码基线见文首 |
-| Win11 基线和物理测量 | 待执行 |
-| 共享预览调度实施和两端接入 | 待执行 |
-| InkPresenter 对照 | 待执行 |
+| Win11 基线和物理测量 | 大屏功能已测，物理延迟分布待测 |
+| 共享预览调度实施和两端接入 | 已共用 Ink 交接与恢复，独立调度收益待评估 |
+| InkPresenter 对照 | 系统预览已启用，同条件性能对照待测 |
 | Delegated ink / Direct2D 实验 | 待执行 |
-| 产品实机验收与性能结论 | 待执行 |
+| 产品实机验收与性能结论 | RNW、WPF 及批注功能回归见[记录](evidence/20261213-sdk-inventory/acceptance.md)，尚无 P95 结论 |
 
 ## 外部技术参考
 

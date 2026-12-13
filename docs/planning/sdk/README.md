@@ -1,14 +1,15 @@
-> Current consumer profile: Windows `axiom.dll` and the caller-side `axiom.hpp`,
-> JavaScript `axiom.mjs`/`axiom.wasm`/`axiom.data`. See
-> [consumer delivery](consumer-delivery-20261031.md),
-> [preview packaging](sdk-preview-release.md) and the shipped SDK READMEs.
-> [Product, diagnostics and platform API inventory](evidence/20261212-sdk-inventory/README.md)
-> records the implementation at `1d0cd20e8`, including round-pen preview defaults.
-> Earlier drafts below retain their historical scope/status.
+# SDK consumer entry points
 
-Windows performance work is tracked in the
-[Windows low-latency ink implementation plan](windows-low-latency-ink-plan.md).
-The execution order is confirmed; implementation and Windows 11 measurements are pending.
+The [current API inventory](evidence/20261213-sdk-inventory/README.md) separates
+product, diagnostic and Demo APIs, including the Windows and Android ink defaults.
+See the [searchable directory](evidence/20261213-sdk-inventory/Axiom-SDK.html)
+and [acceptance record](evidence/20261213-sdk-inventory/acceptance.md) for
+released 2.2.0.123 behavior and subsequent development-only notifications.
+The [Windows ink plan](windows-low-latency-ink-plan.md) tracks outstanding
+latency measurements separately from functional verification.
+
+The [December 12 inventory](evidence/20261212-sdk-inventory/README.md) and
+the earlier review drafts below describe their own revisions.
 
 # Axiom SDK-00 review bundle — DRAFT
 

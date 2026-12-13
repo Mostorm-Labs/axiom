@@ -5,6 +5,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -91,6 +92,25 @@ struct WindowsInkOptions {
                 {"showDelayMs", showDelayMs}, {"hideAfter", hideOnLift ? "lift" : "presented"},
                 {"hideDelayMs", hideDelayMs}};
     }
+};
+
+// Owner-thread telemetry survives presenter replacement and does not depend on
+// whether a consumer happened to sample the interval between two frames.
+class WindowsInkAvailability {
+public:
+    void failed() noexcept { recovering_ = true; }
+    void restored() noexcept {
+        if (recovering_ && recoveries_ != UINT32_MAX) ++recoveries_;
+        recovering_ = false;
+    }
+    nlohmann::json snapshot(const WindowsInkOptions& options, bool ready) const {
+        const auto status = !options.enabled ? "disabled" : ready ? "ready" : "unavailable";
+        return {{"settings", options.json()}, {"status", status}, {"recoveryCount", recoveries_},
+                {"reason", options.enabled && !ready ? nlohmann::json("presenterUnavailable") : nlohmann::json(nullptr)}};
+    }
+private:
+    bool recovering_ = false;
+    std::uint32_t recoveries_ = 0;
 };
 
 } // namespace canvas::sdk

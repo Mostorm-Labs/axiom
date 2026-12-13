@@ -14,7 +14,7 @@
 | POC-01 历史报告、G0 阶段计划和 CDP 采集脚本 | 35 | [POC 各端验证入口](../../verification/pocs/README.md)、G0 引导测试和原始金样 |
 | 文字、图片、连线的阶段执行包 | 447 | [文字](../planning/fc02/README.md) 与 [连线](../planning/fc05/README.md) 收尾记录、消费者契约和独立审查依据 |
 | FC-08 一次性执行工具 | 11 | [验证与物化工具](../../tools/fc08/)、H03 输入及测试、D/E 宿主构建和浏览器脚本 |
-| SDK 0.x 发布记录、早期 RN 设备证据和交接说明 | 180 | [当前接口清单](../planning/sdk/evidence/20261212-sdk-inventory/README.md)、[Windows 联调说明](../planning/sdk/react-native/windows-remote-debug.md) 及其引用的 RNW 003 参考工程 |
+| SDK 0.x 发布记录、早期 RN 设备证据和交接说明 | 180 | [当前接口清单](../planning/sdk/evidence/20261213-sdk-inventory/README.md)、[Windows 联调说明](../planning/sdk/react-native/windows-remote-debug.md) 及其引用的 RNW 003 参考工程 |
 | G5 阶段测量报告 | 18 | 运行器、冻结依据、在用样本和当前回归测试 |
 
 历史记录中的路径相对于当时的源码树。POC-05 原报告中的 [Web 测试](../../verification/pocs/hybrid_surface/platform/web/tests/hybrid_surface.spec.mjs)

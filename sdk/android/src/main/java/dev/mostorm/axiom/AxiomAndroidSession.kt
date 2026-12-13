@@ -6,6 +6,11 @@ import dev.mostorm.axiom.xbh.InkPreviewSession
 import org.json.JSONException
 import org.json.JSONObject
 
+/** Called on the main looper with a caller-owned copy of the latest preview state. */
+fun interface InkPreviewListener {
+  fun onInkPreviewChanged(state: JSONObject)
+}
+
 /** UI-thread handle to one native SDK session. A view can detach without closing it. */
 class AxiomAndroidSession private constructor(
   @get:JvmSynthetic internal val token: String,
@@ -60,6 +65,17 @@ class AxiomAndroidSession private constructor(
     return ink.read()
   }
 
+  /** Initial then changed settings/availability, coalesced on the main looper.
+   * Close the subscription on the UI thread. Session close cancels all deliveries. */
+  fun subscribeInkPreview(listener: InkPreviewListener): AutoCloseable {
+    ensureOpen()
+    val subscription = ink.subscribe(listener::onInkPreviewChanged)
+    return AutoCloseable {
+      checkUiThread()
+      subscription.close()
+    }
+  }
+
   /** Applies a partial settings object atomically. No document edit or undo entry. */
   fun configureInkPreview(settings: JSONObject): JSONObject {
     ensureOpen()
@@ -100,6 +116,7 @@ class AxiomAndroidSession private constructor(
     if (closed) return
     check(AxiomAndroidBridge.dispose(token)) { "Finish IME or drain data custody before close" }
     closed = true
+    ink.stopNotifications()
     attached?.onSessionClosed(this)
   }
 }

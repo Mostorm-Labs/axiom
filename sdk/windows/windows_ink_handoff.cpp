@@ -99,12 +99,11 @@ nlohmann::json WindowsInkHandoff::previewCommand(runtime::RuntimeComposition& ow
             options_ = *next;
         }
         // Allow a deliberate re-enable after automatic attempts ran out.
-        if (!presenter && options_.enabled && request.at("settings").contains("enabled")) resetRetry();
+        if (!presenter && options_.enabled && request.at("settings").contains("enabled")) retry_.reset();
     } else if (*action != "read" || request.size() != 2) {
         return invalid();
     }
-    const auto status = !options_.enabled ? "disabled" : presenter ? "ready" : "unavailable";
-    return {{"ok", true}, {"value", {{"settings", options_.json()}, {"status", status}}}};
+    return {{"ok", true}, {"value", availability_.snapshot(options_, presenter && !presenter->surfaceFailed())}};
 }
 
 input::PlatformPointerSample WindowsInkHandoff::sample(const AnnotationInkPoint& point, std::uint64_t pointer,

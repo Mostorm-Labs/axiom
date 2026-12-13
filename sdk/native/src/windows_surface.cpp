@@ -234,7 +234,7 @@ private:
             subclassInstalled_ = SetWindowSubclass(window_, windowProc, reinterpret_cast<UINT_PTR>(this),
                                                    reinterpret_cast<DWORD_PTR>(this)) != FALSE;
             if (!subclassInstalled_) presenter_.reset();
-            else handoff_.resetRetry();
+            else handoff_.presenterReady();
         } catch (...) {
             stopInk();
         }

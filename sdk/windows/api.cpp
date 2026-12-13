@@ -23,7 +23,7 @@ struct Context {
         uint32_t mask;
         axiom_event_callback callback;
         void* context;
-        Json cursor = nullptr, lastState = nullptr;
+        Json cursor = nullptr, lastState = nullptr, lastInk = nullptr;
     };
     std::map<uint64_t, Subscription> subscriptions;
     std::map<std::pair<uint64_t, uint64_t>, canvas::input::PointerKey> contacts;
@@ -376,11 +376,15 @@ int axiom_subscribe(axiom_runtime id,
                     axiom_subscription* out) {
     if (out)
         *out = 0;
-    if (!out || !callback || mask == 0 || mask > 3)
+    constexpr uint32_t supported = AXIOM_EVENT_OPERATION | AXIOM_EVENT_STATE | AXIOM_EVENT_INK_PREVIEW;
+    if (!out || !callback || mask == 0 || (mask & ~supported))
         return AXIOM_INVALID_ARGUMENT;
     return checked(id, [&](Context& c) -> int {
         if (c.subscriptions.size() >= 64)
             return AXIOM_BUSY;
+        if ((mask & AXIOM_EVENT_INK_PREVIEW) && !c.platform().windowsBoardInkPreview() &&
+            !c.platform().annotationInkPresenter())
+            return AXIOM_REJECTED;
         Context::Subscription s{mask, callback, context};
         if (mask & AXIOM_EVENT_OPERATION) {
             const auto result =
@@ -424,6 +428,7 @@ int axiom_dispatch_events(axiom_runtime id) {
                 return static_cast<int>(AXIOM_INTERNAL_ERROR);
             }
         };
+        Json ink;
         for (auto& [token, s] : c.subscriptions) {
             (void)token;
             if (s.mask & AXIOM_EVENT_OPERATION)
@@ -449,6 +454,18 @@ int axiom_dispatch_events(axiom_runtime id) {
                     if (code)
                         return code;
                     s.lastState = value;
+                }
+            }
+            if (s.mask & AXIOM_EVENT_INK_PREVIEW) {
+                if (ink.is_null()) {
+                    const auto result = c.platform().windowsInkPreview({{"command", "windowsInkPreview"}, {"action", "read"}});
+                    if (!result.value("ok", false)) return AXIOM_REJECTED;
+                    ink = result.at("value");
+                }
+                if (ink != s.lastInk) {
+                    const auto code = deliver(s, AXIOM_EVENT_INK_PREVIEW, ink, {});
+                    if (code) return code;
+                    s.lastInk = ink;
                 }
             }
         }

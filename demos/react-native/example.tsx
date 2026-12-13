@@ -25,7 +25,7 @@ import {
 import {
   type NativeInkPreview,
   type AndroidInkPreviewSettings,
-  type NativeInkPreviewState,
+  type NativeInkPreviewEvent,
   type AppearancePatch,
   type AppearanceSnapshot,
   type AppearanceValues,
@@ -41,6 +41,7 @@ import {
   type TextFormat,
   type TextSnapshot,
 } from '@mostorm/axiom-react-native';
+import {inkPreviewBadge} from './src/ink-preview-badge';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {
   landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
@@ -343,7 +344,7 @@ function BrushGlyph({brush, accent}: {brush: DemoBrush['id']; accent?: string}) 
 }
 
 function DemoButton({label, accessibilityLabel = label, description, active, disabled, primary, truncate, icon, swatch,
-  variant, submenu, glyph, indicator, accent, tilted, debug, withLabel, expanded, visual, iconSize, buttonRef, onPress}: {
+  variant, submenu, glyph, indicator, inkBadge, accent, tilted, debug, withLabel, expanded, visual, iconSize, buttonRef, onPress}: {
   label: string;
   accessibilityLabel?: string;
   description?: string;
@@ -357,6 +358,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   submenu?: boolean;
   glyph?: DemoBrush['id'];
   indicator?: string;
+  inkBadge?: ReturnType<typeof inkPreviewBadge>;
   accent?: string;
   tilted?: boolean;
   debug?: boolean;
@@ -459,6 +461,9 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         {icon && withLabel && <Text style={[styles.text, disabled && styles.disabledText]}>{label}</Text>}
         {debug && <Text accessibilityElementsHidden style={styles.debugTag}>Debug</Text>}
         {submenu && <ChromeIcon icon={landscape && swatch ? 'chevronUp' : 'chevron'} color={iconColor} size={10} />}
+        {inkBadge && <View pointerEvents="none" accessible={false} testID={`ink-badge-${inkBadge}`}
+          style={[styles.inkBadge, {backgroundColor:inkBadge === 'ready' ? '#359980' : '#c78a38',
+            borderColor:colors.surface}]} />}
         {indicator !== undefined && <View pointerEvents="none" style={[styles.paintIndicator,
           variant === 'brush' && landscape && styles.brushIndicator,
           tabletTrayButton && styles.tabletBrushIndicator,
@@ -1581,7 +1586,7 @@ type BoardChoice = {key: string; name: string; current: boolean; select: () => P
 
 type BoardDebugTab = DemoDebugTab | 'canvasResolution' | 'inkPreview';
 
-const androidInkStatus: Record<NativeInkPreviewState['status'], string> = {
+const androidInkStatus: Record<NativeInkPreviewEvent['status'], string> = {
   unsupported: '当前设备使用 EGL 笔迹预览',
   unavailable: '厂商预览不可用，已使用 EGL 笔迹预览',
   disabled: '朗国加速层已关闭',
@@ -1590,7 +1595,7 @@ const androidInkStatus: Record<NativeInkPreviewState['status'], string> = {
   ready: '朗国加速层已就绪',
 };
 
-const windowsInkStatus: Record<NativeInkPreviewState['status'], string> = {
+const windowsInkStatus: Record<NativeInkPreviewEvent['status'], string> = {
   unsupported: '此版本不支持 Windows Ink，当前使用 Skia 预览',
   unavailable: 'Windows Ink 不可用，当前使用 Skia 预览',
   disabled: 'Windows Ink 已关闭，当前使用 Skia 预览',
@@ -1599,42 +1604,33 @@ const windowsInkStatus: Record<NativeInkPreviewState['status'], string> = {
   ready: 'Windows Ink 已就绪，支持手指、触笔和鼠标。双指平移或缩放时不显示笔迹。',
 };
 
+function InkBrushButton({preview, brushId, alpha, ...props}: React.ComponentProps<typeof DemoButton> & {
+  preview?: NativeInkPreview; brushId: DemoBrush['id']; alpha: number;
+}) {
+  const [snapshot, setSnapshot] = useState<{owner: NativeInkPreview; event: NativeInkPreviewEvent}>();
+  useEffect(() => {
+    if (!preview) {
+      setSnapshot(undefined);
+      return;
+    }
+    return preview.subscribe(event => setSnapshot({owner:preview, event}));
+  }, [preview]);
+  const badge = inkPreviewBadge(snapshot && snapshot.owner === preview ? snapshot.event : undefined, brushId, alpha);
+  return <DemoButton {...props} inkBadge={badge}
+    description={badge === 'ready' ? '笔迹加速已就绪' : badge === 'fallback' ? '正在使用常规预览' : undefined} />;
+}
+
 function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; brush: BrushConfig | null}) {
   const status = isWindows ? windowsInkStatus : androidInkStatus;
   const title = isWindows ? 'Windows Ink 加速' : '朗国笔迹加速';
   const styles = useDemoStyles();
   const colors = useDemoColors();
   const tablet = React.useContext(LandscapeChrome) !== null && isAndroid;
-  const [current, setCurrent] = useState<NativeInkPreviewState>();
-  const [readError, setReadError] = useState('');
+  const [current, setCurrent] = useState<NativeInkPreviewEvent>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const applying = useRef(false);
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const read = async () => {
-      try {
-        const next = await preview.read();
-        if (active && !applying.current) {
-          setCurrent(next);
-          setReadError('');
-        }
-      } catch (cause) {
-        if (active && !applying.current) {
-          const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
-          if (code === 'UNSUPPORTED') {
-            setReadError(status.unsupported);
-            return;
-          }
-          setReadError(code === 'NOT_ATTACHED' ? status.detached : errorMessage(cause));
-        }
-      }
-      if (active) timer = setTimeout(() => void read(), 500);
-    };
-    void read();
-    return () => { active = false; clearTimeout(timer); };
-  }, [preview, status]);
+  useEffect(() => preview.subscribe(setCurrent), [preview]);
 
   const apply = async (patch: Partial<AndroidInkPreviewSettings>) => {
     if (applying.current) return;
@@ -1651,9 +1647,14 @@ function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; 
     }
   };
   const settings: AndroidInkPreviewSettings | undefined = current?.settings;
-  const adjustable = !readError && current && current.status !== 'unsupported' && settings;
+  const adjustable = current && current.status !== 'unsupported' && settings;
   const message = <Text style={styles.hint} accessibilityLiveRegion="polite">
-    {readError || (current ? status[current.status] : '正在读取加速层状态…')}
+    {current?.reason === 'requestFailed' ? '暂时无法读取加速状态，正在重试' :
+      current ? status[current.status] : '正在读取加速层状态…'}
+    {current?.reason === 'deviceUnsupported' ? ' · 设备不支持朗国加速' :
+      current?.reason === 'driverUnavailable' ? ' · 驱动或预览图层不可用' :
+      current?.reason === 'presenterUnavailable' ? ' · 系统笔迹图层不可用' : ''}
+    {current?.recoveryCount ? ` · 已恢复 ${current.recoveryCount} 次` : ''}
   </Text>;
   if (!adjustable) return message;
   const strategy = isAndroid ? settings.refreshStrategy : undefined;
@@ -1864,7 +1865,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [boardSummary, setBoardSummary] = useState<{key: string; value: BoardOverview}>();
   const [mapFrame, setMapFrame] = useState<{key: string; image: DemoMinimap | null}>();
   const [state, setState] = useState<RuntimeState>();
-  const inkPreview = demoInkPreview(controller);
+  const inkPreview = surfaceEnabled && viewMounted ? demoInkPreview(controller) : undefined;
   const [importing, setImporting] = useState(false);
   const [roundModes, setRoundModes] = useState<ReturnType<typeof resolveDemoRoundModes>>([]);
   const [selectedBrushId, setSelectedBrushId] = useState<DemoBrush['id']>();
@@ -3083,7 +3084,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       const color = selectedBrushId === preset.id ? brush?.color : brushTray.readColor(preset.id);
       const accent = color ? hexColor(demoBoardColor(color,chromeTheme.mode))
         : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[preset.id],chromeTheme.mode);
-      return <DemoButton key={preset.id} label={preset.label} glyph={landscape ? undefined : preset.id}
+      return <InkBrushButton key={preset.id} label={preset.label} glyph={landscape ? undefined : preset.id}
+        brushId={preset.id} preview={active && ink && ready && !crop && preset.id !== 'laser' ? inkPreview : undefined}
+        alpha={brush ? brush.opacity * brush.color[3] : 0}
         icon={landscape ? preset.id : undefined}
         accent={accent}
         variant="brush" active={active} expanded={landscape && active ? dockMenu === 'inkWidth' : undefined}
@@ -3507,6 +3510,7 @@ function createDemoStyles(colors: DemoChromeColors, chrome?: ReturnType<typeof l
       borderLeftColor:'transparent', borderRightColor:'transparent'},
     brushBarrel: {height: ui(29), borderRadius:ui(4), borderWidth:1, borderColor: colors.edge, backgroundColor: colors.control, overflow: 'hidden'},
     brushStripe: {width:ui(3), height:'100%'},
+    inkBadge: {position:'absolute', top:3, right:3, width:7, height:7, borderWidth:1, borderRadius:4, opacity:0.8},
     paintIndicator: {position: 'absolute', width: ui(15), height: ui(2), bottom: ui(5), alignSelf: 'center', borderRadius: 2},
     noPaintIndicator: {borderWidth:1, borderStyle:'dashed', borderColor:colors.disabled},
     panelFrame: {zIndex: 8},

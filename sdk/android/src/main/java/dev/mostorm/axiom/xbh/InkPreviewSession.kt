@@ -1,5 +1,8 @@
 package dev.mostorm.axiom.xbh
 
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import org.json.JSONObject
@@ -9,14 +12,73 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
   private var canvas: FrameLayout? = null
   private var layer: XbhPreviewLayer? = null
 
+  private val supported = XbhPreviewLayer.isSupportedDevice()
+  private val ui = Handler(Looper.getMainLooper())
+  private var lastStatus = status()
+  private var recovering = false
+  private var recoveries = 0
+  private class Observer(val notify: (JSONObject) -> Unit) { var last: String? = null }
+  private val observers = mutableSetOf<Observer>()
+  private var scheduled = false
+  private val dispatch = Runnable {
+    scheduled = false
+    if (observers.isEmpty()) return@Runnable
+    val json = snapshot().toString()
+    for (entry in observers.toList()) {
+      if (entry !in observers || entry.last == json) continue
+      entry.last = json
+      try {
+        entry.notify(JSONObject(json))
+      } catch (error: Exception) {
+        observers.remove(entry)
+        Log.e("Axiom", "Removed failing ink preview listener", error)
+      }
+    }
+  }
+
+  fun subscribe(notify: (JSONObject) -> Unit): AutoCloseable {
+    check(observers.size < 64) { "CAPACITY" }
+    val entry = Observer(notify)
+    observers.add(entry)
+    schedule()
+    return AutoCloseable { observers.remove(entry) }
+  }
+
+  fun stopNotifications() {
+    observers.clear()
+    ui.removeCallbacks(dispatch)
+    scheduled = false
+  }
+
+  private fun schedule() {
+    if (scheduled || observers.isEmpty()) return
+    scheduled = ui.post(dispatch)
+  }
+
+  // Driver and surface readiness can change without any document operation.
+  // Observe them on the existing UI frame tick. No JSON or callback per frame.
+  private fun refresh() {
+    val next = status()
+    if (next == lastStatus) return
+    if (next == "unavailable") recovering = true
+    if (next == "ready" && recovering) {
+      if (recoveries < Int.MAX_VALUE) recoveries++
+      recovering = false
+    }
+    lastStatus = next
+    schedule()
+  }
+
   fun attach(view: FrameLayout) {
     canvas = view
     apply()
+    refresh()
   }
 
   fun detach() {
     clear()
     canvas = null
+    refresh()
   }
 
   fun resize() { layer?.resize() }
@@ -28,7 +90,10 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
     layer?.observe(event, phase, accepted, feedback, style, density)
   }
   fun hasReleasedStrokes() = layer?.hasReleasedStrokes() == true
-  fun onFrame(presented: Long) { layer?.onFrame(presented) }
+  fun onFrame(presented: Long) {
+    layer?.onFrame(presented)
+    if (layer != null) refresh()
+  }
 
   fun configure(patch: JSONObject) {
     val next = options.patch(patch)
@@ -37,6 +102,8 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
     if (options.refreshStrategy != next.refreshStrategy) clear()
     options = next
     apply()
+    refresh()
+    schedule()
   }
 
   private fun clear() {
@@ -46,7 +113,7 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
 
   private fun apply() {
     val view = canvas ?: return
-    if (!options.enabled || !XbhPreviewLayer.isSupportedDevice()) {
+    if (!options.enabled || !supported) {
       clear()
       return
     }
@@ -59,8 +126,8 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
     )
   }
 
-  fun status(): String = when {
-    !XbhPreviewLayer.isSupportedDevice() -> "unsupported"
+  private fun status(): String = when {
+    !supported -> "unsupported"
     !options.enabled -> "disabled"
     canvas == null -> "detached"
     layer?.hasFailed() == true -> "unavailable"
@@ -68,5 +135,15 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
     else -> "starting"
   }
 
-  fun read() = JSONObject().put("settings", options.toJson()).put("status", status())
+  private fun snapshot() = JSONObject().put("settings", options.toJson()).put("status", lastStatus)
+    .put("recoveryCount", recoveries).put("reason", when (lastStatus) {
+      "unsupported" -> "deviceUnsupported"
+      "unavailable" -> "driverUnavailable"
+      else -> JSONObject.NULL
+    })
+
+  fun read(): JSONObject {
+    refresh()
+    return snapshot()
+  }
 }

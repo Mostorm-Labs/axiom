@@ -23,6 +23,10 @@ public final class ProbeActivity extends Activity {
     private boolean expectDriver;
     private long down;
     private int step;
+    private JSONObject latest;
+    private AutoCloseable subscription;
+    private int updates;
+    private boolean unexpected;
 
     private interface Check { void run() throws Exception; }
     private void later(long ms, Check check) {
@@ -74,6 +78,16 @@ public final class ProbeActivity extends Activity {
             } catch (IllegalArgumentException expected) {
                 require(session.readInkPreview().getJSONObject("settings").getBoolean("enabled"), "partial change");
             }
+            session.subscribeInkPreview(value -> unexpected = true).close();
+            session.subscribeInkPreview(value -> value.remove("settings"));
+            subscription = session.subscribeInkPreview(value -> {
+                if (!value.has("settings") || android.os.Looper.myLooper() != ui.getLooper()
+                        || value.toString().equals(String.valueOf(latest)))
+                    unexpected = true;
+                latest = value;
+                updates++;
+            });
+            require(latest == null, "callback must be deferred");
             view.setSession(session);
             awaitReady(100);
         });
@@ -83,13 +97,16 @@ public final class ProbeActivity extends Activity {
         String status = session.readInkPreview().getString("status");
         JSONObject reply = new JSONObject(session.request("{\"command\":\"state\"}"));
         require(reply.getBoolean("ok") || "NOT_ATTACHED".equals(reply.optString("code")), reply.toString());
-        if (!view.hasWindowFocus() || !reply.getBoolean("ok")
+        if (latest == null || !latest.getString("status").equals(status) || !view.hasWindowFocus() || !reply.getBoolean("ok")
                 || !reply.getJSONObject("value").getJSONObject("surface").getBoolean("available")
                 || !status.equals(expectDriver ? "ready" : "unsupported")) {
             require(attempts > 0, "not ready " + status);
             later(80, () -> awaitReady(attempts - 1));
             return;
         }
+        require(!unexpected && latest.getInt("recoveryCount") == 0 &&
+                (expectDriver ? latest.isNull("reason") : "deviceUnsupported".equals(latest.getString("reason"))),
+                "initial preview event " + latest);
         Log.i(TAG, "host=" + status + " size=" + view.getWidth() + "x" + view.getHeight());
         control("\"kind\":\"tool\",\"value\":0");
         stroke();
@@ -165,8 +182,24 @@ public final class ProbeActivity extends Activity {
         control("\"kind\":\"undo\"");
         require(objects() == 0, "undo");
         if (++step < 4) { stroke(); return; }
-        view.setSession(null);
-        session.close();
+        require(!unexpected && !latest.getJSONObject("settings").getBoolean("enabled")
+                && latest.getInt("recoveryCount") == 0, "opt-out event " + latest);
+        Log.i(TAG, "ink events=" + updates + " final=" + latest);
+        int count = updates;
+        subscription.close();
+        subscription.close();
+        session.configureInkPreview(new JSONObject("{\"showDelayMs\":1}"));
+        later(20, () -> {
+            require(updates == count, "event after unsubscribe");
+            session.subscribeInkPreview(value -> unexpected = true);
+            view.setSession(null);
+            session.close();
+            later(20, () -> verifyClosed());
+        });
+    }
+
+    private void verifyClosed() throws Exception {
+        require(!unexpected, "unexpected callback");
         try { session.readInkPreview(); throw new AssertionError("closed session"); }
         catch (IllegalStateException expected) { require("CLOSED".equals(expected.getMessage()), "wrong error"); }
         Log.i(TAG, "PASS driver=" + expectDriver);

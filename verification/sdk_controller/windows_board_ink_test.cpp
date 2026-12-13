@@ -174,7 +174,27 @@ void verifyDefaults(const wchar_t* assets) {
     }
     {
         Runtime board(parent.handle, assets, R"({"windowsInkPreview":{"enabled":false}})");
+        struct Observer {
+            axiom_runtime runtime;
+            int calls = 0;
+            Json value;
+        } observer{board.handle, 0, nullptr};
+        axiom_subscription subscription{};
+        const auto receive = [](void* context, uint32_t kind, const char* data, size_t size, const uint8_t*, size_t count) -> int {
+            auto& sink = *static_cast<Observer*>(context);
+            if (kind != AXIOM_EVENT_INK_PREVIEW || count || axiom_dispatch_events(sink.runtime) != AXIOM_REENTRANT)
+                return AXIOM_INTERNAL_ERROR;
+            sink.value = Json::parse(data, data + size);
+            return ++sink.calls == 1 ? AXIOM_BUSY : AXIOM_OK;
+        };
+        require(board.call({{"command", "version"}}).at("features").value("windowsInkPreviewEvents", 0) == 1,
+                "preview event capability");
+        require(axiom_subscribe(board.handle, AXIOM_EVENT_INK_PREVIEW, receive, &observer, &subscription) == AXIOM_OK &&
+                subscription && !observer.calls, "only dispatch can call the preview listener");
         const auto disabled = board.call(read).at("value");
+        require(axiom_dispatch_events(board.handle) == AXIOM_BUSY && axiom_dispatch_events(board.handle) == AXIOM_OK &&
+                axiom_dispatch_events(board.handle) == AXIOM_OK && observer.calls == 2 && observer.value == disabled &&
+                disabled.at("recoveryCount") == 0, "retry, reentry guard and deduplication");
         auto off = expected;
         off["enabled"] = false;
         require(disabled.at("status") == "disabled" && disabled.at("settings") == off,
@@ -183,6 +203,11 @@ void verifyDefaults(const wchar_t* assets) {
                                          {"settings", {{"enabled", true}}}}).at("value");
         require(enabled.at("status") == "ready" && enabled.at("settings") == expected,
                 "re-enable the same session with the SDK defaults");
+        require(axiom_dispatch_events(board.handle) == AXIOM_OK && observer.calls == 3 && observer.value == enabled &&
+                enabled.at("recoveryCount") == 0, "configure callback without an edit");
+        require(axiom_unsubscribe(board.handle, subscription) == AXIOM_OK, "unsubscribe preview");
+        board.call({{"command", "windowsInkPreview"}, {"action", "configure"}, {"settings", {{"enabled", false}}}});
+        require(axiom_dispatch_events(board.handle) == AXIOM_OK && observer.calls == 3, "no events after unsubscribe");
     }
     {
         Runtime board(parent.handle, assets, R"({"windowsBoardInkPreview":true,"windowsInkReleaseHoldMs":80})");

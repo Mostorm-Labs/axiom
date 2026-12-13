@@ -21,9 +21,11 @@ public:
         : source_(source), options_(options) {}
     AnnotationInkSettings settings(runtime::RuntimeComposition&) const;
     bool retryDue() noexcept {
-        return source_ && options_.enabled && live_.empty() && retry_.due(GetTickCount64());
+        if (!source_ || !options_.enabled || !live_.empty()) return false;
+        availability_.failed();
+        return retry_.due(GetTickCount64());
     }
-    void resetRetry() noexcept { retry_.reset(); }
+    void presenterReady() noexcept { retry_.reset(); availability_.restored(); }
     nlohmann::json previewCommand(runtime::RuntimeComposition&, std::unique_ptr<AnnotationInkPresenter>&,
                                   const nlohmann::json& request);
     bool collect(runtime::RuntimeComposition&, AnnotationInkPresenter&);
@@ -53,6 +55,7 @@ private:
     std::uint64_t source_, sequence_ = 0, timestamp_ = 0;
     WindowsInkOptions options_;
     WindowsInkRetry retry_;
+    WindowsInkAvailability availability_;
     std::vector<Stroke> pending_;
     WindowsInkDryBatch boardDrying_;
     bool needsHandoffFrame_ = false;

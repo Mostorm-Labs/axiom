@@ -130,7 +130,7 @@ The owner thread uses `axiom_call` or `axiom_native_call` with
 `{"command":"windowsInkPreview","action":"read"}` or
 `{"command":"windowsInkPreview","action":"configure","settings":{...}}`.
 `version.features.windowsInkPreview = 1` advertises the command.
-Success returns `{ok:true,value:{settings,status}}`. Status is `ready` for an
+Success returns `{ok:true,value:{settings,status,reason,recoveryCount}}`. Status is `ready` for an
 initialized presenter, `disabled` when switched off, or `unavailable` while
 ordinary input handles a missing or failed presenter. Enabled hosts retry on
 idle frames with bounded backoff, preserving the document, viewport and
@@ -138,6 +138,27 @@ settings. An explicit `enabled: true` can request another retry cycle. A
 fallback contact keeps its input path through release or cancellation.
 Availability and brush eligibility are independent. Both requests use the existing UTF-8 JSON buffer ownership
 and thread rules and accept no binary payload.
+
+The development extension after 2.2.0.123 adds the two readback fields
+`reason` (`presenterUnavailable` during fallback, otherwise null) and
+`recoveryCount` (session-local successful returns after a missing presenter
+entered the idle retry path, saturating at UINT32_MAX). The ordinary and
+annotation DLL hosts expose `version.features.windowsInkPreviewEvents = 1`
+when the presenter path was requested, even during fallback. Native C
+`axiom_native_*` has no event subscription. The legacy opt-out that omits
+the host also omits this capability.
+
+Use `axiom_subscribe` with `AXIOM_EVENT_INK_PREVIEW` (4), optionally ORed with
+the existing masks, and release the uint64 token via `axiom_unsubscribe`.
+`axiom_dispatch_events` delivers the initial then changed readback values
+on the owner thread even without document edits. The JSON value is borrowed
+UTF-8 with no binary payload. Copy it before returning, without SDK reentry.
+Return zero to acknowledge. Nonzero retains the previous acknowledged value
+for comparison on the next dispatch. Short transitions may coalesce.
+A disabled presenter remains observable. Unsupported hosts reject this
+mask with `AXIOM_REJECTED`. Unknown masks reject with `AXIOM_INVALID_ARGUMENT`.
+Existing 64-listener limit, wrong-thread, handle and close rules apply.
+The ABI v1 layout, DLL export set and document wire formats are unchanged.
 
 On Windows 11, asynchronous system input work can outlive the presenter
 thread. The host retains the already loaded system InputHost module until

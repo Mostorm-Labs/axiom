@@ -80,7 +80,7 @@ void refreshWindowsInk(State& s) {
         if (!s.inkHandoff.retryDue()) return;
         s.inkHandoff.clear();
         s.inkPresenter = AnnotationInkPresenter::create(s.window, inkSettings(s), s.inkPreview);
-        if (s.inkPresenter) s.inkHandoff.resetRetry();
+        if (s.inkPresenter) s.inkHandoff.presenterReady();
         return;
     }
     if ((!boardInk(s) && !s.inkPresenter->surfaceFailed()) || s.inkPresenter->outstanding()) return;

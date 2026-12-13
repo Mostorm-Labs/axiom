@@ -54,6 +54,13 @@ await controller.androidInkPreview?.configure({
 | `hideAfter` | `presented` waits for EGL acknowledgement and two subsequent frame opportunities. `lift` starts retirement when the pen lifts. Defaults to `presented`. |
 | `hideDelayMs` | Integer from 0 to 250 after the selected hide event, defaults to 0. |
 
+For development builds after 2.2.0.123,
+`const stop = controller.androidInkPreview?.subscribe(event => updateTray(event.status))`
+reports initial and changed preview state independently of document updates.
+Call `stop?.()` on unmount. See the common package for failure reasons,
+`recoveryCount` and notification rules. Native Android hosts can use
+`AxiomAndroidSession.subscribeInkPreview` without React.
+
 `read()` and `configure()` return the session's settings and status. `ready`
 means the adapter has prepared the selected path on the attached canvas.
 The firmware acquires the display only on an eligible stroke in region mode.

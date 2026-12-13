@@ -57,6 +57,16 @@ Android session or `{"windowsInkPreview":{"enabled":false}}` on Windows.
 These switches control transient presentation and preserve normal input,
 document operations and undo. Android strategy selection is local to Android.
 
+The development extension after 2.2.0.123 reports host availability, separate
+from per-point admission and presentation. Android View hosts can subscribe
+through [AxiomAndroidSession](../android/README.md#preview-events). Ordinary
+Windows DLL and WPF hosts use [event mask 4](../windows/README.md#availability-notifications).
+The [RN controller](../react-native/README.md#observing-pen-acceleration-on-android-and-windows)
+samples each platform's preview command on its existing event pump. There is
+no new export or callback in the low-level Native C ABI. In particular,
+`axiom_native_call` on Windows reads the state with `windowsInkPreview`,
+and a bare Android NDK host owns its own layer and readiness.
+
 Android hosts that draw an independent temporary ink layer can use
 `axiom_native_android_ink_input` in place of `axiom_native_input` for the
 same batch. Pass the same owner-thread session and current attachment

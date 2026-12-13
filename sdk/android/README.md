@@ -76,10 +76,37 @@ firmware continue through the regular EGL surfaces. Styluses and narrow S65
 pen contacts are eligible. Multi-touch remains available for navigation.
 
 `readInkPreview()` and `configureInkPreview(JSONObject)` return
-`{settings, status}`. A patch changes only supplied fields. `enabled` records
+`{settings, status, reason, recoveryCount}`. A patch changes only supplied fields. `enabled` records
 intent. `ready` means the layer is initialized. Other states are `unsupported`,
 `unavailable`, `disabled`, `detached` and `starting`. To opt out at creation,
 pass `{"androidInkPreview":{"enabled":false}}`.
+
+### Preview events
+
+```kotlin
+val watch = session.subscribeInkPreview { value ->
+    val ready = value.getString("status") == "ready"
+    showPreviewHint(ready, value.getInt("recoveryCount"))
+}
+// On the main thread when unbinding the UI
+watch.close()
+```
+
+This development addition follows SDK 2.2.0.123. The main looper posts
+the initial value, then only changed snapshots. Each observer owns its JSON
+copy. Short transitions can coalesce, including during view replacement.
+`reason` is `deviceUnsupported` or `driverUnavailable` on fallback and JSON
+null otherwise. Unsupported hardware stays `unsupported` even on opt-out.
+`recoveryCount` counts transitions back to readiness after a driver or layer
+failure in this session. A normal attach or an ordinary toggle adds nothing.
+The adapter does not force a driver restart. Host readiness alone says
+nothing about admission of an individual contact.
+
+Register and close on the main thread. There are up to 64 observers per
+session. A throwing observer is removed and logged. Closing the returned
+`AutoCloseable` is idempotent. Session close removes all observers and
+cancels queued notifications. React Native uses the same snapshot via the
+controller event pump. The NDK alone has no Java layer or callback.
 
 | Field | Default | Calibration options |
 | --- | --- | --- |

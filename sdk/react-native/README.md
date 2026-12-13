@@ -39,10 +39,10 @@ allow those separate exact lanes; they do not establish arbitrary cross-version
 combinations or requalify the other platforms. All hosts attach one opaque session
 token to one `AxiomCanvasView`; the Controller and view share that session.
 
-The Windows RNW/Fabric app has been built and launched on a physical Windows
-machine, with Controller state and working toolbar buttons. Canvas input Z order
-was corrected after the user reported no ink/preview; drawing after that correction
-still requires physical revalidation. See the [Windows report](../../docs/planning/sdk/react-native/evidence/2026-11-02-windows-rnw-physical-003/report.md).
+The [original RNW host report](../../docs/planning/sdk/react-native/evidence/2026-11-02-windows-rnw-physical-003/report.md)
+predates the Windows input fixes. The [December acceptance record](../../docs/planning/sdk/evidence/20261213-sdk-inventory/acceptance.md)
+covers continuous touch writing and zoom on RNW and the Android S65 checks.
+The newer preview notification is listed separately.
 
 This package is marked `qualification = NOT_QUALIFIED` until each platform has a real RN app build and physical input/lifecycle evidence.
 
@@ -125,6 +125,52 @@ The same entry exports `AxiomDemo` and `AxiomDemoBoards` for existing consumers.
 Source and host setup instructions live in `demos/react-native/` in the matching
 Axiom checkout. Applications using their own UI can import the Controller and
 `AxiomCanvasView` directly from `@mostorm/axiom-react-native`.
+
+## Observing pen acceleration on Android and Windows
+
+The platform preview is a public, session-local capability. The subscription
+below is a development addition after 2.2.0.123. Use matching JS and native
+packages. Apple and Web have no corresponding preview object.
+
+```ts
+const preview = controller.windowsInkPreview ?? controller.androidInkPreview;
+const stop = preview?.subscribe?.(({status, reason, recoveryCount, settings}) => {
+  // Run synchronously. The shell also checks its selected tool and preset.
+  updatePenTray({ready: status === 'ready', reason, recoveryCount, mode: settings?.brushMode});
+});
+// When the view changes controller or unmounts
+stop?.();
+```
+
+Subscribe returns an idempotent unsubscribe function immediately. The controller
+delivers the initial snapshot and changes to settings, status, reason or recovery
+count on the JS event pump. All preview listeners on a controller share a read
+about every 250 ms. A new subscription, a successful configure or explicit
+`dispatchEvents()` requests an earlier sample. Transitions may coalesce.
+A short outage can still increment the counter between two ready snapshots.
+No observer means no background preview reads. No per-point events are sent.
+
+The event and its settings are frozen. A ready host can still decline a
+particular brush, gesture or contact. The Demo marks the active eligible pen
+with a subtle green dot when ready and amber on a host fallback. Disabled,
+unsupported, starting or detached hosts show no mark. `reason` is null in
+normal states. A platform can report `deviceUnsupported`, `driverUnavailable`
+or `presenterUnavailable`. If there is no attached Windows view, no host
+command or a read error, the notification omits settings and reports
+`detached`, `unsupported` with `hostUnsupported`, or `unavailable` with
+`requestFailed` respectively. Normal sampling resumes automatically.
+`read()` and `configure()` retain their existing rejection behavior.
+
+Listener callbacks must return synchronously. A throw or Promise pauses
+that listener and reports an error through `onError`. Explicit
+`dispatchEvents()` resumes paused listeners. Preview observers share the
+64-subscription limit. Unsubscribing or closing successfully suppresses
+outstanding deliveries. Settings, counters and events stay out of document
+history, sync and snapshots.
+
+Android uses the same round-only brush defaults on compatible S65 devices.
+Its normal path is canvas-local `surface`. Other devices keep EGL. See the
+Android platform package for input and firmware constraints.
 
 ## Configuring the Windows Ink preview
 

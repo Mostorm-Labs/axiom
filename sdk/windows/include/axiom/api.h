@@ -14,7 +14,13 @@ extern "C" {
 typedef uint64_t axiom_runtime;
 typedef uint64_t axiom_buffer;
 typedef uint64_t axiom_subscription;
-enum axiom_event_mask { AXIOM_EVENT_OPERATION = 1, AXIOM_EVENT_STATE = 2 };
+enum axiom_event_mask {
+    AXIOM_EVENT_OPERATION = 1,
+    AXIOM_EVENT_STATE = 2,
+    /* Initial then changed windowsInkPreview read values, no binary payload.
+       Check version.features.windowsInkPreviewEvents before subscribing. */
+    AXIOM_EVENT_INK_PREVIEW = 4
+};
 enum axiom_data_progress {
     AXIOM_DATA_UNAVAILABLE = 0,
     AXIOM_DATA_PENDING = 1,

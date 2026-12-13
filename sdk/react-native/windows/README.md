@@ -13,9 +13,11 @@ Fabric host needs app-local Windows App SDK initialization. The provider DLL is
 named `MostormAxiom.dll` to match the C++/WinRT activation namespace; the pure
 engine remains `axiom.dll`. The canvas HWND is placed above RNW's sibling
 ContentIsland within its layout rectangle so native pointer input can reach it.
-These integration fixes do not change the public C ABI or protocol. Drawing and
-preview remain pending physical revalidation; SDK 0.4.3 remains NOT_QUALIFIED
-until the release evidence contract is complete.
+The physical RNW run at `610b2c122` covered continuous finger writing,
+rapid reversals and pinch zoom. The user confirmed stable preview after the
+surface synchronization fix. The [acceptance record](../../../docs/planning/sdk/evidence/20261213-sdk-inventory/acceptance.md)
+separates that run from the new status callback and from latency measurements.
+The old 0.4.3 qualification record remains historical.
 
 ## Desktop annotation on Windows 11
 

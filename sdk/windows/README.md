@@ -150,6 +150,32 @@ The C ABI accepts `{"command":"windowsInkPreview","action":"read"}` and
 Inspect `value.status` and `value.settings` on success. A `BUSY` response
 requires waiting for the current input or handoff to finish.
 
+### Availability notifications
+
+After 2.2.0.123, check `version.features.windowsInkPreviewEvents == 1`
+on the ordinary or annotation DLL host. Subscribe on the window owner thread
+using the existing ABI v1 entry points.
+
+```cpp
+auto watch = canvas.subscribe(AXIOM_EVENT_INK_PREVIEW,
+    [&](uint32_t, const axiom::Json& value, std::span<const uint8_t>) {
+        ready = value.at("status") == "ready";
+    });
+canvas.dispatchEvents();
+// When unbinding the UI
+canvas.unsubscribe(watch);
+```
+
+The C mask is 4. C and WPF hosts call `axiom_dispatch_events` on the owner
+thread even when no stroke is being drawn. Keep the delegate alive until
+unsubscribe or close. Copy the borrowed UTF-8 JSON during the callback, then
+post UI work. Never reenter the SDK. The initial and changed values match
+`readWindowsInkPreview()` with no binary payload. `reason` is
+`presenterUnavailable` on fallback and null otherwise. `recoveryCount` counts
+successful returns from presenter retry, even when dispatch coalesces a
+brief outage. Ordinary input, disabled settings and normal initial creation
+do not increment the count. An initialized host still checks brush eligibility.
+
 ### Transparent annotation surfaces
 
 Pass `{"windowsAnnotationOverlay":true}` in `axiom_options.open_json` to open a

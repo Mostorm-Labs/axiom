@@ -150,6 +150,23 @@ void visibility() {
 }
 
 int main() {
+    WindowsInkAvailability health;
+    WindowsInkOptions options;
+    const auto initial = health.snapshot(options, true);
+    check(initial.at("status") == "ready" && initial.at("reason").is_null() &&
+          initial.at("recoveryCount") == 0, "initialization is not recovery");
+    health.failed();
+    health.failed();
+    check(health.snapshot(options, false).at("reason") == "presenterUnavailable", "explain fallback");
+    health.restored();
+    health.restored();
+    check(health.snapshot(options, true).at("recoveryCount") == 1, "count each outage once");
+    health.failed();
+    health.restored();
+    options.enabled = false;
+    const auto disabled = health.snapshot(options, true);
+    check(disabled.at("status") == "disabled" && disabled.at("reason").is_null() &&
+          disabled.at("recoveryCount") == 2, "preserve recovery between dispatches without counting opt-out");
     optionsAndBrushes();
     probeSettings();
     visibility();
