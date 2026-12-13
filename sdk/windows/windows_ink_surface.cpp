@@ -26,6 +26,7 @@ WindowsInkSurface::WindowsInkSurface(IDCompositionDesktopDevice* device, IDCompo
 
 void WindowsInkSurface::resize(const AnnotationInkSettings& settings) {
     if (!settings.width || !settings.height) return;
+    std::lock_guard lock(mutex_);
     const RECT next{0, 0, static_cast<LONG>(settings.width), static_cast<LONG>(settings.height)};
     if (EqualRect(&next, &viewport_)) return;
     viewport_ = next;
@@ -154,6 +155,7 @@ void WindowsInkSurface::drawRegion(RECT dirty, bool initialize) {
 }
 
 void WindowsInkSurface::update(const WindowsInkUpdate& update, bool admitted, const AnnotationInkSettings& settings) {
+    std::lock_guard lock(mutex_);
     if (update.phase == WindowsInkPhase::kDown) {
         auto& fresh = strokes_.emplace_back();
         fresh.id = update.pointer;
@@ -198,6 +200,7 @@ void WindowsInkSurface::update(const WindowsInkUpdate& update, bool admitted, co
 }
 
 std::optional<std::uint64_t> WindowsInkSurface::deadline() const noexcept {
+    std::lock_guard lock(mutex_);
     std::optional<std::uint64_t> first;
     for (const auto& s : strokes_)
         if (s.tip && (!first || s.expires < *first)) first = s.expires;
@@ -205,6 +208,7 @@ std::optional<std::uint64_t> WindowsInkSurface::deadline() const noexcept {
 }
 
 void WindowsInkSurface::expire(std::uint64_t now) {
+    std::lock_guard lock(mutex_);
     RECT dirty{};
     for (auto& s : strokes_) if (s.tip && s.expires <= now) s.removeTip(dirty);
     paint(dirty);
@@ -212,6 +216,7 @@ void WindowsInkSurface::expire(std::uint64_t now) {
 
 template<class Released>
 void WindowsInkSurface::removeReleased(Released released) {
+    std::lock_guard lock(mutex_);
     RECT dirty{};
     std::erase_if(strokes_, [&](const Stroke& s) {
         if (!s.release || !released(s.release)) return false;
@@ -230,6 +235,7 @@ void WindowsInkSurface::retireAnnotations(const std::vector<std::uint32_t>& ids)
 }
 
 void WindowsInkSurface::cancel() {
+    std::lock_guard lock(mutex_);
     RECT dirty{};
     for (auto& s : strokes_) {
         if (!s.visible) continue;

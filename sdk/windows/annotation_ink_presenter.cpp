@@ -251,17 +251,18 @@ class AnnotationInkPresenter::Impl {
 public:
     Impl(HWND window, AnnotationInkPreview preview) : box(std::make_shared<Mailbox>(window)), preview(preview) {}
 
-    // The timer only posts to InkDesktopHost. All drawing attributes, wet
-    // visuals and drying state remain owned by the independent Ink thread.
+    // Post to InkDesktopHost. Its work can overlap independent input.
     static void CALLBACK timerFired(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) noexcept {
         auto* self = static_cast<Impl*>(context);
         (void)self->run([self] { self->serveDeadlines(); }, false);
     }
 
     void scheduleDeadline() {
+        // Do not wait for a drawing transaction while holding the input mailbox.
+        const auto expiry = surface ? surface->deadline() : std::nullopt;
         std::lock_guard lock(box->mutex);
         if (!box->window) return;
-        const auto delay = clock.relativeDueTime100ns(GetTickCount64(), surface ? surface->deadline() : std::nullopt);
+        const auto delay = clock.relativeDueTime100ns(GetTickCount64(), expiry);
         if (!delay) {
             SetThreadpoolTimer(timer, nullptr, 0, 0);
             return;

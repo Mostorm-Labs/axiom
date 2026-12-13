@@ -9,12 +9,13 @@
 
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <optional>
 
 namespace canvas::sdk {
 
-// Owned exclusively by InkDesktopHost's input thread. Only the overlay uses
-// these points. The Runtime receives measured input separately.
+// Independent input and InkDesktopHost work (tip expiry and handoff) can
+// overlap. This surface owns only the overlay. Runtime input is queued first.
 class WindowsInkSurface {
 public:
     WindowsInkSurface(IDCompositionDesktopDevice*, IDCompositionVisual2* root);
@@ -22,7 +23,7 @@ public:
     void update(const WindowsInkUpdate&, bool admitted, const AnnotationInkSettings&);
     void retire(std::uint64_t throughRelease);
     void retireAnnotations(const std::vector<std::uint32_t>& ids);
-    bool empty() const noexcept { return strokes_.empty(); }
+    bool empty() const noexcept { std::lock_guard lock(mutex_); return strokes_.empty(); }
     bool failed() const noexcept { return failed_.load(); }
     void cancel();
     std::optional<std::uint64_t> deadline() const noexcept;
@@ -54,6 +55,9 @@ private:
         void draw(ID2D1DeviceContext*, ID2D1SolidColorBrush*, const RECT&) const;
     };
 
+    // A mutation and the corresponding BeginDraw/EndDraw/Commit are one
+    // transaction. Never acquire a mailbox lock while holding this lock.
+    mutable std::mutex mutex_;
     Microsoft::WRL::ComPtr<IDCompositionDesktopDevice> device_;
     Microsoft::WRL::ComPtr<IDCompositionSurfaceFactory> factory_;
     Microsoft::WRL::ComPtr<IDCompositionVisual2> visual_;

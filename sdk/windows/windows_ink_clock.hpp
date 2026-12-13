@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -25,24 +26,30 @@ class WindowsInkRetry {
     unsigned attempts_ = 0;
 };
 
-// The Ink thread owns this clock. The HWND thread can be busy rendering or
-// committing a stroke when a display or lift deadline expires.
+// Independent input schedules deadlines while InkDesktopHost can be
+// consuming them. Hold this lock only for the deadline values themselves.
 class WindowsInkClock {
   public:
-    void begin(std::uint64_t now, std::uint32_t delay) noexcept { revealAt_ = now + delay; }
-    bool waitingToShow() const noexcept { return revealAt_.has_value(); }
-    void cancelReveal() noexcept { revealAt_.reset(); }
+    void begin(std::uint64_t now, std::uint32_t delay) noexcept {
+        std::lock_guard lock(mutex_);
+        revealAt_ = now + delay;
+    }
+    bool waitingToShow() const noexcept { std::lock_guard lock(mutex_); return revealAt_.has_value(); }
+    void cancelReveal() noexcept { std::lock_guard lock(mutex_); revealAt_.reset(); }
     bool reveal(std::uint64_t now) noexcept {
+        std::lock_guard lock(mutex_);
         if (!revealAt_ || now < *revealAt_) return false;
         revealAt_.reset();
         return true;
     }
 
     void hold(std::uint32_t id, std::uint64_t now, std::uint32_t delay) {
+        std::lock_guard lock(mutex_);
         lifts_[id] = now + delay;
     }
-    void forget(std::uint32_t id) { lifts_.erase(id); }
+    void forget(std::uint32_t id) { std::lock_guard lock(mutex_); lifts_.erase(id); }
     std::vector<std::uint32_t> takeDue(std::uint64_t now) {
+        std::lock_guard lock(mutex_);
         std::vector<std::uint32_t> result;
         for (auto it = lifts_.begin(); it != lifts_.end();) {
             if (it->second <= now) {
@@ -53,6 +60,7 @@ class WindowsInkClock {
         return result;
     }
     std::optional<std::uint64_t> next() const noexcept {
+        std::lock_guard lock(mutex_);
         auto deadline = revealAt_;
         for (const auto& entry : lifts_)
             if (!deadline || entry.second < *deadline) deadline = entry.second;
@@ -69,6 +77,7 @@ class WindowsInkClock {
     }
 
   private:
+    mutable std::mutex mutex_;
     std::optional<std::uint64_t> revealAt_;
     std::map<std::uint32_t, std::uint64_t> lifts_;
 };

@@ -12,6 +12,15 @@ target_include_directories(axiom_windows_ink PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}
 target_include_directories(axiom_windows_ink PRIVATE "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
 target_link_libraries(axiom_windows_ink PRIVATE canvas_runtime_composition ole32 user32 dcomp d2d1 d3d11 dwmapi runtimeobject windowsapp)
 
+if(BUILD_TESTING)
+  add_executable(axiom_windows_ink_surface_tests "${PROJECT_SOURCE_DIR}/verification/sdk_controller/windows_ink_surface_test.cpp")
+  target_compile_features(axiom_windows_ink_surface_tests PRIVATE cxx_std_20)
+  target_compile_definitions(axiom_windows_ink_surface_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(axiom_windows_ink_surface_tests PRIVATE axiom_windows_ink)
+  add_test(NAME SDKWindowsInkSurface COMMAND axiom_windows_ink_surface_tests)
+  set_tests_properties(SDKWindowsInkSurface PROPERTIES RUN_SERIAL TRUE TIMEOUT 45)
+endif()
+
 add_library(axiom_windows_binding OBJECT api.cpp native_platform.cpp)
 target_compile_features(axiom_windows_binding PRIVATE cxx_std_20)
 target_compile_definitions(axiom_windows_binding PRIVATE AXIOM_DLL_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
