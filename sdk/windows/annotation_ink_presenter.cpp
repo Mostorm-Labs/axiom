@@ -337,11 +337,12 @@ public:
     }
 
     ~Impl() noexcept {
-        // On Windows 11 an Ink worker can still return through InputHost
-        // while the last presenter is releasing COM references. Hold the
-        // already loaded module only through the worker join and COM cleanup.
+        // Windows 11 can still dispatch an InputHost callback after the
+        // InkDesktopHost thread exits and CoUninitialize returns. Keep the
+        // already loaded system module mapped for the lifetime of this process.
+        // Axiom itself and all per-presenter resources remain unloadable.
         HMODULE inputHost = nullptr;
-        if (host) (void)GetModuleHandleExW(0, L"InputHost.dll", &inputHost);
+        if (host) (void)GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"InputHost.dll", &inputHost);
         {
             std::lock_guard lock(box->mutex);
             box->window = nullptr;
@@ -397,7 +398,6 @@ public:
             if (inkThread) waitForSignal(inkThread.get());
         }
         if (ownsCom) CoUninitialize();
-        if (inputHost) FreeLibrary(inputHost);
     }
 
     template <typename Action>

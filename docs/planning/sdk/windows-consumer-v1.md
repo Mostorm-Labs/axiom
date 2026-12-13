@@ -139,6 +139,11 @@ fallback contact keeps its input path through release or cancellation.
 Availability and brush eligibility are independent. Both requests use the existing UTF-8 JSON buffer ownership
 and thread rules and accept no binary payload.
 
+On Windows 11, asynchronous system input work can outlive the presenter
+thread. The host retains the already loaded system InputHost module until
+process exit. Closing the board still releases its contacts, presenter,
+timers and graphics resources. The SDK DLL keeps its normal unload contract.
+
 | Field | Accepted value and effect |
 | --- | --- |
 | enabled | Boolean. Disabling returns contacts to normal Axiom input. |
