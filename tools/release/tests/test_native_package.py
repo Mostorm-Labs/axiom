@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -58,6 +59,19 @@ class NativePackageTest(unittest.TestCase):
             package=root/'package'
             self.assertTrue((package/'windows/AxiomReactNative.vcxproj').is_file())
             self.assertIn('<TargetName>MostormAxiom</TargetName>', (package/'windows/AxiomReactNative.vcxproj').read_text())
+            self.assertTrue((package/'windows/AxiomWindowRegions.h').is_file())
+            self.assertTrue((package/'windows/AxiomWindowHost.h').is_file())
+            self.assertTrue((package/'src/specs/AxiomCanvasViewNativeComponent.ts').is_file())
+            for path in package.rglob('*'):
+                self.assertFalse(path.name.startswith(('AxiomDemo', 'AxiomChrome', 'AxiomSelectionPopup',
+                                                       'AxiomCustomWindowHost', 'AxiomAnnotation')), path)
+            project = (package/'windows/AxiomReactNative.vcxproj').read_text()
+            self.assertNotIn('AXIOM_RNW_CUSTOM_WINDOW_HOST', project)
+            self.assertNotIn('shlwapi.lib', project.lower())
+            for item in ET.fromstring(project).findall('.//{*}ClInclude[@Include]'):
+                name = item.attrib['Include']
+                if name.startswith('Axiom'):
+                    self.assertTrue((package/'windows'/name).is_file(), name)
             self.assertTrue((package/'native/windows/bin/axiom.dll').is_file())
             self.assertTrue((package/'native/windows/lib/axiom.lib').is_file())
             self.assertTrue((package/'native/windows/include/axiom/api.h').is_file())
@@ -66,6 +80,23 @@ class NativePackageTest(unittest.TestCase):
             self.assertEqual(result['adapter'],'consumer-built')
             self.assertTrue((package/'README.md').is_file())
             self.assertTrue(json.loads((package/'package.json').read_text())['private'] is False)
+
+    def test_rnw_demo_targets_resolve_popup_and_optional_wpf_project(self):
+        host = REPO/'demos/react-native/hosts/windows'
+        companion = ET.parse(host/'AxiomDesktopAnnotation.targets')
+        def resolve(element):
+            return (host/element.removeprefix('$(MSBuildThisFileDirectory)').replace('\\', '/')).resolve()
+        targets = resolve(companion.find('{*}Import').attrib['Project'])
+        self.assertEqual(targets, host/'AxiomDemo.targets')
+        annotation = resolve(companion.findtext('.//{*}AxiomAnnotationProject'))
+        self.assertEqual(annotation, REPO/'apps/windows_annotation/AxiomAnnotation.csproj')
+        self.assertTrue(annotation.is_file())
+        demo = ET.parse(targets)
+        popup = resolve(demo.findtext('.//{*}AxiomDemoSpec'))
+        self.assertEqual(popup, host.parent.parent/'src/AxiomSelectionPopupNativeComponent.ts')
+        self.assertTrue(popup.is_file())
+        self.assertIn('AXIOM_RNW_CUSTOM_WINDOW_HOST=1', demo.findtext('.//{*}PreprocessorDefinitions'))
+        self.assertTrue((host/'AxiomCustomWindowHost.h').is_file())
 
     def test_stage_common_package_contains_shared_api_without_native_payload(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -77,6 +108,8 @@ class NativePackageTest(unittest.TestCase):
             self.assertFalse(metadata.get('private',False))
             self.assertTrue((package/'api/axiom.mjs').is_file())
             self.assertTrue((package/'src/controller.ts').is_file())
+            self.assertTrue((package/'src/AxiomSelectionPopupNativeComponent.ts').is_file())
+            self.assertFalse((package/'src/specs/AxiomSelectionPopupNativeComponent.ts').exists())
             demo = metadata['exports']['./demo']
             self.assertEqual(demo['react-native'], './example.tsx')
             self.assertTrue((package/demo['default']).is_file())

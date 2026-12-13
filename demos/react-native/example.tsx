@@ -45,7 +45,7 @@ import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/de
 import {
   landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
 } from './src/demo-windows-layout.mjs';
-import {focusSelectionTrigger, SelectionPopup, type SelectionPopupHandle} from './src/selection-popup';
+import {focusSelectionTrigger, hasNativePopup, SelectionPopup, type SelectionPopupHandle} from './src/selection-popup';
 import {
   createDemoCreationAppearance,
   DEMO_APPEARANCE_RANGES,
@@ -1078,7 +1078,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
     setTriggers(current => current[menu] === x ? current : {...current, [menu]:x});
   const openMenu = (menu: SelectionMenu) => {
     const trigger = triggerViews.current[menu];
-    if (isWindows && trigger && toolbarView.current) {
+    if (hasNativePopup && trigger && toolbarView.current) {
       trigger.measureLayout(toolbarView.current, x => setTriggerPosition(menu, x));
     }
     onOpen(menu);
@@ -1095,9 +1095,9 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
           menu === 'textColor' && changeShape);
         return <React.Fragment key={menu}>
           {leadingRule && divider}
-          <View ref={isWindows ? view => { triggerViews.current[menu] = view; } : undefined}
-            collapsable={isWindows ? false : undefined}
-            onLayout={landscape && !isWindows ? ({nativeEvent:{layout}}) => setTriggerPosition(menu, layout.x) : undefined}>
+          <View ref={hasNativePopup ? view => { triggerViews.current[menu] = view; } : undefined}
+            collapsable={hasNativePopup ? false : undefined}
+            onLayout={landscape && !hasNativePopup ? ({nativeEvent:{layout}}) => setTriggerPosition(menu, layout.x) : undefined}>
             <DemoButton label={menuLabel(menu)} icon={menuIcon(menu)} visual={preview(menu)}
               variant="object" indicator={menu === 'textColor' && textColor ? paintColor(textColor,mode)
                 : !landscape && (menu === 'stroke' || menu === 'fill') ? paint[menu] : undefined}
@@ -1122,7 +1122,12 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
     if (width > 0 && height > 0)
       setSize(current => current?.[0] === width && current[1] === height ? current : [width, height]);
   };
-  if (isWindows) {
+  const windowsMenu = isWindows && !!quick && <ScrollView key={activeMenu} testID="demo-selection-menu" onAccessibilityEscape={() => onDismiss(true)}
+    style={{flexGrow:0, maxHeight:Math.max(0, roomForMenu - 2)}}
+    keyboardShouldPersistTaps="handled" contentContainerStyle={styles.quickContent}>
+    <ChromeOptions.Provider value={landscape}>{quick}</ChromeOptions.Provider>
+  </ScrollView>;
+  if (hasNativePopup) {
     // Separate tight HWNDs leave the gap and the area beside the narrower panel to the canvas.
     return (
       <WindowsChromeLayout.Provider value={null}>
@@ -1141,11 +1146,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
             onPopupEscape={() => onDismiss(true)}>
             <View collapsable={false} style={[styles.shapeQuick, {position:'relative', alignSelf:'flex-start',
               width:menuWidth, maxHeight:roomForMenu, boxShadow:undefined}]}>
-              {!!quick && <ScrollView key={activeMenu} testID="demo-selection-menu" onAccessibilityEscape={() => onDismiss(true)}
-                style={{flexGrow:0, maxHeight:Math.max(0, roomForMenu - 2)}}
-                keyboardShouldPersistTaps="handled" contentContainerStyle={styles.quickContent}>
-                <ChromeOptions.Provider value={landscape}>{quick}</ChromeOptions.Provider>
-              </ScrollView>}
+              {windowsMenu}
             </View>
           </SelectionPopup>
       </WindowsChromeLayout.Provider>
@@ -1164,7 +1165,14 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
         {compact ? <ScrollView horizontal showsHorizontalScrollIndicator={!landscape}
           contentContainerStyle={styles.dockContent}>{controls}</ScrollView> : controls}
       </ChromePanel>
-      {!!quick && position && size && (
+      {windowsMenu && visible && position && size && roomForMenu > 0 && (
+        <ChromePanel radius={9}
+          style={[styles.shapeQuick, {width:menuWidth, left:clampedMenuLeft, maxHeight:roomForMenu},
+            above ? {bottom:height-position.y+6} : {top:position.y+size[1]+6}]}>
+          {windowsMenu}
+        </ChromePanel>
+      )}
+      {!!quick && position && size && !isWindows && (
         <ScrollView key={activeMenu} testID="demo-selection-menu" onAccessibilityEscape={() => onDismiss(true)}
           style={[styles.shapeQuick, {width:menuWidth}, compact ? {
           top:topInset+footerHeight+6, left:8, maxHeight:compact.maxQuickHeight,
@@ -3092,7 +3100,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     (!landscape || crop || unlockOnly || menus.length || selectedImage?.available || editableObjectText);
   const chrome = (
     <>
-      {(isWindows ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
+      {(hasNativePopup ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
         <SelectionToolbar selection={showSelectionToolbar ? selection : undefined} camera={state?.camera} viewport={viewport}
           topInset={panelTop} bottomInset={bottomInset}
           rightInset={showParameters || dockMenu === 'navigator' ? parameterWidth + dockGutter : 0}

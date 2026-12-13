@@ -1,5 +1,8 @@
+#ifdef _WIN32
 #define NOMINMAX
-#include "../../sdk/react-native/windows/AxiomChromeAppearance.h"
+#include "../../sdk/react-native/windows/AxiomWindowRegions.h"
+#endif
+#include "../../demos/react-native/hosts/windows/AxiomChromeArtwork.h"
 
 #undef NDEBUG
 #include <array>
@@ -35,16 +38,25 @@ int main() {
     constexpr int viewportWidth = 440, viewportHeight = 130;
     std::array<std::uint32_t, viewportWidth * viewportHeight> artwork{};
     paintPanel(artwork, viewportWidth, viewportHeight, pill, scale);
-    const HRGN cutout = MostormAxiom::createChromePanelCutout(pill, cutoutInset);
+#ifdef _WIN32
+    const HRGN cutout = MostormAxiom::createWindowCutout(
+        {pill.x, pill.y, pill.width, pill.height, pill.radius, 0, 0}, cutoutInset);
     assert(cutout);
+#endif
     for (int y = 0; y < viewportHeight; ++y) {
       for (int x = 0; x < viewportWidth; ++x) {
         const float distance = roundedDistance(pill, radiusOf(pill), x + 0.5f, y + 0.5f);
         const auto opacity = artwork[y * viewportWidth + x] >> 24;
+        if (distance < -cutoutInset - 2) assert(opacity == 0);
+        if (distance >= -cutoutInset && distance <= -0.5f) assert(opacity == 255);
+#ifdef _WIN32
         if (distance <= -0.5f && opacity < 255) assert(PtInRegion(cutout, x, y));
         if (distance > -0.5f) assert(!PtInRegion(cutout, x, y));
+#endif
       }
     }
+#ifdef _WIN32
     DeleteObject(cutout);
+#endif
   }
 }

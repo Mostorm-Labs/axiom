@@ -1,4 +1,5 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildThisFileDirectory)AxiomDemo.targets" />
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'AxiomRNPhysical'">
     <AxiomAnnotationProject Condition="'$(AxiomAnnotationProject)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\apps\windows_annotation\AxiomAnnotation.csproj</AxiomAnnotationProject>
     <AxiomAnnotationBuildDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntDir)', 'DesktopAnnotation'))</AxiomAnnotationBuildDir>

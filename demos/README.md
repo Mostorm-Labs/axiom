@@ -25,4 +25,4 @@ python3 demos/web/serve.py --directory "$AXIOM_WEB_DEMO_DIR" --host 0.0.0.0 --po
 
 - Web SDK ZIP 和 npm 包只含库及其配套文件。Demo 组装和浏览器验证使用同一个文件清单。发布校验会逐项比对 Demo 和 SDK 的文件哈希。
 - RN 的公共包保留 `@mostorm/axiom-react-native/demo` 和现有根导出，组装时从这里复制一次界面源码。四个平台依赖公共包，宿主工程独立维护。Android 的标准与 S65 调试包复用同一组装函数。
-- Windows C++ Demo 和外部 DLL 验证使用同一份示例源码。C 加载器和桥接测试只在 `verification/sdk_windows_dll` 中构建。Windows 批注产品的位置和依赖保持不变。
+- Windows C++ Demo 和外部 DLL 验证使用同一份示例源码。C 加载器和桥接测试只在 `verification/sdk_windows_dll` 中构建。独立的 [WPF 批注调试应用](../apps/windows_annotation/README.md) 也可随 RNW Demo 一起构建。

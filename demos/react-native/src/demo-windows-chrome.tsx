@@ -1,5 +1,6 @@
 import React, {useCallback, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {processColor, StyleSheet, View, type ColorValue, type ViewProps} from 'react-native';
+import {hasNativePopup} from './selection-popup';
 
 function rgb(value: ColorValue | undefined, fallback: number) {
   const argb = processColor(value);
@@ -80,6 +81,6 @@ export function ChromePanel({radius = 12, visible = true, onLayout, style, ...pr
   }, [visible, layout, radius, fill, border]);
 
   return <View {...props} ref={layout ? view : undefined} collapsable={layout ? false : props.collapsable}
-    style={layout ? [style, {borderRadius: 0, borderColor: 'transparent', boxShadow: undefined}] : style}
+    style={layout && hasNativePopup ? [style, {borderRadius: 0, borderColor: 'transparent', boxShadow: undefined}] : style}
     onLayout={layout ? event => { onLayout?.(event); layout.refresh(); } : onLayout} />;
 }

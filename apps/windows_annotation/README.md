@@ -1,5 +1,10 @@
 # Axiom Windows screen annotation
 
+This is Axiom's standalone WPF debugging app. Keep it available for Windows SDK
+regression tests even when a product implements its own annotation experience.
+It can also run beside the [RNW Demo](../../demos/react-native/README.md#desktop-annotation-on-windows-11)
+using the same installed SDK. Neither build needs a product checkout.
+
 The x64 app uses C# and WPF (.NET Framework 4.8.1) for a floating toolbar and the public Axiom Windows SDK for the live, transparent input canvas. It opens on the monitor under the cursor. The desktop stays visible, and the canvas receives pen, touch and mouse input while annotation is active. The close button or Esc ends annotation. The session is temporary.
 
 The toolbar offers six colors, a marker and a round pen. The laser pointer and object eraser sit beside the writing tools, followed by undo, redo, clear, export and exit. New sessions start with a red round pen. The marker draws a translucent 13.2-DIP line with flat ends. The round pen draws a solid 6.6-DIP line with rounded ends. The laser fades and creates no undo entry. Clear removes all ink in one undoable action. Export saves a PNG of the active monitor with ink and hides the toolbar for the capture. Windows resolves the destination through the current user's Pictures folder, including folder redirection.

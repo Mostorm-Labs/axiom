@@ -63,6 +63,7 @@ git worktree add --detach C:/Users/NearHub/.codex/worktrees/rnw-verify/axiom ori
 
 ```powershell
 $rev = git rev-parse HEAD
+$demoTargets = (Resolve-Path demos/react-native/hosts/windows/AxiomDemo.targets).Path
 $run = "out\windows-remote\$($rev.Substring(0, 8))-$(Get-Date -Format yyyyMMdd-HHmmss)"
 python tools/release/build_native_sdk.py --target windows-x64 --build "$run\native-build" --output "$run\native-install" --offline
 if ($LASTEXITCODE) { throw "Native SDK build failed: $LASTEXITCODE" }
@@ -74,14 +75,14 @@ if ($LASTEXITCODE) { throw "Windows adapter staging failed: $LASTEXITCODE" }
 
 先用仓库的依赖解析入口准备锁定的 Semantic 和 Skia SDK，再验证离线构建。本次测试的消费者同时安装同次生成的 `@mostorm/axiom-react-native` 与 `@mostorm/axiom-react-native-windows`。把两个本地包放到消费者锁文件指定的位置。在新的测试消费者中，从包生成的锁文件开始就使用这两个来源。保留已完成的旧环境用于回归。
 
-在 RNW Demo 工程中使用 `npm ci`、RNW autolink 和 `MSBuild`。
+在 RNW Demo 工程中使用 `npm ci`、RNW autolink 和 `MSBuild`。保留上一步解析的 `$demoTargets` 绝对路径，确认工程中安装了与 RNW 匹配的 `@react-native-windows/codegen`。如果还要联调 WPF 批注，改用同目录的 `AxiomDesktopAnnotation.targets`，该文件会一并导入 Demo 的原生弹窗和面板。
 
 ```powershell
 npm ci --no-audit --no-fund
 if ($LASTEXITCODE) { throw "Dependency install failed: $LASTEXITCODE" }
 node node_modules/react-native/cli.js autolink-windows --no-telemetry
 if ($LASTEXITCODE) { throw "RNW autolink failed: $LASTEXITCODE" }
-MSBuild windows/AxiomRNPhysical.sln /restore /t:AxiomRNPhysical /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 /p:PlatformToolsetVersion=145 /p:WindowsTargetPlatformVersion=10.0.26100.0 /p:AppxBundle=Never /m:2 /nr:false /v:minimal
+MSBuild windows/AxiomRNPhysical.sln /restore /t:AxiomRNPhysical /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 /p:PlatformToolsetVersion=145 /p:WindowsTargetPlatformVersion=10.0.26100.0 /p:AppxBundle=Never "/p:ForceImportAfterCppTargets=$demoTargets" /m:2 /nr:false /v:minimal
 if ($LASTEXITCODE) { throw "RNW build failed: $LASTEXITCODE" }
 ```
 

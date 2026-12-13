@@ -10,6 +10,10 @@ The common npm package preserves the `./demo` subpath and existing named Demo
 exports. Its source-checkout entry points forward to [demos](../../demos/README.md).
 Staging embeds the shared Demo sources once in the common package. The four
 platform packages contain no copy of that application or its host projects.
+The private RNW popup spec travels with the common Demo entry, outside the
+platform codegen directory. Only the [Windows Demo build](../../demos/react-native/README.md#running-the-windows-demo)
+provides its native implementation. The Windows package generates the canvas
+component independently.
 
 Each platform package depends on the shared package and contains only its own
 adapter plus the matching `sdk/native` Runtime build:

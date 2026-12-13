@@ -168,6 +168,22 @@ The demo opens maximized with its native title bar hidden. Press Alt+F4 to
 close it. The host registers the demo's file picker for PNG, JPEG, and WebP files
 up to 16 MiB.
 
+For the native selection windows, toolbar edges and icon provider, import
+[AxiomDemo.targets](hosts/windows/AxiomDemo.targets) from the matching checkout.
+The Demo app needs `@react-native-windows/codegen` 0.84.0 in its `node_modules`.
+If dependencies are hoisted, set `/p:AxiomDemoCodegen` to the full path to that
+package's `bin.js`. From the repository root, set `$rnwSolution` to the generated
+solution and use a Visual Studio developer shell.
+
+```powershell
+$demoTargets = (Resolve-Path demos/react-native/hosts/windows/AxiomDemo.targets).Path
+msbuild $rnwSolution /t:AxiomRNPhysical /p:Configuration=Release /p:Platform=x64 "/p:ForceImportAfterCppTargets=$demoTargets"
+```
+
+The target generates the popup in the build's intermediate directory. Without
+this import the shared Demo uses React Native panels in canvas window cutouts.
+The platform SDK builds without the Demo checkout.
+
 ### Desktop annotation on Windows 11
 
 Launch `AxiomAnnotation.exe` from the same folder as `AxiomRNPhysical.exe`.
@@ -188,6 +204,8 @@ $annotationTargets = (Resolve-Path demos/react-native/hosts/windows/AxiomDesktop
 msbuild $rnwSolution /t:AxiomRNPhysical /p:Configuration=Release /p:Platform=x64 "/p:ForceImportAfterCppTargets=$annotationTargets"
 ```
 
+This single import includes the Demo targets above and builds the
+[WPF debugging app](../../apps/windows_annotation/README.md).
 The targets place `AxiomAnnotation.exe` next to the RNW executable. Keep both
 executables, the single `axiom.dll`, and the RNW runtime files and resources
 together when distributing the unpackaged app. On the target PC, the

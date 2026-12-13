@@ -33,7 +33,9 @@ or freeze a new ABI.
 | `runtime/scene`, `runtime/render` | Derived scene, spatial data, rendering, and presentation. These are not alternate canonical document owners. |
 | `runtime/foundation`, `schema` | Shared contracts/value types and versioned formats. A header being under `include/` does not make it a consumer SDK contract. |
 | `demos` | Standalone SDK consumers, shared UI, host samples and Demo assets. Preserve the existing React Native package exports during staging. |
-| `apps`, `debug_ui`, `verification` | Hosts, demos, adapters, and verification. Some platform adapters are reused by the SDK; inspect actual dependencies before moving or deleting code. |
+| `runtime/platform` | Private platform adapters and host font integration shared by SDK targets and verification consumers. Keep application UI out of these targets. |
+| `apps` | WPF screen annotation for debugging the Windows SDK and the brush qualification lab. Keep the WPF consumer independent of product repositories. |
+| `debug_ui`, `verification` | Debug tools, verification hosts and retained fixtures. Production SDK builds must not depend on the minimal host or retired Canvas application. |
 
 The usual consumer path is Shell -> SDK facade/transport -> private Session/adapters
 -> shared Runtime owners -> OperationEngine -> canonical document, with derived

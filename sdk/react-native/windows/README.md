@@ -23,6 +23,11 @@ The Windows Demo host and optional companion annotation project use the same
 `axiom.dll`. See [RNW host setup](../../../demos/react-native/README.md#running-the-windows-demo)
 for the entry point and MSBuild instructions.
 
+The adapter owns HWND placement, input and the window regions reserved for
+host controls. The optional native selection windows, panel artwork and icon
+provider are compiled only when the Demo solution imports its targets.
+The WPF debugging app remains a separate executable.
+
 ## Canvas input
 
 The Windows Demo uses Windows Ink for live round-pen strokes from a finger,
