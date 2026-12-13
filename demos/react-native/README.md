@@ -73,17 +73,28 @@ file UI. The iOS Demo module supplies both callbacks. The Windows sample
 supplies the image picker. Other RN hosts can provide their own callbacks.
 The relevant buttons are enabled when the host provides the capability.
 
-macOS and RN Web use the desktop toolbars, which adapt as the window resizes.
-Windows keeps the primary and selection controls in fixed bands around its
-native canvas window. The shared menus open in RN Windows dialogs.
-Android and iPad use the same floating toolbars in landscape when the app
-viewport is at least 820 layout units wide. Portrait and narrower windows
-keep the compact controls. The toolbars overlay the canvas.
-Swipe the bottom tray for additional brushes. Tap the active brush again
-to set its width. Each brush remembers its width for the session. Changing
-the tray's ink color shares its RGB across subsequent brush choices.
+### Choosing tools in a narrow window
+
+[Compact controls](src/compact-chrome.tsx) follow the NearHub Canvas editor
+study in `canvas.pen` (03-editor, WK9TF). Android, iOS and touch-first RN Web
+use them in portrait. RN Web and macOS also use them when the available
+width is below 820 layout units. iPhone keeps the compact controls in both
+orientations. The open panel scrolls independently of the canvas.
+
+- Tap the home icon for the session's board list. Tap the title to rename the board.
+- Open **画板设置** for appearance, pages, view history, the diagnostic console
+  and board commands. Share stays disabled until the host supplies a sharing flow.
+- Tap the nib for five widths, scrollable pens and eraser, and a fixed ink
+  control. The down arrow keeps the drawing tool active. The check mark switches
+  to pan. Each pen remembers its width. Selecting a compact ink color applies
+  it to subsequent pen choices in that tray.
+- **更多工具** opens the tool grid. When objects are selected, the first row
+  opens their commands. **详细参数** opens the same inspector as the console.
+
+In wider landscape views the phone controls give way to the full toolbars.
 The lower-left zoom menu holds viewport actions that do not fit next to
-the brush tray. Page navigation is at the lower right.
+the brush tray. Page navigation is at the lower right. Windows keeps fixed
+bands around its native canvas window and opens RN Windows dialogs.
 
 ## Running the React Native Web Demo
 

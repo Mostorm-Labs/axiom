@@ -17,6 +17,10 @@ type NavigationCommand = 'fit' | 'zoom' | 'undo' | 'redo';
 export function demoChromeMode(platform: string, width: number, height: number, touch: boolean):
   'desktop' | 'tablet' | 'compact';
 
+export function compactLayout(width: number, height: number): Record<
+  'header' | 'dock' | 'top' | 'bottom' | 'heightLimit' | 'penWidth' | 'sheetWidth' | 'settingsWidth', number
+> & {fullHeightConsole:boolean};
+
 export function layoutDemoChrome(width: number, height: number, toolCount: number, brushCount: number, options?: {
   headerWidth?: number;
   touchFooter?: {trayWidth: number; overflow: readonly NavigationCommand[]};

@@ -23,11 +23,24 @@ export function landscapeChromeMetrics(cell) {
   };
 }
 
-// Desktop windows reflow at every width. Only touch-first native devices
-// switch to the compact phone layout in portrait or when split-screen is narrow.
+// RNW reserves bands around an HWND. Other hosts can overlay the controls.
 export function demoChromeMode(platform, width, height, touch) {
-  if (platform === 'web' || platform === 'windows' || platform === 'macos') return 'desktop';
-  return touch && width > height && width >= 820 ? 'tablet' : 'compact';
+  if (platform === 'windows') return 'desktop';
+  if (width < 820 || (touch && width <= height)) return 'compact';
+  if (platform === 'web' || platform === 'macos') return 'desktop';
+  return touch ? 'tablet' : 'compact';
+}
+
+// Layout is relative to the safe viewport. Panels float above the same canvas.
+export function compactLayout(width, height) {
+  const header = 48, dock = 54;
+  const top = 8 + header + 6, bottom = 16 + dock + 8;
+  const available = Math.max(1, width - 16);
+  return {
+    header, dock, top, bottom, fullHeightConsole:height < 360, heightLimit: Math.max(1, height - top - bottom),
+    penWidth: Math.min(460, available), sheetWidth: Math.min(368, available),
+    settingsWidth: Math.min(300, available),
+  };
 }
 
 export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFooter, headerWidth} = {}) {

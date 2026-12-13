@@ -13,7 +13,19 @@ const browser = await chromium.launch({
 const errors = [];
 const button = (scope, name) => scope.getByRole('button', {name, exact: true});
 const state = page => page.evaluate(() => window.testControllers[0].readState());
-const ready = (page, expected = {}) => page.waitForFunction(async ({objects, selected, canUndo, canRedo, finished}) => {
+// The bundled Playwright accepts a Promise as truthy in waitForFunction.
+// Poll completed SDK reads so admission is never mistaken for a presented frame.
+async function waitForSdk(page, read, argument) {
+  const deadline = performance.now() + 25000;
+  while (performance.now() < deadline) {
+    const result = await page.evaluate(read, argument);
+    if (result) return result;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  }
+  assert.fail('Timed out waiting for ' + read.toString().slice(0,190));
+}
+
+const ready = (page, expected = {}) => waitForSdk(page, async ({objects, selected, canUndo, canRedo, finished}) => {
   const state = await window.testControllers?.[0]?.readState();
   return state?.surface.available &&
     (objects === undefined || state.objects === objects) &&
@@ -21,7 +33,7 @@ const ready = (page, expected = {}) => page.waitForFunction(async ({objects, sel
     (canUndo === undefined || state.canUndo === canUndo) &&
     (canRedo === undefined || state.canRedo === canRedo) &&
     (!finished || !state.text.phase);
-}, expected, {timeout: 25000});
+}, expected);
 
 async function openDemo({width, height, touch, mobile}) {
   const page = await browser.newPage({viewport: {width, height}, deviceScaleFactor: touch ? 2 : 1,
@@ -49,7 +61,7 @@ async function openDemo({width, height, touch, mobile}) {
   assert(response?.ok(), 'The standalone React Native Web Demo page should be served');
   assert.match(await page.title(), /React Native Web/);
   await page.waitForFunction(() => window.testControllers?.length > 0);
-  await button(page.getByTestId('demo-dock'), '图形').waitFor();
+  await button(page.getByTestId('demo-dock'), '更多工具').waitFor();
   await ready(page);
   assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch);
   return page;
@@ -76,7 +88,7 @@ async function verifyInkPreviewSettings(page, name) {
   const before = await readPaintState();
   for (const [action,expected] of [['切换为深色','dark'],['切换为浅色','light']]) {
     await button(page, action).click();
-    await page.waitForFunction(async mode => await window.testControllers[0].readBoardColorMode() === mode, expected);
+    await waitForSdk(page, async mode => await window.testControllers[0].readBoardColorMode() === mode, expected);
     assert.deepEqual(await readPaintState(), before);
     await capture(page, name + '-board-' + expected);
   }
@@ -124,7 +136,7 @@ async function verifyBrushPalette(page) {
   const choose = async (label, rgb) => {
     await trigger.click();
     await button(palette,'画笔颜色 · ' + label).click();
-    await page.waitForFunction(async rgb => {
+    await waitForSdk(page, async rgb => {
       const brush = await window.testControllers[0].readBrushConfig();
       return brush.color.slice(0,3).every((c,i) => Math.round(c*255) === rgb[i]);
     },rgb);
@@ -133,7 +145,7 @@ async function verifyBrushPalette(page) {
   };
   await choose('黑',[0,0,0]);
   await button(page,'切换为深色').click();
-  await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
+  await waitForSdk(page, async () => await window.testControllers[0].readBoardColorMode() === 'dark');
   await choose('天空',[15,64,116]); // displayed #8bbcf0
   await trigger.click();
   await button(palette,'自定义颜色').click();
@@ -141,19 +153,19 @@ async function verifyBrushPalette(page) {
   assert.equal(await custom.inputValue(),'#8bbcf0');
   await custom.fill('#474747');
   await custom.press('Tab');
-  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig())
+  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig())
     .color.slice(0,3).every(c => Math.round(c*255) === 184));
   assert.equal(await custom.inputValue(),'#474747');
   await trigger.click();
   await palette.waitFor({state:'hidden'});
   await choose('黑',[255,255,255]);
   await button(tray,'钢笔').click();
-  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).size === 8);
+  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig()).size === 8);
   await button(tray,'Pen').click();
-  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig()).color[0] === 1);
+  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig()).color[0] === 1);
   await choose('白',[0,0,0]);
   await button(page,'切换为浅色').click();
-  await page.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'light');
+  await waitForSdk(page, async () => await window.testControllers[0].readBoardColorMode() === 'light');
   const after = await state(page);
   assert.deepEqual([after.generation,after.canUndo,after.objects],[before.generation,before.canUndo,before.objects]);
 }
@@ -184,17 +196,13 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
   const navigationBox = await navigation.boundingBox();
   const pageBox = await page.getByTestId('demo-page-navigation').boundingBox();
   assert.equal(navigationBox.y + navigationBox.height, pageBox.y + pageBox.height);
-  if (name === 'phone') {
-    assert(trayBox.y + trayBox.height < navigationBox.y, 'Phone puts the tray above the corner rails');
-  } else {
-    assert(navigationBox.x + navigationBox.width < trayBox.x && trayBox.x + trayBox.width < pageBox.x);
-    assert.equal(trayBox.y + trayBox.height, height - 20);
-  }
+  assert(navigationBox.x + navigationBox.width < trayBox.x && trayBox.x + trayBox.width < pageBox.x);
+  assert.equal(trayBox.y + trayBox.height, height - 20);
 
   const initialObjects = (await state(page)).objects;
   const panel = page.getByTestId('demo-dock-panel');
   await button(tray, '钢笔').click();
-  await page.waitForFunction(async () => (await window.testControllers[0].readBrushConfig())?.size === 8);
+  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig())?.size === 8);
   await draw(page, [width * .2, height * .55], [width * .44, height * .67]);
   await ready(page, {objects: initialObjects + 1, canUndo: true});
   await button(tray, '钢笔').click();
@@ -231,18 +239,138 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
   return {before, initialObjects};
 }
 
+async function verifyCompactChrome(page, width, height) {
+  const dock = page.getByTestId('demo-dock');
+  const settings = button(page, '画板设置');
+  const sheet = page.getByTestId('demo-dock-panel');
+  await settings.waitFor();
+  assert.equal(await dock.getByRole('button').count(),2);
+  for (const id of ['demo-page-navigation','demo-board-navigation','demo-brush-tools','shape-toolbar']) {
+    assert.equal(await page.getByTestId(id).count(),0);
+  }
+  const bounds = async region => {
+    const b = await region.boundingBox();
+    assert(b.x >= 0 && b.y >= 0 && b.x+b.width <= width+.5 && b.y+b.height <= height+.5,
+      'Group stays in the viewport: '+JSON.stringify(b));
+    return b;
+  };
+  const targets = async region => {
+    const small = await region.getByRole('button').evaluateAll(bs=>bs.filter(b=>{
+      const {width,height} = b.getBoundingClientRect();
+      return width<43.9 || height<43.9;
+    }).map(b=>b.getAttribute('aria-label')));
+    assert.deepEqual(small, [],'Every compact control has a 44 point target');
+  };
+  const title = await bounds(page.getByTestId('demo-board-identity'));
+  const actions = await bounds(page.getByTestId('demo-parameters-entry'));
+  assert(title.x+title.width < actions.x);
+  const rail = await bounds(dock);
+  assert(Math.abs(rail.x+rail.width/2-width/2)<1);
+  await targets(dock);
+  await capture(page, 'compact-'+width);
+  await settings.click();
+  await button(sheet,'外观').click();
+  await targets(sheet);
+  const popover = await bounds(sheet);
+  assert(popover.y>=title.y+title.height && popover.y+popover.height<rail.y);
+  await button(sheet,'短圆角').click();
+  await button(sheet,'胶囊型').click();
+  await capture(page,'compact-appearance-'+width);
+  await button(sheet,'关闭面板').click();
+  await settings.click();
+  await button(sheet,'控制台').click();
+  const consoleBox = await bounds(page.getByTestId('demo-parameters'));
+  if (height < 360) {
+    assert(consoleBox.height >= height - 20, 'Short windows leave enough room to scroll parameter fields');
+    assert.equal(await dock.count(), 0);
+  }
+  await button(page,'关闭参数').click();
+  await dock.waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+  assert.deepEqual(await page.getByTestId('canvas-workspace').boundingBox(),{x:0,y:0,width,height});
+}
+
+async function verifyCompactEditing(page) {
+  const sheet = page.getByTestId('demo-dock-panel');
+  const pen = page.getByRole('button',{name:/^选择画笔/});
+  const tray = page.getByTestId('demo-brush-tools');
+  const more = button(page,'更多工具');
+  const initial = await state(page);
+  await pen.click();
+  const color = button(tray,'选择共享墨色');
+  const fixed = await color.boundingBox();
+  await button(tray,'激光笔').scrollIntoViewIfNeeded();
+  assert.deepEqual(await color.boundingBox(),fixed,'Horizontal swiping keeps the ink control pinned');
+  await button(tray,'橡皮').click();
+  await button(sheet,'整个对象').click();
+  await waitForSdk(page, async () => (await window.testControllers[0].readState()).eraserMode === 1);
+  await button(tray,'圆笔').click();
+  await color.click();
+  await button(sheet,'墨色 · 红').click();
+  await button(tray,'钢笔').click();
+  await button(sheet,'钢笔 · 适中').click();
+  await waitForSdk(page, async () => {
+    const cfg = await window.testControllers[0].readBrushConfig();
+    return cfg.size===4 && Math.round(cfg.color[0]*255)===214;
+  });
+  await capture(page,'phone-pen-width');
+  await button(sheet,'收起选笔，继续绘制').click();
+  await sheet.waitFor({state:'hidden'});
+  assert.equal((await state(page)).generation,initial.generation);
+  await draw(page,[38,195],[144,239]);
+  await ready(page,{objects:initial.objects+1,canUndo:true});
+  await button(page,'画板设置').click();
+  await button(sheet,'视图与历史').click();
+  await button(sheet,'撤销').click();
+  await ready(page,{objects:initial.objects,canRedo:true});
+  await button(sheet,'重做').click();
+  await ready(page,{objects:initial.objects+1});
+  await more.click();
+  await button(sheet,'图形').click();
+  await button(sheet,'矩形').click();
+  await draw(page,[65,312],[275,462]);
+  // Compare with the committed shape, after the pending create has been presented.
+  const selected = await waitForSdk(page, async count => {
+    const value = await window.testControllers[0].readState();
+    return value.objects === count && value.selected.length === 1 && !value.pending.intents.length &&
+      value.lastCommit.presentedGeneration === value.generation && value;
+  }, initial.objects+2);
+  await more.click();
+  const edit = button(sheet,'编辑图形');
+  await edit.waitFor();
+  assert((await edit.boundingBox()).y < (await button(sheet,'平移').boundingBox()).y);
+  await capture(page,'phone-selection');
+  await edit.click();
+  await button(sheet,'填充').click();
+  assert.equal((await state(page)).generation,selected.generation);
+  await button(sheet,'填充色 · 红').click();
+  await waitForSdk(page, async () => {
+    const style = await window.testControllers[0].appearance.read();
+    return Math.round(style.values.fill[0]*255)===224;
+  });
+  await button(sheet,'详细参数').click();
+  await page.getByTestId('demo-parameters').waitFor();
+  await button(page,'关闭参数').click();
+  await pen.click();
+  await button(sheet,'结束绘制，返回浏览').click();
+  await sheet.waitFor({state:'hidden'});
+}
+
 try {
   if (output) await fs.mkdir(output, {recursive: true});
   for (const profile of [
     {name: 'desktop', width: 1440, height: 900, touch: false, target: 40, pens: 8},
-    {name: 'phone', width: 390, height: 844, touch: true, mobile: true, target: 44, pens: 6},
+    {name: 'phone', width: 390, height: 844, touch: true, mobile: true},
   ]) {
     const preview = await openDemo(profile);
     if (profile.name === 'desktop') {
       await verifyInkPreviewSettings(preview, profile.name);
       await verifyBrushPalette(preview);
     }
-    await verifyChrome(preview, profile);
+    if (profile.name === 'phone') {
+      await verifyCompactChrome(preview,profile.width,profile.height);
+      await verifyCompactEditing(preview);
+    } else await verifyChrome(preview, profile);
     if (profile.name === 'desktop') {
       const toolbar = preview.getByTestId('shape-toolbar');
       const menu = preview.getByTestId('demo-selection-menu');
@@ -256,14 +384,14 @@ try {
       const fill = () => preview.evaluate(async () => (await window.testControllers[0].appearance.read()).values.fill);
       await button(toolbar,'填充').click();
       await black.click();
-      await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 0);
+      await waitForSdk(preview, async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 0);
       assert.deepEqual(await fill(),[0,0,0,1]);
       await waitForBlackSelection();
       await preview.keyboard.press('Escape');
       await menu.waitFor({state:'hidden'});
       const painted = await state(preview);
       await button(preview,'切换为深色').click();
-      await preview.waitForFunction(async () => await window.testControllers[0].readBoardColorMode() === 'dark');
+      await waitForSdk(preview, async () => await window.testControllers[0].readBoardColorMode() === 'dark');
       assert.equal((await state(preview)).generation,painted.generation);
       await button(toolbar,'填充').click();
       await white.waitFor();
@@ -272,7 +400,7 @@ try {
       const inactive = await border(black);
       assert.notEqual(active,inactive);
       await black.click();
-      await preview.waitForFunction(async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 1);
+      await waitForSdk(preview, async () => (await window.testControllers[0].appearance.read()).values.fill[0] === 1);
       assert.deepEqual(await fill(),[1,1,1,1]);
       await waitForBlackSelection();
       await preview.mouse.move(82,685);
@@ -290,50 +418,23 @@ try {
   assert.match(await original.text(), /<title>Axiom SDK Demo<\/title>/);
   const {before, initialObjects} = await verifyChrome(page, tablet);
   const dock = page.getByTestId('demo-dock');
-  const tray = page.getByTestId('demo-brush-tools');
   const navigation = page.getByTestId('demo-board-navigation');
 
   const resize = async (width, height) => {
     await page.setViewportSize({width, height});
-    await page.waitForFunction(async ({width, height}) => {
+    await waitForSdk(page, async ({width, height}) => {
       const {surface} = await window.testControllers[0].readState();
       return surface.width === width && surface.height === height;
     }, {width, height});
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
-  const pageRail = page.getByTestId('demo-page-navigation');
-  for (const [width, height] of [[736, 924], [390, 844]]) {
-    await resize(width, height);
-    if (width === 736) await capture(page, 'tablet-portrait-reflow');
-    assert.equal(await page.getByTestId('demo-dock-shell').count(), 1,
-      `At ${width} pixels the toolbar still uses the shared rounded shell`);
-    await button(tray, '画笔颜色').waitFor();
-    const penButton = await button(tray, 'Pen').boundingBox();
-    assert(penButton.width >= 44 && penButton.height >= 44, 'Reflow keeps the brush target at least 44 × 44');
-    const [toolbarBox, brushBox, leftRail, rightRail] = await Promise.all(
-      [dock, tray, navigation, pageRail].map(region => region.boundingBox()));
-    for (const region of [toolbarBox, brushBox, leftRail, rightRail]) {
-      assert(region.x >= 0 && region.x + region.width <= width, 'Each tool group fits the viewport');
-    }
-    assert(Math.abs(brushBox.x + brushBox.width / 2 - width / 2) < 2, 'The reflowed brush tray is centered');
-    assert(leftRail.x + leftRail.width <= rightRail.x, 'The navigation and page controls do not overlap');
-    if (width === 736) {
-      assert(leftRail.x + leftRail.width <= brushBox.x && brushBox.x + brushBox.width <= rightRail.x,
-        'The portrait tablet fits three separate groups along the bottom');
-      assert.equal(brushBox.y + brushBox.height, leftRail.y + leftRail.height);
-      const zoom = navigation.getByRole('button', {name: /^缩放比例/});
-      await zoom.click();
-      await button(page.getByTestId('demo-dock-panel'), '适配').waitFor();
-      await zoom.click();
-    }
-    const scrollbars = await tray.evaluate(element => [...element.querySelectorAll('div')]
-      .filter(child => child.scrollWidth > child.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(child).overflowX))
-      .map(child => getComputedStyle(child).scrollbarWidth));
-    assert.deepEqual(scrollbars, ['none'], 'Brush choices can scroll with the scrollbar hidden');
-    const laser = button(tray, '激光笔');
-    await laser.scrollIntoViewIfNeeded();
-    const [laserBox, eraserBox] = await Promise.all([laser.boundingBox(), button(tray, '切换橡皮擦').boundingBox()]);
-    assert(laserBox.x + laserBox.width <= eraserBox.x, 'Scrolling reaches the last brush without displacing the eraser');
+  for (const [width, height] of [[820,1180],[736,924],[580,622],[390,844],[320,622],[700,290]]) {
+    await resize(width,height);
+    await verifyCompactChrome(page,width,height);
+    await button(dock,'更多工具').click();
+    await button(page.getByTestId('demo-dock-panel'),'编辑图形').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('demo-dock-panel').waitFor({state:'hidden'});
   }
   await resize(1180, 820);
   const resized = await state(page);
@@ -352,7 +453,7 @@ try {
   await editor.press('A');
   await editor.press('Enter');
   await editor.press('B');
-  await page.waitForFunction(async () => {
+  await waitForSdk(page, async () => {
     const snapshot = await window.testControllers[0].text.read();
     return String.fromCharCode(...snapshot.projection) === 'A\nB';
   });
@@ -390,7 +491,7 @@ try {
   await button(identity, '菜单').click();
   await button(page.getByTestId('demo-dock-panel'), '新建画板').click();
   await button(page, '创建').click();
-  await page.waitForFunction(async () => {
+  await waitForSdk(page, async () => {
     const different = await window.testControllers?.[1]?.readState();
     return different?.surface.available && different.objects === 0;
   });

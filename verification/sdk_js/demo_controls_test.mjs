@@ -503,17 +503,33 @@ test('selection toolbar keeps the same DIP gaps when the Windows viewport or cam
   }
 });
 
-test('macOS and Web use the same responsive toolbars in wide and narrow windows', async () => {
+test('Web and native use the compact shell on phones and portrait tablets', async () => {
   const {demoChromeMode} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
-  for (const [width,height] of [[1280,720],[640,800],[375,560]]) {
-    for (const platform of ['web','windows','macos']) {
-      assert.equal(demoChromeMode(platform, width, height, false), 'desktop');
+  for (const [width,height] of [[320,622],[390,844],[580,622],[736,924],[810,400]]) {
+    for (const platform of ['ios','android','web','macos']) {
+      assert.equal(demoChromeMode(platform, width, height, false), 'compact');
     }
+    assert.equal(demoChromeMode('windows',width,height,false),'desktop');
   }
-  assert.equal(demoChromeMode('web', 900, 1200, true), 'desktop');
+  for (const platform of ['ios','android','web']) {
+    assert.equal(demoChromeMode(platform, 900, 1200, true), 'compact');
+  }
+  assert.equal(demoChromeMode('web', 1180, 820, true), 'desktop');
+  assert.equal(demoChromeMode('macos', 1200, 740, false), 'desktop');
   for (const platform of ['ios','android']) {
     assert.equal(demoChromeMode(platform, 1180, 820, true), 'tablet');
     assert.equal(demoChromeMode(platform, 820, 1180, true), 'compact');
     assert.equal(demoChromeMode(platform, 820, 580, false), 'compact');
+  }
+});
+
+test('narrow panels respect both rails and keep 44 point targets even at 320 wide', async () => {
+  const {compactLayout} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  for (const [width,height] of [[320,622],[390,844],[580,622],[768,1024],[820,1180],[700,290]]) {
+    const {header, dock, top, bottom, heightLimit, penWidth, sheetWidth, settingsWidth, fullHeightConsole} = compactLayout(width,height);
+    assert.equal(fullHeightConsole, height < 360);
+    assert(header >= 44 && dock >= 44);
+    assert(top >= header + 8 && bottom >= dock + 8 && top + heightLimit + bottom <= height);
+    for (const w of [penWidth,sheetWidth,settingsWidth]) assert(w <= width - 16 && w >= 5 * 44 + 24);
   }
 });
