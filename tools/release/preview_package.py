@@ -127,6 +127,9 @@ def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision)
         copy_file(repo / 'deps.lock.json', sdk / 'locks/deps.lock.json')
         sample = 'sdk_cpp_windows' if platform == 'windows' else 'sdk_web_external'
         shutil.copytree(repo / 'verification' / sample / 'consumer', sdk / 'example', symlinks=True)
+        if platform == 'web':
+            copy_file(repo / 'sdk/web/pointer_input.mjs', sdk / 'example/pointer_input.mjs')
+            copy_file(repo / 'demos/web/serve.py', sdk / 'example/serve.py')
         copy_file(repo / 'verification' / sample / 'README.md', sdk / 'example/README.md')
         copy_file(repo / 'assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf', sdk / 'example/axiom-font.otf')
         copy_file(repo / 'assets/fonts/noto-sans-cjk-sc/LICENSE.txt', sdk / 'example/axiom-font.LICENSE.txt')
@@ -189,9 +192,8 @@ def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision)
             shutil.copytree(prefix / 'js', js, symlinks=True)
             require_font_free_payload(p.relative_to(js).as_posix() for p in js.rglob('*') if p.is_file())
             package_tree(js, output / js_name,
-                         ['axiom.mjs', 'axiom.d.mts', 'internal/axiom.mjs', 'internal/anchor-layer.mjs', 'api/axiom.mjs', 'api/axiom.d.mts', 'api/demo-controls.mjs', 'api/demo-controls.d.mts', 'api/internal/controller.mjs', 'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs', 'axiom.wasm',
-                          'pointer_input.mjs', 'text_input.mjs', 'example.html',
-                          'serve.py', 'package.json', 'README.md', 'licenses/nlohmann-json-LICENSE.MIT'], revision, 'js-sdk')
+                         ['axiom.mjs', 'axiom.d.mts', 'internal/axiom.mjs', 'internal/anchor-layer.mjs', 'api/axiom.mjs', 'api/axiom.d.mts', 'api/internal/controller.mjs', 'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs', 'axiom.wasm',
+                          'pointer_input.mjs', 'text_input.mjs', 'package.json', 'README.md', 'licenses/nlohmann-json-LICENSE.MIT'], revision, 'js-sdk')
     assets = [output / sdk_name, output / demo_name]
     if platform == 'web' and (prefix / 'js').is_dir():
         assets.append(output / js_name)

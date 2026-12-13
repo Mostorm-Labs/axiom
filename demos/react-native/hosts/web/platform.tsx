@@ -1,8 +1,8 @@
 import React, {useEffect, useLayoutEffect, useRef, useSyncExternalStore} from 'react';
 import {View, type ViewProps} from 'react-native';
-import type {Controller, ControllerOptions} from '../../../api/axiom.mjs';
+import type {Controller, ControllerOptions} from '../../../../sdk/api/axiom.mjs';
 import type {DemoFileHost, ImageMime} from '../../src/demo-file-host';
-import type * as WebSDK from '../../../web/axiom.mjs';
+import type * as WebSDK from '../../../../sdk/web/axiom.mjs';
 
 export type DemoController = Controller;
 export const isWebDemo = true;

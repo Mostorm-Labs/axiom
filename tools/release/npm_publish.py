@@ -14,7 +14,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.release.consumer_package import JS_REQUIRED
+from tools.release.consumer_package import JS_REQUIRED, require_sdk_only
 from tools.release.preview_package import require_font_free_payload
 from tools.release.version_identity import validate_manifest, identity
 
@@ -51,6 +51,7 @@ def prepare_package(archive, output, revision):
             raise ValueError('release identity mismatch')
         if set(manifest['files']) != set(names) - {'manifest.json'}:
             raise ValueError('manifest file set mismatch')
+        require_sdk_only(names)
         if set(JS_REQUIRED) - set(names):
             raise ValueError('missing required Web SDK assets')
         require_font_free_payload(names)

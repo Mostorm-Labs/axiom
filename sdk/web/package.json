@@ -15,14 +15,13 @@
     }
   },
   "files": [
-    "*.mjs",
+    "axiom.mjs",
+    "pointer_input.mjs",
+    "text_input.mjs",
     "internal/**",
     "api/**",
     "*.d.mts",
     "*.wasm",
-    "*.html",
-    "demo-icon.svg",
-    "serve.py",
     "licenses/**",
     "README.md",
     "manifest.json"

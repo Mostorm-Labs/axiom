@@ -1,1 +1,1 @@
-export * from '../../sdk/api/demo-board-file.mjs';
+export * from '../../demos/shared/demo-board-file.mjs';

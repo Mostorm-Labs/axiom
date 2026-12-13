@@ -8,6 +8,10 @@ workflow. The external Shared Data Runtime only provides the approved
 repository/storage/sync custody for those product concepts; neither layer
 duplicates Canvas semantics or the native input/render hot path.
 
+Application shells, shared controls and local launch instructions are in [demos/](demos/README.md).
+The [SDK](sdk/) owns the consumer interfaces and platform adapters.
+[Verification](verification/) exercises the installed interfaces independently.
+
 The current product targets are Web, Windows, Android, iOS and iPadOS. Web uses
 React/TypeScript + WASM/WebGL; Windows uses React Native for Windows (RNW) with
 a Native Canvas/Overlay Host; Android, iOS and iPadOS use React Native Shells

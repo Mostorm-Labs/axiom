@@ -3,14 +3,14 @@ import {
   Platform, Settings, TurboModuleRegistry, UIManager, requireNativeComponent,
   type ColorValue, type TurboModule, type ViewProps,
 } from 'react-native';
-import {AxiomError} from './index';
-import type {NativeController} from './controller';
-import NativeAxiom from './specs/NativeAxiom';
-import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeComponent';
+import {AxiomError} from '../../../sdk/react-native/src/index';
+import type {NativeController} from '../../../sdk/react-native/src/controller';
+import NativeAxiom from '../../../sdk/react-native/src/specs/NativeAxiom';
+import NativeCanvasView, {type NativeProps} from '../../../sdk/react-native/src/specs/AxiomCanvasViewNativeComponent';
 import {decodeImageBytes, encodeImageBytes, type DemoFileHost, type ImageMime} from './demo-file-host';
 
-export {createNativeController as createDemoController} from './controller';
-export type {NativeController as DemoController} from './controller';
+export {createNativeController as createDemoController} from '../../../sdk/react-native/src/controller';
+export type {NativeController as DemoController} from '../../../sdk/react-native/src/controller';
 
 export const isWebDemo = false;
 export const demoSettings = Settings;

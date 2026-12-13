@@ -7,7 +7,11 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from tools.release.consumer_package import validate_native_payload, validate_native_sdk_files, verify_release
+from tools.release.consumer_package import (
+    JS_REQUIRED, NATIVE_REQUIRED, package, require_sdk_only, validate_native_payload,
+    validate_native_sdk_files, verify_demo_pairs, verify_release,
+)
+from tools.release.demo_package import WEB_DEMO_REQUIRED, WINDOWS_EXAMPLE
 from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, package_tree
 
 REPO = Path(__file__).resolve().parents[3]
@@ -48,7 +52,19 @@ def web_windows_archives(root, release, version, build, *, web_demo_identity=Non
         package_version, package_build = web_demo_identity if kind == 'web-demo' and web_demo_identity else (version, build)
         if kind == 'windows-sdk':
             write_file(stage, 'lib/axiom.lib', b'fixture')
+            write_file(stage, 'bin/axiom.dll', b'fixture')
+            write_file(stage, 'bin/share/axiom/icudtl.dat', b'fixture')
+        if kind == 'windows-demo':
+            for file in ('axiom_example.exe', 'axiom.dll', 'icudtl.dat',
+                         *('example/' + name for name in WINDOWS_EXAMPLE),
+                         *('share/axiom/' + name for name in EXTERNAL_FONT_PAYLOAD)):
+                write_file(stage, file, b'fixture')
+        if kind == 'web-demo':
+            for file in WEB_DEMO_REQUIRED:
+                write_file(stage, file, b'fixture')
         if kind in ('js-sdk', 'web-demo'):
+            for file in JS_REQUIRED:
+                write_file(stage, file, b'fixture')
             write_file(stage, 'package.json', json.dumps({'version': package_version, 'buildNumber': package_build}).encode())
         package_tree(stage, release / name, ['payload'], REVISION, kind, version=package_version, build_number=package_build)
 
@@ -91,6 +107,47 @@ def rn_package_fixtures(root, version, build):
 
 
 class ConsumerPayloadTest(unittest.TestCase):
+    def test_sdk_rejects_demo_or_verification_files(self):
+        for name in ('api/demo-controls.mjs', 'demo-boards.mjs', 'example.html', 'serve.py',
+                     'example/main.cpp', 'verification/bridge.cpp'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Demo files'):
+                require_sdk_only([name])
+
+    def test_windows_example_ships_in_demo_without_verification_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in NATIVE_REQUIRED:
+                write_file(root / 'sdk', name, b'fixture')
+            for name in ('axiom_example.exe', 'axiom.dll', 'icudtl.dat',
+                         *('share/axiom/' + n for n in EXTERNAL_FONT_PAYLOAD)):
+                write_file(root / 'demo', name, b'fixture')
+            sdk, demo = package('windows', root / 'sdk', root / 'demo', REPO, root / 'out', REVISION)
+            with zipfile.ZipFile(sdk) as archive:
+                require_sdk_only(archive.namelist())
+                self.assertTrue(set(NATIVE_REQUIRED) <= set(archive.namelist()))
+            with zipfile.ZipFile(demo) as archive:
+                self.assertEqual({n.removeprefix('example/') for n in archive.namelist()
+                                  if n.startswith('example/')}, set(WINDOWS_EXAMPLE))
+                self.assertNotIn('example/bridge.cpp', archive.namelist())
+                self.assertNotIn('example/load_library.c', archive.namelist())
+
+    def test_release_rejects_different_demo_runtime_or_missing_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            web_windows_archives(root, root / 'release', '2.2.0', 1)
+            payloads = {}
+            for name, kind in WEB_WINDOWS.items():
+                with zipfile.ZipFile(root / 'release' / name) as archive:
+                    payloads[kind] = json.loads(archive.read('manifest.json'))['files']
+            verify_demo_pairs(payloads)
+            for kind, name in (('web-demo', 'axiom.wasm'), ('windows-demo', 'axiom.dll'),
+                               ('web-demo', 'font-assets/axiom-font.otf')):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'differ'):
+                    verify_demo_pairs({**payloads, kind: {**payloads[kind], name: 'other'}})
+            del payloads['web-demo']['demo-diagnostics.mjs']
+            with self.assertRaisesRegex(ValueError, 'incomplete web-demo'):
+                verify_demo_pairs(payloads)
+
     def test_standalone_native_sdk_rejects_font_payload(self):
         files = NATIVE_RESOURCES | {'README.md', 'include/axiom/native.h',
                                     'lib/arm64-v8a/libaxiom.so', 'assets/fonts/Example.ttf'}

@@ -23,6 +23,7 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/AxiomRuntime*'
       - 'sdk/**'
+      - 'demos/**'
       - 'verification/sdk_windows_dll/**'
       - 'verification/sdk_js/**'
       - '*sdk.lock.json'

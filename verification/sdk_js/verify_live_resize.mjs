@@ -1,4 +1,5 @@
 // External demo + real WASM/WebGL: resize must reveal pixels, not move/stretch them.
+import {stageWebConsumer} from './web_consumer_files.mjs';
 import assert from 'node:assert/strict';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import fs from 'node:fs/promises';
@@ -9,7 +10,7 @@ import {createHash} from 'node:crypto';
 
 const sdk=path.resolve(process.argv[2]), output=path.resolve(process.argv[3]);
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-live-resize-'));
-await fs.cp(sdk,root,{recursive:true});
+await stageWebConsumer(sdk,root);
 const demo=await fs.readFile(path.join(root,'example.html'),'utf8');
 await fs.writeFile(path.join(root,'example.html'),demo.replace('sdk = await createRuntime','sdk = window.sdk = await createRuntime'));
 const server=http.createServer(async(req,res)=>{

@@ -59,7 +59,7 @@ discard pending work through `loseSurface`, recreate or restore the WebGL2
 contexts, and bind again. Shutdown the adapter and Composition before
 destroying the borrowed contexts.
 
-The example `consumer/pointer_input.mjs` collects DOM pointer observations,
+The SDK adapter `sdk/web/pointer_input.mjs` collects DOM pointer observations,
 keeps the source/pointer identity, forwards coalesced samples, and cancels
 contacts on capture loss, blur or disposal. `consumer/main.cpp` retains the
 Runtime-assigned key for each contact and forwards subsequent facts through

@@ -1,5 +1,6 @@
 // Copied public SDK and real Chrome input. Oracles catch origin-based image
 // insertion, Shell-only placement, fixed-size Table stretching, and split Undo.
+import {stageWebConsumer} from './web_consumer_files.mjs';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import fs from 'node:fs/promises';import path from 'node:path';import os from 'node:os';import http from 'node:http';
 const sdkRoot=path.resolve(process.argv[2]),output=path.resolve(process.argv[3]);
@@ -7,7 +8,7 @@ const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-placement-'));
 const html=`<!doctype html><style>body{margin:0}#board{position:fixed;inset:0}.other{position:absolute;left:1100px;width:800px;height:600px}</style><div id="board"></div><script type="module">import{createRuntime}from'./axiom.mjs';window.createRuntime=createRuntime;window.packets=[];window.sdk=await createRuntime({mount:document.getElementById('board'),documentId:'ba720000000000000000000000000001',permission:'localSingleUser',onOperation:b=>packets.push([...b])});</script>`;
 let server,browser;const result={checks:{},observations:{},errors:[]};
 try{
- await fs.cp(sdkRoot,root,{recursive:true});await fs.writeFile(path.join(root,'index.html'),html);await fs.mkdir(path.dirname(output),{recursive:true});
+ await stageWebConsumer(sdkRoot,root);await fs.writeFile(path.join(root,'index.html'),html);await fs.mkdir(path.dirname(output),{recursive:true});
  const demo=await fs.readFile(path.join(root,'example.html'),'utf8');await fs.writeFile(path.join(root,'example.html'),demo.replace('sdk = await createRuntime','sdk = window.sdk = await createRuntime'));
  server=http.createServer(async(req,res)=>{try{const p=path.resolve(root,'.'+new URL(req.url,'http://local').pathname.replace(/\/$/,'/index.html'));if(!p.startsWith(root+path.sep))throw Error('path');res.setHeader('Content-Type',p.endsWith('.mjs')?'text/javascript':p.endsWith('.wasm')?'application/wasm':p.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(p));}catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  browser=await chromium.launch({executablePath:process.argv[4]??'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});const page=await browser.newPage({viewport:{width:1000,height:750},deviceScaleFactor:2});page.on('pageerror',e=>result.errors.push(String(e)));

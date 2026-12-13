@@ -1,5 +1,5 @@
-import type {Controller} from '../../api/axiom.mjs';
-import type {DiagnosticCompression, DiagnosticFonts} from '../../api/demo-board-file.mjs';
+import type {Controller} from '../../../sdk/api/axiom.mjs';
+import type {DiagnosticCompression, DiagnosticFonts} from '../../shared/demo-board-file.mjs';
 
 export type ImageMime = Parameters<Controller['importImage']>[1];
 

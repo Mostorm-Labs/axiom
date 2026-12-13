@@ -18,7 +18,7 @@ import {
   DEMO_SELECTION_MODES,
   DEMO_ERASER_MODES,
   resolveDemoBrushChoices,
-} from '../../sdk/api/demo-controls.mjs';
+} from '../../demos/shared/demo-controls.mjs';
 
 test('both object palettes use exact black and white and keep no fill separate', () => {
   for (const choices of [DEMO_QUICK_COLORS,DEMO_LANDSCAPE_QUICK_COLORS]) {
@@ -66,7 +66,7 @@ test('each ink and object swatch remains selectable after conversion through SDK
 });
 
 test('the landscape React Native demo has an image mask for every shared chrome glyph', () => {
-  const source = readFileSync(new URL('../../sdk/react-native/src/demo-icon-masks.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../demos/react-native/src/demo-icon-masks.ts', import.meta.url), 'utf8');
   const masks = new Set([...source.matchAll(/^  (\w+): \{uri: 'data:image\/png;base64,iVBORw0KGgo[^']+'\},$/gm)]
     .map(([, name]) => name));
   const tray = Object.entries(DEMO_BRUSH_NIBS).flatMap(([id, [tip]]) =>
@@ -77,7 +77,7 @@ test('the landscape React Native demo has an image mask for every shared chrome 
 });
 
 test('Windows chrome draws the brush tip and rounded outline together at the requested pixel size', async () => {
-  const {demoIconSvg} = await import('../../sdk/api/demo-controls.mjs');
+  const {demoIconSvg} = await import('../../demos/shared/demo-controls.mjs');
   const document = demoIconSvg('chalk', 30, {color:'#202124', accent:'#2F9E44', tilted:true});
   assert.match(document, /width="30" height="30" viewBox="0 0 24 24"/);
   assert.ok(document.includes(DEMO_BRUSH_NIBS.chalk[0]));
@@ -89,7 +89,7 @@ test('Windows chrome draws the brush tip and rounded outline together at the req
 });
 
 test('Windows toolbars fit in DIP space across display resolutions and system scales', async () => {
-  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   for (const [pixels, height] of [[1024, 768], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]]) {
     for (const scale of [1, 1.25, 1.5, 1.75, 2, 2.5]) {
       const width = pixels / scale;
@@ -107,7 +107,7 @@ test('Windows toolbars fit in DIP space across display resolutions and system sc
 });
 
 test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {
-  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   const full = layoutDemoChrome(1920, 1080, 8, 8);
   const {cell, railHeight, railShellHeight, brushHeight} = full.chrome;
   assert.deepEqual([cell, railHeight, railShellHeight, brushHeight], [44, 46, 38, 56]);
@@ -124,7 +124,7 @@ test('Windows keeps the landscape rail proportions while sizing to resolution an
 });
 
 test('tight Windows windows keep both tool trays reachable and fold only the zoom controls that do not fit', async () => {
-  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   const full = layoutDemoChrome(1920, 1040, 8, 8);
   assert.deepEqual(full.overflow, []);
   const wide = layoutDemoChrome(960, 520, 8, 8);
@@ -144,8 +144,8 @@ test('tight Windows windows keep both tool trays reachable and fold only the zoo
 });
 
 test('touch Demo packs whole pens with reachable eraser, color and side rails', async () => {
-  const {layoutDemoChrome} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
-  const {demoLandscapeFooter} = await import('../../sdk/api/demo-controls.mjs');
+  const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
   for (const [width, height, pens, stacked] of [
     [1280, 680, 5, false], [1180, 820, 5, false], [736, 924, 3, false], [390, 844, 6, true], [280, 720, 3, true],
   ]) {
@@ -166,7 +166,7 @@ test('touch Demo packs whole pens with reachable eraser, color and side rails', 
 });
 
 test('tablet selection menu clears the object and the right panel on a short landscape canvas', async () => {
-  const {tabletMenuFallback} = await import('../../sdk/react-native/src/demo-windows-layout.mjs');
+  const {tabletMenuFallback} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   // S65: 3840 x 2040 physical canvas pixels at density 3. The first palette would show one row.
   const layout = {left:488, width:234, menuWidth:242, menuLeft:440,
     rightEdge:1272, roomAbove:64, roomBelow:402, above:true};
@@ -201,7 +201,7 @@ test('shared demo control model exposes Pen, Marker, Fountain Pen, Pencil and th
 
 test('both hosts can render the same dock and insertion choices in order', async () => {
   const {DEMO_DOCK_ITEMS, DEMO_INSERT_ITEMS, DEMO_BACKGROUND_MODES, DEMO_FILL_MODES} =
-    await import('../../sdk/api/demo-controls.mjs');
+    await import('../../demos/shared/demo-controls.mjs');
   assert.deepEqual(DEMO_DOCK_ITEMS?.map(({id}) => id), [
     'hand', 'select', 'ink', 'eraser', 'shape', 'text', 'insert', 'board', 'properties',
   ]);
@@ -211,7 +211,7 @@ test('both hosts can render the same dock and insertion choices in order', async
 });
 
 test('flowchart presets apply drawing styles before the host imports its fonts', async () => {
-  const {DEMO_SHAPES, resolveDemoDrawingPreset} = await import('../../sdk/api/demo-controls.mjs');
+  const {DEMO_SHAPES, resolveDemoDrawingPreset} = await import('../../demos/shared/demo-controls.mjs');
   assert.equal(DEMO_SHAPES.find(shape => shape.id === 'diamond')?.shapeCode, 8);
   assert.equal(DEMO_SHAPES.find(shape => shape.id === 'parallelogram')?.shapeCode, 9);
   const catalog = [
@@ -228,7 +228,7 @@ test('flowchart presets apply drawing styles before the host imports its fonts',
 });
 
 test('the sketch preset keeps Excalifont when Xiaolai cannot be used', async () => {
-  const {resolveDemoDrawingPreset, resolveDemoFontChoices} = await import('../../sdk/api/demo-controls.mjs');
+  const {resolveDemoDrawingPreset, resolveDemoFontChoices} = await import('../../demos/shared/demo-controls.mjs');
   const noto = {id: '0202fc00000000000000000000000000', family: 'Noto Sans CJK SC'};
   const xiaolai = {id: '1103fc00000000000000000000000000', family: 'Xiaolai'};
   const withXiaolai = {id: '1203fc00000000000000000000000000', family: 'Excalifont', fallback: xiaolai.id};
@@ -246,7 +246,7 @@ test('the sketch preset keeps Excalifont when Xiaolai cannot be used', async () 
 
 test('both hosts share the board navigation layout, title and minimap math', async () => {
   const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
-    await import('../../sdk/api/demo-controls.mjs');
+    await import('../../demos/shared/demo-controls.mjs');
   assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'text', 'sticky', 'shape', 'insert']);
   assert.deepEqual(DEMO_PAGE_TABS?.map(({id}) => id), ['pages', 'comments', 'sections']);
   assert.equal(demoBoardTitle('  '), '无名称');
@@ -272,7 +272,7 @@ test('both hosts share the board navigation layout, title and minimap math', asy
 });
 
 test('landscape controls use absolute zoom choices and keep the compact tool vocabulary', async () => {
-  const controls = await import('../../sdk/api/demo-controls.mjs');
+  const controls = await import('../../demos/shared/demo-controls.mjs');
   assert.deepEqual(controls.DEMO_LANDSCAPE_TOOLS?.map(({id}) => id),
     ['hand', 'select', 'ink', 'text', 'sticky', 'shape', 'insert', 'more']);
   assert.deepEqual(controls.DEMO_ZOOM_PRESETS.map(({id}) => id), [.5, .67, 1, 2]);
@@ -281,7 +281,7 @@ test('landscape controls use absolute zoom choices and keep the compact tool voc
 });
 
 test('brush width shortcuts include each preset’s nominal size', async () => {
-  const {DEMO_LANDSCAPE_BRUSH_WIDTHS: widths} = await import('../../sdk/api/demo-controls.mjs');
+  const {DEMO_LANDSCAPE_BRUSH_WIDTHS: widths} = await import('../../demos/shared/demo-controls.mjs');
   for (const [id, expected] of Object.entries({
     round: [4, 8, 12, 16, 20], marker: [12, 18, 24, 32, 40],
     fountain: [2, 4, 8, 12, 16], pencil: [12, 16, 20, 24, 28], crayon: [12, 18, 24, 32, 40],
@@ -294,7 +294,7 @@ test('brush width shortcuts include each preset’s nominal size', async () => {
 });
 
 test('landscape navigation folds commands in order as the centered tray shrinks', async () => {
-  const {demoLandscapeFooter} = await import('../../sdk/api/demo-controls.mjs');
+  const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
   for (const [width, trayWidth, overflow] of [
     [1366, 459, []],
     [1240, 459, []],
@@ -309,7 +309,7 @@ test('landscape navigation folds commands in order as the centered tray shrinks'
 });
 
 test('the touch footer gives navigation less space and shows whole pen buttons', async () => {
-  const {demoLandscapeFooter} = await import('../../sdk/api/demo-controls.mjs');
+  const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
   for (const [width, pens, overflow] of [
     [1440, 8, []],
     [1366, 8, ['fit', 'zoom']],
@@ -325,7 +325,7 @@ test('the touch footer gives navigation less space and shows whole pen buttons',
 });
 
 test('the brush tray restores each pen’s own width and color', async () => {
-  const {createDemoBrushTray} = await import('../../sdk/api/demo-controls.mjs');
+  const {createDemoBrushTray} = await import('../../demos/shared/demo-controls.mjs');
   const available = {
     Pen: {family:1, size:16, color:[.1, .2, .9, 1]},
     Marker: {family:2, size:24, color:[1, 1, 0, .8], opacity:.45},
@@ -360,7 +360,7 @@ test('the brush tray restores each pen’s own width and color', async () => {
 });
 
 test('shared brush controls distinguish family, version and pressure source', async () => {
-  const {DEMO_BRUSH_RANGES, resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
+  const {DEMO_BRUSH_RANGES, resolveDemoBrushControls} = await import('../../demos/shared/demo-controls.mjs');
   const marker = resolveDemoBrushControls({family: 2, version: 2, pressureSource: 1});
   assert.ok(marker.ranges.includes('markerAngle'));
   assert.deepEqual(marker.options.map(({key}) => key), ['easing', 'pressureModel', 'startCap', 'endCap']);
@@ -378,7 +378,7 @@ test('shared brush controls distinguish family, version and pressure source', as
 });
 
 test('brush controls expose Alpha and width limits while honoring fixed-width and material profiles', async () => {
-  const {resolveDemoBrushControls} = await import('../../sdk/api/demo-controls.mjs');
+  const {resolveDemoBrushControls} = await import('../../demos/shared/demo-controls.mjs');
   for (const family of [1, 2, 3, 4, 5]) {
     const controls = resolveDemoBrushControls({family, version: 2, roundMode: 2, pressureSource: 1});
     for (const field of ['colorAlpha', 'minWidthRatio', 'maxWidthRatio']) {
@@ -394,7 +394,7 @@ test('brush controls expose Alpha and width limits while honoring fixed-width an
 });
 
 test('demo offers SC and the fallback-enabled NearHub handwriting face', async () => {
-  const {resolveDemoFontChoices} = await import('../../sdk/api/demo-controls.mjs');
+  const {resolveDemoFontChoices} = await import('../../demos/shared/demo-controls.mjs');
   const sc = {id: '0202fc00000000000000000000000000', family: 'Noto Sans CJK SC'};
   const legacy = {id: '1003fc00000000000000000000000000', family: 'Excalifont'};
   const fallback = {id: '1103fc00000000000000000000000000', family: 'Xiaolai'};
@@ -420,7 +420,7 @@ test('brush choices select the highest available package revision deterministica
 });
 
 test('demo creation defaults preserve a separate palette for shapes, arrows, and sticky notes', async () => {
-  const {createDemoCreationAppearance} = await import('../../sdk/api/demo-controls.mjs');
+  const {createDemoCreationAppearance} = await import('../../demos/shared/demo-controls.mjs');
   const color = (r, g, b) => [r / 255, g / 255, b / 255, 1];
   const originalStroke = color(28, 40, 56);
   let values = {fill: color(64, 140, 217), fillKind: 'hachure', stroke: originalStroke, strokeEnabled: true,
@@ -456,7 +456,7 @@ test('demo creation defaults preserve a separate palette for shapes, arrows, and
 });
 
 test('React Native demo consumes the shared control model and reads native brush state asynchronously', async () => {
-  const source = await (await import('node:fs/promises')).readFile(new URL('../../sdk/react-native/example.tsx', import.meta.url), 'utf8');
+  const source = await (await import('node:fs/promises')).readFile(new URL('../../demos/react-native/example.tsx', import.meta.url), 'utf8');
   for (const token of [
     'DEMO_BOARD_ACTIONS', 'DEMO_DRAWING_TOOLS', 'DEMO_PRESSURE_SOURCES', 'DEMO_SHAPES', 'DEMO_SELECTION_MODES', 'DEMO_ERASER_MODES', 'resolveDemoBrushChoices',
     'await controller.brushPresets()', 'await controller.readBrushConfig()', 'state?.selectionMode', 'state?.eraserMode',
@@ -464,7 +464,7 @@ test('React Native demo consumes the shared control model and reads native brush
 });
 
 test('Web demo consumes the same shape, selection and eraser vocabularies', async () => {
-  const source = await (await import('node:fs/promises')).readFile(new URL('../../sdk/web/example.html', import.meta.url), 'utf8');
+  const source = await (await import('node:fs/promises')).readFile(new URL('../../demos/web/example.html', import.meta.url), 'utf8');
   for (const token of [
     'DEMO_SHAPES', 'DEMO_SELECTION_MODES', 'DEMO_ERASER_MODES',
     'DEMO_GEOMETRY_TOOLS.map', 'DEMO_SELECTION_MODES.map', 'DEMO_ERASER_MODES.map',
@@ -472,7 +472,7 @@ test('Web demo consumes the same shape, selection and eraser vocabularies', asyn
 });
 
 test('shared shape toolbar follows camera projection and moves below a shape near the top', async () => {
-  const {positionDemoShapeToolbar} = await import('../../sdk/api/demo-controls.mjs');
+  const {positionDemoShapeToolbar} = await import('../../demos/shared/demo-controls.mjs');
   const matrix = [2, 0, 0, 2, 5, 10];
   const viewport = [8, 8, 492, 392];
   const toolbar = [200, 44];
@@ -487,7 +487,7 @@ test('shared shape toolbar follows camera projection and moves below a shape nea
 });
 
 test('selection toolbar keeps the same DIP gaps when the Windows viewport or camera changes', async () => {
-  const {positionDemoShapeToolbar} = await import('../../sdk/api/demo-controls.mjs');
+  const {positionDemoShapeToolbar} = await import('../../demos/shared/demo-controls.mjs');
   const selection = [400, 280, 610, 375];
   const size = [298, 52];
   const options = {gapBelow:44, panelSpace:54};

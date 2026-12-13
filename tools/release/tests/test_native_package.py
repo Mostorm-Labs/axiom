@@ -82,7 +82,18 @@ class NativePackageTest(unittest.TestCase):
             self.assertTrue((package/demo['default']).is_file())
             self.assertIn("from './api/demo-controls.mjs'", (package/demo['default']).read_text(encoding='utf-8'))
             self.assertTrue((package/'api/demo-controls.d.mts').is_file())
-            self.assertNotIn("export * from '../api/demo-controls.mjs'", (package/'src/index.ts').read_text())
+            root_entry = (package/'src/index.ts').read_text()
+            self.assertNotIn("export * from '../api/demo-controls.mjs'", root_entry)
+            self.assertIn("from '../api/demo-controls.mjs'", root_entry)
+            for name in ('src/demo-platform.tsx', 'src/selection-popup.windows.tsx', 'src/demo-icon-masks.ts',
+                         'api/demo-board-file.mjs', 'api/demo-board-file.d.mts'):
+                self.assertIn(name, result['files'])
+            for name in result['files']:
+                if name.endswith(('.mjs', '.mts', '.ts', '.tsx')):
+                    text = (package / name).read_text(encoding='utf-8')
+                    for path in ('../sdk/', '../shared/', '../demos/'):
+                        self.assertNotIn(path, text, name)
+            self.assertFalse((package/'hosts').exists())
             self.assertFalse((package/'native').exists())
             self.assertFalse((package/'windows').exists())
 

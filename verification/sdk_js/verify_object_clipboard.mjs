@@ -1,4 +1,5 @@
 // Copied root SDK, independent WASM owners and real Chrome input.
+import {stageWebConsumer} from './web_consumer_files.mjs';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import fs from 'node:fs/promises';import path from 'node:path';import os from 'node:os';import http from 'node:http';
 const sdkRoot=path.resolve(process.argv[2]),output=path.resolve(process.argv[3]);
@@ -6,7 +7,7 @@ const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-clipboard-'));
 const html=`<!doctype html><style>body{margin:0}#board{position:fixed;inset:0}</style><div id="board"></div><script type="module">import{createRuntime}from'./axiom.mjs';window.createRuntime=createRuntime;window.packets=[];window.sdk=await createRuntime({mount:document.getElementById('board'),permission:'localSingleUser',onOperation:b=>packets.push([...b])});</script>`;
 let browser,server;const result={checks:{},errors:[]};
 try {
- await fs.cp(sdkRoot,root,{recursive:true});await fs.writeFile(path.join(root,'index.html'),html);await fs.mkdir(path.dirname(output),{recursive:true});
+ await stageWebConsumer(sdkRoot,root);await fs.writeFile(path.join(root,'index.html'),html);await fs.mkdir(path.dirname(output),{recursive:true});
  server=http.createServer(async(req,res)=>{try{const p=path.resolve(root,'.'+new URL(req.url,'http://local').pathname.replace(/\/$/,'/index.html'));if(!p.startsWith(root+path.sep))throw Error('path');res.setHeader('Content-Type',p.endsWith('.mjs')?'text/javascript':p.endsWith('.wasm')?'application/wasm':p.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(p));}catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});const page=await browser.newPage({viewport:{width:1000,height:800}});page.on('pageerror',e=>result.errors.push(String(e)));page.on('console',m=>{if(m.text().includes('Axiom Web frame rejected:'))result.errors.push(m.text());});
  const pause=()=>page.waitForTimeout(140),read=()=>page.evaluate(()=>({state:sdk.readState(),selection:sdk.readSelection(),text:sdk.text.read(),style:sdk.appearance.read(),packets:window.packets?.length??0}));

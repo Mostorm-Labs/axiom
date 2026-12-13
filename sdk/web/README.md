@@ -26,9 +26,11 @@ await runtime.close();
 ```
 
 Give the empty mount a nonzero CSS width and height. The SDK handles drawing
-buffers, DPR, pointer capture, resize and WebGL context restoration. Run
-`python serve.py`, then open `/example.html` for a consumer using only this public
-module. No Emscripten or C++ compiler is required to consume the built JS package.
+buffers, DPR, pointer capture, resize and WebGL context restoration.
+For the standalone consumer, extract the matching `axiom-demo-web.zip`, run
+`python serve.py` there and open `/example.html`. The SDK ZIP and npm package
+contain the library. The Demo ZIP includes the page, server and resources.
+No Emscripten or C++ compiler is required to consume the built JS package.
 The distribution can also be packed locally with `npm pack --ignore-scripts`.
 The Demo exposes cache profiles and `.axiom-debug` import/export from the
 board's **诊断** menu. In landscape, that entry opens the **诊断** tab of
@@ -40,7 +42,7 @@ validates their results and commits one operation for the gesture. To build this
 profile, use the pthread Semantic runtime as the CMake package prefix, the
 matching host `protoc`, and enable `AXIOM_WEB_PTHREADS` and
 `AXIOM_CPU_PENDING_ERASE` alongside `AXIOM_BUILD_JS_SDK`.
-Serve the resulting package with `python serve.py --cross-origin-isolated`.
+Stage the Demo with this SDK and run `python serve.py --cross-origin-isolated` in its directory.
 For LAN access, also pass the host, TLS certificate and key. An embedding host
 must enable cross-origin isolation with `Cross-Origin-Opener-Policy: same-origin`
 and `Cross-Origin-Embedder-Policy: require-corp` in a secure context.
@@ -143,9 +145,9 @@ also bind a registered resource using its current `resources.publish` token.
 Invalid font files reject before registration. A busy owner or rejected
 resource publication can be retried with the same input.
 
-For `example.html`, extract the optional `axiom-font-assets.zip` archive to
-`font-assets/` next to the page. The standalone Web Demo ZIP already includes
-this directory. The Demo loads its fonts as an application at board open.
+The standalone Web Demo ZIP supplies `font-assets/` next to `example.html`.
+The Demo loads these fonts as an application at board open. Other applications
+can use the optional `axiom-font-assets.zip` archive.
 
 In landscape the primary tools and their menus sit at the top. **插入** offers
 image import, and **更多工具** contains table, section, video and comment

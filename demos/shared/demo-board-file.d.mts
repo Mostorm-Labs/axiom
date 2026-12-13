@@ -1,4 +1,4 @@
-import type {Controller, ControllerOptions, RuntimeState, Id128} from './axiom.mjs';
+import type {Controller, ControllerOptions, RuntimeState, Id128} from '../../sdk/api/axiom.mjs';
 
 interface DiagnosticPart {
   readonly size: number;

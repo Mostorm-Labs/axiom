@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {installPointerInput} from './consumer/pointer_input.mjs';
+import {installPointerInput} from '../../sdk/web/pointer_input.mjs';
 
 class Target extends EventTarget {
   constructor() { super(); this.captured = new Set(); }

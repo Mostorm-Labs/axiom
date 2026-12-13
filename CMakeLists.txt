@@ -236,7 +236,7 @@ if(AXIOM_BUILD_DEBUG_UI)
   add_subdirectory(debug_ui)
 endif()
 if(CANVAS_BUILD_RENDER AND AXIOM_BUILD_LEGACY_CANVAS_DEMO)
-  # Retired G3 host; the supported Web entrypoint is sdk/web/example.html.
+  # Retired G3 host; the supported Web entrypoint is demos/web/example.html.
   add_subdirectory(apps/axiom_canvas_demo)
 endif()
 if((BUILD_TESTING AND AXIOM_BUILD_RUNTIME_QUALIFICATION OR AXIOM_BUILD_QUALIFICATION_WEB_HOST)

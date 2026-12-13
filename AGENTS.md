@@ -32,6 +32,7 @@ or freeze a new ABI.
 | `runtime/semantic` | Canonical document state, Operations, validation, atomic apply, and codecs. Canonical mutations follow the existing OperationEngine path. |
 | `runtime/scene`, `runtime/render` | Derived scene, spatial data, rendering, and presentation. These are not alternate canonical document owners. |
 | `runtime/foundation`, `schema` | Shared contracts/value types and versioned formats. A header being under `include/` does not make it a consumer SDK contract. |
+| `demos` | Standalone SDK consumers, shared UI, host samples and Demo assets. Preserve the existing React Native package exports during staging. |
 | `apps`, `debug_ui`, `verification` | Hosts, demos, adapters, and verification. Some platform adapters are reused by the SDK; inspect actual dependencies before moving or deleting code. |
 
 The usual consumer path is Shell -> SDK facade/transport -> private Session/adapters
@@ -123,14 +124,15 @@ directory with its matching JS, WASM, and resources. Use HTTPS for the LAN URL
 because the demo needs a browser secure context to create a document.
 
 ```bash
-python3 verification/sdk_web_external/consumer/serve.py \
+python3 tools/release/demo_package.py --web-sdk "$AXIOM_WEB_SDK_DIR" --output "$AXIOM_WEB_DEMO_DIR"
+python3 demos/web/serve.py \
   --directory "$AXIOM_WEB_DEMO_DIR" --host 0.0.0.0 --port 4186 \
   --tls-cert "$AXIOM_DEMO_TLS_CERT" --tls-key "$AXIOM_DEMO_TLS_KEY"
 ```
 
 Use a test certificate that covers the advertised LAN address or hostname and
-keep its private key outside the served directory. Open the LAN URL and verify
-that the demo initializes before sharing `https://<LAN-address>:<port>/example.html`
+keep its private key outside the served directory. Skip staging when using an
+already assembled Demo. Open the LAN URL and verify that the demo initializes before sharing `https://<LAN-address>:<port>/example.html`
 with the user. Tell the user if the development certificate needs site-specific
 browser approval.
 

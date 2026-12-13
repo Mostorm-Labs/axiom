@@ -30,12 +30,15 @@ on the macOS development host.
 The shipped demo and example default to /MT and need no VC redistributable;
 `-DAXIOM_EXAMPLE_CRT=MD` independently exercises a /MD caller against the same DLL.
 
-Activate an x64 MSVC developer shell, then from this extracted SDK:
+Extract `axiom-sdk-windows.zip` and the matching `axiom-demo-windows.zip` to
+sibling directories named `sdk` and `demo`. The Demo includes the consumer source
+under `example/`. From the SDK directory in an x64 MSVC developer shell, run the following commands.
 
 ```powershell
-cmake -S example -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAxiomSDK_DIR="$PWD/lib/cmake/AxiomSDK"
+cmake -S ../demo/example -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAxiomSDK_DIR="$PWD/lib/cmake/AxiomSDK"
 cmake --build build
-ctest --test-dir build --output-on-failure
+Copy-Item ../demo/share build -Recurse -Force
+./build/axiom_example.exe --test
 ./build/axiom_example.exe
 ```
 

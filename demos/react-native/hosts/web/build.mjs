@@ -1,7 +1,8 @@
-import {access, copyFile, cp, mkdir, mkdtemp, realpath, rm} from 'node:fs/promises';
+import {copyFile, mkdir, mkdtemp, realpath, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build, context} from 'esbuild';
+import {stageWebConsumer} from '../../../web/stage.mjs';
 
 const [first, outputPath] = process.argv.slice(2);
 const preview = first === '--preview';
@@ -14,8 +15,6 @@ if (!preview && (!sdkPath || !outputPath)) {
 const demoPath = fileURLToPath(new URL('.', import.meta.url));
 const root = preview ? process.env.INIT_CWD ?? process.cwd() : process.cwd();
 const sdk = await realpath(path.resolve(root, sdkPath));
-await Promise.all(['axiom.mjs', 'axiom.d.mts', 'axiom.wasm', 'example.html'].map(
-  file => access(path.join(sdk, file))));
 
 const options = {
   absWorkingDir: demoPath,
@@ -38,17 +37,7 @@ const options = {
 };
 
 async function stage(output) {
-  await cp(sdk, output, {recursive: true});
-  const fonts = path.resolve(demoPath, '../../../../assets/fonts');
-  const fontAssets = path.join(output, 'font-assets');
-  await mkdir(fontAssets, {recursive: true});
-  await cp(path.join(fonts, 'imported'), path.join(fontAssets, 'fonts'), {recursive: true, force: false});
-  for (const [source, target] of [
-    ['NotoSansCJKsc-Regular.otf', 'axiom-font.otf'], ['resource.json', 'noto-font.json'],
-    ['LICENSE.txt', 'axiom-font.LICENSE.txt'], ['NOTICE.txt', 'axiom-font.NOTICE.txt'],
-  ]) {
-    await copyFile(path.join(fonts, 'noto-sans-cjk-sc', source), path.join(fontAssets, target));
-  }
+  await stageWebConsumer(sdk, output);
   await copyFile(path.join(demoPath, 'index.html'), path.join(output, 'rn-web.html'));
   return {...options, outfile: path.join(output, 'rn-web.js')};
 }

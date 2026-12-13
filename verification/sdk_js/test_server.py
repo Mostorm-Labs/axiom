@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 class StandaloneServerTest(unittest.TestCase):
     def _serves_entry(self, entry, *server_args):
-        script = Path(__file__).parents[1] / 'sdk_web_external/consumer/serve.py'
+        script = Path(__file__).parents[2] / 'demos/web/serve.py'
         with tempfile.TemporaryDirectory(prefix='axiom-js-server-') as temp:
             root = Path(temp)
             (root / entry).write_text('<title>SDK</title>', encoding='utf-8')
@@ -48,7 +48,7 @@ class StandaloneServerTest(unittest.TestCase):
         self._serves_entry('example.html', '--host', '0.0.0.0')
 
     def test_incomplete_tls_configuration_is_rejected(self):
-        script = Path(__file__).parents[1] / 'sdk_web_external/consumer/serve.py'
+        script = Path(__file__).parents[2] / 'demos/web/serve.py'
         process = subprocess.run(
             [sys.executable, str(script), '--tls-cert', 'certificate.pem'],
             capture_output=True, text=True, timeout=10)

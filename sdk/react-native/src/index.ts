@@ -16,5 +16,5 @@ export {
   DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES, DEMO_SELECTION_MODES, DEMO_SHAPES,
   createDemoCreationAppearance, describeDemoImage, positionDemoShapeToolbar,
   resolveDemoBrushChoices, resolveDemoSelectionToolbar,
-} from '../../api/demo-controls.mjs';
-export type {DemoBoardAction, DemoBrush, DemoChoice, DemoPressureSource, DemoTool} from '../../api/demo-controls.mjs';
+} from '../../../demos/shared/demo-controls.mjs';
+export type {DemoBoardAction, DemoBrush, DemoChoice, DemoPressureSource, DemoTool} from '../../../demos/shared/demo-controls.mjs';

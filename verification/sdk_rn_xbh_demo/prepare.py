@@ -17,6 +17,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO))
 from tools.release.version_identity import read_identity, render_sdk_files
 from tools.release.android_host import stage_android_host
+from tools.release.demo_package import stage_react_native_sources
 
 ANDROID = "http://schemas.android.com/apk/res/android"
 DEMO_PACKAGE = "com.axiomsdkconsumer"
@@ -32,12 +33,8 @@ def stage_local_package(package: Path, install: Path, build_number: int) -> None
     shutil.copytree(rn / "android", package / "android", ignore=shutil.ignore_patterns(
         "build", ".gradle", ".cxx", ".kotlin"))
     stage_android_host(REPO, package / "android/host")
-    shutil.copytree(rn / "src", package / "src")
-    shutil.copytree(REPO / "sdk/api", package / "api")
+    stage_react_native_sources(REPO, package)
     shutil.copy2(rn / "react-native.config.cjs", package)
-    for path in (package / "src").rglob("*.ts"):
-        path.write_text(path.read_text().replace("'../../api/", "'../api/"))
-    (package / "example.tsx").write_text((rn / "example.tsx").read_text().replace("'../api/", "'./api/"))
     metadata = json.loads((rn / "package.json").read_text())
     metadata.update(private=True, buildNumber=build_number)
     (package / "package.json").write_text(json.dumps(metadata, indent=2) + "\n")

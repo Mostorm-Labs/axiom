@@ -2,9 +2,13 @@ import {chromium} from '../node_modules/playwright/index.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
+import {stageWebConsumer} from './web_consumer_files.mjs';
 import path from 'node:path';
 
-const root=path.resolve(process.argv[2]), out=path.resolve(process.argv[3]);
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'axiom-connectors-'));
+await stageWebConsumer(process.argv[2], root);
+const out = path.resolve(process.argv[3]);
 const dpr=Number(process.argv[4]??1);
 await fs.mkdir(out,{recursive:true});
 const server=http.createServer(async(req,res)=>{
@@ -1435,5 +1439,6 @@ try {
   await fs.writeFile(path.join(out,'connector-editing.json'),JSON.stringify(result,null,2));
   console.log(JSON.stringify(result));
   await browser.close();await new Promise(r=>server.close(r));
+  await fs.rm(root, {recursive:true,force:true});
 }
 assert.deepEqual(errors,[]);

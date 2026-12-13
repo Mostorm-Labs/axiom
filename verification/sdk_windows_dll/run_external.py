@@ -8,6 +8,11 @@ import tempfile
 import hashlib
 import os
 import re
+import sys
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+from tools.release.demo_package import stage_windows_example
 
 def run(command, cwd, records):
     try:
@@ -30,9 +35,11 @@ def verify(prefix, output, export=None, font_assets=None):
             raise RuntimeError(f'consumer package contains internal archives: {libs}')
         with tempfile.TemporaryDirectory(prefix='axiom-dll-consumer-') as temp:
             root=Path(temp)
-            shutil.copytree(Path(__file__).parent/'consumer', root/'example')
-            configure=['cmake','-S',root/'example','-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DAxiomSDK_DIR='+str(prefix/'lib/cmake/AxiomSDK')]
-            run([*configure,'-B',root/'build','-DAXIOM_EXAMPLE_CRT=MD'],root,records)
+            stage_windows_example(REPO, root/'example')
+            shutil.copytree(Path(__file__).parent/'consumer', root/'verification')
+            configure=['cmake','-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DAxiomSDK_DIR='+str(prefix/'lib/cmake/AxiomSDK')]
+            run([*configure,'-S',root/'verification','-B',root/'build','-DAXIOM_EXAMPLE_CRT=MD',
+                 '-DAXIOM_EXAMPLE_DIR='+str(root/'example')],root,records)
             run(['cmake','--build',root/'build'],root,records)
             if font_assets:
                 shutil.copytree(font_assets, root/'build/share/axiom', dirs_exist_ok=True)
@@ -60,7 +67,7 @@ def verify(prefix, output, export=None, font_assets=None):
             if export:
                 # Deploy the demo with /MT, while retaining the independent
                 # /MD qualification above. Users need no VC redistributable.
-                run([*configure,'-B',root/'deploy','-DAXIOM_EXAMPLE_CRT=MT'],root,records)
+                run([*configure,'-S',root/'example','-B',root/'deploy','-DAXIOM_EXAMPLE_CRT=MT'],root,records)
                 run(['cmake','--build',root/'deploy','--target','axiom_example'],root,records)
                 if font_assets:
                     shutil.copytree(font_assets, root/'deploy/share/axiom', dirs_exist_ok=True)

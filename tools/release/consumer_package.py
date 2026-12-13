@@ -15,19 +15,16 @@ from tools.release.preview_package import (
 )
 from tools.release.version_identity import read_identity, manifest_identity, validate_manifest
 from tools.release.android_host import ANDROID_HOST_FILES
+from tools.release.web_package import JS_REQUIRED
+from tools.release.demo_package import (
+    WEB_DEMO_REQUIRED, WINDOWS_EXAMPLE, stage_web_demo, stage_windows_example,
+)
 
 NATIVE_REQUIRED=('bin/axiom.dll','lib/axiom.lib','include/axiom/api.h','include/axiom/axiom.hpp',
  'include/axiom/detail/json.hpp','lib/cmake/AxiomSDK/AxiomSDKConfig.cmake',
  'bin/share/axiom/icudtl.dat',
  'licenses/semantic/Protobuf.txt','licenses/semantic/Abseil.txt','licenses/skia/Skia.txt',
  'licenses/nlohmann-json/LICENSE.MIT')
-JS_REQUIRED=('axiom.mjs','axiom.d.mts','internal/axiom.mjs','internal/anchor-layer.mjs','api/axiom.mjs','api/axiom.d.mts','api/demo-controls.mjs','api/demo-controls.d.mts','api/internal/controller.mjs','api/internal/transport.mjs','api/internal/transport.d.mts','api/internal/values.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs','package.json','example.html','serve.py','demo-boards.mjs','licenses/nlohmann-json-LICENSE.MIT')
-
-JS_REQUIRED += ('demo-diagnostics.mjs', 'demo-icon.svg',
-                'api/demo-board-file.mjs', 'api/demo-board-file.d.mts', 'api/internal/values.d.mts')
-JS_REQUIRED += tuple('internal/cpu-worker-' + name for name in (
- 'kernel.mjs','kernel.wasm','build.mjs','client.mjs','thread.mjs','owner.mjs'))
-
 NATIVE_SDK_COMMON = {
     'README.md', 'include/axiom/native.h',
     'licenses/skia/Skia.txt', 'licenses/semantic/Protobuf.txt', 'licenses/semantic/Abseil.txt',
@@ -118,6 +115,13 @@ def package_native(packages, output, repo, revision):
         archives.rename(output)
 
 
+def require_sdk_only(names):
+    leaked = sorted(name for name in names if name in WEB_DEMO_REQUIRED
+                    or name.startswith(('example/', 'demo-', 'api/demo-', 'font-assets/', 'verification/')))
+    if leaked:
+        raise ValueError(f'Demo files in SDK: {leaked}')
+
+
 def validate_native_payload(prefix):
     require_font_free_payload(path.relative_to(prefix).as_posix() for path in prefix.rglob('*') if path.is_file())
     libs={p.relative_to(prefix).as_posix() for p in prefix.rglob('*.lib')}
@@ -137,26 +141,28 @@ def package(platform,prefix,demo,repo,output,revision):
         if platform=='windows':
             validate_native_payload(prefix)
             stage=root/'sdk';shutil.copytree(prefix,stage)
-            shutil.copytree(repo/'verification/sdk_windows_dll/consumer',stage/'example')
             shutil.copy2(repo/'sdk/windows/README.md',stage/'README.md')
-            name='axiom-sdk-windows.zip';required=[*NATIVE_REQUIRED,'README.md','example/CMakeLists.txt'];kind='windows-sdk'
+            name='axiom-sdk-windows.zip';required=[*NATIVE_REQUIRED,'README.md'];kind='windows-sdk'
         else:
             stage=root/'sdk';shutil.copytree(prefix/'js',stage)
             require_font_free_payload(path.relative_to(stage).as_posix() for path in stage.rglob('*') if path.is_file())
             metadata=json.loads((stage/'package.json').read_text())
             if metadata['version']!=version or metadata.get('buildNumber')!=build['buildNumber']:raise ValueError('JS version/build mismatch')
             name='axiom-sdk-js.zip';required=list(JS_REQUIRED);kind='js-sdk'
+        require_sdk_only(path.relative_to(stage).as_posix() for path in stage.rglob('*') if path.is_file())
         package_tree(stage,output/name,required,revision,kind,version=version,build_number=build['buildNumber']);assets.append(output/name)
-        app=root/'demo';shutil.copytree(demo if platform=='windows' else stage,app)
+        app=root/'demo'
         if platform=='windows':
+            shutil.copytree(demo, app)
+            stage_windows_example(repo, app / 'example')
             shutil.copytree(prefix/'licenses',app/'licenses')
             required=['axiom_example.exe','axiom.dll','icudtl.dat',
+                      *('example/' + name for name in WINDOWS_EXAMPLE),
                       *(f'share/axiom/{name}' for name in EXTERNAL_FONT_PAYLOAD)]
             (app/'README.md').write_text('Axiom DLL demo. Run axiom_example.exe. Keep DLL, ICU, share/ and licenses/ together. Tools/Create/Edit/Image/Text format/Font menus exercise the public SDK. Native IME/touch still require physical validation.\n',encoding='utf-8')
         else:
-            stage_external_fonts(repo, app / 'font-assets')
-            shutil.copy2(app/'example.html',app/'index.html')
-            required = [*JS_REQUIRED, 'index.html', *(f'font-assets/{name}' for name in EXTERNAL_FONT_PAYLOAD)]
+            stage_web_demo(repo, stage, app)
+            required = [*JS_REQUIRED, *WEB_DEMO_REQUIRED]
         name=f'axiom-demo-{platform}.zip'
         package_tree(app,output/name,required,revision,platform+'-demo',version=version,build_number=build['buildNumber']);assets.append(output/name)
     return assets
@@ -169,6 +175,30 @@ def package_fonts(repo, output, revision):
         stage_external_fonts(repo, stage)
         package_tree(stage, output / 'axiom-font-assets.zip', EXTERNAL_FONT_PAYLOAD, revision, 'font-resources',
                      version=build['version'], build_number=build['buildNumber'])
+
+
+def verify_demo_pairs(payloads):
+    requirements = {
+        'js-sdk': JS_REQUIRED,
+        'web-demo': WEB_DEMO_REQUIRED,
+        'windows-sdk': ('bin/axiom.dll', 'bin/share/axiom/icudtl.dat'),
+        'windows-demo': ('axiom_example.exe', 'axiom.dll', 'icudtl.dat',
+                         *('example/' + name for name in WINDOWS_EXAMPLE)),
+    }
+    for kind, required in requirements.items():
+        missing = set(required) - payloads[kind].keys()
+        if missing:
+            raise ValueError(f'incomplete {kind}: {sorted(missing)}')
+    for name, digest in payloads['js-sdk'].items():
+        if payloads['web-demo'].get(name) != digest:
+            raise ValueError(f'Web Demo and SDK differ: {name}')
+    for sdk, demo in (('bin/axiom.dll', 'axiom.dll'), ('bin/share/axiom/icudtl.dat', 'icudtl.dat')):
+        if payloads['windows-sdk'][sdk] != payloads['windows-demo'][demo]:
+            raise ValueError(f'Windows Demo and SDK differ: {demo}')
+    for name, digest in payloads['font-resources'].items():
+        if (payloads['web-demo'].get('font-assets/' + name) != digest or
+                payloads['windows-demo'].get('share/axiom/' + name) != digest):
+            raise ValueError(f'Demo and shared font assets differ: {name}')
 
 
 def verify_release(directory, revision, expected_build=None):
@@ -186,6 +216,7 @@ def verify_release(directory, revision, expected_build=None):
         raise ValueError(f'wrong consumer release assets: {sorted(actual)}')
 
     build = None
+    payloads = {}
     for name, path in actual.items():
         with zipfile.ZipFile(path) as archive:
             members = archive.namelist()
@@ -205,12 +236,14 @@ def verify_release(directory, revision, expected_build=None):
                 raise ValueError(f'SDK release identity differs from the current build: {name}')
 
             files = manifest['files']
+            payloads[expected[name]] = files
             if set(files) != set(members) - {'manifest.json'}:
                 raise ValueError(f'manifest file set mismatch: {name}')
             if name in native_targets:
                 validate_native_sdk_files(native_targets[name], set(files))
             if name.startswith('axiom-sdk-'):
                 require_font_free_payload(files)
+                require_sdk_only(files)
             if name == 'axiom-font-assets.zip' and set(files) != set(EXTERNAL_FONT_PAYLOAD):
                 raise ValueError('invalid external font payload')
             if name == 'axiom-sdk-windows.zip':
@@ -227,6 +260,7 @@ def verify_release(directory, revision, expected_build=None):
                     if hashlib.file_digest(contents, 'sha256').hexdigest() != digest:
                         raise ValueError(f'member hash mismatch: {name}/{member}')
 
+    verify_demo_pairs(payloads)
     hashes = {name: sha256(path) for name, path in sorted(actual.items())}
     checksums = ''.join(f'{digest}  {name}\n' for name, digest in hashes.items())
     (directory / 'SHA256SUMS').write_text(checksums, encoding='ascii')

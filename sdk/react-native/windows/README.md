@@ -17,42 +17,11 @@ These integration fixes do not change the public C ABI or protocol. Drawing and
 preview remain pending physical revalidation; SDK 0.4.3 remains NOT_QUALIFIED
 until the release evidence contract is complete.
 
-For the local Windows demo, generate the RNW `cpp-app` host with name and
-namespace `AxiomRNPhysical`. Use [the demo entry point](../demo/windows/AxiomRNPhysical.cpp)
-in its native project and re-export the shared Demo in `App.tsx`.
-
-```tsx
-export {default} from '@mostorm/axiom-react-native/demo';
-```
-
-The demo opens maximized with its native title bar hidden. Press Alt+F4 to
-close it. The host registers the demo's file picker for PNG, JPEG, and WebP files
-up to 16 MiB.
-
 ## Desktop annotation on Windows 11
 
-Launch `AxiomAnnotation.exe` from the same folder as `AxiomRNPhysical.exe`.
-It opens the transparent desktop canvas and floating toolbar in a separate
-process with its own temporary document. Exit from the toolbar or press Esc.
-Both executables load the same `axiom.dll` from the app directory.
-
-Stage the Windows RNW package from the matching `AxiomNative` install produced
-by a Release x64 build of `axiom_native`. This Windows build exports both the
-native Controller and Windows SDK C entry points. Install the .NET Framework
-4.8.1 developer pack on the build machine. To include the annotation
-executable, import the companion targets when building the generated RNW
-project. From the repository root in a Visual Studio developer shell, set
-`$rnwSolution` to the generated solution path and run the following command.
-
-```powershell
-$annotationTargets = (Resolve-Path sdk/react-native/demo/windows/AxiomDesktopAnnotation.targets).Path
-msbuild $rnwSolution /t:AxiomRNPhysical /p:Configuration=Release /p:Platform=x64 "/p:ForceImportAfterCppTargets=$annotationTargets"
-```
-
-The targets place `AxiomAnnotation.exe` next to the RNW executable. Keep both
-executables, the single `axiom.dll`, and the RNW runtime files and resources
-together when distributing the unpackaged app. On the target PC, the
-annotation executable uses the Windows .NET Framework 4.8.1 runtime.
+The Windows Demo host and optional companion annotation project use the same
+`axiom.dll`. See [RNW host setup](../../../demos/react-native/README.md#running-the-windows-demo)
+for the entry point and MSBuild instructions.
 
 ## Canvas input
 

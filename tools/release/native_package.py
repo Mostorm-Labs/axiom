@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.release.preview_package import require_font_free_payload
 from tools.release.android_host import stage_android_host
+from tools.release.demo_package import stage_react_native_sources
 from tools.release.version_identity import read_identity, manifest_identity, render_sdk_files, identity
 
 
@@ -87,11 +88,6 @@ def validate_install(root, target, version, revision):
     return root
 
 
-def _stage_react_native_demo(repo, output):
-    source = (repo / 'sdk/react-native/example.tsx').read_text(encoding='utf-8')
-    (output / 'example.tsx').write_text(source.replace("'../api/", "'./api/"), encoding='utf-8')
-
-
 def _stage_react_native(repo, installs, output, revision):
     repo, output = Path(repo), Path(output)
     if output.exists() or output.is_symlink() or not installs or not re.fullmatch('[0-9a-f]{40}', revision):
@@ -109,13 +105,14 @@ def _stage_react_native(repo, installs, output, revision):
             json.loads((repo / 'sdk/api/package.json').read_text())['version'] != version):
         raise ValueError('RN/API/native versions differ')
     # All admission checks precede output mutation.
-    shutil.copytree(repo / 'sdk/react-native', output,
-                    ignore=shutil.ignore_patterns('node_modules', 'build', '.gradle', '.cxx', '__tests__'))
+    source = repo / 'sdk/react-native'
+    for name in ('android', 'apple', 'native', 'windows'):
+        shutil.copytree(source / name, output / name,
+                        ignore=shutil.ignore_patterns('node_modules', 'build', '.gradle', '.cxx', '__tests__'))
+    for name in ('AxiomReactNative.podspec', 'react-native.config.cjs', 'README.md', 'PACKAGING.md'):
+        shutil.copy2(source / name, output / name)
     stage_android_host(repo, output / 'android/host')
-    shutil.copytree(repo / 'sdk/api', output / 'api')
-    for path in (output / 'src').rglob('*.ts'):
-        path.write_text(path.read_text().replace("'../../api/", "'../api/"))
-    _stage_react_native_demo(repo, output)
+    stage_react_native_sources(repo, output)
     package['buildNumber'] = build['buildNumber']
     render_sdk_files(repo, output, build['buildNumber'], api_only=True)
     package.update({'main': './src/index.ts', 'types': './src/index.ts',
@@ -212,12 +209,8 @@ def _stage_react_native_common(repo, output, revision):
     if api_package.get('version') != version:
         raise ValueError('shared API and React Native versions differ')
     output.mkdir(parents=True)
-    _copy_tree(repo / 'sdk/react-native/src', output / 'src')
-    _copy_tree(repo / 'sdk/api', output / 'api')
-    for path in (output / 'src').rglob('*.ts'):
-        path.write_text(path.read_text().replace("'../../api/", "'../api/"))
+    stage_react_native_sources(repo, output)
     shutil.copy2(repo / 'sdk/react-native/README.md', output / 'README.md')
-    _stage_react_native_demo(repo, output)
     package['buildNumber'] = build['buildNumber']
     render_sdk_files(repo, output, build['buildNumber'], api_only=True)
     package['files'] = ['src/**', 'api/**', 'README.md', 'example.tsx', 'manifest.json', 'package.json']

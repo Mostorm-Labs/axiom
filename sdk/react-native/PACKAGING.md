@@ -6,6 +6,11 @@ TypeScript Controller, DTOs, codegen source types and the shared API imports.
 It deliberately contains no native library, framework, asset bundle or private
 Runtime header.
 
+The common npm package preserves the `./demo` subpath and existing named Demo
+exports. Its source-checkout entry points forward to [demos](../../demos/README.md).
+Staging embeds the shared Demo sources once in the common package. The four
+platform packages contain no copy of that application or its host projects.
+
 Each platform package depends on the shared package and contains only its own
 adapter plus the matching `sdk/native` Runtime build:
 

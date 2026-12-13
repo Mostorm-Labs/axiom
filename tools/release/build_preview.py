@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.semantic.cmake_consumer import consumer_cmake_arguments
 from tools.release.preview_package import build_assets, sha256, stage_external_fonts
-from tools.release.consumer_package import package as build_consumer_assets
+from tools.release.consumer_package import JS_REQUIRED, package as build_consumer_assets, require_sdk_only
 from tools.release.version_identity import require_fresh_build
 
 
@@ -57,7 +57,7 @@ def verify_bundle(platform, archive, env, emsdk=None, chrome=None):
                  root / 'sdk/js', chrome], env)
 
 
-def verify_js_bundle(archive, env, emsdk, chrome):
+def verify_js_bundle(archive, demo_archive, env, emsdk, chrome):
     with tempfile.TemporaryDirectory(prefix='axiom-js-package-') as temp:
         root = Path(temp).resolve()
         with zipfile.ZipFile(archive) as package:
@@ -91,15 +91,8 @@ def verify_js_bundle(archive, env, emsdk, chrome):
         with tarfile.open(packed / filename) as package:
             package.extractall(extracted, filter='data')
         consumer = extracted / 'package'
-        required = ['axiom.mjs', 'internal/axiom.mjs', 'axiom.d.mts',
-                    'api/axiom.mjs', 'api/axiom.d.mts', 'api/demo-controls.mjs', 'api/demo-controls.d.mts',
-                    'api/internal/controller.mjs',
-                    'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs',
-                    'internal/anchor-layer.mjs', 'axiom.wasm', 'pointer_input.mjs', 'text_input.mjs',
-                    'example.html', 'demo-boards.mjs', 'serve.py', 'package.json', 'README.md', 'manifest.json']
-        required += ['demo-diagnostics.mjs', 'demo-icon.svg',
-                     'api/demo-board-file.mjs', 'api/demo-board-file.d.mts', 'api/internal/values.d.mts']
-        required += [path.relative_to(root).as_posix() for path in (root / 'internal').glob('cpu-worker-*') if path.is_file()]
+        require_sdk_only(p.relative_to(consumer).as_posix() for p in consumer.rglob('*') if p.is_file())
+        required = [*JS_REQUIRED, 'manifest.json']
         required += [path.relative_to(root).as_posix()
                      for path in (root / 'licenses').rglob('*') if path.is_file()]
         for name in required:
@@ -127,6 +120,11 @@ def verify_js_bundle(archive, env, emsdk, chrome):
         run([node, verifier, consumer, chrome, evidence/'npm-startup-progress.json', 'startup-progress'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-external-fonts.json', 'fonts'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-cpu-worker.json', 'cpu-worker'], env)
+        # Verify the actual Demo ZIP, without substituting any local UI or fonts.
+        demo = root / 'unzipped-demo'
+        with zipfile.ZipFile(demo_archive) as package:
+            package.extractall(demo)
+        run([node, verifier, demo, chrome, evidence/'demo-browser.json'], env)
         # Exercise the current persistent-background, image-export and identity
         # capabilities through the actual packed consumer, including its Demo.
         for feature in ('background', 'image_export', 'object_identity'):
@@ -153,6 +151,7 @@ def main():
         raise RuntimeError('release artifacts require the exact requested revision and a clean source checkout')
     facts = json.loads(args.facts.read_text(encoding='utf-8'))
     env = os.environ.copy()
+    env['AXIOM_DEMO_PYTHON'] = sys.executable
     env.update(facts['environment'])
     env['AXIOM_EXPECTED_REVISION'] = args.revision
     semantic = Path(facts['environment']['AXIOM_SEMANTIC_RUNTIME_ROOT']).resolve(strict=True)
@@ -229,7 +228,7 @@ def main():
         demo = prefix / 'js'
     assets = build_consumer_assets(args.platform, prefix, demo, repo, args.output, args.revision)
     if args.platform == 'web':
-        verify_js_bundle(assets[0], env, emsdk, args.chrome)
+        verify_js_bundle(assets[0], assets[1], env, emsdk, args.chrome)
     else:
         with tempfile.TemporaryDirectory(prefix='axiom-dll-zip-') as temp:
             with zipfile.ZipFile(assets[0]) as archive:

@@ -1,8 +1,9 @@
 // Real external SDK demo, public calls and DOM input; no private engine access.
+import {stageWebConsumer} from './web_consumer_files.mjs';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import fs from 'node:fs/promises';import http from 'node:http';import path from 'node:path';import os from 'node:os';import {createHash} from 'node:crypto';
 const sdk=path.resolve(process.argv[2]),output=path.resolve(process.argv[3]);
-const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-interaction-consumer-'));await fs.cp(sdk,root,{recursive:true});
+const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-interaction-consumer-'));await stageWebConsumer(sdk,root);
 let html=await fs.readFile(path.join(root,'example.html'),'utf8');html=html.replace('sdk = await createRuntime','sdk = window.sdk = await createRuntime');await fs.writeFile(path.join(root,'example.html'),html);
 const server=http.createServer(async(req,res)=>{try{const p=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(!p.startsWith(root+path.sep))throw Error('path');res.setHeader('Content-Type',p.endsWith('.wasm')?'application/wasm':p.endsWith('.mjs')?'text/javascript':p.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(p));}catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});const checks={},observations={},errors=[];

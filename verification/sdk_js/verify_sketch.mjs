@@ -1,3 +1,4 @@
+import {stageWebConsumer} from './web_consumer_files.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -11,10 +12,9 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let browser, server, socket, failure, send;
 const observation = {checks: {}, errors: [], exceptions: [], input: 'Chrome CDP mouse, public JS SDK, independent WASM instances'};
 try {
-  await fs.mkdir(files);
+  await stageWebConsumer(process.argv[2], files);
   const hashes = {};
   for (const name of ['axiom.mjs', 'axiom.d.mts', 'package.json', 'internal', 'axiom.wasm', 'pointer_input.mjs', 'text_input.mjs', 'example.html']) {
-    await fs.cp(path.resolve(process.argv[2], name), path.join(files, name), {recursive: true});
     if (name !== 'internal') hashes[name] = createHash('sha256').update(await fs.readFile(path.join(files, name))).digest('hex');
   }
   hashes['internal/axiom.mjs'] = createHash('sha256').update(await fs.readFile(path.join(files, 'internal/axiom.mjs'))).digest('hex');

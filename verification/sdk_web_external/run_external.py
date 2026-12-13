@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory(prefix='axiom-web-sdk-') as tmp:
         raise RuntimeError('consumer must be in its dedicated external temporary directory')
     source, install, build = root/'source', root/'install', root/'build'
     shutil.copytree(Path(__file__).parent/'consumer', source)
+    shutil.copyfile(repo/'sdk/web/pointer_input.mjs', source/'pointer_input.mjs')
+    shutil.copyfile(repo/'demos/web/serve.py', source/'serve.py')
     # nlohmann/json is an application-side bridge dependency from the locked
     # lightweight core setup; it is not bundled into the Runtime SDK.
     shutil.copytree(repo/'.deps/nlohmann-json/single_include/nlohmann', source/'json/nlohmann')

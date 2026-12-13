@@ -1,4 +1,4 @@
-import type {AppearanceAPI, AppearancePatch, Color, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, TextFormat, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from './axiom.mjs';
+import type {AppearanceAPI, AppearancePatch, Color, ConnectorMarker, ConnectorRoute, FontEntry, TextCreationDefaults, TextFormat, AppearanceValues, BoardOverview, Controller, DocumentBackground, ImageExportOptions, InkBrushConfig, Revision, RuntimeState} from '../../sdk/api/axiom.mjs';
 
 export interface DemoBrush {
   readonly id: 'round'|'marker'|'fountain'|'pencil'|'chalk'|'crayon'|'watercolor'|'laser';
@@ -46,9 +46,9 @@ export const DEMO_BOARD_CHROME: Readonly<Record<
   'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page'
   | 'themeLight' | 'themeDark' | 'brushSettings' | 'eraserSettings', string
 >>;
-export const DEMO_CACHE_PROFILE_LABELS: Readonly<Record<import('./axiom.mjs').CacheProfileState['profile'], string>>;
-export function describeDemoCacheLimits(limits: import('./axiom.mjs').CacheProfileState['limits']): string;
-export function describeDemoCacheUsage(usage: import('./axiom.mjs').CacheUsageState): string;
+export const DEMO_CACHE_PROFILE_LABELS: Readonly<Record<import('../../sdk/api/axiom.mjs').CacheProfileState['profile'], string>>;
+export function describeDemoCacheLimits(limits: import('../../sdk/api/axiom.mjs').CacheProfileState['limits']): string;
+export function describeDemoCacheUsage(usage: import('../../sdk/api/axiom.mjs').CacheUsageState): string;
 export type DemoAppearance = 'light' | 'dark';
 export type DemoChromeColors = Readonly<Record<
   'workspace' | 'surface' | 'edge' | 'rule' | 'control' | 'ink' | 'icon' | 'muted' | 'disabled' | 'active' | 'inverse'

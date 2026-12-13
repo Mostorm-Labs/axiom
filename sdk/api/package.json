@@ -12,8 +12,6 @@
   "files": [
     "axiom.mjs",
     "axiom.d.mts",
-    "demo-controls.mjs",
-    "demo-controls.d.mts",
     "README.md"
   ],
   "engines": {
