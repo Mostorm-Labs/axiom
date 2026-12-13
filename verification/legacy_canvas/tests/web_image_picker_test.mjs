@@ -108,7 +108,7 @@ try {
   const beforeInvalid=await evaluate('axiomMinimalHost.observation().operations');
   await clickPanel(75,445);
   assert.equal(choosers.length,5,'Picker reopens for error recovery');
-  await selectPath(choosers[4],'apps/axiom_canvas_demo/CMakeLists.txt');
+  await selectPath(choosers[4],'verification/legacy_canvas/CMakeLists.txt');
   await sleep(300);
   assert.equal(await evaluate('axiomMinimalHost.observation().operations'),beforeInvalid,'Invalid file must not write history');
   await clickPanel(75,445);

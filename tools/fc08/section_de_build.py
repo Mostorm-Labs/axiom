@@ -32,6 +32,7 @@ if web:
     env['EMSDK']=str(emsdk);env['EM_CONFIG']=str(emsdk/'.emscripten');env['PATH']=str(emsdk/'upstream/emscripten')+os.pathsep+env['PATH']
     env['EMSDK_PYTHON']=sys.executable
     env['EMSDK_NODE']=str(emsdk/'node/24.19.0_64bit/node.exe')
+    config.append('-DAXIOM_BUILD_LEGACY_CANVAS_DEMO=ON')
     config.append(f'-DCMAKE_TOOLCHAIN_FILE={(emsdk/"upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake").as_posix()}')
     run('compiler',[sys.executable,emsdk/'upstream/emscripten/emcc.py','--version'])
 else:run('compiler',['cl'])
@@ -51,7 +52,7 @@ if not code and not web:
         tests=json.loads((out/'discover.stdout.log').read_text())['tests'];names=[t['name'] for t in tests if Path(t.get('command',[''])[0]).stem in targets]
         assert names;(out/'ctest-names.txt').write_text('\n'.join(names)+'\n')
         code=run('ctest',['ctest','--test-dir',build,'--tests-from-file',out/'ctest-names.txt','--output-on-failure','--timeout','90','--output-junit',out/'ctest.xml'])
-files=subprocess.check_output(['git','ls-files','runtime','debug_ui','apps/minimal_runtime_host','apps/axiom_canvas_demo','tools/fc08'],cwd=ROOT).decode().splitlines()
+files=subprocess.check_output(['git','ls-files','runtime','debug_ui','verification/minimal_runtime_host','verification/legacy_canvas','tools/fc08'],cwd=ROOT).decode().splitlines()
 files+=subprocess.check_output(['git','ls-files','--others','--exclude-standard','runtime','debug_ui','apps','tools/fc08'],cwd=ROOT).decode().splitlines()
 (out/'source-manifest.json').write_text(json.dumps([{'path':f,'sha256':hashlib.sha256((ROOT/f).read_bytes()).hexdigest()} for f in sorted(set(files)) if (ROOT/f).is_file()],indent=2)+'\n')
 raise SystemExit(code)

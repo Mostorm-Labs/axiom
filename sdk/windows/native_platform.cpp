@@ -1,4 +1,7 @@
 #include "native_platform.hpp"
+#if defined(AXIOM_RUNTIME_QUALIFICATION) && AXIOM_RUNTIME_QUALIFICATION
+#include "windows_presentation_cache.hpp"
+#endif
 #include "windows_ink_handoff.hpp"
 
 #include <algorithm>

@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 const opts=Object.fromEntries(process.argv.slice(2).reduce((a,v,i,all)=>i%2?a:[...a,[v.replace(/^--/,''),all[i+1]]],[]));
 const root=path.resolve(opts.repo??'.');
-const build=path.resolve(root,opts.build??'out/fc08-section-de/web/apps/axiom_canvas_demo');
+const build=path.resolve(root,opts.build??'out/fc08-section-de/web/verification/legacy_canvas');
 const out=path.resolve(root,opts.output??'.aegis/results/FC-08-SECTION-DE/browser-001');
 await fs.mkdir(out,{recursive:false});
 const profile=path.resolve(root,'out/fc08-section-de',`chrome-${Date.now()}`);

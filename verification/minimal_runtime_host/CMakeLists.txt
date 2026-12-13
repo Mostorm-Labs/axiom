@@ -2,7 +2,8 @@ include(${PROJECT_SOURCE_DIR}/cmake/AxiomHostTextFont.cmake)
 axiom_resolve_host_text_font()
 
 add_library(axiom_minimal_runtime_host STATIC minimal_runtime_host.cpp minimal_runtime_facade.cpp)
-target_include_directories(axiom_minimal_runtime_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${AXIOM_HOST_FONT_INCLUDE})
+target_include_directories(axiom_minimal_runtime_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  ${PROJECT_SOURCE_DIR}/runtime/platform/fonts ${AXIOM_HOST_FONT_INCLUDE})
 target_include_directories(axiom_minimal_runtime_host PUBLIC
   ${PROJECT_SOURCE_DIR}/runtime/control/include
   ${PROJECT_SOURCE_DIR}/runtime/foundation/include)
@@ -16,46 +17,14 @@ else()
   target_compile_options(axiom_minimal_runtime_host PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-if(WIN32 AND (CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_BRUSH))
-  # Imported package targets are directory-scoped. Resolve the accepted SDK in
-  # this consumer too; a sibling Render directory does not make them visible.
-  if(NOT TARGET CanvasSkia::Skia)
-    find_package(CanvasSkia CONFIG REQUIRED
-      PATHS "${CANVAS_SKIA_SDK_ROOT}/lib/cmake/CanvasSkia"
-      NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
-  endif()
-  add_library(axiom_minimal_windows_surface STATIC
-    windows_d3d12_surface_provider.cpp windows_runtime_adapter.cpp)
-  if(AXIOM_INSTALL_DEVELOPER_COMPONENTS AND MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release" AND CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
-    install(TARGETS axiom_minimal_windows_surface ARCHIVE DESTINATION lib)
-    install(FILES "${PROJECT_SOURCE_DIR}/runtime/composition/include/canvas/platform/windows_runtime_adapter.hpp"
-      DESTINATION include/canvas/platform)
-  endif()
-  target_include_directories(axiom_minimal_windows_surface PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${PROJECT_SOURCE_DIR}/runtime/render/include
-    ${PROJECT_SOURCE_DIR}/runtime/foundation/include
-    ${PROJECT_SOURCE_DIR}/runtime/semantic/include
-    ${PROJECT_SOURCE_DIR}/runtime/scene/include
-    ${CANVAS_SKIA_SDK_ROOT})
-  target_include_directories(axiom_minimal_windows_surface PRIVATE ${AXIOM_HOST_FONT_INCLUDE})
-  target_link_libraries(axiom_minimal_windows_surface PUBLIC d3d12 dxgi dcomp imm32 comctl32 gdi32)
-  target_link_libraries(axiom_minimal_windows_surface PUBLIC canvas_runtime_composition)
-  if(TARGET CanvasSkia::Skia)
-    target_link_libraries(axiom_minimal_windows_surface PUBLIC CanvasSkia::Skia)
-  endif()
-  target_compile_features(axiom_minimal_windows_surface PUBLIC cxx_std_20)
-  target_compile_definitions(axiom_minimal_windows_surface PUBLIC CANVAS_RENDER_HAS_SKIA=1)
-  target_include_directories(axiom_minimal_windows_surface PUBLIC
-    ${PROJECT_SOURCE_DIR}/runtime/interaction/include
-    ${PROJECT_SOURCE_DIR}/runtime/input/include)
-  if(MSVC)
-    target_compile_options(axiom_minimal_windows_surface PRIVATE /W4 /permissive- /WX /EHsc /wd4201 /wd4244 /wd4267)
-  endif()
+if(TARGET AxiomPlatform::WindowsSurface)
   add_executable(axiom_minimal_runtime_host_windows WIN32
     windows_main.cpp)
+  if(NOT AXIOM_BUILD_MINIMAL_RUNTIME_HOST)
+    set_property(TARGET axiom_minimal_runtime_host_windows PROPERTY EXCLUDE_FROM_ALL TRUE)
+  endif()
   target_link_libraries(axiom_minimal_runtime_host_windows PRIVATE
-    axiom_minimal_runtime_host axiom_minimal_windows_surface canvas_runtime_control user32 gdi32 imm32 libcpmt)
+    axiom_minimal_runtime_host AxiomPlatform::WindowsSurface canvas_runtime_control user32 gdi32 imm32 libcpmt)
   if(AXIOM_BUILD_DEBUG_UI)
     target_link_libraries(axiom_minimal_runtime_host_windows PRIVATE canvas_debug_ui)
     target_link_libraries(axiom_minimal_runtime_host_windows PRIVATE comdlg32)
@@ -64,9 +33,6 @@ if(WIN32 AND (CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PR
     target_compile_definitions(axiom_minimal_runtime_host_windows PRIVATE AXIOM_MINIMAL_HAS_DEBUG_UI=0)
   endif()
 
-  if(TARGET CanvasSkia::Skia)
-    target_link_libraries(axiom_minimal_runtime_host_windows PRIVATE CanvasSkia::Skia)
-  endif()
   target_include_directories(axiom_minimal_runtime_host_windows PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/runtime/control/include
@@ -123,10 +89,10 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat" "$<TARGET_FILE_DIR:axiom_fc02_text_consumer_tests>/icudtl.dat")
   endif()
   add_test(NAME FC02MinimalTextConsumer COMMAND axiom_fc02_text_consumer_tests)
-  if(WIN32 AND TARGET axiom_minimal_windows_surface)
+  if(WIN32 AND TARGET AxiomPlatform::WindowsSurface)
     if(AXIOM_BUILD_DEBUG_UI)
       add_executable(axiom_minimal_windows_geometry_fit_tests tests/windows_geometry_fit_test.cpp)
-      target_link_libraries(axiom_minimal_windows_geometry_fit_tests PRIVATE axiom_minimal_runtime_host axiom_minimal_windows_surface canvas_debug_ui user32 gdi32 libcpmt)
+      target_link_libraries(axiom_minimal_windows_geometry_fit_tests PRIVATE axiom_minimal_runtime_host AxiomPlatform::WindowsSurface canvas_debug_ui user32 gdi32 libcpmt)
       target_include_directories(axiom_minimal_windows_geometry_fit_tests PRIVATE ${PROJECT_SOURCE_DIR}/.deps/imgui)
       target_compile_features(axiom_minimal_windows_geometry_fit_tests PRIVATE cxx_std_20)
       target_compile_definitions(axiom_minimal_windows_geometry_fit_tests PRIVATE NOMINMAX)
@@ -144,7 +110,7 @@ if(BUILD_TESTING)
       add_custom_command(TARGET axiom_minimal_windows_image_debug_ui_tests POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat" "$<TARGET_FILE_DIR:axiom_minimal_windows_image_debug_ui_tests>/icudtl.dat")
       add_test(NAME FC03WindowsImageDebugUi COMMAND axiom_minimal_windows_image_debug_ui_tests)
       add_executable(axiom_minimal_windows_text_tool_entry_tests tests/windows_text_tool_entry_test.cpp)
-      target_link_libraries(axiom_minimal_windows_text_tool_entry_tests PRIVATE axiom_minimal_runtime_host axiom_minimal_windows_surface canvas_debug_ui user32 gdi32 libcpmt)
+      target_link_libraries(axiom_minimal_windows_text_tool_entry_tests PRIVATE axiom_minimal_runtime_host AxiomPlatform::WindowsSurface canvas_debug_ui user32 gdi32 libcpmt)
       target_include_directories(axiom_minimal_windows_text_tool_entry_tests PRIVATE ${PROJECT_SOURCE_DIR}/.deps/imgui)
       target_compile_features(axiom_minimal_windows_text_tool_entry_tests PRIVATE cxx_std_20)
       target_compile_definitions(axiom_minimal_windows_text_tool_entry_tests PRIVATE NOMINMAX AXIOM_MINIMAL_HAS_DEBUG_UI=1 AXIOM_RUNTIME_QUALIFICATION=1)
@@ -168,7 +134,7 @@ if(BUILD_TESTING)
       set_tests_properties(SDKWindowsHostPublicAdapter PROPERTIES SKIP_RETURN_CODE 77)
     endif()
     add_executable(axiom_minimal_windows_text_pipeline_tests tests/windows_text_pipeline_test.cpp)
-    target_link_libraries(axiom_minimal_windows_text_pipeline_tests PRIVATE axiom_minimal_runtime_host axiom_minimal_windows_surface user32 gdi32 libcpmt)
+    target_link_libraries(axiom_minimal_windows_text_pipeline_tests PRIVATE axiom_minimal_runtime_host AxiomPlatform::WindowsSurface user32 gdi32 libcpmt)
     target_compile_features(axiom_minimal_windows_text_pipeline_tests PRIVATE cxx_std_20)
     target_compile_definitions(axiom_minimal_windows_text_pipeline_tests PRIVATE NOMINMAX AXIOM_MINIMAL_HAS_DEBUG_UI=0 AXIOM_RUNTIME_QUALIFICATION=1)
     if(MSVC)
@@ -181,7 +147,7 @@ if(BUILD_TESTING)
     add_executable(axiom_minimal_windows_touch_pipeline_tests
       tests/windows_touch_pipeline_test.cpp)
     target_link_libraries(axiom_minimal_windows_touch_pipeline_tests PRIVATE
-      axiom_minimal_runtime_host axiom_minimal_windows_surface user32 gdi32 libcpmt)
+      axiom_minimal_runtime_host AxiomPlatform::WindowsSurface user32 gdi32 libcpmt)
     target_compile_features(axiom_minimal_windows_touch_pipeline_tests PRIVATE cxx_std_20)
     target_compile_definitions(axiom_minimal_windows_touch_pipeline_tests PRIVATE
       NOMINMAX AXIOM_MINIMAL_HAS_DEBUG_UI=0 AXIOM_RUNTIME_QUALIFICATION=1)
@@ -193,7 +159,7 @@ if(BUILD_TESTING)
     add_executable(axiom_minimal_windows_input_pipeline_tests
       tests/windows_input_pipeline_test.cpp)
     target_link_libraries(axiom_minimal_windows_input_pipeline_tests PRIVATE
-      axiom_minimal_runtime_host axiom_minimal_windows_surface user32 gdi32 libcpmt)
+      axiom_minimal_runtime_host AxiomPlatform::WindowsSurface user32 gdi32 libcpmt)
     target_compile_features(axiom_minimal_windows_input_pipeline_tests PRIVATE cxx_std_20)
     target_compile_definitions(axiom_minimal_windows_input_pipeline_tests PRIVATE
       NOMINMAX AXIOM_MINIMAL_HAS_DEBUG_UI=0 AXIOM_RUNTIME_QUALIFICATION=1)
@@ -211,7 +177,7 @@ if(BUILD_TESTING)
     add_executable(axiom_minimal_windows_surface_binding_tests
       tests/windows_surface_binding_test.cpp)
     target_link_libraries(axiom_minimal_windows_surface_binding_tests PRIVATE
-      axiom_minimal_runtime_host axiom_minimal_windows_surface user32 libcpmt)
+      axiom_minimal_runtime_host AxiomPlatform::WindowsSurface user32 libcpmt)
     target_compile_features(axiom_minimal_windows_surface_binding_tests PRIVATE cxx_std_20)
     target_compile_definitions(axiom_minimal_windows_surface_binding_tests PRIVATE NOMINMAX)
     if(MSVC)
@@ -222,7 +188,7 @@ if(BUILD_TESTING)
     set_tests_properties(FC00XS2WindowsSurfaceBinding PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(axiom_windows_public_adapter_tests tests/windows_public_adapter_test.cpp)
     axiom_package_host_text_font(axiom_windows_public_adapter_tests)
-    target_link_libraries(axiom_windows_public_adapter_tests PRIVATE axiom_minimal_windows_surface canvas_runtime_composition dbghelp)
+    target_link_libraries(axiom_windows_public_adapter_tests PRIVATE AxiomPlatform::WindowsSurface canvas_runtime_composition dbghelp)
     target_compile_features(axiom_windows_public_adapter_tests PRIVATE cxx_std_20)
     if(MSVC)
       target_compile_options(axiom_windows_public_adapter_tests PRIVATE /W4 /WX /EHsc /UNDEBUG)
@@ -245,7 +211,7 @@ if(BUILD_TESTING)
   add_executable(axiom_minimal_presentation_cache_tests
     tests/presentation_cache_test.cpp)
   target_include_directories(axiom_minimal_presentation_cache_tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR})
+    ${PROJECT_SOURCE_DIR}/runtime/platform/windows)
   target_compile_features(axiom_minimal_presentation_cache_tests PRIVATE cxx_std_20)
   if(MSVC)
     target_compile_options(axiom_minimal_presentation_cache_tests PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)

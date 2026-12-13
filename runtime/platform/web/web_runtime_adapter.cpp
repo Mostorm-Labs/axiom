@@ -125,7 +125,7 @@ bool WebRuntimeAdapter::loadHostFonts(const char* cjkPath, const char* catalogRo
   if (std::this_thread::get_id() != impl_->thread || !impl_->bound || impl_->hostFontsLoaded ||
       !cjkPath || !catalogRoot || impl_->core.semanticObjectCount() != 0) return false;
   try {
-    impl_->hostFontsLoaded = minimal_runtime_host::bindHostTextFonts(impl_->core,
+    impl_->hostFontsLoaded = bindHostTextFonts(impl_->core,
         std::filesystem::path(cjkPath), std::filesystem::path(catalogRoot));
     return impl_->hostFontsLoaded;
   } catch (...) { return false; }

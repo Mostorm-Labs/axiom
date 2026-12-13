@@ -7,7 +7,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 const options=Object.fromEntries(process.argv.slice(2).reduce((a,v,i,all)=>i%2?a:[...a,[v.replace(/^--/,''),all[i+1]]],[]));
 const root=path.resolve(options.repo??'.');
-const build=path.resolve(root,options.build??'out/selection-batch1/web/apps/axiom_canvas_demo');
+const build=path.resolve(root,options.build??'out/selection-batch1/web/verification/legacy_canvas');
 const output=path.resolve(root,options.output??'out/selection-batch2/browser');
 if(!options.chrome)throw new Error('--chrome must name the locally verified Chrome executable');
 if(!options.python)throw new Error('--python must name Python with Pillow for independent screenshot pixel checks');

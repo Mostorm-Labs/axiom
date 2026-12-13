@@ -12,7 +12,7 @@ using namespace canvas;
 class FailingPreview final : public render::SkiaSurfaceProvider {
  public:
   explicit FailingPreview(HWND window) : actual(window, false) {}
-  minimal_runtime_host::WindowsD3D12SurfaceProvider actual;
+  platform::WindowsD3D12SurfaceProvider actual;
   bool rejectResize = false;
   render::RenderTargetInfo describe() const noexcept override { return actual.describe(); }
   render::SkiaSurfaceAcquireResult acquire() noexcept override { return actual.acquire(); }
@@ -52,7 +52,7 @@ int main() {
   {
     runtime::RuntimeCompositionCore composition;
     assert(composition.open());
-    auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(window, true);
+    auto canonical = std::make_unique<platform::WindowsD3D12SurfaceProvider>(window, true);
     auto* canonicalRaw = canonical.get();
     auto preview = std::make_unique<FailingPreview>(window);
     auto* previewRaw = preview.get();
@@ -88,7 +88,7 @@ int main() {
     previewRaw->rejectResize = false;
     assert(composition.rebindSurface({320.0F, 240.0F, 320U, 240U, 1.0F, 1.0F}));
     assert(composition.state() == runtime::RuntimeCompositionState::kReady);
-    auto replacement = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(window, true);
+    auto replacement = std::make_unique<platform::WindowsD3D12SurfaceProvider>(window, true);
     assert(replacement->resize(320U, 240U).code == render::BackendSubmissionCode::kAccepted);
     assert(composition.registerSurfaceProvider("d3d12-replacement", std::move(replacement)));
     assert(composition.resizeSurface(320U, 240U));

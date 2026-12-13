@@ -41,8 +41,8 @@ class WindowsRuntimeAdapter::Impl final {
   runtime::RuntimeCompositionCore& core;
   HWND hwnd;
   const std::thread::id thread = std::this_thread::get_id();
-  minimal_runtime_host::WindowsD3D12SurfaceProvider* canonical = nullptr;
-  minimal_runtime_host::WindowsD3D12SurfaceProvider* preview = nullptr;
+  WindowsD3D12SurfaceProvider* canonical = nullptr;
+  WindowsD3D12SurfaceProvider* preview = nullptr;
   std::optional<DelegatedStroke> delegatedStroke;
   std::optional<std::pair<input::PointerKey, UINT>> delegatedAtPrepare;
   runtime::RuntimeFrameOpportunity frame{};
@@ -63,12 +63,12 @@ bool WindowsRuntimeAdapter::bind(std::uint32_t width, std::uint32_t height, floa
   if (std::this_thread::get_id() != impl_->thread || impl_->bound || !impl_->hwnd || !IsWindow(impl_->hwnd) || !width || !height ||
       !std::isfinite(scale) || scale <= 0) return false;
   try {
-    auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
+    auto canonical = std::make_unique<WindowsD3D12SurfaceProvider>(
         impl_->hwnd, true, transparentCanvas && delegatedInk, canonicalTopmost);
     auto* canonicalRaw = canonical.get();
     if (canonical->resize(width, height).code != render::BackendSubmissionCode::kAccepted ||
         !impl_->core.registerSurfaceProvider("windows-d3d12-canonical", std::move(canonical))) return false;
-    auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(impl_->hwnd, false);
+    auto preview = std::make_unique<WindowsD3D12SurfaceProvider>(impl_->hwnd, false);
     if (previewInWindow) preview->composePreviewAbove(*canonicalRaw);
     auto* previewRaw = preview.get();
     preview->setOverlayOffset(0, 0);
@@ -173,7 +173,7 @@ bool WindowsRuntimeAdapter::loadHostFonts(const wchar_t* cjkPath, const wchar_t*
   if (std::this_thread::get_id() != impl_->thread || !impl_->bound || impl_->hostFontsLoaded ||
       !cjkPath || !catalogRoot || impl_->core.semanticObjectCount() != 0) return false;
   try {
-    impl_->hostFontsLoaded = minimal_runtime_host::bindHostTextFonts(impl_->core,
+    impl_->hostFontsLoaded = bindHostTextFonts(impl_->core,
         std::filesystem::path(cjkPath), std::filesystem::path(catalogRoot));
     return impl_->hostFontsLoaded;
   } catch (...) { return false; }

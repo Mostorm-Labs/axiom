@@ -68,7 +68,7 @@ int main() {
   assert(surface.surfaceAvailable && surface.width == 256U && surface.height == 256U);
   assert(surface.devicePixelRatio == 2.0F && surface.canonicalSurfaceGeneration != 0);
   // A provider context remains independently serviceable across replacement.
-  canvas::minimal_runtime_host::WindowsD3D12SurfaceProvider completionProvider(window);
+  canvas::platform::WindowsD3D12SurfaceProvider completionProvider(window);
   assert(completionProvider.resize(32, 32).code == canvas::render::BackendSubmissionCode::kAccepted);
   auto completion = completionProvider.gpuCompletionService();
   assert(completion && completion->state() && !completion->state()->abandoned.load());

@@ -1,9 +1,9 @@
-#include "../windows_presentation_cache.hpp"
+#include "windows_presentation_cache.hpp"
 
 #include <cassert>
 
 int main() {
-  canvas::minimal_runtime_host::WindowsPresentationCache cache;
+  canvas::platform::WindowsPresentationCache cache;
   assert(cache.shouldReadCanonical(1U, 7U, 16U));
   cache.markCanonicalRead(1U, 7U, std::vector<std::uint8_t>(16U, 0x11U));
   assert(!cache.shouldReadCanonical(1U, 7U, 16U));

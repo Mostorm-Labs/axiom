@@ -189,7 +189,7 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
   }return 0;
  }
  if(mode=="focus"||mode=="focuschanged"){
-  require(minimal_runtime_host::bindHostTextFonts(core,std::string(AXIOM_SOURCE_ROOT)+"/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf",std::string(AXIOM_SOURCE_ROOT)+"/assets/fonts/imported"),"focus fonts");
+  require(platform::bindHostTextFonts(core,std::string(AXIOM_SOURCE_ROOT)+"/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf",std::string(AXIOM_SOURCE_ROOT)+"/assets/fonts/imported"),"focus fonts");
  }
  const auto workerFloor=editor.reserveCpuWorkerGrant(1,64U*1024U*1024U);require(workerFloor&&core.bindCpuPendingExecutor(1),"bind actual pendingexecutor");
  if(mode=="hierarchy"){

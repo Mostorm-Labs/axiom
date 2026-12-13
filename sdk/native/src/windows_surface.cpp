@@ -43,9 +43,9 @@ NativeSurfacePair makeSurfaces(const NativeView& view, bool boardInk, std::uint3
     const auto renderHeight = static_cast<std::uint32_t>(extent.raster.cy);
     const bool scaled = extent.raster.cx != extent.window.cx || extent.raster.cy != extent.window.cy;
     const SIZE scaledDestination = scaled ? extent.window : SIZE{};
-    auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
+    auto canonical = std::make_unique<platform::WindowsD3D12SurfaceProvider>(
         window, true, false, !boardInk, scaledDestination);
-    auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
+    auto preview = std::make_unique<platform::WindowsD3D12SurfaceProvider>(
         window, false, false, true, scaledDestination);
     // The in-progress Axiom stroke shares the canonical transform. A separate
     // popup here would cover InkPresenter's topmost visual on the child HWND.

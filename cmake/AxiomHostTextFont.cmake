@@ -54,7 +54,7 @@ function(axiom_resolve_host_text_font)
   set(AXIOM_HOST_FONT_BYTES "${expected_size}")
   set(generated "${PROJECT_BINARY_DIR}/generated")
   file(MAKE_DIRECTORY "${generated}/axiom")
-  configure_file("${PROJECT_SOURCE_DIR}/apps/minimal_runtime_host/host_text_font.hpp.in"
+  configure_file("${PROJECT_SOURCE_DIR}/runtime/platform/fonts/host_text_font.hpp.in"
                  "${generated}/axiom/host_text_font.hpp" @ONLY)
   set(AXIOM_HOST_FONT_PATH "${path}" PARENT_SCOPE)
   set(AXIOM_HOST_FONT_ROOT "${root}" PARENT_SCOPE)

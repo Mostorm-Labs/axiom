@@ -55,7 +55,7 @@ struct State final {
     std::unique_ptr<std::FILE, decltype(&std::fclose)> inputLog{nullptr, &std::fclose};
     std::unique_ptr<canvas::platform::WindowsRuntimeAdapter> platformAdapter;
 #if defined(AXIOM_RUNTIME_QUALIFICATION) && AXIOM_RUNTIME_QUALIFICATION
-    canvas::minimal_runtime_host::WindowsPresentationCache presentationCache;
+    canvas::platform::WindowsPresentationCache presentationCache;
     canvas::runtime::RuntimeFrameOpportunity frameOpportunity{};
 #endif
 };

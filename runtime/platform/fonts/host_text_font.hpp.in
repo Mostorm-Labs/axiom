@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace canvas::minimal_runtime_host {
+namespace canvas::platform {
 inline constexpr std::string_view kHostTextFontSha256 = "@AXIOM_HOST_FONT_SHA256@";
 inline constexpr std::uint64_t kHostTextFontBytes = @AXIOM_HOST_FONT_BYTES@ULL;
 struct HostImportedFont final {
@@ -15,4 +15,4 @@ struct HostImportedFont final {
 };
 inline constexpr std::array<HostImportedFont, @AXIOM_IMPORTED_FONT_COUNT@> kHostImportedFonts{{
 @AXIOM_IMPORTED_FONT_ENTRIES@}};
-} // namespace canvas::minimal_runtime_host
+} // namespace canvas::platform

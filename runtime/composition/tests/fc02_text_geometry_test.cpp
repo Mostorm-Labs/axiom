@@ -22,7 +22,7 @@ struct Host {
         if (!runtime.open() || !runtime.bindSurface(256, 256))
             throw std::runtime_error("bind");
         if (hostFont) {
-            if (!minimal_runtime_host::bindHostTextFonts(runtime, notoPath, catalogRoot))
+            if (!platform::bindHostTextFonts(runtime, notoPath, catalogRoot))
                 throw std::runtime_error("host font");
             return;
         }
@@ -300,7 +300,7 @@ TEST(FC02StickyLabel, WrappedTextThatFitsDoesNotShowExpand) {
     std::ifstream file(FC02_HOST_FONT, std::ios::binary);
     resources.publish(font.value, {std::istreambuf_iterator<char>(file), {}});
     text::RichTextLayoutService service(resources, {300, 1});
-    service.registerFont({font, std::string(minimal_runtime_host::kHostTextFontSha256), 0});
+    service.registerFont({font, std::string(platform::kHostTextFontSha256), 0});
     semantic::TextStyle style{font, 16, 400, false, false, {0, 0, 0, 1}};
     semantic::RichTextContent label;
     label.document.paragraphs = {{foundation::ObjectId::fromUint64(905),
@@ -485,7 +485,7 @@ TEST(FC02ShapeLabel, TriangleAndEllipseUseInteriorLayoutGeometry) {
     std::ifstream file(FC02_HOST_FONT, std::ios::binary);
     resources.publish(font.value, {std::istreambuf_iterator<char>(file), {}});
     text::RichTextLayoutService service(resources, {300, 1});
-    service.registerFont({font, std::string(minimal_runtime_host::kHostTextFontSha256), 0});
+    service.registerFont({font, std::string(platform::kHostTextFontSha256), 0});
     semantic::TextStyle style{font, 16, 400, false, false, {0, 0, 0, 1}};
     semantic::RichTextContent label;
     label.document.paragraphs = {{foundation::ObjectId::fromUint64(818),
@@ -546,7 +546,7 @@ TEST(FC02ShapeLabel, FixedTypographyPaddingEllipsisAndPlaceholderAreDerived) {
     std::ifstream file(FC02_HOST_FONT, std::ios::binary);
     resources.publish(font.value, {std::istreambuf_iterator<char>(file), {}});
     text::RichTextLayoutService service(resources, {300, 1});
-    service.registerFont({font, std::string(minimal_runtime_host::kHostTextFontSha256), 0});
+    service.registerFont({font, std::string(platform::kHostTextFontSha256), 0});
     auto record = labelShape();
     auto& shape = std::get<semantic::ShapeContent>(record.content);
     auto unselected = service.resolveShape(record.id, shape, record.transform);
@@ -591,7 +591,7 @@ TEST(FC02ShapeLabel, TypingLongLabelExpandsUpwardFromTheBottomEdge) {
     std::ifstream file(FC02_HOST_FONT, std::ios::binary);
     resources.publish(font.value, {std::istreambuf_iterator<char>(file), {}});
     text::RichTextLayoutService service(resources, {300, 1});
-    service.registerFont({font, std::string(minimal_runtime_host::kHostTextFontSha256), 0});
+    service.registerFont({font, std::string(platform::kHostTextFontSha256), 0});
     for (const auto kind : {1U, 2U, 3U}) {
       for (const bool existingLabel : {false, true}) {
         SCOPED_TRACE(kind);
@@ -916,7 +916,7 @@ TEST(FC02ShapeLabel, ExpandButtonRemainsClickableOutsideTheEllipseContour) {
     std::ifstream fontFile(FC02_HOST_FONT, std::ios::binary);
     resources.publish(font.value, {std::istreambuf_iterator<char>(fontFile), {}});
     text::RichTextLayoutService layoutService(resources, {300, 1});
-    layoutService.registerFont({font, std::string(minimal_runtime_host::kHostTextFontSha256), 0});
+    layoutService.registerFont({font, std::string(platform::kHostTextFontSha256), 0});
     const auto derived = layoutService.resolveShape(record.id, shape, record.transform);
     ASSERT_TRUE(derived->overflow);
     ASSERT_LE(derived->expandButton.left, 184);
@@ -1453,7 +1453,7 @@ TEST(FC02Geometry, CjkCaretStaysInsideItsLineAndTextFrame) {
     std::ifstream file(FC02_HOST_FONT, std::ios::binary);
     resources.publish(font.value, {std::istreambuf_iterator<char>(file), {}});
     text::RichTextLayoutService service(resources, {300, 1});
-    service.registerFont({font, std::string(minimal_runtime_host::kHostTextFontSha256), 0});
+    service.registerFont({font, std::string(platform::kHostTextFontSha256), 0});
     const auto object = foundation::ObjectId::fromUint64(701);
     for (const double size : {16.0, 32.0}) {
         for (const bool bulleted : {false, true}) {
@@ -1821,7 +1821,7 @@ TEST(FC08SectionTextGeometry, LateFontPublicationRefreshesMetadataTitle) {
     ASSERT_EQ(facade.submitSectionIntent(intent,1,8807).state,runtime::ProductControlState::kQueued);
     ASSERT_TRUE(composition.ownerPump());EXPECT_FALSE(facade.readSection(intent.objectId).titleLayoutReady);
     const auto generation=composition.readback().semanticGeneration;
-    ASSERT_TRUE(minimal_runtime_host::bindHostTextFonts(composition,FC02_HOST_FONT,FC02_FONT_CATALOG_ROOT));
+    ASSERT_TRUE(platform::bindHostTextFonts(composition,FC02_HOST_FONT,FC02_FONT_CATALOG_ROOT));
     const auto after=facade.readSection(intent.objectId);
     EXPECT_EQ(composition.readback().semanticGeneration,generation);EXPECT_TRUE(after.titleLayoutReady);
     EXPECT_GT(after.titleGlyphCount,0U);EXPECT_TRUE(after.titleDiagnostics.empty());

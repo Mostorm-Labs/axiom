@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-namespace canvas::minimal_runtime_host {
+namespace canvas::platform {
 
 // Keeps the Win32 presentation boundary from repeating expensive whole-surface
 // readbacks and preview/canonical compositing when the underlying runtime
@@ -116,4 +116,4 @@ class WindowsPresentationCache final {
   std::vector<std::uint8_t> compositePixels_;
 };
 
-}  // namespace canvas::minimal_runtime_host
+}  // namespace canvas::platform

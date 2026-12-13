@@ -29,16 +29,16 @@ jobs:
           export AXIOM_SKIA_WEB_SDK_ROOT="$GITHUB_WORKSPACE/.deps/skia-sdk/web-wasm-webgl2/release"
           cmake --preset g3-web-release
           cmake --build --preset g3-web-release --target axiom_canvas_demo_web --parallel
-          test -f out/g3-web-release/apps/axiom_canvas_demo/axiom_canvas_demo_web.js
-          test -f out/g3-web-release/apps/axiom_canvas_demo/axiom_canvas_demo_web.wasm
-          echo "AXIOM_G3_WEB_BUILD_DIR=$GITHUB_WORKSPACE/out/g3-web-release/apps/axiom_canvas_demo" >> "$GITHUB_ENV"
+          test -f out/g3-web-release/verification/legacy_canvas/axiom_canvas_demo_web.js
+          test -f out/g3-web-release/verification/legacy_canvas/axiom_canvas_demo_web.wasm
+          echo "AXIOM_G3_WEB_BUILD_DIR=$GITHUB_WORKSPACE/out/g3-web-release/verification/legacy_canvas" >> "$GITHUB_ENV"
       - name: Install browser and run production smoke
         working-directory: verification
         run: |
           npm ci --ignore-scripts
           npx playwright install --with-deps chromium
           npm run build
-          AXIOM_G3_WEB_BUILD_DIR="$GITHUB_WORKSPACE/out/g3-web-release/apps/axiom_canvas_demo" \
+          AXIOM_G3_WEB_BUILD_DIR="$GITHUB_WORKSPACE/out/g3-web-release/verification/legacy_canvas" \
             npm run test --workspace @axiom/platform-harness-web
       - name: Write hosted Web evidence
         if: always()

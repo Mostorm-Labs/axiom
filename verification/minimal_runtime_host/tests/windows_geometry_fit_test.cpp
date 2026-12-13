@@ -23,8 +23,8 @@ struct HostFixture {
     std::unique_ptr<debug_ui::DebugController> controller;
     std::uint64_t sequence=0,request=0;
     bool initialize(HWND window) {
-        auto canonical=std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(window,true);
-        auto preview=std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(window,false);
+        auto canonical=std::make_unique<platform::WindowsD3D12SurfaceProvider>(window,true);
+        auto preview=std::make_unique<platform::WindowsD3D12SurfaceProvider>(window,false);
         if(canonical->resize(800,600).code!=render::BackendSubmissionCode::kAccepted ||
            preview->resize(800,600).code!=render::BackendSubmissionCode::kAccepted) return false;
         auto& c=host.composition();
@@ -36,7 +36,7 @@ struct HostFixture {
         const auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
         assert(length>0 && length<module.size());
         const auto root=std::filesystem::path(module.data()).parent_path();
-        assert(minimal_runtime_host::bindHostTextFonts(c,root/L"axiom-font.otf",root/L"fonts"));
+        assert(platform::bindHostTextFonts(c,root/L"axiom-font.otf",root/L"fonts"));
         debug_ui::DebugControllerContext context{};
         context.runtime=&facade;context.platformDiagnostics=&facade;
         controller=std::make_unique<debug_ui::DebugController>(context);

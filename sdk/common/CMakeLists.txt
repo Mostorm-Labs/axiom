@@ -29,7 +29,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
   include(${PROJECT_SOURCE_DIR}/cmake/AxiomHostTextFont.cmake)
   axiom_resolve_host_text_font()
   target_include_directories(axiom_native_transport_host PRIVATE
-    ${PROJECT_SOURCE_DIR}/apps/minimal_runtime_host ${AXIOM_HOST_FONT_INCLUDE})
+    ${PROJECT_SOURCE_DIR}/runtime/platform/fonts ${AXIOM_HOST_FONT_INCLUDE})
   target_compile_definitions(axiom_native_transport_host PRIVATE
     NATIVE_TEST_CJK="${AXIOM_HOST_FONT_PATH}" NATIVE_TEST_FONTS="${AXIOM_HOST_FONT_CATALOG_ROOT}")
 endif()

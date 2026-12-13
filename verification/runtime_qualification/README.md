@@ -6,8 +6,9 @@ Runtime or a shipped SDK application. Existing executable/CTest identifiers are
 retained so previous regression selections remain usable.
 
 `AXIOM_BUILD_RUNTIME_QUALIFICATION=ON` builds these fixtures when `BUILD_TESTING`
-is enabled. Product applications use `apps/minimal_runtime_host`,
-`apps/axiom_canvas_demo`, or the installed SDK examples instead.
+is enabled. The minimal host and retired G3 reference app live in
+`verification/minimal_runtime_host` and `verification/legacy_canvas`.
+Use [demos](../../demos/README.md) to exercise the installed consumer SDKs.
 
 The legacy Web qualification fixture remains available only with
 `AXIOM_BUILD_QUALIFICATION_WEB_HOST=ON`. Its build does not establish current SDK

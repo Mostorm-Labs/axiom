@@ -25,7 +25,7 @@ int main() {
     auto& composition = host.composition();
     REQUIRE(&host.publicComposition().controlFacade() == &composition.controlFacade());
     REQUIRE(composition.bindSurface(640, 480));
-    REQUIRE(minimal_runtime_host::bindHostTextFont(composition, FC02_HOST_FONT));
+    REQUIRE(platform::bindHostTextFont(composition, FC02_HOST_FONT));
     minimal_runtime_host::MinimalRuntimeFacade adapter(host);
     RuntimeFacade& consumer = adapter;
     REQUIRE(consumer.setMultiSelectionPermission(MultiSelectionPermissionMode::kLocalSingleUser));
@@ -40,7 +40,7 @@ int main() {
     const auto resource = consumer.readFontResourceStatus(font);
     REQUIRE(resource == composition.controlFacade().readFontResourceStatus(font));
     REQUIRE(resource && resource->byteLength > 1000000);
-    REQUIRE(resource->contentHash == "sha256:" + std::string(minimal_runtime_host::kHostTextFontSha256));
+    REQUIRE(resource->contentHash == "sha256:" + std::string(platform::kHostTextFontSha256));
     const auto fontEntry = std::find_if(catalog.entries.begin(), catalog.entries.end(), [&](const auto& entry) { return entry.id == font; });
     REQUIRE(fontEntry != catalog.entries.end() && !fontEntry->family.empty());
     REQUIRE(!consumer.readFontResourceStatus(foundation::ObjectId::fromUint64(999)).has_value());

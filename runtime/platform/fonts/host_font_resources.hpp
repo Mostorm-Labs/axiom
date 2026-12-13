@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
-namespace canvas::minimal_runtime_host {
+namespace canvas::platform {
 inline bool bindHostTextFont(runtime::RuntimeCompositionCore& composition,
                              const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
@@ -87,4 +87,4 @@ inline bool bindHostTextFonts(runtime::RuntimeCompositionCore& composition,
            composition.controlFacade().setTextCreationDefaults({foundation::ObjectId::fromUint64(handwriting->id)}) ==
                runtime::TextStatus::kObserved;
 }
-} // namespace canvas::minimal_runtime_host
+} // namespace canvas::platform

@@ -54,7 +54,7 @@ int main() {
     state.facade = &state.host->publicComposition().controlFacade();
     auto& composition = state.host->composition();
     assert(composition.bindSurface(640, 480));
-    assert(canvas::minimal_runtime_host::bindHostTextFont(composition, "axiom-font.otf"));
+    assert(canvas::platform::bindHostTextFont(composition, "axiom-font.otf"));
     auto& facade = *state.facade;
     TextIntent create;
     create.kind = TextIntentKind::kCreate;

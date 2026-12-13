@@ -25,8 +25,8 @@ add_library(axiom_windows_binding OBJECT api.cpp native_platform.cpp)
 target_compile_features(axiom_windows_binding PRIVATE cxx_std_20)
 target_compile_definitions(axiom_windows_binding PRIVATE AXIOM_DLL_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(axiom_windows_binding PRIVATE /W4 /WX /permissive- /EHsc)
-target_include_directories(axiom_windows_binding PRIVATE include "${PROJECT_SOURCE_DIR}/apps/minimal_runtime_host")
-target_link_libraries(axiom_windows_binding PUBLIC axiom_sdk_session axiom_minimal_windows_surface ole32 user32
+target_include_directories(axiom_windows_binding PRIVATE include)
+target_link_libraries(axiom_windows_binding PUBLIC axiom_sdk_session AxiomPlatform::WindowsSurface ole32 user32
   axiom_windows_ink)
 
 if(NOT AXIOM_BUILD_WINDOWS_SDK)

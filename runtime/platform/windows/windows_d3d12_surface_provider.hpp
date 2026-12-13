@@ -16,7 +16,7 @@
 #include <memory>
 #include <optional>
 
-namespace canvas::minimal_runtime_host {
+namespace canvas::platform {
 
 class WindowsD3D12SurfaceProvider final
     : public canvas::render::SkiaSurfaceProvider {
@@ -103,4 +103,4 @@ class WindowsD3D12SurfaceProvider final
 
 using WindowsSkiaPreviewSurfaceProvider = WindowsD3D12SurfaceProvider;
 
-}  // namespace canvas::minimal_runtime_host
+}  // namespace canvas::platform

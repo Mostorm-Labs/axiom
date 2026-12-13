@@ -37,7 +37,7 @@ BackendSubmissionResult WebGlSurfaceProvider::advanceGeneration()noexcept{return
 void WebGlSurfaceProvider::setOverlayVisible(bool v)noexcept{impl_->visible=v;}
 bool WebGlSurfaceProvider::overlayVisible()const noexcept{return impl_->visible;}
 }
-#include "../../../sdk/web/web_runtime_adapter.cpp"
+#include "../../platform/web/web_runtime_adapter.cpp"
 using namespace canvas;
 struct Fixture {
  runtime::RuntimeComposition owner;

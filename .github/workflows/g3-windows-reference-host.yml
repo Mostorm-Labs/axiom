@@ -46,7 +46,7 @@ jobs:
         run: |
           ctest --test-dir out/g3-windows-release -R '^G3WindowsSurfaceAdapter$' --output-on-failure
           New-Item -ItemType Directory -Force out/g3-09-windows-result | Out-Null
-          out/g3-windows-release/apps/axiom_canvas_demo/axiom_canvas_demo_windows.exe "--smoke-evidence=$PWD/out/g3-09-windows-result/windows-smoke-evidence.json"
+          out/g3-windows-release/verification/legacy_canvas/axiom_canvas_demo_windows.exe "--smoke-evidence=$PWD/out/g3-09-windows-result/windows-smoke-evidence.json"
           if ($LASTEXITCODE -ne 0) { throw "Windows canonical surface smoke failed" }
           $evidence = Get-Content out/g3-09-windows-result/windows-smoke-evidence.json | ConvertFrom-Json
           $evidence | Add-Member -NotePropertyName workflow_run_id -NotePropertyValue $env:GITHUB_RUN_ID

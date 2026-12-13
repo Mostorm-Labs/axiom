@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
     }
     assert(composition.bindSurface(800, 600));
     assert(state.host->registerSource(1));
-    assert(minimal_runtime_host::bindHostTextFont(composition, "axiom-font.otf"));
+    assert(platform::bindHostTextFont(composition, "axiom-font.otf"));
     if (mode == "group-dblclick" || mode == "group-touch") {
         const auto a=foundation::ObjectId::fromUint64(9101),b=foundation::ObjectId::fromUint64(9102);
         const auto group=foundation::ObjectId::fromUint64(9103);

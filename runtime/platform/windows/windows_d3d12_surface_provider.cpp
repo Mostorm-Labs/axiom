@@ -26,7 +26,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-namespace canvas::minimal_runtime_host {
+namespace canvas::platform {
 namespace {
 constexpr wchar_t kOverlayClass[] = L"AxiomD3D12PreviewOverlay";
 LRESULT CALLBACK overlayProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -716,9 +716,9 @@ LRESULT CALLBACK WindowsD3D12SurfaceProvider::previewOwnerProc(
   }
   return DefSubclassProc(owner, message, wParam, lParam);
 }
-}  // namespace canvas::minimal_runtime_host
+}  // namespace canvas::platform
 #else
-namespace canvas::minimal_runtime_host {
+namespace canvas::platform {
 struct WindowsD3D12SurfaceProvider::Impl {};
 WindowsD3D12SurfaceProvider::~WindowsD3D12SurfaceProvider() = default;
 canvas::render::RenderTargetInfo WindowsD3D12SurfaceProvider::describe() const noexcept { return {}; }
@@ -736,6 +736,6 @@ void WindowsD3D12SurfaceProvider::deactivateBinding() noexcept {}
 void WindowsD3D12SurfaceProvider::setOverlayVisible(bool visible) noexcept {
   visible_.store(visible, std::memory_order_release);
 }
-}  // namespace canvas::minimal_runtime_host
+}  // namespace canvas::platform
 #endif
 
