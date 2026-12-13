@@ -42,9 +42,6 @@ struct AxiomNative {
     const auto root=std::filesystem::path(executable).parent_path()/L"AxiomAssets";
     const auto utf8=root.u8string();if(axiom_native_initialize(reinterpret_cast<const char*>(utf8.data()),utf8.size()))throw std::runtime_error("initialization");
     std::vector<std::uint8_t> bytes;for(auto v:snapshot){if(v<0||v>255||std::floor(v)!=v)throw std::invalid_argument("byte");bytes.push_back(static_cast<std::uint8_t>(v));}
-    auto startup=winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(options));
-    startup.SetNamedValue(L"windowsRoundInk",winrt::Windows::Data::Json::JsonValue::CreateBooleanValue(true));
-    options=winrt::to_string(startup.Stringify());
     char token[33]{};if(axiom_native_create(options.data(),options.size(),bytes.data(),bytes.size(),token))throw std::runtime_error("create rejected");promise.Resolve(std::string(token));
    }catch(const std::exception& e){promise.Reject(e.what());}
   });

@@ -69,6 +69,7 @@ function copyInkOptions(settings: Partial<NativeInkPreviewSettings>): Partial<Na
 
 export interface NativeControllerOptions extends ControllerOptions {
   readonly androidInkPreview?: Partial<AndroidInkPreviewSettings>;
+  /** Windows SDK defaults to immediate round-pen preview in brush paint until presentation. */
   readonly windowsInkPreview?: Partial<WindowsInkPreviewSettings>;
 }
 

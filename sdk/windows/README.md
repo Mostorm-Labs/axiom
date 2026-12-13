@@ -67,11 +67,31 @@ editing. A BUSY result means pump real messages/frames and retry, not success.
 
 ### Windows Ink on a child canvas
 
-The ordinary child canvas starts with acceleration off. Set `windowsBoardInkPreview` to `true` in
-`axiom_options.open_json` for the ordinary embedded HWND. For an opted-in
-session, `version.features.windowsBoardInkPreview` is `1` when Windows Ink
-initializes or `0` when the regular Windows input and Axiom preview supply
-the fallback.
+The SDK automatically tries Windows Ink on ordinary child canvases and
+transparent annotations. An embedded board can pass just `documentId` in
+`axiom_options.open_json`. For a screen annotation, pass just
+`{"windowsAnnotationOverlay":true}`. The SDK supplies these defaults on
+both paths and on RNW.
+
+```json
+{
+  "enabled": true,
+  "brushMode": "round",
+  "color": "brush",
+  "opacity": "brush",
+  "showDelayMs": 0,
+  "hideAfter": "presented",
+  "hideDelayMs": 0
+}
+```
+
+Only `round-regular` and `round-handdrawn` use the overlay by default.
+Preview paint follows the brush color, effective opacity and scaled width.
+Set `"windowsInkPreview":{"enabled":false}` at startup to use ordinary
+input while retaining the ability to re-enable acceleration on this session.
+`version.features.windowsBoardInkPreview` is `1` for an initialized board
+presenter and `0` when initialization failed. Read `windowsInkPreview` for
+the enabled state and settings.
 
 While a round-tip pen preset is active, InkDesktopHost collects pen, mouse,
 and touch samples. It draws a preview on its own thread and posts the same
@@ -82,10 +102,9 @@ Only its moving tip can briefly extend beyond the latest measured point.
 It retracts on a sharp turn, pause, release or cancellation. Axiom receives
 only measured samples, including while the host thread is busy.
 
-For compatibility, setting only `windowsBoardInkPreview: true` on this DLL
-entry point selects blue (`#006eff`) at 50% opacity. For product drawing,
-explicitly follow the brush as shown below. The RNW native controller already
-uses brush paint by default.
+The legacy `windowsBoardInkPreview: true` now also follows brush paint.
+To reproduce the former blue preview, set
+`"windowsInkPreview":{"color":"#006eff","opacity":0.5}` explicitly.
 
 Multiple active contacts have independent previews. On release Axiom commits
 the stroke through the normal Operation channel. Windows Ink holds the completed
@@ -97,21 +116,18 @@ integers from 0 to 250 and defaults to 0. The next stroke can draw during the
 hold. An explicit edit can end the hold once composition is ready.
 Cancellation clears the active preview. While InkDesktopHost
 owns an active contact, brush changes and controlled close can return `AXIOM_BUSY`.
-The feature uses the existing ABI v1 layout and cannot be combined with a
-transparent annotation surface.
+The feature uses the existing ABI v1 layout.
 
-Both the child canvas and an opted-in annotation InkPresenter accept
-`windowsInkPreview` in `open_json` and subsequent partial updates. The
-following child canvas uses only the round pen presets, with brush color,
-effective opacity and width.
+Both host modes accept `windowsInkPreview` in `open_json` and subsequent
+partial updates. The older host switches `windowsBoardInkPreview: false`
+and `windowsAnnotationInkPresenter: false` exclude their respective
+presenter and command entirely. Do not combine them with a settings object
+for the same host.
 
 ```cpp
 axiom::Options options;
 options.parentWindow = parentHwnd;
-options.open = {{"windowsBoardInkPreview", true},
-                {"windowsInkPreview", {{"brushMode", "round"}, {"color", "brush"},
-                                       {"opacity", "brush"}, {"showDelayMs", 0},
-                                       {"hideAfter", "presented"}, {"hideDelayMs", 0}}}};
+options.open = {{"documentId", "0102030405060708090a0b0c0d0e0f10"}};
 axiom::Runtime canvas(std::move(options));
 auto settings = canvas.readWindowsInkPreview().at("settings");
 ```
@@ -160,10 +176,10 @@ active contact must finish before retrying. The option and command use ABI v1.
 See [Axiom Windows screen annotation](../../apps/windows_annotation/README.md) for
 the C# WPF consumer and its external SDK test.
 
-Add `"windowsAnnotationInkPresenter":true` to use Windows Ink for live round-tip
-pen presets. This Boolean requires `windowsAnnotationOverlay:true` and
-is mutually exclusive with `windowsAnnotationNativeInk:true`. With the option
-enabled, `version.features.windowsAnnotationInkPresenter` is `1` when the host
+Annotations automatically use Windows Ink for round pens. The optional
+comparison trail `windowsAnnotationNativeInk:true` selects the delegated
+path instead and conflicts with an explicit `windowsAnnotationInkPresenter:true`.
+For the standard overlay, `version.features.windowsAnnotationInkPresenter` is `1` when the host
 initializes and `0` when the session uses the Axiom fallback. Marker, laser,
 eraser and other tools use Axiom input. InkPresenter reserves touch for drawing while it
 owns the brush preview.
@@ -180,10 +196,10 @@ handle, buffer, HWND and thread rules still apply.
 Set `"windowsAnnotationInkPresenterClearOnRelease":true` to display the
 selected brush color and opacity through release. The InkDesktopHost clears
 the live visual on release and delivers the collected points for the Axiom
-commit. This Boolean requires `windowsAnnotationInkPresenter:true` when enabled.
+commit. This option requires the annotation presenter.
 
 For latency observation, add `"windowsAnnotationInkPresenterBluePreview":true`.
-This Boolean requires `windowsAnnotationInkPresenter:true` when enabled.
+This option requires the annotation presenter.
 Windows Ink draws the live contact in translucent blue and clears it on release
 on the native Ink thread. Axiom renders the committed stroke in the selected
 brush and color.

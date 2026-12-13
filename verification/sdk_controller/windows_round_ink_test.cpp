@@ -370,13 +370,18 @@ int main(int argc, char** argv) {
         host.canvas = CreateWindowExW(0, cls.lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                                       12, 16, 400, 260, host.parent, nullptr, instance, &host);
         require(host.canvas != nullptr, "create the SDK child HWND");
-        constexpr std::string_view options = R"({"builtinFonts":false,"windowsRoundInk":true})";
+        constexpr std::string_view options = "{}";
         require(axiom_native_create(options.data(), options.size(), nullptr, 0, host.token) == AXIOM_NATIVE_OK,
                 "create the native SDK session");
         const axiom_native_view view{sizeof(view), AXIOM_NATIVE_ABI_VERSION, host.canvas, &host, 400, 260, 1};
         require(axiom_native_attach(host.token, &view, &host.generation) == AXIOM_NATIVE_OK, "attach to the child HWND");
         require(host.request({{"command", "version"}}).at("features").value("windowsRoundInk", 0) == 1,
-                "the native SDK initializes Windows Ink for the child HWND");
+                "the native SDK initializes Windows Ink for the child HWND without a host opt-in");
+        const auto startup = host.request({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
+        require(startup.at("status") == "ready" && startup.at("settings") == Json{
+                {"enabled", true}, {"brushMode", "round"}, {"color", "brush"}, {"opacity", "brush"},
+                {"showDelayMs", 0}, {"hideAfter", "presented"}, {"hideDelayMs", 0}},
+                "the native defaults match the ordinary board and annotation");
         const auto before = host.request({{"command", "windowsCanvasResolution"}, {"action", "read"}}).at("value");
         const auto resized = host.request({{"command", "windowsCanvasResolution"}, {"action", "set"},
             {"attachment", before.at("attachment")}, {"limit", 240}}).at("value");

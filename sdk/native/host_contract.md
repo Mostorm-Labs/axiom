@@ -143,22 +143,24 @@ snapshot before sending another event after a rejection. A reply buffer is
 owned by the caller until `axiom_native_buffer_release`. The existing `textEdit`
 command remains available for replacement and selection.
 
-On Windows, a host can opt in with `windowsRoundInk: true` in the native
-session startup JSON. The attachment must provide a same-thread child HWND.
-The native SDK routes its round-pen hardware and mouse input to the Windows
-Ink host. Ordinary submitted pointer batches and the touch gesture path retain
-their existing semantics. Input and camera or tool changes serialize on the
+On Windows, the native SDK tries Windows Ink automatically for a same-thread
+child HWND. The SDK routes pen, mouse and admitted finger strokes for round
+pens through the Windows Ink host. Axiom retains touch gesture arbitration.
+Ordinary submitted pointer batches keep their existing semantics.
+Input and camera or tool changes serialize on the
 owner thread. A camera or tool change can return `BUSY` while a Windows stroke
 is active. On release the SDK delivers one completed stroke to the existing
 Runtime brush owner and retires the temporary stroke after qualified canonical
-presentation. When requested, `version.features.windowsRoundInk` is `1` for an
+presentation. `version.features.windowsRoundInk` is `1` for an
 initialized InkPresenter attachment and `0` for the Skia fallback. The HWND
 ownership, ABI v1 layouts and attachment generation rules apply.
 
-An optional `windowsInkPreview` object at native session creation also opts the
-host into Windows Ink. Explicit `windowsRoundInk: false` conflicts with this
-object. The initial settings are enabled, round presets, brush paint, both
-delays zero and handoff after presentation. RNW supplies the opt-in by default.
+By default the two round presets follow brush color, effective opacity and
+width. Both delays are zero and handoff follows presentation. RNW forwards
+the startup JSON unchanged. Pass `{"windowsInkPreview":{"enabled":false}}`
+to disable acceleration while keeping the session configurable. The legacy
+`windowsRoundInk: false` excludes the presenter and its command entirely,
+and still conflicts with a `windowsInkPreview` object.
 The attached owner can use `axiom_native_call` with the
 [`windowsInkPreview` command](../../docs/planning/sdk/windows-consumer-v1.md#windows-ink-preview-settings).
 This command is scoped to the session token. Detach stops the presenter and its

@@ -232,10 +232,14 @@ void verifyInkPresenter(HWND backdrop, int x, int y, bool bluePreview, bool brus
              Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", 1}},
              Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", true},
                   {"windowsAnnotationNativeInk", true}},
-             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenterBluePreview", true}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", false},
+                  {"windowsAnnotationInkPresenterBluePreview", true}},
              Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", true},
                   {"windowsAnnotationInkPresenterBluePreview", 1}},
-             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenterClearOnRelease", true}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", false},
+                  {"windowsAnnotationInkPresenterClearOnRelease", true}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsBoardInkPreview", true}},
+             Json{{"windowsAnnotationOverlay", true}, {"windowsInkPreview", {{"enabled", 1}}}},
              Json{{"windowsAnnotationOverlay", true}, {"windowsAnnotationInkPresenter", true},
                   {"windowsAnnotationInkPresenterClearOnRelease", 1}}}) {
         bool rejected = false;
@@ -246,8 +250,7 @@ void verifyInkPresenter(HWND backdrop, int x, int y, bool bluePreview, bool brus
         }
         require(rejected, "InkPresenter requires the overlay and exclusive Boolean opt-in");
     }
-    Json options = {{"builtinFonts", false}, {"windowsAnnotationOverlay", true},
-                    {"windowsAnnotationInkPresenter", true}};
+    Json options = {{"windowsAnnotationOverlay", true}};
     if (bluePreview) options["windowsAnnotationInkPresenterBluePreview"] = true;
     if (brushUntilRelease) options["windowsAnnotationInkPresenterClearOnRelease"] = true;
     const bool clearsOnRelease = bluePreview || brushUntilRelease;
@@ -256,6 +259,11 @@ void verifyInkPresenter(HWND backdrop, int x, int y, bool bluePreview, bool brus
             "annotation session initializes Windows InkPresenter");
     const auto preview = runtime.readWindowsInkPreview();
     const auto& settings = preview.at("settings");
+    if (!clearsOnRelease) {
+        require(settings == Json{{"enabled", true}, {"brushMode", "round"}, {"color", "brush"},
+                                 {"opacity", "brush"}, {"showDelayMs", 0}, {"hideAfter", "presented"},
+                                 {"hideDelayMs", 0}}, "overlay alone selects the product defaults");
+    }
     require(preview.at("status") == "ready" && settings.at("enabled") &&
             settings.at("hideAfter") == (clearsOnRelease ? "lift" : "presented") &&
             settings.at("color") == (bluePreview ? "#006eff" : "brush") &&
@@ -449,12 +457,23 @@ int main(int argc, char** argv) {
             }
             require(rejected, "native ink requires a Boolean and an annotation overlay");
         }
+        {
+            axiom::Runtime disabled({backdrop.handle, {}, {{"windowsAnnotationOverlay", true},
+                {"windowsInkPreview", {{"enabled", false}}}}});
+            require(disabled.readWindowsInkPreview().at("status") == "disabled",
+                    "explicit preview disable applies to annotation");
+            require(disabled.configureWindowsInkPreview({{"enabled", true}}).at("status") == "ready",
+                    "re-enable annotation without replacing the host");
+            require(disabled.close(), "close re-enabled annotation");
+        }
         axiom::Runtime runtime({backdrop.handle, {},
                                 {{"builtinFonts", false}, {"windowsAnnotationOverlay", true}, {"windowsAnnotationNativeInk", true}}});
         const auto canvas = static_cast<HWND>(runtime.window());
         const auto version = checked(runtime, {{"command", "version"}});
         require(version.at("features").value("windowsAnnotationOverlay", 0) == 1, "SDK advertises the annotation overlay");
         const auto nativeInk = version.at("features").value("windowsAnnotationNativeInk", -1);
+        require(!version.at("features").contains("windowsAnnotationInkPresenter"),
+                "the delegated comparison never enables a second ink presenter");
         require(nativeInk == 0 || nativeInk == 1, "an opted-in session reports whether native ink is available");
         require((GetWindowLongPtrW(canvas, GWL_STYLE) & (WS_POPUP | WS_CHILD | WS_VISIBLE)) == WS_POPUP,
                 "canvas begins as a hidden top-level popup");

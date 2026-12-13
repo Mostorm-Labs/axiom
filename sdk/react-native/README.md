@@ -206,7 +206,7 @@ For an optional pthread SDK build, use the static site command with
 
 ### Product defaults
 
-RNW enables InkPresenter by default for the round pen only. This includes
+The Windows SDK enables InkPresenter by default for the round pen only. This includes
 both `round-regular` and `round-handdrawn`. Finger, pen and mouse previews
 follow the brush color, effective opacity and width. Finger strokes become
 visible in Windows Ink once Axiom classifies the touch as writing. Two-finger
@@ -219,6 +219,10 @@ const controller = await createNativeController({});
 // After AxiomCanvasView attaches
 const state = await controller.windowsInkPreview?.read();
 ```
+
+To start with acceleration disabled, pass
+`{windowsInkPreview: {enabled: false}}` to `createNativeController` on Windows.
+The controller can re-enable it later with `configure({enabled: true})`.
 
 ### Demo calibration
 

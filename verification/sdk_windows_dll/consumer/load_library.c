@@ -73,8 +73,7 @@ int main(void) {
         CHECK(create(&options, &runtime, &error) == AXIOM_INVALID_ARGUMENT && runtime == 0);
         options.abi_version = 1;
         if (i == 3)
-            options.open_json = "{\"builtinFonts\":false,\"windowsAnnotationOverlay\":true,"
-                                "\"windowsAnnotationInkPresenter\":true}";
+            options.open_json = "{\"windowsAnnotationOverlay\":true}";
         CHECK(create(&options, &runtime, &error) == AXIOM_OK);
         CHECK(error == 0);
         if (i == 3) {

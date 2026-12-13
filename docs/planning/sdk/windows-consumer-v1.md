@@ -69,16 +69,16 @@ The default release contains DLL, public headers, import stub, assets, CMake
 consumer config and an actual out-of-tree application. Component archives and
 full dependency SDKs are not consumer payload.
 
-The ordinary child HWND supports the optional `windowsBoardInkPreview`
-startup Boolean (default `false`). When requested, `version.features.windowsBoardInkPreview`
-is `1` if InkDesktopHost initialized and `0` for ordinary Windows input and
-Axiom preview fallback. A true value requires the ordinary child window.
+The ordinary child HWND automatically tries Windows Ink. A startup object
+containing only `documentId` gets the default policy. The optional legacy
+`windowsBoardInkPreview` Boolean defaults to true for this host.
+`version.features.windowsBoardInkPreview` is `1` if InkDesktopHost initialized
+and `0` for ordinary Windows input and Axiom preview fallback.
 
-Once enabled, the Windows Ink thread accepts pen, mouse, and touch contacts for the round-tip
-presets and renders a blue DirectComposition layer at opacity
-0.50, and sends value samples to the HWND owner. Axiom draws its selected
+The Windows Ink thread accepts pen, mouse and touch contacts for the round
+presets. It sends measured samples to the HWND owner. Axiom draws its selected
 brush preview from the same samples. Axiom's touch arbitration admits finger
-strokes to the blue layer and retains its viewport gestures.
+strokes to the overlay and retains its viewport gestures.
 
 Ordinary child canvases (including WPF), RNW and InkPresenter annotations share the same round-tip
 Direct2D overlay on the Ink input thread. Each update reconstructs the dirty
@@ -103,10 +103,18 @@ Owner-thread command and close rules and the ABI v1 POD layout apply.
 
 ### Windows Ink preview settings
 
-An opted-in child canvas or annotation InkPresenter accepts
-`windowsInkPreview` at startup. Its fields override the legacy options
-independently. Existing board callers start with `#006eff` and 0.5 opacity.
-The native RNW binding and regular annotation host start with brush paint.
+For ordinary child canvases, annotations and RNW the SDK defaults are
+`enabled=true`, `brushMode="round"`, `color="brush"`, `opacity="brush"`,
+`showDelayMs=0`, `hideAfter="presented"` and `hideDelayMs=0`. Width follows
+the selected brush at the current scale and DPI. Explicitly setting the older
+board switch to true uses the same defaults. The previous blue board preview
+can be requested with `{"windowsInkPreview":{"color":"#006eff","opacity":0.5}}`.
+
+The optional startup object `windowsInkPreview` overrides the legacy options
+field by field. With `{"windowsInkPreview":{"enabled":false}}` normal input
+remains active and the session still accepts read and configure commands.
+The legacy host-specific false switches exclude their presenter entirely.
+Combining such a switch with preview settings for that host is invalid.
 The legacy annotation blue and clear-on-release switches keep their original
 defaults, including round-family and marker eligibility (`roundAndMarker`).
 The delegated annotation trail is a separate capability.
@@ -165,9 +173,10 @@ The overlay uses the active annotation tool for touch contacts and consumes
 wheel input. It rejects the `pan`, `zoom` and `fit` controls and selection of
 the pan tool with `UNSUPPORTED`, keeping its camera fixed to the screen.
 
-The optional `windowsAnnotationInkPresenter` startup Boolean requires the
-annotation overlay and is exclusive with `windowsAnnotationNativeInk`. A
-requested session reports `features.windowsAnnotationInkPresenter` as `1` when
+Passing only `{"windowsAnnotationOverlay":true}` enables the annotation
+presenter by default. Explicitly selecting `windowsAnnotationNativeInk`
+suppresses that default. Requesting both presenters explicitly is invalid.
+An annotation presenter session reports `features.windowsAnnotationInkPresenter` as `1` when
 the Windows Ink host initializes or `0` when Axiom supplies the fallback. For
 round-tip pen presets, Windows Ink owns touch, pen and mouse
 collection. The shared overlay draws with the selected brush color and opacity.

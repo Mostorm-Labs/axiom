@@ -31,9 +31,9 @@ struct Window {
 
 struct Runtime {
     axiom_runtime handle{};
-    Runtime(HWND parent, const wchar_t* assets) {
-        const axiom_options options{sizeof(axiom_options), AXIOM_ABI_VERSION, parent, assets,
-            R"({"windowsBoardInkPreview":true,"builtinFonts":false})"};
+    Runtime(HWND parent, const wchar_t* assets,
+            const char* startup = R"({"documentId":"0102030405060708090a0b0c0d0e0f10"})") {
+        const axiom_options options{sizeof(axiom_options), AXIOM_ABI_VERSION, parent, assets, startup};
         require(axiom_create(&options, &handle, nullptr) == AXIOM_OK, "open an ordinary child canvas with Windows Ink");
     }
     ~Runtime() { if (handle) (void)axiom_abandon(handle); }
@@ -136,18 +136,75 @@ bool dryRed(COLORREF pixel) {
     return GetRValue(pixel) > 215 && GetRValue(pixel) > GetGValue(pixel) + 30 && GetRValue(pixel) > GetBValue(pixel) + 40;
 }
 
-void verifyPens(const wchar_t* assets) {
+void verifyDefaults(const wchar_t* assets) {
     Window parent;
     require(parent.handle, "create ordinary Win32 parent");
+    const Json expected = {{"brushMode", "round"}, {"color", "brush"}, {"opacity", "brush"},
+                           {"enabled", true}, {"hideAfter", "presented"}, {"hideDelayMs", 0}, {"showDelayMs", 0}};
+    const Json read = {{"command", "windowsInkPreview"}, {"action", "read"}};
+    {
+        Runtime board(parent.handle, assets);
+        const auto features = board.call({{"command", "version"}}).at("features");
+        require(features.value("windowsBoardInkPreview", 0) == 1 && features.value("windowsInkPreview", 0) == 1,
+                "documentId alone enables the Windows Ink board host");
+        const auto initial = board.call(read).at("value");
+        require(initial.at("status") == "ready" && initial.at("settings") == expected,
+                "ordinary child HWND follows the round pen by default");
+        board.select("round-regular");
+        board.call({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, .5}}, {"size", 12}});
+        board.call({{"command", "frame"}, {"force", true}});
+        SetForegroundWindow(parent.handle);
+        void* child{};
+        require(axiom_window(board.handle, &child) == AXIOM_OK, "get child for default preview");
+        POINT p{140, 150};
+        ClientToScreen(static_cast<HWND>(child), &p);
+        waitFor("default canvas receives input", [&] { return WindowFromPoint(p) == child; });
+        Pen pen(1);
+        pen.down(p);
+        for (int step = 1; step <= 16; ++step) pen.move({p.x + step * 10, p.y});
+        waitFor("without owner frames the Windows preview follows red at half opacity", [&] {
+            const auto pixel = color({p.x + 80, p.y});
+            return GetRValue(pixel) > 235 && abs(GetGValue(pixel) - 128) < 15 && abs(GetBValue(pixel) - 128) < 15;
+        }, false);
+        pen.up({p.x + 160, p.y});
+        pen.send({p.x + 160, p.y}, POINTER_FLAG_UPDATE);
+        waitFor("default stroke commits once", [&] {
+            return board.call({{"command", "state"}}).at("value").at("objects") == 1;
+        });
+    }
+    {
+        Runtime board(parent.handle, assets, R"({"windowsInkPreview":{"enabled":false}})");
+        const auto disabled = board.call(read).at("value");
+        auto off = expected;
+        off["enabled"] = false;
+        require(disabled.at("status") == "disabled" && disabled.at("settings") == off,
+                "disable acceleration at creation with a single setting");
+        const auto enabled = board.call({{"command", "windowsInkPreview"}, {"action", "configure"},
+                                         {"settings", {{"enabled", true}}}}).at("value");
+        require(enabled.at("status") == "ready" && enabled.at("settings") == expected,
+                "re-enable the same session with the SDK defaults");
+    }
+    {
+        Runtime board(parent.handle, assets, R"({"windowsBoardInkPreview":true,"windowsInkReleaseHoldMs":80})");
+        auto held = expected;
+        held["hideDelayMs"] = 80;
+        require(board.call(read).at("value").at("settings") == held,
+                "the legacy enable switch does not select blue and an explicit hold still applies");
+    }
+    std::cout << "Board defaults, brush color and opacity, disable, re-enable and explicit hold passed.\n";
+}
+
+void useContrastPreview(const Runtime& board) {
+    const auto changed = board.call({{"command", "windowsInkPreview"}, {"action", "configure"},
+        {"settings", {{"color", "#006eff"}, {"opacity", .5}}}}).at("value");
+    require(changed.at("status") == "ready" && changed.at("settings").at("color") == "#006eff" &&
+            changed.at("settings").at("opacity") == .5, "explicit calibration settings are honored");
+}
+
+void verifyPens(const wchar_t* assets) {
+    Window parent;
     Runtime board(parent.handle, assets);
-    const auto features = board.call({{"command", "version"}}).at("features");
-    require(features.value("windowsBoardInkPreview", 0) == 1, "ordinary HWND initializes Windows Ink preview");
-    const auto initial = board.call({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
-    const auto& settings = initial.at("settings");
-    require(initial.at("status") == "ready" && settings.at("enabled") && settings.at("brushMode") == "round" &&
-            settings.at("color") == "#006eff" && settings.at("opacity") == .5 &&
-            settings.at("showDelayMs") == 0 && settings.at("hideAfter") == "presented" && settings.at("hideDelayMs") == 0,
-            "preserve the preview settings of existing opt-in board hosts");
+    useContrastPreview(board);
     void* child{};
     require(axiom_window(board.handle, &child) == AXIOM_OK, "get the SDK-owned child HWND");
     const auto hwnd = static_cast<HWND>(child);
@@ -315,6 +372,7 @@ void touch(std::initializer_list<TouchContact> contacts, bool dispatch = true) {
 void verifyTouch(const wchar_t* assets) {
     Window parent;
     Runtime board(parent.handle, assets);
+    useContrastPreview(board);
     void* child{};
     require(axiom_window(board.handle, &child) == AXIOM_OK, "get touch canvas HWND");
     const auto hwnd = static_cast<HWND>(child);
@@ -440,6 +498,7 @@ int wmain(int argc, wchar_t* argv[]) {
     try {
         require(argc == 2, "provide the installed SDK assets directory");
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        verifyDefaults(argv[1]);
         verifyPens(argv[1]);
         verifyTouch(argv[1]);
         std::cout << "Windows Ink and Axiom concurrent preview, multi-contact lifetimes, touch gestures, and brush gating passed.\n";

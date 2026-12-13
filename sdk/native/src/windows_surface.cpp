@@ -64,7 +64,7 @@ public:
         const auto ink = options.find("windowsRoundInk");
         if (ink != options.end() && !ink->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         const auto config = options.find("windowsInkPreview");
-        wantsInk_ = ink != options.end() ? ink->get<bool>() : config != options.end();
+        wantsInk_ = ink == options.end() || ink->get<bool>();
         if (config != options.end()) {
             const auto preview = WindowsInkOptions{}.patched(*config);
             if (!wantsInk_ || !preview) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};

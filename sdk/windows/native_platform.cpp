@@ -364,6 +364,9 @@ class Platform final : public NativePlatform {
             if (annotationNativeInk_ && !annotationOverlay())
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         }
+        // A delegated annotation trail owns its own visual. All other
+        // eligible HWNDs start with the same WindowsInkOptions as RNW.
+        annotationInkPresenter_ = annotationOverlay() && !annotationNativeInk_;
         if (const auto ink = settings.find("windowsAnnotationInkPresenter"); ink != settings.end()) {
             if (!ink->is_boolean()) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
             annotationInkPresenter_ = ink->get<bool>();
@@ -386,15 +389,13 @@ class Platform final : public NativePlatform {
         }
         if (preview.hideOnLift && !annotationInkPresenter_) return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
         if (preview.hideOnLift) preview.brushes = WindowsInkBrushes::kRoundAndMarker;
+        bool boardPreview = !annotationOverlay();
         if (const auto ink = settings.find("windowsBoardInkPreview"); ink != settings.end()) {
             if (!ink->is_boolean() || (ink->get<bool>() && annotationOverlay()))
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
-            if (ink->get<bool>()) {
-                state_.inkPreview = AnnotationInkPreview::kLiveBoard;
-                preview.rgb = 0x006eff;
-                preview.opacity = 0.5;
-            }
+            boardPreview = ink->get<bool>();
         }
+        if (boardPreview) state_.inkPreview = AnnotationInkPreview::kLiveBoard;
         if (const auto hold = settings.find("windowsInkReleaseHoldMs"); hold != settings.end()) {
             if (!hold->is_number_integer() || hold->get<std::uint64_t>() > 250)
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};

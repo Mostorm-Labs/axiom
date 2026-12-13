@@ -43,7 +43,8 @@ typedef struct axiom_options {
     void* parent_window;
     const wchar_t* asset_root; /* absolute; null = DLL/share/axiom */
     /* Includes documentId, restore/resources and Windows startup options.
-       windowsBoardInkPreview is optional for a normal child HWND.
+       Ordinary child HWNDs and windowsAnnotationOverlay try Windows Ink by default.
+       Round pens follow the brush. Set windowsInkPreview.enabled to false to disable.
        windowsInkReleaseHoldMs is an optional integer in [0, 250] for retained Windows Ink previews.
        windowsInkPreview supplies per-session overlay settings. Use the same
        command with action read/configure through axiom_call to inspect or update them.
