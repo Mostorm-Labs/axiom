@@ -32,7 +32,7 @@ SurfaceExtent surfaceExtent(const NativeView& view, std::uint32_t limit) noexcep
                      (std::max)(1L, std::lround(window.cy * scale))}};
 }
 
-NativeSurfacePair makeSurfaces(const NativeView& view, bool topmostCanonical, std::uint32_t limit) {
+NativeSurfacePair makeSurfaces(const NativeView& view, bool boardInk, std::uint32_t limit) {
     const auto window = static_cast<HWND>(view.canonical);
     const auto extent = surfaceExtent(view, limit);
     if (extent.raster.cx <= 0 || extent.raster.cy <= 0) return {};
@@ -44,9 +44,12 @@ NativeSurfacePair makeSurfaces(const NativeView& view, bool topmostCanonical, st
     const bool scaled = extent.raster.cx != extent.window.cx || extent.raster.cy != extent.window.cy;
     const SIZE scaledDestination = scaled ? extent.window : SIZE{};
     auto canonical = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
-        window, true, false, topmostCanonical, scaledDestination);
+        window, true, false, !boardInk, scaledDestination);
     auto preview = std::make_unique<minimal_runtime_host::WindowsD3D12SurfaceProvider>(
         window, false, false, true, scaledDestination);
+    // The in-progress Axiom stroke shares the canonical transform. A separate
+    // popup here would cover InkPresenter's topmost visual on the child HWND.
+    if (boardInk) preview->composePreviewAbove(*canonical);
     if (canonical->resize(renderWidth, renderHeight).code != render::BackendSubmissionCode::kAccepted ||
         preview->resize(renderWidth, renderHeight).code != render::BackendSubmissionCode::kAccepted) return {};
     return {std::move(canonical), std::move(preview), "windows-d3d12-canonical", "windows-d3d12-preview"};
@@ -68,7 +71,7 @@ public:
             handoff_ = WindowsInkHandoff(inkSource, *preview);
         }
         renderer_ = makeSkiaNativePlatform(view_, [this](const NativeView& view) {
-            return makeSurfaces(view, !wantsInk_, renderLimit_);
+            return makeSurfaces(view, wantsInk_, renderLimit_);
         }, assets_);
         owner_ = &owner;
         auto result = renderer_->open(owner, options);
@@ -152,7 +155,11 @@ public:
     std::size_t activeContacts() const noexcept override { return presenter_ ? presenter_->outstanding() : 0; }
 
     Json frame(bool force) override {
+        const bool hadContacts = handoff_.liveContacts() != 0;
         collectInk();
+        // A completed pinch may have changed the brush's physical width.
+        if (hadContacts && !handoff_.liveContacts() && !paused_ && presenter_ &&
+            !presenter_->outstanding() && !presenter_->configure(settings())) stopInk();
         auto result = renderer_->frame(force);
         if (presenter_ && !handoff_.retirePresented(*owner_, *presenter_)) inkFault_ = true;
         if (std::exchange(inkFault_, false) && result.value("ok", false))
@@ -185,8 +192,7 @@ public:
     }
 
     void cancelPlatformInput() override {
-        if (presenter_) (void)presenter_->pauseIfIdle();
-        collectInk();
+        if (presenter_ && presenter_->cancelLive()) collectInk();
         stopInk();
     }
 
@@ -214,8 +220,10 @@ private:
         try {
             if (!sourceRegistered_) sourceRegistered_ = owner_->registerSource(inkSource);
             if (!sourceRegistered_) return;
-            presenter_ = AnnotationInkPresenter::create(window_, settings(), AnnotationInkPreview::kCompletedStroke,
-                                                       WindowsInkDevices::kPenAndMouse);
+            // Only live board input lets the Runtime arbitrate a finger stroke
+            // versus a viewport gesture before the Ink thread shows its points.
+            presenter_ = AnnotationInkPresenter::create(window_, settings(), AnnotationInkPreview::kLiveBoard,
+                                                       WindowsInkDevices::kPenTouchAndMouse);
             if (!presenter_) return;
             subclassInstalled_ = SetWindowSubclass(window_, windowProc, reinterpret_cast<UINT_PTR>(this),
                                                    reinterpret_cast<DWORD_PTR>(this)) != FALSE;
@@ -228,13 +236,14 @@ private:
     void stopInk() noexcept {
         if (subclassInstalled_) RemoveWindowSubclass(window_, windowProc, reinterpret_cast<UINT_PTR>(this));
         subclassInstalled_ = false;
+        if (owner_ && handoff_.liveContacts()) handoff_.cancelLive(*owner_);
         presenter_.reset();
         handoff_.clear();
         paused_ = false;
     }
 
     void collectInk() {
-        if (presenter_ && !handoff_.collect(*owner_, *presenter_)) inkFault_ = true;
+        if (presenter_ && !handoff_.collectLive(*owner_, *presenter_)) inkFault_ = true;
     }
 
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) noexcept {
@@ -247,7 +256,9 @@ private:
                 (message == WM_MOUSEMOVE && (w & MK_LBUTTON))) return 0;
             if (message == WM_POINTERDOWN || message == WM_POINTERUPDATE || message == WM_POINTERUP) {
                 POINTER_INPUT_TYPE type = PT_POINTER;
-                if (GetPointerType(GET_POINTERID_WPARAM(w), &type) && type == PT_PEN) return 0;
+                // Suppress only the contacts already routed through InkPresenter.
+                // When Ink is off, the RNW view still owns normal WM_POINTER input.
+                if (GetPointerType(GET_POINTERID_WPARAM(w), &type) && (type == PT_PEN || type == PT_TOUCH)) return 0;
             }
         }
         return DefSubclassProc(window, message, w, l);

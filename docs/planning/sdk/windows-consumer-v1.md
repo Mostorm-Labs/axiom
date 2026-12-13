@@ -102,6 +102,13 @@ The legacy annotation blue and clear-on-release switches keep their original
 defaults, including round-family and marker eligibility (`roundAndMarker`).
 The delegated annotation trail is a separate capability.
 
+The RNW child HWND uses the same live board input path as the Windows
+board. Pen, mouse and accepted finger strokes share preview settings. The
+Runtime arbitrates touch before Windows Ink reveals a finger stroke. A pinch
+or two-finger pan does not draw. When InkPresenter handles a contact, the
+host does not submit a duplicate pointer batch. With acceleration disabled
+or unavailable, the host continues to supply ordinary pointer input.
+
 The owner thread uses `axiom_call` or `axiom_native_call` with
 `{"command":"windowsInkPreview","action":"read"}` or
 `{"command":"windowsInkPreview","action":"configure","settings":{...}}`.

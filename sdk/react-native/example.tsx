@@ -1579,7 +1579,7 @@ const windowsInkStatus: Record<NativeInkPreviewState['status'], string> = {
   disabled: 'Windows Ink 已关闭，当前使用 Skia 预览',
   detached: '等待画板挂载',
   starting: '正在初始化 Windows Ink',
-  ready: 'Windows Ink 已就绪，支持触笔和鼠标',
+  ready: 'Windows Ink 已就绪，支持手指、触笔和鼠标。双指平移或缩放时不显示笔迹。',
 };
 
 function NativeInkPreviewControls({preview}: {preview: NativeInkPreview}) {

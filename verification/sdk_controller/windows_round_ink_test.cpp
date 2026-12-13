@@ -162,9 +162,10 @@ void checkNativeStroke(const Fixture& host, const Pen& pen, int x, int y) {
 struct Touch {
     HSYNTHETICPOINTERDEVICE device = CreateSyntheticPointerDevice(PT_TOUCH, 2, POINTER_FEEDBACK_NONE);
     ~Touch() { if (device) DestroySyntheticPointerDevice(device); }
-    void send(int left, int right, int y, POINTER_FLAGS flags) const {
+    void send(int left, int right, int y, POINTER_FLAGS flags, unsigned count = 2) const {
+        require(count == 1 || count == 2, "only one or two touches can be injected");
         POINTER_TYPE_INFO points[2]{};
-        for (unsigned i = 0; i < 2; ++i) {
+        for (unsigned i = 0; i < count; ++i) {
             auto& point = points[i];
             point.type = point.touchInfo.pointerInfo.pointerType = PT_TOUCH;
             point.touchInfo.pointerInfo.pointerId = i;
@@ -172,9 +173,55 @@ struct Touch {
             point.touchInfo.pointerInfo.ptPixelLocation = {
                 (i == 0 ? left : right) - GetSystemMetrics(SM_XVIRTUALSCREEN), y - GetSystemMetrics(SM_YVIRTUALSCREEN)};
         }
-        require(InjectSyntheticPointerInput(device, points, 2) != FALSE, "inject two touch contacts");
+        require(InjectSyntheticPointerInput(device, points, count) != FALSE, "inject touch contacts");
     }
 };
+
+void configureIdleInk(const Fixture& host, const Json& settings) {
+    // The last contact can be up while InkPresenter is still drying its batch.
+    host.waitFor([&] {
+        const auto result = host.reply({{"command", "windowsInkPreview"}, {"action", "configure"},
+                                        {"settings", settings}});
+        if (result.value("code", "") == "BUSY") return false;
+        require(result.at("ok") && result.at("value").at("status") == "ready", "configure Windows Ink");
+        return true;
+    }, "InkPresenter becomes configurable after the previous gesture");
+}
+
+bool hasBluePreview(int x, int y) {
+    const auto dc = GetDC(nullptr);
+    const auto pixel = GetPixel(dc, x, y);
+    ReleaseDC(nullptr, dc);
+    // The translucent blue overlay can be over white or the red Axiom brush.
+    return pixel != CLR_INVALID && GetBValue(pixel) > GetGValue(pixel) + 40;
+}
+
+void checkFingerInk(const Fixture& host, int x, int y) {
+    Touch touch;
+    require(touch.device != nullptr, "create the touch device");
+    require(WindowFromPoint({x, y}) == host.canvas, "touch targets the RNW child window");
+    configureIdleInk(host, {{"color", "#0866ff"}, {"opacity", 0.48}});
+    constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    const auto finger = [&](int dx, POINTER_FLAGS flags) {
+        touch.send(x + dx, 0, y, flags, 1);
+        host.pump();
+    };
+    finger(0, contact | POINTER_FLAG_DOWN);
+    for (int dx = 8; dx <= 192; dx += 8) finger(dx, contact | POINTER_FLAG_UPDATE);
+    const auto live = host.state();
+    const bool blue = hasBluePreview(x + 112, y);
+    finger(192, POINTER_FLAG_UP);
+    require(live.at("activeContacts") == 1 && live.at("objects") == 0,
+            "one uncommitted finger contact reaches the board");
+    require(blue, "the configured blue Ink preview is visible during a finger stroke");
+    host.waitFor([&] {
+        return host.state().at("objects") == 1 && host.state().at("activeContacts") == 0 &&
+               hasRedInk(x + 112, y) && !hasBluePreview(x + 112, y);
+    }, "finger lift leaves one red Axiom stroke and no temporary Ink");
+    host.request({{"command", "control"}, {"kind", "undo"}});
+    host.waitFor([&] { return host.state().at("objects") == 0 && !hasRedInk(x + 112, y); },
+                 "one undo removes the entire finger stroke");
+}
 
 void checkTouchNavigation(const Fixture& host, int x, int y) {
     Touch touch;
@@ -183,12 +230,17 @@ void checkTouchNavigation(const Fixture& host, int x, int y) {
     const auto before = host.state().at("camera").at("scale").get<double>();
     touch.send(x + 45, x + 125, y, contact | POINTER_FLAG_DOWN);
     host.waitFor([&] { return host.state().at("activeContacts") == 2; }, "both fingers reach Axiom");
-    touch.send(x + 20, x + 170, y, contact | POINTER_FLAG_UPDATE);
+    for (int step = 1; step <= 10; ++step) {
+        touch.send(x + 45 - 2 * step, x + 125 + 5 * step, y, contact | POINTER_FLAG_UPDATE);
+        host.pump();
+        require(!hasBluePreview(x + 35, y) && !hasBluePreview(x + 145, y), "pinching never marks the board blue");
+    }
     host.waitFor([&] { return host.state().at("camera").at("scale").get<double>() > before * 1.5; },
                  "pinching still zooms the RNW-style canvas");
-    touch.send(x + 20, x + 170, y, POINTER_FLAG_UP);
+    touch.send(x + 25, x + 175, y, POINTER_FLAG_UP);
     host.waitFor([&] { return host.state().at("activeContacts") == 0 && host.state().at("objects") == 0; },
                  "the touch gesture finishes without drawing");
+    configureIdleInk(host, {{"color", "brush"}, {"opacity", "brush"}});
 }
 
 void checkPencilFallback(const Fixture& host, const Pen& pen, int x, int y) {
@@ -235,11 +287,16 @@ void checkConfiguredPreview(const Fixture& host, const Pen& pen, int x, int y) {
                                      {"showDelayMs", 200}, {"hideAfter", "lift"}, {"hideDelayMs", 180}});
     require(settings.at("ok") && read() == settings.at("value") && host.state().at("lastCommit") == before,
             "changing a preview does not commit a document edit");
+    // Re-enabling the presenter after Skia fallback updates its hit area asynchronously.
+    host.pump();
+    require(WindowFromPoint({x, y}) == host.canvas, "the configured pencil targets the child HWND");
     constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
     require(pen.send(x, y, POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE), "hover the pencil");
     host.pump();
+    const auto down = GetTickCount64();
     require(pen.send(x, y, contact | POINTER_FLAG_DOWN), "touch down with the pencil");
-    host.pump();
+    host.waitFor([&] { return host.state().at("activeContacts") == 1; },
+                 "the configured pencil is in contact before testing its preview delay");
     const auto blue = [&] {
         const auto dc = GetDC(nullptr);
         const auto pixel = GetPixel(dc, x + 40, y);
@@ -247,13 +304,15 @@ void checkConfiguredPreview(const Fixture& host, const Pen& pen, int x, int y) {
         return pixel != CLR_INVALID && GetBValue(pixel) > GetRValue(pixel) + 40 &&
                GetRValue(pixel) > 55 && GetRValue(pixel) < 215;
     };
-    for (int dx = 10; dx <= 100; dx += 10) {
+    // Multiple synthetic input calls can span the whole 200 ms delay on a
+    // loaded desktop. Cross the sample point without sleeping between calls.
+    for (int dx : {25, 60, 100}) {
         require(pen.send(x + dx, y, contact | POINTER_FLAG_UPDATE), "move the configured pencil");
-        Sleep(5);
     }
     DwmFlush();
+    require(GetTickCount64() - down < 200, "sample the preview before its configured deadline");
     require(!blue(), "delay Windows Ink without dropping the beginning of the stroke");
-    require(configure({{"enabled", false}}).at("code") == "BUSY", "a live gesture keeps its settings");
+    require(configure({{"enabled", false}}).value("code", "") == "BUSY", "a live gesture keeps its settings");
     Sleep(230);
     DwmFlush();
     require(blue(), "the delayed translucent preview appears while the owner is paused");
@@ -317,6 +376,7 @@ int main(int argc, char** argv) {
         Pen pen;
         require(pen.device != nullptr, "create a synthetic pen");
         checkNativeStroke(host, pen, x, y);
+        checkFingerInk(host, x, y);
         checkTouchNavigation(host, x, y + 54);
 
         const auto oldGeneration = host.generation;
@@ -326,10 +386,11 @@ int main(int argc, char** argv) {
         require(axiom_native_frame(host.token, oldGeneration) == AXIOM_NATIVE_REJECTED, "reject the stale attachment");
         host.request({{"command", "control"}, {"kind", "preset"}, {"profileId", "round-handdrawn"}, {"revision", 6}});
         host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}});
+        host.pump();
         checkNativeStroke(host, pen, x, y + 96);
         checkPencilFallback(host, pen, x, y);
         checkConfiguredPreview(host, pen, x, y + 52);
-        std::cout << "RNW-style round pens, ink handoff, undo, touch zoom, reattach, and pencil fallback passed.\n";
+        std::cout << "RNW-style round pens, blue finger preview, ink handoff, undo, touch zoom, reattach, and pencil fallback passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

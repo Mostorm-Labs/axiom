@@ -56,11 +56,13 @@ annotation executable uses the Windows .NET Framework 4.8.1 runtime.
 
 ## Canvas input
 
-The Windows Demo uses Windows Ink for live round-pen strokes from a digitizer
-pen or mouse. InkPresenter collects and draws on its own thread. The SDK sends
-the completed stroke to the regular Axiom brush and History path on release,
-then retires the temporary ink after the matching canonical frame is presented.
-Finger strokes and two-finger navigation use the existing Axiom input path.
+The Windows Demo uses Windows Ink for live round-pen strokes from a finger,
+digitizer pen or mouse. InkPresenter collects samples on its own thread. The
+Runtime decides which touch contacts are writing before InkPresenter shows
+their strokes. A two-finger pan or pinch leaves no ink. The Axiom brush preview
+and the Windows Ink overlay use the same samples. Release commits one stroke
+through the regular History path. By default, the overlay retires after the
+matching canonical frame is presented.
 Other tools and sessions where InkPresenter cannot initialize use the Skia
 preview. `readBuildInfo().features.windowsRoundInk` reports whether the current
 attachment initialized InkPresenter.

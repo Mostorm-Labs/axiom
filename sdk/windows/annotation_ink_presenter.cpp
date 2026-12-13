@@ -76,6 +76,10 @@ private:
     ComPtr<IDCompositionDesktopDevice> device_;
 };
 
+// At zero opacity DirectComposition can drop the Ink visual from hit testing.
+// Keep it hittable while the reveal timer is armed, below one 8-bit color step.
+constexpr float kWaitingForInkOpacity = 0.0001F;
+
 struct TouchPreview {
     std::uint64_t generation;
     bool admitted = false;
@@ -233,7 +237,7 @@ public:
     }
 
     void setVisible(bool show) {
-        winrt::check_hresult(opacityVisual->SetOpacity(show ? inkSettings.opacity : 0.0F));
+        winrt::check_hresult(opacityVisual->SetOpacity(show ? inkSettings.opacity : kWaitingForInkOpacity));
         winrt::check_hresult(composition->Commit());
         visible = show;
     }
@@ -619,7 +623,7 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
             auto style = state->ink.CopyDefaultDrawingAttributes();
             style.Color(winrt::Windows::UI::Color{255, settings.r, settings.g, settings.b});
             state->visible = !settings.showDelayMs;
-            winrt::check_hresult(state->opacityVisual->SetOpacity(state->visible ? settings.opacity : 0.0F));
+            winrt::check_hresult(state->opacityVisual->SetOpacity(state->visible ? settings.opacity : kWaitingForInkOpacity));
             style.DrawAsHighlighter(false);
             style.Size({settings.tipWidth, settings.tipHeight});
             style.PenTip(settings.rectangularTip ? Ink::PenTipShape::Rectangle : Ink::PenTipShape::Circle);

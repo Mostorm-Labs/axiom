@@ -207,9 +207,10 @@ For an optional pthread SDK build, use the static site command with
 ### Product defaults
 
 RNW enables InkPresenter by default for the round pen only. This includes
-both `round-regular` and `round-handdrawn`. The accelerated pen and mouse
-preview follows the brush color, effective opacity and width. Other brushes,
-finger input and pinch gestures stay with Axiom.
+both `round-regular` and `round-handdrawn`. Finger, pen and mouse previews
+follow the brush color, effective opacity and width. Finger strokes become
+visible in Windows Ink once Axiom classifies the touch as writing. Two-finger
+navigation stays with Axiom. Other brushes use the regular Skia preview.
 
 ```ts
 const controller = await createNativeController({});
