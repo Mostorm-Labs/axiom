@@ -33,6 +33,8 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
   fun configure(patch: JSONObject) {
     val next = options.patch(patch)
     if (options == next) return
+    // A strategy switch must retire the old layer even if a stroke is still in flight.
+    if (options.refreshStrategy != next.refreshStrategy) clear()
     options = next
     apply()
   }
@@ -48,7 +50,7 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
       clear()
       return
     }
-    val preview = layer ?: XbhPreviewLayer(view).also { layer = it }
+    val preview = layer ?: XbhPreviewLayer(view, options.refreshStrategy == "region").also { layer = it }
     preview.configure(
       options.brushMode == "allInk",
       if (options.color == "brush") -1 else options.color.substring(1).toInt(16),

@@ -36,7 +36,7 @@ export const windowsCanvasResolution = Platform.OS === 'windows'
 
 export function useDemoSelectionEscape(_dismiss: (() => void) | undefined) {}
 export function useDemoTouchControls() {
-  return Platform.OS === 'ios' && Platform.isPad;
+  return Platform.OS === 'android' || (Platform.OS === 'ios' && Platform.isPad);
 }
 
 type DemoCanvasProps = Omit<NativeProps, 'sessionToken'> & {

@@ -22,7 +22,7 @@ import com.xbh.whiteboard.AccelerateDraw;
 
 import java.util.Arrays;
 
-/** Bounded, canvas-local preview surfaces. Only their UI thread may change visibility. */
+/** Owns brush admission for both S65 preview strategies. All firmware calls share one worker. */
 final class XbhPreviewLayer {
     private static final String TAG = "AxiomXbhPreview";
     private static final String DRIVER_VERSION = "AML311D2 1.0.0_1.0.2";
@@ -46,6 +46,7 @@ final class XbhPreviewLayer {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Slot[] slots = new Slot[SLOT_COUNT];
     private final Handler worker;
+    private final XbhRegionPreview region;
     private boolean driverReady;
     private boolean closed;
     private volatile boolean failed;
@@ -74,10 +75,11 @@ final class XbhPreviewLayer {
         return surfaceWorker;
     }
 
-    XbhPreviewLayer(FrameLayout host) {
+    XbhPreviewLayer(FrameLayout host, boolean direct) {
         this.host = host;
         if (!isSupportedDevice()) throw new IllegalArgumentException("Unsupported S65 preview host");
         worker = worker();
+        region = direct ? new XbhRegionPreview(host, worker) : null;
         worker.post(() -> {
             if (!driverChecked) {
                 driverChecked = true;
@@ -89,7 +91,7 @@ final class XbhPreviewLayer {
                     Log.w(TAG, "S65 firmware preview unavailable", error);
                 }
             }
-            boolean available = driver != null;
+            boolean available = driver != null && (region == null || region.prepare(driver));
             ui.post(() -> {
                 if (closed) return;
                 if (!available) {
@@ -97,6 +99,7 @@ final class XbhPreviewLayer {
                     return;
                 }
                 driverReady = true;
+                if (region != null) return;
                 for (int i = 0; i < slots.length; ++i) {
                     Slot slot = new Slot();
                     slots[i] = slot;
@@ -107,10 +110,11 @@ final class XbhPreviewLayer {
         });
     }
 
-    boolean hasFailed() { return failed; }
+    boolean hasFailed() { return failed || (region != null && region.failed()); }
 
     boolean isReady() {
-        if (closed || failed || !driverReady) return false;
+        if (closed || hasFailed() || !driverReady) return false;
+        if (region != null) return true;
         for (Slot slot : slots) if (slot != null && slot.target != null) return true;
         return false;
     }
@@ -143,17 +147,19 @@ final class XbhPreviewLayer {
         }
         if (phase == 0) {
             cancelActive();
-            if (isReady() && host.hasWindowFocus() && freeSlot() != null && isPen(event)) {
+            if (isReady() && host.hasWindowFocus() && (region != null || freeSlot() != null) && isPen(event)) {
                 pointer = event.getPointerId(0);
                 downX = event.getX();
                 downY = event.getY();
                 downAt = event.getEventTime();
             }
         }
+        // Never hold the display while Runtime commits a stroke or waits for EGL.
+        if (region != null && (phase == 2 || phase == 3)) region.cancel();
         return pointer == event.getPointerId(0);
     }
 
-    boolean needsStyle() { return active == null; }
+    boolean needsStyle() { return region != null ? !region.hasContact() : active == null; }
 
     private static boolean isPen(MotionEvent event) {
         int tool = event.getToolType(0);
@@ -174,7 +180,7 @@ final class XbhPreviewLayer {
     }
 
     void observe(MotionEvent event, int phase, boolean accepted, long[] feedback, float[] style, float density) {
-        if (!accepted || phase == 3 || failed) {
+        if (!accepted || phase == 3 || hasFailed()) {
             cancelActive();
             return;
         }
@@ -187,18 +193,17 @@ final class XbhPreviewLayer {
             return;
         }
         if (feedback[0] == 0) {
-            if (active != null) cancelActive();
+            if (!needsStyle()) cancelActive();
             return;
         }
-        if (active == null) {
+        if (needsStyle()) {
             long kind = feedback[1];
-            Slot slot = freeSlot();
-            if (slot == null || !allowsBrush(kind, allInk)) {
+            if (!allowsBrush(kind, allInk)) {
                 pointer = -1;
                 return;
             }
             float opacity = opacityOverride < 0 ? style[4] : opacityOverride;
-            float width = style[0] * density;
+            float width = Math.min(style[0] * density, 1024);
             if (!(width > 0) || !(opacity > 0) || host.getWidth() <= 0 || host.getHeight() <= 0) {
                 pointer = -1;
                 return;
@@ -206,11 +211,19 @@ final class XbhPreviewLayer {
             int rgb = colorOverride < 0
                     ? Color.rgb(Math.round(style[1] * 255), Math.round(style[2] * 255), Math.round(style[3] * 255))
                     : 0xff000000 | colorOverride;
+            if (region != null) {
+                if (!region.begin(event, downX, downY, width, rgb, opacity, downAt + showDelayMs)) pointer = -1;
+                return;
+            }
+            Slot slot = freeSlot();
+            if (slot == null) { pointer = -1; return; }
             active = slot;
-            slot.stroke = new Stroke(slot.target, Math.min(width, 1024), rgb, opacity,
+            slot.stroke = new Stroke(slot.target, width, rgb, opacity,
                     WIDTH / (float) host.getWidth(), HEIGHT / (float) host.getHeight(),
                     downAt + showDelayMs, hideOnLift, hideDelayMs);
             slot.append(event, true);
+        } else if (region != null) {
+            region.append(event);
         } else {
             active.append(event, false);
         }
@@ -233,6 +246,7 @@ final class XbhPreviewLayer {
 
     private void cancelActive() {
         pointer = -1;
+        if (region != null) region.cancel();
         if (active != null) active.clear();
         active = null;
     }
@@ -245,11 +259,16 @@ final class XbhPreviewLayer {
     void close() {
         closed = true;
         cancel();
-        for (Slot slot : slots) {
-            if (slot == null) continue;
-            host.removeView(slot);
-            worker.post(slot::releaseBitmap);
-        }
+        if (region != null) region.close();
+        // SurfaceView.surfaceDestroyed may run inside ViewGroup's visibility
+        // traversal. Removing sibling TextureViews there invalidates its child list.
+        ui.post(() -> {
+            for (Slot slot : slots) {
+                if (slot == null) continue;
+                if (slot.getParent() == host) host.removeView(slot);
+                worker.post(slot::releaseBitmap);
+            }
+        });
     }
 
     private static final class Stroke {
@@ -353,7 +372,7 @@ final class XbhPreviewLayer {
                 System.arraycopy(pending, 0, drawing, 0, count * 2);
                 pendingCount = 0;
             }
-            if (batch == null || count == 0 || failed || !batch.target.isValid()) return;
+            if (batch == null || count == 0 || failed || !batch.target.isValid() || XbhRegionPreview.inUse()) return;
             try {
                 if (bitmap == null) {
                     bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);

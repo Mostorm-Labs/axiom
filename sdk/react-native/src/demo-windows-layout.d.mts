@@ -1,6 +1,11 @@
 export const landscapeChromeCells: readonly [32, 36, 40, 44];
 export const landscapeChromeGap: number;
 
+export function tabletMenuFallback(selection: readonly [number, number, number, number], layout: {
+  left: number; width: number; menuWidth: number; menuLeft: number; rightEdge: number;
+  roomAbove: number; roomBelow: number; above: boolean;
+}): {left: number; above: boolean} | undefined;
+
 export function landscapeChromeMetrics(cell: number): Record<
   'cell' | 'railHeight' | 'railShellHeight' | 'highlightHeight' | 'brushHeight' | 'brushPadding' | 'brushGap' |
   'colorWidth' | 'railInset' | 'railPadding' | 'toolPadding' | 'zoomWidth' | 'minimumZoomWidth' | 'pageLabelWidth' |

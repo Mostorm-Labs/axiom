@@ -4,6 +4,7 @@ import org.json.JSONObject
 
 internal data class InkPreviewOptions(
   val enabled: Boolean = false,
+  val refreshStrategy: String = "surface",
   val brushMode: String = "round",
   val color: String = "brush",
   val opacity: Double? = null,
@@ -27,6 +28,7 @@ internal data class InkPreviewOptions(
     }
     return copy(
       enabled = read("enabled", enabled) { require(it is Boolean); it },
+      refreshStrategy = read("refreshStrategy", refreshStrategy) { choice(it, "surface", "region") },
       brushMode = read("brushMode", brushMode) { choice(it, "round", "allInk") },
       color = read("color", color) {
         require(it is String && (it == "brush" || hexColor.matches(it)))
@@ -43,12 +45,13 @@ internal data class InkPreviewOptions(
   }
 
   fun toJson() = JSONObject()
-    .put("enabled", enabled).put("brushMode", brushMode)
+    .put("enabled", enabled).put("refreshStrategy", refreshStrategy).put("brushMode", brushMode)
     .put("color", color).put("opacity", opacity ?: "brush")
     .put("showDelayMs", showDelayMs).put("hideAfter", hideAfter).put("hideDelayMs", hideDelayMs)
 
   companion object {
     private val hexColor = Regex("#[0-9A-Fa-f]{6}")
-    private val fields = setOf("enabled", "brushMode", "color", "opacity", "showDelayMs", "hideAfter", "hideDelayMs")
+    private val fields = setOf("enabled", "refreshStrategy", "brushMode", "color", "opacity",
+      "showDelayMs", "hideAfter", "hideDelayMs")
   }
 }

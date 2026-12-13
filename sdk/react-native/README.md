@@ -143,20 +143,23 @@ The relevant buttons are enabled when the host provides the capability.
 
 Windows keeps the primary and selection controls in fixed bands around its
 native canvas window. The shared menus open in RN Windows dialogs.
-On landscape iPad the tool menus and selection controls float above the canvas.
-Both layouts put brush choices at the bottom, viewport actions at the lower
-left, and page navigation at the lower right. Tap the current brush again to
-set its width. Each brush remembers its width for the session. Changing the
-tray's ink color shares its RGB across subsequent brush choices.
+Android and iPad use the same floating toolbars in landscape when the app
+viewport is at least 820 layout units wide. Portrait and narrower windows
+keep the compact controls. The toolbars overlay the canvas.
+Swipe the bottom tray for additional brushes. Tap the active brush again
+to set its width. Each brush remembers its width for the session. Changing
+the tray's ink color shares its RGB across subsequent brush choices.
+The lower-left zoom menu holds viewport actions that do not fit next to
+the brush tray. Page navigation is at the lower right.
 
 ## Running the React Native Web Demo
 
-RN Web, landscape iPad and Windows render the shared `example.tsx`.
+RN Web, Android, iPad and Windows render the shared `example.tsx`.
 The main toolbar, brush tray and selection menu use the same layout
-metrics. Landscape iPad and touch-first browsers use 44-point or
-44 CSS pixel targets. Desktop controls size to the measured window.
+metrics. The touch layout uses 44 dp on Android, 44 points on iPad and
+44 CSS pixels in touch-first browsers. Desktop controls size to the measured window.
 The browser calls the installed WASM SDK.
-iPad and Windows load their native SDKs and retain their native surfaces.
+Android, iPad and Windows load their native SDKs and retain their native surfaces.
 
 Install the UI dependencies once from the repository root.
 
@@ -255,6 +258,13 @@ effective opacity and width, and waits for the Axiom frame after lift.
 The panel offers custom paint, timing and experimental preview for other
 persistent writing brushes for calibration. As on RNW, a partial update
 preserves earlier overrides in the same session.
+
+On S65, **刷新策略** defaults to **画板内刷新** (`surface`). The experimental
+**局部直刷** (`region`) takes over the display for each eligible stroke.
+It requests release at lift and preserves the hide settings for a later
+return to **画板内刷新**. Test only with saved work on a dedicated display.
+Firmware failure can leave the display frozen.
+
 See the [Android package](../react-native-android/README.md) for the public
 options and [device checks](../../verification/sdk_rn_xbh_demo/README.md)
 for the setup and acceptance procedure.

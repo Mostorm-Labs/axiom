@@ -20,24 +20,28 @@ export interface NativeInkPreviewSettings {
   readonly hideDelayMs: number;
 }
 
-export interface NativeInkPreviewState {
-  readonly settings: NativeInkPreviewSettings;
+export interface NativeInkPreviewState<S extends NativeInkPreviewSettings = NativeInkPreviewSettings> {
+  readonly settings: S;
   readonly status: 'unsupported' | 'unavailable' | 'disabled' | 'detached' | 'starting' | 'ready';
 }
 
-export interface NativeInkPreview {
-  read(): Promise<NativeInkPreviewState>;
-  configure(settings: Partial<NativeInkPreviewSettings>): Promise<NativeInkPreviewState>;
+export interface NativeInkPreview<S extends NativeInkPreviewSettings = NativeInkPreviewSettings> {
+  read(): Promise<NativeInkPreviewState<S>>;
+  configure(settings: Partial<S>): Promise<NativeInkPreviewState<S>>;
 }
 
-export type AndroidInkPreviewSettings = NativeInkPreviewSettings;
-export type AndroidInkPreviewState = NativeInkPreviewState;
-export type AndroidInkPreview = NativeInkPreview;
+export interface AndroidInkPreviewSettings extends NativeInkPreviewSettings {
+  /** S65 only. Default surface. Experimental region takes over the display until lift.
+   * Older Android adapters omit this field. */
+  readonly refreshStrategy?: 'surface' | 'region';
+}
+export type AndroidInkPreviewState = NativeInkPreviewState<AndroidInkPreviewSettings>;
+export type AndroidInkPreview = NativeInkPreview<AndroidInkPreviewSettings>;
 export type WindowsInkPreviewSettings = NativeInkPreviewSettings;
 export type WindowsInkPreviewState = NativeInkPreviewState;
 export type WindowsInkPreview = NativeInkPreview;
 
-function copyInkOptions(settings: Partial<NativeInkPreviewSettings>): Partial<NativeInkPreviewSettings> {
+function copyInkOptions(settings: Partial<AndroidInkPreviewSettings>, android: boolean) {
   const options = copyValue(settings);
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new AxiomError('INVALID_ARGUMENT');
   for (const [key, value] of Object.entries(options)) {
@@ -47,6 +51,9 @@ function copyInkOptions(settings: Partial<NativeInkPreviewSettings>): Partial<Na
         break;
       case 'brushMode':
         if (value === 'round' || value === 'allInk') continue;
+        break;
+      case 'refreshStrategy':
+        if (android && (value === 'surface' || value === 'region')) continue;
         break;
       case 'color':
         if (value === 'brush' || (typeof value === 'string' && /^#[a-fA-F0-9]{6}$/.test(value))) continue;
@@ -91,8 +98,8 @@ export async function createNativeController(options:NativeControllerOptions):Pr
     throw new AxiomError('UNSUPPORTED');
   const sessionToken=await NativeAxiom.createSession(JSON.stringify({
     ...values,diagnostics:copyDiagnosticsOptions(diagnostics),
-    androidInkPreview:androidInkPreview === undefined ? undefined : copyInkOptions(androidInkPreview),
-    windowsInkPreview:windowsInkPreview === undefined ? undefined : copyInkOptions(windowsInkPreview),
+    androidInkPreview:androidInkPreview === undefined ? undefined : copyInkOptions(androidInkPreview,true),
+    windowsInkPreview:windowsInkPreview === undefined ? undefined : copyInkOptions(windowsInkPreview,false),
     ...(restore?{restore:restore.metadata}:{}),
   }),Array.from(restore?.bytes??[]));
   if(!/^[0-9a-f]{32}$/.test(sessionToken))throw new AxiomError('INCOMPATIBLE_ENGINE');
@@ -108,12 +115,12 @@ export async function createNativeController(options:NativeControllerOptions):Pr
     if(reply.bytes)reply.bytes=new Uint8Array(reply.bytes);return reply;
     });nativeTail=task.catch(()=>{});return task.finally(()=>{--pendingCalls;});
   };
-  const requestInkPreview=async(action:'read'|'configure',settings?:Partial<NativeInkPreviewSettings>)=>{
+  const requestInkPreview=async(action:'read'|'configure',settings?:Partial<AndroidInkPreviewSettings>)=>{
     if(closed||closing)throw new AxiomError(closed?'CLOSED':'BUSY');
-    const args=action==='read' ? {action} : {action,settings:copyInkOptions(settings!)};
+    const args=action==='read' ? {action} : {action,settings:copyInkOptions(settings!,android)};
     const reply=await request(windows ? 'windowsInkPreview' : 'androidInkPreview',args);
     if(!reply.ok)throw new AxiomError(reply.code??'REJECTED');
-    return reply.value as NativeInkPreviewState;
+    return reply.value as AndroidInkPreviewState;
   };
   const dispatchEvents=async()=>{
     if(closed||closing||draining)return;draining=true;
@@ -154,9 +161,9 @@ export async function createNativeController(options:NativeControllerOptions):Pr
       }
     }
   });
-  const preview:NativeInkPreview = Object.freeze({
+  const preview:AndroidInkPreview = Object.freeze({
     read:()=>requestInkPreview('read'),
-    configure:(settings:Partial<NativeInkPreviewSettings>)=>requestInkPreview('configure',settings),
+    configure:(settings:Partial<AndroidInkPreviewSettings>)=>requestInkPreview('configure',settings),
   });
   return Object.freeze({...controller,sessionToken,
     androidInkPreview:android ? preview : undefined,

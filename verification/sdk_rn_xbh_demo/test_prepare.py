@@ -76,7 +76,13 @@ class DemoProfileTest(unittest.TestCase):
                     self.assertEqual(library.get(attr + "required"), "false")
                     jni = sdk / "java/com/xbh/whiteboard/AccelerateDraw.java"
                     self.assertIn("refreshSurface(Surface", jni.read_text())
-                    self.assertNotIn("startAccelerateDraw", jni.read_text())
+                    for method in ("accelerateInit", "startAccelerateDraw", "refreshAccelerateDraw",
+                                   "stopAccelerateDraw", "accelerateDeInit"):
+                        self.assertIn(method + "(", jni.read_text())
+                    for name in ("XbhRegionPreview.java", "InkRegionDriver.java"):
+                        self.assertTrue((sdk / "java/dev/mostorm/axiom/xbh" / name).is_file(), name)
+                    self.assertIn("refreshStrategy", (pkg / "src/controller.ts").read_text())
+                    self.assertIn("局部直刷", (pkg / "example.tsx").read_text())
 
             (native / "lib/libaxiom.so").write_bytes(b"stale")
             rejected = root / "stale"
