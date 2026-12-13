@@ -128,6 +128,63 @@ async function verifyInkPreviewSettings(page, name) {
   assert.deepEqual(await readPaintState(), before);
 }
 
+async function verifyEditorAppearance(page, touch) {
+  const header = page.getByTestId('demo-parameters-entry');
+  const gear = button(header,'画板设置 · 外观');
+  const shell = page.getByTestId('demo-dock-shell');
+  const box = await header.boundingBox();
+  assert.deepEqual([box.width,box.height],touch ? [228,44] : [188,42]);
+  assert.deepEqual(await header.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.ariaLabel)),
+    ['参数','分享','切换为深色','毛玻璃效果','画板设置 · 外观']);
+  assert(await button(header,'分享').isDisabled());
+  const before = await state(page);
+  const masks = await fs.readFile(new URL('../../demos/react-native/src/demo-icon-masks.ts',import.meta.url),'utf8');
+  const expectTheme = async (dark) => {
+    const icon = dark ? 'moon' : 'sun';
+    const data = masks.split(icon+": {uri: '")[1].split("'")[0];
+    const trigger = button(header,dark?'切换为浅色':'切换为深色');
+    await waitForSdk(page,async mode=>await window.testControllers[0].readBoardColorMode()===mode,dark?'dark':'light');
+    await trigger.locator('img').evaluate(image=>image.decode());
+    assert.equal(await trigger.locator('img').getAttribute('src'),data,icon+' represents the current theme');
+  };
+  await expectTheme(false);
+  await gear.click();
+  const panel = page.getByTestId('demo-appearance');
+  const prefs = page.getByTestId('demo-dock-panel');
+  assert.equal((await prefs.boundingBox()).width,320);
+  assert.equal(await shell.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
+  await button(panel,'暗色').click();
+  await expectTheme(true);
+  await capture(page,touch?'tablet-appearance-dark':'desktop-appearance-dark');
+  await button(panel,'胶囊型').click();
+  assert.equal(await shell.evaluate(el=>getComputedStyle(el).borderRadius),'999px');
+  await button(panel,'毛玻璃').click();
+  assert(await shell.evaluate(el=>[...el.children].some(n=>getComputedStyle(n).backdropFilter.includes('blur'))));
+  await button(panel,'雾调莫兰迪').click();
+  await capture(page,touch?'tablet-frosted':'desktop-frosted');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({state:'hidden'});
+  assert(await gear.evaluate(node=>node===document.activeElement));
+  await button(header,'毛玻璃效果').click();
+  await button(header,'切换为浅色').click();
+  await expectTheme(false);
+  const ink = button(page.getByTestId('demo-brush-tools'),'画笔颜色');
+  await ink.click();
+  await button(prefs,'画笔颜色 · 墨黑').waitFor();
+  assert(await prefs.evaluate(el=>[...el.querySelectorAll('*')].some(n=>getComputedStyle(n).backgroundColor==='rgb(74, 73, 79)')));
+  await ink.click();
+  await gear.click();
+  await button(panel,'清晰标记').click();
+  await button(panel,'短圆角').click();
+  await button(panel,'手绘').click();
+  await waitForSdk(page,async () => (await window.testControllers[0].readBrushConfig()).size===2);
+  await button(panel,'Architect').click();
+  await waitForSdk(page,async () => (await window.testControllers[0].readBrushConfig()).size===4);
+  await button(panel,'关闭设置').click();
+  const stable = s => [s.generation,s.selected,s.camera,s.objects,s.canUndo,s.canRedo];
+  assert.deepEqual(stable(await state(page)),stable(before));
+}
+
 async function verifyBrushPalette(page) {
   const tray = page.getByTestId('demo-brush-tools');
   const palette = page.getByTestId('demo-dock-panel');
@@ -143,14 +200,14 @@ async function verifyBrushPalette(page) {
     await trigger.click();
     await palette.waitFor({state:'hidden'});
   };
-  await choose('黑',[0,0,0]);
+  await choose('墨黑',[32,43,57]);
   await button(page,'切换为深色').click();
   await waitForSdk(page, async () => await window.testControllers[0].readBoardColorMode() === 'dark');
-  await choose('天空',[15,64,116]); // displayed #8bbcf0
+  await choose('蓝',[51,120,198]); // displayed #397ecc
   await trigger.click();
   await button(palette,'自定义颜色').click();
   const custom = palette.getByRole('textbox',{name:'自定义颜色',exact:true});
-  assert.equal(await custom.inputValue(),'#8bbcf0');
+  assert.equal(await custom.inputValue(),'#397ecc');
   await custom.fill('#474747');
   await custom.press('Tab');
   await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig())
@@ -158,11 +215,11 @@ async function verifyBrushPalette(page) {
   assert.equal(await custom.inputValue(),'#474747');
   await trigger.click();
   await palette.waitFor({state:'hidden'});
-  await choose('黑',[255,255,255]);
+  await choose('墨黑',[198,209,223]);
   await button(tray,'钢笔').click();
   await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig()).size === 8);
   await button(tray,'Pen').click();
-  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig()).color[0] === 1);
+  await waitForSdk(page, async () => Math.round((await window.testControllers[0].readBrushConfig()).color[0]*255) === 198);
   await choose('白',[0,0,0]);
   await button(page,'切换为浅色').click();
   await waitForSdk(page, async () => await window.testControllers[0].readBoardColorMode() === 'light');
@@ -177,24 +234,30 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
   const selection = page.getByTestId('shape-toolbar');
   const pen = button(tray, 'Pen');
   await pen.waitFor();
-  for (const control of [button(dock, '图形'), pen, button(tray, '切换橡皮擦')]) {
+  for (const [control,size] of [[button(dock, '图形'),target],[pen,44],[button(tray,'切换橡皮擦'),44]]) {
     const {width, height} = await control.boundingBox();
-    assert.deepEqual([width, height], [target, target], `${name} tool target size`);
+    assert.deepEqual([width, height], [size, size], `${name} tool target size`);
   }
   const shapeIcon = button(dock, '图形').locator('img').first();
   await shapeIcon.evaluate(image => image.decode());
   const iconBox = await shapeIcon.boundingBox();
-  assert.deepEqual([iconBox.width, iconBox.height], Array(2).fill(Math.round(20 * target / 44)),
+  assert.deepEqual([iconBox.width, iconBox.height], [20,20],
     `${name} draws the shape icon at its own size inside the button`);
   const trayBox = await tray.boundingBox();
-  assert.equal(trayBox.width, 2 * target + 19 + pens * target, `${name} tray fits whole pen buttons`);
+  assert.equal(trayBox.width, 107 + pens * 44, `${name} tray fits whole pen buttons`);
   assert(Math.abs(trayBox.x + trayBox.width / 2 - width / 2) < 2, 'The tray is centered before the canvas has any content');
   const toolShell = await page.getByTestId('demo-dock-shell').boundingBox();
   const navigationShell = await page.getByTestId('demo-board-navigation-shell').boundingBox();
-  assert.equal(toolShell.height, target);
-  assert.equal(navigationShell.height, target - 6);
+  assert.equal(toolShell.height, target === 32 ? 40 : 44);
+  assert.equal(navigationShell.height,44);
+  assert.equal(trayBox.height,52);
+  if (target===32) {
+    assert.equal(toolShell.width,293);
+    assert.equal(navigationShell.width,218);
+  }
   const navigationBox = await navigation.boundingBox();
   const pageBox = await page.getByTestId('demo-page-navigation').boundingBox();
+  if (target===32) assert.equal(pageBox.width,161);
   assert.equal(navigationBox.y + navigationBox.height, pageBox.y + pageBox.height);
   assert(navigationBox.x + navigationBox.width < trayBox.x && trayBox.x + trayBox.width < pageBox.x);
   assert.equal(trayBox.y + trayBox.height, height - 20);
@@ -232,6 +295,10 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
   assert(menuBox.x >= 0 && menuBox.x + menuBox.width <= width && menuBox.y >= 0, 'The selection menu stays on screen');
   const fillBox = await button(selection, '填充').boundingBox();
   assert.deepEqual([fillBox.width, fillBox.height], [target, target]);
+  const opacity = await menu.getByText('透明度',{exact:true}).boundingBox();
+  const percent = await menu.getByText('100%',{exact:true}).boundingBox();
+  assert(Math.abs((opacity.y + opacity.height / 2) - (percent.y + percent.height / 2))<1,
+    `Opacity label and value fit on one line: ${JSON.stringify({opacity,percent})}`);
   await capture(page, `${name}-selection-fill`);
   await page.keyboard.press('Escape');
   await menu.waitFor({state: 'hidden'});
@@ -359,11 +426,12 @@ async function verifyCompactEditing(page) {
 try {
   if (output) await fs.mkdir(output, {recursive: true});
   for (const profile of [
-    {name: 'desktop', width: 1440, height: 900, touch: false, target: 40, pens: 8},
+    {name: 'desktop', width: 1536, height: 960, touch: false, target: 32, pens: 8},
     {name: 'phone', width: 390, height: 844, touch: true, mobile: true},
   ]) {
     const preview = await openDemo(profile);
     if (profile.name === 'desktop') {
+      await verifyEditorAppearance(preview,false);
       await verifyInkPreviewSettings(preview, profile.name);
       await verifyBrushPalette(preview);
     }
@@ -412,6 +480,7 @@ try {
   }
   const tablet = {name: 'ipad-landscape', width: 1180, height: 820, touch: true, target: 44, pens: 5};
   const page = await openDemo(tablet);
+  await verifyEditorAppearance(page,true);
   await verifyInkPreviewSettings(page, tablet.name);
   const original = await page.request.get(new URL('example.html', root).href);
   assert(original.ok(), 'The HTML Demo should still be served alongside it');

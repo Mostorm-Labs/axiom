@@ -5,6 +5,7 @@ import {
   type DemoBrush, type DemoChromeIcon, type DemoDrawingPreset,
 } from '../../shared/demo-controls.mjs';
 import {compactLayout} from './demo-windows-layout.mjs';
+import {inks, palettes, type useEditorPreferences} from './editor-appearance';
 
 // canvas.pen / 03-editor / WK9TF. All values here are presentation choices.
 // The parent owns the active panel so that a canvas press also dismisses it.
@@ -23,30 +24,18 @@ const parents: Partial<Record<CompactMenu, CompactMenu>> = {
   map:'history', zoom:'history', shape:'tools', insert:'tools', more:'tools', objects:'tools', select:'more',
 };
 type Brush = DemoBrush['id'];
-const penNames = {round:'圆笔', marker:'马克笔'} as Partial<Record<Brush, string>>;
-const widths: Record<Brush, number[]> = {
+export const penNames = {round:'圆笔', marker:'马克笔'} as Partial<Record<Brush, string>>;
+export const widths: Record<Brush, number[]> = {
   round:[4,8,12,16,20], marker:[4,8,12,20,32], fountain:[1,2,4,6,10], pencil:[1,2,3,5,8],
   chalk:[2,4,8,14,22], crayon:[2,4,7,12,18], watercolor:[2,4,8,16,28], laser:[1,2,4,6,10],
 };
-const palettes = {
-  clear:['#202b39','#ffffff','#d65345','#e38b30','#e4bf39','#408455','#168e91','#397ecc','#7754ad','#bf5888'],
-  mist:['#4a494f','#ffffff','#ac7375','#bc8a68','#c8b068','#85977b','#639993','#718daa','#9181a0','#b47f98'],
-};
-const inks = ['墨黑','白','红','橙','黄','绿','青','蓝','紫','玫红'];
 const light = {text:'#202632',dim:'#535c70',veil:'#f9fafff5',panel:'#f8f9fffa',edge:'#3845811f',
   accent:'#434fac',pick:'#e6eaff',field:'#f0f2f7',shadow:'#343e8018'};
 const dark = {text:'#eef0f7',dim:'#b3bacb',veil:'#191b29f5',panel:'#191b26fa',edge:'#b1bcee26',
   accent:'#c0c7ff',pick:'#323858',field:'#252831',shadow:'#05081638'};
 
-// Owned by the board so orientation changes don't reset the palette or shape.
-export function useCompactPreferences() {
-  const [pill,setPill] = useState(true);
-  const [palette,setPalette] = useState<keyof typeof palettes>('clear');
-  return {pill,setPill,palette,setPalette};
-}
-
 type Props = {
-  preferences:ReturnType<typeof useCompactPreferences>;
+  preferences:ReturnType<typeof useEditorPreferences>;
   width:number; height:number; darkMode:boolean; title:string; menu?:CompactMenu; ready:boolean;
   show:(menu?:CompactMenu) => void; onHome?:() => void; rename:() => void; toggleTheme:() => void;
   drawing:DemoDrawingPreset; applyPreset:(preset:DemoDrawingPreset) => void;
@@ -61,7 +50,7 @@ type Props = {
 };
 
 // Draw a small width sample with the current tool's profile, without a second drawing surface.
-function WidthSample({pen,index,color}: {pen:Brush;index:number;color:string}) {
+export function WidthSample({pen,index,color}: {pen:Brush;index:number;color:string}) {
   const thickness = [1.3,2.1,3.1,4.5,6][index];
   const dry = pen === 'pencil' || pen === 'chalk';
   const wide = pen === 'marker' || pen === 'crayon';
@@ -170,7 +159,7 @@ export function CompactChrome(props: Props) {
   const content = () => {
     switch (menu) {
       case 'settings': return <>
-        {row('外观','sun',()=>show('appearance'),!ready)}
+        {row('外观',darkMode?'moon':'sun',()=>show('appearance'),!ready)}
         {row('页面','pages',()=>show('navigator'),!ready)}
         {row('视图与历史','map',()=>show('history'),!ready)}
         {row('控制台','parameters',props.openConsole,!ready)}
@@ -202,7 +191,7 @@ export function CompactChrome(props: Props) {
           </View>,{kind:'choice',active:palette===id});
         })}</View>
         <Text style={[s.note,{color:c.dim}]}>十个默认墨色，供各笔种共用。</Text>
-        {row(darkMode?'切换为浅色':'切换为深色',darkMode?'sun':'moon',props.toggleTheme)}
+        {row(darkMode?'切换为浅色':'切换为深色',darkMode?'moon':'sun',props.toggleTheme)}
       </>;
       case 'tools': return <>
         {props.selected && <View style={[s.selection,{borderBottomColor:c.edge}]}>

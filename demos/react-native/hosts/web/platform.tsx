@@ -6,7 +6,18 @@ import type * as WebSDK from '../../../../sdk/web/axiom.mjs';
 
 export type DemoController = Controller;
 export const isWebDemo = true;
-export const NativeDemoGlass = null;
+// Use the browser compositor for the same non-interactive backing as the iPad glass view.
+export const NativeDemoGlass = CSS.supports('backdrop-filter','blur(1px)') ||
+  CSS.supports('-webkit-backdrop-filter','blur(1px)') ? function WebGlass({darkAppearance,glassCornerRadius,glassTintColor}: {
+    darkAppearance:boolean; glassCornerRadius?:number; glassTintColor?:string;
+  }) {
+    const tint = darkAppearance ? '#1b2030ab' : '#f7f9ff8c';
+    const edge = darkAppearance ? '#9eacd647' : '#60749742';
+    const filter = 'blur(18px) saturate(140%)';
+    return <div aria-hidden="true" style={{position:'absolute',inset:0,pointerEvents:'none',
+      borderRadius:glassCornerRadius ?? 999,backgroundColor:glassTintColor ?? tint,
+      backdropFilter:filter,WebkitBackdropFilter:filter,boxShadow:`inset 0 0 0 1px ${edge}, 0 4px 16px #0002`}} />;
+  } : null;
 export const windowsCanvasResolution = undefined;
 export const demoInkPreview = (_controller: DemoController) => undefined;
 

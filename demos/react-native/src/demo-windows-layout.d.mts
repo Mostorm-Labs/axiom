@@ -6,8 +6,8 @@ export function tabletMenuFallback(selection: readonly [number, number, number, 
   roomAbove: number; roomBelow: number; above: boolean;
 }): {left: number; above: boolean} | undefined;
 
-export function landscapeChromeMetrics(cell: number): Record<
-  'cell' | 'railHeight' | 'railShellHeight' | 'highlightHeight' | 'brushHeight' | 'brushPadding' | 'brushGap' |
+export function landscapeChromeMetrics(cell: number, editor?: boolean): Record<
+  'cell' | 'brushCell' | 'toolGap' | 'railGap' | 'railHeight' | 'railShellHeight' | 'highlightHeight' | 'brushHeight' | 'brushPadding' | 'brushGap' |
   'colorWidth' | 'railInset' | 'railPadding' | 'toolPadding' | 'zoomWidth' | 'minimumZoomWidth' | 'pageLabelWidth' |
   'selectionMenuWidth' | 'selectionMenuSpace', number
 >;
@@ -22,6 +22,7 @@ export function compactLayout(width: number, height: number): Record<
 > & {fullHeightConsole:boolean};
 
 export function layoutDemoChrome(width: number, height: number, toolCount: number, brushCount: number, options?: {
+  editor?: boolean;
   headerWidth?: number;
   touchFooter?: {trayWidth: number; overflow: readonly NavigationCommand[]};
 }): {

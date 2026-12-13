@@ -56,7 +56,7 @@ export type DemoChromeColors = Readonly<Record<
 >>;
 export const DEMO_CHROME_THEME: Readonly<Record<DemoAppearance, DemoChromeColors>>;
 export const DEMO_LANDSCAPE_THEME: typeof DEMO_CHROME_THEME;
-export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | 'page',string>>>;
+export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | 'page' | 'layers' | 'settings',string>>>;
 export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
 export const DEMO_BRUSH_NIBS: Readonly<Record<DemoBrush['id'] | 'eraser', readonly [ink: string | null, outline: string]>>;

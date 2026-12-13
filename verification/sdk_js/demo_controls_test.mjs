@@ -106,6 +106,27 @@ test('Windows toolbars fit in DIP space across display resolutions and system sc
   }
 });
 
+test('03-editor keeps the compact desktop rails and full touch targets independent of the pen sizes', async () => {
+  const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
+  const full = layoutDemoChrome(1536,960,8,8,{editor:true});
+  assert.deepEqual([full.toolWidth,full.headerWidth,full.brushWidth,full.navigationWidth,full.pageWidth],
+    [293,188,459,218,161]);
+  assert.deepEqual(full.overflow,['zoom']);
+  for (const width of [820,900,1000,1180,1280,1366,1440,1536,1920]) {
+    for (const touch of [false,true]) {
+      const layout = layoutDemoChrome(width,820,8,8,{editor:true,
+        touchFooter:touch ? demoLandscapeFooter(width,true) : undefined});
+      const {chrome,brushWidth,navigationWidth,pageWidth,headerWidth,toolWidth,gutter} = layout;
+      assert.equal(chrome.cell,touch ? 44 : 32);
+      assert.equal((brushWidth-107)%44,0);
+      assert.equal(layout.bottomStacked,false);
+      assert(brushWidth+2*(Math.max(navigationWidth,pageWidth)+gutter+8)<=width);
+      assert(layout.topStacked || toolWidth+2*(headerWidth+gutter+8)<=width);
+    }
+  }
+});
+
 test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {
   const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   const full = layoutDemoChrome(1920, 1080, 8, 8);
