@@ -105,4 +105,4 @@ Web asset rev 应传播至 host/editor/glue/WASM/data，不能仅给 HTML 加版
 
 对照回归：`FC02MinimalTextConsumer`、`FC02Text`、`FC02WindowsTextFormatControls`，
 以及 `apps/axiom_canvas_demo/tests/fc02_text_consumer.mjs`。
-完整覆盖和人工限制见 [本轮证据](fc02/evidence/closeout-20261022/README.md)。
+完整覆盖和人工限制见 [本轮证据](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/closeout-20261022/README.md)。

@@ -54,7 +54,7 @@ checkpoint digest，并在发布对象和 manifest 前校验 profile、digest �
 
 ## 验证与失败保留
 
-[证据目录](fc02/evidence/initial-runtime/summary.json)记录每项 expected / actual / result，
+[证据目录](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/initial-runtime/summary.json)记录每项 expected / actual / result，
 原始 RED 和最终 JUnit 一并保留。实现失败记录为 FAIL，后续修复结果单独记录。
 
 | 验证 | 最终结果 |

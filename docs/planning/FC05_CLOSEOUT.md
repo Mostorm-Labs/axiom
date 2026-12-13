@@ -6,7 +6,7 @@
 用户原文：“现在这个connector功能不错，基本已经完成了，将fc05进行整理后收尾吧，然后合并回main”。
 这授权整理并合入 main，确认当前 Connector 的总体使用结果；没有把未逐项观察的触摸、IME、DPI 或
 跨平台专项改为 PASS。Sticky 较早已由用户确认并标记 `fc05-sticky-complete`。原 FAIL 和 RED 不改写，
-本次反馈单独保存在 [human-feedback.json](fc05/evidence/closeout-20261025/human-feedback.json)。
+本次反馈单独保存在 [human-feedback.json](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc05/evidence/closeout-20261025/human-feedback.json)。
 
 ## 本轮交付的产品基线
 
@@ -36,11 +36,11 @@ Sticky 使用同一文本编辑与格式入口。旋转手柄位于右上方。
 
 当前产品源码基线是 `301b8138e7deae8ac5b12fc84cc6ec0b8340f922`，证据随执行分支
 `codex/fc05-p32` 提供。精确收尾文件摘要、本轮测试和集成 main 的基线在
-[closeout 证据目录](fc05/evidence/closeout-20261025/) 记录；最终合并事实以对应 PR 和 origin/main 祖先关系为准。
+[closeout 证据目录](https://github.com/Mostorm-Labs/axiom/tree/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc05/evidence/closeout-20261025) 记录；最终合并事实以对应 PR 和 origin/main 祖先关系为准。
 
 ## 验证入口与已知缺口
 
-- [Sticky/Connector 起始执行快照](../../.aegis/results/FC-05-DEV/result.json) 是旧 revision 的历史记录，
+- [Sticky/Connector 起始执行快照](https://github.com/Mostorm-Labs/axiom/blob/135bc2a7f2cab58d2f68441c99811ac10a52242b/.aegis/results/FC-05-DEV/result.json) 是旧 revision 的历史记录，
   其中早期实现/工具链阻塞不代表当前状态；原文件保持不变。
 - [正交基础版](FC05_ORTHOGONAL_BASE.md)、[交互跟进](FC05_ROUTING_UX_FOLLOWUP.md) 与各自版本的
   RED、自动结果及产物摘要均保留；最新三角形与预览证据位于 `fc05/evidence/triangle-ports/` 和 `live-polyline/`。
@@ -78,14 +78,14 @@ Windows/Web 产物重新构建通过；44 组 Native/WASM 路由输出完全一�
 普通画板 13 组、文本 7 组均通过。Native CTest 156/157 通过、0 skipped，保留上文已知 Image 摘要失败；
 Python 17 项通过、0 skipped，Runtime 边界检查覆盖 96 个文件。
 精确构建 revision、命令、exe/JS/WASM 摘要及原始输出见
-[artifacts.json](fc05/evidence/closeout-20261025/artifacts.json)。最终证据提交只增加文档，不重新标记物理验收。
+[artifacts.json](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc05/evidence/closeout-20261025/artifacts.json)。最终证据提交只增加文档，不重新标记物理验收。
 
 ## 托管 CI 的补充发现
 
 PR #154 的首轮 CI 在独立 RF-01 配置中发现 FC05Route 隐式依赖 Semantic 测试创建 GoogleTest。
 已修为 Scene 测试在目标缺失时单独消费锁定 core GoogleTest；RF-01 独立配置与完整配置均重新通过路由测试，
 不跳过测试、不修改 SDK。RED/GREEN 与远端检查链接见
-[ci-followup.json](fc05/evidence/closeout-20261025/ci-followup.json)。
+[ci-followup.json](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc05/evidence/closeout-20261025/ci-followup.json)。
 
 托管全库 CI 尚有旧配置/历史输入的失败，包括 GCC 的 snapshot.cpp 旧语句警告、G1 descriptor 原始字节比较、
 旧 Playground Web Skia 链接、Android sourceEpoch，以及验证工作流缺少 ImGui 源码。相关输入与 main 对照保留，

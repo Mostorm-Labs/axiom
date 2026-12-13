@@ -28,4 +28,4 @@
 
 自动验证使用发布且锁定的 Semantic/Skia SDK。Chrome 为 headless SwiftShader 和合成输入，不能替代物理键盘、IME、触摸及候选窗观察。本轮三项用户报告保留为历史 FAIL；修复后人工复测单独记为 PHYSICAL_PENDING。
 
-精确结果、原始日志、构建命令、产物和人工清单见 [本轮证据](fc02/evidence/shape-label-sizing-20261022/summary.json)。
+精确结果、原始日志、构建命令、产物和人工清单见 [本轮证据](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/shape-label-sizing-20261022/summary.json)。

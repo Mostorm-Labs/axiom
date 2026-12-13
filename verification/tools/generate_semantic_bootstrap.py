@@ -24,9 +24,10 @@ SOURCES = (
 
 
 def source_digest(root: Path) -> str:
+    # Keep the frozen corpus keys stable across the move into verification/.
     digest = hashlib.sha256()
     for relative in SOURCES:
-        path = root / relative
+        path = root / "verification" / relative
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         digest.update(path.read_bytes())

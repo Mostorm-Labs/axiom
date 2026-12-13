@@ -8,7 +8,7 @@
 
 用户报告：选 Text tool 后点击画板，仍出现画笔，无法进入打字。
 该次 Windows 人工项目 W1 记为 **FAIL**，原始日志、exe hash、PID 和复现步骤
-在 [`user-failure.json`](fc02/evidence/text-tool-entry/user-failure.json)。
+在 [`user-failure.json`](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/text-tool-entry/user-failure.json)。
 最后一次画布点击的身份为 source=1 / pointer=1 / generation=9，
 对象数和 Operation 数从 8 增至 9，没有文本输入回执。
 
@@ -46,7 +46,7 @@ Windows window procedure、Facade、Runtime 与锁定字体。
 | 连续 10 笔后选择 Text | 工具不回退、可创建文本会话 | PASS（工具及会话） | 见 summary.json；新增打字/结束/再创建检查 |
 | Enter 后再次点击 | 保留 Text 工具；空草稿不创建额外对象 | 本轮补充回归 | 见 summary.json |
 
-完整输出在 [`evidence/text-tool-entry`](fc02/evidence/text-tool-entry/summary.json)。
+完整输出在 [`evidence/text-tool-entry`](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/text-tool-entry/summary.json)。
 原生回归复用前轮 226 项清单并追加 4 项入口测试；相关 Python 与严格 Clang
 检查同时保留。本轮没有修改 Web 生产代码，Web 人工 IME 验证仍待进行。
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import sys
@@ -13,12 +14,31 @@ ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
 
 
+def source_markdown():
+    for base, directories, names in os.walk(ROOT):
+        # Local SDK installs and restored historical checkouts live under out/.
+        directories[:] = [name for name in directories if name not in {".git", ".deps", "node_modules"}
+                          and not (Path(base) == ROOT and name == "out")]
+        for name in names:
+            if name.endswith(".md"):
+                yield Path(base) / name
+
+
+def source_target(path: Path, target: str) -> Path:
+    resolved = (path.parent / unquote(target)).resolve()
+    # The standalone README is installed at the ZIP root alongside sdk/android.
+    if path == ROOT / "sdk/native/standalone-sdk.md" and target == "android/README.md":
+        return ROOT / "sdk/android/README.md"
+    # Preserve the frozen report. Its two links identify the original POC tree.
+    if (path == ROOT / "docs/evidence/poc05/consolidated-validation-20260820.md"
+            and resolved.is_relative_to(ROOT / "pocs")):
+        return ROOT / "verification" / resolved.relative_to(ROOT)
+    return resolved
+
+
 def main() -> int:
     failures: list[str] = []
-    markdown = sorted(
-        path for path in ROOT.rglob("*.md")
-        if ".deps" not in path.parts and "node_modules" not in path.parts
-    )
+    markdown = sorted(source_markdown())
     for path in markdown:
         text = path.read_text(encoding="utf-8")
         if text.count("```") % 2:
@@ -31,7 +51,7 @@ def main() -> int:
             target = raw.split("#", 1)[0]
             if not target or "://" in target or target.startswith(("mailto:", "#")):
                 continue
-            resolved = (path.parent / unquote(target)).resolve()
+            resolved = source_target(path, target)
             if not resolved.exists():
                 failures.append(
                     f"{path.relative_to(ROOT)}: missing local link {target}"

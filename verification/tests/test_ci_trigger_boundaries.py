@@ -1,4 +1,8 @@
+import hashlib
+import json
 from pathlib import Path
+import re
+import runpy
 import unittest
 
 
@@ -13,6 +17,31 @@ def trigger_block(name: str) -> str:
 
 
 class CiTriggerBoundaryTest(unittest.TestCase):
+    def test_g0_bootstrap_keeps_original_source_identity(self):
+        presets = json.loads((ROOT / 'CMakePresets.json').read_text(encoding='utf-8'))
+        host = next(p for p in presets['configurePresets'] if p['name'] == 'host-debug')
+        self.assertEqual(host['cacheVariables']['CANVAS_BUILD_POC01'], 'ON')
+        # G0 hashes logical source names as well as content. A relocation alone
+        # must not make a previously identical bootstrap corpus look different.
+        expected = hashlib.sha256()
+        for suffix in ('src/document.cpp', 'src/operations.cpp', 'src/scene_compiler.cpp',
+                       'tests/conformance_test.cpp', 'tests/document_test.cpp',
+                       'tests/operations_test.cpp', 'tests/scene_compiler_test.cpp'):
+            logical = 'pocs/shared_engine/' + suffix
+            expected.update(logical.encode() + b'\0')
+            expected.update((ROOT / 'verification' / logical).read_bytes() + b'\0')
+        bootstrap = runpy.run_path(str(ROOT / 'verification/tools/generate_semantic_bootstrap.py'))
+        self.assertEqual(bootstrap['source_digest'](ROOT), expected.hexdigest())
+
+    def test_manual_host_workflows_reference_checked_in_sources(self):
+        for name in ('poc02.yml', 'poc03.yml'):
+            workflow = (WORKFLOWS / name).read_text(encoding='utf-8')
+            inputs = re.findall(r'(?:working-directory: |cache-dependency-path: |python3 |--fixture=)'
+                                r'((?:verification/)?pocs/[^\s]+)', workflow)
+            self.assertTrue(inputs, name)
+            for relative in inputs:
+                self.assertTrue((ROOT / relative).exists(), f'{name} references {relative}')
+
     def test_historical_hosts_are_available_only_on_request(self):
         for name in ('poc02.yml', 'poc03.yml', 'rf01.yml',
                      'g3-web-reference-host.yml', 'g3-windows-reference-host.yml'):

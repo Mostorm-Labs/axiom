@@ -49,7 +49,7 @@ export function classifyChanges(paths: string[]): RunSetManifest {
         path === "verification/package.json" ||
         path === "verification/package-lock.json" ||
         path === "verification/README.md" ||
-        path.startsWith("pocs/shared_engine/") ||
+        path.startsWith("verification/pocs/shared_engine/") ||
         path.startsWith(".github/workflows/") ||
         path.startsWith("docs/")) {
       broad = true;

@@ -73,5 +73,5 @@ python -m http.server 8769 --bind 127.0.0.1 --directory out/p32-web/build/apps/a
 .deps/emsdk/node/24.19.0_64bit/node.exe docs/planning/fc02/evidence/host-geometry/chrome-test.mjs web_fc02_text_test web_minimal_runtime_test
 ```
 
-证据在 [`fc02/evidence/cjk-font`](fc02/evidence/cjk-font/summary.json)。本机最终运行路径、
+证据在 [`fc02/evidence/cjk-font`](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/cjk-font/summary.json)。本机最终运行路径、
 hash、PID 与人工记录保存在 `out/fc02-font/`，不得把未观察项目转换成 PASS。

@@ -43,8 +43,8 @@ Axiom 文档和笔刷的功能继续走共享 Runtime；标准墨迹原型用于
 | [RNW 控件](../../../sdk/react-native/windows/AxiomCanvasView.h) | `WM_POINTER` 直接调用 `axiom_native_input`；16 ms `WM_TIMER` 调用 `axiom_native_frame` | 覆盖 RNW 的输入通知和帧泵 |
 | [RNW 控制桥](../../../sdk/react-native/windows/AxiomModule.h) | Session 创建和控制命令调度到 RN UI dispatcher | 保持 Session 的 owner-thread 调用约束 |
 | [native Session](../../../sdk/native/src/native_session.cpp) 与 [native 平台](../../../sdk/native/src/skia_native_platform.cpp) | 校验 owner 线程、attachment generation，并服务共享帧机会 | 在此接入共用的私有预览调度和回执 |
-| [普通 Windows SDK](../../../sdk/windows/native_platform.cpp) 与 [WindowsRuntimeAdapter](../../../apps/minimal_runtime_host/windows_runtime_adapter.cpp) | 独立的窗口适配入口，也有 16 ms 帧服务 | 与 RNW 同时接入共用 Windows 实现 |
-| [Windows native surface](../../../sdk/native/src/windows_surface.cpp) 与 [D3D12 provider](../../../apps/minimal_runtime_host/windows_d3d12_surface_provider.cpp) | canonical/preview 各有 D3D12、Skia 和 DirectComposition 资源；canonical acquire 可能等待 fence 8 ms | 评估缓冲可用信号、提交排队和 context 线程归属 |
+| [普通 Windows SDK](../../../sdk/windows/native_platform.cpp) 与 [WindowsRuntimeAdapter](../../../runtime/platform/windows/windows_runtime_adapter.cpp) | 独立的窗口适配入口，也有 16 ms 帧服务 | 与 RNW 同时接入共用 Windows 实现 |
+| [Windows native surface](../../../sdk/native/src/windows_surface.cpp) 与 [D3D12 provider](../../../runtime/platform/windows/windows_d3d12_surface_provider.cpp) | canonical/preview 各有 D3D12、Skia 和 DirectComposition 资源；canonical acquire 可能等待 fence 8 ms | 评估缓冲可用信号、提交排队和 context 线程归属 |
 | [Composition 帧协调](../../../runtime/composition/src/runtime_composition.cpp) | 同一次帧服务中，canonical 工作先于 dirty preview；现有 render/ack 入口检查 owner 线程 | 明确拆分预览捕获、呈现和 owner 确认的内部路径 |
 | [编辑 Runtime](../../../runtime/interaction/src/canvas_editing_runtime.cpp) 与 [预览渲染器](../../../runtime/render/src/skia_renderer.cpp) | 发布预览几何并维护生命周期；部分预览有 CPU Raster scratch | 保留共享几何；通过测量区分调度成本和栅格化成本 |
 

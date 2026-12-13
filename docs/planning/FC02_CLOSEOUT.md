@@ -28,7 +28,7 @@
 
 入口和操作规则见 [消费者使用说明](FC02_CONSUMER_GUIDE.md)；
 逐项 Source → Owner → Consumer → Oracle 见
-[覆盖表](fc02/evidence/closeout-20261022/coverage-map.json)。
+[覆盖表](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/closeout-20261022/coverage-map.json)。
 
 ## 本轮重新执行的验证
 
@@ -49,14 +49,14 @@
 两端继续消费锁定的发布 Semantic/Skia SDK，没有重编发布依赖。
 
 构建命令、自动结果、测试清单、原始输出和身份均在
-[证据入口](fc02/evidence/closeout-20261022/README.md)；
-[产物身份](fc02/evidence/closeout-20261022/artifacts.json)绑定启动前校验和本轮读回。
+[证据入口](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/closeout-20261022/README.md)；
+[产物身份](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/closeout-20261022/artifacts.json)绑定启动前校验和本轮读回。
 Web 使用 `http://127.0.0.1:4175/index.html?rev=3d7afa35`，避免误用旧 4173/4174 服务。
 
 ## 人工结果与保留事项
 
 本次用户的原文和对应产物记录在
-[human-feedback.json](fc02/evidence/closeout-20261022/human-feedback.json)。
+[human-feedback.json](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/closeout-20261022/human-feedback.json)。
 之前明确通过的 Windows 文本入口、格式/字体选择及 Web 三项再次编辑结果仍保留在原证据中。
 历史 Windows 工具入口失败、光标问题和 Web 再次编辑失败均不改写；新增复测另存。
 
@@ -101,4 +101,4 @@ strict Clang checks 9/9, and the Web Minimal target linked. These automated
 pointer fixtures are not a touchscreen observation. Physical retest of this new
 behavior remains `PHYSICAL_PENDING`; historical reports remain unchanged.
 Current details and a resource-complete Windows bundle are in the
-[touch-to-edit evidence](fc02/evidence/windows-touch-shape-dbltap-20261022/README.md).
+[touch-to-edit evidence](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/windows-touch-shape-dbltap-20261022/README.md).

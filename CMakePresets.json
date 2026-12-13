@@ -94,6 +94,7 @@
       "binaryDir": "${sourceDir}/out/host-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "CANVAS_BUILD_POC01": "ON",
         "CANVAS_POC01_BUILD_TESTS": "ON",
         "CANVAS_POC01_ENABLE_SKIA": "OFF"
       }
@@ -115,6 +116,7 @@
       "toolchainFile": "${sourceDir}/.deps/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CANVAS_BUILD_POC01": "ON",
         "CANVAS_POC01_BUILD_TESTS": "OFF",
         "CANVAS_POC01_ENABLE_SKIA": "ON",
         "CANVAS_POC01_WEB": "ON"
@@ -127,6 +129,7 @@
       "binaryDir": "${sourceDir}/out/windows-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CANVAS_BUILD_POC01": "ON",
         "CANVAS_POC01_BUILD_TESTS": "ON",
         "CANVAS_POC01_ENABLE_SKIA": "ON",
         "CANVAS_POC01_WINDOWS": "ON"
@@ -139,6 +142,7 @@
       "binaryDir": "${sourceDir}/out/macos-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CANVAS_BUILD_POC01": "ON",
         "CANVAS_POC01_BUILD_TESTS": "ON",
         "CANVAS_POC01_ENABLE_SKIA": "ON"
       }
@@ -150,6 +154,7 @@
       "binaryDir": "${sourceDir}/out/ios-simulator-release",
       "toolchainFile": "${sourceDir}/cmake/ios-simulator.toolchain.cmake",
       "cacheVariables": {
+        "CANVAS_BUILD_POC01": "ON",
         "CANVAS_POC01_BUILD_TESTS": "OFF",
         "CANVAS_POC01_ENABLE_SKIA": "ON"
       }
@@ -161,6 +166,7 @@
       "binaryDir": "${sourceDir}/out/ios-device-release",
       "toolchainFile": "${sourceDir}/cmake/ios.toolchain.cmake",
       "cacheVariables": {
+        "CANVAS_BUILD_POC01": "ON",
         "CANVAS_POC01_BUILD_TESTS": "OFF",
         "CANVAS_POC01_ENABLE_SKIA": "ON"
       }
@@ -244,8 +250,8 @@
         "CANVAS_POC03_BUILD_TESTS": "ON",
         "CANVAS_POC03_ENABLE_SKIA": "OFF",
         "CANVAS_POC03_ENABLE_INK_INTEGRATION": "ON",
-        "CANVAS_BUILD_RF01": "ON",
-        "CANVAS_BUILD_INK_PLAYGROUND": "OFF"
+        "CANVAS_BUILD_RF01": "OFF",
+        "CANVAS_POC03_ENABLE_RF01_ADAPTER": "ON"
       }
     },
     {

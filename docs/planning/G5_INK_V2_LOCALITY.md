@@ -40,5 +40,5 @@ Material parity corpus 扩为 450 个 family/scale/path/transform 组合，包�
 rotation、skew、reflection 与 perspective conservative fallback。它逐像素比较
 独立旧 full-clip raster，固定原 tile grid、noise coordinates 和 shader。
 
-最终实测、完整回归及剩余缺口在 `G5_INK_V2_LOCALITY_RESULTS.md`，旧 G5
+最终实测、完整回归及剩余缺口在 [G5_INK_V2_LOCALITY_RESULTS.md](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/G5_INK_V2_LOCALITY_RESULTS.md)，旧 G5
 preparation results 保留原时间和 scope，不重新解释成当前优化结果。

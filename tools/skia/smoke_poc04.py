@@ -37,7 +37,7 @@ def main() -> int:
     work.mkdir(parents=True)
     verified = verify_archive(args.archive.resolve(), profile_path, args.target, sdk)
     command = [
-        "cmake", "-S", str(ROOT / "pocs/rich_text"), "-B", str(build),
+        "cmake", "-S", str(ROOT / "verification/pocs/rich_text"), "-B", str(build),
         "-DCMAKE_BUILD_TYPE=Release", "-DCANVAS_POC04_BUILD_TESTS=OFF",
         "-DCANVAS_POC04_ENABLE_SKPARAGRAPH=ON",
         f"-DCANVAS_POC04_SKIA_SDK_ROOT={sdk}",

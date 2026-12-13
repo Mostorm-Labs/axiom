@@ -35,4 +35,4 @@ Ink 双击不进入文本编辑。Text 在空白处单击仍创建独立文本�
 - 既有 Web 文本 7 组、Minimal Runtime 13 组回归通过（合成 DOM IME/触摸，DPR=2）。
 - 真实 Windows/Web 人工输入、候选窗与触摸不由自动结果代替，仍为 PHYSICAL_PENDING；历史 FAIL 不改写。
 
-精确 source revision、产物摘要、启动进程和原始结果见 [本轮证据](fc02/evidence/shape-label-entry-20261021/summary.json)。不修改历史 Authority、Gate、Golden、PHYS 或 SDK locks，不声明 FC-02 完成。
+精确 source revision、产物摘要、启动进程和原始结果见 [本轮证据](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/shape-label-entry-20261021/summary.json)。不修改历史 Authority、Gate、Golden、PHYS 或 SDK locks，不声明 FC-02 完成。

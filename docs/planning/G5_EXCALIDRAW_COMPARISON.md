@@ -24,7 +24,7 @@ Ink v2 已降低**单笔 authoring**的历史重算/数据体积，但 canonical
 
 已经具备 canonical/preview 独立 provider，继续保持。不能让 Web JS/Android/Windows 单独实现 geometry/cache semantics，也不把 Excalidraw Canvas2D 移为第二个 renderer。
 
-固定同源三轮 Web 复测并未证实稳定 callback 改善（全笔画 p50 中位数 197.6ms → 200.0ms）；先前 779ms/333ms 不同产物诊断不能作为收益证据。详见 `G5_INK_V2_LOCALITY_RESULTS.md`。
+固定同源三轮 Web 复测并未证实稳定 callback 改善（全笔画 p50 中位数 197.6ms → 200.0ms）；先前 779ms/333ms 不同产物诊断不能作为收益证据。详见 [G5_INK_V2_LOCALITY_RESULTS.md](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/G5_INK_V2_LOCALITY_RESULTS.md)。
 
 首个切片消除 RuntimeScene 逐 ID 全表扫描，并保留原 clip-anchored grid 地跳过空 coverage tile/空白 shader 区域；同一材质算法对照独立旧绘制 oracle。未增加常驻缓存或更改 brush 输出。
 

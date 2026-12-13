@@ -78,6 +78,8 @@ The implementation branch now contains the DOM-free API source, a Native C ABI w
 
 ## Verification checkpoint (2026-11-01)
 
+Earlier evidence paths in this timeline are relative to the [original checkout](https://github.com/Mostorm-Labs/axiom/tree/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/sdk/react-native). See [offline recovery](../../../history/README.md).
+
 The source is a development implementation, not an RN platform release.
 The SDK 0.1.0 line is independently tracked in PR #158; RN/API version 0.2.0
 remains private. Source descendants contain the 0.1.0 preview-generation and
@@ -162,7 +164,7 @@ partial eraser live effect, object erase at completion, Undo/Redo, two-finger
 zoom, detach/reattach retaining strokes/History, and background/foreground.
 Runtime logs record 16 successful pointer commits, and the final screenshot
 shows 9 objects, generation 23, contacts 0 and zoom 1.21. See
-[evidence/2026-11-01-iphone15pro/observation.json](evidence/2026-11-01-iphone15pro/observation.json)
+[evidence/2026-11-01-iphone15pro/observation.json](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/sdk/react-native/evidence/2026-11-01-iphone15pro/observation.json)
 for the exact scope, sources and artifact hashes. Consumer App/SceneDelegate/
 Info.plist are retained there for reproduction.
 

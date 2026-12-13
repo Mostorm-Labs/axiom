@@ -19,7 +19,7 @@ jobs:
       - name: Documentation and isolated-CI contract
         run: |
           python3 tools/check_docs.py
-          python3 pocs/large_scene/tools/check_ci.py
+          python3 verification/pocs/large_scene/tools/check_ci.py
           git diff --check
       - name: Configure and build isolated POC-03 core
         run: |
@@ -64,7 +64,7 @@ jobs:
         with:
           node-version: 24.18.0
           cache: npm
-          cache-dependency-path: pocs/large_scene/platform/web/package-lock.json
+          cache-dependency-path: verification/pocs/large_scene/platform/web/package-lock.json
       - name: Bootstrap Emscripten and core dependencies
         run: python3 tools/bootstrap_deps.py --core --web
       - name: Fetch verified Web Skia SDK
@@ -81,11 +81,11 @@ jobs:
           cmake --build --preset poc03-web-release --parallel
       - name: Assert single-threaded artifact
         run: >-
-          python3 pocs/large_scene/tools/check_web_artifact.py
+          python3 verification/pocs/large_scene/tools/check_web_artifact.py
           out/poc03-web-release/pocs/large_scene/platform/skia/canvas_poc03_web_probe.js
           out/poc03-web-release/pocs/large_scene/platform/skia/canvas_poc03_web_probe.wasm
       - name: Browser correctness and memory gate
-        working-directory: pocs/large_scene/platform/web
+        working-directory: verification/pocs/large_scene/platform/web
         run: |
           npm ci
           npx playwright install --with-deps chromium
@@ -103,14 +103,14 @@ jobs:
       - name: Normalize Web acceptance result
         run: |
           mkdir -p out/poc03-web-result
-          cp pocs/large_scene/platform/web/test-results/web-result.json out/poc03-web-result/result.json
+          cp verification/pocs/large_scene/platform/web/test-results/web-result.json out/poc03-web-result/result.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: poc03-web-result
           path: |
             out/poc03-web-result
-            pocs/large_scene/platform/web/test-results
+            verification/pocs/large_scene/platform/web/test-results
             out/poc03-integrated-web
 
   windows:
@@ -178,18 +178,18 @@ jobs:
           python3 tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target android-arm64-v8a-gles3 --variant release --summary-file "$GITHUB_STEP_SUMMARY"
           python3 tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target android-x86_64-gles3 --variant release --summary-file "$GITHUB_STEP_SUMMARY"
       - name: Clean-build physical arm64 bundle
-        working-directory: pocs/large_scene/platform/android
+        working-directory: verification/pocs/large_scene/platform/android
         run: |
           gradle :app:assembleDebug -PcanvasPoc03Abi=arm64-v8a --no-daemon
-          mkdir -p ../../../../out/poc03-android-apks
+          mkdir -p ../../../../../out/poc03-android-apks
           cp app/build/outputs/apk/debug/app-debug.apk \
-            ../../../../out/poc03-android-apks/poc03-arm64-v8a-debug.apk
+            ../../../../../out/poc03-android-apks/poc03-arm64-v8a-debug.apk
       - name: Build emulator correctness bundle
-        working-directory: pocs/large_scene/platform/android
+        working-directory: verification/pocs/large_scene/platform/android
         run: |
           gradle :app:assembleDebug -PcanvasPoc03Abi=x86_64 --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk \
-            ../../../../out/poc03-android-apks/poc03-x86_64-debug.apk
+            ../../../../../out/poc03-android-apks/poc03-x86_64-debug.apk
       - name: Verify 16 KB native page compatibility
         run: |
           set -euo pipefail
@@ -257,7 +257,7 @@ jobs:
           path: out/acceptance/android
       - name: Compare arm64, WASM, and x64 deterministic scene results
         run: >-
-          python3 pocs/large_scene/tools/cross_platform_acceptance.py
+          python3 verification/pocs/large_scene/tools/cross_platform_acceptance.py
           out/acceptance/host/result-100000.json
           out/acceptance/web/out/poc03-integrated-web/result-100000.json
           out/acceptance/windows/integrated-100000.json

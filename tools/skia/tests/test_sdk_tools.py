@@ -634,12 +634,13 @@ class SdkMetadataTest(unittest.TestCase):
 
     def test_active_poc_workflows_are_limited_to_unfinished_gates(self) -> None:
         workflows = SKIA_TOOLS.parents[1] / ".github/workflows"
-        for retired in ("poc01.yml", "poc04.yml", "poc05.yml"):
+        for retired in ("poc01.yml", "poc04.yml", "poc05.yml", "arc.yml"):
             self.assertFalse((workflows / retired).exists())
-        for name in ("poc02.yml", "poc03.yml", "rf01.yml", "arc.yml"):
+        for name in ("poc02.yml", "poc03.yml", "rf01.yml"):
             trigger = (workflows / name).read_text(encoding="utf-8").split(
                 "concurrency:", maxsplit=1
             )[0]
+            self.assertIn("  workflow_dispatch:", trigger)
             self.assertNotIn('"CMakeLists.txt"', trigger)
             self.assertNotIn('"tools/skia/**"', trigger)
             self.assertNotIn(f'".github/workflows/{name}"', trigger)

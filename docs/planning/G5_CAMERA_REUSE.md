@@ -57,4 +57,4 @@ world tile raster, cooperative scheduler and renderer-scoped shared leases are
 implemented. Tile remains opt-in; integer device boundaries, independent unmasked
 compact groups and opaque plain backgrounds only. Fractional/complex cases use
 Direct. This checkpoint is not the full unified Runtime resource/scheduler closure;
-see G5_CAMERA_REUSE_RESULTS.md for open obligations and exact evidence.
+see [G5_CAMERA_REUSE_RESULTS.md](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/G5_CAMERA_REUSE_RESULTS.md) for open obligations and exact evidence.

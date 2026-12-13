@@ -10,6 +10,7 @@ duplicates Canvas semantics or the native input/render hot path.
 
 Application shells, shared controls and local launch instructions are in [demos/](demos/README.md).
 The [SDK](sdk/) owns the consumer interfaces and platform adapters.
+[Local debugging apps](apps/README.md) include the standalone WPF annotation host.
 [Verification](verification/) exercises the installed interfaces independently.
 
 The current product targets are Web, Windows, Android, iOS and iPadOS. Web uses
@@ -77,9 +78,8 @@ physical latency gates remain visible until their own evidence closes.
 - [Verification strategy](docs/quality/VERIFICATION_STRATEGY.md)
 - [Vibe architecture findings](docs/research/VIBE_ARCHITECTURE_FINDINGS.md)
 - [Architecture decisions](docs/adr/README.md)
-- [POC-01 implementation](pocs/shared_engine/README.md)
-- [POC-02 Ink Engine implementation](pocs/ink_engine/README.md)
-- [POC-03 100K Scene implementation](pocs/large_scene/README.md)
+- [Historical POCs and the opt-in Debug UI](verification/pocs/README.md)
+- [Archived execution tools, reports and offline recovery](docs/history/README.md)
 - [Semantic SDK Store usage](docs/semantic-sdk-store.md)
 - [Prebuilt Skia SDK supply chain](docs/architecture/SKIA_SDK_SUPPLY_CHAIN.md)
 

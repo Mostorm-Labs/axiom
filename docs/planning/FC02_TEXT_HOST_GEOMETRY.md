@@ -68,7 +68,7 @@ DPR。按原测试的 DPR=2 环境重跑通过，没有修改旧测试或 resize
 ## 复现与产物身份
 
 命令、精确目标、环境事实、每项结果和原始日志在
-[`fc02/evidence/host-geometry`](fc02/evidence/host-geometry/commands.txt)。
+[`fc02/evidence/host-geometry`](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/host-geometry/commands.txt)。
 `qualification-artifact.json` 绑定提交前资格构建及对应源码 Git blob；
 `source-files.json` 不把 Windows 换行转换当成源码差异。
 提交后以 clean HEAD 重建，最终 revision、exe/JS/WASM/data 的 SHA-256、实际进程 PID/path

@@ -13,7 +13,7 @@
 
 新增 Runtime 入口回归覆盖再次命中、首尾光标移动、空白结束、不产生空对象/额外 Operation、合成等待，以及加号最终/临时帧像素和隐藏命中。Chrome 使用实际页面的 CDP 鼠标/输入事件覆盖矩形、椭圆、三角形，额外合成 composition 事实验证等待真实 terminal 的流程。
 
-Chrome 自动化不是物理 IME 或触摸观察。用户报告的 Windows 正常行为保留；新版的 Windows/Web 光标、空白完成、中文候选及加号可见性需要单独人工复测。详见 [证据](fc02/evidence/shape-label-editing-20261022/summary.json)。
+Chrome 自动化不是物理 IME 或触摸观察。用户报告的 Windows 正常行为保留；新版的 Windows/Web 光标、空白完成、中文候选及加号可见性需要单独人工复测。详见 [证据](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/shape-label-editing-20261022/summary.json)。
 
 
 ## 2026-10-22 Web 再次人工失败后的修复
@@ -27,4 +27,4 @@ Chrome 自动化不是物理 IME 或触摸观察。用户报告的 Windows 正�
 
 真实用户浏览器未被检查，因此不能断言缓存就是该人工 FAIL 的唯一原因。新版本需要按同样输入法、三角形及 Select 操作再次人工确认。Runtime 的文字命中、布局、合成确认和结束策略未被宿主复制或替代。
 
-新增自动回归包括：三种形状 × DPR 1/2、Select 再次进入、中文多行及数字合成事实、光标局部截图变化、内部点击和外部结束、结束后无连续帧；另一用例开启缓存，从真实旧 JS 升级到当前版本，验证完整资产图的版本一致性。合成 CDP IME 不是本机真实 IME 验收。详见 [本轮证据](fc02/evidence/web-label-reentry-20261022/summary.json)。
+新增自动回归包括：三种形状 × DPR 1/2、Select 再次进入、中文多行及数字合成事实、光标局部截图变化、内部点击和外部结束、结束后无连续帧；另一用例开启缓存，从真实旧 JS 升级到当前版本，验证完整资产图的版本一致性。合成 CDP IME 不是本机真实 IME 验收。详见 [本轮证据](https://github.com/Mostorm-Labs/axiom/blob/405199703e4e0a8d544e17b0e26e7b65a1fd21d8/docs/planning/fc02/evidence/web-label-reentry-20261022/summary.json)。
