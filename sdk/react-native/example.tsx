@@ -1582,7 +1582,7 @@ const windowsInkStatus: Record<NativeInkPreviewState['status'], string> = {
   ready: 'Windows Ink 已就绪，支持手指、触笔和鼠标。双指平移或缩放时不显示笔迹。',
 };
 
-function NativeInkPreviewControls({preview}: {preview: NativeInkPreview}) {
+function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; brush: BrushConfig | null}) {
   const status = isWindows ? windowsInkStatus : androidInkStatus;
   const title = isWindows ? 'Windows Ink 加速' : '朗国笔迹加速';
   const styles = useDemoStyles();
@@ -1648,6 +1648,9 @@ function NativeInkPreviewControls({preview}: {preview: NativeInkPreview}) {
         <DemoButton label="全部书写笔刷（实验）" active={settings.brushMode === 'allInk'} disabled={busy}
           onPress={() => void apply({brushMode:'allInk'})} />
       </Field>
+      {isWindows && <Field label="预览笔宽" description="在画笔参数中调整基础笔宽。手绘笔迹的粗细还会随速度或压力变化。">
+        <Text style={styles.text}>跟随正式画笔{brush ? ` · ${Number(brush.size.toFixed(2))}` : ''}</Text>
+      </Field>}
       <Field label="预览颜色" description={settings.color === 'brush' ? undefined : '请输入 #RRGGBB'}>
         <DemoButton label="跟随笔刷" active={settings.color === 'brush'} disabled={busy}
           onPress={() => void apply({color:'brush'})} />
@@ -1659,7 +1662,11 @@ function NativeInkPreviewControls({preview}: {preview: NativeInkPreview}) {
             onCommit={color => void apply({color:color as `#${string}`})} />
         </>}
       </Field>
-      <Field label="预览不透明度">
+      <Field label="预览不透明度" description={isWindows
+        ? settings.opacity === 'brush'
+          ? '跟随正式画笔的颜色 Alpha 和整笔不透明度。'
+          : '当前为固定值。选择“跟随笔刷”即可随正式画笔调整。'
+        : undefined}>
         <DemoButton label="跟随笔刷" active={settings.opacity === 'brush'} disabled={busy}
           onPress={() => void apply({opacity:'brush'})} />
         <DemoButton label="自定义" active={settings.opacity !== 'brush'} disabled={busy}
@@ -2967,7 +2974,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </View>}
       {activeDebugTab === 'inkPreview' && inkPreview && <ScrollView keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.parameterContent}>
-        <NativeInkPreviewControls key={demoControllerKey(controller)} preview={inkPreview} />
+        <NativeInkPreviewControls key={demoControllerKey(controller)} preview={inkPreview} brush={ink ? brush : null} />
       </ScrollView>}
       {activeDebugTab === 'canvasResolution' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         <WindowsCanvasResolutionControls controller={controller} ready={ready} width={state?.surface.width ?? 0}

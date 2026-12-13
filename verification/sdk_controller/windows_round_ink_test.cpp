@@ -241,6 +241,58 @@ void checkFingerInk(const Fixture& host, int x, int y) {
     }, "cancel removes the overlay and Skia preview without a commit");
 }
 
+void checkBrushFollow(const Fixture& host, int x, int y) {
+    Touch touch;
+    require(touch.device != nullptr, "create touch device for brush changes");
+    constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    host.request({{"command", "control"}, {"kind", "preset"}, {"profileId", "round-handdrawn"}, {"revision", 6}});
+    configureIdleInk(host, {{"color", "brush"}, {"opacity", "brush"}});
+    auto draw = [&](int width, double opacity, double alpha) {
+        // Use the Demo's read / patch / setBrushConfig path on the same preset.
+        auto config = host.request({{"command", "readInkBrush"}}).at("value");
+        config["size"] = width;
+        config["opacity"] = opacity;
+        config["color"] = {1, 0, 0, alpha};
+        host.request({{"command", "control"}, {"kind", "inkBrush"}, {"value", config}});
+        host.pump();
+        touch.send(x, 0, y, contact | POINTER_FLAG_DOWN, 1);
+        for (int dx = 8; dx <= 64; dx += 8) {
+            touch.send(x + dx, 0, y, contact | POINTER_FLAG_UPDATE, 1);
+            host.pump();
+        }
+        // Stop the SDK owner here. At x+160 only the independent Ink layer
+        // can have drawn over the white board.
+        for (int dx = 72; dx <= 208; dx += 8) {
+            touch.send(x + dx, 0, y, contact | POINTER_FLAG_UPDATE, 1);
+            Sleep(8);
+        }
+        DwmFlush();
+        DwmFlush();
+        const auto dc = GetDC(nullptr);
+        const auto center = GetPixel(dc, x + 160, y);
+        int measured = 0;
+        for (int dy = -16; dy <= 16; ++dy) {
+            const auto pixel = GetPixel(dc, x + 160, y + dy);
+            if (GetRValue(pixel) > GetGValue(pixel) + 30) ++measured;
+        }
+        ReleaseDC(nullptr, dc);
+        touch.send(x + 208, 0, y, POINTER_FLAG_UP, 1);
+        std::cout << "Round pen size " << width << " measured " << measured << " px, alpha "
+                  << opacity * alpha << " measured " << (255 - GetGValue(center)) / 255.0 << std::endl;
+        require(std::abs(measured - width) <= 1, "the accelerated stroke follows a changed brush width");
+        require(GetRValue(center) > 245 && std::abs(GetGValue(center) - 255 * (1 - opacity * alpha)) <= 5,
+                "the accelerated stroke follows brush alpha times opacity");
+        host.waitFor([&] { return host.state().at("objects") == 1 && host.state().at("activeContacts") == 0; },
+                     "commit the measured stroke");
+        host.request({{"command", "control"}, {"kind", "undo"}});
+        host.waitFor([&] { return host.state().at("objects") == 0 && !hasRedInk(x + 160, y); },
+                     "clear the measurement lane between strokes");
+    };
+    draw(4, 1, 1);
+    draw(20, .5, 1);
+    draw(12, .5, .5);
+}
+
 void checkTouchNavigation(const Fixture& host, int x, int y) {
     Touch touch;
     require(touch.device != nullptr, "create the touch device");
@@ -399,6 +451,8 @@ int main(int argc, char** argv) {
         Pen pen;
         require(pen.device != nullptr, "create a synthetic pen");
         checkNativeStroke(host, pen, x, y);
+        checkBrushFollow(host, x, y);
+        host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}, {"opacity", 1}});
         checkFingerInk(host, x, y);
         checkTouchNavigation(host, x, y + 54);
 

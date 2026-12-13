@@ -74,6 +74,13 @@ The **参数 → 笔迹加速** panel and `controller.windowsInkPreview` both us
 the attached native session. Configure color, opacity, eligible brushes and
 show/hide timing there. See the [shared Demo and SDK options](../README.md#configuring-the-windows-ink-preview).
 
+Changing the base width in the brush tray keeps the round pen accelerated.
+The preview always uses that width at the current zoom and display scale.
+It approximates the final stroke, which can also vary with speed or pressure.
+In **预览不透明度**, choose **跟随笔刷** to use brush alpha times opacity.
+A custom opacity remains fixed until you switch it back. Skia preview
+settings belong to a separate layer.
+
 The RNW canvas forwards mouse hover and leave through the generation-checked
 `axiom_native_hover` host call. It consumes view-local DIPs on the UI thread.
 The shared Runtime owns placement previews, snapping, and alignment guides.
