@@ -73,6 +73,10 @@ def rn_package_fixtures(root, version, build):
         }),
     ):
         package = root / f'rn-{platform}'
+        if platform == 'android':
+            from tools.release.android_host import ANDROID_HOST_FILES
+            payload.update({f'android/host/{name}': (REPO / 'sdk/android' / name).read_bytes()
+                            for name in ANDROID_HOST_FILES})
         payload.update({f'native/{name}': name.encode() for name in NATIVE_RESOURCES})
         include_root = 'native/android/include' if platform == 'android' else 'native/include'
         payload[f'{include_root}/axiom/native.h'] = b'public header'
@@ -132,6 +136,8 @@ class ConsumerPayloadTest(unittest.TestCase):
                         self.assertEqual(archive.read('axiom.xcframework/ios-arm64-simulator/axiom.framework/axiom'),
                                          b'ios-arm64-simulator')
                     elif target.startswith('android-'):
+                        self.assertIn('android/src/main/java/dev/mostorm/axiom/AxiomAndroidSession.kt', members)
+                        self.assertFalse(any('AxiomNativeModule' in name for name in members))
                         self.assertEqual({name for name in members if name.endswith('.so')}, {library})
                         self.assertEqual(archive.read(library), target.removeprefix('android-').encode())
             web_windows_archives(root, release, version, 71)

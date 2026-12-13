@@ -1,6 +1,6 @@
 #pragma once
 
-#include <canvas/runtime/ink_brush.hpp>
+#include "../common/ink_preview_style.hpp"
 #include <nlohmann/json.hpp>
 
 #include <charconv>
@@ -25,11 +25,12 @@ struct WindowsInkOptions {
 
     bool allows(std::string_view profile, foundation::InkFamily family) const noexcept {
         using Family = foundation::InkFamily;
-        if (!enabled || opacity == 0.0 || family == Family::kLaser || profile == "laser-transient") return false;
+        const auto kind = inkPreviewKind(profile, family);
+        if (!enabled || opacity == 0.0 || kind == InkPreviewKind::excluded) return false;
         if (brushes == WindowsInkBrushes::kAllInk) return true;
         if (brushes == WindowsInkBrushes::kRoundAndMarker)
             return family == Family::kRound || family == Family::kMarker;
-        return family == Family::kRound && (profile == "round-regular" || profile == "round-handdrawn");
+        return kind == InkPreviewKind::round;
     }
 
     std::optional<WindowsInkOptions> patched(const nlohmann::json& patch) const {

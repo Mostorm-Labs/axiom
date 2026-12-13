@@ -5,20 +5,14 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.module.annotations.ReactModule
-import dev.mostorm.axiom.xbh.InkPreviewOptions
-import dev.mostorm.axiom.xbh.InkPreviewSession
-import org.json.JSONObject
 
 @ReactModule(name = "AxiomNative")
 class AxiomNativeModule(context: ReactApplicationContext) : NativeAxiomSpec(context) {
-  companion object { init { System.loadLibrary("axiom_react_native_android") } }
-  private external fun initializeRuntime(): Int
-  private external fun create(options: String, snapshot: ByteArray): String
-  private external fun call(session: String, request: String, bytes: ByteArray): String
-  private external fun dispose(session: String): Boolean
-  private val inkPreviews = mutableMapOf<String, InkPreviewSession>()
+  private val sessions = mutableMapOf<String, AxiomAndroidSession>()
+  internal fun resolve(token: String) = sessions[token]
+  private fun call(token: String, request: String, bytes: ByteArray): String =
+    sessions[token]?.request(request, bytes) ?: """{"ok":false,"code":"INVALID_SESSION"}"""
 
-  internal fun inkPreviewSession(token: String) = inkPreviews[token]
   private fun data(value: ReadableArray): ByteArray {
     require(value.size() <= 134217728)
     return ByteArray(value.size()) { i -> val n=value.getDouble(i);require(n>=0&&n<=255&&n%1.0==0.0);n.toInt().toByte() }
@@ -28,56 +22,32 @@ class AxiomNativeModule(context: ReactApplicationContext) : NativeAxiomSpec(cont
   }
   override fun createSession(options: String, snapshot: ReadableArray, promise: Promise) {
     owner(promise) {
-      val bytes=data(snapshot)
-      val startup = JSONObject(options)
-      val ink = startup.remove("androidInkPreview")
-      require(ink == null || ink is JSONObject) { "Invalid Android ink preview options" }
-      val preview = InkPreviewOptions().let { if (ink is JSONObject) it.patch(ink) else it }
-      require(initializeRuntime()==0) { "Native initialization failed" }
-      val session = create(if (ink == null) options else startup.toString(), bytes)
-      inkPreviews[session] = InkPreviewSession(preview)
-      session
+      val session = AxiomAndroidSession.create(options, data(snapshot))
+      sessions[session.token] = session
+      session.token
     }
   }
-
-  private fun inkRequest(session: String, request: JSONObject, bytes: ReadableArray): String {
-    fun error(code: String) = JSONObject().put("ok", false).put("code", code).toString()
-    val preview = inkPreviews[session] ?: return error("INVALID_SESSION")
-    if (bytes.size() != 0) return error("INVALID_ARGUMENT")
-    try {
-      when (request.optString("action")) {
-        "read" -> Unit
-        "configure" -> preview.configure(request.getJSONObject("settings"))
-        else -> return error("INVALID_ARGUMENT")
-      }
-    } catch (_: IllegalArgumentException) {
-      return error("INVALID_ARGUMENT")
-    } catch (_: org.json.JSONException) {
-      return error("INVALID_ARGUMENT")
-    }
-    return JSONObject().put("ok", true).put("value", preview.read()).toString()
-  }
-
   override fun request(session: String, request: String, bytes: ReadableArray, promise: Promise) {
-    owner(promise) {
-      if (request.contains("\"androidInkPreview\"")) {
-        val command = JSONObject(request)
-        if (command.optString("command") == "androidInkPreview") return@owner inkRequest(session, command, bytes)
-      }
-      call(session,request,data(bytes))
-    }
+    owner(promise) { call(session, request, data(bytes)) }
   }
   override fun close(session: String, promise: Promise) {
     owner(promise) {
-      require(dispose(session)) { "Finish IME or drain data custody before close" }
-      inkPreviews.remove(session)?.detach()
+      checkNotNull(sessions[session]) { "INVALID_SESSION" }.close()
+      sessions.remove(session)
       null
     }
   }
   override fun invalidate() {
     UiThreadUtil.runOnUiThread {
-      for (preview in inkPreviews.values) preview.detach()
-      inkPreviews.clear()
+      for (session in sessions.values) {
+        session.detachView()
+        try {
+          session.close()
+        } catch (e: IllegalStateException) {
+          android.util.Log.w("AxiomNative", "Session still busy during React teardown", e)
+        }
+      }
+      sessions.clear()
     }
     super.invalidate()
   }

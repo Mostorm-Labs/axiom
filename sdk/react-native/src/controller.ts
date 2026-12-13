@@ -6,7 +6,7 @@ import {Platform} from 'react-native';
 import NativeAxiom from './specs/NativeAxiom';
 
 export interface NativeInkPreviewSettings {
-  /** Android firmware preview defaults to off. RNW uses Windows Ink by default. */
+  /** Both hosts attempt device acceleration by default. Check status for actual availability. */
   readonly enabled: boolean;
   /** Use supported round presets, or preview any persistent writing brush as a simple stroke. */
   readonly brushMode: 'round' | 'allInk';
@@ -75,6 +75,7 @@ function copyInkOptions(settings: Partial<AndroidInkPreviewSettings>, android: b
 }
 
 export interface NativeControllerOptions extends ControllerOptions {
+  /** Compatible Android hosts try canvas-local round-pen acceleration unless disabled. */
   readonly androidInkPreview?: Partial<AndroidInkPreviewSettings>;
   /** Windows SDK defaults to immediate round-pen preview in brush paint until presentation. */
   readonly windowsInkPreview?: Partial<WindowsInkPreviewSettings>;

@@ -17,6 +17,22 @@ void check(bool result, const char* message) {
 
 void optionsAndBrushes() {
     const WindowsInkOptions defaults;
+    check(defaults.json() == Json{{"enabled",true},{"brushMode","round"},{"color","brush"},{"opacity","brush"},
+                                  {"showDelayMs",0},{"hideAfter","presented"},{"hideDelayMs",0}},
+          "use the same default paint and timing as the Android adapter");
+    check(defaults.allows("round-regular", InkFamily::kRound) &&
+          !defaults.allows("fountain-pen-v1", InkFamily::kRound) &&
+          !defaults.allows("round-regular", InkFamily::kMarker), "match both preset and family");
+    canvas::foundation::InkBrushConfig brush;
+    brush.size = 12;
+    brush.color = {0.2,0.25,0.4,0.5};
+    brush.opacity = 0.5;
+    const auto paint = inkPreviewPaint(brush, 1.5, canvas::foundation::BoardColorMode::kLight);
+    check(paint.width == 18 && paint.color[0] == .2 && paint.color[3] == .25,
+          "use logical width and combined alpha before platform scaling");
+    const auto dark = inkPreviewPaint(brush, 1.5, canvas::foundation::BoardColorMode::kDark);
+    check(dark.width == paint.width && dark.color[0] != paint.color[0] && dark.color[3] == paint.color[3],
+          "apply the same board color transform on both platforms");
     check(defaults.allows("round-handdrawn", InkFamily::kRound), "allow the hand-drawn round preset");
     check(!defaults.allows("pencil-compact-v1", InkFamily::kRound), "pencil shares a family but is not a round preset");
     const auto configured = defaults.patched({

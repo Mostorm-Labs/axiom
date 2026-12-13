@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO))
 from tools.release.version_identity import read_identity, render_sdk_files
+from tools.release.android_host import stage_android_host
 
 ANDROID = "http://schemas.android.com/apk/res/android"
 DEMO_PACKAGE = "com.axiomsdkconsumer"
@@ -30,6 +31,7 @@ def stage_local_package(package: Path, install: Path, build_number: int) -> None
     rn = REPO / "sdk/react-native"
     shutil.copytree(rn / "android", package / "android", ignore=shutil.ignore_patterns(
         "build", ".gradle", ".cxx", ".kotlin"))
+    stage_android_host(REPO, package / "android/host")
     shutil.copytree(rn / "src", package / "src")
     shutil.copytree(REPO / "sdk/api", package / "api")
     shutil.copy2(rn / "react-native.config.cjs", package)

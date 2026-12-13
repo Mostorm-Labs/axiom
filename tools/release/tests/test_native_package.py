@@ -35,6 +35,9 @@ class NativePackageTest(unittest.TestCase):
             self.assertEqual(json.loads((package/'package.json').read_text())['name'],'@mostorm/axiom-react-native-android')
             self.assertTrue((package/'native/android/lib/arm64-v8a/libaxiom.so').is_file())
             self.assertTrue((package/'native/android/include/axiom/native.h').is_file())
+            self.assertTrue((package/'android/host/src/main/java/dev/mostorm/axiom/AxiomCanvasView.kt').is_file())
+            self.assertTrue((package/'android/host/src/main/cpp/axiom_jni.cpp').is_file())
+            self.assertFalse((package/'android/src/main/java/dev/mostorm/axiom/xbh').exists())
             self.assertTrue((package/'src/specs/NativeAxiom.ts').is_file())
             self.assertFalse((package/'api').exists())
             self.assertIn("sourceDir:'./android'", (package/'react-native.config.cjs').read_text())
@@ -92,7 +95,7 @@ class NativePackageTest(unittest.TestCase):
             self.assertFalse(output.exists())
 
     def test_native_host_projects_are_concrete_and_use_accepted_ndk(self):
-        gradle = (REPO / 'sdk/react-native/android/build.gradle').read_text()
+        gradle = (REPO / 'sdk/android/host.gradle').read_text()
         self.assertIn("ndkVersion '27.2.12479018'", gradle)
         windows = (REPO / 'sdk/react-native/windows/ExperimentalFeatures.props').read_text()
         self.assertNotIn('{{', windows)

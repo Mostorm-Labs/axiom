@@ -1,15 +1,15 @@
 package dev.mostorm.axiom.xbh
 
 import android.view.MotionEvent
-import dev.mostorm.axiom.AxiomCanvasView
+import android.widget.FrameLayout
 import org.json.JSONObject
 
 /** UI-owner settings and binding for one Axiom session token. */
 internal class InkPreviewSession(private var options: InkPreviewOptions) {
-  private var canvas: AxiomCanvasView? = null
+  private var canvas: FrameLayout? = null
   private var layer: XbhPreviewLayer? = null
 
-  fun attach(view: AxiomCanvasView) {
+  fun attach(view: FrameLayout) {
     canvas = view
     apply()
   }

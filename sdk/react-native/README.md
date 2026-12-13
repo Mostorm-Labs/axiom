@@ -29,7 +29,7 @@ Build a matching native install with `tools/release/build_native_sdk.py`, then s
 Windows has two required runtime layers: RNW builds the adapter as
 `MostormAxiom.dll`, while the package carries the pure Runtime `axiom.dll` and
 `axiom.lib`. Android similarly uses the JNI adapter
-`libaxiom_react_native_android.so` with the pure `libaxiom.so`. The adapter and
+`libaxiom_android_jni.so` shared with the standalone Android view, with the pure `libaxiom.so`. The adapter and
 Runtime are different binaries and are never substituted for one another.
 
 The Windows development lane uses React Native 0.84.1, React 19.2.3 and RN Windows
@@ -258,13 +258,14 @@ startup options on another platform reject with `UNSUPPORTED`.
 ## Running the Android Demo on S65
 
 Use the shared Demo entry and the application's existing Android package ID.
-The Android SDK adapter provides the optional firmware path. Open **参数 →
-笔迹加速** in the shared Demo. The initial mode is off. After enabling, the
+The Android SDK adapter automatically checks for a compatible S65 firmware.
+Open **参数 → 笔迹加速** in the shared Demo. By default the
 preview accelerates only the two round pen presets, follows their color,
 effective opacity and width, and waits for the Axiom frame after lift.
 The panel offers custom paint, timing and experimental preview for other
 persistent writing brushes for calibration. As on RNW, a partial update
-preserves earlier overrides in the same session.
+preserves earlier overrides in the same session. Set `androidInkPreview: {enabled: false}`
+on Android or `windowsInkPreview: {enabled: false}` on Windows to opt out.
 
 On S65, **刷新策略** defaults to **画板内刷新** (`surface`). The experimental
 **局部直刷** (`region`) takes over the display for each eligible stroke.

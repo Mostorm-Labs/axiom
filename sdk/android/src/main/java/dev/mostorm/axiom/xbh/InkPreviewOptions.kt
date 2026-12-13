@@ -3,7 +3,7 @@ package dev.mostorm.axiom.xbh
 import org.json.JSONObject
 
 internal data class InkPreviewOptions(
-  val enabled: Boolean = false,
+  val enabled: Boolean = true,
   val refreshStrategy: String = "surface",
   val brushMode: String = "round",
   val color: String = "brush",

@@ -14,6 +14,7 @@ from tools.release.preview_package import (
     copy_file, package_tree, require_font_free_payload, sha256, stage_external_fonts,
 )
 from tools.release.version_identity import read_identity, manifest_identity, validate_manifest
+from tools.release.android_host import ANDROID_HOST_FILES
 
 NATIVE_REQUIRED=('bin/axiom.dll','lib/axiom.lib','include/axiom/api.h','include/axiom/axiom.hpp',
  'include/axiom/detail/json.hpp','lib/cmake/AxiomSDK/AxiomSDKConfig.cmake',
@@ -52,6 +53,8 @@ NATIVE_PLATFORM_TARGETS = {
 def validate_native_sdk_files(target, names):
     require_font_free_payload(names)
     required = NATIVE_SDK_COMMON | NATIVE_SDK_PAYLOADS[target]
+    if target.startswith('android-'):
+        required.update('android/' + name for name in ANDROID_HOST_FILES)
     missing = required - names
     if missing:
         raise ValueError(f'incomplete native SDK for {target}: {sorted(missing)}')
@@ -98,6 +101,7 @@ def package_native(packages, output, repo, revision):
                 library, = NATIVE_SDK_PAYLOADS[target]
                 sources[library] = 'native/android/' + library
                 sources['include/axiom/native.h'] = 'native/android/include/axiom/native.h'
+                sources.update({'android/' + name: 'android/host/' + name for name in ANDROID_HOST_FILES})
             names = set(sources) | {'README.md'}
             validate_native_sdk_files(target, names)
             for destination, name in sources.items():

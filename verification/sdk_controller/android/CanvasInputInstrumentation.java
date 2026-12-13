@@ -29,10 +29,12 @@ public final class CanvasInputInstrumentation extends Instrumentation {
   private Method call;
   private String token;
   private boolean verifyInkPreview;
+  private boolean requireSurfacePreview;
 
   @Override public void onCreate(Bundle arguments) {
     super.onCreate(arguments);
     verifyInkPreview = "true".equals(arguments.getString("androidInkPreview"));
+    requireSurfacePreview = "true".equals(arguments.getString("requireSurfacePreview"));
     start();
   }
   private static View find(View view) {
@@ -68,6 +70,29 @@ public final class CanvasInputInstrumentation extends Instrumentation {
         new PromiseImpl(values -> result.complete((String) values[0]),
                         error -> result.completeExceptionally(new AssertionError(error[0]))));
     return new JSONObject(result.get(5, TimeUnit.SECONDS));
+  }
+
+  private void checkPreviewDefaults() throws Exception {
+    JSONObject value = previewRequest("read", "null").getJSONObject("value");
+    JSONObject settings = value.getJSONObject("settings");
+    if (!settings.getBoolean("enabled") || !"round".equals(settings.getString("brushMode"))
+        || !"surface".equals(settings.getString("refreshStrategy"))
+        || !"brush".equals(settings.getString("color")) || !"brush".equals(settings.getString("opacity"))
+        || !"presented".equals(settings.getString("hideAfter"))
+        || settings.getInt("showDelayMs") != 0 || settings.getInt("hideDelayMs") != 0)
+      throw new AssertionError("Expected brush-matched round-pen defaults: " + value);
+    if (previewRequest("configure", "{\"enabled\":false}").getJSONObject("value")
+        .getJSONObject("settings").getBoolean("enabled")) throw new AssertionError("Disable failed");
+    if (!previewRequest("configure", "{\"enabled\":true}").getJSONObject("value")
+        .getJSONObject("settings").getBoolean("enabled")) throw new AssertionError("Re-enable failed");
+    if (requireSurfacePreview) {
+      for (int attempt = 0; attempt < 50; ++attempt) {
+        value = previewRequest("read", "null").getJSONObject("value");
+        if ("ready".equals(value.getString("status"))) return;
+        SystemClock.sleep(100);
+      }
+      throw new AssertionError("S65 canvas preview did not become ready: " + value);
+    }
   }
 
   private void checkPreviewFallback() throws Exception {
@@ -265,6 +290,7 @@ public final class CanvasInputInstrumentation extends Instrumentation {
         SystemClock.sleep(100);
       }
       if(canvas==null)throw new AssertionError("RN View did not attach");
+      checkPreviewDefaults();
       if (verifyInkPreview) checkPreviewFallback();
       request("{\"command\":\"control\",\"kind\":\"tool\",\"value\":0}");
       request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":4}");

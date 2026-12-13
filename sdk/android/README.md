@@ -1,0 +1,104 @@
+# Axiom Android canvas
+
+Use the Android module in the matching Native SDK ZIP. It requires API 26+,
+JDK 17, compile SDK 36, NDK 27.2.12479018 and CMake 3.22+. Keep `include/`
+and `lib/<abi>/libaxiom.so` alongside `android/`. A development checkout can
+set `-PaxiomNativeSdkRoot=/absolute/path/to/unpacked-sdk`. Only build for ABIs
+in that directory.
+
+Add the module to the application's Gradle settings and depend on it.
+
+```groovy
+// settings.gradle
+include ':axiomAndroid'
+project(':axiomAndroid').projectDir = file('vendor/axiom/android')
+
+// app/build.gradle
+dependencies { implementation project(':axiomAndroid') }
+```
+
+Alternatively run `gradle -p vendor/axiom/android assembleRelease` and use
+the resulting AAR with the Kotlin standard library (2.1.20). Both options
+include the JNI adapter and native runtime. Include them once per app.
+The Axiom React Native Android package already builds this host.
+
+## Kotlin and Java
+
+Create, bind, call and close on the Android main thread. The view owns the
+two EGL surfaces, MotionEvent routing, frame callbacks and optional firmware
+overlay. Use a hardware-accelerated window.
+
+```kotlin
+import dev.mostorm.axiom.AxiomAndroidSession
+import dev.mostorm.axiom.AxiomCanvasView
+import org.json.JSONObject
+
+val session = AxiomAndroidSession.create() // or create(optionsJson, snapshotBytes)
+val canvas = AxiomCanvasView(activity)
+canvas.setSession(session)
+activity.setContentView(canvas)
+
+// After attachment
+val preview = session.readInkPreview()
+val state = JSONObject(session.request("""{"command":"state"}"""))
+
+// Optional product opt-out
+session.configureInkPreview(JSONObject().put("enabled", false))
+
+// After finishing edits and draining any data custody queue
+canvas.setSession(null)
+session.close()
+```
+
+`create()` generates an independent document ID. To supply an ID, use 32
+lowercase hexadecimal digits with at least one nonzero digit in `documentId`.
+Restore needs the original ID and matching snapshot metadata. Use one live
+view per session. Surface creation is asynchronous. Ordinary requests can
+return `{"ok":false,"code":"NOT_ATTACHED"}` until the surfaces are bound.
+Check the JSON reply before using `value`. For reattachment, unbind the old
+view first. Detachment preserves content, undo history and preview settings.
+`close()` is idempotent. A pending edit or data handoff may prevent close.
+Resolve it on the same session before retrying.
+
+Inputs are borrowed only for the synchronous call. The native host copies the
+bytes it needs. Callers own returned strings and JSON snapshots. Keep full IDs
+and generation strings intact. Invalid startup options and malformed or
+out-of-range preview patches throw. Wrong-thread and closed-session access
+throw `IllegalStateException`. SDK command rejections use the existing JSON
+error envelope. A successful preview configuration changes no document data.
+
+## Acceleration
+
+With no options the SDK tries canvas-local preview on a 64-bit arm64 S65 with
+the supported built-in driver (`AML311D2 1.0.0_1.0.2`). The app needs no
+vendor signing key or bundled driver. Ordinary devices and incompatible
+firmware continue through the regular EGL surfaces. Styluses and narrow S65
+pen contacts are eligible. Multi-touch remains available for navigation.
+
+`readInkPreview()` and `configureInkPreview(JSONObject)` return
+`{settings, status}`. A patch changes only supplied fields. `enabled` records
+intent. `ready` means the layer is initialized. Other states are `unsupported`,
+`unavailable`, `disabled`, `detached` and `starting`. To opt out at creation,
+pass `{"androidInkPreview":{"enabled":false}}`.
+
+| Field | Default | Calibration options |
+| --- | --- | --- |
+| enabled | true | true or false |
+| brushMode | round | round or allInk for persistent brushes |
+| color | brush | brush or #RRGGBB |
+| opacity | brush | brush or a number from 0 to 1 |
+| showDelayMs | 0 | integer from 0 to 250 |
+| hideAfter | presented | presented or lift |
+| hideDelayMs | 0 | integer from 0 to 250 |
+| refreshStrategy | surface | surface or experimental region |
+
+`round-regular` and `round-handdrawn` are the default eligible presets. The
+adapter samples brush color, effective alpha (color alpha × opacity) and
+base width at ink admission. Width follows zoom and display density. Speed,
+pressure and taper remain part of the Runtime stroke. The default handoff
+waits for the committed frame and two display opportunities. Disabling
+acceleration retires the preview. To clear a paint override, pass `"brush"`.
+
+Keep `surface` for normal use. `region` is an explicit display takeover for
+dedicated S65 experiments. It requests release at lift. Firmware failures
+in that mode can freeze the display.

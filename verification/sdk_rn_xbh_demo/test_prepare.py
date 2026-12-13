@@ -70,7 +70,16 @@ class DemoProfileTest(unittest.TestCase):
                         self.assertEqual(manifest.find("application").get(attr + "label"), "@string/app_name")
                     else:
                         self.assertEqual(manifest.find("application/meta-data").get(attr + "value"), "S65")
-                    sdk = pkg / "android/src/main"
+                    host = pkg / "android/host"
+                    sdk = host / "src/main"
+                    self.assertTrue((host / "build.gradle").is_file())
+                    self.assertTrue((host / "CMakeLists.txt").is_file())
+                    self.assertTrue((sdk / "cpp/axiom_jni.cpp").is_file())
+                    for path in sdk.rglob("*"):
+                        if path.suffix in (".kt", ".java", ".cpp"):
+                            self.assertNotIn("com.facebook.react", path.read_text(), str(path))
+                    self.assertTrue((sdk / "java/dev/mostorm/axiom/AxiomAndroidSession.kt").is_file())
+                    self.assertFalse((pkg / "android/src/main/java/dev/mostorm/axiom/xbh").exists())
                     library = ET.parse(sdk / "AndroidManifest.xml").find("application/uses-native-library")
                     self.assertEqual(library.get(attr + "name"), "libAccelerateDraw.so")
                     self.assertEqual(library.get(attr + "required"), "false")

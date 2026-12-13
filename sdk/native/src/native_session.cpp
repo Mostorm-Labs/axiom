@@ -1,4 +1,5 @@
 #include "native_session.hpp"
+#include "ink_preview_style.hpp"
 #if defined(_WIN32)
 #include "windows_ink_options.hpp"
 #endif
@@ -35,16 +36,16 @@ void observeInk(runtime::RuntimeComposition& owner, const input::PointerKey& key
  const auto targets = facade.mountedCanvasTargets();
  if (targets.size() != 1) return;
  const auto state = facade.readCanvasControlSnapshot(targets.front());
- if (state.tool != runtime::CanvasToolKind::kInk || state.creationMode || state.creationActive ||
-     state.preset.profileId == "laser-transient" ||
-     (state.brushConfig && state.brushConfig->family == foundation::InkFamily::kLaser) ||
+ if (!state.targetAvailable || !state.writable || state.tool != runtime::CanvasToolKind::kInk ||
+     state.creationMode || state.creationActive || !state.brushConfig ||
      facade.readImageCrop().active || facade.readTextEditor().phase != runtime::TextPhase::kClosed) return;
- const bool round = state.preset.profileId == "round-regular" ||
-                    state.preset.profileId == "round-handdrawn";
- feedback.kind = round ? 1U : 2U;
- feedback.width = state.size * state.cameraScale;
- feedback.color = foundation::boardColor<float>(runtime::RuntimePlatformAccess::readBoardColorMode(owner),
-     {state.color.r, state.color.g, state.color.b, state.color.a * state.opacity});
+ const auto kind = inkPreviewKind(state.preset.profileId, state.brushConfig->family);
+ if (kind == InkPreviewKind::excluded) return;
+ const auto paint = inkPreviewPaint(*state.brushConfig, state.cameraScale,
+                                    runtime::RuntimePlatformAccess::readBoardColorMode(owner));
+ feedback.kind = kind == InkPreviewKind::round ? 1U : 2U;
+ feedback.width = static_cast<float>(paint.width);
+ for (std::size_t i = 0; i < paint.color.size(); ++i) feedback.color[i] = static_cast<float>(paint.color[i]);
 }
 }
 class NativeSessions::Entry final {

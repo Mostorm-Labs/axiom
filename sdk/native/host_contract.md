@@ -43,6 +43,20 @@ in `readState().surface`.
 
 ## Android ink presentation feedback
 
+The [Android view and session](../android/README.md) implement the managed
+host for Kotlin, Java and React Native. This module owns the Android
+attachment, input and driver. The RN adapter maps controller tokens to
+sessions and supplies the same view. Use one host per canvas. A custom NDK
+host that only loads the C library still owns its window and presentation.
+
+Android and Windows use the same preset and paint rules. By default the
+host attempts acceleration only for `round-regular` and `round-handdrawn`,
+using the current base width, board-adjusted RGB and effective alpha.
+Opt out with `{"androidInkPreview":{"enabled":false}}` in the managed
+Android session or `{"windowsInkPreview":{"enabled":false}}` on Windows.
+These switches control transient presentation and preserve normal input,
+document operations and undo. Android strategy selection is local to Android.
+
 Android hosts that draw an independent temporary ink layer can use
 `axiom_native_android_ink_input` in place of `axiom_native_input` for the
 same batch. Pass the same owner-thread session and current attachment

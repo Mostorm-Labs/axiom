@@ -9,6 +9,11 @@ contact assertion. It checks the stroke commit and its presentation receipt,
 Undo/Redo, cancellation, and ID reuse. Resizing the attached canvas twice with
 the same Android windows must preserve the camera and document.
 
+On a compatible S65 add `-e requireSurfacePreview true` to the instrumentation
+command to check readiness after disabling and enabling the default surface
+preview. Use the [standalone consumer](../../sdk_android_ink/README.md) for
+separate overlay pixel checks without React.
+
 This is synthetic on-device regression evidence. It does not establish physical
 touch, visible preview/canonical pixels, latency, IME or platform qualification.
 Private reflection is confined to the test for reading the existing Session

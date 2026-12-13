@@ -14,6 +14,7 @@ import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.release.preview_package import require_font_free_payload
+from tools.release.android_host import stage_android_host
 from tools.release.version_identity import read_identity, manifest_identity, render_sdk_files, identity
 
 
@@ -110,6 +111,7 @@ def _stage_react_native(repo, installs, output, revision):
     # All admission checks precede output mutation.
     shutil.copytree(repo / 'sdk/react-native', output,
                     ignore=shutil.ignore_patterns('node_modules', 'build', '.gradle', '.cxx', '__tests__'))
+    stage_android_host(repo, output / 'android/host')
     shutil.copytree(repo / 'sdk/api', output / 'api')
     for path in (output / 'src').rglob('*.ts'):
         path.write_text(path.read_text().replace("'../../api/", "'../api/"))
@@ -302,6 +304,7 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
         shutil.copytree(validated['windows-x64'] / 'licenses', output / 'native/licenses')
     elif platform == 'android':
         _copy_tree(source_dir / 'android', output / 'android')
+        stage_android_host(repo, output / 'android/host')
         _copy_tree(source_dir / 'src/specs', output / 'src/specs')
         (output / 'react-native.config.cjs').write_text(_platform_config(platform))
         for target, root in validated.items():

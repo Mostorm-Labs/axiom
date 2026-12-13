@@ -21,8 +21,11 @@ Add the SDK's `include/` directory to Header Search Paths. For Swift, add
 The ZIP name identifies its Android ABI. Link `lib/<abi>/libaxiom.so` as a
 prebuilt shared library from your NDK target and use `include/` as a header
 search path. Package the library once per ABI in your app. The SDK targets
-Android API 26 or later. A Kotlin or Java app integrates the C ABI through
-its own JNI layer and passes the host's native windows when attaching a view.
+Android API 26 or later. Kotlin and Java consumers can instead include the
+[`android/` Gradle module](android/README.md) from this ZIP. It packages
+the matching runtime and supplies `AxiomAndroidSession` and `AxiomCanvasView`
+with automatic round-pen preview on compatible devices. This path manages
+initialization, JNI and the view attachment internally.
 
 ## Initialize
 

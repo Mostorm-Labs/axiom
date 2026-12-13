@@ -8,27 +8,12 @@ buildscript {
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'com.facebook.react'
-def nativeSdk = project.findProperty('axiomNativeSdkRoot') ?: file('../native/android').absolutePath
-def availableAbis = file("${nativeSdk}/lib").listFiles()?.findAll {
- it.isDirectory() && new File(it, 'libaxiom.so').isFile()
-}?.collect { it.name } ?: []
-def requestedAbis = project.findProperty('reactNativeArchitectures')?.split(',')?.toList() ?: availableAbis
-if (requestedAbis.isEmpty() || !availableAbis.containsAll(requestedAbis)) {
- throw new GradleException("Axiom native package ABIs ${availableAbis} do not cover requested ${requestedAbis}")
-}
-android {
- namespace 'dev.mostorm.axiom'
- compileSdk 36
- ndkVersion '27.2.12479018'
- defaultConfig {
-  minSdk 26
-  consumerProguardFiles 'consumer-rules.pro'
-  ndk { abiFilters.addAll(requestedAbis) }
-  externalNativeBuild { cmake { arguments "-DAXIOM_NATIVE_SDK_ROOT=${nativeSdk}"; cppFlags '-std=c++20' } }
- }
- externalNativeBuild { cmake { path 'CMakeLists.txt' } }
- sourceSets { main { jniLibs.srcDirs = ["${nativeSdk}/lib"] } }
-}
+// The RN autolinker reads this file without evaluating applied Gradle scripts.
+android { namespace 'dev.mostorm.axiom' }
+// The npm package carries the exact same Android host as the standalone SDK.
+ext.axiomHostDir = file('host/host.gradle').isFile() ? file('host') : file('../../android')
+ext.axiomRuntimeDir = file('../native/android')
+apply from: new File(axiomHostDir, 'host.gradle')
 react {
     jsRootDir = file('../src/specs')
     libraryName = 'AxiomNativeSpec'

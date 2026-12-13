@@ -4,7 +4,7 @@ Android 使用共享的 `@mostorm/axiom-react-native/demo` 入口。标准构建
 `App.tsx`、签名配置和应用 ID `com.axiomsdkconsumer`。朗国预览由
 Android SDK 适配器提供。S65 和普通 arm64 Android 设备可安装同一 APK。
 
-在 S65 打开「参数 → 笔迹加速 → 朗国笔迹加速」。开关默认关闭。选择「仅圆头笔」
+在 S65 打开「参数 → 笔迹加速 → 朗国笔迹加速」。默认自动尝试画板内刷新。选择「仅圆头笔」
 或「全部书写笔刷（实验）」，设置从下一笔生效。加速层默认跟随当前笔刷的颜色、
 有效不透明度和画面线宽。对照三层画面时，可把加速层设为 `#0866FF`、不透明度
 `0.48`，并调整落笔显示延时、抬笔后隐藏时机和隐藏前停留。
@@ -40,7 +40,7 @@ Skia 和 EGL 继续处理输入和绘制。
 ```bash
 mkdir -p out/s65/checks
 javac -d out/s65/checks \
-  sdk/react-native/android/src/main/java/dev/mostorm/axiom/xbh/InkRegionDriver.java \
+  sdk/android/src/main/java/dev/mostorm/axiom/xbh/InkRegionDriver.java \
   verification/sdk_rn_xbh_demo/InkRegionDriverTest.java
 java -cp out/s65/checks dev.mostorm.axiom.xbh.InkRegionDriverTest
 ```

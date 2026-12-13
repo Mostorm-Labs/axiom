@@ -8,7 +8,6 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
-import com.facebook.react.uimanager.ThemedReactContext
 import dev.mostorm.axiom.xbh.InkPreviewSession
 
 class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.FrameCallback {
@@ -17,6 +16,7 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
   private var canonicalSurface: Surface?=null
   private var previewSurface: Surface?=null
   private var generation=0L
+  private var session: AxiomAndroidSession? = null
   private var token=""
   private var running=false
   private var boundWidth=0
@@ -24,7 +24,7 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
   private var inkSession: InkPreviewSession? = null
   private val inkFeedback by lazy { LongArray(3) }
   private val inkStyle by lazy { FloatArray(5) }
-  companion object { init { System.loadLibrary("axiom_react_native_android") } }
+  companion object { init { System.loadLibrary("axiom_android_jni") } }
   private external fun attach(token: String, canonical: Surface, preview: Surface, width: Float, height: Float, dpr: Float): Long
   private external fun detach(token: String, generation: Long): Boolean
   private external fun resize(token: String, generation: Long, width: Float, height: Float, dpr: Float): Boolean
@@ -48,17 +48,31 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
     }
     listen(canonical,false);listen(preview,true)
   }
-  fun setSessionToken(value: String) { if(token!=value){releaseSurface();token=value;bind()} }
+  /** Bind the session on the Android main thread. Passing null releases only the attachment. */
+  fun setSession(value: AxiomAndroidSession?) {
+    check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) { "WRONG_THREAD" }
+    value?.ensureOpen()
+    if (value === session) return
+    releaseSurface()
+    session = value
+    token = value?.token ?: ""
+    bind()
+  }
+
+  @JvmSynthetic internal fun onSessionClosed(owner: AxiomAndroidSession) {
+    if (session !== owner) return
+    generation = 0L // Native close already released this attachment.
+    setSession(null)
+  }
   private fun bind() {
+    val owner=session?:return
     val a=canonicalSurface?:return;val b=previewSurface?:return
     if(token.isEmpty()||width<=0||height<=0||!a.isValid||!b.isValid)return
     val d=resources.displayMetrics.density
     if(generation==0L) {
       generation=attach(token,a,b,width/d,height/d,d)
       if (generation != 0L) {
-        inkSession = (context as? ThemedReactContext)?.reactApplicationContext
-          ?.getNativeModule(AxiomNativeModule::class.java)?.inkPreviewSession(token)
-        inkSession?.attach(this)
+        inkSession = owner.bind(this)
       }
     } else if(width!=boundWidth||height!=boundHeight) {
       inkSession?.resize()
@@ -67,8 +81,8 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
     boundWidth=width;boundHeight=height
     if(generation!=0L&&!running){running=true;Choreographer.getInstance().postFrameCallback(this)}
   }
-  fun releaseSurface() {
-    inkSession?.detach()
+  private fun releaseSurface() {
+    session?.unbind(this)
     inkSession = null
     if(generation!=0L)detach(token,generation)
     generation=0;boundWidth=0;boundHeight=0;running=false

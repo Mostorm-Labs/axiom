@@ -50,10 +50,12 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, con
     if (!options.allows(controls.preset.profileId, brush.family) ||
         owner.controlFacade().readImageCrop().active ||
         owner.controlFacade().readTextEditor().phase != runtime::TextPhase::kClosed) return settings;
+    const auto paint = inkPreviewPaint(brush, controls.cameraScale,
+                                       runtime::RuntimePlatformAccess::readBoardColorMode(owner));
     settings.rectangularTip = marker;
-    settings.opacity = static_cast<float>(options.opacity.value_or(brush.color[3] * brush.opacity));
+    settings.opacity = static_cast<float>(options.opacity.value_or(paint.color[3]));
     settings.enabled = settings.opacity > 0;
-    const auto width = brush.size * controls.cameraScale * surface->devicePixelRatio;
+    const auto width = paint.width * surface->devicePixelRatio;
     settings.tipWidth = static_cast<float>(std::clamp(width, 0.5, 1024.0));
     settings.tipHeight = marker ? (std::max)(0.5F, settings.tipWidth * static_cast<float>(brush.markerFlatness))
                                 : settings.tipWidth;
@@ -62,7 +64,7 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, con
     settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
     const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
     // A host override is a display color. Only brush paint follows the board mode.
-    const auto color = foundation::boardColor(runtime::RuntimePlatformAccess::readBoardColorMode(owner), brush.color);
+    const auto& color = paint.color;
     settings.r = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 16) : channel(color[0]);
     settings.g = options.rgb ? static_cast<std::uint8_t>(*options.rgb >> 8) : channel(color[1]);
     settings.b = options.rgb ? static_cast<std::uint8_t>(*options.rgb) : channel(color[2]);

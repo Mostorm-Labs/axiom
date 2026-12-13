@@ -7,18 +7,23 @@ runtime libraries are stripped of debug/unneeded ELF sections.
 
 ## Optional S65 ink preview
 
-The product path opts in on compatible devices. Keep the default round pen
-filter (`round-regular` and `round-handdrawn`) and follow the current brush
-color, effective opacity and width. Bind the controller to an `AxiomCanvasView`
-before reading the active preview status.
+The same Android view and session ship in the standalone Android SDK.
+The host tries acceleration automatically on compatible devices. Only
+`round-regular` and `round-handdrawn` qualify by default. Their base width,
+color and effective opacity follow the current brush. Bind the controller to
+an `AxiomCanvasView` before checking availability. The requested setting and
+the actual device status are independent.
 
 ```ts
 const controller = await createNativeController({
   permission: 'localSingleUser',
-  androidInkPreview: {enabled: true},
 });
 const state = await controller.androidInkPreview?.read();
 ```
+
+To opt out at startup, pass `androidInkPreview: {enabled: false}`.
+To stop acceleration later, call `controller.androidInkPreview?.configure({enabled: false})`.
+The standard EGL preview and committed strokes continue in both cases.
 
 ### Demo calibration
 
@@ -40,7 +45,7 @@ await controller.androidInkPreview?.configure({
 
 | Setting | Values and default |
 | --- | --- |
-| `enabled` | Boolean, initially `false`. |
+| `enabled` | Boolean, initially `true`. |
 | `refreshStrategy` | Android only. `surface` (default) draws into the canvas texture. `region` is an experimental S65 display takeover for latency tests. |
 | `brushMode` | `round` for the round presets, or `allInk` to approximate any persistent writing brush. Defaults to `round`. |
 | `color` | `brush` or `#RRGGBB`, defaults to `brush`. |
