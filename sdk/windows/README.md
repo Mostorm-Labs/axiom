@@ -67,7 +67,7 @@ editing. A BUSY result means pump real messages/frames and retry, not success.
 
 ### Windows Ink on a child canvas
 
-Set the optional Boolean `windowsBoardInkPreview` to `true` in
+The ordinary child canvas starts with acceleration off. Set `windowsBoardInkPreview` to `true` in
 `axiom_options.open_json` for the ordinary embedded HWND. For an opted-in
 session, `version.features.windowsBoardInkPreview` is `1` when Windows Ink
 initializes or `0` when the regular Windows input and Axiom preview supply
@@ -76,7 +76,11 @@ the fallback.
 While a round-tip pen preset is active, InkDesktopHost collects pen, mouse,
 and touch samples. It draws a preview on its own thread and posts the same
 samples to the native owner for live rendering with the selected Axiom brush.
-Axiom arbitrates touch drawing and pinch gestures.
+Axiom arbitrates touch drawing and pinch gestures. Child canvases hosted by
+WPF, Win32 and RNW share a Direct2D round-tip preview on the Ink thread.
+Only its moving tip can briefly extend beyond the latest measured point.
+It retracts on a sharp turn, pause, release or cancellation. Axiom receives
+only measured samples, including while the host thread is busy.
 
 For compatibility, setting only `windowsBoardInkPreview: true` on this DLL
 entry point selects blue (`#006eff`) at 50% opacity. For product drawing,
@@ -164,8 +168,9 @@ initializes and `0` when the session uses the Axiom fallback. Marker, laser,
 eraser and other tools use Axiom input. InkPresenter reserves touch for drawing while it
 owns the brush preview.
 
-The native host draws with the selected brush color and opacity and copies a
-completed stroke to the SDK owner thread on release. The Runtime applies it
+The native host uses the same round-tip preview as the child canvas, with
+the selected brush color and opacity. On release it copies the completed
+stroke's measured points to the SDK owner thread. The Runtime applies it
 through the ordinary brush and History path. The native stroke stays visible
 until Windows composes the committed frame and the optional `windowsInkReleaseHoldMs`
 has elapsed. This uses the same handoff as the child canvas. While an InkPresenter stroke is

@@ -207,13 +207,18 @@ void checkFingerInk(const Fixture& host, int x, int y) {
         host.pump();
     };
     finger(0, contact | POINTER_FLAG_DOWN);
-    for (int dx = 8; dx <= 192; dx += 8) finger(dx, contact | POINTER_FLAG_UPDATE);
+    // Cross a chunk boundary, then stop with the contact still down.
+    for (int dx = 2; dx <= 192; dx += 2) finger(dx, contact | POINTER_FLAG_UPDATE);
+    Sleep(60);
+    host.pump();
     const auto live = host.state();
-    const bool blue = hasBluePreview(x + 112, y);
+    const bool blue = hasBluePreview(x + 112, y) && hasBluePreview(x + 180, y);
+    const bool stopped = !hasBluePreview(x + 204, y);
     finger(192, POINTER_FLAG_UP);
     require(live.at("activeContacts") == 1 && live.at("objects") == 0,
             "one uncommitted finger contact reaches the board");
     require(blue, "the configured blue Ink preview is visible during a finger stroke");
+    require(stopped, "a stationary finger has no lingering predicted extension");
     host.waitFor([&] {
         return host.state().at("objects") == 1 && host.state().at("activeContacts") == 0 &&
                hasRedInk(x + 112, y) && !hasBluePreview(x + 112, y);
@@ -221,6 +226,19 @@ void checkFingerInk(const Fixture& host, int x, int y) {
     host.request({{"command", "control"}, {"kind", "undo"}});
     host.waitFor([&] { return host.state().at("objects") == 0 && !hasRedInk(x + 112, y); },
                  "one undo removes the entire finger stroke");
+
+    finger(0, contact | POINTER_FLAG_DOWN);
+    for (int dx = 8; dx <= 192; dx += 8) finger(dx, contact | POINTER_FLAG_UPDATE);
+    host.waitFor([&] { return hasBluePreview(x + 112, y); }, "the stroke is visible before cancellation");
+    // Interrupt the stroke with a host surface change. The stale Up from
+    // the original contact must not commit on the replacement surface.
+    require(axiom_native_resize(host.token, host.generation, 400, 260, 1) == AXIOM_NATIVE_OK,
+            "resize cancels the active native stroke");
+    finger(192, POINTER_FLAG_UP);
+    host.waitFor([&] {
+        return host.state().at("activeContacts") == 0 && host.state().at("objects") == 0 &&
+               !hasBluePreview(x + 112, y) && !hasRedInk(x + 112, y);
+    }, "cancel removes the overlay and Skia preview without a commit");
 }
 
 void checkTouchNavigation(const Fixture& host, int x, int y) {

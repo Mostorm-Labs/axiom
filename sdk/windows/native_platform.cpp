@@ -126,7 +126,7 @@ void service(State& s) {
     collectWindowsInk(s);
     pumpWindowsText(s);
     refreshBoardInk(s);
-    if (s.platformAdapter && s.platformAdapter->prepareFrame(false))
+    if (s.platformAdapter && s.platformAdapter->prepareFrame(s.inkHandoff.needsHandoffFrame()))
         (void)s.platformAdapter->present();
     retirePresentedInk(s);
 }
@@ -485,7 +485,7 @@ class Platform final : public NativePlatform {
         collectWindowsInk(state_);
         pumpWindowsText(state_);
         refreshBoardInk(state_);
-        bool ok = state_.platformAdapter->prepareFrame(force);
+        bool ok = state_.platformAdapter->prepareFrame(force || state_.inkHandoff.needsHandoffFrame());
         const auto status = state_.platformAdapter->frameStatus();
         if (ok)
             ok = state_.platformAdapter->present();

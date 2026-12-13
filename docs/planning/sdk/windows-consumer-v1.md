@@ -70,15 +70,24 @@ consumer config and an actual out-of-tree application. Component archives and
 full dependency SDKs are not consumer payload.
 
 The ordinary child HWND supports the optional `windowsBoardInkPreview`
-startup Boolean. When requested, `version.features.windowsBoardInkPreview`
+startup Boolean (default `false`). When requested, `version.features.windowsBoardInkPreview`
 is `1` if InkDesktopHost initialized and `0` for ordinary Windows input and
 Axiom preview fallback. A true value requires the ordinary child window.
 
-By default the Windows Ink thread accepts pen, mouse, and touch contacts for the round-tip
+Once enabled, the Windows Ink thread accepts pen, mouse, and touch contacts for the round-tip
 presets and renders a blue DirectComposition layer at opacity
 0.50, and sends value samples to the HWND owner. Axiom draws its selected
 brush preview from the same samples. Axiom's touch arbitration admits finger
 strokes to the blue layer and retains its viewport gestures.
+
+Ordinary child canvases (including WPF), RNW and InkPresenter annotations share the same round-tip
+Direct2D overlay on the Ink input thread. Each update reconstructs the dirty
+region from measured samples and a temporary tip. The current implementation
+limits the visual lead to 16 ms of motion, four sample spacings and 48 physical
+pixels. A sharp turn, lift or cancellation removes the lead. A 32 ms inactivity
+timer retracts it on a pause. These tuning values are private to presentation.
+Only measured points enter Axiom input, History, snapshots and Operations.
+Rotated marker tips retain system drawing. The separate delegated trail is unchanged.
 
 Concurrent contacts each have their own preview lifetime. Axiom commits each
 completed stroke once through History and OperationEngine. Windows Ink keeps
@@ -161,9 +170,9 @@ annotation overlay and is exclusive with `windowsAnnotationNativeInk`. A
 requested session reports `features.windowsAnnotationInkPresenter` as `1` when
 the Windows Ink host initializes or `0` when Axiom supplies the fallback. For
 round-tip pen presets, Windows Ink owns touch, pen and mouse
-collection and draws with the selected brush color and opacity. Touch in this
-route belongs to inking. The InkDesktopHost sends owned copies of completed
-points to the SDK owner thread.
+collection. The shared overlay draws with the selected brush color and opacity.
+Touch in this route belongs to inking. The InkDesktopHost sends an owned copy
+of the measured points to the SDK owner thread only on release.
 The existing Runtime input owner commits the whole stroke through BrushSession
 and OperationEngine. The native visual retires after Windows composes the
 canonical frame for that stroke, through the same handoff as the child canvas.

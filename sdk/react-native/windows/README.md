@@ -58,9 +58,12 @@ annotation executable uses the Windows .NET Framework 4.8.1 runtime.
 
 The Windows Demo uses Windows Ink for live round-pen strokes from a finger,
 digitizer pen or mouse. InkPresenter collects samples on its own thread. The
-Runtime decides which touch contacts are writing before InkPresenter shows
+Runtime decides which touch contacts are writing before the overlay shows
 their strokes. A two-finger pan or pinch leaves no ink. The Axiom brush preview
-and the Windows Ink overlay use the same samples. Release commits one stroke
+and the Windows Ink overlay use the same measured samples. A shared Direct2D
+layer draws round tips on the Ink thread. It briefly anticipates the moving
+tip and retracts that extension on a pause, sharp turn, lift or cancellation.
+Release commits one stroke
 through the regular History path. By default, the overlay retires after the
 matching canonical frame is presented.
 Other tools and sessions where InkPresenter cannot initialize use the Skia

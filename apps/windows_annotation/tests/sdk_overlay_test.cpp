@@ -254,11 +254,19 @@ void verifyInkPresenter(HWND backdrop, int x, int y, bool bluePreview, bool brus
     axiom::Runtime runtime({backdrop, {}, options});
     require(checked(runtime, {{"command", "version"}}).at("features").value("windowsAnnotationInkPresenter", 0) == 1,
             "annotation session initializes Windows InkPresenter");
+    const auto preview = runtime.readWindowsInkPreview();
+    const auto& settings = preview.at("settings");
+    require(preview.at("status") == "ready" && settings.at("enabled") &&
+            settings.at("hideAfter") == (clearsOnRelease ? "lift" : "presented") &&
+            settings.at("color") == (bluePreview ? "#006eff" : "brush") &&
+            settings.at("brushMode") == (clearsOnRelease ? "roundAndMarker" : "round"),
+            "preserve annotation preview policy across the three host modes");
     const auto canvas = static_cast<HWND>(runtime.window());
     ShowWindow(backdrop, SW_SHOW);
     SetWindowPos(canvas, HWND_TOPMOST, x, y, 260, 220, SWP_SHOWWINDOW);
     SetForegroundWindow(canvas);
-    control(runtime, {{"kind", "preset"}, {"profileId", "fountain-pen-v1"}, {"revision", 8}});
+    // Match the round pen selected by the WPF annotation toolbar at startup.
+    control(runtime, {{"kind", "preset"}, {"profileId", "round-regular"}, {"revision", 2}});
     const Json inkColor = bluePreview ? Json::array({0.86, 0.12, 0.09, 1.0})
                                       : Json::array({0.02, 0.46, 1.0, 1.0});
     control(runtime, {{"kind", "ink"}, {"color", inkColor}, {"size", 12}});
@@ -497,9 +505,10 @@ int main(int argc, char** argv) {
         expectPixel(runtime, x + 76, y + 175, true);
         expectPixel(runtime, x + 76, y + 175, false, 2200);
 
-        control(runtime, {{"kind", "eraser"}, {"mode", 1}});
+        // Keep the eraser inside one fixture lane even on a high-DPI display.
+        control(runtime, {{"kind", "eraser"}, {"mode", 1}, {"diameter", 12.0F / scale}});
         draw(runtime, 5, 40, scale);
-        require(objects(runtime) == 2, "object eraser removes a whole stroke");
+        expectAfterMessages([&] { return objects(runtime) == 2; }, "object eraser removes a whole stroke");
         control(runtime, {{"kind", "undo"}});
         require(objects(runtime) == 3, "undo restores the erased stroke");
         control(runtime, {{"kind", "clearCanvas"}});

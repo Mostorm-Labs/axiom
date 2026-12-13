@@ -25,9 +25,10 @@ public:
     bool collectLive(runtime::RuntimeComposition&, AnnotationInkPresenter&);
     void cancelLive(runtime::RuntimeComposition&) noexcept;
     [[nodiscard]] std::size_t liveContacts() const noexcept { return live_.size(); }
+    [[nodiscard]] bool needsHandoffFrame() const noexcept { return needsHandoffFrame_ && !live_.empty(); }
     bool retirePresented(runtime::RuntimeComposition&, AnnotationInkPresenter&);
     void skipReleaseHold() noexcept;
-    void clear() noexcept { pending_.clear(); boardDrying_ = {}; }
+    void clear() noexcept { pending_.clear(); boardDrying_ = {}; needsHandoffFrame_ = false; }
 
 private:
     struct Stroke {
@@ -48,6 +49,7 @@ private:
     WindowsInkOptions options_;
     std::vector<Stroke> pending_;
     WindowsInkDryBatch boardDrying_;
+    bool needsHandoffFrame_ = false;
     std::map<std::uint32_t, Contact> live_;
 };
 

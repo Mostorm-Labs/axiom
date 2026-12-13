@@ -1,5 +1,6 @@
 #include "windows_ink_options.hpp"
 #include "windows_ink_clock.hpp"
+#include "windows_ink_prediction.hpp"
 #include "windows_ink_probe/controls.hpp"
 
 #include <iostream>
@@ -68,8 +69,37 @@ void probeSettings() {
     check(readback.json() == custom.json(), "probe controls round-trip through SDK settings");
 }
 
+void tipPrediction() {
+    WindowsInkPrediction tip;
+    tip.sample(0, 0, 1000);
+    check(!tip.offset(), "a tap must not predict");
+    tip.sample(8, 0, 6000);
+    tip.sample(16, 0, 11000);
+    const auto forward = tip.offset();
+    check(forward && forward->x > 16 && forward->x <= 27 && forward->y == 0,
+          "advance a steady 1600 px/s stroke by at most one 60Hz frame");
+    tip.sample(16, 8, 16000);
+    check(!tip.offset(), "stop predicting at a sharp corner");
+    tip.sample(16, -2, 21000);
+    check(!tip.offset(), "reverse direction without leaving a predicted tail");
+    tip.sample(16, -2, 29000);
+    check(!tip.offset(), "a stationary contact must not drift");
+    tip.sample(1000, 20, 90000);
+    check(!tip.offset(), "a long event gap resets prediction");
+    tip.sample(1100, 20, 98000);
+    tip.sample(1200, 20, 106000);
+    check(tip.offset() && tip.offset()->x <= 48, "fast strokes have a bounded lead");
+    tip.sample(1201, 20, 106000);
+    check(!tip.offset(), "duplicate timestamps never cause a speed spike");
+}
+
 void visibility() {
     WindowsInkClock timer;
+    check(timer.relativeDueTime100ns(100, 132) == -320000,
+          "a stationary predicted tip expires without another input event");
+    timer.begin(100, 12);
+    check(timer.relativeDueTime100ns(100, 132) == -120000, "a tip expiry never postpones a pending reveal");
+    timer.cancelReveal();
     check(!timer.relativeDueTime100ns(100), "no deadline disarms the thread pool timer");
     timer.begin(100, 50);
     check(timer.relativeDueTime100ns(110) == -400000, "Windows relative due time uses negative 100 ns units");
@@ -101,5 +131,6 @@ int main() {
     optionsAndBrushes();
     probeSettings();
     visibility();
+    tipPrediction();
     std::cout << "Windows ink options, brush gating and preview timing passed.\n";
 }

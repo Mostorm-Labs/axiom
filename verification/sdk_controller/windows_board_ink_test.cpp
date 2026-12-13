@@ -143,8 +143,11 @@ void verifyPens(const wchar_t* assets) {
     const auto features = board.call({{"command", "version"}}).at("features");
     require(features.value("windowsBoardInkPreview", 0) == 1, "ordinary HWND initializes Windows Ink preview");
     const auto initial = board.call({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
-    require(initial.at("settings").at("color") == "#006eff" && initial.at("settings").at("opacity") == .5,
-            "preserve the blue preview of existing board hosts");
+    const auto& settings = initial.at("settings");
+    require(initial.at("status") == "ready" && settings.at("enabled") && settings.at("brushMode") == "round" &&
+            settings.at("color") == "#006eff" && settings.at("opacity") == .5 &&
+            settings.at("showDelayMs") == 0 && settings.at("hideAfter") == "presented" && settings.at("hideDelayMs") == 0,
+            "preserve the preview settings of existing opt-in board hosts");
     void* child{};
     require(axiom_window(board.handle, &child) == AXIOM_OK, "get the SDK-owned child HWND");
     const auto hwnd = static_cast<HWND>(child);

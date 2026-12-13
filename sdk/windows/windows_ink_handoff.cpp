@@ -257,6 +257,7 @@ void WindowsInkHandoff::skipReleaseHold() noexcept {
 
 bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, AnnotationInkPresenter& presenter) {
     bool ok = true;
+    needsHandoffFrame_ = false;
     if (!pending_.empty()) {
         const auto submittedGeneration = canvasControls(owner).presentedSemanticGeneration;
         const bool waitForDisplay = !options_.hideOnLift;
@@ -272,6 +273,11 @@ bool WindowsInkHandoff::retirePresented(runtime::RuntimeComposition& owner, Anno
                     stroke.generation = 0;
                 }
             }
+            // Navigation feedback after a pinch can defer canonical work as
+            // long as another finger is writing. Ask for an exact frame only
+            // if normal service missed a committed, still-covered release.
+            if (waitForDisplay && stroke.release && stroke.generation > submittedGeneration && !live_.empty())
+                needsHandoffFrame_ = true;
             if (waitForDisplay && stroke.generation <= submittedGeneration)
                 waitingGeneration = (std::max)(waitingGeneration, stroke.generation);
         }

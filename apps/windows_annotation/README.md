@@ -11,8 +11,10 @@ The annotation view stays fixed to the screen. Touch contacts use the active ann
 ## Windows Ink preview
 
 The desktop app enables `windowsAnnotationInkPresenter` for the round pen.
-Windows Ink collects and draws it on its own thread using the Axiom brush color
-and opacity. On release, Windows Ink queues the collected points for Axiom,
+Windows Ink collects input on its own thread. The same Direct2D overlay used
+by child canvases draws the round pen with the Axiom brush color and opacity.
+The temporary tip retracts on a pause, sharp turn or lift. On release the host
+queues only the measured points for Axiom,
 which records the stroke in History. The preview stays visible through composition
 and the release hold that follows. The next stroke can begin during that handoff.
 The app defaults to an 80 ms hold. Set the

@@ -160,7 +160,7 @@ public:
         // A completed pinch may have changed the brush's physical width.
         if (hadContacts && !handoff_.liveContacts() && !paused_ && presenter_ &&
             !presenter_->outstanding() && !presenter_->configure(settings())) stopInk();
-        auto result = renderer_->frame(force);
+        auto result = renderer_->frame(force || handoff_.needsHandoffFrame());
         if (presenter_ && !handoff_.retirePresented(*owner_, *presenter_)) inkFault_ = true;
         if (std::exchange(inkFault_, false) && result.value("ok", false))
             return {{"ok", false}, {"code", "NATIVE_INPUT_FAILED"}};
