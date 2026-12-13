@@ -101,7 +101,8 @@ int main() {
   assert(facadeHost.composition().semanticObjectCount() == 1U);
   canvas::runtime::ConnectorCreateRequest connectorRequest{};
   connectorRequest.objectId = canvas::foundation::ObjectId::fromUint64(701U);
-  connectorRequest.content.start.value = canvas::semantic::FreePointEndpoint{{0.0, 0.0}};
+  // Start outside the default 200 x 200 sticky so the automatic edge endpoint is distinct.
+  connectorRequest.content.start.value = canvas::semantic::FreePointEndpoint{{240.0, 100.0}};
   connectorRequest.content.end.value = canvas::semantic::AttachedEndpoint{
       stickyRequest.objectId, canvas::semantic::AutoPerimeterAnchor{}};
   const auto connectorReceipt = facade.createConnector(connectorRequest);
