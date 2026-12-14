@@ -385,7 +385,7 @@ struct SkiaRenderer::NavigationCache final {
                                        float((area->right*transform.a+transform.tx)*sx),
                                        float((area->bottom*transform.a+transform.ty)*sy));
         if (!device.isFinite()) return false;
-        if (!device.intersect(SkRect::MakeWH(image->width(),image->height()))) {
+        if (!device.intersect(SkRect::MakeIWH(image->width(), image->height()))) {
             drawScenePixels(canvas);
             return true;
         }
