@@ -169,6 +169,8 @@ class RuntimeScene final {
         bool flatIndependent = true;
         bool localized = false;
         bool maskOnlyVerified = false;
+        // Unchanged root strokes whose traversal ordinals move as one block.
+        std::size_t shiftedInkCount = 0;
         std::optional<foundation::WorldRect> independentInkInsert = std::nullopt;
         bool fullProjectionAuthority = false;
         scene::SharedVector<RuntimeSceneRecord> changedRecords;

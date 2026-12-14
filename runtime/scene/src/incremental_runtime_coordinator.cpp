@@ -19,9 +19,11 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
   public:
     TextBoundsCompiler(const ISemanticSceneCompiler& delegate,const RuntimeSceneProjection& projection,
                        const Scene& scene, bool localized = false,
-                       std::span<const RuntimeSceneRecord> affected = {}, bool maskOnlyVerified = false)
+                       std::span<const RuntimeSceneRecord> affected = {}, bool maskOnlyVerified = false,
+                       std::size_t shiftedInkCount = 0)
         : delegate_(delegate), projection_(projection), scene_(scene), before_(scene.revision()),
-          localized_(localized), affected_(affected), maskOnlyVerified_(maskOnlyVerified) {}
+          localized_(localized), affected_(affected), maskOnlyVerified_(maskOnlyVerified),
+          shiftedInkCount_(shiftedInkCount) {}
     foundation::Result<CompiledSceneSnapshot> compileFull(const semantic::SemanticReadView& view) const override {
         auto result=delegate_.compileFull(view);
         if(result) {
@@ -52,8 +54,8 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
                         mutation.after->orderKey = mutation.before->orderKey;
                         mutation.after->hierarchyOrder = mutation.before->hierarchyOrder;
                     }
-                    // A one-record compiler input cannot infer its ordinal in
-                    // the full forest. RuntimeScene already verified the append.
+                    // An isolated patch cannot infer its ordinals in the full
+                    // forest. RuntimeScene already verified the insertion.
                     if (localized_ && mutation.kind == SceneMutationKind::kInsert) {
                         if (const auto* source = projection_.find(mutation.objectId);
                             source && source->hierarchyOrder) {
@@ -63,6 +65,31 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
                     }
                     contribute(*mutation.after);
                 }
+            }
+            if (shiftedInkCount_) {
+                // Match by the previous ordinal and verify the full ID. Use the
+                // published before image so content generations, geometry and
+                // payload handles stay untouched in this same transaction.
+                const auto first = projection_.records.size() - shiftedInkCount_;
+                const auto oldFirst = affected_.empty() ? first + changes.objects().size()
+                                                        : first - affected_.size();
+                std::size_t matched = 0;
+                auto& mutations = result.value().mutations;
+                mutations.reserve(mutations.size() + shiftedInkCount_);
+                for (const auto& old : published.records()) {
+                    if (old.hierarchyOrder <= oldFirst) continue;
+                    const auto index = first + (old.hierarchyOrder - oldFirst - 1);
+                    if (index >= projection_.records.size() ||
+                        projection_.records[index].objectId != old.objectId) break;
+                    auto updated = old;
+                    updated.hierarchyOrder = projection_.records[index].hierarchyOrder;
+                    updated.orderKey = SceneOrderKey(updated.hierarchyOrder);
+                    mutations.push_back({SceneMutationKind::kUpdate, old.objectId, old, std::move(updated)});
+                    ++matched;
+                }
+                if (matched != shiftedInkCount_)
+                    return foundation::Result<CompiledSceneDelta>::failure(
+                        {foundation::ErrorCode::kRequiresFullRebuild, "Ink order no longer matches the published scene"});
             }
             if(result.value().hints) {
                 result.value().hints->beforeRevision=before_;
@@ -81,6 +108,7 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
     bool localized_;
     std::span<const RuntimeSceneRecord> affected_;
     bool maskOnlyVerified_;
+    std::size_t shiftedInkCount_;
 };
 RuntimeSceneProjection projectionFromMaterialized(internal::FullMaterializedScene materialized) {
     RuntimeSceneProjection projection;
@@ -367,7 +395,8 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
     pendingGeneration_ = input.after_generation;
     pendingRevision_ = SceneRevision(input.after_generation.value());
     const TextBoundsCompiler textCompiler(compiler,pendingPublication_->projection,binding_._scene,
-        pendingPublication_->localized, pendingPublication_->changedRecords, maskOnlyVerified);
+        pendingPublication_->localized, pendingPublication_->changedRecords, maskOnlyVerified,
+        pendingPublication_->shiftedInkCount);
     auto incremental = binding_.synchronize(
         textCompiler, input, &IncrementalRuntimeCoordinator::transactionCheckpoint, this,
         &IncrementalRuntimeCoordinator::publishPending, this);

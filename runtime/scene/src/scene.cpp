@@ -231,6 +231,108 @@ bool requiresFullProjectionForLocalUpdate(const semantic::ObjectRecord& object) 
     }, object.content);
 }
 
+bool routeDependsOnOtherObjects(const RuntimeSceneRecord& record) {
+    if (record.kind != semantic::ObjectKind::kConnector) return false;
+    const auto* link = std::get_if<semantic::ConnectorContent>(&record.content.get());
+    return !link || link->routing == semantic::ConnectorRouting::kOrthogonal ||
+           !std::holds_alternative<semantic::FreePointEndpoint>(link->start.value) ||
+           !std::holds_alternative<semantic::FreePointEndpoint>(link->end.value);
+}
+
+// A complete forest of shapes can be compiled in isolation. An unchanged
+// suffix of independent root strokes may follow it: the brush and creation
+// tools use distinct ordering lanes. Only those strokes need new ordinals.
+std::optional<std::size_t> shapeEditPosition(
+    const RuntimeScene& previous, const semantic::SemanticReadView& post,
+    std::span<const semantic::ObjectSemanticChange> changes) {
+    using Flags = semantic::SemanticChangeFlags;
+    using Kind = semantic::ObjectKind;
+    const auto records = previous.records();
+    if (changes.empty() || records.empty()) return std::nullopt;
+    const bool insert = changes.front().flags == Flags::kCreated;
+    if (!insert && changes.front().flags != Flags::kDeleted) return std::nullopt;
+    if (insert ? post.size() != records.size() + changes.size()
+               : records.size() != post.size() + changes.size()) return std::nullopt;
+
+    std::unordered_set<semantic::ObjectId, foundation::ObjectIdHash> ids;
+    ids.reserve(changes.size());
+    for (const auto& change : changes) {
+        if (change.flags != changes.front().flags || !change.changed_fields.empty() ||
+            !ids.insert(change.object_id).second) return std::nullopt;
+    }
+
+    const bool hierarchical = records.front().hierarchyOrder != 0;
+    const semantic::ObjectRecord* firstRoot = nullptr;
+    const semantic::ObjectRecord* lastRoot = nullptr;
+    for (const auto& change : changes) {
+        const auto* before = previous.find(change.object_id);
+        const auto* after = post.find(change.object_id);
+        if (insert ? (before || !after || !after->erase_masks.empty())
+                   : (!before || after || !before->eraseMasks.empty())) return std::nullopt;
+        const auto kind = insert ? after->kind : before->kind;
+        const auto& content = insert ? after->content : before->content.get();
+        if (kind == Kind::kShape) {
+            const auto* shape = std::get_if<semantic::ShapeContent>(&content);
+            if (!shape || shape->label) return std::nullopt;
+        } else if (kind != Kind::kGroup || !hierarchical ||
+                   !std::holds_alternative<semantic::GroupContent>(content)) {
+            return std::nullopt;
+        }
+        const auto& parent = (insert ? after->placement : before->placement).parent_id;
+        if (parent) {
+            if (!ids.contains(*parent) || *parent == change.object_id) return std::nullopt;
+            if (insert) {
+                const auto* group = post.find(*parent);
+                if (!group || group->kind != Kind::kGroup) return std::nullopt;
+            } else {
+                const auto* group = previous.find(*parent);
+                if (!group || group->kind != Kind::kGroup) return std::nullopt;
+            }
+        } else if (insert) {
+            const auto order = std::tie(after->placement.order_key, after->id);
+            if (!firstRoot || order < std::tie(firstRoot->placement.order_key, firstRoot->id)) firstRoot = after;
+            if (!lastRoot || order > std::tie(lastRoot->placement.order_key, lastRoot->id)) lastRoot = after;
+        }
+    }
+    if (insert && !firstRoot) return std::nullopt;
+    auto end = records.size();
+    while (hierarchical && end != 0) {
+        const auto& stroke = records[end - 1];
+        if (stroke.placement.parent_id ||
+            (stroke.kind != Kind::kVectorStroke && stroke.kind != Kind::kDabStroke)) break;
+        if (lastRoot && std::tie(stroke.placement.order_key, stroke.objectId) <=
+                        std::tie(lastRoot->placement.order_key, lastRoot->id)) break;
+        --end;
+    }
+    if (!insert && end < changes.size()) return std::nullopt;
+    const auto position = insert ? end : end - changes.size();
+    // A removal must cover complete subtrees in one contiguous interval.
+    for (auto i = position; i < end; ++i) {
+        if (!ids.contains(records[i].objectId)) return std::nullopt;
+    }
+    bool hasContainer = false, hasSticky = false, hasRichText = false;
+    for (std::size_t i = 0; i < position; ++i) {
+        const auto& record = records[i];
+        if (record.placement.parent_id) {
+            if (!hierarchical || ids.contains(*record.placement.parent_id)) return std::nullopt;
+        } else if (firstRoot && std::tie(record.placement.order_key, record.objectId) >=
+                                std::tie(firstRoot->placement.order_key, firstRoot->id)) {
+            return std::nullopt;
+        }
+        if (routeDependsOnOtherObjects(record)) return std::nullopt;
+        hasContainer |= record.kind == Kind::kGroup || record.kind == Kind::kSection;
+        if (!hierarchical) {
+            hasSticky |= record.kind == Kind::kSticky;
+            hasRichText |= record.kind == Kind::kRichText;
+            if (hasSticky && hasRichText) return std::nullopt;
+        }
+    }
+    // Introducing the first or removing the last container changes the
+    // ordering mode of the entire scene.
+    if (hasContainer != hierarchical) return std::nullopt;
+    return position;
+}
+
 std::vector<SpatialRecord> makeSpatialRecords(std::span<const SceneRecord> records) {
     std::vector<SpatialRecord> spatialRecords;
     spatialRecords.reserve(records.size());
@@ -512,15 +614,13 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                     if (hasSticky && hasRichText) return false;
                 }
                 // Endpoint attachment and orthogonal routes can observe other objects.
-                if (record.kind != semantic::ObjectKind::kConnector) continue;
-                const auto* link = std::get_if<semantic::ConnectorContent>(&record.content.get());
-                if (!link || link->routing == semantic::ConnectorRouting::kOrthogonal ||
-                    !std::holds_alternative<semantic::FreePointEndpoint>(link->start.value) ||
-                    !std::holds_alternative<semantic::FreePointEndpoint>(link->end.value)) return false;
+                if (routeDependsOnOtherObjects(record)) return false;
             }
             return true;
         }();
-        if ((!_flatIndependent && !independentRootInk) || !changes.resourceChanges().empty() ||
+        const auto shapePosition = !_flatIndependent && !independentRootInk && _fullProjectionAuthority
+            ? shapeEditPosition(*this, post_state, changedObjects) : std::nullopt;
+        if ((!_flatIndependent && !independentRootInk && !shapePosition) || !changes.resourceChanges().empty() ||
             changes.documentBackgroundChanged()) {
             return foundation::Result<PreparedPublication>::failure(
                 makeError(foundation::ErrorCode::kRequiresFullRebuild,
@@ -534,9 +634,9 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
         for (const auto& change : changes.objects()) {
             if (!selected.insert(change.object_id).second) continue;
             if (const auto* object = post_state.find(change.object_id)) {
-                if (object->placement.parent_id || object->kind == semantic::ObjectKind::kConnector ||
+                if (!shapePosition && (object->placement.parent_id || object->kind == semantic::ObjectKind::kConnector ||
                     object->kind == semantic::ObjectKind::kGroup || object->kind == semantic::ObjectKind::kSection ||
-                    object->kind == semantic::ObjectKind::kTable)
+                    object->kind == semantic::ObjectKind::kTable))
                     return foundation::Result<PreparedPublication>::failure(
                         makeError(foundation::ErrorCode::kRequiresFullRebuild,
                                   "Hierarchy or relation dependency requires full projection"));
@@ -578,11 +678,29 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
         } else {
             patch = projectRuntimeScene(changed, post_state.generation(), _textLayoutService, deferConnectorRoutes_);
         }
-        if (hierarchical && independentRootInk && !patch.records.empty())
-            patch.records.front().hierarchyOrder = records.size() + 1;
+        if (hierarchical && (independentRootInk || shapePosition)) {
+            // The full evaluator already emitted the patch in depth-first
+            // sibling order, including group nodes that have no render slot.
+            std::uint64_t ordinal = shapePosition.value_or(records.size());
+            for (auto& record : patch.records) record.hierarchyOrder = ++ordinal;
+        }
         reusePayloads(patch);
         RuntimeSceneProjection next = _projection;
         next.generation = post_state.generation();
+        if (shapePosition) {
+            const auto position = *shapePosition;
+            const auto at = next.records.begin() + static_cast<std::ptrdiff_t>(position);
+            if (removed.empty()) next.records.insert(at, patch.records.begin(), patch.records.end());
+            else next.records.erase(at, at + static_cast<std::ptrdiff_t>(removed.size()));
+            const auto firstInk = position + patch.records.size();
+            for (auto i = firstInk; i < next.records.size(); ++i) next.records[i].hierarchyOrder = i + 1;
+            PreparedPublication publication{std::move(next)};
+            publication.localized = true;
+            publication.fullProjectionAuthority = _fullProjectionAuthority;
+            publication.shiftedInkCount = publication.projection.records.size() - firstInk;
+            publication.changedRecords = std::move(patch.records);
+            return foundation::Result<PreparedPublication>::success(std::move(publication));
+        }
         bool reorder = !removed.empty() && !independentRootInk;
         for (const auto& record : patch.records) {
             const auto found = std::lower_bound(_lookup.begin(), _lookup.end(), record.objectId,
@@ -949,20 +1067,33 @@ foundation::Result<SceneApplyReceipt> Scene::applyPreparedDelta(
             stagedRecords = std::move(currentRecords.value());
         }
         bool requiresPublicationSort = false;
+        // Inserts need no lookup: the record store already proved the ID is
+        // fresh. Consecutive updates (including shifted ink) normally arrive in
+        // publication order. Search once around the list for unordered deltas.
+        std::size_t cursor = 0;
         for (const auto& mutation : delta.mutations) {
-            auto it = std::find_if(stagedRecords.begin(), stagedRecords.end(),
-                                   [&](const SceneRecord& record) {
-                                       return record.objectId == mutation.objectId;
-                                   });
             if (mutation.kind == SceneMutationKind::kInsert && mutation.after) {
                 stagedRecords.push_back(*mutation.after);
                 requiresPublicationSort = true;
-            } else if (mutation.kind == SceneMutationKind::kUpdate && mutation.after &&
-                       it != stagedRecords.end()) {
+                continue;
+            }
+            const auto matches = [&](const SceneRecord& record) {
+                return record.objectId == mutation.objectId;
+            };
+            const auto first = stagedRecords.begin();
+            const auto start = first + static_cast<std::ptrdiff_t>(cursor);
+            auto it = std::find_if(start, stagedRecords.end(), matches);
+            if (it == stagedRecords.end()) {
+                it = std::find_if(first, start, matches);
+                if (it == start) continue;
+            }
+            cursor = static_cast<std::size_t>(it - first);
+            if (mutation.kind == SceneMutationKind::kUpdate && mutation.after) {
                 requiresPublicationSort = requiresPublicationSort ||
                     mutation.before->orderKey != mutation.after->orderKey;
                 *it = *mutation.after;
-            } else if (mutation.kind == SceneMutationKind::kRemove && it != stagedRecords.end()) {
+                ++cursor;
+            } else if (mutation.kind == SceneMutationKind::kRemove) {
                 stagedRecords.erase(it);
                 requiresPublicationSort = true;
             }

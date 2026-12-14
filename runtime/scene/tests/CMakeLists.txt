@@ -323,4 +323,6 @@ add_test(NAME G5MixedIndependentInkInsert COMMAND axiom_ur2c_mask_scene_tests --
 add_test(NAME SceneBackgroundReuse COMMAND axiom_ur2c_mask_scene_tests --background)
 add_test(NAME SceneMixedInkRemoval COMMAND axiom_ur2c_mask_scene_tests --remove)
 add_test(NAME SceneGroupedInkAppend COMMAND axiom_ur2c_mask_scene_tests --append)
+add_test(NAME SceneGroupedShapeAppend COMMAND axiom_ur2c_mask_scene_tests --shapes)
+add_test(NAME SceneGroupedShapeFallback COMMAND axiom_ur2c_mask_scene_tests --shape-fallback)
 add_test(NAME G5UR2CAtomicRecovery COMMAND axiom_ur2c_mask_scene_tests --atomic)

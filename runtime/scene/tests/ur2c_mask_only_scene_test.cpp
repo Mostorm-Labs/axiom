@@ -327,6 +327,125 @@ void rootInkEdits(bool grouped) {
   edit(false,false);
  }
 }
+void groupedShapeEdits(bool fallback) {
+ using Mutator = semantic::internal::ObjectStoreMutator;
+ using Flags = semantic::SemanticChangeFlags;
+ Fixture f(true);
+ const auto& runtime = f.coordinator.runtimeScene();
+ const auto make = [&](unsigned id, std::uint8_t key, unsigned parent = 0, bool group = false) {
+  auto object = *f.store.find(ObjectId::fromUint64(2));
+  object.id = ObjectId::fromUint64(id);
+  object.placement.order_key = semantic::OrderKey({key});
+  if (parent) object.placement.parent_id = ObjectId::fromUint64(parent);
+  object.transform.tx = double(id);
+  if (group) {
+   object.kind = semantic::ObjectKind::kGroup;
+   object.content = semantic::GroupContent{};
+  }
+  return object;
+ };
+ const auto edit = [&](const std::vector<semantic::ObjectRecord>& batch, bool insert, bool local) {
+  const auto previous = runtime.records();
+  const auto prior = runtime.publicationWork().materializationRecords;
+  const auto before = runtime.generation();
+  const auto after = semantic::SemanticGeneration(++f.generation);
+  const auto untouched = *f.scene.read().find(ObjectId::fromUint64(2));
+  std::vector<semantic::ObjectSemanticChange> changes;
+  for (const auto& o : batch) {
+   require(insert ? Mutator::insertFresh(f.store, o) : Mutator::eraseExisting(f.store, o.id), "shape edit");
+   changes.push_back({o.id, insert ? Flags::kCreated : Flags::kDeleted, {}});
+  }
+  const auto set = semantic::ChangeSet::fromChanges(before, after, std::move(changes));
+  const semantic::SemanticReadView view(f.store, after);
+  const auto result = f.coordinator.apply(f.compiler, SceneCommitInput(before, after, view, &set));
+  require(bool(result) && !result.value().independentInkInsert, "shape edit reported as ink");
+  f.parity();
+  if (!local) {
+   require(result.value().disposition == SceneSyncDisposition::kRebuiltFull, "unsafe localized edit");
+   return;
+  }
+  require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+          runtime.publicationWork().materializationRecords - prior == (insert ? batch.size() : 0),
+          insert ? "shape append rebuilt existing records" : "shape undo rebuilt existing records");
+  require(*f.scene.read().find(untouched.objectId) == untouched, "unrelated shape was republished");
+  const auto current = runtime.records();
+  require(previous.size() == (insert ? current.size()-batch.size() : current.size()+batch.size()),
+          "prior snapshot changed");
+  if (!current.front().hierarchyOrder) return;
+  for (std::size_t i = 0; i < current.size(); ++i) {
+   const auto& r = current[i];
+   require(r.hierarchyOrder == i+1, "runtime order differs from forest traversal");
+   const auto* drawn = f.scene.read().find(r.objectId);
+   require(drawn && drawn->hierarchyOrder == i+1 && drawn->orderKey == SceneOrderKey(i+1),
+           "scene order differs from forest traversal");
+  }
+ };
+ const std::vector<semantic::ObjectRecord> first{make(80, 6, 0, true), make(81, 99, 80)};
+ const auto cycle = [&](const std::vector<semantic::ObjectRecord>& objects, bool local) {
+  edit(objects, true, local);
+  edit(objects, false, local);
+ };
+ cycle({make(90, 7)}, true); // unrelated table, still flat
+ edit(first, true, false); // The first group changes the order basis for every record.
+ if (!fallback) {
+  cycle({make(90, 7)}, true);
+  std::vector<semantic::ObjectRecord> shapes;
+  for (unsigned i = 0; i < 25; ++i) shapes.push_back(make(100+i, std::uint8_t(35-i)));
+  cycle(shapes, true);
+  auto outer = make(90, 7, 0, true);
+  outer.transform.a = 2;
+  outer.properties.entries.push_back({2U, true});
+  const std::vector<semantic::ObjectRecord> subtree{
+      outer, make(91, 9, 90, true), make(92, 4, 91), make(93, 2, 90), make(94, 8)};
+  cycle(subtree, true);
+  cycle(subtree, true); // redo and remove once more
+  // The drawing tools order ordinary shapes before brush strokes. The
+  // projection must still match a full compile after inserting in this gap.
+  for (unsigned i = 0; i < 3; ++i) {
+   auto ink = *f.store.find(ObjectId::fromUint64(1));
+   ink.id = ObjectId::fromUint64(150 + i);
+   ink.placement.order_key = semantic::OrderKey({255, std::uint8_t(i + 1)});
+   ink.erase_masks.push_back(mask(40 + i));
+   require(Mutator::insertFresh(f.store, ink), "seed trailing ink");
+  }
+  const auto view = semantic::SemanticReadView(f.store, semantic::SemanticGeneration{++f.generation});
+  require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(view.generation(), view))), "ink recovery");
+  const auto id = ObjectId::fromUint64(151);
+  const auto held = *runtime.find(id);
+  const auto published = *f.scene.read().find(id);
+  const auto rectangle = make(95, 254);
+  edit({rectangle}, true, true);
+  auto shifted = published;
+  ++shifted.hierarchyOrder;
+  shifted.orderKey = SceneOrderKey(shifted.hierarchyOrder);
+  require(*f.scene.read().find(id) == shifted, "renumbering changed ink beyond its ordinal");
+  require(runtime.find(id)->content.shared() == held.content.shared() &&
+          runtime.find(id)->eraseMasks.storage() == held.eraseMasks.storage() &&
+          runtime.find(id)->geometryIndex == held.geometryIndex, "renumbering rebuilt ink payloads");
+  edit({rectangle}, false, true);
+  require(*f.scene.read().find(id) == published, "undo changed existing ink");
+  cycle(subtree, true);
+ } else {
+  cycle({make(91, 3)}, false); // insertion before an existing root
+  cycle({make(92, 20, 80)}, false); // changes existing group bounds
+  auto label = make(93, 7);
+  std::get<semantic::ShapeContent>(label.content).label.emplace();
+  cycle({label}, false);
+  edit(first, false, false); // removing the last group returns to flat ordering
+  auto text = make(96, 7);
+  text.kind = semantic::ObjectKind::kRichText;
+  text.content = semantic::RichTextContent{};
+  edit({text}, true, false);
+  cycle({make(97, 8)}, false); // flat sticky and text have a special ordering rule
+  edit(first, true, false);
+  auto link = make(94, 7);
+  link.kind = semantic::ObjectKind::kConnector;
+  link.content = semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},
+      {semantic::FreePointEndpoint{{100,120}}}, semantic::ConnectorRouting::kOrthogonal};
+  edit({link}, true, false);
+  cycle({make(95, 8)}, false);
+ }
+}
 void atomic(){
  for(unsigned cp=0;cp<9;++cp){Fixture f(true);const auto old=f.coordinator.runtimeScene().records();const auto before=f.scene.revision();auto object=*f.store.find(ObjectId::fromUint64(1));object.erase_masks.push_back(mask(1));
   IncrementalRuntimeTestAccess::failAt(f.coordinator,static_cast<RuntimeCheckpoint>(cp));auto result=f.update(object);IncrementalRuntimeTestAccess::clear(f.coordinator);
@@ -342,6 +461,7 @@ int main(int argc,char** argv) {
  try {
   const auto mode = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
   if (mode=="--background") backgroundReuse();
+  else if (mode=="--shapes" || mode=="--shape-fallback") groupedShapeEdits(mode=="--shape-fallback");
   else if (mode=="--remove" || mode=="--append") rootInkEdits(mode=="--append");
   else if (mode=="--insert") independentInkInsert();
   else if (mode=="--atomic") atomic();
