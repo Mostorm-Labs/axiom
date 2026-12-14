@@ -52,6 +52,15 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
                         mutation.after->orderKey = mutation.before->orderKey;
                         mutation.after->hierarchyOrder = mutation.before->hierarchyOrder;
                     }
+                    // A one-record compiler input cannot infer its ordinal in
+                    // the full forest. RuntimeScene already verified the append.
+                    if (localized_ && mutation.kind == SceneMutationKind::kInsert) {
+                        if (const auto* source = projection_.find(mutation.objectId);
+                            source && source->hierarchyOrder) {
+                            mutation.after->hierarchyOrder = source->hierarchyOrder;
+                            mutation.after->orderKey = SceneOrderKey(source->hierarchyOrder);
+                        }
+                    }
                     contribute(*mutation.after);
                 }
             }

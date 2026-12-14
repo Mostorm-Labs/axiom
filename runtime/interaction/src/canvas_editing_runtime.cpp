@@ -368,7 +368,13 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
       if (old && haveNew) {
         if (*old != *found) delta.mutations.push_back({canvas::SceneMutationKind::kUpdate,change.object_id,*old,*found});
       } else if (haveNew) delta.mutations.push_back({canvas::SceneMutationKind::kInsert,change.object_id,std::nullopt,*found});
-      else if (old) delta.mutations.push_back({canvas::SceneMutationKind::kRemove,change.object_id,*old,std::nullopt});
+      else if (old) {
+        // Local deletion bypasses the full compiler's pruning pass. Don't
+        // retain serialized stroke bodies or mask storage after repeated undo.
+        stampMetadata_.erase(change.object_id);
+        preparedStamps_.erase(change.object_id);
+        delta.mutations.push_back({canvas::SceneMutationKind::kRemove,change.object_id,*old,std::nullopt});
+      }
     }
     return foundation::Result<canvas::CompiledSceneDelta>::success(std::move(delta));
   }
@@ -4208,12 +4214,11 @@ bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept 
     const auto synchronized = sceneCoordinator_->apply(*sceneCompiler_, sceneInput);
     AXIOM_ANDROID_DIAG("scene apply pointer=%llu ok=%d objects=%zu scene_gen=%llu", static_cast<unsigned long long>(pointerId), synchronized ? 1 : 0, semanticObjects_.size(), static_cast<unsigned long long>(semanticGeneration_.current().value()));
   }
-  // A pen can interrupt navigation before the new camera has an exact
-  // frame. Resume feedback for that camera at pen-up. Otherwise a large
-  // exact GPU submission can block the next two-finger gesture before Move.
+  // Resume an interrupted camera's feedback without restarting its quiet
+  // interval. Time spent writing counts towards settling. A new camera move
+  // will reset the timer, and exact preparation remains cooperative.
   if (platformPresentationDeferred_ && !platformPresentedInk_ && navigationRequested_ && navigationExactPreparation_) {
     navigationActive_ = true;
-    navigationChangedAt_ = std::chrono::steady_clock::now();
     navigationSubmittedGeneration_ = 0;
   } else {
     navigationRequested_=false;navigationActive_=false;

@@ -47,6 +47,8 @@ class Compiler:public ISemanticSceneCompiler {
     auto record = sceneRecord(*found, view.generation());
     if (old) delta.mutations.push_back({SceneMutationKind::kUpdate,change.object_id,*old,std::move(record)});
     else delta.mutations.push_back({SceneMutationKind::kInsert,change.object_id,std::nullopt,std::move(record)});
+   } else if (old && change.flags == semantic::SemanticChangeFlags::kDeleted) {
+    delta.mutations.push_back({SceneMutationKind::kRemove,change.object_id,*old,std::nullopt});
    }
   }return foundation::Result<CompiledSceneDelta>::success(std::move(delta));
  }
@@ -233,6 +235,98 @@ void independentInkInsert() {
   f.parity();
  }
 }
+void backgroundReuse() {
+ Fixture f(true);
+ const auto& runtime = f.coordinator.runtimeScene();
+ const auto old = runtime.records();
+ const auto work = runtime.publicationWork();
+ const auto before = runtime.generation();
+ const auto after = semantic::SemanticGeneration(++f.generation);
+ auto background = f.store.documentBackground();
+ background.mode = foundation::BackgroundMode::kGrid;
+ semantic::internal::ObjectStoreMutator::setDocumentBackground(f.store, background);
+ const auto changes = semantic::ChangeSet::fromChanges(before, after, {}, {}, true);
+ const semantic::SemanticReadView view(f.store, after);
+ auto result = f.coordinator.apply(f.compiler, SceneCommitInput(before, after, view, &changes));
+ require(result && result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+         result.value().apply.recordsTouched == 0 && runtime.records().data() == old.data() &&
+         runtime.publicationWork().materializationRecords == work.materializationRecords,
+         "background-only commit rematerialized objects");
+ f.parity();
+}
+
+void rootInkEdits(bool grouped) {
+ using Mutator = semantic::internal::ObjectStoreMutator;
+ using Flags = semantic::SemanticChangeFlags;
+ Fixture f(true);
+ const auto& runtime = f.coordinator.runtimeScene();
+ const auto groupId = ObjectId::fromUint64(80);
+ if (grouped) {
+  semantic::ObjectRecord group;
+  group.id = groupId;
+  group.kind = semantic::ObjectKind::kGroup;
+  group.kind_version = 1;
+  group.content = semantic::GroupContent{};
+  group.placement.order_key = semantic::OrderKey({6});
+  require(Mutator::insertFresh(f.store, group), "group");
+  auto child = *f.store.find(ObjectId::fromUint64(2));
+  child.placement.parent_id = groupId;
+  // A flat sort would move this child behind the appended root.
+  child.placement.order_key = semantic::OrderKey({90});
+  require(Mutator::replaceExisting(f.store, child), "group child");
+  const auto view = semantic::SemanticReadView(f.store, semantic::SemanticGeneration{++f.generation});
+  require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(view.generation(),view))), "group recovery");
+ }
+ const auto original = runtime.records();
+ const auto child = *f.scene.read().find(ObjectId::fromUint64(2));
+ auto stroke = *f.store.find(ObjectId::fromUint64(1));
+ stroke.id = ObjectId::fromUint64(81);
+ stroke.placement.order_key = semantic::OrderKey({7});
+ const auto edit = [&](bool insert, bool local) {
+  const auto before = runtime.generation();
+  const auto after = semantic::SemanticGeneration(++f.generation);
+  const auto work = runtime.publicationWork();
+  require(insert ? Mutator::insertFresh(f.store, stroke) : Mutator::eraseExisting(f.store, stroke.id), "ink change");
+  const auto changes = semantic::ChangeSet::fromChanges(before,after,
+      {{stroke.id,insert ? Flags::kCreated : Flags::kDeleted,{}}});
+  const semantic::SemanticReadView view(f.store,after);
+  auto result = f.coordinator.apply(f.compiler, SceneCommitInput(before,after,view,&changes));
+  require(bool(result), "ink publication");
+  if (local) {
+   require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+           runtime.publicationWork().materializationRecords == work.materializationRecords + (insert?1:0) &&
+           result.value().apply.recordsTouched == 1,
+           insert ? "root append rebuilt siblings" : "undo ink rebuilt siblings");
+   require(*f.scene.read().find(child.objectId) == child, "unrelated scene record changed");
+   require(bool(result.value().independentInkInsert) == insert, "incorrect insert damage proof");
+   if (grouped && insert) {
+    const auto* last = f.scene.read().find(stroke.id);
+    require(last && last->hierarchyOrder == view.size() && last->orderKey == SceneOrderKey(view.size()),
+            "root append lost traversal order");
+   }
+  } else {
+   require(result.value().disposition == SceneSyncDisposition::kRebuiltFull &&
+           !result.value().independentInkInsert, "unsafe hierarchy shortcut");
+  }
+  require(bool(f.scene.read().find(stroke.id)) == insert, "ink membership");
+  f.parity();
+ };
+ edit(true,true);
+ const auto held = runtime.records();
+ edit(false,true);
+ require(held.size() == original.size()+1 && held[held.size()-1].objectId == stroke.id,
+         "undo mutated the previous projection");
+ edit(true,true);
+ edit(false,true);
+ if (grouped) {
+  stroke.placement.order_key = semantic::OrderKey({3});
+  edit(true,false);
+  edit(false,false);
+  stroke.placement.parent_id = groupId;
+  edit(true,false);
+  edit(false,false);
+ }
+}
 void atomic(){
  for(unsigned cp=0;cp<9;++cp){Fixture f(true);const auto old=f.coordinator.runtimeScene().records();const auto before=f.scene.revision();auto object=*f.store.find(ObjectId::fromUint64(1));object.erase_masks.push_back(mask(1));
   IncrementalRuntimeTestAccess::failAt(f.coordinator,static_cast<RuntimeCheckpoint>(cp));auto result=f.update(object);IncrementalRuntimeTestAccess::clear(f.coordinator);
@@ -244,4 +338,15 @@ void atomic(){
  std::cout<<"{\"mask_only_checkpoint_sweep\":9,\"canonical_mutations_preserved\":true,\"old_snapshots_immutable\":true}\n";
 }
 }
-int main(int argc,char** argv){try{if(argc>1&&std::string_view(argv[1])=="--insert")independentInkInsert();else if(argc>1&&std::string_view(argv[1])=="--atomic")atomic();else if(argc>1&&std::string_view(argv[1])=="--mixed"){reuseMasksAfterNodeCreation();reuse(true);}else reuse(false);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv) {
+ try {
+  const auto mode = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+  if (mode=="--background") backgroundReuse();
+  else if (mode=="--remove" || mode=="--append") rootInkEdits(mode=="--append");
+  else if (mode=="--insert") independentInkInsert();
+  else if (mode=="--atomic") atomic();
+  else if (mode=="--mixed") { reuseMasksAfterNodeCreation(); reuse(true); }
+  else reuse(false);
+  return 0;
+ } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
+}

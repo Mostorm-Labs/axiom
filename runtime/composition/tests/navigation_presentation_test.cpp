@@ -2,6 +2,7 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include <stdexcept>
 #include <iostream>
+#include <string_view>
 #if defined(AXIOM_NAV_SHARING_OBSERVATION)
 #include "../../render/tests/navigation-sharing-serialize.hpp"
 #endif
@@ -140,8 +141,11 @@ void drawAfterZoom(bool settling, bool cancel){
  pointer(cancel?input::PointerPhase::kCancel:input::PointerPhase::kUp,120,60);
  require(r.semanticGeneration().value()==generation.value()+(cancel?0:1),"draw terminal mutation mismatch");
  if(!cancel){
-  require(r.serviceNavigationPresentation(r.cameraChangedAt(),presented) && !r.lastSubmittedCanonicalFrame(),
+  require(r.serviceNavigationPresentation(start+std::chrono::milliseconds(90),presented) && !r.lastSubmittedCanonicalFrame(),
           "pen-up forced exact rendering before interrupted navigation could resume");
+  require(!r.serviceNavigationPresentation(start+std::chrono::milliseconds(100),presented),
+          "pen-up restarted the camera quiet interval");
+  require(r.cameraChangedAt()==start,"pen-up changed the last camera motion time");
  }
  (void)r.serviceNavigationPresentation(start+std::chrono::seconds(2),presented);
  unsigned yields=0;while(!r.presentCanonicalFrame(r.nextCanonicalFrameId(),0)){
@@ -309,7 +313,13 @@ void pendingCanonicalNavigationPreservesCompletion(){
  require(c.receivePlatformPresented({*original,render::PresentOutcome::kPresented,
          render::PresentEvidenceKind::kPlatformQualified,{}}),"navigation lost original completion");
 }
-int main(){
+int main(int argc, char** argv){
+ if (argc == 2 && std::string_view(argv[1]) == "--draw-after-zoom") {
+  drawAfterZoom(false,false);
+  drawAfterZoom(true,false);
+  drawAfterZoom(false,true);
+  return 0;
+ }
  pendingCanonicalNavigationPreservesCompletion();
  retainedDemand();
  deferredShapeDrag();

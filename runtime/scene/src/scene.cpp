@@ -15,6 +15,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -402,11 +403,9 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                       "RuntimeScene incremental generation does not match published state"));
     }
     try {
-        // A generation-only ChangeSet has no dependency roots. Advance the
-        // projection stamp while retaining the published records; this is
-        // safe even when the document contains unsupported dependency kinds.
-        if (changes.objects().empty() && changes.resourceChanges().empty() &&
-            !changes.documentBackgroundChanged()) {
+        // The frame plan reads the document background separately. A change to
+        // it alone advances the scene generation without changing any record.
+        if (changes.objects().empty() && changes.resourceChanges().empty()) {
             RuntimeSceneProjection next = _projection;
             next.generation = post_state.generation();
             PreparedPublication publication{std::move(next)};
@@ -475,39 +474,53 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
             return foundation::Result<PreparedPublication>::success(std::move(publication));
         }
         ++_work.maskOnlyDeclines;
-        // A flat independent-leaf document is a closed dependency domain. Any
-        // structural/relation/resource uncertainty uses the existing full path.
-        // A new root ink leaf cannot affect siblings' order in a flat graph.
-        // Free straight/curved connectors do not inspect other objects when
-        // resolving their endpoints or route. An attached endpoint can become
-        // resolvable on insertion, and an orthogonal solve observes its search
-        // domain, so those graphs retain the full dependency path.
+        // A root stroke has no ancestor bounds to update. In a hierarchy only
+        // appending or removing the final root preserves every traversal ordinal.
         const auto changedObjects = changes.objects();
-        const auto* inserted = changedObjects.size() == 1 &&
-            changedObjects.front().flags == semantic::SemanticChangeFlags::kCreated &&
-            changedObjects.front().changed_fields.empty()
-            ? post_state.find(changedObjects.front().object_id) : nullptr;
-        bool hasSticky = false, hasRichText = false;
-        const bool independentInkInsert = inserted && _fullProjectionAuthority &&
-            post_state.size() == _projection.records.size() + 1 && !find(inserted->id) &&
-            !inserted->placement.parent_id && inserted->erase_masks.empty() &&
-            (inserted->kind == semantic::ObjectKind::kVectorStroke || inserted->kind == semantic::ObjectKind::kDabStroke) &&
-            std::holds_alternative<semantic::CompactStrokeContent>(inserted->content) &&
-            std::all_of(_projection.records.begin(), _projection.records.end(), [&](const auto& record) {
-                if (record.hierarchyOrder || record.placement.parent_id) return false;
-                // The flat draw comparator places sticky below rich text even
-                // when their order keys disagree. A new candidate can reorder
-                // unrelated overlapping objects if both kinds are present.
-                hasSticky |= record.kind == semantic::ObjectKind::kSticky;
-                hasRichText |= record.kind == semantic::ObjectKind::kRichText;
-                if (hasSticky && hasRichText) return false;
-                if (record.kind != semantic::ObjectKind::kConnector) return true;
+        const auto& records = _projection.records;
+        const bool hierarchical = !records.empty() && records.front().hierarchyOrder != 0;
+        const auto independentRootInk = [&] {
+            if (!_fullProjectionAuthority || changedObjects.size() != 1 ||
+                !changedObjects.front().changed_fields.empty()) return false;
+            const auto& change = changedObjects.front();
+            const auto* before = find(change.object_id);
+            const auto* after = post_state.find(change.object_id);
+            if (change.flags == semantic::SemanticChangeFlags::kCreated) {
+                if (before || !after || post_state.size() != records.size()+1 ||
+                    after->placement.parent_id || !after->erase_masks.empty() ||
+                    !std::holds_alternative<semantic::CompactStrokeContent>(after->content)) return false;
+            } else if (change.flags == semantic::SemanticChangeFlags::kDeleted) {
+                if (!before || after || post_state.size()+1 != records.size() ||
+                    before->placement.parent_id || !before->eraseMasks.empty() ||
+                    !std::holds_alternative<semantic::CompactStrokeContent>(before->content.get()) ||
+                    (hierarchical && records.back().objectId != change.object_id)) return false;
+            } else return false;
+            const auto kind = after ? after->kind : before->kind;
+            if (kind != semantic::ObjectKind::kVectorStroke && kind != semantic::ObjectKind::kDabStroke)
+                return false;
+            bool hasSticky = false, hasRichText = false;
+            for (const auto& record : records) {
+                if (hierarchical) {
+                    if (after && !record.placement.parent_id &&
+                        std::tie(record.placement.order_key, record.objectId) >=
+                        std::tie(after->placement.order_key, after->id)) return false;
+                } else {
+                    // Flat drawing gives sticky/text a special relative order.
+                    if (record.hierarchyOrder || record.placement.parent_id) return false;
+                    hasSticky |= record.kind == semantic::ObjectKind::kSticky;
+                    hasRichText |= record.kind == semantic::ObjectKind::kRichText;
+                    if (hasSticky && hasRichText) return false;
+                }
+                // Endpoint attachment and orthogonal routes can observe other objects.
+                if (record.kind != semantic::ObjectKind::kConnector) continue;
                 const auto* link = std::get_if<semantic::ConnectorContent>(&record.content.get());
-                return link && link->routing != semantic::ConnectorRouting::kOrthogonal &&
-                    std::holds_alternative<semantic::FreePointEndpoint>(link->start.value) &&
-                    std::holds_alternative<semantic::FreePointEndpoint>(link->end.value);
-            });
-        if ((!_flatIndependent && !independentInkInsert) || !changes.resourceChanges().empty() ||
+                if (!link || link->routing == semantic::ConnectorRouting::kOrthogonal ||
+                    !std::holds_alternative<semantic::FreePointEndpoint>(link->start.value) ||
+                    !std::holds_alternative<semantic::FreePointEndpoint>(link->end.value)) return false;
+            }
+            return true;
+        }();
+        if ((!_flatIndependent && !independentRootInk) || !changes.resourceChanges().empty() ||
             changes.documentBackgroundChanged()) {
             return foundation::Result<PreparedPublication>::failure(
                 makeError(foundation::ErrorCode::kRequiresFullRebuild,
@@ -565,16 +578,24 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
         } else {
             patch = projectRuntimeScene(changed, post_state.generation(), _textLayoutService, deferConnectorRoutes_);
         }
+        if (hierarchical && independentRootInk && !patch.records.empty())
+            patch.records.front().hierarchyOrder = records.size() + 1;
         reusePayloads(patch);
         RuntimeSceneProjection next = _projection;
         next.generation = post_state.generation();
-        bool reorder = !removed.empty();
+        bool reorder = !removed.empty() && !independentRootInk;
         for (const auto& record : patch.records) {
             const auto found = std::lower_bound(_lookup.begin(), _lookup.end(), record.objectId,
                 [](const auto& entry, auto id) { return entry.first < id; });
             if (found == _lookup.end() || found->first != record.objectId) {
+                // A hierarchy append is already in depth-first order. A flat
+                // append in sibling order also needs no global sort.
+                if (!hierarchical && !next.records.empty()) {
+                    const auto& last = std::as_const(next.records).back();
+                    reorder |= std::tie(record.placement.order_key, record.objectId) <
+                               std::tie(last.placement.order_key, last.objectId);
+                }
                 next.records.push_back(record);
-                reorder = true;
             } else {
                 auto& previous = next.records[found->second];
                 reorder = reorder || previous.placement != record.placement;
@@ -590,7 +611,8 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
         PreparedPublication publication{std::move(next)};
         publication.localized = true;
         publication.fullProjectionAuthority = _fullProjectionAuthority;
-        if (independentInkInsert) publication.independentInkInsert = patch.records.front().worldBounds;
+        if (independentRootInk && !patch.records.empty())
+            publication.independentInkInsert = patch.records.front().worldBounds;
         publication.changedRecords = std::move(patch.records);
         return foundation::Result<PreparedPublication>::success(std::move(publication));
     } catch (const std::bad_alloc&) {
