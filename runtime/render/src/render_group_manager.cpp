@@ -1,5 +1,6 @@
 #include "canvas/render/render_group_manager.hpp"
 #include "render_source_identity.hpp"
+#include "canvas/scene/bounds_system.hpp"
 #include "canvas/text/text_layout.hpp"
 #include <unordered_set>
 #include <cmath>
@@ -125,18 +126,56 @@ bool appendEraseDamage(RenderGroupManager::EraseDamage& damage,
 }
 }
 RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceTraversalEntry> sources,
-    const foundation::WorldRect& clip,std::uint64_t resourceEpoch){
+    const foundation::WorldRect& clip,std::uint64_t resourceEpoch,bool trackLocalDamage){
     Update result;result.erase.continuous=true;std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> live;
     live.reserve(sources.size());std::size_t ordinal=0;
+    // Absolute ordinals can shift on insertion. Retain the plane only if
+    // surviving sources still have their previous relative paint order.
+    result.local.bounded = trackLocalDamage && !entries_.empty() && clip_ == clip;
+    std::size_t previousEnd = 0, footprints = 0;
+    const auto include = [&](const ReferenceTraversalEntry& entry) {
+        if (!result.local.bounded) return;
+        const auto& r = entry.record;
+        const auto* shape = std::get_if<ShapeReferenceCommand>(&entry.command);
+        const auto* route = std::get_if<scene::ConnectorGeometry>(&r.derivedGeometry);
+        // Label text is clipped to the shape. An expand affordance can
+        // extend outside it. Other source kinds keep their existing paths.
+        if (++footprints > 64 || !r.eraseMasks.empty() || (route && route->curved) ||
+            (shape && shape->showExpandButton && shape->labelLayout && shape->labelLayout->overflow) ||
+            (!shape && !(route && std::holds_alternative<ConnectorReferenceCommand>(entry.command)))) {
+            result.local.bounded = false;
+            return;
+        }
+        // A transient pose may differ from the published world bounds.
+        // Recompute only the changed footprints using the scene evaluator.
+        const semantic::ObjectRecord object{r.objectId,r.kind,r.kindVersion,r.placement,
+                                            r.transform,r.properties,r.content.get(),{}};
+        const auto extent = scene::computeBounds(object, r.textLayout.get(), route);
+        if (!extent.finite || extent.world != r.worldBounds) {
+            result.local.bounded = false;
+            return;
+        }
+        auto& bounds = result.local.bounds;
+        bounds = bounds ? foundation::unionRects(*bounds,extent.world) : extent.world;
+    };
+    const auto transient = [](const ReferenceTraversalEntry& e) {
+        return e.presentationOpacity != 1 || e.presentationEraseActive || !e.presentationEraseMasks.empty();
+    };
     for(const auto& source:sources){const auto id=source.record.objectId;live.insert(id);
+        if (result.local.bounded && transient(source)) result.local.bounded = false;
         result.erase.active|=source.presentationEraseActive;
         auto found=entries_.find(id);
         if(found==entries_.end()){
+            include(source);
             result.erase.continuous=false;
             entries_.emplace(id,Entry{RenderGroup{{id,1},{}},source,ordinal,resourceEpoch});
             result.contributions.push_back({id,std::nullopt,VisualContribution{source.record.worldBounds,source.contributesPixels,false}});
         }else{
             auto& old=found->second;const auto& a=old.source.record;const auto& b=source.record;
+            if (result.local.bounded &&
+                (old.ordinal < previousEnd || transient(old.source) || old.source.colorMode != source.colorMode))
+                result.local.bounded = false;
+            previousEnd = old.ordinal + 1;
             const RenderGroupChange change{
                 a.kind!=b.kind||a.kindVersion!=b.kindVersion||a.content!=b.content||
                     !internal::samePaintCommand(old.source.command,source.command)||!internal::samePaintLayout(a.textLayout,b.textLayout),
@@ -146,6 +185,12 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
                 old.source.geometryChunked!=source.geometryChunked ||
                     old.source.geometryChunkIndices!=source.geometryChunkIndices};
             if(change.content||change.transform||change.clip||change.effect||change.order||change.resource||change.geometry||a.worldBounds!=b.worldBounds){
+                if (change.content || change.transform || change.effect || change.geometry ||
+                    change.resource || a.worldBounds != b.worldBounds ||
+                    old.source.contributesPixels != source.contributesPixels || a.placement != b.placement) {
+                    include(old.source);
+                    include(source);
+                }
                 result.erase.continuous=false;
                 result.contributions.push_back({id,VisualContribution{a.worldBounds,old.source.contributesPixels,false},VisualContribution{b.worldBounds,source.contributesPixels,false}});
                 old.group.apply(change);
@@ -159,6 +204,8 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         ++ordinal;
     }
     for(auto it=entries_.begin();it!=entries_.end();)if(!live.contains(it->first)){
+        if (result.local.bounded && transient(it->second.source)) result.local.bounded = false;
+        include(it->second.source);
         result.erase.continuous=false;
         result.contributions.push_back({it->first,VisualContribution{it->second.source.record.worldBounds,it->second.source.contributesPixels,false},std::nullopt});
         it=entries_.erase(it);

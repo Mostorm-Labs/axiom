@@ -266,6 +266,7 @@ struct SkiaRenderer::NavigationCache final {
 
     bool isolate=false;
     std::uint64_t sceneCacheFrame = 0;
+    bool inkIsolation = false;
     bool usedForAcquisition = false;
     std::shared_ptr<const internal::NavigationSourceSnapshot> committedSources;
     std::shared_ptr<internal::TransientDisplaySurface> display;
@@ -348,6 +349,73 @@ struct SkiaRenderer::NavigationCache final {
         SkPaint copy;
         copy.setBlendMode(SkBlendMode::kSrc);
         canvas.drawImage(image, 0, 0, SkSamplingOptions{}, &copy);
+    }
+    // The canonical snapshot precedes selection chrome. Only the immediately
+    // following group comparison can prove which of those pixels survive.
+    bool replayLocalEdit(SkCanvas& canvas, const SkiaSurfaceProvider& target,
+                         const FramePlan& plan, internal::SkiaRenderCache& cache,
+                         std::uint64_t epoch, ImageResourceResolver* images, SkiaTextResources* text) const {
+        const auto& list = plan.referenceDrawList;
+        const auto& metrics = plan.frame.metrics;
+        const auto& damage = cache.localDamage();
+        if (!damage.bounded || !sceneCacheFrame || cache.frameSequence() - 1 != sceneCacheFrame ||
+            !sameTarget(&target, plan.frame) || !matches(&target, *frame) ||
+            frame->sceneReadToken >= plan.frame.sceneReadToken || resource != epoch ||
+            frame->camera != plan.frame.camera || transform != list.worldToView ||
+            background != plan.background || isolate != plan.isolateEraseMasks ||
+            inkIsolation != internal::requiresInkIsolation(plan) || plan.transparentBackground ||
+            list.viewportClip != foundation::WorldRect{0,0,metrics.logicalWidth,metrics.logicalHeight} ||
+            !valid.full(worldBounds()) || !canvas.getTotalMatrix().isIdentity() ||
+            !canvas.isClipRect() || canvas.getDeviceClipBounds() != SkIRect::MakeWH(image->width(),image->height()))
+            return false;
+        if (!damage.bounds) {
+            drawScenePixels(canvas);
+            return true;
+        }
+        // At high device density GPU path batching changed edge coverage in
+        // partial replay. Keep full paint there, even at identical zoom.
+        if (canvas.recordingContext() && (metrics.physicalWidth > metrics.logicalWidth ||
+                                          metrics.physicalHeight > metrics.logicalHeight)) return false;
+        const auto area = internal::maskSamplingDamage(*damage.bounds,density(),worldBounds());
+        if (!area) return false;
+        const double sx = image->width()/double(metrics.logicalWidth);
+        const double sy = image->height()/double(metrics.logicalHeight);
+        auto device = SkRect::MakeLTRB(float((area->left*transform.a+transform.tx)*sx),
+                                       float((area->top*transform.a+transform.ty)*sy),
+                                       float((area->right*transform.a+transform.tx)*sx),
+                                       float((area->bottom*transform.a+transform.ty)*sy));
+        if (!device.isFinite()) return false;
+        if (!device.intersect(SkRect::MakeWH(image->width(),image->height()))) {
+            drawScenePixels(canvas);
+            return true;
+        }
+        const auto clip = device.roundOut();
+        if (double(clip.width())*clip.height() > double(image->width())*image->height()/2) return false;
+        // Include AA coverage of unchanged neighbours and the outward pixel
+        // rounding of the repair clip. Keep ink and other unbounded sources.
+        const auto replay = internal::maskSamplingDamage(*area,density()/2,worldBounds());
+        if (!replay) return false;
+        // Keep the full device clip for the background and every source.
+        // A tighter scissor changes Skia's AA coverage of long strokes.
+        internal::drawReferenceBackgroundToSkCanvas(canvas,plan);
+        std::size_t begin = 0;
+        const auto draw = [&](std::size_t end) {
+            if (begin < end) internal::drawValidatedReferenceRangeToSkCanvas(
+                canvas,plan,begin,end,images,text,true,&cache);
+        };
+        for (std::size_t i=0;i<list.entries.size();++i) {
+            const auto& entry = list.entries[i];
+            const auto* shape = std::get_if<ShapeReferenceCommand>(&entry.command);
+            if (shape && !shape->showExpandButton && !entry.record.worldBounds.intersects(*replay)) {
+                draw(i);
+                begin = i + 1;
+            }
+        }
+        draw(list.entries.size());
+        SkAutoCanvasRestore restore(&canvas,true);
+        canvas.clipIRect(clip,SkClipOp::kDifference);
+        drawScenePixels(canvas);
+        return true;
     }
     void drawNavigationPixels(SkCanvas& canvas, const CanonicalViewportTransform& camera,
                               const SurfaceMetrics& metrics, const foundation::WorldRect& area,
@@ -1267,7 +1335,9 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     if(gpu.ready())gpu.touch();
     auto& sceneCanvas = *acquired.frame.surface->getCanvas();
     if (retainedAcquisition) retainedAcquisition->drawScenePixels(sceneCanvas);
-    const auto result = (retainedAcquisition || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)))
+    const auto result = (retainedAcquisition || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
+        (cache && preparation && navigationCache_ &&
+         navigationCache_->replayLocalEdit(sceneCanvas,provider,plan,*cache,resourceEpoch_,images_,&textResources_)))
         ? BackendSubmissionResult::accepted() : internal::drawReferencePlanToSkCanvas(
         sceneCanvas, plan, images_, &textResources_,true,cache,nullptr,validationProofs_.get());
     AXIOM_FRAME_TIMING_END(sceneTiming);
@@ -1300,6 +1370,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                     candidate->valid.reset(candidate->worldBounds());
                     candidate->proofSemantic=plan.frame.sceneGeneration.value();candidate->proofScene=plan.frame.sceneReadToken.value();
                     candidate->resource=resourceEpoch_;candidate->isolate=plan.isolateEraseMasks;
+                    candidate->inkIsolation=internal::requiresInkIsolation(plan);
                     if (cache) candidate->sceneCacheFrame = cache->frameSequence();
                     if(fullViewport)
                         candidate->sources=internal::NavigationSourceSnapshot::capture(

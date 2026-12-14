@@ -5449,8 +5449,22 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
     std::sort(ids.begin(),ids.end(),[&](auto a,auto b){return runtimeTraversalLess(*sceneCoordinator_->runtimeScene().find(a),*sceneCoordinator_->runtimeScene().find(b));});visibility.value().visibleRecords=ids.size();
   }
   AXIOM_FRAME_TIMING_SCOPE(referenceTiming,reference_build);
-  auto references = render::DirectReferenceSource::build(
-      frame, visibility.value(), sceneCoordinator_->runtimeScene());
+  foundation::ObjectId placeholderTarget = singleSelectionAffordances()?selection_.primary():foundation::ObjectId{};
+  if (textState.phase != runtime::TextPhase::kClosed && !textState.token.object.isZero())
+    placeholderTarget = textState.token.object;
+  // A visible shape's editor affordance below always replaces its paint
+  // command and discards the original serialization. Build the same complete
+  // traversal without encoding it in that case only.
+  const auto& scene = sceneCoordinator_->runtimeScene();
+  const auto* placeholder = !placeholderTarget.isZero() && textLayoutService_
+      ? scene.find(placeholderTarget) : nullptr;
+  const auto& ordered = visibility.value().backToFront;
+  const bool replacesLabel = placeholder &&
+      std::holds_alternative<semantic::ShapeContent>(placeholder->content.get()) &&
+      std::find(ordered.begin(), ordered.end(), placeholderTarget) != ordered.end();
+  auto references = replacesLabel
+      ? render::DirectReferenceSource::buildTransient(frame, visibility.value(), scene)
+      : render::DirectReferenceSource::build(frame, visibility.value(), scene);
   AXIOM_FRAME_TIMING_END(referenceTiming);
   AXIOM_FRAME_TIMING_SCOPE(adaptTiming,presentation_adapt);
   if (!references) { AXIOM_ANDROID_DIAG("present references failed"); return {}; }
@@ -5562,9 +5576,6 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
     }
   }
 
-  foundation::ObjectId placeholderTarget = singleSelectionAffordances()?selection_.primary():foundation::ObjectId{};
-  if (textState.phase != runtime::TextPhase::kClosed && !textState.token.object.isZero())
-    placeholderTarget = textState.token.object;
   if (!placeholderTarget.isZero() && textLayoutService_) {
     const auto selected = std::find_if(references.value().entries.begin(), references.value().entries.end(),
         [&](const auto& entry) { return entry.record.objectId == placeholderTarget; });

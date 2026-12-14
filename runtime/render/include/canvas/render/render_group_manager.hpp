@@ -12,9 +12,15 @@ class RenderGroupManager final {
         bool active=false,continuous=false;
         std::optional<foundation::WorldRect> bounds;
     };
-    struct Update final {std::vector<VisualContributionDelta> contributions;EraseDamage erase;};
+    // Conservative footprint on the last fully drawn plane. A missing
+    // rectangle is a proof of identical pixels only when bounded is true.
+    struct LocalDamage final {
+        bool bounded=false;
+        std::optional<foundation::WorldRect> bounds;
+    };
+    struct Update final {std::vector<VisualContributionDelta> contributions;EraseDamage erase;LocalDamage local;};
     [[nodiscard]] Update update(std::span<const ReferenceTraversalEntry> entries,
-        const foundation::WorldRect& clip, std::uint64_t resourceEpoch);
+        const foundation::WorldRect& clip, std::uint64_t resourceEpoch, bool trackLocalDamage = false);
     [[nodiscard]] const RenderGroup* find(foundation::ObjectId id) const noexcept;
     void clear() noexcept {entries_.clear();}
   private:

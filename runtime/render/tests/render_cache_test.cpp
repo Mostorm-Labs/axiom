@@ -341,6 +341,68 @@ std::vector<ReferenceTraversalEntry> zoomShapeAndConnector(double x,
         {*scene.find(connector.id), true, ConnectorReferenceCommand{route}}};
 }
 
+void checkLocalEditPresentation() {
+    RasterSkiaSurfaceProvider target, reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted, "local edit surfaces");
+    SkiaRenderer renderer, oracle;
+    require(oracle.setRenderCacheOptions({.enabled=false}),"disable reference cache");
+    std::vector<ReferenceTraversalEntry> scene;
+    for (unsigned i=0;i<1024;++i) {
+        auto shape=zoomShapeAndConnector(180+i%40).front();
+        shape.record.objectId=ObjectId::fromUint64(90000+i);
+        scene.push_back(std::move(shape));
+    }
+    auto link=zoomShapeAndConnector(35);
+    scene.insert(scene.end(),link.begin(),link.end());
+    scene.push_back(stroke(81300));
+    RenderPreparationBudget slice{};
+    std::uint64_t serial=0;
+    auto check=[&](bool local, WorldToViewAffine camera={}, foundation::DocumentBackground background={}) {
+        const auto frame=plan(++serial,scene,target.generation(),camera,{0,0,256,128},background);
+        const auto before=renderer.renderCacheWork().directGroups;
+        auto result=renderer.renderFrame(target,frame,nullptr,&slice);
+        for (unsigned i=0;i<32 && result.code==BackendSubmissionCode::kRetry;++i)
+            result=renderer.renderFrame(target,frame,nullptr,&slice);
+        require(result.code==BackendSubmissionCode::kAccepted,"local edit submission");
+        require(oracle.renderFrame(reference,frame).code==BackendSubmissionCode::kAccepted &&
+                pixels(target)==pixels(reference),"local edit differs from full paint");
+        const auto draws=renderer.renderCacheWork().directGroups-before;
+        require(local ? draws<16 : draws>=1024, local ? "unchanged shapes repainted" : "unsafe scene reuse");
+    };
+    check(false);
+    check(true); // A new scene revision with no visible changes.
+    const auto original=pixels(target);
+    auto moved=zoomShapeAndConnector(58,{122,70});
+    std::copy(moved.begin(),moved.end(),scene.begin()+1024);
+    check(true);
+    require(original!=pixels(target),"moving the attached shape had no visible effect");
+    auto obstacle=zoomShapeAndConnector(96).front();
+    obstacle.record.objectId=ObjectId::fromUint64(81301);
+    scene.insert(scene.end()-1,obstacle);
+    check(true);
+    scene.erase(scene.end()-2);
+    std::copy(link.begin(),link.end(),scene.begin()+1024);
+    check(true);
+    require(original==pixels(target),"undo left old route pixels");
+    std::swap(scene[1024],scene[1025]);
+    check(false);
+    std::swap(scene[1024],scene[1025]);
+    check(false);
+    renderer.invalidatePresentationResources();
+    check(false);
+    scene[1024].presentationOpacity=.5F;
+    check(false);
+    scene[1024].presentationOpacity=1;
+    check(false);
+    check(false,{1,0,0,1,4,2});
+    foundation::DocumentBackground grid;
+    grid.mode=foundation::BackgroundMode::kGrid;
+    check(false,{1,0,0,1,4,2},grid);
+    std::copy(moved.begin(),moved.end(),scene.begin()+1024);
+    check(true,{1,0,0,1,4,2},grid);
+}
+
 // Two frame opportunities between wheel inputs. A full rebuild of the unrelated
 // masked ink cannot finish in that interval; a visible result must still carry
 // the new paint order, positions and connector, including the cleared pixels.
@@ -3466,6 +3528,10 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        if (argc>1 && std::string_view(argv[1])=="--local-edit-presentation") {
+            checkLocalEditPresentation();
+            return finishNative(0);
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--navigation-parent-probe") {
             checkParentProbeDoesNotBlockNavigation();
             return finishNative(0);

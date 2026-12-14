@@ -186,6 +186,7 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
         target_ == target && surface_ == &surface && resourceEpoch_ == resourceEpoch &&
         groupMetadataOwner_.lock() == budget;
     scenePixelsUnchanged_ = false;
+    localDamage_ = {};
     movingEraseBodies_=transient&&std::any_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& entry){
         const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
         return entry.presentationEraseActive&&!entry.presentationEraseMasks.empty()&&compact&&compact->content.get().stroke.config.algorithmVersion==4;
@@ -247,10 +248,16 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     tiledFrame_=false;
     if(changed){tileEntries_.clear();if(tiles_)tiles_->invalidate();entries_.clear();work.retainedBytes=0;++targetEpoch_;}
     AXIOM_FRAME_TIMING_SCOPE(groupTiming,group_update);
-    auto updates=groups_.update(plan.referenceDrawList.entries,plan.referenceDrawList.viewportClip,resourceEpoch);
-    scenePixelsUnchanged_ = !changed && updates.contributions.empty() && updates.erase.continuous &&
-        !updates.erase.active && !updates.erase.bounds && preparationBackground_ == plan.background &&
+    const bool sameBasis = !changed && preparationBackground_ == plan.background &&
         preparationTransparent_ == plan.transparentBackground && preparationIsolate_ == plan.isolateEraseMasks;
+    // Leave small working sets on the per-object cache. Large scenes can
+    // instead amortize the cost of copying a full viewport.
+    const bool trackLocal = sameBasis && !transient && !options.tileCandidate && options.enabled &&
+        plan.referenceDrawList.entries.size() > options.maxEntries;
+    auto updates=groups_.update(plan.referenceDrawList.entries,plan.referenceDrawList.viewportClip,resourceEpoch,trackLocal);
+    localDamage_ = updates.local;
+    scenePixelsUnchanged_ = sameBasis && updates.contributions.empty() && updates.erase.continuous &&
+        !updates.erase.active && !updates.erase.bounds;
     if(stagedBodies_&&(!updates.erase.continuous||updates.erase.bounds))resetPreparation("cache-site-208");
     AXIOM_IF_EVENT("nc_cache_begin semantic=%llu scene=%llu camera=%llu transient=%u changed=%u target_changed=%u contributions=%llu erase_continuous=%u erase_bounds=%u cursor=%llu pending=%u",(unsigned long long)f.sceneGeneration.value(),(unsigned long long)f.sceneReadToken.value(),(unsigned long long)f.camera.generation.value(),unsigned(transient),unsigned(changed),unsigned(targetChanged),(unsigned long long)updates.contributions.size(),unsigned(updates.erase.continuous),unsigned(updates.erase.bounds.has_value()),(unsigned long long)preparationCursor_,unsigned(bool(pending_)));
     eraseDamage_=updates.erase;
