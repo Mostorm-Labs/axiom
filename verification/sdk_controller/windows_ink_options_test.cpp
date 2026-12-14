@@ -50,6 +50,20 @@ void queuedPreview() {
     queue.push(touch, true, 35, start + 35ms);
     auto touches = queue.take(start + 36ms);
     check(touches.size() == 2 && !touches[0].admitted && touches[1].admitted, "never reveal another gesture");
+    touch.points.push_back({10, 11, .5f, 0, 0, 200});
+    check(queue.push(touch, false, 37, start + 37ms) == 15ms, "schedule a multi-sample move once");
+    touch.points.clear();
+    check(queue.push(touch, true, 38, start + 38ms, true) == 0ms, "admission wakes the hidden prefix");
+    auto admitted = queue.take(start + 38ms);
+    check(admitted.size() == 1 && admitted[0].admitted && admitted[0].update.points.size() == 2,
+          "admission preserves the original samples without adding a point");
+    queue.interval = 8ms;
+    queue.push(sample(1, Phase::kDown, 41), true, 41, start + 41ms);
+    queue.take(start + 41ms);
+    check(queue.push(sample(1, Phase::kMove, 42), true, 42, start + 42ms) == 7ms, "respect refresh interval");
+    check(queue.push(sample(1, Phase::kCancel, 43), true, 43, start + 43ms) == 0ms, "cancel preempts waiting");
+    const auto cancelled = queue.take(start + 43ms);
+    check(cancelled.size() == 1 && cancelled.front().update.phase == Phase::kCancel, "no delayed tail");
 }
 
 void optionsAndBrushes() {

@@ -101,13 +101,15 @@ struct Mailbox {
         LARGE_INTEGER relative{};
         using Tick = std::chrono::duration<std::int64_t, std::ratio<1, 10000000>>;
         relative.QuadPart = -std::max<std::int64_t>(1, std::chrono::duration_cast<Tick>(*delay).count());
-        FILETIME due{relative.LowPart, static_cast<DWORD>(relative.HighPart)};
-        SetThreadpoolTimer(previewTimer, &due, 0, 0);
+        FILETIME fallback{relative.LowPart, static_cast<DWORD>(relative.HighPart)};
+        const bool armed = SetWaitableTimer(previewTimer.get(), &relative, 0, nullptr, nullptr, FALSE) != FALSE;
+        SetThreadpoolWait(previewWait, previewTimer.get(), armed ? nullptr : &fallback);
     }
 
     std::mutex mutex;
     HWND window;
-    PTP_TIMER previewTimer = nullptr;
+    winrt::handle previewTimer;
+    PTP_WAIT previewWait = nullptr;
     WindowsInkPreviewQueue frames;
     std::map<std::uint32_t, std::deque<bool>> contacts;
     std::map<std::uint32_t, AnnotationInkStroke> annotations;
@@ -276,7 +278,7 @@ public:
         (void)self->run([self] { self->serveDeadlines(); }, false);
     }
 
-    static void CALLBACK previewDue(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) noexcept {
+    static void CALLBACK previewDue(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT) noexcept {
         auto* self = static_cast<Impl*>(context);
         if (!self->run([self] { self->flushPreview(); }, false)) {
             self->previewFailed = true;
@@ -406,10 +408,10 @@ public:
             box->window = nullptr;
             box->frames.clear();
         }
-        if (box->previewTimer) {
-            SetThreadpoolTimer(box->previewTimer, nullptr, 0, 0);
-            WaitForThreadpoolTimerCallbacks(box->previewTimer, TRUE);
-            CloseThreadpoolTimer(box->previewTimer);
+        if (box->previewWait) {
+            SetThreadpoolWait(box->previewWait, nullptr, nullptr);
+            WaitForThreadpoolWaitCallbacks(box->previewWait, TRUE);
+            CloseThreadpoolWait(box->previewWait);
         }
         if (timer) {
             SetThreadpoolTimer(timer, nullptr, 0, 0);
@@ -480,8 +482,15 @@ public:
     }
 
     bool initialize(WindowsInkDevices inputDevices) {
-        box->previewTimer = CreateThreadpoolTimer(previewDue, this, nullptr);
+        // A normal threadpool deadline can round a 16.7 ms frame out to
+        // two system ticks. Use a per-presenter timer, without changing
+        // system timer resolution or polling between contacts.
+        box->previewTimer.attach(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                       TIMER_MODIFY_STATE | SYNCHRONIZE));
+        if (!box->previewTimer) box->previewTimer.attach(CreateWaitableTimerW(nullptr, FALSE, nullptr));
         if (!box->previewTimer) return false;
+        box->previewWait = CreateThreadpoolWait(previewDue, this, nullptr);
+        if (!box->previewWait) return false;
         DWM_TIMING_INFO timing{};
         timing.cbSize = sizeof(timing);
         if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)) && timing.rateRefresh.uiNumerator &&
