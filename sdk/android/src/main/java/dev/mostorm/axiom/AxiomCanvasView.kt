@@ -30,7 +30,7 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
   private external fun resize(token: String, generation: Long, width: Float, height: Float, dpr: Float): Boolean
   private external fun frame(token: String, generation: Long): Boolean
   private external fun input(token: String, generation: Long, pointer: Long, times: LongArray, values: FloatArray, phase: Int, tool: Int, pressure: Boolean): Boolean
-  private external fun inkFrame(token: String, generation: Long): Long
+  private external fun inkFrame(token: String, generation: Long, coveredPointer: Long): Long
   private external fun inkInput(token: String, generation: Long, pointer: Long, times: LongArray,
     values: FloatArray, phase: Int, tool: Int, pressure: Boolean, readStyle: Boolean,
     feedback: LongArray, style: FloatArray): Boolean
@@ -102,7 +102,8 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
   override fun doFrame(time: Long) {
     if (!running || generation == 0L) return
     val ink = inkSession
-    if (ink != null && ink.hasReleasedStrokes()) ink.onFrame(inkFrame(token, generation))
+    val covered = ink?.coveredRoundPointer() ?: 0L
+    if (ink != null && (covered != 0L || ink.hasReleasedStrokes())) ink.onFrame(inkFrame(token, generation, covered))
     else {
       frame(token, generation)
       ink?.onFrame(0)

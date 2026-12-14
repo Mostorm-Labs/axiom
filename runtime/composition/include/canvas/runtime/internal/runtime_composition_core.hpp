@@ -192,7 +192,8 @@ class RuntimeCompositionCore final {
   // The single public frame opportunity. Runtime owns work selection and
   // frame identity; platform hosts only execute/observe the returned work.
   [[nodiscard]] bool serviceFrameOpportunity(bool forceCanonical,
-                                              RuntimeFrameOpportunity& out) noexcept;
+                                              RuntimeFrameOpportunity& out,
+                                              bool roundInkCovered = false) noexcept;
   [[nodiscard]] bool resourceRetirementPending() const noexcept;
   void failCpuPendingExecutor()noexcept;
   void suspendCpuPendingExecutor()noexcept;

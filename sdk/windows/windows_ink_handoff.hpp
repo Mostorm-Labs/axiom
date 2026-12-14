@@ -48,6 +48,7 @@ private:
     struct Contact {
         input::PointerKey key;
         std::uint64_t latestUs = 0;
+        bool platformPresented = false;
     };
     input::PlatformPointerSample sample(const AnnotationInkPoint&, std::uint64_t pointer, input::PointerPhase,
                                         float logicalPerPixel, WindowsInkContactKind kind) noexcept;

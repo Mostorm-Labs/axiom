@@ -251,25 +251,33 @@ bool RuntimeComposition::unregisterSource(input::InputSourceId source, std::uint
 }
 std::optional<input::PointerKey> RuntimeComposition::beginContact(
     const input::PlatformPointerBatch& batch) noexcept {
+  return RuntimePlatformAccess::beginContact(*this, batch, false);
+}
+std::optional<input::PointerKey> RuntimePlatformAccess::beginContact(RuntimeComposition& owner,
+    const input::PlatformPointerBatch& batch, bool platformPresentedInk) noexcept {
   if (batch.samples.size() != 1 || batch.sourceLost || batch.terminalCancel ||
       batch.samples.front().phase != input::PointerPhase::kDown) return std::nullopt;
   const auto& sample = batch.samples.front();
-  if (impl_->core.platformKey(sample.source, sample.pointer)) return std::nullopt;
-  if (!impl_->core.submit(batch)) {
+  if (owner.impl_->core.platformKey(sample.source, sample.pointer)) return std::nullopt;
+  if (!owner.impl_->core.submit(batch, platformPresentedInk)) {
     // Ingress may have admitted Down before the tool rejected it. Retire the
     // exact generation so a failed begin cannot strand a live contact.
-    if (const auto key = impl_->core.platformKey(sample.source, sample.pointer))
-      (void)impl_->core.cancelPlatformPointer(*key, sample.sequence, sample.timestampNs);
+    if (const auto key = owner.impl_->core.platformKey(sample.source, sample.pointer))
+      (void)owner.impl_->core.cancelPlatformPointer(*key, sample.sequence, sample.timestampNs);
     return std::nullopt;
   }
-  const auto key = impl_->core.platformKey(sample.source, sample.pointer);
-  if (key) impl_->interactionStarted = true;
+  const auto key = owner.impl_->core.platformKey(sample.source, sample.pointer);
+  if (key) owner.impl_->interactionStarted = true;
   return key;
 }
 bool RuntimeComposition::submitContact(const input::PointerKey& key,
     const input::PlatformPointerBatch& batch) noexcept {
+  return RuntimePlatformAccess::submitContact(*this, key, batch, false);
+}
+bool RuntimePlatformAccess::submitContact(RuntimeComposition& owner, const input::PointerKey& key,
+    const input::PlatformPointerBatch& batch, bool platformPresentedInk) noexcept {
   if (!key.valid() || batch.samples.empty() || batch.sourceLost || batch.terminalCancel ||
-      impl_->core.platformKey(key.source, key.pointer) != key) return false;
+      owner.impl_->core.platformKey(key.source, key.pointer) != key) return false;
   for (std::size_t i = 0; i < batch.samples.size(); ++i) {
     const auto& sample = batch.samples[i];
     if (sample.source != key.source || sample.pointer != key.pointer ||
@@ -277,7 +285,7 @@ bool RuntimeComposition::submitContact(const input::PointerKey& key,
         ((sample.phase == input::PointerPhase::kUp || sample.phase == input::PointerPhase::kCancel) &&
          i + 1 != batch.samples.size())) return false;
   }
-  return impl_->core.submit(batch);
+  return owner.impl_->core.submit(batch, platformPresentedInk);
 }
 bool RuntimeComposition::cancelContact(const input::PointerKey& key, std::uint64_t sequence,
                                        std::uint64_t timestampNs) noexcept {

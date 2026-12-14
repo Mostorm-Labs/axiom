@@ -1058,7 +1058,7 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
   if (batch.samples.empty()) return false;
   if (platformPresentedInk && (dispatchMode() != DispatchMode::kBrush ||
       (inkBrushConfig_ && inkBrushConfig_->family == foundation::InkFamily::kLaser))) return false;
-  // A platform-owned stroke enters as one complete batch on the owner thread.
+  // Platform-owned ink can arrive as a complete stroke or successive live batches.
   // Run the same BrushSession and Operation path without a second live layer.
   struct PreviewScope {
     bool& current;
@@ -4167,6 +4167,7 @@ bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept 
         pending->brushWireSize = verifiedBytes.size();
       }
       pending->session = pointerId;
+      pending->platformPresentedInk = platformPresentedInk_;
       pending->serial = ++cpuPending_->nextSerial;
       pending->phase = CpuPendingEraseState::Phase::Ready;
       ++cpuPending_->admitted;

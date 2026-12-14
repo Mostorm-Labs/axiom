@@ -1650,7 +1650,7 @@ function useInkBadge(preview: NativeInkPreview | undefined, brushId: DemoBrush['
   return inkPreviewBadge(snapshot && snapshot.owner === preview ? snapshot.event : undefined, brushId, alpha);
 }
 
-function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; brush: BrushConfig | null}) {
+function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPreview; brush: BrushConfig | null; round: boolean}) {
   const status = isWindows ? windowsInkStatus : androidInkStatus;
   const title = isWindows ? 'Windows Ink 加速' : '朗国笔迹加速';
   const styles = useDemoStyles();
@@ -1687,6 +1687,8 @@ function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; 
     {current?.recoveryCount ? ` · 已恢复 ${current.recoveryCount} 次` : ''}
   </Text>;
   if (!adjustable) return message;
+  const acceleratedRound = round && settings.enabled && current.status === 'ready' &&
+    (settings.opacity === 'brush' ? (brush?.opacity ?? 1) * (brush?.color[3] ?? 1) : settings.opacity) > 0;
   const strategy = isAndroid ? settings.refreshStrategy : undefined;
   const region = strategy === 'region';
   const toggle = <Switch accessibilityLabel={title} value={settings.enabled} disabled={busy}
@@ -1701,6 +1703,13 @@ function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview; 
       {toggle}
     </View> : <>{message}<Field label={title}>{toggle}</Field></>}
     <View style={tablet ? styles.parameterSection : styles.inkPreviewFields}>
+      {settings.roundSkiaPreview !== undefined && <Field label="圆头笔 Skia 预览" description={acceleratedRound
+        ? '关闭时只绘制加速笔迹。其他笔型始终保留 Skia 预览。'
+        : '圆头笔加速可用时可以关闭。未加速时自动使用 Skia 预览。'}>
+        <Switch accessibilityLabel="圆头笔 Skia 预览" value={settings.roundSkiaPreview}
+          disabled={busy || (settings.roundSkiaPreview && !acceleratedRound)}
+          onValueChange={roundSkiaPreview => void apply({roundSkiaPreview})} />
+      </Field>}
       {strategy && <Field label="刷新策略" description={region
         ? '实验模式会在书写时暂时接管整屏，抬笔立即释放。' : undefined}>
         <DemoButton label="画板内刷新" active={strategy === 'surface'} disabled={busy}
@@ -1997,6 +2006,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           : choices[0];
         if (activeBrush) {
           config = config ? await brushTray.restoreColor(activeBrush.id,config) : await brushTray.select(activeBrush);
+          if (isWindows && !current && activeBrush.id === 'round' && config?.thinning !== 0) {
+            config = await brushTray.patch('round', () => ({thinning: 0}));
+          }
         }
         if (mounted) {
           setBrushes(choices);
@@ -2239,6 +2251,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const compactInk = useRef<string | undefined>(undefined);
   const activateBrush = async (preset: DemoBrush, size?: number) => {
     let config = await brushTray.select(preset, currentBrushId.current);
+    if (isWindows && preset.id === 'round' && currentBrushId.current !== 'round' && config?.thinning !== 0) {
+      config = await brushTray.patch('round', () => ({thinning: 0}));
+    }
     const shared = !landscape && compactInk.current;
     if (shared && config && hexColor(config.color) !== shared) {
       config = await brushTray.patch(preset.id,brush => ({color:parseColor(shared,brush.color[3])}));
@@ -2271,7 +2286,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     await controller.selectBrush(preset.profileId, preset.revision);
     const config = await controller.readBrushConfig();
     if (!config) return;
-    await controller.setBrushConfig({...config, color:previous.color, opacity:previous.opacity, size:previous.size});
+    await controller.setBrushConfig({...config, color:previous.color, opacity:previous.opacity, size:previous.size,
+      ...(isWindows ? {thinning: 0} : {})});
     setBrush(await controller.readBrushConfig());
   });
   const zoom = (factor: number, absolute = false) => run(async () => {
@@ -3126,7 +3142,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </View>
       {activeDebugTab === 'inkPreview' && inkPreview && <ScrollView keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.parameterContent}>
-        <NativeInkPreviewControls key={demoControllerKey(controller)} preview={inkPreview} brush={ink ? brush : null} />
+        <NativeInkPreviewControls key={demoControllerKey(controller)} preview={inkPreview} brush={ink ? brush : null}
+          round={!!ink && selectedBrushId === 'round'} />
       </ScrollView>}
       {activeDebugTab === 'canvasResolution' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         <WindowsCanvasResolutionControls controller={controller} ready={ready} width={state?.surface.width ?? 0}

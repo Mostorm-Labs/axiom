@@ -16,6 +16,8 @@ enum class WindowsInkBrushes { kRoundPresets, kRoundAndMarker, kAllInk };
 
 struct WindowsInkOptions {
     bool enabled = true;
+    // Only round presets may omit the regular preview under a live Windows layer.
+    bool roundSkiaPreview = true;
     WindowsInkBrushes brushes = WindowsInkBrushes::kRoundPresets;
     std::optional<std::uint32_t> rgb;
     std::optional<double> opacity;
@@ -34,12 +36,18 @@ struct WindowsInkOptions {
         return kind == InkPreviewKind::round;
     }
 
+    bool ownsRoundPreview(std::string_view profile, foundation::InkFamily family) const noexcept {
+        return !roundSkiaPreview && allows(profile, family) && inkPreviewKind(profile, family) == InkPreviewKind::round;
+    }
+
     std::optional<WindowsInkOptions> patched(const nlohmann::json& patch) const {
         if (!patch.is_object()) return std::nullopt;
         WindowsInkOptions next = *this;
         for (const auto& [key, value] : patch.items()) {
             if (key == "enabled" && value.is_boolean()) {
                 next.enabled = value.get<bool>();
+            } else if (key == "roundSkiaPreview" && value.is_boolean()) {
+                next.roundSkiaPreview = value.get<bool>();
             } else if (key == "brushMode") {
                 if (value == "round") next.brushes = WindowsInkBrushes::kRoundPresets;
                 else if (value == "allInk") next.brushes = WindowsInkBrushes::kAllInk;
@@ -87,7 +95,7 @@ struct WindowsInkOptions {
         }
         const auto mode = brushes == WindowsInkBrushes::kRoundPresets ? "round" :
                           brushes == WindowsInkBrushes::kAllInk ? "allInk" : "roundAndMarker";
-        return {{"enabled", enabled}, {"brushMode", mode}, {"color", color},
+        return {{"enabled", enabled}, {"roundSkiaPreview", roundSkiaPreview}, {"brushMode", mode}, {"color", color},
                 {"opacity", opacity ? nlohmann::json(*opacity) : nlohmann::json("brush")},
                 {"showDelayMs", showDelayMs}, {"hideAfter", hideOnLift ? "lift" : "presented"},
                 {"hideDelayMs", hideDelayMs}};

@@ -54,6 +54,10 @@ host attempts acceleration only for `round-regular` and `round-handdrawn`,
 using the current base width, board-adjusted RGB and effective alpha.
 Opt out with `{"androidInkPreview":{"enabled":false}}` in the managed
 Android session or `{"windowsInkPreview":{"enabled":false}}` on Windows.
+Both managed preview settings also accept `roundSkiaPreview` (boolean,
+default true). False permits the platform preview alone for an accelerated
+round preset. All other presets retain their ordinary live brush preview,
+including when the host enables acceleration for additional brushes.
 These switches control transient presentation and preserve normal input,
 document operations and undo. Android strategy selection is local to Android.
 
@@ -95,6 +99,17 @@ acknowledgement means the frame was queued to the surface, with display
 composition occurring asynchronously. Reset all retained visuals on
 detachment, resize or loss of focus. Invalid ABI records, wrong threads and
 stale attachments follow the existing native status rules.
+
+The additive Android entry `axiom_native_android_ink_covered_frame` accepts the
+same session, attachment and caller-owned output as `axiom_native_android_ink_frame`,
+plus the current source and pointer IDs. Use it only while a layer displays
+the current round contact reported by `ink_input` with `read_style = 1`.
+This hint lasts one frame. It suppresses duplicate live drawing only for
+that single admitted contact. Ink geometry and canonical work still advance.
+Use the ordinary frame on loss, release or contact change. A stale attachment
+is rejected. A missing or mismatched contact results in an ordinary frame.
+The ABI v1 structures and existing functions are unchanged. Pair this
+managed host with the matching Android runtime.
 
 ## Board color mode
 

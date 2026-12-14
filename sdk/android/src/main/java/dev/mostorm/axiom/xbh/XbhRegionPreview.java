@@ -52,6 +52,10 @@ final class XbhRegionPreview {
     static boolean inUse() { return owner != null; }
     boolean failed() { return failed; }
     boolean hasContact() { return current != null; }
+    boolean hasDrawing() {
+        Contact contact = current;
+        return contact != null && !contact.finished && contact.regions > 0;
+    }
 
     private static InkRegionDriver<Bitmap> displayAdapter(AccelerateDraw device) {
         return new InkRegionDriver<Bitmap>() {
@@ -143,7 +147,7 @@ final class XbhRegionPreview {
         volatile boolean finished;
         long deadline;
         float lastX, lastY;
-        int regions;
+        volatile int regions;
 
         Contact(Rect clip, int[] origin, float x, float y, float width, int rgb, float opacity, long showAt) {
             this.clip = clip;

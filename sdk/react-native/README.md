@@ -194,6 +194,20 @@ To start with acceleration disabled, pass
 `{windowsInkPreview: {enabled: false}}` to `createNativeController` on Windows.
 The controller can re-enable it later with `configure({enabled: true})`.
 
+### Round pen preview
+
+On Windows and Android, `roundSkiaPreview` is a separate session preference
+for `round-regular` and `round-handdrawn`. It defaults to `true` in the SDK.
+To let the accelerated layer draw a round pen alone, use
+`await preview?.configure({roundSkiaPreview: false})`. Other brushes keep the
+regular preview even with `brushMode: 'allInk'`. Unaccelerated input keeps
+Skia. On Android the host waits for the S65 layer to display the stroke
+before skipping duplicate frames. Older builds omit this setting.
+
+The Windows RN Demo starts with this switch off, round pen thinning at zero
+and a 250 ms hold after presentation. These choices apply to new strokes.
+Use **参数 → 笔迹加速 → 圆头笔 Skia 预览** to compare both layers.
+
 ### Demo calibration
 
 Open **参数 → 笔迹加速** to compare brushes, custom paint and handoff timing.
@@ -204,7 +218,7 @@ calibration session to the RNW defaults, reset every field explicitly.
 ```ts
 await controller.windowsInkPreview?.configure({
   enabled: true, brushMode: 'round', color: 'brush', opacity: 'brush',
-  showDelayMs: 0, hideAfter: 'presented', hideDelayMs: 0,
+  showDelayMs: 0, hideAfter: 'presented', hideDelayMs: 0, roundSkiaPreview: true,
 });
 ```
 

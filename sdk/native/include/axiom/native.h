@@ -73,6 +73,12 @@ AXIOM_NATIVE_API int axiom_native_android_ink_input(const char* session,uint64_t
    canonical generation. As with frame(), Android acknowledges EGL submission. */
 AXIOM_NATIVE_API int axiom_native_android_ink_frame(const char* session,uint64_t generation,
  uint64_t* presented_generation);
+/* Same frame and output ownership as ink_frame. A host that is already
+   displaying one round contact can skip its duplicate preview for this frame.
+   Pass the same source and pointer as ink_input with read_style. A missing or
+   non-round contact falls back to regular rendering. No retained pointers. */
+AXIOM_NATIVE_API int axiom_native_android_ink_covered_frame(const char* session,uint64_t generation,
+ uint64_t source,uint64_t pointer,uint64_t* presented_generation);
 #endif
 /* Host-only mouse hover in finite, view-local logical coordinates. Pass -1,-1
    on leave. This call uses the current attachment generation and has no

@@ -114,6 +114,14 @@ int axiom_native_android_ink_frame(const char* s,uint64_t g,uint64_t* presented)
   return registry->frame(s,g,presented)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
  });
 }
+int axiom_native_android_ink_covered_frame(const char* s,uint64_t g,uint64_t source,uint64_t pointer,uint64_t* presented){
+ return safe([&]() -> int {
+  if(const int status=check())return status;
+  if(!token(s)||!presented||source<1||source>3||!pointer)return AXIOM_NATIVE_INVALID_ARGUMENT;
+  *presented=0;
+  return registry->frame(s,g,presented,source,pointer)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
+ });
+}
 #endif
 int axiom_native_call(const char* s,const char* json,size_t length,const uint8_t* bytes,size_t size,axiom_native_buffer* out){return safe([&]() -> int {
  if(const int status=check())return status;if(!token(s)||!json||!out||(!bytes&&size))return AXIOM_NATIVE_INVALID_ARGUMENT;

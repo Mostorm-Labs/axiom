@@ -64,11 +64,14 @@ JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_input(
   return !samples.empty()&&axiom_native_input(string(e,t).c_str(),std::uint64_t(g),samples.data(),samples.size())==0;
  }catch(const std::exception& ex){failure(e,ex);return false;}
 }
-JNIEXPORT jlong JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_inkFrame(JNIEnv* e,jobject,jstring t,jlong g) {
+JNIEXPORT jlong JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_inkFrame(JNIEnv* e,jobject,jstring t,jlong g,jlong covered) {
  try {
   std::uint64_t presented=0;
-  return axiom_native_android_ink_frame(string(e,t).c_str(),std::uint64_t(g),&presented)==0
-      ? static_cast<jlong>(presented) : 0;
+  const auto session=string(e,t);
+  const auto status=covered>0
+      ? axiom_native_android_ink_covered_frame(session.c_str(),std::uint64_t(g),2,std::uint64_t(covered),&presented)
+      : axiom_native_android_ink_frame(session.c_str(),std::uint64_t(g),&presented);
+  return status==AXIOM_NATIVE_OK ? static_cast<jlong>(presented) : 0;
  }catch(const std::exception& ex){failure(e,ex);return 0;}
 }
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_inkInput(

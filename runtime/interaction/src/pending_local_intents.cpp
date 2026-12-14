@@ -206,7 +206,8 @@ bool CanvasEditingRuntime::servicePendingLocalHead()noexcept{
        ok = applyLocalHistoryOperation(std::move(forward), std::move(*p->brushInverse), bytes);
      }
    }
-   if(ok&&lastAppliedCommit_){
+   // A platform-only brush has no Skia session to retire after the queued commit.
+   if(ok&&lastAppliedCommit_&&!p->platformPresentedInk){
     if(auto* display=findDisplay(p->session,DisplayKind::kBrush))sealDisplay(*display,*lastAppliedCommit_,p->creates.front().id);
     const ink::CanonicalHandoffIdentity identity{1U,p->session,1U,lastAppliedCommit_->operation_id,lastAppliedCommit_->commit_stamp,render::SurfaceGeneration{previewProvider_?previewProvider_->generation():surface_.generation}};
     if(canonicalVisibilitySink_)(void)canonicalVisibilitySink_->canonicalCommitted(identity,*lastAppliedCommit_);

@@ -557,7 +557,7 @@ bool RuntimeCompositionCore::releaseCpuWorkerGrant(std::uint64_t e,std::uint64_t
 }
 std::size_t RuntimeCompositionCore::cpuWorkerGrantBytes()const noexcept{return runtime_?runtime_->cpuWorkerGrantBytes():0;}
 bool RuntimeCompositionCore::serviceFrameOpportunity(
-    bool forceCanonical, RuntimeFrameOpportunity& out) noexcept {
+    bool forceCanonical, RuntimeFrameOpportunity& out, bool roundInkCovered) noexcept {
 
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
   g5::OwnerScope g5Owner;
@@ -662,7 +662,13 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   out.previewActive = runtime_->previewActive();
   out.previewDirty = runtime_->previewRenderState().dirty||runtime_->previewDisplayDirty();
   bool continuedStroke = false;
-  if (out.previewActive && out.previewDirty && !pendingPreviewCapture_.has_value()) {
+  // Keep the current preview dirty while a live platform layer covers it.
+  // Driver loss, multitouch or release resumes from the complete geometry.
+  // Never suppress other work or manufacture a Skia presentation receipt.
+  if (roundInkCovered && out.previewActive && out.previewDirty && !pendingPreviewCapture_ &&
+      !runtime_->pendingCanonicalHandoffCount() && !editingTransient) {
+    runtime_->setPreviewOverlayVisible(false);
+  } else if (out.previewActive && out.previewDirty && !pendingPreviewCapture_.has_value()) {
     if (nextPreviewWorkId_ == std::numeric_limits<std::uint64_t>::max()) return false;
     interaction::PreviewPresentationCapture capture{};
     if (runtime_->capturePreviewPresentation(capture)) {

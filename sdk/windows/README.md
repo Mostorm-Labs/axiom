@@ -148,6 +148,12 @@ brushes. The laser and eraser remain separate. Set `color` to `brush` or
 `#RRGGBB`, and `opacity` to `brush` or 0–1. Both delays are 0–250 integer
 milliseconds. The hide delay counts from lift or from composition of the
 matching frame (`presented`). Overlapping contacts share a visible layer.
+On a live board `roundSkiaPreview` defaults to true. Set it to false to skip
+the regular brush preview for round presets routed through Windows Ink.
+This preference survives toggling acceleration. Other brushes and ordinary
+pointer input retain their regular preview. Completed-stroke annotation
+already uses its own preview. The command still accepts only idle changes.
+
 The C ABI accepts `{"command":"windowsInkPreview","action":"read"}` and
 `{"command":"windowsInkPreview","action":"configure","settings":{"enabled":false}}`.
 Inspect `value.status` and `value.settings` on success. A `BUSY` response

@@ -61,7 +61,9 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, con
                                 : settings.tipWidth;
     // A square marker tip stays axis-aligned to match straight canonical strokes.
     settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
-    settings.pressure = brush.pressureSource == foundation::InkPressureSource::kDevice;
+    const bool fixedRound = inkPreviewKind(controls.preset.profileId, brush.family) == InkPreviewKind::round &&
+                            brush.thinning == 0;
+    settings.pressure = !fixedRound && brush.pressureSource == foundation::InkPressureSource::kDevice;
     const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
     // A host override is a display color. Only brush paint follows the board mode.
     const auto& color = paint.color;
@@ -196,8 +198,16 @@ bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, Annotati
         if (update.phase == WindowsInkPhase::kDown) {
             batch.samples.push_back(sample(update.points.back(), pointer, input::PointerPhase::kDown,
                                            logicalPerPixel, update.kind));
-            if (const auto key = owner.beginContact(batch)) {
-                live_.emplace(update.pointer, Contact{*key, update.points.back().timestampUs});
+            // Only a contact routed through a working platform presenter may omit
+            // the duplicate preview. Fallback WM_POINTER input keeps the normal path.
+            bool platformPresented = false;
+            if (!options_.roundSkiaPreview && presenter.enabled() && !presenter.surfaceFailed()) {
+                const auto controls = canvasControls(owner);
+                platformPresented = controls.brushConfig &&
+                    options_.ownsRoundPreview(controls.preset.profileId, controls.brushConfig->family);
+            }
+            if (const auto key = runtime::RuntimePlatformAccess::beginContact(owner, batch, platformPresented)) {
+                live_.emplace(update.pointer, Contact{*key, update.points.back().timestampUs, platformPresented});
                 admitTouch(*key);
             } else {
                 ok = false;
@@ -206,7 +216,7 @@ bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, Annotati
         }
         const auto contact = live_.find(update.pointer);
         if (contact == live_.end()) continue;
-        auto& [key, latestUs] = contact->second;
+        auto& [key, latestUs, platformPresented] = contact->second;
         if (update.phase == WindowsInkPhase::kCancel) {
             const auto terminal = sample(update.points.back(), pointer, input::PointerPhase::kCancel, logicalPerPixel, update.kind);
             (void)owner.cancelContact(key, terminal.sequence, terminal.timestampNs);
@@ -224,7 +234,7 @@ bool WindowsInkHandoff::collectLive(runtime::RuntimeComposition& owner, Annotati
         }
         if (batch.samples.empty()) continue;
         const auto before = up ? inkCommitState(owner) : InkCommitState{};
-        const bool accepted = owner.submitContact(key, batch);
+        const bool accepted = runtime::RuntimePlatformAccess::submitContact(owner, key, batch, platformPresented);
         if (up) {
             const auto after = inkCommitState(owner);
             if (accepted && after.pendingSerial > before.pendingSerial)

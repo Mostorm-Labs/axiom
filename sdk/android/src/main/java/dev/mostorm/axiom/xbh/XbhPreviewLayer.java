@@ -60,6 +60,7 @@ final class XbhPreviewLayer {
     private float downX, downY;
     private long downAt;
     private Slot active;
+    private boolean roundContact;
 
     static boolean isSupportedDevice() {
         return "S65".equals(Build.PRODUCT) && Process.is64Bit()
@@ -198,6 +199,7 @@ final class XbhPreviewLayer {
         }
         if (needsStyle()) {
             long kind = feedback[1];
+            roundContact = kind == ROUND_INK;
             if (!allowsBrush(kind, allInk)) {
                 pointer = -1;
                 return;
@@ -229,6 +231,14 @@ final class XbhPreviewLayer {
         }
     }
 
+    // Keep the fallback until this contact has a real texture latch or firmware update.
+    // A ready driver alone does not mean that the stroke has become visible.
+    long coveredRoundPointer() {
+        if (pointer < 0 || !roundContact || !isReady() || !host.hasWindowFocus()) return 0;
+        boolean shown = region != null ? region.hasDrawing() : active != null && active.shown;
+        return shown ? pointer + 1L : 0;
+    }
+
     boolean hasReleasedStrokes() {
         for (Slot slot : slots) if (slot != null && slot.handoff != null) return true;
         return false;
@@ -246,6 +256,7 @@ final class XbhPreviewLayer {
 
     private void cancelActive() {
         pointer = -1;
+        roundContact = false;
         if (region != null) region.cancel();
         if (active != null) active.clear();
         active = null;

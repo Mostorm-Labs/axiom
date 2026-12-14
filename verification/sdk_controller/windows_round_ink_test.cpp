@@ -483,7 +483,7 @@ int main(int argc, char** argv) {
         const auto startup = host.request({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
         require(startup.at("status") == "ready" && startup.at("settings") == Json{
                 {"enabled", true}, {"brushMode", "round"}, {"color", "brush"}, {"opacity", "brush"},
-                {"showDelayMs", 0}, {"hideAfter", "presented"}, {"hideDelayMs", 0}},
+                {"showDelayMs", 0}, {"hideAfter", "presented"}, {"hideDelayMs", 0}, {"roundSkiaPreview", true}},
                 "the native defaults match the ordinary board and annotation");
         const auto before = host.request({{"command", "windowsCanvasResolution"}, {"action", "read"}}).at("value");
         const auto resized = host.request({{"command", "windowsCanvasResolution"}, {"action", "set"},
@@ -504,6 +504,7 @@ int main(int argc, char** argv) {
         checkNativeStroke(host, pen, x, y);
         checkBrushFollow(host, x, y);
         host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}, {"opacity", 1}});
+        configureIdleInk(host, {{"roundSkiaPreview", false}});
         checkFingerInk(host, x, y);
         checkTouchNavigation(host, x, y + 54);
 
@@ -519,7 +520,9 @@ int main(int argc, char** argv) {
         host.request({{"command", "control"}, {"kind", "preset"}, {"profileId", "round-handdrawn"}, {"revision", 6}});
         host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}});
         host.pump();
+        configureIdleInk(host, {{"roundSkiaPreview", false}, {"hideAfter", "presented"}, {"hideDelayMs", 250}});
         checkNativeStroke(host, pen, x, y + 96);
+        configureIdleInk(host, {{"hideDelayMs", 0}});
         checkPencilFallback(host, pen, x, y);
         checkConfiguredPreview(host, pen, x, y + 52);
         std::cout << "RNW-style round pens, blue finger preview, ink handoff, undo, touch zoom, reattach, and pencil fallback passed.\n";

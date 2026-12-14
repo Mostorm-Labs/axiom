@@ -64,6 +64,7 @@ struct CpuPendingEraseState final {
        sceneStamp.failed,preparedHistory.has_value(),publicationPrepared};
   }
   Phase phase=Phase::Active;
+  bool platformPresentedInk=false;
   std::uint64_t session=0,serial=0,traceGrant=0,payloadGrant=0,grantExecutor=0,payloadExecutor=0;
   std::size_t payloadBytes=0,candidateCapacity=0;
   std::optional<resources::ResourceLease> candidateMetadata;

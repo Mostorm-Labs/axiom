@@ -8,6 +8,9 @@ import NativeAxiom from './specs/NativeAxiom';
 export interface NativeInkPreviewSettings {
   /** Both hosts attempt device acceleration by default. Check status for actual availability. */
   readonly enabled: boolean;
+  /** Keep the Skia preview for accelerated round pens. Other brushes and
+   * ordinary input always use it. Defaults to true. Older hosts omit it. */
+  readonly roundSkiaPreview?: boolean;
   /** Use supported round presets, or preview any persistent writing brush as a simple stroke. */
   readonly brushMode: 'round' | 'allInk';
   readonly color: 'brush' | `#${string}`;
@@ -57,6 +60,7 @@ function copyInkOptions(settings: Partial<AndroidInkPreviewSettings>, android: b
   for (const [key, value] of Object.entries(options)) {
     switch (key) {
       case 'enabled':
+      case 'roundSkiaPreview':
         if (typeof value === 'boolean') continue;
         break;
       case 'brushMode':

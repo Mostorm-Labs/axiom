@@ -68,9 +68,26 @@ void queuedPreview() {
 
 void optionsAndBrushes() {
     const WindowsInkOptions defaults;
-    check(defaults.json() == Json{{"enabled",true},{"brushMode","round"},{"color","brush"},{"opacity","brush"},
+    check(defaults.json() == Json{{"enabled",true},{"roundSkiaPreview",true},{"brushMode","round"},{"color","brush"},{"opacity","brush"},
                                   {"showDelayMs",0},{"hideAfter","presented"},{"hideDelayMs",0}},
           "use the same default paint and timing as the Android adapter");
+    const auto only = defaults.patched({{"roundSkiaPreview", false}, {"hideDelayMs", 250}});
+    check(only && only->json().at("roundSkiaPreview") == false && only->hideDelayMs == 250,
+          "disable only the duplicate preview and keep the platform handoff");
+    check(only->allows("round-regular", InkFamily::kRound) &&
+          only->patched({{"enabled", false}})->json().at("roundSkiaPreview") == false &&
+          only->patched({{"roundSkiaPreview", true}})->roundSkiaPreview,
+          "changing acceleration or paint preserves the independent preview option");
+    const auto all = only->patched({{"brushMode", "allInk"}});
+    check(!defaults.ownsRoundPreview("round-regular", InkFamily::kRound) &&
+          all->ownsRoundPreview("round-regular", InkFamily::kRound) &&
+          all->ownsRoundPreview("round-handdrawn", InkFamily::kRound) &&
+          !all->ownsRoundPreview("fountain-pen-v1", InkFamily::kRound) &&
+          !all->ownsRoundPreview("pencil-compact-v1", InkFamily::kRound) &&
+          !all->ownsRoundPreview("marker-compact-v1", InkFamily::kMarker) &&
+          !all->patched({{"enabled", false}})->ownsRoundPreview("round-regular", InkFamily::kRound) &&
+          !all->patched({{"opacity", 0}})->ownsRoundPreview("round-regular", InkFamily::kRound),
+          "allInk never opts other brushes out of their regular preview");
     check(defaults.allows("round-regular", InkFamily::kRound) &&
           !defaults.allows("fountain-pen-v1", InkFamily::kRound) &&
           !defaults.allows("round-regular", InkFamily::kMarker), "match both preset and family");
@@ -102,7 +119,7 @@ void optionsAndBrushes() {
     check(!clear->patched({{"enabled", false}})->allows("round-regular", InkFamily::kRound), "disable the overlay");
     check(!clear->patched({{"opacity", 0}})->allows("round-regular", InkFamily::kRound), "zero opacity uses normal input");
     for (const auto& invalid : std::vector<Json>{
-             nullptr, Json::array(), {{"enabled", 1}}, {{"brushMode", "laser"}}, {{"color", "red"}},
+             nullptr, Json::array(), {{"enabled", 1}}, {{"roundSkiaPreview", 0}}, {{"roundSkiaPreview", nullptr}}, {{"brushMode", "laser"}}, {{"color", "red"}},
              {{"color", "#12345g"}}, {{"opacity", 1.01}}, {{"opacity", nullptr}}, {{"opacity", -0.2}},
              {{"showDelayMs", -1}}, {{"showDelayMs", 1.5}}, {{"hideDelayMs", 251}}, {{"hideAfter", "commit"}},
              {{"showDelayMs", 4294967296ULL}}, {{"color", "#000000"}, {"unknown", 1}}}) {

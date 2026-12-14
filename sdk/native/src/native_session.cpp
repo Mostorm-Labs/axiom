@@ -56,13 +56,19 @@ public:
  std::uint64_t generation=0;
  bool attached=false,busy=false;
  std::map<std::pair<input::InputSourceId,input::PointerId>,input::PointerKey> contacts;
+ std::optional<input::PointerKey> observedRound;
+ void observe(const input::PointerKey& key, AndroidInkFeedback& feedback) {
+  observeInk(*session->composition(),key,feedback);
+  if (feedback.readStyle && feedback.kind==1) observedRound=key;
+  else if (observedRound==key && (!feedback.admitted || feedback.readStyle)) observedRound.reset();
+ }
  std::uint64_t sequence=0;
  ~Entry(){if(session){session->clearCallbacks();session->platform().release();}}
  NativeSessionPlatform& platform(){return static_cast<NativeSessionPlatform&>(session->platform());}
  bool cancel(){
   if(!session)return true;
   for(const auto& [id,key]:contacts){(void)id;if(!session->composition()->cancelContact(key,++sequence,platform().nowNs()))return false;}
-  contacts.clear();return true;
+  observedRound.reset();contacts.clear();return true;
  }
 };
 NativeSessions::NativeSessions(PlatformFactory factory):factory_(std::move(factory)){}
@@ -118,10 +124,19 @@ bool NativeSessions::resize(const std::string& token,std::uint64_t generation,fl
  e->platform().cancelPlatformInput();
  return Json::parse(e->session->call(Json{{"command","resize"},{"width",w},{"height",h},{"dpr",dpr}}.dump())).value("ok",false);
 }
-bool NativeSessions::frame(const std::string& token,std::uint64_t generation,std::uint64_t* presented){
+bool NativeSessions::frame(const std::string& token,std::uint64_t generation,std::uint64_t* presented,
+                           input::InputSourceId coveredSource,input::PointerId coveredPointer){
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation)return false;
  e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
+ auto& covered=e->platform().roundInkCovered;
+ struct ResetCoverage{bool& value;~ResetCoverage(){value=false;}}resetCoverage{covered};
+ if (coveredPointer && e->contacts.size()==1 && e->observedRound) {
+  const auto& key=*e->observedRound;
+  covered=key.source==coveredSource && key.pointer==coveredPointer &&
+      e->contacts.begin()->second==key &&
+      runtime::RuntimePlatformAccess::core(*e->session->composition()).platformPointerIsInk(key);
+ }
  const bool ok=Json::parse(e->session->call(R"({"command":"frame"})")).value("ok",false);
  if(ok&&presented)*presented=e->platform().presentedInkGeneration();
  return ok;
@@ -163,7 +178,7 @@ bool NativeSessions::input(const std::string& token,std::uint64_t generation,
   if(!key)return false;
   e->contacts.emplace(id,*key);
   pause.keepPaused();
-  if(feedback)observeInk(*e->session->composition(),*key,*feedback);
+  if(feedback)e->observe(*key,*feedback);
   return true;
  }
  const auto i=e->contacts.find(id);if(i==e->contacts.end())return false;
@@ -178,11 +193,12 @@ bool NativeSessions::input(const std::string& token,std::uint64_t generation,
    const auto after = core.readback().semanticGeneration;
    if (after > before) feedback->committed = after;
   } else if (phase == input::PointerPhase::kMove) {
-   observeInk(owner, i->second, *feedback);
+   e->observe(i->second, *feedback);
   }
  }
  if ((phase==input::PointerPhase::kUp||phase==input::PointerPhase::kCancel) &&
      (accepted || core.platformKey(first.source, first.pointer) != i->second)) {
+  if (e->observedRound==i->second) e->observedRound.reset();
   e->contacts.erase(i);
   if (e->contacts.empty()) e->platform().resumePlatformInput();
  }

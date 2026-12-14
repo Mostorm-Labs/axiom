@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
+#include "canvas/input/pointer_key.hpp"
 #include "canvas/foundation/object_id.hpp"
 #include "canvas/foundation/board_color_mode.hpp"
 #include "canvas/runtime/canvas_control_types.hpp"
@@ -36,6 +37,12 @@ class RuntimePlatformAccess final {
       RuntimeComposition&, std::vector<std::uint8_t>, std::optional<foundation::ObjectId> fallback);
   // Configure an ink-only contact policy before binding the platform surface.
   [[nodiscard]] static bool configureMultiInk(RuntimeComposition&) noexcept;
+  // Live contacts use the same generation and admission checks as the public facade.
+  // The adapter fixes preview ownership at Down and keeps it through terminal input.
+  [[nodiscard]] static std::optional<input::PointerKey> beginContact(
+      RuntimeComposition&, const input::PlatformPointerBatch&, bool platformPresentedInk) noexcept;
+  [[nodiscard]] static bool submitContact(RuntimeComposition&, const input::PointerKey&,
+      const input::PlatformPointerBatch&, bool platformPresentedInk) noexcept;
   // A complete stroke whose platform presentation is already owned by the host.
   [[nodiscard]] static bool submitCompletedInk(RuntimeComposition&,
                                                const input::PlatformPointerBatch&) noexcept;

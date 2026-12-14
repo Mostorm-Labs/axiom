@@ -111,6 +111,7 @@ controller event pump. The NDK alone has no Java layer or callback.
 | Field | Default | Calibration options |
 | --- | --- | --- |
 | enabled | true | true or false |
+| roundSkiaPreview | true | Set false to skip duplicate live Skia draws only while the S65 layer is displaying a round pen. Other pens and normal fallback keep Skia. |
 | brushMode | round | round or allInk for persistent brushes |
 | color | brush | brush or #RRGGBB |
 | opacity | brush | brush or a number from 0 to 1 |

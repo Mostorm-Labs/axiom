@@ -97,7 +97,11 @@ public:
  bool detach()override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).loseSurface();}
  bool resize(float,float,float)override{return true;}
  bool lose()override{return true;}
- Json frame(bool)override{return {{"ok",owner_&&owner_->ownerPump()}};}
+ static inline bool sawCoverage = false;
+ Json frame(bool)override{
+  sawCoverage = roundInkCovered;
+  return {{"ok",owner_&&owner_->ownerPump()}};
+ }
  bool shutdown()override{return true;}
  void release()noexcept override{owner_=nullptr;}
  std::uint64_t nowNs()const noexcept override{return 1000000000;}
@@ -196,9 +200,17 @@ int main(){
    feedback.readStyle = true;
    expect(sessions.input(token, next, {{pen}}, &feedback) && feedback.admitted && feedback.kind == 1,
           "round pen supplies platform feedback");
+   expect(sessions.frame(token, next, nullptr, pen.source, pen.pointer) && Platform::sawCoverage,
+          "only the admitted round contact may skip a preview");
+   expect(sessions.frame(token, next) && !Platform::sawCoverage, "lost acceleration restores the next frame");
+   expect(sessions.frame(token, next, nullptr, pen.source, pen.pointer+1) && !Platform::sawCoverage,
+          "a foreign pointer never suppresses preview work");
+   expect(!sessions.frame(token, first, nullptr, pen.source, pen.pointer), "reject stale coverage attachment");
    pen.timestampNs++;
    pen.phase = input::PointerPhase::kCancel;
    expect(sessions.input(token, next, {{pen}}), "cancel feedback probe");
+   expect(sessions.frame(token, next, nullptr, pen.source, pen.pointer) && !Platform::sawCoverage,
+          "cancellation clears preview coverage");
    return feedback.color;
   };
   const auto light = readPaint(2100);

@@ -89,6 +89,8 @@ internal class InkPreviewSession(private var options: InkPreviewOptions) {
               style: FloatArray, density: Float) {
     layer?.observe(event, phase, accepted, feedback, style, density)
   }
+  fun coveredRoundPointer(): Long =
+    if (options.roundSkiaPreview) 0L else layer?.coveredRoundPointer() ?: 0L
   fun hasReleasedStrokes() = layer?.hasReleasedStrokes() == true
   fun onFrame(presented: Long) {
     layer?.onFrame(presented)

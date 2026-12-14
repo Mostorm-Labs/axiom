@@ -4,12 +4,17 @@ import {
   type ColorValue, type TurboModule, type ViewProps,
 } from 'react-native';
 import {AxiomError} from '../../../sdk/react-native/src/index';
-import type {NativeController} from '../../../sdk/react-native/src/controller';
+import {createNativeController, type NativeController, type NativeControllerOptions} from '../../../sdk/react-native/src/controller';
 import NativeAxiom from '../../../sdk/react-native/src/specs/NativeAxiom';
 import NativeCanvasView, {type NativeProps} from '../../../sdk/react-native/src/specs/AxiomCanvasViewNativeComponent';
 import {decodeImageBytes, encodeImageBytes, type DemoFileHost, type ImageMime} from './demo-file-host';
 
-export {createNativeController as createDemoController} from '../../../sdk/react-native/src/controller';
+export function createDemoController(options: NativeControllerOptions) {
+  if (Platform.OS !== 'windows') return createNativeController(options);
+  return createNativeController({...options, windowsInkPreview: {
+    roundSkiaPreview: false, hideAfter: 'presented', hideDelayMs: 250, ...options.windowsInkPreview,
+  }});
+}
 export type {NativeController as DemoController} from '../../../sdk/react-native/src/controller';
 
 export const isWebDemo = false;

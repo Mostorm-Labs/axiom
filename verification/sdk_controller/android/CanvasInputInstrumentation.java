@@ -75,16 +75,23 @@ public final class CanvasInputInstrumentation extends Instrumentation {
   private void checkPreviewDefaults() throws Exception {
     JSONObject value = previewRequest("read", "null").getJSONObject("value");
     JSONObject settings = value.getJSONObject("settings");
-    if (!settings.getBoolean("enabled") || !"round".equals(settings.getString("brushMode"))
+    if (!settings.getBoolean("roundSkiaPreview") || !settings.getBoolean("enabled") || !"round".equals(settings.getString("brushMode"))
         || !"surface".equals(settings.getString("refreshStrategy"))
         || !"brush".equals(settings.getString("color")) || !"brush".equals(settings.getString("opacity"))
         || !"presented".equals(settings.getString("hideAfter"))
         || settings.getInt("showDelayMs") != 0 || settings.getInt("hideDelayMs") != 0)
       throw new AssertionError("Expected brush-matched round-pen defaults: " + value);
+    if (previewRequest("configure", "{\"roundSkiaPreview\":false}").getJSONObject("value")
+        .getJSONObject("settings").getBoolean("roundSkiaPreview")) throw new AssertionError("Round preview toggle failed");
+    if (previewRequest("configure", "{\"roundSkiaPreview\":0}").getBoolean("ok"))
+      throw new AssertionError("Non-boolean round preview accepted");
     if (previewRequest("configure", "{\"enabled\":false}").getJSONObject("value")
         .getJSONObject("settings").getBoolean("enabled")) throw new AssertionError("Disable failed");
     if (!previewRequest("configure", "{\"enabled\":true}").getJSONObject("value")
         .getJSONObject("settings").getBoolean("enabled")) throw new AssertionError("Re-enable failed");
+    if (previewRequest("read", "null").getJSONObject("value").getJSONObject("settings")
+        .getBoolean("roundSkiaPreview")) throw new AssertionError("Acceleration reset round preview");
+    previewRequest("configure", "{\"roundSkiaPreview\":true}");
     if (requireSurfacePreview) {
       for (int attempt = 0; attempt < 50; ++attempt) {
         value = previewRequest("read", "null").getJSONObject("value");

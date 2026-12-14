@@ -12,9 +12,9 @@ register('data:text/javascript,' + encodeURIComponent(`
   }
 `));
 const platform = {OS:'windows'};
-let calls = 0, reply;
+let calls = 0, reply, startup;
 globalThis.host = {platform, module: {
-  createSession:async()=> '1'.repeat(32), close:async()=>{},
+  createSession:async json=> {startup=JSON.parse(json); return '1'.repeat(32);}, close:async()=>{},
   async request(token, json) {
     ++calls;
     assert.equal(token,'1'.repeat(32));
@@ -85,6 +85,21 @@ for (const os of ['windows', 'android']) test(os+' preview is session scoped, de
   assert.notEqual(events.at(-1),'late');
   await controller.close();
   assert.throws(()=>preview.subscribe(()=>{}),{code:'CLOSED'});
+});
+
+for (const os of ['windows','android']) test(os+' round preview is independent of acceleration', async t=>{
+  platform.OS=os;
+  const key=os+'InkPreview';
+  const settings={roundSkiaPreview:false, hideAfter:'presented', hideDelayMs:250};
+  const controller=await createNativeController({[key]:settings});
+  t.after(()=>controller.close());
+  assert.deepEqual(startup[key],settings);
+  reply={ok:true,value:{status:'ready',settings:{...settings}}};
+  const preview=controller[key];
+  assert.equal((await preview.configure({roundSkiaPreview:true})).settings.roundSkiaPreview,true);
+  await assert.rejects(preview.configure({roundSkiaPreview:0}),{code:'INVALID_ARGUMENT'});
+  assert.equal((await preview.configure({enabled:false})).settings.roundSkiaPreview,true);
+  await assert.rejects(createNativeController({[key]:{roundSkiaPreview:null}}),{code:'INVALID_ARGUMENT'});
 });
 
 test('read failure, successful retry and async listener isolation', async t=>{

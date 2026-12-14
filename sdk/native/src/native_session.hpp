@@ -15,6 +15,8 @@ public:
  virtual bool detach()=0;
  virtual std::optional<std::uint32_t> windowsRenderLimit() const noexcept { return std::nullopt; }
  virtual bool setWindowsRenderLimit(std::uint32_t) { return false; }
+ // Set only for the duration of a validated frame, never across attachments.
+ bool roundInkCovered = false;
  virtual std::uint64_t presentedInkGeneration() const noexcept { return 0; }
  // Native collectors may have input in flight outside the Runtime owner thread.
  virtual bool pausePlatformInput() { return true; }
@@ -37,7 +39,8 @@ public:
  std::uint64_t attach(const std::string&,const NativeView&);
  bool detach(const std::string&,std::uint64_t);
  bool resize(const std::string&,std::uint64_t,float,float,float);
- bool frame(const std::string&,std::uint64_t,std::uint64_t* presented=nullptr);
+ bool frame(const std::string&,std::uint64_t,std::uint64_t* presented=nullptr,
+            input::InputSourceId coveredSource=0, input::PointerId coveredPointer=0);
  bool input(const std::string&,std::uint64_t,const input::PlatformPointerBatch&,
             AndroidInkFeedback* feedback=nullptr);
  bool hover(const std::string&,std::uint64_t,float x,float y);

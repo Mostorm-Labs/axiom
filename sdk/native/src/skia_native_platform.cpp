@@ -95,7 +95,7 @@ public:
   if(!owner_||!canonical_||!preview_)return {{"ok",false},{"code","NOT_ATTACHED"}};
   serviceCanonicalPresentation();
   runtime::RuntimeFrameOpportunity work{};
-  if(!core().serviceFrameOpportunity(force,work))return {{"ok",false},{"code","FRAME_REJECTED"}};
+  if(!core().serviceFrameOpportunity(force,work,roundInkCovered))return {{"ok",false},{"code","FRAME_REJECTED"}};
   // Attach and preparation retries can precede the layer tree's first
   // submission. Prime alongside the first canonical drawable, unless a
   // contact has already started using this overlay.
