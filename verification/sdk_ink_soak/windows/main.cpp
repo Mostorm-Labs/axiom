@@ -79,7 +79,23 @@ struct Mouse {
     }
     ~Mouse() { if (pressed) button(MOUSEEVENTF_LEFTUP); }
     void send(POINT point, HWND target, DWORD flags = 0) {
-        require(SetCursorPos(point.x,point.y), "move test cursor");
+        require(WindowFromPoint(point) == target && GetForegroundWindow() == GetAncestor(target,GA_ROOT),
+                "mouse target left foreground");
+        if (flags != MOUSEEVENTF_LEFTUP) {
+            // Warping the cursor does not send moves to the independent Ink
+            // source. Target the pixel centre on the whole virtual desktop.
+            INPUT event{};
+            event.type = INPUT_MOUSE;
+            event.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE |
+                               MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE_NOCOALESCE;
+            const auto absolute = [](LONG pixel, int origin, int extent) {
+                require(extent > 0 && pixel >= origin && pixel < origin + extent, "mouse outside desktop");
+                return static_cast<LONG>((pixel - origin + .5) * 65536 / extent);
+            };
+            event.mi.dx = absolute(point.x, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN));
+            event.mi.dy = absolute(point.y, GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            require(SendInput(1,&event,sizeof(event)) == 1, "inject mouse move");
+        }
         POINT cursor{};
         require(GetCursorPos(&cursor) && cursor.x == point.x && cursor.y == point.y &&
                 WindowFromPoint(cursor) == target, "mouse left probe");
@@ -316,9 +332,11 @@ struct Probe {
                 "camera drift after pinch");
     }
 
+    bool mouseWave() const { return input == "mouse" && action == "line"; }
+
     POINT point(double t) const {
         double x = 140 + t*400, y = 240;
-        if (action == "curve") y += 90*std::sin(6.2831853*t);
+        if (action == "curve" || mouseWave()) y += 90*std::sin(6.2831853*t);
         if (action == "circle") {
             x = 360 + 125*std::cos(6.2831853*t);
             y += 125*std::sin(6.2831853*t);
@@ -410,7 +428,7 @@ struct Probe {
         }
         // Pause the owner only for the final part of sampled lines. A new
         // pixel past the paused frontier must belong to Windows Ink.
-        const POINT test = at(440,240);
+        const POINT test = mouseWave() ? point(.75) : at(440,240);
         if (probe) waitFor("expected blank probe lane", [&] { return color(test) == RGB(255,255,255); });
         if (input == "mouse") mouse.send(point(0),child,MOUSEEVENTF_LEFTDOWN);
         else if (finger) touch({{0,point(0),down}});
@@ -444,7 +462,7 @@ struct Probe {
             } else {
                 waitFor("independent Windows Ink preview absent or wrong style", [&] {
                     const auto pixel = color(test);
-                    if (contrast) return wetOnWhite(pixel);
+                    if (contrast) return wetOnWhite(pixel) && (!mouseWave() || hasWindowsInk(color(point(.25))));
                     const int channels[]{GetRValue(pixel),GetGValue(pixel),GetBValue(pixel)};
                     for (int c=0;c<3;++c)
                         if (std::abs(channels[c]-(c==tint ? 255 : 255*(1-alpha)))>16) return false;
@@ -487,7 +505,13 @@ struct Probe {
         });
         const auto presented = elapsed()-lifted;
         if (contrast) {
-            waitFor("Windows Ink did not retire over committed ink", [&] { return dryRed(color(test)); });
+            waitFor("Windows Ink did not retire over committed ink", [&] {
+                return dryRed(color(test)) && (!mouseWave() || dryRed(color(point(.25))));
+            });
+            if (mouseWave()) {
+                require(color(at(440,240)) == RGB(255,255,255) && color(at(240,240)) == RGB(255,255,255),
+                        "mouse wave flattened into a chord");
+            }
             settings({{"color","brush"},{"opacity","brush"}});
         }
         settle(50);
@@ -499,6 +523,11 @@ struct Probe {
         for (int n=1;n<=undo;++n) {
             control("undo");
             require(state().at("objects") == before+expected-n,"undo count");
+        }
+        if (input == "mouse" && undo) {
+            waitFor("mouse wave remained after undo", [&] {
+                return color(at(440,150)) == RGB(255,255,255) && color(at(240,330)) == RGB(255,255,255);
+            });
         }
         if (action == "history") {
             control("redo");

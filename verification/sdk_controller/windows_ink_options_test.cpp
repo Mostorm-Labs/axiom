@@ -1,6 +1,7 @@
 #include "windows_ink_options.hpp"
 #include "windows_ink_clock.hpp"
 #include "windows_ink_prediction.hpp"
+#include "windows_ink_queue.hpp"
 #include "windows_ink_probe/controls.hpp"
 
 #include <iostream>
@@ -13,6 +14,42 @@ using canvas::foundation::InkFamily;
 namespace {
 void check(bool result, const char* message) {
     if (!result) throw std::runtime_error(message);
+}
+
+void queuedPreview() {
+    using namespace std::chrono_literals;
+    WindowsInkPreviewQueue queue;
+    queue.interval = 16ms;
+    const auto start = WindowsInkPreviewQueue::Time{} + 1s;
+    const auto sample = [](unsigned id, WindowsInkPhase phase, unsigned seq) {
+        return WindowsInkUpdate{id, phase, WindowsInkContactKind::kPen,
+                                {{float(seq), 10, .5f, 0, 0, seq * 1000ULL}}};
+    };
+    using Phase = WindowsInkPhase;
+    check(queue.push(sample(1, Phase::kDown, 0), true, 0, start) == 0ms, "press immediately");
+    check(!queue.push(sample(2, Phase::kDown, 1), true, 1, start + 1ms), "one immediate wake");
+    auto rendering = queue.take(start + 1ms);
+    check(queue.push(sample(1, Phase::kMove, 4), true, 4, start + 4ms) == 13ms, "pace moves from paint start");
+    check(!queue.push(sample(2, Phase::kMove, 6), true, 6, start + 6ms), "share a frame");
+    check(!queue.push(sample(1, Phase::kMove, 7), true, 7, start + 7ms), "do not postpone the frame");
+    auto lift = sample(1, Phase::kUp, 8);
+    lift.release = 42;
+    check(queue.push(std::move(lift), true, 8, start + 8ms) == 0ms, "lift overtakes move timer");
+    auto batch = queue.take(start + 8ms);
+    check(rendering.size() == 2 && batch.size() == 2, "independent frame ownership and pointer grouping");
+    const auto& first = batch[0].update;
+    check(first.release == 42 && first.phase == Phase::kUp && first.points.size() == 3 &&
+          first.points[0].x == 4 && first.points[1].x == 7 && first.points[2].x == 8 &&
+          batch[1].update.pointer == 2, "preserve measured samples and the exact lift fence");
+    check(queue.push(sample(2, Phase::kMove, 32), true, 32, start + 32ms) == 0ms, "idle motion has no extra delay");
+    queue.clear();
+    check(queue.take(start + 33ms).empty(), "no stale work after cancellation");
+    WindowsInkUpdate touch{3, Phase::kMove, WindowsInkContactKind::kTouch, {{1, 1, .5f, 0, 0, 100}}, 5};
+    queue.push(touch, false, 34, start + 34ms);
+    touch.touchGeneration = 6;
+    queue.push(touch, true, 35, start + 35ms);
+    auto touches = queue.take(start + 36ms);
+    check(touches.size() == 2 && !touches[0].admitted && touches[1].admitted, "never reveal another gesture");
 }
 
 void optionsAndBrushes() {
@@ -171,5 +208,6 @@ int main() {
     probeSettings();
     visibility();
     tipPrediction();
+    queuedPreview();
     std::cout << "Windows ink options, brush gating and preview timing passed.\n";
 }

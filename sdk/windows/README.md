@@ -97,10 +97,13 @@ presenter and `0` when initialization failed. Read `windowsInkPreview` for
 the enabled state and settings.
 
 While a round-tip pen preset is active, InkDesktopHost collects pen, mouse,
-and touch samples. It draws a preview on its own thread and posts the same
-samples to the native owner for live rendering with the selected Axiom brush.
+and touch samples. The independent input callback queues measured samples
+for the native owner and sends a separate preview copy to InkDesktopHost.
 Axiom arbitrates touch drawing and pinch gestures. Child canvases hosted by
-WPF, Win32 and RNW share a Direct2D round-tip preview on the Ink thread.
+WPF, Win32 and RNW share a Direct2D round-tip preview. The host groups
+pending moves by contact at the desktop refresh cadence. Press, confirmed
+touch, lift and cancellation request immediate work. The pointer callback
+does not wait for DirectComposition.
 Only its moving tip can briefly extend beyond the latest measured point.
 It retracts on a sharp turn, pause, release or cancellation. Axiom receives
 only measured samples, including while the host thread is busy.

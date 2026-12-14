@@ -24,6 +24,7 @@ py -3 run.py --platform windows --duration 10m
 
 默认交替测试笔和手指。可用 `--input pen` 或 `--input touch` 切换主书写输入，双指缩放和橡皮擦检查仍用触摸。
 鼠标仅在显式指定 `--profile continuous --input mouse` 时移动真实系统光标并发出鼠标事件。
+该模式用 `SendInput` 发送绝对移动。每 16 笔的首笔校验用波浪线，检查预览和提交后的波峰、波谷，排除只连接首尾的直线，并在整组撤销后核对画面已清空。
 画布外命中、丢失前台、按住 Esc 均会中止测试。普通窗口和限于测试区域的透明批注窗口都使用同一个 DLL。
 这里覆盖的是 WPF 所用的 SDK 路径，WPF 工具栏和 RNW Shell 可另外运行各自的集成测试。
 

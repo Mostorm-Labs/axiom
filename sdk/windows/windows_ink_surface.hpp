@@ -20,7 +20,8 @@ class WindowsInkSurface {
 public:
     WindowsInkSurface(IDCompositionDesktopDevice*, IDCompositionVisual2* root);
     void resize(const AnnotationInkSettings&);
-    void update(const WindowsInkUpdate&, bool admitted, const AnnotationInkSettings&);
+    void update(const WindowsInkUpdate&, bool admitted, const AnnotationInkSettings&,
+                std::uint64_t receivedMs = GetTickCount64());
     void retire(std::uint64_t throughRelease);
     void retireAnnotations(const std::vector<std::uint32_t>& ids);
     bool empty() const noexcept { std::lock_guard lock(mutex_); return strokes_.empty(); }

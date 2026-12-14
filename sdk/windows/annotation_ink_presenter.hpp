@@ -1,5 +1,7 @@
 #pragma once
 
+#include "windows_ink_queue.hpp"
+
 #include <windows.h>
 
 #include <cstdint>
@@ -10,12 +12,6 @@
 namespace canvas::sdk {
 
 inline constexpr UINT kAnnotationInkReady = WM_APP + 0x51;
-
-struct AnnotationInkPoint {
-    float x, y, pressure, tiltX, tiltY;
-    std::uint64_t timestampUs;
-    float touchWidth = 0, touchHeight = 0, touchOrientation = 0;
-};
 
 struct AnnotationInkStroke {
     std::uint32_t id;
@@ -34,19 +30,6 @@ struct AnnotationInkSettings {
 };
 
 enum class AnnotationInkPreview { kCompletedStroke, kLiveBoard };
-enum class WindowsInkPhase : std::uint8_t { kDown, kMove, kUp, kCancel };
-
-enum class WindowsInkContactKind { kMouse, kPen, kTouch };
-
-struct WindowsInkUpdate {
-    std::uint32_t pointer;
-    WindowsInkPhase phase;
-    WindowsInkContactKind kind;
-    std::vector<AnnotationInkPoint> points;
-    std::uint64_t touchGeneration = 0;
-    std::uint64_t release = 0;
-};
-
 struct WindowsInkDryBatch {
     std::uint64_t id = 0;
     std::uint64_t throughRelease = 0;

@@ -154,7 +154,8 @@ void WindowsInkSurface::drawRegion(RECT dirty, bool initialize) {
     check(device_->Commit(), "Commit");
 }
 
-void WindowsInkSurface::update(const WindowsInkUpdate& update, bool admitted, const AnnotationInkSettings& settings) {
+void WindowsInkSurface::update(const WindowsInkUpdate& update, bool admitted, const AnnotationInkSettings& settings,
+                               std::uint64_t receivedMs) {
     std::lock_guard lock(mutex_);
     if (update.phase == WindowsInkPhase::kDown) {
         auto& fresh = strokes_.emplace_back();
@@ -188,12 +189,12 @@ void WindowsInkSurface::update(const WindowsInkUpdate& update, bool admitted, co
     if (first) dirty = stroke.bounds;
     stroke.release = update.release;
     const auto lead = stroke.predictor.offset();
-    if (!stroke.release && lead && !stroke.chunks.empty()) {
+    if (!stroke.release && lead && !stroke.chunks.empty() && receivedMs + 32 > GetTickCount64()) {
         auto tip = stroke.last();
         tip.position.x += lead->x;
         tip.position.y += lead->y;
         stroke.tip = tip;
-        stroke.expires = GetTickCount64() + 32;
+        stroke.expires = receivedMs + 32;
         include(dirty, tip);
     }
     paint(dirty);

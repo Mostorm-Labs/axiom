@@ -81,7 +81,10 @@ brush preview from the same samples. Axiom's touch arbitration admits finger
 strokes to the overlay and retains its viewport gestures.
 
 Ordinary child canvases (including WPF), RNW and InkPresenter annotations share the same round-tip
-Direct2D overlay on the Ink input thread. Each update reconstructs the dirty
+Direct2D overlay on InkDesktopHost. The independent input callback queues
+preview copies without waiting for graphics submission. The host groups
+pending moves by contact and expedites presses, touch admission, lifts and
+cancellations. Each update reconstructs the dirty
 region from measured samples and a temporary tip. The current implementation
 limits the visual lead to 16 ms of motion, four sample spacings and 48 physical
 pixels. A sharp turn, lift or cancellation removes the lead. A 32 ms inactivity

@@ -37,7 +37,9 @@ digitizer pen or mouse. InkPresenter collects samples on its own thread. The
 Runtime decides which touch contacts are writing before the overlay shows
 their strokes. A two-finger pan or pinch leaves no ink. The Axiom brush preview
 and the Windows Ink overlay use the same measured samples. A shared Direct2D
-layer draws round tips on the Ink thread. It briefly anticipates the moving
+layer draws round tips on InkDesktopHost. Pending moves share a refresh
+interval, and contact boundaries expedite drawing. The independent input
+callback can deliver points during composition. The layer briefly anticipates the moving
 tip and retracts that extension on a pause, sharp turn, lift or cancellation.
 Release commits one stroke
 through the regular History path. By default, the overlay retires after the

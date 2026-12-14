@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -91,8 +92,23 @@ struct TouchPreview {
 struct Mailbox {
     explicit Mailbox(HWND window) : window(window) {}
 
+    // Called under mutex, before the HWND owner can observe the matching
+    // release. No graphics calls or waits are allowed on this path.
+    void enqueuePreview(WindowsInkUpdate update, bool admitted, bool expedite = false) {
+        const auto delay = frames.push(std::move(update), admitted, GetTickCount64(),
+                                       std::chrono::steady_clock::now(), expedite);
+        if (!delay) return;
+        LARGE_INTEGER relative{};
+        using Tick = std::chrono::duration<std::int64_t, std::ratio<1, 10000000>>;
+        relative.QuadPart = -std::max<std::int64_t>(1, std::chrono::duration_cast<Tick>(*delay).count());
+        FILETIME due{relative.LowPart, static_cast<DWORD>(relative.HighPart)};
+        SetThreadpoolTimer(previewTimer, &due, 0, 0);
+    }
+
     std::mutex mutex;
     HWND window;
+    PTP_TIMER previewTimer = nullptr;
+    WindowsInkPreviewQueue frames;
     std::map<std::uint32_t, std::deque<bool>> contacts;
     std::map<std::uint32_t, AnnotationInkStroke> annotations;
     std::uint32_t nextAnnotation = 0;
@@ -142,7 +158,7 @@ AnnotationInkPoint copyPoint(const PointerPoint& point) {
 }
 
 std::optional<WindowsInkPhase> publishInput(Mailbox& box, const PointerEventArgs& args, WindowsInkPhase phase,
-                                           bool board, bool independent, WindowsInkUpdate& update, bool& admitted) {
+                                           bool board, bool independent) {
     const auto current = args.CurrentPoint();
     const auto properties = current.Properties();
     if (properties.IsCanceled()) phase = WindowsInkPhase::kCancel;
@@ -155,7 +171,7 @@ std::optional<WindowsInkPhase> publishInput(Mailbox& box, const PointerEventArgs
     const bool touch = device == PointerDeviceType::Touch;
     const auto kind = touch ? WindowsInkContactKind::kTouch
         : device == PointerDeviceType::Pen ? WindowsInkContactKind::kPen : WindowsInkContactKind::kMouse;
-    update = WindowsInkUpdate{id, phase, kind, {}};
+    WindowsInkUpdate update{id, phase, kind, {}};
     if (phase == WindowsInkPhase::kMove || phase == WindowsInkPhase::kUp) {
         try {
             for (const auto& point : args.GetIntermediatePoints()) {
@@ -181,7 +197,6 @@ std::optional<WindowsInkPhase> publishInput(Mailbox& box, const PointerEventArgs
     if (!board) {
         // Annotation owns every touch and submits one complete measured
         // stroke on lift. Never enqueue its moves as live board input.
-        admitted = true;
         auto& stroke = box.annotations[id];
         stroke.pen = kind == WindowsInkContactKind::kPen;
         for (const auto& point : update.points) {
@@ -200,8 +215,10 @@ std::optional<WindowsInkPhase> publishInput(Mailbox& box, const PointerEventArgs
             box.annotations.erase(id);
             endContact(box, id);
         }
+        box.enqueuePreview(std::move(update), true);
         return phase;
     }
+    bool admitted = !touch;
     if (touch) {
         if (phase == WindowsInkPhase::kDown)
             box.touchPreviews.insert_or_assign(id, TouchPreview{++box.nextTouchGeneration});
@@ -211,14 +228,16 @@ std::optional<WindowsInkPhase> publishInput(Mailbox& box, const PointerEventArgs
             if (independent && (phase == WindowsInkPhase::kUp || phase == WindowsInkPhase::kCancel))
                 box.touchPreviews.erase(it);
         }
-    } else {
-        admitted = true;
     }
     if (phase == WindowsInkPhase::kUp) update.release = ++box.lastRelease;
     if (phase == WindowsInkPhase::kUp || phase == WindowsInkPhase::kCancel) endContact(box, id);
     const bool wake = box.live.empty();
-    if (independent) box.live.push_back(update);
-    else box.live.push_back(std::move(update));
+    if (independent) {
+        box.live.push_back(update);
+        box.enqueuePreview(std::move(update), admitted);
+    } else {
+        box.live.push_back(std::move(update));
+    }
     if (wake) PostMessageW(box.window, kAnnotationInkReady, 0, 0);
     return phase;
 }
@@ -257,6 +276,44 @@ public:
         (void)self->run([self] { self->serveDeadlines(); }, false);
     }
 
+    static void CALLBACK previewDue(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER) noexcept {
+        auto* self = static_cast<Impl*>(context);
+        if (!self->run([self] { self->flushPreview(); }, false)) {
+            self->previewFailed = true;
+            std::lock_guard lock(self->box->mutex);
+            self->box->frames.clear();
+            if (self->box->window) PostMessageW(self->box->window, kAnnotationInkReady, 0, 0);
+        }
+    }
+
+    // InkDesktopHost serializes this with resize, tip expiry and retirement.
+    // The independent pointer thread can fill the next frame during Commit.
+    void flushPreview() {
+        auto batch = [&] {
+            std::lock_guard lock(box->mutex);
+            return box->frames.take(std::chrono::steady_clock::now());
+        }();
+        if (batch.empty()) return;
+        for (const auto& entry : batch) {
+            const auto& display = entry.update;
+            if (display.phase == WindowsInkPhase::kDown) contactStarted(entry.receivedMs);
+            surface->update(display, entry.admitted, inkSettings, entry.receivedMs);
+            if (display.release) {
+                if (preview == AnnotationInkPreview::kLiveBoard) {
+                    requestBoardDry(display.release, entry.receivedMs);
+                } else if (!visible || inkSettings.hideOnLift) {
+                    const auto id = static_cast<std::uint32_t>(display.release);
+                    if (visible && inkSettings.hideDelayMs)
+                        clock.hold(id, entry.receivedMs, inkSettings.hideDelayMs);
+                    else removeStrokes({id});
+                }
+            }
+            if (display.phase == WindowsInkPhase::kUp || display.phase == WindowsInkPhase::kCancel) contactEnded();
+            if (display.phase == WindowsInkPhase::kCancel) resetVisibilityIfIdle();
+        }
+        scheduleDeadline();
+    }
+
     void scheduleDeadline() {
         // Do not wait for a drawing transaction while holding the input mailbox.
         const auto expiry = surface ? surface->deadline() : std::nullopt;
@@ -279,11 +336,11 @@ public:
         visible = show;
     }
 
-    void contactStarted() {
+    void contactStarted(std::uint64_t receivedMs = GetTickCount64()) {
         // One InkPresenter has one opacity visual. Overlapping contacts
         // share its reveal so a new contact never blanks an older stroke.
         if (!inkSettings.showDelayMs || visible || clock.waitingToShow()) return;
-        clock.begin(GetTickCount64(), inkSettings.showDelayMs);
+        clock.begin(receivedMs, inkSettings.showDelayMs);
         scheduleDeadline();
     }
 
@@ -347,6 +404,12 @@ public:
         {
             std::lock_guard lock(box->mutex);
             box->window = nullptr;
+            box->frames.clear();
+        }
+        if (box->previewTimer) {
+            SetThreadpoolTimer(box->previewTimer, nullptr, 0, 0);
+            WaitForThreadpoolTimerCallbacks(box->previewTimer, TRUE);
+            CloseThreadpoolTimer(box->previewTimer);
         }
         if (timer) {
             SetThreadpoolTimer(timer, nullptr, 0, 0);
@@ -417,6 +480,15 @@ public:
     }
 
     bool initialize(WindowsInkDevices inputDevices) {
+        box->previewTimer = CreateThreadpoolTimer(previewDue, this, nullptr);
+        if (!box->previewTimer) return false;
+        DWM_TIMING_INFO timing{};
+        timing.cbSize = sizeof(timing);
+        if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)) && timing.rateRefresh.uiNumerator &&
+            timing.rateRefresh.uiDenominator) {
+            const auto us = 1000000LL * timing.rateRefresh.uiDenominator / timing.rateRefresh.uiNumerator;
+            box->frames.interval = std::chrono::microseconds(std::clamp(us, 4000LL, 16667LL));
+        }
         timer = CreateThreadpoolTimer(timerFired, this, nullptr);
         if (!timer) return false;
         displayWait = CreateThreadpoolWork(waitForCompositor, box.get(), nullptr);
@@ -454,26 +526,11 @@ public:
             // Markers still use the system's rotated rectangular tip.
             const auto callback = [this, board](WindowsInkPhase phase) {
                 return [this, board, phase](const auto&, const PointerEventArgs& args) {
-                    if (!board && !independent) return;
-                    WindowsInkUpdate display{};
-                    bool admitted = false;
-                    const auto accepted = publishInput(*box, args, phase, board, independent, display, admitted);
-                    if (!accepted) return;
+                    const bool useSurface = independent.load();
+                    if (!board && !useSurface) return;
+                    const auto accepted = publishInput(*box, args, phase, board, useSurface);
+                    if (!accepted || useSurface) return;
                     if (accepted == WindowsInkPhase::kDown) contactStarted();
-                    if (independent) {
-                        // Measured input is enqueued before graphics work.
-                        surface->update(display, admitted, inkSettings);
-                        if (display.release) {
-                            if (board) requestBoardDry();
-                            else if (!visible || inkSettings.hideOnLift) {
-                                const auto id = static_cast<std::uint32_t>(display.release);
-                                if (visible && inkSettings.hideDelayMs)
-                                    clock.hold(id, GetTickCount64(), inkSettings.hideDelayMs);
-                                else removeStrokes({id});
-                            }
-                        }
-                        if (surface->deadline() || clock.next()) scheduleDeadline();
-                    }
                     if (accepted == WindowsInkPhase::kUp || accepted == WindowsInkPhase::kCancel) contactEnded();
                     if (accepted == WindowsInkPhase::kCancel) resetVisibilityIfIdle();
                 };
@@ -575,8 +632,9 @@ public:
         });
     }
 
-    void requestBoardDry() {
-        boardReleasedAt = GetTickCount64();
+    void requestBoardDry(std::uint64_t release = 0, std::uint64_t receivedMs = GetTickCount64()) {
+        requestedRelease = release;
+        boardReleasedAt = receivedMs;
         boardDryRequested = true;
         if (!boardDryActive) beginBoardDry();
     }
@@ -584,9 +642,9 @@ public:
     void beginBoardDry() {
         boardDryRequested = false;
         boardDryActive = true;
-        surfaceDry = independent;
+        surfaceDry = requestedRelease != 0;
         try {
-            if (surfaceDry) surfaceRelease = box->lastRelease;
+            if (surfaceDry) surfaceRelease = requestedRelease;
             else (void)boardSynchronizer.BeginDry();
         } catch (...) {
             boardDryActive = false;
@@ -603,9 +661,9 @@ public:
         }
         std::lock_guard lock(box->mutex);
         if (!box->window) return;
-        // The independent input callback enqueues Up before ink collection
-        // on this thread. The snapshot fences every release in this dry batch.
-        box->drying = {++nextDryBatch, box->lastRelease};
+        // An Up already in the input mailbox may still be waiting for a
+        // preview frame. Only fence releases processed by this host.
+        box->drying = {++nextDryBatch, surfaceDry ? surfaceRelease : box->lastRelease};
         PostMessageW(box->window, kAnnotationInkReady, 0, 0);
     }
 
@@ -624,7 +682,8 @@ public:
             if (box->drying.id == batch) box->drying = {};
             box->finishQueued = false;
         }
-        const auto committed = composition->Commit();
+        // The independent surface commits its own retirement transaction.
+        const auto committed = surfaceDry ? S_OK : composition->Commit();
         if (boardDryRequested) beginBoardDry();
         resetVisibilityIfIdle();
         winrt::check_hresult(committed);
@@ -651,7 +710,9 @@ public:
     Ink::InkSynchronizer boardSynchronizer{nullptr};
     std::unique_ptr<WindowsInkSurface> surface;
     std::map<std::uint32_t, std::uint32_t> systemStrokes;
-    bool independent = false, surfaceDry = false;
+    std::atomic<bool> independent{false}, previewFailed{false};
+    bool surfaceDry = false;
+    std::uint64_t requestedRelease = 0;
     std::uint64_t surfaceRelease = 0;
     std::uint64_t nextDryBatch = 0;
     bool boardDryActive = false;
@@ -687,12 +748,15 @@ std::unique_ptr<AnnotationInkPresenter> AnnotationInkPresenter::create(
 }
 
 bool AnnotationInkPresenter::enabled() const noexcept { return impl_->settings.enabled; }
-bool AnnotationInkPresenter::surfaceFailed() const noexcept { return impl_->surface->failed(); }
+bool AnnotationInkPresenter::surfaceFailed() const noexcept {
+    return impl_->previewFailed || impl_->surface->failed();
+}
 
 bool AnnotationInkPresenter::pauseIfIdle(bool requireDry) noexcept {
     if (!enabled() && !requireDry) return true;
     bool paused = false;
     if (!impl_->run([state = impl_.get(), &paused, requireDry] {
+        state->flushPreview();
         {
             std::lock_guard lock(state->box->mutex);
             if (!state->box->contacts.empty()) return;
@@ -710,6 +774,7 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
     if (surfaceFailed()) return false;
     if (settings == impl_->settings) return true;
     if (!impl_->run([state = impl_.get(), settings] {
+        state->flushPreview();
         if (settings.width && settings.height &&
             (settings.width != state->inkSettings.width || settings.height != state->inkSettings.height))
             winrt::check_hresult(state->desktop->SetSize(static_cast<float>(settings.width),
@@ -772,8 +837,15 @@ WindowsInkLiveBatch AnnotationInkPresenter::takeLive() {
 void AnnotationInkPresenter::allowTouchPreview(std::uint32_t pointer, std::uint64_t generation) noexcept {
     std::lock_guard lock(impl_->box->mutex);
     const auto found = impl_->box->touchPreviews.find(pointer);
-    if (found != impl_->box->touchPreviews.end() && found->second.generation == generation)
-        found->second.admitted = true;
+    if (found == impl_->box->touchPreviews.end() || found->second.generation != generation ||
+        found->second.admitted) return;
+    found->second.admitted = true;
+    if (impl_->independent && impl_->box->window) {
+        // Reveal the stored prefix immediately, even if the finger stops.
+        // This notification never enters the measured input stream.
+        impl_->box->enqueuePreview({pointer, WindowsInkPhase::kMove, WindowsInkContactKind::kTouch, {}, generation},
+                                   true, true);
+    }
 }
 
 bool AnnotationInkPresenter::cancelLive() noexcept {
@@ -782,6 +854,7 @@ bool AnnotationInkPresenter::cancelLive() noexcept {
             // The capture being cancelled must not publish a synthetic Up.
             std::lock_guard lock(state->box->mutex);
             state->box->contacts.clear();
+            state->box->frames.clear();
         }
         state->ink.IsInputEnabled(false);
         state->clock.cancelReveal();
@@ -821,6 +894,9 @@ void AnnotationInkPresenter::retire(std::vector<std::uint32_t> ids) noexcept {
     if (ids.empty()) return;
     std::sort(ids.begin(), ids.end());
     (void)impl_->run([state = impl_.get(), ids = std::move(ids)] {
+        // The owner can submit and acknowledge an annotation before its
+        // queued Up reaches the overlay. Never paint it after retirement.
+        state->flushPreview();
         for (const auto id : ids) state->clock.forget(id);
         state->removeStrokes(ids);
     }, false);
