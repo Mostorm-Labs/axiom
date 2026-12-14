@@ -148,6 +148,63 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     }
   }
 
+  private long coveredPointer() throws Exception {
+    Field session = AxiomCanvasView.class.getDeclaredField("inkSession");
+    session.setAccessible(true);
+    Object ink = session.get(canvas);
+    Method covered = ink.getClass().getDeclaredMethod("coveredRoundPointer");
+    covered.setAccessible(true);
+    return (Long) covered.invoke(ink);
+  }
+
+  private long stylus(int action, long down, float x, float y) {
+    Throwable[] failure = {null};
+    long[] covered = {0};
+    runOnMainSync(() -> {
+      MotionEvent.PointerProperties property = new MotionEvent.PointerProperties();
+      property.id = 0;
+      property.toolType = MotionEvent.TOOL_TYPE_STYLUS;
+      MotionEvent.PointerCoords point = new MotionEvent.PointerCoords();
+      point.x = x;
+      point.y = y;
+      point.pressure = .5f;
+      MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1,
+          new MotionEvent.PointerProperties[]{property}, new MotionEvent.PointerCoords[]{point},
+          0, 0, 1, 1, 0, 0, InputDevice.SOURCE_STYLUS, 0);
+      try {
+        if (!canvas.dispatchTouchEvent(event)) throw new AssertionError("Stylus input rejected");
+        covered[0] = coveredPointer();
+      } catch (Throwable ex) { failure[0] = ex; }
+      finally { event.recycle(); }
+    });
+    if (failure[0] != null) throw new AssertionError(failure[0]);
+    return covered[0];
+  }
+
+  private void checkS65Coverage() throws Exception {
+    int before = state().getInt("objects");
+    for (int trial = 0; trial < 3; trial++) {
+      boolean marker = trial == 2;
+      request(marker ? "{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"marker-compact-v1\",\"revision\":4}"
+          : "{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":6}");
+      request("{\"command\":\"control\",\"kind\":\"ink\",\"size\":12,\"color\":[0,0,1,1],\"opacity\":1}");
+      previewRequest("configure", "{\"brushMode\":\"allInk\",\"roundSkiaPreview\":" + (trial == 1) + "}");
+      long down = SystemClock.uptimeMillis();
+      float y = 350 + trial * 90;
+      if (stylus(MotionEvent.ACTION_DOWN, down, 180, y) != 0)
+        throw new AssertionError("Cannot cover the preview before the first texture latch");
+      boolean covered = false;
+      for (int i = 1; i <= 28; ++i) {
+        SystemClock.sleep(20);
+        covered |= stylus(MotionEvent.ACTION_MOVE, down, 180 + 16*i, y) == 1;
+      }
+      if (stylus(MotionEvent.ACTION_UP, down, 640, y) != 0 || covered != (trial == 0))
+        throw new AssertionError("Wrong S65 preview ownership for trial " + trial + " covered=" + covered);
+      if (state().getInt("objects") != before + trial + 1) throw new AssertionError("Missing S65 stroke");
+    }
+    previewRequest("configure", "{\"brushMode\":\"round\",\"roundSkiaPreview\":true}");
+  }
+
   private void checkInkFeedback() throws Exception {
     request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":6}");
     request("{\"command\":\"control\",\"kind\":\"ink\",\"size\":24,\"color\":[0.125,0.25,0.5,0.5],\"opacity\":0.5}");
@@ -157,7 +214,7 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     Method input = AxiomCanvasView.class.getDeclaredMethod("inkInput", String.class, long.class, long.class,
         long[].class, float[].class, int.class, int.class, boolean.class, boolean.class, long[].class, float[].class);
     input.setAccessible(true);
-    Method frame = AxiomCanvasView.class.getDeclaredMethod("inkFrame", String.class, long.class);
+    Method frame = AxiomCanvasView.class.getDeclaredMethod("inkFrame", String.class, long.class, long.class);
     frame.setAccessible(true);
     long[] commits = new long[2];
     Throwable[] failure = {null};
@@ -187,7 +244,7 @@ public final class CanvasInputInstrumentation extends Instrumentation {
         if (commits[0] == 0 || commits[1] <= commits[0]) {
           throw new AssertionError("Both strokes must commit without waiting for a render frame");
         }
-        if ((Long) frame.invoke(canvas, token, generation + 1) != 0L) {
+        if ((Long) frame.invoke(canvas, token, generation + 1, 7L) != 0L) {
           throw new AssertionError("A stale attachment reported a frame");
         }
       } catch (Throwable error) {
@@ -199,7 +256,7 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     for (int retry = 0; retry < 100 && !presented; retry++) {
       long[] observed = {0};
       runOnMainSync(() -> {
-        try { observed[0] = (Long) frame.invoke(canvas, token, field.getLong(canvas)); }
+        try { observed[0] = (Long) frame.invoke(canvas, token, field.getLong(canvas), 0L); }
         catch (Throwable error) { failure[0] = error; }
       });
       if (failure[0] != null) throw new AssertionError(failure[0]);
@@ -338,6 +395,10 @@ public final class CanvasInputInstrumentation extends Instrumentation {
            resized.getInt("objects")!=before+1||resizedCamera.getDouble("scale")!=camera.getDouble("scale")||
            resizedCamera.getDouble("x")!=camera.getDouble("x")||resizedCamera.getDouble("y")!=camera.getDouble("y"))
           throw new AssertionError("Resize lost the surface, camera, or document: "+resized);
+      }
+      if (requireSurfacePreview) {
+        checkS65Coverage();
+        result.putString("inkPreview", "S65_ROUND_COVERAGE_PASSED");
       }
       if (verifyInkPreview) {
         checkInkFeedback();

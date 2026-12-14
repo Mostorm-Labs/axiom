@@ -10,8 +10,11 @@ Undo/Redo, cancellation, and ID reuse. Resizing the attached canvas twice with
 the same Android windows must preserve the camera and document.
 
 On a compatible S65 add `-e requireSurfacePreview true` to the instrumentation
-command to check readiness after disabling and enabling the default surface
-preview. Use the [standalone consumer](../../sdk_android_ink/README.md) for
+command to check driver readiness and replay three stylus strokes. The S65
+layer must report coverage only after its first texture update, only for the
+round pen with the Skia preview disabled. The same pen with both layers on
+and a marker in `allInk` mode must keep their ordinary previews. Use the
+[standalone consumer](../../sdk_android_ink/README.md) for
 separate overlay pixel checks without React.
 
 This is synthetic on-device regression evidence. It does not establish physical
