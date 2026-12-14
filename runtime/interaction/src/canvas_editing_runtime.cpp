@@ -5182,15 +5182,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     camera.translationX = camera.translationX * prewarmScale + surface_.logicalWidth * .5F * (1 - prewarmScale);
     camera.translationY = camera.translationY * prewarmScale + surface_.logicalHeight * .5F * (1 - prewarmScale);
   }
-  const auto zoom=camera.scale;
-  const auto compositionFrame = makeFrame(zoom, camera.translationX, camera.translationY);
-  const auto visible=render::VisibilityResolver::resolve(compositionFrame,*runtimeSceneHost_,sceneCoordinator_->runtimeScene());
-  if(!visible)return false;
-  const auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
-  if(!sources)return false;
-  const auto composition=render::FramePlanBuilder::build(compositionFrame,sources.value(),semanticObjects_.documentBackground(),transparentCanvas_,false,boardColorMode_);
-  if(!composition)return false;
-  G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
+  // Decide whether feedback is needed before querying and materializing
+  // the viewport. A settling camera may build an exact plan in this same turn.
   const auto generation=cameraGeneration();
   if(!prepareRestoredView&&navigationCameraGeneration_!=generation){
       navigationCameraGeneration_=generation;navigationChangedAt_=now;navigationActive_=true;
@@ -5210,6 +5203,17 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   const bool idlePrewarm=!prepareRestoredView&&!coordinator_->viewportClaimed()&&
       now-navigationChangedAt_>=std::chrono::milliseconds(40);
   if(!prepareRestoredView && navigationSubmittedGeneration_==generation && !skiaRenderer_.navigationWork().pending && !idlePrewarm)return true;
+  const auto zoom=camera.scale;
+  const auto compositionFrame = makeFrame(zoom, camera.translationX, camera.translationY);
+  const auto visible=render::VisibilityResolver::resolve(compositionFrame,*runtimeSceneHost_,sceneCoordinator_->runtimeScene());
+  if(!visible)return false;
+  auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
+  if(!sources)return false;
+  const auto composition = render::FramePlanBuilder::buildShared(
+      compositionFrame, std::move(sources.value()), semanticObjects_.documentBackground(),
+      transparentCanvas_, false, boardColorMode_);
+  if(!composition)return false;
+  G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   if (!frozenErasePreview && selectionOverlay() != nullptr) (void)renderSelectionOverlay();
   // Runtime owns the Scene query and ordered immutable commands. Render asks
   // for whole world tile regions, including its filter gutter.
@@ -5264,7 +5268,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   }
   const auto result=skiaRenderer_.renderNavigation(provider,
       {camera.scale,camera.translationX,camera.translationY},compositionFrame,query,idlePrewarm,
-      selectionOverlay(),backgroundOnly,&composition.value(),prepareRestoredView,
+      selectionOverlay(),backgroundOnly,composition.value().get(),prepareRestoredView,
       frozenErasePreview, eraseIdentity, frozenWorldHull);
   if (prepareRestoredView) {
     if (result.code != render::BackendSubmissionCode::kAccepted) {
@@ -5279,7 +5283,7 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
     recordSubmittedViewport({camera.scale, 0, 0, camera.scale,
                              camera.translationX, camera.translationY});
     if (result.code == render::BackendSubmissionCode::kAccepted && skiaRenderer_.navigationWork().coverageComplete)
-      coverBrushDisplays(composition.value());
+      coverBrushDisplays(*composition.value());
   }
   AXIOM_IF_EVENT("nc_render role=navigation semantic=%llu scene=%llu camera=%llu code=%u presented=%u pending=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),unsigned(result.code),unsigned(skiaRenderer_.navigationWork().presented),unsigned(skiaRenderer_.navigationWork().pending),result.message.c_str());
   if(result.code!=render::BackendSubmissionCode::kAccepted){
@@ -5720,9 +5724,10 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   applyContainerPreview(references.value());
   applySectionTitleEditor(references.value());
   AXIOM_FRAME_TIMING_END(adaptTiming);
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
+  auto plan = render::FramePlanBuilder::buildShared(frame, std::move(references.value()),
+      semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) { AXIOM_ANDROID_DIAG("present plan failed"); return {}; }
-  return std::make_shared<const render::FramePlan>(std::move(plan.value()));
+  return std::move(plan.value());
   };
   const auto plan=exactDemand_?exactDemand_:buildDemand();
   if(!plan)return false;
@@ -6278,7 +6283,8 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     for(auto& entry:references.value().entries)
       for(const auto& [pointer,ids]:objectEraseCandidates_){(void)pointer;if(ids.contains(entry.record.objectId)){entry.presentationOpacity=.2F;break;}}
   }
-  const auto plan = render::FramePlanBuilder::build(frame, references.value(), semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
+  const auto plan = render::FramePlanBuilder::buildShared(frame, std::move(references.value()),
+      semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) return false;
   const bool connectorCreation = creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow);
@@ -6341,17 +6347,17 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   bool navigated = false;
   if (drawsToCanvas && platformPresentationDeferred_ && navigationActive_ &&
       cpuPendingBusy() && eraserTraces_.empty() && eraseIdentity.contributionCount) {
-    (void)serviceNavigationPresentation(std::chrono::steady_clock::now(), navigated, false, &plan.value());
+    (void)serviceNavigationPresentation(std::chrono::steady_clock::now(), navigated, false, plan.value().get());
   }
   const auto rendered = navigated ? render::BackendSubmissionResult::accepted() :
-      renderer.renderTransientOverlay(*target, plan.value(), selectionOverlay(), eraseIdentity,
+      renderer.renderTransientOverlay(*target, *plan.value(), selectionOverlay(), eraseIdentity,
                                       drawsToCanvas && selectedTransform && selection_.selected().size() == 1);
   if (drawsToCanvas && target->presentCount() != presentsBefore)
-    recordSubmittedViewport(plan.value().referenceDrawList.worldToView);
+    recordSubmittedViewport(plan.value()->referenceDrawList.worldToView);
   AXIOM_FRAME_TIMING_END(transientRenderTiming);
   AXIOM_IF_EVENT("nc_render role=transient semantic=%llu scene=%llu camera=%llu frame=%llu code=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),(unsigned long long)frame.frameId.value(),unsigned(rendered.code),rendered.message.c_str());
   if (rendered.code != render::BackendSubmissionCode::kAccepted) return false;
-  coverBrushDisplays(plan.value());
+  coverBrushDisplays(*plan.value());
   if (!completePreview()) return false;
   if (!objectEraseFeedbackActive() && !partialEraseFeedbackActive())
     previewProvider_->setOverlayVisible(!platformPresentationDeferred_);

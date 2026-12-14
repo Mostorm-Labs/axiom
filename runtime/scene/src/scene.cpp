@@ -1112,63 +1112,36 @@ foundation::Result<SceneQueryResult> Scene::query(const SceneQuery& request) con
         return foundation::Result<SceneQueryResult>::failure(
             makeError(foundation::ErrorCode::kInvalidArgument, "Scene query bounds are invalid"));
     }
-    if (_publicationGate != nullptr && _publicationGate->transactionActive) {
-        try {
-            SceneQueryResult result{
-                .revision = _publicationGate->previousRevision,
-                .backToFront = {},
-                .diagnostics = {},
-            };
-            for (const auto& record : _stablePublishedRecords) {
-                if (isVisible(record) && record.worldBounds.intersects(request.worldRect)) {
-                    result.backToFront.push_back(record.objectId);
-                }
-            }
-            std::sort(result.backToFront.begin(), result.backToFront.end(),
-                      [&](ObjectId left, ObjectId right) {
-                          const auto leftIt = std::find_if(
-                              _stablePublishedRecords.begin(), _stablePublishedRecords.end(),
-                              [left](const SceneRecord& record) { return record.objectId == left; });
-                          const auto rightIt = std::find_if(
-                              _stablePublishedRecords.begin(), _stablePublishedRecords.end(),
-                              [right](const SceneRecord& record) { return record.objectId == right; });
-                          return backToFrontLess(*leftIt, *rightIt);
-                      });
-            result.diagnostics.visibleRecords = result.backToFront.size();
-            return foundation::Result<SceneQueryResult>::success(std::move(result));
-        } catch (const std::bad_alloc&) {
-            return foundation::Result<SceneQueryResult>::failure(
-                makeError(foundation::ErrorCode::kOutOfMemory, "Scene query could not allocate"));
-        }
-    }
-    auto spatialResult = _spatialIndex->query(request.worldRect);
-    if (!spatialResult) {
-        return foundation::Result<SceneQueryResult>::failure(spatialResult.error());
-    }
     try {
-        SceneQueryResult result{
-            .revision = _revision,
-            .backToFront = {},
-            .diagnostics =
-                SceneQueryDiagnostics{
-                    .candidatesExamined = spatialResult.value().examinedRecords,
-                },
-        };
-        result.backToFront.reserve(spatialResult.value().candidates.size());
-        for (ObjectId objectId : spatialResult.value().candidates) {
-            const SceneRecord* record = _records.find(objectId);
-            if (record != nullptr && isVisible(*record) &&
-                record->worldBounds.intersects(request.worldRect)) {
-                result.backToFront.push_back(objectId);
+        SceneQueryResult result{.revision = _revision, .backToFront = {}, .diagnostics = {}};
+        // Both sources are stable for this read. Sort borrowed records here so
+        // a comparator never needs to resolve the same IDs over and over.
+        std::vector<const SceneRecord*> visible;
+        const auto include = [&](const SceneRecord& record) {
+            if (isVisible(record) && record.worldBounds.intersects(request.worldRect)) {
+                visible.push_back(&record);
             }
+        };
+        if (_publicationGate != nullptr && _publicationGate->transactionActive) {
+            result.revision = _publicationGate->previousRevision;
+            for (const auto& record : _stablePublishedRecords) include(record);
+        } else {
+            auto spatial = _spatialIndex->query(request.worldRect);
+            if (!spatial) return foundation::Result<SceneQueryResult>::failure(spatial.error());
+            result.diagnostics.candidatesExamined = spatial.value().examinedRecords;
+            visible.reserve(spatial.value().candidates.size());
+            for (const auto id : spatial.value().candidates) {
+                if (const auto* record = _records.find(id)) include(*record);
+            }
+            // Reuse the spatial query's ID buffer for the ordered result.
+            result.backToFront = std::move(spatial.value().candidates);
+            result.backToFront.clear();
         }
-        std::sort(result.backToFront.begin(),
-                  result.backToFront.end(),
-                  [this](ObjectId left, ObjectId right) {
-                      const SceneRecord* leftRecord = _records.find(left);
-                      const SceneRecord* rightRecord = _records.find(right);
-                      return backToFrontLess(*leftRecord, *rightRecord);
-                  });
+        std::sort(visible.begin(), visible.end(), [](const SceneRecord* left, const SceneRecord* right) {
+            return backToFrontLess(*left, *right);
+        });
+        result.backToFront.reserve(visible.size());
+        for (const auto* record : visible) result.backToFront.push_back(record->objectId);
         result.backToFront.erase(std::unique(result.backToFront.begin(), result.backToFront.end()),
                                  result.backToFront.end());
         result.diagnostics.visibleRecords = result.backToFront.size();

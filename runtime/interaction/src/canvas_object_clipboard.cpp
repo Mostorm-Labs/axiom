@@ -280,6 +280,12 @@ runtime::ClipboardResult CanvasEditingRuntime::clipboardCommand(
         out.roots = std::move(createdRoots); out.objectCount = count;
     }
     (void)clearCreationHover(); canonicalPresentationDirty_ = true;
+    // A committed clipboard edit has no wet preview to carry it through a
+    // previous camera's quiet interval. Allow cooperative exact work now.
+    // A claimed gesture or a subsequent camera change still owns feedback.
+    if (navigationActive_ && !coordinator_->viewportClaimed() && !pendingViewportGesture() &&
+        !previewActive() && brushSessions_.empty() && eraserTraces_.empty())
+        navigationActive_ = false;
     out.changed = true; out.applied = true; out.error = ClipboardError::kNone;
     out.generation = semanticGeneration_.current().value(); return out;
 }

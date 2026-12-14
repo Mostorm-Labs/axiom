@@ -2471,6 +2471,48 @@ TEST(SiblingOrder, AppendsToLegacyKeysWithoutTruncationOrWrapping) {
     EXPECT_EQ(cursor, maximum);
 }
 
+TEST(ObjectClipboard, PasteAfterZoomCanStartExactWorkBeforeTheCameraQuietInterval) {
+    Host h;
+    ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    auto& q = h.runtime.qualificationRuntime();
+    auto shape = labelShape();
+    shape.transform.tx = 10;
+    shape.transform.ty = 50;
+    shape.content = semantic::ShapeContent{1, 50, 50};
+    semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(8000)},
+        q.documentId(), 1, 1, semantic::InsertObjectsOp{{shape}}};
+    ASSERT_EQ(h.runtime.applyExternalOperation(seed, semantic::ApplySource::kRemoteSync).disposition,
+              semantic::ApplyDisposition::kApplied);
+    ASSERT_TRUE(q.setSelectionMode(true));
+    ASSERT_TRUE(q.selectAtViewPoint(33, 76));
+    const auto copy = h.facade.clipboardCommand({});
+    ASSERT_TRUE(copy.applied);
+    q.clearSelection();
+    ASSERT_TRUE(h.runtime.setPlatformPresentationDeferred(true));
+    ASSERT_TRUE(q.presentCanonicalFrame(q.nextCanonicalFrameId(), 0));
+    ASSERT_TRUE(q.lastSubmittedCanonicalFrame());
+    const auto initial = *q.lastSubmittedCanonicalFrame();
+    ASSERT_TRUE(q.receivePlatformPresented({initial.viewId, initial.frameId, initial.surfaceGeneration,
+        initial.metricsGeneration, render::PresentOutcome::kPresented,
+        render::PresentEvidenceKind::kPlatformQualified, {}}));
+    const auto before = q.semanticGeneration();
+    ASSERT_TRUE(q.setViewportZoomAt(1.1F, 100, 60));
+    const auto now = std::chrono::steady_clock::now();
+    runtime::ClipboardRequest paste;
+    paste.action = runtime::ClipboardAction::kPaste;
+    paste.bytes = copy.bytes;
+    ASSERT_TRUE(h.facade.clipboardCommand(paste).applied);
+    ASSERT_NE(q.semanticGeneration(), before);
+    bool presented = false;
+    EXPECT_FALSE(q.serviceNavigationPresentation(now, presented));
+    EXPECT_FALSE(presented);
+    EXPECT_TRUE(q.canonicalPresentationDirty());
+    EXPECT_EQ(q.operationOutcome().presentedGeneration, before);
+    ASSERT_TRUE(q.setViewportZoomAt(1.2F, 100, 60));
+    EXPECT_TRUE(q.serviceNavigationPresentation(std::chrono::steady_clock::now(), presented));
+    EXPECT_EQ(q.operationOutcome().presentedGeneration, before);
+}
+
 TEST(ObjectClipboard, PasteUsesSiblingIndexAndPreservesOrderThroughUndoRedo) {
     Host h;
     ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));

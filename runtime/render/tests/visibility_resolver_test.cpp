@@ -101,6 +101,27 @@ void renderOwnsViewportQueryAndFinalOrder() {
     assert(result.value().candidatesExamined >= result.value().visibleRecords);
 }
 
+void denseVisibilityRespectsHierarchyAndInkOverlay() {
+    const WorldRect bounds{-30, -30, 30, 30};
+    std::vector<SceneRecord> records;
+    std::vector<ObjectId> expected;
+    for (std::uint64_t i = 1; i <= 1024; ++i) {
+        auto item = record(i, i, bounds);
+        item.hierarchyOrder = 1025 - i;
+        if (i % 3 == 0) item.kind = SceneObjectKind::kVectorStroke;
+        records.push_back(item);
+    }
+    for (bool ink : {false, true}) {
+        for (std::uint64_t i = 1024; i > 0; --i) {
+            if ((i % 3 == 0) == ink) expected.push_back(ObjectId::fromUint64(i));
+        }
+    }
+    const auto scene = makeScene(std::move(records));
+    const auto result = VisibilityResolver::resolve(frame(bounds, 1), *scene);
+    assert(result && result.value().backToFront == expected);
+    assert(result.value().visibleRecords == expected.size());
+}
+
 void cameraOnlyChangeLeavesCanonicalSceneUnchanged() {
     const std::vector<SceneRecord> source{
         record(11, 1, WorldRect{0, 0, 4, 4}),
@@ -219,6 +240,7 @@ void geometryChunkVisibilityBenchmark() {
 
 int main() {
     renderOwnsViewportQueryAndFinalOrder();
+    denseVisibilityRespectsHierarchyAndInkOverlay();
     cameraOnlyChangeLeavesCanonicalSceneUnchanged();
     localizedResolutionDoesNotScaleWithTotalSceneSize();
     geometryChunkSelectionRemainsObjectOrdered();

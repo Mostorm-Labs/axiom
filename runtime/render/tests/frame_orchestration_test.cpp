@@ -303,6 +303,22 @@ void acceptedSubmissionPreservesExactImmutablePlan() {
            runtimeRecordsBefore);
 }
 
+void retainedPlanTakesOwnershipOfPreparedBuffers() {
+    const auto frame = distinguishableFrame();
+    auto list = distinguishableDrawList(frame);
+    const auto* entries = list.entries.data();
+    const auto* bytes = list.canonicalBytes.data();
+    const auto expected = FramePlanBuilder::build(frame, list, {}, true, true,
+                                                   canvas::foundation::BoardColorMode::kDark);
+    const auto retained = FramePlanBuilder::buildShared(frame, std::move(list), {}, true, true,
+                                                        canvas::foundation::BoardColorMode::kDark);
+    assert(expected && retained);
+    const auto& plan = *retained.value();
+    assert(plan == expected.value());
+    assert(plan.referenceDrawList.entries.data() == entries);
+    assert(plan.referenceDrawList.canonicalBytes.data() == bytes);
+}
+
 void rejectionIsTypedDeterministicAndPublishesNothing() {
     const FrameState frame = distinguishableFrame();
     const ReferenceDrawList drawList = distinguishableDrawList(frame);
@@ -337,6 +353,8 @@ void inconsistentFrameIdentityIsRejectedBeforeBackendSubmission() {
     const auto plan = FramePlanBuilder::build(frame, drawList);
     assert(!plan.hasValue());
     assert(plan.error().code == canvas::foundation::ErrorCode::kInvalidArgument);
+    const auto retained = FramePlanBuilder::buildShared(frame, distinguishableDrawList(distinguishableFrame(FrameId{101})));
+    assert(!retained && retained.error().code == plan.error().code);
 }
 
 } // namespace
@@ -346,6 +364,7 @@ int main() {
                                      std::declval<const FramePlan&>())),
                                  BackendSubmissionResult>);
     acceptedSubmissionPreservesExactImmutablePlan();
+    retainedPlanTakesOwnershipOfPreparedBuffers();
     rejectionIsTypedDeterministicAndPublishesNothing();
     inconsistentFrameIdentityIsRejectedBeforeBackendSubmission();
     return 0;
