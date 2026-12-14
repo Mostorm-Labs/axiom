@@ -341,6 +341,93 @@ std::vector<ReferenceTraversalEntry> zoomShapeAndConnector(double x,
         {*scene.find(connector.id), true, ConnectorReferenceCommand{route}}};
 }
 
+// A thin elbow can join a preceding rectangle's AA batch when distant
+// shapes are omitted. Check the displayed pixels, including the old endpoint,
+// against an uncached full draw at a fractional camera offset and 2x density.
+void checkDenseLocalEditCoverage(unsigned fillOnlyCount) {
+    TestSurface target, reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted, "dense edit surfaces");
+    SkiaRenderer renderer, oracle;
+    require(oracle.setRenderCacheOptions({.enabled=false}),"uncached dense edit reference");
+    const auto box=[](unsigned id,double x) {
+        semantic::ObjectRecord shape;
+        shape.id=ObjectId::fromUint64(id);
+        shape.kind=semantic::ObjectKind::kShape;
+        shape.kind_version=1;
+        shape.transform.tx=x;
+        shape.transform.ty=100;
+        shape.content=semantic::ShapeContent{1,28,24};
+        shape.properties.entries={
+            {0x100U,semantic::FillStyleValue{semantic::SolidFill{{.25F,.55F,.85F,1}}}},
+            {0x101U,semantic::StrokeStyleValue{semantic::SolidStroke{{.1F,.2F,.3F,1},2}}}};
+        return shape;
+    };
+    std::vector<ReferenceTraversalEntry> scene;
+    // The SDK projects a distinct empty label layout even on unlabelled
+    // shapes. Also cover a change of stroke style just before the endpoint.
+    runtime::MemoryResourceProvider resources;
+    text::RichTextLayoutService layouts(resources,{128,1});
+    for (unsigned i=0;i<1024+fillOnlyCount;++i) {
+        auto shape=box(90000+i,960+(i%4)*32);
+        if (i>=1024) shape.properties.entries.pop_back();
+        const auto projection=projectRuntimeScene({&shape,1},{},&layouts);
+        const auto& record=projection.records.front();
+        require(record.textLayout!=nullptr,"missing empty shape layout");
+        scene.push_back({record,true,ShapeReferenceCommand{
+            std::get<semantic::ShapeContent>(shape.content),record.textLayout}});
+    }
+    const auto source=box(81001,95), obstacle=box(81003,455);
+    semantic::ObjectRecord wire;
+    wire.id=ObjectId::fromUint64(81002);
+    wire.kind=semantic::ObjectKind::kConnector;
+    wire.kind_version=1;
+    semantic::ConnectorContent route;
+    route.routing=semantic::ConnectorRouting::kOrthogonal;
+    route.start.value=semantic::AttachedEndpoint{source.id,semantic::StablePortAnchor{2}};
+    route.end.value=semantic::FreePointEndpoint{{900,112}};
+    wire.content=route;
+    wire.properties.entries={{0x101U,semantic::StrokeStyleValue{semantic::SolidStroke{{1,0,0,1},2}}}};
+    RenderPreparationBudget slice{};
+    std::uint64_t serial=0;
+    auto check=[&](bool blocked) {
+        std::vector<semantic::ObjectRecord> objects{source,wire};
+        if (blocked) objects.push_back(obstacle);
+        const auto projection=projectRuntimeScene(objects);
+        auto entries=scene;
+        for (const auto& obj:objects) {
+            const auto* record=projection.find(obj.id);
+            require(record!=nullptr,"dense edit scene projection");
+            if (obj.id==wire.id) {
+                const auto* path=std::get_if<scene::ConnectorGeometry>(&record->derivedGeometry);
+                require(path && (blocked ? path->route.size()>2 : path->route.size()==2),
+                        "dense edit did not switch between straight and detour");
+                entries.push_back({*record,true,ConnectorReferenceCommand{route}});
+            } else {
+                entries.push_back({*record,true,ShapeReferenceCommand{
+                    std::get<semantic::ShapeContent>(obj.content)}});
+            }
+        }
+        const auto frame=plan(++serial,std::move(entries),target.generation(),
+                              {.11146067,0,0,.11146067,8.067,20.965},{0,0,128,64},{},false,2);
+        const auto before=renderer.renderCacheWork().directGroups;
+#if defined(G5_TEST_WEBGL)
+        emscripten_sleep(1);
+#endif
+        require(renderer.renderFrame(target,frame,nullptr,&slice).code==BackendSubmissionCode::kAccepted &&
+                oracle.renderFrame(reference,frame).code==BackendSubmissionCode::kAccepted,"dense edit submission");
+        const auto actual=pixels(target);
+        require(actual==pixels(reference),"dense edit AA differs from full paint");
+        const auto draws=renderer.renderCacheWork().directGroups-before;
+        if (serial==1) require(draws>=scene.size(),"missing dense reference scene");
+        else require(draws>0 && draws<16,"dense edit repainted scene");
+        return actual;
+    };
+    const auto original=check(false);
+    const auto edited=check(true);
+    require(original!=edited && check(false)==original && check(true)==edited,"dense edit undo/redo pixels");
+}
+
 void checkLocalEditPresentation() {
     RasterSkiaSurfaceProvider target, reference;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
@@ -3530,6 +3617,8 @@ int main(int argc,char** argv) {
     try {
         if (argc>1 && std::string_view(argv[1])=="--local-edit-presentation") {
             checkLocalEditPresentation();
+            checkDenseLocalEditCoverage(0);
+            checkDenseLocalEditCoverage(3);
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--navigation-parent-probe") {

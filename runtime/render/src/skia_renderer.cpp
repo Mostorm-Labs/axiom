@@ -372,10 +372,10 @@ struct SkiaRenderer::NavigationCache final {
             drawScenePixels(canvas);
             return true;
         }
-        // At high device density GPU path batching changed edge coverage in
-        // partial replay. Keep full paint there, even at identical zoom.
-        if (canvas.recordingContext() && (metrics.physicalWidth > metrics.logicalWidth ||
-                                          metrics.physicalHeight > metrics.logicalHeight)) return false;
+        // Only WebGL2 has been qualified for high-density GPU replay.
+        const bool denseGpu = canvas.recordingContext() &&
+            (metrics.physicalWidth > metrics.logicalWidth || metrics.physicalHeight > metrics.logicalHeight);
+        if (denseGpu && target.describe().backend != RenderTargetBackend::kWebGL2) return false;
         const auto area = internal::maskSamplingDamage(*damage.bounds,density(),worldBounds());
         if (!area) return false;
         const double sx = image->width()/double(metrics.logicalWidth);
@@ -395,22 +395,66 @@ struct SkiaRenderer::NavigationCache final {
         // rounding of the repair clip. Keep ink and other unbounded sources.
         const auto replay = internal::maskSamplingDamage(*area,density()/2,worldBounds());
         if (!replay) return false;
-        // Keep the full device clip for the background and every source.
-        // A tighter scissor changes Skia's AA coverage of long strokes.
-        internal::drawReferenceBackgroundToSkCanvas(canvas,plan);
+        // Ganesh can merge a thin connector with a rectangle fill and
+        // change subpixel coverage. At high density only cull translated
+        // copies, retaining the paint order and extent of the last batch
+        // before each style change or source that touches the repair.
+        const auto outside = [&](const ReferenceTraversalEntry& entry) {
+            const auto* shape = std::get_if<ShapeReferenceCommand>(&entry.command);
+            if (!shape || shape->showExpandButton || entry.record.worldBounds.intersects(*replay))
+                return false;
+            if (!denseGpu) return true;
+            const auto& box = shape->content.get();
+            const auto& label = shape->labelLayout;
+            // Shape projection supplies a layout even without authored text.
+            // Only glyphs, bullets and decorations draw into the label clip.
+            return box.shape_kind == 1 && !box.label && entry.record.eraseMasks.empty() &&
+                (!label || (label->runs.empty() && label->decorations.empty() &&
+                    std::none_of(label->paragraphs.begin(), label->paragraphs.end(),
+                                 [](const auto& paragraph) { return paragraph.bulleted; })));
+        };
+        const auto samePaint = [](const ReferenceTraversalEntry& a, const ReferenceTraversalEntry& b) {
+            const auto& x = a.record.transform;
+            const auto& y = b.record.transform;
+            return std::tie(x.a,x.b,x.c,x.d) == std::tie(y.a,y.b,y.c,y.d) && a.colorMode == b.colorMode &&
+                std::get<ShapeReferenceCommand>(a.command).content == std::get<ShapeReferenceCommand>(b.command).content &&
+                a.record.properties == b.record.properties;
+        };
         std::size_t begin = 0;
         const auto draw = [&](std::size_t end) {
             if (begin < end) internal::drawValidatedReferenceRangeToSkCanvas(
                 canvas,plan,begin,end,images,text,true,&cache);
         };
-        for (std::size_t i=0;i<list.entries.size();++i) {
-            const auto& entry = list.entries[i];
-            const auto* shape = std::get_if<ShapeReferenceCommand>(&entry.command);
-            if (shape && !shape->showExpandButton && !entry.record.worldBounds.intersects(*replay)) {
-                draw(i);
-                begin = i + 1;
+        for (std::size_t i=0;i<list.entries.size();) {
+            const auto first = i++;
+            if (!outside(list.entries[first])) continue;
+            auto keepFrom = first;
+            auto extent = list.entries[first].record.worldBounds;
+            while (i < list.entries.size() && outside(list.entries[i])) {
+                if (denseGpu) {
+                    if (!samePaint(list.entries[first], list.entries[i])) break;
+                    // A fill overlapping the accumulated outlines cannot
+                    // move ahead of them. Keep the entire last disjoint
+                    // sequence to preserve its accumulated bounds.
+                    const auto& box = list.entries[i].record.worldBounds;
+                    if (extent.intersects(box)) {
+                        keepFrom = i;
+                        extent = box;
+                    } else {
+                        extent = foundation::unionRects(extent,box);
+                    }
+                }
+                ++i;
             }
+            if (!denseGpu) keepFrom = i;
+            if (keepFrom == first) continue;
+            // Keep the full device clip. A tighter scissor changes Skia's
+            // AA coverage of long strokes. Start only once a gap is proven.
+            if (!begin) internal::drawReferenceBackgroundToSkCanvas(canvas,plan);
+            draw(first);
+            begin = keepFrom;
         }
+        if (!begin) return false;
         draw(list.entries.size());
         SkAutoCanvasRestore restore(&canvas,true);
         canvas.clipIRect(clip,SkClipOp::kDifference);
