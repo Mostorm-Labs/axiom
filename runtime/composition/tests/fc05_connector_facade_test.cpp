@@ -15,9 +15,9 @@ static runtime::ConnectorSnapshot settled(runtime::RuntimeCompositionCore& c,run
     }
     assert(false&&"route must terminate within work budget");return {};
 }
-// A large obstacle scan spans multiple owner opportunities. Keep the owner
-// scheduled without submitting another identical frame for each slice.
-static void pendingRouteOnlyRequestsChangedFrames() {
+// Sparse routes should reach the first frame. When bounds overlap and the
+// scan still needs several opportunities, paint only changed frames.
+static void largeBoardRouteFrames(bool overlappingBounds) {
     runtime::RuntimeCompositionCore c;
     assert(c.open() && c.bindSurface(256,256) && c.setPlatformPresentationDeferred(true));
     std::vector<semantic::ObjectRecord> records;
@@ -30,6 +30,10 @@ static void pendingRouteOnlyRequestsChangedFrames() {
         shape.content=semantic::ShapeContent{1,12,12};
         shape.transform.tx=10000+i*20;
         shape.transform.ty=10000;
+        if(overlappingBounds && (i%2)) {
+            shape.transform.tx=-shape.transform.tx;
+            shape.transform.ty=-shape.transform.ty;
+        }
         records.push_back(std::move(shape));
     }
     semantic::Operation insert{semantic::OperationId{id(830)},c.documentId(),1,1,
@@ -42,6 +46,37 @@ static void pendingRouteOnlyRequestsChangedFrames() {
                   semantic::ConnectorRouting::kOrthogonal};
     auto& facade=c.controlFacade();
     assert(facade.createConnector(wire).state==runtime::ConnectorCommandState::kApplied);
+    if(!overlappingBounds) {
+        const auto check = [&](std::size_t minPoints) {
+            const auto route=facade.readConnectorState(wire.objectId);
+            assert(route.routeStatus==runtime::ConnectorRouteStatus::kReady);
+            assert(route.route.size()>=minPoints && route.work.examined<=1024);
+            runtime::RuntimeFrameOpportunity frame;
+            assert(c.serviceFrameOpportunity(false,frame) && frame.canonicalRequested && frame.canonicalWork);
+            assert(c.receivePlatformPresented({*frame.canonicalWork,render::PresentOutcome::kPresented,
+                                             render::PresentEvidenceKind::kPlatformQualified,{}}));
+            assert(facade.readConnectorState(wire.objectId).sceneRevision==route.sceneRevision);
+            assert(c.serviceFrameOpportunity(false,frame) && !frame.canonicalRequested);
+        };
+        check(2);
+        runtime::StickyCreateRequest blocker{};
+        blocker.objectId=id(851);
+        blocker.content={36,130};
+        blocker.transform.tx=80;
+        blocker.transform.ty=-10;
+        assert(facade.createSticky(blocker).state==runtime::ConnectorCommandState::kApplied);
+        check(4);
+        return;
+    }
+    // Only one wire intersects the broad blocks. Finishing its delayed solve
+    // must not enqueue or replace the already certified, distant wire.
+    auto distant=wire;
+    distant.objectId=id(852);
+    distant.content={{semantic::FreePointEndpoint{{10,30000}}},{semantic::FreePointEndpoint{{200,30100}}},
+                     semantic::ConnectorRouting::kOrthogonal};
+    assert(facade.createConnector(distant).state==runtime::ConnectorCommandState::kApplied);
+    const auto certified=facade.readConnectorState(distant.objectId);
+    assert(certified.routeStatus==runtime::ConnectorRouteStatus::kReady && certified.work.examined<=1024);
     unsigned painted=0, skipped=0;
     for (unsigned i=0;i<64;++i) {
         runtime::RuntimeFrameOpportunity frame;
@@ -54,6 +89,9 @@ static void pendingRouteOnlyRequestsChangedFrames() {
         if(route.routeStatus==runtime::ConnectorRouteStatus::kReady) {
             assert(!route.route.empty() && frame.canonicalRequested && frame.canonicalWork);
             assert(painted==2 && skipped>0);
+            for (unsigned step=0;step<8;++step) assert(c.ownerPump());
+            const auto retained=facade.readConnectorState(distant.objectId);
+            assert(retained.sceneRevision==route.sceneRevision && retained.work==certified.work);
             return;
         }
         assert(route.routeStatus==runtime::ConnectorRouteStatus::kPending && frame.needsPaint);
@@ -65,7 +103,8 @@ static void pendingRouteOnlyRequestsChangedFrames() {
     assert(false && "routing must progress without intermediate paint");
 }
 int main() {
-    pendingRouteOnlyRequestsChangedFrames();
+    largeBoardRouteFrames(false);
+    largeBoardRouteFrames(true);
     runtime::RuntimeCompositionCore c;assert(c.open()&&c.bindSurface(800,600));
     runtime::RuntimeFacade& f=c.controlFacade();
     runtime::StickyCreateRequest a{};a.objectId=id(100);a.content={80,80};a.transform.tx=20;a.transform.ty=100;

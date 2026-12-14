@@ -200,7 +200,7 @@ const InspectionRecord* RuntimeSceneProjection::find(semantic::ObjectId id) cons
 
 InspectionRecord projectWorldRecord(const semantic::ObjectRecord& record,
                                     const std::vector<semantic::ObjectRecord>& source,
-                                    text::RichTextLayoutService* textService, bool deferRoutes) {
+                                    text::RichTextLayoutService* textService, ConnectorRouteBatch& routes) {
     const semantic::RichTextContent* label = nullptr;
     if (const auto* shape = std::get_if<semantic::ShapeContent>(&record.content);
         shape != nullptr && shape->label.has_value()) label = &*shape->label;
@@ -230,9 +230,9 @@ InspectionRecord projectWorldRecord(const semantic::ObjectRecord& record,
     auto projectedRecord = record;
     projectedRecord.transform = projectedTransform;
     auto derivedGeometry = deriveGeometry(projectedRecord);
-    if (record.kind == semantic::ObjectKind::kConnector) {
-        if (const auto route = connectorGeometry(record, source, deferRoutes); route) derivedGeometry = connectorDisplayRoute(record,*route);
-    }
+    if (record.kind == semantic::ObjectKind::kConnector &&
+        std::holds_alternative<semantic::ConnectorContent>(record.content))
+        derivedGeometry = connectorDisplayRoute(record, routes.geometry(record));
     const auto bounds = computeBounds(projectedRecord, layout.get(),
         std::get_if<ConnectorGeometry>(&derivedGeometry));
     InspectionRecord projected{record.id, record.kind, record.kind_version,
@@ -248,12 +248,13 @@ foundation::Result<RuntimeSceneProjection> projectSemanticScene(const semantic::
     RuntimeSceneProjection out;
     out.generation = view.generation();
     auto source = projectWorldObjects(view.allObjects());
+    ConnectorRouteBatch routes(source, deferRoutes);
     out.records.reserve(source.size());
     for (const auto& record : source) {
         if (record.id.isZero() || !semantic::isKnownObjectKind(record.kind)) {
             return foundation::Result<RuntimeSceneProjection>::failure({foundation::ErrorCode::kInvalidRecord, "invalid semantic object"});
         }
-        out.records.push_back(projectWorldRecord(record, source, textService, deferRoutes));
+        out.records.push_back(projectWorldRecord(record, source, textService, routes));
     }
     projectGroupBounds(out.records);
     return foundation::Result<RuntimeSceneProjection>::success(std::move(out));

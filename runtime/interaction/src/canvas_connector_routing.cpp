@@ -80,7 +80,7 @@ scene::ConnectorGeometry CanvasEditingRuntime::previewConnectorGeometry(const se
         // input on demand before a later drag asks for it.
         if (!creation && !appearanceSession_ && !transforms.empty() &&
             connectorRoutingGeneration_ == next->generation &&
-            connectorRoutingSource_.size() != semanticObjects_.size())
+            connectorRoutingSource_.empty())
             connectorRoutingSource_ = scene::projectWorldObjects(semanticObjects_.allObjects());
         const bool independentDrag = !creation && !appearanceSession_ && !transforms.empty() &&
             connectorRoutingGeneration_ == next->generation &&
@@ -168,27 +168,44 @@ bool CanvasEditingRuntime::serviceConnectorRouting() noexcept {
     const auto generation=semanticGeneration_.current();
     if(connectorRoutingGeneration_!=generation.value()) {
         cancelConnectorRouting();
-        // A synchronized projection already contains every connector kind.
-        // Avoid cloning strokes and label documents merely to find an empty
-        // queue. A stale projection cannot prove absence.
         const auto orthogonal = [](const auto& content) {
             const auto* link = std::get_if<semantic::ConnectorContent>(&content);
             return link && link->routing == semantic::ConnectorRouting::kOrthogonal;
         };
-        bool needsSource = true;
-        if (sceneCoordinator_ && sceneCoordinator_->runtimeScene().generation() == generation) {
-            const auto records = sceneCoordinator_->runtimeScene().records();
-            needsSource = records.size() != semanticObjects_.size() ||
-                std::any_of(records.begin(), records.end(), [&](const auto& record) {
-                    return record.kind == semantic::ObjectKind::kConnector && orthogonal(record.content.get());
-                });
-        }
-        if (needsSource)
+        const auto* projection = sceneCoordinator_ ? &sceneCoordinator_->runtimeScene() : nullptr;
+        const auto records = projection ? projection->records() : scene::SharedVectorView<RuntimeSceneRecord>{};
+        const bool current = projection && projection->generation() == generation &&
+                             records.size() == semanticObjects_.size();
+        if (!current) {
+            // A stale projection cannot establish route status or world poses.
             connectorRoutingSource_=scene::projectWorldObjects(semanticObjects_.allObjects());
-        connectorRoutingGeneration_=generation.value();
-        for(std::size_t i=0;i<connectorRoutingSource_.size();++i) {
-            if(orthogonal(connectorRoutingSource_[i].content))connectorRoutingQueue_.push_back(i);
+            for (std::size_t i=0;i<connectorRoutingSource_.size();++i)
+                if (orthogonal(connectorRoutingSource_[i].content)) connectorRoutingQueue_.push_back(i);
+        } else if (std::any_of(records.begin(), records.end(), [&](const auto& r) {
+            return r.kind == semantic::ObjectKind::kConnector && orthogonal(r.content.get());
+        })) {
+            // A subsequent drag borrows the committed input even when every
+            // route is ready. Reuse the projected transforms and inherited
+            // properties instead of reading and projecting the document again.
+            // Retain containers for the independent-drag hierarchy check.
+            const auto relevant = [](const auto& r) {
+                using Kind = semantic::ObjectKind;
+                return r.kind == Kind::kConnector || r.kind == Kind::kGroup || r.kind == Kind::kSection ||
+                       semantic::isConnectableObjectKind(r.kind, r.kindVersion);
+            };
+            connectorRoutingSource_.reserve(std::count_if(records.begin(), records.end(), relevant));
+            for (const auto& r : records) {
+                if (!relevant(r)) continue;
+                if (r.kind == semantic::ObjectKind::kConnector && orthogonal(r.content.get())) {
+                    const auto* geometry = std::get_if<scene::ConnectorGeometry>(&r.derivedGeometry);
+                    if (!geometry || geometry->status == runtime::ConnectorRouteStatus::kPending)
+                        connectorRoutingQueue_.push_back(connectorRoutingSource_.size());
+                }
+                connectorRoutingSource_.push_back({r.objectId, r.kind, r.kindVersion, r.placement,
+                                                   r.transform, r.properties, r.content.get(), {}});
+            }
         }
+        connectorRoutingGeneration_=generation.value();
     }
     std::vector<std::pair<semantic::ObjectId,scene::ConnectorGeometry>> completed;
     // One live search arena, at most four quanta per owner opportunity. The

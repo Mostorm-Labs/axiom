@@ -1,5 +1,6 @@
 #include "canvas/scene/corner_geometry.hpp"
 #include "canvas/scene/connector_router.hpp"
+#include "connector_route_batch.hpp"
 #include "canvas/scene/bounds_system.hpp"
 #include "canvas/semantic/connector_validation.hpp"
 #include <algorithm>
@@ -75,13 +76,15 @@ bool aabb(const semantic::ObjectRecord& o,R& r) {
     }
     return true;
 }
-bool obstacleBounds(const semantic::ObjectRecord& o, double wireOutset, R& r) {
-    if (!aabb(o,r)) return false;
-    const double margin=obstacleClearance+wireOutset+stroke(o);
+bool expandObstacle(R& r, double wireOutset, double bodyOutset) {
+    const double margin=obstacleClearance+wireOutset+bodyOutset;
     if (!std::isfinite(margin)) return false;
     r={std::floor((r.l-margin)*64)/64,std::floor((r.t-margin)*64)/64,
        std::ceil((r.r+margin)*64)/64,std::ceil((r.b+margin)*64)/64};
     return true;
+}
+bool obstacleBounds(const semantic::ObjectRecord& o, double wireOutset, R& r) {
+    return aabb(o,r) && expandObstacle(r, wireOutset, stroke(o));
 }
 bool intersects(R a,R b) { return a.l<=b.r&&a.r>=b.l&&a.t<=b.b&&a.b>=b.t; }
 bool inside(P p,R r) { return p.x>r.l&&p.x<r.r&&p.y>r.t&&p.y<r.b; }
@@ -528,10 +531,87 @@ std::optional<ConnectorPerimeterHit> nearestConnectorPerimeter(const semantic::O
                                  behind(resolved->normal) && behind(resolved->cornerNormal)};
 }
 
+// Keep input order and only skip a run when every possible obstacle can be
+// ruled out. Use the router's double-precision bounds and outward rounding,
+// including transformed strokes and miters, even for offscreen records.
+struct ConnectorRouteIndex {
+    static constexpr std::size_t blockSize = 32;
+    struct Block {
+        R bounds{INFINITY, INFINITY, -INFINITY, -INFINITY};
+        double outset = 0;
+        bool hasWire = false;
+        bool uncertain = false;
+    };
+    std::vector<Block> blocks;
+    std::unordered_map<semantic::ObjectId, const semantic::ObjectRecord*, foundation::ObjectIdHash> targets;
+
+    ConnectorRouteIndex(std::span<const semantic::ObjectRecord> source,
+                        const semantic::ConnectorContent& first) {
+        // Most shapes have no attached wires. Allocate a lookup entry once
+        // per referenced target, not once per shape in the document.
+        const auto collect = [&](const semantic::ConnectorContent& link) {
+            for (const auto* endpoint : {&link.start, &link.end})
+                if (const auto* attached = std::get_if<semantic::AttachedEndpoint>(&endpoint->value))
+                    targets.try_emplace(attached->target_object_id, nullptr);
+        };
+        collect(first);
+        blocks.resize((source.size() + blockSize - 1) / blockSize);
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const auto& object = source[i];
+            auto& block = blocks[i / blockSize];
+            if (object.kind == semantic::ObjectKind::kConnector) {
+                block.hasWire = true;
+                const auto* link = std::get_if<semantic::ConnectorContent>(&object.content);
+                if (link && link->routing == semantic::ConnectorRouting::kOrthogonal) collect(*link);
+                continue;
+            }
+            if (!admitted(object)) continue;
+            R box{};
+            const auto outset = stroke(object);
+            if (!aabb(object, box) || !std::isfinite(outset)) {
+                block.uncertain = true;
+                continue;
+            }
+            block.outset = std::max(block.outset, outset);
+            block.bounds.l = std::min(block.bounds.l, box.l);
+            block.bounds.t = std::min(block.bounds.t, box.t);
+            block.bounds.r = std::max(block.bounds.r, box.r);
+            block.bounds.b = std::max(block.bounds.b, box.b);
+        }
+        auto remaining = targets.size();
+        for (const auto& object : source) {
+            if (!remaining) break;
+            const auto it = targets.find(object.id);
+            if (it != targets.end() && !it->second) {
+                it->second = &object;
+                --remaining;
+            }
+        }
+    }
+    const semantic::ObjectRecord* target(const semantic::ConnectorEndpoint& endpoint) const {
+        const auto& id = std::get<semantic::AttachedEndpoint>(endpoint.value).target_object_id;
+        const auto it = targets.find(id);
+        return it == targets.end() ? nullptr : it->second;
+    }
+    bool outside(std::size_t start, R domain, double wireOutset, P branch) const {
+        const auto& block = blocks[start / blockSize];
+        if (block.uncertain || (branch != P{} && block.hasWire)) return false;
+        auto bounds = block.bounds;
+        if (bounds.l > bounds.r) return true;
+        if (!expandObstacle(bounds, wireOutset, block.outset)) return false;
+        // A branch peer can affect the shared midline from outside the search
+        // rectangle. Keep every wire and the entire strip along the peer axis.
+        if (branch.x != 0) return bounds.r < domain.l || bounds.l > domain.r;
+        if (branch.y != 0) return bounds.b < domain.t || bounds.t > domain.b;
+        return !intersects(bounds, domain);
+    }
+};
+
 struct ConnectorRouteJob::Impl {
     semantic::ObjectRecord connector;
     std::span<const semantic::ObjectRecord> source;
     const Overrides* overrides;
+    const ConnectorRouteIndex* index = nullptr;
     const semantic::ObjectRecord& sourceAt(std::size_t i) const {
         const auto& original = source[i];
         if (overrides) {
@@ -941,6 +1021,16 @@ struct ConnectorRouteJob::Impl {
             // yields at the quantum limit above. A distant record must not
             // spend the obstacle or path search budget.
             if(phase == Phase::kResolveEndpoints) {
+                if (index && scan == 0) {
+                    if (std::holds_alternative<semantic::AttachedEndpoint>(cc.start.value)) {
+                        targetA = index->target(cc.start);
+                        ++result.work.examined;
+                    }
+                    if (std::holds_alternative<semantic::AttachedEndpoint>(cc.end.value)) {
+                        targetB = index->target(cc.end);
+                        ++result.work.examined;
+                    }
+                }
                 const bool needA=std::holds_alternative<semantic::AttachedEndpoint>(cc.start.value)&&!targetA;
                 const bool needB=std::holds_alternative<semantic::AttachedEndpoint>(cc.end.value)&&!targetB;
                 if((needA||needB)&&scan<source.size()) {
@@ -1014,8 +1104,14 @@ struct ConnectorRouteJob::Impl {
                 continue;
             } else if(phase == Phase::kScanObstacles) {
                 if(scan<source.size()) {
-                    const auto& o=sourceAt(scan++);++result.work.examined;
                     const bool findPeers=branchDirection!=P{} && !sharedMidline;
+                    if (index && scan % ConnectorRouteIndex::blockSize == 0 &&
+                        index->outside(scan, finalDomain, wireOutset, findPeers ? branchDirection : P{})) {
+                        scan += ConnectorRouteIndex::blockSize;
+                        ++result.work.examined; // A rejected block still consumes one scan step.
+                        continue;
+                    }
+                    const auto& o=sourceAt(scan++);++result.work.examined;
                     if(findPeers && o.kind==semantic::ObjectKind::kConnector && o.id!=connector.id && visible(o))
                         if(const auto* other=std::get_if<semantic::ConnectorContent>(&o.content))observeBranchWire(cc,*other);
                     if(!admitted(o)||o.id==connector.id||(!visible(o) && &o!=targetA && &o!=targetB))continue;
@@ -1185,6 +1281,19 @@ struct ConnectorRouteJob::Impl {
 ConnectorRouteJob::ConnectorRouteJob(const semantic::ObjectRecord& c, std::span<const semantic::ObjectRecord> s,
                                      const Overrides* overrides)
     : impl_(std::make_unique<Impl>(c, s, overrides)) {}
+ConnectorRouteBatch::ConnectorRouteBatch(std::span<const semantic::ObjectRecord> source, bool defer)
+    : source_(source), defer_(defer) {}
+ConnectorRouteBatch::~ConnectorRouteBatch() = default;
+ConnectorGeometry ConnectorRouteBatch::geometry(const semantic::ObjectRecord& connector) {
+    ConnectorRouteJob job(connector, source_);
+    const auto* link = std::get_if<semantic::ConnectorContent>(&connector.content);
+    if (defer_ && source_.size() >= 1024 && link &&
+        link->routing == semantic::ConnectorRouting::kOrthogonal) {
+        if (!index_) index_ = std::make_unique<ConnectorRouteIndex>(source_, *link);
+        job.impl_->index = index_.get();
+    }
+    return job.geometry(defer_);
+}
 ConnectorGeometry ConnectorRouteJob::geometry(bool deferOrthogonal) {
     if (impl_->result.status != Status::kPending) return result();
     if (deferOrthogonal && std::get<semantic::ConnectorContent>(impl_->connector.content).routing ==

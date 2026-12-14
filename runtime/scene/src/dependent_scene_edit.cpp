@@ -133,11 +133,12 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
         context = post.allObjects();
     }
     const auto world = scene::projectWorldObjects(context);
+    scene::ConnectorRouteBatch routes(world, deferConnectorRoutes_);
     RuntimeSceneProjection patch{post.generation(), {}};
     for (const auto& object : world) {
         if (evaluate.contains(object.id)) {
             patch.records.push_back(takeRecord(scene::projectWorldRecord(
-                object, world, _textLayoutService, deferConnectorRoutes_)));
+                object, world, _textLayoutService, routes)));
         }
     }
     ++_work.materializationCalls;

@@ -3,6 +3,7 @@
 #include "canvas/scene/connector_router.hpp"
 #include "canvas/scene/corner_geometry.hpp"
 #include "canvas/scene/sketch_geometry.hpp"
+#include "../src/connector_route_batch.hpp"
 
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -1244,6 +1245,86 @@ TEST(FC05Route, DistantObjectsDoNotExhaustTheEndpointOrObstacleScan) {
     EXPECT_TRUE(std::equal(job.result().route.begin(), job.result().route.end(),
                            reference->route.begin(), reference->route.end(),
                            [](const auto& a, const auto& b) { return a.x == b.x && a.y == b.y; }));
+}
+
+TEST(FC05Route, IndexedBatchMatchesFullScanForTransformedObstaclesAndEndpoints) {
+    std::vector<semantic::ObjectRecord> objects;
+    for (unsigned i=0;i<10000;++i) objects.push_back(box(1000+i,10000+i*20,10000,10,10));
+    auto target=box(1,0,0,50,40);
+    objects.push_back(target);
+    auto obstacle=box(2,260,-35,60,32);
+    obstacle.transform={0,1.5,-2,0,260,-35};
+    obstacle.properties.entries={{0x101U,semantic::StrokeStyleValue{semantic::SolidStroke{
+        {0,0,0,1},2,semantic::StrokeCap::kButt,semantic::MiterJoin{4},semantic::SolidDash{}}}}};
+    objects[640]=obstacle;
+    // Only the stroke reaches the outer search domain, not the body's AABB.
+    auto border=obstacle;
+    border.id=foundation::ObjectId::fromUint64(3);
+    border.transform.tx=500+1024+64+12;
+    objects[3200]=border;
+    auto hidden=box(4,300,0,50,50);
+    hidden.properties.entries={{1U,false}};
+    objects[4096]=hidden;
+    scene::ConnectorRouteBatch batch(objects,true);
+    for (const auto endY : {20,30,65,-20}) {
+        auto c=wire(0,0,500,endY);
+        std::get<semantic::ConnectorContent>(c.content).start.value=
+            semantic::AttachedEndpoint{target.id,semantic::StablePortAnchor{2}};
+        const auto full=scene::connectorGeometry(c,objects);
+        const auto fast=batch.geometry(c);
+        ASSERT_TRUE(full);
+        ASSERT_EQ(fast.status,runtime::ConnectorRouteStatus::kReady);
+        EXPECT_TRUE(fast.sameRouteGeometry(*full));
+        EXPECT_EQ(fast.work.obstacles,3U);
+        EXPECT_EQ(fast.work.obstacles,full->work.obstacles);
+        EXPECT_EQ(fast.work.predicates,full->work.predicates);
+        EXPECT_LE(fast.work.examined,1024U);
+        EXPECT_GT(full->work.examined,20000U);
+    }
+}
+
+TEST(FC05Route, IndexedBatchKeepsDistantBranchWiresAndAlignedPeerTargets) {
+    for (bool horizontal : {false,true}) for (bool reverse : {false,true}) {
+        const auto rect=[&](unsigned id,double x,double y) {
+            return horizontal ? box(id,y,x,80,120) : box(id,x,y,120,80);
+        };
+        auto hub=rect(1,0,0), target=rect(2,180,228), peer=rect(3,5000,228);
+        auto connect=[&](unsigned id,const semantic::ObjectRecord& to) {
+            auto c=wire(0,0,0,0);
+            c.id=foundation::ObjectId::fromUint64(id);
+            auto& cc=std::get<semantic::ConnectorContent>(c.content);
+            cc.start.value=semantic::AttachedEndpoint{hub.id,semantic::StablePortAnchor{horizontal?2U:3U}};
+            cc.end.value=semantic::AttachedEndpoint{to.id,semantic::StablePortAnchor{horizontal?4U:1U}};
+            return c;
+        };
+        const auto c=connect(6,target);
+        std::vector<semantic::ObjectRecord> objects{hub,target,rect(4,194,103)};
+        for (unsigned i=0;i<2048;++i) objects.push_back(rect(1000+i,6000,8000+i*20));
+        objects[512]=peer;
+        objects[1024]=connect(7,peer);
+        if (reverse) std::reverse(objects.begin(),objects.end());
+        const auto full=scene::connectorGeometry(c,objects);
+        const auto fast=scene::ConnectorRouteBatch(objects,true).geometry(c);
+        ASSERT_TRUE(full);
+        EXPECT_EQ(fast.status,runtime::ConnectorRouteStatus::kReady);
+        EXPECT_TRUE(fast.sameRouteGeometry(*full));
+        ASSERT_EQ(fast.route.size(),4U);
+        EXPECT_EQ(horizontal?fast.route[1].x:fast.route[1].y,154);
+    }
+}
+
+TEST(FC05Route, IndexedBatchRetainsInvalidGeometryAndObstacleLimits) {
+    const auto c=wire(0,0,500,500);
+    std::vector<semantic::ObjectRecord> objects;
+    for(unsigned i=0;i<2048;++i) objects.push_back(box(2000+i,5000,5000,10,10));
+    objects[1400]=box(21,5000,5000,-1,10);
+    EXPECT_EQ(scene::ConnectorRouteBatch(objects,true).geometry(c).status,
+              runtime::ConnectorRouteStatus::kInvalidGeometry);
+    objects[1400]=box(21,5000,5000,10,10);
+    for(unsigned i=0;i<257;++i) objects.push_back(box(i+100,50+(i%17)*20,50+(i/17)*20,5,5));
+    const auto result=scene::ConnectorRouteBatch(objects,true).geometry(c);
+    EXPECT_EQ(result.status,runtime::ConnectorRouteStatus::kBudgetExceeded);
+    EXPECT_EQ(result.work.obstacles,256U);
 }
 
 TEST(FC05Route, BudgetFailureIsExplicitAndNeverPublishesAnAvoidingRoute) {

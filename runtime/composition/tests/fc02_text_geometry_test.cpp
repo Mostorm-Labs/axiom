@@ -2701,11 +2701,30 @@ TEST(ConnectorPreview, DraggingAttachedShapeDoesNotMaterializeAllDocumentObjects
     line.content = semantic::ConnectorContent{
         {semantic::AttachedEndpoint{shape.id, semantic::StablePortAnchor{2}}},
         {semantic::FreePointEndpoint{{200, 75}}}, semantic::ConnectorRouting::kOrthogonal};
+    // The routing snapshot deliberately omits unrelated text. Its size can
+    // differ from the document without invalidating the next drag.
+    semantic::ObjectRecord note;
+    note.id = foundation::ObjectId::fromUint64(1004);
+    note.kind = semantic::ObjectKind::kRichText;
+    note.kind_version = 1;
+    note.transform.ty = 180;
+    note.placement.order_key = semantic::OrderKey({3});
+    semantic::RichTextContent text;
+    text.document.paragraphs = {{foundation::ObjectId::fromUint64(1005),
+        {semantic::ParagraphAlignment::kLeft,1.2,0,0},
+        {{"unrelated",{semantic::ResourceId{foundation::ObjectId::fromUint64(500)},16,400,false,false,{0,0,0,1}}}}}};
+    note.content = text;
     semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(8000)},
-        editor.documentId(), 1, 1, semantic::InsertObjectsOp{{shape, line}}};
+        editor.documentId(), 1, 1, semantic::InsertObjectsOp{{shape, line, note}}};
     ASSERT_EQ(h.runtime.applyExternalOperation(seed, semantic::ApplySource::kRemoteSync).disposition,
               semantic::ApplyDisposition::kApplied);
-    ASSERT_TRUE(h.runtime.ownerPump());
+    semantic::internal::resetIndexedAccessProbe();
+    semantic::internal::enableIndexedAccessProbe(true);
+    const bool pumped = h.runtime.ownerPump();
+    const auto routing = semantic::internal::snapshotIndexedAccessProbe();
+    semantic::internal::enableIndexedAccessProbe(false);
+    ASSERT_TRUE(pumped);
+    EXPECT_EQ(routing.all_objects_calls, 0U);
     ASSERT_TRUE(editor.setSelectionMode(true));
     ASSERT_TRUE(editor.selectAtViewPoint(33, 76));
     ASSERT_EQ(editor.selectedPrimaryObject(), shape.id);

@@ -33,6 +33,7 @@ public:
     void cancel() noexcept;
     [[nodiscard]] const ConnectorGeometry& result() const noexcept;
 private:
+    friend class ConnectorRouteBatch;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
