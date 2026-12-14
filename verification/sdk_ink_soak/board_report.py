@@ -8,6 +8,25 @@ import sys
 from report import percentile
 
 
+ACTION_LABELS = {"ink":"粘贴笔迹","undo":"撤销","redo":"重做","background":"切换背景"}
+FLAT_CHECK = [("add",25),("undo",-25),("redo",25),("undo",-25),
+              ("sticky",1),("undo",-1),("row",0),("undo",0),("redo",0)]
+
+
+def action_timings(events):
+    # Subtract within each observation. The two marginal P95s need not be
+    # from the same operation. The wait includes the controller polling delay.
+    def stages(rows):
+        return dict(commandP95=percentile([c for c,p in rows]),
+                    waitP95=percentile([p-c for c,p in rows]),
+                    presentP95=percentile([p for c,p in rows]))
+    result=dict(count=len(events),**stages(events))
+    if len(events)>=40:
+        n=min(len(events)//2,100)
+        result.update(window=n,first=stages(events[:n]),last=stages(events[-n:]))
+    return result
+
+
 def summarize(info, source):
     errors = [info["failure"]] if info.get("failure") else []
     warnings = []
@@ -15,8 +34,10 @@ def summarize(info, source):
     phases, samples, milestones = [], [], []
     preview = defaultdict(list)
     commit, present, steady, nav = [], [], [], []
+    actions=defaultdict(list)
     last = last_progress = index = objects = cycles = 0
     start, finish, saved = {}, {}, {}
+    flat_ops, flat_verified = [], {}
     growth_done = None
     last_epoch = 0
     stable_memory = []
@@ -61,7 +82,10 @@ def summarize(info, source):
                 key=event["action"]
                 check(event["index"]==index,"操作序号不连续")
                 delta=event["delta"]
-                if key=="groupBatch":
+                if event["phase"]=="flatCheck":
+                    check(phases[-1:]==["flatCheck"] and not flat_verified,"单层操作阶段错误")
+                    flat_ops.append((key,delta))
+                elif key=="groupBatch":
                     check(info["layout"]=="grouped" and delta==26,"分组批量错误")
                 elif key=="add":
                     check(delta in (1,25),"单层批量错误")
@@ -80,8 +104,13 @@ def summarize(info, source):
                 present.append(event["presentMs"])
                 if event["phase"]=="steady":
                     steady.append(event["presentMs"])
+                    actions[key].append((event["commitMs"],event["presentMs"]))
             elif kind=="navigation":
                 check(event["objects"]==objects and event["ms"]>=0,"导航改变对象总数")
+                if start.get("navigation")=="roundTrip":
+                    a,b=event["camera"],event["restored"]
+                    check(event["zoomedScale"]>a["scale"]>0 and a["scale"]==b["scale"] and
+                          all(abs(a[k]-b[k])<.001 for k in ("x","y")),"导航未缩放或未回到起始镜头")
                 nav.append(event["ms"])
                 if event["phase"]=="steady":
                     cycles+=1
@@ -89,6 +118,13 @@ def summarize(info, source):
                 check(not saved and event["objects"]==objects==5 and event["snapshotBytes"]>0
                       and event["pngBytes"]>8,"恢复证据错误")
                 saved=event
+            elif kind=="flatVerified":
+                check(info["layout"]=="flat" and not flat_verified and phases[-1:]==["flatCheck"]
+                      and event["phase"]=="flatCheck" and event["objects"]==objects==info["target"]
+                      and event["snapshotBytes"]>0 and event["pngBytes"]>8
+                      and event["commits"]==len(FLAT_CHECK) and event["duplicates"]==1
+                      and event["echoes"]==0,"目标规模快照或同步证据错误")
+                flat_verified=event
             elif kind=="sample":
                 key="heapKB" if info["platform"]=="web" else "memoryKB"
                 check(event[key]>0 and event["objects"]==objects,"采样范围错误")
@@ -116,7 +152,11 @@ def summarize(info, source):
             errors.append(f"无效事件行 {number} / {exc}")
             break
     check(start and finish and saved, "缺少起止或快照恢复记录")
-    check(phases==["edit","restore","growth","steady"],"测试阶段不完整")
+    expected_phases=["edit","restore","growth","steady"]
+    if info["layout"]=="flat":
+        expected_phases.append("flatCheck")
+        check(flat_ops==FLAT_CHECK and flat_verified,"缺少目标规模的单层编辑、恢复或同步验证")
+    check(phases==expected_phases,"测试阶段不完整")
     for name in ("rectangle","style","move","resize","duplicate","delete","undo","redo","connector",
                  "curve","table","row","sticky","ink","postRestore","background"):
         check(counts[name]>0,"未覆盖 / "+name)
@@ -147,11 +187,28 @@ def summarize(info, source):
     return dict(info=info, verdict="FAIL" if errors else "PASS",failures=errors,warnings=warnings,
                 elapsedMs=last, start=start, operations=index, actions=counts, objects=objects,
                 groups=counts["groupBatch"], milestones=milestones, growthDoneMs=growth_done,
-                restore=saved, navigation=len(nav), cycles=cycles, preview=reasons,
+                restore=saved, flatVerified=flat_verified, navigation=len(nav), cycles=cycles, preview=reasons,
                 recoveries=sum(g[-1]["recoveryCount"] for g in preview.values()),
                 samples=len(samples), memoryMiB=memory, commitP95=percentile(commit),
                 presentP95=percentile(present), steadyP95=percentile(steady), navigationP95=percentile(nav),
-                steadyRafP95Median=percentile(raf,50), steadyDurations=steady)
+                steadyRafP95Median=percentile(raf,50), steadyDurations=steady,
+                steadyActions={k:action_timings(v) for k,v in actions.items()})
+
+
+def timing_table(actions):
+    if not actions:
+        return ""
+    rows=[]
+    for key,stats in actions.items():
+        trend="—"
+        if "window" in stats:
+            trend=f'{stats["first"]["presentP95"]} → {stats["last"]["presentP95"]}（各 {stats["window"]} 次）'
+        rows.append(f'<tr><th>{escape(ACTION_LABELS.get(key,key))}</th><td>{stats["count"]}</td>'
+                    f'<td>{stats["commandP95"]}</td><td>{stats["waitP95"]}</td>'
+                    f'<td>{stats["presentP95"]}</td><td>{trend}</td></tr>')
+    return ('<h3>稳态操作 P95（毫秒）</h3><table><thead><tr><th>操作</th><th>次数</th>'
+            '<th>命令返回</th><th>返回后等待</th><th>开始至呈现</th><th>首尾呈现</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table><small>等待包含状态轮询。各列独立取分位数。</small>')
 
 
 def plot(values):
@@ -164,7 +221,7 @@ def plot(values):
     return f'<svg viewBox="0 0 500 70"><polyline points="{points}" stroke="#14776e" stroke-width="1.8" fill="none"/></svg>'
 
 
-def render(results, issues):
+def render(results, issues, history=None):
     esc=lambda value: escape(str(value))
     rows, cards = [], []
     for r in results:
@@ -181,6 +238,11 @@ def render(results, issues):
         peak=max(memory,default=0)
         reasons="、".join(f"{esc(k)} × {n}" for k,n in r["preview"].items())
         recovery=f'加速通知 {reasons} · SDK 恢复 {r["recoveries"]} 次' if reasons else "无专用加速订阅"
+        trajectory="缩放后逐次校验镜头回位" if r["start"].get("navigation")=="roundTrip" else "旧轨迹，未校验镜头回位"
+        flat=r.get("flatVerified")
+        proof=(f'<p>单层 {flat["objects"]:,} 个对象 · 快照 {flat["snapshotBytes"]:,} B · '
+               f'远端提交 {flat["commits"]} 次 · 重复投递 {flat["duplicates"]} 次 · '
+               f'本地回发 {flat["echoes"]} 次</p>') if flat else ""
         note=" · 复核" if r["warnings"] else ""
         note+=" · 复测" if "previous" in r else ""
         rows.append(f'<tr><th>{name}</th><td class="{verdict}">{verdict}{note}</td><td>{duration:.1f}</td>'
@@ -189,9 +251,10 @@ def render(results, issues):
                     f'<td>{peak} {mode}</td></tr>')
         cards.append(f'''<section><h2>{name} · {esc(info["platform"])}　<span class="{verdict}">{verdict}</span></h2>
 <small>{esc(r["start"].get("sdk","—"))} · {esc(r["start"].get("revision","—"))}</small>{msgs}
-<p>规模 {esc(" → ".join(map(str,r["milestones"])))}　组对象 {r["groups"]}　稳态循环 {r["cycles"]}　快照 {r["restore"].get("snapshotBytes",0)} B</p>
-<p>{recovery}</p><div><article>{mode} · {r["samples"]} 次采样，峰值 {peak} MiB{plot(memory)}</article>
+<p>规模 {esc(" → ".join(map(str,r["milestones"])))}　组对象 {r["groups"]}　稳态循环 {r["cycles"]}　快照 {r["restore"].get("snapshotBytes",0)} B　{trajectory}</p>
+{proof}<p>{recovery}</p><div><article>{mode} · {r["samples"]} 次采样，峰值 {peak} MiB{plot(memory)}</article>
 <article>目标规模下命令到呈现 · P95 {r["steadyP95"] or "—"} ms{plot(r["steadyDurations"])}</article></div>
+{timing_table(r.get("steadyActions"))}
 <small>全程命令返回 P95 {r["commitP95"]} ms · 全程呈现 P95 {r["presentP95"]} ms · 导航循环 P95 {r["navigationP95"]} ms</small></section>''')
     return f'''<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Axiom · 画板长稳</title><style>
@@ -201,29 +264,88 @@ h2{{margin:0}}table{{width:100%;white-space:nowrap;border-collapse:collapse}}th,
 .PASS{{color:#00735f}}.FAIL{{color:#b31d36}}.review{{color:#884800;background:#fff3d6;padding:6px 10px;border-radius:5px}}small{{color:#466278;overflow-wrap:anywhere}}div{{display:flex;flex-wrap:wrap;gap:12px}}
 article{{flex:1;min-width:240px;background:#f6fafb;padding:12px}}svg{{width:100%;display:block}}p{{margin:10px 0}}</style>
 <h1>Axiom · 画板长稳测试</h1>
-<header><b>{sum(r["verdict"]=="PASS" for r in results)} / {len(results)} 端完成检查</b>
+<header><b>{sum(r["verdict"]=="PASS" for r in results)} / {len(results)} {"轮" if history else "端"}完成检查</b>
 <p class="FAIL">{esc(" · ".join(issues))}</p>
+{history or ""}
 <table><tr><th>设备</th><th>结果</th><th>时长 s</th><th>对象</th><th>操作</th><th>导航</th><th>稳态 P95 ms</th><th>峰值 MiB</th></tr>{"".join(rows)}</table>
 <p>通过表示完整执行功能检查，性能复核项单独列出。公开控制器驱动真实 Demo。计时含桥接和轮询。内存口径因平台而异。分组场景的每批 26 个对象含 25 个矩形和 1 个组。</p>
 <small>原生输入、真笔到屏幕延迟、硬件加速像素和物理屏幕闪烁需独立验证。曲线按采样顺序显示，密集时取分段峰值。</small>
 </header>{"".join(cards)}</html>'''
 
 
-def evaluate(directory):
+def read_evidence(directory):
     info=json.loads((directory/"run.json").read_text())
     events=directory/"events.jsonl"
     if events.exists():
         with events.open("rb") as rows:
-            result=summarize(info,rows)
-    else:
-        result=summarize(info,())
+            return summarize(info,rows)
+    return summarize(info,())
+
+
+def evaluate(directory):
+    result=read_evidence(directory)
     (directory/"summary.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     (directory/"report.html").write_text(render([result],[]),encoding="utf-8")
     return result
 
 
+def history_metrics(base,trial):
+    if base["verdict"]!="PASS" or trial["verdict"]!="PASS":
+        raise ValueError("History requires two complete, passing runs")
+    a,b=base["info"],trial["info"]
+    if a["run"]==b["run"]:
+        raise ValueError("History requires distinct runs")
+    for key in ("platform","target","layout","seconds","cache","device"):
+        if a.get(key)!=b.get(key):
+            raise ValueError("Different history inputs: "+key)
+    # A single-target Chrome job uses 'web' while the device matrix uses 'Chrome'.
+    if a["name"]!=b["name"] and not (a["platform"]=="web" and {a["name"],b["name"]}=={"Chrome","web"}):
+        raise ValueError("Different device names")
+    if base["start"].get("navigation")!=trial["start"].get("navigation"):
+        raise ValueError("Different navigation trajectories")
+    if base["groups"]!=trial["groups"] or base["steadyActions"].keys()!=trial["steadyActions"].keys():
+        raise ValueError("Different group count or steady workload")
+    def measures(r):
+        values={k:r[k] for k in ("steadyP95","navigationP95","growthDoneMs","cycles")}
+        values["peakMiB"]=max(r["memoryMiB"])
+        for action,stats in r["steadyActions"].items():
+            for field in ("count","commandP95","waitP95","presentP95"):
+                values[action+"."+field]=stats[field]
+        return values
+    before,after=measures(base),measures(trial)
+    return {k:dict(before=v,after=after[k],delta=round(after[k]-v,2))
+            for k,v in before.items() if v is not None and after[k] is not None}
+
+
+def compare_history(baseline,directory,output):
+    # Older summary files lack stage timings. Recompute from the raw rows, read-only.
+    base,trial=read_evidence(baseline),read_evidence(directory)
+    metrics=history_metrics(base,trial)
+    labels={"steadyP95":"稳态呈现 P95","navigationP95":"导航循环 P95","growthDoneMs":"达到目标时刻",
+            "cycles":"稳态循环次数","peakMiB":"内存峰值 MiB","count":"次数","commandP95":"命令返回 P95",
+            "waitP95":"返回后等待 P95","presentP95":"开始至呈现 P95"}
+    rows=[]
+    for key,value in metrics.items():
+        action,_,field=key.rpartition(".")
+        name=ACTION_LABELS.get(action,action)+" "+labels[field]
+        rows.append(f'<tr><th>{escape(name)}</th><td>{value["before"]}</td><td>{value["after"]}</td>'
+                    f'<td>{value["delta"]:+}</td></tr>')
+    def identity(r):
+        dirty={True:"本地改动",False:"干净构建"}.get(r["start"].get("dirty"),"构建状态未知")
+        return escape(f'{r["start"]["sdk"]} · {r["start"]["revision"][:12]} · {dirty} · {r["info"]["run"]}')
+    history=f"""<h2>历史对照</h2><p>基线 {identity(base)}<br>本轮 {identity(trial)}</p>
+<p>时间单位为毫秒。差值等于本轮减去基线。运行记录无法确认硬件、温度和后台负载相同。</p>
+<table><tr><th>指标</th><th>基线</th><th>本轮</th><th>差值</th></tr>{"".join(rows)}</table>"""
+    output.mkdir(parents=True,exist_ok=False)
+    data=dict(baseline=base,candidate=trial,metrics=metrics)
+    (output/"summary.json").write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding="utf-8")
+    (output/"report.html").write_text(render([base,trial],[],history),encoding="utf-8")
+
+
 def compare(root,results):
     issues=[]
+    if len({r["start"].get("navigation") for r in results if r["start"]})>1:
+        issues.append("导航轨迹不同，不能直接比较")
     if not results or len({(r["start"].get("sdk"),r["start"].get("revision")) for r in results})!=1:
         issues.append("不同 SDK 版本或提交，不能直接比较")
     if len({tuple(r["info"][k] for k in ("target","seconds","layout","cache")) for r in results})!=1:
@@ -240,6 +362,8 @@ def with_retry(result, retry):
         raise ValueError("Only a successful retry of a failed job may replace the displayed result")
     if result["info"]["run"]==retry["info"]["run"]:
         raise ValueError("Expected a distinct rerun")
+    if result["start"] and result["start"].get("navigation")!=retry["start"].get("navigation"):
+        raise ValueError("Incompatible retry: navigation")
     for key in ("name","platform","layout","seconds","target","cache","port"):
         if result["info"].get(key)!=retry["info"].get(key):
             raise ValueError("Incompatible retry: "+key)
@@ -253,7 +377,16 @@ if __name__=="__main__":
     p.add_argument("--retry", action="append", default=[], metavar="[NAME=]DIR",
                    help="completed rerun, optionally map a standalone target back to a matrix name")
     p.add_argument("--output",type=Path,help="new combined report directory")
+    p.add_argument("--baseline",type=Path,help="read-only history comparison with a previous device run")
     args=p.parse_args()
+    if args.baseline:
+        if args.retry or not args.output:
+            p.error("--baseline requires --output and cannot be used with --retry")
+        try:
+            compare_history(args.baseline,args.directory,args.output)
+        except (ValueError,OSError) as exc:
+            p.error(str(exc))
+        sys.exit(0)
     if (args.directory/"run.json").exists():
         sys.exit(int(evaluate(args.directory)["verdict"]!="PASS"))
     results=[evaluate(path.parent) for path in sorted(args.directory.glob("*/run.json"))]

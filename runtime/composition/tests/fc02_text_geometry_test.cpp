@@ -1,4 +1,5 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
+#include "canvas/interaction/sibling_order.hpp"
 #include "canvas/text/text_layout.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "host_font_resources.hpp"
@@ -2435,6 +2436,151 @@ TEST(CreationHover, AttachmentPreviewReusesTheCommittedSiblingFactoryAndIdentiti
     EXPECT_EQ(sibling->properties,expected);
     const auto* connector=h.runtime.qualificationRuntime().qualificationObjectRecord(preview.primary.id);ASSERT_NE(connector,nullptr);
     EXPECT_EQ(connector->content,preview.primary.content);
+}
+
+TEST(SiblingOrder, FlatBatchesRemainStrictlyOrderedAcrossByteCarries) {
+    std::vector<std::uint8_t> cursor;
+    for (unsigned batch = 0; batch < 2800; ++batch) {
+        for (unsigned item = 0; item < 25; ++item) {
+            const semantic::OrderKey previous(cursor);
+            ASSERT_TRUE(interaction::nextSiblingOrderKey(cursor)) << "after " << batch * 25 + item;
+            const semantic::OrderKey next(cursor);
+            ASSERT_TRUE(next.isValid());
+            ASSERT_LT(previous, next);
+        }
+    }
+    EXPECT_LE(cursor.size(), 4U);
+}
+
+TEST(SiblingOrder, AppendsToLegacyKeysWithoutTruncationOrWrapping) {
+    for (auto depth : {1U, 16U, 28U}) {
+        std::vector<std::uint8_t> cursor(depth, 255);
+        for (int i = 0; i < 10000; ++i) {
+            const semantic::OrderKey previous(cursor);
+            ASSERT_TRUE(interaction::nextSiblingOrderKey(cursor)) << depth << " / " << i;
+            ASSERT_TRUE(semantic::OrderKey(cursor).isValid());
+            ASSERT_LT(previous, semantic::OrderKey(cursor));
+        }
+    }
+    std::vector<std::uint8_t> cursor(semantic::OrderKey::kMaxSize, 255);
+    const auto maximum = cursor;
+    cursor.back() = 254;
+    ASSERT_TRUE(interaction::nextSiblingOrderKey(cursor));
+    EXPECT_EQ(cursor, maximum);
+    EXPECT_FALSE(interaction::nextSiblingOrderKey(cursor));
+    EXPECT_EQ(cursor, maximum);
+}
+
+TEST(ObjectClipboard, PasteUsesSiblingIndexAndPreservesOrderThroughUndoRedo) {
+    Host h;
+    ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    auto& q = h.runtime.qualificationRuntime();
+    auto shape = labelShape();
+    shape.transform.tx = 10;
+    shape.transform.ty = 50;
+    shape.content = semantic::ShapeContent{1, 50, 50};
+    shape.placement.order_key = semantic::OrderKey(std::vector<std::uint8_t>(30, 255));
+    semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(8000)},
+        q.documentId(), 1, 1, semantic::InsertObjectsOp{{shape}}};
+    ASSERT_EQ(h.runtime.applyExternalOperation(seed, semantic::ApplySource::kRemoteSync).disposition,
+              semantic::ApplyDisposition::kApplied);
+    ASSERT_TRUE(q.setSelectionMode(true));
+    ASSERT_TRUE(q.selectAtViewPoint(33, 76));
+    const auto copy = h.facade.clipboardCommand({});
+    ASSERT_TRUE(copy.applied);
+    runtime::ClipboardRequest paste;
+    paste.action = runtime::ClipboardAction::kPaste;
+    paste.bytes = copy.bytes;
+    semantic::internal::resetIndexedAccessProbe();
+    semantic::internal::enableIndexedAccessProbe(true);
+    const auto result = h.facade.clipboardCommand(paste);
+    semantic::internal::enableIndexedAccessProbe(false);
+    ASSERT_TRUE(result.applied);
+    ASSERT_EQ(result.roots.size(), 1U);
+    EXPECT_EQ(semantic::internal::snapshotIndexedAccessProbe().children_records_materialized, 0U);
+    const auto id = result.roots.front();
+    const auto* pasted = q.qualificationObjectRecord(id);
+    ASSERT_NE(pasted, nullptr);
+    const auto placement = pasted->placement;
+    EXPECT_EQ(placement.parent_id, shape.placement.parent_id);
+    EXPECT_LT(shape.placement.order_key, placement.order_key);
+    ASSERT_TRUE(q.undo());
+    EXPECT_EQ(q.qualificationObjectRecord(id), nullptr);
+    ASSERT_TRUE(q.redo());
+    ASSERT_NE(q.qualificationObjectRecord(id), nullptr);
+    EXPECT_EQ(q.qualificationObjectRecord(id)->placement, placement);
+    EXPECT_EQ(q.qualificationObjectRecord(shape.id)->placement, shape.placement);
+}
+
+TEST(ObjectClipboard, ExhaustedLegacyTailAndPasteAreAdmittedAndUndoneTogether) {
+    Host h;
+    ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    auto& q = h.runtime.qualificationRuntime();
+    auto first = labelShape();
+    first.transform.tx = 10;
+    first.transform.ty = 50;
+    first.content = semantic::ShapeContent{1, 50, 50};
+    auto last = first;
+    last.id = foundation::ObjectId::fromUint64(10003);
+    last.transform.tx = 110;
+    // Only one representable key remains. Two pasted roots need a new tail.
+    std::vector<std::uint8_t> bytes(semantic::OrderKey::kMaxSize, 255);
+    bytes.back() = 254;
+    last.placement.order_key = semantic::OrderKey(bytes);
+    semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(8000)},
+        q.documentId(), 1, 1, semantic::InsertObjectsOp{{first, last}}};
+    ASSERT_EQ(h.runtime.applyExternalOperation(seed, semantic::ApplySource::kRemoteSync).disposition,
+              semantic::ApplyDisposition::kApplied);
+    ASSERT_TRUE(q.setSelectionMode(true));
+    ASSERT_TRUE(q.selectAtViewPoint(33, 76));
+    ASSERT_TRUE(q.toggleSelectionAtViewPoint(133, 76));
+    const auto copy = h.facade.clipboardCommand({});
+    ASSERT_TRUE(copy.applied);
+    ASSERT_EQ(copy.objectCount, 2U);
+    runtime::ClipboardRequest paste;
+    paste.action = runtime::ClipboardAction::kPaste;
+    paste.bytes = copy.bytes;
+    const auto before = q.snapshotObjects();
+    const auto generation = q.semanticGeneration();
+    struct Sink : interaction::LocalOperationSink {
+        std::size_t reserved = 0, published = 0;
+        bool preparePublication(std::span<const semantic::Operation> ops) noexcept override {
+            reserved = ops.size();
+            return false;
+        }
+        void applied(const semantic::Operation&, const semantic::CanonicalCommitRecord&) noexcept override {
+            ++published;
+        }
+        interaction::AxisOperationStatus status(const semantic::OperationId&,
+            const semantic::CanonicalCommitStamp&) const noexcept override { return {}; }
+    } sink;
+    q.setLocalOperationSink(&sink);
+    const auto rejected = h.facade.clipboardCommand(paste);
+    q.setLocalOperationSink(nullptr);
+    EXPECT_FALSE(rejected.applied);
+    EXPECT_EQ(sink.reserved, 2U);
+    EXPECT_EQ(sink.published, 0U);
+    EXPECT_EQ(q.semanticGeneration(), generation);
+    EXPECT_EQ(q.snapshotObjects(), before);
+    EXPECT_EQ(q.selectedObjectCount(), 2U);
+    const auto result = h.facade.clipboardCommand(paste);
+    ASSERT_TRUE(result.applied);
+    ASSERT_EQ(result.roots.size(), 2U);
+    const auto after = q.snapshotObjects();
+    ASSERT_EQ(after.size(), 4U);
+    EXPECT_EQ(*q.qualificationObjectRecord(first.id), first);
+    auto updated = *q.qualificationObjectRecord(last.id);
+    EXPECT_LT(first.placement.order_key, updated.placement.order_key);
+    const auto& a = q.qualificationObjectRecord(result.roots.front())->placement;
+    const auto& b = q.qualificationObjectRecord(result.roots.back())->placement;
+    EXPECT_LT(updated.placement.order_key, a.order_key);
+    EXPECT_LT(a.order_key, b.order_key);
+    updated.placement.order_key = last.placement.order_key;
+    EXPECT_EQ(updated, last);
+    ASSERT_TRUE(q.undo());
+    EXPECT_EQ(q.snapshotObjects(), before);
+    ASSERT_TRUE(q.redo());
+    EXPECT_EQ(q.snapshotObjects(), after);
 }
 
 TEST(ObjectClipboard, GroupDescendantsWorldTransformsAndInternalAttachmentsAreRemapped) {

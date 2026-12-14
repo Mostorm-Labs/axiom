@@ -817,6 +817,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   semantic::DocumentId textDocument() const noexcept override { return documentId_; }
   std::uint64_t textGeneration() const noexcept override { return semanticGeneration_.current().value(); }
   const semantic::ObjectRecord* textRecord(semantic::ObjectId id) const noexcept override { return semanticObjects_.find(id); }
+  std::vector<std::uint8_t> lastChildOrderBytes(
+      const std::optional<semantic::ObjectId>& parent) const override {
+    return semanticObjects_.lastChildOrderBytes(parent);
+  }
   std::vector<semantic::ObjectRecord> textObjects() const override { return semanticObjects_.allObjects(); }
   std::string textFontName(semantic::ObjectId) const override;
   const semantic::ResourceManifest* textManifest() const noexcept override { return resourceManifestPort_; }

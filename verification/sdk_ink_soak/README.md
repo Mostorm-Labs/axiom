@@ -76,6 +76,10 @@ python3 run.py --platform android --device S65 --duration 10m
 `probe.jsonl`。Android 设备端原始记录在应用私有目录 `files/<运行 ID>.jsonl`，可通过
 `adb -s SERIAL exec-out run-as dev.mostorm.axiom.inksoak cat files/ID.jsonl` 取回。
 
+在导航阶段，Windows 和 Android 都会在每次双指操作及后续书写结束后检查镜头是否回到起始值。
+缩放命令使用绝对比例，平移量按当前位移减去起始位移计算。Android 的 3 秒提交或呈现超时会记录对象数、
+活动触点数、文档代次、已呈现代次、首次观察到提交的时间和镜头位置。若提交时间为 -1，探针尚未同时观察到预期对象数和触点清零。
+
 ## 从仓库构建
 
 在仓库根目录执行。复用锁定的 Native SDK 和预构建依赖，脚本不修改 SDK。构建归档时目标 ZIP 必须不存在。

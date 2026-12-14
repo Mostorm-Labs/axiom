@@ -64,6 +64,11 @@ std::vector<ObjectRecord> IndexedObjectStore::allObjects() const {
     return result;
 }
 
+std::vector<std::uint8_t> IndexedObjectStore::lastChildOrderBytes(
+    const std::optional<ObjectId>& parent_id) const {
+    return object_index_->lastChildOrderBytes(parent_id);
+}
+
 std::vector<ObjectRecord> IndexedObjectStore::children(
     const std::optional<ObjectId>& parent_id) const {
     if (probe_enabled) { ++probe.children_calls; }

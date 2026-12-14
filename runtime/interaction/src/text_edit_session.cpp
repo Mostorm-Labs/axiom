@@ -1,4 +1,5 @@
 #include "canvas/interaction/text_edit_session.hpp"
+#include "canvas/interaction/sibling_order.hpp"
 #include "canvas/semantic/table_content.hpp"
 
 #include "canvas/interaction/session_manager.hpp"
@@ -509,15 +510,8 @@ runtime::TextStatus TextEditSession::replace(TextRange range, const std::u16stri
         auto object = draft_;
         object.content = std::move(content);
         if(style_.strikethrough || paragraphStyle_.bulleted)object.kind_version=3;
-        std::vector<std::uint8_t> order;
-        for (const auto& existing : owner_.textObjects())
-            if (existing.placement.parent_id == object.placement.parent_id &&
-                (order.empty() || OrderKey(order) < existing.placement.order_key))
-                order.assign(existing.placement.order_key.bytes().begin(),
-                             existing.placement.order_key.bytes().end());
-        if (order.size() >= OrderKey::kMaxSize)
-            return TextStatus::kRejected;
-        order.push_back(128);
+        auto order = owner_.lastChildOrderBytes(object.placement.parent_id);
+        if (!nextSiblingOrderKey(order)) return TextStatus::kRejected;
         object.placement.order_key = OrderKey(std::move(order));
         const Operation forward{
             owner_.allocateTextOperation(), owner_.textDocument(), 1, 1, InsertObjectsOp{{object}}};

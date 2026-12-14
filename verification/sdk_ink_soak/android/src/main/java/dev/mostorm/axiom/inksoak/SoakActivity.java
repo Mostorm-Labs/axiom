@@ -468,7 +468,15 @@ public final class SoakActivity extends Activity {
 
     private void waitCommit() throws Exception {
         JSONObject s = state();
-        check(now()-up < 3000, "commit/presentation timeout " + s.getInt("objects") + " vs " + (before+expected));
+        if (now()-up >= 3000) {
+            throw new AssertionError("commit/presentation timeout after " + (now()-up) + " ms"
+                    + " objects=" + s.getInt("objects") + "/" + (before+expected)
+                    + " activeContacts=" + s.getInt("activeContacts")
+                    + " generation=" + s.getString("generation")
+                    + " presentedGeneration=" + s.getJSONObject("lastCommit").getString("presentedGeneration")
+                    + " commitMs=" + commitMs + " camera=" + s.optJSONObject("camera")
+                    + " surface=" + s.optJSONObject("surface"));
+        }
         check(s.getInt("objects") <= before+expected, "duplicate stroke");
         if (s.getInt("objects")!=before+expected || s.getInt("activeContacts")!=0) {
             later(12, this::waitCommit);
@@ -541,11 +549,15 @@ public final class SoakActivity extends Activity {
         if (action.equals("off")) session.configureInkPreview(new JSONObject().put("enabled",true));
         if (action.equals("navigation")) {
             JSONObject original = new JSONObject(camera);
+            control("zoom", "x", 0, "y", 0, "scale", original.getDouble("scale"));
             JSONObject current = state().getJSONObject("camera");
-            control("zoom", "x", 0, "y", 0, "scale", original.getDouble("scale") / current.getDouble("scale"));
-            current = state().getJSONObject("camera");
-            control("pan", "x", original.getDouble("x")-current.getDouble("x"),
-                    "y", original.getDouble("y")-current.getDouble("y"));
+            control("pan", "x", current.getDouble("x")-original.getDouble("x"),
+                    "y", current.getDouble("y")-original.getDouble("y"));
+            JSONObject restored = state().getJSONObject("camera");
+            check(restored.getDouble("scale")==original.getDouble("scale") &&
+                  Math.abs(restored.getDouble("x")-original.getDouble("x"))<0.001 &&
+                  Math.abs(restored.getDouble("y")-original.getDouble("y"))<0.001,
+                  "camera drift " + original + " -> " + restored);
         }
         if (action.equals("reopen")) {
             closeSession();

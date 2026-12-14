@@ -2,21 +2,37 @@
 
 #include "canvas/semantic/order_key.hpp"
 
+#include <algorithm>
+
 namespace canvas::interaction {
-// Advance the ordering cursor past the last sibling. An empty cursor starts a new list.
+// The cursor is the last key of this parent, including earlier items of a batch.
+// Keep four counter bytes after any legacy 0xff prefix when space permits.
+// Truncating the suffix on carry would discard almost the entire key space.
 inline bool nextSiblingOrderKey(std::vector<std::uint8_t>& key) {
+    constexpr auto limit = semantic::OrderKey::kMaxSize;
+    if (key.size() > limit) return false;
     if (key.empty()) {
         key.push_back(128);
         return true;
     }
-    for (std::size_t n=key.size(); n>0; --n) {
-        if (key[n-1]==255) continue;
-        ++key[n-1];
-        key.resize(n);
+    const auto first = std::find_if(key.begin(), key.end(), [](auto byte) { return byte != 255; });
+    const auto prefix = static_cast<std::size_t>(first - key.begin());
+    if (prefix == limit) return false;
+    const auto width = std::min(limit, prefix + 4);
+    if (key.size() < width) {
+        key.resize(width, 0);
+        key.back() = 1;
         return true;
     }
-    if (key.size()==semantic::OrderKey::kMaxSize) return false;
-    key.push_back(128);
+
+    // The prefix check guarantees a non-0xff byte. A final zero is forbidden.
+    auto digit = key.rbegin();
+    while (*digit == 255) {
+        *digit = 0;
+        ++digit;
+    }
+    ++(*digit);
+    if (key.back() == 0) key.back() = 1;
     return true;
 }
 } // namespace canvas::interaction

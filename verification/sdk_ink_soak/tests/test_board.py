@@ -115,6 +115,31 @@ class BoardTests(unittest.TestCase):
                 self.assertEqual(self.result()["verdict"],"FAIL")
                 self.rows.insert(i,old)
 
+    def test_flat_requires_a_second_checkpoint_and_exact_remote_replay_at_target(self):
+        self.info["layout"]=self.rows[0]["layout"]="flat"
+        self.assertEqual(self.result()["verdict"],"FAIL")
+        finish=self.rows.pop()
+        self.rows.append(dict(kind="phase",phase="flatCheck",t=500,objects=100))
+        objects=100
+        for action,delta in (("add",25),("undo",-25),("redo",25),("undo",-25),
+                             ("sticky",1),("undo",-1),("row",0),("undo",0),("redo",0)):
+            objects+=delta
+            finish["operations"]+=1
+            self.rows.append(dict(kind="op",phase="flatCheck",t=510,index=finish["operations"],
+                                  action=action,delta=delta,objects=objects,commitMs=2,presentMs=4))
+        verification=dict(kind="flatVerified",phase="flatCheck",t=520,objects=100,
+                          snapshotBytes=900,pngBytes=100,commits=9,duplicates=1,echoes=0)
+        self.rows.extend([verification,finish])
+        self.assertEqual(self.result()["verdict"],"PASS")
+        for key,wrong in (("objects",99),("snapshotBytes",0),("pngBytes",0),
+                          ("commits",8),("duplicates",0),("echoes",1)):
+            with self.subTest(key=key):
+                self.rows[-2]=dict(verification,**{key:wrong})
+                self.assertEqual(self.result()["verdict"],"FAIL")
+        self.rows[-2]=verification
+        self.rows[-3]["action"]="move"
+        self.assertEqual(self.result()["verdict"],"FAIL")
+
     def test_counterfeit_success(self):
         for row,key,wrong in [(0,"run","another"),(-1,"objects",999),(-1,"t",9900),
                               (3,"objects",0), (3,"presentMs",0)]:
@@ -122,6 +147,40 @@ class BoardTests(unittest.TestCase):
             self.rows[row][key]=wrong
             self.assertEqual(self.result()["verdict"],"FAIL")
             self.rows[row][key]=old
+
+    def test_steady_wait_is_per_event_and_compares_like_actions_only(self):
+        finish=self.rows.pop()
+        for name,delta,returned,presented in (("ink",1,3,43),("undo",-1,600,604),
+                                              ("ink",1,98,100),("undo",-1,610,615)):
+            finish["operations"]+=1
+            self.rows.append(dict(kind="op",phase="steady",t=800,index=finish["operations"],
+                                  action=name,delta=delta,objects=101 if delta==1 else 100,
+                                  commitMs=returned,presentMs=presented))
+        self.rows.append(finish)
+        result=self.result()
+        self.assertEqual(result["verdict"],"PASS")
+        ink=result["steadyActions"]["ink"]
+        self.assertEqual((ink["count"],ink["commandP95"],ink["waitP95"],ink["presentP95"]),
+                         (2,98,40,100))
+        self.assertEqual(result["steadyActions"]["undo"]["waitP95"],5)
+        self.assertNotIn("background",result["steadyActions"])
+
+    def test_navigation_must_return_to_fitted_camera_and_use_matching_trajectory(self):
+        legacy=self.result()
+        self.rows[0]["navigation"]="roundTrip"
+        nav=next(row for row in self.rows if row["kind"]=="navigation")
+        camera=dict(scale=.25,x=30,y=-40)
+        nav.update(camera=camera,zoomedScale=.28,restored=dict(camera,x=31))
+        self.assertEqual(self.result()["verdict"],"FAIL")
+        nav["restored"]=camera.copy()
+        current=self.result()
+        self.assertEqual(current["verdict"],"PASS")
+        with tempfile.TemporaryDirectory() as output:
+            self.assertEqual(report.compare(Path(output),[legacy,current]),1)
+        with self.assertRaises(ValueError):
+            report.with_retry(dict(legacy,verdict="FAIL",info=dict(self.info,run="first")),current)
+        nav["zoomedScale"]=camera["scale"]
+        self.assertEqual(self.result()["verdict"],"FAIL")
 
     def test_android_requires_two_distinct_subscriptions(self):
         self.info["platform"]=self.rows[0]["platform"]="android"
@@ -145,6 +204,46 @@ class BoardTests(unittest.TestCase):
             self.assertEqual(report.compare(root,[result,other]),1)
             self.assertEqual(report.compare(root,[result]),0)
             self.assertTrue((root/"report.html").is_file())
+
+    def test_history_compares_separate_builds_without_rewriting_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base,trial,out=[Path(temp)/x for x in ("base","trial","diff")]
+            for folder,ms in ((base,4),(trial,6)):
+                folder.mkdir()
+                rows=deepcopy(self.rows)
+                rows[0].update(run=folder.name,revision=folder.name)
+                rows[-1]["operations"]+=1
+                rows.insert(-1,dict(kind="op",phase="steady",action="background",t=900,
+                                     index=rows[-1]["operations"],delta=0,objects=100,
+                                     commitMs=2,presentMs=ms))
+                (folder/"run.json").write_text(json.dumps(dict(self.info,run=folder.name)))
+                (folder/"events.jsonl").write_text("\n".join(map(json.dumps,rows)))
+                (folder/"summary.json").write_text("original")
+            report.compare_history(base,trial,out)
+            data=json.loads((out/"summary.json").read_text())
+            self.assertEqual(data["metrics"]["steadyP95"],dict(before=4,after=6,delta=2))
+            self.assertEqual(data["metrics"]["background.waitP95"]["delta"],2)
+            self.assertIn("历史对照",(out/"report.html").read_text())
+            for folder in (base,trial):
+                self.assertEqual((folder/"summary.json").read_text(),"original")
+                self.assertFalse((folder/"report.html").exists())
+            with self.assertRaises(FileExistsError):
+                report.compare_history(base,trial,out)
+
+    def test_history_rejects_different_workloads_and_failed_runs(self):
+        base=self.result()
+        other=deepcopy(base)
+        other["info"]["run"]="trial"
+        for group,key,value in [("info","platform","android"),("info","name","other"),
+                                 ("info","seconds",20),("info","layout","flat"),
+                                 ("info","cache","small"),("info","target",250),
+                                 ("start","navigation","roundTrip"),("info","run","run")]:
+            changed=deepcopy(other)
+            changed[group][key]=value
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                report.history_metrics(base,changed)
+        with self.assertRaises(ValueError):
+            report.history_metrics(base,dict(other,verdict="FAIL"))
 
     def test_retry_retains_failure_and_matches_load(self):
         good=self.result()

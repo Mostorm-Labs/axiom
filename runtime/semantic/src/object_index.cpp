@@ -103,6 +103,14 @@ void ObjectIndex::erase(const ObjectRecord& record) {
     }
 }
 
+std::vector<std::uint8_t> ObjectIndex::lastChildOrderBytes(
+    const std::optional<ObjectId>& parent_id) const {
+    const auto it = children_by_parent_.find(parent_id);
+    if (it == children_by_parent_.end() || it->second.empty()) return {};
+    const auto bytes = it->second.rbegin()->order_key.bytes();
+    return {bytes.begin(), bytes.end()};
+}
+
 std::vector<ObjectId> ObjectIndex::children(const std::optional<ObjectId>& parent_id) const {
     const auto parent_it = children_by_parent_.find(parent_id);
     if (parent_it == children_by_parent_.end()) {

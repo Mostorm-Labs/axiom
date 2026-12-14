@@ -2,8 +2,11 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "canvas/semantic/codec.hpp"
+#include "undoable_command.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -183,7 +186,7 @@ runtime::ClipboardResult CanvasEditingRuntime::clipboardCommand(
         });
         std::map<foundation::ObjectId, foundation::ObjectId> remap;
         for (const auto& o : records) if (!remap.emplace(o.id, allocateTextIdentity()).second) return fail(ClipboardError::kInvalid);
-        std::map<std::optional<foundation::ObjectId>, std::vector<std::uint8_t>> orders;
+        std::map<std::optional<foundation::ObjectId>, std::vector<ObjectRecord*>> batches;
         std::vector<foundation::ObjectId> createdRoots;
         for (auto& o : records) {
             const auto original = o.id; o.id = remap.at(original);
@@ -203,10 +206,8 @@ runtime::ClipboardResult CanvasEditingRuntime::clipboardCommand(
                     o.transform = scene::composeTransform(inverse, o.transform);
                 }
                 o.placement.parent_id = parent;
-                auto [it, first] = orders.try_emplace(parent);
-                if (first) { const auto siblings = semanticObjects_.children(parent); if (!siblings.empty()) it->second.assign(siblings.back().placement.order_key.bytes().begin(), siblings.back().placement.order_key.bytes().end()); }
-                if (!nextSiblingOrderKey(it->second)) return fail(ClipboardError::kUnsupported);
-                o.placement.order_key = OrderKey(it->second); createdRoots.push_back(o.id);
+                batches[parent].push_back(&o);
+                createdRoots.push_back(o.id);
             }
             for (auto& mask : o.erase_masks) mask.id = allocateTextIdentity();
             const auto rich = [&](RichTextContent& r) { for (auto& p : r.document.paragraphs) p.id = allocateTextIdentity(); };
@@ -220,14 +221,63 @@ runtime::ClipboardResult CanvasEditingRuntime::clipboardCommand(
             }
         }
         if (createdRoots.empty()) return fail(ClipboardError::kInvalid);
-        std::vector<foundation::ObjectId> ids; for (const auto& o : records) ids.push_back(o.id);
+        EditContainerTopologyOp compact;
+        for (const auto& [parent, roots] : batches) {
+            auto cursor = semanticObjects_.lastChildOrderBytes(parent);
+            const auto append = [&] {
+                for (auto* root : roots) {
+                    if (!nextSiblingOrderKey(cursor)) return false;
+                    root->placement.order_key = OrderKey(cursor);
+                }
+                return true;
+            };
+            if (append()) continue;
+
+            // Older boards can have fewer representable successors than this batch.
+            // Re-key only the high suffix, leaving three counter bytes of headroom.
+            // The first relocation establishes the guarded parent for order-only edits.
+            const auto siblings = semanticObjects_.children(parent);
+            const OrderKey tail(std::vector<std::uint8_t>(OrderKey::kMaxSize - 3, 255));
+            const auto begin = std::lower_bound(siblings.begin(), siblings.end(), tail,
+                [](const auto& sibling, const auto& key) { return sibling.placement.order_key < key; });
+            cursor.clear();
+            if (begin != siblings.begin()) {
+                const auto bytes = std::prev(begin)->placement.order_key.bytes();
+                cursor.assign(bytes.begin(), bytes.end());
+            }
+            for (auto it = begin; it != siblings.end(); ++it) {
+                if (!textWritable(it->id)) return fail(ClipboardError::kLocked);
+                if (!nextSiblingOrderKey(cursor)) return fail(ClipboardError::kUnsupported);
+                if (it == begin)
+                    compact.relocations.push_back({it->id, {parent, OrderKey(cursor)}, it->transform});
+                else
+                    compact.order_only_edits.push_back({it->id, OrderKey(cursor)});
+            }
+            if (!append()) return fail(ClipboardError::kUnsupported);
+        }
+        const auto count = static_cast<std::uint32_t>(records.size());
         // Prepare UI selection before canonical publication; failure is zero-mutation.
         auto afterSelection = selection_;
         if (!afterSelection.applyAcquisition(createdRoots, SelectionCombineMode::kReplace, afterSelection.revision())) return fail(ClipboardError::kInvalid);
-        const auto forward = allocateOperationId(), inverse = allocateOperationId();
-        if (!applyLocalHistoryOperation({forward, documentId_, 1, 1, InsertObjectsOp{records}}, {inverse, documentId_, 1, 1, DeleteObjectsOp{ids}})) return fail(ClipboardError::kBusy);
+        if (compact.relocations.empty()) {
+            std::vector<foundation::ObjectId> ids;
+            ids.reserve(records.size());
+            for (const auto& o : records) ids.push_back(o.id);
+            const auto forward = allocateOperationId(), inverse = allocateOperationId();
+            if (!applyLocalHistoryOperation({forward, documentId_, 1, 1, InsertObjectsOp{std::move(records)}},
+                                            {inverse, documentId_, 1, 1, DeleteObjectsOp{std::move(ids)}}))
+                return fail(ClipboardError::kBusy);
+        } else {
+            compact.effect = RelocateObjectsEffect{};
+            if (!buildContainerGuards(compact, semanticObjects_)) return fail(ClipboardError::kBusy);
+            const std::array<Operation, 2> ops{{
+                {allocateOperationId(), documentId_, 1, 1, std::move(compact)},
+                {allocateOperationId(), documentId_, 1, 1, InsertObjectsOp{std::move(records)}}}};
+            if (!beginExplicitIntent() || !prepareExplicitIntent(ops) || !commitExplicitIntent())
+                return fail(ClipboardError::kBusy);
+        }
         (void)setSelectionAcquisitionMode(CanvasSelectionMode::kPoint); selection_ = std::move(afterSelection);
-        out.roots = std::move(createdRoots); out.objectCount = static_cast<std::uint32_t>(records.size());
+        out.roots = std::move(createdRoots); out.objectCount = count;
     }
     (void)clearCreationHover(); canonicalPresentationDirty_ = true;
     out.changed = true; out.applied = true; out.error = ClipboardError::kNone;

@@ -34,6 +34,9 @@ class IndexedObjectStore final : public ObjectStore {
     [[nodiscard]] std::vector<ObjectRecord> allObjects() const override;
     [[nodiscard]] std::vector<ObjectRecord> children(
         const std::optional<ObjectId>& parent_id) const override;
+    // Owned copy of the highest sibling key, or empty for a childless parent.
+    [[nodiscard]] std::vector<std::uint8_t> lastChildOrderBytes(
+        const std::optional<ObjectId>& parent_id) const;
 
   private:
     friend class internal::ObjectStoreMutator;

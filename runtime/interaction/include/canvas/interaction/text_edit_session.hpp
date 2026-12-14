@@ -19,6 +19,8 @@ class TextEditPort {
     virtual std::uint64_t textGeneration() const noexcept = 0;
     virtual const semantic::ObjectRecord* textRecord(semantic::ObjectId) const noexcept = 0;
     virtual std::vector<semantic::ObjectRecord> textObjects() const = 0;
+    virtual std::vector<std::uint8_t> lastChildOrderBytes(
+        const std::optional<semantic::ObjectId>& parent) const = 0;
     virtual const semantic::ResourceManifest* textManifest() const noexcept = 0;
     virtual std::string textFontName(semantic::ObjectId) const = 0;
     virtual semantic::ObjectId allocateTextIdentity() = 0;

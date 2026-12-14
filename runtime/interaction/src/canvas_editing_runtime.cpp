@@ -2,6 +2,7 @@
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/interaction/canvas_editing_runtime.hpp"
+#include "canvas/interaction/sibling_order.hpp"
 #include "cpu_pending_erase_state.hpp"
 #include "partial_erase_geometry.hpp"
 #include "pending_scene_preparation.hpp"
@@ -2726,8 +2727,8 @@ bool CanvasEditingRuntime::setSelectedOrder(bool front) noexcept {
   if(front) {
     const auto bytes=siblings.back().placement.order_key.bytes();
     std::vector<std::uint8_t> key(bytes.begin(),bytes.end());
-    if(key.size()>=semantic::OrderKey::kMaxSize) return false;
-    key.push_back(128); placement.order_key=semantic::OrderKey(std::move(key));
+    if (!nextSiblingOrderKey(key)) return false;
+    placement.order_key=semantic::OrderKey(std::move(key));
   } else {
     const auto bytes=siblings.front().placement.order_key.bytes();
     std::vector<std::uint8_t> key;

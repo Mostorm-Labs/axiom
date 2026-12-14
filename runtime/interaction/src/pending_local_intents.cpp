@@ -92,12 +92,12 @@ bool CanvasEditingRuntime::enqueuePendingCreate(std::vector<semantic::ObjectReco
       auto [it,first]=orders.try_emplace(parent);
       auto& key=it->second;
       if(first){
+          key=semanticObjects_.lastChildOrderBytes(parent);
           const auto remember=[&](const semantic::ObjectRecord& previous){
               if(previous.placement.parent_id==parent && (key.empty() || semantic::OrderKey(key)<previous.placement.order_key)){
                   const auto bytes=previous.placement.order_key.bytes();key.assign(bytes.begin(),bytes.end());
               }
           };
-          for(const auto& previous:semanticObjects_.children(parent))remember(previous);
           for(const auto& prior:cpuPending_->slots)if(prior && prior->serial)
               for(const auto& previous:prior->creates)remember(previous);
       }

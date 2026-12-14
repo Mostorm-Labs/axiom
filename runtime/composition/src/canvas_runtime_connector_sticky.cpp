@@ -28,15 +28,10 @@ StickyCommandReceipt rejectSticky(ConnectorFailureReason reason) { StickyCommand
 // used by the existing text/image/shape creation paths.  Leaving the key
 // empty makes the semantic insert fail validation even though the request is
 // otherwise valid.
-bool assignSiblingOrderKey(const std::vector<semantic::ObjectRecord>& objects,
-                        semantic::Placement& placement) {
+bool assignSiblingOrderKey(const semantic::IndexedObjectStore& objects,
+                           semantic::Placement& placement) {
   if (!placement.order_key.bytes().empty()) return placement.order_key.isValid();
-  std::vector<std::uint8_t> order;
-  for (const auto& existing : objects) {
-    if (existing.placement.parent_id!=placement.parent_id) continue;
-    if (order.empty() || semantic::OrderKey(order) < existing.placement.order_key)
-      order.assign(existing.placement.order_key.bytes().begin(), existing.placement.order_key.bytes().end());
-  }
+  auto order = objects.lastChildOrderBytes(placement.parent_id);
   if (!canvas::interaction::nextSiblingOrderKey(order)) return false;
   placement.order_key = semantic::OrderKey(std::move(order));
   return true;
@@ -60,7 +55,7 @@ ConnectorCommandReceipt CanvasRuntimeFacade::createConnector(const ConnectorCrea
   if (start != ConnectorMarker::kNone) object.properties.entries.push_back({0x200U, start});
   if (end != ConnectorMarker::kNone) object.properties.entries.push_back({0x201U, end});
   if(!object.placement.parent_id)runtime_.placeNewConnector(object);
-  if (!assignSiblingOrderKey(runtime_.textObjects(), object.placement)) return rejectConnector(ConnectorFailureReason::kInvalidRequest);
+  if (!assignSiblingOrderKey(runtime_.semanticObjects_, object.placement)) return rejectConnector(ConnectorFailureReason::kInvalidRequest);
   const auto f=runtime_.allocateOperationId(), i=runtime_.allocateOperationId();
   if(f.isZero()||i.isZero()) return rejectConnector(ConnectorFailureReason::kObjectRejected);
   semantic::Operation forward{f,runtime_.textDocument(),1,1,semantic::InsertObjectsOp{{object}}};
@@ -79,7 +74,7 @@ StickyCommandReceipt CanvasRuntimeFacade::createSticky(const StickyCreateRequest
   if (!composition_ || !composition_->canMutate()) return rejectSticky(ConnectorFailureReason::kNotReady);
   semantic::ObjectRecord object{}; object.id=request.objectId.isZero()?runtime_.allocateTextIdentity():request.objectId; if(object.id.isZero())return rejectSticky(ConnectorFailureReason::kObjectRejected); object.kind=semantic::ObjectKind::kSticky; object.kind_version=1; object.placement=request.placement; object.transform=request.transform; object.content=request.content;
   runtime_.materializeAppearance(object,true);
-  if (!assignSiblingOrderKey(runtime_.textObjects(), object.placement)) return rejectSticky(ConnectorFailureReason::kInvalidRequest);
+  if (!assignSiblingOrderKey(runtime_.semanticObjects_, object.placement)) return rejectSticky(ConnectorFailureReason::kInvalidRequest);
   if(runtime_.pendingLocalEnabled()){if(!runtime_.enqueuePendingCreate({object},true))return rejectSticky(ConnectorFailureReason::kObjectRejected);StickyCommandReceipt r;r.state=ConnectorCommandState::kPending;r.pendingSerial=runtime_.lastPendingLocalSerial();r.reason=ConnectorFailureReason::kNone;r.objectId=object.id;return r;}
   const auto f=runtime_.allocateOperationId(), i=runtime_.allocateOperationId();
   if(f.isZero()||i.isZero()) return rejectSticky(ConnectorFailureReason::kObjectRejected);
@@ -263,8 +258,7 @@ VectorPathResult CanvasRuntimeFacade::createVectorPath(const VectorPathCreateReq
   // Legacy unversioned paths retain their historical painter and reader contract.
   if(std::none_of(object.properties.entries.begin(),object.properties.entries.end(),[](const auto& p){return p.field_id==0x102U;}))
     object.properties.entries.push_back({0x102U,semantic::SketchStyleV1{1,runtime_.allocateSketchSeed(),values.roughness,values.enabled}});
-  if(object.placement.parent_id){std::vector<std::uint8_t> order;for(const auto& r:runtime_.textObjects())if(r.placement.parent_id==object.placement.parent_id&&(order.empty()||semantic::OrderKey(order)<r.placement.order_key))order.assign(r.placement.order_key.bytes().begin(),r.placement.order_key.bytes().end());if(order.size()>=semantic::OrderKey::kMaxSize){out.error=VectorPathError::kRejected;return out;}order.push_back(128);object.placement.order_key=semantic::OrderKey(order);}
-  if(!assignSiblingOrderKey(runtime_.textObjects(),object.placement)){out.error=VectorPathError::kRejected;return out;}
+  if(!assignSiblingOrderKey(runtime_.semanticObjects_,object.placement)){out.error=VectorPathError::kRejected;return out;}
   const auto forward=runtime_.allocateOperationId(),inverse=runtime_.allocateOperationId();
   if(forward.isZero()||inverse.isZero()||!runtime_.applyLocalHistoryOperation({forward,runtime_.textDocument(),1,1,semantic::InsertObjectsOp{{object}}},{inverse,runtime_.textDocument(),1,1,semantic::DeleteObjectsOp{{object.id}}})){out.error=VectorPathError::kRejected;return out;}
   (void)runtime_.selection_.click(object.id);runtime_.canonicalPresentationDirty_=true;out.applied=true;out.error=VectorPathError::kNone;out.generation=runtime_.semanticGeneration().value();return out;

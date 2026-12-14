@@ -50,6 +50,8 @@ xcodebuild -workspace out/board-ios/ios/AxiomSdkConsumer.xcworkspace \
 ```sh
 python3.12 "$SOAK/run.py" --platform web --profile board --url "$URL" \
   --fixtures out/fixtures.json --duration 40s --objects 100
+python3.12 "$SOAK/run.py" --platform web --profile board --url "$URL" \
+  --fixtures out/fixtures.json --layout flat --objects 10000 --duration 10m --output out/flat-10k
 python3.12 "$SOAK/run.py" --platform android --profile board --device "$SERIAL" --adb-port 5046 \
   --apk out/board-android/android/app/build/outputs/apk/release/app-release.apk --duration 10m
 python3.12 "$SOAK/run.py" --platform ios --profile board --device "$IPHONE" \
@@ -75,18 +77,45 @@ python3.12 "$SOAK/run.py" --profile board --platform android --name pixel --devi
 python3.12 "$SOAK/board_report.py" out/first --retry out/retry/pixel --output out/combined
 ```
 
+### 历史版本对照
+
+使用两个含 `run.json` 和 `events.jsonl` 的单设备目录。下面命令只读两份原始记录，向一个新目录写入
+`report.html` 和 `summary.json`。只比较成功且运行 ID 不同的两轮，可跨 SDK 版本。普通多端汇总仍要求同一版本和提交。
+
+```sh
+python3.12 "$SOAK/board_report.py" out/current/chrome --baseline out/previous/chrome --output out/history
+```
+
+报告核对平台、设备名、布局、目标数量、时长、缓存档位、导航轨迹、组数及稳态操作种类。
+单端默认名 `web` 和矩阵名 `Chrome` 视作同一浏览器入口。两轮需使用同一台设备，保持相同的电源、
+浏览器和后台负载条件。报告会显示各自的构建信息、操作次数、分阶段 P95 和差值，不能据此确定性能变化的原因。
+缺少目标规模验证的旧单层记录无法作为基线。失败记录保留，单独复测使用 `--retry`。
+
 ## 负载与结果
 
 - 默认使用 `--layout grouped`。达到 100 和 1,000 之后，每批加入 25 个矩形和一个组，尾数用单个矩形补齐。
-  5,000 和 10,000 统计所有文档对象，包含组。`--layout flat` 改用单层粘贴，单层排序键耗尽时记录 SDK 原始错误并退出。
-  不会自动切换布局或降低目标。`--objects` 支持 100～10,000，`--cache` 可固定平台支持的缓存档位。
+  5,000 和 10,000 统计所有文档对象，包含组。`--layout flat` 始终在根层按 25 个一批粘贴，尾数用单个矩形补齐。
+  两种模式都不会自动切换布局或降低目标。`--objects` 支持 100～10,000，`--cache` 可固定平台支持的缓存档位。
 - 先验证外观、缩放、移动、复制删除、历史、笔迹、连线、表格和便签。依次切换背景，平移缩放时核对代次和撤销状态。
   Snapshot 导入新会话后校验文档身份、空撤销栈、表格和连线、背景及同一端的 PNG 字节，再写入一次并撤销重做。
   在 Android 上核对两个控制器的加速状态、原因、恢复计数、启停和退订。硬件回退不得报告为加速通过。
+- 每次导航从当前镜头平移并放大 12%，再恢复起始缩放和位移。每次适配内容后都以新的缩放为准。
+  `navigation` 记录保留起始、放大和复位读数，复位的位置误差须小于 0.001 个逻辑像素。
+  旧版脚本将倍率当成绝对缩放值，可能使镜头漂移。不要将旧轨迹与 `roundTrip` 轨迹合并比较或互相替代复测。
 - 持续追加到目标规模，随后循环导航、粘贴笔迹、撤销重做和切背景。测试时长包括累积阶段，不含安装和初次挂载。
   目标规模下至少一次完整循环才能通过。操作停滞超过 70 秒、错误、记录不完整或版本混用会判失败。
+- 单层模式在稳态计时结束后增加 `flatCheck`。在目标规模保存第二份快照，再粘贴 25 个对象、创建便签、编辑表格并撤销重做。
+  在新会话恢复快照，依次回放 9 条本地操作，再重复投递首条。检查表格行数、前后 PNG、远端去重、无本地回发及空历史。
+  最终回到目标对象数，记录 `flatVerified`。这步会增加实际运行时间，单独统计以免影响稳态 P95。
+  同步验证使用公开控制器在两个会话间传递操作，未涉及云端持久化。
+- Chrome 在脚本报告错误、控制器仍可用时尝试写入现场截图 `failure.png`、诊断板 `failure.axiom-debug`
+  和文档内容图 `failure-content.png`。内容图按 20% 比例从 SDK 导出，便于在页面空白时检查文档。
+  可用 Demo 的诊断导入功能打开，结合 `events.jsonl` 最后一条操作定位失败点。控制器尚未启动、画板正忙或浏览器崩溃时可能无法导出，
+  以原始错误和 `browser.log` 为准。失败现场包含测试画板内容。
 - `report.html` 和 `summary.json` 提供对比，每端保留 `events.jsonl` 和 `run.json`。首尾同负载 P95 或内存增长
   超过 20% 时提示复核。Android 记录 PSS，iOS 记录 phys_footprint，Chrome 记录 JS 堆，不能直接比较。
-  JS 帧回调和异步命令耗时不能代替端到端输入延迟、GPU 帧时间或真实硬件加速验收。
+  `steadyActions` 分别汇总粘贴笔迹、撤销、重做和切背景。命令返回时间包含桥接，返回后等待时间逐条用
+  `presentMs - commitMs` 计算，包含轮询。每种操作至少 40 次时，对比首尾等量样本，每段最多 100 次。
+  各列 P95 不可相加。JS 帧回调和异步命令耗时不能代替端到端输入延迟、GPU 帧时间或真实硬件加速验收。
 - 本测试用公开控制器驱动挂载的 AxiomDemo。移动端粘贴的是样本笔迹。输入链和预览像素使用上级目录的独立测试，
   RN 安卓真实 View 事件用 `verification/sdk_controller/android`，界面交互用 `verification/sdk_js/verify_react_native_demo_web.mjs`。

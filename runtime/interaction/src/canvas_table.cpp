@@ -1,4 +1,5 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
+#include "canvas/interaction/sibling_order.hpp"
 #include "canvas/semantic/table_content.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include <algorithm>
@@ -66,8 +67,9 @@ runtime::TableResult CanvasEditingRuntime::createTableObject(const runtime::Tabl
         object.transform=scene::composeTransform(inverse,object.transform);
       }
     }
-    std::vector<std::uint8_t> key;for(const auto& existing:semanticObjects_.allObjects())if(existing.placement.parent_id==object.placement.parent_id&&(key.empty()||OrderKey(key)<existing.placement.order_key))key.assign(existing.placement.order_key.bytes().begin(),existing.placement.order_key.bytes().end());
-    if(key.size()>=OrderKey::kMaxSize)return failure;key.push_back(128);object.placement.order_key=OrderKey(key);
+    auto key = semanticObjects_.lastChildOrderBytes(object.placement.parent_id);
+    if (!nextSiblingOrderKey(key)) return failure;
+    object.placement.order_key = OrderKey(std::move(key));
     if(pendingLocalEnabled()){if(!enqueuePendingCreate({std::move(object)},true))return failure;return {false,preview?preview->id:selection_.primary(),semanticGeneration_.current().value(),true,lastPendingLocalSerial()};}
     const auto f=allocateOperationId(),u=allocateOperationId();
     if(!applyLocalHistoryOperation({f,documentId_,1,1,InsertObjectsOp{{object}}},{u,documentId_,1,1,DeleteObjectsOp{{object.id}}}))return failure;

@@ -305,11 +305,15 @@ struct Probe {
     }
 
     void restore(const Json& original) {
-        const auto scale = state().at("camera").at("scale").get<double>();
-        control("zoom", {{"x",0},{"y",0},{"scale",original.at("scale").get<double>()/scale}});
+        control("zoom", {{"x",0},{"y",0},{"scale",original.at("scale")}});
         const auto current = state().at("camera");
-        control("pan", {{"x",original.at("x").get<double>()-current.at("x").get<double>()},
-                        {"y",original.at("y").get<double>()-current.at("y").get<double>()}});
+        control("pan", {{"x",current.at("x").get<double>()-original.at("x").get<double>()},
+                        {"y",current.at("y").get<double>()-original.at("y").get<double>()}});
+        const auto restored = state().at("camera");
+        require(restored.at("scale")==original.at("scale") &&
+                std::abs(restored.at("x").get<double>()-original.at("x").get<double>())<0.001 &&
+                std::abs(restored.at("y").get<double>()-original.at("y").get<double>())<0.001,
+                "camera drift after pinch");
     }
 
     POINT point(double t) const {

@@ -1,4 +1,5 @@
 #include "canvas/runtime/canvas_runtime_facade.hpp"
+#include "canvas/interaction/sibling_order.hpp"
 
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/render/image_resource.hpp"
@@ -128,9 +129,11 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
     if(prepared.width<=0&&prepared.height<=0){const auto scale=std::min({1.0,480.0/prepared.intrinsicWidth,360.0/prepared.intrinsicHeight});prepared.width=std::max(32.0,prepared.intrinsicWidth*scale);prepared.height=prepared.width*prepared.intrinsicHeight/prepared.intrinsicWidth;}
     if(prepared.centerInViewport){const auto center=runtime_.viewToContent(runtime_.surface().logicalWidth*.5F,runtime_.surface().logicalHeight*.5F);prepared.transform.tx=center.first-prepared.width*.5;prepared.transform.ty=center.second-prepared.height*.5;prepared.centerInViewport=false;}
     semantic::ObjectRecord object;object.id=prepared.objectId;object.kind=semantic::ObjectKind::kImage;object.kind_version=1;object.transform=prepared.transform;object.placement=prepared.placement;object.placement.order_key=semantic::OrderKey{{254,255,128}};object.content=semantic::ImageContent{registered.content.resource_id,prepared.intrinsicWidth,prepared.intrinsicHeight,prepared.sourceRect,prepared.contentMode,prepared.width,prepared.height};
-    std::vector<std::uint8_t> order;for(const auto& existing:runtime_.semanticObjects_.children(object.placement.parent_id))if(order.empty()||semantic::OrderKey(order)<existing.placement.order_key)order.assign(existing.placement.order_key.bytes().begin(),existing.placement.order_key.bytes().end());
+    auto order = runtime_.semanticObjects_.lastChildOrderBytes(object.placement.parent_id);
     const auto pendingValues=runtime_.pendingLocalValue();for(const auto& intent:pendingValues.intents)for(const auto id:intent.objects)if(const auto* existing=runtime_.pendingObject(id);existing&&existing->placement.parent_id==object.placement.parent_id&&(order.empty()||semantic::OrderKey(order)<existing->placement.order_key))order.assign(existing->placement.order_key.bytes().begin(),existing->placement.order_key.bytes().end());
-    if(order.size()>=semantic::OrderKey::kMaxSize)return rejected(ImageFailureReason::kObjectRejected);order.push_back(128);object.placement.order_key=semantic::OrderKey(std::move(order));prepared.placement=object.placement;
+    if (!interaction::nextSiblingOrderKey(order)) return rejected(ImageFailureReason::kObjectRejected);
+    object.placement.order_key = semantic::OrderKey(std::move(order));
+    prepared.placement = object.placement;
     if(!runtime_.imageResolver_)return rejected(ImageFailureReason::kNotReady);
     auto retained=std::make_shared<resources::ResourceLease>(std::move(*quota));
     if(!runtime_.imageResolver_->retainPending(registered.content.resource_id,std::make_shared<const std::vector<std::uint8_t>>(request.bytes),retained))return rejected(ImageFailureReason::kResourceRejected);
@@ -154,11 +157,8 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
     prepared.intrinsicWidth = registered.content.intrinsic_width;
     prepared.intrinsicHeight = registered.content.intrinsic_height;
     if (prepared.placement.order_key.bytes().empty()) {
-      std::vector<std::uint8_t> order;
-      for (const auto& object : runtime_.semanticObjects_.children(std::nullopt))
-        if (order.empty() || semantic::OrderKey(order) < object.placement.order_key)
-          order.assign(object.placement.order_key.bytes().begin(), object.placement.order_key.bytes().end());
-      if (order.size() < semantic::OrderKey::kMaxSize) order.push_back(128);
+      auto order = runtime_.semanticObjects_.lastChildOrderBytes(prepared.placement.parent_id);
+      if (!interaction::nextSiblingOrderKey(order)) return rejected(ImageFailureReason::kObjectRejected);
       prepared.placement.order_key = semantic::OrderKey(std::move(order));
     }
     if (prepared.width <= 0 && prepared.height <= 0) {

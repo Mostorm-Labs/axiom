@@ -119,16 +119,23 @@ export async function exercise({config,platform,bridge,open,close,check,progress
     const a=await c.readState();
     const begin=now();
     await c.panBy(33,-22);
-    await c.zoomAt(110,110,1.12);
+    // zoomAt takes an absolute scale. Keep the fitted document in view,
+    // including after a milestone has changed the starting zoom.
+    await c.zoomAt(110,110,a.camera.scale*1.12);
     await sleep(30);
     const b=await verify(count);
     requireThat(cameraChanged(a.camera,b.camera) && b.camera.scale>a.camera.scale,'camera did not change');
-    await c.zoomAt(110,110,1/1.12);
-    await c.panBy(-33,22);
+    await c.zoomAt(110,110,a.camera.scale);
+    const current=(await c.readState()).camera;
+    await c.panBy(current.x-a.camera.x,current.y-a.camera.y);
     const after=await verify(count);
     requireThat(a.generation===b.generation && a.generation===after.generation &&
       a.canUndo===after.canUndo && a.canRedo===after.canRedo,'navigation changed content or history');
-    await emit('navigation',{objects:count,ms:Math.round(now()-begin),generation:after.generation});
+    requireThat(after.camera.scale===a.camera.scale && Math.abs(after.camera.x-a.camera.x)<.001 &&
+      Math.abs(after.camera.y-a.camera.y)<.001,
+      'camera drift '+JSON.stringify([a.camera,after.camera]));
+    await emit('navigation',{objects:count,ms:Math.round(now()-begin),generation:after.generation,
+      camera:a.camera,zoomedScale:b.camera.scale,restored:after.camera});
     await sample();
   }
   async function paintBackground(mode) {
@@ -145,7 +152,7 @@ export async function exercise({config,platform,bridge,open,close,check,progress
     const build=await c.readBuildInfo();
     requireThat(build.sdkVersion===fixtures.sdk && build.sourceRevision===fixtures.revision,'fixture / SDK mismatch');
     started=now(); frameId=requestAnimationFrame(frame);
-    await emit('start',{run,seconds,target,layout,platform,sdk:build.sdkVersion,revision:build.sourceRevision,
+    await emit('start',{run,seconds,target,layout,platform,navigation:'roundTrip',sdk:build.sdkVersion,revision:build.sourceRevision,
       dirty:build.dirty,profile:(await c.diagnostics.readCacheProfile()).profile});
     await verify(0,false);
     await sample(true);
@@ -173,10 +180,10 @@ export async function exercise({config,platform,bridge,open,close,check,progress
     await op('sticky',()=>c.createSticky({size:100,x:510,y:100}),1);
     for(const mode of ['grid','dots','notebook','parchment','plain','grid']) await paintBackground(mode);
     await navigate();
-    async function checkContent() {
+    async function checkContent(rows=3) {
       const shape=await c.readConnector(connector.objectId);
       const cells=await c.table.read(table.objectId);
-      requireThat(shape.available && shape.routing===3 && cells.available && cells.rows.length===3 &&
+      requireThat(shape.available && shape.routing===3 && cells.available && cells.rows.length===rows &&
         (await c.readBackground()).mode==='grid','connector, table or background changed');
     }
     await checkContent();
@@ -186,6 +193,8 @@ export async function exercise({config,platform,bridge,open,close,check,progress
     const checkpoint=await c.captureSnapshot(metadata);
     requireThat(checkpoint.bytes.length>0,'empty checkpoint');
     const png=async()=>c.exportImage({format:'png',bounds:[0,0,680,480],scale:.5});
+    const samePNG=(a,b)=>a.bytes.length>8 && a.bytes[0]===137 && b.bytes.length===a.bytes.length &&
+      a.bytes.every((v,i)=>b.bytes[i]===v);
     const before=await png();
     c=await open({...diagnostics,documentId:prior.documentId,restore:{bytes:checkpoint.bytes,
       metadata:{...metadata,checkpointDigest:checkpoint.checkpointDigest,resourceBinding:'55'}}});
@@ -194,8 +203,7 @@ export async function exercise({config,platform,bridge,open,close,check,progress
     await observe(2);
     await checkContent();
     const after=await png();
-    requireThat(before.bytes.length>8 && before.bytes[0]===137 && after.bytes.length===before.bytes.length &&
-      before.bytes.every((v,i)=>after.bytes[i]===v),'PNG changed on restore');
+    requireThat(samePNG(before,after),'PNG changed on restore');
     await emit('restored',{objects:count,snapshotBytes:checkpoint.bytes.length,pngBytes:before.bytes.length});
     await op('postRestore',()=>paste('single',[150,0]),1);
     await op('undo',()=>c.undo(),-1);
@@ -243,6 +251,61 @@ export async function exercise({config,platform,bridge,open,close,check,progress
     await verify(target);
     await sample(true);
     stopPreview?.();
+    if(layout==='flat') {
+      // Run after the timed window so snapshot encoding and replay don't skew steady P95.
+      await phaseStart('flatCheck');
+      const source=await verify(target);
+      const meta={...metadata,generation:source.generation,documentRevision:'2'};
+      const base=await c.captureSnapshot(meta);
+      const original=await png();
+      await c.data.attach({capacity:16});
+      const packets=[];
+      async function publish(name,task,delta=0) {
+        await op(name,task,delta);
+        const packet=await c.data.readNext();
+        requireThat(packet?.bytes.length && packet.documentId===source.documentId &&
+          packet.afterGeneration===(await c.readState()).generation,name+' missing commit');
+        packets.push({operationId:packet.operationId,bytes:packet.bytes});
+        await c.data.release(packet);
+        requireThat((await c.data.status()).pending===0,name+' unexpected extra commit');
+      }
+      await publish('add',()=>paste('batch',[0,0]),25);
+      await publish('undo',()=>c.undo(),-25);
+      await publish('redo',()=>c.redo(),25);
+      await publish('undo',()=>c.undo(),-25);
+      await publish('sticky',()=>c.createSticky({size:90,x:500,y:300}),1);
+      await publish('undo',()=>c.undo(),-1);
+      await publish('row',()=>c.table.insertRow({objectId:table.objectId,index:1}));
+      await checkContent(4);
+      await publish('undo',()=>c.undo());
+      await checkContent();
+      await publish('redo',()=>c.redo());
+      await checkContent(4);
+      const edited=await png();
+      requireThat(!samePNG(original,edited),'row edit not visible');
+      step='flat restore';
+      c=await open({...diagnostics,documentId:source.documentId,restore:{bytes:base.bytes,
+        metadata:{...meta,checkpointDigest:base.checkpointDigest,resourceBinding:'55'}}});
+      const peer=await verify(target);
+      requireThat(peer.documentId===source.documentId && !peer.canUndo && !peer.canRedo &&
+        samePNG(original,await png()),'flat restore identity, history or pixels');
+      await checkContent();
+      step='flat sync';
+      await c.data.attach();
+      const results=await c.applyRemoteOperations([...packets,packets[0]]);
+      const commits=results.filter(row=>row.ok && row.commit).length;
+      const duplicates=results.filter(row=>row.ok && !row.commit).length;
+      const echoes=(await c.data.status()).pending;
+      const synced=await verify(target);
+      requireThat(results.length===packets.length+1 && commits===packets.length &&
+        duplicates===1 && !results[packets.length].commit && echoes===0 &&
+        !synced.canUndo && !synced.canRedo,'remote replay, retry or local echo');
+      await checkContent(4);
+      requireThat(samePNG(edited,await png()),'remote pixels diverged');
+      await emit('flatVerified',{objects:target,snapshotBytes:base.bytes.length,
+        pngBytes:edited.bytes.length,commits,duplicates,echoes});
+      await sample(true);
+    }
     cancelAnimationFrame(frameId);
     await close();
     await emit('finish',{objects:count,operations:index,cycles:cycle},true);
@@ -250,6 +313,7 @@ export async function exercise({config,platform,bridge,open,close,check,progress
   } catch(e) {
     cancelAnimationFrame(frameId);
     stopPreview?.();
+    progress('Axiom · '+platform+' · '+step+' failed · '+count+' objects');
     await emit('error',{step,index,objects:count,message:step+' / '+String(e?.code??e)+ ' / '+String(e?.message??'')},true);
     throw e;
   }
