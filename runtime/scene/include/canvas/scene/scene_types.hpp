@@ -171,9 +171,17 @@ class RuntimeScene final {
         bool maskOnlyVerified = false;
         // Unchanged root strokes whose traversal ordinals move as one block.
         std::size_t shiftedInkCount = 0;
+        // Indices into the prepared projection for derived changes outside
+        // the semantic change set (bounds, routing or traversal order).
+        std::vector<std::size_t> derivedUpdates;
         std::optional<foundation::WorldRect> independentInkInsert = std::nullopt;
         bool fullProjectionAuthority = false;
         scene::SharedVector<RuntimeSceneRecord> changedRecords;
+        // Derived-only publications retain IDs, traversal and semantic payloads.
+        explicit PreparedPublication(const RuntimeScene& current)
+            : projection(current._projection), lookup(current._lookup),
+              flatIndependent(current._flatIndependent),
+              fullProjectionAuthority(current._fullProjectionAuthority) {}
         explicit PreparedPublication(RuntimeSceneProjection value) : projection(std::move(value)) {
             const auto& records=std::as_const(projection.records);
             lookup.reserve(records.size());
@@ -197,6 +205,9 @@ class RuntimeScene final {
     foundation::Result<PreparedPublication> prepare(
         const semantic::SemanticReadView& post_state) const;
     foundation::Result<PreparedPublication> prepareIncremental(
+        const semantic::SemanticReadView& post_state,
+        const semantic::ChangeSet& changes) const;
+    foundation::Result<PreparedPublication> prepareDependentEdit(
         const semantic::SemanticReadView& post_state,
         const semantic::ChangeSet& changes) const;
     foundation::Result<PreparedPublication> prepare(

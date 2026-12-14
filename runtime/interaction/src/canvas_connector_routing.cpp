@@ -76,8 +76,8 @@ scene::ConnectorGeometry CanvasEditingRuntime::previewConnectorGeometry(const se
         const auto movedRoot = [&](semantic::ObjectId id) {
             return std::find_if(transforms.begin(), transforms.end(), [&](const auto& t) { return t.first == id; });
         };
-        // An independent root ink insertion can advance routing without a solve.
-        // Rebuild the borrowed source on demand before the first later drag.
+        // An idle generation can omit the routing source. Build the borrowed
+        // input on demand before a later drag asks for it.
         if (!creation && !appearanceSession_ && !transforms.empty() &&
             connectorRoutingGeneration_ == next->generation &&
             connectorRoutingSource_.size() != semanticObjects_.size())
@@ -168,11 +168,26 @@ bool CanvasEditingRuntime::serviceConnectorRouting() noexcept {
     const auto generation=semanticGeneration_.current();
     if(connectorRoutingGeneration_!=generation.value()) {
         cancelConnectorRouting();
-        connectorRoutingSource_=scene::projectWorldObjects(semanticObjects_.allObjects());
+        // A synchronized projection already contains every connector kind.
+        // Avoid cloning strokes and label documents merely to find an empty
+        // queue. A stale projection cannot prove absence.
+        const auto orthogonal = [](const auto& content) {
+            const auto* link = std::get_if<semantic::ConnectorContent>(&content);
+            return link && link->routing == semantic::ConnectorRouting::kOrthogonal;
+        };
+        bool needsSource = true;
+        if (sceneCoordinator_ && sceneCoordinator_->runtimeScene().generation() == generation) {
+            const auto records = sceneCoordinator_->runtimeScene().records();
+            needsSource = records.size() != semanticObjects_.size() ||
+                std::any_of(records.begin(), records.end(), [&](const auto& record) {
+                    return record.kind == semantic::ObjectKind::kConnector && orthogonal(record.content.get());
+                });
+        }
+        if (needsSource)
+            connectorRoutingSource_=scene::projectWorldObjects(semanticObjects_.allObjects());
         connectorRoutingGeneration_=generation.value();
         for(std::size_t i=0;i<connectorRoutingSource_.size();++i) {
-            const auto* c=std::get_if<semantic::ConnectorContent>(&connectorRoutingSource_[i].content);
-            if(c&&c->routing==semantic::ConnectorRouting::kOrthogonal)connectorRoutingQueue_.push_back(i);
+            if(orthogonal(connectorRoutingSource_[i].content))connectorRoutingQueue_.push_back(i);
         }
     }
     std::vector<std::pair<semantic::ObjectId,scene::ConnectorGeometry>> completed;

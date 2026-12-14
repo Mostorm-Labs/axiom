@@ -632,11 +632,13 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool transientOverlayDirty() const noexcept {
     return transientOverlayDirty_;
   }
-  // A deferred platform presenter uses this bit to schedule a Canonical
-  // redraw after a viewport-only change.  It is cleared only after the
-  // current viewport has been successfully presented.
+  // A pending solve needs another owner opportunity, but its intermediate
+  // steps cannot change the image. Publishing a new route dirties the frame.
   [[nodiscard]] bool canonicalPresentationDirty() const noexcept {
-    return canonicalPresentationDirty_ || connectorRoutingPending_ || connectorPreviewRoutingPending();
+    return canonicalFrameRequired() || connectorRoutingPending_;
+  }
+  [[nodiscard]] bool canonicalFrameRequired() const noexcept {
+    return canonicalPresentationDirty_ || connectorPreviewRoutingPending();
   }
   // Shared owner frame opportunity; true holds exact work until navigation settles.
   void serviceResourceRetirements(render::ResourceServiceMode mode=render::ResourceServiceMode::kOwnerOpportunity)noexcept;

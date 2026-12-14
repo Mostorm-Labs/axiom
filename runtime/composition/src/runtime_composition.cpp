@@ -600,7 +600,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   {AXIOM_FRAME_TIMING_SCOPE(resourceTiming,resource_service);runtime_->serviceResourceRetirements();}
   runtime_->updateTextCaretPresentation(std::chrono::steady_clock::now());
   runtime_->advanceLaserPresentation(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()));
-  const bool shouldCanonical = forceCanonical || runtime_->canonicalPresentationDirty();
+  const bool shouldCanonical = forceCanonical || runtime_->canonicalFrameRequired();
   if (nextCanonicalWorkId_ == std::numeric_limits<std::uint64_t>::max()) return false;
   const bool editingTransient=!forceCanonical && !navigationBeforeBrush && ((runtime_->platformPresentationDeferred() && (runtime_->creationActive() ||
       runtime_->selectionTransformActive() || runtime_->regionSelectionActive())) || runtime_->objectEraseFeedbackActive() || runtime_->partialEraseFeedbackActive());
@@ -701,7 +701,8 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     out.canonicalWork.reset();
   }
   bool prewarmPresented = false;
-  const bool idle = !shouldCanonical && !editingTransient && !out.previewActive;
+  const bool idle = !shouldCanonical && !runtime_->canonicalPresentationDirty() &&
+      !editingTransient && !out.previewActive;
   // At most one optional preparation step per opportunity. Existing input,
   // editing feedback and canonical work always run before this point.
   out.previewWarmupPending = idle && !out.previewWork && !out.pendingCanonicalHandoff &&

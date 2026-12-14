@@ -1223,6 +1223,29 @@ TEST(FC05Route, CancellationIsTerminalAndEachQuantumIsBounded) {
     EXPECT_NE(job.result().status,runtime::ConnectorRouteStatus::kPending);
 }
 
+TEST(FC05Route, DistantObjectsDoNotExhaustTheEndpointOrObstacleScan) {
+    auto c = wire(0, 0, 500, 500);
+    std::vector<semantic::ObjectRecord> objects;
+    for (unsigned i = 0; i < 10000; ++i)
+        objects.push_back(box(i + 10, 100000 + i * 20, 100000, 12, 12));
+    objects.push_back(box(10020, 0, 0, 40, 40));
+    std::get<semantic::ConnectorContent>(c.content).start.value =
+        semantic::AttachedEndpoint{objects.back().id, semantic::StablePortAnchor{2}};
+    scene::ConnectorRouteJob job(c, objects);
+    for (unsigned q = 0; q < 64; ++q) {
+        const auto before = job.result().work;
+        const auto state = job.advance();
+        EXPECT_LE(job.result().work.examined - before.examined, 1024U);
+        if (state != runtime::ConnectorRouteStatus::kPending) break;
+    }
+    ASSERT_EQ(job.result().status, runtime::ConnectorRouteStatus::kReady);
+    const auto reference = scene::connectorGeometry(c, {objects.back()});
+    ASSERT_TRUE(reference);
+    EXPECT_TRUE(std::equal(job.result().route.begin(), job.result().route.end(),
+                           reference->route.begin(), reference->route.end(),
+                           [](const auto& a, const auto& b) { return a.x == b.x && a.y == b.y; }));
+}
+
 TEST(FC05Route, BudgetFailureIsExplicitAndNeverPublishesAnAvoidingRoute) {
     const auto c=wire(0,0,500,500);
     std::vector<semantic::ObjectRecord> objects;

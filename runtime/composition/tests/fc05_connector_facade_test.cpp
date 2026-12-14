@@ -15,7 +15,57 @@ static runtime::ConnectorSnapshot settled(runtime::RuntimeCompositionCore& c,run
     }
     assert(false&&"route must terminate within work budget");return {};
 }
+// A large obstacle scan spans multiple owner opportunities. Keep the owner
+// scheduled without submitting another identical frame for each slice.
+static void pendingRouteOnlyRequestsChangedFrames() {
+    runtime::RuntimeCompositionCore c;
+    assert(c.open() && c.bindSurface(256,256) && c.setPlatformPresentationDeferred(true));
+    std::vector<semantic::ObjectRecord> records;
+    for (unsigned i=0;i<10000;++i) {
+        semantic::ObjectRecord shape;
+        shape.id=id(1000+i);
+        shape.kind=semantic::ObjectKind::kShape;
+        shape.kind_version=1;
+        shape.placement.order_key=semantic::OrderKey({128,std::uint8_t(i>>8),std::uint8_t(i),1});
+        shape.content=semantic::ShapeContent{1,12,12};
+        shape.transform.tx=10000+i*20;
+        shape.transform.ty=10000;
+        records.push_back(std::move(shape));
+    }
+    semantic::Operation insert{semantic::OperationId{id(830)},c.documentId(),1,1,
+                               semantic::InsertObjectsOp{std::move(records)}};
+    assert(c.applyExternalOperation(insert,semantic::ApplySource::kRemoteSync).disposition==
+           semantic::ApplyDisposition::kApplied);
+    runtime::ConnectorCreateRequest wire{};
+    wire.objectId=id(850);
+    wire.content={{semantic::FreePointEndpoint{{10,10}}},{semantic::FreePointEndpoint{{200,100}}},
+                  semantic::ConnectorRouting::kOrthogonal};
+    auto& facade=c.controlFacade();
+    assert(facade.createConnector(wire).state==runtime::ConnectorCommandState::kApplied);
+    unsigned painted=0, skipped=0;
+    for (unsigned i=0;i<64;++i) {
+        runtime::RuntimeFrameOpportunity frame;
+        assert(c.serviceFrameOpportunity(false,frame));
+        const auto route=facade.readConnectorState(wire.objectId);
+        assert(route.available);
+        if(frame.canonicalRequested) ++painted;
+        if(frame.canonicalWork) assert(c.receivePlatformPresented({*frame.canonicalWork,
+            render::PresentOutcome::kPresented,render::PresentEvidenceKind::kPlatformQualified,{}}));
+        if(route.routeStatus==runtime::ConnectorRouteStatus::kReady) {
+            assert(!route.route.empty() && frame.canonicalRequested && frame.canonicalWork);
+            assert(painted==2 && skipped>0);
+            return;
+        }
+        assert(route.routeStatus==runtime::ConnectorRouteStatus::kPending && frame.needsPaint);
+        if(i>0) {
+            assert(!frame.canonicalRequested && !frame.canonicalWork);
+            ++skipped;
+        }
+    }
+    assert(false && "routing must progress without intermediate paint");
+}
 int main() {
+    pendingRouteOnlyRequestsChangedFrames();
     runtime::RuntimeCompositionCore c;assert(c.open()&&c.bindSurface(800,600));
     runtime::RuntimeFacade& f=c.controlFacade();
     runtime::StickyCreateRequest a{};a.objectId=id(100);a.content={80,80};a.transform.tx=20;a.transform.ty=100;

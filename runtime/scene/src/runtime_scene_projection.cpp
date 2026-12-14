@@ -1,4 +1,5 @@
 #include "canvas/scene/runtime_scene_projection.hpp"
+#include "world_record_projection.hpp"
 
 #include "canvas/scene/bounds_system.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
@@ -197,6 +198,52 @@ const InspectionRecord* RuntimeSceneProjection::find(semantic::ObjectId id) cons
     return it == records.end() ? nullptr : &*it;
 }
 
+InspectionRecord projectWorldRecord(const semantic::ObjectRecord& record,
+                                    const std::vector<semantic::ObjectRecord>& source,
+                                    text::RichTextLayoutService* textService, bool deferRoutes) {
+    const semantic::RichTextContent* label = nullptr;
+    if (const auto* shape = std::get_if<semantic::ShapeContent>(&record.content);
+        shape != nullptr && shape->label.has_value()) label = &*shape->label;
+    semantic::Transform2D projectedTransform = record.transform;
+    const auto layout = textService && record.kind == semantic::ObjectKind::kTable
+        ? textService->resolveTable(record.id,std::get<semantic::TableContent>(record.content))
+        : textService && record.kind == semantic::ObjectKind::kRichText
+        ? [&]() {
+            const auto& content = std::get<semantic::RichTextContent>(record.content);
+            if (record.placement.parent_id) {
+                const auto parent = std::find_if(source.begin(), source.end(), [&](const auto& candidate) {
+                    return candidate.id == *record.placement.parent_id;
+                });
+                if (parent != source.end()) {
+                    if (const auto* sticky = std::get_if<semantic::StickyContent>(&parent->content))
+                        return textService->resolveStickyLabel(record.id, content, *sticky,
+                                                                false, projectedTransform);
+                }
+            }
+            return textService->resolve(record.id, content);
+          }()
+        : textService && record.kind == semantic::ObjectKind::kSection
+            ? textService->resolveSectionTitle(record.id,std::get<semantic::SectionContent>(record.content))
+        : textService && std::get_if<semantic::ShapeContent>(&record.content)
+            ? textService->resolveShape(record.id, std::get<semantic::ShapeContent>(record.content), record.transform)
+            : textService && label != nullptr ? textService->resolve(record.id, *label) : nullptr;
+    auto projectedRecord = record;
+    projectedRecord.transform = projectedTransform;
+    auto derivedGeometry = deriveGeometry(projectedRecord);
+    if (record.kind == semantic::ObjectKind::kConnector) {
+        if (const auto route = connectorGeometry(record, source, deferRoutes); route) derivedGeometry = connectorDisplayRoute(record,*route);
+    }
+    const auto bounds = computeBounds(projectedRecord, layout.get(),
+        std::get_if<ConnectorGeometry>(&derivedGeometry));
+    InspectionRecord projected{record.id, record.kind, record.kind_version,
+        record.placement, projectedTransform, record.properties, record.content, record.erase_masks,
+        std::move(derivedGeometry),
+        bounds.geometry, bounds.visual, bounds.world, layout ? layout->digest : geometryText(record), dependencies(record), buildGeometryChunks(record.content), layout};
+    if(record.kind==semantic::ObjectKind::kSection&&layout)
+        for(const auto& font:layout->fonts)projected.directDependencies.push_back(font.resourceId.value);
+    return projected;
+}
+
 foundation::Result<RuntimeSceneProjection> projectSemanticScene(const semantic::SemanticReadView& view, text::RichTextLayoutService* textService, bool deferRoutes) {
     RuntimeSceneProjection out;
     out.generation = view.generation();
@@ -206,46 +253,7 @@ foundation::Result<RuntimeSceneProjection> projectSemanticScene(const semantic::
         if (record.id.isZero() || !semantic::isKnownObjectKind(record.kind)) {
             return foundation::Result<RuntimeSceneProjection>::failure({foundation::ErrorCode::kInvalidRecord, "invalid semantic object"});
         }
-        const semantic::RichTextContent* label = nullptr;
-        if (const auto* shape = std::get_if<semantic::ShapeContent>(&record.content);
-            shape != nullptr && shape->label.has_value()) label = &*shape->label;
-        semantic::Transform2D projectedTransform = record.transform;
-        const auto layout = textService && record.kind == semantic::ObjectKind::kTable
-            ? textService->resolveTable(record.id,std::get<semantic::TableContent>(record.content))
-            : textService && record.kind == semantic::ObjectKind::kRichText
-            ? [&]() {
-                const auto& content = std::get<semantic::RichTextContent>(record.content);
-                if (record.placement.parent_id) {
-                    const auto parent = std::find_if(source.begin(), source.end(), [&](const auto& candidate) {
-                        return candidate.id == *record.placement.parent_id;
-                    });
-                    if (parent != source.end()) {
-                        if (const auto* sticky = std::get_if<semantic::StickyContent>(&parent->content))
-                            return textService->resolveStickyLabel(record.id, content, *sticky,
-                                                                    false, projectedTransform);
-                    }
-                }
-                return textService->resolve(record.id, content);
-              }()
-            : textService && record.kind == semantic::ObjectKind::kSection
-                ? textService->resolveSectionTitle(record.id,std::get<semantic::SectionContent>(record.content))
-            : textService && std::get_if<semantic::ShapeContent>(&record.content)
-                ? textService->resolveShape(record.id, std::get<semantic::ShapeContent>(record.content), record.transform)
-                : textService && label != nullptr ? textService->resolve(record.id, *label) : nullptr;
-        auto projectedRecord = record;
-        projectedRecord.transform = projectedTransform;
-        auto derivedGeometry = deriveGeometry(projectedRecord);
-        if (record.kind == semantic::ObjectKind::kConnector) {
-            if (const auto route = connectorGeometry(record, source, deferRoutes); route) derivedGeometry = connectorDisplayRoute(record,*route);
-        }
-        const auto bounds = computeBounds(projectedRecord, layout.get(),
-            std::get_if<ConnectorGeometry>(&derivedGeometry));
-        out.records.push_back(InspectionRecord{record.id, record.kind, record.kind_version,
-            record.placement, projectedTransform, record.properties, record.content, record.erase_masks,
-            std::move(derivedGeometry),
-            bounds.geometry, bounds.visual, bounds.world, layout ? layout->digest : geometryText(record), dependencies(record), buildGeometryChunks(record.content), layout});
-        if(record.kind==semantic::ObjectKind::kSection&&layout)
-            for(const auto& font:layout->fonts)out.records.back().directDependencies.push_back(font.resourceId.value);
+        out.records.push_back(projectWorldRecord(record, source, textService, deferRoutes));
     }
     projectGroupBounds(out.records);
     return foundation::Result<RuntimeSceneProjection>::success(std::move(out));

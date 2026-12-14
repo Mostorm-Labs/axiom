@@ -937,11 +937,13 @@ struct ConnectorRouteJob::Impl {
         while(result.status==Status::kPending) {
             if(result.work.examined-examined>=1024U||result.work.expanded-expanded>=1024U||
                result.work.predicates-predicates>=8192U) return result.status;
+            // Each of the two scans is bounded by the borrowed source and
+            // yields at the quantum limit above. A distant record must not
+            // spend the obstacle or path search budget.
             if(phase == Phase::kResolveEndpoints) {
                 const bool needA=std::holds_alternative<semantic::AttachedEndpoint>(cc.start.value)&&!targetA;
                 const bool needB=std::holds_alternative<semantic::AttachedEndpoint>(cc.end.value)&&!targetB;
                 if((needA||needB)&&scan<source.size()) {
-                    if(result.work.examined>=8192U){fail(Status::kBudgetExceeded);break;}
                     const auto& o=sourceAt(scan++);++result.work.examined;
                     if(const auto* v=std::get_if<semantic::AttachedEndpoint>(&cc.start.value);v&&v->target_object_id==o.id)targetA=&o;
                     if(const auto* v=std::get_if<semantic::AttachedEndpoint>(&cc.end.value);v&&v->target_object_id==o.id)targetB=&o;
@@ -1012,7 +1014,6 @@ struct ConnectorRouteJob::Impl {
                 continue;
             } else if(phase == Phase::kScanObstacles) {
                 if(scan<source.size()) {
-                    if(result.work.examined>=8192U){fail(Status::kBudgetExceeded);break;}
                     const auto& o=sourceAt(scan++);++result.work.examined;
                     const bool findPeers=branchDirection!=P{} && !sharedMidline;
                     if(findPeers && o.kind==semantic::ObjectKind::kConnector && o.id!=connector.id && visible(o))

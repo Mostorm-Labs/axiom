@@ -2,6 +2,7 @@ add_library(canvas_runtime_scene STATIC
     src/scene_change_journal.cpp
     src/direct_render_scene.cpp
     src/scene.cpp
+    src/dependent_scene_edit.cpp
     src/scene_binding.cpp
     src/incremental_runtime_coordinator.cpp
     src/incremental_runtime_full_materialization_bridge.cpp

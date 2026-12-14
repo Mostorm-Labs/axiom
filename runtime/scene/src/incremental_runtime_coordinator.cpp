@@ -18,12 +18,13 @@ namespace {
 class TextBoundsCompiler final : public ISemanticSceneCompiler {
   public:
     TextBoundsCompiler(const ISemanticSceneCompiler& delegate,const RuntimeSceneProjection& projection,
-                       const Scene& scene, bool localized = false,
+                       const Scene& scene, const SceneRecordStore& records, bool localized = false,
                        std::span<const RuntimeSceneRecord> affected = {}, bool maskOnlyVerified = false,
-                       std::size_t shiftedInkCount = 0)
+                       std::size_t shiftedInkCount = 0,
+                       std::span<const std::size_t> derivedUpdates = {})
         : delegate_(delegate), projection_(projection), scene_(scene), before_(scene.revision()),
           localized_(localized), affected_(affected), maskOnlyVerified_(maskOnlyVerified),
-          shiftedInkCount_(shiftedInkCount) {}
+          shiftedInkCount_(shiftedInkCount), derivedUpdates_(derivedUpdates), records_(records) {}
     foundation::Result<CompiledSceneSnapshot> compileFull(const semantic::SemanticReadView& view) const override {
         auto result=delegate_.compileFull(view);
         if(result) {
@@ -56,7 +57,7 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
                     }
                     // An isolated patch cannot infer its ordinals in the full
                     // forest. RuntimeScene already verified the insertion.
-                    if (localized_ && mutation.kind == SceneMutationKind::kInsert) {
+                    if (localized_ && !maskOnlyVerified_) {
                         if (const auto* source = projection_.find(mutation.objectId);
                             source && source->hierarchyOrder) {
                             mutation.after->hierarchyOrder = source->hierarchyOrder;
@@ -65,6 +66,30 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
                     }
                     contribute(*mutation.after);
                 }
+            }
+            // Derived changes belong to the same atomic scene publication,
+            // never to the canonical Operation or its undo history.
+            for (const auto index : derivedUpdates_) {
+                const auto& next = projection_.records[index];
+                const auto* old = records_.find(next.objectId);
+                if (!old && next.kind == semantic::ObjectKind::kGroup) continue;
+                if (!old) return foundation::Result<CompiledSceneDelta>::failure(
+                    {foundation::ErrorCode::kRequiresFullRebuild, "Missing dependent scene record"});
+                const bool geometry = old->worldBounds != next.worldBounds ||
+                                      old->derivedGeometry != next.derivedGeometry;
+                if (!geometry && old->hierarchyOrder == next.hierarchyOrder) continue;
+                auto updated = *old;
+                if (geometry) {
+                    updated.worldBounds = next.worldBounds;
+                    updated.derivedGeometry = next.derivedGeometry;
+                    updated.contentRevision = ContentRevision(old->contentRevision.value()+1);
+                }
+                if (next.hierarchyOrder) {
+                    updated.hierarchyOrder = next.hierarchyOrder;
+                    updated.orderKey = SceneOrderKey(next.hierarchyOrder);
+                }
+                result.value().mutations.push_back({SceneMutationKind::kUpdate, old->objectId, *old,
+                                                    std::move(updated)});
             }
             if (shiftedInkCount_) {
                 // Match by the previous ordinal and verify the full ID. Use the
@@ -109,6 +134,8 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
     std::span<const RuntimeSceneRecord> affected_;
     bool maskOnlyVerified_;
     std::size_t shiftedInkCount_;
+    std::span<const std::size_t> derivedUpdates_;
+    const SceneRecordStore& records_;
 };
 RuntimeSceneProjection projectionFromMaterialized(internal::FullMaterializedScene materialized) {
     RuntimeSceneProjection projection;
@@ -221,7 +248,7 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
         auto runtime = runtimeScene_.prepare(input.post_state);
         if (!runtime) return false;
         if (checkpointFails(RuntimeCheckpoint::kAfterRuntimePrepare)) return false;
-        const TextBoundsCompiler textCompiler(compiler, runtime.value().projection, binding_._scene);
+        const TextBoundsCompiler textCompiler(compiler, runtime.value().projection, binding_._scene, binding_._scene._records);
         const auto& effective = (textLayoutService_ || deferConnectorRoutes_)
             ? static_cast<const ISemanticSceneCompiler&>(textCompiler) : compiler;
         if (checkpointFails(RuntimeCheckpoint::kBeforeBoundsPrepare)) return false;
@@ -395,8 +422,8 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
     pendingGeneration_ = input.after_generation;
     pendingRevision_ = SceneRevision(input.after_generation.value());
     const TextBoundsCompiler textCompiler(compiler,pendingPublication_->projection,binding_._scene,
-        pendingPublication_->localized, pendingPublication_->changedRecords, maskOnlyVerified,
-        pendingPublication_->shiftedInkCount);
+        binding_._scene._records, pendingPublication_->localized, pendingPublication_->changedRecords, maskOnlyVerified,
+        pendingPublication_->shiftedInkCount, pendingPublication_->derivedUpdates);
     auto incremental = binding_.synchronize(
         textCompiler, input, &IncrementalRuntimeCoordinator::transactionCheckpoint, this,
         &IncrementalRuntimeCoordinator::publishPending, this);
@@ -463,7 +490,7 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::recover(
         return foundation::Result<SceneSyncReceipt>::failure(
             {foundation::ErrorCode::kParticipantRejected, "Recovery publication checkpoint failure"});
     }
-    const TextBoundsCompiler textCompiler(compiler,runtimePrepared.value().projection,binding_._scene);
+    const TextBoundsCompiler textCompiler(compiler,runtimePrepared.value().projection,binding_._scene,binding_._scene._records);
     auto result = binding_.rebuild((textLayoutService_||deferConnectorRoutes_) ? static_cast<const ISemanticSceneCompiler&>(textCompiler) : compiler, input);
     if (!result) {
         abortPublication();
@@ -554,13 +581,14 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::publishConne
     semantic::SemanticGeneration generation) {
     if (generation != runtimeScene_.generation()) return foundation::Result<SceneSyncReceipt>::failure(
         {foundation::ErrorCode::kInvalidRevision,"Stale connector solve"});
-    auto next=runtimeScene_._projection;
+    RuntimeScene::PreparedPublication next{runtimeScene_};
+    bool updateGroups = false;
     CompiledSceneDelta delta{binding_._scene.revision(),SceneRevision(binding_._scene.revision().value()+1),{},std::nullopt};
     const auto published=binding_._scene.read();
     for (const auto& [id,geometry]:routes) {
-        auto it=std::find_if(next.records.begin(),next.records.end(),[&](const auto& r){return r.objectId==id;});
-        const auto* before=published.find(id);
-        if(it==next.records.end()||!before||it->kind!=semantic::ObjectKind::kConnector) continue;
+        const auto* it=runtimeScene_.find(id);
+        const auto* before=binding_._scene._records.find(id);
+        if(!it||!before||it->kind!=semantic::ObjectKind::kConnector) continue;
         semantic::ObjectRecord object{};object.id=id;object.kind=it->kind;object.kind_version=it->kindVersion;
         object.transform=it->transform;object.content=it->content;object.properties=it->properties;
         const auto bounds=computeBounds(object,nullptr,&geometry);
@@ -574,9 +602,12 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::publishConne
             it->geometryBounds == bounds.geometry && it->visualBounds == bounds.visual &&
             it->worldBounds == bounds.world && before->worldBounds == bounds.world &&
             it->referenceGeometryDigest == digest) continue;
-        it->derivedGeometry=geometry;it->geometryBounds=bounds.geometry;
-        it->visualBounds=bounds.visual;it->worldBounds=bounds.world;
-        it->referenceGeometryDigest=std::move(digest);
+        updateGroups |= it->placement.parent_id.has_value() && it->worldBounds!=bounds.world;
+        const auto index=static_cast<std::size_t>(it-runtimeScene_.records().data());
+        auto& record=next.projection.records[index];
+        record.derivedGeometry=geometry;record.geometryBounds=bounds.geometry;
+        record.visualBounds=bounds.visual;record.worldBounds=bounds.world;
+        record.referenceGeometryDigest=std::move(digest);
         auto after=*before;after.worldBounds=bounds.world;after.derivedGeometry=geometry;
         after.contentRevision=ContentRevision(before->contentRevision.value()+1);
         delta.mutations.push_back({SceneMutationKind::kUpdate,id,*before,after});
@@ -584,12 +615,21 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::publishConne
     if(delta.mutations.empty()) return foundation::Result<SceneSyncReceipt>::success(
         {published.revision(),runtimeScene_.generation(),SceneSyncDisposition::kAppliedIncremental,
          SceneApplyReceipt{published.revision(),published.revision(),0,0,0,{}},std::nullopt});
-    auto preparedRuntime = runtimeScene_.prepare(std::move(next));
-    if (!preparedRuntime) return foundation::Result<SceneSyncReceipt>::failure(preparedRuntime.error());
-    preparedRuntime.value().fullProjectionAuthority = runtimeScene_._fullProjectionAuthority;
+    if (updateGroups) {
+        scene::projectGroupBounds(next.projection.records);
+        for (const auto& record : next.projection.records) {
+            if (record.kind != semantic::ObjectKind::kGroup) continue;
+            const auto* before = binding_._scene._records.find(record.objectId);
+            if (!before || before->worldBounds == record.worldBounds) continue;
+            auto after = *before;
+            after.worldBounds = record.worldBounds;
+            after.contentRevision = ContentRevision(before->contentRevision.value()+1);
+            delta.mutations.push_back({SceneMutationKind::kUpdate, record.objectId, *before, std::move(after)});
+        }
+    }
     publicationGate_.previousGeneration=runtimeScene_.generation();
     publicationGate_.previousRevision=published.revision();
-    publicationGate_.generation=preparedRuntime.value().projection.generation; publicationGate_.revision=delta.afterRevision;
+    publicationGate_.generation=generation; publicationGate_.revision=delta.afterRevision;
     publicationGate_.transactionActive=true;
     publicationGate_.observation=&IncrementalRuntimeCoordinator::observePublication;
     publicationGate_.observationContext=this;
@@ -599,8 +639,8 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::publishConne
     binding_._scene._stablePublishedBounds=binding_._scene._publishedBounds;
     binding_._scene._stableInvalidationGeneration=binding_._scene._invalidationGeneration;
     binding_._scene._stablePublishedInvalidation=binding_._scene._publishedInvalidation;
-    pendingGeneration_=preparedRuntime.value().projection.generation; pendingRevision_=delta.afterRevision;
-    pendingPublication_=std::move(preparedRuntime.value());
+    pendingGeneration_=generation; pendingRevision_=delta.afterRevision;
+    pendingPublication_=std::move(next);
     auto applied=binding_._scene.applyPreparedDelta(std::move(delta),
         &IncrementalRuntimeCoordinator::transactionCheckpoint,this,
         &IncrementalRuntimeCoordinator::publishPending,this);

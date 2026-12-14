@@ -227,10 +227,13 @@ void independentInkInsert() {
            "insert proof should cover exactly the added ink bounds");
    require(result.value().apply.recordsTouched == 1 && old.size() + 1 == runtime.records().size(),
            "mixed insert touched an unrelated scene record");
-  } else {
+  } else if (withRichText) {
    require(result.value().disposition == SceneSyncDisposition::kRebuiltFull &&
-           !result.value().independentInkInsert, withRichText ?
-               "ambiguous sticky/text order was reused" : "orthogonal dependency was skipped");
+           !result.value().independentInkInsert, "ambiguous sticky/text order was reused");
+  } else {
+   require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+           runtime.publicationWork().materializationRecords == work.materializationRecords + 2 &&
+           !result.value().independentInkInsert, "orthogonal observer was skipped or rebuilt the board");
   }
   f.parity();
  }
@@ -304,6 +307,17 @@ void rootInkEdits(bool grouped) {
     require(last && last->hierarchyOrder == view.size() && last->orderKey == SceneOrderKey(view.size()),
             "root append lost traversal order");
    }
+  } else if (stroke.placement.parent_id) {
+   require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+           !result.value().independentInkInsert &&
+           runtime.publicationWork().materializationRecords == work.materializationRecords + (insert?1:0),
+           "group ink must update its dependencies without independent root damage");
+   const auto* sibling = f.scene.read().find(child.objectId);
+   const auto* group = f.scene.read().find(groupId);
+   require(sibling && sibling->hierarchyOrder == child.hierarchyOrder + (insert?1:0) &&
+           sibling->orderKey == SceneOrderKey(sibling->hierarchyOrder) &&
+           group && group->worldBounds == runtime.find(groupId)->worldBounds,
+           "group ink lost sibling order or ancestor bounds");
   } else {
    require(result.value().disposition == SceneSyncDisposition::kRebuiltFull &&
            !result.value().independentInkInsert, "unsafe hierarchy shortcut");
@@ -344,7 +358,8 @@ void groupedShapeEdits(bool fallback) {
   }
   return object;
  };
- const auto edit = [&](const std::vector<semantic::ObjectRecord>& batch, bool insert, bool local) {
+ const auto edit = [&](const std::vector<semantic::ObjectRecord>& batch, bool insert, bool local,
+                       std::size_t affectedLinks = 0) {
   const auto previous = runtime.records();
   const auto prior = runtime.publicationWork().materializationRecords;
   const auto before = runtime.generation();
@@ -365,7 +380,7 @@ void groupedShapeEdits(bool fallback) {
    return;
   }
   require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
-          runtime.publicationWork().materializationRecords - prior == (insert ? batch.size() : 0),
+          runtime.publicationWork().materializationRecords - prior == (insert ? batch.size() : 0) + affectedLinks,
           insert ? "shape append rebuilt existing records" : "shape undo rebuilt existing records");
   require(*f.scene.read().find(untouched.objectId) == untouched, "unrelated shape was republished");
   const auto current = runtime.records();
@@ -399,6 +414,8 @@ void groupedShapeEdits(bool fallback) {
       outer, make(91, 9, 90, true), make(92, 4, 91), make(93, 2, 90), make(94, 8)};
   cycle(subtree, true);
   cycle(subtree, true); // redo and remove once more
+  auto nested=make(98,8,80,true);
+  cycle({nested,make(99,3,98)},true);
   // The drawing tools order ordinary shapes before brush strokes. The
   // projection must still match a full compile after inserting in this gap.
   for (unsigned i = 0; i < 3; ++i) {
@@ -427,10 +444,6 @@ void groupedShapeEdits(bool fallback) {
   cycle(subtree, true);
  } else {
   cycle({make(91, 3)}, false); // insertion before an existing root
-  cycle({make(92, 20, 80)}, false); // changes existing group bounds
-  auto label = make(93, 7);
-  std::get<semantic::ShapeContent>(label.content).label.emplace();
-  cycle({label}, false);
   edit(first, false, false); // removing the last group returns to flat ordering
   auto text = make(96, 7);
   text.kind = semantic::ObjectKind::kRichText;
@@ -442,8 +455,158 @@ void groupedShapeEdits(bool fallback) {
   link.kind = semantic::ObjectKind::kConnector;
   link.content = semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},
       {semantic::FreePointEndpoint{{100,120}}}, semantic::ConnectorRouting::kOrthogonal};
-  edit({link}, true, false);
-  cycle({make(95, 8)}, false);
+  edit({link}, true, true);
+  edit({make(95, 8)}, true, true, 1);
+  edit({make(95, 8)}, false, true, 1);
+ }
+}
+void dependentEdits(std::string_view mode) {
+ using Mutator = semantic::internal::ObjectStoreMutator;
+ using Flags = semantic::SemanticChangeFlags;
+ using Kind = semantic::ObjectKind;
+ Fixture f(true);
+ const auto& runtime = f.coordinator.runtimeScene();
+ const auto make = [&](unsigned id, std::uint8_t key) {
+  auto r = *f.store.find(ObjectId::fromUint64(2));
+  r.id = ObjectId::fromUint64(id);
+  r.placement.order_key = semantic::OrderKey({key});
+  r.transform.tx = 80;
+  return r;
+ };
+ auto outer = make(30, 6);
+ outer.kind = Kind::kGroup;
+ outer.content = semantic::GroupContent{};
+ outer.properties.entries.push_back({2U, true});
+ outer.transform.a = 2;
+ auto inner = outer;
+ inner.id = ObjectId::fromUint64(31);
+ inner.placement.parent_id = outer.id;
+ inner.transform.ty = 40;
+ auto sibling = make(32, 9);
+ sibling.placement.parent_id = inner.id;
+ const auto later = make(33, 7);
+ for (const auto& item : {outer, inner, sibling, later})
+  require(Mutator::insertFresh(f.store, item), "seed hierarchy");
+ const auto view = semantic::SemanticReadView(f.store, semantic::SemanticGeneration{++f.generation});
+ require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(view.generation(),view))), "recover hierarchy");
+ const auto ink = *f.scene.read().find(ObjectId::fromUint64(1));
+ const auto apply = [&](const semantic::ObjectRecord& object, Flags flags) {
+  const auto prior = runtime.publicationWork().materializationRecords;
+  const auto before = runtime.generation();
+  const auto after = semantic::SemanticGeneration(++f.generation);
+  if (flags==Flags::kCreated) require(Mutator::insertFresh(f.store,object), "insert");
+  else if (flags==Flags::kDeleted) require(Mutator::eraseExisting(f.store,object.id), "delete");
+  else require(Mutator::replaceExisting(f.store,object), "replace");
+  const auto changes = semantic::ChangeSet::fromChanges(before,after,{{object.id,flags,{}}});
+  const auto post = semantic::SemanticReadView(f.store,after);
+  const auto result = f.coordinator.apply(f.compiler,SceneCommitInput(before,after,post,&changes));
+  require(bool(result), "dependent publication failed");
+  f.parity();
+  require(result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+          runtime.publicationWork().materializationRecords-prior <= 3 &&
+          !result.value().independentInkInsert, "local dependency edit rebuilt the board");
+  require(*f.scene.read().find(ink.objectId)==ink, "unrelated record changed");
+  const auto records=runtime.records();
+  for(std::size_t i=0;i<records.size();++i){
+   const auto& r=records[i];
+   const auto* drawn=f.scene.read().find(r.objectId);
+   require(r.hierarchyOrder==i+1 && drawn && drawn->hierarchyOrder==i+1 &&
+           drawn->orderKey==SceneOrderKey(i+1) && drawn->worldBounds==r.worldBounds &&
+           drawn->derivedGeometry==r.derivedGeometry && drawn->localTransform==r.transform,
+           "published scene lost traversal, transform, route or bounds");
+  }
+ };
+ auto shape = make(34, 8);
+ if (mode=="--group-child") {
+  shape.placement.parent_id=inner.id;
+  shape.transform.tx=230;
+  const auto held=runtime.records();
+  const auto oldBounds=runtime.find(outer.id)->worldBounds;
+  apply(shape,Flags::kCreated);
+  require(runtime.find(outer.id)->worldBounds!=oldBounds, "group bounds did not expand");
+  require(held.back().objectId==later.id && held.back().hierarchyOrder==held.size(),"held snapshot changed");
+  shape.transform.tx=-150;
+  apply(shape,Flags::kTransform);
+  apply(shape,Flags::kDeleted);
+  require(runtime.find(outer.id)->worldBounds==oldBounds, "group bounds did not shrink");
+  shape.placement.order_key=semantic::OrderKey({18});
+  apply(shape,Flags::kCreated);
+  apply(shape,Flags::kDeleted);
+  apply(sibling,Flags::kDeleted);
+  require(runtime.find(outer.id)->worldBounds==foundation::WorldRect{}, "empty ancestor retains stale bounds");
+  apply(sibling,Flags::kCreated);
+  require(runtime.find(outer.id)->worldBounds==oldBounds, "group did not recover its only child");
+ } else if (mode=="--shape-label" || mode=="--group-label-links") {
+  shape.kind_version=3;
+  auto& label=std::get<semantic::ShapeContent>(shape.content).label.emplace();
+  label.document.paragraphs={{ObjectId::fromUint64(66),{semantic::ParagraphAlignment::kCenter,1,0,0},
+                             {{"Label",{semantic::ResourceId{ObjectId::fromUint64(67)},16,400,false,false,{0,0,0,1}}}}}};
+  if (mode=="--group-label-links") shape.placement.parent_id=inner.id;
+  apply(shape,Flags::kCreated);
+  if (mode=="--group-label-links") {
+   const auto connect = [&](unsigned id, semantic::ConnectorRouting routing) {
+    auto wire=make(id,static_cast<std::uint8_t>(id));
+    wire.kind=Kind::kConnector;
+    wire.kind_version=semantic::connectorKindVersion(routing);
+    wire.content=semantic::ConnectorContent{{semantic::AttachedEndpoint{shape.id,semantic::StablePortAnchor{2}}},
+        {semantic::FreePointEndpoint{{840,120}}},routing};
+    apply(wire,Flags::kCreated);
+    return wire;
+   };
+   const auto curve=connect(37,semantic::ConnectorRouting::kCurved);
+   const auto elbow=connect(38,semantic::ConnectorRouting::kOrthogonal);
+   const auto curveBefore=runtime.find(curve.id)->derivedGeometry;
+   const auto elbowBefore=runtime.find(elbow.id)->derivedGeometry;
+   const auto prior=runtime.publicationWork().materializationRecords;
+   shape.transform.tx+=80;
+   apply(shape,Flags::kTransform);
+   require(runtime.publicationWork().materializationRecords-prior==3 &&
+           runtime.find(curve.id)->derivedGeometry!=curveBefore &&
+           runtime.find(elbow.id)->derivedGeometry!=elbowBefore, "group label left a route behind");
+   label.document.paragraphs.front().runs.front().text="Updated with both links attached";
+   apply(shape,Flags::kContent);
+   apply(elbow,Flags::kDeleted);
+   apply(curve,Flags::kDeleted);
+  }
+  label.document.paragraphs.front().runs.front().text="Updated";
+  apply(shape,Flags::kContent);
+  apply(shape,Flags::kDeleted);
+ } else {
+  apply(shape,Flags::kCreated);
+  auto link=make(35,9);
+  link.kind=Kind::kConnector;
+  link.content=semantic::ConnectorContent{{semantic::AttachedEndpoint{shape.id,semantic::StablePortAnchor{2}}},
+     {semantic::FreePointEndpoint{{420,90}}},semantic::ConnectorRouting::kStraight};
+  apply(link,Flags::kCreated);
+  const auto start=runtime.find(link.id)->derivedGeometry;
+  shape.transform.tx+=50;
+  apply(shape,Flags::kTransform);
+  require(runtime.find(link.id)->derivedGeometry!=start, "attached endpoint stayed behind");
+  std::get<semantic::ConnectorContent>(link.content).routing=semantic::ConnectorRouting::kOrthogonal;
+  apply(link,Flags::kContent);
+  auto obstacle=make(36,10);obstacle.transform.tx=230;
+  apply(obstacle,Flags::kCreated);
+  apply(obstacle,Flags::kDeleted);
+  apply(link,Flags::kDeleted);
+
+  // Completion is a second, same-generation publication. The ancestor
+  // bounds must move with the new route even though no group was edited.
+  link.placement.parent_id=inner.id;
+  apply(link,Flags::kCreated);
+  const auto original=std::get<scene::ConnectorGeometry>(runtime.find(link.id)->derivedGeometry);
+  const auto initial=runtime.find(outer.id)->worldBounds;
+  auto detour=original;
+  detour.route={{40,40},{40,1300},{440,1300},{440,40}};
+  const auto publish=[&](const scene::ConnectorGeometry& geometry) {
+   const std::pair<ObjectId,scene::ConnectorGeometry> route{link.id,geometry};
+   return f.coordinator.publishConnectorRoutes({&route,1},runtime.generation());
+  };
+  require(bool(publish(detour)) && runtime.find(outer.id)->worldBounds!=initial,
+          "completed route did not grow ancestor bounds");
+  for (auto id : {outer.id,inner.id,link.id})
+   require(f.scene.read().find(id)->worldBounds==runtime.find(id)->worldBounds, "published route bounds");
+  require(bool(publish(original)) && runtime.find(outer.id)->worldBounds==initial,
+          "restored route did not shrink ancestor bounds");
  }
 }
 void atomic(){
@@ -462,6 +625,8 @@ int main(int argc,char** argv) {
   const auto mode = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
   if (mode=="--background") backgroundReuse();
   else if (mode=="--shapes" || mode=="--shape-fallback") groupedShapeEdits(mode=="--shape-fallback");
+  else if (mode=="--group-child" || mode=="--shape-label" || mode=="--connector-closure" ||
+           mode=="--group-label-links") dependentEdits(mode);
   else if (mode=="--remove" || mode=="--append") rootInkEdits(mode=="--append");
   else if (mode=="--insert") independentInkInsert();
   else if (mode=="--atomic") atomic();

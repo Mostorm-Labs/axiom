@@ -620,11 +620,20 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
         }();
         const auto shapePosition = !_flatIndependent && !independentRootInk && _fullProjectionAuthority
             ? shapeEditPosition(*this, post_state, changedObjects) : std::nullopt;
-        if ((!_flatIndependent && !independentRootInk && !shapePosition) || !changes.resourceChanges().empty() ||
-            changes.documentBackgroundChanged()) {
+        if (!changes.resourceChanges().empty() || changes.documentBackgroundChanged()) {
             return foundation::Result<PreparedPublication>::failure(
                 makeError(foundation::ErrorCode::kRequiresFullRebuild,
                           "Scene dependency closure requires full projection"));
+        }
+        if (!independentRootInk && !shapePosition) {
+            const bool needsContext = !_flatIndependent || std::any_of(
+                changedObjects.begin(), changedObjects.end(), [&](const auto& change) {
+                    const auto* after = post_state.find(change.object_id);
+                    if (!after) return false;
+                    const auto* shape = std::get_if<semantic::ShapeContent>(&after->content);
+                    return after->kind == semantic::ObjectKind::kConnector || (shape && shape->label);
+                });
+            if (needsContext) return prepareDependentEdit(post_state, changes);
         }
         std::vector<semantic::ObjectRecord> changed;
         changed.reserve(changes.objects().size());
