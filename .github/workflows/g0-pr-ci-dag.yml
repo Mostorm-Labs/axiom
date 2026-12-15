@@ -73,7 +73,10 @@ jobs:
         continue-on-error: true
         working-directory: verification
         run: |
-          node packages/platform-conformance-cli/dist/main.js validate > ../out/g0-14/schema/validation.log 2>&1
+          {
+            python3 tools/validate_workspace.py
+            node packages/platform-conformance-cli/dist/main.js validate
+          } > ../out/g0-14/schema/validation.log 2>&1
           if [ "${{ inputs.failure_layer }}" = schema ]; then exit 42; fi
       - name: Write schema layer record
         shell: bash
@@ -116,6 +119,8 @@ jobs:
         run: |
           mkdir -p ../out/g0-14/protocol
           node packages/platform-conformance-cli/dist/main.js protocol --suite protocol-seed-v0.1 --boundary in-process --boundary serialized-loopback --output ../out/g0-14/protocol > ../out/g0-14/protocol/execution.log 2>&1
+          git diff --exit-code -- platform/protocol/v1
+          git diff --check
           if [ "${{ inputs.failure_layer }}" = protocol ]; then exit 42; fi
       - name: Write protocol layer record
         shell: bash

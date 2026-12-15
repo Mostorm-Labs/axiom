@@ -119,6 +119,32 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("android-x86_64-gles3", skia)
         self.assertNotIn("semantic-sdk-consumer-validation", skia)
 
+    def test_pr_dag_owns_protocol_verification_except_for_standalone_workflow_edits(self):
+        standalone = trigger_block("g0-platform-protocol-seed.yml")
+        pr_paths = standalone.split("  pull_request:", 1)[1].split("  push:", 1)[0]
+        self.assertNotIn('"verification/**"', pr_paths)
+        self.assertIn('"verification/**"', standalone.split("  push:", 1)[1])
+        self.assertIn("workflow_dispatch:", standalone)
+        dag = (WORKFLOWS / "g0-pr-ci-dag.yml").read_text(encoding="utf-8")
+        for check in ('"verification/**"', 'tools/validate_workspace.py',
+                      '--boundary in-process --boundary serialized-loopback',
+                      'git diff --exit-code -- platform/protocol/v1', 'name: platform/pr-gate'):
+            self.assertIn(check, dag)
+
+    def test_semantic_sdk_matrix_has_one_pr_entrypoint_for_infrastructure(self):
+        consumer = (WORKFLOWS / "semantic-sdk-consumer-validation.yml").read_text(encoding="utf-8")
+        pr_paths = consumer.split("  pull_request:", 1)[1].split("  workflow_dispatch:", 1)[0]
+        for path in ('"semantic-sdk.lock.json"', '"tools/sdk/**"', '"deps.lock.json"',
+                     '"runtime/semantic/CMakeLists.txt"', '"tools/setup_build_environment.py"'):
+            self.assertIn(path, pr_paths)
+        self.assertNotIn('"runtime/semantic/**"', pr_paths)
+        environment = (WORKFLOWS / "build-environment-contract.yml").read_text(encoding="utf-8")
+        self.assertIn("semantic-v2-detect:\n    if: github.event_name != 'pull_request'", environment)
+        self.assertIn("semantic-v2-validation:\n    needs: semantic-v2-detect\n"
+                      "    if: github.event_name != 'pull_request'", environment)
+        for workflow in (environment, trigger_block("semantic-sdk-producer-contract.yml")):
+            self.assertNotIn('- "verification/tests/test_ci_trigger_boundaries.py"', workflow)
+
     def test_g1_v2_evidence_uses_store_manifests_and_retains_v1_transition_marker(self):
         workflow = (WORKFLOWS / "g1-semantic-codec.yml").read_text(encoding="utf-8")
         self.assertIn("semantic-host-manifest.json", workflow)
