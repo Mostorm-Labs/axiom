@@ -213,10 +213,22 @@ void canonicalFeedbackKeepsAnUnfinishedBrushPreview() {
   assert(!composition.previewActive() && !provider->overlayVisible());
 }
 
-void nativeNavigationKeepsBrushPreviewAndCanonicalAligned(bool dark) {
+enum class BrushNavigation { zoomBeforeUp, zoomAfterUp, zoomThenPanAfterUp };
+
+void nativeNavigationKeepsBrushPreviewAndCanonicalAligned(BrushNavigation order, bool dark) {
   using namespace canvas;
   runtime::RuntimeCompositionCore composition;
-  assert(composition.open() && composition.bindSurface(256U, 256U));
+  assert(composition.open());
+  const bool zoomBeforeUp = order != BrushNavigation::zoomAfterUp;
+  const bool continuePan = order == BrushNavigation::zoomThenPanAfterUp;
+  if (order != BrushNavigation::zoomBeforeUp) {
+    // Split coverage across opportunities so the intermediate overlay matters.
+    auto options = composition.qualificationRuntime().renderCacheOptions();
+    options.navigationMaxQueries = 1;
+    assert(composition.qualificationRuntime().configureInitialRenderCache(options));
+  }
+  assert(composition.bindSurface(256U, 256U));
+  if (dark && !zoomBeforeUp) assert(composition.setBoardColorMode(foundation::BoardColorMode::kDark));
   assert(composition.registerSource(95U) && composition.setPlatformPresentationDeferred(true));
   auto& facade = composition.controlFacade();
   runtime::CanvasControlRequest ink{};
@@ -237,31 +249,50 @@ void nativeNavigationKeepsBrushPreviewAndCanonicalAligned(bool dark) {
   runtime::RuntimeFrameOpportunity before{};
   assert(composition.serviceFrameOpportunity(false,before) && before.previewWork);
   assert(composition.finishFrameOpportunity({before.previewWork,true}));
-  if (dark) assert(composition.setBoardColorMode(foundation::BoardColorMode::kDark));
-  assert(composition.applyViewportNavigation({interaction::ViewportNavigationKind::kBrowserGesture,
-      0,0,0,0,2}));
-  assert(composition.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,
-      -10,5,0,0,1}));
-  runtime::RuntimeFrameOpportunity zoomed{};
-  assert(composition.serviceFrameOpportunity(false,zoomed) && zoomed.previewWork);
-  assert(composition.finishFrameOpportunity({zoomed.previewWork,true}));
+  const auto zoom = [&] {
+    assert(composition.applyViewportNavigation({interaction::ViewportNavigationKind::kBrowserGesture,
+        0,0,0,0,2}));
+    assert(composition.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,
+        -10,5,0,0,1}));
+  };
+  if (zoomBeforeUp) {
+    if (dark) assert(composition.setBoardColorMode(foundation::BoardColorMode::kDark));
+    zoom();
+    runtime::RuntimeFrameOpportunity zoomed{};
+    assert(composition.serviceFrameOpportunity(false,zoomed) && zoomed.previewWork);
+    assert(composition.finishFrameOpportunity({zoomed.previewWork,true}));
+  }
   std::vector<std::uint8_t> pixels(256U*256U*4U);
   assert(composition.readPreviewRgba(pixels));
-  // World (50,40) -> view (110,75): both presenters must use this same camera.
-  const auto at=(75U*256U+110U)*4U;
-  const auto inkPixel = [&] {
+  // World (50,40) moves to (110,75) after zoom, then (122,70) after the extra pan.
+  constexpr auto original = (40U*256U+50U)*4U;
+  constexpr auto zoomed = (75U*256U+110U)*4U;
+  constexpr auto panned = (70U*256U+122U)*4U;
+  const auto finalPoint = continuePan ? panned : zoomed;
+  const auto inkPixel = [&](std::size_t at) {
     return pixels[at+3] > 0 && pixels[at] == pixels[at+1] && pixels[at+1] == pixels[at+2] &&
            (dark ? pixels[at] > 180 : pixels[at] < 75);
   };
-  assert(inkPixel());
-  assert(pixels[(40U*256U+50U)*4U+3U]==0);
+  assert(inkPixel(zoomBeforeUp ? zoomed : original));
+  assert(pixels[(zoomBeforeUp ? original : zoomed)+3U]==0);
+  const auto lastVisible = pixels;
   const auto previewPresents=composition.previewRenderState().presentCount;
   runtime::RuntimeFrameOpportunity idle{};
   assert(composition.serviceFrameOpportunity(false,idle) && !idle.previewWork);
   assert(composition.previewRenderState().presentCount==previewPresents);
   batch.samples.front().sequence=3;batch.samples.front().timestampNs=3000;
-  batch.samples.front().phase=input::PointerPhase::kUp;batch.samples.front().x=170;batch.samples.front().y=75;
+  auto& up = batch.samples.front();
+  up.phase = input::PointerPhase::kUp;
+  up.x = zoomBeforeUp ? 170 : 80;
+  up.y = zoomBeforeUp ? 75 : 40;
   assert(composition.submit(batch));
+  if (!zoomBeforeUp) zoom();
+  if (continuePan) {
+    assert(composition.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,
+        -12,5,0,0,1}));
+  }
+  bool moved = false;
+  bool checkedPending = false;
   runtime::RuntimeFrameOpportunity commit{};
   // Pen-up may resume the interrupted zoom before the exact frame is ready.
   // Keep pumping normal opportunities and check that neither layer drops the
@@ -272,19 +303,26 @@ void nativeNavigationKeepsBrushPreviewAndCanonicalAligned(bool dark) {
     if (commit.previewWork) assert(composition.finishFrameOpportunity({commit.previewWork,true}));
     if (commit.canonicalWork) break;
     assert(commit.needsPaint && commit.pendingCanonicalHandoff == 1);
+    moved |= commit.navigationPresented;
+    const bool visible = composition.qualificationRuntime().previewSurfaceProvider()->overlayVisible();
     assert(composition.readPreviewRgba(pixels));
-    if (!inkPixel()) {
+    if (!moved) {
+      // Neither jumping back to the old canvas nor following an unseen pan is valid.
+      assert(visible && pixels == lastVisible);
+      checkedPending = true;
+    } else if (!visible || !inkPixel(finalPoint)) {
       assert(composition.readCanonicalRgba(pixels));
-      assert(inkPixel());
+      assert(inkPixel(finalPoint));
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(4));
   } while (std::chrono::steady_clock::now() < deadline);
+  if (order != BrushNavigation::zoomBeforeUp) assert(checkedPending);
   assert(commit.canonicalWork && commit.canonicalWork->frame.sceneGeneration == composition.readback().semanticGeneration);
   assert(composition.receivePlatformPresented({*commit.canonicalWork,render::PresentOutcome::kPresented,
       render::PresentEvidenceKind::kPlatformQualified,std::nullopt}));
   assert(composition.readCanonicalRgba(pixels));
-  assert(inkPixel());
-  assert(pixels[(40U*256U+50U)*4U] == (dark ? 0 : 255));
+  assert(inkPixel(finalPoint));
+  assert(pixels[original] == (dark ? 0 : 255));
   assert(!composition.previewActive());
 }
 
@@ -827,10 +865,13 @@ void fitIncludesEarlierUnchangedObjects() {
 
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "logical-input") { logicalInputMatchesCanonicalAndPreviewPixels(); return 0; }
-  if (argc > 1 && std::string(argv[1]) == "native-navigation") {
-    for (bool dark : {false,true}) nativeNavigationKeepsBrushPreviewAndCanonicalAligned(dark);
+  const auto navigation = [](BrushNavigation order) {
+    for (bool dark : {false,true}) nativeNavigationKeepsBrushPreviewAndCanonicalAligned(order, dark);
     return 0;
-  }
+  };
+  if (argc > 1 && std::string(argv[1]) == "native-navigation") return navigation(BrushNavigation::zoomBeforeUp);
+  if (argc > 1 && std::string(argv[1]) == "zoom-after-up") return navigation(BrushNavigation::zoomAfterUp);
+  if (argc > 1 && std::string(argv[1]) == "pan-after-up") return navigation(BrushNavigation::zoomThenPanAfterUp);
   if (argc > 1 && std::string(argv[1]) == "dropped-canonical") { droppedCanonicalFrameRetriesWithoutQualifying(); return 0; }
   if (argc > 1 && std::string(argv[1]) == "live-brush-preview") { canonicalFeedbackKeepsAnUnfinishedBrushPreview(); return 0; }
   canonicalFeedbackKeepsAnUnfinishedBrushPreview();

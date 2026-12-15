@@ -1855,6 +1855,7 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
   auto session = std::make_unique<ink::BrushSession>(pointerId, std::move(state));
   if (!session->begin()) return false;
   if (!platformPresentedInk_ && displayOwner_ && !reserveDisplay(pointerId, DisplayKind::kBrush)) return false;
+  if (brushSessions_.empty() && !brushPreviewAwaitingHandoff()) presentedBrushViewport_.reset();
   brushSessions_.emplace(pointerId, std::move(session));
   brushSessionPackages_[pointerId] = capturedPackage;
   brushSessionSeeds_[pointerId] = seed;
@@ -3989,11 +3990,13 @@ bool CanvasEditingRuntime::brushPreviewAwaitingHandoff() const noexcept {
 }
 
 void CanvasEditingRuntime::recordSubmittedViewport(const render::WorldToViewAffine& viewport) noexcept {
-  if (submittedViewport_ != viewport && previewActive() && brushPreviewAwaitingHandoff()) {
+  const auto& previous = presentedBrushViewport_ ? presentedBrushViewport_ : submittedViewport_;
+  if (previous != viewport && previewActive() && brushPreviewAwaitingHandoff()) {
     ++previewDisplayRevision_;
     previewDisplayDirty_ = true;
   }
   submittedViewport_ = viewport;
+  presentedBrushViewport_.reset();
 }
 
 bool CanvasEditingRuntime::capturePreviewPresentation(
@@ -4002,10 +4005,12 @@ bool CanvasEditingRuntime::capturePreviewPresentation(
   if (previewController_ == nullptr || !previewController_->active() ||
       (!previewController_->state().dirty&&!previewDisplayDirty_)) return false;
   capture.geometry = previewController_->geometry();
-  // During handoff the brush is composited with the canvas already in view.
-  // A request can advance the camera before its new pixels pass coverage.
-  if (submittedViewport_ && brushPreviewAwaitingHandoff()) {
-    const auto& view = *submittedViewport_;
+  // A live stroke may already have followed a zoom that the canvas has
+  // not covered yet. Conversely, a gesture after pen-up may only be a
+  // request. Keep the last visible position until a canvas submission.
+  const auto& visible = presentedBrushViewport_ ? presentedBrushViewport_ : submittedViewport_;
+  if (visible && brushPreviewAwaitingHandoff()) {
+    const auto& view = *visible;
     if (view.a > 0 && view.a == view.d && view.b == 0 && view.c == 0)
       capture.geometry.viewport = {float(view.a), float(view.tx), float(view.ty)};
   }
@@ -4098,7 +4103,16 @@ bool CanvasEditingRuntime::acknowledgePreviewPresentation(
   const bool accepted = previewController_->markPresented(
       capture.contentRevision, capture.surfaceGeneration, presentCount);
   AXIOM_IF_EVENT("preview_ack accepted=%u visible=%u revision=%llu display=%llu",unsigned(accepted),unsigned(capture.visible),(unsigned long long)capture.contentRevision,(unsigned long long)capture.displayRevision);
-  if (accepted) { previewDisplayDirty_=false;previewProvider_->setOverlayVisible(capture.visible); }
+  if (accepted) {
+    previewDisplayDirty_ = false;
+    previewProvider_->setOverlayVisible(capture.visible);
+    if (capture.visible && (!brushSessions_.empty() || brushPreviewAwaitingHandoff())) {
+      const auto& v = capture.geometry.viewport;
+      presentedBrushViewport_ = render::WorldToViewAffine{v.scale, 0, 0, v.scale, v.translationX, v.translationY};
+    } else {
+      presentedBrushViewport_.reset();
+    }
+  }
   if (!accepted || pendingCanonicalIdentities_.empty()) {
     return accepted;
   }
@@ -4805,6 +4819,7 @@ bool CanvasEditingRuntime::stageSurfaceProvider(
 
 void CanvasEditingRuntime::publishSurfaceBinding() noexcept {
   submittedViewport_.reset();
+  presentedBrushViewport_.reset();
   const auto& snapshot = appBinding_->surfaces().lifecycle().current();
   const auto& metrics = snapshot.metrics;
   surface_ = SurfaceBinding{snapshot.surfaceGeneration.value(), snapshot.metricsGeneration.value(),
@@ -4957,6 +4972,7 @@ bool CanvasEditingRuntime::loseSurface() noexcept {
   (void)serviceBrushPreviewHolds(std::chrono::steady_clock::time_point::max());
   sectionTitleEditor_.reset();
   submittedViewport_.reset();
+  presentedBrushViewport_.reset();
   exactDisplayRoster_={};submittedDisplayRoster_={};
   ++previewDisplayRevision_;previewDisplayDirty_=previewActive();
   for(auto& r:displayRecords_)if(r.serial){G5_OBSERVE(g5::Kind::Terminal,g5::Tag::display_record,true,r.serial,3,surface_.generation,surface_.metricsGeneration);}

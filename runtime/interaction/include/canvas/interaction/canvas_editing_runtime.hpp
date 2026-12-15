@@ -1033,6 +1033,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unique_ptr<render::FrameState> lastPresentedCanonicalFrameState_;
   // The latest canvas submission can be navigation or editing feedback.
   std::optional<render::WorldToViewAffine> submittedViewport_;
+  // All contours on the preview surface share a transform. Only an accepted
+  // visible brush preview can advance it ahead of the submitted canvas.
+  std::optional<render::WorldToViewAffine> presentedBrushViewport_;
   std::uint64_t navigationCameraGeneration_=0,navigationSubmittedGeneration_=0;
   std::chrono::steady_clock::time_point navigationChangedAt_{};
   bool navigationActive_=false, navigationExactPreparation_=false;
