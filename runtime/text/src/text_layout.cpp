@@ -119,6 +119,7 @@ std::string snapshotDigest(const TextLayoutSnapshot& s) {
     for (const auto& d : s.decorations) { e.rect(d.bounds); e.color(d.color); }
     e.number<std::uint64_t>(s.diagnostics.size());
     for (const auto& d : s.diagnostics) e.string(d);
+    if (s.usesSubstitutedFont) e.string("substituted-font");
     return e.digest();
 }
 foundation::WorldRect offset(foundation::WorldRect r, float y) {
@@ -269,7 +270,10 @@ struct RichTextLayoutService::Impl {
                 auto displayStyle = run.style;
                 displayStyle.font_resource_id = presentationFont;
                 auto& substitute = font(displayStyle, allowSyntheticStyle);
-                if (substitute.face) face = &substitute;
+                if (substitute.face) {
+                    face = &substitute;
+                    out->usesSubstitutedFont = true;
+                }
             }
             auto& f = *face;
             resolved.push_back(face);
@@ -489,6 +493,7 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveWithCont
             const auto& fragment=*cached.snapshot;
             if (context.maxLines) remainingLines -= std::min(remainingLines, fragment.lines.size());
             out->overflow = out->overflow || fragment.overflow;
+            out->usesSubstitutedFont = out->usesSubstitutedFont || fragment.usesSubstitutedFont;
             y+=static_cast<float>(p.style.spacing_before);
             const auto fontOffset=out->fonts.size(); out->fonts.insert(out->fonts.end(),fragment.fonts.begin(),fragment.fonts.end());
             const auto bounds=offset(fragment.localBounds,y);
@@ -946,7 +951,9 @@ EditingGeometry RichTextLayoutService::stickyEditingGeometry(
     }
     return geometry;
 }
-LayoutMetrics RichTextLayoutService::metrics() const noexcept { return impl_->counters; }std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveTable(foundation::ObjectId id,const semantic::TableContent& table) {
+LayoutMetrics RichTextLayoutService::metrics() const noexcept { return impl_->counters; }
+
+std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveTable(foundation::ObjectId id,const semantic::TableContent& table) {
     auto result=std::make_shared<TextLayoutSnapshot>();
     result->localBounds={0,0,static_cast<float>(semantic::tableWidth(table)),static_cast<float>(semantic::tableHeight(table))};
     result->digest="table-v1:";
@@ -954,8 +961,14 @@ LayoutMetrics RichTextLayoutService::metrics() const noexcept { return impl_->co
         auto key=id;const auto& row=table.rows[i/table.columns.size()].id;const auto& col=table.columns[i%table.columns.size()].id;
         for(std::size_t n=0;n<16;++n)key.bytes[n]^=row.bytes[n]^col.bytes[(n+7)%16];
         auto layout=resolve(key,table.cells[i].text);result->tableCells.push_back(layout);
-        if(layout){result->digest+=layout->digest+":";result->fonts.insert(result->fonts.end(),layout->fonts.begin(),layout->fonts.end());result->diagnostics.insert(result->diagnostics.end(),layout->diagnostics.begin(),layout->diagnostics.end());}
-        else result->diagnostics.push_back("TableCellLayoutUnavailable");
+        if (layout) {
+            result->digest += layout->digest + ":";
+            result->fonts.insert(result->fonts.end(), layout->fonts.begin(), layout->fonts.end());
+            result->diagnostics.insert(result->diagnostics.end(), layout->diagnostics.begin(), layout->diagnostics.end());
+            result->usesSubstitutedFont = result->usesSubstitutedFont || layout->usesSubstitutedFont;
+        } else {
+            result->diagnostics.push_back("TableCellLayoutUnavailable");
+        }
     }
     return result;
 }

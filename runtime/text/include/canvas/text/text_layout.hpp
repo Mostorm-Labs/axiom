@@ -90,6 +90,8 @@ struct TextLayoutSnapshot final {
     std::vector<ShapedRun> runs;
     std::vector<TextDecoration> decorations;
     std::vector<std::string> diagnostics;
+    // The visible layout used a presentation face while a requested font was unavailable.
+    bool usesSubstitutedFont = false;
     // Shape labels use world-size typography within the object's normalized
     // axes. These are derived presentation values, never persisted RichText.
     bool shapeLabel = false, placeholder = false, overflow = false;
