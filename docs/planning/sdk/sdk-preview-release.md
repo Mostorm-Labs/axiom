@@ -79,6 +79,35 @@ work remain separate. Applications own persistence, synchronization, resource
 storage and durable close. Snapshot does not include resource blobs or Undo history.
 
 
+## Web-only npm preview
+
+In Actions, run **Axiom SDK and demo release** with **Web only** set to
+`validate` and the branch or tag you want to check. Leave the release and
+browser diagnostic toggles off. The CLI equivalent is
+
+```sh
+gh workflow run sdk-preview-release.yml --ref <branch-or-tag> -f web_preview=validate
+```
+
+This builds the selected commit and exercises the same Chrome/WebGL2 and
+external npm consumers as the release on a GitHub-hosted Windows runner.
+Download `axiom-web-preview-npm-1` and install its `.tgz` directly with
+`npm install ./mostorm-axiom-<version>.tgz`. The Web evidence artifact retains
+the consumer results and tarball checksum.
+
+Use `-f web_preview=publish --ref main` to publish that run's verified tarball
+to the private `@mostorm` registry under `web-preview`. The npm version is
+`X.Y.Z-web.<GitHub run ID>.<attempt>`; SDK/API build identity remains
+`X.Y.Z.Build` and is recorded with the exact commit in the manifest. Install
+by exact npm version to reproduce a specific build. The rolling dist-tag
+supports `npm install @mostorm/axiom@web-preview`. Validation, PRs and the browser
+diagnostic have no npm publishing credential. Stable releases continue to use
+the tag-based workflow and the `latest` npm tag.
+
+Start a new dispatch for another build. Preview packaging and publishing
+require attempt 1. After a publication error, confirm registry state for that
+exact version and run before starting a fresh dispatch.
+
 ## CI routing
 
 `Axiom SDK and demo release` owns product PR verification and immutable tag
