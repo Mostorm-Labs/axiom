@@ -120,6 +120,8 @@ moving the dist-tag. It can use the stable npm package or its verified GitHub
 release manifest when preview history is empty. When no verified history
 exists, the message says so. Changes use exact source commits, and the
 comparison link covers the full range even if the message list is truncated.
+Both messages show the published artifact's SDK build number and link directly
+to its source commit.
 
 `WECOM_ROBOTS_KEY` holds the raw key from the destination robot's webhook URL.
 A successful send recorded by Actions suppresses later sends in the same run.

@@ -15,7 +15,7 @@ from tools.release import wecom_release as wecom
 
 
 main, send_message = wecom.main, wecom.send_message
-CURRENT, PREVIOUS = "a" * 40, "b" * 40
+CURRENT, PREVIOUS = "8f61e8fee0e10d59ee020918ff368e05e3aa26ed", "b" * 40
 RUN = "49609648713"
 ENV = {
     "GITHUB_REF_NAME": "v2.3.0", "GITHUB_RUN_NUMBER": "139", "GITHUB_RUN_ID": RUN,
@@ -30,7 +30,14 @@ PREVIOUS_RELEASE = {
     **RELEASE, "id": 29, "tag_name": "v2.2.0", "name": "Axiom SDK 2.2.0.123",
     "published_at": "2026-12-13T08:29:14Z", "assets": [{"name": wecom.WEB_ASSET, "state": "uploaded"}],
 }
-WEB_ENV = {**ENV, "CHANNEL": "web", "WEB_VERSION": f"2.3.0-web.{RUN}.1", "WEB_BASELINE": "null"}
+RELEASE_MANIFEST = {
+    "format": "axiom-consumer-release-v1", "source_revision": CURRENT,
+    "version": "2.3.0", "buildNumber": 139, "sdk_version": "2.3.0.139",
+    "assets": {wecom.WEB_ASSET: "c" * 64},
+}
+WEB_IDENTITY = {"version": f"2.3.0-web.{RUN}.1", "revision": CURRENT, "buildNumber": 139}
+WEB_ENV = {**ENV, "CHANNEL": "web", "WEB_IDENTITY": json.dumps(WEB_IDENTITY), "WEB_BASELINE": "null"}
+BUILD_AND_SOURCE = f"构建号 139 · 源码 [8f61e8fee0e1]({wecom.REPO_URL}/commit/{CURRENT})"
 MOCK_KEY = "mock-robot-key"
 COMPARE = f"{wecom.REPO_URL}/compare/{PREVIOUS}...{CURRENT}"
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/sdk-preview-release.yml"
@@ -40,7 +47,7 @@ class WeComReleaseTest(unittest.TestCase):
     @patch.object(wecom, "commit_subjects", return_value=["Fix [toolbar](https://example.com) @all", "Update 墨迹"])
     @patch.object(wecom, "tag_revision", side_effect=[CURRENT, PREVIOUS])
     @patch.object(wecom, "gh_json", side_effect=[
-        RELEASE,
+        RELEASE, RELEASE_MANIFEST,
         [[{**RELEASE, "id": 57, "published_at": "2026-12-16T00:00:00Z"}, RELEASE,
           {**PREVIOUS_RELEASE, "prerelease": True}], [PREVIOUS_RELEASE]],
     ])
@@ -49,7 +56,7 @@ class WeComReleaseTest(unittest.TestCase):
             wecom.release_message(ENV),
             "**Axiom SDK 2.3.0.139 正式发布**\n\n"
             f"[GitHub 发布页]({RELEASE['html_url']}) · [发布记录]({wecom.REPO_URL}/actions/runs/{RUN})"
-            f"\n\n**本次更新（自 2.2.0.123）**\n[完整变更对比]({COMPARE})"
+            f"\n{BUILD_AND_SOURCE}\n\n**本次更新（自 2.2.0.123）**\n[完整变更对比]({COMPARE})"
             "\n- Fix ［toolbar］（https：//example.com） ＠all\n- Update 墨迹",
         )
         self.assertEqual([call.args for call in tag.call_args_list], [("v2.3.0",), ("v2.2.0",)])
@@ -62,12 +69,29 @@ class WeComReleaseTest(unittest.TestCase):
             ("tag_name", "v2.3.1"), ("name", "Axiom SDK 2.3.0.140"), ("draft", True),
             ("prerelease", True), ("published_at", None), ("html_url", "https://example.com/releases/v2.3.0"),
         ):
-            with self.subTest(field=field), patch.object(wecom, "gh_json", return_value={**RELEASE, field: value}):
+            with self.subTest(field=field), patch.object(wecom, "gh_json", side_effect=[{**RELEASE, field: value}, RELEASE_MANIFEST]):
                 with self.assertRaisesRegex(ValueError, "does not match the published"):
                     wecom.release_message(ENV)
         tag.return_value = PREVIOUS
         with self.assertRaisesRegex(ValueError, "does not resolve"):
             wecom.release_message(ENV)
+
+    @patch.object(wecom, "tag_revision", return_value=CURRENT)
+    def test_full_requires_release_manifest_to_match_source_and_build(self, tag):
+        for manifest, error in (
+            ({**RELEASE_MANIFEST, "source_revision": PREVIOUS}, "tag, revision and SDK asset"),
+            ({**RELEASE_MANIFEST, "buildNumber": 140, "sdk_version": "2.3.0.140"}, "published Axiom release"),
+        ):
+            with self.subTest(manifest=manifest), patch.object(wecom, "gh_json", side_effect=[RELEASE, manifest]):
+                with self.assertRaisesRegex(ValueError, error):
+                    wecom.release_message(ENV)
+
+    def test_web_rejects_identity_with_wrong_source_or_run_id_as_build_number(self):
+        for identity in (
+            {**WEB_IDENTITY, "revision": PREVIOUS}, {**WEB_IDENTITY, "buildNumber": int(RUN)},
+        ):
+            with self.subTest(identity=identity), self.assertRaisesRegex(ValueError, "publication run"):
+                wecom.release_message({**WEB_ENV, "WEB_IDENTITY": json.dumps(identity)})
 
     @patch.object(wecom, "commit_subjects", return_value=["Web API update"])
     @patch.object(wecom, "gh_json")
@@ -77,7 +101,8 @@ class WeComReleaseTest(unittest.TestCase):
                 content = wecom.release_message({
                     **WEB_ENV, "WEB_BASELINE": json.dumps({"version": version, "revision": PREVIOUS}),
                 })
-                self.assertIn(f"**Axiom Web SDK {WEB_ENV['WEB_VERSION']} 预览版已发布到 npm**", content)
+                self.assertIn(f"**Axiom Web SDK {WEB_IDENTITY['version']} 预览版已发布到 npm**", content)
+                self.assertIn(BUILD_AND_SOURCE, content)
                 self.assertIn(f"本次更新（自 {version}）", content)
                 self.assertIn(COMPARE, content)
                 self.assertTrue(content.endswith("- Web API update"))
@@ -104,6 +129,7 @@ class WeComReleaseTest(unittest.TestCase):
     @patch.object(wecom, "gh_json", side_effect=[{"created_at": "2026-12-15T00:00:00Z"}, [[]]])
     def test_missing_baseline_is_explicit_and_does_not_invent_a_range(self, gh, commits):
         content = wecom.release_message(WEB_ENV)
+        self.assertIn(BUILD_AND_SOURCE, content)
         self.assertIn("未找到可验证的上次发布版本", content)
         self.assertNotIn("/compare/", content)
         commits.assert_not_called()
@@ -127,15 +153,15 @@ class WeComReleaseTest(unittest.TestCase):
                 self.assertIn("\n- " + subjects[0][:7], content)
                 self.assertTrue(content.endswith("其余变更见完整对比。"))
 
-    def test_npm_baseline_archive_binds_manifest_to_real_preview_version(self):
-        version = "2.2.0-web.49609648000.1"
-        package = json.dumps({"name": wecom.PACKAGE_NAME, "version": version, "buildNumber": 123}).encode()
+    def test_preview_tarball_supplies_build_and_source_for_message(self):
+        version = WEB_IDENTITY["version"]
+        package = json.dumps({"name": wecom.PACKAGE_NAME, "version": version, "buildNumber": 139}).encode()
         manifest = {
-            "format": "axiom-sdk-preview-v1", "kind": "js-sdk", "source_revision": PREVIOUS,
-            "version": "2.2.0", "buildNumber": 123, "sdk_version": "2.2.0.123",
+            "format": "axiom-sdk-preview-v1", "kind": "js-sdk", "source_revision": CURRENT,
+            "version": "2.3.0", "buildNumber": 139, "sdk_version": "2.3.0.139",
             "files": {"package.json": hashlib.sha256(package).hexdigest()},
             "npm_preview": {"name": wecom.PACKAGE_NAME, "version": version, "tag": "web-preview",
-                            "run_id": "49609648000", "run_attempt": "1"},
+                            "run_id": RUN, "run_attempt": "1"},
         }
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "package.tgz"
@@ -144,11 +170,17 @@ class WeComReleaseTest(unittest.TestCase):
                     entry = tarfile.TarInfo(f"package/{name}")
                     entry.size = len(content)
                     output.addfile(entry, io.BytesIO(content))
-            self.assertEqual(wecom.read_npm_baseline(archive, version), {"version": version, "revision": PREVIOUS})
+            published = wecom.preview_identity(archive, {**ENV, "VERSION": version})
+            self.assertEqual(published, WEB_IDENTITY)
+            content = wecom.release_message({
+                **WEB_ENV, "WEB_IDENTITY": json.dumps(published),
+                "WEB_BASELINE": json.dumps({"version": "2.3.0", "revision": CURRENT}),
+            })
+            self.assertIn(BUILD_AND_SOURCE, content)
             with self.assertRaisesRegex(ValueError, "identity differ"):
-                wecom.read_npm_baseline(archive, "2.2.0-web.49609648001.1")
+                wecom.read_npm_identity(archive, "2.2.0-web.49609648001.1")
 
-    @patch.object(wecom, "read_npm_baseline")
+    @patch.object(wecom, "read_npm_identity")
     @patch.object(wecom.subprocess, "check_output")
     def test_npm_capture_picks_preview_then_stable_and_preserves_absence(self, command, read):
         for tags, expected in (
@@ -160,10 +192,10 @@ class WeComReleaseTest(unittest.TestCase):
                 command.reset_mock()
                 read.reset_mock()
                 command.side_effect = [json.dumps(tags).encode(), b""]
-                read.return_value = {"version": expected, "revision": PREVIOUS}
+                read.return_value = {"version": expected, "revision": PREVIOUS, "buildNumber": 123}
                 baseline = wecom.capture_npm_baseline()
                 if expected:
-                    self.assertEqual(baseline, read.return_value)
+                    self.assertEqual(baseline, {"version": expected, "revision": PREVIOUS})
                     self.assertEqual(read.call_args.args[1], expected)
                     self.assertEqual(command.call_args.args[0][1:3], ["pack", f"@mostorm/axiom@{expected}"])
                 else:

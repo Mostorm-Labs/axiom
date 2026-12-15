@@ -244,7 +244,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
-      published_version: ${{ steps.publish.outputs.version }}
+      published_identity: ${{ steps.verify.outputs.identity }}
       baseline: ${{ steps.publish.outputs.baseline }}
     permissions:
       contents: read
@@ -267,11 +267,15 @@ jobs:
           name: axiom-web-preview-npm-${{ github.run_attempt }}
           path: npm-assets
       - name: Bind the tarball to the successful Web verification
+        id: verify
         shell: bash
         run: |
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-web\.$GITHUB_RUN_ID\.$GITHUB_RUN_ATTEMPT$ ]]
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
-          printf '%s  %s\n' "$SHA256" "npm-assets/mostorm-axiom-$VERSION.tgz" | sha256sum --check
+          archive="npm-assets/mostorm-axiom-$VERSION.tgz"
+          printf '%s  %s\n' "$SHA256" "$archive" | sha256sum --check
+          identity=$(python3 -m tools.release.wecom_release preview-identity "$archive")
+          printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -295,7 +299,7 @@ jobs:
           [[ "$published" == "\"$VERSION\"" ]]
           tags=$(npm view @mostorm/axiom dist-tags --json --registry="$REGISTRY" --prefer-online)
           node -e 'if (JSON.parse(process.argv[1])["web-preview"] !== process.env.VERSION) process.exit(1)' "$tags"
-          printf 'version=%s\nbaseline=%s\n' "$VERSION" "$baseline" >> "$GITHUB_OUTPUT"
+          printf 'baseline=%s\n' "$baseline" >> "$GITHUB_OUTPUT"
 
   react-native:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
@@ -471,7 +475,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ needs.publish-web-preview.result == 'success' && 'web' || 'full' }}
-          WEB_VERSION: ${{ needs.publish-web-preview.outputs.published_version }}
+          WEB_IDENTITY: ${{ needs.publish-web-preview.outputs.published_identity }}
           WEB_BASELINE: ${{ needs.publish-web-preview.outputs.baseline }}
         run: python3 -m tools.release.wecom_release render > "$RUNNER_TEMP/wecom-message.md"
       - name: Send WeCom notification

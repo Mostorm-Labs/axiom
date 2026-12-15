@@ -14,7 +14,7 @@ import unicodedata
 from urllib.parse import urlencode
 
 from tools.release.npm_publish import PACKAGE_NAME, REGISTRY, WEB_PREVIEW_TAG
-from tools.release.version_identity import SEMVER, ci_build_number, identity, validate_manifest
+from tools.release.version_identity import SEMVER, ci_build_number, validate_manifest
 
 
 REPO = "Mostorm-Labs/axiom"
@@ -32,7 +32,7 @@ def exact_revision(value):
     return value
 
 
-def read_npm_baseline(archive, version):
+def read_npm_identity(archive, version):
     preview = re.fullmatch(PREVIEW_VERSION, version)
     with tarfile.open(archive, "r:gz") as contents:
         metadata = {}
@@ -50,7 +50,8 @@ def read_npm_baseline(archive, version):
     if (
         package.get("name") != PACKAGE_NAME
         or package.get("version") != version
-        or package.get("buildNumber") != sdk["buildNumber"]
+        or type(package.get("buildNumber")) is not int
+        or package["buildNumber"] != sdk["buildNumber"]
         or manifest.get("format") != "axiom-sdk-preview-v1"
         or manifest.get("kind") != "js-sdk"
         or manifest.get("files", {}).get("package.json") != hashlib.sha256(metadata["package.json"]).hexdigest()
@@ -69,7 +70,7 @@ def read_npm_baseline(archive, version):
             raise ValueError("Published Web preview provenance does not match its version")
     elif sdk["version"] != version:
         raise ValueError("Published stable Web package version differs from its manifest")
-    return {"version": version, "revision": revision}
+    return {"version": version, "revision": revision, "buildNumber": sdk["buildNumber"]}
 
 
 def capture_npm_baseline():
@@ -105,7 +106,8 @@ def capture_npm_baseline():
             raise ValueError("Unexpected npm baseline version for the selected channel")
         with tempfile.TemporaryDirectory() as directory:
             npm("pack", f"{PACKAGE_NAME}@{version}", "--ignore-scripts", "--pack-destination", directory)
-            return read_npm_baseline(Path(directory) / f"mostorm-axiom-{version}.tgz", version)
+            published = read_npm_identity(Path(directory) / f"mostorm-axiom-{version}.tgz", version)
+            return {"version": published["version"], "revision": published["revision"]}
     except (subprocess.CalledProcessError, tarfile.TarError, KeyError):
         raise ValueError("Could not verify the previous published npm Web SDK") from None
 
@@ -148,26 +150,57 @@ def github_history():
     return gh_json("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100")
 
 
+def github_release_manifest(tag, revision):
+    manifest = gh_json("release", "download", tag, "--repo", REPO, "--pattern", "release.json", "--output", "-")
+    sdk = validate_manifest(manifest)
+    if (
+        manifest.get("format") != "axiom-consumer-release-v1"
+        or exact_revision(manifest.get("source_revision")) != revision
+        or f"v{sdk['version']}" != tag
+        or not re.fullmatch(r"[0-9a-f]{64}", manifest.get("assets", {}).get(WEB_ASSET, ""))
+    ):
+        raise ValueError("GitHub release manifest does not match its tag, revision and SDK asset")
+    return {"version": sdk["displayVersion"], "revision": manifest["source_revision"],
+            "buildNumber": sdk["buildNumber"]}
+
+
 def full_release(env, revision):
     tag = env.get("GITHUB_REF_NAME", "")
-    version = tag.removeprefix("v")
-    sdk = identity(version, ci_build_number(env))
-    if tag != f"v{version}" or tag_revision(tag) != revision:
+    if not re.fullmatch(rf"v{SEMVER}", tag) or tag_revision(tag) != revision:
         raise ValueError("GitHub release tag does not resolve to the build revision")
     current = gh_json("api", f"repos/{REPO}/releases/tags/{tag}")
     url = f"{REPO_URL}/releases/tag/{tag}"
-    if current.get("tag_name") != tag or stable_version(current) != sdk["displayVersion"] or current.get("html_url") != url:
+    display_version = stable_version(current)
+    if current.get("tag_name") != tag or not display_version or current.get("html_url") != url:
         raise ValueError("GitHub release does not match the published Axiom release for this build")
+    published = github_release_manifest(tag, revision)
+    if published["buildNumber"] != ci_build_number(env) or published["version"] != display_version:
+        raise ValueError("GitHub release manifest does not match the published Axiom release for this build")
     previous = previous_stable(github_history(), (current["published_at"], current["id"]))
     baseline = {"version": stable_version(previous), "revision": tag_revision(previous["tag_name"])} if previous else None
-    return sdk["displayVersion"], url, baseline
+    return published, url, baseline
 
 
-def web_preview(env):
-    version = env.get("WEB_VERSION", "")
-    match = re.fullmatch(PREVIEW_VERSION, version)
-    if not match or match[4] != env.get("GITHUB_RUN_ID") or match[5] != "1":
-        raise ValueError("Web preview version does not match the successful publication run")
+def preview_identity(archive, env):
+    published = read_npm_identity(archive, env.get("VERSION", ""))
+    verify_preview_identity(published, env, exact_revision(env.get("GITHUB_SHA")))
+    return published
+
+
+def verify_preview_identity(published, env, revision):
+    match = re.fullmatch(PREVIEW_VERSION, published.get("version", ""))
+    if (
+        not match or match[4] != env.get("GITHUB_RUN_ID") or match[5] != "1"
+        or exact_revision(published.get("revision")) != revision
+        or type(published.get("buildNumber")) is not int
+        or published["buildNumber"] != ci_build_number(env)
+    ):
+        raise ValueError("Web preview metadata does not match the successful publication run")
+
+
+def web_preview(env, revision):
+    published = json.loads(env.get("WEB_IDENTITY", ""))
+    verify_preview_identity(published, env, revision)
     baseline = json.loads(env.get("WEB_BASELINE", ""))
     if baseline is not None:
         if not isinstance(baseline, dict) or not re.fullmatch(rf"(?:{PREVIEW_VERSION}|{SEMVER})", baseline.get("version", "")):
@@ -176,22 +209,14 @@ def web_preview(env):
     else:
         # Consult the stable GitHub Web SDK when the registry had no channel
         # baseline. Limit history to releases published before the dispatch.
-        run = gh_json("api", f"repos/{REPO}/actions/runs/{match[4]}")
+        run = gh_json("api", f"repos/{REPO}/actions/runs/{env['GITHUB_RUN_ID']}")
         previous = previous_stable(github_history(), (run["created_at"], 0), web=True)
         if previous:
             tag = previous["tag_name"]
             revision = tag_revision(tag)
-            manifest = gh_json("release", "download", tag, "--repo", REPO, "--pattern", "release.json", "--output", "-")
-            sdk = validate_manifest(manifest)
-            if (
-                manifest.get("format") != "axiom-consumer-release-v1"
-                or manifest.get("source_revision") != revision
-                or f"v{sdk['version']}" != tag
-                or not re.fullmatch(r"[0-9a-f]{64}", manifest.get("assets", {}).get(WEB_ASSET, ""))
-            ):
-                raise ValueError("Stable Web release manifest does not match its tag and SDK asset")
-            baseline = {"version": stable_version(previous), "revision": revision}
-    return version, baseline
+            verified = github_release_manifest(tag, revision)
+            baseline = {"version": stable_version(previous), "revision": verified["revision"]}
+    return published, baseline
 
 
 def commit_subjects(previous, revision):
@@ -240,15 +265,18 @@ def release_message(env):
     run_link = f"[发布记录]({REPO_URL}/actions/runs/{run_id})"
     channel = env.get("CHANNEL")
     if channel == "full":
-        version, url, baseline = full_release(env, revision)
-        heading = f"Axiom SDK {version} 正式发布"
+        published, url, baseline = full_release(env, revision)
+        heading = f"Axiom SDK {published['version']} 正式发布"
         links = f"[GitHub 发布页]({url}) · {run_link}"
     elif channel == "web":
-        version, baseline = web_preview(env)
+        published, baseline = web_preview(env, revision)
+        version = published["version"]
         heading = f"Axiom Web SDK {version} 预览版已发布到 npm"
         links = f"`{PACKAGE_NAME}@{version}` · {run_link}"
     else:
         raise ValueError("Expected a full or Web preview publication")
+    revision = published["revision"]
+    links += f"\n构建号 {published['buildNumber']} · 源码 [{revision[:12]}]({REPO_URL}/commit/{revision})"
     subjects = commit_subjects(baseline["revision"], revision) if baseline else []
     return format_message(heading, links, baseline, revision, subjects)
 
@@ -285,6 +313,8 @@ def main(args, env):
     try:
         if args == ["capture-npm-baseline"]:
             print(json.dumps(capture_npm_baseline(), separators=(",", ":")))
+        elif len(args) == 2 and args[0] == "preview-identity":
+            print(json.dumps(preview_identity(args[1], env), separators=(",", ":")))
         elif args == ["render"]:
             print(release_message(env))
         elif len(args) == 2 and args[0] == "send":
@@ -294,7 +324,7 @@ def main(args, env):
             send_message(env.get("WECOM_ROBOTS_KEY", "").strip(), message)
             print("WeCom accepted the SDK publication notification.")
         else:
-            raise ValueError("Expected capture-npm-baseline, render or send <message-file>")
+            raise ValueError("Expected capture-npm-baseline, preview-identity <archive>, render or send <message-file>")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"WeCom notification failed. {error}", file=sys.stderr)
         return 1
