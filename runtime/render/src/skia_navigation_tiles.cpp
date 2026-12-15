@@ -70,6 +70,10 @@ foundation::WorldRect frontierBounds(const foundation::WorldRect& cell,
 
 foundation::WorldRect translatedExposureBounds(const foundation::WorldRect& cell,
         std::span<const foundation::WorldRect> missing, const foundation::WorldRect& retained, double density) {
+    // Outside the retained plane there is no shared edge inside this cell
+    // to anchor a strip. Limit work to the exposed pixels and their lead,
+    // even when the retained edge lands exactly on the grid boundary.
+    if (!intersects(cell, retained)) return frontierBounds(cell, missing, density);
     NavigationRegions outside;
     outside.reset(cell);
     if (!outside.subtract(retained) || outside.count != 1) return cell;
@@ -596,7 +600,10 @@ NM_INVOCATION(navigationMasks);
     const bool movingOverview = demandChanged && work.coverageComplete && !allowPrewarm && retained &&
         (retained->wholeDocument || (retained->fallback && retained->fallback->wholeDocument));
     const bool displayKnown=comparableDisplay.known && !movingOverview;
-    const double displayReserve=work.coverageComplete?comparableDisplay.reserve():0;
+    double displayReserve = work.coverageComplete ? comparableDisplay.reserve() : 0;
+    const bool displayCurrent = !prepareOnly && !dirty_ && !demandChanged && displayKnown &&
+        work.coverageComplete && provider.presentCount() == lastDisplayPresentCount_;
+    bool refinementOnly = false;
     const auto checkpoint=[&](const Job* job){
         if(!job)return Checkpoint::Query;
         if(job->source>=job->sources->entries.size())return Checkpoint::Publish;
@@ -620,8 +627,16 @@ NM_INVOCATION(navigationMasks);
             if (auto* legacy = legacyCost(job_.get())) cost = legacy;
         }
         const auto estimate = cost ? cost->reserve() : 0.0;
-        NS_IF(ns::state.row->displayReserveUs=displayReserve;ns::state.row->checkpointEstimateUs=estimate);
         const auto elapsed = std::chrono::duration<double, std::micro>(PC_NAV_NOW() - started).count();
+        // When this view is already on screen, a display and the next
+        // refinement may never fit together. Let preparation use this turn.
+        // A publication sets dirty_ and gets a separate display turn.
+        if (displayCurrent && !dirty_ && displayReserve > 0 &&
+            elapsed + estimate + displayReserve >= options.navigationMicroseconds) {
+            refinementOnly = true;
+            displayReserve = 0;
+        }
+        NS_IF(ns::state.row->displayReserveUs=displayReserve;ns::state.row->checkpointEstimateUs=estimate);
         if (elapsed + displayReserve >= options.navigationMicroseconds) return true;
         if (elapsed + displayReserve + estimate < options.navigationMicroseconds) return false;
 
@@ -1256,6 +1271,10 @@ NM_INVOCATION(navigationMasks);
             DiagnosticTiming contourTiming(work.contourNanoseconds);
 #endif
             const auto& stroke=c->content.get().stroke;auto* draw=job.coverage->getCanvas();
+            // Contours are culled against the material clip. The coverage
+            // surface stays unscissored for stable edge AA, so its own clip
+            // cannot certify which pixels are safe to reuse.
+            const auto bodyClip = job.surface->getCanvas()->getDeviceClipBounds();
             if(!job.sourceInitialized){
                 if(job.cpuCoverage)++work.coarseMaskStarts;
                 if(job.coverage->imageInfo().colorType()==kAlpha_8_SkColorType)++work.alphaMaskStarts;
@@ -1285,7 +1304,7 @@ NM_INVOCATION(navigationMasks);
                 job.sourceInitialized = true;NM_ADD(bodyStarts,1);
                 if(job.geometry&&job.geometry->isContour()){
                     job.projectedBody=bodyLayers_->projectNavigationBody(job.geometry,*draw,options,budget);
-                    if(!job.projectedBody)job.sharedBody=bodyLayers_->navigationBody(job.geometry,*draw,options,budget);
+                    if(!job.projectedBody)job.sharedBody=bodyLayers_->navigationBody(job.geometry,*draw,bodyClip,options,budget);
                     if(job.projectedBody||job.sharedBody){job.knot=range.second;job.primitive=job.geometry->primitiveCount();}
                 }
             }
@@ -1305,7 +1324,7 @@ NM_INVOCATION(navigationMasks);
                 // Keep fine/CPU checkpoints unchanged and the same2ms deadline.
                 const auto quantum=std::size_t(job.gpuCoarse?128:32);
                 const auto count=gpuCoverage?std::min(quantum,limit-gpuPrimitives):std::size_t(32);
-                const auto demand=SkRect::Make(job.surface->getCanvas()->getDeviceClipBounds());
+                const auto demand=SkRect::Make(bodyClip);
                 job.primitive=job.geometry->nextVisiblePrimitive(*draw,job.primitive,&demand);
                 const auto drawn=job.geometry->drawContour(*draw,job.primitive,count,&demand);
                 work.contourPrimitivesTested+=drawn.primitivesTested;
@@ -1340,7 +1359,7 @@ NM_INVOCATION(navigationMasks);
             // Clearing the accumulated tile would also remove shapes/images
             // already underneath the stroke and expose the white tile backdrop.
             if(!job.bodyRemembered&&job.key.region&&job.geometry&&job.geometry->isContour()&&!job.sharedBody&&!job.projectedBody)
-                bodyLayers_->rememberNavigationBody(job.geometry,*draw,job.coverage->makeImageSnapshot(),options,budget);
+                bodyLayers_->rememberNavigationBody(job.geometry,*draw,bodyClip,job.coverage->makeImageSnapshot(),options,budget);
             job.bodyRemembered=true;
             if(!entry.record.eraseMasks.empty()){
                 const auto limit=job.gpuCoarse?coarseGpuLimit:fineGpuLimit;
@@ -1410,7 +1429,7 @@ NM_INVOCATION(navigationMasks);
     // Publications already updated the partition; do not recompute unchanged dependencies.
     work.pending=bool(job_)||bool(refinement_)||!work.coverageComplete||qualityOutsideWorkset;
     for(const auto&p:patches)if(!p.backgroundOnly&&scale/p.density>1.25)work.pending=true;
-    if(!prepareOnly&&dirty_&&work.coverageComplete&&!work.presented){
+    if(!prepareOnly&&!refinementOnly&&dirty_&&work.coverageComplete&&!work.presented){
         const auto displayStarted=PC_NAV_NOW();
         gpu.touch();
         G5_ROUTE(g5NavCompose,g5::Route::nav_retained);

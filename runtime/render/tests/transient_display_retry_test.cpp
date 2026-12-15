@@ -483,12 +483,26 @@ void continuity(const std::filesystem::path& out){
   const auto fail=[&](const FramePlan& p,const char* stage){EditingOverlay overlay{p.frame};const auto result=r.renderTransientOverlay(target,p,&overlay);c->context->flushAndSubmit(GrSyncCpu::kYes);r.serviceResourceRetirements();auto after=pixels(target,p);
    saveBuffer(out/(std::to_string(dpr)+"-"+std::to_string(bg)+"-"+stage+"-before.rgba"),before);saveBuffer(out/(std::to_string(dpr)+"-"+std::to_string(bg)+"-"+stage+"-after.rgba"),after);
    std::cout<<nlohmann::json{{"DPR",dpr},{"background",bg},{"stage",stage},{"status",static_cast<unsigned>(result.code)},{"message",result.message},{"pixels_preserved",after==before},{"presents",target.presentCount()},{"body_builds",r.renderCacheWork().preparedBodyBuilds}}.dump()<<std::endl;
+   require(transientDisplayFault.beforeObject < 0 && transientDisplayFault.afterTile < 0 &&
+           !transientDisplayFault.afterSharedBody && !transientDisplayFault.beforePublish,
+           "requested transient failure point was not reached");
    require(result.code!=BackendSubmissionCode::kAccepted,"failure stage accepted");require(after==before,"failed attempt changed last display");require(target.presentCount()==presents&&r.submissionCount()==submits,"failed attempt counted as successful display");};
   auto b=displayPlan(2,2,dpr,bg);transientDisplayFault.beforeObject=1;fail(b,"after-one-object");
   auto newestBase=displayPlan(3,3,dpr,bg);auto newestDraw=newestBase.referenceDrawList;
   for(auto& entry:newestDraw.entries)entry.record.transform.tx+=.125;
   FramePlan newest{newestBase.frame,std::move(newestDraw),newestBase.background,newestBase.transparentBackground,newestBase.isolateEraseMasks};
-  transientDisplayFault.afterTile=0;fail(newest,"after-one-tile");
+  transientDisplayFault.afterSharedBody = true;
+  fail(newest,"after-shared-body");
+  // A stroke much wider than the viewport cannot use a full-body image.
+  // Keep its centre visible and exercise the bounded tile path separately.
+  auto wideDraw = newestBase.referenceDrawList;
+  for (auto& entry : wideDraw.entries) {
+   entry.record.transform.a = 128;
+   entry.record.transform.tx -= 127 * 100;
+  }
+  const FramePlan wide{newestBase.frame,std::move(wideDraw),newestBase.background,
+                       newestBase.transparentBackground,newestBase.isolateEraseMasks};
+  transientDisplayFault.afterTile=0;fail(wide,"after-one-tile");
   target.unavailable=true;fail(displayPlan(3,4,dpr,bg),"acquire-unavailable");target.unavailable=false;
   transientDisplayFault.beforeObject=0;fail(displayPlan(3,5,dpr,bg),"before-first-object");
   transientDisplayFault.beforePublish=true;fail(displayPlan(3,6,dpr,bg),"prepublication-refusal");

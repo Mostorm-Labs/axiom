@@ -20,9 +20,9 @@ class SkiaInkLayers final {
         const std::shared_ptr<SourceRetentionPool>&,CompactCoverageTargets&,RenderCacheWork&,bool& painted,bool& resourcePending,std::shared_ptr<PreparedGeometryCache> prepared={},std::shared_ptr<const PreparedNavigationGeometry> ready={},std::shared_ptr<EraseMaskPathCache> histories={},PreparationAllowance* allowance=nullptr);
     struct NavigationBodyWork {std::uint64_t hits=0,misses=0,builds=0,evictions=0,projectionBodyMiss=0,projectionContextMiss=0,projectionFormatMiss=0,projectionDensityMiss=0;std::size_t bytes=0,entries=0;};
     const NavigationBodyWork& navigationBodyWork()const noexcept{return navigationWork_;}
-    sk_sp<SkImage> navigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&,SkCanvas&,
+    sk_sp<SkImage> navigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&,SkCanvas&,SkIRect bodyClip,
         const RenderCacheOptions&,const std::shared_ptr<resources::ResourceBudgetManager>&);
-    void rememberNavigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&,SkCanvas&,sk_sp<SkImage>,
+    void rememberNavigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&,SkCanvas&,SkIRect bodyClip,sk_sp<SkImage>,
         const RenderCacheOptions&,const std::shared_ptr<resources::ResourceBudgetManager>&);
     enum class BodyPreparation {kReady,kPending,kUnavailable};
     BodyPreparation prepareNavigationBody(const ReferenceTraversalEntry&,const std::shared_ptr<const PreparedNavigationGeometry>&,
@@ -54,7 +54,7 @@ class SkiaInkLayers final {
     bool evictNavigationBody();
     static NavigationBodyKey navigationKey(const PreparedNavigationGeometry&,const SkImageInfo&,const void*,const SkMatrix&,SkIRect);
     std::weak_ptr<resources::ResourceBudgetManager> navigationBudget_;
-    static NavigationBodyKey navigationKey(const PreparedNavigationGeometry&,SkCanvas&);
+    static NavigationBodyKey navigationKey(const PreparedNavigationGeometry&,SkCanvas&,SkIRect bodyClip);
     NavigationBodyWork navigationWork_{};
     const void* surfaceOwner_=nullptr;
     std::array<std::uint64_t,4> surfaceBasis_{};

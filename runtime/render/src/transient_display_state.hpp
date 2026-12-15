@@ -30,16 +30,23 @@ inline void drawTransientChrome(SkCanvas& canvas,const FramePlan& plan,const Edi
 struct TransientDisplayFault final {
     int beforeObject=-1,afterTile=-1;
     bool beforePublish=false;
+    bool afterSharedBody=false;
 };
 inline thread_local TransientDisplayFault transientDisplayFault;
 inline thread_local std::weak_ptr<resources::ResourceBudgetManager> transientDisplayBudget;
 inline thread_local std::weak_ptr<TransientDisplaySurface> transientDisplayAttempt;
 inline bool transientObjectRefused(){auto& n=transientDisplayFault.beforeObject;return n>=0&&n--==0;}
 inline bool transientTileRefused(){auto& n=transientDisplayFault.afterTile;return n>=0&&n--==0;}
+inline bool transientSharedBodyRefused(){
+    const bool refuse = transientDisplayFault.afterSharedBody;
+    transientDisplayFault.afterSharedBody = false;
+    return refuse;
+}
 inline bool transientPublicationRefused(){const auto refuse=transientDisplayFault.beforePublish;transientDisplayFault.beforePublish=false;return refuse;}
 #else
 inline bool transientObjectRefused(){return false;}
 inline bool transientTileRefused(){return false;}
+inline bool transientSharedBodyRefused(){return false;}
 inline bool transientPublicationRefused(){return false;}
 #endif
 }

@@ -3,18 +3,27 @@
 #include "canonical_prepared_body_test.cpp"
 #undef main
 #include "canvas/ink/brush_package_catalog.hpp"
+#include "navigation_ink_scene.hpp"
+#include <array>
+#include <chrono>
+#include <set>
+#include <thread>
 #include "../src/skia_navigation_tiles.hpp"
 #include <nlohmann/json.hpp>
 #include <iostream>
 namespace {
-std::vector<ReferenceTraversalEntry> zoomSources(unsigned count,bool masked){
- std::vector<ReferenceTraversalEntry> result;
+testing::NavigationInkScene zoomSources(unsigned count, bool masked, bool local=false){
+ std::vector<semantic::ObjectRecord> result;
  for(unsigned line=0;line<count;++line){semantic::ObjectRecord object;object.id=ObjectId::fromUint64(500+line);object.kind=semantic::ObjectKind::kVectorStroke;object.kind_version=3;
   semantic::CompactStrokeContent content;content.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;content.stroke.seed=line+42;
-  for(unsigned i=0;i<=1600;++i){const auto t=double(i)/1600;content.stroke.knots.push_back({600+900*std::sin(4*3.141592653589793*t),400+line*4+600*std::sin(6*3.141592653589793*t),32768});}
+  if (local) {
+   // Only the last short stroke reaches beyond the retained right edge.
+   const double x = line + 1 == count ? 1190 : 600;
+   content.stroke.knots = {{x,400,32768},{x+20,400,32768}};
+  } else for(unsigned i=0;i<=1600;++i){const auto t=double(i)/1600;content.stroke.knots.push_back({600+900*std::sin(4*3.141592653589793*t),400+line*4+600*std::sin(6*3.141592653589793*t),32768});}
   object.content=content;if(masked)object.erase_masks={{ObjectId::fromUint64(800+line),semantic::SweptCircleMask{{{{{430,150},16},{{430,534},16},{430,278},{430,406}}}}}};
-  auto scene=projectRuntimeScene({&object,1},semantic::SemanticGeneration{1});result.push_back({scene.records.front(),true,CompactStrokeReferenceCommand{content}});
- }return result;
+  result.push_back(std::move(object));
+ }return {std::move(result), 1};
 }
 FramePlan startupPlan(SkiaSurfaceProvider& target,const std::vector<ReferenceTraversalEntry>& entries,unsigned dpr){
  FrameState frame{ViewId{1},CameraState{{600,400},1,0,CameraGeneration{1}},{0,0,1200,800},{1200,800,1200*dpr,800*dpr,float(dpr),1},semantic::SemanticGeneration{1},SceneRevision{1},SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{1},{0,0,1200,800}};
@@ -63,25 +72,105 @@ void highDensityInsertedInk(NativeMetalTarget& target) {
 }
 #endif
 
-void runStartup(SkiaSurfaceProvider& target,unsigned dpr,unsigned count,bool masked,nlohmann::json& rows){
- require(target.resize(1200*dpr,800*dpr).code==BackendSubmissionCode::kAccepted,"startup target");auto entries=zoomSources(count,masked);auto plan=startupPlan(target,entries,dpr);SkiaRenderer renderer;
- for(unsigned attempt=0;;++attempt){auto r=renderer.renderFrame(target,plan);if(r.code==BackendSubmissionCode::kAccepted)break;require(attempt<1024&&r.code==BackendSubmissionCode::kRetry,"startup canonical setup");}
- NavigationSourceQuery query=[&](const foundation::WorldRect&,std::vector<ReferenceTraversalEntry>& out,NavigationSourceDiagnostics& stamp){out=entries;stamp.sceneStamped=true;stamp.semanticGeneration=1;stamp.sceneRevision=1;return true;};
- const auto canonical=renderer.submissionCount(),beforePresents=target.presentCount();const auto scale=float(std::pow(.5,1./24));unsigned first=0;NavigationWork work;
- for(unsigned opportunity=1;opportunity<=64;++opportunity){auto r=renderer.renderNavigation(target,{scale,600*(1-scale),400*(1-scale)},plan.frame,query,false);require(r.code==BackendSubmissionCode::kAccepted,"startup navigation returned failure");work=renderer.navigationWork();
-  if(work.presented){first=opportunity;require(work.coverageComplete,"presented unfinished exposure");break;}
-  require(target.presentCount()==beforePresents,"unqualified exposure presented");
- }
- rows.push_back({{"count",count},{"masked",masked},{"dpr",dpr},{"first_opportunity",first},{"source_steps",work.sourceSteps},{"gpu_contours",work.gpuContourPrimitives},{"cpu_coarse_starts",work.coarseMaskStarts},{"initializations",work.initializations},{"queries",work.queries},{"tested",work.contourPrimitivesTested},{"drawn",work.contourPrimitivesDrawn},{"tiles",work.tilesBuilt},{"budget_bytes",work.retainedBytes}});
- std::cout<<rows.back().dump()<<std::endl;require(renderer.submissionCount()==canonical,"navigation created canonical receipt");require(first>0,"startup failed to converge");
- // A first complete scaled view should not replay each stroke for separate
- // speculative strips. There are at most four coarse cells for this viewport.
- require(work.sourceSteps<=4*count,"EXPOSURE_REPLAYED_SOURCES_FOR_SEPARATE_SPECULATIVE_STRIPS");
+// Count the coarse grid's subregions that can actually expose new pixels.
+// A stroke crossing several regions is allowed one visit in each, never a
+// replay of every source for each strip within the same region.
+unsigned exposedRegions(const FrameState& frame, float scale, int level) {
+    const auto& old = frame.worldViewport;
+    const auto dx = 600 * (1 - scale), dy = 400 * (1 - scale);
+    const foundation::WorldRect visible{-dx/scale,-dy/scale,(1200-dx)/scale,(800-dy)/scale};
+    TileGrid grid;
+    int coarse = level - 1;
+    const auto span = std::max(visible.right-visible.left, visible.bottom-visible.top);
+    while (std::ldexp(256., -coarse) < span) --coarse;
+    unsigned count = 0;
+    for (auto key : grid.coverage(visible, coarse, 4)) {
+        for (unsigned i=1; i<=16; ++i) {
+            key.region = static_cast<std::uint8_t>(i);
+            const auto area = grid.bounds(key);
+            if (area.intersects(visible) && (area.left < old.left || area.top < old.top ||
+                area.right > old.right || area.bottom > old.bottom)) ++count;
+        }
+    }
+    return count;
+}
+
+void runStartup(SkiaSurfaceProvider& target, unsigned dpr, unsigned count, bool masked,
+                nlohmann::json& rows, bool local=false) {
+    require(target.resize(1200*dpr,800*dpr).code == BackendSubmissionCode::kAccepted,"startup target");
+    const auto scene = zoomSources(count, masked, local);
+    const auto plan = startupPlan(target, scene.entries(), dpr);
+    SkiaRenderer renderer;
+    for (unsigned attempt=0;;++attempt) {
+        const auto result = renderer.renderFrame(target, plan);
+        if (result.code == BackendSubmissionCode::kAccepted) break;
+        require(attempt < 1024 && result.code == BackendSubmissionCode::kRetry,"startup canonical setup");
+    }
+
+    std::set<std::array<float,4>> regions;
+    std::set<ObjectId> sources;
+    std::size_t visits = 0;
+    const NavigationSourceQuery query = [&](const foundation::WorldRect& region,
+            std::vector<ReferenceTraversalEntry>& entries, NavigationSourceDiagnostics& stamp) {
+        if (!scene.query(plan.frame, region, entries, stamp)) return false;
+        require(regions.insert({region.left,region.top,region.right,region.bottom}).second,
+                "repeated the same exposure query");
+        std::set<ObjectId> inRegion;
+        for (const auto& entry : entries) {
+            require(inRegion.insert(entry.record.objectId).second, "duplicated stroke in exposure query");
+            sources.insert(entry.record.objectId);
+        }
+        visits += entries.size();
+        return true;
+    };
+    const auto canonical = renderer.submissionCount(), beforePresents = target.presentCount();
+    const auto scale = float(std::pow(.5,1./24));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    NavigationWork work;
+    unsigned turns = 0, waits = 0;
+    do {
+        const auto throttles = work.gpuThrottles;
+        const auto result = renderer.renderNavigation(target, {scale,600*(1-scale),400*(1-scale)},
+                                                      plan.frame, query, false, nullptr, {}, &plan);
+        require(result.code == BackendSubmissionCode::kAccepted, "startup navigation returned failure");
+        work = renderer.navigationWork();
+        ++turns;
+        if (work.presented) break;
+        require(target.presentCount() == beforePresents, "unqualified exposure presented");
+        if (work.gpuThrottles != throttles) {
+            ++waits;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    } while (turns - waits < 64 && std::chrono::steady_clock::now() < deadline);
+
+    const auto limit = exposedRegions(plan.frame, scale, work.selectedLevel);
+    rows.push_back({{"count",count},{"masked",masked},{"local",local},{"dpr",dpr},
+        {"first_opportunity",turns},{"gpu_waits",waits},{"exposed_regions",limit},
+        {"unique_sources",sources.size()},{"source_visits",visits},{"source_steps",work.sourceSteps},
+        {"gpu_contours",work.gpuContourPrimitives},{"cpu_coarse_starts",work.coarseMaskStarts},
+        {"initializations",work.initializations},{"queries",work.queries},
+        {"tested",work.contourPrimitivesTested},{"drawn",work.contourPrimitivesDrawn},
+        {"tiles",work.tilesBuilt},{"budget_bytes",work.retainedBytes}});
+    std::cout << rows.back().dump() << std::endl;
+    require(work.presented && work.coverageComplete && target.presentCount() == beforePresents+1,
+            "startup failed to present complete coverage");
+    require(renderer.submissionCount() == canonical,"navigation created canonical receipt");
+    require(!regions.empty() && regions.size() <= limit && work.sourceSteps == visits,
+            "exposure repeated a region or replayed its sources");
+    require(sources.size() == (local ? 1 : count) && visits <= limit * sources.size(),
+            "exposure ignored spatial filtering");
+    require(work.contourPrimitivesDrawn > 0 && work.contourPrimitivesDrawn <= work.contourPrimitivesTested,
+            "invalid exposure contour work");
 #if defined(__APPLE__)
- const auto acquired=target.acquire();const bool gpu=acquired.frame.surface->recordingContext()!=nullptr;target.release();
- if(gpu&&!masked)require(work.gpuContourPrimitives>0&&work.coarseMaskStarts==0,"PREPARED_UNMASKED_COARSE_EXCLUDED_FROM_GPU");
+    const auto acquired = target.acquire();
+    require(acquired.code == SkiaSurfaceAcquireCode::kAcquired,"startup GPU check");
+    const bool gpu = acquired.frame.surface->recordingContext() != nullptr;
+    target.release();
+    if (gpu && !masked) require(work.gpuContourPrimitives > 0 && work.coarseMaskStarts == 0,
+                                "PREPARED_UNMASKED_COARSE_EXCLUDED_FROM_GPU");
 #endif
 }
+
 std::vector<std::uint8_t> readAll(SkiaSurfaceProvider& target,unsigned dpr){std::vector<std::uint8_t> bytes(1200*800*dpr*dpr*4);require(target.readbackRgba(bytes).code==BackendSubmissionCode::kAccepted,"full navigation pixels");return bytes;}
 
 void zoomRevealsConnector(SkiaSurfaceProvider& target, unsigned dpr) {
@@ -162,7 +251,7 @@ sk_sp<SkSurface> coldCoarseReference(SkiaSurfaceProvider& provider,const std::ve
  return result;
 }
 void pixelGuards(SkiaSurfaceProvider& target,SkiaSurfaceProvider& cold,SkiaSurfaceProvider& finalReference,unsigned dpr,bool gpu){
- auto entries=zoomSources(1,true);auto content=std::get<CompactStrokeReferenceCommand>(entries[0].command).content.get();content.stroke.config.opacity=.55;content.stroke.config.color={.12,.2,.5,1};content.stroke.config.family=foundation::InkFamily::kMarker;content.stroke.config.markerAngle=.7;content.stroke.config.markerFlatness=.25;entries[0].record.content=content;entries[0].command=CompactStrokeReferenceCommand{content};
+ auto entries=zoomSources(1,true).entries();auto content=std::get<CompactStrokeReferenceCommand>(entries[0].command).content.get();content.stroke.config.opacity=.55;content.stroke.config.color={.12,.2,.5,1};content.stroke.config.family=foundation::InkFamily::kMarker;content.stroke.config.markerAngle=.7;content.stroke.config.markerFlatness=.25;entries[0].record.content=content;entries[0].command=CompactStrokeReferenceCommand{content};
  semantic::ObjectRecord background; background.id=ObjectId::fromUint64(900);background.kind=semantic::ObjectKind::kShape;background.kind_version=1;background.content=semantic::ShapeContent{1,3000,2200};background.transform.tx=-900;background.transform.ty=-700;background.properties.entries={{0x100U,semantic::FillStyleValue{semantic::SolidFill{{.3F,.7F,.4F,1}}}}};
  auto projected=projectRuntimeScene({&background,1},semantic::SemanticGeneration{1});ReferenceTraversalEntry backdrop{projected.records.front(),true,ShapeReferenceCommand{std::get<semantic::ShapeContent>(background.content)}};
  auto foreground=backdrop;foreground.record.objectId=ObjectId::fromUint64(901);foreground.record.transform.tx=560;foreground.record.transform.ty=0;foreground.record.content=semantic::ShapeContent{1,40,800};foreground.command=ShapeReferenceCommand{std::get<semantic::ShapeContent>(foreground.record.content.get())};foreground.record.properties.entries={{0x100U,semantic::FillStyleValue{semantic::SolidFill{{.8F,.3F,.2F,1}}}}};
@@ -175,7 +264,8 @@ void pixelGuards(SkiaSurfaceProvider& target,SkiaSurfaceProvider& cold,SkiaSurfa
  std::vector<CanonicalViewportTransform> cameras{{float(std::pow(.5,1./24)),float(600*(1-std::pow(.5,1./24))),float(400*(1-std::pow(.5,1./24)))}};
  for(const auto camera:cameras){
   auto expectedSurface=coldCoarseReference(cold,entries,camera,dpr,oldImage);std::vector<std::uint8_t> expected(1200*800*dpr*dpr*4);auto info=SkImageInfo::Make(1200*dpr,800*dpr,kRGBA_8888_SkColorType,kPremul_SkAlphaType);require(expectedSurface->readPixels(info,expected.data(),1200*dpr*4,0,0),"independent full grid read");
-  for(unsigned i=0;i<256;++i){const auto previous=target.presentCount();auto r=renderer.renderNavigation(target,camera,current.frame,query);require(r.code==BackendSubmissionCode::kAccepted,"pixel navigation");const auto work=renderer.navigationWork();
+  for(unsigned i=0;i<256;++i){const auto previous=target.presentCount();const auto throttles=renderer.navigationWork().gpuThrottles;
+   auto r=renderer.renderNavigation(target,camera,current.frame,query);require(r.code==BackendSubmissionCode::kAccepted,"pixel navigation");const auto work=renderer.navigationWork();
    require(work.gpuContourPrimitives<=1000000,"invalid contour accounting");
    if(target.presentCount()>previous){require(work.coverageComplete,"incomplete navigation presented");const auto actual=readAll(target,dpr);
     unsigned changed=0,maxDelta=0;for(std::size_t p=0;p<actual.size();++p){const auto delta=unsigned(std::abs(int(actual[p])-int(expected[p])));changed+=delta>0;maxDelta=std::max(maxDelta,delta);}std::cout<<"samegrid comparison dpr="<<dpr<<" gpu="<<gpu<<" changedchannels="<<changed<<" max="<<maxDelta<<std::endl;
@@ -183,7 +273,9 @@ void pixelGuards(SkiaSurfaceProvider& target,SkiaSurfaceProvider& cold,SkiaSurfa
       std::cerr<<"qualified grid/retained mismatch dpr="<<dpr<<" channel="<<p<<" actual="<<unsigned(actual[p])<<" expected="<<unsigned(expected[p])<<std::endl;
       require(false,"complete scaled viewport differs from independent cold-grid+sharp retained composition");}
    }else require(!work.presented,"present flag without provider");
-   if(work.presented)break;require(i<255,"pixel navigation incomplete");
+   if(work.presented)break;
+   if(work.gpuThrottles!=throttles)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+   require(i<255,"pixel navigation incomplete");
   }
   require(renderer.submissionCount()==receipts,"navigation generated canonical receipt");
  }
@@ -202,9 +294,9 @@ int main(int argc,char** argv){try{nlohmann::json rows=nlohmann::json::array();
 #if defined(__APPLE__)
  const auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"Metal context");NativeMetalTarget target(completion);
  if(argc==2 && std::string_view(argv[1])=="--high-density-ink"){highDensityInsertedInk(target);return 0;}
- runStartup(target,2,1,false,rows);runStartup(target,2,3,true,rows);NativeMetalTarget cold(completion),reference(completion);for(unsigned dpr:{1U,2U,4U})pixelGuards(target,cold,reference,dpr,true);(void)pool;
+ runStartup(target,2,1,false,rows);runStartup(target,2,3,true,rows);runStartup(target,2,2,false,rows,true);NativeMetalTarget cold(completion),reference(completion);for(unsigned dpr:{1U,2U,4U})pixelGuards(target,cold,reference,dpr,true);(void)pool;
 #else
- RasterSkiaSurfaceProvider target;runStartup(target,2,1,false,rows);runStartup(target,2,3,true,rows);
+ RasterSkiaSurfaceProvider target;runStartup(target,2,1,false,rows);runStartup(target,2,3,true,rows);runStartup(target,2,2,false,rows,true);
 #endif
  RasterSkiaSurfaceProvider raster,coldRaster,refRaster;pixelGuards(raster,coldRaster,refRaster,1,false);
  if(argc>1)std::ofstream(argv[1])<<rows.dump(2)<<'\n';return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

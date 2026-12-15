@@ -12,16 +12,22 @@ int main(int argc,char**argv){
  RenderCacheOptions options;options.maxEntries=2;
  PreparedGeometryCache prepared;auto e=source();auto body=prepared.get(e,options,budget,true);require(body&&body->ready(),"bodyReady");
  SkiaInkLayers layers;auto raster=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(68,68));auto*c=raster->getCanvas();c->scale(.125F,.125F);c->clear(SK_ColorBLACK);body->drawContour(*c);
- auto white=raster->makeImageSnapshot();layers.rememberNavigationBody(body,*c,white,options,budget);
- require(bool(layers.navigationBody(body,*c,options,budget)),"identicalCopyHit");
- c->translate(.5F,0);require(!layers.navigationBody(body,*c,options,budget),"fractionalPhaseMustMiss");c->translate(-.5F,0);
- c->save();c->clipIRect(SkIRect::MakeLTRB(0,0,50,68));require(!layers.navigationBody(body,*c,options,budget),"differentCropMustMiss");c->restore();
+ const auto full = c->getDeviceClipBounds();
+ auto white=raster->makeImageSnapshot();layers.rememberNavigationBody(body,*c,full,white,options,budget);
+ require(bool(layers.navigationBody(body,*c,full,options,budget)),"identicalCopyHit");
+ c->translate(.5F,0);require(!layers.navigationBody(body,*c,full,options,budget),"fractionalPhaseMustMiss");c->translate(-.5F,0);
+ // Navigation can draw only the demanded contours onto a full-size scratch canvas.
+ const auto strip = SkIRect::MakeLTRB(0,0,50,68);
+ require(!layers.navigationBody(body,*c,strip,options,budget),"differentMaterialClipMustMiss");
+ c->save();c->clipIRect(strip);
+ require(!layers.navigationBody(body,*c,c->getDeviceClipBounds(),options,budget),"differentCropMustMiss");
+ c->restore();
  auto format=SkSurfaces::Raster(SkImageInfo::MakeA8(68,68));format->getCanvas()->setMatrix(c->getTotalMatrix());
- require(!layers.navigationBody(body,*format->getCanvas(),options,budget),"targetFormatMustMiss");
+ require(!layers.navigationBody(body,*format->getCanvas(),full,options,budget),"targetFormatMustMiss");
  auto color=SkSurfaces::Raster(SkImageInfo::Make(68,68,kN32_SkColorType,kPremul_SkAlphaType,SkColorSpace::MakeSRGB()));color->getCanvas()->setMatrix(c->getTotalMatrix());
- require(!layers.navigationBody(body,*color->getCanvas(),options,budget),"colorSpaceMustMiss");
- auto other=e;auto content=std::get<semantic::CompactStrokeContent>(e.record.content.get());++content.stroke.seed;other.record.content=std::move(content);other.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(other.record.content)};auto second=prepared.get(other,options,budget,true);require(second&&second!=body,"fullContentIdentity");require(!layers.navigationBody(second,*c,options,budget),"seedMustMiss");
- SkPaint clear;clear.setBlendMode(SkBlendMode::kClear);c->drawCircle(100,65,20,clear);auto hit=layers.navigationBody(body,*c,options,budget);require(bool(hit),"immutableBodySurvivesMask");
+ require(!layers.navigationBody(body,*color->getCanvas(),full,options,budget),"colorSpaceMustMiss");
+ auto other=e;auto content=std::get<semantic::CompactStrokeContent>(e.record.content.get());++content.stroke.seed;other.record.content=std::move(content);other.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(other.record.content)};auto second=prepared.get(other,options,budget,true);require(second&&second!=body,"fullContentIdentity");require(!layers.navigationBody(second,*c,full,options,budget),"seedMustMiss");
+ SkPaint clear;clear.setBlendMode(SkBlendMode::kClear);c->drawCircle(100,65,20,clear);auto hit=layers.navigationBody(body,*c,full,options,budget);require(bool(hit),"immutableBodySurvivesMask");
  auto check=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(68,68));check->getCanvas()->drawImage(hit,0,0);SkPixmap expected,actual;require(white->peekPixels(&expected)&&check->peekPixels(&actual),"pixelsAvailable");require(std::memcmp(expected.addr(),actual.addr(),68*68*4)==0,"maskDoesNotContaminateBody");
  // Shared canonical producer must complete full known support before lookup;
  // navigation may explicitly project density/phase, but exact canonical cannot.
@@ -57,13 +63,13 @@ int main(int argc,char**argv){
  }
  // Insertion/copy epochs keep evicted pixels charged through actual completion.
  SkiaInkLayers leases;auto epoch=budget->beginGpuEpoch();require(bool(epoch),"gpuEpochStart");
- leases.rememberNavigationBody(body,*c,white,options,budget);const auto during=budget->used();leases.clear();
+ leases.rememberNavigationBody(body,*c,full,white,options,budget);const auto during=budget->used();leases.clear();
  require(budget->used()==during&&budget->snapshot(resources::ResourceClass::kRaster).pendingRelease>0,"insertionLeaseRetiredEarly");
  require(budget->endGpuEpoch(*epoch)&&budget->completeGpuEpoch(*epoch)&&budget->used()<during,"completionLeaseNotReleased");
- for(unsigned i=0;i<5;++i){c->setMatrix(SkMatrix::Translate(float(i),0));leases.rememberNavigationBody(body,*c,white,options,budget);require(leases.navigationBodyWork().entries<=2,"bodyResultCombinedCountCap");}
- leases.bindSurfaceBasis(&leases,1,1,1,1);c->setMatrix(SkMatrix::I());leases.rememberNavigationBody(body,*c,white,options,budget);
- require(bool(leases.navigationBody(body,*c,options,budget)),"basisWarmHit");leases.bindSurfaceBasis(&leases,2,1,1,1);
- require(!leases.navigationBody(body,*c,options,budget),"resourceBasisStaleHit");
+ for(unsigned i=0;i<5;++i){c->setMatrix(SkMatrix::Translate(float(i),0));leases.rememberNavigationBody(body,*c,full,white,options,budget);require(leases.navigationBodyWork().entries<=2,"bodyResultCombinedCountCap");}
+ leases.bindSurfaceBasis(&leases,1,1,1,1);c->setMatrix(SkMatrix::I());leases.rememberNavigationBody(body,*c,full,white,options,budget);
+ require(bool(leases.navigationBody(body,*c,full,options,budget)),"basisWarmHit");leases.bindSurfaceBasis(&leases,2,1,1,1);
+ require(!leases.navigationBody(body,*c,full,options,budget),"resourceBasisStaleHit");
  shared->clear();targets.clear();projected.reset();supportTarget.reset();
  // Same parent/LOD, distinct fixed64 units must survive observers and map identity.
  TileGrid grid;TileKey a{0,0,0,1},b{0,0,0,2};require(a!=b&&grid.bounds(a).right==64&&grid.bounds(b).left==64,"fixedRegionIdentity");

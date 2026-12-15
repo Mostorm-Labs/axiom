@@ -978,6 +978,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                     int(std::round(transform.getTranslateX()-sourceMatrix.getTranslateX())),
                     int(std::round(transform.getTranslateY()-sourceMatrix.getTranslateY())),entry.colorMode);
                 target->restore();bodyHit=true;
+                if (movingEraseBodies_ && transientSharedBodyRefused()) return yield();
             }
         }
         if(!bodyHit){

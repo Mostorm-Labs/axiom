@@ -265,8 +265,8 @@ SkiaInkLayers::NavigationBodyKey SkiaInkLayers::navigationKey(const PreparedNavi
  for(unsigned i=0;i<9;++i)key.matrix[i]=std::bit_cast<std::uint32_t>(values[i]==0?0.F:values[i]);
  key.crop={info.width(),info.height(),clip.left(),clip.top(),clip.right(),clip.bottom()};key.colorType=int(info.colorType());key.alphaType=int(info.alphaType());key.colorSpace=info.colorSpace()?info.colorSpace()->hash():0;return key;
 }
-SkiaInkLayers::NavigationBodyKey SkiaInkLayers::navigationKey(const PreparedNavigationGeometry&body,SkCanvas&canvas){
- return navigationKey(body,canvas.imageInfo(),canvas.recordingContext(),canvas.getTotalMatrix(),canvas.getDeviceClipBounds());
+SkiaInkLayers::NavigationBodyKey SkiaInkLayers::navigationKey(const PreparedNavigationGeometry&body,SkCanvas&canvas,SkIRect bodyClip){
+ return navigationKey(body,canvas.imageInfo(),canvas.recordingContext(),canvas.getTotalMatrix(),bodyClip);
 }
 void SkiaInkLayers::bindNavigationBudget(const std::shared_ptr<resources::ResourceBudgetManager>&budget){
  if(navigationBudget_.lock()==budget)return;navigationBodies_.clear();fullBodies_.clear();navigationWork_={};navigationBudget_=budget;
@@ -279,17 +279,17 @@ bool SkiaInkLayers::evictNavigationBody(){
  else {navigationWork_.bytes-=b->second.bytes;fullBodies_.erase(b);}
  ++navigationWork_.evictions;navigationWork_.entries=navigationBodies_.size()+fullBodies_.size();return true;
 }
-sk_sp<SkImage> SkiaInkLayers::navigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&body,SkCanvas&canvas,
+sk_sp<SkImage> SkiaInkLayers::navigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&body,SkCanvas&canvas,SkIRect bodyClip,
  const RenderCacheOptions&,const std::shared_ptr<resources::ResourceBudgetManager>&budget){
  if(!body||!body->ready()||!body->isContour()||!budget)return {};
  bindNavigationBudget(budget);
- const auto key=navigationKey(*body,canvas);auto it=navigationBodies_.find(key);
+ const auto key=navigationKey(*body,canvas,bodyClip);auto it=navigationBodies_.find(key);
  if(it==navigationBodies_.end()){++navigationWork_.misses;return {};}
  ++navigationWork_.hits;it->second.used=++tick_;(void)it->second.lease.markGpuUse();return it->second.pixels;
 }
-void SkiaInkLayers::rememberNavigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&body,SkCanvas&canvas,sk_sp<SkImage>pixels,
+void SkiaInkLayers::rememberNavigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&body,SkCanvas&canvas,SkIRect bodyClip,sk_sp<SkImage>pixels,
  const RenderCacheOptions&options,const std::shared_ptr<resources::ResourceBudgetManager>&budget){
- if(!body||!pixels||!budget)return;const auto key=navigationKey(*body,canvas);
+ if(!body||!pixels||!budget)return;const auto key=navigationKey(*body,canvas,bodyClip);
  bindNavigationBudget(budget);
  if(navigationBodies_.contains(key))return;const auto count=std::min(std::size_t(1024),options.maxEntries);if(!count)return;
  const auto bytes=std::size_t(pixels->width())*pixels->height()*4+sizeof(NavigationBodyKey)+sizeof(NavigationBody)+256;

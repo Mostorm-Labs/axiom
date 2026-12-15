@@ -1,6 +1,7 @@
 #include "canvas/semantic/operation_payload.hpp"
 #include "canvas/render/skia_renderer.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
+#include "navigation_ink_scene.hpp"
 #include "canvas/scene/scene_types.hpp"
 #include "canvas/ink/brush_package_catalog.hpp"
 #include "canvas/render/image_resource.hpp"
@@ -15,6 +16,7 @@
 #include "include/core/SkPathUtils.h"
 #include "include/utils/SkNoDrawCanvas.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkSurface.h"
 #include <type_traits>
 #include <iostream>
 #include <stdexcept>
@@ -25,8 +27,6 @@
 #include "exact_contour_locality_oracle.hpp"
 #include "reference_draw_stream_oracle.hpp"
 #include "canvas/render/webgl_surface_backend.hpp"
-#include "include/core/SkSurface.h"
-#include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "../src/compact_raster_internal.hpp"
 #include "../src/skia_prepared_geometry.hpp"
@@ -37,6 +37,14 @@
 
 using namespace canvas;
 using namespace canvas::render;
+namespace canvas::render::internal {
+struct ContinuousZoomProbe {
+    static void primeCosts(SkiaNavigationTiles& tiles, double displayUs, double setupUs) {
+        for (auto& cost : tiles.displayCosts_) cost.observe(displayUs);
+        tiles.checkpointCosts_[unsigned(SkiaNavigationTiles::Checkpoint::Setup)].observe(setupUs);
+    }
+};
+}
 namespace {
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
 int finishNative(int code){
@@ -1600,9 +1608,26 @@ void checkExactCachePressure(TestSurface& target,TestSurface& reference){
             "exact preparation discarded useful navigation tiles without actual admission pressure");
     require(direct.renderFrame(reference,exact).code==BackendSubmissionCode::kAccepted&&pixels(target)==pixels(reference),"pressure eviction changed exact pixels");
     const auto presents=target.presentCount();
-    require(navigate(cached,target,{1,16,0},exact.frame,query,false,nullptr,
-            NavigationBackgroundQuery{[](const foundation::WorldRect&){return true;}}).code==BackendSubmissionCode::kAccepted&&
+    const auto submissions = cached.submissionCount();
+    const auto boundQuery = [&](const FrameState& basis) -> NavigationSourceQuery {
+        return [&, basis](const auto&, auto& out, NavigationSourceDiagnostics& stamp) {
+            out = {entry};
+            stamp.sceneStamped = true;
+            stamp.semanticGeneration = basis.sceneGeneration.value();
+            stamp.sceneRevision = basis.sceneReadToken.value();
+            return true;
+        };
+    };
+    const NavigationBackgroundQuery paper = [](const auto&) { return true; };
+    for (const auto& invalid : {query, boundQuery(frame.frame)}) {
+        const auto refused = navigate(cached,target,{1,16,0},exact.frame,invalid,false,nullptr,paper);
+        require(refused.code == BackendSubmissionCode::kRetry && target.presentCount() == presents &&
+                cached.submissionCount() == submissions && pixels(target) == pixels(reference),
+                "missing or stale cross-scene binding published feedback");
+    }
+    require(navigate(cached,target,{1,16,0},exact.frame,boundQuery(exact.frame),false,nullptr,paper).code==BackendSubmissionCode::kAccepted&&
             target.presentCount()==presents+1,"exact pressure eviction lost retained-image navigation feedback");
+    require(cached.submissionCount() == submissions, "navigation qualified a canonical receipt");
 }
 void checkCriticalNavigationPressure(TestSurface& target){
     // A conservative Scene query can include offscreen ink. Above the soft
@@ -2003,7 +2028,34 @@ std::vector<std::uint8_t> checkLargeReplayNavigation(TestSurface& target,bool le
     return feedback;
 }
 
+void checkStationaryRefinement(double displayUs, double setupUs) {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256,128).code == BackendSubmissionCode::kAccepted, "refinement target");
+    const auto frame = plan(8899, {}, target.generation()).frame;
+    internal::SkiaNavigationTiles tiles;
+    auto budget = std::make_shared<resources::ResourceBudgetManager>();
+    RenderCacheOptions options;
+    const NavigationSourceQuery empty = [](const auto&, auto&) { return true; };
+    const auto advance = [&] {
+        require(tiles.render(target, {1,0,0}, frame, empty, 1, options, budget).code ==
+                BackendSubmissionCode::kAccepted, "stationary navigation");
+    };
+    options.navigationMicroseconds = 1000000;
+    advance();
+    require(tiles.work.presented && tiles.work.pending && tiles.work.maximumUpscale > 1.25,
+            "missing coarse first display");
+    const auto before = target.presentCount();
+    internal::ContinuousZoomProbe::primeCosts(tiles, displayUs, setupUs);
+    options.navigationMicroseconds = 2000;
+    for (unsigned n = 0; n < 16 && tiles.work.pending; ++n) advance();
+    require(!tiles.work.pending && tiles.work.coverageComplete && tiles.work.maximumUpscale <= 1.25 &&
+            target.presentCount() > before, "a slow display permanently blocked stationary refinement");
+}
+
 void checkCoarseCameraStability(){
+    // A display can consume the entire slice or leave too little for setup.
+    checkStationaryRefinement(4000, 0);
+    checkStationaryRefinement(1500, 1000);
     RasterSkiaSurfaceProvider target;
     require(target.resize(1272,1846).code==BackendSubmissionCode::kAccepted,"portrait coarse surface");
     FrameState frame{ViewId{1},{},{0,0,636,923},{636,923,1272,1846,2,1},
@@ -2016,62 +2068,118 @@ void checkCoarseCameraStability(){
         if(prior)require(span==prior,"pan changed coarse level solely at a grid boundary");prior=span;
     }
 }
-void checkDenseFrontier(TestSurface& target,bool offscreen=false){
-    std::vector<ReferenceTraversalEntry> entries;
-    for(unsigned line=0;line<5;++line){
-        auto entry=stroke(89000+line);auto c=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
-        c.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
-        c.stroke.knots.clear();
-        for(unsigned i=0;i<2048;++i)c.stroke.knots.push_back({(offscreen?370.:110.)+std::sin(i*.017)*80.,64.+std::sin(i*.013+line)*42.,32768});
-        entry.record.content=c;entry.command=CompactStrokeReferenceCommand{c};entries.push_back(entry);
+semantic::ObjectRecord frontierStroke(unsigned id, std::vector<foundation::InkKnot> knots) {
+    semantic::ObjectRecord object;
+    object.id = ObjectId::fromUint64(id);
+    object.kind = semantic::ObjectKind::kVectorStroke;
+    object.kind_version = 3;
+    semantic::CompactStrokeContent content;
+    content.stroke.config = *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
+    content.stroke.seed = id;
+    content.stroke.knots = std::move(knots);
+    object.content = std::move(content);
+    return object;
+}
+
+// The only exposed ink in this fixture is immediately right of x=256,
+// above y=128. Paint the whole cell from the original strokes at the
+// displayed sample density, independent of navigation jobs and their clips.
+std::vector<std::uint8_t> frontierReference(TestSurface& target,
+        const std::vector<ReferenceTraversalEntry>& entries, int dx, int dy, bool coarse) {
+    const float density = coarse ? .5F : 1.F;
+    const int extent = coarse ? 68 : 260;
+    auto acquired = target.acquire();
+    require(acquired.code==SkiaSurfaceAcquireCode::kAcquired,"frontier reference target");
+    auto result = acquired.frame.surface->makeSurface(acquired.frame.surface->imageInfo());
+    target.release();
+    require(bool(result),"frontier reference surface");
+    auto material = result->makeSurface(result->imageInfo().makeWH(extent, extent));
+    auto coverage = coarse ? SkSurfaces::Raster(SkImageInfo::MakeA8(extent, extent))
+                           : result->makeSurface(SkImageInfo::MakeN32Premul(extent, extent));
+    require(material && coverage,"frontier reference cell");
+    auto* m = material->getCanvas();
+    m->clear(SK_ColorTRANSPARENT);
+    m->translate(2-256*density, 2);
+    m->scale(density, density);
+    for (const auto& entry : entries) {
+        const auto& stroke = std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke;
+        auto* c = coverage->getCanvas();
+        c->clear(coarse ? SK_ColorTRANSPARENT : SK_ColorBLACK);
+        c->setMatrix(m->getTotalMatrix());
+        internal::drawCompactCoverageToSkCanvas(*c, stroke.config, stroke.knots, 0, -1, stroke.seed);
+        internal::compositeCompactCoverageToSkCanvas(*m, *coverage->makeImageSnapshot(), stroke.config, stroke.seed);
     }
-    auto crossing=stroke(89010);auto c=std::get<CompactStrokeReferenceCommand>(crossing.command).content.get();
-    c.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
-    c.stroke.knots={{230,40,32768},{290,80,48000}};crossing.record.content=c;crossing.command=CompactStrokeReferenceCommand{c};entries.push_back(crossing);
-    const auto frame=plan(8901,entries);SkiaRenderer nav;
-    RenderCacheOptions options;options.navigationMaxSteps=1;options.navigationMaxGpuContourPrimitives=32;options.navigationMicroseconds=1000000;
+    auto* canvas = result->getCanvas();
+    canvas->clear(SK_ColorWHITE);
+    canvas->drawImageRect(material->makeImageSnapshot(),
+        SkRect::MakeXYWH(2, 2+dy*density, dx*density, (128-dy)*density),
+        SkRect::MakeXYWH(256-dx, 0, dx, 128-dy), SkSamplingOptions(SkFilterMode::kLinear),
+        nullptr, SkCanvas::kFast_SrcRectConstraint);
+    std::vector<std::uint8_t> rgba(256*128*4);
+    require(result->readPixels(result->imageInfo().makeColorType(kRGBA_8888_SkColorType),
+                               rgba.data(), 256*4, 0, 0),"frontier reference readback");
+    return rgba;
+}
+
+void checkDenseFrontier(TestSurface& target, bool offscreen, bool singleStep) {
+    std::vector<semantic::ObjectRecord> strokes;
+    for (unsigned line=0; line<5; ++line) {
+        std::vector<foundation::InkKnot> knots;
+        for (unsigned i=0; i<2048; ++i)
+            knots.push_back({(offscreen ? 370. : 110.) + std::sin(i*.017)*80.,
+                             64.+std::sin(i*.013+line)*42.,32768});
+        strokes.push_back(frontierStroke(89000+line, std::move(knots)));
+    }
+    strokes.push_back(frontierStroke(89010, {{230,40,32768},{290,80,48000}}));
+    testing::NavigationInkScene scene(std::move(strokes), 8901);
+    const auto entries = scene.entries();
+    const auto frame = plan(8901, entries);
+    SkiaRenderer nav;
+    RenderCacheOptions options;
+    if (singleStep) {
+        options.navigationMaxSteps=1;
+        options.navigationMaxGpuContourPrimitives=32;
+        options.navigationMicroseconds=1000000;
+    }
     nav.setRenderCacheOptions(options);
     for(unsigned i=0;;++i){
         const auto r=nav.renderFrame(target,frame);if(r.code==BackendSubmissionCode::kAccepted)break;
         require(i<256&&r.code==BackendSubmissionCode::kRetry,"dense canonical setup");
     }
     const auto canonical=pixels(target);
-    NavigationSourceQuery query=[&](const foundation::WorldRect&,std::vector<ReferenceTraversalEntry>& out){out=entries;return true;};
+    const NavigationSourceQuery query = [&](const auto& region, auto& out, NavigationSourceDiagnostics& stamp) {
+        return scene.query(frame.frame, region, out, stamp);
+    };
     unsigned first=0;
     for(unsigned i=1;i<=8;++i){
         const auto gpu=nav.navigationWork().gpuContourPrimitives;
-        require(navigate(nav,target,{1,-4,0},frame.frame,query).code==BackendSubmissionCode::kAccepted,"dense frontier navigation");
-        require(nav.navigationWork().gpuContourPrimitives-gpu<=32,"frontier bypassed GPU quota");
+        require(navigate(nav,target,{1,-4,0},frame.frame,query,false,nullptr,NavigationBackgroundQuery{},&frame).code==BackendSubmissionCode::kAccepted,"dense frontier navigation");
+        require(nav.navigationWork().gpuContourPrimitives-gpu<=options.navigationMaxGpuContourPrimitives,"frontier bypassed GPU quota");
         if(nav.navigationWork().presented){first=i;break;}
     }
     require(first>0,"tiny content frontier waited for unrelated dense cell interior");
     require(nav.navigationWork().coarseMaskStarts>0,"frontier fixture did not execute coarse CPU coverage");
     require(nav.navigationWork().alphaMaskStarts>0,"coarse frontier did not reuse qualified A8 coverage");
     require(nav.submissionCount()==1,"frontier forged canonical receipt");
-    std::cout<<"dense frontier first feedback opportunity="<<first<<'\n';
-    // Cold full-region rendering is an independent pixel oracle: it cannot
-    // reuse partial frontier images or the retained canonical snapshot.
+    std::cout<<"dense frontier offscreen="<<offscreen<<" singleStep="<<singleStep
+             <<" first feedback opportunity="<<first<<'\n';
     for(const auto [dx,dy]:std::vector<std::pair<int,int>>{{4,0},{8,0},{16,4},{40,12}}){
         if(dx!=4)for(unsigned i=0;;++i){
-            require(navigate(nav,target,{1,float(-dx),float(-dy)},frame.frame,query).code==BackendSubmissionCode::kAccepted,"frontier extension rejected");
+            require(navigate(nav,target,{1,float(-dx),float(-dy)},frame.frame,query,false,nullptr,NavigationBackgroundQuery{},&frame).code==BackendSubmissionCode::kAccepted,"frontier extension rejected");
             if(nav.navigationWork().presented)break;
             // The heavy variant brings its coils into view on the later pan;
             // unlike first feedback, that geometry must actually be drawn.
             require(i<(offscreen?4096U:32U),"frontier extension stalled");
         }
-        TestSurface full;require(full.resize(256,128).code==BackendSubmissionCode::kAccepted,"frontier reference surface");
-        SkiaRenderer reference;auto referenceOptions=options;referenceOptions.navigationMaxSteps=1;reference.setRenderCacheOptions(referenceOptions);
-        for(unsigned i=0;;++i){
-            require(navigate(reference,full,{1,float(-dx),float(-dy)},frame.frame,query).code==BackendSubmissionCode::kAccepted,"full-cell reference rejected");
-            if(reference.navigationWork().presented)break;require(i<4096,"full-cell reference stalled");
-        }
-        const auto actual=pixels(target),expected=pixels(full);
+        const auto actual = pixels(target);
+        const auto expected = frontierReference(target, entries, dx, dy, nav.navigationWork().maximumUpscale > 1);
         for(int y=0;y<128;++y)for(int x=0;x<256;++x)for(int channel=0;channel<4;++channel){
             const auto at=(y*256+x)*4+channel;
-            if(x>=256-dx||y>=128-dy)
-                {if(actual[at]!=expected[at])std::cerr<<"frontier mismatch dx="<<dx<<" dy="<<dy<<" x="<<x<<" y="<<y<<" c="<<channel<<" actual="<<int(actual[at])<<" expected="<<int(expected[at])<<"\n";
-                require(actual[at]==expected[at],"partial/expanded cell changed frontier pixels or exposed unfinished content");}
-            else require(actual[at]==canonical[((y+dy)*256+x+dx)*4+channel],"coarse frontier replaced sharp retained overlap");
+            if(x>=256-dx||y>=128-dy) {
+                require(actual[at]==expected[at],"partial/expanded cell changed frontier pixels or exposed unfinished content");
+            } else {
+                require(actual[at]==canonical[((y+dy)*256+x+dx)*4+channel],"coarse frontier replaced sharp retained overlap");
+            }
         }
         require(nav.navigationWork().retainedBytes<=options.maxBytes,"partial cells exceeded residency budget");
     }
@@ -2083,26 +2191,30 @@ void checkDenseFrontier(TestSurface& target,bool offscreen=false){
 }
 
 void checkFrontierRegionCompaction(TestSurface& target){
-    std::vector<ReferenceTraversalEntry> entries;
-    for(unsigned line=0;line<5;++line){
-        auto entry=stroke(89200+line);auto c=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
-        c.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;c.stroke.config.smoothing=0;c.stroke.knots.clear();
-        for(unsigned i=0;i<2048;++i)c.stroke.knots.push_back({490.+std::sin(i*.017)*8.,64.+std::sin(i*.013+line)*12.,32768});
-        entry.record.content=c;entry.command=CompactStrokeReferenceCommand{c};entries.push_back(entry);
+    std::vector<semantic::ObjectRecord> strokes;
+    for (unsigned line=0; line<5; ++line) {
+        std::vector<foundation::InkKnot> knots;
+        for (unsigned i=0; i<2048; ++i)
+            knots.push_back({490.+std::sin(i*.017)*8.,64.+std::sin(i*.013+line)*12.,32768});
+        auto object = frontierStroke(89200+line, std::move(knots));
+        std::get<semantic::CompactStrokeContent>(object.content).stroke.config.smoothing=0;
+        strokes.push_back(std::move(object));
     }
-    auto visible=stroke(89210);auto content=std::get<CompactStrokeReferenceCommand>(visible.command).content.get();
-    content.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
-    content.stroke.knots={{200,40,32768},{350,90,32768}};visible.record.content=content;visible.command=CompactStrokeReferenceCommand{content};entries.push_back(visible);
-    auto corner=stroke(89211);auto mark=std::get<CompactStrokeReferenceCommand>(corner.command).content.get();
-    mark.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
-    mark.stroke.knots={{320,230,32768},{340,230,32768}};corner.record.content=mark;corner.command=CompactStrokeReferenceCommand{mark};entries.push_back(corner);
+    strokes.push_back(frontierStroke(89210, {{200,40,32768},{350,90,32768}}));
+    strokes.push_back(frontierStroke(89211, {{310,118,32768},{330,118,32768}}));
+    testing::NavigationInkScene scene(std::move(strokes), 8920);
+    const auto entries = scene.entries();
     const auto frame=plan(8920,entries);SkiaRenderer nav;RenderCacheOptions options;
     options.navigationMaxSteps=1;options.navigationMicroseconds=1000000;options.navigationMaxGpuContourPrimitives=32;nav.setRenderCacheOptions(options);
     for(unsigned i=0;;++i){auto r=nav.renderFrame(target,frame);if(r.code==BackendSubmissionCode::kAccepted)break;require(r.code==BackendSubmissionCode::kRetry&&i<256,"compaction canonical setup");}
-    NavigationSourceQuery query=[&](const foundation::WorldRect&,std::vector<ReferenceTraversalEntry>& out){out=entries;return true;};
+    const NavigationSourceQuery query = [&](const auto& region, auto& out, NavigationSourceDiagnostics& stamp) {
+        return scene.query(frame.frame, region, out, stamp);
+    };
+    // Pure translations can reuse the same complete strip. A small zoom plus
+    // diagonal movement exposes a staircase inside the right-hand subregion.
     for(unsigned step=1;step<=25;++step){
         for(unsigned i=0;;++i){
-            require(navigate(nav,target,{1,float(-4*int(step)),float(2*int(step))},frame.frame,query).code==BackendSubmissionCode::kAccepted,"compaction navigation rejected");
+            require(navigate(nav,target,{.99F,float(-4*int(step)),float(2*int(step))},frame.frame,query,false,nullptr,NavigationBackgroundQuery{},&frame).code==BackendSubmissionCode::kAccepted,"compaction navigation rejected");
             if(nav.navigationWork().presented)break;
             require(i<32,"small frontier compaction waited for unrelated full-cell ink");
         }
@@ -2113,9 +2225,9 @@ void checkFrontierRegionCompaction(TestSurface& target){
     require(nav.navigationWork().regionCompactions>0,"compaction fixture never exhausted region metadata");
     // This zoom lies wholly inside the compacted rectangle but reaches a
     // previously unknown inside corner. A metadata-only union would be blank.
-    require(navigate(nav,target,{4,-1136,-856},frame.frame,query).code==BackendSubmissionCode::kAccepted&&nav.navigationWork().presented,
+    require(navigate(nav,target,{4,-1088,-376},frame.frame,query,false,nullptr,NavigationBackgroundQuery{},&frame).code==BackendSubmissionCode::kAccepted&&nav.navigationWork().presented,
         "compacted corner was not complete coverage");
-    require(pixels(target)[(64*256+184)*4]<250,"compaction advertised an unpainted inside corner");
+    require(pixels(target)[(96*256+192)*4]<250,"compaction advertised an unpainted inside corner");
     const auto final=plan(8920,entries,1,{1,0,0,1,-100,50});
     require(nav.renderFrame(target,final).code==BackendSubmissionCode::kAccepted,"compaction final canonical");
     TestSurface full;require(full.resize(256,128).code==BackendSubmissionCode::kAccepted,"compaction reference surface");SkiaRenderer reference;
@@ -3751,9 +3863,13 @@ int main(int argc,char** argv) {
             checkOversizedCanonical(provider);if(argc>1)return finishNative(0);
         }
         if(argc>1&&std::string_view(argv[1])=="--coverage-reuse-only"){checkCoverageReclaimFeasibility(provider);return finishNative(0);}
-        if(argc>1&&std::string_view(argv[1])=="--dense-frontier-only"){checkDenseFrontier(provider);checkDenseFrontier(provider,true);checkFrontierRegionCompaction(provider);return finishNative(0);}
-        if(argc==1||(argc>1&&std::string_view(argv[1])=="--frontier-only")){
-            checkCoarseCameraStability();checkCoverageReclaimFeasibility(provider);checkDenseFrontier(provider);checkDenseFrontier(provider,true);checkFrontierRegionCompaction(provider);if(argc>1)return finishNative(0);
+        const bool denseOnly=argc>1&&std::string_view(argv[1])=="--dense-frontier-only";
+        if(argc==1||denseOnly||(argc>1&&std::string_view(argv[1])=="--frontier-only")){
+            if(!denseOnly){checkCoarseCameraStability();checkCoverageReclaimFeasibility(provider);}
+            checkFrontierRegionCompaction(provider);
+            for(bool singleStep : {true,false}) for(bool offscreen : {false,true})
+                checkDenseFrontier(provider,offscreen,singleStep);
+            if(argc>1)return finishNative(0);
         }
 #if defined(G5_TEST_WEBGL)
         if(argc>1&&std::string_view(argv[1])=="--exact-replay-only"){
@@ -4591,7 +4707,8 @@ int main(int argc,char** argv) {
                 sawQuery=true;e={entry};return true;};
             require(navigate(nav,feedback,{1.2F,-25.6F,-12.8F},exact.frame,query).code==BackendSubmissionCode::kAccepted,
                     "cold pinch feedback rejected");
-            require(sawQuery&&nav.navigationWork().pending&&nav.navigationWork().presented&&feedback.presentCount()==presents+1,
+            require(!sawQuery && nav.navigationWork().coverageComplete && nav.navigationWork().presented &&
+                    feedback.presentCount()==presents+1,
                     "cold pinch froze while world tiles were preparing");
             require(pixels(feedback)!=before&&nav.submissionCount()==submissions,"cold feedback did not move pixels or qualified canonical");
             // A viewport screenshot may supply feedback only inside its known
@@ -4600,7 +4717,8 @@ int main(int argc,char** argv) {
             const auto prior=feedback.presentCount();
             require(navigate(nav,feedback,{.5F,64,32},exact.frame,query).code==BackendSubmissionCode::kAccepted,
                     "cold zoom-out rejected");
-            require(!nav.navigationWork().coverageComplete&&feedback.presentCount()==prior,
+            require(sawQuery && nav.navigationWork().pending &&
+                    !nav.navigationWork().coverageComplete&&feedback.presentCount()==prior,
                     "partial screenshot was stretched over newly exposed content");
         }
         {
@@ -4706,7 +4824,8 @@ int main(int argc,char** argv) {
             options.navigationMaxQueries=8;nav.setRenderCacheOptions(options);
             const auto frame=plan(749,{stroke(969)});
             NavigationSourceQuery empty=[](const foundation::WorldRect&,std::vector<ReferenceTraversalEntry>& e){e.clear();return true;};
-            require(navigate(nav,provider,{1,0,0},frame.frame,empty).code==BackendSubmissionCode::kAccepted,"cold grant");
+            // Cross both world-grid axes so the first view really needs four cells.
+            require(navigate(nav,provider,{1,128,64},frame.frame,empty).code==BackendSubmissionCode::kAccepted,"cold grant");
             require(nav.navigationWork().coverageComplete&&nav.navigationWork().initializations>1,"cold setup ignored available time/query grant");
         }
         {
