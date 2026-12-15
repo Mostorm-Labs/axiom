@@ -431,42 +431,133 @@ ApplyResult OperationEngine::apply(
     throw;
 }
 
-ApplyResult OperationEngine::apply(const Operation& operation, ApplySource source, ReferenceObjectStore& objects, ResourceManifest& manifest, AppliedOperationLedger& applied_operations, SemanticGenerationState& generation, CanonicalCommitClock& canonical_commit_clock, OperationAdmission* admission) const try {
+ApplyResult OperationEngine::apply(
+    const Operation& operation,
+    ApplySource source,
+    ReferenceObjectStore& objects,
+    ResourceManifest& manifest,
+    AppliedOperationLedger& applied_operations,
+    SemanticGenerationState& generation,
+    CanonicalCommitClock& canonical_commit_clock,
+    OperationAdmission* admission) const try {
     FC08_ENGINE_SCOPE
-    const PrepareResult prepared=prepare(operation, StatefulValidationContext{objects,applied_operations,&manifest});
-    if(prepared.disposition==PrepareDisposition::kAlreadyApplied)return {ApplyDisposition::kAlreadyApplied,{},CommitBlockReason::kNone,std::nullopt};
-    if(prepared.disposition==PrepareDisposition::kRejected||!prepared.plan)return {ApplyDisposition::kRejected,prepared.error,CommitBlockReason::kNone,std::nullopt};
-    if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock))
+    const PrepareResult prepared =
+        prepare(operation, StatefulValidationContext{objects, applied_operations, &manifest});
+    if (prepared.disposition == PrepareDisposition::kAlreadyApplied) {
+        return {ApplyDisposition::kAlreadyApplied, {}, CommitBlockReason::kNone, std::nullopt};
+    }
+    if (prepared.disposition == PrepareDisposition::kRejected || !prepared.plan) {
+        return {ApplyDisposition::kRejected, prepared.error, CommitBlockReason::kNone, std::nullopt};
+    }
+    if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock)) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
     FC08_ENGINE_STAGED
-    if(canonical_commit_clock.runtimeEpoch().value()==0)return {ApplyDisposition::kCommitBlocked,{},CommitBlockReason::kInvalidRuntimeEpoch,std::nullopt};
-    const SemanticGeneration before=generation.current(); SemanticGeneration after; if(!generation.prepareSuccessor(after))return {ApplyDisposition::kRejected,{},CommitBlockReason::kNone,std::nullopt}; CommitOrdinal ordinal; if(!canonical_commit_clock.prepareSuccessor(ordinal))return {ApplyDisposition::kCommitBlocked,{},CommitBlockReason::kCommitLaneExhausted,std::nullopt}; auto changes=internal::prepareChangeSet(*prepared.plan); if(!changes)return {ApplyDisposition::kRejected,{},CommitBlockReason::kNone,std::nullopt};
+    if (canonical_commit_clock.runtimeEpoch().value() == 0) {
+        return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kInvalidRuntimeEpoch, std::nullopt};
+    }
+    const SemanticGeneration before = generation.current();
+    SemanticGeneration after;
+    if (!generation.prepareSuccessor(after)) {
+        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
+    CommitOrdinal ordinal;
+    if (!canonical_commit_clock.prepareSuccessor(ordinal)) {
+        return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kCommitLaneExhausted, std::nullopt};
+    }
+    auto changes = internal::prepareChangeSet(*prepared.plan);
+    if (!changes) {
+        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
     auto reserved_ledger = applied_operations.reserveContainerEntry(prepared.plan->operation, admission != nullptr);
     FC08_ENGINE_RESERVED
-    if(internal::applyPreparedPlan(objects,manifest,*prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status!=internal::AtomicApplyStatus::kApplied)return {ApplyDisposition::kRejected,{},CommitBlockReason::kNone,std::nullopt}; if(!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger)))std::terminate(); generation.commitSuccessor(after); canonical_commit_clock.commitSuccessor(ordinal); auto cs=internal::finalizeChangeSet(std::move(*changes),before,after); CanonicalCommitRecord record{prepared.plan->operation.id,source,before,after,CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(),ordinal},std::move(cs)}; FC08_ENGINE_DONE
-    return {ApplyDisposition::kApplied,{},CommitBlockReason::kNone,std::move(record)};
-} catch (const std::bad_alloc&) {
-    if (admission || operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology)
+    if (internal::applyPreparedPlan(objects, manifest, *prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status != internal::AtomicApplyStatus::kApplied) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
+    if (!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger))) {
+        std::terminate();
+    }
+    generation.commitSuccessor(after);
+    canonical_commit_clock.commitSuccessor(ordinal);
+    auto cs = internal::finalizeChangeSet(std::move(*changes), before, after);
+    CanonicalCommitRecord record{
+        prepared.plan->operation.id,
+        source,
+        before,
+        after,
+        CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(), ordinal},
+        std::move(cs)};
+    FC08_ENGINE_DONE
+    return {ApplyDisposition::kApplied, {}, CommitBlockReason::kNone, std::move(record)};
+} catch (const std::bad_alloc&) {
+    if (admission || operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology) {
+        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
     throw;
 }
-ApplyResult OperationEngine::apply(const Operation& operation, ApplySource source, IndexedObjectStore& objects, ResourceManifest& manifest, AppliedOperationLedger& applied_operations, SemanticGenerationState& generation, CanonicalCommitClock& canonical_commit_clock, OperationAdmission* admission) const try {
+
+ApplyResult OperationEngine::apply(
+    const Operation& operation,
+    ApplySource source,
+    IndexedObjectStore& objects,
+    ResourceManifest& manifest,
+    AppliedOperationLedger& applied_operations,
+    SemanticGenerationState& generation,
+    CanonicalCommitClock& canonical_commit_clock,
+    OperationAdmission* admission) const try {
     FC08_ENGINE_SCOPE
-    const PrepareResult prepared=prepare(operation, StatefulValidationContext{objects,applied_operations,&manifest});
-    if(prepared.disposition==PrepareDisposition::kAlreadyApplied)return {ApplyDisposition::kAlreadyApplied,{},CommitBlockReason::kNone,std::nullopt};
-    if(prepared.disposition==PrepareDisposition::kRejected||!prepared.plan)return {ApplyDisposition::kRejected,prepared.error,CommitBlockReason::kNone,std::nullopt};
-    if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock))
+    const PrepareResult prepared =
+        prepare(operation, StatefulValidationContext{objects, applied_operations, &manifest});
+    if (prepared.disposition == PrepareDisposition::kAlreadyApplied) {
+        return {ApplyDisposition::kAlreadyApplied, {}, CommitBlockReason::kNone, std::nullopt};
+    }
+    if (prepared.disposition == PrepareDisposition::kRejected || !prepared.plan) {
+        return {ApplyDisposition::kRejected, prepared.error, CommitBlockReason::kNone, std::nullopt};
+    }
+    if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock)) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
     FC08_ENGINE_STAGED
-    if(canonical_commit_clock.runtimeEpoch().value()==0)return {ApplyDisposition::kCommitBlocked,{},CommitBlockReason::kInvalidRuntimeEpoch,std::nullopt};
-    const SemanticGeneration before=generation.current(); SemanticGeneration after; if(!generation.prepareSuccessor(after))return {ApplyDisposition::kRejected,{},CommitBlockReason::kNone,std::nullopt}; CommitOrdinal ordinal; if(!canonical_commit_clock.prepareSuccessor(ordinal))return {ApplyDisposition::kCommitBlocked,{},CommitBlockReason::kCommitLaneExhausted,std::nullopt}; auto changes=internal::prepareChangeSet(*prepared.plan); if(!changes)return {ApplyDisposition::kRejected,{},CommitBlockReason::kNone,std::nullopt};
+    if (canonical_commit_clock.runtimeEpoch().value() == 0) {
+        return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kInvalidRuntimeEpoch, std::nullopt};
+    }
+    const SemanticGeneration before = generation.current();
+    SemanticGeneration after;
+    if (!generation.prepareSuccessor(after)) {
+        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
+    CommitOrdinal ordinal;
+    if (!canonical_commit_clock.prepareSuccessor(ordinal)) {
+        return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kCommitLaneExhausted, std::nullopt};
+    }
+    auto changes = internal::prepareChangeSet(*prepared.plan);
+    if (!changes) {
+        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
     auto reserved_ledger = applied_operations.reserveContainerEntry(prepared.plan->operation, admission != nullptr);
     FC08_ENGINE_RESERVED
-    if(internal::applyPreparedPlan(objects,manifest,*prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status!=internal::AtomicApplyStatus::kApplied)return {ApplyDisposition::kRejected,{},CommitBlockReason::kNone,std::nullopt}; if(!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger)))std::terminate(); generation.commitSuccessor(after); canonical_commit_clock.commitSuccessor(ordinal); auto cs=internal::finalizeChangeSet(std::move(*changes),before,after); CanonicalCommitRecord record{prepared.plan->operation.id,source,before,after,CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(),ordinal},std::move(cs)}; FC08_ENGINE_DONE
-    return {ApplyDisposition::kApplied,{},CommitBlockReason::kNone,std::move(record)};
-} catch (const std::bad_alloc&) {
-    if (admission || operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology)
+    if (internal::applyPreparedPlan(objects, manifest, *prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status != internal::AtomicApplyStatus::kApplied) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
+    if (!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger))) {
+        std::terminate();
+    }
+    generation.commitSuccessor(after);
+    canonical_commit_clock.commitSuccessor(ordinal);
+    auto cs = internal::finalizeChangeSet(std::move(*changes), before, after);
+    CanonicalCommitRecord record{
+        prepared.plan->operation.id,
+        source,
+        before,
+        after,
+        CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(), ordinal},
+        std::move(cs)};
+    FC08_ENGINE_DONE
+    return {ApplyDisposition::kApplied, {}, CommitBlockReason::kNone, std::move(record)};
+} catch (const std::bad_alloc&) {
+    if (admission || operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology) {
+        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
+    }
     throw;
 }
 
