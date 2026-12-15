@@ -1213,6 +1213,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   }
   bool selectionMode_ = false;
   // Explicit local permission is bound by the owning composition; unknown is denied.
+  std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> readOnlyObjects_;
   bool multiSelectionPermissionAllowed_ = false;
   std::uint64_t multiSelectionPermissionRevision_ = 1;
   std::uint64_t editingPermissionRevision_ = 0;

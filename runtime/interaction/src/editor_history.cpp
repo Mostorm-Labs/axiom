@@ -11,6 +11,9 @@ namespace g5 = canvas::foundation::internal::g5;
 #endif
 
 namespace canvas::interaction {
+#if defined(AXIOM_MSE_OBSERVE_ALLOCATION)
+thread_local void (*observeIntentHistoryAllocation)(bool) noexcept = nullptr;
+#endif
 
 bool historyExpectationsMatch(const semantic::ObjectStore& store,
                                std::span<const HistoryExpectation> expectations) noexcept {
@@ -172,8 +175,14 @@ std::optional<EditorHistory::PreparedEntry> EditorHistory::prepareIntentRecord(
     for (const auto& op : inverses)
         if (!supportsUndoableCommand(op.kind()) || op.id.isZero() ||
             op.document_id != forwards.front().document_id) return std::nullopt;
+#if defined(AXIOM_MSE_OBSERVE_ALLOCATION)
+    if (observeIntentHistoryAllocation) observeIntentHistoryAllocation(true);
+#endif
     entries_.reserve(cursor_ + 1U);
     auto first = forwards.front();
+#if defined(AXIOM_MSE_OBSERVE_ALLOCATION)
+    if (observeIntentHistoryAllocation) observeIntentHistoryAllocation(false);
+#endif
     return PreparedEntry{std::move(first), std::move(inverses), std::move(before),
                          std::move(after), true, std::move(forwards)};
 } catch (const std::bad_alloc&) { return std::nullopt; }

@@ -7,99 +7,164 @@
 #include "multi_selection_queue.hpp"
 
 #include <algorithm>
-#include <array>
 #include <new>
 #include <limits>
 #include <thread>
 #include <utility>
 
 namespace canvas::runtime {
+#if defined(AXIOM_MSE_OBSERVE_ALLOCATION)
+thread_local void (*observeMultiSelectionAllocation)(bool) noexcept = nullptr;
+#endif
+bool MultiSelectionPort::canConfigure() const noexcept {
+  return std::this_thread::get_id() == owner_.ownerThread_ &&
+         owner_.state_ == RuntimeCompositionState::kReady && owner_.runtime_ &&
+         !owner_.runtime_->publicationCallbackActive_ && !owner_.runtime_->explicitIntentActive_;
+}
+
+bool MultiSelectionPort::advancePermissionRevision() noexcept {
+  if (permissionRevision_ == std::numeric_limits<std::uint64_t>::max()) return false;
+  owner_.runtime_->multiSelectionPermissionRevision_ = ++permissionRevision_;
+  return true;
+}
+
 bool MultiSelectionPort::setPermissionMode(MultiSelectionPermissionMode mode) noexcept {
-  if (std::this_thread::get_id() != owner_.ownerThread_ ||
-      owner_.state_ != RuntimeCompositionState::kReady ||
+  if (!canConfigure() ||
       (mode != MultiSelectionPermissionMode::kUnconfigured &&
        mode != MultiSelectionPermissionMode::kLocalSingleUser &&
        mode != MultiSelectionPermissionMode::kContextUnavailable)) return false;
   if (permissionMode_ == mode) return true;
-  if (permissionRevision_ == std::numeric_limits<std::uint64_t>::max()) return false;
+  if (!advancePermissionRevision()) return false;
   permissionMode_ = mode;
-  ++permissionRevision_;
   owner_.runtime_->multiSelectionPermissionAllowed_ = mode == MultiSelectionPermissionMode::kLocalSingleUser;
-  owner_.runtime_->multiSelectionPermissionRevision_ = permissionRevision_;
   return true;
 }
-MultiSelectionProjection MultiSelectionPort::read() const noexcept {
-  MultiSelectionProjection result;
-  if (std::this_thread::get_id() != owner_.ownerThread_ ||
-      owner_.state_ != RuntimeCompositionState::kReady || !owner_.runtime_) return result;
+
+bool MultiSelectionPort::setReadOnlyObjects(ReadOnlyObjects objects) noexcept {
+  if (!canConfigure() || objects.contains(foundation::ObjectId{})) return false;
+  auto& current = owner_.runtime_->readOnlyObjects_;
+  if (current == objects) return true;
+  if (!advancePermissionRevision()) return false;
+  current.swap(objects);
+  return true;
+}
+
+std::optional<semantic::PropertyValue> MultiSelectionPort::readCanonicalProperty(
+    const semantic::ObjectRecord& record, std::uint32_t field) {
+  for (const auto& entry : record.properties.entries)
+    if (entry.field_id == field) return entry.value;
+  return semantic::propertyDefaultValue(record.kind, field);
+}
+
+bool MultiSelectionPort::bindPropertyReader(std::uint32_t field, PropertyReader reader) noexcept {
+  if (!canConfigure()) return false;
+  const auto binding = std::ranges::find(fields_, field, &FieldBinding::field);
+  if (binding == fields_.end()) return false;
+  if (binding->reader == reader) return true;
+  if (!advancePermissionRevision()) return false;
+  binding->reader = reader;
+  return true;
+}
+
+std::optional<semantic::PropertyValue> MultiSelectionPort::readProperty(
+    const semantic::ObjectRecord& record, std::uint32_t field) const noexcept {
+  const auto binding = std::ranges::find(fields_, field, &FieldBinding::field);
+  if (binding == fields_.end() || !binding->reader) return {};
   try {
-    auto& runtime = *owner_.runtime_;
-    // Hierarchy normalization may coalesce an ancestor and child, but a raw
-    // selected object outside the active scope must never silently disappear.
-    for (const auto id : runtime.selection_.selected())
-      if (runtime.selection_.resolveHit(id, runtime.semanticObjects_).isZero()) return {};
-    const auto before = runtime.selectionSummary();
-    if (before.status != SelectionSummaryStatus::kAvailable) return result;
-    result.stamp = {owner_.runtimeInstanceId_, owner_.resources_.lifetimeGeneration,
-                    owner_.attachmentEpoch_, before.selectionRevision,
-                    before.semanticGeneration, before.sceneGeneration, before.sceneRevision, permissionRevision_};
-    result.roots = before.roots;
-    auto* text = runtime.interaction_ ? runtime.interaction_->textSession() : nullptr;
-    const bool writeReady = runtime.textReady() && !runtime.explicitIntentActive_ &&
-        (!text || text->read().phase == TextPhase::kClosed);
-    constexpr std::array<std::uint32_t, 8> fields = {1U, 2U, 3U, 4U, 0x100U, 0x101U, 0x200U, 0x201U};
-    for (const auto field : fields) {
-      MultiSelectionPropertyProjection property;
-      property.total = before.roots.size();
-      bool writable = writeReady;
-      bool allSolidStrokes = field == 0x101U;
-      std::optional<semantic::PropertyValue> first;
-      for (const auto id : before.roots) {
-        const auto* record = runtime.semanticObjects_.find(id);
-        if (!record) return {};
-        if (!semantic::propertyAppliesToObjectKind(record->kind, field)) {
-          property.excluded.push_back({id, MultiSelectionExclusion::kNotApplicable});
-          continue;
-        }
-        property.eligible.push_back(id);
-        writable = writable && runtime.textWritable(id);
-        std::optional<semantic::PropertyValue> value;
-        for (const auto& entry : record->properties.entries)
-          if (entry.field_id == field) { value = entry.value; break; }
-        if (!value) value = semantic::propertyDefaultValue(record->kind,field);
-        if (!value) return {};
-        if (field == 0x101U) {
-          const auto* stroke = std::get_if<semantic::StrokeStyleValue>(&*value);
-          allSolidStrokes = allSolidStrokes && stroke && std::holds_alternative<semantic::SolidStroke>(*stroke);
-        }
-        if (!first) first = *value;
-        else if (*first != *value) property.mixed = true;
-      }
-      property.partial = !property.eligible.empty() && !property.excluded.empty();
-      if (!property.mixed) property.uniformValue = std::move(first);
-      // Local mode is explicit. Any missing or unreadable contextual permission
-      // remains unknown and cannot authorize a write.
-      const bool permissionKnownAllow = permissionMode_ == MultiSelectionPermissionMode::kLocalSingleUser;
-      property.availability = !permissionKnownAllow ? MultiSelectionAvailability::kPermissionUnknown
-          : writable && !property.eligible.empty() ? MultiSelectionAvailability::kReady
-                                                   : MultiSelectionAvailability::kUnavailable;
-      property.editAvailable = permissionKnownAllow && writable && !property.eligible.empty();
-      property.strokeWidthAvailable = allSolidStrokes && !property.eligible.empty();
-      result.properties.emplace(field, std::move(property));
-    }
-    const auto after = runtime.selectionSummary();
-    if (after.status != SelectionSummaryStatus::kAvailable ||
-        after.roots != before.roots || after.selectionRevision != before.selectionRevision ||
-        after.semanticGeneration != before.semanticGeneration ||
-        after.sceneGeneration != before.sceneGeneration || after.sceneRevision != before.sceneRevision ||
-        owner_.resources_.lifetimeGeneration != result.stamp.lifetimeGeneration ||
-        owner_.attachmentEpoch_ != result.stamp.attachmentEpoch ||
-        permissionRevision_ != result.stamp.permissionRevision) return {};
-    result.available = true;
-    return result;
+    return binding->reader(record, field);
   } catch (const std::bad_alloc&) {
     return {};
   }
+}
+
+MultiSelectionProjection MultiSelectionPort::read() const noexcept {
+  try {
+    return readProjection();
+  } catch (const std::bad_alloc&) {
+    return {};
+  }
+}
+
+// The read-only facade can return an unavailable projection. Command callers
+// must distinguish allocation failure from a changed target stamp.
+MultiSelectionProjection MultiSelectionPort::readProjection() const {
+  MultiSelectionProjection result;
+  if (std::this_thread::get_id() != owner_.ownerThread_ ||
+      owner_.state_ != RuntimeCompositionState::kReady || !owner_.runtime_) return result;
+  auto& runtime = *owner_.runtime_;
+  // Hierarchy normalization may coalesce an ancestor and child, but a raw
+  // selected object outside the active scope must never silently disappear.
+  for (const auto id : runtime.selection_.selected())
+    if (runtime.selection_.resolveHit(id, runtime.semanticObjects_).isZero()) return {};
+  const auto before = runtime.selectionSummary();
+  if (before.status != SelectionSummaryStatus::kAvailable) return result;
+  result.stamp = {owner_.runtimeInstanceId_, owner_.resources_.lifetimeGeneration,
+                  owner_.attachmentEpoch_, before.selectionRevision,
+                  before.semanticGeneration, before.sceneGeneration, before.sceneRevision, permissionRevision_};
+#if defined(AXIOM_MSE_OBSERVE_ALLOCATION)
+  if (observeMultiSelectionAllocation) observeMultiSelectionAllocation(true);
+#endif
+  result.roots = before.roots;
+#if defined(AXIOM_MSE_OBSERVE_ALLOCATION)
+  if (observeMultiSelectionAllocation) observeMultiSelectionAllocation(false);
+#endif
+  auto* text = runtime.interaction_ ? runtime.interaction_->textSession() : nullptr;
+  const bool writeReady = runtime.textReady() && !runtime.explicitIntentActive_ &&
+      (!text || text->read().phase == TextPhase::kClosed);
+  for (const auto& binding : fields_) {
+    const auto field = binding.field;
+    MultiSelectionPropertyProjection property;
+    property.total = before.roots.size();
+    bool writable = writeReady;
+    bool resolved = true;
+    bool allSolidStrokes = field == 0x101U;
+    std::optional<semantic::PropertyValue> first;
+    for (const auto id : before.roots) {
+      const auto* record = runtime.semanticObjects_.find(id);
+      if (!record) return {};
+      if (!semantic::propertyAppliesToObjectKind(record->kind, field)) {
+        property.excluded.push_back({id, MultiSelectionExclusion::kNotApplicable});
+        continue;
+      }
+      property.eligible.push_back(id);
+      writable = writable && runtime.textWritable(id);
+      // Missing values disable just this field. Still enumerate all targets:
+      // an unavailable applicable root must never become a partial edit.
+      if (!resolved) continue;
+      auto value = readProperty(*record, field);
+      if (!value) {
+        resolved = false;
+        continue;
+      }
+      if (field == 0x101U) {
+        const auto* stroke = std::get_if<semantic::StrokeStyleValue>(&*value);
+        allSolidStrokes = allSolidStrokes && stroke && std::holds_alternative<semantic::SolidStroke>(*stroke);
+      }
+      if (!first) first = std::move(value);
+      else if (*first != *value) property.mixed = true;
+    }
+    property.partial = !property.eligible.empty() && !property.excluded.empty();
+    if (!resolved) property.mixed = false;
+    else if (!property.mixed) property.uniformValue = std::move(first);
+    // Local mode is explicit. Any missing or unreadable contextual permission
+    // remains unknown and cannot authorize a write.
+    const bool permissionKnownAllow = permissionMode_ == MultiSelectionPermissionMode::kLocalSingleUser;
+    property.editAvailable = permissionKnownAllow && resolved && writable && !property.eligible.empty();
+    property.availability = !permissionKnownAllow ? MultiSelectionAvailability::kPermissionUnknown
+        : property.editAvailable ? MultiSelectionAvailability::kReady : MultiSelectionAvailability::kUnavailable;
+    property.strokeWidthAvailable = resolved && allSolidStrokes && !property.eligible.empty();
+    result.properties.emplace(field, std::move(property));
+  }
+  const auto after = runtime.selectionSummary();
+  if (after.status != SelectionSummaryStatus::kAvailable ||
+      after.roots != before.roots || after.selectionRevision != before.selectionRevision ||
+      after.semanticGeneration != before.semanticGeneration ||
+      after.sceneGeneration != before.sceneGeneration || after.sceneRevision != before.sceneRevision ||
+      owner_.resources_.lifetimeGeneration != result.stamp.lifetimeGeneration ||
+      owner_.attachmentEpoch_ != result.stamp.attachmentEpoch ||
+      permissionRevision_ != result.stamp.permissionRevision) return {};
+  result.available = true;
+  return result;
 }
 
 std::optional<std::vector<MultiSelectionRootPropertyValue>> MultiSelectionPort::readPropertyValues(
@@ -115,15 +180,14 @@ std::optional<std::vector<MultiSelectionRootPropertyValue>> MultiSelectionPort::
     for (const auto id : eligible) {
       const auto* record = owner_.runtime_->semanticObjects_.find(id);
       if (!record) return {};
-      std::optional<semantic::PropertyValue> value;
-      for (const auto& entry : record->properties.entries)
-        if (entry.field_id == field) { value = entry.value; break; }
-      if (!value) value = semantic::propertyDefaultValue(record->kind,field);
+      auto value = readProperty(*record, field);
       if (!value) return {};
       values.push_back({id, std::move(*value)});
     }
     const auto after = read();
-    if (!after.available || after.stamp != stamp) return {};
+    const auto current = after.properties.find(field);
+    if (!after.available || after.stamp != stamp || current == after.properties.end() ||
+        !current->second.editAvailable) return {};
     return values;
   } catch (const std::bad_alloc&) {
     return {};
@@ -157,14 +221,20 @@ MultiSelectionSubmitReceipt MultiSelectionPort::submitPropertyImpl(
     highWaterChanged = false;
   };
   try {
-    const auto projection = read();
+    const auto projection = readProjection();
     const auto property = projection.properties.find(field);
     if (projection.available && property != projection.properties.end() &&
         property->second.availability == MultiSelectionAvailability::kPermissionUnknown)
       return {false, CanvasControlReceiptState::kRejected, CanvasControlError::kResourceUnavailable};
     if (!projection.available || projection.stamp != stamp || property == projection.properties.end() ||
-        !property->second.editAvailable || property->second.eligible != eligible || eligible.empty() ||
-        (strokeWidth && !property->second.strokeWidthAvailable) ||
+        property->second.eligible != eligible || eligible.empty()) return {};
+    if (!property->second.editAvailable) {
+      for (const auto id : eligible)
+        if (owner_.runtime_->readOnlyObjects_.contains(id))
+          return {false, CanvasControlReceiptState::kRejected, CanvasControlError::kPermissionDenied};
+      return {false, CanvasControlReceiptState::kRejected, CanvasControlError::kResourceUnavailable};
+    }
+    if ((strokeWidth && !property->second.strokeWidthAvailable) ||
         (!strokeWidth && property->second.uniformValue && *property->second.uniformValue == value)) return {};
     const auto key = std::make_pair(client, request);
     if (outcomes_.contains(key)) return {false, CanvasControlReceiptState::kDuplicate, CanvasControlError::kNone};
@@ -185,11 +255,8 @@ MultiSelectionSubmitReceipt MultiSelectionPort::submitPropertyImpl(
     for (const auto id : eligible) {
       const auto* record = owner_.runtime_->semanticObjects_.find(id);
       if (!record) return {};
-      std::optional<semantic::PropertyValue> prior;
-      for (const auto& entry : record->properties.entries)
-        if (entry.field_id == field) { prior = entry.value; break; }
-      if (!prior) prior = semantic::propertyDefaultValue(record->kind,field);
-      if (!prior) return {};
+      auto prior = readProperty(*record, field);
+      if (!prior) return {false, CanvasControlReceiptState::kRejected, CanvasControlError::kResourceUnavailable};
       auto next = value;
       if (strokeWidth) {
         const auto* style = std::get_if<semantic::StrokeStyleValue>(&*prior);
@@ -214,13 +281,13 @@ MultiSelectionSubmitReceipt MultiSelectionPort::submitPropertyImpl(
     work->deadlineSequence = sequence <= std::numeric_limits<std::uint64_t>::max() - 120U
         ? sequence + 120U : std::numeric_limits<std::uint64_t>::max();
     work->apply = [this, field, changedValues = std::move(changedValues), stamp, eligible, outcome]() -> CanvasControlError {
-      const auto current = read();
-      const auto item = current.properties.find(field);
-      if (!current.available || current.stamp != stamp || item == current.properties.end() ||
-          item->second.eligible != eligible) return CanvasControlError::kStaleTarget;
-      if (!item->second.editAvailable) return CanvasControlError::kBusy;
       bool intentStarted = false;
       try {
+        const auto current = readProjection();
+        const auto item = current.properties.find(field);
+        if (!current.available || current.stamp != stamp || item == current.properties.end() ||
+            item->second.eligible != eligible) return CanvasControlError::kStaleTarget;
+        if (!item->second.editAvailable) return CanvasControlError::kBusy;
         semantic::PatchPropertiesOp patch;
         patch.patches.reserve(outcome->changed.size());
         for (const auto& [id, next] : changedValues)
@@ -262,7 +329,7 @@ MultiSelectionSubmitReceipt MultiSelectionPort::submitPropertyImpl(
   } catch (const std::bad_alloc&) {
     outcomes_.erase(std::make_pair(client, request));
     restoreHighWater();
-    return {};
+    return {false, CanvasControlReceiptState::kRejected, CanvasControlError::kResourceUnavailable};
   }
 }
 

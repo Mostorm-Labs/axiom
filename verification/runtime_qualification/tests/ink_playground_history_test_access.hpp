@@ -7,6 +7,9 @@
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess final {
  public:
+  static std::size_t historySize(const InkPlaygroundHost& host) {
+    return host.history_.size();
+  }
   static std::vector<semantic::ObjectRecord> objects(const InkPlaygroundHost& host) {
     return host.semanticObjects_.allObjects();
   }

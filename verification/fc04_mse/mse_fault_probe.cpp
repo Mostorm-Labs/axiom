@@ -1,6 +1,5 @@
-// Isolated real-owner MSE probe. The existing D07 test observer merely arms
-// a single allocation failure at a named participant; no production hook or
-// fault policy is changed. Each invocation runs in its own process.
+// The observers bracket real owner allocations. Only this probe overrides
+// operator new, in a separate process for each participant.
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/multi_selection_port.hpp"
 #include <algorithm>
@@ -42,9 +41,16 @@ namespace canvas::semantic::internal {
 using IntentPrepareTestObserver = void (*)(void*, unsigned, std::size_t) noexcept;
 void setIntentPrepareTestObserver(IntentPrepareTestObserver, void*) noexcept;
 }
+namespace canvas::interaction {
+extern thread_local void (*observeIntentHistoryAllocation)(bool) noexcept;
+}
+namespace canvas::runtime {
+extern thread_local void (*observeMultiSelectionAllocation)(bool) noexcept;
+}
 namespace {
-bool armed = false;
-bool injected = false;
+thread_local bool armed = false;
+thread_local bool injected = false;
+void observeAllocation(bool entering) noexcept { armed = entering && !injected; }
 struct SceneFault {
   static void observe(void*, canvas::RuntimeCheckpoint phase) noexcept {
     if (phase==static_cast<canvas::RuntimeCheckpoint>(0)) armed=true;
@@ -74,8 +80,11 @@ int main(int argc, char** argv) {
   using namespace canvas;
   if (argc != 2) return 2;
   const std::string_view mode{argv[1]};
-  if (mode!="undo" && mode!="redo" && mode!="intent" && mode!="intent-fault" &&
-      mode!="forward-semantic" && mode!="forward-scene") return 2;
+  const bool historyRedo = mode == "forward-history-redo";
+  const bool historyFault = mode == "forward-history" || historyRedo;
+  const bool forward = mode == "forward-semantic" || mode == "forward-scene" ||
+                       mode == "forward-capability" || historyFault;
+  if (mode!="undo" && mode!="redo" && mode!="intent" && mode!="intent-fault" && !forward) return 2;
   const bool redo = mode == "redo";
   const auto id=[](std::uint64_t n) { return foundation::ObjectId::fromUint64(n); };
   runtime::RuntimeCompositionCore composition;
@@ -150,43 +159,71 @@ int main(int argc, char** argv) {
     return 0;
   }
   auto& port=composition.multiSelectionPort();
+  if (historyRedo || mode == "forward-capability") {
+    const auto initial = port.read();
+    if (!initial.available ||
+        !port.submitProperty(3U, semantic::PropertyValue{0.75F}, initial.stamp,
+                             initial.properties.at(3U).eligible, 7041, 1).queued ||
+        !composition.ownerPump() || !subject.undo() || !subject.canRedo()) return 23;
+  }
   const auto projection=port.read();
   if (!projection.available || !projection.properties.contains(3U)) return 6;
   const auto eligible=projection.properties.at(3U).eligible;
   if (eligible.size()!=2U) return 6;
-  if (mode=="forward-semantic" || mode=="forward-scene") {
+  if (forward) {
     const auto beforeA=*subject.qualificationObjectRecord(id(1));
     const auto beforeB=*subject.qualificationObjectRecord(id(2));
     const auto sceneA=ink_playground::InkPlaygroundHistoryTestAccess::scene(subject,id(1));
     const auto sceneB=ink_playground::InkPlaygroundHistoryTestAccess::scene(subject,id(2));
     if (!sceneA || !sceneB) return 20;
     const auto before=composition.readback();
+    const auto operations = subject.submittedOperationCount();
+    const auto ordinal = subject.canonicalCommitOrdinal();
+    const auto sceneGeneration = subject.qualificationSceneGeneration();
     auto& history=ink_playground::InkPlaygroundHistoryTestAccess::history(subject);
     const auto size=history.size();const bool canUndo=history.canUndo(),canRedo=history.canRedo();
     if (!port.submitProperty(3U,semantic::PropertyValue{0.5F},projection.stamp,eligible,7042,1).queued) return 21;
+    const auto pending = port.receipt(7042,1);
+    if (!pending || pending->terminal || !pending->changed.empty()) return 24;
     SemanticFault fault;
     auto& coordinator=ink_playground::InkPlaygroundHistoryTestAccess::coordinator(subject);
     if (mode=="forward-scene") IncrementalRuntimeTestAccess::observeCheckpoints(coordinator,&SceneFault::observe,nullptr);
+    else if (mode == "forward-capability") runtime::observeMultiSelectionAllocation = observeAllocation;
+    else if (historyFault) interaction::observeIntentHistoryAllocation = observeAllocation;
     else semantic::internal::setIntentPrepareTestObserver(&SemanticFault::observe,&fault);
     const bool pump=composition.ownerPump();
     armed=false;
+    runtime::observeMultiSelectionAllocation = nullptr;
+    interaction::observeIntentHistoryAllocation = nullptr;
     IncrementalRuntimeTestAccess::observeCheckpoints(coordinator,nullptr,nullptr);
     semantic::internal::setIntentPrepareTestObserver(nullptr,nullptr);
     const auto after=composition.readback(); const auto failed=port.receipt(7042,1);
     bool safe=pump && injected && failed && failed->terminal && !failed->applied &&
+      failed->state == runtime::CanvasControlReceiptState::kFailed &&
+      failed->error != runtime::CanvasControlError::kNone && failed->changed.empty() &&
+      (mode != "forward-capability" || failed->error == runtime::CanvasControlError::kResourceUnavailable) &&
+      subject.submittedOperationCount() == operations && subject.canonicalCommitOrdinal() == ordinal &&
+      subject.qualificationSceneGeneration() == sceneGeneration &&
       *subject.qualificationObjectRecord(id(1))==beforeA && *subject.qualificationObjectRecord(id(2))==beforeB &&
       ink_playground::InkPlaygroundHistoryTestAccess::scene(subject,id(1))==sceneA &&
       ink_playground::InkPlaygroundHistoryTestAccess::scene(subject,id(2))==sceneB &&
       after.semanticGeneration==before.semanticGeneration && after.sceneRevision==before.sceneRevision &&
       history.size()==size && history.canUndo()==canUndo && history.canRedo()==canRedo;
+    if (safe && canRedo) {
+      safe = subject.redo() && !history.canRedo() && subject.undo() && history.canRedo() &&
+             *subject.qualificationObjectRecord(id(1)) == beforeA &&
+             *subject.qualificationObjectRecord(id(2)) == beforeB;
+    }
     if (safe) {
       const auto next=port.read();
       safe=next.available && port.submitProperty(3U,semantic::PropertyValue{0.5F},next.stamp,
               next.properties.at(3U).eligible,7042,2).queued && composition.ownerPump();
       const auto applied=port.receipt(7042,2);
-      safe=safe && applied && applied->applied && applied->changed.size()==2U && history.size()==size+1U;
+      safe=safe && applied && applied->terminal && applied->applied && applied->changed==eligible &&
+           history.size()==1U && history.canUndo() && !history.canRedo();
     }
-    std::fprintf(stderr,"MSE_FORWARD mode=%s injected=%d unchanged_and_retry=%d\n",argv[1],injected,safe);
+    std::fprintf(stderr,"MSE_FORWARD mode=%s injected=%d terminal=%d error=%d redo=%d unchanged_and_retry=%d\n",
+                 argv[1],injected,failed && failed->terminal,failed ? int(failed->error) : -1,canRedo,safe);
     return safe ? 0 : 22;
   }
   if (!port.submitProperty(3U,semantic::PropertyValue{0.5F},

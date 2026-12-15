@@ -9,12 +9,16 @@ namespace {
 using Host = canvas::ink_playground::InkPlaygroundHost;
 using HistoryAccess = canvas::ink_playground::InkPlaygroundHistoryTestAccess;
 
-std::vector<std::uint8_t> canonicalPixels(Host& host) {
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+std::vector<std::uint8_t> activePixels(Host& host) {
   std::vector<std::uint8_t> pixels(256U * 256U * 4U);
   assert(host.activeSurfaceProvider()->readbackRgba(pixels).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
   return pixels;
+}
+
+std::vector<std::uint8_t> canonicalPixels(Host& host) {
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
+  return activePixels(host);
 }
 
 void drawHistoryStroke(Host& host, std::uint64_t pointer, double y = 64.0) {
@@ -31,7 +35,7 @@ void brush_commit_renders_above_created_shape() {
   assert(lineOnly.appendBrushSample(700U, 32.0, 55.0, 0.5, 1U));
   assert(lineOnly.appendBrushSample(700U, 160.0, 55.0, 0.5, 2U));
   assert(lineOnly.finishBrushSession(700U));
-  assert(lineOnly.presentCanonicalFrame(1U, 0.0, false));
+  assert(lineOnly.presentCanonicalFrame(lineOnly.nextCanonicalFrameId(), 0.0, false));
   std::vector<std::uint8_t> linePixels(256U * 256U * 4U);
   assert(lineOnly.activeSurfaceProvider()->readbackRgba(linePixels).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
@@ -42,7 +46,7 @@ void brush_commit_renders_above_created_shape() {
   assert(host.creationPointer(shapeKey, canvas::input::PointerPhase::kDown, 20.0F, 20.0F));
   assert(host.creationPointer(shapeKey, canvas::input::PointerPhase::kMove, 160.0F, 90.0F));
   assert(host.creationPointer(shapeKey, canvas::input::PointerPhase::kUp, 160.0F, 90.0F));
-  assert(host.presentCanonicalFrame(1U, 0.0, false));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0, false));
   std::vector<std::uint8_t> shapeOnly(256U * 256U * 4U);
   assert(host.activeSurfaceProvider()->readbackRgba(shapeOnly).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
@@ -50,7 +54,7 @@ void brush_commit_renders_above_created_shape() {
   assert(host.appendBrushSample(702U, 32.0, 55.0, 0.5, 1U));
   assert(host.appendBrushSample(702U, 160.0, 55.0, 0.5, 2U));
   assert(host.finishBrushSession(702U));
-  assert(host.presentCanonicalFrame(2U, 0.0, false));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0, false));
   std::vector<std::uint8_t> withLine(256U * 256U * 4U);
   assert(host.activeSurfaceProvider()->readbackRgba(withLine).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
@@ -80,12 +84,12 @@ void brush_commit_renders_above_created_shape() {
 void creation_preview_rasterizes_live_rectangle() {
   Host host;
   assert(host.bindSurface(256U, 256U));
-  assert(host.presentCanonicalFrame(1U, 0.0, false));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0, false));
   assert(host.selectCreationPreset(canvas::ink_playground::CreationPreset::kRectangle));
   const canvas::input::PointerKey key{11U, 1701U, 1U};
   assert(host.creationPointer(key, canvas::input::PointerPhase::kDown, 20.0F, 20.0F));
   assert(host.creationPointer(key, canvas::input::PointerPhase::kMove, 160.0F, 120.0F));
-  assert(host.presentTransientOverlayFrame(host.canonicalFrameCount() + 1U));
+  assert(host.retryTransientOverlayFrame());
   std::vector<std::uint8_t> preview(256U * 256U * 4U);
   assert(host.previewSurfaceProvider()->readbackRgba(preview).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
@@ -100,7 +104,7 @@ void creation_preview_rasterizes_live_rectangle() {
 void creation_pointer_up_keeps_preview_until_canonical_frame() {
   Host host;
   assert(host.bindSurface(256U, 256U));
-  assert(host.presentCanonicalFrame(1U, 0.0, false));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0, false));
   assert(host.selectCreationPreset(canvas::ink_playground::CreationPreset::kRectangle));
   const canvas::input::PointerKey key{11U, 1702U, 1U};
   assert(host.creationPointer(key, canvas::input::PointerPhase::kDown, 20.0F, 20.0F));
@@ -109,7 +113,7 @@ void creation_pointer_up_keeps_preview_until_canonical_frame() {
   assert(host.creationPointer(key, canvas::input::PointerPhase::kUp, 160.0F, 120.0F));
   assert(host.previewSurfaceProvider()->overlayVisible() &&
          "creation pointer-up must retain the last transient frame until canonical handoff");
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(!host.previewSurfaceProvider()->overlayVisible());
 }
 
@@ -198,21 +202,26 @@ void partial_erase_reveals_shape_without_mutating_it() {
          "erasing ink must reveal the intact red shape underneath");
 }
 
-void partial_eraser_clear_hides_overlay_before_present() {
+void cancelPartialEraseRestoresCanonicalPixels() {
   Host host;
   assert(host.bindSurface(256U, 256U));
   assert(host.beginBrushSession(1702U, 1U));
   assert(host.appendBrushSample(1702U, 32.0, 96.0, 0.5, 1U));
   assert(host.appendBrushSample(1702U, 160.0, 96.0, 0.5, 2U));
   assert(host.finishBrushSession(1702U));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  const auto before = canonicalPixels(host);
+  const auto records = HistoryAccess::objects(host);
+  const auto generation = host.semanticGeneration();
+  const auto history = HistoryAccess::historySize(host);
   assert(host.selectTool(Host::ToolMode::kPartialEraser));
   assert(host.eraserBegin(1703U));
   assert(host.eraserSample(1703U, 90.0, 96.0));
-  assert(host.previewSurfaceProvider()->overlayVisible());
+  assert(host.partialEraseFeedbackActive() && activePixels(host) != before);
   assert(host.eraserCancel(1703U));
-  assert(!host.previewSurfaceProvider()->overlayVisible() &&
-         "partial eraser cancellation must hide stale overlay immediately");
+  assert(!host.partialEraseFeedbackActive() && !host.previewSurfaceProvider()->overlayVisible());
+  assert(host.semanticGeneration() == generation && HistoryAccess::historySize(host) == history);
+  assert(HistoryAccess::objects(host) == records);
+  assert(canonicalPixels(host) == before);
 }
 
 void allBrushHistoryRestoresExactRecordsAndPixels() {
@@ -299,7 +308,7 @@ void deferredViewportNavigationStillPresentsCanonical() {
   Host host;
   assert(host.bindSurface(256, 256));
   drawHistoryStroke(host, 965U);
-  assert(host.presentCanonicalFrame(1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   host.setPlatformPresentationDeferred(true);
   const auto before = host.canonicalFrameCount();
   assert(host.applyViewportNavigation({
@@ -309,7 +318,7 @@ void deferredViewportNavigationStillPresentsCanonical() {
   // presenting from the input callback. The render pump consumes that bit.
   assert(host.canonicalFrameCount() == before);
   assert(host.canonicalPresentationDirty());
-  assert(host.presentCanonicalFrame(before + 1U, 0.0, false));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0, false));
   assert(host.canonicalFrameCount() == before + 1U);
   assert(!host.canonicalPresentationDirty());
 }
@@ -370,9 +379,9 @@ void acceptedUndoSurvivesProjectionFailureAndRecoversWithoutReplay() {
   assert(host.semanticGeneration().value() == generation + 1U);
   assert(!host.canUndo());
   assert(!host.canRedo());
-  assert(!host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(!host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   HistoryAccess::clearFailure(host);
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.semanticGeneration().value() == generation + 1U);
   assert(host.canRedo() && host.redo());
   assert(host.semanticObjectCount() == 1U);
@@ -428,7 +437,7 @@ void partialEraserCommitsRendererNeutralMask() {
   // an outline vertex subset; doing so creates phantom arcs/triangles.
   assert(host.semanticObjectCount() == 1U);
   assert(host.semanticGeneration().value() > beforeGeneration);
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   std::vector<std::uint8_t> pixels(256U * 256U * 4U);
   assert(host.activeSurfaceProvider()->readbackRgba(pixels).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
@@ -503,7 +512,7 @@ void objectEraserClearsCanonicalSurfaceImmediately() {
   assert(host.appendBrushSample(377U, 64.0, 64.0, 0.5, 1U));
   assert(host.appendBrushSample(377U, 128.0, 64.0, 0.5, 2U));
   assert(host.finishBrushSession(377U));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   const auto beforeEraseFrame = host.canonicalFrameCount();
   assert(host.semanticObjectCount() == 1U);
 
@@ -530,26 +539,26 @@ void partialEraserPublishesRealtimePreview() {
   assert(host.appendBrushSample(387U, 32.0, 96.0, 0.5, 1U));
   assert(host.appendBrushSample(387U, 160.0, 96.0, 0.5, 2U));
   assert(host.finishBrushSession(387U));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
 
   assert(host.selectTool(canvas::ink_playground::InkPlaygroundHost::ToolMode::kPartialEraser));
-  const auto beforePreview = host.previewSubmissionCount();
+  const auto beforePreview = host.activeSurfaceProvider()->presentCount();
+  const auto generation = host.semanticGeneration();
+  const auto before = activePixels(host);
   assert(host.eraserBegin(388U));
   assert(host.eraserSample(388U, 64.0, 96.0));
-  assert(host.previewActive());
-  assert(host.previewSubmissionCount() > beforePreview);
-  std::vector<std::uint8_t> previewPixels(256U * 256U * 4U);
-  assert(host.previewSurfaceProvider()->readbackRgba(previewPixels).code ==
-         canvas::render::BackendSubmissionCode::kAccepted);
+  assert(host.partialEraseFeedbackActive() && host.semanticGeneration() == generation);
+  assert(host.activeSurfaceProvider()->presentCount() > beforePreview);
+  // Live erase composites the underlying canvas into the active surface.
+  const auto previewPixels = activePixels(host);
   const auto previewCenter = static_cast<std::size_t>((96U * 256U + 64U) * 4U);
-  // Partial erase shows the growing final effect on the independent overlay:
-  // the swept region is opaque canvas background rather than amber tool ink.
+  assert(before[previewCenter] < 255U);
   assert(previewPixels[previewCenter + 0U] == 255U);
   assert(previewPixels[previewCenter + 1U] == 255U);
   assert(previewPixels[previewCenter + 2U] == 255U);
   assert(previewPixels[previewCenter + 3U] == 255U);
   assert(host.eraserCancel(388U));
-  assert(!host.previewActive());
+  assert(!host.partialEraseFeedbackActive() && !host.previewActive());
 }
 
 void partialEraserDoesNotPreviewEraseShape() {
@@ -560,7 +569,7 @@ void partialEraserDoesNotPreviewEraseShape() {
   assert(host.creationPointer(key, canvas::input::PointerPhase::kDown, 20.0F, 20.0F));
   assert(host.creationPointer(key, canvas::input::PointerPhase::kMove, 160.0F, 120.0F));
   assert(host.creationPointer(key, canvas::input::PointerPhase::kUp, 160.0F, 120.0F));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.selectTool(Host::ToolMode::kPartialEraser));
   assert(host.eraserBegin(1202U));
   assert(host.eraserSample(1202U, 80.0, 70.0));
@@ -575,7 +584,7 @@ void partialEraserPointerUpDoesNotSubmitBlankingFrame() {
   assert(host.appendBrushSample(1203U, 32.0, 96.0, 0.5, 1U));
   assert(host.appendBrushSample(1203U, 160.0, 96.0, 0.5, 2U));
   assert(host.finishBrushSession(1203U));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.selectTool(Host::ToolMode::kPartialEraser));
 
   canvas::input::PlatformPointerBatch down;
@@ -605,7 +614,7 @@ void partialEraserPointerUpDoesNotChangeCommittedTrace() {
   assert(host.appendBrushSample(1205U, 32.0, 96.0, 0.5, 1U));
   assert(host.appendBrushSample(1205U, 160.0, 96.0, 0.5, 2U));
   assert(host.finishBrushSession(1205U));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.selectTool(Host::ToolMode::kPartialEraser));
 
   canvas::input::PlatformPointerBatch down;
@@ -640,35 +649,43 @@ void brushPreviewRestoresTintAfterPartialErase() {
         Host host;
         assert(host.bindSurface(256, 256));
         drawHistoryStroke(host, 389U);
-        assert(host.presentCanonicalFrame(1U, 0.0));
+        assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
         host.setPlatformPresentationDeferred(deferred);
         assert(host.applyViewportNavigation({
             canvas::interaction::ViewportNavigationKind::kBrowserGesture,
             0.0F, 0.0F, 0.0F, 0.0F, 1.5F}));
-        assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+        assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
         assert(host.selectTool(Host::ToolMode::kPartialEraser));
+        const auto before = activePixels(host);
+        const auto generation = host.semanticGeneration();
+        const auto erasedCenter = (96U * 256U + 120U) * 4U;
+        assert(before[erasedCenter] < 255U);
         assert(host.eraserBegin(390U));
         assert(host.eraserSample(390U, 80.0, 64.0));
+        assert(host.partialEraseFeedbackActive());
         if (deferred) {
-          canvas::ink_playground::PreviewPresentationCapture eraser;
-          assert(host.capturePreviewPresentation(eraser));
-          assert(host.renderPreviewPresentation(eraser));
-          assert(host.acknowledgePreviewPresentation(eraser, host.previewPresentCount()));
+          assert(host.transientOverlayDirty());
+          assert(host.retryTransientOverlayFrame());
         }
-        std::vector<std::uint8_t> rgba(256U * 256U * 4U);
-        assert(host.previewSurfaceProvider()->readbackRgba(rgba).code ==
-               canvas::render::BackendSubmissionCode::kAccepted);
-        const auto erasedCenter = (96U * 256U + 120U) * 4U;
+        auto rgba = activePixels(host);
         assert(rgba[erasedCenter] == 255U && rgba[erasedCenter + 1U] == 255U &&
                rgba[erasedCenter + 2U] == 255U && rgba[erasedCenter + 3U] == 255U);
+        assert(host.semanticGeneration() == generation);
         assert(cancel ? host.eraserCancel(390U) : host.eraserFinish(390U));
-        assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+        assert(!host.partialEraseFeedbackActive());
+        const auto after = canonicalPixels(host);
+        if (cancel) {
+          assert(host.semanticGeneration() == generation && after == before);
+        } else {
+          assert(host.semanticGeneration().value() == generation.value() + 1U);
+          assert(after != before && after[erasedCenter] == 255U);
+        }
         assert(!host.previewActive());
         assert(host.selectTool(Host::ToolMode::kBrush));
         assert(host.selectBrushProfile(profile == 1U ? "vector-solid-v1" :
             profile == 2U ? "marker-flat-v1" : profile == 3U ? "chalk-grain-v1" :
             "membrane-v1", profile == 3U ? 4U : 1U));
-        const auto before = host.previewPresentCount();
+        const auto brushPresents = host.previewPresentCount();
         assert(host.beginBrushSession(390U, profile));
         assert(host.appendBrushSample(390U, 32.0, 120.0, 0.5, 1U));
         assert(host.appendBrushSample(390U, 120.0, 120.0, 0.5, 2U));
@@ -680,7 +697,7 @@ void brushPreviewRestoresTintAfterPartialErase() {
         } else {
           assert(host.presentBrushPreview());
         }
-        assert(host.previewActive() && host.previewPresentCount() > before);
+        assert(host.previewActive() && host.previewPresentCount() > brushPresents);
         assert(host.previewSurfaceProvider()->readbackRgba(rgba).code ==
                canvas::render::BackendSubmissionCode::kAccepted);
         bool visibleTint = false;
@@ -694,7 +711,7 @@ void brushPreviewRestoresTintAfterPartialErase() {
         // A presentation-only preview never invalidates the commit intent;
         // finish must remain authoritative even when the provider is deferred.
         assert(host.finishBrushSession(390U));
-        assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+        assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
         if (deferred) {
           const auto submitted = host.lastSubmittedCanonicalFrame();
           assert(submitted.has_value());
@@ -721,16 +738,24 @@ void canonicalFeedbackMayPrecedeBrushPreviewFeedback() {
   std::uint64_t previewPresentCount = 0U;
   assert(host.renderPreviewPresentation(preview, &previewPresentCount));
   assert(host.finishBrushSession(391U));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   const auto canonical = host.lastSubmittedCanonicalFrame();
   assert(canonical.has_value());
   assert(host.receivePlatformPresented(canvas::render::PresentedFeedback{
       canonical->viewId, canonical->frameId, canonical->surfaceGeneration,
       canonical->metricsGeneration, canvas::render::PresentOutcome::kPresented,
       canvas::render::PresentEvidenceKind::kPlatformQualified, std::nullopt}));
-  assert(host.previewActive());
-  assert(host.acknowledgePreviewPresentation(preview, previewPresentCount));
-  assert(!host.previewActive());
+  assert(host.previewActive() && host.pendingCanonicalHandoffCount() == 1U);
+  assert(!host.acknowledgePreviewPresentation(preview, previewPresentCount));
+  assert(host.previewActive() && host.pendingCanonicalHandoffCount() == 1U);
+  canvas::ink_playground::PreviewPresentationCapture current;
+  assert(host.capturePreviewPresentation(current));
+  assert(current.contentRevision == preview.contentRevision &&
+         current.displayRevision != preview.displayRevision);
+  std::uint64_t currentCount = 0;
+  assert(host.renderPreviewPresentation(current, &currentCount));
+  assert(host.acknowledgePreviewPresentation(current, currentCount));
+  assert(!host.previewActive() && host.pendingCanonicalHandoffCount() == 0U);
 }
 
 void undoRedoReplaysCanonicalBrushCommit() {
@@ -781,22 +806,24 @@ void freshCommitClearsRedoHistory() {
   assert(!host.canRedo());
 }
 
-void undoRemainsAcceptedWhenPresentationIsUnavailable() {
+void surfaceLossRejectsUndoUntilRebind() {
   canvas::ink_playground::InkPlaygroundHost host;
   assert(host.bindSurface(256, 256));
   assert(host.beginBrushSession(920U, 1U));
   assert(host.appendBrushSample(920U, 32.0, 32.0, 0.5, 1U));
   assert(host.appendBrushSample(920U, 80.0, 32.0, 0.5, 2U));
   assert(host.finishBrushSession(920U));
+  const auto records = HistoryAccess::objects(host);
+  const auto generation = host.semanticGeneration();
+  const auto operations = host.submittedOperationCount();
   assert(host.loseSurface());
-  // Semantic acceptance owns the history cursor even when the render target
-  // is lost. Reporting rejection after mutation would strand the entry.
-  assert(host.undo());
-  assert(host.semanticObjectCount() == 0U);
-  assert(!host.canUndo());
-  assert(host.canRedo());
-  assert(host.redo());
-  assert(host.semanticObjectCount() == 1U);
+  assert(!host.canUndo() && !host.undo());
+  assert(host.semanticGeneration() == generation && host.submittedOperationCount() == operations);
+  assert(HistoryAccess::objects(host) == records);
+  assert(host.rebindSurface() && host.canUndo());
+  assert(host.undo() && host.semanticObjectCount() == 0U);
+  assert(!host.canUndo() && host.canRedo());
+  assert(host.redo() && HistoryAccess::objects(host) == records);
 }
 
 void objectEraserUndoRedoRestoresSemanticObject() {
@@ -836,7 +863,7 @@ void partialEraserUndoRedoRestoresMaskSemantics() {
   assert(host.appendBrushSample(940U, 32.0, 96.0, 0.5, 1U));
   assert(host.appendBrushSample(940U, 128.0, 96.0, 0.5, 2U));
   assert(host.finishBrushSession(940U));
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   const auto beforeRecords = HistoryAccess::objects(host);
   const auto beforePixels = canonicalPixels(host);
 
@@ -846,7 +873,7 @@ void partialEraserUndoRedoRestoresMaskSemantics() {
   assert(host.eraserFinish(941U));
   const auto erasedRecords = HistoryAccess::objects(host);
   std::vector<std::uint8_t> erased(256U * 256U * 4U);
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.activeSurfaceProvider()->readbackRgba(erased).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
   const auto erasedPixel = static_cast<std::size_t>((96U * 256U + 80U) * 4U);
@@ -855,7 +882,7 @@ void partialEraserUndoRedoRestoresMaskSemantics() {
 
   assert(host.undo());
   std::vector<std::uint8_t> restored(256U * 256U * 4U);
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.activeSurfaceProvider()->readbackRgba(restored).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
   assert(restored[erasedPixel + 3U] != 0U);
@@ -864,7 +891,7 @@ void partialEraserUndoRedoRestoresMaskSemantics() {
 
   assert(host.redo());
   std::vector<std::uint8_t> redone(256U * 256U * 4U);
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.activeSurfaceProvider()->readbackRgba(redone).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
   assert(redone[erasedPixel] == 255U && redone[erasedPixel + 1U] == 255U &&
@@ -874,18 +901,32 @@ void partialEraserUndoRedoRestoresMaskSemantics() {
 }
 
 int main(int argc, char** argv) {
-  if (argc == 2 && std::string_view(argv[1]) == "--preview-tint") {
+  struct Scenario { std::string_view name; void (*run)(); };
+  constexpr Scenario scenarios[] = {
+      {"--erase-cancel", cancelPartialEraseRestoresCanonicalPixels},
+      {"--erase-tint", brushPreviewRestoresTintAfterPartialErase},
+      {"--erase-live", partialEraserPublishesRealtimePreview},
+      {"--preview-ack", canonicalFeedbackMayPrecedeBrushPreviewFeedback},
+      {"--surface-loss", surfaceLossRejectsUndoUntilRebind},
+  };
+  const std::string_view selector = argc == 2 ? argv[1] : "";
+  if (selector == "--preview-tint") {
     brush_preview_uses_distinct_amber_tint();
     return 0;
   }
+  for (const auto& scenario : scenarios) {
+    if (selector.empty() || selector == scenario.name) {
+      scenario.run();
+      if (!selector.empty()) return 0;
+    }
+  }
+  if (!selector.empty()) return 2;
   partial_erase_reveals_shape_without_mutating_it();
   ink_remains_visible_after_shape_brought_to_front();
   brush_commit_renders_above_created_shape();
   creation_preview_rasterizes_live_rectangle();
   creation_pointer_up_keeps_preview_until_canonical_frame();
   brush_preview_uses_distinct_amber_tint();
-  partial_eraser_clear_hides_overlay_before_present();
-  brushPreviewRestoresTintAfterPartialErase();
   activeViewportGestureBlocksHistoryUntilAllContactsEnd();
   deferredViewportNavigationStillPresentsCanonical();
   exhaustedHistoryIdsRejectBeforeBrushOrEraseMutation();
@@ -900,14 +941,11 @@ int main(int argc, char** argv) {
   partialEraserAllowsTraceToEnterStroke();
   partialEraserWorksForAllBrushPackages();
   objectEraserClearsCanonicalSurfaceImmediately();
-  partialEraserPublishesRealtimePreview();
   partialEraserDoesNotPreviewEraseShape();
   partialEraserPointerUpDoesNotSubmitBlankingFrame();
   partialEraserPointerUpDoesNotChangeCommittedTrace();
-  canonicalFeedbackMayPrecedeBrushPreviewFeedback();
   undoRedoReplaysCanonicalBrushCommit();
   freshCommitClearsRedoHistory();
-  undoRemainsAcceptedWhenPresentationIsUnavailable();
   objectEraserUndoRedoRestoresSemanticObject();
   partialEraserUndoRedoRestoresMaskSemantics();
   canvas::ink_playground::InkPlaygroundHost host;
@@ -918,7 +956,7 @@ int main(int argc, char** argv) {
   assert(host.finishBrushSession(7));
   assert(host.semanticObjectCount() == 1U);
   assert(host.semanticGeneration().value() == 1U);
-  assert(host.presentCanonicalFrame(1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(host.canonicalFrameCount() == 1U);
 
   canvas::ink_playground::InkPlaygroundHost batched;
@@ -942,7 +980,7 @@ int main(int argc, char** argv) {
                             canvas::input::SampleProvenance::kConfirmedCurrent,
                             canvas::input::PointerPhase::kUp});
   assert(batched.acceptPlatformBatch(finish, 3'000'000U));
-  assert(batched.presentCanonicalFrame(1U, 0.0));
+  assert(batched.presentCanonicalFrame(batched.nextCanonicalFrameId(), 0.0));
   assert(!batched.previewActive());
 
   // Android commonly reuses pointer id 0 for the next contact.  A second
@@ -964,7 +1002,7 @@ int main(int argc, char** argv) {
   // A viewport-only redraw must not retire the retained preview.  The amber
   // geometry remains visible until the matching canonical commit is actually
   // presented.
-  assert(batched.presentCanonicalFrame(2U, 0.0, false));
+  assert(batched.presentCanonicalFrame(batched.nextCanonicalFrameId(), 0.0, false));
   assert(batched.previewActive());
   canvas::input::PlatformPointerBatch secondFinish;
   secondFinish.samples.push_back({7U, 11U, 6U, 6'000'000U, 100.0F, 50.0F, 0.5F,
@@ -973,7 +1011,7 @@ int main(int argc, char** argv) {
                                   canvas::input::PointerPhase::kUp});
   assert(batched.acceptPlatformBatch(secondFinish, 6'000'000U));
   assert(batched.semanticObjectCount() == 2U);
-  assert(batched.presentCanonicalFrame(3U, 0.0));
+  assert(batched.presentCanonicalFrame(batched.nextCanonicalFrameId(), 0.0));
   assert(!batched.previewActive());
 
   // Platform ingress must drive the same viewport transform that the Android
@@ -1012,7 +1050,7 @@ int main(int argc, char** argv) {
   assert(camera.appendBrushSample(9U, 24.0, 24.0, 0.5, 1U));
   assert(camera.appendBrushSample(9U, 56.0, 24.0, 0.5, 2U));
   assert(camera.finishBrushSession(9U));
-  assert(camera.presentCanonicalFrame(1U, 0.0));
+  assert(camera.presentCanonicalFrame(camera.nextCanonicalFrameId(), 0.0));
   const auto frameBeforeNavigation = camera.canonicalFrameCount();
   assert(camera.applyViewportNavigation({
       canvas::interaction::ViewportNavigationKind::kWheelPan,
@@ -1141,7 +1179,7 @@ int main(int argc, char** argv) {
   assert(concurrent.previewActive());
   assert(concurrent.finishBrushSession(102U));
   assert(concurrent.previewActive());
-  assert(concurrent.presentCanonicalFrame(1U, 0.0));
+  assert(concurrent.presentCanonicalFrame(concurrent.nextCanonicalFrameId(), 0.0));
   assert(!concurrent.previewActive());
 
   // A stroke may live entirely outside the physical 0..surfaceWidth range

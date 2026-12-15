@@ -2386,6 +2386,7 @@ bool CanvasEditingRuntime::textReady() const noexcept {
 bool CanvasEditingRuntime::textWritable(semantic::ObjectId id) const noexcept {
   const auto* current=pendingObject(id);
   for(std::size_t count=0;current && count<=semanticObjects_.size();++count) {
+    if (readOnlyObjects_.contains(current->id)) return false;
     for(const auto& entry:current->properties.entries) {
       if(entry.field_id==2 && std::holds_alternative<bool>(entry.value) && std::get<bool>(entry.value))return false;
       if(entry.field_id==1 && std::holds_alternative<bool>(entry.value) && !std::get<bool>(entry.value))return false;

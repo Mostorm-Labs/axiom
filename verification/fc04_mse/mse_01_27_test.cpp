@@ -107,6 +107,23 @@ class MultiSelectionMSE : public testing::Test {
     ASSERT_EQ(composition.controlFacade().readSelectionSummary().count, 5U);
   }
 
+  void expectNoWrite(const auto& action) {
+    auto& editor = composition.qualificationRuntime();
+    const auto objects = editor.snapshotObjects();
+    const auto before = composition.readback();
+    const auto operations = editor.submittedOperationCount();
+    const auto history = Access::historySize(editor);
+    const auto undo = editor.canUndo(), redo = editor.canRedo();
+    action();
+    EXPECT_EQ(editor.snapshotObjects(), objects);
+    EXPECT_EQ(editor.submittedOperationCount(), operations);
+    EXPECT_EQ(composition.readback().semanticGeneration, before.semanticGeneration);
+    EXPECT_EQ(composition.readback().sceneRevision, before.sceneRevision);
+    EXPECT_EQ(Access::historySize(editor), history);
+    EXPECT_EQ(editor.canUndo(), undo);
+    EXPECT_EQ(editor.canRedo(), redo);
+  }
+
   template <class Port>
   void verifyPartialFillCommit(Port& port) {
     const auto initial = port.read();
@@ -319,6 +336,126 @@ TEST_F(MultiSelectionMSE, MSE_18) {
 TEST_F(MultiSelectionMSE, MSE_19) {
   preparePartialFillFixture();
   verifyPartialFillCommit(composition.multiSelectionPort());
+}
+
+TEST_F(MultiSelectionMSE, MSE_20) {
+  preparePartialFillFixture();
+  auto& port = composition.multiSelectionPort();
+  auto& api = composition.controlFacade();
+  const semantic::PropertyValue red = semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}};
+  const std::vector roots{id(1), id(2), id(3)};
+  // An object with the same low word in a different namespace is not a target.
+  auto other = id(2);
+  other.bytes.back() = 1;
+  ASSERT_TRUE(port.setReadOnlyObjects({other}));
+  const auto initial = api.readMultiSelection();
+  ASSERT_TRUE(initial.properties.at(0x100U).editAvailable);
+  ASSERT_TRUE(port.setReadOnlyObjects({other}));
+  EXPECT_EQ(api.readMultiSelection().stamp, initial.stamp);
+  EXPECT_FALSE(port.setReadOnlyObjects({foundation::ObjectId{}}));
+  expectNoWrite([&] {
+    ASSERT_TRUE(api.submitMultiSelectionProperty(0x100U, red, initial.stamp, roots, 7020, 1).queued);
+    ASSERT_TRUE(port.setReadOnlyObjects({id(2)}));
+    ASSERT_TRUE(composition.ownerPump());
+    const auto stale = api.multiSelectionReceipt(7020, 1);
+    ASSERT_TRUE(stale && stale->terminal && !stale->applied);
+    EXPECT_EQ(stale->state, runtime::CanvasControlReceiptState::kStaleTarget);
+    EXPECT_TRUE(stale->changed.empty());
+
+    const auto denied = api.readMultiSelection();
+    ASSERT_TRUE(denied.available);
+    const auto& fill = denied.properties.at(0x100U);
+    EXPECT_EQ(fill.eligible, roots);
+    ASSERT_EQ(fill.excluded.size(), 2U);
+    EXPECT_EQ(fill.excluded[0].object, id(4));
+    EXPECT_EQ(fill.excluded[1].object, id(5));
+    EXPECT_FALSE(fill.editAvailable);
+    EXPECT_EQ(fill.availability, runtime::MultiSelectionAvailability::kUnavailable);
+    const auto rejected = api.submitMultiSelectionProperty(0x100U, red, denied.stamp, roots, 7020, 2);
+    EXPECT_FALSE(rejected.queued);
+    EXPECT_EQ(rejected.error, runtime::CanvasControlError::kPermissionDenied);
+    EXPECT_FALSE(api.submitMultiSelectionProperty(0x100U, red, denied.stamp, {id(1), id(3)}, 7020, 3).queued);
+    EXPECT_FALSE(api.readMultiSelectionPropertyValues(0x100U, denied.stamp, roots));
+    ASSERT_TRUE(composition.ownerPump());
+  });
+  // A read-only image is inapplicable to fill but applicable to opacity.
+  ASSERT_TRUE(port.setReadOnlyObjects({id(4)}));
+  const auto restored = api.readMultiSelection();
+  EXPECT_FALSE(restored.properties.at(3U).editAvailable);
+  EXPECT_TRUE(restored.properties.at(0x100U).editAvailable);
+  EXPECT_NE(restored.stamp.permissionRevision, initial.stamp.permissionRevision);
+  EXPECT_FALSE(api.submitMultiSelectionProperty(0x100U, red, initial.stamp, roots, 7020, 4).queued);
+  verifyPartialFillCommit(port);
+}
+
+#if defined(AXIOM_MSE_FAULT_PROBE)
+TEST_F(MultiSelectionMSE, MSE_23) {
+  // The probe replaces operator new only inside its own process.
+  for (const auto* mode : {"forward-capability", "forward-semantic", "forward-history",
+                           "forward-history-redo", "forward-scene"}) {
+    SCOPED_TRACE(mode);
+    const auto command = std::string("\"") + AXIOM_MSE_FAULT_PROBE + "\" " + mode;
+#if defined(_WIN32)
+    EXPECT_EQ(std::system(("\"" + command + "\"").c_str()), 0);
+#else
+    EXPECT_EQ(std::system(command.c_str()), 0);
+#endif
+  }
+}
+#endif
+
+TEST_F(MultiSelectionMSE, MSE_26) {
+  preparePartialFillFixture();
+  auto& port = composition.multiSelectionPort();
+  auto& api = composition.controlFacade();
+  const auto initial = api.readMultiSelection();
+  const std::vector shapes{id(1), id(2), id(3)};
+  const std::vector all{id(1), id(2), id(3), id(4), id(5)};
+  const semantic::PropertyValue red = semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}};
+  ASSERT_TRUE(initial.properties.at(0x100U).uniformValue);
+  expectNoWrite([&] {
+    ASSERT_TRUE(api.submitMultiSelectionProperty(0x100U, red, initial.stamp, shapes, 7026, 1).queued);
+    ASSERT_TRUE(port.bindPropertyReader(0x100U, nullptr));
+    ASSERT_TRUE(composition.ownerPump());
+    const auto stale = api.multiSelectionReceipt(7026, 1);
+    ASSERT_TRUE(stale && stale->terminal && !stale->applied && stale->changed.empty());
+    EXPECT_EQ(stale->state, runtime::CanvasControlReceiptState::kStaleTarget);
+
+    const auto missing = api.readMultiSelection();
+    ASSERT_TRUE(missing.available);
+    const auto& fill = missing.properties.at(0x100U);
+    EXPECT_EQ(fill.eligible, shapes);
+    EXPECT_EQ(fill.excluded.size(), 2U);
+    EXPECT_EQ(fill.availability, runtime::MultiSelectionAvailability::kUnavailable);
+    EXPECT_FALSE(fill.editAvailable || fill.uniformValue || fill.mixed);
+    EXPECT_FALSE(api.readMultiSelectionPropertyValues(0x100U, missing.stamp, shapes));
+    const auto rejected = api.submitMultiSelectionProperty(0x100U, red, missing.stamp, shapes, 7026, 2);
+    EXPECT_FALSE(rejected.queued);
+    EXPECT_EQ(rejected.error, runtime::CanvasControlError::kResourceUnavailable);
+    ASSERT_TRUE(composition.ownerPump());
+  });
+  const auto missing = api.readMultiSelection();
+  const auto& opacity = missing.properties.at(3U);
+  ASSERT_TRUE(opacity.editAvailable);
+  EXPECT_EQ(opacity.eligible, all);
+  EXPECT_EQ(opacity.uniformValue, semantic::PropertyValue{1.0F});
+  ASSERT_TRUE(api.submitMultiSelectionProperty(3U, semantic::PropertyValue{0.5F},
+      missing.stamp, all, 7026, 3).queued);
+  ASSERT_TRUE(composition.ownerPump());
+  const auto applied = api.multiSelectionReceipt(7026, 3);
+  ASSERT_TRUE(applied && applied->terminal && applied->applied);
+  EXPECT_EQ(applied->changed, all);
+  const auto updated = api.readMultiSelection();
+  EXPECT_EQ(updated.properties.at(3U).uniformValue, semantic::PropertyValue{0.5F});
+  EXPECT_FALSE(updated.properties.at(0x100U).editAvailable);
+  ASSERT_TRUE(port.bindPropertyReader(0x100U, &runtime::MultiSelectionPort::readCanonicalProperty));
+  const auto restored = api.readMultiSelection();
+  ASSERT_TRUE(restored.properties.at(0x100U).editAvailable);
+  EXPECT_EQ(restored.properties.at(0x100U).uniformValue, initial.properties.at(0x100U).uniformValue);
+  EXPECT_EQ(updated.stamp.semanticGeneration, restored.stamp.semanticGeneration);
+  EXPECT_NE(updated.stamp.permissionRevision, restored.stamp.permissionRevision);
+  EXPECT_FALSE(api.submitMultiSelectionProperty(0x100U, red, updated.stamp, shapes, 7026, 4).queued);
+  verifyPartialFillCommit(port);
 }
 
 TEST_F(MultiSelectionMSE, MSE_09) {

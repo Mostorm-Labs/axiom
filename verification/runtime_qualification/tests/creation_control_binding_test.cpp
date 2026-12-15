@@ -293,20 +293,47 @@ void queued_width_patch_preserves_remote_style() {
   assert(host.setSelectionMode(true)); assert(host.selectAtViewPoint(50, 45));
   const CanvasTargetKey target{1,1,1,1}; CanvasControlBinding binding(host, target);
   CanvasControlService service(binding);
-  const auto draft = binding.snapshot(target).selectedAppearance;
+  const auto draft = binding.snapshot(target);
   using namespace canvas::semantic;
   const auto id = host.selectedPrimaryObject();
   const SolidStroke remote{{.9F,.1F,.2F,1},2,StrokeCap::kRound,RoundJoin{},DashPattern{{3,4},1}};
   CanvasControlRequest request{}; request.clientId=1; request.requestId=1; request.target=target;
   request.payload.kind=CanvasControlPayloadKind::kSelectedAppearance;
-  request.payload.appearance=draft; request.payload.appearance.strokeWidth=9;
+  request.payload.appearance=draft.selectedAppearance; request.payload.appearance.strokeWidth=9;
   assert(service.enqueue(request).state == CanvasControlReceiptState::kQueued);
-  // The queue captures its base at enqueue. Interleave the remote edit after
-  // that capture, so unchanged fields can be merged at the owner safe point.
-  assert(canvas::ink_playground::InkPlaygroundHistoryTestAccess::applyRemote(host,
-      PatchPropertiesOp{{{id,0x101,PropertyPatchAction::kSet,
-          PropertyValue{StrokeStyleValue{remote}}}}}));
-  assert(service.processPending(1) == 1);
+  using Access = InkPlaygroundHistoryTestAccess;
+  const auto rejectStaleWidth = [&](const SolidStroke& stroke) {
+    assert(Access::applyRemote(host, PatchPropertiesOp{{{id, 0x101U, PropertyPatchAction::kSet,
+        PropertyValue{StrokeStyleValue{stroke}}}}}));
+    const auto records = Access::objects(host);
+    const auto operations = host.submittedOperationCount();
+    const auto history = Access::historySize(host);
+    const auto generation = host.semanticGeneration();
+    assert(service.processPending(request.requestId) == 0);
+    const auto receipt = service.receipt({request.clientId, request.requestId});
+    assert(receipt && receipt->state == CanvasControlReceiptState::kStaleTarget &&
+           receipt->error == CanvasControlError::kStaleTarget);
+    assert(host.semanticGeneration() == generation && host.submittedOperationCount() == operations);
+    assert(Access::objects(host) == records && Access::historySize(host) == history);
+  };
+  rejectStaleWidth(remote);
+  const auto refreshed = binding.snapshot(target);
+  assert(refreshed.selectedObject == draft.selectedObject &&
+         refreshed.selectionRevision == draft.selectionRevision &&
+         refreshed.semanticGeneration != draft.semanticGeneration);
+  assert(refreshed.selectedAppearance.strokeWidth == remote.width);
+  assert(service.enqueue(request).state == CanvasControlReceiptState::kDuplicate);
+  const auto remoteRecords = Access::objects(host);
+  const auto history = Access::historySize(host);
+  // A new edit is based on the current style. Only width is reapplied.
+  request.requestId = 2;
+  request.payload.appearance = refreshed.selectedAppearance;
+  request.payload.appearance.strokeWidth = 9;
+  assert(service.enqueue(request).state == CanvasControlReceiptState::kQueued);
+  assert(service.processPending(2) == 1);
+  const auto receipt = service.receipt({1, 2});
+  assert(receipt && receipt->state == CanvasControlReceiptState::kApplied);
+  assert(Access::historySize(host) == history + 1U);
   const auto actual = host.selectedObjectRecord(); assert(actual.has_value());
   const auto entry = std::find_if(actual->properties.entries.begin(), actual->properties.entries.end(),
       [](const auto& item){ return item.field_id == 0x101U; });
@@ -314,6 +341,18 @@ void queued_width_patch_preserves_remote_style() {
   const auto result = std::get<SolidStroke>(std::get<StrokeStyleValue>(entry->value));
   assert(result.width == 9 && result.color == remote.color && result.cap == remote.cap &&
          result.join == remote.join && result.dash == remote.dash);
+  assert(host.undo() && Access::objects(host) == remoteRecords);
+  assert(host.redo() && host.selectedObjectRecord() == actual);
+
+  // A concurrent width edit must survive the stale draft as well.
+  request.requestId = 3;
+  request.payload.appearance = binding.snapshot(target).selectedAppearance;
+  request.payload.appearance.strokeWidth = 12;
+  assert(service.enqueue(request).state == CanvasControlReceiptState::kQueued);
+  auto conflicting = remote;
+  conflicting.width = 6;
+  rejectStaleWidth(conflicting);
+  assert(binding.snapshot(target).selectedAppearance.strokeWidth == 6);
 }
 
 void queued_selected_size_keeps_original_target() {
@@ -335,6 +374,11 @@ void queued_selected_size_keeps_original_target() {
   CanvasControlRequest request{}; request.clientId=9; request.requestId=1; request.target=target;
   request.payload.kind=CanvasControlPayloadKind::kSelectedSize; request.payload.width=120; request.payload.height=90;
   assert(service.enqueue(request).state == CanvasControlReceiptState::kQueued);
+  request.requestId = 2;
+  request.payload.kind = CanvasControlPayloadKind::kSelectedAppearance;
+  request.payload.appearance = binding.snapshot(target).selectedAppearance;
+  request.payload.appearance.strokeWidth = 9;
+  assert(service.enqueue(request).state == CanvasControlReceiptState::kQueued);
   assert(host.selectAtViewPoint(190,45));
   const auto second = host.selectedPrimaryObject(); assert(first != second);
   const auto before = canvas::ink_playground::InkPlaygroundHistoryTestAccess::objects(host);
@@ -342,6 +386,8 @@ void queued_selected_size_keeps_original_target() {
   assert(service.processPending(1) == 0); // Rejected before reaching Apply.
   const auto receipt = service.receipt({9,1}); assert(receipt.has_value());
   assert(receipt->state == CanvasControlReceiptState::kStaleTarget);
+  const auto width = service.receipt({9,2});
+  assert(width && width->state == CanvasControlReceiptState::kStaleTarget);
   assert(canvas::ink_playground::InkPlaygroundHistoryTestAccess::objects(host) == before);
   assert(host.submittedOperationCount() == operations);
 }

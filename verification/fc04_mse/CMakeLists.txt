@@ -28,12 +28,18 @@ if(WIN32 AND EXISTS "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat")
 endif()
 
 if(NOT EMSCRIPTEN)
+  # Private allocation observation only for these two native test-build sources.
+  set_property(SOURCE "${PROJECT_SOURCE_DIR}/runtime/interaction/src/editor_history.cpp"
+    TARGET_DIRECTORY canvas_runtime_interaction APPEND PROPERTY COMPILE_DEFINITIONS AXIOM_MSE_OBSERVE_ALLOCATION=1)
+  set_property(SOURCE "${PROJECT_SOURCE_DIR}/runtime/composition/src/multi_selection_port.cpp"
+    TARGET_DIRECTORY canvas_runtime_composition APPEND PROPERTY COMPILE_DEFINITIONS AXIOM_MSE_OBSERVE_ALLOCATION=1)
   add_executable(axiom_fc04_mse_fault_probe mse_fault_probe.cpp)
   target_link_libraries(axiom_fc04_mse_fault_probe PRIVATE canvas_runtime_composition)
   target_compile_definitions(axiom_fc04_mse_fault_probe PRIVATE AXIOM_RUNTIME_QUALIFICATION=1)
   target_compile_features(axiom_fc04_mse_fault_probe PRIVATE cxx_std_20)
   add_dependencies(axiom_fc04_mse_tests axiom_fc04_mse_fault_probe)
   target_compile_definitions(axiom_fc04_mse_tests PRIVATE
+      AXIOM_MSE_FAULT_PROBE="$<TARGET_FILE:axiom_fc04_mse_fault_probe>"
       AXIOM_MSE_FAULT_CTEST_PATH="${CMAKE_CTEST_COMMAND}"
       AXIOM_MSE_FAULT_BUILD_DIR="${CMAKE_BINARY_DIR}")
   if(MSVC)
