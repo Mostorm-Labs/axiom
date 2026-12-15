@@ -434,7 +434,6 @@ bool toProtobufOperation(const Operation& source, p::Operation& destination) {
         } else if constexpr (std::is_same_v<T, AddEraseMasksOp>) {
             for(const auto& item:value.items) {
                 auto* out=appendOwned(payload->mutable_add_erase_masks()->mutable_items());setId(item.object_id,out->mutable_object_id());
-                ObjectRecord record{};record.id=item.object_id;record.kind=ObjectKind::kShape;record.kind_version=1;record.placement.order_key=OrderKey({1});record.content=ShapeContent{1,1,1};record.erase_masks=item.masks;
                 for (const auto& mask : item.masks) putEraseMask(mask, *appendOwned(out->mutable_masks()));
             }
         } else if constexpr (std::is_same_v<T, RemoveEraseMasksOp>) {
