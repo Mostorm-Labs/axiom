@@ -95,15 +95,6 @@ python3 tools/release/native_package.py --platform ios --install ios-arm64=out/r
 ```
 
 Android additionally needs the accepted NDK 27.2.12479018 (`--ndk <path>`).
-After the canvas attaches, the application reads its own TTF/OTF file bytes
-and calls `controller.text.importFont(bytes, {fallback})` on each board that
-uses the face. Use the returned `fontId` for `text.setCreationDefaults` or
-`text.format`. The fallback argument is optional and uses an ID returned by
-an earlier import. Reopen a saved board by supplying the same bytes and
-fallback configuration after restore. The separate `axiom-font-assets.zip`
-contains the fonts used by the Demo. Pass `files.readFont(relativePath)`
-to the shared Demo to load them from the application's chosen storage.
-
 Install the common package and exactly one platform package using
 `npm install <absolute-package-path>`; source
 `sdk/react-native` intentionally contains no native binaries and is not a
@@ -114,6 +105,41 @@ Metro `watchFolders` and the app's `node_modules` to `resolver.nodeModulesPaths`
 On Apple Silicon simulator builds, request `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`;
 the development XCFramework does not contain an x86_64 simulator slice. Set both
 Podfile and the application target to iOS 17 or newer.
+
+## Canvas fonts
+
+Every attached canvas starts with Noto Sans Latin Regular and Excalifont
+Regular. The clean Latin face is the initial creation font. For external
+managed faces, deploy the matching font archive's `fonts/` directory and
+provide a URL ending in `/` when creating the controller.
+
+```ts
+const controller = await createNativeController({
+  fontAssetBaseURL: 'https://assets.example.com/axiom/',
+});
+// Once the native canvas attaches:
+const faces = await controller.fonts.list();
+const {fontId} = await controller.fonts.load('excalifont-noto', {
+  onProgress: event => updateFontIndicator(event),
+});
+await controller.text.format({font: fontId});
+```
+
+A bundled asset reader can implement `fontAssetLoader(path, expectedBytes,
+reportProgress)`. The SDK supplies the relative `fonts/...` path. Report
+decoded bytes and a reliable decoded total or `null`. A platform fetch
+implementation that buffers the response can report the final decoded count
+in one event. Supply a streaming loader for incremental progress on those
+hosts. The SDK checks the exact asset hash before binding.
+
+After loading a snapshot and replaying saved Operations, call
+`await controller.fonts.load({onProgress})` or `await controller.fonts.load()`
+to restore only the faces in the document and their fallbacks. The result
+includes bound IDs and per-ID failures. This covers 1.6.0 snapshots and
+log-only drafts as well as 2.x documents imported with the official bytes.
+Font availability is local to each controller. Loading leaves the document,
+Undo and active formatting unchanged. Custom fonts continue to use
+`controller.text.importFont(bytes, {fallback})` and the existing resource API.
 
 ## Shared Demo
 

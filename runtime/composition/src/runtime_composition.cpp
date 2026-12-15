@@ -7,6 +7,9 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/image_resource.hpp"
 #include "canvas/render/navigation_sources.hpp"
 #include "canvas/text/text_layout.hpp"
+#include "canvas/text/internal/font_import.hpp"
+#include "canvas/runtime/internal/runtime_platform_access.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +19,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <cmath>
 #include <limits>
 #include <random>
+#include <map>
 #include <string>
 
 namespace canvas::runtime {
@@ -428,6 +432,10 @@ bool RuntimeCompositionCore::publishResource(foundation::ObjectId id, std::vecto
 }
 bool RuntimeCompositionCore::publishResource(const ResourceBindingToken& token,
                                          std::vector<std::uint8_t> bytes) noexcept {
+  return publishResourceData(token, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)), false);
+}
+bool RuntimeCompositionCore::publishResourceData(const ResourceBindingToken& token,
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes, bool inspectFont) noexcept {
   if (std::this_thread::get_id() != ownerThread_) { lastResourceError_ = ResourcePortError::kWrongThread; return false; }
   if (!canMutate()) { lastResourceError_ = ResourcePortError::kNotReady; return false; }
   const auto* entry = resources_.find(token.resourceId);
@@ -437,20 +445,114 @@ bool RuntimeCompositionCore::publishResource(const ResourceBindingToken& token,
       token.resourceVersion == entry->resource_revision &&
       token.expectedSha256 == entry->content_hash;
   if (!tokenMatches) { lastResourceError_ = ResourcePortError::kStaleBinding; return false; }
-  const EncodedResource candidate{
-      0U, std::make_shared<const std::vector<std::uint8_t>>(bytes)};
-  if (!validateResourceBytes(*entry, candidate)) {
+  if (!validateResourceBytes(*entry, {0, bytes})) {
     lastResourceError_ = ResourcePortError::kValidationFailed;
     return false;
   }
   if (notifications_.size() >= 256U) { lastResourceError_ = ResourcePortError::kQueueFull; return false; }
-  provider_->publish(token.resourceId, std::move(bytes));
+  if (inspectFont && !text::internal::inspectImportFont(*bytes)) {
+    lastResourceError_ = ResourcePortError::kDecodeFailed;
+    return false;
+  }
+  provider_->publishShared(token.resourceId, std::move(bytes));
   auto completion = token;
   completion.providerEpoch = providerEpoch_;
   completion.requestId = nextRequestId_++;
   notifications_.push_back({token.resourceId, completion});
   lastResourceError_ = ResourcePortError::kNone;
   return true;
+}
+void RuntimeCompositionCore::configureManagedFonts() {
+  if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return;
+  for (const auto& font : semantic::internal::managedFonts())
+    if (font.defaultFace) runtime_->setManagedTextDefault(font.entry.resource_id);
+}
+
+bool RuntimeCompositionCore::fontFaceReady(foundation::ObjectId id) {
+  const auto* entry = resources_.find(id);
+  return entry && entry->resource_kind == semantic::ResourceKind::kFont &&
+      provider_->resolve(id).bytes && !textLayoutService_->fontFamilyName(id).empty();
+}
+
+bool RuntimeCompositionCore::fontReady(foundation::ObjectId id) {
+  if (!fontFaceReady(id)) return false;
+  const auto fallback = semantic::fontFallbackResource(resources_.find(id)->metadata);
+  return !fallback || fontFaceReady(fallback->value);
+}
+
+std::vector<ManagedFontInfo> RuntimeCompositionCore::listManagedFonts() {
+  std::vector<ManagedFontInfo> result;
+  if (std::this_thread::get_id() != ownerThread_) return result;
+  for (const auto& font : semantic::internal::managedFonts()) {
+    const auto id = font.entry.resource_id.value;
+    const auto* entry = resources_.find(id);
+    result.push_back({font.key, font.label, id,
+        entry && semantic::internal::managedFontFor(*entry) == &font && fontReady(id)});
+  }
+  return result;
+}
+
+ManagedFontPlan RuntimeCompositionCore::planManagedFonts(std::optional<std::string_view> key) {
+  using Result = ManagedFontBinding;
+  ManagedFontPlan result;
+  if (std::this_thread::get_id() != ownerThread_) return result;
+  std::map<foundation::ObjectId, bool> visited;
+  const auto collect = [&](const auto& self, foundation::ObjectId id) -> bool {
+    auto [item, inserted] = visited.emplace(id, false);
+    if (!inserted) return item->second;
+    const auto* entry = resources_.find(id);
+    const bool bound = fontFaceReady(id);
+    const auto* face = !bound && entry ? semantic::internal::managedFontFor(*entry) : nullptr;
+    const auto fallback = entry ? semantic::fontFallbackResource(entry->metadata) : std::nullopt;
+    const bool dependency = !fallback || self(self, fallback->value);
+    if (!dependency || (!face && !bound)) {
+      result.failed.emplace_back(id, (face || bound) ? Result::kRejected : Result::kUnsupported);
+      return false;
+    }
+    if (bound) return item->second = true;
+    result.pending.push_back({{face->key, face->label, id, false}, face->asset, entry->content_hash,
+        static_cast<std::size_t>(entry->byte_length),
+        fallback ? std::optional{fallback->value} : std::nullopt});
+    return item->second = true;
+  };
+  if (key) {
+    const auto fonts = semantic::internal::managedFonts();
+    const auto font = std::find_if(fonts.begin(), fonts.end(), [&](const auto& f) { return f.key == *key; });
+    if (font != fonts.end()) {
+      const auto id = font->entry.resource_id.value;
+      const auto* entry = resources_.find(id);
+      const bool matches = entry && semantic::internal::managedFontFor(*entry) == &*font;
+      result.requested = ManagedFontInfo{font->key, font->label, id, matches && fontReady(id)};
+      if (matches) collect(collect, id);
+      else result.failed.emplace_back(id, Result::kRejected);
+    }
+  } else {
+    for (const auto id : runtime_->referencedTextFonts()) collect(collect, id);
+  }
+  return result;
+}
+
+ManagedFontBinding RuntimeCompositionCore::bindManagedFont(foundation::ObjectId id,
+                                                           std::vector<std::uint8_t> bytes) {
+  using Result = ManagedFontBinding;
+  if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return Result::kRejected;
+  const auto* entry = resources_.find(id);
+  if (!entry || !semantic::internal::managedFontFor(*entry)) return Result::kUnsupported;
+  if (fontReady(id)) return Result::kReady;
+  if (const auto fallback = semantic::fontFallbackResource(entry->metadata);
+      fallback && !fontReady(fallback->value)) return Result::kRejected;
+  const auto token = currentResourceToken(id);
+  if (!token) return Result::kRejected;
+  if (!publishResourceData(*token, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)), true))
+    return lastResourceError_ == ResourcePortError::kValidationFailed ? Result::kBadBytes : Result::kRejected;
+  if (!ownerPump() || !fontReady(id)) {
+    provider_->markMissing(id);
+    resourceReceipts_.erase(id);
+    std::erase_if(notifications_, [&](const auto& notification) { return notification.resourceId == id; });
+    (void)runtime_->refreshResourceDerivedState();
+    return Result::kRejected;
+  }
+  return Result::kBound;
 }
 bool RuntimeCompositionCore::ownerPump() noexcept {
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
@@ -496,9 +598,9 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
     if (restoredResourceGeneration_ && *restoredResourceGeneration_ != runtime_->semanticGeneration())
       restoredResourceGeneration_.reset();
     const bool restoredResourcesReady = restoredResourceGeneration_ &&
-        resourceReceipts_.size() == resources_.manifest.entries.size() &&
-        std::all_of(resourceReceipts_.begin(), resourceReceipts_.end(), [](const auto& entry) {
-          return entry.second.state == ResourceBindingState::kBytesValidated;
+        std::all_of(resources_.manifest.entries.begin(), resources_.manifest.entries.end(), [&](const auto& entry) {
+          const auto receipt = resourceReceipts_.find(entry.resource_id.value);
+          return receipt != resourceReceipts_.end() && receipt->second.state == ResourceBindingState::kBytesValidated;
         });
     if (!runtime_->refreshResourceDerivedState(restoredResourcesReady)) return false;
     if (restoredResourcesReady) restoredResourceGeneration_.reset();

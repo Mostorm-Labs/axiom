@@ -135,6 +135,47 @@ Apply the same transform to convert a displayed picker color to authored RGB.
 Raster images keep their pixels. Document reads, exports, Operations and History keep
 authored colors, including strokes drawn while dark mode is active.
 
+## Managed fonts
+
+The attached Session advertises `version.features.managedFonts = 1` and
+binds Noto Sans Latin Regular and Excalifont Regular during startup.
+`axiom_native_call` and the Windows `axiom_call` accept the same `fonts`
+command family. These commands use the ordinary owner-thread, attachment,
+reentrancy and buffer rules.
+
+- `{"command":"fonts","action":"list"}` returns `value` as an array of
+  `{key,label,loaded}` values. Readiness describes this Session.
+- `{"command":"fonts","action":"plan","key":"noto-sans-cjk-sc"}` returns
+  `value: {requested,pending,failed}`. With no `key`, `requested` is null
+  and the plan covers fonts referenced by committed text, including after
+  replay. A keyed plan has `requested: {key,label,fontId}` or rejects
+  with `UNKNOWN_FONT`. `failed` contains `{fontId,reason}`. Each pending
+  face has `key`, `label`, the complete lowercase 32-digit `fontId`,
+  `sha256` with a `sha256:` prefix, positive decoded `byteLength` capped
+  at 32 MiB, `path` relative to the archive's `fonts/` directory or null
+  for embedded bytes, and `fallback` as an ID or null. Dependencies
+  appear before the faces that use them. The Windows DLL can also
+  supply the resolved `assetBase` as a UTF-8 absolute path.
+- For each pending face, use the version-matched asset directory or
+  byte source. Report decoded byte progress while reading it. Then
+  issue `{"command":"fonts","action":"bind","fontId":"<id>"}` with the
+  binary buffer, or omit binary input for an embedded face. The
+  Session copies the input during the call and revalidates the current
+  descriptor and fallback. An OK reply contains `value: true` for a
+  new binding or `false` for a face already ready. The C caller owns
+  the input and releases the output through the existing buffer API.
+  `FONT_BYTES_REJECTED` is an asset failure, `FONT_UNSUPPORTED`
+  indicates an unavailable official identity, and
+  `FONT_BINDING_FAILED` indicates owner rejection or decode failure.
+
+Start restore after snapshot attachment and any journal replay. The plan
+matches the precise 1.6.0 IDs even when they were implicit in the old log,
+and SHA-derived 2.x IDs when the manifest matches the official face and
+fallback identity. Missing third-party IDs are reported as unsupported.
+Continue processing other targets after a failure. A binding refreshes text
+presentation and leaves the saved manifest, Operations, Undo and formatting
+unchanged. No public C export, ABI version or schema revision is required.
+
 ## Host-supplied fonts
 
 `version.features.fontImport = 1` advertises `text/importFont`. The attached

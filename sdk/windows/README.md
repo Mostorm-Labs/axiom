@@ -42,15 +42,38 @@ Copy-Item ../demo/share build -Recurse -Force
 ./build/axiom_example.exe
 ```
 
-`Axiom::SDK` is an imported DLL target. `axiom_deploy(your_app)` copies the
-DLL and its ICU data next to the executable. The host supplies its font files
-after startup. Call `runtime.importFont(bytes)` or
-`runtime.importFont(bytes, fallbackId)` with a single-face TTF or OTF.
-Use the returned `fontId` in `setTextCreationDefaults` or `textFormat`.
-The equivalent C command is `text/importFont` with the same binary input
-and a JSON value response. The external Demo loads its files from
-`share/axiom/`. The optional `axiom-font-assets.zip` supplies those files.
-This 0.x release is not a cross-version C++ ABI promise.
+`Axiom::SDK` is an imported DLL target. `axiom_deploy(your_app)` copies
+the DLL and its ICU data next to the executable. Noto Sans Latin Regular
+and Excalifont Regular are embedded. New text uses Noto Sans Latin until
+you choose a different creation default.
+
+For managed fonts, extract the matching `axiom-font-assets.zip` so that
+`fonts/` is under the DLL asset root. By default that root is `share/axiom/`
+beside the DLL. `Options.assetRoot` changes the SDK root and
+`FontLoadOptions.assetBase` can override it for a font load.
+
+```cpp
+const auto choices = runtime.listFonts();
+axiom::FontLoadOptions fontOptions;
+fontOptions.onProgress = [](const axiom::FontLoadProgress& event) {
+    updateFontProgress(event);
+};
+const auto selected = runtime.loadFont("noto-sans-cjk-sc", fontOptions);
+// After snapshot restore and replay:
+const auto recovered = runtime.loadFonts(fontOptions);
+```
+
+These methods run synchronously on the creating thread. Callbacks receive
+decoded file progress and a binding event. Read `fontId` from the result and
+apply it using `setTextCreationDefaults` or `textFormat`. The restore overload
+reports failures per ID and preserves the original references in 1.6.0
+snapshots, 1.6.0 replay-only drafts and 2.x documents. Managed binds leave
+the manifest, Undo and current formatting unchanged.
+
+For custom TTF or OTF files, keep using `runtime.importFont(bytes, fallbackId)`
+or the optional-fallback `text/importFont` C command. The DLL also supports
+the [native font transport commands](../native/host_contract.md#managed-fonts)
+using its existing C/POD ABI.
 
 ```cpp
 #include <axiom/axiom.hpp>

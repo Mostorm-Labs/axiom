@@ -1,5 +1,6 @@
 package dev.mostorm.axiom
 
+import android.content.Context
 import android.os.Looper
 import dev.mostorm.axiom.xbh.InkPreviewOptions
 import dev.mostorm.axiom.xbh.InkPreviewSession
@@ -15,14 +16,29 @@ fun interface InkPreviewListener {
 class AxiomAndroidSession private constructor(
   @get:JvmSynthetic internal val token: String,
   private val ink: InkPreviewSession,
+  fontAssets: FontAssetProvider?,
+  fontAssetIdentity: Any?,
 ) : AutoCloseable {
+  val fonts = AxiomFonts(this, fontAssets, fontAssetIdentity)
   private var attached: AxiomCanvasView? = null
   private var closed = false
 
   companion object {
     /** Snapshot bytes are copied on entry. Restore requires the original documentId and restore metadata. */
     @JvmStatic @JvmOverloads
-    fun create(options: String = "{}", snapshot: ByteArray = byteArrayOf()): AxiomAndroidSession {
+    fun create(options: String = "{}", snapshot: ByteArray = byteArrayOf(),
+               fontAssets: FontAssetProvider? = null): AxiomAndroidSession =
+      createSession(options, snapshot, fontAssets, fontAssets)
+
+    /** Read managed faces from the application's packaged assets/fonts directory. */
+    @JvmStatic @JvmOverloads
+    fun create(context: Context, options: String = "{}", snapshot: ByteArray = byteArrayOf()): AxiomAndroidSession {
+      val assets = context.applicationContext.assets
+      return createSession(options, snapshot, FontAssetProvider { assets.open(it) }, assets)
+    }
+
+    private fun createSession(options: String, snapshot: ByteArray, fontAssets: FontAssetProvider?,
+                              fontAssetIdentity: Any?): AxiomAndroidSession {
       checkUiThread()
       require(snapshot.size <= 134217728 && options.length <= 1048576) { "Invalid startup size" }
       val startup = JSONObject(options)
@@ -32,7 +48,7 @@ class AxiomAndroidSession private constructor(
       val ink = InkPreviewSession(if (patch is JSONObject) defaults.patch(patch) else defaults)
       check(AxiomAndroidBridge.initializeRuntime() == 0) { "Native initialization failed" }
       val token = AxiomAndroidBridge.create(if (patch == null) options else startup.toString(), snapshot)
-      return AxiomAndroidSession(token, ink)
+      return AxiomAndroidSession(token, ink, fontAssets, fontAssetIdentity)
     }
 
     private fun checkUiThread() {

@@ -377,7 +377,7 @@ int main(int argc, char**) {
             std::ifstream stream(appDir / name, std::ios::binary);
             return std::vector<uint8_t>{std::istreambuf_iterator<char>(stream), {}};
         };
-        const auto noto = readFile(L"share/axiom/axiom-font.otf");
+        const auto noto = readFile(L"share/axiom/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf");
         if (!noto.empty()) {
             app.regularFont = runtime.importFont(noto).at("fontId").get<std::string>();
             auto defaults = runtime.readTextCreationDefaults();

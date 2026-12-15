@@ -1,5 +1,6 @@
 import {AxiomError} from '../axiom.mjs';
 import {copyValue, fontImportArgs} from './values.mjs';
+import {createManagedFonts, fontAssetSource} from './managed-fonts.mjs';
 
 // Private native transport adapter. No raw transport is returned by the factory.
 export function createTransportController(port) {
@@ -53,7 +54,27 @@ export function createTransportController(port) {
     await request('text',{action:'intent',intent:{kind,clientId:'16515592',requestId:String(++textSequence),target:s.target,token:s.token,...scope,...options}});
     return read('text',{action:'snapshot'});
   });
-  const api={version:port.version,
+  const fontRequest = (action, args = {}, bytes) => request('fonts', {action, ...args}, bytes);
+  const fonts = createManagedFonts({
+    list: async () => {
+      if (closing) throw new AxiomError('BUSY');
+      return (await fontRequest('list')).value;
+    },
+    plan: key => run(async () => (await fontRequest('plan', key === undefined ? {} : {key})).value),
+    bind: (fontId, bytes) => run(async () => {
+      if (bytes && port.fontUploadChunks) {
+        const size = 512 * 1024;
+        for (let offset = 0; offset < bytes.byteLength; offset += size)
+          await fontRequest('append', {fontId, offset}, bytes.subarray(offset, offset + size));
+        return (await fontRequest('bind', {fontId, staged: true})).value;
+      }
+      return (await fontRequest('bind', {fontId}, bytes)).value;
+    }),
+    source: port.fontSource ?? fontAssetSource(),
+    isOpen: () => !closed && !closing,
+    onObserverError: error => port.onFontObserverError?.(error),
+  });
+  const api={version:port.version,fonts,
     readBuildInfo:()=>request('version'),readState:()=>read('state'),readSelection:()=>read('selection'),
     diagnostics:Object.freeze({
       readCacheProfile:()=>read('diagnostics',{action:'readCacheProfile'}),
@@ -132,7 +153,7 @@ export function createTransportController(port) {
   };
   // Every argument is copied immediately, including values awaited by compound commands.
   const wrap=object=>Object.freeze(Object.fromEntries(Object.entries(object).map(([key,value])=>[key,
-    typeof value==='function'&&key!=='close'&&!key.startsWith('subscribe')?async(...args)=>{check();if(closing)throw new AxiomError('BUSY');return value(...copy(args));}:
+    value===fonts?value:typeof value==='function'&&key!=='close'&&!key.startsWith('subscribe')?async(...args)=>{check();if(closing)throw new AxiomError('BUSY');return value(...copy(args));}:
     value&&typeof value==='object'?wrap(value):value])));
   return wrap(api);
 }

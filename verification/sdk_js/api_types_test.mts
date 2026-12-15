@@ -1,4 +1,4 @@
-import {createRuntime,createAnchorLayer,AxiomError,type AnchorRect,type Color,type RuntimeStartupProgress,type WasmTransferProgress} from '../../sdk/web/axiom.mjs';
+import {createRuntime,createController,createAnchorLayer,AxiomError,type DynamicFont,type LoadedFont,type FontRestoreResult,type FontLoadProgress,type AnchorRect,type Color,type RuntimeStartupProgress,type WasmTransferProgress} from '../../sdk/web/axiom.mjs';
 function onStartupProgress(event: RuntimeStartupProgress) {
   if (event.phase === 'loading') {
     const bytes: number = event.decoded.loadedBytes;
@@ -105,6 +105,28 @@ await sdk.multi.setProperty(3,{type:'float',value:.5},projection.stamp,property.
 const color:Color=[0,0,1,1];await sdk.text.format({color,bold:true});
 const textPresent:boolean=sdk.text.read().hasText;void textPresent;
 const fallback = await sdk.text.importFont(new Uint8Array([1]));
+const managedFonts:readonly DynamicFont[] = sdk.fonts.list();
+const onFontProgress = (event:FontLoadProgress) => {
+  if (event.phase === 'downloading') {
+    const loaded:number = event.loadedBytes;
+    const total:number|null = event.totalBytes;
+    void [loaded,total];
+  } else {
+    // @ts-expect-error binding has no byte counts
+    void event.loadedBytes;
+  }
+};
+const managed:LoadedFont = await sdk.fonts.load('excalifont', {onProgress:onFontProgress});
+const restored:FontRestoreResult = await sdk.fonts.load({onProgress:onFontProgress});
+const portable = await createController({mount:document.createElement('div')});
+const asyncList:readonly DynamicFont[] = await portable.fonts.list();
+const asyncManaged:LoadedFont = await portable.fonts.load('excalifont');
+const asyncRestored:FontRestoreResult = await portable.fonts.load();
+// @ts-expect-error progress options take a callback
+await sdk.fonts.load('excalifont', {onProgress:true});
+// @ts-expect-error the no-key overload accepts only progress options
+await portable.fonts.load({key:'excalifont'});
+void [managedFonts,managed,restored,asyncList,asyncManaged,asyncRestored];
 const importedFont = await sdk.text.importFont(new Uint8Array([1]), {fallback: fallback.fontId});
 await sdk.text.format({font:importedFont.fontId});
 // @ts-expect-error a font import receives bytes

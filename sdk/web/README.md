@@ -148,16 +148,73 @@ is replaced by `phase: 'loading'`, top-level `loadedBytes` and `totalBytes` move
 to `event.decoded.loadedBytes` and `event.decoded.totalBytes`, and `event.transfer`
 (`WasmTransferProgress`) now reports network body transfer bytes separately.
 
-### Host-supplied fonts
+### Canvas fonts
 
-A new canvas starts with an empty font catalog. Before exposing text editing,
-read the desired font from the application's files, bundle or network layer,
-then pass the bytes to the Runtime.
+New runtimes can create text immediately. Axiom embeds Noto Sans Latin Regular
+(102,860 bytes) as the initial face and Excalifont Regular (190,652 bytes) for
+handwriting. Both use SIL OFL 1.1. When `text.readCreationDefaults().font`
+is `null`, new text uses the initial face. Startup binds both fonts locally
+and leaves the document manifest, Operation stream and Undo history unchanged.
+
+Deploy `axiom-font-assets.zip` from the matching release beside the SDK. The
+archive contains `fonts/`, which must resolve under the Runtime's `assetBaseURL`.
+For example, with `assetBaseURL: '/axiom/'`, the Noto CJK request goes to
+`/axiom/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf`. The Web Demo ZIP stages
+the same directory. The CJK faces are downloaded on demand by the SDK.
+
+```js
+const choices = runtime.fonts.list(); // { key, label, loaded } for each SDK face
+const onProgress = event => {
+  if (event.phase === 'downloading') {
+    showDecodedBytes(event.fontId, event.loadedBytes, event.totalBytes);
+  } else {
+    showBinding(event.fontId);
+  }
+};
+
+const {fontId} = await runtime.fonts.load('noto-sans-cjk-sc', {onProgress});
+await runtime.text.format({font: fontId}); // apply to the active text editor
+// For future text, use text.setCreationDefaults with the returned ID.
+```
+
+`list()` only reads this Runtime's readiness. `load(key)` binds the requested
+face and its required fallback before resolving. `excalifont-xiaolai` and
+`excalifont-noto` use Excalifont with different CJK fallbacks. The other keys
+are `noto-sans-latin`, `excalifont`, `noto-sans-cjk-sc` and `xiaolai`.
+Already-ready faces return immediately. Concurrent requests share downloads,
+and verified bytes can be reused by other runtimes. A new binding still runs
+for each Runtime. Progress is per font ID and counts decoded source bytes.
+Totals are `null` when unavailable. Reused bytes enter `binding` directly.
+Observer callbacks are optional and run independently of startup WASM progress.
+
+After restoring a snapshot and replaying pending local or remote Operations,
+start document font recovery when convenient.
+
+```js
+const {loaded, failed} = await runtime.fonts.load({onProgress});
+// runtime.fonts.load() uses the same recovery path without a callback.
+for (const {fontId, reason} of failed) showMissingFont(fontId, reason);
+```
+
+Recovery looks only at fonts referenced by committed text, shape labels, and
+table cells and their required fallbacks. Each failure has reason
+`unsupported`, `download-failed`, or `binding-failed`. Retry after fixing asset
+delivery. Unknown or unavailable custom faces remain available to the existing
+host import and resource APIs.
+
+**Upgrading from 1.6.0.** Keep the original document ID and saved font IDs.
+The SDK recognizes the 1.6.0 Excalifont, Noto CJK and Xiaolai identities,
+including both Excalifont fallback combinations. Log-only drafts can replay
+those IDs without a preceding manifest Operation. The same recovery call binds
+official bytes under 2.x IDs produced by `text.importFont`. Existing text keeps
+its saved IDs while the view uses local fallback and refreshes on binding.
+Recovery leaves snapshots and Undo unchanged.
+
+### Host-supplied fonts
 
 ```js
 const {fontId} = await runtime.text.importFont(new Uint8Array(await file.arrayBuffer()));
 await runtime.text.setCreationDefaults({...runtime.text.readCreationDefaults(), font: fontId});
-// For an active text editor, use await runtime.text.format({font: fontId}).
 ```
 
 Import supports a single-face TTF or OTF with an upright weight-400 face,
@@ -176,10 +233,6 @@ bytes and fallback configuration to rebind the saved IDs locally. Axis can
 also bind a registered resource using its current `resources.publish` token.
 Invalid font files reject before registration. A busy owner or rejected
 resource publication can be retried with the same input.
-
-The standalone Web Demo ZIP supplies `font-assets/` next to `example.html`.
-The Demo loads these fonts as an application at board open. Other applications
-can use the optional `axiom-font-assets.zip` archive.
 
 In landscape the primary tools and their menus sit at the top. **插入** offers
 image import, and **更多工具** contains table, section, video and comment
@@ -459,6 +512,7 @@ or `穿透视频` in the same menu to send gestures through to the canvas. The
 | Board display | `readBoardColorMode`, `setBoardColorMode` |
 | Document background | `readBackground`, `setBackground` |
 | View and selection | `readState`, `readBoardOverview`, `readSelection`, `panBy`, `zoomAt`, `fitContent`, `fitSelection`, `fitObject`, `resizeSelection`, `transformSelection`, `deleteSelection`, `lockSelection`, `unlockSelection`, `orderSelection`, `setSelectionVisible` |
+| Managed fonts | `fonts.list`, `fonts.load(key, options?)`, `fonts.load(options?)` |
 | Text and IME | `text.read`, `text.create`, `text.edit`, `text.editAtPoint`, `text.replace`, `text.select`, `text.selectAll`, caret/delete/paragraph/width methods, `text.format`, `text.importFont`, `text.fonts`, `text.fontStatus`, `text.completeComposition`, `text.finish`, `text.escape`, `text.resync`, `text.retry` |
 | Image and crop | `importImage`, `replaceImage`, `resizeImage`, `readSelectedImage`, `beginCrop`, `readCrop`, `updateCrop`, `commitCrop`, `cancelCrop` |
 | Containers | `createSection`, `wrapInSection`, `releaseSection`, `reparent`, `readSection`, `resizeSection`, `renameSection`, `setSectionTitleEditor`, `selectSection`, `selectSectionChildren`, `group`, `ungroup`, `enterGroup`, `leaveGroup` |

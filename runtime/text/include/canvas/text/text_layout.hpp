@@ -120,6 +120,7 @@ class RichTextLayoutService final {
     RichTextLayoutService(const RichTextLayoutService&) = delete;
     RichTextLayoutService& operator=(const RichTextLayoutService&) = delete;
     void registerFont(FontResourceDescriptor);
+    void setPresentationFont(semantic::ResourceId);
     void clearFonts() noexcept;
     [[nodiscard]] std::string fontFamilyName(foundation::ObjectId);
     void setContext(LayoutContext);

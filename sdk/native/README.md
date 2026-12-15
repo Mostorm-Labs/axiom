@@ -15,3 +15,7 @@ opaque session as Controller; unmount releases the surface and cancels contacts
 without closing the document. The production platform implementations are
 tracked separately for RNW/D3D12, RN macOS/AppKit+Metal, iOS/Fabric+Metal and
 Android/Fabric+EGL/GLES3. The POC05 files are reference evidence only.
+
+Attached sessions start with two lightweight faces. The existing C/POD
+transport supports [managed font listing, load and restore](host_contract.md#managed-fonts)
+for both 1.6.0 and 2.x document identities.

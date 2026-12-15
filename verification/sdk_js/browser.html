@@ -19,8 +19,8 @@ const draw=async(runtime,x=40,y=40,width=100,height=80)=>{
 try {
   const a=await createRuntime({mount:document.getElementById('one'),documentId:'01ff'.padStart(32,'0'),onOperation:b=>operations.push(b),onError:e=>errors.push(e)});
   const b=await createRuntime({mount:document.getElementById('two'),documentId:'02ff'.padStart(32,'0'),onError:e=>errors.push(e)});
-  assert(a.text.fonts().entries.length === 0 && b.text.fonts().entries.length === 0,
-    'Independent SDK runtimes start without registered fonts');
+  assert(a.text.fonts().entries.length === 2 && b.text.fonts().entries.length === 2,
+    'Independent SDK runtimes start with two lightweight faces');
   assert(a.readBuildInfo().sdkVersion===SDK_VERSION && a.version===SDK_VERSION && /^[0-9a-f]{40}$/.test(a.readBuildInfo().sourceRevision),'matching wrapper and engine build identity');
   const buildInfo=a.readBuildInfo();
   assert(buildInfo.sdkSemver===SDK_SEMVER && buildInfo.buildNumber===SDK_BUILD_NUMBER && SDK_VERSION===SDK_SEMVER+'.'+SDK_BUILD_NUMBER && Number.isSafeInteger(buildInfo.buildNumber),'separate product SemVer and lossless build number');
@@ -73,10 +73,10 @@ try {
   await loadDemoFonts(a);
   const catalog = a.text.fonts().entries;
   const noto = catalog.find(font => font.family === 'Noto Sans CJK SC');
-  const handwriting = catalog.find(font => font.family === 'Excalifont');
+  const handwriting = catalog.find(font => font.family === 'Excalifont' && font.fallback);
   const fallback = catalog.find(font => font.id === handwriting?.fallback);
   assert(noto && handwriting && fallback?.family === 'Xiaolai', 'host brings both font choices and fallback');
-  assert(b.text.fonts().entries.length === 0, 'host imports are scoped to their board');
+  assert(b.text.fonts().entries.length === 2, 'dynamically loaded fonts are scoped to their board');
   await a.text.setCreationDefaults({font: noto.id, color:[0,0,0,1]});
   await a.selectTool('text');await draw(a,250,210);await pause();
   const carrier=document.getElementById('one').querySelector('textarea');

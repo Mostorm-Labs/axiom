@@ -76,6 +76,20 @@ FontImportResult RuntimePlatformAccess::importFont(
   return static_cast<CanvasRuntimeFacade&>(owner.impl_->core.controlFacade())
       .importFont(std::move(bytes), fallback);
 }
+void RuntimePlatformAccess::configureManagedFonts(RuntimeComposition& owner) {
+  owner.impl_->core.configureManagedFonts();
+}
+std::vector<ManagedFontInfo> RuntimePlatformAccess::listManagedFonts(RuntimeComposition& owner) {
+  return owner.impl_->core.listManagedFonts();
+}
+ManagedFontPlan RuntimePlatformAccess::planManagedFonts(
+    RuntimeComposition& owner, std::optional<std::string_view> key) {
+  return owner.impl_->core.planManagedFonts(key);
+}
+ManagedFontBinding RuntimePlatformAccess::bindManagedFont(
+    RuntimeComposition& owner, foundation::ObjectId id, std::vector<std::uint8_t> bytes) {
+  return owner.impl_->core.bindManagedFont(id, std::move(bytes));
+}
 bool RuntimePlatformAccess::configureMultiInk(RuntimeComposition& owner) noexcept {
   return owner.impl_->core.configureMultiContactPolicy(interaction::MultiContactPolicy::kMultiInk);
 }

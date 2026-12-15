@@ -1,3 +1,4 @@
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/multi_selection_port.hpp"
@@ -309,8 +310,7 @@ FontCatalogSnapshot CanvasRuntimeFacade::readFontCatalog() const {
   if (manifest == nullptr) return out;
   out.manifestRevision = manifest->manifest_revision;
   if (composition_ != nullptr) out.bindingGeneration = composition_->resources().lifetimeGeneration;
-  for (const auto& entry : manifest->entries) {
-    if (entry.resource_kind != semantic::ResourceKind::kFont) continue;
+  const auto append = [&](const semantic::ResourceManifestEntry& entry) {
     FontCatalogEntry item{};
     item.id = entry.resource_id.value;
     item.family = runtime_.textFontName(item.id);
@@ -334,7 +334,18 @@ FontCatalogSnapshot CanvasRuntimeFacade::readFontCatalog() const {
       }
     }
     if (item.family.empty()) item.diagnostic = "font family unavailable";
+    if (item.status == FontResourceStatus::kMissing && !item.family.empty() &&
+        semantic::internal::managedFontFor(entry)) {
+      item.status = FontResourceStatus::kBytesValidated;
+      item.byteLength = entry.byte_length;
+    }
     out.entries.push_back(std::move(item));
+  };
+  for (const auto& entry : manifest->entries)
+    if (entry.resource_kind == semantic::ResourceKind::kFont) append(entry);
+  for (const auto& font : semantic::internal::managedFonts()) {
+    if (semantic::internal::resolveFontResource(*manifest, font.entry.resource_id) == &font.entry &&
+        !runtime_.textFontName(font.entry.resource_id.value).empty()) append(font.entry);
   }
   return out;
 }

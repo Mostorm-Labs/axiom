@@ -1,6 +1,7 @@
 #include "canvas/runtime/resource_binding.hpp"
 
 #include "sha256_internal.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 
 #include <algorithm>
 
@@ -10,7 +11,8 @@ const semantic::ResourceManifestEntry* ResourceBindingSnapshot::find(
     foundation::ObjectId id) const noexcept {
   const auto it = std::find_if(manifest.entries.begin(), manifest.entries.end(),
       [id](const auto& entry) { return entry.resource_id.value == id; });
-  return it == manifest.entries.end() ? nullptr : &*it;
+  return it == manifest.entries.end()
+      ? semantic::internal::resolveFontResource(manifest, semantic::ResourceId{id}) : &*it;
 }
 
 std::optional<ResourceBindingToken> ResourceBindingSnapshot::token(

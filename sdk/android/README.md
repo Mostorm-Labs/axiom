@@ -67,6 +67,32 @@ out-of-range preview patches throw. Wrong-thread and closed-session access
 throw `IllegalStateException`. SDK command rejections use the existing JSON
 error envelope. A successful preview configuration changes no document data.
 
+## Canvas fonts
+
+Noto Sans Latin Regular and Excalifont Regular are ready at view attachment.
+Use the context-based session factory to read the matching release's
+`fonts/` directory from your app's packaged assets, or provide a
+`FontAssetProvider` when creating the session for a different stream source.
+
+```kotlin
+val session = AxiomAndroidSession.create(context)
+canvas.setSession(session)
+// Once the view is attached:
+val choices = session.fonts.list()
+session.fonts.load("noto-sans-cjk-sc") { progress ->
+  updateFontProgress(progress)
+}.thenAccept { font -> setCanvasTextFont(font.fontId) }
+// After restoring a snapshot and replaying Operations:
+val restore = session.fonts.load()
+```
+
+Call the API on the main looper. The SDK reads streams in the background,
+delivers progress on the main looper, then validates and binds the bytes.
+The returned future completes after binding. Loading by key prepares a face
+for formatting. Loading without a key restores the referenced 1.6.0 and 2.x
+font IDs and their required fallbacks. The result lists newly bound faces and
+per-ID failures. Custom fonts use the existing `text/importFont` request.
+
 ## Acceleration
 
 With no options the SDK tries direct region refresh on a 64-bit arm64 S65 with

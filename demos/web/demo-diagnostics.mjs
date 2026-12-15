@@ -1,18 +1,18 @@
 import {createRuntime} from './axiom.mjs';
 import {captureBoardFile, diagnosticRestoreOptions, readBoardFile, restoreBoardResources, restoreBoardView} from './api/demo-board-file.mjs';
-import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage, importDemoFonts} from './api/demo-controls.mjs';
+import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage} from './api/demo-controls.mjs';
 
 let demoFontCatalog;
 function readDemoFontCatalog() {
   const load = async file => {
-    const response = await fetch(new URL('font-assets/' + file, import.meta.url));
+    const response = await fetch(new URL(file, import.meta.url));
     if (response.status === 404) return null;
     if (!response.ok) throw new Error('无法读取 Demo 字体清单。');
     return response.json();
   };
-  return demoFontCatalog ??= Promise.all([load('noto-font.json'), load('fonts/catalog.json')])
+  return demoFontCatalog ??= Promise.all([load('fonts/noto-sans-cjk-sc/resource.json'), load('fonts/catalog.json')])
     .then(([noto, catalog]) => new Map([
-      ...(noto ? [['sha256:' + noto.sha256, {byteLength: noto.bytes, file: 'axiom-font.otf'}]] : []),
+      ...(noto ? [['sha256:' + noto.sha256, {byteLength: noto.bytes, file: 'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf'}]] : []),
       ...(catalog?.fonts ?? []).map(font => ['sha256:' + font.sha256, {
         byteLength: font.bytes, file: 'fonts/' + font.file,
       }]),
@@ -35,16 +35,29 @@ function fontReader(runtime) {
 }
 
 async function readExternalFont(file, byteLength) {
-  const response = await fetch(new URL('font-assets/' + file, import.meta.url));
+  const response = await fetch(new URL(file, import.meta.url));
   if (response.status === 404) return undefined;
-  if (!response.ok) throw new Error('请将外置字库部署到 Demo 的 font-assets 目录。');
+  if (!response.ok) throw new Error('请将外置字库部署到 Demo 的 fonts 目录。');
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (byteLength !== undefined && bytes.byteLength !== byteLength) throw new Error('外置字库与 Demo 字体清单不匹配。');
   return bytes;
 }
 
-export function loadDemoFonts(runtime) {
-  return importDemoFonts(runtime.text, readExternalFont);
+export async function loadDemoFonts(runtime) {
+  // The Demo exposes a CJK standard face and a mixed-script sketch face.
+  // SDK consumers can defer these requests until a font is selected.
+  try {
+    await runtime.fonts.load('noto-sans-cjk-sc');
+  } catch (error) {
+    if (error.code !== 'FONT_DOWNLOAD_FAILED') throw error;
+    return;
+  }
+  try {
+    await runtime.fonts.load('excalifont-xiaolai');
+  } catch (error) {
+    if (error.code !== 'FONT_DOWNLOAD_FAILED') throw error;
+    await runtime.fonts.load('excalifont-noto');
+  }
 }
 
 export async function openDemoRuntime(options, request, source) {
@@ -75,6 +88,7 @@ export async function openDemoRuntime(options, request, source) {
       }]));
     }
     await restoreBoardResources(runtime, board, fonts);
+    await runtime.fonts.load();
     return runtime;
   } catch (error) {
     await runtime.close().catch(() => {});

@@ -28,6 +28,7 @@ class SessionPlatform {
     virtual std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept {
         return std::nullopt;
     }
+    virtual std::optional<std::string> fontAssetBase() const { return std::nullopt; }
     virtual bool annotationOverlay() const noexcept { return false; }
     virtual std::optional<bool> annotationNativeInk() const noexcept { return std::nullopt; }
     virtual std::optional<bool> annotationInkPresenter() const noexcept { return std::nullopt; }

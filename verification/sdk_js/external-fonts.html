@@ -16,15 +16,15 @@ const check = (condition, message) => {
   results.push(message);
 };
 const read = async file => {
-  const response = await fetch('font-assets/' + file);
+  const response = await fetch(file);
   if (!response.ok) throw Error('missing host fixture ' + file);
   return new Uint8Array(await response.arrayBuffer());
 };
 try {
   const board = await open();
-  check(board.text.fonts().entries.length === 0 && board.resources.list().entries.length === 0,
-    'A default startup contains no font resources');
-  check(!performance.getEntriesByType('resource').some(({name}) => /axiom\.data|\/font-assets\//.test(name)),
+  check(board.text.fonts().entries.length === 2 && board.resources.list().entries.length === 0,
+    'Built-in fonts leave the explicit manifest empty');
+  check(!performance.getEntriesByType('resource').some(({name}) => /axiom\.data|\/fonts\//.test(name)),
     'The SDK requests no fonts at startup');
   const invalid = new Uint8Array([0, 1, 0, 0, 9]);
   let rejection;
@@ -33,7 +33,7 @@ try {
     board.resources.list().entries.length === 0 && operations.length === 0,
     'Invalid font bytes leave the board unchanged');
 
-  const notoBytes = await read('axiom-font.otf');
+  const notoBytes = await read('fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf');
   const handwritingBytes = await read('fonts/Excalifont/Excalifont-Regular.ttf');
   const noto = await board.text.importFont(notoBytes);
   check(noto.family === 'Noto Sans CJK SC' && /^[0-9a-f]{32}$/.test(noto.fontId),

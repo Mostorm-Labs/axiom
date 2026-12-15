@@ -13,7 +13,12 @@ export function adaptController(engine) {
     for (const [key, value] of Object.entries(source)) {
       if (root && key === 'canvas') continue;
       if (root && key === 'version') {target.version = value; continue;}
-      if (root && key === 'close') {
+      if (root && key === 'fonts') {
+        target.fonts = Object.freeze({
+          list: async () => {check(); return value.list();},
+          load: async (...args) => {check(); return value.load(...args);},
+        });
+      } else if (root && key === 'close') {
         target.close = async () => {
           if (closed) return;
           if (closing) throw new AxiomError('BUSY');

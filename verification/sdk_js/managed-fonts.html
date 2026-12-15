@@ -1,0 +1,202 @@
+<!doctype html><meta charset="utf-8"><title>Managed SDK fonts</title>
+<style>.mount {width:420px;height:320px;display:inline-block}</style>
+<pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime, createController, AxiomError} from './axiom.mjs';
+
+const results = [];
+const check = (condition, message) => {
+  if (!condition) throw new Error(message);
+  results.push(message);
+};
+const equalBytes = (a,b) => a.length === b.length && a.every((value, i) => value === b[i]);
+const fromBase64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+const sameId = (font, id) => font.fontId === id;
+const legacy = await (await fetch('./font-legacy-1.6.0.json')).json();
+const latinId = 'bd33d3f01e91dea357eb3d95bbcfd0f5';
+const excalifontId = '1003fc00000000000000000000000000';
+const noto = 'noto-sans-cjk-sc';
+const notoPath = 'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf';
+const excalifontPath = 'fonts/Excalifont/Excalifont-Regular.ttf';
+const mounts = new WeakMap();
+const open = async (scenario, options={}, controller=false) => {
+  const mount = document.createElement('div');
+  mount.className = 'mount';
+  document.body.append(mount);
+  const runtime = await (controller ? createController : createRuntime)({
+    mount, assetBaseURL: new URL('managed/' + scenario + '/', location.href),
+    permission:'localSingleUser', ...options,
+  });
+  mounts.set(runtime, mount);
+  return runtime;
+};
+const close = async runtime => { await runtime.close(); mounts.get(runtime).remove(); };
+const has = (runtime,key) => runtime.fonts.list().find(font => font.key === key)?.loaded;
+const addText = async (runtime,font,content,x=24,y=32) => {
+  await runtime.text.create(x,y,300);
+  if (font) await runtime.text.format({font});
+  await runtime.text.replace(content);
+  const editing = runtime.text.read();
+  await runtime.text.finish();
+  return {id:editing.token.object, editing};
+};
+const requests = () => performance.getEntriesByType('resource')
+  .filter(({name}) => name.includes('/managed/') && name.includes('/fonts/'));
+const allProgress = (events, id, total) => {
+  const stream = events.filter(event => sameId(event,id));
+  const downloads = stream.filter(event => event.phase === 'downloading');
+  return downloads.length > 1 && stream.at(-1).phase === 'binding' &&
+    downloads.every((event,index) => event.totalBytes === total &&
+      (index === 0 || event.loadedBytes > downloads[index-1].loadedBytes));
+};
+const capture = (runtime, metadata) => runtime.captureSnapshot({
+  generation:runtime.readState().generation, documentRevision:metadata.documentRevision,
+  recoveryFrontier:metadata.recoveryFrontier,
+});
+const rejection = async (fn, code) => {
+  try { await fn(); } catch (error) { return error instanceof AxiomError && error.code === code; }
+  return false;
+};
+
+try {
+  const operations = [];
+  const a = await open('progress', {onOperation:bytes => operations.push(bytes)});
+  const b = await open('progress');
+  const fresh = a.readState();
+  check(a.fonts.list().filter(f => f.loaded).map(f => f.key).join(',') === 'noto-sans-latin,excalifont' &&
+    a.text.fontStatus(latinId)?.family === 'Noto Sans' &&
+    a.text.fontStatus(excalifontId)?.family === 'Excalifont', 'Both lightweight startup font faces are ready');
+  check(requests().length === 0 && operations.length === 0 && !fresh.canUndo &&
+    fresh.lastCommit.ordinal === '0' && a.resources.list().entries.length === 0,
+    'Startup and catalog reads leave the network, canonical manifest, Operations and Undo empty');
+  check(JSON.stringify(await a.fonts.load()) === '{"loaded":[],"failed":[]}', 'Blank-board restore is empty');
+  const defaults = a.text.readCreationDefaults();
+  const events = [], eventsB = [];
+  await rejection(() => a.fonts.load('absent-168'), 'UNKNOWN_FONT')
+    .then(value => check(value, 'Unknown managed font key rejects'));
+  const [active, repeat, independent] = await Promise.all([
+    a.fonts.load(noto, {onProgress:event => events.push({...event, ready:has(a,noto)})}),
+    a.fonts.load(noto),
+    b.fonts.load(noto, {onProgress:event => eventsB.push(event)}),
+  ]);
+  check(active.fontId === legacy.fontId && repeat.fontId === active.fontId &&
+    independent.fontId === active.fontId && has(a,noto) && has(b,noto), 'Concurrent callers share bytes and each Runtime binds its own font');
+  check(allProgress(events,active.fontId,16437364) && allProgress(eventsB,active.fontId,16437364) &&
+    events.at(-1).ready === false, 'Throttled decoded bytes progress precedes binding and readiness');
+  check(JSON.stringify(defaults) === JSON.stringify(a.text.readCreationDefaults()) &&
+    a.readState().generation === fresh.generation && operations.length === 0,
+    'Loading a face leaves formatting defaults and canonical state intact');
+  const c = await open('progress');
+  check(!has(c,noto), 'Cached bytes do not mark a different Runtime ready');
+  const fromCache = [];
+  await c.fonts.load(noto,{onProgress:event => fromCache.push(event.phase)});
+  await c.fonts.load(noto,{onProgress:event => fromCache.push(event.phase)});
+  check(has(c,noto) && fromCache.join(',') === 'binding' &&
+    requests().filter(({name}) => name.includes('/progress/')).length === 1,
+    'Cache hits bind directly and repeated ready loads emit no progress or requests');
+  const local = await addText(a, null, 'Café 168');
+  check(local.editing.format.font === latinId && local.editing.geometry.available && operations.length === 1 &&
+    a.readState().canUndo, 'First text uses the clean startup face and publishes only its edit');
+  const copy = await a.copySelection();
+  await b.pasteObjects(copy.bytes);
+  check(b.readState().objects === 1, 'Startup font references survive cross-Runtime clipboard validation');
+  await a.undo();
+  check(a.readState().objects === 0 && !a.readState().canUndo, 'Undo removes the text in one action');
+  await close(c); await close(b); await close(a);
+
+  const restored = await open('legacy-snapshot', {documentId:legacy.documentId,
+    restore:{bytes:fromBase64(legacy.snapshot), metadata:legacy.metadata}});
+  const prior = await capture(restored,legacy.metadata);
+  const legacyEvents = [];
+  const restoredFonts = await restored.fonts.load({onProgress:event => legacyEvents.push(event)});
+  const after = await capture(restored,legacy.metadata);
+  check(restoredFonts.failed.length === 0 && restoredFonts.loaded.length === 1 &&
+    sameId(restoredFonts.loaded[0],legacy.fontId) && equalBytes(prior.bytes,after.bytes) &&
+    equalBytes(after.bytes,fromBase64(legacy.snapshot)) && !restored.readState().canUndo,
+    'Published 1.6.0 snapshot restores only the saved Noto ID and preserves checkpoint bytes');
+  check(allProgress(legacyEvents,legacy.fontId,null), 'Throttled batch restore reports decoded progress with unknown total');
+  check((await restored.fonts.load()).loaded.length === 0, 'Loaded snapshot restore makes no further work');
+  await close(restored);
+
+  for (const operation of ['applyReplayOperation','applyRemoteOperation']) {
+    const echo = [];
+    const replay = await open('legacy-log', {documentId:legacy.documentId,onOperation:bytes => echo.push(bytes)});
+    for (const bytes of legacy.operations) await replay[operation](fromBase64(bytes));
+    check(replay.readState().objects === 1 && !has(replay,noto), operation + ' admits the real 1.6.0 log without a manifest Operation');
+    const generation = replay.readState().generation;
+    const before = await capture(replay,legacy.metadata);
+    const result = await replay.fonts.load();
+    check(result.loaded.length === 1 && result.failed.length === 0 && sameId(result.loaded[0],legacy.fontId) &&
+      replay.readState().generation === generation && echo.length === 0 && !replay.readState().canUndo &&
+      equalBytes(before.bytes,(await capture(replay,legacy.metadata)).bytes),
+      operation + ' restoration preserves the log-only text identity without local echo');
+    await close(replay);
+    const reopened = await open('legacy-log', {documentId:legacy.documentId,
+      restore:{bytes:before.bytes,metadata:{...legacy.metadata, checkpointDigest:before.checkpointDigest}}});
+    check((await reopened.fonts.load()).loaded[0]?.fontId === legacy.fontId,
+      'A checkpoint captured from a legacy draft reopens with the implicit ID');
+    await close(reopened);
+  }
+
+  const retry = await open('retry');
+  check(await rejection(() => retry.fonts.load(noto), 'FONT_DOWNLOAD_FAILED') && !has(retry,noto), 'A 404 remains retryable');
+  check(await rejection(() => retry.fonts.load(noto), 'FONT_DOWNLOAD_FAILED') && !has(retry,noto),
+    'A full-length wrong SHA-256 never binds or poisons the cache');
+  check((await retry.fonts.load(noto)).fontId === legacy.fontId && has(retry,noto), 'Replacing the asset allows retry');
+  await close(retry);
+
+  const modern = await open('modern');
+  const modernMetadata = {documentRevision:'99', recoveryFrontier:[8,1,16,1,24,2]};
+  const notoBytes = new Uint8Array(await (await fetch(notoPath)).arrayBuffer());
+  const excalBytes = new Uint8Array(await (await fetch(excalifontPath)).arrayBuffer());
+  const modernNoto = await modern.text.importFont(notoBytes);
+  const modernHand = await modern.text.importFont(excalBytes, {fallback:modernNoto.fontId});
+  const modernLatin = await modern.text.importFont(excalBytes);
+  const hostBytes = new Uint8Array(excalBytes.length + 1);
+  hostBytes.set(excalBytes);
+  hostBytes[excalBytes.length] = 1;
+  const custom = await modern.text.importFont(hostBytes);
+  const mixed = await addText(modern, modernHand.fontId, 'Axiom 白板');
+  await addText(modern, modernLatin.fontId, 'Latin',24,88);
+  await addText(modern, custom.fontId, 'Custom',24,144);
+  const saved = await capture(modern,modernMetadata);
+  const documentId = modern.readState().documentId;
+  await close(modern);
+
+  const batch = await open('batch', {documentId,restore:{bytes:saved.bytes,metadata:{
+    ...modernMetadata,checkpointDigest:saved.checkpointDigest,resourceBinding:'81',
+  }}});
+  const batchResult = await batch.fonts.load();
+  const failures = Object.fromEntries(batchResult.failed.map(({fontId,reason}) => [fontId,reason]));
+  check(batchResult.loaded.length === 1 && sameId(batchResult.loaded[0],modernLatin.fontId) &&
+    failures[custom.fontId] === 'unsupported' && failures[modernNoto.fontId] === 'download-failed' &&
+    failures[modernHand.fontId] === 'binding-failed', 'One batch can bind embedded 2.x bytes while classifying independent failures');
+  const batchProgress = [];
+  const again = await batch.fonts.load({onProgress:event => batchProgress.push(event)});
+  check(again.loaded.some(font => sameId(font,modernNoto.fontId)) &&
+    again.loaded.some(font => sameId(font,modernHand.fontId)) && again.failed.length === 1 &&
+    again.failed[0].fontId === custom.fontId && modernNoto.fontId !== legacy.fontId,
+    'Retry preserves both the SHA-derived 2.x fallback identity and the unsupported custom reference');
+  check(allProgress(batchProgress,modernNoto.fontId,null) &&
+    batchProgress.some(event => sameId(event,modernHand.fontId) && event.phase === 'binding'),
+    'A compressed response never reports compressed Content-Length as decoded total');
+  check(equalBytes(saved.bytes,(await capture(batch,modernMetadata)).bytes), '2.x recovery preserves snapshot bytes');
+  const mixedEditor = await batch.text.edit(mixed.id);
+  check(mixedEditor.format.font === modernHand.fontId && mixedEditor.geometry.available &&
+    mixedEditor.geometry.diagnostics.length === 0, 'Restored fallback fonts shape the authored mixed-script text');
+  await batch.text.finish();
+  await close(batch);
+
+  const controller = await open('controller', {}, true);
+  const controllerProgress = [];
+  const sketch = await controller.fonts.load('excalifont-xiaolai', {onProgress:event => controllerProgress.push(event)});
+  check((await controller.fonts.list()).some(f => f.key === sketch.key && f.loaded) &&
+    controllerProgress.some(e => e.key === 'xiaolai' && e.phase === 'downloading') &&
+    controllerProgress.at(-1).fontId === sketch.fontId,
+    'The async Controller forwards callbacks and waits for both handwriting faces');
+  await close(controller);
+  document.querySelector('#result').textContent = JSON.stringify({status:'PASS',results});
+} catch (error) {
+  document.querySelector('#result').textContent = JSON.stringify({status:'FAIL',results,error:error.stack});
+}
+</script>

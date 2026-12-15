@@ -41,6 +41,27 @@ int main() {
         options.open = {{"documentId", "11112222333344445555666677778888"}};
         axiom::Runtime a(options);
         require(a.resourceManifest().at("entries").empty(), "new Runtime already contains resources");
+        const auto startupFonts = a.listFonts();
+        require(std::count_if(startupFonts.begin(), startupFonts.end(),
+                    [](const auto& font) { return font.at("loaded") == true; }) == 2,
+                "Windows startup faces are unavailable");
+        (void)a.textIntent(0, {{"x",24},{"y",24}});
+        const auto fontGeneration = a.state().at("generation");
+        unsigned chunks = 0, bindings = 0;
+        axiom::FontLoadOptions fontOptions;
+        fontOptions.onProgress = [&](const axiom::FontLoadProgress& progress) {
+            if (progress.phase == axiom::FontLoadProgress::Phase::binding) ++bindings;
+            else ++chunks;
+        };
+        const auto managed = a.loadFont("noto-sans-cjk-sc", fontOptions);
+        require(managed.at("fontId") == "0202fc00000000000000000000000000" &&
+                    chunks > 1 && bindings == 1 && a.state().at("generation") == fontGeneration &&
+                    a.state().at("canUndo") == false && a.resourceManifest().at("entries").empty() &&
+                    a.textSnapshot().at("phase") == 1,
+                "Windows managed font was not bound outside canonical history");
+        require(a.loadFont("noto-sans-cjk-sc", fontOptions) == managed && bindings == 1 &&
+                    a.loadFonts().at("loaded").empty(), "Windows redundant font load");
+        (void)a.textIntent(2);
         wchar_t executable[32768]{};
         const auto length = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
         require(length != 0 && length < std::size(executable), "cannot locate host font fixture");

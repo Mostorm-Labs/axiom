@@ -1,4 +1,7 @@
-add_library(axiom_sdk_session STATIC session.cpp)
+include(${PROJECT_SOURCE_DIR}/cmake/AxiomManagedFonts.cmake)
+axiom_generate_managed_fonts("${CMAKE_CURRENT_BINARY_DIR}/embedded_fonts.inc" embed)
+add_library(axiom_sdk_session STATIC session.cpp managed_fonts.cpp)
+target_include_directories(axiom_sdk_session PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(axiom_sdk_session PUBLIC canvas_runtime_composition)
 target_include_directories(axiom_sdk_session PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")

@@ -1,6 +1,7 @@
 #include "canvas/semantic/apply_plan.hpp"
 
 #include "canvas/semantic/idempotency.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/semantic/staged_object_view.hpp"
 #include "sha256_internal.hpp"
 #include "container_operation_internal.hpp"
@@ -137,26 +138,22 @@ PrepareResult prepareApplyPlan(const Operation& operation, const StatefulValidat
         }
     }, operation.payload);
     if (!status.ok()) return rejected(status);
-    const auto validateTextReferences=[&](const ObjectRecord& object) {
-        const RichTextContent* content = nullptr;
-        if (object.kind == ObjectKind::kRichText && object.kind_version >= 2U)
-            content = std::get_if<RichTextContent>(&object.content);
-        else if (const auto* shape = std::get_if<ShapeContent>(&object.content); shape && shape->label)
-            content = &*shape->label;
-        if(const auto* table=std::get_if<TableContent>(&object.content)){
-            for(const auto& cell:table->cells)for(const auto& p:cell.text.document.paragraphs)for(const auto& run:p.runs){
-                if(!context.manifest||!run.style.font_resource_id)return false;
-                if(std::none_of(context.manifest->entries.begin(),context.manifest->entries.end(),[&](const auto& e){return e.resource_id==*run.style.font_resource_id&&e.resource_kind==ResourceKind::kFont;}))return false;
-            }
-        }
-        if (!content) return true;
-        if(!context.manifest || !validateResourceManifest(*context.manifest)) return false;
-        for(const auto& paragraph:content->document.paragraphs) for(const auto& run:paragraph.runs) {
-            if(!run.style.font_resource_id)return false;
-            const auto found=std::find_if(context.manifest->entries.begin(),context.manifest->entries.end(),[&](const auto& entry){return entry.resource_id==*run.style.font_resource_id && entry.resource_kind==ResourceKind::kFont;});
-            if(found==context.manifest->entries.end())return false;
-        }
-        return true;
+    std::optional<bool> validManifest;
+    const auto manifestValid = [&] {
+        if (!validManifest)
+            validManifest = context.manifest && validateResourceManifest(*context.manifest);
+        return *validManifest;
+    };
+    const auto validateTextReferences = [&](const ObjectRecord& object) {
+        const auto* shape = std::get_if<ShapeContent>(&object.content);
+        if (((object.kind == ObjectKind::kRichText && object.kind_version >= 2) ||
+             (shape && shape->label)) && !manifestValid()) return false;
+        bool valid = true;
+        internal::visitFontReferences(object, [&](const auto& font) {
+            valid = valid && manifestValid() && font &&
+                internal::resolveFontResource(*context.manifest, *font);
+        });
+        return valid;
     };
     for(const auto& object:plan.creates)if(!validateTextReferences(object))return rejected({StatefulIssue::kInvalidReference});
     for(const auto& object:plan.replacements)if(!validateTextReferences(object))return rejected({StatefulIssue::kInvalidReference});

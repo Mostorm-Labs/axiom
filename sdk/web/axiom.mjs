@@ -2,6 +2,7 @@ import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-own
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
 import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
+import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
 const anchorHosts = new WeakMap();
@@ -527,7 +528,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     } finally {startup?.flush(); startup?.stop();}
     if(['_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free','UTF8ToString','stringToNewUTF8'].some(key=>typeof module[key]!=='function'))throw new AxiomError('INCOMPATIBLE_ENGINE');
     const buildInfo = call('version');
-    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1)
+    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1||buildInfo.features?.managedFonts!==1)
       throw new AxiomError('INCOMPATIBLE_ENGINE');
     const initial=mount.getBoundingClientRect(),dpr=devicePixelRatio||1;
     if(!(initial.width>0&&initial.height>0))throw new AxiomError('INVALID_SIZE');
@@ -625,7 +626,16 @@ export async function createRuntime({mount, documentId, restore, initialResource
     };
     if(onChange)subscribe('state',onChange);
     const cpuWorkers=new Set();
-    const api={
+    const fontCommand = (action, args = {}, bytes) => call('fonts', {action, ...args}, bytes).value;
+    const fonts = createManagedFonts({
+      list: () => fontCommand('list'),
+      plan: key => enqueue(() => fontCommand('plan', key === undefined ? {} : {key}), false, false),
+      bind: (fontId, bytes) => enqueue(() => fontCommand('bind', {fontId}, bytes), false),
+      source: fontAssetSource(assets),
+      isOpen: () => !closed && !closing && !closeBarrier,
+      onObserverError: error => emitError(listenerError(error)),
+    });
+    const api={fonts,
       version:SDK_VERSION, canvas:canonical,
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,

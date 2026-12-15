@@ -2,6 +2,7 @@ add_library(canvas_runtime_semantic STATIC
     src/applied_operation_ledger.cpp
     src/change_set.cpp
     src/resource_manifest.cpp
+    src/managed_fonts.cpp
     src/sha256_internal.cpp
     src/indexed_object_store.cpp
     src/idempotency.cpp
@@ -38,7 +39,9 @@ add_library(canvas_runtime_semantic STATIC
     src/atomic_apply.cpp
     src/change_set_builder.cpp
     src/operation_engine.cpp)
-target_include_directories(canvas_runtime_semantic PUBLIC include)
+include(${PROJECT_SOURCE_DIR}/cmake/AxiomManagedFonts.cmake)
+axiom_generate_managed_fonts("${CMAKE_CURRENT_BINARY_DIR}/managed_font_catalog.inc" catalog)
+target_include_directories(canvas_runtime_semantic PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 if(AXIOM_FC08_QUALIFICATION_HOOKS)
   # Header layout and private access must agree in every linked owner/consumer.
   target_compile_definitions(canvas_runtime_semantic PUBLIC AXIOM_FC08_QUALIFICATION_HOOKS=1)
