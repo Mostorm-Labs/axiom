@@ -283,8 +283,8 @@ void nativeNavigationKeepsBrushPreviewAndCanonicalAligned(BrushNavigation order,
   batch.samples.front().sequence=3;batch.samples.front().timestampNs=3000;
   auto& up = batch.samples.front();
   up.phase = input::PointerPhase::kUp;
-  up.x = zoomBeforeUp ? 170 : 80;
-  up.y = zoomBeforeUp ? 75 : 40;
+  up.x = zoomBeforeUp ? 170.0F : 80.0F;
+  up.y = zoomBeforeUp ? 75.0F : 40.0F;
   assert(composition.submit(batch));
   if (!zoomBeforeUp) zoom();
   if (continuePan) {
