@@ -7,10 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "canvas/scene/direct_render_scene.hpp"
+#include "canvas/scene/scene.hpp"
+#include "canvas/scene/uniform_grid_spatial_index.hpp"
 #include "canvas/semantic/snapshot.hpp"
 
 namespace fs = std::filesystem;
@@ -188,20 +192,40 @@ void assertStageCorrelation(const std::string& evidence) {
     assert(field(evidence, "canonical_ids") == "[501,502,503,504,505,506,507,508,509]");
     assert(field(evidence, "runtime_ids") == "[501,502,503,504,505,506,507,508,509]");
     assert(field(evidence, "scene_ids") == "[501,502,503,504,505,506,507,508,509]");
-    assert(field(evidence, "visibility_ids") == "[501,502,503,504,505,506,507,508]");
-    assert(field(evidence, "draw_ids") == "[501,502,503,504,505,506,507,508]");
-    assert(field(evidence, "reference_ids") == "[501,502,503,504,505,506,507,508]");
-    assert(field(evidence, "backend_ids") == "[501,502,503,504,505,506,507,508]");
+    // Both ink kinds paint above the connector and Sticky, in stroke order.
+    for (const auto* stage : {"visibility_ids", "draw_ids", "reference_ids", "backend_ids"})
+        assert(field(evidence, stage) == "[501,502,503,504,507,508,505,506]");
     assert(field(evidence, "canonical_kinds") ==
            "[\"Shape\",\"Image\",\"VectorPath\",\"RichText\",\"VectorStroke\",\"DabStroke\",\"Connector\",\"Sticky\",\"Group\"]");
     assert(field(evidence, "runtime_kinds") == field(evidence, "canonical_kinds"));
     assert(field(evidence, "scene_kinds") ==
-           "[\"Shape\",\"Image\",\"VectorPath\",\"RichText\",\"VectorStroke\",\"DabStroke\",\"Connector\",\"Shape\",\"Shape\"]");
+           "[\"Shape\",\"Image\",\"VectorPath\",\"RichText\",\"VectorStroke\",\"DabStroke\",\"Connector\",\"Sticky\",\"Shape\"]");
     assert(field(evidence, "reference_kinds") ==
-           "[\"Shape\",\"Image\",\"VectorPath\",\"RichText\",\"VectorStroke\",\"DabStroke\",\"Connector\",\"Sticky\"]");
+           "[\"Shape\",\"Image\",\"VectorPath\",\"RichText\",\"Connector\",\"Sticky\",\"VectorStroke\",\"DabStroke\"]");
     assert(field(evidence, "backend_kinds") == field(evidence, "reference_kinds"));
     assert(field(evidence, "runtime_group_findable") == "true");
     assert(field(evidence, "group_absent_from_pixel_stages") == "true");
+}
+
+void assertOverlappingInkOrder() {
+    using namespace canvas;
+    Scene scene(std::make_unique<DirectRenderScene>(), std::make_unique<UniformGridSpatialIndex>());
+    const auto record = [](std::uint32_t id, SceneObjectKind kind) {
+        const auto flags = static_cast<SceneRecordFlags>(
+            static_cast<std::uint32_t>(SceneRecordFlags::kVisible) |
+            static_cast<std::uint32_t>(SceneRecordFlags::kHitTestable));
+        return SceneRecord{ObjectId::fromUint64(id), SceneOrderKey(id), kind, flags,
+                           {0, 0, 40, 40}, ContentRevision(1), {id, 1}, {id, 1}};
+    };
+    const auto vector = record(505, SceneObjectKind::kVectorStroke);
+    const auto dab = record(506, SceneObjectKind::kDabStroke);
+    const auto sticky = record(508, SceneObjectKind::kSticky);
+    assert(scene.replace({SceneRevision(1), {dab, sticky, vector}}));
+    const auto visible = scene.query({{0, 0, 40, 40}});
+    const auto hits = scene.hitTest({{20, 20}, 0, {}, 3});
+    assert(visible && hits);
+    assert((visible.value().backToFront == std::vector<ObjectId>{sticky.objectId, vector.objectId, dab.objectId}));
+    assert((hits.value().frontToBack == std::vector<ObjectId>{dab.objectId, vector.objectId, sticky.objectId}));
 }
 
 } // namespace
@@ -251,6 +275,7 @@ int main() {
     const auto evidence_text = text(first / "render-evidence.json");
     assertDescriptor(expected_text, evidence_text);
     assertStageCorrelation(evidence_text);
+    assertOverlappingInkOrder();
     assert(field(evidence_text, "pipeline_stages") ==
            "[\"SnapshotCodec.decode\",\"SnapshotBootstrapper.restore\",\"IndexedObjectStore\",\"FullSceneCompiler\",\"Scene\",\"RuntimeScene\",\"VisibilityResolver\",\"DirectReferenceSource\",\"FramePlanBuilder\",\"FrameOrchestrator\",\"SkiaHeadlessBackend\"]");
 

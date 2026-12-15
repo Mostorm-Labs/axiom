@@ -1,23 +1,77 @@
 #include "ink_playground_host.hpp"
 
+#include <algorithm>
 #include <cassert>
-#include <fstream>
-#include <string>
+#include <cmath>
+#include <cstdio>
+
+namespace canvas {
+extern thread_local void (*observeSceneQuery)(const SceneQuery&, const SceneQueryResult&) noexcept;
+}
 
 namespace {
+struct Observation {
+  unsigned calls = 0;
+  canvas::foundation::WorldRect bounds{};
+  canvas::SceneQueryDiagnostics diagnostics{};
+  std::uint64_t targets = 0;
+};
+
+Observation observed;
+
+Observation dragNearNeighbour(std::size_t count) {
+  using Phase = canvas::input::PointerPhase;
+  canvas::ink_playground::InkPlaygroundHost host;
+  assert(host.bindSurface(640, 480));
+  assert(host.seedQualificationFixture(count));
+  host.setPlatformPresentationDeferred(true);
+  assert(host.setSelectionMode(true) && host.selectAtViewPoint(16, 16));
+  assert(host.applyViewportNavigation({
+      canvas::interaction::ViewportNavigationKind::kBrowserGesture, 0, 0, 0, 0, 3}));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
+  const auto generation = host.semanticGeneration();
+  // The first 24x24 shape is centred at (36,36) at 3x. Move its right
+  // edge to within two screen pixels of the adjacent column at x=96.
+  assert(host.selectionPointer(104U, Phase::kDown, 36, 36));
+  observed = {};
+  canvas::observeSceneQuery = [](const auto& request, const auto& result) noexcept {
+    ++observed.calls;
+    observed.bounds = request.worldRect;
+    observed.diagnostics = result.diagnostics;
+  };
+  assert(host.selectionPointer(104U, Phase::kMove, 58, 36));
+  canvas::observeSceneQuery = nullptr;
+  observed.targets = host.snapCandidateCount();
+  const auto& bounds = observed.bounds;
+  const auto& diagnostics = observed.diagnostics;
+  std::printf("objects=%zu queries=%u bounds=[%.2f,%.2f,%.2f,%.2f] examined=%llu visible=%llu targets=%llu\n",
+      count, observed.calls, bounds.left, bounds.top, bounds.right, bounds.bottom,
+      static_cast<unsigned long long>(diagnostics.candidatesExamined),
+      static_cast<unsigned long long>(diagnostics.visibleRecords),
+      static_cast<unsigned long long>(observed.targets));
+  assert(observed.calls == 1U);
+  assert(bounds.left < 0 && bounds.left > -64 && bounds.top < 0 && bounds.top > -64);
+  assert(bounds.right > 64 && bounds.right < 96 && bounds.bottom > 64 && bounds.bottom < 96);
+  assert(diagnostics.visibleRecords == 9U && observed.targets == 8U);
+  assert(diagnostics.candidatesExamined >= diagnostics.visibleRecords && diagnostics.candidatesExamined < count);
+  assert(host.selectionOverlay());
+  const auto& guides = host.selectionOverlay()->guides();
+  assert(std::any_of(guides.begin(), guides.end(), [](const auto& guide) {
+    return guide.axis == canvas::render::SnapGuideAxis::kVertical && std::abs(guide.start.x - 96.0F) < 0.01F;
+  }));
+  assert(host.selectionPointer(104U, Phase::kCancel, 58, 36));
+  assert(host.semanticGeneration() == generation && !host.selectionTransformActive());
+  return observed;
+}
 
 void snap_pointer_path_uses_scene_query() {
-  std::ifstream source(std::string(AXIOM_INK_PLAYGROUND_SOURCE_DIR) +
-                       "/common/ink_playground_host.cpp");
-  assert(source.good());
-  const std::string text((std::istreambuf_iterator<char>(source)),
-                         std::istreambuf_iterator<char>());
-  const auto begin = text.find("bool InkPlaygroundHost::selectionPointer");
-  const auto end = text.find("interaction::SubmitResult InkPlaygroundHost::submit(", begin);
-  assert(begin != std::string::npos && end != std::string::npos && end > begin);
-  const auto hotPath = text.substr(begin, end - begin);
-  assert(hotPath.find("runtimeSceneHost_->query(canvas::SceneQuery{") != std::string::npos);
-  assert(hotPath.find("runtimeScene().records()") == std::string::npos);
+  const auto base = dragNearNeighbour(256);
+  for (const auto count : {4096U, 16384U}) {
+    const auto more = dragNearNeighbour(count);
+    assert(more.bounds == base.bounds);
+    assert(more.diagnostics.candidatesExamined == base.diagnostics.candidatesExamined);
+    assert(more.targets == base.targets);
+  }
 }
 
 }  // namespace

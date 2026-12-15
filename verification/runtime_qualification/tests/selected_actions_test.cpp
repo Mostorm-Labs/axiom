@@ -483,13 +483,29 @@ void selected_preimage_matrix_uses_real_conditional_history() {
       assert(host.creationPointer(key, PointerPhase::kDown, 20, 20));
       assert(host.creationPointer(key, PointerPhase::kUp, 100, 80));
       auto sibling = Access::objects(host).front();
+      const auto originalId = sibling.id;
       sibling.id = canvas::foundation::ObjectId::fromUint64(0xFFFF);
       sibling.placement.order_key = OrderKey{{0xF0}};
       sibling.transform.tx = 180;
       assert(Access::applyRemote(host, InsertObjectsOp{{sibling}}));
       assert(host.setSelectionMode(true));
-      // Both the filled Shapes and the diagonal Line/Arrow contain this point.
-      assert(host.selectAtViewPoint(60, 50));
+      host.clearSelection();
+      canvas::foundation::WorldPoint hit{60, 50};
+      if (preset == CreationPreset::kLine || preset == CreationPreset::kArrow) {
+        // A routed connector can turn at a corner. Pick a real segment in
+        // world coordinates with the fixture's identity viewport.
+        const auto* record = Access::runtimeScene(host).find(originalId);
+        assert(record);
+        const auto& route = std::get<canvas::scene::ConnectorGeometry>(record->derivedGeometry).route;
+        assert(route.size() >= 2U);
+        const auto x = (route[0].x + route[1].x) * 0.5;
+        const auto y = (route[0].y + route[1].y) * 0.5;
+        const auto& t = record->transform;
+        hit = {static_cast<float>(t.a * x + t.c * y + t.tx),
+               static_cast<float>(t.b * x + t.d * y + t.ty)};
+      }
+      assert(host.selectAtViewPoint(hit.x, hit.y));
+      assert(host.selectedObjectCount() == 1U && host.selectedPrimaryObject() == originalId);
       const auto before = Access::objects(host);
       const auto operationCount = host.submittedOperationCount();
       const auto generation = host.semanticGeneration().value();

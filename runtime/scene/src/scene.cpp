@@ -20,6 +20,9 @@
 #include <utility>
 
 namespace canvas {
+#if defined(AXIOM_OBSERVE_SCENE_QUERY)
+thread_local void (*observeSceneQuery)(const SceneQuery&, const SceneQueryResult&) noexcept = nullptr;
+#endif
 namespace {
 struct ScenePreparationTimer {
     std::uint64_t& total;std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
@@ -1286,6 +1289,9 @@ foundation::Result<SceneQueryResult> Scene::query(const SceneQuery& request) con
         result.backToFront.erase(std::unique(result.backToFront.begin(), result.backToFront.end()),
                                  result.backToFront.end());
         result.diagnostics.visibleRecords = result.backToFront.size();
+#if defined(AXIOM_OBSERVE_SCENE_QUERY)
+        if (observeSceneQuery) observeSceneQuery(request, result);
+#endif
         return foundation::Result<SceneQueryResult>::success(std::move(result));
     } catch (const std::bad_alloc&) {
         return foundation::Result<SceneQueryResult>::failure(

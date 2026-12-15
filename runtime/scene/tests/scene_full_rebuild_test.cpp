@@ -85,7 +85,11 @@ void testRecordStoreReplaceAndValidation(TestContext& context) {
     EXPECT(context, prepared.value().contentBounds() == expectedBounds);
     store.commit(std::move(prepared.value()));
     EXPECT(context, store.records().size() == 2U);
-    EXPECT(context, store.find(second.objectId) == &store.records()[0]);
+    const auto secondHandle = store.handleFor(second.objectId);
+    EXPECT(context, secondHandle != 0 && secondHandle != store.handleFor(first.objectId));
+    const auto* found = store.find(second.objectId);
+    EXPECT(context, found && *found == second);
+    EXPECT(context, store.records()[0] == second && store.records()[1] == first);
     EXPECT(context, store.estimatedBytes() >= sizeof(SceneRecordStore));
 
     const auto duplicate = store.prepareReplace(std::vector<SceneRecord>{first, first});
@@ -97,6 +101,18 @@ void testRecordStoreReplaceAndValidation(TestContext& context) {
     EXPECT(context, !invalidResult.hasValue());
     EXPECT(context, invalidResult.error().code == ErrorCode::kInvalidReference);
     EXPECT(context, store.records().size() == 2U);
+    EXPECT(context, store.handleFor(second.objectId) == secondHandle);
+    auto replacement = store.prepareReplace(std::vector<SceneRecord>{first});
+    EXPECT(context, replacement.hasValue());
+    if (!replacement) return;
+    store.commit(std::move(replacement.value()));
+    EXPECT(context, store.find(second.objectId) == nullptr && store.handleFor(second.objectId) == 0);
+    auto restored = store.prepareReplace(std::vector<SceneRecord>{second, first});
+    EXPECT(context, restored.hasValue());
+    if (!restored) return;
+    store.commit(std::move(restored.value()));
+    EXPECT(context, store.handleFor(second.objectId) != 0 && store.handleFor(second.objectId) != secondHandle);
+    EXPECT(context, store.records()[0] == second && store.records()[1] == first);
 }
 
 void testDirectRenderSceneFullReplace(TestContext& context) {

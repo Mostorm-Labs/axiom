@@ -662,7 +662,6 @@ TEST_F(MultiSelectionMSE, MSE_11) {
 }
 #endif
 
-#if AXIOM_MSE_HAS_DEBUG_UI
 TEST_F(MultiSelectionMSE, MSE_24) {
   std::ifstream file(AXIOM_MSE_HOST_FONT, std::ios::binary);
   ASSERT_TRUE(file);
@@ -720,6 +719,10 @@ TEST_F(MultiSelectionMSE, MSE_24) {
   Access::select(composition.qualificationRuntime(), {id(1), id(2)});
   ASSERT_EQ(facade.readSelectionSummary().primary, id(1));
   ASSERT_TRUE(composition.registerSource(7024U));
+  const auto& editor = composition.qualificationRuntime();
+  const auto objects = editor.snapshotObjects();
+  const auto operations = editor.submittedOperationCount();
+  const auto history = Access::historySize(editor);
   std::uint64_t sequence = 0;
   for (const auto phase : {input::PointerPhase::kDown, input::PointerPhase::kUp,
                            input::PointerPhase::kDown, input::PointerPhase::kUp}) {
@@ -727,17 +730,29 @@ TEST_F(MultiSelectionMSE, MSE_24) {
     batch.samples.push_back({7024U, 1U, ++sequence, sequence * 1000U, 350.0F, 30.0F,
         0, 0, 0, {}, {}, input::SampleProvenance::kConfirmedCurrent, phase});
     ASSERT_TRUE(composition.submit(batch));
-    EXPECT_EQ(facade.readTextEditor().phase, runtime::TextPhase::kClosed)
-        << "pointer sequence " << sequence << " textTool " << composition.qualificationRuntime().textTool();
+    EXPECT_EQ(facade.readTextEditor().phase,
+              sequence == 4 ? runtime::TextPhase::kEditing : runtime::TextPhase::kClosed)
+        << "pointer sequence " << sequence;
+    if (sequence == 2)
+      EXPECT_EQ(facade.readSelectionSummary().roots, std::vector<foundation::ObjectId>{id(2)});
   }
-  // Web emits dblclick after two pointer ups; the host translates that event
-  // into the point intent. Win32 uses its distinct WM_LBUTTONDBLCLK path.
+  const auto opened = facade.readTextEditor();
+  ASSERT_EQ(opened.phase, runtime::TextPhase::kEditing);
+  ASSERT_EQ(opened.token.object, id(2));
+  // A following double-click intent must not open another session.
   edit.kind = runtime::TextIntentKind::kEditAtPoint; edit.requestId++;
+  edit.token = {};
   ASSERT_EQ(facade.submitTextIntent(edit).status, runtime::TextStatus::kQueued);
   ASSERT_TRUE(composition.ownerPump());
-  ASSERT_EQ(facade.textIntentReceipt(edit.clientId, edit.requestId)->status, runtime::TextStatus::kApplied);
-  EXPECT_EQ(facade.readTextEditor().token.object, id(2));
+  const auto duplicate = facade.textIntentReceipt(edit.clientId, edit.requestId);
+  ASSERT_TRUE(duplicate);
+  EXPECT_EQ(duplicate->status, runtime::TextStatus::kBusy);
+  EXPECT_EQ(facade.readTextEditor().phase, runtime::TextPhase::kEditing);
+  EXPECT_EQ(facade.readTextEditor().token, opened.token);
   EXPECT_EQ(facade.readSelectionSummary().roots, std::vector<foundation::ObjectId>{id(2)});
+  EXPECT_EQ(editor.snapshotObjects(), objects);
+  EXPECT_EQ(editor.submittedOperationCount(), operations);
+  EXPECT_EQ(Access::historySize(editor), history);
 }
 TEST_F(MultiSelectionMSE, MSE_25) {
   std::ifstream file(AXIOM_MSE_HOST_FONT, std::ios::binary);
@@ -847,7 +862,6 @@ TEST_F(MultiSelectionMSE, MSE_25) {
   for (const auto& run : label.document.paragraphs.front().runs) text += run.text;
   EXPECT_NE(text.find('!'), std::string::npos);
 }
-#endif
 
 TEST_F(MultiSelectionMSE, MSE_12) {
   preparePartialFillFixture();

@@ -4,6 +4,7 @@
 
 #include <cassert>
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,7 @@ canvas::semantic::ObjectRecord makeRecord(canvas::semantic::ObjectKind kind, std
     case canvas::semantic::ObjectKind::kConnector: object.content = canvas::semantic::ConnectorContent{.start = {.value = canvas::semantic::FreePointEndpoint{.point={1.0,2.0}}}, .end = {.value = canvas::semantic::AttachedEndpoint{.target_object_id = canvas::semantic::ObjectId::fromUint64(1)}}}; break;
     case canvas::semantic::ObjectKind::kSticky: object.content = canvas::semantic::StickyContent{13.0, 14.0}; break;
     case canvas::semantic::ObjectKind::kGroup: object.content = canvas::semantic::GroupContent{}; break;
+    default: std::abort(); // The nine-kind fixture has no other producers.
     }
     return object;
 }
@@ -77,7 +79,7 @@ int main() {
         {canvas::semantic::ObjectId::fromUint64(4), canvas::semantic::ObjectKind::kRichText, 1, std::nullopt, {4}, 4.0, "4:1,0,0,1,4,0:text:1:hello", {}, {}, {4,0,4,0}, {}},
         {canvas::semantic::ObjectId::fromUint64(5), canvas::semantic::ObjectKind::kVectorStroke, 1, std::nullopt, {5}, 5.0, "5:1,0,0,1,5,0:vstroke:7:brush:0:0:0,0,0,0:0:0:1:0:::0:0:0:0:0:1,2,0,0,0", {1,2,1,2}, {1,2,1,2}, {6,2,6,2}, {}},
         {canvas::semantic::ObjectId::fromUint64(6), canvas::semantic::ObjectKind::kDabStroke, 1, std::nullopt, {6}, 6.0, "6:1,0,0,1,6,0:dstroke:8:brush:0:0:0,0,0,0:0:0:1:0:::0:0:0:0:0:2,3,4,0,0", {0,1,4,5}, {0,1,4,5}, {6,1,10,5}, {}},
-        {canvas::semantic::ObjectId::fromUint64(7), canvas::semantic::ObjectKind::kConnector, 1, std::nullopt, {7}, 7.0, "7:1,0,0,1,7,0:connector:1:free:1,2:attached:1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,:auto:", {1,0,1.5,2}, {-1,-2,3.5,4}, {6,-2,10.5,4}, {canvas::semantic::ObjectId::fromUint64(1)}},
+        {canvas::semantic::ObjectId::fromUint64(7), canvas::semantic::ObjectKind::kConnector, 1, std::nullopt, {7}, 7.0, "7:1,0,0,1,7,0:connector:1:free:1,2:attached:1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,:auto:", {1,0.5,1.375,2}, {-1,-1.5,3.375,4}, {6,-1.5,10.375,4}, {canvas::semantic::ObjectId::fromUint64(1)}},
         {canvas::semantic::ObjectId::fromUint64(8), canvas::semantic::ObjectKind::kSticky, 1, std::nullopt, {8}, 8.0, "8:1,0,0,1,8,0:sticky:13:14", {0,0,13,14}, {0,0,13,14}, {8,0,21,14}, {}},
         {canvas::semantic::ObjectId::fromUint64(9), canvas::semantic::ObjectKind::kGroup, 1, canvas::semantic::ObjectId::fromUint64(1), {9}, 10.0, "9:1,0,0,1,10,0:group", {}, {}, {}, {canvas::semantic::ObjectId::fromUint64(1)}}};
     const canvas::semantic::SemanticReadView view(store, canvas::semantic::SemanticGeneration(4));
@@ -93,6 +95,15 @@ int main() {
         assert(actual != nullptr);
         assertExpected(*actual, row);
     }
+    // The logical attachment is unchanged. On this short segment the drawn
+    // endpoint is inset by one quarter, before stroke expansion and translation.
+    const auto& line = std::get<canvas::scene::ConnectorGeometry>(
+        first.value().find(canvas::semantic::ObjectId::fromUint64(7))->derivedGeometry);
+    assert(line.start.x == 1 && line.start.y == 2);
+    assert(line.end.x == 1.5F && line.end.y == 0);
+    assert(line.route.size() == 2U);
+    assert(line.route.front().x == line.start.x && line.route.front().y == line.start.y);
+    assert(line.route.back().x == 1.375F && line.route.back().y == 0.5F);
     for (const auto& object : expected) {
         const auto* row = first.value().find(object.id);
         assert(row != nullptr);

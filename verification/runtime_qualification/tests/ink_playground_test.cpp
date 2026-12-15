@@ -8,9 +8,25 @@
 #include <string_view>
 
 namespace {
+using Access = canvas::ink_playground::InkPlaygroundHistoryTestAccess;
+
+void unbound_stroke_does_not_commit() {
+  canvas::ink_playground::InkPlaygroundHost host;
+  const auto generation = host.semanticGeneration();
+  canvas::input::PointerSampleBatch batch;
+  batch.samples.push_back({1, 1'000'000, 2.0F, 3.0F, 0.5F, false});
+  assert(host.beginStroke(17));
+  assert(host.accept(batch, 1'000'000));
+  assert(!host.commitStroke(17, 71));
+  assert(host.semanticGeneration() == generation && host.submittedOperationCount() == 0U);
+  assert(host.canonicalStrokes().empty() && Access::objects(host).empty());
+  assert(Access::historySize(host) == 0U);
+}
+
 void composition_test() {
   canvas::ink_playground::InkPlaygroundHost host;
   assert(host.productionPathComplete());
+  assert(host.bindSurface(320, 180));
   canvas::input::PointerSampleBatch batch;
   batch.samples.push_back({1, 1'000'000, 2.0F, 3.0F, 0.5F, false});
   batch.samples.push_back({2, 2'000'000, 4.0F, 5.0F, 0.8F, true});
@@ -44,15 +60,41 @@ void surface_test() {
   assert(host.bindSurface(320, 180));
   assert(host.surface().available);
   assert(host.surface().generation == 2);
-  assert(host.presentCanonicalFrame(1, 0.0));
+  assert(host.beginBrushSession(33U, 1U));
+  assert(host.appendBrushSample(33U, 20, 30, 0.5, 1U));
+  assert(host.appendBrushSample(33U, 100, 60, 0.7, 2U));
+  assert(host.finishBrushSession(33U));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
+  const auto records = Access::objects(host);
+  const auto generation = host.semanticGeneration();
+  assert(records.size() == 1U && host.canUndo());
   assert(host.resizeSurface(640, 360));
   assert(host.surface().generation == 3);
   assert(host.surface().width == 640);
+  host.setPlatformPresentationDeferred(true);
+  const auto submit = [&] {
+    assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
+    const auto frame = host.lastSubmittedCanonicalFrame();
+    assert(frame);
+    return canvas::render::PresentedFeedback{
+        frame->viewId, frame->frameId, frame->surfaceGeneration, frame->metricsGeneration,
+        canvas::render::PresentOutcome::kPresented,
+        canvas::render::PresentEvidenceKind::kPlatformQualified, std::nullopt};
+  };
+  const auto old = submit();
   assert(host.loseSurface());
-  assert(!host.surface().available);
-  assert(host.resizeSurface(800, 450));
-  assert(host.surface().generation == 4);
-  assert(host.surface().available);
+  assert(!host.surface().available && !host.resizeSurface(800, 450));
+  assert(!host.receivePlatformPresented(old));
+  assert(host.surface().generation == 3 && !host.canUndo());
+  assert(host.rebindSurface({800, 450, 800, 450, 1, 1}));
+  assert(host.surface().generation == 4 && host.surface().available);
+  assert(host.surface().width == 800 && host.surface().height == 450);
+  const auto current = submit();
+  assert(!host.receivePlatformPresented(old));
+  assert(host.receivePlatformPresented(current));
+  assert(host.semanticGeneration() == generation && Access::objects(host) == records);
+  assert(host.undo() && Access::objects(host).empty());
+  assert(host.redo() && Access::objects(host) == records);
 }
 
 void preview_points_test() {
@@ -74,6 +116,7 @@ void preview_points_test() {
 
 void repeated_strokes_test() {
   canvas::ink_playground::InkPlaygroundHost host;
+  assert(host.bindSurface(320, 180));
   canvas::input::PointerSampleBatch first;
   first.samples.push_back({1, 1'000'000, 10.0F, 20.0F, 0.5F, false});
   assert(host.beginStroke(21));
@@ -90,6 +133,11 @@ void repeated_strokes_test() {
   assert(strokes.size() == 2);
   assert(strokes[0].front().x == 10.0F);
   assert(strokes[1].front().x == 100.0F);
+  const auto records = Access::objects(host);
+  assert(records.size() == 2U);
+  assert(records[0].id == canvas::foundation::ObjectId::fromUint64(21));
+  assert(records[1].id == canvas::foundation::ObjectId::fromUint64(22));
+  assert(host.semanticGeneration().value() == 2U && host.canonicalCommitOrdinal() == 2U);
 }
 
 void legacy_lines_use_top_draw_lane_test() {
@@ -125,6 +173,7 @@ void platform_test() {
 
 void multipointer_test() {
   canvas::ink_playground::InkPlaygroundHost host;
+  assert(host.bindSurface(320, 180));
   const canvas::input::PointerKey first{7, 1, 1};
   const canvas::input::PointerKey second{7, 2, 1};
   assert(host.beginStroke(first, 101));
@@ -138,7 +187,10 @@ void multipointer_test() {
   assert(host.cancelStroke(first));
   assert(host.commitStroke(second, 102, 202));
   assert(!host.commitStroke(first, 101, 201));
-  assert(host.canonicalStrokes().size() == 1);
+  assert(host.canonicalStrokes().size() == 1 && host.canonicalStrokes().front().front().x == 20.0F);
+  const auto records = Access::objects(host);
+  assert(records.size() == 1U && records.front().id == canvas::foundation::ObjectId::fromUint64(102));
+  assert(host.submittedOperationCount() == 1U);
 }
 
 void provisional_zero_mutation_test() {
@@ -294,7 +346,7 @@ void qualification_metrics_are_real_observations_test() {
 
 int main(int argc, char** argv) {
   const std::string_view mode = argc > 1 ? argv[1] : "composition";
-  if (mode == "composition") composition_test();
+  if (mode == "composition") { unbound_stroke_does_not_commit(); composition_test(); }
   else if (mode == "hud") hud_test();
   else if (mode == "surface") surface_test();
   else if (mode == "preview") preview_points_test();

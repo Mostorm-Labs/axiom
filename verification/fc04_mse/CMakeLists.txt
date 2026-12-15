@@ -1,6 +1,8 @@
 add_executable(axiom_fc04_mse_tests mse_01_27_test.cpp)
 target_link_libraries(axiom_fc04_mse_tests PRIVATE canvas_runtime_composition GTest::gtest_main)
-target_compile_definitions(axiom_fc04_mse_tests PRIVATE AXIOM_RUNTIME_QUALIFICATION=1 MSE_REPO_ROOT="${PROJECT_SOURCE_DIR}")
+target_compile_definitions(axiom_fc04_mse_tests PRIVATE AXIOM_RUNTIME_QUALIFICATION=1
+    MSE_REPO_ROOT="${PROJECT_SOURCE_DIR}"
+    AXIOM_MSE_HOST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf")
 target_compile_features(axiom_fc04_mse_tests PRIVATE cxx_std_20)
 if(MSVC)
   target_compile_options(axiom_fc04_mse_tests PRIVATE /W4 /permissive- /WX /EHsc)
@@ -8,6 +10,10 @@ else()
   target_compile_options(axiom_fc04_mse_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 foreach(number RANGE 1 27)
+  # Only the ImGui draft-cancel case needs the legacy controller.
+  if(number EQUAL 11 AND NOT AXIOM_BUILD_DEBUG_UI)
+    continue()
+  endif()
   if(number LESS 10)
     set(id "0${number}")
   else()

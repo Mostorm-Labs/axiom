@@ -1,4 +1,5 @@
 #include "canvas/scene/incremental_runtime_coordinator.hpp"
+#include "canvas/scene/full_scene_compiler.hpp"
 #include "canvas/scene/testing/fake_render_scene.hpp"
 #include "canvas/scene/testing/fake_spatial_index.hpp"
 #include "canvas/semantic/reference_object_store.hpp"
@@ -11,20 +12,25 @@
 #include <optional>
 #include <vector>
 
-// The independent FullSceneCompiler projection family is intentionally kept
-// out of this translation unit; its test-only adapter is exercised by the
-// standalone A6 oracle target once the production name collision is resolved.
-
 namespace {
-canvas::SceneRecord record(std::uint64_t id) {
+// The fixture uses IDs 1..9. Preserve the real projection in the Scene
+// participant so it can publish dependent geometry on the next delta.
+canvas::SceneRecord record(const canvas::InspectionRecord& source) {
+    const auto slot = source.objectId.bytes[0];
+    const bool group = source.kind == canvas::semantic::ObjectKind::kGroup;
     return canvas::SceneRecord{
-        .objectId = canvas::ObjectId::fromUint64(id),
-        .orderKey = canvas::SceneOrderKey(id),
-        .flags = canvas::SceneRecordFlags::kVisible,
-        .worldBounds = canvas::WorldRect{0, 0, 1, 1},
+        .objectId = source.objectId,
+        .orderKey = canvas::SceneOrderKey(slot),
+        .kind = group ? canvas::SceneObjectKind::kShape : static_cast<canvas::SceneObjectKind>(source.kind),
+        .flags = group ? canvas::SceneRecordFlags::kNone : canvas::SceneRecordFlags::kVisible,
+        .worldBounds = source.worldBounds,
         .contentRevision = canvas::ContentRevision(1),
-        .renderPayload = canvas::RenderPayloadRef{static_cast<std::uint32_t>(id), 1},
-        .hitGeometry = canvas::HitGeometryRef{static_cast<std::uint32_t>(id), 1},
+        .renderPayload = canvas::RenderPayloadRef{slot, 1},
+        .hitGeometry = canvas::HitGeometryRef{slot, 1},
+        .localTransform = source.transform,
+        .derivedGeometry = source.derivedGeometry,
+        .properties = source.properties,
+        .hierarchyOrder = source.hierarchyOrder,
     };
 }
 
@@ -52,11 +58,17 @@ canvas::semantic::ObjectRecord semanticRecord(canvas::semantic::ObjectKind kind,
     case canvas::semantic::ObjectKind::kDabStroke:
         object.content = canvas::semantic::DabStrokeContent{}; break;
     case canvas::semantic::ObjectKind::kConnector:
-        object.content = canvas::semantic::ConnectorContent{}; break;
+        object.content = canvas::semantic::ConnectorContent{
+            {canvas::semantic::FreePointEndpoint{{1, 2}}},
+            {canvas::semantic::AttachedEndpoint{canvas::semantic::ObjectId::fromUint64(1),
+                                               canvas::semantic::StablePortAnchor{4}}}};
+        break;
     case canvas::semantic::ObjectKind::kSticky:
         object.content = canvas::semantic::StickyContent{13.0, 14.0}; break;
     case canvas::semantic::ObjectKind::kGroup:
         object.content = canvas::semantic::GroupContent{}; break;
+    default:
+        std::abort(); // The nine-kind fixture has no other producers.
     }
     return object;
 }
@@ -66,16 +78,41 @@ bool equivalent(const canvas::RuntimeSceneRecord& actual,
     return actual.objectId == expected.objectId && actual.kind == expected.kind &&
            actual.kindVersion == expected.kindVersion && actual.placement == expected.placement &&
            actual.transform == expected.transform && actual.properties == expected.properties &&
-           actual.content == expected.content && actual.eraseMasks == expected.eraseMasks;
+           actual.content == expected.content && actual.eraseMasks == expected.eraseMasks &&
+           actual.geometryBounds == expected.geometryBounds &&
+           actual.visualBounds == expected.visualBounds && actual.worldBounds == expected.worldBounds &&
+           actual.directDependencies == expected.directDependencies;
 }
 
 class Compiler final : public canvas::ISemanticSceneCompiler {
   public:
     explicit Compiler(bool failIncremental = false) : failIncremental_(failIncremental) {}
     canvas::foundation::Result<canvas::CompiledSceneSnapshot> compileFull(
-        const canvas::semantic::SemanticReadView&) const override {
-        return canvas::foundation::Result<canvas::CompiledSceneSnapshot>::success(
-            canvas::CompiledSceneSnapshot{canvas::SceneRevision(1), {record(1)}});
+        const canvas::semantic::SemanticReadView& view) const override {
+        using Result = canvas::foundation::Result<canvas::CompiledSceneSnapshot>;
+        const auto full = canvas::FullSceneCompiler::compile(view);
+        if (!full) return Result::failure(full.error());
+        canvas::CompiledSceneSnapshot snapshot{canvas::SceneRevision(view.generation().value()), {}};
+        for (const auto& row : full.value().records) snapshot.records.push_back(record(row));
+        return Result::success(std::move(snapshot));
+    }
+    canvas::foundation::Result<canvas::CompiledSceneDelta> compilePreparedDelta(
+        const canvas::semantic::SemanticReadView& view, const canvas::semantic::ChangeSet& changes,
+        std::span<const canvas::RuntimeSceneRecord> affected, const canvas::SceneReadView& published) const override {
+        auto delta = compileDelta(view, changes);
+        if (!delta) return delta;
+        for (const auto& row : affected) {
+            const auto* previous = published.find(row.objectId);
+            if (!previous) return canvas::foundation::Result<canvas::CompiledSceneDelta>::failure(
+                {canvas::foundation::ErrorCode::kMissingObject, "Missing update target"});
+            auto next = *previous;
+            next.worldBounds = row.worldBounds;
+            next.localTransform = row.transform;
+            next.derivedGeometry = row.derivedGeometry;
+            next.contentRevision = canvas::ContentRevision(view.generation().value());
+            delta.value().mutations.push_back({canvas::SceneMutationKind::kUpdate, row.objectId, *previous, next});
+        }
+        return delta;
     }
     canvas::foundation::Result<canvas::CompiledSceneDelta> compileDelta(
         const canvas::semantic::SemanticReadView&,
@@ -118,10 +155,24 @@ int main() {
         canvas::IncrementalRuntimeCoordinator runtime(binding);
         const canvas::SceneCommitInput seedInput(canvas::semantic::SemanticGeneration(1), view);
         if (!runtime.recover(Compiler{}, seedInput)) return EXIT_FAILURE;
-        for (std::uint64_t step = 2; step <= 1001; ++step) {
+        const auto wireId = canvas::semantic::ObjectId::fromUint64(7);
+        const auto* wire = runtime.runtimeScene().find(wireId);
+        if (!wire) return EXIT_FAILURE;
+        const auto oldBounds = wire->geometryBounds;
+        for (std::uint64_t step = 2; step <= 1002; ++step) {
             const auto before = canvas::semantic::SemanticGeneration(step - 1);
             const auto after = canvas::semantic::SemanticGeneration(step);
-            const auto changes = canvas::semantic::ChangeSet::fromChanges(before, after, {});
+            std::vector<canvas::semantic::ObjectSemanticChange> edits;
+            if (step == 1002) {
+                // Only the target changes. The attached connector's display
+                // route and expanded bounds must follow in this publication.
+                auto target = semanticRecord(canvas::semantic::ObjectKind::kShape, 1, seed);
+                target.transform.tx += 60;
+                if (!canvas::semantic::internal::ObjectStoreMutator::replaceExisting(store, target))
+                    return EXIT_FAILURE;
+                edits.push_back({target.id, canvas::semantic::SemanticChangeFlags::kTransform, {}});
+            }
+            const auto changes = canvas::semantic::ChangeSet::fromChanges(before, after, std::move(edits));
             const auto incrementalView = canvas::semantic::SemanticReadView(store, after);
             const canvas::SceneCommitInput input(before, after, incrementalView, &changes);
             const auto applied = runtime.apply(Compiler{}, input);
@@ -137,15 +188,19 @@ int main() {
                 std::cerr << "R07 mismatch seed=" << seed << " step=" << step << "\n";
                 return EXIT_FAILURE;
             }
+            const auto publishedScene = scene.read();
             for (const auto& expected : reference.records) {
                 const auto* actual = runtime.runtimeScene().find(expected.objectId);
-                if (actual == nullptr || !equivalent(*actual, expected)) {
+                const auto* published = publishedScene.find(expected.objectId);
+                if (!actual || !equivalent(*actual, expected) || !published ||
+                    published->worldBounds != expected.worldBounds) {
                     std::cerr << "R07 record divergence seed=" << seed << " step=" << step
                               << " object_byte0=" << static_cast<unsigned>(expected.objectId.bytes[0]) << "\n";
                     return EXIT_FAILURE;
                 }
             }
         }
+        if (runtime.runtimeScene().find(wireId)->geometryBounds == oldBounds) return EXIT_FAILURE;
     }
 
     // Incremental staging must consume the canonical ChangeSet and preserve

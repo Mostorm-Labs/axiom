@@ -100,12 +100,35 @@ int main() {
     auto arrowRecord = record;
     arrowRecord.kind = canvas::SceneObjectKind::kConnector;
     arrowRecord.worldBounds = {0.0F, -8.0F, 100.0F, 8.0F};
-    arrowRecord.derivedGeometry = canvas::scene::ConnectorGeometry{{0.0F,0.0F},{100.0F,0.0F},{},true};
+    using namespace canvas::semantic;
+    arrowRecord.properties.entries = {{0x201U, ConnectorDecorationValue::kArrow}};
+    const auto route = [&](ConnectorRouting routing, double x, double y) {
+        const ConnectorContent content{{FreePointEndpoint{{0, 0}}}, {FreePointEndpoint{{x, y}}}, routing};
+        return canvas::scene::connectorGeometry(content, arrowRecord.properties);
+    };
+    const auto straight = route(ConnectorRouting::kStraight, 100, 0);
+    if (!straight || straight->route.size() != 2 || !straight->arrow_end) return EXIT_FAILURE;
+    arrowRecord.derivedGeometry = *straight;
     if (!arrow.replace({canvas::SceneRevision(1), {arrowRecord}})) return EXIT_FAILURE;
     const auto arrowInterior = arrow.hitTest({{90.0F, 4.0F}, 0.0F, {}, 1});
     if (!arrowInterior || arrowInterior.value().frontToBack.size() != 1U) {
         std::cerr << "arrowhead interior off line segment must hit\n";
         return EXIT_FAILURE;
     }
+    const auto shaftOutside = arrow.hitTest({{50, 4}, 0, {}, 1});
+    if (!shaftOutside || !shaftOutside.value().frontToBack.empty()) return EXIT_FAILURE;
+    const auto elbow = route(ConnectorRouting::kOrthogonal, 100, 80);
+    if (!elbow || elbow->route.size() < 3) return EXIT_FAILURE;
+    arrowRecord.worldBounds = {-8, -8, 108, 88};
+    arrowRecord.derivedGeometry = *elbow;
+    if (!arrow.replace({canvas::SceneRevision(2), {arrowRecord}})) return EXIT_FAILURE;
+    const auto& bend = elbow->route[elbow->route.size() - 2];
+    const canvas::WorldPoint inside = bend.x == 100 ? canvas::WorldPoint{96, 70}
+                                                    : canvas::WorldPoint{90, 76};
+    const auto bentHit = arrow.hitTest({inside, 0, {}, 1});
+    if (!bentHit || bentHit.value().frontToBack.size() != 1U) return EXIT_FAILURE;
+    const auto collapsed = route(ConnectorRouting::kStraight, 0, 0);
+    if (!collapsed || canvas::scene::connectorMarkerGeometry(*collapsed, false).count != 0U)
+        return EXIT_FAILURE;
     return EXIT_SUCCESS;
 }

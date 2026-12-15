@@ -164,8 +164,8 @@ if(BUILD_TESTING)
     "${CMAKE_BINARY_DIR}/dui-m1-qualification")
   add_executable(axiom_g46b_query_structure_tests tests/viewport_query_structure_test.cpp)
   target_link_libraries(axiom_g46b_query_structure_tests PRIVATE axiom_qualification_common)
-  target_compile_definitions(axiom_g46b_query_structure_tests PRIVATE
-    AXIOM_INK_PLAYGROUND_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  set_property(SOURCE "${PROJECT_SOURCE_DIR}/runtime/scene/src/scene.cpp"
+    TARGET_DIRECTORY canvas_runtime_scene APPEND PROPERTY COMPILE_DEFINITIONS AXIOM_OBSERVE_SCENE_QUERY=1)
   target_compile_features(axiom_g46b_query_structure_tests PRIVATE cxx_std_20)
   if(MSVC)
     target_compile_options(axiom_g46b_query_structure_tests PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)

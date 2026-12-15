@@ -112,6 +112,11 @@ target_link_libraries(axiom_rich_text_layout_red_test PRIVATE canvas_runtime_sce
 
 add_executable(canvas_fc02_shape_label_scene_test shape_label_scene_test.cpp)
 target_link_libraries(canvas_fc02_shape_label_scene_test PRIVATE canvas_runtime_scene canvas_runtime_semantic)
+target_include_directories(canvas_fc02_shape_label_scene_test PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src)
+if(TARGET axiom_text_layout_tests)
+    target_compile_definitions(canvas_fc02_shape_label_scene_test PRIVATE
+        AXIOM_LABEL_FONT="${CANVAS_SKIA_SDK_ROOT}/resources/fonts/Roboto-Regular.ttf")
+endif()
 target_compile_features(canvas_fc02_shape_label_scene_test PRIVATE cxx_std_20)
 add_test(NAME canvas_fc02_shape_label_scene COMMAND canvas_fc02_shape_label_scene_test)
 

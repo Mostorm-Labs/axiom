@@ -1,4 +1,5 @@
 #include "../common/creation_session.hpp"
+#include "ink_playground_history_test_access.hpp"
 
 #include <cassert>
 #include <limits>
@@ -113,7 +114,7 @@ void fixed_edge_must_not_suppress_movable_endpoint() {
   assert(session.preview().snapped);
 }
 
-void connector_endpoint_attaches_to_shape_target() {
+void line_alignment_does_not_attach_an_endpoint() {
   CreationSession session;
   const PointerKey key{25U, 1U, 1U};
   session.setSnapTargets({{canvas::foundation::ObjectId::fromUint64(202U),
@@ -121,10 +122,60 @@ void connector_endpoint_attaches_to_shape_target() {
   assert(session.begin(key, CreationPreset::kLine, CreationStyle{},
                        {20.0F, 70.0F}, {0.0F, 0.0F, 240.0F, 180.0F}, 702));
   assert(session.move(key, {98.0F, 70.0F}));
-  const auto& connector = std::get<ConnectorContent>(session.preview().record.content);
-  const auto* attached = std::get_if<canvas::semantic::AttachedEndpoint>(&connector.end.value);
-  assert(attached != nullptr);
-  assert(attached->target_object_id == canvas::foundation::ObjectId::fromUint64(202U));
+  const auto connector = std::get<ConnectorContent>(session.preview().record.content);
+  const auto* end = std::get_if<canvas::semantic::FreePointEndpoint>(&connector.end.value);
+  assert(end && end->point.x == 98 && end->point.y == 70);
+  assert(std::holds_alternative<canvas::semantic::FreePointEndpoint>(connector.start.value));
+  const auto committed = session.finish(key);
+  assert(committed && std::get<ConnectorContent>(committed->record.content) == connector);
+}
+
+void arrow_picks_shape_port_or_perimeter(float y, bool port) {
+  using namespace canvas::semantic;
+  using Access = canvas::ink_playground::InkPlaygroundHistoryTestAccess;
+  using Phase = canvas::input::PointerPhase;
+  canvas::ink_playground::InkPlaygroundHost host;
+  assert(host.bindSurface(240, 180));
+  ObjectRecord target;
+  target.id = ObjectId::fromUint64(202U);
+  target.kind = ObjectKind::kShape;
+  target.kind_version = 1U;
+  target.content = ShapeContent{1, 60, 60};
+  target.transform.tx = 100;
+  target.transform.ty = 40;
+  target.placement.order_key = OrderKey{{1}};
+  assert(Access::applyRemote(host, InsertObjectsOp{{target}}));
+  const auto before = Access::objects(host);
+  const auto operations = host.submittedOperationCount();
+  const auto generation = host.semanticGeneration();
+  assert(host.selectCreationPreset(CreationPreset::kArrow));
+  const PointerKey canceled{25U, 1U, 1U};
+  assert(host.creationPointer(canceled, Phase::kDown, 20, y));
+  assert(host.creationPointer(canceled, Phase::kMove, 98, y));
+  assert(host.creationPointer(canceled, Phase::kCancel, 98, y));
+  assert(!host.creationActive() && Access::objects(host) == before);
+  assert(host.semanticGeneration() == generation && host.submittedOperationCount() == operations);
+  assert(!host.canUndo());
+
+  const PointerKey key{25U, 2U, 1U};
+  assert(host.creationPointer(key, Phase::kDown, 20, y));
+  assert(host.creationPointer(key, Phase::kMove, 98, y));
+  assert(host.creationPointer(key, Phase::kUp, 98, y));
+  assert(host.submittedOperationCount() == operations + 1U);
+  const auto created = host.selectedObjectRecord();
+  assert(created && created->kind == ObjectKind::kConnector);
+  const auto& content = std::get<ConnectorContent>(created->content);
+  assert(std::holds_alternative<FreePointEndpoint>(content.start.value));
+  const auto* end = std::get_if<AttachedEndpoint>(&content.end.value);
+  assert(end && end->target_object_id == target.id);
+  if (port) {
+    const auto* anchor = std::get_if<StablePortAnchor>(&end->anchor);
+    assert(anchor && anchor->port_id == 4U);
+  } else {
+    const auto* anchor = std::get_if<AutoPerimeterAnchor>(&end->anchor);
+    assert(anchor && anchor->hint);
+  }
+  assert(host.undo() && Access::objects(host) == before);
 }
 
 void sticky_creation_keeps_square_geometry() {
@@ -147,7 +198,9 @@ int main() {
   nonfinite_move_cancels_without_ghost_session();
   offscreen_target_cannot_snap_creation();
   fixed_edge_must_not_suppress_movable_endpoint();
-  connector_endpoint_attaches_to_shape_target();
+  line_alignment_does_not_attach_an_endpoint();
+  arrow_picks_shape_port_or_perimeter(70, true);
+  arrow_picks_shape_port_or_perimeter(50, false);
   sticky_creation_keeps_square_geometry();
   return 0;
 }
