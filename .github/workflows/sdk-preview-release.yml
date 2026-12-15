@@ -237,8 +237,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
       !inputs.publish_release && !inputs.browser_probe_only &&
-      github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
-      github.run_attempt == '1'
+      github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -249,6 +248,12 @@ jobs:
       SHA256: ${{ needs.build.outputs.npm_preview_sha256 }}
       REGISTRY: http://npm.nearhub.cc/
     steps:
+      - name: Require a new preview dispatch
+        if: github.run_attempt != '1'
+        shell: bash
+        run: |
+          echo "Start a new dispatch. Inspect the original npm version before retrying publication." >&2
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: axiom-web-preview-npm-${{ github.run_attempt }}
@@ -266,6 +271,7 @@ jobs:
           scope: '@mostorm'
           always-auth: true
       - name: Publish and verify the private Web preview
+        if: github.run_attempt == '1'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
         shell: bash
