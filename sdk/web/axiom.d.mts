@@ -18,16 +18,43 @@ export interface AnchorLayer {
   dispose(): void;
 }
 export function createAnchorLayer(options: {runtime: Runtime}): AnchorLayer;
-export type RuntimeStartupProgress =
+export type WasmTransferProgress =
   | {
-      phase: 'downloading';
-      asset: 'axiom.wasm';
-      /** Decoded bytes read from the main WASM response body. */
-      loadedBytes: number;
-      /** Total decoded bytes, or null when the size cannot be determined reliably. */
+      source: 'network';
+      /** Encoded response body bytes received over the network so far, or null when not reliably observable in real time. */
+      loadedBytes: number | null;
+      /** Total encoded response body bytes, or null when not reliably known. */
       totalBytes: number | null;
     }
-  | {phase: 'initializing'};
+  | {
+      /** Confirmed from cache; no WASM response body was downloaded over the network. */
+      source: 'cache';
+      loadedBytes: 0;
+      totalBytes: 0;
+    }
+  | {
+      /** Transfer source could not be reliably determined. */
+      source: 'unknown';
+      loadedBytes: null;
+      totalBytes: null;
+    };
+export type RuntimeStartupProgress =
+  | {
+      phase: 'loading';
+      asset: 'axiom.wasm';
+      decoded: {
+        /** Decoded bytes read from the main WASM response stream. */
+        loadedBytes: number;
+        /** Total decoded bytes, or null when the size cannot be determined reliably. */
+        totalBytes: number | null;
+      };
+      /** Network-transferred WASM response body bytes, excluding HTTP headers and TLS overhead. */
+      transfer: WasmTransferProgress;
+    }
+  | {
+      /** Main WASM response body has finished reading while Runtime is still initializing; compilation may already be underway. */
+      phase: 'initializing';
+    };
 export interface RuntimeOptions {
   diagnostics?:DiagnosticsOptions;
   mount: HTMLElement; documentId?: Id128; assetBaseURL?: URL | string;

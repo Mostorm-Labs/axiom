@@ -52,14 +52,26 @@ enumerating declarations or a successful synthetic test name.
 
 The Web facade accepts `RuntimeOptions.onStartupProgress` for the main WASM
 only. Each factory invocation owns its observer and emits caller-owned values
-on the Web owner thread. The loader counts decoded response bytes as the
-compiler consumes the response, coalesces intermediate updates, and keeps
-the byte count monotonic across Emscripten's normal fallback. It emits
-`initializing` once at a successful end of the body. The factory Promise still
-reports startup success or failure. Observer errors use `EVENT_LISTENER_FAILED`.
-The matching package embeds the uncompressed WASM hash and size. An exposed
-`X-Axiom-Wasm-SHA256` response header can select that total for compressed
-delivery. Unknown or inconsistent totals are represented by `null`.
+on the Web owner thread. Each `loading` event reports `decoded` response bytes
+as the compiler consumes the response stream (coalescing intermediate updates
+and keeping `decoded.loadedBytes` monotonically non-decreasing across
+Emscripten's normal fallback) separately from `transfer` (`WasmTransferProgress`),
+which reports network-transferred WASM body octets without HTTP header or TLS
+overhead. During streaming before Resource Timing completes, or when transfer
+origin/size cannot be confirmed reliably (such as cross-origin responses without
+`Timing-Allow-Origin`, Service Worker interceptions, or custom `fetch`
+transports), `transfer` reports `source: 'unknown'` with `null` byte counts; it
+never estimates wire bytes from decoded bytes or infers network delivery from
+`Content-Length`. Confirmed HTTP cache hits and `304 Not Modified` revalidations
+reusing a cached body report `source: 'cache'` with `0` transfer bytes while
+`decoded` continues to report bytes read from the stream. Confirmed network
+transfers report `source: 'network'` with observed `encodedBodySize` at body
+completion. It emits `initializing` once at a successful end of the body. The
+factory Promise still reports startup success or failure. Observer errors use
+`EVENT_LISTENER_FAILED`. The matching package embeds the uncompressed WASM hash
+and size. An exposed `X-Axiom-Wasm-SHA256` response header can select
+`decoded.totalBytes` for compressed delivery. Unknown or inconsistent totals are
+represented by `null`.
 
 Web display continuity correction: Shell chrome overlays the mount rather than
 participating in its layout. Continuous mount resize observations are coalesced

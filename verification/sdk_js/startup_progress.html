@@ -21,7 +21,13 @@ WebAssembly.instantiateStreaming = (...args) => {
   return instantiateStreaming(...args);
 };
 
-async function start(scenario, {factory = createRuntime, withoutObserver = false, listenerThrows = false} = {}) {
+async function start(scenario, {
+  label = scenario,
+  factory = createRuntime,
+  withoutObserver = false,
+  listenerThrows = false,
+  mutateEvent = false,
+} = {}) {
   const mount = document.createElement('div');
   mount.style.cssText = scenario === 'initialization' ? 'width:0;height:0' : 'width:320px;height:200px';
   document.body.append(mount);
@@ -33,7 +39,15 @@ async function start(scenario, {factory = createRuntime, withoutObserver = false
     const runtime = await factory({
       mount, assetBaseURL, onError: error => errors.push(error.code),
       ...(withoutObserver ? {} : {onStartupProgress(event) {
-        events.push({...event, streamCalls: streamCalls - streamsAtStart});
+        const snapshot = structuredClone(event);
+        events.push({...snapshot, streamCalls: streamCalls - streamsAtStart});
+        if (mutateEvent && event.phase === 'loading') {
+          event.decoded.loadedBytes = -1;
+          event.decoded.totalBytes = -1;
+          event.transfer.source = 'cache';
+          event.transfer.loadedBytes = 0;
+          event.transfer.totalBytes = 0;
+        }
         if (listenerThrows && events.length === 1) throw Error('consumer callback failed');
       }}),
     });
@@ -43,67 +57,161 @@ async function start(scenario, {factory = createRuntime, withoutObserver = false
   } catch (error) {
     events.push({phase: 'rejected', code: error.code ?? error.name});
   } finally {
-    check(mount.childElementCount === 0, scenario + ' cleans up its mount');
+    check(mount.childElementCount === 0, label + ' cleans up its mount');
     mount.remove();
   }
-  checks[scenario] = {events, errors};
-  return checks[scenario];
+  checks[label] = {events, errors};
+  return checks[label];
 }
 
+function sameTransfer(a, b) {
+  return Boolean(a && b) && a.source === b.source && a.loadedBytes === b.loadedBytes && a.totalBytes === b.totalBytes;
+}
+
+const UNKNOWN_TRANSFER = {source: 'unknown', loadedBytes: null, totalBytes: null};
+const CACHE_TRANSFER = {source: 'cache', loadedBytes: 0, totalBytes: 0};
+
 try {
-  const {wasmBytes} = await fetch('/startup-info').then(response => response.json());
-  function success(scenario, totalBytes, {streaming = true, rejection} = {}) {
-    const {events} = checks[scenario];
-    const downloads = events.slice(0, -2);
-    check(downloads.length > 1, scenario + ' publishes multiple in-flight counts');
-    check(downloads.every((event, i) => event.phase === 'downloading' && event.asset === 'axiom.wasm' &&
-      Number.isSafeInteger(event.loadedBytes) && event.loadedBytes > (downloads[i - 1]?.loadedBytes ?? 0) &&
-      event.totalBytes === totalBytes && event.loadedBytes <= wasmBytes),
-      scenario + ' uses monotonic decoded bytes and the expected total');
-    check(downloads.at(-1).loadedBytes === wasmBytes &&
-      downloads.slice(0, -1).some(event => event.loadedBytes < wasmBytes),
-      scenario + ' reports the actual unpacked WASM length at EOF');
-    if (streaming)
-      check(downloads.some(event => event.loadedBytes < wasmBytes && event.streamCalls > 0),
-        scenario + ' feeds the streaming compiler before EOF');
+  const {wasmBytes, gzipBytes, brotliBytes} = await fetch('/startup-info').then(response => response.json());
+
+  function verifySuccess(label, decodedTotal, expectedFinalTransfer, {
+    streaming = true,
+    rejection,
+    requireInFlight = true,
+  } = {}) {
+    const {events} = checks[label];
+    const loadings = events.slice(0, -2);
+    check(loadings.length >= (requireInFlight ? 2 : 1), label + ' publishes loading progress events');
+    check(loadings.every((event, i) => event.phase === 'loading' && event.asset === 'axiom.wasm' &&
+      !('loadedBytes' in event) && !('totalBytes' in event) &&
+      Number.isSafeInteger(event.decoded?.loadedBytes) &&
+      event.decoded.loadedBytes >= (loadings[i - 1]?.decoded.loadedBytes ?? 0) &&
+      event.decoded.totalBytes === decodedTotal && event.decoded.loadedBytes <= wasmBytes),
+      label + ' uses monotonic decoded bytes and expected decoded total');
+    check(loadings.at(-1).decoded.loadedBytes === wasmBytes,
+      label + ' reports actual decoded WASM length at EOF');
+    if (requireInFlight) {
+      check(loadings.slice(0, -1).some(event => event.decoded.loadedBytes < wasmBytes),
+        label + ' publishes intermediate decoded progress before EOF');
+      check(loadings.slice(0, -1).every(event => sameTransfer(event.transfer, UNKNOWN_TRANSFER)),
+        label + ' does not fabricate real-time transfer bytes before completion');
+    }
+    check(sameTransfer(loadings.at(-1).transfer, expectedFinalTransfer),
+      label + ' reports expected final transfer accounting');
+    if (streaming && requireInFlight)
+      check(loadings.some(event => event.decoded.loadedBytes < wasmBytes && event.streamCalls > 0),
+        label + ' feeds the streaming compiler before EOF');
     check(events.at(-2).phase === 'initializing' &&
+      !('decoded' in events.at(-2)) && !('transfer' in events.at(-2)) &&
       (rejection ? events.at(-1).phase === 'rejected' && events.at(-1).code === rejection
                  : events.at(-1).phase === 'resolved'),
-      scenario + ' reports initialization before the expected Promise settlement');
+      label + ' reports initialization before expected Promise settlement');
   }
 
   await start('identity');
-  success('identity', wasmBytes);
+  verifySuccess('identity', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes});
+
   await start('gzip', {factory: createController});
-  success('gzip', wasmBytes);
+  verifySuccess('gzip', wasmBytes, {source: 'network', loadedBytes: gzipBytes, totalBytes: gzipBytes});
+
+  await start('brotli');
+  verifySuccess('brotli', wasmBytes, {source: 'network', loadedBytes: brotliBytes, totalBytes: brotliBytes});
+
   await start('gzip-unmatched');
-  success('gzip-unmatched', null);
+  verifySuccess('gzip-unmatched', null, {source: 'network', loadedBytes: gzipBytes, totalBytes: gzipBytes});
+
+  await start('chunked-gzip');
+  verifySuccess('chunked-gzip', wasmBytes, {source: 'network', loadedBytes: gzipBytes, totalBytes: gzipBytes});
+
+  await start('cache', {label: 'cache-cold'});
+  verifySuccess('cache-cold', wasmBytes, {source: 'network', loadedBytes: gzipBytes, totalBytes: gzipBytes});
+  await start('cache', {label: 'cache-hit'});
+  verifySuccess('cache-hit', wasmBytes, CACHE_TRANSFER, {requireInFlight: false});
+
+  await start('revalidate', {label: 'revalidate-cold'});
+  verifySuccess('revalidate-cold', wasmBytes, {source: 'network', loadedBytes: gzipBytes, totalBytes: gzipBytes});
+  await start('revalidate', {label: 'revalidate-304'});
+  verifySuccess('revalidate-304', wasmBytes, CACHE_TRANSFER, {requireInFlight: false});
+
   await start('cross-origin');
-  success('cross-origin', null);
+  verifySuccess('cross-origin', null, UNKNOWN_TRANSFER);
+
   await start('cross-origin-matched');
-  success('cross-origin-matched', wasmBytes);
+  verifySuccess('cross-origin-matched', wasmBytes, UNKNOWN_TRANSFER);
+
+  await start('cross-origin-tao');
+  verifySuccess('cross-origin-tao', wasmBytes, {source: 'network', loadedBytes: gzipBytes, totalBytes: gzipBytes});
+
+  await start('cross-origin-tao-cache', {label: 'cross-origin-tao-cache-cold'});
+  verifySuccess('cross-origin-tao-cache-cold', wasmBytes, {source: 'network', loadedBytes: gzipBytes, totalBytes: gzipBytes});
+  await start('cross-origin-tao-cache', {label: 'cross-origin-tao-cache-hit'});
+  verifySuccess('cross-origin-tao-cache-hit', wasmBytes, CACHE_TRANSFER, {requireInFlight: false});
+
+  // Synthetic custom fetch without any PerformanceResourceTiming entry for the requested WASM URL.
+  const nativeFetch = globalThis.fetch;
+  const wasmBuffer = await nativeFetch('/axiom.wasm').then(response => response.arrayBuffer());
+  const wasmBytesCopy = new Uint8Array(wasmBuffer);
+  const customWasmURL = new URL('/startup/custom-fetch/axiom.wasm', location.href).href;
+  globalThis.fetch = (input, init) => {
+    const target = typeof input === 'string' ? input : input?.url;
+    if (target !== customWasmURL) return nativeFetch(input, init);
+    let offset = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (offset >= wasmBytesCopy.byteLength) {
+          controller.close();
+          return;
+        }
+        const end = Math.min(offset + 1024 * 1024, wasmBytesCopy.byteLength);
+        controller.enqueue(wasmBytesCopy.subarray(offset, end));
+        offset = end;
+      },
+    });
+    return Promise.resolve(new Response(stream, {
+      status: 200,
+      headers: {'Content-Type': 'application/wasm', 'Content-Length': String(wasmBytesCopy.byteLength)},
+    }));
+  };
+  try {
+    await start('custom-fetch');
+  } finally {
+    globalThis.fetch = nativeFetch;
+  }
+  verifySuccess('custom-fetch', null, UNKNOWN_TRANSFER, {requireInFlight: false});
+
   await start('fallback');
-  success('fallback', wasmBytes, {streaming: false});
+  verifySuccess('fallback', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes}, {streaming: false});
+
   await start('retry');
-  success('retry', wasmBytes);
+  verifySuccess('retry', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes});
+
   await start('initialization');
-  success('initialization', wasmBytes, {rejection: 'INVALID_SIZE'});
+  verifySuccess('initialization', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes}, {rejection: 'INVALID_SIZE'});
 
   const interrupted = await start('truncated');
-  check(interrupted.events.some(event => event.phase === 'downloading') &&
+  check(interrupted.events.some(event => event.phase === 'loading') &&
     interrupted.events.every((event, i) => event.phase !== 'initializing' &&
-      (event.phase !== 'downloading' || event.loadedBytes > (interrupted.events[i - 1]?.loadedBytes ?? 0))) &&
+      (event.phase !== 'loading' || (
+        event.decoded.loadedBytes >= (interrupted.events[i - 1]?.decoded.loadedBytes ?? 0) &&
+        sameTransfer(event.transfer, UNKNOWN_TRANSFER)))) &&
     interrupted.events.at(-1).phase === 'rejected', 'truncated transfer rejects without completion');
 
   const legacy = await start('legacy', {withoutObserver: true});
   check(legacy.events.length === 1 && legacy.events[0].phase === 'resolved', 'observer is optional');
 
   await Promise.all([start('parallel-a'), start('parallel-b')]);
-  success('parallel-a', wasmBytes);
-  success('parallel-b', wasmBytes);
+  verifySuccess('parallel-a', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes});
+  verifySuccess('parallel-b', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes});
 
-  const listener = await start('listener-error', {listenerThrows: true});
-  success('listener-error', wasmBytes);
+  await Promise.all([
+    start('parallel-same', {label: 'parallel-same-a'}),
+    start('parallel-same', {label: 'parallel-same-b'}),
+  ]);
+  verifySuccess('parallel-same-a', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes});
+  verifySuccess('parallel-same-b', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes});
+
+  const listener = await start('listener-error', {listenerThrows: true, mutateEvent: true});
+  verifySuccess('listener-error', wasmBytes, {source: 'network', loadedBytes: wasmBytes, totalBytes: wasmBytes});
   check(listener.errors.includes('EVENT_LISTENER_FAILED'), 'progress callback exceptions use onError');
 
   result.textContent = JSON.stringify({status: 'PASS', results, buildInfo, checks});

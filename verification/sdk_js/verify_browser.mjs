@@ -28,7 +28,7 @@ try {
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
   await fs.copyFile(new URL('./shell_axis.html',import.meta.url),path.join(files,'shell_axis.html'));
   server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');
-    if(startupFixture?.serve(url,res))return;
+    if(startupFixture?.serve(url,res,req))return;
     const pathname=startupFixture?url.pathname.replace(/^\/startup\/[a-z-]+\//,'/'):url.pathname;
     const p=path.resolve(files,'.'+pathname.replace(/\/$/,'/index.html'));
     if(!p.startsWith(files+path.sep))throw Error('path');
@@ -65,8 +65,11 @@ try {
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!fontsOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
   if(startupOnly){
-    for(const scenario of ['identity','gzip','gzip-unmatched','cross-origin','cross-origin-matched','initialization','legacy','parallel-a','parallel-b','listener-error'])
+    for(const scenario of ['identity','gzip','brotli','gzip-unmatched','chunked-gzip','cache','cross-origin','cross-origin-matched','cross-origin-tao','cross-origin-tao-cache','initialization','legacy','parallel-a','parallel-b','listener-error'])
       assert.equal(startupFixture.requests[scenario],1,scenario+' only requests the main WASM once');
+    assert.equal(startupFixture.requests.revalidate,2,'revalidate hits server once for 200 and once for 304');
+    assert.equal(startupFixture.revalidated.revalidate,1,'revalidate serves 304 Not Modified on second request');
+    assert.equal(startupFixture.requests['parallel-same'],2,'two parallel startups on same URL each fetch once');
     assert.equal(startupFixture.requests.retry,2,'one fallback request recovers an interrupted transfer');
     await closeBrowser();
   }else if(fontsOnly||framesOnly||controllerOnly||workerOnly){await closeBrowser();}
