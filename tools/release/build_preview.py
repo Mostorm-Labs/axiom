@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.semantic.cmake_consumer import consumer_cmake_arguments
 from tools.release.preview_package import build_assets, sha256, stage_external_fonts
 from tools.release.consumer_package import JS_REQUIRED, package as build_consumer_assets, require_sdk_only
-from tools.release.version_identity import require_fresh_build
+from tools.release.npm_publish import prepare_web_preview
+from tools.release.version_identity import ci_build_number, require_fresh_build
 
 
 def run(args, env=None):
@@ -57,7 +59,7 @@ def verify_bundle(platform, archive, env, emsdk=None, chrome=None):
                  root / 'sdk/js', chrome], env)
 
 
-def verify_js_bundle(archive, demo_archive, env, emsdk, chrome):
+def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_preview_dir=None):
     with tempfile.TemporaryDirectory(prefix='axiom-js-package-') as temp:
         root = Path(temp).resolve()
         with zipfile.ZipFile(archive) as package:
@@ -70,12 +72,19 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome):
         run([node, verifier, root, chrome,evidence/'zip-browser.json'], env)
         # Exercise npm's actual publish whitelist, rather than only the ZIP.
         # This remains a local pack operation; it does not publish the package.
+        package_root = root
+        preview_version = None
+        if npm_preview_dir is not None:
+            package_root = root / 'web-preview'
+            preview_version = prepare_web_preview(
+                archive, package_root, revision, ci_build_number(env),
+                env['GITHUB_RUN_ID'], env['GITHUB_RUN_ATTEMPT'])
         packed = root / 'npm-packed'
         packed.mkdir()
         command = [node, node_root / 'node_modules/npm/bin/npm-cli.js', 'pack',
                    '--ignore-scripts', '--json', '--pack-destination', packed]
         print('COMMAND', json.dumps([str(arg) for arg in command]), flush=True)
-        result = subprocess.run([str(arg) for arg in command], cwd=root, env=env,
+        result = subprocess.run([str(arg) for arg in command], cwd=package_root, env=env,
                                 text=True, capture_output=True, check=False)
         print(result.stdout, flush=True)
         if result.stderr:
@@ -92,11 +101,19 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome):
             package.extractall(extracted, filter='data')
         consumer = extracted / 'package'
         require_sdk_only(p.relative_to(consumer).as_posix() for p in consumer.rglob('*') if p.is_file())
+        if preview_version is not None:
+            if filename != f'mostorm-axiom-{preview_version}.tgz':
+                raise RuntimeError('unexpected Web preview package name/version')
+            for path in consumer.rglob('*'):
+                if path.is_file():
+                    source = package_root / path.relative_to(consumer)
+                    if not source.is_file() or sha256(source) != sha256(path):
+                        raise RuntimeError(f'npm Web preview contains an unexpected or changed file: {path.name}')
         required = [*JS_REQUIRED, 'manifest.json']
-        required += [path.relative_to(root).as_posix()
-                     for path in (root / 'licenses').rglob('*') if path.is_file()]
+        required += [path.relative_to(package_root).as_posix()
+                     for path in (package_root / 'licenses').rglob('*') if path.is_file()]
         for name in required:
-            if not (consumer / name).is_file() or sha256(root / name) != sha256(consumer / name):
+            if not (consumer / name).is_file() or sha256(package_root / name) != sha256(consumer / name):
                 raise RuntimeError(f'npm SDK package omitted or changed {name}')
         application = packed / 'application'
         application.mkdir()
@@ -131,6 +148,14 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome):
         for feature in ('background', 'image_export', 'object_identity'):
             run([node, verifier.parent / ('verify_' + feature + '.mjs'), consumer,
                  chrome, evidence / ('npm-' + feature + '.json')], env)
+        if preview_version is not None:
+            npm_preview_dir.mkdir(parents=True)
+            tarball = Path(shutil.copyfile(packed / filename, npm_preview_dir / filename))
+            (evidence / 'npm-preview.json').write_text(json.dumps({
+                'version': preview_version, 'sha256': sha256(tarball), 'filename': filename,
+                'source_revision': revision,
+            }, indent=2) + '\n', encoding='utf-8')
+
 
 
 def main():
@@ -143,7 +168,11 @@ def main():
     p.add_argument('--revision', required=True)
     p.add_argument('--emsdk', type=Path)
     p.add_argument('--chrome', type=Path)
+    p.add_argument('--npm-preview-dir', type=Path)
+
     args = p.parse_args()
+    if args.npm_preview_dir is not None and args.platform != 'web':
+        p.error('--npm-preview-dir requires --platform web')
     require_fresh_build(os.environ)
     repo = Path(__file__).resolve().parents[2]
     actual_revision = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
@@ -230,7 +259,7 @@ def main():
         demo = prefix / 'js'
     assets = build_consumer_assets(args.platform, prefix, demo, repo, args.output, args.revision)
     if args.platform == 'web':
-        verify_js_bundle(assets[0], assets[1], env, emsdk, args.chrome)
+        verify_js_bundle(assets[0], assets[1], env, emsdk, args.chrome, args.revision, args.npm_preview_dir)
     else:
         with tempfile.TemporaryDirectory(prefix='axiom-dll-zip-') as temp:
             with zipfile.ZipFile(assets[0]) as archive:

@@ -30,7 +30,6 @@ on:
       - "verification/tests/test_build_environment.py"
       - "verification/tests/test_semantic_lock.py"
       - "verification/tests/test_semantic_sdk.py"
-      - "verification/tests/test_ci_trigger_boundaries.py"
       - ".github/workflows/build-environment-contract.yml"
       - ".github/workflows/g1-semantic-codec.yml"
       - ".github/workflows/semantic-sdk-consumer-validation.yml"
@@ -64,7 +63,6 @@ on:
       - "verification/tests/test_build_environment.py"
       - "verification/tests/test_semantic_lock.py"
       - "verification/tests/test_semantic_sdk.py"
-      - "verification/tests/test_ci_trigger_boundaries.py"
       - ".github/workflows/build-environment-contract.yml"
       - ".github/workflows/g1-semantic-codec.yml"
       - ".github/workflows/semantic-sdk-consumer-validation.yml"
@@ -159,14 +157,16 @@ jobs:
       - name: Check whitespace
         run: git diff --check
 
+  # The direct consumer workflow owns the full matrix for pull requests.
   semantic-v2-detect:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
       locked: ${{ steps.lock.outputs.locked }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - id: lock
         shell: bash
@@ -180,9 +180,9 @@ jobs:
 
   semantic-v2-validation:
     needs: semantic-v2-detect
-    if: needs.semantic-v2-detect.outputs.locked == 'true'
+    if: github.event_name != 'pull_request' && needs.semantic-v2-detect.outputs.locked == 'true'
     uses: ./.github/workflows/semantic-sdk-consumer-validation.yml
     with:
-      checkout_ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      checkout_ref: ${{ github.sha }}
     permissions:
       contents: read

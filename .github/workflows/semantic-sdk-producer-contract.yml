@@ -13,7 +13,6 @@ on:
       - "runtime/semantic/CMakeLists.txt"
       - "verification/tools/qualify_semantic_provider.py"
       - "verification/tests/test_semantic_*.py"
-      - "verification/tests/test_ci_trigger_boundaries.py"
       - "verification/tests/test_semantic_sdk_workflows.py"
       - ".github/workflows/semantic-sdk-producer-contract.yml"
       - ".github/workflows/semantic-sdk-producer.yml"

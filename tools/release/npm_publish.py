@@ -15,11 +15,12 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.release.consumer_package import JS_REQUIRED, require_sdk_only
-from tools.release.preview_package import require_font_free_payload
+from tools.release.preview_package import require_font_free_payload, sha256
 from tools.release.version_identity import validate_manifest, identity
 
 PACKAGE_NAME = '@mostorm/axiom'
 REGISTRY = 'http://npm.nearhub.cc/'
+WEB_PREVIEW_TAG = 'web-preview'
 
 
 def prepare_package(archive, output, revision):
@@ -82,6 +83,30 @@ def prepare_package(archive, output, revision):
                 shutil.copyfileobj(source, destination)
     return {'name': PACKAGE_NAME, **build, 'registry': REGISTRY,
             'tag': 'latest', 'source_revision': revision}
+
+
+def prepare_web_preview(archive, output, revision, build_number, run_id, run_attempt):
+    if not re.fullmatch(r'[1-9][0-9]*', run_id) or run_attempt != '1':
+        raise ValueError('Web preview packaging requires a fresh GitHub Actions run')
+    release = prepare_package(archive, output, revision)
+    if build_number < 1 or release['buildNumber'] != build_number:
+        raise ValueError('Web preview must use this run’s verified SDK build number')
+
+    package_path = output / 'package.json'
+    manifest_path = output / 'manifest.json'
+    package = json.loads(package_path.read_text(encoding='utf-8'))
+    version = f"{release['version']}-web.{run_id}.{run_attempt}"
+    package['version'] = version
+    package['publishConfig']['tag'] = WEB_PREVIEW_TAG
+    package_path.write_text(json.dumps(package, indent=2) + '\n', encoding='utf-8')
+
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    manifest['files']['package.json'] = sha256(package_path)
+    manifest['npm_preview'] = {'name': PACKAGE_NAME, 'version': version, 'tag': WEB_PREVIEW_TAG,
+                               'run_id': run_id, 'run_attempt': run_attempt,
+                               'source_archive_sha256': sha256(archive)}
+    manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    return version
 
 
 if __name__ == '__main__':

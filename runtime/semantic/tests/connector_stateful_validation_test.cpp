@@ -27,7 +27,7 @@ ObjectRecord record(std::uint64_t value, ObjectKind kind, std::uint32_t version 
     result.placement.order_key = OrderKey({static_cast<std::uint8_t>(value)});
     switch (kind) {
         case ObjectKind::kShape:
-            result.content = ShapeContent{7U, 10.0, 20.0};
+            result.content = ShapeContent{1U, 10.0, 20.0};
             break;
         case ObjectKind::kImage:
             result.content = ImageContent{};

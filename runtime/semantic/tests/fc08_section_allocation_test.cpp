@@ -42,7 +42,9 @@ template<class Store> void sweep(int scenario=0){
   fail_after=failure;const auto result=engine.apply(operation,ApplySource::kLocalInteraction,objects,ledger,generation,clock);fail_after=-1;
   if(result.disposition==ApplyDisposition::kApplied){succeeded=true;EXPECT_EQ(objects.size(),scenario==3?1U:2U);EXPECT_TRUE(ledger.find(operation.id));EXPECT_EQ(generation.current().value(),1U);EXPECT_EQ(clock.lastCommittedOrdinal().value(),1U);break;}
   ++rejected;EXPECT_EQ(result.disposition,ApplyDisposition::kRejected);EXPECT_EQ(objects.allObjects(),before);EXPECT_FALSE(ledger.find(operation.id));EXPECT_EQ(generation.current().value(),0U);EXPECT_EQ(clock.lastCommittedOrdinal().value(),0U);EXPECT_FALSE(result.commit_record);
-  if constexpr(std::is_same_v<Store,IndexedObjectStore>)EXPECT_TRUE(internal::ObjectStoreMutator::indexMatchesRebuild(objects));
+  if constexpr(std::is_same_v<Store,IndexedObjectStore>) {
+   EXPECT_TRUE(internal::ObjectStoreMutator::indexMatchesRebuild(objects));
+  }
  }
  std::fprintf(stdout,"post-initialization operator-new failures rejected: %zu\n",rejected);
  EXPECT_TRUE(succeeded);EXPECT_GT(rejected,20U);
