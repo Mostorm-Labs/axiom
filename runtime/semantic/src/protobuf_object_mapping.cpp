@@ -153,7 +153,7 @@ bool getTextStyle(const p::TextStyle& source,TextStyle& destination){if(!source.
 void setParagraphStyle(const ParagraphStyle& source,p::ParagraphStyle* destination){destination->set_alignment(static_cast<p::ParagraphAlignment>(source.alignment));destination->set_line_height(source.line_height);destination->set_spacing_before(source.spacing_before);destination->set_spacing_after(source.spacing_after);if(source.bulleted)destination->set_bulleted(true);}
 bool getParagraphStyle(const p::ParagraphStyle& source,ParagraphStyle& destination){if(!source.has_alignment()||!source.has_line_height()||!source.has_spacing_before()||!source.has_spacing_after())return false;destination={static_cast<ParagraphAlignment>(source.alignment()),source.line_height(),source.spacing_before(),source.spacing_after()};if(source.has_bulleted()&&!source.bulleted())return false;destination.bulleted=source.bulleted();return true;}
 
-void setRichText(const RichTextContent& source,p::ObjectContent* destination){auto* rich=destination->mutable_rich_text();if(source.layout)rich->mutable_layout()->set_wrap_width(source.layout->wrap_width);auto* doc=rich->mutable_document();for(const auto& paragraph:source.document.paragraphs){auto* pgr=appendOwned(doc->mutable_paragraphs());setId(paragraph.id,&*pgr->mutable_paragraph_id());setParagraphStyle(paragraph.style,pgr->mutable_style());for(const auto& run:paragraph.runs){auto* r=appendOwned(pgr->mutable_runs());r->set_text(run.text);setTextStyle(run.style,r->mutable_style());}}}
+template<class Text> void setRichText(const RichTextContent& source,Text* rich){if(source.layout)rich->mutable_layout()->set_wrap_width(source.layout->wrap_width);auto* doc=rich->mutable_document();for(const auto& paragraph:source.document.paragraphs){auto* pgr=appendOwned(doc->mutable_paragraphs());setId(paragraph.id,&*pgr->mutable_paragraph_id());setParagraphStyle(paragraph.style,pgr->mutable_style());for(const auto& run:paragraph.runs){auto* r=appendOwned(pgr->mutable_runs());r->set_text(run.text);setTextStyle(run.style,r->mutable_style());}}}
 bool getRichText(const p::ObjectContent& source,RichTextContent& destination){if(!source.rich_text().has_document())return false;destination.layout.reset();if(source.rich_text().has_layout()){if(!source.rich_text().layout().has_wrap_width())return false;destination.layout=RichTextLayout{source.rich_text().layout().wrap_width()};}destination.document.paragraphs.clear();for(const auto& paragraph:source.rich_text().document().paragraphs()){if(!paragraph.has_paragraph_id()||!paragraph.has_style())return false;Paragraph mapped;if(!getId(paragraph.paragraph_id(),mapped.id)||!getParagraphStyle(paragraph.style(),mapped.style))return false;for(const auto& run:paragraph.runs()){if(!run.has_text()||!run.has_style())return false;TextRun item;item.text=run.text();if(!getTextStyle(run.style(),item.style))return false;mapped.runs.push_back(std::move(item));}destination.document.paragraphs.push_back(std::move(mapped));}return true;}
 
 void setBrush(const BrushDescriptor& source,p::BrushDescriptor* destination){destination->set_brush_family_id(source.brush_family_id);destination->set_brush_version(source.brush_version);setColor(source.color,destination->mutable_color());destination->set_nominal_size(source.nominal_size);destination->set_opacity(source.opacity);destination->mutable_pressure()->set_enabled(source.pressure.enabled);if(source.pressure.size_curve){auto* c=destination->mutable_pressure()->mutable_size_curve();for(auto point:source.pressure.size_curve->points){auto* pnt=appendOwned(c->mutable_points());pnt->set_x(point.x);pnt->set_y(point.y);}}if(source.pressure.opacity_curve){auto* c=destination->mutable_pressure()->mutable_opacity_curve();for(auto point:source.pressure.opacity_curve->points){auto* pnt=appendOwned(c->mutable_points());pnt->set_x(point.x);pnt->set_y(point.y);}}destination->mutable_tilt()->set_enabled(source.tilt.enabled);destination->mutable_tilt()->set_size_influence(source.tilt.size_influence);destination->mutable_tilt()->set_angle_influence(source.tilt.angle_influence);destination->mutable_smoothing()->set_amount(source.smoothing.amount);destination->mutable_spacing()->set_normalized_spacing(source.spacing.normalized_spacing);destination->set_blend_mode(static_cast<p::BrushBlendMode>(source.blend_mode));if(source.texture_resource_id)setId(source.texture_resource_id->value,destination->mutable_texture_resource_id());}
@@ -164,13 +164,12 @@ bool getStroke(const p::StrokeRecord& source,StrokeRecord& destination){if(!sour
 void setFill(const FillStyleValue& source, p::FillStyleValue* destination) {
     std::visit([destination](const auto& value) {
         using T=std::decay_t<decltype(value)>;
-        if constexpr(std::is_same_v<T,NoFill>) destination->set_allocated_none(std::make_unique<p::NoFill>().release());
+        if constexpr(std::is_same_v<T,NoFill>) emplaceOwned(*destination,&p::FillStyleValue::set_allocated_none);
         else if constexpr(std::is_same_v<T,PatternFillV1>) {
             auto* f=destination->mutable_pattern();f->set_version(value.version);setColor(value.color,f->mutable_color());f->set_kind(static_cast<p::PatternKind>(value.kind));f->set_angle(value.angle);f->set_gap(value.gap);f->set_width(value.width);
         } else {
-            auto solid=std::make_unique<p::SolidFill>();
+            auto* solid=emplaceOwned(*destination,&p::FillStyleValue::set_allocated_solid);
             setColor(value.color,solid->mutable_color());
-            destination->set_allocated_solid(solid.release());
         }
     },source);
 }
@@ -182,30 +181,27 @@ void setDash(const StrokeDash& source,p::StrokeDash* destination){std::visit([de
 bool getDash(const p::StrokeDash& source,StrokeDash& destination){if(source.has_solid()){destination=SolidDash{};return true;}if(source.has_pattern()){if(!source.pattern().has_offset())return false;DashPattern d;d.offset=source.pattern().offset();d.segments.assign(source.pattern().segments().begin(),source.pattern().segments().end());destination=std::move(d);return true;}return false;}
 void setStrokeStyle(const StrokeStyleValue& source,p::StrokeStyleValue* destination){std::visit([destination](const auto& value){using T=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<T,NoStroke>)destination->mutable_none();else{auto*s=destination->mutable_solid();setColor(value.color,s->mutable_color());s->set_width(value.width);s->set_cap(static_cast<p::StrokeCap>(value.cap));setJoin(value.join,s->mutable_join());setDash(value.dash,s->mutable_dash());}},source);}
 bool getStrokeStyle(const p::StrokeStyleValue& source,StrokeStyleValue& destination){if(source.has_none()){destination=NoStroke{};return true;}if(!source.has_solid()||!source.solid().has_color()||!source.solid().has_join()||!source.solid().has_dash()||!source.solid().has_width()||!source.solid().has_cap())return false;ColorValue c;if(!getColor(source.solid().color(),c))return false;StrokeJoin j;if(!getJoin(source.solid().join(),j))return false;StrokeDash d;if(!getDash(source.solid().dash(),d))return false;destination=SolidStroke{c,source.solid().width(),static_cast<StrokeCap>(source.solid().cap()),std::move(j),std::move(d)};return true;}
-bool setProperty(const PropertyValue& source,p::PropertyValue* destination){return std::visit([destination](const auto& value){using Item=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<Item,bool>)destination->set_bool_value(value);else if constexpr(std::is_same_v<Item,float>)destination->set_f32_value(value);else if constexpr(std::is_same_v<Item,ColorValue>)setColor(value,destination->mutable_color_value());else if constexpr(std::is_same_v<Item,FillStyleValue>){auto fill=std::make_unique<p::FillStyleValue>();setFill(value,fill.get());destination->set_allocated_fill_style(fill.release());}else if constexpr(std::is_same_v<Item,StrokeStyleValue>)setStrokeStyle(value,destination->mutable_stroke_style());else if constexpr(std::is_same_v<Item,CornerStyleV1>){auto* s=destination->mutable_corner_style();s->set_version(value.version);s->set_radius(value.radius);}else if constexpr(std::is_same_v<Item,SketchStyleV1>){auto* s=destination->mutable_sketch_style();s->set_version(value.version);s->set_seed(value.seed);s->set_roughness(value.roughness);s->set_enabled(value.enabled);}else if constexpr(std::is_same_v<Item,BlendModeValue>)destination->set_blend_mode(static_cast<p::BlendModeValue>(value));else if constexpr(std::is_same_v<Item,ConnectorDecorationValue>)destination->set_connector_decoration(static_cast<p::ConnectorDecorationValue>(value));else return false;return true;},source);}
+bool setProperty(const PropertyValue& source,p::PropertyValue* destination){return std::visit([destination](const auto& value){using Item=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<Item,bool>)destination->set_bool_value(value);else if constexpr(std::is_same_v<Item,float>)destination->set_f32_value(value);else if constexpr(std::is_same_v<Item,ColorValue>)setColor(value,destination->mutable_color_value());else if constexpr(std::is_same_v<Item,FillStyleValue>){setFill(value,emplaceOwned(*destination,&p::PropertyValue::set_allocated_fill_style));}else if constexpr(std::is_same_v<Item,StrokeStyleValue>)setStrokeStyle(value,destination->mutable_stroke_style());else if constexpr(std::is_same_v<Item,CornerStyleV1>){auto* s=destination->mutable_corner_style();s->set_version(value.version);s->set_radius(value.radius);}else if constexpr(std::is_same_v<Item,SketchStyleV1>){auto* s=destination->mutable_sketch_style();s->set_version(value.version);s->set_seed(value.seed);s->set_roughness(value.roughness);s->set_enabled(value.enabled);}else if constexpr(std::is_same_v<Item,BlendModeValue>)destination->set_blend_mode(static_cast<p::BlendModeValue>(value));else if constexpr(std::is_same_v<Item,ConnectorDecorationValue>)destination->set_connector_decoration(static_cast<p::ConnectorDecorationValue>(value));else return false;return true;},source);}
 bool getProperty(const p::PropertyValue& source,PropertyValue& destination){switch(source.value_case()){case p::PropertyValue::kCornerStyle:{const auto& s=source.corner_style();if(!s.has_version()||!s.has_radius())return false;destination=CornerStyleV1{s.version(),s.radius()};return true;}case p::PropertyValue::kSketchStyle:{const auto& s=source.sketch_style();if(!s.has_version()||!s.has_seed()||!s.has_roughness()||!s.has_enabled())return false;destination=SketchStyleV1{s.version(),s.seed(),s.roughness(),s.enabled()};return true;}case p::PropertyValue::kBoolValue:destination=source.bool_value();return true;case p::PropertyValue::kF32Value:destination=source.f32_value();return true;case p::PropertyValue::kColorValue:{ColorValue c;if(!getColor(source.color_value(),c))return false;destination=c;return true;}case p::PropertyValue::kFillStyle:{FillStyleValue v;if(!getFill(source.fill_style(),v))return false;destination=std::move(v);return true;}case p::PropertyValue::kStrokeStyle:{StrokeStyleValue v;if(!getStrokeStyle(source.stroke_style(),v))return false;destination=std::move(v);return true;}case p::PropertyValue::kBlendMode:destination=static_cast<BlendModeValue>(source.blend_mode());return true;case p::PropertyValue::kConnectorDecoration:destination=static_cast<ConnectorDecorationValue>(source.connector_decoration());return true;default:return false;}}
 void setEndpoint(const ConnectorEndpoint& source,p::ConnectorEndpoint* destination) {
     std::visit([destination](const auto& value) {
         using T=std::decay_t<decltype(value)>;
         if constexpr(std::is_same_v<T,FreePointEndpoint>) {
-            auto endpoint=std::make_unique<p::FreePointEndpoint>();
+            auto* endpoint=emplaceOwned(*destination,&p::ConnectorEndpoint::set_allocated_free_point);
             setVec(value.point,endpoint->mutable_point());
-            destination->set_allocated_free_point(endpoint.release());
         } else {
-            auto endpoint=std::make_unique<p::AttachedEndpoint>();
+            auto* endpoint=emplaceOwned(*destination,&p::ConnectorEndpoint::set_allocated_attached);
             setId(value.target_object_id,endpoint->mutable_target_object_id());
             std::visit([&](const auto& anchor) {
                 using A=std::decay_t<decltype(anchor)>;
                 if constexpr(std::is_same_v<A,AutoPerimeterAnchor>) {
-                    auto ref=std::make_unique<p::AutoPerimeterAnchor>();
+                    auto* ref=emplaceOwned(*endpoint->mutable_anchor(),&p::AnchorRef::set_allocated_auto_perimeter);
                     if(anchor.hint)setVec(*anchor.hint,ref->mutable_hint());
-                    endpoint->mutable_anchor()->set_allocated_auto_perimeter(ref.release());
                 } else {
-                    auto ref=std::make_unique<p::StablePortAnchor>(); ref->set_port_id(anchor.port_id);
-                    endpoint->mutable_anchor()->set_allocated_stable_port(ref.release());
+                    auto* ref=emplaceOwned(*endpoint->mutable_anchor(),&p::AnchorRef::set_allocated_stable_port);
+                    ref->set_port_id(anchor.port_id);
                 }
             },value.anchor);
-            destination->set_allocated_attached(endpoint.release());
         }
     },source.value);
 }
@@ -250,7 +246,7 @@ bool getDabBrushStroke(const p::ObjectContent& source, DabBrushStrokeContent& de
 bool toProtobufTableContent(const TableContent& t,p::TableContent& out) {
     for(const auto& a:t.rows){auto* x=out.add_rows();setId(a.id,x->mutable_id());x->set_size(a.size);}
     for(const auto& a:t.columns){auto* x=out.add_columns();setId(a.id,x->mutable_id());x->set_size(a.size);}
-    for(const auto& c:t.cells){auto* x=out.add_cells();p::ObjectContent text;setRichText(c.text,&text);x->set_allocated_text(text.release_rich_text());setColor(c.fill,x->mutable_fill());}
+    for(const auto& c:t.cells){auto* x=out.add_cells();setRichText(c.text,x->mutable_text());setColor(c.fill,x->mutable_fill());}
     auto* grid=out.mutable_grid();grid->set_version(t.grid.version);setColor(t.grid.color,grid->mutable_color());grid->set_width(t.grid.width);return true;
 }
 bool fromProtobufTableContent(const p::TableContent& in,TableContent& t) {
@@ -281,6 +277,30 @@ bool fromProtobufSectionContent(const p::SectionContent& source, SectionContent&
     return true;
 }
 
+static void putEraseMask(const EraseMaskRecord& mask, p::EraseMaskRecord& wire) {
+    setId(mask.id, wire.mutable_mask_id());
+    auto* geometry = wire.mutable_geometry();
+    std::visit([geometry](const auto& value) {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, SweptCircleMask>) {
+            auto* swept = geometry->mutable_swept_circle();
+            for (const auto& segment : value.segments) {
+                auto* out = appendOwned(swept->mutable_segments());
+                auto* p0 = out->mutable_p0();
+                setVec(segment.p0.position, p0->mutable_position());
+                p0->set_radius(segment.p0.radius);
+                auto* p1 = out->mutable_p1();
+                setVec(segment.p1.position, p1->mutable_position());
+                p1->set_radius(segment.p1.radius);
+                setVec(segment.control1, out->mutable_control1());
+                setVec(segment.control2, out->mutable_control2());
+            }
+        } else {
+            setGeometry(value.path, geometry->mutable_filled_path()->mutable_path());
+        }
+    }, mask.geometry);
+}
+
 bool toProtobufObjectRecord(const ObjectRecord& source, p::ObjectRecord& destination) {
     if (source.id.isZero() || !isKnownObjectKind(source.kind) || !source.placement.order_key.isValid()) return false;
     setId(source.id,destination.mutable_id());destination.set_kind_id(static_cast<std::uint32_t>(source.kind));destination.set_kind_version(source.kind_version);
@@ -291,7 +311,7 @@ bool toProtobufObjectRecord(const ObjectRecord& source, p::ObjectRecord& destina
     auto* t=destination.mutable_transform();t->set_a(source.transform.a);t->set_b(source.transform.b);t->set_c(source.transform.c);t->set_d(source.transform.d);t->set_tx(source.transform.tx);t->set_ty(source.transform.ty);
     auto* bag=destination.mutable_properties();for(const auto& entry:source.properties.entries){auto* item=appendOwned(bag->mutable_entries());item->set_field_id(entry.field_id);if(!setProperty(entry.value,item->mutable_value()))return false;}
     auto* content=destination.mutable_content();
-    std::visit([content](const auto& value) {
+    if (!content->GetArena()) std::visit([content](const auto& value) {
         using T=std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T,ShapeContent>) content->set_allocated_shape(std::make_unique<p::ShapeContent>().release());
         else if constexpr (std::is_same_v<T,ImageContent>) content->set_allocated_image(std::make_unique<p::ImageContent>().release());
@@ -304,10 +324,11 @@ bool toProtobufObjectRecord(const ObjectRecord& source, p::ObjectRecord& destina
         else if constexpr (std::is_same_v<T,BrushStrokeContent>) content->set_allocated_brush_stroke(std::make_unique<p::BrushStrokeContent>().release());
         else if constexpr (std::is_same_v<T,DabBrushStrokeContent>) content->set_allocated_dab_brush_stroke(std::make_unique<p::DabBrushStrokeContent>().release());
     },source.content);
-    std::visit([content](const auto& value){using Item=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<Item,ShapeContent>){auto* x=content->mutable_shape();x->set_shape_kind(value.shape_kind);x->set_width(value.width);x->set_height(value.height);if(value.label){p::ObjectContent label;setRichText(*value.label,&label);x->set_allocated_label(label.release_rich_text());}}else if constexpr(std::is_same_v<Item,ImageContent>){auto*x=content->mutable_image();setId(value.resource_id.value,x->mutable_resource_id());x->set_intrinsic_width(value.intrinsic_width);x->set_intrinsic_height(value.intrinsic_height);if(value.source_rect){auto*r=x->mutable_source_rect();r->set_x(value.source_rect->x);r->set_y(value.source_rect->y);r->set_width(value.source_rect->width);r->set_height(value.source_rect->height);}x->set_content_mode(static_cast<p::ImageContentMode>(value.content_mode));x->set_width(value.width);x->set_height(value.height);}else if constexpr(std::is_same_v<Item,VectorPathContent>)setGeometry(value.geometry,content->mutable_vector_path()->mutable_geometry());else if constexpr(std::is_same_v<Item,RichTextContent>)setRichText(value,content);else if constexpr(std::is_same_v<Item,VectorStrokeContent>)setStroke(value.stroke,content->mutable_vector_stroke()->mutable_stroke());else if constexpr(std::is_same_v<Item,DabStrokeContent>)setStroke(value.stroke,content->mutable_dab_stroke()->mutable_stroke());else if constexpr(std::is_same_v<Item,ConnectorContent>){auto*c=content->mutable_connector();setEndpoint(value.start,c->mutable_start());setEndpoint(value.end,c->mutable_end());c->set_routing(static_cast<p::ConnectorRouting>(value.routing));if(value.routing==ConnectorRouting::kCurved)c->set_bend(value.bend);}else if constexpr(std::is_same_v<Item,StickyContent>){content->mutable_sticky()->set_width(value.width);content->mutable_sticky()->set_height(value.height);}else if constexpr(std::is_same_v<Item,BrushStrokeContent>)setBrushStroke(value,content);else if constexpr(std::is_same_v<Item,DabBrushStrokeContent>)setDabBrushStroke(value,content);else if constexpr(std::is_same_v<Item,TableContent>){(void)toProtobufTableContent(value,*content->mutable_table());}else if constexpr(std::is_same_v<Item,SectionContent>){auto section=std::make_unique<p::SectionContent>();(void)toProtobufSectionContent(value,*section);content->set_allocated_section(section.release());}else content->set_allocated_group(std::make_unique<p::GroupContent>().release());},source.content);
+    std::visit([content](const auto& value){using Item=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<Item,ShapeContent>){auto* x=content->mutable_shape();x->set_shape_kind(value.shape_kind);x->set_width(value.width);x->set_height(value.height);if(value.label){setRichText(*value.label,x->mutable_label());}}else if constexpr(std::is_same_v<Item,ImageContent>){auto*x=content->mutable_image();setId(value.resource_id.value,x->mutable_resource_id());x->set_intrinsic_width(value.intrinsic_width);x->set_intrinsic_height(value.intrinsic_height);if(value.source_rect){auto*r=x->mutable_source_rect();r->set_x(value.source_rect->x);r->set_y(value.source_rect->y);r->set_width(value.source_rect->width);r->set_height(value.source_rect->height);}x->set_content_mode(static_cast<p::ImageContentMode>(value.content_mode));x->set_width(value.width);x->set_height(value.height);}else if constexpr(std::is_same_v<Item,VectorPathContent>)setGeometry(value.geometry,content->mutable_vector_path()->mutable_geometry());else if constexpr(std::is_same_v<Item,RichTextContent>)setRichText(value,content->mutable_rich_text());else if constexpr(std::is_same_v<Item,VectorStrokeContent>)setStroke(value.stroke,content->mutable_vector_stroke()->mutable_stroke());else if constexpr(std::is_same_v<Item,DabStrokeContent>)setStroke(value.stroke,content->mutable_dab_stroke()->mutable_stroke());else if constexpr(std::is_same_v<Item,ConnectorContent>){auto*c=content->mutable_connector();setEndpoint(value.start,c->mutable_start());setEndpoint(value.end,c->mutable_end());c->set_routing(static_cast<p::ConnectorRouting>(value.routing));if(value.routing==ConnectorRouting::kCurved)c->set_bend(value.bend);}else if constexpr(std::is_same_v<Item,StickyContent>){content->mutable_sticky()->set_width(value.width);content->mutable_sticky()->set_height(value.height);}else if constexpr(std::is_same_v<Item,BrushStrokeContent>)setBrushStroke(value,content);else if constexpr(std::is_same_v<Item,DabBrushStrokeContent>)setDabBrushStroke(value,content);else if constexpr(std::is_same_v<Item,TableContent>){(void)toProtobufTableContent(value,*content->mutable_table());}else if constexpr(std::is_same_v<Item,SectionContent>){auto* section=emplaceOwned(*content,&p::ObjectContent::set_allocated_section);(void)toProtobufSectionContent(value,*section);}else emplaceOwned(*content,&p::ObjectContent::set_allocated_group);},source.content);
     if(const auto* compact=std::get_if<CompactStrokeContent>(&source.content))
         setCompactStroke(*compact,*content->mutable_compact_stroke());
-    for(const auto& mask:source.erase_masks){auto* m=destination.add_erase_masks();setId(mask.id,m->mutable_mask_id());auto*g=m->mutable_geometry();std::visit([g](const auto& value){using Item=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<Item,SweptCircleMask>){auto*s=g->mutable_swept_circle();for(auto segment:value.segments){auto*x=appendOwned(s->mutable_segments());setVec(segment.p0.position,x->mutable_p0()->mutable_position());x->mutable_p0()->set_radius(segment.p0.radius);setVec(segment.p1.position,x->mutable_p1()->mutable_position());x->mutable_p1()->set_radius(segment.p1.radius);setVec(segment.control1,x->mutable_control1());setVec(segment.control2,x->mutable_control2());}}else setGeometry(value.path,g->mutable_filled_path()->mutable_path());},mask.geometry);}
+    for (const auto& mask : source.erase_masks)
+        putEraseMask(mask, *appendOwned(destination.mutable_erase_masks()));
     return true;
 }
 
@@ -360,10 +381,8 @@ bool toProtobufOperation(const Operation& source, p::Operation& destination) {
     destination.set_schema_version(source.schema_version);
     destination.set_payload_version(source.payload_version);
     auto* payload = destination.mutable_payload();
-    // Publish oneof discriminators only after their owned message exists.
-    // The locked generated mutable_* accessor sets the discriminator before
-    // allocation, which is unsafe if a local precommit allocation throws.
-    std::visit([payload](const auto& value) {
+    // Heap-owned callers need the oneof child before setting its discriminator.
+    if (!payload->GetArena()) std::visit([payload](const auto& value) {
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, InsertObjectsOp>) payload->set_allocated_insert_objects(std::make_unique<p::InsertObjectsOp>().release());
         else if constexpr (std::is_same_v<T, RestoreObjectsOp>) payload->set_allocated_restore_objects(std::make_unique<p::RestoreObjectsOp>().release());
@@ -403,7 +422,11 @@ bool toProtobufOperation(const Operation& source, p::Operation& destination) {
         } else if constexpr (std::is_same_v<T, SetImageContentOp>) {
             auto* out=payload->mutable_set_image_content();setId(value.object_id,out->mutable_object_id());
             ObjectRecord record{};record.id=value.object_id;record.kind=ObjectKind::kImage;record.kind_version=1;record.placement.order_key=OrderKey({1});record.content=value.content;
-            p::ObjectRecord mapped; if(!toProtobufObjectRecord(record,mapped)) return false;*out->mutable_content()=mapped.content().image();
+            p::ObjectRecord heapRecord;
+            auto* arena=out->GetArena();
+            auto& mapped=arena ? *google::protobuf::Arena::Create<p::ObjectRecord>(arena) : heapRecord;
+            if(!toProtobufObjectRecord(record,mapped)) return false;
+            *out->mutable_content()=mapped.content().image();
         } else if constexpr (std::is_same_v<T, AddStrokeOp>) {
             if (!toProtobufObjectRecord(value.object, *payload->mutable_add_stroke()->mutable_object())) return false;
         } else if constexpr (std::is_same_v<T, SplitStrokesOp>) {
@@ -412,7 +435,7 @@ bool toProtobufOperation(const Operation& source, p::Operation& destination) {
             for(const auto& item:value.items) {
                 auto* out=appendOwned(payload->mutable_add_erase_masks()->mutable_items());setId(item.object_id,out->mutable_object_id());
                 ObjectRecord record{};record.id=item.object_id;record.kind=ObjectKind::kShape;record.kind_version=1;record.placement.order_key=OrderKey({1});record.content=ShapeContent{1,1,1};record.erase_masks=item.masks;
-                p::ObjectRecord mapped;if(!toProtobufObjectRecord(record,mapped))return false;for(const auto& mask:mapped.erase_masks())*appendOwned(out->mutable_masks())=mask;
+                for (const auto& mask : item.masks) putEraseMask(mask, *appendOwned(out->mutable_masks()));
             }
         } else if constexpr (std::is_same_v<T, RemoveEraseMasksOp>) {
             for(const auto& item:value.items) {auto* out=appendOwned(payload->mutable_remove_erase_masks()->mutable_items());setId(item.object_id,out->mutable_object_id());for(const auto& id:item.mask_ids)setId(id,appendOwned(out->mutable_mask_ids()));}
@@ -426,7 +449,7 @@ bool toProtobufOperation(const Operation& source, p::Operation& destination) {
                 else if constexpr(std::is_same_v<S,SetInlineStyleStep>){auto* y=x->mutable_set_inline_style();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_start_scalar(v.start_scalar);y->set_scalar_count(v.scalar_count);setTextStyle(v.style,y->mutable_style());}
                 else if constexpr(std::is_same_v<S,SetParagraphStyleStep>){auto* y=x->mutable_set_paragraph_style();setId(v.paragraph_id,y->mutable_paragraph_id());setParagraphStyle(v.style,y->mutable_style());}
                 else if constexpr(std::is_same_v<S,SetRichTextLayoutStep>){auto* y=x->mutable_set_layout();y->set_target_kind_version(v.target_kind_version);if(v.layout)y->mutable_layout()->set_wrap_width(v.layout->wrap_width);}
-                else {auto* y=x->mutable_restore_state()->mutable_state();y->set_kind_version(v.state.kind_version);p::ObjectContent c;setRichText(v.state.content,&c);*y->mutable_document()=c.rich_text().document();if(c.rich_text().has_layout())*y->mutable_layout()=c.rich_text().layout();}
+                else {auto* y=x->mutable_restore_state()->mutable_state();y->set_kind_version(v.state.kind_version);setRichText(v.state.content,y);}
             },step);
         } else if constexpr (std::is_same_v<T, EditTableOp>) {
             auto* x=payload->mutable_edit_table();setId(value.object_id,x->mutable_object_id());x->set_action(static_cast<unsigned>(value.action));
