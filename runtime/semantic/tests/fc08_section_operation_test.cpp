@@ -24,7 +24,7 @@ TEST_P(SectionOperationsWire,FrozenWireAndModelContract){
   ASSERT_TRUE(accepted);
   auto currentExpected=before;
   ASSERT_FALSE(currentExpected.empty());
-  ASSERT_EQ(currentExpected.front().id,ObjectId::fromUint64(10));
+  ASSERT_EQ(currentExpected.front().id,id("0000000000000000000000000000000a"));
   ASSERT_EQ(currentExpected.front().kind,ObjectKind::kSection);
   currentExpected.front().properties.entries.push_back({0x101U,StrokeStyleValue{NoStroke{}}});
   EXPECT_EQ(rt.objects.allObjects(),currentExpected);
