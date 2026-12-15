@@ -53,7 +53,8 @@ TEST(SectionSafety,UnknownEnvelopeVersionAndMissingEffectReject){
  auto op=operation(EditContainerTopologyOp{});op.payload_version=2;Runtime<ReferenceObjectStore> rt;
  EXPECT_EQ(rt.engine.apply(op,ApplySource::kLocalInteraction,rt.objects,rt.ledger,rt.generation,rt.clock).disposition,ApplyDisposition::kRejected);
  op.payload_version=1;EXPECT_EQ(rt.engine.apply(op,ApplySource::kLocalInteraction,rt.objects,rt.ledger,rt.generation,rt.clock).disposition,ApplyDisposition::kRejected);
- EXPECT_EQ(rt.objects.size(),0U);EXPECT_FALSE(isKnownOperationKind(static_cast<OperationKind>(19)));
+ EXPECT_EQ(rt.objects.size(),0U);
+ EXPECT_FALSE(isKnownOperationKind(static_cast<OperationKind>(0)));
 }
 TEST(SectionSafety,OrderOnlyEditDoesNotPublishTransformImpact){
  Runtime<ReferenceObjectStore> rt;auto a=shape(1,0x10),b=shape(2,0x20),c=shape(3,0x30);
