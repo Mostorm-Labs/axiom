@@ -44,7 +44,7 @@ export interface NativeInkPreview<S extends NativeInkPreviewSettings = NativeInk
 }
 
 export interface AndroidInkPreviewSettings extends NativeInkPreviewSettings {
-  /** S65 only. Default surface. Experimental region takes over the display until lift.
+  /** S65 only. Default region takes over the display until lift. Choose surface for canvas-local preview.
    * Older Android adapters omit this field. */
   readonly refreshStrategy?: 'surface' | 'region';
 }

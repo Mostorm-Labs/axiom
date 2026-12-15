@@ -5,7 +5,7 @@ import org.json.JSONObject
 internal data class InkPreviewOptions(
   val enabled: Boolean = true,
   val roundSkiaPreview: Boolean = true,
-  val refreshStrategy: String = "surface",
+  val refreshStrategy: String = "region",
   val brushMode: String = "round",
   val color: String = "brush",
   val opacity: Double? = null,

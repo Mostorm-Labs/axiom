@@ -22,7 +22,9 @@ export function makeRunner(Demo, create, platform, bridge) {
         const old = current;
         // Disconnect the Web resize observer while its old mount still has dimensions.
         if (old && platform==='web') await old.close();
-        current = await create({...options,permission:'localSingleUser',onError});
+        // Automated strokes must not take over the S65 display.
+        const preview = platform === 'android' ? {androidInkPreview:{refreshStrategy:'surface'}} : {};
+        current = await create({...options,...preview,permission:'localSingleUser',onError});
         setBoard({controller:current,epoch:++epoch});
         await waitUntil('mount',async()=>{
           check();

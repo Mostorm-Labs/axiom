@@ -46,7 +46,7 @@ await controller.androidInkPreview?.configure({
 | Setting | Values and default |
 | --- | --- |
 | `enabled` | Boolean, initially `true`. |
-| `refreshStrategy` | Android only. `surface` (default) draws into the canvas texture. `region` is an experimental S65 display takeover for latency tests. |
+| `refreshStrategy` | Android only. `region` (default) temporarily takes over the S65 display. `surface` draws into the canvas texture. |
 | `brushMode` | `round` for the round presets, or `allInk` to approximate any persistent writing brush. Defaults to `round`. |
 | `color` | `brush` or `#RRGGBB`, defaults to `brush`. |
 | `opacity` | `brush` or a number from 0 to 1, defaults to `brush`. |
@@ -74,21 +74,20 @@ Turning the feature off or switching strategies retires the active preview.
 Older Android adapters omit `refreshStrategy` from the returned settings.
 Only offer the strategy selector when the field is present.
 
-Use `surface` for normal drawing. The adapter schedules a texture update
+To keep drawing inside the canvas, select `surface`. It schedules a texture update
 when samples arrive and batches subsequent points at roughly 16 ms intervals.
 It stops scheduling updates when there are no new points. The `region` path
 submits dirty rectangles as the worker processes input, without that interval.
 
-Test `region` only on a dedicated S65
-with matching firmware, an unrotated 3840 × 2160 primary display and no
-unsaved work. Firmware failure can freeze the whole display. Pen lift,
+The default `region` mode requires a compatible S65 with an unrotated
+3840 × 2160 primary display. Firmware failure can freeze the whole display. Pen lift,
 cancellation and loss of focus request immediate release. The two hide
 settings apply again on switching back to `surface`. A watchdog requests
 release after 800 ms without samples or 8 seconds of continuous contact.
 It cannot interrupt a blocked firmware call. The normal canvas keeps
 processing the stroke when the temporary preview expires.
 
-Only an opted-in 64-bit S65 attempts to load `libAccelerateDraw.so` from
+Only a compatible 64-bit S65 with acceleration enabled attempts to load `libAccelerateDraw.so` from
 its firmware. The merged manifest declares it optional. The independent
 preview paints an approximate round line; the normal Skia preview, final
 material and History use the same Runtime input as an unaccelerated canvas.

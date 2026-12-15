@@ -9,6 +9,11 @@ contact assertion. It checks the stroke commit and its presentation receipt,
 Undo/Redo, cancellation, and ID reuse. Resizing the attached canvas twice with
 the same Android windows must preserve the camera and document.
 
+The test reads the Android RN Demo's startup settings and initial pen width
+variation before changing them. It expects acceleration on, `region` refresh,
+round Skia preview on, pen size 4, zero thinning and whole-object erasing. It explicitly switches to `surface`
+before sending input so automation never takes over the physical display.
+
 On a compatible S65 add `-e requireSurfacePreview true` to the instrumentation
 command to check driver readiness and replay three stylus strokes. The S65
 layer must report coverage only after its first texture update, only for the

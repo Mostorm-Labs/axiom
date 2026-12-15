@@ -187,19 +187,20 @@ uses the test APK and restarts its own test session.
 
 ## Running the Android Demo on S65
 
-The Android SDK adapter automatically checks for a compatible S65 firmware.
-Open **参数 → 笔迹加速** in the shared Demo. By default the
-preview accelerates only the two round pen presets, follows their color,
-effective opacity and width, and waits for the Axiom frame after lift.
+Open **参数 → 笔迹加速** in the Android Demo. New boards and diagnostic
+imports start with **朗国笔迹加速** enabled, **局部直刷** (`region`) selected
+and **圆头笔 Skia 预览** on. The SDK starts with a size 4 round pen, zero thinning
+and the object eraser selected for the first eraser action.
+The adapter checks for compatible S65 firmware. Skia continues drawing
+alongside the accelerated layer unless you turn off the round pen preview.
 The panel offers custom paint, timing and experimental preview for other
 persistent writing brushes for calibration. As on RNW, a partial update
 preserves earlier overrides in the same session. Set `androidInkPreview: {enabled: false}`
 on Android or `windowsInkPreview: {enabled: false}` on Windows to opt out.
 
-On S65, **刷新策略** defaults to **画板内刷新** (`surface`). The experimental
-**局部直刷** (`region`) takes over the display for each eligible stroke.
+On S65, the experimental **局部直刷** mode takes over the display for each eligible stroke.
 It requests release at lift and preserves the hide settings for a later
-return to **画板内刷新**. Test only with saved work on a dedicated display.
+return to **画板内刷新** (`surface`). Test only with saved work on a dedicated display.
 Firmware failure can leave the display frozen.
 
 See the [Android package](../../sdk/react-native-android/README.md) for the public

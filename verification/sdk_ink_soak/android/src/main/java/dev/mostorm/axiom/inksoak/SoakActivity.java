@@ -196,10 +196,12 @@ public final class SoakActivity extends Activity {
         ++sessionEpoch;
         recoveries = 0;
         JSONObject defaults = session.readInkPreview().getJSONObject("settings");
-        check(defaults.getBoolean("enabled") && defaults.getString("refreshStrategy").equals("surface")
+        check(defaults.getBoolean("enabled") && defaults.getBoolean("roundSkiaPreview") && defaults.getString("refreshStrategy").equals("region")
                 && defaults.getString("brushMode").equals("round") && defaults.getString("color").equals("brush")
                 && defaults.getString("opacity").equals("brush") && defaults.getString("hideAfter").equals("presented")
                 && defaults.getInt("showDelayMs") == 0 && defaults.getInt("hideDelayMs") == 0, defaults.toString());
+        // Keep synthetic input on the app surface, even on an S65 with direct refresh.
+        session.configureInkPreview(new JSONObject().put("refreshStrategy", "surface"));
         attach();
     }
 

@@ -69,7 +69,7 @@ error envelope. A successful preview configuration changes no document data.
 
 ## Acceleration
 
-With no options the SDK tries canvas-local preview on a 64-bit arm64 S65 with
+With no options the SDK tries direct region refresh on a 64-bit arm64 S65 with
 the supported built-in driver (`AML311D2 1.0.0_1.0.2`). The app needs no
 vendor signing key or bundled driver. Ordinary devices and incompatible
 firmware continue through the regular EGL surfaces. Styluses and narrow S65
@@ -118,15 +118,17 @@ controller event pump. The NDK alone has no Java layer or callback.
 | showDelayMs | 0 | integer from 0 to 250 |
 | hideAfter | presented | presented or lift |
 | hideDelayMs | 0 | integer from 0 to 250 |
-| refreshStrategy | surface | surface or experimental region |
+| refreshStrategy | region | region (direct refresh) or surface (canvas-local preview) |
 
 `round-regular` and `round-handdrawn` are the default eligible presets. The
 adapter samples brush color, effective alpha (color alpha × opacity) and
 base width at ink admission. Width follows zoom and display density. Speed,
-pressure and taper remain part of the Runtime stroke. The default handoff
-waits for the committed frame and two display opportunities. Disabling
-acceleration retires the preview. To clear a paint override, pass `"brush"`.
+pressure and taper remain part of the Runtime stroke. Disabling acceleration
+retires the preview. To clear a paint override, pass `"brush"`.
 
-Keep `surface` for normal use. `region` is an explicit display takeover for
-dedicated S65 experiments. It requests release at lift. Firmware failures
-in that mode can freeze the display.
+On compatible S65 firmware the default `region` mode temporarily takes over
+the unrotated 3840 × 2160 primary display. It requests release at lift.
+Firmware failures can freeze the display. To keep preview inside the canvas,
+pass `{"androidInkPreview":{"refreshStrategy":"surface"}}` at creation.
+In `surface` mode the default handoff waits for the committed frame and
+two display opportunities. The two hide settings apply only in this mode.

@@ -169,7 +169,9 @@ outstanding deliveries. Settings, counters and events stay out of document
 history, sync and snapshots.
 
 Android uses the same round-only brush defaults on compatible S65 devices.
-Its normal path is canvas-local `surface`. Other devices keep EGL. See the
+It defaults to `region` and requests release on lift. Pass
+`androidInkPreview: {refreshStrategy: 'surface'}` for a canvas-local preview.
+Other devices keep EGL. See the
 Android platform package for input and firmware constraints.
 
 ## Configuring the Windows Ink preview

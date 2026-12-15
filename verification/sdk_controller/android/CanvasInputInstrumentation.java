@@ -72,15 +72,29 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     return new JSONObject(result.get(5, TimeUnit.SECONDS));
   }
 
-  private void checkPreviewDefaults() throws Exception {
+  private void checkPreviewDefaults(Bundle result) throws Exception {
     JSONObject value = previewRequest("read", "null").getJSONObject("value");
     JSONObject settings = value.getJSONObject("settings");
     if (!settings.getBoolean("roundSkiaPreview") || !settings.getBoolean("enabled") || !"round".equals(settings.getString("brushMode"))
-        || !"surface".equals(settings.getString("refreshStrategy"))
+        || !"region".equals(settings.getString("refreshStrategy"))
         || !"brush".equals(settings.getString("color")) || !"brush".equals(settings.getString("opacity"))
         || !"presented".equals(settings.getString("hideAfter"))
         || settings.getInt("showDelayMs") != 0 || settings.getInt("hideDelayMs") != 0)
-      throw new AssertionError("Expected brush-matched round-pen defaults: " + value);
+      throw new AssertionError("Unexpected Android Demo ink defaults: " + value);
+    // Read the SDK startup brush before the test overrides any pen settings.
+    JSONObject brush = request("{\"command\":\"readInkBrush\"}").getJSONObject("value");
+    if (brush.getInt("family") != 1 || brush.getDouble("size") != 4 || brush.getDouble("thinning") != 0)
+      throw new AssertionError("Expected a fixed-width round pen at startup: " + brush);
+    int eraserMode = state().getInt("eraserMode");
+    if (eraserMode != 1) throw new AssertionError("Expected object eraser at startup");
+    result.putString("inkDefaults", value.put("thinning", brush.getDouble("thinning"))
+        .put("size", brush.getDouble("size")).put("eraserMode", eraserMode).toString());
+    // Keep automated input on the canvas-local surface. Region mode owns the
+    // physical display and is exercised separately on a dedicated S65.
+    JSONObject local = previewRequest("configure", "{\"refreshStrategy\":\"surface\"}")
+        .getJSONObject("value").getJSONObject("settings");
+    if (!"surface".equals(local.getString("refreshStrategy")) || !local.getBoolean("roundSkiaPreview"))
+      throw new AssertionError("Unable to switch to canvas-local preview");
     if (previewRequest("configure", "{\"roundSkiaPreview\":false}").getJSONObject("value")
         .getJSONObject("settings").getBoolean("roundSkiaPreview")) throw new AssertionError("Round preview toggle failed");
     if (previewRequest("configure", "{\"roundSkiaPreview\":0}").getBoolean("ok"))
@@ -186,7 +200,7 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     for (int trial = 0; trial < 3; trial++) {
       boolean marker = trial == 2;
       request(marker ? "{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"marker-compact-v1\",\"revision\":4}"
-          : "{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":6}");
+          : "{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":7}");
       request("{\"command\":\"control\",\"kind\":\"ink\",\"size\":12,\"color\":[0,0,1,1],\"opacity\":1}");
       previewRequest("configure", "{\"brushMode\":\"allInk\",\"roundSkiaPreview\":" + (trial == 1) + "}");
       long down = SystemClock.uptimeMillis();
@@ -206,7 +220,7 @@ public final class CanvasInputInstrumentation extends Instrumentation {
   }
 
   private void checkInkFeedback() throws Exception {
-    request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":6}");
+    request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":7}");
     request("{\"command\":\"control\",\"kind\":\"ink\",\"size\":24,\"color\":[0.125,0.25,0.5,0.5],\"opacity\":0.5}");
     int before = state().getInt("objects");
     Field field = AxiomCanvasView.class.getDeclaredField("generation");
@@ -354,10 +368,10 @@ public final class CanvasInputInstrumentation extends Instrumentation {
         SystemClock.sleep(100);
       }
       if(canvas==null)throw new AssertionError("RN View did not attach");
-      checkPreviewDefaults();
+      checkPreviewDefaults(result);
       if (verifyInkPreview) checkPreviewFallback();
       request("{\"command\":\"control\",\"kind\":\"tool\",\"value\":0}");
-      request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":4}");
+      request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":7}");
       int before=state().getInt("objects");float d=density[0];long down=SystemClock.uptimeMillis();
       // MotionEvent.obtain uses Android's zero-based single-finger ID 0.
       touch(MotionEvent.ACTION_DOWN,down,down,60*d,80*d);
