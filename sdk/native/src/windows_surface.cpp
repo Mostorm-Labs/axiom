@@ -52,7 +52,12 @@ NativeSurfacePair makeSurfaces(const NativeView& view, bool boardInk, std::uint3
     if (boardInk) preview->composePreviewAbove(*canonical);
     if (canonical->resize(renderWidth, renderHeight).code != render::BackendSubmissionCode::kAccepted ||
         preview->resize(renderWidth, renderHeight).code != render::BackendSubmissionCode::kAccepted) return {};
-    return {std::move(canonical), std::move(preview), "windows-d3d12-canonical", "windows-d3d12-preview"};
+    NativeSurfacePair surfaces{std::move(canonical), std::move(preview),
+                               "windows-d3d12-canonical", "windows-d3d12-preview"};
+    // DXGI Present can succeed before DWM displays the canonical swap chain.
+    // Keep Skia strokes visible across that gap, independent of Windows Ink.
+    surfaces.brushPreviewHold = std::chrono::milliseconds{250};
+    return surfaces;
 }
 
 class WindowsPlatform final : public NativeSessionPlatform {

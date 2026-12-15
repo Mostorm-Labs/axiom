@@ -2,6 +2,7 @@
 #include "native_session.hpp"
 #include <canvas/render/skia_surface_provider.hpp>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <limits>
 namespace canvas::sdk {
@@ -17,6 +18,7 @@ struct NativeSurfacePair final {
  std::function<std::shared_ptr<const NativeDrawablePresentation>()> latestCanonicalPresentation;
  // Optional one-shot work on the owner thread of the newly bound pair.
  std::function<void()> primePreview{};
+ std::chrono::milliseconds brushPreviewHold{};
 };
 using NativeSurfaceFactory=std::function<NativeSurfacePair(const NativeView&)>;
 std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(

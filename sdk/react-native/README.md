@@ -181,6 +181,15 @@ both `round-regular` and `round-handdrawn`. Finger, pen and mouse previews
 follow the brush color, effective opacity and width. Finger strokes become
 visible in Windows Ink once Axiom classifies the touch as writing. Two-finger
 navigation stays with Axiom. Other brushes use the regular Skia preview.
+
+On Windows, the native host keeps an opaque Skia stroke preview for 250 ms
+after the matching canonical presentation is acknowledged. Each stroke has
+its own deadline. This covers the gap between a successful DXGI Present and
+desktop composition. The hold does not delay document commits or presentation
+receipts. A camera change, undo or erasure can end the hold early. Transparent
+ink skips the hold to avoid darkening. The Windows Ink layer uses its own
+`hideDelayMs` setting independently.
+
 Round pens default to a Direct2D overlay with short visual prediction.
 To compare system wet ink, wait for the previous handoff to finish, then
 call `await controller.windowsInkPreview?.configure({roundComposition: 'inkPresenter'})`.

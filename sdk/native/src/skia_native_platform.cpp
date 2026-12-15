@@ -68,7 +68,7 @@ public:
    const render::SurfaceMetrics metrics{view.width, view.height, raster.physicalWidth,
                                         raster.physicalHeight, view.dpr, 1};
    const bool bound=state==runtime::RuntimeCompositionState::kBound?core().bindSurface(metrics):core().rebindSurface(metrics);
-   if(!bound||!core().setPlatformPresentationDeferred(true))return false;
+   if(!bound||!core().setPlatformPresentationDeferred(true, pair.brushPreviewHold))return false;
    canonical_=canonical;preview_=preview;initial_=view;confirmed_.reset();canonicalCount_=previewCount_=0;
    latestCanonicalPresentation_ = std::move(pair.latestCanonicalPresentation);
    primePreview_ = std::move(pair.primePreview);
@@ -119,7 +119,7 @@ public:
    if(!core().receivePlatformPresented({*work.canonicalWork,render::PresentOutcome::kPresented,render::PresentEvidenceKind::kPlatformQualified,std::nullopt}))return {{"ok",false},{"code","STALE_CANONICAL"}};
    confirmed_=work.canonicalWork;canonicalCount_=count;
   }
-  return {{"ok",true},{"pending",bool(pendingPresentation_)||work.restoredNavigationPending||core().canonicalPresentationDirty()||(core().previewActive()&&core().previewRenderState().dirty)}};
+  return {{"ok",true},{"pending",bool(pendingPresentation_)||core().brushPreviewHoldPending()||work.restoredNavigationPending||core().canonicalPresentationDirty()||(core().previewActive()&&core().previewRenderState().dirty)}};
  }
  bool shutdown()override{return !owner_||core().state()==runtime::RuntimeCompositionState::kLost||detach();}
  void release()noexcept override{

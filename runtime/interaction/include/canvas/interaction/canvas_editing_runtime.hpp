@@ -463,6 +463,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
       std::uint64_t presentCount) noexcept;
   void setPreviewOverlayVisible(bool visible) noexcept;
   void setPlatformPresentationDeferred(bool deferred) noexcept;
+  void setBrushPreviewHold(std::chrono::milliseconds duration) noexcept { brushPreviewHold_ = duration; }
+  [[nodiscard]] bool brushPreviewHoldPending() const noexcept { return heldBrushCount_ != 0; }
+  [[nodiscard]] bool serviceBrushPreviewHolds(std::chrono::steady_clock::time_point now) noexcept;
   [[nodiscard]] bool platformPresentationDeferred() const noexcept {
     return platformPresentationDeferred_;
   }
@@ -1058,6 +1061,18 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   };
   static constexpr std::size_t displayCapacity_=128;
   std::array<DisplayRecord,displayCapacity_> displayRecords_{};
+  // Only the overlay survives the receipt. Never retain a display slot, a
+  // pending operation or a second copy of the stroke while the desktop catches up.
+  struct HeldBrushPreview {
+    std::uint64_t session;
+    std::chrono::steady_clock::time_point until;
+  };
+  std::chrono::milliseconds brushPreviewHold_{};
+  std::array<HeldBrushPreview, displayCapacity_> heldBrushPreviews_{};
+  std::size_t heldBrushCount_ = 0;
+  semantic::SemanticGeneration heldBrushGeneration_{};
+  std::uint64_t heldBrushCamera_ = 0;
+  [[nodiscard]] bool retirePresentedBrush(std::uint64_t session) noexcept;
   std::uint64_t displayOwner_=0;
   std::uint64_t nextDisplaySerial_=1,previewDisplayRevision_=1;
   bool previewDisplayDirty_=false;

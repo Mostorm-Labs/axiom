@@ -251,12 +251,14 @@ class RuntimeCompositionCore final {
   [[nodiscard]] std::optional<CanonicalWork> lastSubmittedCanonicalWork() const noexcept;
   [[nodiscard]] bool canonicalPresentationDirty() const noexcept;
   [[nodiscard]] bool previewActive() const noexcept;
+  [[nodiscard]] bool brushPreviewHoldPending() const noexcept;
   [[nodiscard]] const render::SurfaceRenderState& previewRenderState() const noexcept;
   [[nodiscard]] bool readCanonicalRgba(std::span<std::uint8_t> destination) noexcept;
   [[nodiscard]] bool readPreviewRgba(std::span<std::uint8_t> destination) noexcept;
   [[nodiscard]] bool canonicalProviderAvailable() const noexcept;
   [[nodiscard]] bool previewProviderAvailable() const noexcept;
-  [[nodiscard]] bool setPlatformPresentationDeferred(bool deferred) noexcept;
+  [[nodiscard]] bool setPlatformPresentationDeferred(
+      bool deferred, std::chrono::milliseconds brushPreviewHold = {}) noexcept;
   // Native platform input port; preserves Runtime camera/preview ownership.
   [[nodiscard]] bool applyViewportNavigation(const interaction::ViewportNavigationSample&) noexcept;
   [[nodiscard]] RuntimeCompositionState state() const noexcept { return state_; }

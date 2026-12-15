@@ -1883,6 +1883,13 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
     brushPreviews_.erase(pointerId);
     return false;
   }
+  // begin() replaces the contour when the host reuses a pointer. An old
+  // presentation deadline must never retire its new contact.
+  for (std::size_t i = 0; i < heldBrushCount_; ++i) {
+    if (heldBrushPreviews_[i].session != pointerId) continue;
+    heldBrushPreviews_[i] = heldBrushPreviews_[--heldBrushCount_];
+    break;
+  }
   return true;
 }
 
@@ -2015,6 +2022,10 @@ void CanvasEditingRuntime::cancelDisplay(std::uint64_t session,DisplayKind kind)
   }
 }
 void CanvasEditingRuntime::sealDisplay(DisplayRecord& r,const semantic::CanonicalCommitRecord& commit,foundation::ObjectId object) noexcept {
+  // Contiguous brush appends preserve previous strokes. Undo, erasure
+  // and other edits invalidate their overlays at the next opportunity.
+  if (heldBrushCount_ && r.kind == DisplayKind::kBrush && heldBrushGeneration_ == commit.before_generation)
+    heldBrushGeneration_ = commit.after_generation;
   r.sealed=true;r.operation=commit.operation_id;r.commit=commit.commit_stamp;r.semantic=commit.after_generation;
   r.scene=sceneRevision();r.object=object;
   AXIOM_IF_EVENT("display_seal serial=%llu session=%llu commit=%llu semantic=%llu scene=%llu",(unsigned long long)r.serial,(unsigned long long)r.session,(unsigned long long)r.commit.ordinal.value(),(unsigned long long)r.semantic.value(),(unsigned long long)r.scene);
@@ -4040,6 +4051,44 @@ bool CanvasEditingRuntime::renderPreviewPresentation(
   return true;
 }
 
+bool CanvasEditingRuntime::retirePresentedBrush(std::uint64_t session) noexcept {
+  // Called under the preview locks after an exact platform-qualified handoff.
+  // Leave transparent ink on the immediate path to avoid doubling its opacity.
+  if (brushPreviewHold_.count() <= 0 || !platformPresentationDeferred_ ||
+      inkAlpha_ < 1.0F || inkOpacity_ < 1.0F || heldBrushCount_ == heldBrushPreviews_.size() ||
+      (heldBrushCount_ && (heldBrushGeneration_ != semanticGeneration_.current() ||
+                           heldBrushCamera_ != cameraGeneration()))) {
+    return previewController_->retireSession(session, previewProvider_->generation());
+  }
+  heldBrushGeneration_ = semanticGeneration_.current();
+  heldBrushCamera_ = cameraGeneration();
+  heldBrushPreviews_[heldBrushCount_++] = {session, std::chrono::steady_clock::now() + brushPreviewHold_};
+  return true;
+}
+
+bool CanvasEditingRuntime::serviceBrushPreviewHolds(std::chrono::steady_clock::time_point now) noexcept {
+  if (!heldBrushCount_) return false;
+  std::lock_guard providerLock(previewProviderMutex_);
+  std::lock_guard stateLock(previewStateMutex_);
+  const bool keep = brushPreviewHold_.count() > 0 && heldBrushGeneration_ == semanticGeneration_.current() &&
+      heldBrushCamera_ == cameraGeneration() && toolMode_ == ToolMode::kBrush &&
+      !panTool_ && !selectionMode_ && !textTool_ && !creationMode_;
+  for (std::size_t i = 0; i < heldBrushCount_;) {
+    const auto& held = heldBrushPreviews_[i];
+    if (keep && now < held.until) {
+      ++i;
+      continue;
+    }
+    if (previewController_ && previewProvider_ &&
+        previewController_->retireSession(held.session, previewProvider_->generation())) {
+      ++previewDisplayRevision_;
+      previewDisplayDirty_ = previewActive();
+    }
+    heldBrushPreviews_[i] = heldBrushPreviews_[--heldBrushCount_];
+  }
+  return heldBrushCount_ != 0;
+}
+
 bool CanvasEditingRuntime::acknowledgePreviewPresentation(
     const PreviewPresentationCapture& capture, std::uint64_t presentCount) noexcept {
   std::lock_guard providerLock(previewProviderMutex_);
@@ -4075,8 +4124,7 @@ bool CanvasEditingRuntime::acknowledgePreviewPresentation(
       if (handoff == ink::HandoffResult::kRejected) return false;
       if (handoff != ink::HandoffResult::kAccepted) continue;
     }
-    if (!previewController_->retireSession(handoffIdentity.session,
-                                           previewProvider_->generation())) {
+    if (!retirePresentedBrush(handoffIdentity.session)) {
       return false;
     }
     AXIOM_IF_EVENT("display_retire serial=%llu session=%llu reason=%u",(unsigned long long)(display?display->serial:0),(unsigned long long)pointer,2U);
@@ -4906,6 +4954,7 @@ bool CanvasEditingRuntime::resizeSurface(const render::SurfaceMetrics& metrics) 
 
 bool CanvasEditingRuntime::loseSurface() noexcept {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return false;
+  (void)serviceBrushPreviewHolds(std::chrono::steady_clock::time_point::max());
   sectionTitleEditor_.reset();
   submittedViewport_.reset();
   exactDisplayRoster_={};submittedDisplayRoster_={};
@@ -5967,8 +6016,7 @@ bool CanvasEditingRuntime::receivePlatformPresented(
           if (handoff == ink::HandoffResult::kRejected) return false;
           if (handoff != ink::HandoffResult::kAccepted) continue;
         }
-        if (!previewController_->retireSession(
-                handoffIdentity.session, previewProvider_->generation())) {
+        if (!retirePresentedBrush(handoffIdentity.session)) {
           return false;
         }
         retired.push_back(pointer);

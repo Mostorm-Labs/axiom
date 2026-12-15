@@ -584,6 +584,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   // create a new canonical demand during this same frame opportunity.
   const auto opportunityStart = std::chrono::steady_clock::now();
   {AXIOM_FRAME_TIMING_SCOPE(ownerPumpTiming,owner_pump);if (!ownerPump()) return false;}
+  const bool holdingPreview = runtime_->serviceBrushPreviewHolds(opportunityStart);
   const bool navigationBeforeBrush = !forceCanonical &&
       runtime_->presentNavigationBeforeBrushCommit(std::chrono::steady_clock::now());
   if (navigationBeforeBrush) {
@@ -726,7 +727,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   if (continuedStroke && !shouldCanonical && !editingTransient && !out.pendingCanonicalHandoff) {
     (void)runtime_->serviceNavigationPresentation(opportunityStart, prewarmPresented, true);
   }
-  out.needsPaint = out.previewWarmupPending || out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
+  out.needsPaint = holdingPreview || out.previewWarmupPending || out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
       (editingTransient && runtime_->transientOverlayDirty()) ||
       out.pendingCanonicalHandoff != 0U || out.canonicalFrame.has_value() || runtime_->canonicalPresentationDirty();
   AXIOM_IF_EVENT("nc_route point=outcome semantic=%llu scene=%llu camera=%llu transient=%u transient_rendered=%u transient_dirty=%u nav_pending=%u nav_presented=%u canonical_requested=%u canonical_retry=%u canonical_work=%u needs_paint=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(editingTransient),unsigned(transientRendered),unsigned(runtime_->transientOverlayDirty()),unsigned(out.navigationPending),unsigned(out.navigationPresented),unsigned(out.canonicalRequested),unsigned(runtime_->canonicalPresentationRetryable()),unsigned(out.canonicalWork.has_value()),unsigned(out.needsPaint));
@@ -967,6 +968,9 @@ bool RuntimeCompositionCore::canonicalPresentationDirty() const noexcept {
   return runtime_->canonicalPresentationDirty();
 }
 bool RuntimeCompositionCore::previewActive() const noexcept { return runtime_->previewActive(); }
+bool RuntimeCompositionCore::brushPreviewHoldPending() const noexcept {
+  return runtime_->brushPreviewHoldPending();
+}
 const render::SurfaceRenderState& RuntimeCompositionCore::previewRenderState() const noexcept {
   return runtime_->previewRenderState();
 }
@@ -1005,9 +1009,11 @@ bool RuntimeCompositionCore::canonicalProviderAvailable() const noexcept {
 bool RuntimeCompositionCore::previewProviderAvailable() const noexcept {
   return canMutate() && runtime_->surface().available && runtime_->previewSurfaceProvider() != nullptr;
 }
-bool RuntimeCompositionCore::setPlatformPresentationDeferred(bool deferred) noexcept {
+bool RuntimeCompositionCore::setPlatformPresentationDeferred(
+    bool deferred, std::chrono::milliseconds brushPreviewHold) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return false;
   runtime_->setPlatformPresentationDeferred(deferred);
+  runtime_->setBrushPreviewHold(deferred ? brushPreviewHold : std::chrono::milliseconds{});
   if (deferred) runtime_->enableNativePendingErase(cpuWorkerBasis());
   return true;
 }
