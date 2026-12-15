@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -19,6 +20,9 @@ namespace canvas::render { class ImageResourceResolver; }
 namespace canvas::text { class RichTextLayoutService; }
 
 namespace canvas::runtime {
+enum class ManagedFontBinding;
+struct ManagedFontInfo;
+struct ManagedFontPlan;
 class CanvasRuntimeFacade;
 class MultiSelectionPort;
 
@@ -280,6 +284,11 @@ class RuntimeCompositionCore final {
   }
   [[nodiscard]] std::optional<std::vector<std::uint8_t>>
   readResourceBytes(const ResourceBindingToken&) const noexcept;
+  void configureManagedFonts();
+
+  [[nodiscard]] std::vector<ManagedFontInfo> listManagedFonts();
+  [[nodiscard]] ManagedFontPlan planManagedFonts(std::optional<std::string_view> key);
+  [[nodiscard]] ManagedFontBinding bindManagedFont(foundation::ObjectId, std::vector<std::uint8_t>);
   [[nodiscard]] std::optional<ResourcePortReceipt> resourceReceipt(
       foundation::ObjectId id) const noexcept;
   [[nodiscard]] bool imageResourceDecodeReady(
@@ -323,6 +332,10 @@ class RuntimeCompositionCore final {
   std::unique_ptr<canvas::render::ImageResourceResolver> imageResolver_;
 #endif
   std::unique_ptr<canvas::text::RichTextLayoutService> textLayoutService_;
+  [[nodiscard]] bool fontFaceReady(foundation::ObjectId);
+  [[nodiscard]] bool fontReady(foundation::ObjectId);
+  [[nodiscard]] bool publishResourceData(const ResourceBindingToken&,
+      std::shared_ptr<const std::vector<std::uint8_t>>, bool inspectFont) noexcept;
   ResourcePortError lastResourceError_ = ResourcePortError::kNone;
   std::thread::id ownerThread_;
   render::ViewId viewId_{render::ViewId{1}};

@@ -32,6 +32,7 @@ class IndexedObjectStore final : public ObjectStore {
     // Synchronous identity check over the canonical RichText records.
     [[nodiscard]] bool containsRichTextParagraph(const ObjectId& id) const noexcept;
     [[nodiscard]] std::vector<ObjectRecord> allObjects() const override;
+    [[nodiscard]] std::vector<ObjectId> referencedTextFonts() const;
     [[nodiscard]] std::vector<ObjectRecord> children(
         const std::optional<ObjectId>& parent_id) const override;
     // Owned copy of the highest sibling key, or empty for a childless parent.

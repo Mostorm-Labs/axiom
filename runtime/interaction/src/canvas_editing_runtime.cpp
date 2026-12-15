@@ -1,3 +1,4 @@
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
@@ -719,14 +720,32 @@ void CanvasEditingRuntime::bindResourceServices(
   if (sceneCoordinator_ != nullptr) sceneCoordinator_->setTextLayoutService(textService);
 }
 
+std::optional<semantic::ResourceId> CanvasEditingRuntime::initialTextFont() const noexcept {
+  if (managedTextDefault_ && semantic::internal::resolveFontResource(*resourceManifestPort_, *managedTextDefault_))
+    return managedTextDefault_;
+  return TextEditPort::initialTextFont();
+}
+
+void CanvasEditingRuntime::setManagedTextDefault(semantic::ResourceId font) noexcept {
+  managedTextDefault_ = font;
+  if (textLayoutService_) textLayoutService_->setPresentationFont(font);
+  refreshResourceManifestServices();
+}
+
 void CanvasEditingRuntime::refreshResourceManifestServices() noexcept {
   if (textLayoutService_ != nullptr && resourceManifestPort_ != nullptr) {
+    const auto registerFont = [&](const semantic::ResourceManifestEntry& entry) {
+      textLayoutService_->registerFont({entry.resource_id, entry.content_hash.substr(7U),
+          fontCollectionIndex(entry.metadata), semantic::fontFallbackResource(entry.metadata)});
+    };
     textLayoutService_->clearFonts();
-    for (const auto& entry : resourceManifestPort_->entries) {
-      if (entry.resource_kind != semantic::ResourceKind::kFont) continue;
-      textLayoutService_->registerFont({entry.resource_id,
-                                        entry.content_hash.substr(7U),
-                                        fontCollectionIndex(entry.metadata),semantic::fontFallbackResource(entry.metadata)});
+    for (const auto& entry : resourceManifestPort_->entries)
+      if (entry.resource_kind == semantic::ResourceKind::kFont) registerFont(entry);
+    if (managedTextDefault_) {
+      for (const auto& font : semantic::internal::managedFonts()) {
+        if (semantic::internal::resolveFontResource(*resourceManifestPort_, font.entry.resource_id) == &font.entry)
+          registerFont(font.entry);
+      }
     }
   }
   (void)refreshResourceDerivedState();

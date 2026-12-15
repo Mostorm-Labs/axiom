@@ -405,24 +405,26 @@ export function demoBoardTitle(value) {
 }
 
 function demoFontRoles(fonts) {
-  const standard = fonts.find(font => font.family === 'Noto Sans CJK SC');
+  const standard = fonts.find(font => font.family === 'Noto Sans CJK SC') ??
+    fonts.find(font => font.family === 'Noto Sans');
   const cjk = fonts.find(font => /^(Xiaolai|小赖|小賴)/i.test(font.family));
   const handwriting = fonts.filter(font => font.family === 'Excalifont');
   const sketch = (cjk && handwriting.find(font => font.fallback === cjk.id)) ??
-    (standard && handwriting.find(font => font.fallback === standard.id));
+    (standard && handwriting.find(font => font.fallback === standard.id)) ??
+    handwriting.find(font => !font.fallback);
   return {standard, sketch};
 }
 
 export function resolveDemoFontChoices(fonts) {
   const {standard, sketch} = demoFontRoles(fonts);
   const choices = [];
-  if (standard) choices.push({id: standard.id, label: 'Noto Sans CJK SC'});
+  if (standard) choices.push({id: standard.id, label: standard.family === 'Noto Sans' ? 'Noto Sans Latin' : standard.family});
   if (sketch) choices.push({id: sketch.id, label: 'NearHub 手绘'});
   return choices;
 }
 
 export async function importDemoFonts(text, readFont) {
-  const noto = await readFont('axiom-font.otf');
+  const noto = await readFont('fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf');
   if (!noto) return;
   const regular = await text.importFont(noto);
   const latin = await readFont('fonts/Excalifont/Excalifont-Regular.ttf');

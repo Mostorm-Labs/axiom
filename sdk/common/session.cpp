@@ -4,6 +4,7 @@
 #include "canvas/foundation/internal/worker_status_metrics.hpp"
 namespace g5 = canvas::foundation::internal::g5;
 #include "session.hpp"
+#include "managed_fonts.hpp"
 
 #include "data_port.hpp"
 
@@ -124,6 +125,7 @@ void validateTransportEnums(const Json& j) {
         bounded(j.at("phase"), 3);
 }
 class Session::Impl {
+    FontTransport fonts;
   public:
     using J = Json;
     std::unique_ptr<runtime::RuntimeComposition> owner;
@@ -584,7 +586,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"boardColorMode",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"boardColorMode",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -667,6 +669,7 @@ class Session::Impl {
                 if (!owner->bindInitialResourceManifest(manifest, decimal(spec.at("binding"))))
                     return error("RESOURCE_MANIFEST_REJECTED");
             }
+            if (!bindStartupFonts(*owner)) return error("FONT_STARTUP_FAILED");
             for (unsigned source = 1; source <= 3; ++source)
                 if (!owner->registerSource(source))
                     return error("INPUT_SOURCE_FAILED");
@@ -802,11 +805,13 @@ class Session::Impl {
                 return error("CLOSE_FAILED");
             adapter->release();
             owner.reset();
+            fonts = {};
             textInstance.lifecycle.owner = nullptr;
             return {{"ok", true}};
         }
         if (dataPort.closing && command!="state" && command!="frame" && command!="selection" &&
-            command!="resource" && command!="snapshot" && command!="readSection" &&
+            command!="resource" && command!="snapshot" &&
+            !(command=="fonts" && (j.value("action",std::string{})=="list" || j.value("action",std::string{})=="plan")) && command!="readSection" &&
             command!="readBoardOverview" && command!="presets" &&
             !(command=="cpuPending" && j.value("action",std::string{})=="closePreflight") &&
             !(command=="cpuWorkerGrant" && (j.value("action",std::string{})=="observe" ||
@@ -833,8 +838,14 @@ class Session::Impl {
         if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending){
             const bool readCommand=command=="state"||command=="frame"||command=="selection"||command=="presets"||command=="hover"||command=="cpuPending"||command=="cpuWorkerGrant"||(command=="table"&&j.value("action",std::string{})=="create")||(command=="sticky"&&j.value("action",std::string{})=="create")||(command=="image"&&j.value("action",std::string{})=="import")||command=="pendingReceipt"||command=="resize"||command=="lose";
             const auto action=j.value("action",std::string{});
-            const bool readOnlyAction=command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
+            const bool readOnlyAction=(command=="fonts" && (action=="list" || action=="plan"))||command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
             if(!readCommand&&command!="control"&&command!="pointer"&&!readOnlyAction)return error("BUSY");
+        }
+        if (command == "fonts") {
+            auto result = fonts.call(*owner, j, std::move(bytes));
+            if (j.at("action") == "plan" && result.value("ok", false))
+                if (const auto root = adapter->fontAssetBase()) result["value"]["assetBase"] = *root;
+            return result;
         }
         if (command == "windowsInkPreview") {
             if (!bytes.empty()) return error("INVALID_ARGUMENT");

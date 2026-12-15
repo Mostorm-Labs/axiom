@@ -48,6 +48,37 @@ export interface TextSnapshot {phase:0|1|2|3|4;token:TextToken;sequence:Revision
 export interface FontEntry {id:Id128;family:string;revision:Revision;contentHash:string;byteLength:number;status:number;diagnostic:string;fallback?:Id128|null;}
 export interface FontImportOptions {fallback?:Id128;}
 export interface ImportedFont {fontId:Id128;family:string;}
+export interface DynamicFont {
+  /** Stable SDK asset key. */
+  key:string;
+  label:string;
+  /** The face and its required fallback are ready in this Runtime. */
+  loaded:boolean;
+}
+export interface LoadedFont {
+  key:string;
+  label:string;
+  /** Use with text.format() or text.setCreationDefaults(). */
+  fontId:Id128;
+}
+export interface FontRestoreResult {
+  /** Faces newly bound in this call. */
+  loaded:readonly LoadedFont[];
+  failed:readonly {fontId:Id128;reason:'unsupported'|'download-failed'|'binding-failed'}[];
+}
+export interface FontLoadOptions {onProgress?:(event:FontLoadProgress)=>void;}
+export type FontLoadProgress = LoadedFont & (
+  | {phase:'downloading';loadedBytes:number;totalBytes:number|null}
+  | {phase:'binding'}
+);
+export interface RuntimeFonts {
+  list():readonly DynamicFont[];
+  load(key:string,options?:FontLoadOptions):Promise<LoadedFont>;
+  load(options?:FontLoadOptions):Promise<FontRestoreResult>;
+}
+export interface ControllerFonts extends Omit<RuntimeFonts,'list'> {
+  list():Promise<readonly DynamicFont[]>;
+}
 export interface FontCatalog {entries:FontEntry[];manifestRevision:Revision;bindingGeneration:Revision;}
 export type Endpoint = {point:[number,number]}|{objectId:Id128;port:1|2|3|4;hint?:never}|{objectId:Id128;port?:never;hint?:[number,number]};
 export interface ImageContent {resourceId:Id128;width:number;height:number;intrinsicWidth:number;intrinsicHeight:number;sourceRect:[number,number,number,number];}
@@ -111,7 +142,7 @@ interface ControlMethods {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;boardColorMode:1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;boardColorMode:1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -151,6 +182,7 @@ interface ControlMethods {
   readSection(id?:Id128):{available:boolean;objectId:Id128;children:Id128[];roots:Id128[];groupScope:Id128|null;title:string;titleMaxCharacters:number;titleFrame:SectionTitleFrame|null;boundary:[number,number,number,number];generation:Revision};
   selectSection(id:Id128):Promise<CommandResult>;selectSectionChildren(id:Id128):Promise<CommandResult>;
   group():Promise<CommandResult>;ungroup(id?:Id128):Promise<CommandResult>;enterGroup(id?:Id128):Promise<CommandResult>;leaveGroup():Promise<CommandResult>;
+  readonly fonts:RuntimeFonts;
   text:{read():TextSnapshot;fonts():FontCatalog;fontStatus(id:Id128):FontEntry|null;
     importFont(bytes:Uint8Array, options?:FontImportOptions):Promise<ImportedFont>;
     readCreationDefaults():TextCreationDefaults;setCreationDefaults(defaults:TextCreationDefaults):Promise<CommandResult>;
@@ -184,7 +216,7 @@ interface ControlMethods {
 type AsyncMethods<T> = {readonly [K in keyof T]: T[K] extends (...args:infer A)=>infer R
  ? K extends 'subscribeState'|'subscribeOperations' ? T[K] : (...args:A)=>Promise<Awaited<R>>
  : T[K] extends object ? AsyncMethods<T[K]> : T[K]};
-export type Controller = AsyncMethods<ControlMethods>;
+export type Controller = AsyncMethods<Omit<ControlMethods,'fonts'>> & {readonly fonts:ControllerFonts};
 export type CacheProfile = 'low' | 'medium' | 'high' | 'higher' | 'extreme' | 'maximum' | 'ultra' | 'unlimited';
 export interface DiagnosticsOptions {
  /** Omit to use the packaged platform default. */

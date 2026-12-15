@@ -269,3 +269,10 @@ SDK_VERSION, SDK_SEMVER and SDK_BUILD_NUMBER; generated wrappers/declarations an
 engine must match. This adds value metadata without exposing Runtime owners,
 changing DLL exports, buffer lifetime, owner-thread/reentrancy or receipt semantics.
 See sdk/VERSIONING.md for immutable npm/tag and build lifecycle rules.
+
+Managed fonts use the existing `axiom_call` transport. The DLL supplies Noto
+Sans Latin and Excalifont at startup and resolves default external assets
+from `fonts/` under its configured asset root. The caller-side wrapper
+provides `listFonts`, `loadFont` and `loadFonts`. These are owner-thread
+calls with caller-owned results and progress values. See the shared
+[native font transport](../../../sdk/native/host_contract.md#managed-fonts).

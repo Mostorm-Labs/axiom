@@ -141,7 +141,7 @@ class ConsumerPayloadTest(unittest.TestCase):
                     payloads[kind] = json.loads(archive.read('manifest.json'))['files']
             verify_demo_pairs(payloads)
             for kind, name in (('web-demo', 'axiom.wasm'), ('windows-demo', 'axiom.dll'),
-                               ('web-demo', 'font-assets/axiom-font.otf')):
+                               ('web-demo', 'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf')):
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'differ'):
                     verify_demo_pairs({**payloads, kind: {**payloads[kind], name: 'other'}})
             del payloads['web-demo']['demo-diagnostics.mjs']

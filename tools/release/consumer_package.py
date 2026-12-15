@@ -117,7 +117,7 @@ def package_native(packages, output, repo, revision):
 
 def require_sdk_only(names):
     leaked = sorted(name for name in names if name in WEB_DEMO_REQUIRED
-                    or name.startswith(('example/', 'demo-', 'api/demo-', 'font-assets/', 'verification/')))
+                    or name.startswith(('example/', 'demo-', 'api/demo-', 'font-assets/', 'fonts/', 'verification/')))
     if leaked:
         raise ValueError(f'Demo files in SDK: {leaked}')
 
@@ -196,7 +196,7 @@ def verify_demo_pairs(payloads):
         if payloads['windows-sdk'][sdk] != payloads['windows-demo'][demo]:
             raise ValueError(f'Windows Demo and SDK differ: {demo}')
     for name, digest in payloads['font-resources'].items():
-        if (payloads['web-demo'].get('font-assets/' + name) != digest or
+        if (payloads['web-demo'].get(name) != digest or
                 payloads['windows-demo'].get('share/axiom/' + name) != digest):
             raise ValueError(f'Demo and shared font assets differ: {name}')
 

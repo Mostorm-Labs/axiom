@@ -25,9 +25,12 @@ class ResourceProvider {
 class MemoryResourceProvider final : public ResourceProvider {
   public:
     void publish(foundation::ObjectId id, std::vector<std::uint8_t> bytes) {
+        publishShared(id, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
+    }
+    void publishShared(foundation::ObjectId id, std::shared_ptr<const std::vector<std::uint8_t>> bytes) {
         auto& resource = resources_[id];
         ++resource.generation;
-        resource.bytes = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
+        resource.bytes = std::move(bytes);
     }
     void markMissing(foundation::ObjectId id) {
         auto& resource = resources_[id];

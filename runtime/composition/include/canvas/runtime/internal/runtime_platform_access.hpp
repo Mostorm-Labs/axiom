@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
@@ -23,6 +24,24 @@ struct DiagnosticCacheLimits final {
 };
 inline constexpr std::size_t kMaxFontImportBytes = 32U * 1024U * 1024U;
 enum class FontImportError { kNone, kInvalidArgument, kBusy, kDecodeFailed, kInvalidFallback, kResourceRejected };
+enum class ManagedFontBinding { kReady, kBound, kUnsupported, kBadBytes, kRejected };
+struct ManagedFontInfo final {
+  std::string_view key, label;
+  foundation::ObjectId id{};
+  bool loaded = false;
+};
+struct ManagedFontAsset final {
+  ManagedFontInfo font;
+  std::string_view path;
+  std::string sha256;
+  std::size_t byteLength;
+  std::optional<foundation::ObjectId> fallback;
+};
+struct ManagedFontPlan final {
+  std::optional<ManagedFontInfo> requested;
+  std::vector<ManagedFontAsset> pending;
+  std::vector<std::pair<foundation::ObjectId, ManagedFontBinding>> failed;
+};
 struct FontImportResult final {
   FontImportError error;
   foundation::ObjectId fontId{};
@@ -35,6 +54,11 @@ class RuntimePlatformAccess final {
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
   [[nodiscard]] static FontImportResult importFont(
       RuntimeComposition&, std::vector<std::uint8_t>, std::optional<foundation::ObjectId> fallback);
+  static void configureManagedFonts(RuntimeComposition&);
+  [[nodiscard]] static std::vector<ManagedFontInfo> listManagedFonts(RuntimeComposition&);
+  [[nodiscard]] static ManagedFontPlan planManagedFonts(RuntimeComposition&, std::optional<std::string_view> key);
+  [[nodiscard]] static ManagedFontBinding bindManagedFont(
+      RuntimeComposition&, foundation::ObjectId, std::vector<std::uint8_t>);
   // Configure an ink-only contact policy before binding the platform surface.
   [[nodiscard]] static bool configureMultiInk(RuntimeComposition&) noexcept;
   // Live contacts use the same generation and admission checks as the public facade.

@@ -1,10 +1,12 @@
 """Real CMake orchestration tests; stub sources are not Axiom runtime proof.
 
-The production CMakeLists is copied unchanged. A tiny host generator records
-calls; a target CONFIG package exports only the library (or a poison protoc).
+The production CMakeLists and its font catalog inputs are copied unchanged.
+A tiny host generator records calls. A target CONFIG package exports only
+the library and can include a poison protoc.
 Full Axiom compilation against real SDKs is exercised by the hosted lane.
 """
 from pathlib import Path
+import json
 import os
 import re
 import shlex
@@ -66,6 +68,14 @@ class SemanticCmakeExecutionTest(unittest.TestCase):
         source = CMAKE.read_text(encoding='utf-8')
         (semantic / 'CMakeLists.txt').write_text(source, encoding='utf-8')
         (semantic / 'tools/CMakeLists.txt').write_text('# No product tooling in the orchestration fixture.\n')
+        fonts = Path('assets/fonts')
+        catalog_path = fonts / 'managed.json'
+        catalog = json.loads((ROOT / catalog_path).read_text(encoding='utf-8'))
+        for name in (Path('cmake/AxiomManagedFonts.cmake'), catalog_path,
+                     *(fonts / font['source'] for font in catalog['fonts'])):
+            target = self.project / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
         for name in re.findall(r'src/[a-z0-9_]+\.cpp', source):
             path = semantic / name
             path.parent.mkdir(exist_ok=True)

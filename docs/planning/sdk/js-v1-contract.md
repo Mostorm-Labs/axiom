@@ -218,8 +218,7 @@ and text commands keep their existing selection stamps, scopes and receipts.
 
 ### External font import
 
-The standard SDK startup leaves the font catalog empty. The host owns the
-files, download and persistence. Web and RN use `text.importFont` and the
+For custom fonts, the host owns the files, download and persistence. Web and RN use `text.importFont` and the
 Windows and native C transports accept the same `text/importFont` command.
 The shared Runtime verifies the face before committing a ResourceManifest
 operation, derives its ID from the bytes and optional fallback ID, and binds
@@ -228,3 +227,26 @@ commands use that ID. Reimport at restore reuses the manifest entry; no new
 data schema, rendering owner or native export symbol is required.
 See `sdk/web/README.md` and `sdk/native/host_contract.md` for request bounds,
 result values and ownership.
+
+### Managed fonts
+
+The SDKs advertise `managedFonts: 1`. The shared Session startup binds
+the embedded Noto Sans Latin Regular and Excalifont Regular faces through
+the Runtime resource provider before edits are admitted. Noto Sans Latin is
+the initial creation face. This produces no canonical edit or Undo entry.
+
+The typed Web Runtime and async Controller expose `fonts.list()`,
+`fonts.load(key, options?)` and `fonts.load(options?)`. The common catalog
+owns the exact 1.6.0 IDs and descriptions. Canonical entries and retirements
+take precedence when resolving IDs. Replay and snapshot validation can
+resolve well-known implicit font references while preserving the authored
+manifest and checkpoint digest. An explicit 2.x import is recoverable if its
+descriptor and derived ID match the pinned face and optional fallback.
+
+Restoration targets the current committed text, shape labels and table cells.
+SDK transports plan the missing bindings, then verify bytes and update the
+existing derived text presentation. They leave formatting and History alone.
+Web reads version-matched assets under `assetBaseURL/fonts/`. Readiness is
+local to each Runtime. A successful byte cache hit can proceed directly to
+binding. Progress is per face and reports decoded byte lengths and a nullable
+decoded total. See `sdk/web/README.md` and the native host contract.

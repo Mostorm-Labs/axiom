@@ -49,3 +49,6 @@ install(FILES "${PROJECT_SOURCE_DIR}/semantic-sdk.lock.json" "${PROJECT_SOURCE_D
 get_filename_component(_semantic_root "${Protobuf_DIR}/../../.." ABSOLUTE)
 install(DIRECTORY "${_semantic_root}/licenses/" DESTINATION licenses/semantic COMPONENT AxiomSDK)
 install(DIRECTORY "${CANVAS_SKIA_SDK_ROOT}/licenses/" DESTINATION licenses/skia COMPONENT AxiomSDK)
+
+include(${PROJECT_SOURCE_DIR}/cmake/AxiomManagedFonts.cmake)
+axiom_install_startup_font_licenses(licenses AxiomSDK)

@@ -69,6 +69,12 @@ configure_file("${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/LICENSE.MIT" "${CMAKE_
 install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/licenses/semantic"
   "${CMAKE_CURRENT_BINARY_DIR}/licenses/skia" DESTINATION js/licenses)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/licenses/nlohmann-json-LICENSE.MIT" DESTINATION js/licenses)
+include(${PROJECT_SOURCE_DIR}/cmake/AxiomManagedFonts.cmake)
+axiom_install_startup_font_licenses(js/licenses Unspecified)
+foreach(face IN ITEMS Excalifont NotoSansLatin)
+  configure_file("${PROJECT_SOURCE_DIR}/assets/fonts/imported/${face}/OFL.txt"
+    "${CMAKE_CURRENT_BINARY_DIR}/licenses/fonts/${face}-OFL.txt" COPYONLY)
+endforeach()
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/pointer_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/text_input.mjs" DESTINATION js)
 install(FILES "$<TARGET_FILE:axiom_js_runtime>" DESTINATION js/internal)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/axiom.wasm" DESTINATION js)

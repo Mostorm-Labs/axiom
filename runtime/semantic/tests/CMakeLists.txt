@@ -277,17 +277,21 @@ endif()
 
 gtest_discover_tests(canvas_semantic_envelope_validation_test)
 
+set(standalone_validation_sources
+  ../src/container_operation_validation.cpp
+  ../src/managed_fonts.cpp
+  ../src/resource_manifest.cpp
+  ../src/sha256_internal.cpp)
+
 # Compile the stateless validator directly for this contract test. This target
 # intentionally does not link canvas_runtime_semantic, reference/indexed object
 # stores, or mutation helpers.
 add_executable(canvas_semantic_payload_structure_test
   payload_structure_test.cpp
   ../src/validator.cpp
-  ../src/container_operation_validation.cpp
-  ../src/resource_manifest.cpp
-  ../src/sha256_internal.cpp)
+  ${standalone_validation_sources})
 target_include_directories(canvas_semantic_payload_structure_test
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_BINARY_DIR}/..)
 target_link_libraries(canvas_semantic_payload_structure_test
   PRIVATE canvas_runtime_foundation GTest::gtest_main)
 
@@ -301,11 +305,9 @@ gtest_discover_tests(canvas_semantic_payload_structure_test)
 
 add_executable(canvas_semantic_g1_04_c_geometry_overflow_source_test
   g1_04_c_geometry_overflow_source_test.cpp
-  ../src/container_operation_validation.cpp
-  ../src/resource_manifest.cpp
-  ../src/sha256_internal.cpp)
+  ${standalone_validation_sources})
 target_include_directories(canvas_semantic_g1_04_c_geometry_overflow_source_test
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_BINARY_DIR}/..)
 target_link_libraries(canvas_semantic_g1_04_c_geometry_overflow_source_test
   PRIVATE canvas_runtime_foundation GTest::gtest_main)
 
@@ -320,11 +322,9 @@ gtest_discover_tests(canvas_semantic_g1_04_c_geometry_overflow_source_test)
 add_executable(canvas_semantic_leaf_structure_validation_test
   leaf_structure_validation_test.cpp
   ../src/validator.cpp
-  ../src/container_operation_validation.cpp
-  ../src/resource_manifest.cpp
-  ../src/sha256_internal.cpp)
+  ${standalone_validation_sources})
 target_include_directories(canvas_semantic_leaf_structure_validation_test
-  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_BINARY_DIR}/..)
 target_link_libraries(canvas_semantic_leaf_structure_validation_test
   PRIVATE canvas_runtime_foundation GTest::gtest_main)
 

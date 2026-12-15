@@ -1,4 +1,5 @@
 #include "canvas/semantic/snapshot.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 
 #include "object_record_semantics_internal.hpp"
 #include "protobuf_codec_internal.hpp"
@@ -62,6 +63,12 @@ SnapshotFeatures snapshotFeatures(const SemanticSnapshot& snapshot) {
     result.background = snapshot.background != foundation::DocumentBackground{};
     result.paperBackground = foundation::isPaperBackground(snapshot.background.mode);
     for(const auto& object:snapshot.objects) {
+        internal::visitFontReferences(object, [&](const auto& id) {
+            if (!result.fontFallback && id) {
+                const auto* font = internal::resolveFontResource(snapshot.manifest, *id);
+                result.fontFallback = font && font->layout_version == 2;
+            }
+        });
         result.flowchart = result.flowchart || requiresFlowchart(object);
         result.compact=result.compact||std::holds_alternative<CompactStrokeContent>(object.content);
         if(object.kind==ObjectKind::kShape && (object.kind_version>=2 && object.kind_version<=4)) {
@@ -147,16 +154,11 @@ bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reade
     const auto encoded=internal::canonicalEncodeProto(frontier);
     if(!encoded.ok() || encoded.bytes!=snapshot.recovery_frontier)return false;
     for(const auto& object:snapshot.objects) {
-        const RichTextContent* rich = nullptr;
-        if (object.kind == ObjectKind::kRichText && object.kind_version >= 2) rich = std::get_if<RichTextContent>(&object.content);
-        else if (object.kind == ObjectKind::kShape && object.kind_version >= 3) { const auto* shape = std::get_if<ShapeContent>(&object.content); if (shape && shape->label) rich = &*shape->label; }
-        if(const auto* table=std::get_if<TableContent>(&object.content))for(const auto& c:table->cells)for(const auto& p:c.text.document.paragraphs)for(const auto& r:p.runs){if(!r.style.font_resource_id||std::none_of(snapshot.manifest.entries.begin(),snapshot.manifest.entries.end(),[&](const auto& e){return e.resource_id==*r.style.font_resource_id&&e.resource_kind==ResourceKind::kFont;}))return false;}
-        if (!rich) continue;
-        for(const auto& paragraph:rich->document.paragraphs) for(const auto& run:paragraph.runs) {
-            if(!run.style.font_resource_id)return false;
-            const auto found=std::find_if(snapshot.manifest.entries.begin(),snapshot.manifest.entries.end(),[&](const auto& e){return e.resource_id==*run.style.font_resource_id && e.resource_kind==ResourceKind::kFont;});
-            if(found==snapshot.manifest.entries.end())return false;
-        }
+        bool valid = true;
+        internal::visitFontReferences(object, [&](const auto& id) {
+            valid = valid && id && internal::resolveFontResource(snapshot.manifest, *id);
+        });
+        if (!valid) return false;
     }
     return true;
 }

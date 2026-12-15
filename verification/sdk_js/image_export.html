@@ -68,9 +68,10 @@ window.probe={errors,ready:null,get sdk(){return sdk;},info:()=>sdk.readBuildInf
    await sdk.transformSelection([1,0,0,1,200,40]);
    const rendered=await sdk.exportImage({bounds:[200,40,216,56],padding:0});check(same((await decode(rendered)).at(8,8),[0,255,0,255]),'image pixels');
    const saved=await checkpoint(sdk);
-   const missing=await createRuntime({mount:document.getElementById('b'),documentId,builtinFonts:false,permission:'localSingleUser',restore:saved,onError:e=>errors.push({code:e.code,message:String(e)})});
+   const missing=await createRuntime({mount:document.getElementById('b'),documentId,permission:'localSingleUser',restore:saved,onError:e=>errors.push({code:e.code,message:String(e)})});
    await expectReject(()=>missing.exportImage({padding:0}),'RESOURCE_UNAVAILABLE');await missing.close();
-   const font = await fetch('./font-assets/fonts/Excalifont/Excalifont-Regular.ttf');
+   // Use an on-demand face to exercise missing font bytes in the restored runtime.
+   const font = await fetch('./fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf');
    if (!font.ok) throw Error('missing host font');
    const {fontId} = await sdk.text.importFont(new Uint8Array(await font.arrayBuffer()));
    await sdk.text.setCreationDefaults({font:fontId,color:[0,0,0,1]});
@@ -81,12 +82,17 @@ window.probe={errors,ready:null,get sdk(){return sdk;},info:()=>sdk.readBuildInf
    const textImage=await sdk.exportImage({bounds:[0,130,256,230],padding:0});const pixels=(await decode(textImage)).pixels;
    let dark=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]<100&&pixels[i+1]<100&&pixels[i+2]<100&&pixels[i+3]===255)++dark;
    check(dark>20,'text missing '+dark);
-   const missingFont=await createRuntime({mount:document.getElementById('b'),documentId,builtinFonts:false,permission:'localSingleUser',restore:await checkpoint(sdk)});
-   await expectReject(()=>missingFont.exportImage({bounds:[0,130,256,230],padding:0}),'RESOURCE_UNAVAILABLE');await missingFont.close();
-   return {imagePixels:true,missingResourceRejected:true,activeTextPreserved:true,committedTextRendered:true,missingFontRejected:true,activeTextGeneration:active.generation===before.generation};
+   const missingFont=await createRuntime({mount:document.getElementById('b'),documentId,permission:'localSingleUser',restore:await checkpoint(sdk)});
+   const textRegion={bounds:[0,130,256,230],padding:0};
+   await expectReject(()=>missingFont.exportImage(textRegion),'RESOURCE_UNAVAILABLE');
+   const {loaded,failed}=await missingFont.fonts.load();
+   check(failed.length===0&&loaded.some(font=>font.fontId===fontId),'restore binds the saved font ID');
+   check(bytesEqual((await missingFont.exportImage(textRegion)).bytes,textImage.bytes),'rebound font export matches the original');
+   await missingFont.close();
+   return {imagePixels:true,missingResourceRejected:true,activeTextPreserved:true,committedTextRendered:true,missingFontRejected:true,reboundTextRendered:true,activeTextGeneration:active.generation===before.generation};
  },
  erasedInk:async()=>{
-   const ink=await createRuntime({mount:document.getElementById('b'),documentId:'01e00000000000000000000000000000',builtinFonts:false});
+   const ink=await createRuntime({mount:document.getElementById('b'),documentId:'01e00000000000000000000000000000'});
    await ink.applyRemoteOperation(new Uint8Array(await (await fetch('./image_export_erased.bin')).arrayBuffer()));
    const options={bounds:[0,0,40,10],padding:0};
    const opaque=await decode(await ink.exportImage(options));

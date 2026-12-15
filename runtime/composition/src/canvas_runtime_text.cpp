@@ -3,6 +3,7 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
 #include "canvas/text/internal/font_import.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include "multi_selection_queue.hpp"
 #include "sha256_internal.hpp"
 
@@ -41,14 +42,8 @@ FontImportResult CanvasRuntimeFacade::importFont(
     if (!family) return {Error::kDecodeFailed};
 
     const auto digest = semantic::internal::sha256(bytes);
-    constexpr std::string_view domain = "axiom.font.v1";
-    std::vector<std::uint8_t> identity(domain.begin(), domain.end());
-    identity.insert(identity.end(), digest.begin(), digest.end());
-    if (fallback) identity.insert(identity.end(), fallback->bytes.begin(), fallback->bytes.end());
-    const auto idDigest = semantic::internal::sha256(identity);
-    foundation::ObjectId id{};
-    std::copy_n(idDigest.begin(), id.bytes.size(), id.bytes.begin());
-    if (id.isZero()) id.bytes.back() = 1;
+    const auto id = semantic::internal::importedFontId(
+        digest, fallback ? std::optional{semantic::ResourceId{*fallback}} : std::nullopt);
 
     std::string hash = "sha256:";
     constexpr char hex[] = "0123456789abcdef";

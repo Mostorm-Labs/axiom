@@ -8,6 +8,7 @@ ANDROID_HOST_FILES = (
     'src/main/java/com/xbh/whiteboard/AccelerateDraw.java',
     'src/main/java/dev/mostorm/axiom/AxiomAndroidSession.kt',
     'src/main/java/dev/mostorm/axiom/AxiomCanvasView.kt',
+    'src/main/java/dev/mostorm/axiom/AxiomFonts.kt',
     *(f'src/main/java/dev/mostorm/axiom/xbh/{name}' for name in (
         'InkPreviewHandoff.java', 'InkPreviewOptions.kt', 'InkPreviewSession.kt',
         'InkRegionDriver.java', 'XbhPreviewLayer.java', 'XbhRegionPreview.java')),
