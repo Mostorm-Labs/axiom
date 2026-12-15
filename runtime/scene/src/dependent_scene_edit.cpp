@@ -26,12 +26,12 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
     using Result = foundation::Result<PreparedPublication>;
     const auto rebuild = [] {
         return Result::failure({foundation::ErrorCode::kRequiresFullRebuild,
-                                "Edit exceeds the supported shape and connector dependencies"});
+                                "Edit exceeds the supported scene dependencies"});
     };
     if (!_fullProjectionAuthority || changes.objects().empty()) return rebuild();
 
     IdSet direct;
-    bool structural = false, grouped = false, label = false, route = false;
+    bool structural = false, grouped = false, textLayout = false, route = false;
     bool siblings = true, changesGroups = false;
     std::optional<semantic::ObjectId> parentId;
     auto expected = _projection.records.size();
@@ -57,6 +57,14 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
             if (before && after) return rebuild();
             siblings = false;
             changesGroups = true;
+        } else if (kind == Kind::kRichText) {
+            // An existing root text leaf owns its wrap width. Children can
+            // instead depend on a Sticky's viewport and need the full context.
+            if (!_textLayoutService || !before || !after || after->placement.parent_id ||
+                (change.flags != Flags::kContent && change.flags != Flags::kTransform) ||
+                !std::holds_alternative<semantic::RichTextContent>(after->content))
+                return rebuild();
+            textLayout = true;
         } else if (kind == Kind::kVectorStroke || kind == Kind::kDabStroke) {
             if ((before && after) || (after && !std::holds_alternative<semantic::CompactStrokeContent>(after->content)) ||
                 (before && !std::holds_alternative<semantic::CompactStrokeContent>(before->content.get())))
@@ -82,7 +90,7 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
             const auto* oldShape = before ? std::get_if<semantic::ShapeContent>(&before->content.get()) : nullptr;
             const auto* newShape = after ? std::get_if<semantic::ShapeContent>(&after->content) : nullptr;
             if ((before && !oldShape) || (after && !newShape)) return rebuild();
-            label |= (oldShape && oldShape->label) || (newShape && newShape->label);
+            textLayout |= (oldShape && oldShape->label) || (newShape && newShape->label);
         }
     }
     if (expected != post.size()) return rebuild();
@@ -108,7 +116,7 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
         }
     }
     if (changesGroups && !retainedContainer) return rebuild();
-    if (!grouped && !label && !route && !hasAttachedLinks) return rebuild();
+    if (!grouped && !textLayout && !route && !hasAttachedLinks) return rebuild();
 
     // Keep the original forest order and the full obstacle context, but run
     // the full evaluator's geometry, layout and payload work only on the patch.

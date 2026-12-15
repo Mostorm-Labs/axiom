@@ -1,5 +1,6 @@
 #include "canvas/text/text_layout.hpp"
 #include "canvas/scene/bounds_system.hpp"
+#include "canvas/scene/full_scene_compiler.hpp"
 #include "canvas/scene/incremental_runtime_coordinator.hpp"
 #include "canvas/scene/direct_render_scene.hpp"
 #include "canvas/scene/uniform_grid_spatial_index.hpp"
@@ -146,6 +147,21 @@ int main(int argc,char** argv) {
     apply(SetTransformsOp{{{id(1),{1.25,0,0,1.25,12,30}}}});
     assert(coordinator.runtimeScene().find(id(1))->textLayout==beforeTransform);
     assert(layout.metrics().objectLayouts==beforeMetric.objectLayouts);
+    assert(layout.metrics().requests <= beforeMetric.requests + 1);
+
+    // Compare the edited, transformed text and its untouched neighbour with a cold rebuild.
+    text::RichTextLayoutService independent(resources,{128,1});
+    independent.registerFont({font,std::string(text::kRobotoSha256),0});
+    const auto full = scene::FullSceneCompiler::compile(SemanticReadView(objects,generation.current()), &independent);
+    assert(full && full.value().records.size() == 2);
+    for (const auto& expected : full.value().records) {
+        const auto* actual = coordinator.runtimeScene().find(expected.objectId);
+        const auto* drawn = scene.read().find(expected.objectId);
+        assert(actual && actual->transform == expected.transform && actual->content == expected.content);
+        assert(actual->textLayout && actual->textLayout->digest == expected.textLayout->digest);
+        assert(actual->directDependencies == expected.directDependencies);
+        assert(actual->worldBounds == expected.worldBounds && drawn && drawn->worldBounds == expected.worldBounds);
+    }
 
     std::vector<std::string> matrix;
     const auto cameraLayouts=layout.metrics().objectLayouts;

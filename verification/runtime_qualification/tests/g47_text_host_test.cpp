@@ -1,4 +1,5 @@
 #include "ink_playground_host.hpp"
+#include "ink_playground_history_test_access.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -40,11 +41,31 @@ int main() {
     }
     assert(host.seedTextScenario("structured-grid-proxy",8));
     assert(host.qualificationObjectCount()==16);
-    for(const auto* action:{"insert","delete","split","merge","inline-style","paragraph-style"})
+    using Access = canvas::ink_playground::InkPlaygroundHistoryTestAccess;
+    const auto& scene = Access::runtimeScene(host);
+    const auto grid = scene.records();
+    for(const auto* action:{"insert","delete","split","merge","inline-style","paragraph-style"}) {
+        const auto before = host.textLayoutMetrics();
         assert(host.applyTextScenarioEdit(0,action));
-    const auto transformLayouts=host.textLayoutMetrics().objectLayouts;
-    assert(host.transformTextScenario(0));
-    assert(host.textLayoutMetrics().objectLayouts==transformLayouts);
+        assert(host.textLayoutMetrics().objectLayouts == before.objectLayouts + 1);
+        assert(host.textLayoutMetrics().requests == before.requests + 1);
+    }
+    const auto before = host.textLayoutMetrics();
+    const auto operations = host.submittedOperationCount();
+    for (int i = 0; i < 3; ++i) {
+        assert(host.transformTextScenario(0));
+        assert(host.textLayoutMetrics().objectLayouts == before.objectLayouts);
+        assert(host.textLayoutMetrics().paragraphLayouts == before.paragraphLayouts);
+    }
+    assert(host.submittedOperationCount() == operations + 3);
+    assert(host.textLayoutMetrics().requests <= before.requests + 3);
+    // Rebuilding empty label snapshots can waste work even on layout cache hits.
+    for (const auto& record : grid) {
+        if (record.kind == canvas::semantic::ObjectKind::kShape) {
+            const auto* current = scene.find(record.objectId);
+            assert(current && record.textLayout && current->textLayout == record.textLayout);
+        }
+    }
     assert(host.configureBundledTextResources());
     assert(host.textQualificationJson().find("structured-grid-proxy")!=std::string::npos);
     std::cout << "G47 playground host text/resources/edit/render PASS\n";

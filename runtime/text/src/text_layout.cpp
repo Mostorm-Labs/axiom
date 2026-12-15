@@ -88,6 +88,16 @@ void encodeParagraph(Encoding& e, const semantic::Paragraph& p) {
         e.number<std::uint8_t>(r.style.italic); e.number<std::uint8_t>(r.style.underline); e.number<std::uint8_t>(r.style.strikethrough); e.color(r.style.color);
     }
 }
+Encoding encodeContent(const semantic::RichTextContent& content) {
+    Encoding encoded;
+    if (content.layout) {
+        encoded.string("fixed-width-v2");
+        encoded.number(content.layout->wrap_width);
+    }
+    encoded.number<std::uint64_t>(content.document.paragraphs.size());
+    for (const auto& paragraph : content.document.paragraphs) encodeParagraph(encoded, paragraph);
+    return encoded;
+}
 std::string snapshotDigest(const TextLayoutSnapshot& s) {
     Encoding e; e.string(s.profile); e.string(s.contentDigest);
     e.number(s.context.width); e.number(s.context.revision); e.number(s.context.height);
@@ -164,8 +174,16 @@ struct RichTextLayoutService::Impl {
     LayoutMetrics counters;
     std::map<foundation::ObjectId,FontResourceDescriptor> descriptors;
     struct Cached { std::string key; std::shared_ptr<const TextLayoutSnapshot> snapshot; };
-    std::map<foundation::ObjectId,Cached> objects;
-    std::map<std::pair<foundation::ObjectId,foundation::ObjectId>,Cached> paragraphs;
+    struct LayoutCache {
+        std::map<foundation::ObjectId,Cached> objects;
+        std::map<std::pair<foundation::ObjectId,foundation::ObjectId>,Cached> paragraphs;
+    };
+    // Natural height and the visible line budget alternate for the same
+    // shape. Keep one current result per pass, independent of resize history.
+    LayoutCache display, shapeMeasurements;
+    enum class Pass { kDisplay, kMeasureShape };
+    std::shared_ptr<const TextLayoutSnapshot> layout(
+        foundation::ObjectId, const semantic::RichTextContent&, LayoutContext, Pass);
 #ifdef CANVAS_TEXT_HAS_SKIA
     std::shared_ptr<Paragraph> lastShaped;
     std::map<std::pair<foundation::ObjectId,foundation::ObjectId>,std::shared_ptr<Paragraph>> shaped;
@@ -418,8 +436,8 @@ std::string RichTextLayoutService::fontFamilyName(foundation::ObjectId id) {
 }
 void RichTextLayoutService::clearFonts() noexcept {
     impl_->descriptors.clear();
-    impl_->objects.clear();
-    impl_->paragraphs.clear();
+    impl_->display = {};
+    impl_->shapeMeasurements = {};
 #ifdef CANVAS_TEXT_HAS_SKIA
     impl_->faces.clear();
     impl_->shaped.clear();
@@ -432,18 +450,21 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolve(
 }
 std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveWithContext(
     foundation::ObjectId id, const semantic::RichTextContent& content, LayoutContext context) {
-    auto& state=*impl_; ++state.counters.requests;
+    return impl_->layout(id, content, context, Impl::Pass::kDisplay);
+}
+std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::Impl::layout(
+    foundation::ObjectId id, const semantic::RichTextContent& content, LayoutContext context, Pass pass) {
+    auto& cache = pass == Pass::kMeasureShape ? shapeMeasurements : display;
+    ++counters.requests;
     if(content.layout)context.width=static_cast<float>(content.layout->wrap_width);
-    Encoding semantic; if(content.layout){semantic.string("fixed-width-v2");semantic.number(content.layout->wrap_width);}
-    semantic.number<std::uint64_t>(content.document.paragraphs.size());
-    for(const auto& p:content.document.paragraphs) encodeParagraph(semantic,p);
+    const auto semantic = encodeContent(content);
     const auto contentDigest=semantic.digest();
     Encoding key=semantic; key.string(kTextStackProfile); key.number(context.width); key.number(context.revision);
     key.number(context.height); key.number<std::uint64_t>(context.maxLines);
-    for(const auto& p:content.document.paragraphs) state.dependencies(key,p);
+    for(const auto& p:content.document.paragraphs) dependencies(key,p);
     const auto token=key.digest();
-    if(auto found=state.objects.find(id);found!=state.objects.end() && found->second.key==token) {
-        ++state.counters.cacheHits; return found->second.snapshot;
+    if(auto found=cache.objects.find(id);found!=cache.objects.end() && found->second.key==token) {
+        ++counters.cacheHits; return found->second.snapshot;
     }
     const auto start=std::chrono::steady_clock::now();
     auto out=std::make_shared<TextLayoutSnapshot>(); out->contentDigest=contentDigest; out->context=context;
@@ -455,17 +476,19 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveWithCont
             if (context.maxLines && remainingLines == 0) { out->overflow = true; break; }
             auto paragraphContext = context;
             if (context.maxLines) paragraphContext.maxLines = remainingLines;
-            Encoding paragraphKey; encodeParagraph(paragraphKey,p); state.dependencies(paragraphKey,p);
+            Encoding paragraphKey; encodeParagraph(paragraphKey,p); dependencies(paragraphKey,p);
             paragraphKey.number<std::uint8_t>(content.layout.has_value());
             paragraphKey.number(context.width); paragraphKey.number(context.revision);
             paragraphKey.number(context.height); paragraphKey.number<std::uint64_t>(paragraphContext.maxLines);
-            const auto hash=paragraphKey.digest(); auto& cached=state.paragraphs[{id,p.id}];
+            const auto hash=paragraphKey.digest(); auto& cached=cache.paragraphs[{id,p.id}];
             if(cached.key!=hash || !cached.snapshot) {
-                cached={hash,state.layoutParagraph(p,paragraphContext,content.layout.has_value())}; ++state.counters.paragraphLayouts;
+                cached={hash,layoutParagraph(p,paragraphContext,content.layout.has_value())}; ++counters.paragraphLayouts;
 #ifdef CANVAS_TEXT_HAS_SKIA
-                state.shaped[{id,p.id}]=state.lastShaped;
+                // Caret and hit testing must use the painted paragraph, even
+                // after measuring an uncommitted draft of the same shape.
+                if (pass == Pass::kDisplay) shaped[{id,p.id}]=lastShaped;
 #endif
-            } else ++state.counters.paragraphCacheHits;
+            } else ++counters.paragraphCacheHits;
             const auto& fragment=*cached.snapshot;
             if (context.maxLines) remainingLines -= std::min(remainingLines, fragment.lines.size());
             out->overflow = out->overflow || fragment.overflow;
@@ -482,8 +505,8 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveWithCont
             y+=fragment.localBounds.bottom+static_cast<float>(p.style.spacing_after);
         }
     }
-    out->digest=snapshotDigest(*out); state.objects[id]={token,out}; ++state.counters.objectLayouts;
-    state.counters.layoutCpuMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    out->digest=snapshotDigest(*out); cache.objects[id]={token,out}; ++counters.objectLayouts;
+    counters.layoutCpuMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     return out;
 }
 
@@ -574,12 +597,8 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveShapeNat
     const auto viewport = shapeLabelViewport(shape.shape_kind, width, height);
     const float innerWidth = std::max(1.0F, viewport.right - viewport.left);
     const auto natural = impl_->shapeLabelForLayout(content, innerWidth);
-    const auto previous = impl_->context;
-    impl_->context.width = innerWidth;
-    impl_->context.height = 0;
-    impl_->context.maxLines = 0;
-    const auto base = resolve(id, natural);
-    impl_->context = previous;
+    const auto base = impl_->layout(id, natural, {innerWidth, impl_->context.revision},
+                                    Impl::Pass::kMeasureShape);
     auto result = std::make_shared<TextLayoutSnapshot>(*base);
     result->shapeLabel = true;
     result->labelScaleX = 1.0F / sx;
@@ -618,33 +637,37 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveShapeLab
         }
         paragraphs.front().runs = {{"Type text...", style}};
     }
-    const auto previous = impl_->context;
-    impl_->context.width = viewportWidth;
-    impl_->context.height = 0;
-    impl_->context.maxLines = 0;
-    const auto natural = resolve(id, display);
-    const bool overflow = natural->localBounds.bottom > viewportHeight + 0.5F;
-    impl_->context.height = viewportHeight;
-    if (overflow) {
-        std::size_t visibleLines = 0;
-        for (const auto& line : natural->lines) {
-            if (line.bounds.bottom > viewportHeight + 0.5F) break;
-            ++visibleLines;
+    LayoutContext fitted{viewportWidth, impl_->context.revision, viewportHeight};
+    std::shared_ptr<TextLayoutSnapshot> result;
+    if (display.document.paragraphs.empty()) {
+        // Unlabelled shapes still publish the same viewport and digest. A
+        // placeholder or an editable blank paragraph needs real font metrics.
+        result = std::make_shared<TextLayoutSnapshot>();
+        result->context = fitted;
+        result->contentDigest = encodeContent(display).digest();
+    } else {
+        const auto natural = impl_->layout(id, display, {viewportWidth, fitted.revision},
+                                           Impl::Pass::kMeasureShape);
+        const bool overflow = natural->localBounds.bottom > viewportHeight + 0.5F;
+        if (overflow) {
+            std::size_t visibleLines = 0;
+            for (const auto& line : natural->lines) {
+                if (line.bounds.bottom > viewportHeight + 0.5F) break;
+                ++visibleLines;
+            }
+            fitted.maxLines = std::max<std::size_t>(1, visibleLines);
         }
-        impl_->context.maxLines = std::max<std::size_t>(1, visibleLines);
+        result = std::make_shared<TextLayoutSnapshot>(*resolveWithContext(id, display, fitted));
+        result->overflow = result->overflow || overflow;
     }
-    const auto base = resolve(id, display);
-    impl_->context = previous;
-    auto result = std::make_shared<TextLayoutSnapshot>(*base);
     result->shapeLabel = true;
     result->placeholder = placeholder;
     result->labelScaleX = 1.0F / sx;
     result->labelScaleY = 1.0F / sy;
     result->labelViewport = viewport;
     result->expandButton = {width - 24.0F, height - 24.0F, width - padding, height - padding};
-    result->overflow = result->overflow || overflow;
     result->labelOffsetX = viewport.left;
-    result->labelOffsetY = viewport.top + std::max(0.0F, (viewportHeight - base->localBounds.bottom) * 0.5F);
+    result->labelOffsetY = viewport.top + std::max(0.0F, (viewportHeight - result->localBounds.bottom) * 0.5F);
     offsetSnapshot(*result, result->labelOffsetX, result->labelOffsetY);
     result->digest = snapshotDigest(*result);
     return result;

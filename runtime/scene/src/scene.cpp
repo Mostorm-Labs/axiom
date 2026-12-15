@@ -631,7 +631,8 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                     const auto* after = post_state.find(change.object_id);
                     if (!after) return false;
                     const auto* shape = std::get_if<semantic::ShapeContent>(&after->content);
-                    return after->kind == semantic::ObjectKind::kConnector || (shape && shape->label);
+                    return after->kind == semantic::ObjectKind::kConnector ||
+                           after->kind == semantic::ObjectKind::kRichText || (shape && shape->label);
                 });
             if (needsContext) return prepareDependentEdit(post_state, changes);
         }

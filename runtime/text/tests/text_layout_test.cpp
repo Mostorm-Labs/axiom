@@ -17,7 +17,59 @@ semantic::RichTextContent content(std::string value, semantic::ResourceId font) 
     return {{{semantic::Paragraph{foundation::ObjectId::fromUint64(10),
          {semantic::ParagraphAlignment::kLeft, 1.0, 0, 0}, {{std::move(value), style}}}}}};
 }
+void shapeLabelLayoutReuse() {
+    runtime::MemoryResourceProvider resources;
+    text::RichTextLayoutService layout(resources, {128, 1});
+    const semantic::ResourceId font{foundation::ObjectId::fromUint64(700)};
+    layout.registerFont({font, std::string(text::kRobotoSha256), 0});
+    resources.publish(font.value, load(G47_LATIN_FONT));
+    const auto id = foundation::ObjectId::fromUint64(90);
+    semantic::ShapeContent shape{1, 120, 42};
+    const auto empty = layout.resolveShape(id, shape, {});
+    assert(empty && empty->shapeLabel && !empty->placeholder && empty->runs.empty());
+    assert(empty->context.width == 104 && empty->context.height == 26);
+    assert(layout.metrics().objectLayouts == 0);
+    const auto prompt = layout.resolveShape(id, shape, {}, true);
+    assert(prompt->placeholder && !prompt->runs.empty());
+    assert(layout.resolveShape(id, shape, {})->digest == empty->digest);
+
+    shape.label = content("one two three four five six seven eight nine ten", font);
+    const auto clipped = layout.resolveShape(id, shape, {});
+    assert(clipped->overflow && clipped->lines.size() == 1);
+    const auto before = layout.metrics();
+    const auto natural = layout.resolveShapeNatural(id, *shape.label, shape, {});
+    assert(natural->lines.size() > clipped->lines.size());
+    assert(layout.resolveShape(id, shape, {})->digest == clipped->digest);
+    assert(layout.metrics().objectLayouts == before.objectLayouts);
+    assert(layout.metrics().paragraphLayouts == before.paragraphLayouts);
+
+    // Measuring another draft must not move a hidden caret below the last
+    // visible line when we return to the cached, clipped label.
+    (void)layout.resolveShapeNatural(id, content("Draft", font), shape, {});
+    semantic::ObjectRecord record;
+    record.id = id;
+    record.kind = semantic::ObjectKind::kShape;
+    record.kind_version = 3;
+    record.content = shape;
+    const auto caret = layout.shapeEditingGeometry(record, 48, 0);
+    assert(caret.available && caret.layoutIdentity == clipped->digest);
+    assert(std::abs(caret.caret.bottom - clipped->lines.back().bounds.bottom) < 0.01F);
+
+    shape.width = 560;
+    const auto wide = layout.resolveShape(id, shape, {});
+    assert(!wide->overflow && wide->lines.size() == 1 && wide->digest != clipped->digest);
+    shape.label = content("Edited", font);
+    const auto edited = layout.resolveShape(id, shape, {});
+    assert(!edited->runs.empty() && edited->contentDigest != wide->contentDigest);
+    resources.markMissing(font.value);
+    assert(!layout.resolveShape(id, shape, {})->diagnostics.empty());
+    resources.publish(font.value, load(G47_LATIN_FONT));
+    const auto restored = layout.resolveShape(id, shape, {});
+    assert(restored->diagnostics.empty() && !restored->runs.empty());
+    assert(restored->fonts.front().generation != edited->fonts.front().generation);
+}
 int main() {
+    shapeLabelLayoutReuse();
     runtime::MemoryResourceProvider resources;
     text::RichTextLayoutService layout(resources, {128, 1});
     const semantic::ResourceId latin{foundation::ObjectId::fromUint64(700)};
