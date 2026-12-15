@@ -222,7 +222,9 @@ StatefulIssue expectedIssueForStateRule(StateRule rule, ObjectKind kind) {
                        ? StatefulIssue::kNone
                        : StatefulIssue::kInvalidApplicability;
         case StateRule::kRichTextTarget:
-            return kind == ObjectKind::kRichText ? StatefulIssue::kNone : StatefulIssue::kInvalidApplicability;
+            return (kind == ObjectKind::kRichText || kind == ObjectKind::kShape)
+                       ? StatefulIssue::kNone
+                       : StatefulIssue::kInvalidApplicability;
         case StateRule::kConnectorTarget:
             return kind == ObjectKind::kConnector ? StatefulIssue::kNone : StatefulIssue::kInvalidApplicability;
     }
