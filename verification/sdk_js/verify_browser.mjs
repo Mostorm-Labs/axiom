@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
 import {stageWebConsumer} from './web_consumer_files.mjs';
 import {createStartupProgressFixture} from './startup_progress_fixture.mjs';
+import {verifyPointerCapture} from './pointer_capture_browser.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-js-sdk-'));
 const profile=path.join(root,'profile'), files=path.join(root,'consumer');
 let browser,server,socket;let failure;let observation;
@@ -16,6 +17,7 @@ try {
   const mode = process.argv[5];
   const framesOnly = mode === 'frames', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
   const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
+  const pointerOnly = mode === 'pointer-capture';
   const startupFixture = startupOnly ? createStartupProgressFixture(await fs.readFile(path.join(files, 'axiom.wasm'))) : null;
   const entry = {
     'startup-progress': './startup_progress.html',
@@ -23,10 +25,12 @@ try {
     'cpu-worker': './cpu_worker.html',
     controller: '../sdk_controller/browser.html',
     frames: './frame_handoff.html',
+    'pointer-capture': './pointer_capture.html',
   }[mode] ?? './browser.html';
   await fs.copyFile(new URL(entry, import.meta.url), path.join(files, 'index.html'));
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
   await fs.copyFile(new URL('./shell_axis.html',import.meta.url),path.join(files,'shell_axis.html'));
+  await fs.copyFile(new URL('./pointer_capture.html',import.meta.url),path.join(files,'pointer_capture.html'));
   server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');
     if(startupFixture?.serve(url,res,req))return;
     const pathname=startupFixture?url.pathname.replace(/^\/startup\/[a-z-]+\//,'/'):url.pathname;
@@ -53,14 +57,15 @@ try {
   observation={consumer:files,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics()};
   await send('Runtime.enable');await send('Page.enable');await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});
   let result;
-  for(let i=0;i<900;i++) {const r=await send('Runtime.evaluate',{expression:`document.getElementById('result')?.textContent`,returnByValue:true});
+  if(pointerOnly) result=await verifyPointerCapture(send);
+  else for(let i=0;i<900;i++) {const r=await send('Runtime.evaluate',{expression:`document.getElementById('result')?.textContent`,returnByValue:true});
     if(r.result.value && r.result.value!=='PENDING'){result=JSON.parse(r.result.value);break;}await delay(100);}
   const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
-  observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:'headless Chrome/WebGL2; synthetic DOM input',files:hashes};
+  observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:'headless Chrome/WebGL2; CDP and synthetic DOM input',files:hashes};
   if(startupFixture)observation.wasmRequests=startupFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  const minimumChecks = startupOnly ? 30 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : 40;
+  const minimumChecks = startupOnly ? 30 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
   const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!fontsOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
@@ -72,7 +77,7 @@ try {
     assert.equal(startupFixture.requests['parallel-same'],2,'two parallel startups on same URL each fetch once');
     assert.equal(startupFixture.requests.retry,2,'one fallback request recovers an interrupted transfer');
     await closeBrowser();
-  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly){await closeBrowser();}
+  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly){await closeBrowser();}
   else {
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/frame_handoff.html`});
   let handoff;
@@ -86,6 +91,9 @@ try {
   observation.shellAxis=bridge;
   console.log(JSON.stringify({shellAxis:bridge}));
   if(bridge?.status!=='PASS'||bridge.results?.length<10||bridge.errors?.length)throw Error('Shell/Axis SDK acceptance failed');
+  await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/pointer_capture.html`});
+  observation.pointerCapture=await verifyPointerCapture(send);
+  console.log(JSON.stringify({pointerCapture:observation.pointerCapture}));
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/example.html`});
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};

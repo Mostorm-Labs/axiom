@@ -223,6 +223,7 @@ def main():
              '--output', build / 'windows-external.json', '--export-dir', demo, '--font-assets', font_assets], env)
     else:
         run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/api_test.mjs'], env)
+        run([emsdk / 'node/24.19.0_64bit/node.exe', '--test', repo / 'verification/sdk_js/pointer_input_test.mjs'], env)
         run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/verify_browser.mjs', build / 'sdk/web', args.chrome,build/'js-browser.json'], env)
         run(['cmake', '--install', build, '--prefix', prefix], env)
         demo = prefix / 'js'
