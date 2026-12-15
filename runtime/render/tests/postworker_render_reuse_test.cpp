@@ -1,46 +1,20 @@
 // Actual renderer work regression. The independent null-cache renderer retains
 // the original primitive/mask/alpha/order evaluation as pixel oracle.
-#define main renderReusePriorFixtureMain
-#include "canonical_prepared_body_test.cpp"
-#undef main
-#include <nlohmann/json.hpp>
+#include "shared_body_fixture.hpp"
 #include <iostream>
 #include <filesystem>
 namespace {
 #if defined(__APPLE__)
-FramePlan reusePlan(unsigned copies,unsigned tails,unsigned dpr=1,std::uint64_t generation=1,bool unique=false){
-    auto e=source();auto content=std::get<CompactStrokeReferenceCommand>(e.command).content.get();
-    content.stroke.config.opacity=.55;
-    for(std::size_t i=0;i<content.stroke.knots.size();++i){auto& k=content.stroke.knots[i];k.x=20.+200.*i/7198;k.y=64+30*std::sin(i*.023);}
-    semantic::ObjectRecord object;object.id=ObjectId::fromUint64(1);object.kind=semantic::ObjectKind::kVectorStroke;object.kind_version=3;object.content=content;
-    semantic::SweptCircleMask history;history.segments={{{{70,25},4},{{70,105},4},{70,45},{70,85}}};object.erase_masks={{ObjectId::fromUint64(500),history}};
-    e.record=projectRuntimeScene({&object,1},semantic::SemanticGeneration{1}).records.front();e.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(e.record.content)};
-    auto base=renderPlan(e,1,dpr,generation);auto draw=base.referenceDrawList;
-    for(unsigned i=0;i<copies;++i){auto next=e;next.record.objectId=ObjectId::fromUint64(i+1);if(unique){next.record.transform.tx=i*.03125;next.record.transform.ty=i*.015625;}
-        if(tails){semantic::SweptCircleMask active;for(unsigned j=0;j<tails;++j)active.segments.push_back({{{110.+j*4,25},5},{{110.+j*4,105},5},{110.+j*4,45},{110.+j*4,85}});
-            next.presentationEraseActive=true;next.presentationEraseMasks={{ObjectId::fromUint64(800+i),active}};}
-        if(i==0)draw.entries[1]=next;else draw.entries.push_back(std::move(next));
-    }
-    return {base.frame,std::move(draw),{},false,true};
-}
-std::vector<std::uint8_t> reusePixels(NativeMetalTarget& target){auto acquired=target.acquire();auto* s=acquired.frame.surface;std::vector<std::uint8_t> pixels(s->width()*s->height()*4);target.release();require(target.readbackRgba(pixels).code==BackendSubmissionCode::kAccepted,"read pixels");return pixels;}
-void drainCanonical(SkiaRenderer& renderer,NativeMetalTarget& target,const FramePlan& plan,const RenderPreparationBudget& budget){
-    for(unsigned i=0;i<12000;++i){const auto r=renderer.renderFrame(target,plan,nullptr,&budget);if(r.code==BackendSubmissionCode::kAccepted)return;require(r.code==BackendSubmissionCode::kRetry,"canonical rejected");renderer.serviceResourceRetirements();}
-    require(false,"canonical no progress");
-}
 void materialLifetimes(const std::filesystem::path& output){
     const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();
     GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);
     NativeMetalTarget target(completion);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"lease target");auto acquired=target.acquire();
     auto budget=std::make_shared<resources::ResourceBudgetManager>();auto prepared=std::make_shared<PreparedGeometryCache>();auto pool=std::make_shared<SourceRetentionPool>();prepared->setRetentionPool(pool);
     SkiaRenderCache cache;cache.budget=budget;cache.sourcePool=pool;cache.preparedGeometry=prepared;cache.options.maxEntries=8;
-    const auto plan=reusePlan(8,0);RenderPreparationBudget slice;auto* canvas=acquired.frame.surface->getCanvas();
-    const auto complete=[&](const FramePlan& p,std::uint64_t resource=0){
-        for(unsigned n=0;n<1000;++n){cache.begin(p,&target,*acquired.frame.surface,resource);PreparationAllowance allowance(slice);
-            auto status=cache.prepare(*canvas,p,slice,nullptr,nullptr,&allowance);if(status==SkiaRenderCache::Preparation::kReady)return;
-            require(status==SkiaRenderCache::Preparation::kPending||status==SkiaRenderCache::Preparation::kResourcePending,"cache refused material");}
-        require(false,"cache material stalled");
-    };
+    // Keep the last of eight copies visible even over seven identical strokes.
+    const auto plan=reusePlan(8,0,1,target.generation(),false,.2);
+    auto* canvas=acquired.frame.surface->getCanvas();
+    const auto complete=[&](const FramePlan& p){prepareMaterial(cache,target,*acquired.frame.surface,p);};
     complete(plan);const auto pixels=cache.work.retainedBytes;require(pixels>0&&cache.work.entries==8,"alias material fixture");
     const auto coverage=cache.work.preparationCoverageSteps;
     auto oneDraw=plan.referenceDrawList;oneDraw.entries.erase(oneDraw.entries.begin()+1,oneDraw.entries.end()-1);
@@ -48,7 +22,7 @@ void materialLifetimes(const std::filesystem::path& output){
     require(cache.hasPixels(one.referenceDrawList.entries.back())&&cache.work.retainedBytes==pixels&&cache.work.preparationCoverageSteps==coverage,"deleting source aliases retired still-live pixels");
     const auto epoch=budget->beginGpuEpoch();require(bool(epoch),"lease epoch");cache.clear();prepared->clear();
     require(budget->used(resources::ResourceClass::kRaster)>0&&budget->snapshot(resources::ResourceClass::kRaster).pendingRelease>0,"last alias released active GPU pixels early");
-    require(budget->endGpuEpoch(*epoch)&&budget->completeGpuEpoch(*epoch),"lease completion");require(budget->used()==0,"last alias/source lease leaked");
+    finishPixelEpoch(*budget,*epoch,*completion);
     // Real semantic IDs remain distinct. Start from a warm aliased material
     // for every existing variant, then assert both invalidation work and pixels.
     nlohmann::json rows=nlohmann::json::array();
@@ -61,8 +35,18 @@ void materialLifetimes(const std::filesystem::path& output){
             auto& segment=std::get<semantic::SweptCircleMask>(second.geometry).segments.front();segment.p0.radius=7;segment.p1.radius=7;e.record.eraseMasks.push_back(second);
         }
         const FramePlan original{plan.frame,std::move(originalDraw),{},false,true};complete(original);
-        const auto before=cache.work.preparationCoverageSteps;auto draw=original.referenceDrawList;auto& e=draw.entries.back();
-        if(variant==0){auto mask=std::as_const(e.record.eraseMasks).front();mask.id=ObjectId::fromUint64(900);e.record.eraseMasks.push_back(mask);}
+        require(drawReferencePlanToSkCanvas(*canvas,original,nullptr,nullptr,true,&cache).code==
+                BackendSubmissionCode::kAccepted,"original material draw");
+        const auto originalPixels=reusePixels(target);
+        const auto before=cache.work;
+        const auto bodies=cache.navigationBodies()->navigationBodyWork();
+        auto draw=original.referenceDrawList;
+        auto& e=draw.entries.back();
+        if(variant==0){
+            semantic::SweptCircleMask additional;
+            additional.segments={{{{110,25},6},{{110,105},6},{110,45},{110,85}}};
+            e.record.eraseMasks.push_back({ObjectId::fromUint64(900),additional});
+        }
         if(variant==1)e.record.eraseMasks.clear();
         if(variant==2){auto mask=std::as_const(e.record.eraseMasks).front();std::get<semantic::SweptCircleMask>(mask.geometry).segments.front().p0.radius=8;e.record.eraseMasks={mask};}
         if(variant==3)e.record.transform.tx+=.125;
@@ -70,16 +54,32 @@ void materialLifetimes(const std::filesystem::path& output){
         if(variant==5)std::swap(e.record.eraseMasks[0],e.record.eraseMasks[1]);
         if(variant==6){e.record.content=semantic::ObjectContent{e.record.content.get()};e.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(e.record.content)};}
         FramePlan changed{plan.frame,std::move(draw),{},false,true};complete(changed);
-        const auto delta=cache.work.preparationCoverageSteps-before;
-        require(variant==6?delta==0:delta>0,"changed material reused stale alias or equal immutable allocation rerasterized");
+        const auto delta=cache.work.preparationCoverageSteps-before.preparationCoverageSteps;
+        const auto groups=cache.work.rasterizedGroups-before.rasterizedGroups;
+        const auto after=cache.navigationBodies()->navigationBodyWork();
+        const bool changedBody=variant==3 || variant==4;
+        const bool changedMasks=variant<=2 || variant==5;
+        if(changedBody){
+            require(delta>0 && after.builds>bodies.builds,"fractional transform or seed reused a stale body");
+        }else{
+            require(delta==0 && after.builds==bodies.builds,"unchanged coverage was rerasterized");
+        }
+        if(changedMasks)require(after.hits>bodies.hits && groups>0,"changed masks did not recomposite the shared body");
+        if(variant==6)require(groups==0,"equal immutable allocation rebuilt material");
         require(drawReferencePlanToSkCanvas(*canvas,changed,nullptr,nullptr,true,&cache).code==BackendSubmissionCode::kAccepted,"cache material draw");
         require(oracle.renderFrame(reference,changed).code==BackendSubmissionCode::kAccepted,"independent changed material");
         const auto actual=reusePixels(target),expected=reusePixels(reference);std::vector<bool> edge(256*128,false);
         for(const auto& entry:changed.referenceDrawList.entries)if(std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)){
             const auto local=workingSetEdges(entry,1);for(std::size_t i=0;i<edge.size();++i)edge[i]=edge[i]||local[i];}
         std::size_t errors=0,exact=0;for(std::size_t i=0;i<actual.size();++i){exact+=actual[i]!=expected[i];if(!edge[i/4]&&std::abs(int(actual[i])-int(expected[i]))>2)++errors;}
-        require(errors==0,"material invalidation changed original independent pixels");
-        rows.push_back({{"variant",variant},{"coverage_steps_delta",delta},{"exact_channel_differences",exact},{"non_AA_failures",errors}});cache.clear();prepared->clear();
+        require(errors==0 && exact==0,"material invalidation changed independent pixels");
+        if(variant<=2)require(actual!=originalPixels,"visible erase edit did not change the material");
+        rows.push_back({{"variant",variant},{"coverage_steps_delta",delta},{"material_groups_delta",groups},
+            {"body_hits_delta",after.hits-bodies.hits},{"pixels_changed",actual!=originalPixels},
+            {"exact_channel_differences",exact},{"non_AA_failures",errors}});
+        cache.clear();
+        prepared->clear();
+        require(budget->used()==0,"material variant leaked a lease");
     }
     target.release();std::ofstream(output)<<nlohmann::json{{"single_pixel_lease",true},{"last_alias_survived_source_removal",true},{"GPU_release_after_completion",true},{"variants",rows}}.dump(2)<<'\n';
 }

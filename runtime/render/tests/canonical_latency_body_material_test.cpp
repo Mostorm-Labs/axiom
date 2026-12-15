@@ -1,32 +1,8 @@
-#define main canonicalLatencyPriorFixtureMain
-#include "canonical_prepared_body_test.cpp"
-#include <nlohmann/json.hpp>
-using nlohmann::json;
-#undef main
+#include "shared_body_fixture.hpp"
 #include <iostream>
+using nlohmann::json;
 namespace {
 #if defined(__APPLE__)
-FramePlan reusePlan(unsigned copies,unsigned tails,unsigned dpr=1,std::uint64_t generation=1,bool unique=false){
-    auto e=source();auto content=std::get<CompactStrokeReferenceCommand>(e.command).content.get();
-    content.stroke.config.opacity=.55;
-    for(std::size_t i=0;i<content.stroke.knots.size();++i){auto& k=content.stroke.knots[i];k.x=20.+200.*i/7198;k.y=64+30*std::sin(i*.023);}
-    semantic::ObjectRecord object;object.id=ObjectId::fromUint64(1);object.kind=semantic::ObjectKind::kVectorStroke;object.kind_version=3;object.content=content;
-    semantic::SweptCircleMask history;history.segments={{{{70,25},4},{{70,105},4},{70,45},{70,85}}};object.erase_masks={{ObjectId::fromUint64(500),history}};
-    e.record=projectRuntimeScene({&object,1},semantic::SemanticGeneration{1}).records.front();e.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(e.record.content)};
-    auto base=renderPlan(e,1,dpr,generation);auto draw=base.referenceDrawList;
-    for(unsigned i=0;i<copies;++i){auto next=e;next.record.objectId=ObjectId::fromUint64(i+1);if(unique){next.record.transform.tx=i*.03125;next.record.transform.ty=i*.015625;}
-        if(tails){semantic::SweptCircleMask active;for(unsigned j=0;j<tails;++j)active.segments.push_back({{{110.+j*4,25},5},{{110.+j*4,105},5},{110.+j*4,45},{110.+j*4,85}});
-            next.presentationEraseActive=true;next.presentationEraseMasks={{ObjectId::fromUint64(800+i),active}};}
-        if(i==0)draw.entries[1]=next;else draw.entries.push_back(std::move(next));
-    }
-    return {base.frame,std::move(draw),{},false,true};
-}
-std::vector<std::uint8_t> reusePixels(NativeMetalTarget& target){auto acquired=target.acquire();auto* s=acquired.frame.surface;std::vector<std::uint8_t> pixels(s->width()*s->height()*4);target.release();require(target.readbackRgba(pixels).code==BackendSubmissionCode::kAccepted,"read pixels");return pixels;}
-void drainCanonical(SkiaRenderer& renderer,NativeMetalTarget& target,const FramePlan& plan,const RenderPreparationBudget& budget){
-    for(unsigned i=0;i<12000;++i){const auto r=renderer.renderFrame(target,plan,nullptr,&budget);if(r.code==BackendSubmissionCode::kAccepted)return;require(r.code==BackendSubmissionCode::kRetry,"canonical rejected");renderer.serviceResourceRetirements();}
-    require(false,"canonical no progress");
-}
-
 FramePlan maskPlan(unsigned copies,unsigned variant){
  auto base=reusePlan(copies,0);auto draw=base.referenceDrawList;
  for(std::size_t i=1;i<draw.entries.size();++i){auto& e=draw.entries[i];
@@ -41,22 +17,92 @@ FramePlan maskPlan(unsigned copies,unsigned variant){
  return {base.frame,std::move(draw),{},false,true};
 }
 void bodyLeaseIdentity(){
-    const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);
-    NativeMetalTarget target(completion);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"body lease target");auto acquired=target.acquire();auto* canvas=acquired.frame.surface->getCanvas();
-    auto budget=std::make_shared<resources::ResourceBudgetManager>();auto prepared=std::make_shared<PreparedGeometryCache>();auto pool=std::make_shared<SourceRetentionPool>();prepared->setRetentionPool(pool);
-    SkiaRenderCache cache;cache.budget=budget;cache.sourcePool=pool;cache.preparedGeometry=prepared;cache.options.maxEntries=16;RenderPreparationBudget slice;
-    const auto finish=[&](const FramePlan& plan,std::uint64_t resource=0){for(unsigned n=0;n<10000;++n){cache.begin(plan,&target,*acquired.frame.surface,resource);PreparationAllowance allowance(slice);auto r=cache.prepare(*canvas,plan,slice,nullptr,nullptr,&allowance);if(r==SkiaRenderCache::Preparation::kReady)return;require(r==SkiaRenderCache::Preparation::kPending||r==SkiaRenderCache::Preparation::kResourcePending,"body lease prepare rejected");}require(false,"body lease stalled");};
-    auto first=maskPlan(8,0);finish(first);require(cache.work.bodyPixelBytes>0&&cache.work.bodyPixelBuilds>0,"new body artifact not resident");auto masked=maskPlan(8,1);auto steps=cache.work.preparationCoverageSteps;finish(masked);require(cache.work.preparationCoverageSteps==steps&&cache.work.bodyPixelHits>0,"new body slot not actually hit");
-    for(unsigned variant=0;variant<4;++variant){auto draw=masked.referenceDrawList;auto& entry=draw.entries.back();
-        if(variant==0)entry.record.transform.tx+=.125;
-        if(variant==1){entry.record.content.update([](auto& c){++std::get<semantic::CompactStrokeContent>(c).stroke.seed;});entry.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(entry.record.content)};}
-        if(variant==2)draw.worldToView.tx+=1;
-        FramePlan changed{masked.frame,std::move(draw),{},false,true};steps=cache.work.preparationCoverageSteps;finish(changed,variant==3?1:0);require(cache.work.preparationCoverageSteps>steps,"body pose/seed/camera/resource invalidation reused stale coverage");
+    const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");
+    auto completion=std::make_shared<NativeMetalCompletion>();
+    GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};
+    completion->context=GrDirectContexts::MakeMetal(backend);
+    NativeMetalTarget target(completion), reference(completion);
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"body lease targets");
+    auto acquired=target.acquire();
+    auto budget=std::make_shared<resources::ResourceBudgetManager>();
+    auto prepared=std::make_shared<PreparedGeometryCache>();
+    auto pool=std::make_shared<SourceRetentionPool>();
+    prepared->setRetentionPool(pool);
+    SkiaRenderCache cache;
+    cache.budget=budget;
+    cache.sourcePool=pool;
+    cache.preparedGeometry=prepared;
+    cache.options.maxEntries=16;
+    const auto finish=[&](const FramePlan& plan,std::uint64_t resource=0){
+        prepareMaterial(cache,target,*acquired.frame.surface,plan,resource);
+    };
+    const auto bodies=[&]{return cache.navigationBodies()->navigationBodyWork();};
+    SkiaRenderer oracle;
+    RenderCacheOptions direct;
+    direct.enabled=false;
+    oracle.setRenderCacheOptions(direct);
+    const auto compare=[&](const FramePlan& plan){
+        require(drawReferencePlanToSkCanvas(*acquired.frame.surface->getCanvas(),plan,nullptr,nullptr,true,&cache).code==
+                BackendSubmissionCode::kAccepted,"cached body composition");
+        require(oracle.renderFrame(reference,plan).code==BackendSubmissionCode::kAccepted,"uncached body composition");
+        require(reusePixels(target)==reusePixels(reference),"translated or cropped material differs from Direct");
+    };
+    const auto first=maskPlan(8,0);
+    finish(first);
+    const auto cold=bodies();
+    require(cold.bytes>0 && cold.builds==1 && cold.entries==1,"copies did not share a resident body");
+    const auto masked=maskPlan(8,1);
+    const auto coldSteps=cache.work.preparationCoverageSteps;
+    finish(masked);
+    require(cache.work.preparationCoverageSteps==coldSteps && bodies().builds==cold.builds &&
+            bodies().hits>cold.hits,"mask change did not reuse the shared body");
+
+    enum class Change { Fractional, Seed, Integer, Zoom, Expose, Resource };
+    for(auto change : {Change::Fractional,Change::Seed,Change::Integer,Change::Zoom,Change::Expose,Change::Resource}) {
+        auto draw=masked.referenceDrawList;
+        auto& entry=draw.entries.back();
+        if(change==Change::Fractional)entry.record.transform.tx+=.125;
+        if(change==Change::Seed){
+            entry.record.content.update([](auto& c){++std::get<semantic::CompactStrokeContent>(c).stroke.seed;});
+            entry.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(entry.record.content)};
+        }
+        if(change==Change::Integer)draw.worldToView.tx+=1;
+        // At double density only the demanded crop is built. An integer
+        // translation beyond that crop must not qualify its unknown pixels.
+        if(change==Change::Zoom || change==Change::Expose)
+            draw.worldToView={2,0,0,2,change==Change::Zoom ? 0.F : -160.F,-64};
+        FramePlan changed{masked.frame,std::move(draw),{},false,true};
+        const auto before=bodies();
+        const auto steps=cache.work.preparationCoverageSteps;
+        finish(changed,change==Change::Resource ? 1 : 0);
+        const auto after=bodies();
+        const auto delta=cache.work.preparationCoverageSteps-steps;
+        std::cout<<"body change="<<unsigned(change)<<" steps="<<delta<<" builds="<<after.builds
+                 <<" hits="<<after.hits<<" bytes="<<after.bytes<<std::endl;
+        if(change==Change::Integer){
+            require(delta==0 && after.builds==before.builds && after.hits>before.hits,
+                    "integer shift did not reuse complete coverage");
+        }else{
+            require(delta>0 && (change==Change::Resource ? after.builds==1 : after.builds>before.builds),
+                    "body identity, crop or resource change reused stale coverage");
+        }
+        compare(changed);
     }
-    // Source removal need not evict a legal optional body. Last clear must not
-    // free its active GPU read before completion or retain it afterwards.
-    auto emptyDraw=first.referenceDrawList;emptyDraw.entries.clear();FramePlan empty{first.frame,std::move(emptyDraw),{},false,true};finish(empty,1);require(cache.work.bodyPixelBytes>0,"source removal test did not retain body");
-    const auto epoch=budget->beginGpuEpoch();require(bool(epoch),"body epoch");cache.clear();prepared->clear();require(budget->snapshot(resources::ResourceClass::kRaster).pendingRelease>0,"body GPU bytes retired before completion");require(budget->endGpuEpoch(*epoch)&&budget->completeGpuEpoch(*epoch),"body real completion");require(budget->used()==0,"body last source/clear leaked charged bytes");target.release();
+    auto emptyDraw=first.referenceDrawList;
+    emptyDraw.entries.clear();
+    FramePlan empty{first.frame,std::move(emptyDraw),{},false,true};
+    finish(empty,1);
+    const auto bytes=bodies().bytes;
+    require(bytes>0 && bodies().entries==1 && cache.work.entries==0,"source removal lost or retained the wrong pixels");
+    const auto epoch=budget->beginGpuEpoch();
+    require(bool(epoch),"body epoch");
+    cache.clear();
+    prepared->clear();
+    const auto pending=budget->snapshot(resources::ResourceClass::kRaster).pendingRelease;
+    require(pending>=bytes && bodies().bytes==0,"shared GPU bytes retired before completion");
+    finishPixelEpoch(*budget,*epoch,*completion);
+    target.release();
 }
 void workAndPixels(const std::string& output){
  const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);

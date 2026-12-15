@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string_view>
 #if defined(CANVAS_RENDER_HAS_SKIA)
+#include "canvas/render/skia_scene_renderer.hpp"
 #include "../src/skia_navigation_tiles.hpp"
 #include "../src/skia_render_cache_internal.hpp"
 #include "../src/chunk_query.hpp"
@@ -197,7 +198,7 @@ void backgroundPrewarmDoesNotRedisplay() {
           "navigation did not restore the proven background");
 
 }
-void idleWorkBufferReclaim(){
+std::vector<std::uint8_t> idleWorkBufferReclaim(bool enough){
     auto object=line(71,256);
     std::get<semantic::CompactStrokeContent>(object.content).stroke.config.algorithmVersion=4;
     auto record=projectRuntimeScene({&object,1},semantic::SemanticGeneration{9}).records.front();
@@ -222,17 +223,55 @@ void idleWorkBufferReclaim(){
         progress=cache.prepare(*acquired.frame.surface->getCanvas(),plan,slice,nullptr,nullptr);
     check(progress==Progress::kReady,"scratch fixture did not complete canonical preparation");
     check(budget->used()<soft,"scratch fixture exceeded its soft limit before pressure");
-    const auto token=budget->reserve(resources::ResourceClass::kRaster,soft-budget->used()-128*1024,true);
-    check(bool(token),"scratch pressure admission");resources::ResourceLease pressure(budget,*token);
     internal::PreparedGeometryCache geometry;geometry.setRetentionPool(pool);
+    // Measure the admission peak with the canonical source pinned. Live
+    // geometry bytes alone omit staging, and SkPath size varies by build.
+    const auto resident=budget->used();
+    const auto scratch=budget->used(resources::ResourceClass::kScratch);
+    const auto free=soft-resident;
+    const auto reserve=[&](std::size_t bytes){
+        const auto token=budget->reserve(resources::ResourceClass::kRaster,bytes,true);
+        check(bool(token),"scratch pressure admission");
+        return resources::ResourceLease(budget,*token);
+    };
+    std::size_t low=0,peak=free;
+    while(low<peak){
+        const auto room=low+(peak-low)/2;
+        auto probe=reserve(free-room);
+        const bool fits=bool(geometry.get(entry,RenderCacheOptions{},budget));
+        geometry.clear();
+        if(fits)peak=room;else low=room+1;
+    }
+    check(budget->used()==resident&&scratch>0&&peak>scratch,"invalid preparation peak or leaked probe");
+    auto pressure=reserve(free-(peak-scratch)+(enough?0:1));
     check(!geometry.get(entry,RenderCacheOptions{},budget),"scratch fixture did not deny optional prepared paths");
     const auto before=budget->used();check(cache.releaseIdleWorkBuffers(state,{},&surface,0)&&budget->used()<before,"idle canonical scratch kept navigation behind the soft cap");
     const auto reclaimed=before-budget->used();
     auto prepared=geometry.get(entry,RenderCacheOptions{},budget);
-    std::cout<<"{\"reclaimed_idle_bytes\":"<<reclaimed<<",\"soft_limit\":"<<soft<<"}\n";
-    check(prepared&&prepared->isContour()&&budget->used()<=soft,"idle buffer reclamation did not recover prepared paths within the same budget");
+    std::cout<<"{\"reclaimed_idle_bytes\":"<<reclaimed<<",\"peak\":"<<peak
+             <<",\"prepared\":"<<bool(prepared)<<",\"soft_limit\":"<<soft<<"}\n";
+    check(reclaimed==scratch&&budget->used()<=soft,"scratch reclaim exceeded the soft limit");
+    if(enough)check(prepared&&prepared->isContour(),"exact headroom did not restore prepared paths");
+    else check(!prepared,"underfunded optional preparation bypassed the soft limit");
+
+    // Exercise the same draw with or without a prepared body, still under
+    // pressure. A denied optimization must not turn into missing ink.
+    auto* canvas=acquired.frame.surface->getCanvas();
+    std::vector<std::uint8_t> pixels(256*128*4);
+    {
+        canvas->clear(SK_ColorWHITE);
+        internal::CompactCoverageTargets targets;targets.budget=budget;
+        internal::CompactRasterWork work;
+        internal::drawValidatedIsolatedEntryToSkCanvas(*canvas,entry,nullptr,nullptr,&work,false,
+            &targets,nullptr,nullptr,nullptr,prepared.get());
+        check(!work.resourcePending,"stroke drawing stalled under scratch pressure");
+        check(acquired.frame.surface->readPixels(SkImageInfo::MakeN32Premul(256,128),pixels.data(),256*4,0,0),
+              "scratch readback");
+    }
+    check(std::any_of(pixels.begin(),pixels.end(),[](auto b){return b<200;}),"empty scratch draw");
     prepared.reset();geometry.clear();pressure.reset();cache.clear();surface.release();
     check(budget->used()==0,"idle-buffer reclaim leaked retained sources or work buffers");
+    return pixels;
 }
 void sourceRetention(){
     auto object=line(1);semantic::ReferenceObjectStore store;
@@ -299,7 +338,11 @@ int main(int argc,char** argv){try{
     if(argc<2||std::string_view(argv[1])=="--index")indexedSelection();
 #if defined(CANVAS_RENDER_HAS_SKIA)
     if(argc<2||std::string_view(argv[1])=="--background-prewarm")backgroundPrewarmDoesNotRedisplay();
-    if(argc<2||std::string_view(argv[1])=="--retention"){sourceRetention();idleWorkBufferReclaim();}
+    if(argc<2||std::string_view(argv[1])=="--retention"){
+        sourceRetention();
+        const auto prepared=idleWorkBufferReclaim(true);
+        check(idleWorkBufferReclaim(false)==prepared,"fallback changed the stroke after scratch reclaim");
+    }
 #endif
     if(argc<2||std::string_view(argv[1])=="--readers")retainedReadersAndVersions();
 #if defined(CANVAS_RENDER_HAS_SKIA)

@@ -5,6 +5,7 @@
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "canvas/render/selection_region_geometry.hpp"
 #include "../src/skia_prepared_geometry.hpp"
+#include "../src/compact_raster_internal.hpp"
 #include "canvas/render/skia_renderer.hpp"
 #include "canvas/semantic/snapshot.hpp"
 #include "canvas/semantic/snapshot_bootstrap.hpp"
@@ -66,15 +67,18 @@ void image(const foundation::InkBrushConfig& c,const ink::CompactContour& contou
  SkFILEWStream stream(file.string().c_str());need(stream.isValid(),"image stream");SkPixmap pixels;need(s->peekPixels(&pixels)&&SkPngEncoder::Encode(&stream,pixels,{}),"PNG encode");
 }
 
+unsigned componentCount(const std::vector<std::uint8_t>& rgba,unsigned width,unsigned height,unsigned channel){
+ std::vector<bool> seen(width*height);unsigned components=0;std::vector<unsigned> queue;
+ for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){const auto start=y*width+x;if(seen[start]||rgba[start*4+channel]<128)continue;++components;queue.clear();queue.push_back(start);seen[start]=true;
+  for(std::size_t at=0;at<queue.size();++at){const auto p=queue[at],px=p%width,py=p/width;
+   for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){const auto nx=int(px)+dx,ny=int(py)+dy;if(nx<0||ny<0||nx>=int(width)||ny>=int(height))continue;const auto next=unsigned(ny)*width+unsigned(nx);if(!seen[next]&&rgba[next*4+channel]>=128){seen[next]=true;queue.push_back(next);}}}
+ }
+ return components;
+}
 unsigned connectedComponents(const foundation::InkBrushConfig& c,const ink::CompactContour& contour){
  constexpr unsigned width=1680,height=960;auto surface=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width,height));surface->getCanvas()->clear(SK_ColorBLACK);surface->getCanvas()->scale(4,4);
  render::internal::drawCompactContourCoverageToSkCanvas(*surface->getCanvas(),c,contour);std::vector<std::uint8_t> rgba(width*height*4);need(surface->readPixels(surface->imageInfo(),rgba.data(),width*4,0,0),"connectivity read");
- std::vector<bool> seen(width*height);unsigned components=0;std::vector<unsigned> queue;
- for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){const auto start=y*width+x;if(seen[start]||rgba[start*4]<128)continue;++components;queue.clear();queue.push_back(start);seen[start]=true;
-  for(std::size_t at=0;at<queue.size();++at){const auto p=queue[at],px=p%width,py=p/width;
-   for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){const auto nx=int(px)+dx,ny=int(py)+dy;if(nx<0||ny<0||nx>=int(width)||ny>=int(height))continue;const auto next=unsigned(ny)*width+unsigned(nx);if(!seen[next]&&rgba[next*4]>=128){seen[next]=true;queue.push_back(next);}}}
- }
- return components;
+ return componentCount(rgba,width,height,0);
 }
 void independent(const std::filesystem::path& dir){
  auto c=config();auto k=hairpin();const auto contour=ink::compileCompactContour(c,k);const auto r=ink::compactRadius(c,32768);const auto v=shape(contour,k,r);
@@ -370,12 +374,82 @@ void prepared(){
 }
 semantic::EraseMaskGeometry box(double x,double y,double w,double h){semantic::FilledPathMask m;m.path.commands={semantic::MoveTo{{x,y}},semantic::LineTo{{x+w,y}},semantic::LineTo{{x+w,y+h}},semantic::LineTo{{x,y+h}},semantic::ClosePath{}};return m;}
 
+constexpr int previewWidth=420,previewHeight=240;
+using PreviewPixels=std::vector<std::uint8_t>;
+
+PreviewPixels readPreview(SkSurface& surface){
+    const auto info=SkImageInfo::Make(surface.width(),surface.height(),kRGBA_8888_SkColorType,kPremul_SkAlphaType);
+    PreviewPixels pixels(info.computeMinByteSize());
+    need(surface.readPixels(info,pixels.data(),info.minRowBytes(),0,0),"corner raster readback");
+    return pixels;
+}
+
+// Compile all confirmed knots at once, then independently rasterize each
+// canonical cell. Skia analytic AA depends on the clip, even away from it.
+PreviewPixels tiledContour(const foundation::InkBrushConfig& brush,const ink::CompactContour& full){
+    constexpr auto extent=render::internal::kCompactCoverageTileExtent;
+    auto result=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(previewWidth,previewHeight));
+    auto* canvas=result->getCanvas();
+    canvas->clear(SK_ColorTRANSPARENT);
+    for(int y=0;y<previewHeight;y+=extent)for(int x=0;x<previewWidth;x+=extent){
+        const int w=std::min(extent,previewWidth-x),h=std::min(extent,previewHeight-y);
+        auto tile=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(w,h));
+        tile->getCanvas()->clear(SK_ColorBLACK);
+        tile->getCanvas()->translate(-float(x),-float(y));
+        render::internal::drawCompactContourCoverageToSkCanvas(*tile->getCanvas(),brush,full);
+        SkAutoCanvasRestore restore(canvas,true);
+        canvas->clipIRect(SkIRect::MakeXYWH(x,y,w,h));
+        render::internal::compositeCompactCoverageToSkCanvas(*canvas,*tile->makeImageSnapshot(),brush,42,x,y);
+    }
+    return readPreview(*result);
+}
+
+PreviewPixels sealedPixels(const foundation::InkBrushConfig& brush,std::span<const foundation::InkKnot> knots){
+    auto surface=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(previewWidth,previewHeight));
+    surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+    render::internal::drawCompactStrokeToSkCanvas(*surface->getCanvas(),brush,knots,42);
+    return readPreview(*surface);
+}
+
+unsigned maxAlphaDifference(const PreviewPixels& actual,const PreviewPixels& expected){
+    need(actual.size()==expected.size(),"preview size mismatch");
+    unsigned maximum=0;
+    for(std::size_t i=3;i<actual.size();i+=4)
+        maximum=std::max(maximum,unsigned(std::abs(int(actual[i])-int(expected[i]))));
+    return maximum;
+}
+
+void cornerAcrossTiles(){
+    constexpr int seam=render::internal::kCompactCoverageTileExtent;
+    const auto brush=config();
+    // Place the tip on the seam, then move it left so both arms cross it.
+    for(int tip : {seam,seam-18}){
+        const std::vector<foundation::InkKnot> knots{
+            {390,40,32768},{340,80,32768},{double(tip),150,32768},{355,160,32768},{400,150,32768}};
+        const auto pixels=sealedPixels(brush,knots);
+        const auto alpha=[&](int x,int y){return pixels[(y*previewWidth+x)*4+3];};
+        need(componentCount(pixels,previewWidth,previewHeight,3)==1,"seam disconnected the two arms");
+        const double radius=ink::compactRadius(brush,32768);
+        for(int x=tip-int(radius)-2;x<tip+32;++x){
+            if(x<tip-radius-1)need(alpha(x,150)==0,"corner exceeded the left support edge");
+            if(x<tip)continue;
+            for(const auto& leg : {knots[1],knots[3]}){
+                const int y=int(std::round(150+(x-tip)*(leg.y-150)/(leg.x-tip)));
+                need(alpha(x,y)>=128,"gap along a corner arm at the tile edge");
+            }
+        }
+        need(alpha(tip-int(radius*.6),150)>=128,"missing outer corner edge");
+    }
+}
+
 void preview(){
- for(auto family:{foundation::InkFamily::kRound,foundation::InkFamily::kMarker}){
-  auto package=ink::BrushPackageCatalog{}.loadDefault(family==foundation::InkFamily::kRound?"round-handdrawn":"marker-compact-v1",4).package;
+ for(const auto& [profile,revision] : {std::pair{"round-handdrawn",4},std::pair{"marker-compact-v1",4},std::pair{"round-handdrawn",7}}){
+  const auto preset=ink::BrushPackageCatalog{}.loadDefault(profile,revision);
+  need(bool(preset) && preset.package.compactConfig.has_value(),"corner brush preset");
+  auto package=preset.package;
   package.compactConfig->markerAngle=.7;package.compactConfig->markerFlatness=.25;
   ink::BrushSession session(71,ink::resolveBrushState(package,42)),batched(72,ink::resolveBrushState(package,42));need(session.begin()&&batched.begin(),"preview begin");
-  render::TransparentOverlaySkiaSurfaceProvider provider;need(provider.resize(420,240).code==render::BackendSubmissionCode::kAccepted,"preview surface");render::SkiaRenderer renderer;render::PreviewSurfaceController controller(renderer,provider);need(controller.begin(1,71,1,provider.generation()),"preview controller");render::PreviewStyleOverride style;style.preferCapturedPaint=true;
+  render::TransparentOverlaySkiaSurfaceProvider provider;need(provider.resize(previewWidth,previewHeight).code==render::BackendSubmissionCode::kAccepted,"preview surface");render::SkiaRenderer renderer;render::PreviewSurfaceController controller(renderer,provider);need(controller.begin(1,71,1,provider.generation()),"preview controller");render::PreviewStyleOverride style;style.preferCapturedPaint=true;
   std::vector<ink::BrushSample> raw;for(unsigned i=0;i<160;++i){auto k=hairpin()[i%5];raw.push_back({k.x,k.y,0,false,i+1,std::uint64_t(i+1)*8'000'000,false,i==159});}
   ink::BrushPreviewDelta delta,batchDelta;
   for(std::size_t i=0;i<raw.size();++i){auto prediction=raw[i];prediction.sequence+=10000;prediction.timestampNs+=10'000'000;prediction.x+=40;
@@ -384,15 +458,22 @@ void preview(){
    need(controller.renderIfDirty(style),"preview draw");}
   need(batched.append(raw,{},batchDelta)==ink::BrushSessionError::kNone,"batch append");ink::BrushCommitIntent sealed,batch;need(session.seal(sealed)==ink::BrushSessionError::kNone&&batched.seal(batch)==ink::BrushSessionError::kNone,"preview seal");need(sealed.knots==batch.knots,"predicted or batching changed persisted knots");
   const auto collected=previewContour(delta);
-  const auto full=ink::compileCompactContour(*package.compactConfig,sealed.knots);
-  need(collected.patches==full.patches&&collected.caps.size()==full.caps.size(),"prefix/tail compiler geometry differs from sealed full history");
-  auto expected=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(420,240));expected->getCanvas()->clear(SK_ColorTRANSPARENT);auto scalar=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(420,240));scalar->getCanvas()->clear(SK_ColorBLACK);
-  render::internal::drawCompactContourCoverageToSkCanvas(*scalar->getCanvas(),*package.compactConfig,full);
-  render::internal::compositeCompactCoverageToSkCanvas(*expected->getCanvas(),*scalar->makeImageSnapshot(),*package.compactConfig,42);
-  std::vector<std::uint8_t> actual(420*240*4),reference(actual.size());need(provider.readbackRgba(actual).code==render::BackendSubmissionCode::kAccepted,"preview read");auto info=SkImageInfo::Make(420,240,kRGBA_8888_SkColorType,kPremul_SkAlphaType);need(expected->readPixels(info,reference.data(),420*4,0,0),"sealed read");
-  unsigned differences=0,maximum=0;for(std::size_t i=3;i<actual.size();i+=4){auto v=unsigned(std::abs(int(actual[i])-int(reference[i])));differences+=v>2;maximum=std::max(maximum,v);}
-  std::cout<<"previewfamily="<<unsigned(family)<<" differences="<<differences<<" max="<<maximum<<std::endl;need(!differences,"stableprefix/tail/seal corner coverage mismatch");
+  const auto& brush=*package.compactConfig;
+  const auto full=ink::compileCompactContour(brush,sealed.knots);
+  need(delta.compactChunks && delta.compactChunks->previous,"preview did not retain a stable prefix");
+  const auto sameCap=[](const auto& a,const auto& b){return a.x==b.x && a.y==b.y && a.radius==b.radius;};
+  need(collected.patches==full.patches &&
+       std::equal(collected.caps.begin(),collected.caps.end(),full.caps.begin(),full.caps.end(),sameCap),
+       "prefix/tail compiler geometry differs from sealed full history");
+  PreviewPixels actual(previewWidth*previewHeight*4);
+  need(provider.readbackRgba(actual).code==render::BackendSubmissionCode::kAccepted,"preview read");
+  const auto gridDelta=maxAlphaDifference(actual,tiledContour(brush,full));
+  const auto sealedDelta=maxAlphaDifference(actual,sealedPixels(brush,sealed.knots));
+  std::cout<<"preview "<<profile<<" revision="<<revision<<" gridMax="<<gridDelta
+           <<" sealedMax="<<sealedDelta<<std::endl;
+  need(gridDelta<=2 && sealedDelta<=2,"stableprefix/tail/seal corner coverage mismatch");
  }
+ cornerAcrossTiles();
  std::cout<<"BrushSession stableprefix/prediction replace/final-seal preview parity\n";
 }
 void exact(){
