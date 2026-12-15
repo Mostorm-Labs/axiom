@@ -187,12 +187,19 @@ const HandleGeometry& EditingOverlay::handle(HandleKind kind) const noexcept {
 }
 
 HandleKind EditingOverlay::hitTest(ScreenPoint point, float hitSlop) const noexcept {
+    HandleKind nearest = HandleKind::kNone;
+    float nearestDistanceSquared = 0.0F;
     for (const auto& handle : handles_) {
         if (handle.kind == HandleKind::kNone) continue;
         const float radius = std::max(handle.hitRadius, hitSlop);
-        if (distanceSquared(point, handle.center) <= radius * radius) return handle.kind;
+        const float distance = distanceSquared(point, handle.center);
+        // Thin selections have overlapping hit areas. Keep the first handle on exact ties.
+        if (distance <= radius * radius && (nearest == HandleKind::kNone || distance < nearestDistanceSquared)) {
+            nearest = handle.kind;
+            nearestDistanceSquared = distance;
+        }
     }
-    return HandleKind::kNone;
+    return nearest;
 }
 
 } // namespace canvas::render

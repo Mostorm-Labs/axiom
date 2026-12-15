@@ -84,6 +84,41 @@ void chrome_is_stable_across_device_pixel_ratios() {
            high.editingOverlay().handle(HandleKind::kRight).hitRadius);
 }
 
+void overlapping_handles_use_the_nearest_enabled_center() {
+    RenderViewRuntime view(frame(ViewId(6), CameraGeneration(15), 1.0F));
+    auto& overlay = view.editingOverlay();
+    EditingOverlayInput input{id(19), {-80, -8, 80, 8}, {}, true};
+    // The side center can be inside, exactly on, or outside the corner's
+    // 12 logical pixel hit radius. Every visible center must win its own hit.
+    for (float halfHeight : {8.0F, 12.0F, 16.0F}) {
+        input.worldBounds = {-80, -halfHeight, 80, halfHeight};
+        assert(overlay.update(input));
+        for (const auto kind : {HandleKind::kRight, HandleKind::kBottomRight,
+                                HandleKind::kLeft, HandleKind::kBottomLeft}) {
+            assert(overlay.hitTest(overlay.handle(kind).center) == kind);
+        }
+    }
+
+    input.worldBounds = {-80, -8, 80, 8};
+    assert(overlay.update(input));
+    const auto right = overlay.handle(HandleKind::kRight).center;
+    assert(overlay.hitTest({right.x, right.y - 3}) == HandleKind::kRight);
+    assert(overlay.hitTest({right.x, right.y + 5}) == HandleKind::kBottomRight);
+    // Exact ties retain the existing handle order.
+    assert(overlay.hitTest({right.x, right.y - 4}) == HandleKind::kTopRight);
+    assert(overlay.hitTest({right.x, right.y + 4}) == HandleKind::kRight);
+    assert(overlay.hitTest({right.x + 13, right.y}) == HandleKind::kNone);
+    assert(overlay.hitTest({right.x + 13, right.y}, 16) == HandleKind::kRight);
+
+    input.capabilities.sides = false;
+    assert(overlay.update(input));
+    assert(overlay.hitTest({right.x, right.y + 1}) == HandleKind::kBottomRight);
+    input.capabilities.sides = true;
+    input.objectTransform = {0, 1, -1, 0, 0, 0};
+    assert(overlay.update(input));
+    assert(overlay.hitTest(overlay.handle(HandleKind::kRight).center) == HandleKind::kRight);
+}
+
 void unsupported_handle_capabilities_do_not_create_hit_targets() {
     RenderViewRuntime view(frame(ViewId(3), CameraGeneration(12), 1.0F));
     EditingOverlayInput input{id(13), WorldRect{-10.0F, -10.0F, 10.0F, 10.0F}, {}, true,
@@ -201,6 +236,7 @@ int main() {
     two_views_keep_overlay_state_independent();
     chrome_is_screen_space_stable_and_hit_slop_is_larger();
     chrome_is_stable_across_device_pixel_ratios();
+    overlapping_handles_use_the_nearest_enabled_center();
     unsupported_handle_capabilities_do_not_create_hit_targets();
     guides_are_transient_screen_space_overlay_geometry();
     attachment_points_are_offset_from_selection_outline();

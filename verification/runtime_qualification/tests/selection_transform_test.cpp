@@ -17,7 +17,7 @@ void pointer(Host& host, std::uint64_t sequence, float x, float y, Phase phase,
   assert(host.acceptPlatformBatch(batch, sequence * 1000000U));
 }
 std::vector<std::uint8_t> pixels(Host& host) {
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount()+1U, 0.0, false));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0, false));
   std::vector<std::uint8_t> out(256U*256U*4U);
   assert(host.activeSurfaceProvider()->readbackRgba(out).code ==
          canvas::render::BackendSubmissionCode::kAccepted);
@@ -50,23 +50,28 @@ void resizeHistory() {
   const auto before=pixels(host);
   const auto handle=host.selectionOverlay()->handle(canvas::render::HandleKind::kRight).center;
   pointer(host,1,handle.x,handle.y,Phase::kDown);
-  pointer(host,2,handle.x+40,handle.y,Phase::kMove);
+  // A vertical component must not turn a right-edge resize into a corner drag.
+  pointer(host,2,handle.x+40,handle.y+5,Phase::kMove);
   const auto preview=pixels(host);
   assert(before != preview && "handle movement must change real preview pixels");
   assert(Access::objects(host)==original);
   assert(Access::runtimeRecords(host)==runtimeRecords);
   assert(host.semanticGeneration()==generation);
   assert(host.submittedOperationCount()==operations);
-  pointer(host,3,handle.x+40,handle.y,Phase::kUp);
+  pointer(host,3,handle.x+40,handle.y+5,Phase::kUp);
   assert(host.submittedOperationCount()==operations+1U);
   const auto committed=Access::objects(host);
-  assert(committed.front().transform != original.front().transform);
+  const auto& initial = original.front().transform;
+  const auto& resized = committed.front().transform;
+  assert(resized.a > initial.a);
+  assert(resized.b == initial.b && resized.c == initial.c &&
+         resized.d == initial.d && resized.ty == initial.ty);
   assert(pixels(host)==preview);
   assert(host.undo());
   assert(Access::objects(host)==original);
   assert(pixels(host)==before);
   assert(host.redo());
-  assert(Access::objects(host)==committed);
+  assert(Access::objects(host)==committed && pixels(host)==preview);
   std::cout << "PASS: real selection-pointer resize preview/commit/history\n";
 }
 
@@ -107,7 +112,7 @@ void releaseKeepsTransientVisibleUntilCanonical() {
   // successful canonical present retires it.
   assert(host.previewSurfaceProvider()->overlayVisible());
   assert(host.canonicalPresentationDirty());
-  assert(host.presentCanonicalFrame(host.canonicalFrameCount() + 1U, 0.0));
+  assert(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0));
   assert(!host.previewSurfaceProvider()->overlayVisible());
   std::cout << "PASS: selection release keeps transient until canonical\n";
 }
@@ -126,7 +131,16 @@ void lifecycle() {
       case 0: pointer(host,3,p.x+40,p.y,Phase::kCancel); break;
       case 1: assert(host.setSelectionMode(false)); assert(host.setSelectionMode(true));
               assert(host.selectAtViewPoint(80,64)); break;
-      case 2: assert(host.resizeSurface(256,256)); break;
+      case 2: {
+        const auto generation = host.surface().generation;
+        assert(host.resizeSurface(256,256));
+        assert(host.surface().generation == generation);
+        assert(host.selectionTransformActive() && host.transientTransformCount() == 1U);
+        assert(host.resizeSurface(320,256));
+        assert(!host.selectionTransformActive() && host.transientTransformCount() == 0U);
+        assert(host.resizeSurface(256,256)); // Restore the original grid for pixel comparison.
+        break;
+      }
       case 3: assert(host.loseSurface()); assert(host.rebindSurface()); break;
       case 4: assert(!host.selectionPointer(77U,Phase::kMove,
           std::numeric_limits<float>::quiet_NaN(),p.y)); break;
@@ -197,8 +211,8 @@ void zoomPanRepeatedHandles() {
              (corners[3].x-corners[0].x)*0.5F,
          corners[0].y+(corners[1].y-corners[0].y)/3.0F+
              (corners[3].y-corners[0].y)*0.5F};
-      assert(host.selectionOverlay()->hitTest(p)==H::kNone);
     }
+    assert(host.selectionOverlay()->hitTest(p)==h);
     pointer(host,sequence++,p.x,p.y,Phase::kDown);
     pointer(host,sequence++,p.x+15,p.y+10,Phase::kMove);
     const auto preview=pixels(host);
