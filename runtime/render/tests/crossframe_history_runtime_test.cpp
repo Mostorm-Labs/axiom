@@ -60,16 +60,34 @@ int main(int argc,char**argv){try{
  // Replay eight samples per 60 Hz opportunity, about four times the recorded
  // sample rate. Keep each long/short pair back-to-back, with no drain in between.
  auto nextFrame = std::chrono::steady_clock::now();
- for(roundNumber=0;roundNumber<rounds;++roundNumber){float x=420-roundNumber*18,y=160;phase="mainMove";pointer(input::PointerPhase::kDown,x,y);
+ const auto pacedFrame = [&] {
+  std::this_thread::sleep_until(nextFrame);
+  nextFrame = std::chrono::steady_clock::now() + std::chrono::microseconds(16667);
+  frame();
+ };
+ for(roundNumber=0;roundNumber<rounds;++roundNumber){
+  // G5NativePendingErase separately verifies rejection at eight occupied
+  // slots. Only pace the producer between pairs, before either Down is sent.
+  constexpr std::size_t capacity = 8, contactsPerPair = 2;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  unsigned admissionFrames = 0;
+  phase = "pairAdmission";
+  auto status = core.cpuPendingStatus();
+  while (status.reserved > capacity - contactsPerPair) {
+   require(!status.failed && status.reserved <= capacity &&
+           std::chrono::steady_clock::now() < deadline, "native erase pair admission stalled");
+   pacedFrame();
+   ++admissionFrames;
+   status = core.cpuPendingStatus();
+  }
+  float x=420-roundNumber*18,y=160;phase="mainMove";pointer(input::PointerPhase::kDown,x,y);
   for(unsigned i=1;i<=160;++i){x=float(420-roundNumber*18+7*std::sin(i*.17));y=float(160+170.*i/160);pointer(input::PointerPhase::kMove,x,y);
-   if (i % 8 == 0) {
-    std::this_thread::sleep_until(nextFrame);
-    nextFrame = std::chrono::steady_clock::now() + std::chrono::microseconds(16667);
-    frame();
-   }
+   if (i % 8 == 0) pacedFrame();
   }
   auto before=ink_playground::InkPlaygroundHistoryTestAccess::work(runtime);auto began=std::chrono::steady_clock::now();phase="mainUp";pointer(input::PointerPhase::kUp,x,y);auto after=ink_playground::InkPlaygroundHistoryTestAccess::work(runtime);
   json row{{"round",roundNumber},{"main_ms",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()},{"main",workDelta(before,after)},{"main_generation",runtime.semanticGeneration().value()}};
+  row["admission_frames"] = admissionFrames;
+  row["reserved_before_pair"] = status.reserved;
   phase="shortMove";pointer(input::PointerPhase::kDown,x+1,y+1);pointer(input::PointerPhase::kMove,x+2,y+4);
   before=ink_playground::InkPlaygroundHistoryTestAccess::work(runtime);began=std::chrono::steady_clock::now();phase="shortUp";pointer(input::PointerPhase::kUp,x+2,y+4);after=ink_playground::InkPlaygroundHistoryTestAccess::work(runtime);row["short_ms"]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();row["short"]=workDelta(before,after);
   phase="committedDraw";before=after;frame();after=ink_playground::InkPlaygroundHistoryTestAccess::work(runtime);row["draw"]=workDelta(before,after);

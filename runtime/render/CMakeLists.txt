@@ -29,17 +29,20 @@ if(EMSCRIPTEN AND (CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR
     target_sources(canvas_runtime_render PRIVATE src/webgl_surface_backend.cpp)
 endif()
 
+# Native Metal also runs the candidate executor without the Web worker profile.
+if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN AND
+   (APPLE OR AXIOM_CPU_PENDING_ERASE))
+  add_executable(axiom_cpu_candidate_executor_tests tests/cpu_candidate_executor_test.cpp)
+  target_link_libraries(axiom_cpu_candidate_executor_tests PRIVATE canvas_runtime_render canvas_runtime_interaction CanvasSkia::Skia)
+  add_test(NAME G5CpuCandidateExecutor COMMAND axiom_cpu_candidate_executor_tests)
+endif()
+
 if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND AXIOM_CPU_PENDING_ERASE)
  foreach(kind numeric protocol compatibility)
   add_executable(axiom_cpu_local_exact_${kind}_tests tests/cpu_local_exact_${kind}_test.cpp)
   target_link_libraries(axiom_cpu_local_exact_${kind}_tests PRIVATE canvas_runtime_render canvas_runtime_interaction CanvasSkia::Skia)
   target_include_directories(axiom_cpu_local_exact_${kind}_tests PRIVATE "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
  endforeach()
- if(NOT EMSCRIPTEN)
-  add_executable(axiom_cpu_candidate_executor_tests tests/cpu_candidate_executor_test.cpp)
-  target_link_libraries(axiom_cpu_candidate_executor_tests PRIVATE canvas_runtime_render canvas_runtime_interaction CanvasSkia::Skia)
-  add_test(NAME G5CpuCandidateExecutor COMMAND axiom_cpu_candidate_executor_tests)
- endif()
  add_test(NAME G5CpuLocalExactNumeric COMMAND axiom_cpu_local_exact_numeric_tests "${CMAKE_CURRENT_BINARY_DIR}/cpu-local-numeric.json")
  add_test(NAME G5CpuLocalExactCornerContact COMMAND axiom_cpu_local_exact_numeric_tests "${CMAKE_CURRENT_BINARY_DIR}/cpu-local-corner-contact.json" --corner-contact)
  add_test(NAME G5CpuLocalExactIdentity COMMAND axiom_cpu_local_exact_protocol_tests "${CMAKE_CURRENT_BINARY_DIR}/cpu-local-identity.json")

@@ -14,8 +14,9 @@ constexpr std::size_t queueBytes = 4U << 20;
 constexpr std::size_t cacheBytesPerLane = 8U << 20;
 // One bounded 32-segment kernel, serialized path and transport copies per lane.
 // Retained paths, contours and indices are admitted separately by the private
-// cache manager. The owner precharges all lanes and queued input in one lease.
+// cache manager. Native reserves the second lane separately on demand.
 constexpr std::size_t scratchBytesPerLane = 3U << 20;
+constexpr std::size_t laneBytes = cacheBytesPerLane + scratchBytesPerLane;
 
 struct Task {
     RuntimeSceneRecord target;
@@ -107,6 +108,22 @@ struct CpuCandidateExecutor::State {
     State(resources::ResourceLease grant, const RenderCacheOptions& profile)
         : lease(std::move(grant)), options(profile) {}
 
+    // Share the bounded queue, never a mutable workspace. A spare lane must
+    // not consume the critical reserve or reject an already queued task.
+    static void tryStartSpareLane(const std::shared_ptr<State>& state,
+                                  const std::shared_ptr<resources::ResourceBudgetManager>& budget) noexcept {
+        try {
+            const auto token = budget->reserve(resources::ResourceClass::kRecorded, laneBytes, false);
+            if (!token) return;
+            resources::ResourceLease grant(budget, *token);
+            auto& lane = state->threads.back();
+            lane = std::thread([state, grant = std::move(grant)] { state->service(); });
+            lane.detach();
+        } catch (...) {
+            // The original lane can drain the queue on its own.
+        }
+    }
+
     void service() {
         std::optional<CandidateWorkspace> workspace;
         for (;;) {
@@ -159,11 +176,14 @@ struct CpuCandidateExecutor::State {
         }
         ready.notify_all();
         // Web lanes always run the bounded kernel. Native full PathOps can
-        // finish on its detached CPU lane, which still owns the lease.
+        // finish on detached CPU lanes, each retaining its funding.
         for (auto& thread : threads) if (thread.joinable()) thread.join();
     }
 
     resources::ResourceLease lease;
+    // Native starts with one lane. Consume this option once, when a second
+    // candidate arrives before the first has finished.
+    std::shared_ptr<resources::ResourceBudgetManager> spareLaneBudget;
     RenderCacheOptions options;
     std::mutex mutex;
     std::condition_variable ready;
@@ -184,6 +204,7 @@ std::shared_ptr<CpuCandidateExecutor> CpuCandidateExecutor::create(
         auto executor = std::shared_ptr<CpuCandidateExecutor>(new CpuCandidateExecutor);
         executor->state_ = std::make_shared<State>(std::move(lease), options);
         if (native) {
+            executor->state_->spareLaneBudget = budget;
             std::thread([state = executor->state_] { state->service(); }).detach();
         } else {
             auto* state = executor->state_.get();
@@ -194,14 +215,14 @@ std::shared_ptr<CpuCandidateExecutor> CpuCandidateExecutor::create(
 }
 
 std::size_t CpuCandidateExecutor::reservationBytes(bool native) noexcept {
-    return queueBytes + (native ? 1 : laneCount) * (cacheBytesPerLane + scratchBytesPerLane);
+    return queueBytes + (native ? 1 : laneCount) * laneBytes;
 }
 
 std::shared_ptr<CpuCandidateDecision> CpuCandidateExecutor::submit(
     const RuntimeSceneRecord& record, const semantic::EraseMaskGeometry& query, Evaluation evaluation) noexcept {
     try {
         const auto bytes = taskBytes(query);
-        std::lock_guard lock(state_->mutex);
+        std::unique_lock lock(state_->mutex);
         if (state_->outstanding >= maxOutstanding || bytes > queueBytes - state_->occupiedBytes ||
             (evaluation != Evaluation::kFull &&
              !std::holds_alternative<semantic::CompactStrokeContent>(record.content.get()))) return {};
@@ -218,7 +239,10 @@ std::shared_ptr<CpuCandidateDecision> CpuCandidateExecutor::submit(
         state_->queue.push_back({std::move(target), query, decision, bytes, evaluation});
         state_->occupiedBytes += bytes;
         ++state_->outstanding;
+        auto spare = state_->outstanding > 1 ? std::move(state_->spareLaneBudget) : nullptr;
+        lock.unlock();
         state_->ready.notify_one();
+        if (spare) State::tryStartSpareLane(state_, spare);
         return decision;
     } catch (...) { return {}; }
 }

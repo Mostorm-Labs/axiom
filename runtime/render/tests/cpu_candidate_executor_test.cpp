@@ -42,8 +42,50 @@ LocalExactStatus waitFor(const std::shared_ptr<CpuCandidateDecision>& decision) 
     }
     return decision->status();
 }
+
+RuntimeSceneRecord coveredStroke(semantic::EraseMaskGeometry wider) {
+    for (auto& segment : std::get<semantic::SweptCircleMask>(wider).segments)
+        segment.p0.radius = segment.p1.radius = 10;
+    auto covered = stroke();
+    covered.eraseMasks.push_back({ObjectId::fromUint64(12), std::move(wider)});
+    return covered;
+}
+
+void nativeBurst(bool spareCapacity) {
+    const auto single = CpuCandidateExecutor::reservationBytes(true);
+    const auto parallel = CpuCandidateExecutor::reservationBytes(false);
+    // Spare workers must never draw from the headroom for mandatory work.
+    const auto soft = spareCapacity ? parallel : single;
+    auto budget = std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{soft, parallel});
+    auto executor = CpuCandidateExecutor::create(budget, RenderCacheOptions{}, true);
+    require(executor && budget->used() == single, "native starts with one funded lane");
+
+    const auto query = sweep(20);
+    const auto covered = coveredStroke(query);
+    const auto visible = stroke();
+    std::vector<std::shared_ptr<CpuCandidateDecision>> pending;
+    for (std::size_t i = 0; i < CpuCandidateExecutor::maxOutstanding; ++i) {
+        auto decision = executor->submit(i % 2 ? visible : covered, query,
+                                         CpuCandidateExecutor::Evaluation::kLocalWithFullFallback);
+        require(bool(decision), "native burst rejected a funded candidate");
+        pending.push_back(std::move(decision));
+        if (i == 0) require(budget->used() == single, "a single target started a spare lane");
+    }
+    require(budget->used() == soft, "native burst must use and charge the available lanes");
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        require(waitFor(pending[i]) == (i % 2 ? LocalExactStatus::kHit : LocalExactStatus::kMiss),
+                "native decision crossed targets or histories");
+    }
+    executor.reset();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (budget->used() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    require(!budget->used(), "detached native lanes leaked quota");
+}
 }
 int main() try {
+    nativeBurst(false);
+    nativeBurst(true);
     auto budget = std::make_shared<resources::ResourceBudgetManager>(
         resources::BudgetLimits{128U << 20, 128U << 20});
     auto executor = CpuCandidateExecutor::create(budget, RenderCacheOptions{});
@@ -55,12 +97,7 @@ int main() try {
     auto erased = executor->submit(record, query);
     auto miss = executor->submit(record, sweep(90));
     auto covered = executor->submit(record, sweep(20.25F));
-    auto coveredRecord = stroke();
-    auto wider = query;
-    for (auto& segment : std::get<semantic::SweptCircleMask>(wider).segments) {
-        segment.p0.radius = segment.p1.radius = 10;
-    }
-    coveredRecord.eraseMasks.push_back({ObjectId::fromUint64(12), wider});
+    const auto coveredRecord = coveredStroke(query);
     auto removed = executor->submit(coveredRecord, query);
     auto invalidGeometry = query;
     std::get<semantic::SweptCircleMask>(invalidGeometry).segments.back().p1.radius = -1;
