@@ -1,6 +1,7 @@
 #include "canvas/render/skia_renderer.hpp"
 #include "canvas/render/direct_reference_source.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
+#include "../src/skia_navigation_tiles.hpp"
 #include "canvas/semantic/reference_object_store.hpp"
 #include "canvas/ink/brush_package_catalog.hpp"
 #include "object_store_mutator.hpp"
@@ -11,6 +12,14 @@
 #include <cstdio>
 using namespace canvas;
 using namespace canvas::render;
+namespace canvas::render::internal {
+struct ContinuousZoomProbe {
+    static void slowFirstContour(SkiaNavigationTiles& tiles) {
+        using Stage = SkiaNavigationTiles::Checkpoint;
+        tiles.checkpointCosts_[unsigned(Stage::CompactFinish)].observe(4000);
+    }
+};
+}
 namespace {
 struct Fixture {
  semantic::ReferenceObjectStore store;
@@ -46,8 +55,43 @@ std::vector<std::uint8_t> oracle(const FramePlan& p){
  auto s=SkSurfaces::Raster(info);assert(s);assert(internal::drawReferencePlanToSkCanvas(*s->getCanvas(),p).code==BackendSubmissionCode::kAccepted);
  std::vector<std::uint8_t> pixels(m.physicalWidth*m.physicalHeight*4);assert(s->readPixels(info,pixels.data(),m.physicalWidth*4,0,0));return pixels;
 }
+
+void coldContourEstimateCannotStarveTheNextStroke() {
+    Fixture fixture;
+    RasterSkiaSurfaceProvider target;
+    assert(target.resize(256, 128).code == BackendSubmissionCode::kAccepted);
+    const auto frame = fixture.frame(1, target.generation());
+    const auto refs = fixture.references(frame);
+    const NavigationSourceQuery query = [&](const auto&, auto& entries, NavigationSourceDiagnostics& d) {
+        entries = refs.entries;
+        d.sceneStamped = true;
+        d.semanticGeneration = 2;
+        d.sceneRevision = 2;
+        return true;
+    };
+    internal::SkiaNavigationTiles tiles;
+    auto budget = std::make_shared<resources::ResourceBudgetManager>();
+    RenderCacheOptions options;
+    const auto advance = [&] {
+        auto result = tiles.render(target, {1, 0, 0}, frame, query, 1, options, budget);
+        assert(result.code == BackendSubmissionCode::kAccepted);
+    };
+    // Stop after the first masked source, then reproduce an expensive cold finish.
+    options.navigationMaxSteps = 1;
+    for (unsigned i = 0; i < 32 && tiles.work.sourceSteps == 0; ++i) advance();
+    assert(tiles.work.sourceSteps == 1 && target.presentCount() == 0);
+    internal::ContinuousZoomProbe::slowFirstContour(tiles);
+    options.navigationMaxSteps = 64;
+    options.navigationMicroseconds = 0;
+    for (unsigned i = 0; i < 4; ++i) advance();
+    assert(tiles.work.sourceSteps == 1 && target.presentCount() == 0);
+    options.navigationMicroseconds = 2000;
+    for (unsigned i = 0; i < 32 && !tiles.work.presented; ++i) advance();
+    assert(tiles.work.presented && tiles.work.coverageComplete && target.presentCount() == 1);
+}
 }
 int main(){
+ coldContourEstimateCannotStarveTheNextStroke();
  for(unsigned dpr:{1U,2U,4U}){
   Fixture fixture;RasterSkiaSurfaceProvider provider;assert(provider.resize(256*dpr,128*dpr).code==BackendSubmissionCode::kAccepted);
   const auto frame=fixture.frame(dpr,provider.generation());const auto refs=fixture.references(frame);

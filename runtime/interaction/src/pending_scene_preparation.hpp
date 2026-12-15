@@ -14,7 +14,7 @@ struct PendingSceneStampPreparation final {
   std::vector<std::uint32_t> hashes;
   std::uint32_t hash=2166136261U;
   std::size_t mask=0,primitive=0;
-  bool header=false,ready=false;
+  bool ready=false;
  };
  std::shared_ptr<const semantic::Operation> operation;
  std::vector<std::shared_ptr<Job>> jobs;

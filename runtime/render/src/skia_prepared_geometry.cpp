@@ -251,9 +251,17 @@ ImmutableSourceIdentity preparedBodyIdentity(const ReferenceCommand& command){
     if(const auto* c=std::get_if<BrushStrokeReferenceCommand>(&command))return {c->content.shared(),sourceTypeTag<semantic::BrushStrokeContent>(),command.index()};
     return {};
 }
+bool PreparedNavigationGeometry::nextExact(const SkRect& demand, std::size_t& cursor,
+                                           SkPath& path, ExactComponentWork& work) const {
+    return !visitExact(demand, [&](const SkPath& component) {
+        path = component;
+        return false;
+    }, work, &cursor);
+}
 bool PreparedNavigationGeometry::visitExact(const SkRect& demand,
-    const std::function<bool(const SkPath&)>& visitor,ExactComponentWork& work)const{
-    replayOutputBlock_=nullptr;
+    const std::function<bool(const SkPath&)>& visitor,ExactComponentWork& work,std::size_t* cursor)const{
+    const auto first = cursor ? *cursor : 0;
+    if (first == 0) replayOutputBlock_ = nullptr;
     const auto& stroke=std::get<CompactStrokeReferenceCommand>(source_).content.get().stroke;
     // Unknown bounds are conservative. They cannot prove a hit or authorize
     // dropping geometry. Coordinates stay in object-local CPU exact space.
@@ -262,37 +270,50 @@ bool PreparedNavigationGeometry::visitExact(const SkRect& demand,
     const auto capPath=[&](const ink::ContourCap& cap){
         ++work.materializedPaths;return exactCapPath(stroke.config,cap);
     };
-    const auto visit=[&](const SkPath& path){++work.components;return visitor(path);};
+    const auto visit=[&](std::size_t index, const SkPath& path){
+        if (cursor) *cursor = index + 1;
+        ++work.components;
+        return visitor(path);
+    };
     if(!replay_.empty()){
         // Preserve the oracle's all-ribbons then all-caps component order.
-        // Selected checkpoints can therefore replay twice. Count every input;
-        // checkpoint mode is never reported as zero compilation.
+        // The same scratch can serve adjacent components of a sliced job.
         for(unsigned pass=0;pass<2;++pass)for(const auto& block:replay_){
-            if(pass?block.capFirst==block.capLast:block.first==block.last)continue;
+            const auto begin = pass ? replayRibbonCount_ + block.capFirst : block.first;
+            const auto end = pass ? replayRibbonCount_ + block.capLast : block.last;
+            if (begin == end || end <= first) continue;
             ++work.groups;if(!visible(block.bounds))continue;
-            replayOutput_.patches.clear();replayOutput_.caps.clear();auto compiler=block.compiler;
-            compiler.append({stroke.knots.data()+block.knot,block.count},replayDistance_,replayOutput_);
-            work.replayKnots+=block.count;
-            if(block.knot+block.count==stroke.knots.size())compiler.finish(replayDistance_,replayOutput_);
-            if(pass==0){
-                for(std::size_t i=0;i+1<replayOutput_.patches.size();++i){
-                    auto path=compactContourRibbon(std::span(replayOutput_.patches).subspan(i,2));++work.materializedPaths;
-                    if(visible(path.getBounds())&&!visit(path))return false;
+            if (replayOutputBlock_ != &block) {
+                replayOutputBlock_ = nullptr;
+                replayOutput_.patches.clear();replayOutput_.caps.clear();auto compiler=block.compiler;
+                compiler.append({stroke.knots.data()+block.knot,block.count},replayDistance_,replayOutput_);
+                work.replayKnots+=block.count;
+                if(block.knot+block.count==stroke.knots.size())compiler.finish(replayDistance_,replayOutput_);
+                if (cursor) replayOutputBlock_ = &block;
+            }
+            for (auto i = std::max(first, begin); i < end; ++i) {
+                if (pass == 0) {
+                    auto path=compactContourRibbon(std::span(replayOutput_.patches).subspan(i-begin,2));++work.materializedPaths;
+                    if(visible(path.getBounds())&&!visit(i,path))return false;
+                } else {
+                    const auto& cap = replayOutput_.caps[i - begin];
+                    if (visible(compactContourCapBounds(cap)) && !visit(i,capPath(cap))) return false;
                 }
-            }else for(const auto& cap:replayOutput_.caps)if(visible(compactContourCapBounds(cap))){
-                const auto path=capPath(cap);if(!visit(path))return false;
             }
         }
         return true;
     }
     for(const auto& group:ribbonGroups_){
+        if (group.end <= first) continue;
         ++work.groups;if(!visible(group.bounds))continue;
-        for(auto i=group.begin;i<group.end;++i)if(visible(ribbons_[i].getBounds())&&!visit(ribbons_[i]))return false;
+        for(auto i=std::max(first, group.begin);i<group.end;++i)if(visible(ribbons_[i].getBounds())&&!visit(i,ribbons_[i]))return false;
     }
+    const auto capFirst = first > ribbons_.size() ? first - ribbons_.size() : 0;
     for(const auto& group:capGroups_){
+        if (group.end <= capFirst) continue;
         ++work.groups;if(!visible(group.bounds))continue;
-        for(auto i=group.begin;i<group.end;++i)if(visible(compactContourCapBounds(caps_[i]))){
-            const auto path=capPath(caps_[i]);if(!visit(path))return false;
+        for(auto i=std::max(capFirst, group.begin);i<group.end;++i)if(visible(compactContourCapBounds(caps_[i]))){
+            const auto path=capPath(caps_[i]);if(!visit(ribbons_.size()+i,path))return false;
         }
     }
     return true;

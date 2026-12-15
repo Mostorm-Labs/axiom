@@ -217,9 +217,8 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
         if(disjoint(body_->support(),demand)){++queryPiece_;component_=0;continue;}
         if(!q.ready){need(query_,queryPiece_);return status_;}
         if(!haveOverlap_){
-            bool found=false;std::size_t at=0;SkPath part;ExactComponentWork local;
-            body_->visitExact(demand,[&](const SkPath& path){if(at++<component_)return true;part=path;found=true;return false;},local);
-            if(!found){++queryPiece_;component_=0;continue;}
+            SkPath part;ExactComponentWork local;
+            if(!body_->nextExact(demand,component_,part,local)){++queryPiece_;component_=0;continue;}
             ++allowance.steps;
             if(selection_)overlap_=part;
             else{auto overlap=Op(part,q.path,kIntersect_SkPathOp);if(!overlap){++work_.fullFallbacks;return status_=LocalExactStatus::kNeedFull;}overlap_=*overlap;}
@@ -247,7 +246,7 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
                 if(!hit->isEmpty())return status_=LocalExactStatus::kHit;
             }
         }
-        haveOverlap_=false;++component_;
+        haveOverlap_=false;
     }
     return status_=LocalExactStatus::kMiss;
 }
@@ -304,9 +303,8 @@ bool LocalExactJob::advanceSelectionFallback(PreparationAllowance& allowance){
     auto demand=query_->pieces[0].bounds;demand.join(selectionContact_.getBounds());
     while(!allowance.exhausted()){
         if(!fallbackOverlap_){
-            bool found=false;std::size_t at=0;ExactComponentWork local;
-            body_->visitExact(demand,[&](const SkPath& part){if(at++<fallbackComponent_)return true;overlap_=part;found=true;return false;},local);
-            if(!found){status_=LocalExactStatus::kMiss;return true;}
+            ExactComponentWork local;
+            if(!body_->nextExact(demand,fallbackComponent_,overlap_,local)){status_=LocalExactStatus::kMiss;return true;}
             fallbackHistory_=0;fallbackOverlap_=true;
         }
         while(fallbackHistory_<fallbackPaths_.size()){
@@ -319,7 +317,7 @@ bool LocalExactJob::advanceSelectionFallback(PreparationAllowance& allowance){
             if(!hit){status_=LocalExactStatus::kInvalid;return false;}
             if(!hit->isEmpty()){status_=LocalExactStatus::kHit;return true;}
         }
-        ++fallbackComponent_;fallbackOverlap_=false;++allowance.steps;
+        fallbackOverlap_=false;++allowance.steps;
     }
     return false;
 }

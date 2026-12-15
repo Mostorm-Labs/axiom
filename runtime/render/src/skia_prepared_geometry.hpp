@@ -54,7 +54,11 @@ class PreparedNavigationGeometry final {
     std::uint64_t identity()const noexcept{return cacheId_;}
     // Exact CPU components only: bounds are negative filters, never a hit.
     // Visitor false stops at a decided component; source/checkpoints stay pinned.
-    bool visitExact(const SkRect&,const std::function<bool(const SkPath&)>&,ExactComponentWork&)const;
+    bool visitExact(const SkRect&,const std::function<bool(const SkPath&)>&,ExactComponentWork&,
+                    std::size_t* cursor=nullptr)const;
+    // Start at zero for each demand. The cursor counts source primitives,
+    // including those skipped by the bounds checks.
+    bool nextExact(const SkRect&,std::size_t& cursor,SkPath&,ExactComponentWork&)const;
     std::span<const double> distances()const noexcept{return distances_;}
     std::size_t primitiveCount()const noexcept{return replay_.empty()?ribbons_.size()+caps_.size():replayRibbonCount_+replayCapCount_;}
     double totalDistance()const noexcept{return distances_.empty()?replayDistance_:distances_.back();}
@@ -80,8 +84,7 @@ class PreparedNavigationGeometry final {
     // Compiler bounds include two patches per corner, taper cuts and carry.
     mutable ink::CompactContour replayOutput_;
     // The existing charged scratch may retain one immutable checkpoint output
-    // between adjacent owner-thread draw ranges. Exact queries also use this
-    // scratch and invalidate the draw witness before writing it.
+    // between adjacent draw ranges or steps of an exact query.
     mutable const ReplayBlock* replayOutputBlock_=nullptr;
     double replayDistance_=0;
     ReferenceCommand source_;

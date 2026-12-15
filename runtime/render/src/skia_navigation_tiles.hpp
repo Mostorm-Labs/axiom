@@ -147,13 +147,25 @@ class SkiaNavigationTiles final {
     std::map<TileKey,NonemptyParent> nonemptyParents_;
     struct CostEstimate {
         double last=0,ewma=0;bool known=false;
-        void observe(double us){last=us;ewma=known?.75*ewma+.25*us:us;known=true;}
+        std::uint64_t deferredTick = 0;
+        unsigned deferrals = 0;
+        void observe(double us){
+            last = us;
+            ewma = known ? .75 * ewma + .25 * us : us;
+            known = true;
+            deferrals = 0;
+        }
         double reserve()const{return known?std::max(last,ewma):0;}
+        bool needsResample(std::uint64_t tick) {
+            if (deferredTick != tick) {
+                deferredTick = tick;
+                ++deferrals;
+            }
+            return deferrals >= 3;
+        }
     };
     enum class Checkpoint:unsigned {Query,Setup,Compact,CompactFinish,Mask,Other,Publish,ParentProbe,Count};
     std::array<CostEstimate,2> legacyCompactCosts_{};
-    struct CostRefresh {std::uint64_t deferredTick=0,probeTick=0;unsigned deferrals=0;};
-    std::array<CostRefresh,2> legacyRefresh_{};
     using CheckpointCosts = std::array<CostEstimate, unsigned(Checkpoint::Count)>;
     CheckpointCosts checkpointCosts_{}, idleCheckpointCosts_{};
     // Target dimensions/basis are reset together. Comparable displays are

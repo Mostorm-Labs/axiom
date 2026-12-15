@@ -28,6 +28,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/image_resource.hpp"
 #include "canvas/render/navigation_sources.hpp"
 
+#include <bit>
 #include <cmath>
 #include <memory>
 #include <limits>
@@ -135,34 +136,66 @@ semantic::PropertyBag appearanceProperties(const runtime::CanvasAppearance& a,bo
   return bag;
 }
 
-void appendScenePathCommand(std::ostream& out,const semantic::PathCommand& command) {
-  out << ':' << command.index();
-  std::visit([&](const auto& value){
-    if constexpr(requires {value.point;})out << ':' << value.point.x << ',' << value.point.y;
-    if constexpr(requires {value.control;})out << ':' << value.control.x << ',' << value.control.y;
-    if constexpr(requires {value.control1;})out << ':' << value.control1.x << ',' << value.control1.y << ':' << value.control2.x << ',' << value.control2.y;
-    if constexpr(requires {value.end;})out << ':' << value.end.x << ',' << value.end.y;
-  },command);
-}
-void appendSceneMaskStamp(std::ostream& out,const semantic::EraseMaskRecord& mask) {
-    out << ':';
-    for (const auto byte : mask.id.bytes) out << static_cast<unsigned>(byte) << ',';
-    out << ':' << mask.geometry.index();
-    std::visit([&](const auto& geometry) {
-      using G = std::decay_t<decltype(geometry)>;
-      if constexpr (std::is_same_v<G, semantic::SweptCircleMask>) {
-        for (const auto& segment : geometry.segments) {
-          for (const auto* knot : {&segment.p0, &segment.p1})
-            out << knot->position.x << ',' << knot->position.y << ',' << knot->radius << ';';
-          out << segment.control1.x << ',' << segment.control1.y << ','
-              << segment.control2.x << ',' << segment.control2.y << '|';
-        }
-      } else {
-        out << static_cast<unsigned>(geometry.path.fill_rule) << ':' << geometry.path.commands.size();
-        for(const auto& command:geometry.path.commands)appendScenePathCommand(out,command);
+// Derived Scene identity only. Hash each field in a fixed order, independent
+// of structure padding, locale and the boundaries of owner-thread slices.
+struct SceneMaskStamp {
+  std::uint32_t hash;
+  std::size_t bytes = 0;
+
+  void byte(std::uint8_t value) {
+    hash = (hash ^ value) * 16777619U;
+    ++bytes;
+  }
+  void word(std::uint64_t value) {
+    for (unsigned shift = 0; shift < 64; shift += 8)
+      byte(static_cast<std::uint8_t>(value >> shift));
+  }
+  void number(double value) {
+    word(std::bit_cast<std::uint64_t>(value == 0.0 ? 0.0 : value));
+  }
+  void point(const semantic::Vec2& value) {
+    number(value.x);
+    number(value.y);
+  }
+  void append(const semantic::EraseCubicSegment& segment) {
+    point(segment.p0.position);
+    number(segment.p0.radius);
+    point(segment.p1.position);
+    number(segment.p1.radius);
+    point(segment.control1);
+    point(segment.control2);
+  }
+  void append(const semantic::PathCommand& command) {
+    byte(static_cast<std::uint8_t>(command.index()));
+    std::visit([&](const auto& value) {
+      if constexpr (requires { value.point; }) point(value.point);
+      if constexpr (requires { value.control; }) point(value.control);
+      if constexpr (requires { value.control1; }) {
+        point(value.control1);
+        point(value.control2);
       }
-    }, mask.geometry);
-}
+      if constexpr (requires { value.end; }) point(value.end);
+    }, command);
+  }
+
+  bool advance(const semantic::EraseMaskRecord& mask, std::size_t& cursor, std::size_t limit) {
+    if (cursor == 0) {
+      for (auto part : mask.id.bytes) byte(part);
+      byte(static_cast<std::uint8_t>(mask.geometry.index()));
+    }
+    const auto consume = [&](const auto& values) {
+      if (cursor == 0) word(values.size());
+      const auto end = cursor + std::min(limit, values.size() - cursor);
+      while (cursor < end) append(values[cursor++]);
+      return cursor == values.size();
+    };
+    if (const auto* sweep = std::get_if<semantic::SweptCircleMask>(&mask.geometry))
+      return consume(sweep->segments);
+    const auto& path = std::get<semantic::FilledPathMask>(mask.geometry).path;
+    if (cursor == 0) byte(static_cast<std::uint8_t>(path.fill_rule));
+    return consume(path.commands);
+  }
+};
 
 template<class Record>
 std::string sceneContentBody(const Record& record) {
@@ -388,7 +421,22 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
       for(const auto& mask:item.masks)job.masks.push_back(&mask);
       std::sort(job.masks.begin(),job.masks.end(),[](auto a,auto b){return a->id<b->id;});
       job.hashes.reserve(job.masks.size());
-      for(unsigned char c:job.body){job.hash^=c;job.hash*=16777619U;}
+      // Only a shared, immutable before-image can supply a prefix without
+      // another walk over its geometry. A new ID can sort before an old one.
+      const auto memo = stampMetadata_.find(before.objectId);
+      if (memo != stampMetadata_.end() && memo->second.body == job.body &&
+          memo->second.hashAfterMask.size() == before.eraseMasks.size() &&
+          memo->second.masks.storage() == before.eraseMasks.storage()) {
+        const auto& hashes = memo->second.hashAfterMask;
+        while (job.mask < hashes.size() && job.masks[job.mask] == &before.eraseMasks[job.mask]) {
+          job.hashes.push_back(hashes[job.mask++]);
+        }
+      }
+      if (!job.hashes.empty()) {
+        job.hash = job.hashes.back();
+      } else {
+        for (unsigned char c : job.body) job.hash = (job.hash ^ c) * 16777619U;
+      }
     }
     // Exact immutable owners and pointees are part of the cursor, not just IDs.
     if(job.operation.get()!=operation.get()||job.operation.owner_before(operation)||operation.owner_before(job.operation))return false;
@@ -398,19 +446,18 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     const auto began=std::chrono::steady_clock::now();
     for(std::size_t step=0;job.mask<job.masks.size()&&step<maxSteps;++step){
       if(std::chrono::steady_clock::now()-began>=std::chrono::microseconds(micros))return false;
-      const auto& mask=*job.masks[job.mask];std::ostringstream out;out.precision(17);
-      if(!job.header){out<<':';for(auto byte:mask.id.bytes)out<<unsigned(byte)<<',';out<<':'<<mask.geometry.index();job.header=true;
-        if(const auto* path=std::get_if<semantic::FilledPathMask>(&mask.geometry))out<<static_cast<unsigned>(path->path.fill_rule)<<':'<<path->path.commands.size();}
-      bool done=false;
-      [[maybe_unused]] const auto previousPrimitive=job.primitive;
-      if(const auto* sweep=std::get_if<semantic::SweptCircleMask>(&mask.geometry)){
-        for(unsigned n=0;n<32&&job.primitive<sweep->segments.size();++n){const auto& segment=sweep->segments[job.primitive++];for(const auto* knot:{&segment.p0,&segment.p1})out<<knot->position.x<<','<<knot->position.y<<','<<knot->radius<<';';out<<segment.control1.x<<','<<segment.control1.y<<','<<segment.control2.x<<','<<segment.control2.y<<'|';}done=job.primitive==sweep->segments.size();
-      }else{const auto& commands=std::get<semantic::FilledPathMask>(mask.geometry).path.commands;for(unsigned n=0;n<32&&job.primitive<commands.size();++n)appendScenePathCommand(out,commands[job.primitive++]);done=job.primitive==commands.size();}
-      AXIOM_FRAME_TIMING_ADD(stamp_primitives,job.primitive-previousPrimitive);
-      AXIOM_FRAME_TIMING_ADD(stamp_calls,1);
-      AXIOM_FRAME_TIMING_ADD(stamp_bytes,out.tellp()>0?static_cast<std::uint64_t>(out.tellp()):0);
-      for(unsigned char c:out.str()){job.hash^=c;job.hash*=16777619U;}
-      if(done){job.hashes.push_back(job.hash);++job.mask;job.primitive=0;job.header=false;}
+      SceneMaskStamp stamp{job.hash};
+      [[maybe_unused]] const auto previous = job.primitive;
+      const bool done = stamp.advance(*job.masks[job.mask], job.primitive, 32);
+      AXIOM_FRAME_TIMING_ADD(stamp_primitives, job.primitive - previous);
+      AXIOM_FRAME_TIMING_ADD(stamp_calls, 1);
+      AXIOM_FRAME_TIMING_ADD(stamp_bytes, stamp.bytes);
+      job.hash = stamp.hash;
+      if (done) {
+        job.hashes.push_back(job.hash);
+        ++job.mask;
+        job.primitive = 0;
+      }
     }
     job.ready=job.mask==job.masks.size();return job.ready;
   }
@@ -437,6 +484,18 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
       }
     }
     auto& memo = stampMetadata_[record.objectId];
+    if constexpr (!fullProjection) {
+      if (const auto prepared = preparedStamps_.find(record.objectId); prepared != preparedStamps_.end()) {
+        const auto job = prepared->second.lock();
+        preparedStamps_.erase(prepared);
+        if (job && job->ready && job->body == body && job->masks.size() == record.eraseMasks.size() &&
+            std::equal(job->masks.begin(), job->masks.end(), std::as_const(record.eraseMasks).begin(),
+                       [](const auto* planned, const auto& actual) { return *planned == actual; })) {
+          memo = {std::move(body), record.eraseMasks, job->hashes, true};
+          return job->hash ? job->hash : 1U;
+        }
+      }
+    }
     [[maybe_unused]]std::uint64_t compared=0,primitives=0,serialized=0,bytes=0;
     std::size_t prefix=0;
     const auto storage = [&] {
@@ -454,24 +513,12 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
         }
       }
       while (prefix < std::min(memo.masks.size(), record.eraseMasks.size())) {
-        ++compared;const auto& old=std::as_const(memo.masks)[prefix];const auto& next=record.eraseMasks[prefix];
+        ++compared;const auto& old=std::as_const(memo.masks)[prefix];const auto& next=std::as_const(record.eraseMasks)[prefix];
         if(old.id!=next.id||old.geometry.index()!=next.geometry.index())break;
         const bool equal=std::visit([&](const auto& a){using T=std::decay_t<decltype(a)>;const auto& b=std::get<T>(next.geometry);
           if constexpr(requires{a.segments;})return a.segments.size()==b.segments.size()&&std::equal(a.segments.begin(),a.segments.end(),b.segments.begin(),[&](const auto& x,const auto& y){++primitives;return x==y;});
           else return a.path.fill_rule==b.path.fill_rule&&a.path.commands.size()==b.path.commands.size()&&std::equal(a.path.commands.begin(),a.path.commands.end(),b.path.commands.begin(),[&](const auto& x,const auto& y){++primitives;return x==y;});
         },old.geometry);if(!equal)break;++prefix;
-      }
-    }
-    if constexpr (!fullProjection) {
-      if(const auto prepared=preparedStamps_.find(record.objectId);prepared!=preparedStamps_.end()){
-        const auto job=prepared->second.lock();preparedStamps_.erase(prepared);
-        if(job&&job->ready&&job->body==body&&job->masks.size()==record.eraseMasks.size()){
-          bool equal=true;for(std::size_t i=0;i<job->masks.size();++i)if(*job->masks[i]!=record.eraseMasks[i]){equal=false;break;}
-          if (equal) {
-            memo = {std::move(body), record.eraseMasks, job->hashes, true};
-            return job->hash ? job->hash : 1U;
-          }
-        }
       }
     }
     const auto maskCount = record.eraseMasks.size();
@@ -482,19 +529,21 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
       updatedHashes.insert(updatedHashes.end(), memo.hashAfterMask.begin(),
                            memo.hashAfterMask.begin() + prefix);
       for (std::size_t i = prefix; i < maskCount; ++i) {
-        std::ostringstream out;
-        out.precision(17);
-        appendSceneMaskStamp(out, record.eraseMasks[i]);
-        const auto text = out.str();
-        bytes += text.size();
+        SceneMaskStamp stamp{hash};
+        std::size_t cursor = 0;
+        stamp.advance(std::as_const(record.eraseMasks)[i], cursor, std::numeric_limits<std::size_t>::max());
+        bytes += stamp.bytes;
         ++serialized;
-        hash = hashBytes(hash, text);
+        hash = stamp.hash;
         updatedHashes.push_back(hash);
       }
     }
     const auto retainedMasks = [&] {
       if constexpr (fullProjection) {
+        // A full rebuild hashes prepared records independently. Keep their
+        // immutable storage only after checking every canonical field.
         if (prefix == maskCount && memo.masks.size() == maskCount) return memo.masks;
+        if (memo.fromPreparedJob && memo.masks == record.eraseMasks) return memo.masks;
         return canvas::scene::SharedVector(std::move(record.eraseMasks));
       } else {
         return record.eraseMasks;

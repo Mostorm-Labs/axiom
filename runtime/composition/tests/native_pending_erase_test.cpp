@@ -129,11 +129,14 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
 
  require(editor.setEraserOptions(2,16),"partial erase tool");
  std::uint64_t sequence=0;
- const auto send=[&](input::PointerPhase phase,float x,float y){
+ const auto submit=[&](input::PointerPhase phase,float x,float y){
   input::PlatformPointerSample p{};
   p.source=7;p.pointer=1;p.sequence=++sequence;p.timestampNs=sequence*8000000;
   p.phase=phase;p.x=x;p.y=y;p.pressure=.5F;
-  require(core.submit({{p}}),"partial erase input");
+  return core.submit({{p}});
+ };
+ const auto send=[&](input::PointerPhase phase,float x,float y){
+  require(submit(phase,x,y),"partial erase input");
  };
  send(input::PointerPhase::kDown,128,48);
  send(input::PointerPhase::kMove,128,80);
@@ -260,6 +263,34 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
  settle();
  read();
  require(red(256,128)<64 && red(180,128)<64,"undo restores the cut");
+ // Saturate the native queue without a single frame opportunity. A rejected
+ // begin must leave all accepted contacts intact and allow pointer reuse.
+ const auto beforeBurst = core.cpuPendingFacts();
+ const auto beforeGeneration = editor.semanticGeneration();
+ for (unsigned i = 0; i < 8; ++i) {
+  send(input::PointerPhase::kDown,5,5);
+  send(input::PointerPhase::kMove,6,6);
+  send(input::PointerPhase::kUp,6,6);
+ }
+ require(core.cpuPendingStatus().pending == 8 && !submit(input::PointerPhase::kDown,128,48),
+         "native queue must reject the ninth contact");
+ // Mirror RuntimePlatformAccess::beginContact's generation-specific cleanup.
+ if (const auto key = core.platformKey(7,1))
+  (void)core.cancelPlatformPointer(*key,sequence,sequence*8000000);
+ require(!core.platformKey(7,1) && core.cpuPendingStatus().reserved == 8,
+         "rejected begin stranded the pointer or displaced an accepted erase");
+ settle();
+ const auto burst = core.cpuPendingFacts();
+ require(!burst.reserved && burst.noops == beforeBurst.noops + 8 &&
+         burst.terminals.size() == beforeBurst.terminals.size() + 8 && !burst.failed,
+         "accepted burst did not drain exactly once");
+ send(input::PointerPhase::kDown,128,48);
+ send(input::PointerPhase::kCancel,128,48);
+ require(!core.cpuPendingStatus().reserved && editor.semanticGeneration() == beforeGeneration,
+         "retry and cancel changed the document or leaked a slot");
+ settle();
+ read();
+ require(red(256,128)<64,"rejected erase left a visible cut");
  require(core.close(),"close after native erase");
 }
 }

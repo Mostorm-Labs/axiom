@@ -4,6 +4,7 @@
 #if defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__) || defined(AXIOM_TEST_CPU_CANDIDATE_EXECUTOR)
 #include <condition_variable>
 #include <deque>
+#include <optional>
 #include <thread>
 
 namespace canvas::render::internal {
@@ -56,15 +57,22 @@ bool completePiece(LocalExactJob& decision, std::uint64_t serial,
         && decision.import(result, token, nullptr);
 }
 
-LocalExactStatus evaluateLocal(const Task& task, const RenderCacheOptions& options,
-                          const std::atomic<bool>& stopping) {
-    auto budget = std::make_shared<resources::ResourceBudgetManager>(
+// One private workspace per CPU lane. LocalExactCache compares full local
+// geometry, and the prepared body cache verifies stroke contents. A hit/miss
+// still belongs only to the task whose complete history was evaluated.
+struct CandidateWorkspace {
+    std::shared_ptr<resources::ResourceBudgetManager> budget = std::make_shared<resources::ResourceBudgetManager>(
         resources::BudgetLimits{cacheBytesPerLane, cacheBytesPerLane});
     LocalExactCache masks;
     PreparedGeometryCache bodies;
-    auto query = masks.request(task.query, budget, options.maxEntryBytes);
+};
+
+LocalExactStatus evaluateLocal(const Task& task, const RenderCacheOptions& options,
+                              const std::atomic<bool>& stopping, CandidateWorkspace& workspace) {
+    auto query = workspace.masks.request(task.query, workspace.budget, options.maxEntryBytes);
     if (!query) return LocalExactStatus::kNeedFull;
-    LocalExactJob job(task.target, std::move(query), masks, bodies, options, budget);
+    LocalExactJob job(task.target, std::move(query), workspace.masks, workspace.bodies,
+                      options, workspace.budget);
     std::uint64_t serial = 0;
     while (!stopping.load(std::memory_order_relaxed)) {
         PreparationAllowance allowance;
@@ -100,6 +108,7 @@ struct CpuCandidateExecutor::State {
         : lease(std::move(grant)), options(profile) {}
 
     void service() {
+        std::optional<CandidateWorkspace> workspace;
         for (;;) {
             std::optional<Task> task;
             {
@@ -112,13 +121,25 @@ struct CpuCandidateExecutor::State {
             auto status = LocalExactStatus::kNeedFull;
             try {
                 using Evaluation = CpuCandidateExecutor::Evaluation;
-                if (task->evaluation != Evaluation::kFull)
-                    status = evaluateLocal(*task, options, stopping);
+                if (task->evaluation != Evaluation::kFull) {
+                    const bool warm = workspace.has_value();
+                    if (!warm) workspace.emplace();
+                    status = evaluateLocal(*task, options, stopping, *workspace);
+                    // Optional reuse must not displace a feasible cold query.
+                    if (warm && status == LocalExactStatus::kNeedFull && !stopping.load())
+                        status = evaluateLocal(*task, options, stopping, workspace.emplace());
+                    if (task->evaluation == Evaluation::kLocal ||
+                        (status != LocalExactStatus::kHit && status != LocalExactStatus::kMiss))
+                        workspace.reset();
+                }
                 if (status == LocalExactStatus::kNeedFull && task->evaluation != Evaluation::kLocal &&
                     !stopping.load(std::memory_order_relaxed))
                     status = evaluateFull(*task);
             }
-            catch (...) { /* Re-evaluate on the owner if private work could not finish. */ }
+            catch (...) {
+                workspace.reset();
+                status = LocalExactStatus::kNeedFull;
+            }
             std::lock_guard lock(mutex);
             const auto bytes = task->bytes;
             auto decision = std::move(task->decision);

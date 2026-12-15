@@ -2,7 +2,7 @@
 #define main longQueryExistingMetalFixtureMain
 #include "canonical_prepared_body_test.cpp"
 #undef main
-#include "canvas/runtime/internal/runtime_composition_core.hpp"
+#include "native_erase_replay.hpp"
 #include "canvas/semantic/snapshot.hpp"
 #include "canvas/scene/incremental_runtime_coordinator.hpp"
 #include "../src/exact_history_path_observer.hpp"
@@ -13,7 +13,9 @@
 using json=nlohmann::json;
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {public:
- static void profile(interaction::CanvasEditingRuntime& r){render::RenderCacheOptions o;o.maxBytes=256U*1024U*1024U;o.sharedMaxBytes=512U*1024U*1024U;o.maxEntryBytes=64U*1024U*1024U;r.skiaRenderer_.setRenderCacheOptions(o);}
+ static void profile(interaction::CanvasEditingRuntime& r){
+  r.skiaRenderer_.setRenderCacheOptions(render::test::desktopEraseProfile());
+ }
  static auto work(const interaction::CanvasEditingRuntime& r){return r.skiaRenderer_.renderCacheWork();}
  static auto scene(const interaction::CanvasEditingRuntime& r){return r.sceneCoordinator_->runtimeScene().publicationWork();}
  static const auto& records(const interaction::CanvasEditingRuntime& r){return r.sceneCoordinator_->runtimeScene();}
@@ -50,7 +52,8 @@ int main(int argc,char**argv){try{
  require(core.registerSurfaceProvider("cfhcanonical",std::move(canonical))&&core.registerPreviewSurfaceProvider("cfhpreview",std::move(preview))&&core.bindSurface(SurfaceMetrics{1431,1010,2862,2020,2,1})&&core.registerSource(71)&&core.setPlatformPresentationDeferred(true),"bind");
  auto& runtime=core.qualificationRuntime();std::uint64_t seq=0,request=0;
  auto frame=[&]{runtime::RuntimeFrameOpportunity out;require(core.serviceFrameOpportunity(false,out),"frameopportunity");if(out.previewWork)require(core.finishFrameOpportunity({out.previewWork,true}),"previewack");if(out.canonicalWork)require(core.receivePlatformPresented({*out.canonicalWork,PresentOutcome::kPresented,PresentEvidenceKind::kPlatformQualified,{}}),"canonicalack");};
- auto settle=[&]{for(unsigned i=0;i<4096;++i){if(!core.canonicalPresentationDirty()&&!core.previewActive())return;frame();}throw std::runtime_error("native frame did not converge");};
+ const auto initialGeneration = runtime.semanticGeneration().value();
+ auto settle = [&] { render::test::settleErase(core, frame); };
  auto control=[&](runtime::CanvasControlPayload p){auto& facade=core.controlFacade();runtime::CanvasControlRequest q{};q.clientId=72;q.requestId=++request;q.target=facade.mountedCanvasTargets().front();q.payload=std::move(p);require(facade.submitCanvasControl(q).state==runtime::ProductControlState::kQueued&&core.ownerPump(),"control");};
  auto pointer=[&](input::PointerPhase p,float x,float y){input::PlatformPointerSample sample{};sample.source=71;sample.pointer=1;sample.sequence=++seq;sample.timestampNs=90000000000+seq*8000000;sample.x=x;sample.y=y;sample.pressure=.5;sample.phase=p;require(core.submit({{sample}}),"input rejected");};
  settle();runtime::CanvasControlPayload c{};c.kind=runtime::CanvasControlPayloadKind::kSelectTool;c.tool=runtime::CanvasToolKind::kEraser;control(c);c={};c.kind=runtime::CanvasControlPayloadKind::kEraserOptions;c.eraser.mode=runtime::OptionPatch<std::uint32_t>::set(2);c.eraser.diameterLogicalPx=runtime::OptionPatch<float>::set(32);control(c);
@@ -67,7 +70,14 @@ int main(int argc,char**argv){try{
  phase="settle";settle();historyPathObserver=nullptr;
  json full=json::array();for(const auto&g:geometries){json v=json::array();std::visit([&](const auto&m){if constexpr(requires{m.segments;})for(const auto&s:m.segments)v.push_back({s.p0.position.x,s.p0.position.y,s.p0.radius,s.p1.position.x,s.p1.position.y,s.p1.radius,s.control1.x,s.control1.y,s.control2.x,s.control2.y});},g);full.push_back(v);}
  const auto final=ink_playground::InkPlaygroundHistoryTestAccess::work(runtime);json result{{"rows",rows},{"prefixEvents",prefixEvents},{"events",events},{"complete_geometry_values",full},{"dropped",dropped},{"elapsed_ms",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()},{"final_local_bytes",final.maskHistory.retainedBytes},{"generation",runtime.semanticGeneration().value()},{"production_repair",false},{"actual_native_gpu",true}};
+ const auto facts = core.cpuPendingFacts();
+ if (rounds == 1) require(facts.committed == 2 && !facts.noops, "both fixed40 erases must commit");
+ result["committed"] = facts.committed;
+ result["noops"] = facts.noops;
+ result["scene_stamp_ns"] = facts.sceneStampPrepareNs;
+ render::test::verifyEraseReplay(core, initialGeneration, rounds, final.maskHistory.retainedBytes);
  std::ofstream(argv[2])<<result.dump(2)<<'\n';require(core.close(),"close");
- if(std::getenv("LQP_VERIFY")){require(dropped==0,"bounded observation loss");require(rows.back()["main"]["history_builds"].get<unsigned>()==0,"OPTIONAL_DRAW_DISPLACED_EXACT_HISTORY");require(final.maskHistory.retainedBytes<=8388608,"resident quota");}
+ require(dropped==0,"bounded observation loss");
+ require(rows.back()["main"]["history_builds"].get<unsigned>()==0,"OPTIONAL_DRAW_DISPLACED_EXACT_HISTORY");
  return 0;
 }catch(const std::exception&e){historyPathObserver=nullptr;std::cerr<<e.what()<<'\n';return 1;}}

@@ -412,7 +412,7 @@ NM_INVOCATION(navigationMasks);
         return ns::result(BackendSubmissionResult::retry("world navigation ineligible"));
     if(background_!=background||budgetOwner_.lock()!=budget||provider_!=&provider||surface_!=frame.surfaceGeneration.value()||resource_!=resourceEpoch||
        (last_&&(last_->viewId!=frame.viewId||last_->metrics!=frame.metrics||last_->metricsGeneration!=frame.metricsGeneration))){
-        cancel();if(!externalBodies)bodyLayers_->clear();tiles_.clear();sources_.clear();qualityDemands_.clear();nonemptyParents_.clear();schedulingLease_.reset();schedulingAdmitted_=false;displayEstimateValid_=false;checkpointCosts_={};idleCheckpointCosts_={};legacyCompactCosts_={};legacyRefresh_={};displayCosts_={};qualityAge_=0;work.retainedBytes=0;last_.reset();fallbackFocus_.reset();dirty_=true;level_.reset();
+        cancel();if(!externalBodies)bodyLayers_->clear();tiles_.clear();sources_.clear();qualityDemands_.clear();nonemptyParents_.clear();schedulingLease_.reset();schedulingAdmitted_=false;displayEstimateValid_=false;checkpointCosts_={};idleCheckpointCosts_={};legacyCompactCosts_={};displayCosts_={};qualityAge_=0;work.retainedBytes=0;last_.reset();fallbackFocus_.reset();dirty_=true;level_.reset();
         background_=background;budgetOwner_=budget;provider_=&provider;surface_=frame.surfaceGeneration.value();resource_=resourceEpoch;
     }
     const auto pattern=patternedBackdrop?std::optional{patternedBackdrop->background}:std::nullopt;
@@ -613,24 +613,24 @@ NM_INVOCATION(navigationMasks);
         const auto range=compactRange(job->sources->entries[job->source]);
         return &legacyCompactCosts_[job->knot+32>=range.second?1:0];
     };
-    const auto expired=[&](Checkpoint kind){PC_NAV_TICK();const auto*legacy=legacyCost(job_.get());const auto estimate=
-        kind==Checkpoint::Count?0.0:(kind==Checkpoint::Compact&&legacy)?legacy->reserve():costs[unsigned(kind)].reserve();
-        NS_IF(ns::state.row->displayReserveUs=displayReserve;ns::state.row->checkpointEstimateUs=estimate);
-        const auto elapsed=std::chrono::duration<double,std::micro>(PC_NAV_NOW()-started).count();
-        const bool hardExpired=elapsed+displayReserve>=options.navigationMicroseconds;
-        if(kind==Checkpoint::Compact&&legacy&&elapsed+displayReserve+estimate>=options.navigationMicroseconds&&!hardExpired&&
-           steps==0&&queries==0&&initializations==0){
-            // A cold nonpreemptible legacy source cannot permanently forbid
-            // resampling the same bounded32knot leaf. After two distinct idle
-            // owner opportunities, admit at most one existing quantum against
-            // the real remaining deadline. This is estimator refresh only:
-            // clock/step/GPUcaps and every subsequent checkpoint still apply.
-            auto& refresh=legacyRefresh_[std::size_t(legacy-legacyCompactCosts_.data())];
-            if(refresh.probeTick==tick_)return hardExpired;
-            if(refresh.deferredTick!=tick_){refresh.deferredTick=tick_;++refresh.deferrals;}
-            if(refresh.deferrals>=3){refresh.deferrals=0;refresh.probeTick=tick_;return hardExpired;}
+    const auto expired = [&](Checkpoint kind) {
+        PC_NAV_TICK();
+        auto* cost = kind == Checkpoint::Count ? nullptr : &costs[unsigned(kind)];
+        if (kind == Checkpoint::Compact) {
+            if (auto* legacy = legacyCost(job_.get())) cost = legacy;
         }
-        return elapsed+displayReserve+estimate>=options.navigationMicroseconds;
+        const auto estimate = cost ? cost->reserve() : 0.0;
+        NS_IF(ns::state.row->displayReserveUs=displayReserve;ns::state.row->checkpointEstimateUs=estimate);
+        const auto elapsed = std::chrono::duration<double, std::micro>(PC_NAV_NOW() - started).count();
+        if (elapsed + displayReserve >= options.navigationMicroseconds) return true;
+        if (elapsed + displayReserve + estimate < options.navigationMicroseconds) return false;
+
+        // A slow first contour can cost more than the entire next slice.
+        // Give one bounded quantum a fresh measurement after two idle turns.
+        // Never borrow display time or override the step and GPU limits.
+        const bool contour = kind == Checkpoint::Compact || kind == Checkpoint::CompactFinish;
+        const bool idle = steps == 0 && queries == 0 && initializations == 0;
+        return !(contour && idle && cost->needsResample(tick_));
     };
     std::map<TileKey,std::shared_ptr<const Sources>> desired;
     auto load=[&](TileKey key, const foundation::WorldRect& region)->bool{

@@ -115,6 +115,24 @@ int main(int argc,char** argv){try{
     prepared->visitExact(SkRect::MakeLTRB(-100,-100,1800,180),[](const auto&){return true;},complete);
     require(complete.replayKnots==useful.ribbonInputs+useful.capInputs,
         "EXACT_ENUMERATION_COMPILED_EMPTY_PASS");
+    // Local exact decisions can yield after each component. They must resume
+    // in the same order, without replaying a checkpoint per intersection.
+    const auto demand = SkRect::MakeLTRB(620, 0, 740, 150);
+    std::vector<SkPath> reference;
+    ExactComponentWork once, sliced;
+    prepared->visitExact(demand, [&](const SkPath& path) {
+        reference.push_back(path);
+        return true;
+    }, once);
+    require(reference.size() > 32, "fixture needs a dense intersection");
+    std::size_t cursor = 0;
+    SkPath next;
+    for (const auto& path : reference)
+        require(prepared->nextExact(demand, cursor, next, sliced) && next == path,
+                "sliced exact visit changed contour order");
+    require(!prepared->nextExact(demand, cursor, next, sliced), "sliced exact visit duplicated a path");
+    require(sliced.replayKnots <= once.replayKnots && sliced.materializedPaths <= once.materializedPaths,
+            "sliced exact visit rebuilt a previous component");
     result["ribbon_only_compiled_knots"]=ribbonOnlyInputs;
     result["cap_only_compiled_knots"]=capOnlyInputs;
     result["cap_request_block_inputs"]=nlohmann::json::array();

@@ -55,12 +55,12 @@ struct CpuPendingEraseState final {
   bool activeJob=false,activeCancelled=false;
   // Constant-size facts from the actual owners, never a synthetic iteration
   // counter or full payload comparison. Current stamp primitive resets are
-  // disambiguated by target/mask/header and job identity.
+  // disambiguated by target/mask and job identity.
   auto preparationProgress() const noexcept {
    const auto* job=sceneStamp.target<sceneStamp.jobs.size()?sceneStamp.jobs[sceneStamp.target].get():nullptr;
-   return std::tuple{preparedErase.get(),preparedErase?preparedErase->progress():semantic::PreparedEraseOperation::Progress{},
+   return std::tuple{bool(threaded),preparedErase.get(),preparedErase?preparedErase->progress():semantic::PreparedEraseOperation::Progress{},
        sceneStamp.operation.get(),sceneStamp.target,sceneStamp.jobs.size(),job,
-       job?job->mask:0U,job?job->primitive:0U,job&&job->header,job&&job->ready,
+       job?job->mask:0U,job?job->primitive:0U,job&&job->ready,
        sceneStamp.failed,preparedHistory.has_value(),publicationPrepared};
   }
   Phase phase=Phase::Active;

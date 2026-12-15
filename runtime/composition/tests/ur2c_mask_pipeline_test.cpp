@@ -1,12 +1,20 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "../../render/src/selection_region_geometry_internal.hpp"
 #include "../../interaction/src/partial_erase_geometry.hpp"
+#include "../../interaction/src/pending_scene_preparation.hpp"
 #include "canvas/scene/incremental_runtime_coordinator.hpp"
 #include <stdexcept>
 #include <cstdio>
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {
  public:
+ static auto& compiler(interaction::CanvasEditingRuntime& r){return *r.sceneCompiler_;}
+ static const auto& sceneRecord(const interaction::CanvasEditingRuntime& r, foundation::ObjectId id){
+  return *r.sceneCoordinator_->runtimeScene().find(id);
+ }
+ static auto contentRevision(const interaction::CanvasEditingRuntime& r, foundation::ObjectId id){
+  return r.runtimeSceneHost_->read().find(id)->contentRevision;
+ }
  static auto work(const interaction::CanvasEditingRuntime& r){return r.skiaRenderer_.renderCacheWork();}
  static auto scene(const interaction::CanvasEditingRuntime& r){return r.sceneCoordinator_->runtimeScene().publicationWork();}
  static bool stampParity(const interaction::CanvasEditingRuntime& r){
@@ -39,8 +47,62 @@ struct Host {
  void settle(){for(unsigned i=0;i<8192;++i){runtime::RuntimeFrameOpportunity f;require(core.serviceFrameOpportunity(false,f),"opportunity");if(f.previewWork)require(core.finishFrameOpportunity({f.previewWork,true}),"preview ack");if(f.canonicalWork)require(core.receivePlatformPresented({*f.canonicalWork,render::PresentOutcome::kPresented,render::PresentEvidenceKind::kPlatformQualified,{}}),"strict work ack");if(!core.canonicalPresentationDirty()&&!core.lastSubmittedCanonicalWork()&&!core.previewActive()&&core.qualificationRuntime().pendingCanonicalHandoffCount()==0)return;}require(false,"settle progress");}
  void erase(float x){require(pointer(input::PointerPhase::kDown,x,45)&&pointer(input::PointerPhase::kMove,x,83)&&pointer(input::PointerPhase::kUp,x,83),"actual partial erase");}
 };
+
+void preparedMaskReusesOnlyTheUnchangedPrefix() {
+    Host host;
+    auto& editor = host.core.qualificationRuntime();
+    const auto id = editor.snapshotObjects().front().id;
+    const auto addition = [&](unsigned number, float x) {
+        const foundation::WorldPoint points[]{{x,45},{x,83}};
+        const auto sweep = interaction::partialEraseGeometry(points, {}, 10);
+        require(bool(sweep), "build erase geometry");
+        semantic::EraseMaskRecord mask{foundation::ObjectId::fromUint64(number), *sweep};
+        return semantic::Operation{semantic::OperationId{foundation::ObjectId::fromUint64(9000 + number)},
+            editor.documentId(), 1, 1, semantic::AddEraseMasksOp{{{id, {mask}}}}};
+    };
+    const auto apply = [&](const semantic::Operation& op) {
+        require(host.core.applyExternalOperation(op, semantic::ApplySource::kRemoteSync).disposition ==
+                semantic::ApplyDisposition::kApplied, "apply independent mask");
+    };
+    apply(addition(10, 55));
+    const auto prepare = [&](const semantic::Operation& op, bool append) {
+        const std::vector<RuntimeSceneRecord> proofs{Access::sceneRecord(editor, id)};
+        auto owner = std::make_shared<const semantic::Operation>(op);
+        interaction::PendingSceneStampPreparation cursor;
+        const auto step = [&] {
+            return interaction::preparePendingMaskStamps(Access::compiler(editor), proofs, owner,
+                                                         cursor, 1, 1000000);
+        };
+        // One quantum can cover just one mask. An insertion in the middle must
+        // also revisit the suffix, whose starting hash has changed.
+        require(step() == append, "unexpected work for an unchanged mask prefix");
+        if (!append) require(step(), "insertion did not resume at the changed suffix");
+        apply(op);
+        require(Access::stampParity(editor), "prepared masks disagree with full scene");
+    };
+    prepare(addition(30, 145), true);
+    prepare(addition(20, 105), false);
+    auto filled = addition(40, 115);
+    auto& mask = std::get<semantic::AddEraseMasksOp>(filled.payload).items.front().masks.front();
+    semantic::FilledPathMask path;
+    path.path.commands = {semantic::MoveTo{{1, 1}}, semantic::LineTo{{20, 1}},
+                          semantic::QuadTo{{30, 4}, {20, 15}},
+                          semantic::CubicTo{{10, 20}, {3, 18}, {1, 1}}, semantic::ClosePath{}};
+    mask.geometry = path;
+    prepare(filled, true);
+    const auto revision = Access::contentRevision(editor, id);
+    apply({semantic::OperationId{foundation::ObjectId::fromUint64(9050)}, editor.documentId(),
+           1, 1, semantic::RemoveEraseMasksOp{{{id, {mask.id}}}}});
+    filled.id = semantic::OperationId{foundation::ObjectId::fromUint64(9060)};
+    std::get<semantic::QuadTo>(path.path.commands[2]).control.x += 1;
+    mask.geometry = path;
+    prepare(filled, true);
+    require(Access::contentRevision(editor, id) != revision,
+            "same mask ID and command count hid a changed control point");
+}
 }
 int main(int argc,char** argv){try{
+ preparedMaskReusesOnlyTheUnchangedPrefix();
  const bool probe=argc>1&&std::string_view(argv[1])=="--probe";
  Host h;auto& runtime=h.core.qualificationRuntime();const auto initial=runtime.snapshotObjects();require(initial.size()==1,"real brush object");
  const auto gen=runtime.semanticGeneration().value();const auto hist=Access::history(runtime);
