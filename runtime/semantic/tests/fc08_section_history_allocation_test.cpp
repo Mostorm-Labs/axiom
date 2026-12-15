@@ -88,7 +88,9 @@ void sweep(int scenario, int direction) {
         }
         if (direction) {
             ASSERT_TRUE(rt.history.executeUndoable(f));
-            if (direction == 2) ASSERT_TRUE(rt.history.undo());
+            if (direction == 2) {
+                ASSERT_TRUE(rt.history.undo());
+            }
         }
         const auto before=rt.objects.allObjects(); const auto generation=rt.generation.current();
         const auto ordinal=rt.clock.lastCommittedOrdinal(); const auto historySize=rt.history.size();
@@ -102,7 +104,9 @@ void sweep(int scenario, int direction) {
         EXPECT_EQ(rt.clock.lastCommittedOrdinal(),ordinal); EXPECT_EQ(rt.history.size(),historySize);
         EXPECT_EQ(rt.history.canUndo(),canUndo); EXPECT_EQ(rt.history.canRedo(),canRedo);
         EXPECT_TRUE(internal::ObjectStoreMutator::indexMatchesRebuild(rt.objects));
-        if (!direction) EXPECT_FALSE(rt.ledger.find(f.id));
+        if (!direction) {
+            EXPECT_FALSE(rt.ledger.find(f.id));
+        }
     }
     std::fprintf(stdout,"C real allocation sweep scenario=%d direction=%d rejected=%zu\n",scenario,direction,rejected);
     EXPECT_TRUE(succeeded); EXPECT_GT(rejected,20U);
