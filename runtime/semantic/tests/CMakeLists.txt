@@ -281,7 +281,8 @@ set(standalone_validation_sources
   ../src/container_operation_validation.cpp
   ../src/managed_fonts.cpp
   ../src/resource_manifest.cpp
-  ../src/sha256_internal.cpp)
+  ../src/sha256_internal.cpp
+  ../src/table_cell_text.cpp)
 
 # Compile the stateless validator directly for this contract test. This target
 # intentionally does not link canvas_runtime_semantic, reference/indexed object
