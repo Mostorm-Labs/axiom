@@ -1445,13 +1445,50 @@ CodecResult internal::encodePreparedEraseItem(const Operation& operation,std::si
  auditoryworks::axiom::v1::Operation wire;if(!toProtobufOperation(item,wire))return {SemanticError::kInvalidSemanticValue,{}};
  return canonicalEncodeProto(wire.payload().add_erase_masks().items(0));
 }
-CodecResult internal::framePreparedEraseOperation(const Operation& operation,const std::vector<std::vector<std::uint8_t>>& items){
- if(operation.kind()!=OperationKind::kAddEraseMasks||items.size()!=std::get<AddEraseMasksOp>(operation.payload).items.size())return {SemanticError::kInvalidSemanticValue,{}};
- std::vector<std::uint8_t> body;std::size_t total=0;for(const auto& item:items){if(item.size()>kMaxOperationBytes-total-16)return {SemanticError::kLimitExceeded,{}};total+=item.size()+16;}body.reserve(total);
- for(const auto& item:items)appendMessage(body,1,item);
- std::vector<std::uint8_t> payload;appendMessage(payload,12,body);
- std::vector<std::uint8_t> bytes,id;appendBytes(id,1,std::string(reinterpret_cast<const char*>(operation.id.value().bytes.data()),16));appendMessage(bytes,1,id);id.clear();appendBytes(id,1,std::string(reinterpret_cast<const char*>(operation.document_id.value().bytes.data()),16));appendMessage(bytes,2,id);appendVarint(bytes,24);appendVarint(bytes,operation.schema_version);appendVarint(bytes,32);appendVarint(bytes,operation.payload_version);appendMessage(bytes,5,payload);
- if(bytes.size()>kMaxOperationBytes)return {SemanticError::kLimitExceeded,{}};return {SemanticError::kNone,std::move(bytes)};
+CodecResult internal::framePreparedEraseOperation(
+    const Operation& operation,
+    const std::vector<std::vector<std::uint8_t>>& items) {
+    if (operation.kind() != OperationKind::kAddEraseMasks ||
+        items.size() != std::get<AddEraseMasksOp>(operation.payload).items.size()) {
+        return {SemanticError::kInvalidSemanticValue, {}};
+    }
+    std::vector<std::uint8_t> body;
+    std::size_t total = 0;
+    for (const auto& item : items) {
+        if (item.size() > kMaxOperationBytes - total - 16) {
+            return {SemanticError::kLimitExceeded, {}};
+        }
+        total += item.size() + 16;
+    }
+    body.reserve(total);
+    for (const auto& item : items) {
+        appendMessage(body, 1, item);
+    }
+    std::vector<std::uint8_t> payload;
+    appendMessage(payload, 12, body);
+    std::vector<std::uint8_t> bytes;
+    std::vector<std::uint8_t> id;
+    appendBytes(
+        id,
+        1,
+        std::string(reinterpret_cast<const char*>(operation.id.value().bytes.data()), 16));
+    appendMessage(bytes, 1, id);
+    id.clear();
+    appendBytes(
+        id,
+        1,
+        std::string(
+            reinterpret_cast<const char*>(operation.document_id.value().bytes.data()), 16));
+    appendMessage(bytes, 2, id);
+    appendVarint(bytes, 24);
+    appendVarint(bytes, operation.schema_version);
+    appendVarint(bytes, 32);
+    appendVarint(bytes, operation.payload_version);
+    appendMessage(bytes, 5, payload);
+    if (bytes.size() > kMaxOperationBytes) {
+        return {SemanticError::kLimitExceeded, {}};
+    }
+    return {SemanticError::kNone, std::move(bytes)};
 }
 
 CodecResult internal::canonicalEncodeDocumentSnapshot(
