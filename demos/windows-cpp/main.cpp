@@ -369,7 +369,10 @@ int main(int argc, char**) {
         CHECK(runtime.readBoardColorMode() == "light");
         CHECK(runtime.setBoardColorMode("dark") == "dark" && runtime.readBoardColorMode() == "dark");
         CHECK(runtime.setBoardColorMode("light") == "light" && lastOperation.empty());
-        CHECK(runtime.fonts().at("entries").empty());
+        CHECK(runtime.fonts().at("entries").size() == 2);
+        const auto defaultFont = runtime.loadFont("noto-sans-latin");
+        CHECK(runtime.readTextCreationDefaults().at("font") == defaultFont.at("fontId"));
+        CHECK(runtime.resourceManifest().at("entries").empty() && lastOperation.empty());
         wchar_t executable[32768]{};
         CHECK(GetModuleFileNameW(nullptr, executable, 32768));
         const auto appDir = std::filesystem::path(executable).parent_path();
