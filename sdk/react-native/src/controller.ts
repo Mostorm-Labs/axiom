@@ -221,7 +221,9 @@ export async function createNativeController(options:NativeControllerOptions):Pr
   // State notifications only; native Host services input and presentation.
   const timer=setInterval(()=>{void dispatchEvents().catch(e=>onError?.(e));},32);
   const controller=createTransportController({owner:sessionToken,version:SDK_VERSION,
-    fontSource,fontUploadChunks:true,onFontObserverError:error=>onError?.(error),
+    fontSource, fontUploadChunks: true,
+    onFontObserverError: error => onError?.(error instanceof AxiomError
+      ? error : new AxiomError('EVENT_LISTENER_FAILED', String(error))),
     request:(command,args,bytes)=>request(command,args as object,bytes),
     subscribe,
     dispatchEvents:async()=>{for(const s of listeners.values())s.paused=false;await dispatchEvents(true);},
