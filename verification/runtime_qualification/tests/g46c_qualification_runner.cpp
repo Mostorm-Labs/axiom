@@ -15,10 +15,15 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <numeric>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -43,15 +48,49 @@ std::string digest(const std::string& value) {
   return digest(std::span<const std::uint8_t>(
       reinterpret_cast<const std::uint8_t*>(value.data()), value.size()));
 }
-std::vector<std::uint8_t> semanticBytes(const Host& host) {
-  // Codec is the existing canonical serialization owner; qualification only
-  // reads the store via the existing test utility.
+// Only the flat qualification fixtures use this comparison format. Each block
+// uses the Semantic codec. The framed sequence is only input for comparison.
+constexpr std::size_t kSnapshotObjects = 65535U;
+constexpr std::string_view kBlockFormat = "g46c-snapshot-v2-blocks-v1";
+struct SemanticEvidence final {
+  std::vector<std::uint8_t> bytes;
+  std::vector<std::size_t> blockObjects;
+  bool operator==(const SemanticEvidence&) const = default;
+};
+
+SemanticEvidence semanticEvidence(const Host& host) {
   canvas::semantic::SemanticSnapshot snapshot;
-  snapshot.document_id=canvas::semantic::DocumentId(canvas::foundation::ObjectId::fromUint64(1U));
-  snapshot.schema_version=2U;snapshot.objects=Access::objects(host);
-  const auto encoded=canvas::semantic::SnapshotCodec::encode(snapshot);
-  require(encoded.ok(), "canonical snapshot encoding unavailable");
-  return encoded.bytes;
+  snapshot.document_id = canvas::semantic::DocumentId(canvas::foundation::ObjectId::fromUint64(1U));
+  snapshot.schema_version = 2U;
+  snapshot.objects = Access::objects(host);
+  if (snapshot.objects.size() <= kSnapshotObjects) {
+    auto encoded = canvas::semantic::SnapshotCodec::encode(snapshot);
+    require(encoded.ok(), "canonical snapshot encoding unavailable");
+    return {std::move(encoded.bytes), {snapshot.objects.size()}};
+  }
+
+  // ObjectStore::allObjects orders the whole read by full ObjectId bytes.
+  // Check across block boundaries as well as within each encoded block.
+  auto objects = std::move(snapshot.objects);
+  require(std::adjacent_find(objects.begin(), objects.end(), [](const auto& a, const auto& b) {
+    return a.id.bytes >= b.id.bytes;
+  }) == objects.end(), "qualification object IDs are not strictly ordered");
+  SemanticEvidence result;
+  result.bytes.assign(kBlockFormat.begin(), kBlockFormat.end());
+  for (std::size_t offset = 0; offset < objects.size(); offset += kSnapshotObjects) {
+    const auto end = std::min(offset + kSnapshotObjects, objects.size());
+    snapshot.objects.assign(std::make_move_iterator(objects.begin() + offset),
+                            std::make_move_iterator(objects.begin() + end));
+    const auto encoded = canvas::semantic::SnapshotCodec::encode(snapshot);
+    require(encoded.ok(), "qualification snapshot block encoding failed");
+    result.blockObjects.push_back(snapshot.objects.size());
+    // Version 1 prefixes each block with its byte length as a little-endian u64.
+    const std::uint64_t length = encoded.bytes.size();
+    for (unsigned shift = 0; shift < 64; shift += 8)
+      result.bytes.push_back(static_cast<std::uint8_t>(length >> shift));
+    result.bytes.insert(result.bytes.end(), encoded.bytes.begin(), encoded.bytes.end());
+  }
+  return result;
 }
 Point center(const Host& host) {
   require(host.selectionOverlay() != nullptr, "missing editing overlay");
@@ -84,7 +123,7 @@ struct Replay final {
   }
   void frame(bool retire = false) {
     const auto start = Clock::now();
-    require(host.presentCanonicalFrame(host.canonicalFrameCount()+1U, 0.0, retire),
+    require(host.presentCanonicalFrame(host.nextCanonicalFrameId(), 0.0, retire),
             "canonical frame rejected");
     const double elapsed = std::chrono::duration<double, std::milli>(Clock::now()-start).count();
     frameTimes.push_back(elapsed);
@@ -146,28 +185,53 @@ void transform(Replay& replay, Json& result, bool commit) {
   replay.navigation({canvas::interaction::ViewportNavigationKind::kBrowserGesture,
                      0,0,0,0,3.0F});
   const auto before = replay.host.submittedOperationCount();
+  const auto selected = replay.host.selectedPrimaryObject();
+  const auto committedTransform = [&](std::uint64_t count) {
+    const auto record = replay.host.selectedObjectRecord();
+    require(record && record->id == selected, "transform changed the selected object");
+    require(replay.host.submittedOperationCount() == before + count &&
+            replay.host.transientTransformCount() == 0U, "unexpected transform commit or preview");
+    return record->transform;
+  };
+  const auto initial = committedTransform(0U);
   auto p = center(replay.host);
   require(replay.host.selectionOverlay()->hitTest(p)==Handle::kNone,"interior overlaps handle");
-  const auto semanticBefore = digest(semanticBytes(replay.host));
+  const auto semanticBefore = digest(semanticEvidence(replay.host).bytes);
   replay.pointer(Phase::kDown,p);
   const Point moved{p.x+40.0F,p.y+40.0F};
   replay.pointer(Phase::kMove,moved);
-  require(digest(semanticBytes(replay.host))==semanticBefore,"transient move mutated canonical");
-  replay.pointer(commit ? Phase::kUp : Phase::kCancel,moved);
+  require(digest(semanticEvidence(replay.host).bytes)==semanticBefore,"transient move mutated canonical");
   if (!commit) {
-    require(digest(semanticBytes(replay.host))==semanticBefore,"cancel mutated canonical");
+    replay.pointer(Phase::kCancel,moved);
+    require(digest(semanticEvidence(replay.host).bytes)==semanticBefore,"cancel mutated canonical");
     result["transform_committed"]=0; return;
   }
-  auto right=handle(replay.host,Handle::kRight);
+  // Up at the same point commits the displayed pose and retires the temporary
+  // overlay. Keep only the next handle's screen position across that handoff.
+  const auto right = handle(replay.host, Handle::kRight);
+  replay.pointer(Phase::kUp,moved);
+  const auto translated = committedTransform(1U);
+  require(translated.tx != initial.tx && translated.ty != initial.ty, "move did not translate");
   replay.pointer(Phase::kDown,right);
   replay.pointer(Phase::kMove,{right.x+25.0F,right.y});
+  const auto rotation = handle(replay.host, Handle::kRotation);
   replay.pointer(Phase::kUp,{right.x+25.0F,right.y});
-  auto rotation=handle(replay.host,Handle::kRotation);
+  const auto resized = committedTransform(2U);
+  require(resized.a > translated.a && resized.d == translated.d, "right handle did not resize width");
   replay.pointer(Phase::kDown,rotation);
   replay.pointer(Phase::kMove,{rotation.x+30.0F,rotation.y+10.0F});
   replay.pointer(Phase::kUp,{rotation.x+30.0F,rotation.y+10.0F});
+  const auto rotated = committedTransform(3U);
+  require(rotated.b != resized.b && rotated.c != resized.c, "rotation handle did not rotate");
   result["transform_committed"]=replay.host.submittedOperationCount()-before;
   require(result["transform_committed"]==3U,"move/resize/rotate did not commit exactly three operations");
+}
+
+// Deterministic raster-host feedback for the frame we submitted and read back.
+canvas::render::PresentedFeedback presented(const canvas::render::RuntimeFrameIdentity& frame) {
+  return {frame.viewId, frame.frameId, frame.surfaceGeneration, frame.metricsGeneration,
+          canvas::render::PresentOutcome::kPresented,
+          canvas::render::PresentEvidenceKind::kPlatformQualified, std::nullopt};
 }
 
 void inkLaser(Replay& replay, Json& result) {
@@ -182,6 +246,12 @@ void inkLaser(Replay& replay, Json& result) {
   require(replay.host.appendBrushSample(900U,128,128,0.5,1U) &&
           replay.host.appendBrushSample(900U,160,148,0.8,2U), "Pen samples rejected");
   require(replay.host.previewActive(), "active Pen preview missing");
+  canvas::ink_playground::PreviewPresentationCapture preview;
+  std::uint64_t presentCount = 0;
+  require(replay.host.capturePreviewPresentation(preview) && preview.visible &&
+          replay.host.renderPreviewPresentation(preview, &presentCount) &&
+          replay.host.acknowledgePreviewPresentation(preview, presentCount),
+          "Pen preview presentation failed");
   replay.frame();
   canvas::ink::ResourceCatalog resources;
   canvas::ink::BrushDefinition definition;
@@ -197,7 +267,7 @@ void inkLaser(Replay& replay, Json& result) {
                            canvas::ink::BrushInputSample{160,160,0.8F,0,0,2}};
   const auto output=laser.append(session,samples);
   require(static_cast<bool>(output) && !output.preview.primitives.empty(),"Laser preview missing");
-  const auto canonicalBefore=semanticBytes(replay.host);
+  const auto canonicalBefore=semanticEvidence(replay.host);
   // Qualification composition reuses the common renderer on the same surface
   // as editing chrome. It does not invent a Laser brush catalog profile.
   auto* provider=replay.host.activeSurfaceProvider();
@@ -213,12 +283,31 @@ void inkLaser(Replay& replay, Json& result) {
   require(combined!=replay.presentationDigest,"Laser did not change editing presentation pixels");
   const auto finished=laser.finish(session);
   require(static_cast<bool>(finished) && !finished.commit.canonicalMutation,"Laser mutated canonical");
-  require(semanticBytes(replay.host)==canonicalBefore,"Laser changed host canonical bytes");
+  require(semanticEvidence(replay.host)==canonicalBefore,"Laser changed host canonical bytes");
   replay.frame();
   require(combined!=replay.presentationDigest,"Laser did not disappear on next canonical frame");
+  const auto previous = replay.host.lastSubmittedCanonicalFrame();
+  require(previous.has_value(), "missing pre-commit frame");
   require(replay.host.finishBrushSession(900U),"Pen commit rejected");
   replay.frame(true);
-  require(!replay.host.previewActive(),"Pen handoff left preview active");
+  const auto submitted = replay.host.lastSubmittedCanonicalFrame();
+  require(submitted.has_value(), "missing Pen replacement frame");
+  const auto feedback = presented(*submitted);
+  auto mismatched = feedback;
+  mismatched.metricsGeneration = canvas::render::MetricsGeneration{feedback.metricsGeneration.value() + 1U};
+  require(!replay.host.receivePlatformPresented(presented(*previous)) &&
+          !replay.host.receivePlatformPresented(mismatched), "unrelated Pen feedback accepted");
+  const auto pending = replay.host.pendingCanonicalHandoffCount();
+  require(pending == 1U && replay.host.previewActive() &&
+          replay.host.previewSurfaceProvider()->overlayVisible(), "Pen preview retired before matching feedback");
+  require(replay.host.receivePlatformPresented(feedback), "Pen replacement feedback rejected");
+  require(!replay.host.receivePlatformPresented(feedback), "duplicate Pen feedback accepted");
+  const auto remaining = replay.host.pendingCanonicalHandoffCount();
+  require(remaining == 0U && !replay.host.previewActive() &&
+          !replay.host.previewSurfaceProvider()->overlayVisible(), "Pen handoff left preview active");
+  require(replay.host.operationOutcome().presentedGeneration == replay.host.semanticGeneration(),
+          "Pen feedback did not qualify the committed generation");
+  result["pen_handoff_pending"] = {pending, remaining};
   result["pen_commit_count"]=replay.host.submittedOperationCount()-before;
   result["laser_canonical_mutation"]=finished.commit.canonicalMutation;
   result["laser_preview_digest"]=combined;
@@ -330,7 +419,13 @@ Json run(const std::string& id, std::size_t objects, const std::filesystem::path
     result["full_scene_invalidation"]=workloadObservation.fullSceneInvalidation;
     result["fixture_invalidation_rects"]=workloadObservation.invalidationRectCount;
     result["fixture_full_scene_invalidation"]=workloadObservation.fullSceneInvalidation;
-    result["semantic_digest"]=digest(semanticBytes(replay.host));
+    const auto semantic = semanticEvidence(replay.host);
+    const auto covered = std::accumulate(semantic.blockObjects.begin(), semantic.blockObjects.end(), std::size_t{});
+    require(covered == objects + result["pen_commit_count"].get<std::size_t>(),
+            "semantic comparison omitted or added objects");
+    result["semantic_digest"] = digest(semantic.bytes);
+    result["semantic_digest_format"] = semantic.blockObjects.size() == 1U ? "snapshot-v2" : kBlockFormat;
+    result["semantic_block_objects"] = semantic.blockObjects;
     result["presentation_digest"]=replay.presentationDigest;
     result["workload_input_digest"]=digest(replay.inputTrace.dump());
     result["replay_digest"]=digest(result.dump());
