@@ -108,6 +108,24 @@ Start a new dispatch for another build. Preview packaging and publishing
 require attempt 1. After a publication error, confirm registry state for that
 exact version and run before starting a fresh dispatch.
 
+## WeCom publication notification
+
+The hosted notification job runs after GitHub assets and all six stable npm
+packages publish successfully, or after an explicit Web preview publish and
+registry readback. PRs, validation runs and partial publications skip the job.
+
+The full release message compares against the preceding published stable SDK
+tag. A Web preview captures the previous `web-preview` package manifest before
+moving the dist-tag. It can use the stable npm package or its verified GitHub
+release manifest when preview history is empty. When no verified history
+exists, the message says so. Changes use exact source commits, and the
+comparison link covers the full range even if the message list is truncated.
+
+`WECOM_ROBOTS_KEY` holds the raw key from the destination robot's webhook URL.
+A successful send recorded by Actions suppresses later sends in the same run.
+If a delivery times out, confirm whether the message arrived before manually
+rerunning the notification.
+
 ## CI routing
 
 `Axiom SDK and demo release` owns product PR verification and immutable tag

@@ -80,6 +80,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test publication notification routing and messages
+        run: python3 -m unittest tools.release.tests.test_wecom_release -v
       - id: identity
         shell: bash
         run: |
@@ -176,7 +178,6 @@ jobs:
           tools.release.tests.test_preview_package
           tools.release.tests.test_consumer_package
           tools.release.tests.test_npm_publish
-          tools.release.tests.test_wecom_release
           tools.release.tests.test_native_package
           tools.release.tests.test_version_identity -v
       - name: Check public JavaScript SDK types
@@ -241,7 +242,10 @@ jobs:
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    outputs:
+      published_version: ${{ steps.publish.outputs.version }}
+      baseline: ${{ steps.publish.outputs.baseline }}
     permissions:
       contents: read
     env:
@@ -255,6 +259,9 @@ jobs:
         run: |
           echo "Start a new dispatch. Inspect the original npm version before retrying publication." >&2
           exit 1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: axiom-web-preview-npm-${{ github.run_attempt }}
@@ -272,6 +279,7 @@ jobs:
           scope: '@mostorm'
           always-auth: true
       - name: Publish and verify the private Web preview
+        id: publish
         if: github.run_attempt == '1'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
@@ -280,12 +288,14 @@ jobs:
           set -euo pipefail
           test -n "$NODE_AUTH_TOKEN" || { echo "Missing AXIOM_NPM_TOKEN repository secret"; exit 1; }
           npm whoami --registry="$REGISTRY"
+          baseline=$(python3 -m tools.release.wecom_release capture-npm-baseline)
           npm publish "npm-assets/mostorm-axiom-$VERSION.tgz" --ignore-scripts --access restricted \
             --tag=web-preview --registry="$REGISTRY" --fetch-retries=0 --fetch-timeout=210000
           published=$(npm view "@mostorm/axiom@$VERSION" version --json --registry="$REGISTRY" --prefer-online)
           [[ "$published" == "\"$VERSION\"" ]]
           tags=$(npm view @mostorm/axiom dist-tags --json --registry="$REGISTRY" --prefer-online)
           node -e 'if (JSON.parse(process.argv[1])["web-preview"] !== process.env.VERSION) process.exit(1)' "$tags"
+          printf 'version=%s\nbaseline=%s\n' "$VERSION" "$baseline" >> "$GITHUB_OUTPUT"
 
   react-native:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
@@ -340,49 +350,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --title "Axiom SDK $display_version" --notes-file release-notes.txt
           gh release upload "$GITHUB_REF_NAME" release-assets/*.zip release-assets/SHA256SUMS release-assets/release.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest=true
-
-  notify-wecom:
-    name: Notify WeCom of the GitHub release
-    if: >-
-      github.repository == 'Mostorm-Labs/axiom' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) &&
-      startsWith(github.ref, 'refs/tags/v')
-    needs: publish
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - name: Check for an accepted notification from this run
-        id: prior
-        if: github.run_attempt > 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # A skipped or failed send has no receipt. A successful send step is the receipt.
-          sent=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | select(.name == "Notify WeCom of the GitHub release") | .steps[]? | select(.name == "Send WeCom notification" and .conclusion == "success") | .name')
-          if [[ -n "$sent" ]]; then
-            echo "accepted=true" >> "$GITHUB_OUTPUT"
-            echo "WeCom already accepted this release notification in a prior attempt."
-          fi
-      - uses: actions/checkout@v4
-        if: steps.prior.outputs.accepted != 'true'
-        with:
-          persist-credentials: false
-      - name: Read the published GitHub release
-        if: steps.prior.outputs.accepted != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --json url,tagName,name,isDraft,isPrerelease,publishedAt > "$RUNNER_TEMP/axiom-release.json"
-      - name: Send WeCom notification
-        if: steps.prior.outputs.accepted != 'true'
-        env:
-          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
-        run: python3 -m tools.release.wecom_release "$RUNNER_TEMP/axiom-release.json"
 
   publish-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
@@ -461,3 +428,54 @@ jobs:
               --ignore-scripts --access restricted --tag latest --registry=http://npm.nearhub.cc/ \
               --fetch-retries=0 --fetch-timeout=210000
           done
+
+  notify-wecom:
+    name: Notify WeCom of the SDK publication
+    if: >-
+      !cancelled() && github.repository == 'Mostorm-Labs/axiom' &&
+      (((github.event_name == 'push' ||
+         (github.event_name == 'workflow_dispatch' && inputs.publish_release &&
+          !inputs.browser_probe_only && inputs.web_preview == 'off')) &&
+        startsWith(github.ref, 'refs/tags/v') &&
+        needs.publish.result == 'success' && needs.publish-npm.result == 'success' && needs.publish-rn-npm.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
+        !inputs.publish_release && !inputs.browser_probe_only && github.ref == 'refs/heads/main' &&
+        needs.publish-web-preview.result == 'success'))
+    needs: [publish, publish-npm, publish-rn-npm, publish-web-preview]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check for an accepted notification from this run
+        id: prior
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A skipped or failed send has no receipt. A successful send step is the receipt.
+          sent=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | select(.name == "Notify WeCom of the SDK publication") | .steps[]? | select(.name == "Send WeCom notification" and .conclusion == "success") | .name')
+          if [[ -n "$sent" ]]; then
+            echo "accepted=true" >> "$GITHUB_OUTPUT"
+            echo "WeCom already accepted this release notification in a prior attempt."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.prior.outputs.accepted != 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare the verified publication message
+        if: steps.prior.outputs.accepted != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.publish-web-preview.result == 'success' && 'web' || 'full' }}
+          WEB_VERSION: ${{ needs.publish-web-preview.outputs.published_version }}
+          WEB_BASELINE: ${{ needs.publish-web-preview.outputs.baseline }}
+        run: python3 -m tools.release.wecom_release render > "$RUNNER_TEMP/wecom-message.md"
+      - name: Send WeCom notification
+        if: steps.prior.outputs.accepted != 'true'
+        env:
+          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
+        run: python3 -m tools.release.wecom_release send "$RUNNER_TEMP/wecom-message.md"
