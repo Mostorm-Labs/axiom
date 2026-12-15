@@ -47,6 +47,10 @@ ObjectContent makeContent(ObjectKind kind, std::uint8_t content_tag) {
             return StickyContent{value + 10.0, value + 20.0};
         case ObjectKind::kGroup:
             return GroupContent{};
+        case ObjectKind::kSection:
+            return SectionContent{{0.0, 0.0, value + 1.0, value + 2.0}, "Section", 0.0, 0.0};
+        case ObjectKind::kTable:
+            return TableContent{};
     }
     return ShapeContent{};
 }
