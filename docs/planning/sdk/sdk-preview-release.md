@@ -102,6 +102,64 @@ semantic, dependency and platform CI retain their own scoped triggers; their
 failures must be classified independently rather than being treated as SDK
 publication results.
 
+## Apple runner fallback
+
+The macOS arm64, iOS device, iOS simulator, and native packaging jobs normally
+use GitHub-hosted `macos-15`. GitHub matches every label in `runs-on` and applies
+runner group membership as another requirement. It does not try labels in order.
+The release workflow uses a deliberate fresh dispatch because GitHub can mark
+allocation failures as job cancellations and there is no typed allocation-failure
+result in workflow expressions. The hosted identity job verifies the prior run
+through the Actions and Checks APIs. It requires a completed failed first attempt
+at the same release tag and revision, an unassigned `macos-15` job with zero
+executed steps, and GitHub's failure annotation that no hosted runner acquired
+the job. A capacity notice or a cancelled job alone is insufficient. Assigned
+jobs, other failures, and cancelled runs disqualify the attempt.
+
+### Enable for a reviewed release tag
+
+1. Have an organization owner verify that GitHub enforces **selected workflow**
+   access on the dedicated `axiom-trusted-apple-release` runner group. Restrict
+   repository access to `Mostorm-Labs/axiom` and the selected workflow to
+   `Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/tags/vX.Y.Z`.
+   Protect that tag with an active GitHub ruleset and restrict who can create or
+   change it. Review the full source SHA reachable from the tag and its workflow
+   inputs before granting access. Verify that a PR or other workflow cannot
+   request the group. The repository variable and workflow conditions are
+   operational guards. They do not establish the runner access boundary.
+2. Verify the approved runner with `bash tools/release/apple_runner_preflight.sh`
+   under its service account. Use Apple silicon and full Xcode 16.4 (16F6), the
+   toolchain recorded for the locked Apple Skia packages and the hosted release
+   image. Apple requires macOS Sequoia 15.3 or later within Xcode 16.4's supported
+   OS range. The preflight checks the selected Xcode, first-launch setup, macOS
+   and both iOS SDKs, and compiler/signing tools. The existing package job links
+   and runs the packed macOS C consumer. The Apple build uses macOS 15.0 and iOS
+   17.0 deployment targets.
+3. Once the access policy and preflight are verified, set the repository Actions
+   variable `AXIOM_APPLE_FALLBACK_REF` to the exact approved `refs/tags/vX.Y.Z`.
+   Leave it unset if workflow-scoped runner access or the matching toolchain
+   cannot be verified. Keep the personal runner out of the org Default group
+   if that group would grant Axiom access.
+4. For an unpublished candidate, confirm GitHub and npm publication have never
+   occurred. Then request a new run at the existing tag with the failed hosted
+   run ID.
+
+   ```sh
+   gh workflow run sdk-preview-release.yml --ref vX.Y.Z \
+     -f publish_release=true -f apple_fallback_run=FAILED_RUN_ID
+   ```
+
+   The new run allocates one shared Build number and rebuilds every artifact with
+   it. Only the Apple jobs with allocation evidence switch to the restricted group.
+   Each job runs on one runner, and successful hosted jobs never trigger a local
+   copy. A packaging job skipped due to a failed dependency stays hosted in the
+   new run. The local jobs receive contents-read access. GitHub and npm publication
+   stay on their existing hosted jobs. After the approved run, clear
+   `AXIOM_APPLE_FALLBACK_REF` and revoke the tag's runner-group access.
+
+The tag supplies both workflow files and the release source. A tag that predates
+this workflow change cannot opt into it via dispatch or by rerunning an old run.
+
 ## 0.2.0 routing and RN boundary
 
 The 0.2.0 release continues to publish the stable Windows/Web consumer assets

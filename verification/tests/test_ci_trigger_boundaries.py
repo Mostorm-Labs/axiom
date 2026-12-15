@@ -201,6 +201,23 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("name: rn-sdk-packages", npm_job)
         self.assertIn("npm publish", npm_job)
 
+    def test_apple_fallback_keeps_publication_hosted_and_secrets_out_of_native_jobs(self):
+        release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
+        rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
+        caller, publication = release.split("\n  react-native:\n", 1)[1].split("\n  publish:\n", 1)
+        self.assertIn("contents: read", caller)
+        self.assertNotIn("secrets:", caller)
+        self.assertNotIn("secrets.", rn)
+        self.assertIn("runs-on: ubuntu-24.04", publication.split("\n  publish-npm:\n", 1)[0])
+        self.assertEqual(publication.count("runs-on: macos-15"), 2)
+        self.assertEqual(publication.count("secrets.AXIOM_NPM_TOKEN"), 2)
+        self.assertNotIn("axiom-trusted-apple-release", publication)
+        self.assertEqual(rn.count('"group":"axiom-trusted-apple-release"'), 2)
+        self.assertIn("matrix.runner == 'macos-15'", rn)
+        self.assertIn("github.ref_protected", rn)
+        self.assertIn("vars.AXIOM_APPLE_FALLBACK_REF == github.ref", rn)
+        self.assertNotIn("apple_fallback", rn.split("  workflow_dispatch:", 1)[1].split("permissions:", 1)[0])
+
     def test_react_native_android_and_web_probe_use_hosted_runner_contracts(self):
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
         self.assertIn('"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"', rn)

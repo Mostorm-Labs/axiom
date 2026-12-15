@@ -7,6 +7,10 @@ on:
         description: 'Publish an unpublished vX.Y.Z candidate using this new run/build number (tag ref required)'
         type: boolean
         default: false
+      apple_fallback_run:
+        description: 'Failed hosted release run ID with confirmed Apple runner allocation failure'
+        type: string
+        default: ''
       browser_probe_only:
         description: 'Run browser environment diagnostic only (no product qualification or release)'
         type: boolean
@@ -42,8 +46,13 @@ jobs:
   identity:
     if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      checks: read
+      contents: read
     outputs:
       build_number: ${{ steps.identity.outputs.build_number }}
+      local_apple_jobs: ${{ steps.apple-fallback.outputs.jobs || '[]' }}
     steps:
       - name: Enable long evidence paths before checkout
         if: runner.os == 'Windows'
@@ -56,6 +65,17 @@ jobs:
         run: |
           python tools/release/version_identity.py --ci --require-fresh-build
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Verify prior hosted Apple runner allocation failure
+        id: apple-fallback
+        if: github.event_name == 'workflow_dispatch' && inputs.apple_fallback_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_RUN_ID: ${{ inputs.apple_fallback_run }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          APPROVED_APPLE_REF: ${{ vars.AXIOM_APPLE_FALLBACK_REF }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: python3 tools/release/apple_fallback.py
 
   browser-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.browser_probe_only
@@ -188,8 +208,11 @@ jobs:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: identity
     uses: ./.github/workflows/rn-sdk-release.yml
+    permissions:
+      contents: read
     with:
       release_build_number: ${{ needs.identity.outputs.build_number }}
+      local_apple_jobs: ${{ needs.identity.outputs.local_apple_jobs }}
 
   publish:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')

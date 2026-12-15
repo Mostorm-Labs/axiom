@@ -6,6 +6,10 @@ on:
       release_build_number:
         required: true
         type: string
+      local_apple_jobs:
+        description: 'Apple job keys verified by the release workflow'
+        type: string
+        default: '[]'
   workflow_dispatch:
     inputs:
       tag:
@@ -30,6 +34,7 @@ jobs:
     outputs:
       revision: ${{ steps.identity.outputs.revision }}
       version: ${{ steps.identity.outputs.version }}
+      local_apple_jobs: ${{ steps.apple-fallback.outputs.jobs || '[]' }}
     steps:
       - name: Enable long evidence paths before checkout
         if: runner.os == 'Windows'
@@ -54,7 +59,21 @@ jobs:
           git diff --check
           python3 -m unittest discover -s tools/release/tests -v
 
+      - name: Admit the verified Apple routing from the release caller
+        id: apple-fallback
+        if: inputs.local_apple_jobs != '' && inputs.local_apple_jobs != '[]'
+        env:
+          LOCAL_APPLE_JOBS: ${{ inputs.local_apple_jobs }}
+          TRUSTED_CALLER: ${{ github.repository == 'Mostorm-Labs/axiom' && github.event_name == 'workflow_dispatch' && github.ref_protected && startsWith(github.ref, 'refs/tags/v') && vars.AXIOM_APPLE_FALLBACK_REF == github.ref && inputs.release_build_number != '' && github.workflow_ref == format('{0}/.github/workflows/sdk-preview-release.yml@{1}', github.repository, github.ref) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$TRUSTED_CALLER" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "jobs=$LOCAL_APPLE_JOBS" >> "$GITHUB_OUTPUT"
+
   native:
+    name: Build native ${{ matrix.target }}
     needs: preflight
     strategy:
       fail-fast: false
@@ -78,7 +97,7 @@ jobs:
           - platform: windows
             runner: windows-2025
             target: windows-x64
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && contains(fromJSON(needs.preflight.outputs.local_apple_jobs), matrix.target) && fromJSON('{"group":"axiom-trusted-apple-release","labels":["self-hosted","macOS","ARM64"]}') || matrix.runner }}
     timeout-minutes: 180
     steps:
       - name: Enable long evidence paths before checkout
@@ -89,6 +108,10 @@ jobs:
           ref: ${{ needs.preflight.outputs.revision }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the local Apple toolchain
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: bash tools/release/apple_runner_preflight.sh
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -135,8 +158,9 @@ jobs:
           retention-days: 30
 
   package:
+    name: Package native SDKs
     needs: [preflight, native]
-    runs-on: macos-15
+    runs-on: ${{ contains(fromJSON(needs.preflight.outputs.local_apple_jobs), 'package') && fromJSON('{"group":"axiom-trusted-apple-release","labels":["self-hosted","macOS","ARM64"]}') || 'macos-15' }}
     steps:
       - name: Enable long evidence paths before checkout
         if: runner.os == 'Windows'
@@ -146,6 +170,10 @@ jobs:
           ref: ${{ needs.preflight.outputs.revision }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the local Apple toolchain
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: bash tools/release/apple_runner_preflight.sh
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
