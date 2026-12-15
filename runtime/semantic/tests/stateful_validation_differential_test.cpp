@@ -203,6 +203,11 @@ std::string_view operationName(OperationKind kind) {
         case OperationKind::kRemoveEraseMasks: return "RemoveEraseMasks";
         case OperationKind::kEditRichText: return "EditRichText";
         case OperationKind::kSetConnectorContent: return "SetConnectorContent";
+        case OperationKind::kUpdateResourceManifest: return "UpdateResourceManifest";
+        case OperationKind::kSetSectionContent: return "SetSectionContent";
+        case OperationKind::kEditContainerTopology: return "EditContainerTopology";
+        case OperationKind::kSetDocumentBackground: return "SetDocumentBackground";
+        case OperationKind::kEditTable: return "EditTable";
     }
     return "Unknown";
 }
