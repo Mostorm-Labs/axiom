@@ -147,6 +147,7 @@ jobs:
           tools.release.tests.test_preview_package
           tools.release.tests.test_consumer_package
           tools.release.tests.test_npm_publish
+          tools.release.tests.test_wecom_release
           tools.release.tests.test_native_package
           tools.release.tests.test_version_identity -v
       - name: Check public JavaScript SDK types
@@ -227,14 +228,59 @@ jobs:
 
           SDKs start with an empty font catalog. Load your application's TTF or OTF files and import their bytes before enabling text editing. See the SDK README for the import API. The optional `axiom-font-assets.zip` contains the Demo fonts.
 
-          `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages are published at `http://npm.nearhub.cc/`.
+          `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages use the private registry at `http://npm.nearhub.cc/`.
           EOF
+          printf '\nSee the [release workflow](%s/%s/actions/runs/%s) for npm publication status.\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-notes.txt
           display_version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
           version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["version"])')
           test "$GITHUB_REF_NAME" = "v$version"
           gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --title "Axiom SDK $display_version" --notes-file release-notes.txt
           gh release upload "$GITHUB_REF_NAME" release-assets/*.zip release-assets/SHA256SUMS release-assets/release.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest=true
+
+  notify-wecom:
+    name: Notify WeCom of the GitHub release
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) &&
+      startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check for an accepted notification from this run
+        id: prior
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A skipped or failed send has no receipt. A successful send step is the receipt.
+          sent=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | select(.name == "Notify WeCom of the GitHub release") | .steps[]? | select(.name == "Send WeCom notification" and .conclusion == "success") | .name')
+          if [[ -n "$sent" ]]; then
+            echo "accepted=true" >> "$GITHUB_OUTPUT"
+            echo "WeCom already accepted this release notification in a prior attempt."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.prior.outputs.accepted != 'true'
+        with:
+          persist-credentials: false
+      - name: Read the published GitHub release
+        if: steps.prior.outputs.accepted != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --json url,tagName,name,isDraft,isPrerelease,publishedAt > "$RUNNER_TEMP/axiom-release.json"
+      - name: Send WeCom notification
+        if: steps.prior.outputs.accepted != 'true'
+        env:
+          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
+        run: python3 -m tools.release.wecom_release "$RUNNER_TEMP/axiom-release.json"
 
   publish-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
