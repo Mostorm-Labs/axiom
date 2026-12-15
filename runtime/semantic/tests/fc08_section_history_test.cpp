@@ -351,7 +351,7 @@ TEST_P(SectionHistoryBudget,ActualBidirectionalAdmission) {
     const auto expected=read(root/row["expected"]["path"].get<std::string>());
     const auto name=variant.substr(variant.find('/')+1);
     const bool amended=row["case_id"]=="FC08-H03";
-    const auto path=root/(amended?"out/fc08-section-c/h03-input-overlay-v0.1":"out/fc08-section-c/frozen-budgets");
+    const auto path=std::filesystem::path(AXIOM_FC08_HISTORY_FIXTURE_DIR)/(amended?"h03-input-overlay-v0.1":"frozen-budgets");
     if(amended) {
         const auto overlay=read(root/".aegis/packages/FC-08-SECTION-C-H03-v0.1/input-overlay.json");
         ASSERT_EQ(overlay["status"],"ACCEPTED_BY_USER_FOR_C_VERIFICATION");
@@ -433,7 +433,7 @@ INSTANTIATE_TEST_SUITE_P(Accepted,SectionHistoryBudget,testing::ValuesIn(budgetC
 TEST(SectionHistory,H03HistoricalOriginalRecipesRemainInvalid) {
     for(const auto& row:budgetCases())if(row["case_id"]=="FC08-H03") {
         const auto name=row["variant_id"].get<std::string>().substr(9);
-        const auto original=root/"out/fc08-section-c/frozen-budgets";
+        const auto original=std::filesystem::path(AXIOM_FC08_HISTORY_FIXTURE_DIR)/"frozen-budgets";
         const auto seedBytes=bytes(original/(name+".seed.pb"));ASSERT_FALSE(seedBytes.empty());
         const auto seed=SemanticCodec::decodeProtobufOperation(seedBytes);
         EXPECT_FALSE(seed.ok());

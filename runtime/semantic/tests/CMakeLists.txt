@@ -1,6 +1,38 @@
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
 add_executable(canvas_semantic_types_test semantic_types_test.cpp)
 
 if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
+  set(fc08_history_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/fc08-section-history")
+  add_custom_command(
+    OUTPUT "${fc08_history_fixture_dir}/prepared"
+    BYPRODUCTS
+      "${fc08_history_fixture_dir}/frozen-budgets/root-children-65534.seed.pb"
+      "${fc08_history_fixture_dir}/frozen-budgets/root-children-65535.seed.pb"
+      "${fc08_history_fixture_dir}/frozen-budgets/operation-33554431.pb"
+      "${fc08_history_fixture_dir}/frozen-budgets/operation-33554432.pb"
+      "${fc08_history_fixture_dir}/frozen-budgets/operation-33554433.pb"
+      "${fc08_history_fixture_dir}/h03-input-overlay-v0.1/root-children-65534.pb"
+      "${fc08_history_fixture_dir}/h03-input-overlay-v0.1/root-children-65535.pb"
+      "${fc08_history_fixture_dir}/h03-input-overlay-v0.1/root-children-65534.seed.pb"
+      "${fc08_history_fixture_dir}/h03-input-overlay-v0.1/root-children-65535.seed.pb"
+      "${fc08_history_fixture_dir}/h03-input-overlay-v0.1/root-children-65534.reference-u.pb"
+      "${fc08_history_fixture_dir}/h03-input-overlay-v0.1/root-children-65535.reference-u.pb"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/fc08/materialize_section_history_inputs.py"
+            --output "${fc08_history_fixture_dir}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${fc08_history_fixture_dir}/prepared"
+    DEPENDS
+      "${PROJECT_SOURCE_DIR}/tools/fc08/materialize_section_history_inputs.py"
+      "${PROJECT_SOURCE_DIR}/tools/fc08/section_c_h03_inputs.py"
+      "${PROJECT_SOURCE_DIR}/tests/fc08/reference/fixtures.py"
+      "${PROJECT_SOURCE_DIR}/tests/fc08/reference/oracles.py"
+      "${PROJECT_SOURCE_DIR}/tests/fc08/reference/wire.py"
+      "${PROJECT_SOURCE_DIR}/.aegis/materialized/FC-08/proposed-descriptor/field-table.json"
+      "${PROJECT_SOURCE_DIR}/.aegis/materialized/FC-08/attempts/v0.3-control-remediation-02/corpus-manifest.json"
+      "${PROJECT_SOURCE_DIR}/.aegis/packages/FC-08-SECTION-C-H03-v0.1/input-overlay.json"
+    VERBATIM)
+  add_custom_target(axiom_fc08_section_history_inputs DEPENDS "${fc08_history_fixture_dir}/prepared")
+
   add_executable(axiom_fc08_section_history_tests fc08_section_history_test.cpp
     ../../interaction/src/editor_history.cpp ../../interaction/src/undoable_command.cpp)
   target_link_libraries(axiom_fc08_section_history_tests PRIVATE canvas_runtime_semantic GTest::gtest_main protobuf::libprotobuf)
@@ -8,7 +40,10 @@ if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
     "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include"
     "${PROJECT_SOURCE_DIR}/runtime/interaction/include" "${PROJECT_SOURCE_DIR}/runtime/interaction/src"
     ${CMAKE_CURRENT_BINARY_DIR}/../generated ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-  target_compile_definitions(axiom_fc08_section_history_tests PRIVATE AXIOM_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+  add_dependencies(axiom_fc08_section_history_tests axiom_fc08_section_history_inputs)
+  target_compile_definitions(axiom_fc08_section_history_tests PRIVATE
+    AXIOM_SOURCE_ROOT="${PROJECT_SOURCE_DIR}"
+    AXIOM_FC08_HISTORY_FIXTURE_DIR="${fc08_history_fixture_dir}")
   if(MSVC)
     target_compile_options(axiom_fc08_section_history_tests PRIVATE /W4 /permissive- /WX /EHsc)
   else()
@@ -827,8 +862,6 @@ foreach(header IN ITEMS
     target_compile_options(canvas_semantic_${target_suffix} PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
 endforeach()
-
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 add_executable(canvas_semantic_g1_04_c_fixture_decoder_test
   g1_04_c_fixture_decoder_test.cpp
