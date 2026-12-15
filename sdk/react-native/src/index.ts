@@ -1,3 +1,4 @@
+export type {FontAssetLoader} from '../../api/internal/managed-fonts.mjs';
 import type {HostComponent} from 'react-native';
 import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeComponent';
 

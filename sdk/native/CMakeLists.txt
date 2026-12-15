@@ -115,3 +115,6 @@ install(FILES "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/LICENSE.MIT" DESTINATIO
 if(WIN32)
  install(FILES "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat" DESTINATION assets COMPONENT AxiomNative)
 endif()
+
+include(${PROJECT_SOURCE_DIR}/cmake/AxiomManagedFonts.cmake)
+axiom_install_startup_font_licenses(licenses AxiomNative)

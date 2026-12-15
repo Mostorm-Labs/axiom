@@ -129,6 +129,7 @@ std::string snapshotDigest(const TextLayoutSnapshot& s) {
     for (const auto& d : s.decorations) { e.rect(d.bounds); e.color(d.color); }
     e.number<std::uint64_t>(s.diagnostics.size());
     for (const auto& d : s.diagnostics) e.string(d);
+    if (s.usesSubstitutedFont) e.string("substituted-font");
     return e.digest();
 }
 foundation::WorldRect offset(foundation::WorldRect r, float y) {
@@ -173,6 +174,11 @@ struct RichTextLayoutService::Impl {
     LayoutContext context;
     LayoutMetrics counters;
     std::map<foundation::ObjectId,FontResourceDescriptor> descriptors;
+    std::optional<semantic::ResourceId> presentationFont;
+    std::optional<semantic::ResourceId> defaultFont() const {
+        if (presentationFont && descriptors.contains(presentationFont->value)) return presentationFont;
+        return descriptors.empty() ? std::nullopt : std::optional{descriptors.begin()->second.resourceId};
+    }
     struct Cached { std::string key; std::shared_ptr<const TextLayoutSnapshot> snapshot; };
     struct LayoutCache {
         std::map<foundation::ObjectId,Cached> objects;
@@ -200,8 +206,8 @@ struct RichTextLayoutService::Impl {
         semantic::TextStyle inherited;
         if (first != labelParagraphs.end()) {
             inherited = first->runs.front().style;
-        } else if (!descriptors.empty()) {
-            inherited = {descriptors.begin()->second.resourceId, 16, 400, false, false, {0, 0, 0, 1}};
+        } else if (const auto font = defaultFont()) {
+            inherited = {*font, 16, 400, false, false, {0, 0, 0, 1}};
         } else {
             return label;
         }
@@ -214,6 +220,7 @@ struct RichTextLayoutService::Impl {
         return label;
     }
     void dependencies(Encoding& key,const semantic::Paragraph& p) const {
+        if (presentationFont) key.number(resources.resolve(presentationFont->value).generation);
         for(const auto& run:p.runs) {
             if(!run.style.font_resource_id) continue;
             const auto id=run.style.font_resource_id->value;
@@ -275,7 +282,21 @@ struct RichTextLayoutService::Impl {
         std::vector<std::size_t> primaryIndices,fallbackIndices;
         bool fallbackPending = false;
         for(const auto& run:p.runs) {
-            auto& f=font(run.style,allowSyntheticStyle); resolved.push_back(&f);primaryIndices.push_back(out->fonts.size());out->fonts.push_back(f.observation);
+            auto* face = &font(run.style, allowSyntheticStyle);
+            if (presentationFont && (face->diagnostic == "font-resource-missing" ||
+                                     face->diagnostic == "font-identity-unregistered")) {
+                auto displayStyle = run.style;
+                displayStyle.font_resource_id = presentationFont;
+                auto& substitute = font(displayStyle, allowSyntheticStyle);
+                if (substitute.face) {
+                    face = &substitute;
+                    out->usesSubstitutedFont = true;
+                }
+            }
+            auto& f = *face;
+            resolved.push_back(face);
+            primaryIndices.push_back(out->fonts.size());
+            out->fonts.push_back(f.observation);
             Face* fallback = nullptr;
             const auto descriptor = run.style.font_resource_id
                 ? descriptors.find(run.style.font_resource_id->value)
@@ -406,7 +427,7 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveSectionT
     semantic::Paragraph paragraph;paragraph.id=id;
     paragraph.style.alignment=semantic::ParagraphAlignment::kLeft;paragraph.style.line_height=1.2;
     semantic::TextStyle style;style.font_size=16;style.weight=400;style.color={.15F,.2F,.25F,1};
-    if(!impl_->descriptors.empty())style.font_resource_id=impl_->descriptors.begin()->second.resourceId;
+    style.font_resource_id = impl_->defaultFont();
     paragraph.runs.push_back({sectionTitleDisplayLine(section.title),style});
     display.document.paragraphs.push_back(std::move(paragraph));
     // The inline editor uses the unwrapped line's metrics, including for older, longer titles.
@@ -419,6 +440,9 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveSectionT
     return resolveWithContext(id,display,context);
 }
 void RichTextLayoutService::registerFont(FontResourceDescriptor d) { impl_->descriptors[d.resourceId.value]=std::move(d); }
+void RichTextLayoutService::setPresentationFont(semantic::ResourceId font) {
+    impl_->presentationFont = font;
+}
 std::string RichTextLayoutService::fontFamilyName(foundation::ObjectId id) {
 #ifdef CANVAS_TEXT_HAS_SKIA
     semantic::TextStyle style;
@@ -492,6 +516,7 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::Impl::layout(
             const auto& fragment=*cached.snapshot;
             if (context.maxLines) remainingLines -= std::min(remainingLines, fragment.lines.size());
             out->overflow = out->overflow || fragment.overflow;
+            out->usesSubstitutedFont = out->usesSubstitutedFont || fragment.usesSubstitutedFont;
             y+=static_cast<float>(p.style.spacing_before);
             const auto fontOffset=out->fonts.size(); out->fonts.insert(out->fonts.end(),fragment.fonts.begin(),fragment.fonts.end());
             const auto bounds=offset(fragment.localBounds,y);
@@ -627,7 +652,7 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveShapeLab
     if (placeholder) {
         semantic::TextStyle style;
         style.font_size = 16; style.weight = 400; style.color = {0.25F, 0.25F, 0.25F, 1};
-        if (!impl_->descriptors.empty()) style.font_resource_id = impl_->descriptors.begin()->second.resourceId;
+        style.font_resource_id = impl_->defaultFont();
         auto& paragraphs = display.document.paragraphs;
         if (paragraphs.empty()) {
             semantic::Paragraph paragraph;
@@ -707,7 +732,7 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveStickyLa
         } else {
             style.font_size = 16;
             style.weight = 400;
-            if (!impl_->descriptors.empty()) style.font_resource_id = impl_->descriptors.begin()->second.resourceId;
+            style.font_resource_id = impl_->defaultFont();
         }
         style.color = {0.25F, 0.25F, 0.25F, 1.0F};
         paragraph.runs = {{"Type text...", style}};
@@ -949,7 +974,9 @@ EditingGeometry RichTextLayoutService::stickyEditingGeometry(
     }
     return geometry;
 }
-LayoutMetrics RichTextLayoutService::metrics() const noexcept { return impl_->counters; }std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveTable(foundation::ObjectId id,const semantic::TableContent& table) {
+LayoutMetrics RichTextLayoutService::metrics() const noexcept { return impl_->counters; }
+
+std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveTable(foundation::ObjectId id,const semantic::TableContent& table) {
     auto result=std::make_shared<TextLayoutSnapshot>();
     result->localBounds={0,0,static_cast<float>(semantic::tableWidth(table)),static_cast<float>(semantic::tableHeight(table))};
     result->digest="table-v1:";
@@ -957,8 +984,14 @@ LayoutMetrics RichTextLayoutService::metrics() const noexcept { return impl_->co
         auto key=id;const auto& row=table.rows[i/table.columns.size()].id;const auto& col=table.columns[i%table.columns.size()].id;
         for(std::size_t n=0;n<16;++n)key.bytes[n]^=row.bytes[n]^col.bytes[(n+7)%16];
         auto layout=resolve(key,table.cells[i].text);result->tableCells.push_back(layout);
-        if(layout){result->digest+=layout->digest+":";result->fonts.insert(result->fonts.end(),layout->fonts.begin(),layout->fonts.end());result->diagnostics.insert(result->diagnostics.end(),layout->diagnostics.begin(),layout->diagnostics.end());}
-        else result->diagnostics.push_back("TableCellLayoutUnavailable");
+        if (layout) {
+            result->digest += layout->digest + ":";
+            result->fonts.insert(result->fonts.end(), layout->fonts.begin(), layout->fonts.end());
+            result->diagnostics.insert(result->diagnostics.end(), layout->diagnostics.begin(), layout->diagnostics.end());
+            result->usesSubstitutedFont = result->usesSubstitutedFont || layout->usesSubstitutedFont;
+        } else {
+            result->diagnostics.push_back("TableCellLayoutUnavailable");
+        }
     }
     return result;
 }

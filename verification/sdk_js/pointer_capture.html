@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web SDK pointer capture regression</title>
+<style>
+  body { margin: 0; min-height: 100vh; }
+  #mount { width: 480px; height: 340px; }
+  #overlay { position: absolute; z-index: 5; left: 240px; top: 52px; width: 80px; height: 40px; }
+</style>
+<div id="mount"></div>
+<div id="overlay"></div>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+
+const mount = document.getElementById('mount');
+const overlay = document.getElementById('overlay');
+const events = [], errors = [];
+let operations = 0, frames = 0;
+const runtime = await createRuntime({mount, permission: 'localSingleUser',
+  onOperation: () => ++operations, onFrame: () => ++frames, onError: error => errors.push(String(error))});
+await runtime.selectBrush('round-handdrawn', 4);
+await runtime.selectTool('ink');
+await runtime.setBrushConfig({...runtime.readBrushConfig(), size: 12, color: [1, 0, 0, 1]});
+
+for (const type of ['pointerdown', 'gotpointercapture', 'lostpointercapture', 'pointerup', 'pointercancel']) {
+  window.addEventListener(type, event => {
+    const target = event.target === runtime.canvas ? 'canvas' : event.target === overlay ? 'overlay' : 'outside';
+    events.push({type, target, pointer: event.pointerId, buttons: event.buttons, trusted: event.isTrusted});
+  }, {capture: true});
+}
+// An embedding overlay can handle the release without letting it bubble.
+overlay.addEventListener('pointerup', event => event.stopPropagation());
+
+window.pointerCapture = {
+  buildInfo: runtime.readBuildInfo(),
+  read() {
+    const state = runtime.readState();
+    const preview = mount.querySelector('canvas[id$="-preview"]');
+    return {state, operations, frames, errors, events, previewVisible: preview.style.visibility === 'visible'};
+  },
+  clearEvents() { events.length = 0; },
+  release({transfer = false} = {}) {
+    const {pointer} = events.findLast(event => event.type === 'gotpointercapture');
+    if (!runtime.canvas.hasPointerCapture(pointer)) throw Error('Expected real pointer capture');
+    if (transfer) overlay.setPointerCapture(pointer);
+    else runtime.canvas.releasePointerCapture(pointer);
+  },
+  async select() {
+    await runtime.selectTool('select');
+    await runtime.setSelectionMode('point');
+  },
+  close() { return runtime.close(); },
+};
+</script>

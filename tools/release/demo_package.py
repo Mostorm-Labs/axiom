@@ -13,7 +13,7 @@ SHARED = ('demo-controls.mjs', 'demo-controls.d.mts', 'demo-board-file.mjs', 'de
 WEB_FILES = ('example.html', 'demo-boards.mjs', 'demo-diagnostics.mjs', 'serve.py')
 WEB_DEMO_REQUIRED = (*WEB_FILES, 'demo-icon.svg', 'index.html',
                      *('api/' + name for name in SHARED),
-                     *('font-assets/' + name for name in EXTERNAL_FONT_PAYLOAD))
+                     *EXTERNAL_FONT_PAYLOAD)
 WINDOWS_EXAMPLE = ('CMakeLists.txt', 'example.cmake', 'main.cpp',
                    'fixtures/sample.png', 'fixtures/sample.jpg', 'fixtures/sample.webp')
 
@@ -46,7 +46,7 @@ def stage_web_demo(repo, sdk, output):
     for name in WEB_FILES:
         copy_file(repo / 'demos/web' / name, output / name)
     copy_file(repo / 'demos/assets/icon.svg', output / 'demo-icon.svg')
-    stage_external_fonts(repo, output / 'font-assets')
+    stage_external_fonts(repo, output)
     copy_file(output / 'example.html', output / 'index.html')
 
 

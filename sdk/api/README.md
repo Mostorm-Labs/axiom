@@ -32,3 +32,11 @@ Point-anchored zoom and fit-to-content, selection or object share these limits.
 ## Connector commands
 
 The Controller exposes `createConnector`, `readConnector`, `readConnectorDefaults`, `setConnectorRouting`, `setConnectorDecoration`, and `setConnectorEndpoint`. Read the connector generation before setting an endpoint. Supply one side and a connector-local point or an attachment by object ID. One successful edit produces one operation. Both the anchor route and visible route are read-only coordinate arrays. The Controller copies values across the transport boundary. See the Web SDK documentation for the shared endpoint and receipt contract.
+
+## Canvas fonts
+
+The async Controller exposes `fonts.list()` for the built-in and downloadable
+faces. Use `fonts.load(key, options?)` to get a ready `fontId` for formatting.
+Use `fonts.load(options?)` after recovery and replay to bind the document's
+referenced fonts. The shared DTOs include `FontLoadProgress` and
+`FontRestoreResult`. Platform SDKs configure the external asset source.

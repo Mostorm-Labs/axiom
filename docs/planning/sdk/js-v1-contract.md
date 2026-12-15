@@ -52,14 +52,26 @@ enumerating declarations or a successful synthetic test name.
 
 The Web facade accepts `RuntimeOptions.onStartupProgress` for the main WASM
 only. Each factory invocation owns its observer and emits caller-owned values
-on the Web owner thread. The loader counts decoded response bytes as the
-compiler consumes the response, coalesces intermediate updates, and keeps
-the byte count monotonic across Emscripten's normal fallback. It emits
-`initializing` once at a successful end of the body. The factory Promise still
-reports startup success or failure. Observer errors use `EVENT_LISTENER_FAILED`.
-The matching package embeds the uncompressed WASM hash and size. An exposed
-`X-Axiom-Wasm-SHA256` response header can select that total for compressed
-delivery. Unknown or inconsistent totals are represented by `null`.
+on the Web owner thread. Each `loading` event reports `decoded` response bytes
+as the compiler consumes the response stream (coalescing intermediate updates
+and keeping `decoded.loadedBytes` monotonically non-decreasing across
+Emscripten's normal fallback) separately from `transfer` (`WasmTransferProgress`),
+which reports network-transferred WASM body octets without HTTP header or TLS
+overhead. During streaming before Resource Timing completes, or when transfer
+origin/size cannot be confirmed reliably (such as cross-origin responses without
+`Timing-Allow-Origin`, Service Worker interceptions, or custom `fetch`
+transports), `transfer` reports `source: 'unknown'` with `null` byte counts; it
+never estimates wire bytes from decoded bytes or infers network delivery from
+`Content-Length`. Confirmed HTTP cache hits and `304 Not Modified` revalidations
+reusing a cached body report `source: 'cache'` with `0` transfer bytes while
+`decoded` continues to report bytes read from the stream. Confirmed network
+transfers report `source: 'network'` with observed `encodedBodySize` at body
+completion. It emits `initializing` once at a successful end of the body. The
+factory Promise still reports startup success or failure. Observer errors use
+`EVENT_LISTENER_FAILED`. The matching package embeds the uncompressed WASM hash
+and size. An exposed `X-Axiom-Wasm-SHA256` response header can select
+`decoded.totalBytes` for compressed delivery. Unknown or inconsistent totals are
+represented by `null`.
 
 Web display continuity correction: Shell chrome overlays the mount rather than
 participating in its layout. Continuous mount resize observations are coalesced
@@ -206,8 +218,7 @@ and text commands keep their existing selection stamps, scopes and receipts.
 
 ### External font import
 
-The standard SDK startup leaves the font catalog empty. The host owns the
-files, download and persistence. Web and RN use `text.importFont` and the
+For custom fonts, the host owns the files, download and persistence. Web and RN use `text.importFont` and the
 Windows and native C transports accept the same `text/importFont` command.
 The shared Runtime verifies the face before committing a ResourceManifest
 operation, derives its ID from the bytes and optional fallback ID, and binds
@@ -216,3 +227,26 @@ commands use that ID. Reimport at restore reuses the manifest entry; no new
 data schema, rendering owner or native export symbol is required.
 See `sdk/web/README.md` and `sdk/native/host_contract.md` for request bounds,
 result values and ownership.
+
+### Managed fonts
+
+The SDKs advertise `managedFonts: 1`. The shared Session startup binds
+the embedded Noto Sans Latin Regular and Excalifont Regular faces through
+the Runtime resource provider before edits are admitted. Noto Sans Latin is
+the initial creation face. This produces no canonical edit or Undo entry.
+
+The typed Web Runtime and async Controller expose `fonts.list()`,
+`fonts.load(key, options?)` and `fonts.load(options?)`. The common catalog
+owns the exact 1.6.0 IDs and descriptions. Canonical entries and retirements
+take precedence when resolving IDs. Replay and snapshot validation can
+resolve well-known implicit font references while preserving the authored
+manifest and checkpoint digest. An explicit 2.x import is recoverable if its
+descriptor and derived ID match the pinned face and optional fallback.
+
+Restoration targets the current committed text, shape labels and table cells.
+SDK transports plan the missing bindings, then verify bytes and update the
+existing derived text presentation. They leave formatting and History alone.
+Web reads version-matched assets under `assetBaseURL/fonts/`. Readiness is
+local to each Runtime. A successful byte cache hit can proceed directly to
+binding. Progress is per face and reports decoded byte lengths and a nullable
+decoded total. See `sdk/web/README.md` and the native host contract.

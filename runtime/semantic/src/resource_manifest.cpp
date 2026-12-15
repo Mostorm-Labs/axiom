@@ -1,4 +1,5 @@
 #include "canvas/semantic/resource_manifest.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include "sha256_internal.hpp"
 #include <algorithm>
 #include <cctype>
@@ -93,8 +94,8 @@ bool validateResourceManifest(const ResourceManifest& m) noexcept {
  for(std::size_t i=0;i<m.entries.size();++i){if(!validateResourceManifestEntry(m.entries[i]))return false;if(i&&!(m.entries[i-1].resource_id.value<m.entries[i].resource_id.value))return false;}
  for(std::size_t i=0;i<m.retired_entries.size();++i){const auto&t=m.retired_entries[i];if(!idValid(t.resource_id)||t.retired_revision==0||t.removal_operation_id.isZero()||t.lineage_token.size()!=32||!validateResourceManifestEntry(t.preimage)||t.preimage.resource_id!=t.resource_id||t.last_content_hash!=t.preimage.content_hash||t.retired_revision!=t.preimage.resource_revision+1)return false;if(i&&!(m.retired_entries[i-1].resource_id.value<t.resource_id.value))return false;}
  for(const auto& entry:m.entries)if(const auto fallback=fontFallbackResource(entry.metadata)) {
-  const auto target=std::find_if(m.entries.begin(),m.entries.end(),[&](const auto& v){return v.resource_id==*fallback;});
-  if(target==m.entries.end()||target->resource_id==entry.resource_id||target->resource_kind!=ResourceKind::kFont||target->layout_version!=1||fontFallbackResource(target->metadata))return false;
+  const auto* target = internal::resolveFontResource(m, *fallback);
+  if (!target || target->resource_id == entry.resource_id || target->layout_version != 1) return false;
  }
  for (const auto& entry : m.entries) for (const auto& tombstone : m.retired_entries) if (entry.resource_id == tombstone.resource_id && (entry.resource_kind != tombstone.preimage.resource_kind || entry.resource_revision <= tombstone.retired_revision)) return false;
  return true;

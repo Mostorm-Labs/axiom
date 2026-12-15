@@ -2,6 +2,7 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "canvas/semantic/codec.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include "undoable_command.hpp"
 #include <algorithm>
 #include <array>
@@ -49,7 +50,7 @@ std::set<foundation::ObjectId> resourceIds(const std::vector<ObjectRecord>& reco
 }
 const ResourceManifestEntry* resource(const ResourceManifest& manifest, foundation::ObjectId id) {
     const auto it = std::find_if(manifest.entries.begin(), manifest.entries.end(), [&](const auto& e) { return e.resource_id.value == id; });
-    return it == manifest.entries.end() ? nullptr : &*it;
+    return it == manifest.entries.end() ? semantic::internal::resolveFontResource(manifest, ResourceId{id}) : &*it;
 }
 
 }

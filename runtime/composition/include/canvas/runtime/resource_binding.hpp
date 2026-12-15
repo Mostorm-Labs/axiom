@@ -69,6 +69,7 @@ enum class ResourcePortError : std::uint8_t {
   kQueueFull,
   kStaleBinding,
   kValidationFailed,
+  kDecodeFailed,
 };
 
 class ResourcePort {

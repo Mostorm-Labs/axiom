@@ -1,15 +1,47 @@
-import {createRuntime,createAnchorLayer,AxiomError,type AnchorRect,type Color,type RuntimeStartupProgress} from '../../sdk/web/axiom.mjs';
+import {createRuntime,createController,createAnchorLayer,AxiomError,type DynamicFont,type LoadedFont,type FontRestoreResult,type FontLoadProgress,type AnchorRect,type Color,type RuntimeStartupProgress,type WasmTransferProgress} from '../../sdk/web/axiom.mjs';
 function onStartupProgress(event: RuntimeStartupProgress) {
-  if (event.phase === 'downloading') {
-    const bytes: number = event.loadedBytes;
-    const total: number | null = event.totalBytes;
+  if (event.phase === 'loading') {
+    const bytes: number = event.decoded.loadedBytes;
+    const total: number | null = event.decoded.totalBytes;
     const asset: 'axiom.wasm' = event.asset;
-    void [bytes, total, asset];
-  } else {
-    // @ts-expect-error only download events carry byte counts
+    const transfer: WasmTransferProgress = event.transfer;
+    if (transfer.source === 'network') {
+      const netLoaded: number | null = transfer.loadedBytes;
+      const netTotal: number | null = transfer.totalBytes;
+      void [netLoaded, netTotal];
+    } else if (transfer.source === 'cache') {
+      const cacheLoaded: 0 = transfer.loadedBytes;
+      const cacheTotal: 0 = transfer.totalBytes;
+      void [cacheLoaded, cacheTotal];
+    } else {
+      const unknownSource: 'unknown' = transfer.source;
+      const unknownLoaded: null = transfer.loadedBytes;
+      const unknownTotal: null = transfer.totalBytes;
+      void [unknownSource, unknownLoaded, unknownTotal];
+    }
+    // @ts-expect-error top-level loadedBytes moved under decoded
     void event.loadedBytes;
+    void [bytes, total, asset, transfer];
+  } else {
+    const initPhase: 'initializing' = event.phase;
+    // @ts-expect-error only loading events carry decoded bytes
+    void event.decoded;
+    // @ts-expect-error only loading events carry transfer progress
+    void event.transfer;
+    void initPhase;
   }
+  // @ts-expect-error downloading phase was renamed to loading
+  if (event.phase === 'downloading') void event;
 }
+const networkPartial: WasmTransferProgress = {source: 'network', loadedBytes: null, totalBytes: 5_500_000};
+const networkComplete: WasmTransferProgress = {source: 'network', loadedBytes: 5_500_000, totalBytes: 5_500_000};
+const cacheHit: WasmTransferProgress = {source: 'cache', loadedBytes: 0, totalBytes: 0};
+const unknownTransfer: WasmTransferProgress = {source: 'unknown', loadedBytes: null, totalBytes: null};
+// @ts-expect-error cached transfer bytes must be 0
+const invalidCache: WasmTransferProgress = {source: 'cache', loadedBytes: 1, totalBytes: 0};
+// @ts-expect-error unknown transfer bytes must be null, never 0
+const invalidUnknown: WasmTransferProgress = {source: 'unknown', loadedBytes: 0, totalBytes: null};
+void [networkPartial, networkComplete, cacheHit, unknownTransfer, invalidCache, invalidUnknown];
 void createRuntime({mount:document.createElement('div'),onStartupProgress});
 const sdk=await createRuntime({mount:document.createElement('div'),permission:'localSingleUser',onOperation:bytes=>{bytes.slice();}});
 const cache=await createRuntime({mount:document.createElement('div'),diagnostics:{cacheProfile:'ultra'}});
@@ -73,6 +105,28 @@ await sdk.multi.setProperty(3,{type:'float',value:.5},projection.stamp,property.
 const color:Color=[0,0,1,1];await sdk.text.format({color,bold:true});
 const textPresent:boolean=sdk.text.read().hasText;void textPresent;
 const fallback = await sdk.text.importFont(new Uint8Array([1]));
+const managedFonts:readonly DynamicFont[] = sdk.fonts.list();
+const onFontProgress = (event:FontLoadProgress) => {
+  if (event.phase === 'downloading') {
+    const loaded:number = event.loadedBytes;
+    const total:number|null = event.totalBytes;
+    void [loaded,total];
+  } else {
+    // @ts-expect-error binding has no byte counts
+    void event.loadedBytes;
+  }
+};
+const managed:LoadedFont = await sdk.fonts.load('excalifont', {onProgress:onFontProgress});
+const restored:FontRestoreResult = await sdk.fonts.load({onProgress:onFontProgress});
+const portable = await createController({mount:document.createElement('div')});
+const asyncList:readonly DynamicFont[] = await portable.fonts.list();
+const asyncManaged:LoadedFont = await portable.fonts.load('excalifont');
+const asyncRestored:FontRestoreResult = await portable.fonts.load();
+// @ts-expect-error progress options take a callback
+await sdk.fonts.load('excalifont', {onProgress:true});
+// @ts-expect-error the no-key overload accepts only progress options
+await portable.fonts.load({key:'excalifont'});
+void [managedFonts,managed,restored,asyncList,asyncManaged,asyncRestored];
 const importedFont = await sdk.text.importFont(new Uint8Array([1]), {fallback: fallback.fontId});
 await sdk.text.format({font:importedFont.fontId});
 // @ts-expect-error a font import receives bytes

@@ -4,11 +4,13 @@
 #include "object_store_mutator.hpp"
 #include "canvas/semantic/staged_object_view.hpp"
 #include "canvas/semantic/apply_plan.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include <type_traits>
 #include "canvas/semantic/object_content.hpp"
 #include "g1_08_indexed_access_probe_internal.hpp"
 
 #include <map>
+#include <set>
 #include <utility>
 
 namespace canvas::semantic {
@@ -62,6 +64,16 @@ std::vector<ObjectRecord> IndexedObjectStore::allObjects() const {
         result.push_back(record);
     }
     return result;
+}
+
+std::vector<ObjectId> IndexedObjectStore::referencedTextFonts() const {
+    std::set<ObjectId> result;
+    for (const auto& [id, record] : storage_->records) {
+        internal::visitFontReferences(record, [&](const auto& font) {
+            if (font) result.insert(font->value);
+        });
+    }
+    return {result.begin(), result.end()};
 }
 
 std::vector<std::uint8_t> IndexedObjectStore::lastChildOrderBytes(

@@ -119,6 +119,7 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome):
         run([node, verifier, consumer, chrome,evidence/'npm-browser.json'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-startup-progress.json', 'startup-progress'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-external-fonts.json', 'fonts'], env)
+        run([node, verifier, consumer, chrome, evidence/'npm-managed-fonts.json', 'managed-fonts'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-cpu-worker.json', 'cpu-worker'], env)
         # Verify the actual Demo ZIP, without substituting any local UI or fonts.
         demo = root / 'unzipped-demo'
@@ -223,6 +224,7 @@ def main():
              '--output', build / 'windows-external.json', '--export-dir', demo, '--font-assets', font_assets], env)
     else:
         run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/api_test.mjs'], env)
+        run([emsdk / 'node/24.19.0_64bit/node.exe', '--test', repo / 'verification/sdk_js/pointer_input_test.mjs'], env)
         run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/verify_browser.mjs', build / 'sdk/web', args.chrome,build/'js-browser.json'], env)
         run(['cmake', '--install', build, '--prefix', prefix], env)
         demo = prefix / 'js'

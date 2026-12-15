@@ -2,8 +2,17 @@
 #include "api.h"
 #include "detail/json.hpp"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <functional>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <thread>
+#include <list>
+#include <mutex>
+#include <optional>
 #include <map>
 #include <memory>
 #include <span>
@@ -62,6 +71,18 @@ struct Response {
     Json value;
     std::vector<uint8_t> bytes;
 };
+struct FontLoadProgress {
+    enum class Phase { downloading, binding };
+    std::string key, label, fontId;
+    Phase phase;
+    std::size_t loadedBytes = 0;
+    std::optional<std::size_t> totalBytes;
+};
+struct FontLoadOptions {
+    // Absolute directory containing fonts/. Empty uses the DLL's asset root.
+    std::filesystem::path assetBase;
+    std::function<void(const FontLoadProgress&)> onProgress;
+};
 // Caller-side facade. This header and all STL values compile inside the app's CRT.
 // Runtime, its callbacks, and its HWND must be closed/destroyed on their owner thread.
 class Runtime final {
@@ -101,6 +122,148 @@ class Runtime final {
                 self.options_.onError(e);
         } catch (...) {
         }
+    }
+
+    struct FontFileCache {
+        using Bytes = std::shared_ptr<const std::vector<uint8_t>>;
+        using Key = std::pair<std::filesystem::path, std::string>;
+        struct Entry { Key key; Bytes bytes; };
+        struct Flight {
+            std::thread::id reader = std::this_thread::get_id();
+            std::promise<Bytes> promise;
+            std::shared_future<Bytes> result = promise.get_future().share();
+        };
+        struct File { Bytes bytes; std::shared_ptr<Flight> flight; };
+
+        std::mutex mutex;
+        std::list<Entry> entries;
+        std::map<Key, std::weak_ptr<Flight>> flights;
+        std::size_t size = 0;
+
+        template<class Read>
+        File acquire(const Key& key, Read read) {
+            std::shared_ptr<Flight> flight;
+            bool start = false;
+            {
+                std::scoped_lock lock(mutex);
+                const auto it = std::find_if(entries.begin(), entries.end(),
+                    [&](const auto& entry) { return entry.key == key; });
+                if (it != entries.end()) {
+                    const auto bytes = it->bytes;
+                    entries.splice(entries.end(), entries, it);
+                    return {bytes, {}};
+                }
+                std::erase_if(flights, [](const auto& item) { return item.second.expired(); });
+                flight = flights[key].lock();
+                if (!flight) {
+                    flight = std::make_shared<Flight>();
+                    flights[key] = flight;
+                    start = true;
+                }
+            }
+            if (start) {
+                try { flight->promise.set_value(read()); }
+                catch (...) { flight->promise.set_exception(std::current_exception()); }
+            } else if (flight->reader == std::this_thread::get_id() &&
+                       flight->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                throw Error(AXIOM_BUSY, "FONT_DOWNLOAD_IN_PROGRESS");
+            }
+            auto bytes = flight->result.get();
+            if (!bytes) {
+                std::scoped_lock lock(mutex);
+                const auto existing = flights.find(key);
+                if (existing != flights.end() && existing->second.lock() == flight) flights.erase(existing);
+            }
+            return {std::move(bytes), std::move(flight)};
+        }
+        void remember(const Key& key, const Bytes& bytes) {
+            std::scoped_lock lock(mutex);
+            if (std::any_of(entries.begin(), entries.end(), [&](const auto& entry) {
+                return entry.key == key;
+            })) return;
+            while (size + bytes->size() > 48U * 1024U * 1024U) {
+                size -= entries.front().bytes->size();
+                entries.pop_front();
+            }
+            entries.push_back({key, bytes});
+            size += bytes->size();
+        }
+    };
+    Json executeFontPlan(const Json& plan, const FontLoadOptions& options) {
+        static FontFileCache cache;
+        auto assetBase = options.assetBase;
+        if (assetBase.empty() && plan.contains("assetBase")) {
+            const auto utf8 = plan.at("assetBase").get<std::string>();
+            assetBase = std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+        }
+        auto loaded = Json::array();
+        auto failed = plan.at("failed");
+        for (const auto& asset : plan.at("pending")) {
+            auto progress = FontLoadProgress{asset.at("key"), asset.at("label"), asset.at("fontId"),
+                FontLoadProgress::Phase::downloading, 0, std::nullopt};
+            const auto notify = [&] {
+                if (options.onProgress) {
+                    try { options.onProgress(progress); } catch (...) {}
+                }
+            };
+            const auto fail = [&](const char* reason) {
+                failed.push_back({{"fontId", progress.fontId}, {"reason", reason}});
+            };
+            const auto fallback = asset.at("fallback");
+            if (std::any_of(failed.begin(), failed.end(), [&](const auto& item) {
+                return item.at("fontId") == fallback;
+            })) {
+                fail("binding-failed");
+                continue;
+            }
+            FontFileCache::File assetFile;
+            FontFileCache::Key fileKey;
+            if (!asset.at("path").is_null()) {
+                if (!assetBase.is_absolute()) {
+                    fail("download-failed");
+                    continue;
+                }
+                fileKey = {(assetBase / "fonts" / asset.at("path").get<std::string>()).lexically_normal(),
+                           asset.at("sha256").get<std::string>()};
+                const auto length = asset.at("byteLength").get<std::size_t>();
+                assetFile = cache.acquire(fileKey, [&]() -> FontFileCache::Bytes {
+                    std::ifstream file(fileKey.first, std::ios::binary | std::ios::ate);
+                    if (!file || file.tellg() != static_cast<std::streamoff>(length)) return {};
+                    file.seekg(0);
+                    auto bytes = std::make_shared<std::vector<uint8_t>>(length);
+                    progress.totalBytes = length;
+                    while (progress.loadedBytes < length) {
+                        const auto count = std::min<std::size_t>(65536, length - progress.loadedBytes);
+                        if (!file.read(reinterpret_cast<char*>(bytes->data() + progress.loadedBytes),
+                                       static_cast<std::streamsize>(count))) return {};
+                        progress.loadedBytes += count;
+                        notify();
+                    }
+                    return file.peek() == std::char_traits<char>::eof() ? std::move(bytes) : nullptr;
+                });
+                if (!assetFile.bytes) {
+                    fail("download-failed");
+                    continue;
+                }
+            }
+            const auto& bytes = assetFile.bytes;
+            progress.phase = FontLoadProgress::Phase::binding;
+            progress.loadedBytes = 0;
+            progress.totalBytes.reset();
+            notify();
+            try {
+                const auto result = invoke("fonts", {{"action", "bind"}, {"fontId", progress.fontId}},
+                                           bytes ? std::span<const uint8_t>(*bytes) : std::span<const uint8_t>{});
+                if (result.value.at("value") == true) {
+                    if (bytes) cache.remember(fileKey, bytes);
+                    loaded.push_back({{"key", progress.key}, {"label", progress.label}, {"fontId", progress.fontId}});
+                }
+            } catch (const Error& error) {
+                fail(error.details.is_object() && error.details.value("code", "") == std::string_view("FONT_BYTES_REJECTED")
+                     ? "download-failed" : "binding-failed");
+            }
+        }
+        return {{"loaded", std::move(loaded)}, {"failed", std::move(failed)}};
     }
 
   public:
@@ -564,6 +727,23 @@ class Runtime final {
 
     Json fonts() {
         return invoke("text", {{"action", "fonts"}}).value.at("value");
+    }
+    Json listFonts() {
+        return invoke("fonts", {{"action", "list"}}).value.at("value");
+    }
+    Json loadFont(std::string_view key, const FontLoadOptions& options = {}) {
+        const auto plan = invoke("fonts", {{"action", "plan"}, {"key", key}}).value.at("value");
+        const auto result = executeFontPlan(plan, options);
+        if (!result.at("failed").empty()) {
+            const auto& failures = result.at("failed");
+            const auto download = std::any_of(failures.begin(), failures.end(),
+                [](const auto& item) { return item.at("reason") == "download-failed"; });
+            throw Error(AXIOM_REJECTED, download ? "FONT_DOWNLOAD_FAILED" : "FONT_BINDING_FAILED", result);
+        }
+        return plan.at("requested");
+    }
+    Json loadFonts(const FontLoadOptions& options = {}) {
+        return executeFontPlan(invoke("fonts", {{"action", "plan"}}).value.at("value"), options);
     }
     Json importFont(std::span<const uint8_t> bytes, std::string fallback = {}) {
         Json args = {{"action", "importFont"}};

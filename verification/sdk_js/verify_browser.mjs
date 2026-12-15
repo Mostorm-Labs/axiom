@@ -7,6 +7,8 @@ import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
 import {stageWebConsumer} from './web_consumer_files.mjs';
 import {createStartupProgressFixture} from './startup_progress_fixture.mjs';
+import {verifyPointerCapture} from './pointer_capture_browser.mjs';
+import {createManagedFontFixture} from './managed_font_fixture.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-js-sdk-'));
 const profile=path.join(root,'profile'), files=path.join(root,'consumer');
 let browser,server,socket;let failure;let observation;
@@ -16,20 +18,29 @@ try {
   const mode = process.argv[5];
   const framesOnly = mode === 'frames', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
   const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
+  const pointerOnly = mode === 'pointer-capture', managedOnly = mode === 'managed-fonts';
   const startupFixture = startupOnly ? createStartupProgressFixture(await fs.readFile(path.join(files, 'axiom.wasm'))) : null;
+  const fontFixture = managedOnly ? createManagedFontFixture(
+    await fs.readFile(path.join(files,'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf')),
+    await fs.readFile(path.join(files,'fonts/Xiaolai/Xiaolai-Regular.ttf'))) : null;
+  if (managedOnly)
+    await fs.copyFile(new URL('./font-legacy-1.6.0.json',import.meta.url),path.join(files,'font-legacy-1.6.0.json'));
   const entry = {
     'startup-progress': './startup_progress.html',
     fonts: './external-fonts.html',
+    'managed-fonts': './managed-fonts.html',
     'cpu-worker': './cpu_worker.html',
     controller: '../sdk_controller/browser.html',
     frames: './frame_handoff.html',
+    'pointer-capture': './pointer_capture.html',
   }[mode] ?? './browser.html';
   await fs.copyFile(new URL(entry, import.meta.url), path.join(files, 'index.html'));
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
   await fs.copyFile(new URL('./shell_axis.html',import.meta.url),path.join(files,'shell_axis.html'));
+  await fs.copyFile(new URL('./pointer_capture.html',import.meta.url),path.join(files,'pointer_capture.html'));
   server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');
-    if(startupFixture?.serve(url,res))return;
-    const pathname=startupFixture?url.pathname.replace(/^\/startup\/[a-z-]+\//,'/'):url.pathname;
+    if(startupFixture?.serve(url,res,req) || fontFixture?.serve(url,res))return;
+    const pathname=url.pathname.replace(/^\/(startup|managed)\/[a-z-]+\//,'/');
     const p=path.resolve(files,'.'+pathname.replace(/\/$/,'/index.html'));
     if(!p.startsWith(files+path.sep))throw Error('path');
     if(pathname!==url.pathname)res.setHeader('Access-Control-Allow-Origin','*');
@@ -53,23 +64,36 @@ try {
   observation={consumer:files,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics()};
   await send('Runtime.enable');await send('Page.enable');await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});
   let result;
-  for(let i=0;i<900;i++) {const r=await send('Runtime.evaluate',{expression:`document.getElementById('result')?.textContent`,returnByValue:true});
+  if(pointerOnly) result=await verifyPointerCapture(send);
+  else for(let i=0;i<900;i++) {const r=await send('Runtime.evaluate',{expression:`document.getElementById('result')?.textContent`,returnByValue:true});
     if(r.result.value && r.result.value!=='PENDING'){result=JSON.parse(r.result.value);break;}await delay(100);}
   const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
-  observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:'headless Chrome/WebGL2; synthetic DOM input',files:hashes};
+  observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:'headless Chrome/WebGL2; CDP and synthetic DOM input',files:hashes};
   if(startupFixture)observation.wasmRequests=startupFixture.requests;
+  if (fontFixture) observation.fontRequests = fontFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  const minimumChecks = startupOnly ? 30 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : 40;
+  const minimumChecks = startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
   const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
-  if(!fontsOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
+  if(!fontsOnly&&!managedOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
   if(startupOnly){
-    for(const scenario of ['identity','gzip','gzip-unmatched','cross-origin','cross-origin-matched','initialization','legacy','parallel-a','parallel-b','listener-error'])
+    for(const scenario of ['identity','gzip','brotli','gzip-unmatched','chunked-gzip','cache','cross-origin','cross-origin-matched','cross-origin-tao','cross-origin-tao-cache','initialization','legacy','parallel-a','parallel-b','listener-error'])
       assert.equal(startupFixture.requests[scenario],1,scenario+' only requests the main WASM once');
+    assert.equal(startupFixture.requests.revalidate,2,'revalidate hits server once for 200 and once for 304');
+    assert.equal(startupFixture.revalidated.revalidate,1,'revalidate serves 304 Not Modified on second request');
+    assert.equal(startupFixture.requests['parallel-same'],2,'two parallel startups on same URL each fetch once');
     assert.equal(startupFixture.requests.retry,2,'one fallback request recovers an interrupted transfer');
     await closeBrowser();
-  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly){await closeBrowser();}
+  }else if(managedOnly){
+    const noto = 'noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf';
+    const xiaolai = 'Xiaolai/Xiaolai-Regular.ttf';
+    assert.deepEqual(fontFixture.requests, {
+      ['progress/'+noto]:1, ['legacy-snapshot/'+noto]:1, ['legacy-log/'+noto]:1,
+      ['retry/'+noto]:3, ['batch/'+noto]:2, ['controller/'+xiaolai]:1,
+    }, 'Managed loads only request the needed files and reuse verified bytes');
+    await closeBrowser();
+  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly){await closeBrowser();}
   else {
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/frame_handoff.html`});
   let handoff;
@@ -83,6 +107,9 @@ try {
   observation.shellAxis=bridge;
   console.log(JSON.stringify({shellAxis:bridge}));
   if(bridge?.status!=='PASS'||bridge.results?.length<10||bridge.errors?.length)throw Error('Shell/Axis SDK acceptance failed');
+  await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/pointer_capture.html`});
+  observation.pointerCapture=await verifyPointerCapture(send);
+  console.log(JSON.stringify({pointerCapture:observation.pointerCapture}));
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/example.html`});
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};

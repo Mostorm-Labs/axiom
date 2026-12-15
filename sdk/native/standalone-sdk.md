@@ -33,11 +33,20 @@ Call `axiom_native_initialize(NULL, 0)` on the UI owner thread, then create
 the session and attach the platform view. The header documents handle
 lifetime and buffer ownership. Windows also ships the runtime's ICU data.
 
-The host supplies font files after the view attaches. Read a single-face
-TTF or OTF into memory and pass the bytes with
-`{"command":"text","action":"importFont"}` to `axiom_native_call`.
-The response `value` contains `fontId` and `family`. Use that ID with the
-existing `text/setCreationDefaults` or formatting command. For a fallback,
-import the secondary face first and supply its ID as `fallback` in the
-primary import JSON. Applications can use their own font files or choose the
-separately distributed Demo assets. See the Axiom native host contract for details.
+An attached view can create text immediately using the embedded Noto Sans
+Latin Regular and Excalifont Regular faces. Bundle the matching release's
+`fonts/` directory with your app or make it available to your downloader.
+
+Send `{"command":"fonts","action":"list"}` through `axiom_native_call` for
+the official catalog and local readiness. Use `action:"plan"` with a `key`
+to load one face, or omit the key to restore referenced fonts after snapshot
+restore and Operation replay. For each pending item, stream its listed file
+relative to `fonts/` and submit the bytes with `action:"bind"` and that item's
+`fontId`. A null path uses the embedded bytes. The SDK validates file identity
+and font decoding before binding. The plan retains 1.6.0 and 2.x IDs for
+formatting. Report read progress from the host source and binding completion
+from the command response.
+
+External fonts supplied by your app still use `text/importFont`, with optional
+`fallback` and a single-face TTF or OTF in the binary argument. See the
+Axiom native host contract for the managed font DTOs and buffer rules.

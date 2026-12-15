@@ -71,9 +71,10 @@ PUBLISHED_IMPORTED_FONT_FILES = (
     'Xiaolai/README.md',
 )
 IMPORTED_FONT_LICENSES = tuple(name for name in PUBLISHED_IMPORTED_FONT_FILES if name.endswith('/OFL.txt'))
-EXTERNAL_FONT_PAYLOAD = ('axiom-font.otf', 'noto-font.json', 'axiom-font.LICENSE.txt', 'axiom-font.NOTICE.txt',
+NOTO_CJK_ASSET_DIR = 'fonts/noto-sans-cjk-sc'
+NOTO_CJK_FILES = ('NotoSansCJKsc-Regular.otf', 'resource.json', 'LICENSE.txt', 'NOTICE.txt')
+EXTERNAL_FONT_PAYLOAD = (*(f'{NOTO_CJK_ASSET_DIR}/{name}' for name in NOTO_CJK_FILES),
                          *(f'fonts/{name}' for name in PUBLISHED_IMPORTED_FONT_FILES))
-
 
 def require_font_free_payload(names):
     suffixes = {'.otf', '.ttf', '.ttc', '.otc', '.woff', '.woff2', '.dfont'}
@@ -85,10 +86,8 @@ def require_font_free_payload(names):
 
 def stage_external_fonts(repo, destination):
     source = repo / 'assets/fonts/noto-sans-cjk-sc'
-    for name, target in (('NotoSansCJKsc-Regular.otf', 'axiom-font.otf'),
-                         ('resource.json', 'noto-font.json'),
-                         ('LICENSE.txt', 'axiom-font.LICENSE.txt'), ('NOTICE.txt', 'axiom-font.NOTICE.txt')):
-        copy_file(source / name, destination / target)
+    for name in NOTO_CJK_FILES:
+        copy_file(source / name, destination / NOTO_CJK_ASSET_DIR / name)
     copy_published_imported_fonts(repo / 'assets/fonts/imported', destination / 'fonts')
 
 
@@ -192,7 +191,7 @@ def build_assets(platform, prefix, semantic, skia, demo, repo, output, revision)
             shutil.copytree(prefix / 'js', js, symlinks=True)
             require_font_free_payload(p.relative_to(js).as_posix() for p in js.rglob('*') if p.is_file())
             package_tree(js, output / js_name,
-                         ['axiom.mjs', 'axiom.d.mts', 'internal/axiom.mjs', 'internal/anchor-layer.mjs', 'api/axiom.mjs', 'api/axiom.d.mts', 'api/internal/controller.mjs', 'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs', 'axiom.wasm',
+                         ['axiom.mjs', 'axiom.d.mts', 'internal/axiom.mjs', 'internal/anchor-layer.mjs', 'api/axiom.mjs', 'api/axiom.d.mts', 'api/internal/controller.mjs', 'api/internal/transport.mjs', 'api/internal/transport.d.mts', 'api/internal/values.mjs', 'api/internal/managed-fonts.mjs', 'api/internal/managed-fonts.d.mts', 'axiom.wasm',
                           'pointer_input.mjs', 'text_input.mjs', 'package.json', 'README.md', 'licenses/nlohmann-json-LICENSE.MIT'], revision, 'js-sdk')
     assets = [output / sdk_name, output / demo_name]
     if platform == 'web' and (prefix / 'js').is_dir():

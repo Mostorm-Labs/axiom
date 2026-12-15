@@ -2,6 +2,7 @@ import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-own
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
 import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
+import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
 const anchorHosts = new WeakMap();
@@ -16,13 +17,113 @@ const enumValue = (values, name) => {
   if (!Object.hasOwn(values, name)) throw new AxiomError('INVALID_ARGUMENT', `Unknown value: ${name}`);
   return values[name];
 };
+const UNKNOWN_TRANSFER = Object.freeze({source: 'unknown', loadedBytes: null, totalBytes: null});
+const CACHE_TRANSFER = Object.freeze({source: 'cache', loadedBytes: 0, totalBytes: 0});
+const claimedResourceEntries = new WeakSet();
+
+function cloneTransfer(transfer) {
+  return {source: transfer.source, loadedBytes: transfer.loadedBytes, totalBytes: transfer.totalBytes};
+}
+
+function sameTransfer(a, b) {
+  return Boolean(a && b) && a.source === b.source && a.loadedBytes === b.loadedBytes && a.totalBytes === b.totalBytes;
+}
+
+function startupNow() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+function getResourceEntries(url) {
+  if (typeof performance === 'undefined' || typeof performance.getEntriesByName !== 'function') return [];
+  try {
+    return performance.getEntriesByName(url, 'resource');
+  } catch {
+    return [];
+  }
+}
+
+function classifyResourceTransfer(entry, decodedBytes, responseStatus) {
+  if (!entry || responseStatus !== 200 || !(decodedBytes > 0)) return cloneTransfer(UNKNOWN_TRANSFER);
+  // Service Worker intercepts hide whether the SW served from cache or fetched from network.
+  if (typeof entry.workerStart === 'number' && entry.workerStart > 0) return cloneTransfer(UNKNOWN_TRANSFER);
+  const encodedBodySize = entry.encodedBodySize;
+  const decodedBodySize = entry.decodedBodySize;
+  const transferSize = entry.transferSize;
+  // Require Timing-Allow-Origin-visible, consistent body sizes (zeroed on cross-origin without TAO).
+  if (!Number.isSafeInteger(encodedBodySize) || encodedBodySize <= 0 ||
+      !Number.isSafeInteger(decodedBodySize) || decodedBodySize !== decodedBytes ||
+      !Number.isSafeInteger(transferSize) || transferSize < 0) {
+    return cloneTransfer(UNKNOWN_TRANSFER);
+  }
+  const deliveryType = typeof entry.deliveryType === 'string' ? entry.deliveryType : '';
+  const entryStatus = typeof entry.responseStatus === 'number' ? entry.responseStatus : 0;
+  // Confirmed cache hit or 304 revalidation reusing the cached body (0 body bytes transferred).
+  if (deliveryType === 'cache' || entryStatus === 304 ||
+      transferSize === 0 || transferSize < encodedBodySize) {
+    return cloneTransfer(CACHE_TRANSFER);
+  }
+  // Any other non-empty deliveryType (e.g. navigational-prefetch) is not a confirmed network transfer.
+  if (deliveryType !== '') return cloneTransfer(UNKNOWN_TRANSFER);
+  // Confirmed network transfer: encodedBodySize excludes HTTP headers and TLS overhead.
+  return {source: 'network', loadedBytes: encodedBodySize, totalBytes: encodedBodySize};
+}
+
+function isMatchingResourceEntry(entry, url, priorEntries, attemptStart, loadedBytes, responseType) {
+  if (!entry || entry.name !== url || priorEntries.has(entry) || claimedResourceEntries.has(entry)) return false;
+  if (entry.initiatorType && entry.initiatorType !== 'fetch') return false;
+  if (typeof entry.startTime === 'number' && entry.startTime < attemptStart - 5) return false;
+  if (typeof entry.workerStart === 'number' && entry.workerStart > 0) return true;
+  if (entry.decodedBodySize === loadedBytes && loadedBytes > 0) return true;
+  // Cross-origin without Timing-Allow-Origin zeroes transferSize, encodedBodySize and decodedBodySize.
+  if (responseType !== 'basic' && entry.decodedBodySize === 0 && entry.encodedBodySize === 0 && entry.transferSize === 0) {
+    return true;
+  }
+  return false;
+}
+
+function resolveTransferFromEntries(url, priorEntries, observedEntries, attemptStart, loadedBytes, responseStatus, responseType) {
+  const seen = new Set();
+  const candidates = [];
+  for (const list of [getResourceEntries(url), observedEntries]) {
+    for (const entry of list) {
+      if (seen.has(entry)) continue;
+      seen.add(entry);
+      if (isMatchingResourceEntry(entry, url, priorEntries, attemptStart, loadedBytes, responseType)) {
+        candidates.push(entry);
+      }
+    }
+  }
+  if (!candidates.length) return null;
+  const exact = candidates.filter(entry => entry.decodedBodySize === loadedBytes && loadedBytes > 0);
+  const pool = exact.length ? exact : candidates;
+  const classified = pool.map(entry => ({
+    entry,
+    transfer: classifyResourceTransfer(entry, loadedBytes, responseStatus),
+  }));
+  const first = classified[0].transfer;
+  if (classified.some(item => !sameTransfer(item.transfer, first))) {
+    return cloneTransfer(UNKNOWN_TRANSFER);
+  }
+  let chosen = classified[0];
+  let bestDelta = Math.abs((chosen.entry.startTime ?? attemptStart) - attemptStart);
+  for (let i = 1; i < classified.length; ++i) {
+    const delta = Math.abs((classified[i].entry.startTime ?? attemptStart) - attemptStart);
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      chosen = classified[i];
+    }
+  }
+  claimedResourceEntries.add(chosen.entry);
+  return chosen.transfer;
+}
+
 function decodedWasmLength(response, artifact) {
   if (response.status !== 200) return null;
   if (artifact && response.headers.get('X-Axiom-Wasm-SHA256') === artifact.sha256)
     return artifact.decodedBytes;
   // CORS may hide Content-Encoding while exposing the encoded Content-Length.
   const encoding = response.headers.get('Content-Encoding');
-  const identity = encoding === null ? response.type === 'basic' : encoding.toLowerCase() === 'identity';
+  const identity = encoding === null ? response.type === 'basic' : encoding.trim().toLowerCase() === 'identity';
   const length = response.headers.get('Content-Length');
   if (!identity || !length || !/^\d+$/.test(length)) return null;
   const bytes = Number(length);
@@ -30,23 +131,74 @@ function decodedWasmLength(response, artifact) {
 }
 
 function observeWasmStartup(wasmURL, artifact, notify) {
-  let activeAttempt = 0, finished = false;
-  let reportedBytes = -1, reportedTotal = null, nextNotification = 0;
-  const publishDownload = (loadedBytes, totalBytes, flush = false) => {
-    if (loadedBytes < reportedBytes || (loadedBytes === reportedBytes && totalBytes === reportedTotal)) return;
-    const now = performance.now();
+  let activeAttempt = 0, finished = false, stopped = false;
+  let reportedBytes = -1, reportedTotal = null, reportedTransfer = null, nextNotification = 0;
+  let pendingCompletion = null, cancelPendingTimer = null;
+  const activeObservers = new Set();
+  const publishLoading = (loadedBytes, totalBytes, transfer, flush = false) => {
+    if (stopped) return;
+    const nextTransfer = cloneTransfer(transfer);
+    if (loadedBytes < reportedBytes ||
+        (loadedBytes === reportedBytes && totalBytes === reportedTotal && sameTransfer(nextTransfer, reportedTransfer))) {
+      return;
+    }
+    const now = startupNow();
     if (!flush && now < nextNotification) return;
     reportedBytes = loadedBytes;
     reportedTotal = totalBytes;
+    reportedTransfer = nextTransfer;
     nextNotification = now + 50;
-    notify({phase: 'downloading', asset: 'axiom.wasm', loadedBytes, totalBytes});
+    notify({
+      phase: 'loading',
+      asset: 'axiom.wasm',
+      decoded: {loadedBytes, totalBytes},
+      transfer: cloneTransfer(nextTransfer),
+    });
   };
   return {
     observe(url, pendingResponse) {
-      if (url !== wasmURL || finished) return pendingResponse;
+      if (url !== wasmURL || finished || stopped) return pendingResponse;
       const attempt = ++activeAttempt;
+      const priorEntries = new Set(getResourceEntries(url));
+      const attemptStart = startupNow();
+      const observedEntries = [];
+      let onObserved = null;
+      let resourceObserver = null;
+      const disconnectObserver = () => {
+        if (!resourceObserver) return;
+        try { resourceObserver.disconnect(); } catch {}
+        activeObservers.delete(resourceObserver);
+        resourceObserver = null;
+      };
+      if (typeof PerformanceObserver === 'function') {
+        try {
+          resourceObserver = new PerformanceObserver(list => {
+            let added = false;
+            for (const entry of list.getEntries()) {
+              if (entry.name === url && !priorEntries.has(entry) && !claimedResourceEntries.has(entry)) {
+                observedEntries.push(entry);
+                added = true;
+              }
+            }
+            if (added) onObserved?.();
+          });
+          try {
+            resourceObserver.observe({type: 'resource'});
+          } catch {
+            resourceObserver.observe({entryTypes: ['resource']});
+          }
+          activeObservers.add(resourceObserver);
+        } catch {
+          disconnectObserver();
+        }
+      }
       return pendingResponse.then(response => {
-        if (!response.ok || !response.body || finished || attempt !== activeAttempt) return response;
+        if (!response.ok || !response.body || finished || stopped || attempt !== activeAttempt) {
+          disconnectObserver();
+          return response;
+        }
+        const responseStatus = response.status;
+        const responseType = response.type;
         let loadedBytes = 0, totalBytes = decodedWasmLength(response, artifact);
         let reader, cancelled = false;
         const body = new ReadableStream({
@@ -58,21 +210,50 @@ function observeWasmStartup(wasmURL, artifact, notify) {
               if (done) {
                 reader.releaseLock();
                 controller.close();
-                if (finished || attempt !== activeAttempt) return;
+                if (finished || stopped || attempt !== activeAttempt) {
+                  disconnectObserver();
+                  return;
+                }
                 finished = true;
                 // Retries observe the largest decoded prefix without counting it twice.
                 const finalBytes = Math.max(loadedBytes, reportedBytes);
                 const finalTotal = loadedBytes === finalBytes && totalBytes === finalBytes ? totalBytes : null;
-                publishDownload(finalBytes, finalTotal, true);
-                notify({phase: 'initializing'});
+                let completed = false, timer = 0;
+                const finishWith = transfer => {
+                  if (completed || stopped) return;
+                  completed = true;
+                  clearTimeout(timer);
+                  cancelPendingTimer = null;
+                  onObserved = null;
+                  pendingCompletion = null;
+                  disconnectObserver();
+                  publishLoading(finalBytes, finalTotal, transfer, true);
+                  if (!stopped) notify({phase: 'initializing'});
+                };
+                const resolveNow = () => resolveTransferFromEntries(
+                  url, priorEntries, observedEntries, attemptStart, loadedBytes, responseStatus, responseType);
+                const immediate = resolveNow();
+                if (immediate !== null || !resourceObserver) {
+                  finishWith(immediate ?? UNKNOWN_TRANSFER);
+                  return;
+                }
+                pendingCompletion = () => finishWith(resolveNow() ?? UNKNOWN_TRANSFER);
+                onObserved = () => {
+                  const resolved = resolveNow();
+                  if (resolved !== null) finishWith(resolved);
+                };
+                timer = setTimeout(() => pendingCompletion?.(), 50);
+                cancelPendingTimer = () => clearTimeout(timer);
                 return;
               }
               loadedBytes += value.byteLength;
               if (totalBytes !== null && loadedBytes > totalBytes) totalBytes = null;
-              if (!finished && attempt === activeAttempt && loadedBytes !== totalBytes)
-                publishDownload(loadedBytes, totalBytes);
+              // Fetch does not reliably expose encoded wire bytes or cache vs network status mid-stream.
+              if (!finished && !stopped && attempt === activeAttempt && loadedBytes !== totalBytes)
+                publishLoading(loadedBytes, totalBytes, UNKNOWN_TRANSFER);
               controller.enqueue(value);
             } catch (error) {
+              disconnectObserver();
               if (cancelled) return;
               reader?.releaseLock();
               controller.error(error);
@@ -80,6 +261,7 @@ function observeWasmStartup(wasmURL, artifact, notify) {
           },
           cancel(reason) {
             cancelled = true;
+            disconnectObserver();
             if (!reader) return response.body.cancel(reason);
             const cancellation = reader.cancel(reason);
             reader.releaseLock();
@@ -91,9 +273,23 @@ function observeWasmStartup(wasmURL, artifact, notify) {
         headers.delete('Content-Encoding');
         headers.delete('Content-Length');
         return new Response(body, {status: response.status, statusText: response.statusText, headers});
+      }, error => {
+        disconnectObserver();
+        throw error;
       });
     },
-    stop() { finished = true; },
+    flush() { pendingCompletion?.(); },
+    stop() {
+      stopped = true;
+      finished = true;
+      cancelPendingTimer?.();
+      cancelPendingTimer = null;
+      pendingCompletion = null;
+      for (const observer of activeObservers) {
+        try { observer.disconnect(); } catch {}
+      }
+      activeObservers.clear();
+    },
   };
 }
 
@@ -329,10 +525,10 @@ export async function createRuntime({mount, documentId, restore, initialResource
         onPreview:visible=>{preview.style.visibility=visible?'visible':'hidden';},
         onLocalOperation:onOperation ? bytes=>queueMicrotask(()=>{if(!closed)try{const result=onOperation(bytes);if(result?.catch)result.catch(error=>emitError(listenerError(error)));}catch(error){emitError(listenerError(error));}}) : undefined,
         onDeliveryError:()=>emitError(new AxiomError('OPERATION_DELIVERY_FAILED'))});
-    } finally {startup?.stop();}
+    } finally {startup?.flush(); startup?.stop();}
     if(['_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free','UTF8ToString','stringToNewUTF8'].some(key=>typeof module[key]!=='function'))throw new AxiomError('INCOMPATIBLE_ENGINE');
     const buildInfo = call('version');
-    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1)
+    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1||buildInfo.features?.managedFonts!==1)
       throw new AxiomError('INCOMPATIBLE_ENGINE');
     const initial=mount.getBoundingClientRect(),dpr=devicePixelRatio||1;
     if(!(initial.width>0&&initial.height>0))throw new AxiomError('INVALID_SIZE');
@@ -430,7 +626,16 @@ export async function createRuntime({mount, documentId, restore, initialResource
     };
     if(onChange)subscribe('state',onChange);
     const cpuWorkers=new Set();
-    const api={
+    const fontCommand = (action, args = {}, bytes) => call('fonts', {action, ...args}, bytes).value;
+    const fonts = createManagedFonts({
+      list: () => fontCommand('list'),
+      plan: key => enqueue(() => fontCommand('plan', key === undefined ? {} : {key}), false, false),
+      bind: (fontId, bytes) => enqueue(() => fontCommand('bind', {fontId}, bytes), false),
+      source: fontAssetSource(assets),
+      isOpen: () => !closed && !closing && !closeBarrier,
+      onObserverError: error => emitError(listenerError(error)),
+    });
+    const api={fonts,
       version:SDK_VERSION, canvas:canonical,
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,

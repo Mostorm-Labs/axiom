@@ -129,7 +129,7 @@ runtime::ImageExportResult CanvasEditingRuntime::exportImage(
       }
     }
     const auto validLayout = [](const auto& layout) {
-      if (!layout || !layout->diagnostics.empty()) return false;
+      if (!layout || layout->usesSubstitutedFont || !layout->diagnostics.empty()) return false;
       for (const auto& font : layout->fonts) if (!font.bytes || font.bytes->empty()) return false;
       return true;
     };

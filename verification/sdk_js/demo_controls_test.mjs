@@ -415,7 +415,7 @@ test('brush controls expose Alpha and width limits while honoring fixed-width an
   assert.deepEqual(laser.ranges, ['size', 'opacity', 'colorAlpha', 'laserTailLength', 'laserFadeMs']);
 });
 
-test('demo offers SC and the fallback-enabled NearHub handwriting face', async () => {
+test('demo offers startup faces and prefers the loaded CJK and handwriting fallback faces', async () => {
   const {resolveDemoFontChoices} = await import('../../demos/shared/demo-controls.mjs');
   const sc = {id: '0202fc00000000000000000000000000', family: 'Noto Sans CJK SC'};
   const legacy = {id: '1003fc00000000000000000000000000', family: 'Excalifont'};
@@ -425,7 +425,15 @@ test('demo offers SC and the fallback-enabled NearHub handwriting face', async (
     {id: sc.id, label: 'Noto Sans CJK SC'},
     {id: handwriting.id, label: 'NearHub 手绘'},
   ]);
-  assert.deepEqual(resolveDemoFontChoices([sc, legacy]), [{id: sc.id, label: 'Noto Sans CJK SC'}]);
+  const latin = {id: 'bd33d3f01e91dea357eb3d95bbcfd0f5', family: 'Noto Sans'};
+  assert.deepEqual(resolveDemoFontChoices([latin, legacy]), [
+    {id: latin.id, label: 'Noto Sans Latin'},
+    {id: legacy.id, label: 'NearHub 手绘'},
+  ]);
+  assert.deepEqual(resolveDemoFontChoices([sc, legacy]), [
+    {id: sc.id, label: 'Noto Sans CJK SC'},
+    {id: legacy.id, label: 'NearHub 手绘'},
+  ]);
   assert.deepEqual(resolveDemoFontChoices([fallback]), []);
 });
 

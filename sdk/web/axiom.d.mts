@@ -1,3 +1,5 @@
+import type {RuntimeFonts} from '../api/axiom.mjs';
+export type {ControllerFonts, DynamicFont, FontLoadOptions, FontLoadProgress, FontRestoreResult, LoadedFont, RuntimeFonts} from '../api/axiom.mjs';
 import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,BoardColorMode,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
 export * from '../api/axiom.mjs';
 export type AnchorRect = readonly [number, number, number, number];
@@ -18,16 +20,43 @@ export interface AnchorLayer {
   dispose(): void;
 }
 export function createAnchorLayer(options: {runtime: Runtime}): AnchorLayer;
-export type RuntimeStartupProgress =
+export type WasmTransferProgress =
   | {
-      phase: 'downloading';
-      asset: 'axiom.wasm';
-      /** Decoded bytes read from the main WASM response body. */
-      loadedBytes: number;
-      /** Total decoded bytes, or null when the size cannot be determined reliably. */
+      source: 'network';
+      /** Encoded response body bytes received over the network so far, or null when not reliably observable in real time. */
+      loadedBytes: number | null;
+      /** Total encoded response body bytes, or null when not reliably known. */
       totalBytes: number | null;
     }
-  | {phase: 'initializing'};
+  | {
+      /** Confirmed from cache; no WASM response body was downloaded over the network. */
+      source: 'cache';
+      loadedBytes: 0;
+      totalBytes: 0;
+    }
+  | {
+      /** Transfer source could not be reliably determined. */
+      source: 'unknown';
+      loadedBytes: null;
+      totalBytes: null;
+    };
+export type RuntimeStartupProgress =
+  | {
+      phase: 'loading';
+      asset: 'axiom.wasm';
+      decoded: {
+        /** Decoded bytes read from the main WASM response stream. */
+        loadedBytes: number;
+        /** Total decoded bytes, or null when the size cannot be determined reliably. */
+        totalBytes: number | null;
+      };
+      /** Network-transferred WASM response body bytes, excluding HTTP headers and TLS overhead. */
+      transfer: WasmTransferProgress;
+    }
+  | {
+      /** Main WASM response body has finished reading while Runtime is still initializing; compilation may already be underway. */
+      phase: 'initializing';
+    };
 export interface RuntimeOptions {
   diagnostics?:DiagnosticsOptions;
   mount: HTMLElement; documentId?: Id128; assetBaseURL?: URL | string;
@@ -53,7 +82,7 @@ export interface Runtime {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;boardColorMode:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;boardColorMode:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -93,6 +122,7 @@ export interface Runtime {
   readSection(id?:Id128):{available:boolean;objectId:Id128;children:Id128[];roots:Id128[];groupScope:Id128|null;title:string;titleMaxCharacters:number;titleFrame:SectionTitleFrame|null;boundary:[number,number,number,number];generation:Revision};
   selectSection(id:Id128):Promise<CommandResult>;selectSectionChildren(id:Id128):Promise<CommandResult>;
   group():Promise<CommandResult>;ungroup(id?:Id128):Promise<CommandResult>;enterGroup(id?:Id128):Promise<CommandResult>;leaveGroup():Promise<CommandResult>;
+  readonly fonts:RuntimeFonts;
   text:{read():TextSnapshot;fonts():FontCatalog;fontStatus(id:Id128):FontEntry|null;
     importFont(bytes:Uint8Array, options?:FontImportOptions):Promise<ImportedFont>;
     readCreationDefaults():TextCreationDefaults;setCreationDefaults(defaults:TextCreationDefaults):Promise<CommandResult>;

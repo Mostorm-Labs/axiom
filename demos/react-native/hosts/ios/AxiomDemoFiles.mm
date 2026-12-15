@@ -102,12 +102,12 @@ RCT_EXPORT_METHOD(pickDiagnostic:(RCTPromiseResolveBlock)resolve reject:(RCTProm
     fonts[[@"sha256:" stringByAppendingString:digest]] =
       @{@"url": [bundle URLByAppendingPathComponent:path], @"byteLength": size};
   };
-  NSData *notoData = [NSData dataWithContentsOfURL:[bundle URLByAppendingPathComponent:@"noto-font.json"]];
+  NSData *notoData = [NSData dataWithContentsOfURL:[bundle URLByAppendingPathComponent:@"fonts/noto-sans-cjk-sc/resource.json"]];
   id noto = notoData ? [NSJSONSerialization JSONObjectWithData:notoData options:0 error:nil] : nil;
   if ([noto isKindOfClass:NSDictionary.class]) {
-    addFont(noto, @"axiom-font.otf");
+    addFont(noto, @"fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf");
   } else {
-    NSURL *url = [bundle URLByAppendingPathComponent:@"axiom-font.otf"];
+    NSURL *url = [bundle URLByAppendingPathComponent:@"fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf"];
     NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
     if (data.length && data.length <= AxiomMaxDiagnosticPart)
       fonts[AxiomFontDigest(data)] = @{@"url": url, @"byteLength": @(data.length)};

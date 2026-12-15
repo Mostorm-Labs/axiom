@@ -305,7 +305,7 @@ int axiom_call(axiom_runtime id,
                                 : std::string{};
         const bool editing =
             cmd == "data" || cmd == "version" || cmd == "diagnostics" || cmd == "windowsInkPreview" ||
-            cmd == "text" || cmd == "textEdit" ||
+            cmd == "text" || cmd == "textEdit" || cmd == "fonts" ||
             cmd == "state" || cmd == "frame" || cmd == "selection" || cmd == "hover" ||
             cmd == "readSection" || cmd == "readBoardOverview" || cmd == "presets" || action == "list" || action == "bytes" ||
             action == "read" || action == "readCrop" || action == "token" || action == "receipt";

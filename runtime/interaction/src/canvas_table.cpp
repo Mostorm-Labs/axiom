@@ -132,8 +132,9 @@ runtime::TableResult CanvasEditingRuntime::tableCommand(const runtime::TableRequ
     const auto& patch=request.format;if(patch.italic||patch.underline||patch.strikethrough||patch.bulleted)return failure;
     if(patch.color||patch.fontSize||patch.font||patch.bold||patch.alignment){
       if(cell.text.document.paragraphs.empty()){
-        const auto* manifest=textManifest();if(!manifest)return failure;const auto font=std::find_if(manifest->entries.begin(),manifest->entries.end(),[](const auto& e){return e.resource_kind==ResourceKind::kFont;});if(font==manifest->entries.end())return failure;
-        Paragraph p;p.id=allocateTextIdentity();p.style={ParagraphAlignment::kLeft,1,0,0};p.runs.push_back({"",{font->resource_id,16,400,false,false,{0,0,0,1}}});cell.text.document.paragraphs.push_back(p);
+        const auto font = initialTextFont();
+        if (!font) return failure;
+        Paragraph p;p.id=allocateTextIdentity();p.style={ParagraphAlignment::kLeft,1,0,0};p.runs.push_back({"",{*font,16,400,false,false,{0,0,0,1}}});cell.text.document.paragraphs.push_back(p);
       }
       for(auto& p:cell.text.document.paragraphs){if(patch.alignment)p.style.alignment=static_cast<ParagraphAlignment>(*patch.alignment);for(auto& run:p.runs){auto& style=run.style;if(patch.color){const auto& c=*patch.color;style.color={c[0],c[1],c[2],c[3]};}if(patch.fontSize)style.font_size=*patch.fontSize;if(patch.font)style.font_resource_id=ResourceId{*patch.font};if(patch.bold)style.weight=*patch.bold?700:400;}}
     }

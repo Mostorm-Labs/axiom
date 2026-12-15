@@ -1,0 +1,10 @@
+{
+  "fonts": [
+    {"key":"noto-sans-latin","label":"Noto Sans Latin","source":"imported/NotoSansLatin/resource.json","embedded":"kNotoSansLatin","default":true},
+    {"key":"excalifont","label":"Excalifont","source":"imported/catalog.json","index":0,"embedded":"kExcalifont"},
+    {"key":"noto-sans-cjk-sc","label":"Noto Sans CJK SC","source":"noto-sans-cjk-sc/resource.json","asset":"noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf"},
+    {"key":"xiaolai","label":"Xiaolai","source":"imported/catalog.json","index":1,"asset":"Xiaolai/Xiaolai-Regular.ttf"},
+    {"key":"excalifont-xiaolai","label":"Excalifont + Xiaolai","source":"imported/catalog.json","index":2,"embedded":"kExcalifont"},
+    {"key":"excalifont-noto","label":"Excalifont + Noto Sans CJK SC","source":"imported/catalog.json","index":3,"embedded":"kExcalifont"}
+  ]
+}

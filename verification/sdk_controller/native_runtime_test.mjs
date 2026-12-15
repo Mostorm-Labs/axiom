@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
+import {fontAssetSource} from '../../sdk/api/internal/managed-fonts.mjs';
 import {createTransportController} from '../../sdk/api/internal/transport.mjs';
 import {SDK_VERSION, SDK_SEMVER} from '../../sdk/api/axiom.mjs';
 const child=spawn(process.argv[2],[],{stdio:['pipe','pipe','inherit']});
@@ -11,7 +12,16 @@ const raw=(command,args={},bytes)=>new Promise(resolve=>{waiting.push(r=>{if(r.b
 const request=async(...args)=>{const r=await raw(...args);assert(r.ok,JSON.stringify(r));return r;};
 try{
  await request('open',{documentId:'a'.repeat(32),builtinFonts:true});
- const c=createTransportController({owner:'real-session',version:SDK_VERSION,request:raw,subscribe(){return ()=>{};},close:()=>request('close')});
+ const progress = [];
+ let reads = 0;
+ const fontSource = fontAssetSource(undefined, async (path, expected, report) => {
+   assert.equal(path, 'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf');
+   ++reads;
+   const bytes = await readFile(new URL('../../assets/fonts/' + path.slice(6), import.meta.url));
+   report(bytes.length, expected);
+   return bytes;
+ });
+ const c=createTransportController({owner:'real-session',version:SDK_VERSION,request:raw,fontSource,fontUploadChunks:true,subscribe(){return ()=>{};},close:()=>request('close')});
  const build=await c.readBuildInfo();
  assert.equal(build.sdkSemver,SDK_SEMVER);assert.equal(build.sdkVersion,build.sdkSemver+'.'+build.buildNumber);assert(Number.isSafeInteger(build.buildNumber));
  assert.equal((await c.readState()).documentId,'a'.repeat(32));
@@ -19,6 +29,21 @@ try{
  const initialPen=await c.readBrushConfig();
  assert.deepEqual([initialPen.size,initialPen.thinning],[4,0]);
  assert.equal(build.features.boardColorMode,1);
+ assert.equal(build.features.managedFonts,1);
+ assert.deepEqual((await c.fonts.list()).filter(f => f.loaded).map(f => f.key), ['noto-sans-latin','excalifont']);
+ assert.deepEqual(await c.fonts.load(), {loaded:[],failed:[]});
+ const beforeFontLoad = await c.readState();
+ const noto = await c.fonts.load('noto-sans-cjk-sc',{onProgress:e=>progress.push(e.phase)});
+ assert.equal(noto.fontId, '0202fc00000000000000000000000000');
+ assert.deepEqual(progress, ['downloading','binding']);
+ assert.equal((await c.fonts.load('noto-sans-cjk-sc')).fontId, noto.fontId);
+ assert.equal(reads, 1);
+ assert.equal((await c.readState()).generation, beforeFontLoad.generation);
+ assert.equal((await c.readState()).canUndo, false);
+ assert.equal((await c.resources.list()).entries.length, 0);
+ await c.text.create(18,18);
+ assert.equal((await c.text.read()).format.font, 'bd33d3f01e91dea357eb3d95bbcfd0f5');
+ await c.text.finish();
  assert.equal(await c.readBoardColorMode(),'light');
  const originalBackground=await c.readBackground();
  assert.equal(await c.setBoardColorMode('dark'),'dark');

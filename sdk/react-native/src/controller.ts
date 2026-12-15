@@ -2,6 +2,7 @@ import type {Controller, ControllerOptions} from '../../api/axiom.mjs';
 import {AxiomError, SDK_VERSION} from '../../api/axiom.mjs';
 import {createTransportController, type TransportReply} from '../../api/internal/transport.mjs';
 import {copyDiagnosticsOptions, copyValue} from '../../api/internal/values.mjs';
+import {fontAssetSource, type FontAssetLoader} from '../../api/internal/managed-fonts.mjs';
 import {Platform} from 'react-native';
 import NativeAxiom from './specs/NativeAxiom';
 
@@ -97,6 +98,10 @@ function copyInkOptions(settings: Partial<HostInkSettings>, android: boolean) {
 }
 
 export interface NativeControllerOptions extends ControllerOptions {
+  /** Asset root URL. Official external faces live below its fonts/ directory. */
+  readonly fontAssetBaseURL?: string;
+  /** Override URL loading with a stream or packaged asset reader. */
+  readonly fontAssetLoader?: FontAssetLoader;
   /** Compatible Android hosts try canvas-local round-pen acceleration unless disabled. */
   readonly androidInkPreview?: Partial<AndroidInkPreviewSettings>;
   /** Windows SDK defaults to immediate round-pen preview in brush paint until presentation. */
@@ -115,7 +120,8 @@ export async function createNativeController(options:NativeControllerOptions):Pr
       options.documentId !== undefined && (!/^[0-9a-f]{32}$/.test(options.documentId) || /^0+$/.test(options.documentId))) {
     throw new AxiomError('INVALID_ARGUMENT');
   }
-  const {onError,restore,diagnostics,androidInkPreview,windowsInkPreview,...values}=options;
+  const {onError,restore,diagnostics,androidInkPreview,windowsInkPreview,fontAssetBaseURL,fontAssetLoader,...values}=options;
+  const fontSource = fontAssetSource(fontAssetBaseURL, fontAssetLoader);
   const android=Platform.OS==='android';
   const windows=Platform.OS==='windows';
   if ((!android && androidInkPreview !== undefined) || (!windows && windowsInkPreview !== undefined))
@@ -215,6 +221,9 @@ export async function createNativeController(options:NativeControllerOptions):Pr
   // State notifications only; native Host services input and presentation.
   const timer=setInterval(()=>{void dispatchEvents().catch(e=>onError?.(e));},32);
   const controller=createTransportController({owner:sessionToken,version:SDK_VERSION,
+    fontSource, fontUploadChunks: true,
+    onFontObserverError: error => onError?.(error instanceof AxiomError
+      ? error : new AxiomError('EVENT_LISTENER_FAILED', String(error))),
     request:(command,args,bytes)=>request(command,args as object,bytes),
     subscribe,
     dispatchEvents:async()=>{for(const s of listeners.values())s.paused=false;await dispatchEvents(true);},

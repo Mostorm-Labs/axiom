@@ -375,6 +375,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] runtime::ImageExportResult exportImage(const runtime::ImageExportOptions&) noexcept;
   [[nodiscard]] foundation::DocumentBackground documentBackground() const noexcept { return semanticObjects_.documentBackground(); }
   [[nodiscard]] bool setDocumentBackground(const foundation::DocumentBackground&);
+  [[nodiscard]] std::vector<semantic::ObjectId> referencedTextFonts() const {
+    return semanticObjects_.referencedTextFonts();
+  }
   [[nodiscard]] std::vector<semantic::ObjectRecord> snapshotObjects() const { return semanticObjects_.allObjects(); }
   [[nodiscard]] SnapshotRestoreOutcome restoreSnapshotBeforeSurface(const semantic::SemanticSnapshot& snapshot,
       const semantic::SnapshotBootstrapper::CheckpointBinding& binding,
@@ -670,6 +673,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     resourceManifestPort_ = manifest == nullptr ? &resourceManifest_ : manifest;
   }
   void refreshResourceManifestServices() noexcept;
+  void setManagedTextDefault(semantic::ResourceId font) noexcept;
   [[nodiscard]] bool refreshResourceDerivedState(bool restoredResourcesReady = false) noexcept;
   [[nodiscard]] std::uint64_t canonicalFrameCount() const noexcept {
     return canonicalFrameCount_;
@@ -829,6 +833,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::vector<semantic::ObjectRecord> textObjects() const override { return semanticObjects_.allObjects(); }
   std::string textFontName(semantic::ObjectId) const override;
   const semantic::ResourceManifest* textManifest() const noexcept override { return resourceManifestPort_; }
+  std::optional<semantic::ResourceId> initialTextFont() const noexcept override;
   semantic::ObjectId allocateTextIdentity() override;
   semantic::OperationId allocateTextOperation() override { return allocateOperationId(); }
   semantic::PrepareResult prepareTextOperation(const semantic::Operation&) const override;
@@ -1007,6 +1012,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unique_ptr<canvas::IncrementalRuntimeCoordinator> sceneCoordinator_;
   std::unique_ptr<canvas::ISemanticSceneCompiler> sceneCompiler_;
   text::RichTextLayoutService* textLayoutService_ = nullptr;
+  std::optional<semantic::ResourceId> managedTextDefault_;
   render::ImageResourceResolver* imageResolver_ = nullptr;
   bool imageExportActive_ = false;
   std::unique_ptr<render::RenderViewRuntime> selectionView_;

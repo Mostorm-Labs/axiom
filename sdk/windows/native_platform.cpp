@@ -302,6 +302,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
 class Platform final : public NativePlatform {
     State state_;
     HWND parent_;
+    std::filesystem::path assetBase_;
     HMODULE module_ = module();
     std::wstring name_ = className();
     bool registered_ = false;
@@ -310,7 +311,11 @@ class Platform final : public NativePlatform {
     bool annotationInkPresenter_ = false;
 
   public:
-    explicit Platform(HWND parent) : parent_(parent) {}
+    Platform(HWND parent, const std::filesystem::path& assetBase) : parent_(parent), assetBase_(assetBase) {}
+    std::optional<std::string> fontAssetBase() const override {
+        const auto utf8 = assetBase_.generic_u8string();
+        return std::string(utf8.begin(), utf8.end());
+    }
     ~Platform() override {
         release();
     }
@@ -562,7 +567,7 @@ class Platform final : public NativePlatform {
     }
 };
 } // namespace
-std::unique_ptr<NativePlatform> makeNativePlatform(HWND p, const std::filesystem::path&) {
-    return std::make_unique<Platform>(p);
+std::unique_ptr<NativePlatform> makeNativePlatform(HWND p, const std::filesystem::path& assetBase) {
+    return std::make_unique<Platform>(p, assetBase);
 }
 } // namespace canvas::sdk

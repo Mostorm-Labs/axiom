@@ -188,7 +188,7 @@ window.probe={errors,ready:null,legacyBytes:null,
 
     // Pure green paper already has lightness 0.5. Background equality
     // alone cannot decide whether a cached frame is current.
-    const font=await fetch('./font-assets/fonts/Excalifont/Excalifont-Regular.ttf');
+    const font=await fetch('./fonts/Excalifont/Excalifont-Regular.ttf');
     const {fontId}=await b.text.importFont(new Uint8Array(await font.arrayBuffer()));
     await b.text.setCreationDefaults({font:fontId,color:[0,0,0,1]});
     const {objectId}=await b.table.create({rows:1,columns:2,x:8,y:16});

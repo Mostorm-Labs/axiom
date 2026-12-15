@@ -1,6 +1,7 @@
 #include "canvas/interaction/text_edit_session.hpp"
 #include "canvas/interaction/sibling_order.hpp"
 #include "canvas/semantic/table_content.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
 
 #include "canvas/interaction/session_manager.hpp"
 #include "canvas/semantic/rich_text_state.hpp"
@@ -18,10 +19,7 @@ bool validFormat(const TextFormatPatch& patch, const ResourceManifest* manifest)
     if(patch.fontSize && (!std::isfinite(*patch.fontSize) || *patch.fontSize<=0 || *patch.fontSize>65536))return false;
     if(patch.color)for(const auto c:*patch.color)if(!std::isfinite(c) || c<0 || c>1)return false;
     if(patch.alignment && (*patch.alignment<1 || *patch.alignment>3))return false;
-    if(patch.font) {
-        if(!manifest || std::none_of(manifest->entries.begin(),manifest->entries.end(),[&](const auto& e){return e.resource_kind==ResourceKind::kFont && e.resource_id.value==*patch.font;}))return false;
-    }
-    return true;
+    return !patch.font || (manifest && semantic::internal::resolveFontResource(*manifest, ResourceId{*patch.font}));
 }
 void applyFormat(TextStyle& style, const TextFormatPatch& patch) {
         if(patch.color){const auto& c=*patch.color;style.color={c[0],c[1],c[2],c[3]};}
@@ -178,6 +176,14 @@ bool sameSession(TextSessionToken a, TextSessionToken b) {
     return a == b;
 }
 } // namespace
+
+std::optional<semantic::ResourceId> TextEditPort::initialTextFont() const noexcept {
+    const auto* manifest = textManifest();
+    if (!manifest) return std::nullopt;
+    const auto font = std::find_if(manifest->entries.begin(), manifest->entries.end(),
+        [](const auto& entry) { return entry.resource_kind == semantic::ResourceKind::kFont; });
+    return font == manifest->entries.end() ? std::nullopt : std::optional{font->resource_id};
+}
 
 TextEditSession::TextEditSession(TextEditPort& owner, InteractionSessionManager& manager)
     : owner_(owner), manager_(manager) {}
@@ -365,11 +371,19 @@ runtime::TextEditorSnapshot TextEditSession::read() {
         }
     }
 
-    if(const auto* manifest=owner_.textManifest())for(const auto& f:manifest->entries) {
-        if(f.resource_kind!=ResourceKind::kFont)continue;
-        std::string name=owner_.textFontName(f.resource_id.value);
-        if(name.empty())name="Font "+f.content_hash.substr(7,8);
-        out.fonts.push_back({f.resource_id.value,std::move(name)});
+    if (const auto* manifest = owner_.textManifest()) {
+        for (const auto& font : manifest->entries) {
+            if (font.resource_kind != ResourceKind::kFont) continue;
+            auto name = owner_.textFontName(font.resource_id.value);
+            if (name.empty()) name = "Font " + font.content_hash.substr(7, 8);
+            out.fonts.push_back({font.resource_id.value, std::move(name)});
+        }
+        for (const auto& font : semantic::internal::managedFonts()) {
+            const auto id = font.entry.resource_id;
+            if (semantic::internal::resolveFontResource(*manifest, id) != &font.entry) continue;
+            auto name = owner_.textFontName(id.value);
+            if (!name.empty()) out.fonts.push_back({id.value, std::move(name)});
+        }
     }
     return out;
 }
@@ -705,13 +719,10 @@ runtime::TextStatus TextEditSession::formatObject(ObjectId id, const TextFormatP
     if (!original) return TextStatus::kRejected;
     auto content = *original;
     if (content.document.paragraphs.empty()) {
-        const auto* manifest = owner_.textManifest();
-        if (!manifest) return TextStatus::kRejected;
-        const auto font = std::find_if(manifest->entries.begin(), manifest->entries.end(),
-            [](const auto& entry) { return entry.resource_kind == ResourceKind::kFont; });
-        if (font == manifest->entries.end()) return TextStatus::kRejected;
+        const auto font = owner_.initialTextFont();
+        if (!font) return TextStatus::kRejected;
         const auto& color = defaults_.color;
-        const auto initialFont = defaults_.font ? ResourceId{*defaults_.font} : font->resource_id;
+        const auto initialFont = defaults_.font ? ResourceId{*defaults_.font} : *font;
         TextStyle initial{initialFont, 16, 400, false, false, {color[0], color[1], color[2], color[3]}};
         content.document.paragraphs.push_back({identity(), {ParagraphAlignment::kCenter, 1, 0, 0}, {{"", initial}}});
     }
@@ -746,11 +757,8 @@ runtime::TextReceipt TextEditSession::intent(const TextIntent& request) {
         const auto* manifest = owner_.textManifest();
         if (!manifest)
             return outcome(TextStatus::kRejected, request.requestId);
-        const auto font =
-            std::find_if(manifest->entries.begin(), manifest->entries.end(), [](const auto& entry) {
-                return entry.resource_kind == ResourceKind::kFont;
-            });
-        if (font == manifest->entries.end() || !validateResourceManifest(*manifest))
+        const auto font = owner_.initialTextFont();
+        if (!font || !validateResourceManifest(*manifest))
             return outcome(TextStatus::kRejected, request.requestId);
         if (!std::isfinite(request.viewX) || !std::isfinite(request.viewY))
             return outcome(TextStatus::kRejected, request.requestId);
@@ -801,12 +809,7 @@ runtime::TextReceipt TextEditSession::intent(const TextIntent& request) {
                  richContent(*existing)->document.paragraphs)
                 for (const auto& run : paragraph.runs) {
                     if (!run.style.font_resource_id ||
-                        std::none_of(manifest->entries.begin(),
-                                     manifest->entries.end(),
-                                     [&](const auto& entry) {
-                                         return entry.resource_kind == ResourceKind::kFont &&
-                                                entry.resource_id == *run.style.font_resource_id;
-                                     }))
+                        !semantic::internal::resolveFontResource(*manifest, *run.style.font_resource_id))
                         return outcome(TextStatus::kRejected, request.requestId);
                 }
         if (attachment_ == std::numeric_limits<std::uint64_t>::max() ||
@@ -832,7 +835,7 @@ runtime::TextReceipt TextEditSession::intent(const TextIntent& request) {
         typingStyle_ = false;
         paragraphStyle_ = {existing && shapeLabelTarget(*existing) ? ParagraphAlignment::kCenter
                                                                    : ParagraphAlignment::kLeft, 1, 0, 0};
-        style_ = {font->resource_id, 16, 400, false, false, {0, 0, 0, 1}};
+        style_ = {*font, 16, 400, false, false, {0, 0, 0, 1}};
         if (request.kind == TextIntentKind::kCreate ||
             (existing && shapeLabelTarget(*existing) && !std::get<ShapeContent>(existing->content).label)) {
             TextFormatPatch patch;
