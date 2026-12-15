@@ -80,8 +80,9 @@ presets. It sends measured samples to the HWND owner. Axiom draws its selected
 brush preview from the same samples. Axiom's touch arbitration admits finger
 strokes to the overlay and retains its viewport gestures.
 
-Ordinary child canvases (including WPF), RNW and InkPresenter annotations share the same round-tip
-Direct2D overlay on InkDesktopHost. The independent input callback queues
+Ordinary child canvases (including WPF), RNW and InkPresenter annotations
+default to a round-tip Direct2D overlay on InkDesktopHost. In this mode the
+independent input callback queues
 preview copies without waiting for graphics submission. The host groups
 pending moves by contact and expedites presses, touch admission, lifts and
 cancellations. Each update reconstructs the dirty
@@ -90,7 +91,11 @@ limits the visual lead to 16 ms of motion, four sample spacings and 48 physical
 pixels. A sharp turn, lift or cancellation removes the lead. A 32 ms inactivity
 timer retracts it on a pause. These tuning values are private to presentation.
 Only measured points enter Axiom input, History, snapshots and Operations.
-Rotated marker tips retain system drawing. The separate delegated trail is unchanged.
+With `roundComposition="inkPresenter"` the system draws the temporary round
+stroke and handles its wet ink. Both modes use the existing Windows Ink
+handoff. Switching leaves the brush, document, history, and Skia preference
+intact. Rotated marker tips retain system drawing. The separate delegated
+trail is unchanged.
 
 Concurrent contacts each have their own preview lifetime. Axiom commits each
 completed stroke once through History and OperationEngine. Windows Ink keeps
@@ -171,6 +176,8 @@ timers and graphics resources. The SDK DLL keeps its normal unload contract.
 | Field | Accepted value and effect |
 | --- | --- |
 | enabled | Boolean. Disabling returns contacts to normal Axiom input. |
+| roundComposition | `direct2d` (default) or `inkPresenter` for accelerated `round-regular` and `round-handdrawn` previews. Check for this field in settings before configuring an older SDK. |
+| roundSkiaPreview | Boolean, default true. False suppresses Skia for accelerated round contacts on live boards. Other contacts keep their regular preview. |
 | brushMode | `round` for the two round presets, `allInk` for persistent writing brushes, or `roundAndMarker` for the legacy Windows family filter. Laser is always excluded. |
 | color | `brush` follows the board color mode. An explicit #RRGGBB value stays fixed in both modes. |
 | opacity | `brush` for brush alpha multiplied by opacity, or a number from 0 to 1. Zero uses the ordinary input path. |

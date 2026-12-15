@@ -18,12 +18,14 @@ inline Json previewPatch(const Json& patch) {
 struct Options {
     bool enabled = true, all = false, usePenColor = false, usePenAlpha = false, onLift = false;
     bool roundSkiaPreview = true;
+    bool systemRoundInk = false;
     unsigned rgb = 0x0866FF;
     int alpha = 60, show = 0, hold = 80;
     Json json() const {
         char hex[12]{};
         std::snprintf(hex, sizeof(hex), "#%06x", rgb & 0xffffffu);
         return {{"enabled", enabled}, {"roundSkiaPreview", roundSkiaPreview},
+                {"roundComposition", systemRoundInk ? "inkPresenter" : "direct2d"},
                 {"brushMode", all ? "allInk" : "round"},
                 {"color", usePenColor ? "brush" : hex},
                 {"opacity", usePenAlpha ? Json("brush") : Json(alpha / 100.)},
@@ -34,6 +36,7 @@ struct Options {
     void accept(const Json& value) {
         enabled = value.at("enabled").get<bool>();
         roundSkiaPreview = value.value("roundSkiaPreview", true);
+        systemRoundInk = value.value("roundComposition", "direct2d") == "inkPresenter";
         all = value.at("brushMode") == "allInk";
         onLift = value.at("hideAfter") == "lift";
         const std::string color = value.at("color");

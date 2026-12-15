@@ -788,8 +788,9 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
             (settings.width != state->inkSettings.width || settings.height != state->inkSettings.height))
             winrt::check_hresult(state->desktop->SetSize(static_cast<float>(settings.width),
                                                          static_cast<float>(settings.height)));
-        // Rotation and flat marker tips stay with the system presenter.
-        const bool independent = !settings.rectangularTip;
+        // Either renderer feeds the same input mailbox. Markers always use
+        // the system presenter for their rotated, rectangular tips.
+        const bool independent = !settings.rectangularTip && !settings.systemRoundInk;
         if (independent != state->independent) {
             state->ink.InputProcessingConfiguration().Mode(
                 independent ? Ink::InkInputProcessingMode::None : Ink::InkInputProcessingMode::Inking);
@@ -800,14 +801,13 @@ bool AnnotationInkPresenter::configure(const AnnotationInkSettings& settings) no
             state->visible = !settings.showDelayMs;
             winrt::check_hresult(state->opacityVisual->SetOpacity(state->visible ? settings.opacity : kWaitingForInkOpacity));
         }
-        // The independent round renderer consumes inkSettings directly. Only
-        // system-rendered markers need WinRT tip attributes when zoom changes.
+        // Refresh the system tip on renderer switches as well as brush and zoom changes.
         if (settings.enabled && !independent) {
             auto style = state->ink.CopyDefaultDrawingAttributes();
             style.Color(winrt::Windows::UI::Color{255, settings.r, settings.g, settings.b});
             style.DrawAsHighlighter(false);
             style.Size({settings.tipWidth, settings.tipHeight});
-            style.PenTip(Ink::PenTipShape::Rectangle);
+            style.PenTip(settings.rectangularTip ? Ink::PenTipShape::Rectangle : Ink::PenTipShape::Circle);
             const auto cos = std::cos(settings.angle), sin = std::sin(settings.angle);
             style.PenTipTransform({cos, sin, -sin, cos, 0, 0});
             style.IgnorePressure(!settings.pressure);

@@ -68,10 +68,17 @@ void queuedPreview() {
 
 void optionsAndBrushes() {
     const WindowsInkOptions defaults;
-    check(defaults.json() == Json{{"enabled",true},{"roundSkiaPreview",true},{"brushMode","round"},{"color","brush"},{"opacity","brush"},
+    check(defaults.json() == Json{{"enabled",true},{"roundSkiaPreview",true},{"roundComposition","direct2d"},{"brushMode","round"},{"color","brush"},{"opacity","brush"},
                                   {"showDelayMs",0},{"hideAfter","presented"},{"hideDelayMs",0}},
           "use the same default paint and timing as the Android adapter");
+    const auto system = defaults.patched({{"roundComposition", "inkPresenter"}, {"roundSkiaPreview", false},
+                                          {"hideDelayMs", 250}});
+    check(system && system->json().at("roundComposition") == "inkPresenter" &&
+          system->patched({{"enabled", false}})->json().at("roundComposition") == "inkPresenter",
+          "system composition survives partial updates");
     const auto only = defaults.patched({{"roundSkiaPreview", false}, {"hideDelayMs", 250}});
+    check(system->patched({{"roundComposition", "direct2d"}}) == only,
+          "restoring Direct2D preserves Skia preview and hold time");
     check(only && only->json().at("roundSkiaPreview") == false && only->hideDelayMs == 250,
           "disable only the duplicate preview and keep the platform handoff");
     check(only->allows("round-regular", InkFamily::kRound) &&
@@ -119,6 +126,7 @@ void optionsAndBrushes() {
     check(!clear->patched({{"enabled", false}})->allows("round-regular", InkFamily::kRound), "disable the overlay");
     check(!clear->patched({{"opacity", 0}})->allows("round-regular", InkFamily::kRound), "zero opacity uses normal input");
     for (const auto& invalid : std::vector<Json>{
+             {{"roundComposition", "auto"}}, {{"roundComposition", false}}, {{"roundComposition", nullptr}},
              nullptr, Json::array(), {{"enabled", 1}}, {{"roundSkiaPreview", 0}}, {{"roundSkiaPreview", nullptr}}, {{"brushMode", "laser"}}, {{"color", "red"}},
              {{"color", "#12345g"}}, {{"opacity", 1.01}}, {{"opacity", nullptr}}, {{"opacity", -0.2}},
              {{"showDelayMs", -1}}, {{"showDelayMs", 1.5}}, {{"hideDelayMs", 251}}, {{"hideAfter", "commit"}},
@@ -136,7 +144,7 @@ void probeSettings() {
     check(ink_probe::Options::defaults().json() == WindowsInkOptions{}.json(),
           "the probe reset should match RNW startup defaults");
     ink_probe::Options custom;
-    custom.all = custom.onLift = true;
+    custom.all = custom.onLift = custom.systemRoundInk = true;
     custom.show = 250;
     custom.hold = 0;
     custom.alpha = 37;

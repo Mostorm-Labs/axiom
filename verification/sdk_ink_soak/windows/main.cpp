@@ -224,7 +224,8 @@ struct Probe {
         settle(180);
         at(360,240);
         const auto value = board->call(previewRead).at("value");
-        const Json defaults = {{"enabled",true},{"roundSkiaPreview",true},{"brushMode","round"},{"color","brush"},{"opacity","brush"},
+        const Json defaults = {{"enabled",true},{"roundSkiaPreview",true},{"roundComposition","direct2d"},
+                               {"brushMode","round"},{"color","brush"},{"opacity","brush"},
                                {"hideAfter","presented"},{"hideDelayMs",0},{"showDelayMs",0}};
         require(value.at("status") == "ready" && value.at("settings") == defaults, "Windows Ink defaults or readiness");
         const auto s = state();

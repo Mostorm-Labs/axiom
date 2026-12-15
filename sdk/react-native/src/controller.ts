@@ -50,11 +50,16 @@ export interface AndroidInkPreviewSettings extends NativeInkPreviewSettings {
 }
 export type AndroidInkPreviewState = NativeInkPreviewState<AndroidInkPreviewSettings>;
 export type AndroidInkPreview = NativeInkPreview<AndroidInkPreviewSettings>;
-export type WindowsInkPreviewSettings = NativeInkPreviewSettings;
-export type WindowsInkPreviewState = NativeInkPreviewState;
-export type WindowsInkPreview = NativeInkPreview;
+export interface WindowsInkPreviewSettings extends NativeInkPreviewSettings {
+  /** Live round strokes only. Defaults to direct2d. Older Windows hosts omit it. */
+  readonly roundComposition?: 'direct2d' | 'inkPresenter';
+}
+export type WindowsInkPreviewState = NativeInkPreviewState<WindowsInkPreviewSettings>;
+export type WindowsInkPreview = NativeInkPreview<WindowsInkPreviewSettings>;
 
-function copyInkOptions(settings: Partial<AndroidInkPreviewSettings>, android: boolean) {
+type HostInkSettings = AndroidInkPreviewSettings & WindowsInkPreviewSettings;
+
+function copyInkOptions(settings: Partial<HostInkSettings>, android: boolean) {
   const options = copyValue(settings);
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new AxiomError('INVALID_ARGUMENT');
   for (const [key, value] of Object.entries(options)) {
@@ -62,6 +67,9 @@ function copyInkOptions(settings: Partial<AndroidInkPreviewSettings>, android: b
       case 'enabled':
       case 'roundSkiaPreview':
         if (typeof value === 'boolean') continue;
+        break;
+      case 'roundComposition':
+        if (!android && (value === 'direct2d' || value === 'inkPresenter')) continue;
         break;
       case 'brushMode':
         if (value === 'round' || value === 'allInk') continue;
@@ -132,12 +140,12 @@ export async function createNativeController(options:NativeControllerOptions):Pr
     });nativeTail=task.catch(()=>{});return task.finally(()=>{--pendingCalls;});
   };
   let nextPreviewRead=0, recoveryCount=0;
-  const requestInkPreview=async(action:'read'|'configure',settings?:Partial<AndroidInkPreviewSettings>)=>{
+  const requestInkPreview=async(action:'read'|'configure',settings?:Partial<HostInkSettings>)=>{
     if(closed||closing)throw new AxiomError(closed?'CLOSED':'BUSY');
     const args=action==='read' ? {action} : {action,settings:copyInkOptions(settings!,android)};
     const reply=await request(windows ? 'windowsInkPreview' : 'androidInkPreview',args);
     if(!reply.ok)throw new AxiomError(reply.code??'REJECTED');
-    const value=reply.value as AndroidInkPreviewState;
+    const value=reply.value as NativeInkPreviewState<HostInkSettings>;
     // Older native hosts return just settings and status.
     recoveryCount=value.recoveryCount ?? 0;
     if(action==='configure')nextPreviewRead=0;
@@ -221,10 +229,10 @@ export async function createNativeController(options:NativeControllerOptions):Pr
       }
     }
   });
-  const preview:AndroidInkPreview = Object.freeze({
-    subscribe:(fn:(event:NativeInkPreviewEvent<AndroidInkPreviewSettings>)=>void)=>subscribe('inkPreview',fn),
+  const preview:NativeInkPreview<HostInkSettings> = Object.freeze({
+    subscribe:(fn:(event:NativeInkPreviewEvent<HostInkSettings>)=>void)=>subscribe('inkPreview',fn),
     read:()=>requestInkPreview('read'),
-    configure:(settings:Partial<AndroidInkPreviewSettings>)=>requestInkPreview('configure',settings),
+    configure:(settings:Partial<HostInkSettings>)=>requestInkPreview('configure',settings),
   });
   return Object.freeze({...controller,sessionToken,
     androidInkPreview:android ? preview : undefined,

@@ -18,6 +18,7 @@ struct WindowsInkOptions {
     bool enabled = true;
     // Only round presets may omit the regular preview under a live Windows layer.
     bool roundSkiaPreview = true;
+    bool systemRoundInk = false;
     WindowsInkBrushes brushes = WindowsInkBrushes::kRoundPresets;
     std::optional<std::uint32_t> rgb;
     std::optional<double> opacity;
@@ -48,6 +49,10 @@ struct WindowsInkOptions {
                 next.enabled = value.get<bool>();
             } else if (key == "roundSkiaPreview" && value.is_boolean()) {
                 next.roundSkiaPreview = value.get<bool>();
+            } else if (key == "roundComposition") {
+                if (value == "direct2d") next.systemRoundInk = false;
+                else if (value == "inkPresenter") next.systemRoundInk = true;
+                else return std::nullopt;
             } else if (key == "brushMode") {
                 if (value == "round") next.brushes = WindowsInkBrushes::kRoundPresets;
                 else if (value == "allInk") next.brushes = WindowsInkBrushes::kAllInk;
@@ -95,7 +100,9 @@ struct WindowsInkOptions {
         }
         const auto mode = brushes == WindowsInkBrushes::kRoundPresets ? "round" :
                           brushes == WindowsInkBrushes::kAllInk ? "allInk" : "roundAndMarker";
-        return {{"enabled", enabled}, {"roundSkiaPreview", roundSkiaPreview}, {"brushMode", mode}, {"color", color},
+        return {{"enabled", enabled}, {"roundSkiaPreview", roundSkiaPreview},
+                {"roundComposition", systemRoundInk ? "inkPresenter" : "direct2d"},
+                {"brushMode", mode}, {"color", color},
                 {"opacity", opacity ? nlohmann::json(*opacity) : nlohmann::json("brush")},
                 {"showDelayMs", showDelayMs}, {"hideAfter", hideOnLift ? "lift" : "presented"},
                 {"hideDelayMs", hideDelayMs}};

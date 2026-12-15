@@ -5,7 +5,8 @@ void verifyDefaults(const wchar_t* assets) {
     Window parent;
     require(parent.handle, "create ordinary Win32 parent");
     const Json expected = {{"brushMode", "round"}, {"color", "brush"}, {"opacity", "brush"},
-                           {"enabled", true}, {"roundSkiaPreview", true}, {"hideAfter", "presented"}, {"hideDelayMs", 0}, {"showDelayMs", 0}};
+                           {"enabled", true}, {"roundSkiaPreview", true}, {"roundComposition", "direct2d"},
+                           {"hideAfter", "presented"}, {"hideDelayMs", 0}, {"showDelayMs", 0}};
     const Json read = {{"command", "windowsInkPreview"}, {"action", "read"}};
     {
         Runtime board(parent.handle, assets);

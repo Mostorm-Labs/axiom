@@ -36,8 +36,8 @@ The Windows Demo uses Windows Ink for live round-pen strokes from a finger,
 digitizer pen or mouse. InkPresenter collects samples on its own thread. The
 Runtime decides which touch contacts are writing before the overlay shows
 their strokes. A two-finger pan or pinch leaves no ink. The Axiom brush preview
-and the Windows Ink overlay use the same measured samples. A shared Direct2D
-layer draws round tips on InkDesktopHost. Pending moves share a refresh
+and the Windows Ink overlay use the same measured samples. By default, a shared
+Direct2D layer draws round tips on InkDesktopHost. Pending moves share a refresh
 interval, and contact boundaries expedite drawing. The independent input
 callback can deliver points during composition. The layer briefly anticipates the moving
 tip and retracts that extension on a pause, sharp turn, lift or cancellation.
@@ -49,7 +49,9 @@ preview. `readBuildInfo().features.windowsRoundInk` reports whether the current
 attachment initialized InkPresenter.
 
 The **参数 → 笔迹加速** panel and `controller.windowsInkPreview` both use
-the attached native session. Configure color, opacity, eligible brushes and
+the attached native session. Use **圆头笔合成方式** to switch between
+**Direct2D** and **系统 InkPresenter** after the last stroke has settled.
+The Skia preference and handoff timing carry over. Configure color, opacity, eligible brushes and
 show/hide timing there. See the [shared Demo and SDK options](../README.md#configuring-the-windows-ink-preview).
 
 Changing the base width in the brush tray keeps the round pen accelerated.

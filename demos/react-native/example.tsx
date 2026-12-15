@@ -25,6 +25,7 @@ import {
 import {
   type NativeInkPreview,
   type AndroidInkPreviewSettings,
+  type WindowsInkPreviewSettings,
   type NativeInkPreviewEvent,
   type AppearancePatch,
   type AppearanceSnapshot,
@@ -1650,19 +1651,21 @@ function useInkBadge(preview: NativeInkPreview | undefined, brushId: DemoBrush['
   return inkPreviewBadge(snapshot && snapshot.owner === preview ? snapshot.event : undefined, brushId, alpha);
 }
 
-function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPreview; brush: BrushConfig | null; round: boolean}) {
+type DemoInkSettings = AndroidInkPreviewSettings & WindowsInkPreviewSettings;
+
+function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPreview<DemoInkSettings>; brush: BrushConfig | null; round: boolean}) {
   const status = isWindows ? windowsInkStatus : androidInkStatus;
   const title = isWindows ? 'Windows Ink 加速' : '朗国笔迹加速';
   const styles = useDemoStyles();
   const colors = useDemoColors();
   const tablet = React.useContext(LandscapeChrome) !== null && isAndroid;
-  const [current, setCurrent] = useState<NativeInkPreviewEvent>();
+  const [current, setCurrent] = useState<NativeInkPreviewEvent<DemoInkSettings>>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const applying = useRef(false);
   useEffect(() => preview.subscribe(setCurrent), [preview]);
 
-  const apply = async (patch: Partial<AndroidInkPreviewSettings>) => {
+  const apply = async (patch: Partial<DemoInkSettings>) => {
     if (applying.current) return;
     applying.current = true;
     setBusy(true);
@@ -1676,7 +1679,7 @@ function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPr
       setBusy(false);
     }
   };
-  const settings: AndroidInkPreviewSettings | undefined = current?.settings;
+  const settings = current?.settings;
   const adjustable = current && current.status !== 'unsupported' && settings;
   const message = <Text style={styles.hint} accessibilityLiveRegion="polite">
     {current?.reason === 'requestFailed' ? '暂时无法读取加速状态，正在重试' :
@@ -1703,6 +1706,13 @@ function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPr
       {toggle}
     </View> : <>{message}<Field label={title}>{toggle}</Field></>}
     <View style={tablet ? styles.parameterSection : styles.inkPreviewFields}>
+      {isWindows && settings.roundComposition !== undefined && <Field label="圆头笔合成方式"
+        description="仅影响加速预览。请等上一笔交接完成后再切换。">
+        <DemoButton label="Direct2D" active={settings.roundComposition === 'direct2d'} disabled={busy}
+          onPress={() => void apply({roundComposition:'direct2d'})} />
+        <DemoButton label="系统 InkPresenter" active={settings.roundComposition === 'inkPresenter'} disabled={busy}
+          onPress={() => void apply({roundComposition:'inkPresenter'})} />
+      </Field>}
       {settings.roundSkiaPreview !== undefined && <Field label="圆头笔 Skia 预览" description={acceleratedRound
         ? '关闭时只绘制加速笔迹。其他笔型始终保留 Skia 预览。'
         : '圆头笔加速可用时可以关闭。未加速时自动使用 Skia 预览。'}>
@@ -1853,7 +1863,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const chromeTheme = useDemoTheme();
   const [viewport, setViewport] = useState<LayoutRectangle>({x: 0, y: 0, width: 0, height: 0});
   const [viewMounted, setViewMounted] = useState(true);
-  const windowsChrome = useWindowsChromeLayout(isWindows && surfaceEnabled && viewMounted);
+  const [windowsCanvasScale, setWindowsCanvasScale] = useState(0);
+  const windowsChrome = useWindowsChromeLayout(isWindows && surfaceEnabled && viewMounted, windowsCanvasScale);
   const refreshWindowsChrome = isWindows ? windowsChrome.refresh : undefined;
   const [windowHeight, setWindowHeight] = useState(0);
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
@@ -1880,7 +1891,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const diagnosticsHost = React.useContext(InlineDiagnostics);
   const inlineDiagnostic = diagnosticsHost?.current?.controller === controller ? diagnosticsHost.current : undefined;
   const [debugTab, setDebugTab] = useState<BoardDebugTab>('parameters');
-  const [windowsCanvasScale, setWindowsCanvasScale] = useState(0);
   const [cacheDiagnosticsAvailable, setCacheDiagnosticsAvailable] = useState(false);
   const [inkPreviewColor, setInkPreviewColor] = useState<Color | null>();
   const lastFixedInkPreviewColor = useRef<Color>([...DEMO_INK_PREVIEW_TINT]);

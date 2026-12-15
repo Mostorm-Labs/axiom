@@ -102,6 +102,23 @@ for (const os of ['windows','android']) test(os+' round preview is independent o
   await assert.rejects(createNativeController({[key]:{roundSkiaPreview:null}}),{code:'INVALID_ARGUMENT'});
 });
 
+test('round composition is a Windows-only choice, independent of Skia and handoff', async t=>{
+  platform.OS='windows';
+  const settings={roundComposition:'inkPresenter',roundSkiaPreview:false,hideDelayMs:250};
+  const controller=await createNativeController({windowsInkPreview:settings});
+  t.after(()=>controller.close());
+  assert.deepEqual(startup.windowsInkPreview,settings);
+  reply={ok:true,value:{status:'ready',settings:{...settings}}};
+  const preview=controller.windowsInkPreview;
+  assert.deepEqual((await preview.read()).settings,settings);
+  assert.deepEqual((await preview.configure({roundComposition:'direct2d'})).settings,
+    {...settings,roundComposition:'direct2d'});
+  await assert.rejects(preview.configure({roundComposition:'auto'}),{code:'INVALID_ARGUMENT'});
+  await assert.rejects(createNativeController({windowsInkPreview:{roundComposition:null}}),{code:'INVALID_ARGUMENT'});
+  platform.OS='android';
+  await assert.rejects(createNativeController({androidInkPreview:settings}),{code:'INVALID_ARGUMENT'});
+});
+
 test('read failure, successful retry and async listener isolation', async t=>{
   platform.OS='windows';
   const errors=[], events=[];

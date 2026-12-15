@@ -61,8 +61,9 @@ AnnotationInkSettings windowsInkSettings(runtime::RuntimeComposition& owner, con
                                 : settings.tipWidth;
     // A square marker tip stays axis-aligned to match straight canonical strokes.
     settings.angle = marker && brush.markerFlatness < 1 ? static_cast<float>(brush.markerAngle) : 0;
-    const bool fixedRound = inkPreviewKind(controls.preset.profileId, brush.family) == InkPreviewKind::round &&
-                            brush.thinning == 0;
+    const bool round = inkPreviewKind(controls.preset.profileId, brush.family) == InkPreviewKind::round;
+    settings.systemRoundInk = round && options.systemRoundInk;
+    const bool fixedRound = round && brush.thinning == 0;
     settings.pressure = !fixedRound && brush.pressureSource == foundation::InkPressureSource::kDevice;
     const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value * 255)); };
     // A host override is a display color. Only brush paint follows the board mode.

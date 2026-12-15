@@ -181,8 +181,11 @@ both `round-regular` and `round-handdrawn`. Finger, pen and mouse previews
 follow the brush color, effective opacity and width. Finger strokes become
 visible in Windows Ink once Axiom classifies the touch as writing. Two-finger
 navigation stays with Axiom. Other brushes use the regular Skia preview.
-The round-tip overlay shares the Windows child canvas renderer. Its short
-visual prediction stays out of the input stream and the committed stroke.
+Round pens default to a Direct2D overlay with short visual prediction.
+To compare system wet ink, wait for the previous handoff to finish, then
+call `await controller.windowsInkPreview?.configure({roundComposition: 'inkPresenter'})`.
+Use `'direct2d'` to switch back. Older hosts omit `roundComposition` from
+the settings. Both modes preserve the measured stroke and undo history.
 
 ```ts
 const controller = await createNativeController({});

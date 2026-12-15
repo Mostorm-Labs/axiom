@@ -148,6 +148,11 @@ brushes. The laser and eraser remain separate. Set `color` to `brush` or
 `#RRGGBB`, and `opacity` to `brush` or 0–1. Both delays are 0–250 integer
 milliseconds. The hide delay counts from lift or from composition of the
 matching frame (`presented`). Overlapping contacts share a visible layer.
+For accelerated round presets, `roundComposition` selects the temporary
+stroke renderer. Use `direct2d` (default) or `inkPresenter` (system wet ink).
+Check for this field in the settings readback before switching on an older
+SDK. Wait for any previous handoff to finish before changing modes.
+
 On a live board `roundSkiaPreview` defaults to true. Set it to false to skip
 the regular brush preview for round presets routed through Windows Ink.
 This preference survives toggling acceleration. Other brushes and ordinary

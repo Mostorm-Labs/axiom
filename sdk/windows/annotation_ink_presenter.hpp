@@ -24,6 +24,7 @@ struct AnnotationInkSettings {
     float tipWidth = 1, tipHeight = 1, angle = 0, opacity = 1;
     std::uint8_t r = 0, g = 0, b = 0;
     bool enabled = false, rectangularTip = false, pressure = false;
+    bool systemRoundInk = false;
     std::uint32_t showDelayMs = 0, hideDelayMs = 0;
     bool hideOnLift = false;
     bool operator==(const AnnotationInkSettings&) const = default;

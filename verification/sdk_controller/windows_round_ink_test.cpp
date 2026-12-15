@@ -483,7 +483,8 @@ int main(int argc, char** argv) {
         const auto startup = host.request({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value");
         require(startup.at("status") == "ready" && startup.at("settings") == Json{
                 {"enabled", true}, {"brushMode", "round"}, {"color", "brush"}, {"opacity", "brush"},
-                {"showDelayMs", 0}, {"hideAfter", "presented"}, {"hideDelayMs", 0}, {"roundSkiaPreview", true}},
+                {"showDelayMs", 0}, {"hideAfter", "presented"}, {"hideDelayMs", 0},
+                {"roundSkiaPreview", true}, {"roundComposition", "direct2d"}},
                 "the native defaults match the ordinary board and annotation");
         const auto before = host.request({{"command", "windowsCanvasResolution"}, {"action", "read"}}).at("value");
         const auto resized = host.request({{"command", "windowsCanvasResolution"}, {"action", "set"},
@@ -508,6 +509,23 @@ int main(int argc, char** argv) {
         checkFingerInk(host, x, y);
         checkTouchNavigation(host, x, y + 54);
 
+        // Switch the live overlay in both directions on one attachment. Keep
+        // Skia off so a missing system stroke cannot be masked by Axiom.
+        host.request({{"command", "control"}, {"kind", "zoom"}, {"x", 100}, {"y", 100}, {"scale", 1}});
+        const auto preview = [&] {
+            return host.request({{"command", "windowsInkPreview"}, {"action", "read"}}).at("value").at("settings");
+        };
+        const auto direct = preview();
+        configureIdleInk(host, {{"roundComposition", "inkPresenter"}});
+        auto system = direct;
+        system["roundComposition"] = "inkPresenter";
+        require(preview() == system && system.at("roundSkiaPreview") == false, "only the round renderer changes");
+        checkNativeStroke(host, pen, x, y);
+        checkFingerInk(host, x, y);
+        checkTouchNavigation(host, x, y + 54);
+        configureIdleInk(host, {{"roundComposition", "direct2d"}});
+        require(preview() == direct, "restore Direct2D with the same ink settings");
+        checkNativeStroke(host, pen, x, y);
         const auto oldGeneration = host.generation;
         require(axiom_native_detach(host.token, oldGeneration) == AXIOM_NATIVE_OK, "detach the ink presenter and canvas");
         host.generation = 0;

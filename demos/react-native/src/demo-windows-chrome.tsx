@@ -10,13 +10,14 @@ function rgb(value: ColorValue | undefined, fallback: number) {
 type Appearance = {radius: number; fill: number; border: number};
 
 type ChromeLayout = {
+  readonly maxRadius: number;
   add(view: View, appearance: Appearance): () => void;
   refresh(): void;
 };
 
 export const WindowsChromeLayout = React.createContext<ChromeLayout | null>(null);
 
-export function useWindowsChromeLayout(enabled: boolean) {
+export function useWindowsChromeLayout(enabled: boolean, displayScale: number) {
   const root = useRef<View>(null);
   const views = useRef(new Map<View, Appearance>());
   const frame = useRef<number | undefined>(undefined);
@@ -53,6 +54,9 @@ export function useWindowsChromeLayout(enabled: boolean) {
   }, []);
 
   const layout = useMemo<ChromeLayout | null>(() => enabled ? {
+    // Each rounded HWND cutout adds scan bands to the DWM clip. Bound them
+    // in physical pixels and use the same edge for painted and input regions.
+    maxRadius: 6 / Math.max(1, displayScale),
     add(view, appearance) {
       views.current.set(view, appearance);
       refresh();
@@ -62,16 +66,17 @@ export function useWindowsChromeLayout(enabled: boolean) {
       };
     },
     refresh,
-  } : null, [enabled, refresh]);
+  } : null, [enabled, refresh, displayScale]);
 
   return {root, layout, regions, refresh};
 }
 
-export function ChromePanel({radius = 12, visible = true, onLayout, style, ...props}: ViewProps & {
+export function ChromePanel({radius: requestedRadius = 12, visible = true, onLayout, style, ...props}: ViewProps & {
   radius?: number;
   visible?: boolean;
 }) {
   const layout = React.useContext(WindowsChromeLayout);
+  const radius = layout ? Math.min(requestedRadius, layout.maxRadius) : requestedRadius;
   const view = useRef<View>(null);
   const appearance = layout ? StyleSheet.flatten(style) : undefined;
   const fill = rgb(appearance?.backgroundColor, 0xffffff);
@@ -81,6 +86,8 @@ export function ChromePanel({radius = 12, visible = true, onLayout, style, ...pr
   }, [visible, layout, radius, fill, border]);
 
   return <View {...props} ref={layout ? view : undefined} collapsable={layout ? false : props.collapsable}
-    style={layout && hasNativePopup ? [style, {borderRadius: 0, borderColor: 'transparent', boxShadow: undefined}] : style}
+    style={layout ? [style, hasNativePopup
+      ? {borderRadius: 0, borderColor: 'transparent', boxShadow: undefined}
+      : {borderRadius: radius}] : style}
     onLayout={layout ? event => { onLayout?.(event); layout.refresh(); } : onLayout} />;
 }
