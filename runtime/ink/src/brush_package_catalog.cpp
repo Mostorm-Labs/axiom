@@ -106,7 +106,7 @@ constexpr std::string_view kMembranePipeline = R"json({
 
 BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
                                                      std::uint32_t revision) const {
-  if (profile == "pencil-compact-v1" && revision >= 1 && revision <= 3) {
+  if (profile == "pencil-compact-v1" && revision >= 1 && revision <= 4) {
     auto result = loadDefault("round-handdrawn", 5);
     if (!result) return result;
     auto& package = result.package;
@@ -123,11 +123,12 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
       config.materialResourceId = foundation::kInkPencilGraphiteResourceId;
       config.materialResourceSha256 = foundation::kInkPencilGraphiteResourceSha256;
     }
-    if (revision == 3) config.pressureModel = foundation::InkPressureModel::kTimedSpeed;
+    if (revision >= 3) config.pressureModel = foundation::InkPressureModel::kTimedSpeed;
+    if (revision == 4) config.size = package.vector.size = 12;
     result.canonicalDigest = brushPackageCanonicalDigest(package);
     return result;
   }
-  if (profile == "fountain-pen-v1" && revision >= 1 && revision <= 9) {
+  if (profile == "fountain-pen-v1" && revision >= 1 && revision <= 10) {
     auto result = loadDefault("round-handdrawn", 5);
     if (!result) return result;
     auto& package = result.package;
@@ -140,7 +141,7 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
     config.smoothing = .28;
     if (revision >= 6) config.signalVersion = revision >= 8 ? 5 : 4;
     if (revision >= 7) {
-      config.size = package.vector.size = 8;
+      config.size = package.vector.size = revision == 10 ? 4 : 8;
       config.color = {0, 0, 0, 1};
       package.paint = {0, 0, 0, 1, config.opacity};
     }
@@ -175,10 +176,11 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
      profile=="crayon-wax-v1"||profile=="watercolor-lite-v1"){
     const bool vectorPreset = profile=="round-regular"||profile=="round-handdrawn"||profile=="marker-compact-v1";
     const bool supported = revision==1 || revision==2 ||
-        (revision==3 && profile!="laser-transient") ||
+        revision==3 ||
         (revision==4 && (vectorPreset||profile=="chalk-compact-v1"||profile=="watercolor-lite-v1")) ||
-        (revision>=5 && revision<=6 && profile=="round-handdrawn") ||
-        (revision==5 && profile=="chalk-compact-v1") || (revision>=4 && revision<=8 && profile=="crayon-wax-v1");
+        (revision>=5 && revision<=7 && profile=="round-handdrawn") ||
+        (revision==5 && profile=="round-regular") ||
+        ((revision==5 || revision==6) && profile=="chalk-compact-v1") || (revision>=4 && revision<=8 && profile=="crayon-wax-v1");
     if(!supported)return {{},{},{},"unknown_profile_or_revision"};
     BrushPackage p;p.profileId=profile;p.packageId=profile=="round-regular"?"00000000000000000000000000000051":profile=="round-handdrawn"?"00000000000000000000000000000052":"00000000000000000000000000000053";
     p.compactConfig=foundation::InkBrushConfig{};
@@ -194,12 +196,12 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         c.family=foundation::InkFamily::kLaser;
         c.color={1,.1,.05,1};
         c.size=9;
-        if(revision==2){
+        if(revision>=2){
             c.color={1.,27./255,12./255,1.};
             c.size=16;
             c.opacity=.75;
-            c.laserTailLength=1500;
-            c.laserFadeMs=1500;
+            c.laserTailLength=revision==3?4000:1500;
+            c.laserFadeMs=revision==3?4000:1500;
         }
     }
     if(profile=="marker-compact-v1"){p.packageId="00000000000000000000000000000054";p.compactConfig->family=foundation::InkFamily::kMarker;p.compactConfig->opacity=.5;}
@@ -213,7 +215,8 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         c.streamline=.13;c.smoothing=.61;c.pressureModel=foundation::InkPressureModel::kDistance;
         c.endTaper=profile=="round-handdrawn"?16:0;
     }
-    if(revision>=4&&vectorPreset){auto& c=*p.compactConfig;c.version=2;c.algorithmVersion=4;c.signalVersion=3;
+    // Keep the fixed-width round preset on the same evaluator as round-regular v2.
+    if((revision==4&&vectorPreset)||(revision>=5&&profile=="round-handdrawn")){auto& c=*p.compactConfig;c.version=2;c.algorithmVersion=4;c.signalVersion=3;
         c.thinning=profile=="round-regular"?0:profile=="marker-compact-v1"?.5:.99;
         c.streamline=.13;c.smoothing=.61;c.pressureModel=foundation::InkPressureModel::kDistance;c.endTaper=0;
     }
@@ -222,9 +225,14 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
         c.thinning=.5;
         c.streamline=0;
         c.smoothing=.5;
-        c.color=revision==6?std::array<double,4>{10./255,62./255,219./255,1}:
+        c.color=revision>=6?std::array<double,4>{10./255,62./255,219./255,1}:
             std::array<double,4>{16./255,26./255,49./255,1};
     }
+    if(profile=="round-handdrawn" && revision==7) {
+        p.compactConfig->size=4;
+        p.compactConfig->thinning=0;
+    }
+    if(profile=="round-regular" && revision==5) p.compactConfig->size=4;
     if(revision>=3&&profile=="crayon-wax-v1"){auto& c=*p.compactConfig;
         c.version=2;c.algorithmVersion=5;c.signalVersion=3;c.materialVersion=3;
         c.materialResourceId=foundation::kInkCrayonV3ResourceId;c.materialResourceSha256=foundation::kInkCrayonV3ResourceSha256;
@@ -259,7 +267,8 @@ BrushPackageResult BrushPackageCatalog::loadDefault(std::string_view profile,
             c.materialResourceId=foundation::kInkChalkGrainEdgeResourceId;
             c.materialResourceSha256=foundation::kInkChalkGrainEdgeResourceSha256;
         }
-        if(revision==5)c.color={47./255,158./255,68./255,1};
+        if(revision>=5)c.color={47./255,158./255,68./255,1};
+        if(revision==6)c.size=12;
         if(revision==4&&profile=="watercolor-lite-v1"){
             c.materialVersion=10;
             c.materialResourceId=foundation::kInkWatercolorWashResourceId;

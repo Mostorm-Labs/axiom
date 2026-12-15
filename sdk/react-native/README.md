@@ -207,8 +207,10 @@ regular preview even with `brushMode: 'allInk'`. Unaccelerated input keeps
 Skia. On Android the host waits for the S65 layer to display the stroke
 before skipping duplicate frames. Older builds omit this setting.
 
-The Windows RN Demo starts with this switch off, round pen thinning at zero
-and a 250 ms hold after presentation. These choices apply to new strokes.
+The Android RN Demo inherits the SDK defaults for acceleration and Skia
+preview. The Windows Demo starts with the switch off and uses
+a 250 ms hold after presentation. The SDK selects a round pen of width 4 with
+zero thinning at startup. The eraser starts in whole-object mode.
 Use **参数 → 笔迹加速 → 圆头笔 Skia 预览** to compare both layers.
 
 ### Demo calibration

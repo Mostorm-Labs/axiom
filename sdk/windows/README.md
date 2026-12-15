@@ -389,7 +389,13 @@ include thinning [-1,1], streamline/smoothing [0,1], easing (1..4), pressureMode
 startCap/endCap booleans. Use `runtime.readBrushConfig()` for a copied configuration. These
 are existing owner-thread JSON transport commands, not new exported C++/STL ABI.
 Changes affect subsequent sessions; config v2 operations require a matching reader.
-Select `pencil-compact-v1` revision 3 for textured Pencil with timed-speed
+The initial pen is `round-handdrawn` revision 7, size 4 with zero thinning.
+The eraser starts in whole-object mode. The current fountain pen (revision 10)
+has width 4. Chalk (revision 6) and pencil (revision 4) have width 12.
+Laser revision 3 uses a 4000-unit trail and a 4000 ms fade.
+Explicit older preset revisions remain available.
+
+Select `pencil-compact-v1` revision 4 for textured Pencil with timed-speed
 simulated pressure. Revision 2 uses distance-based simulated pressure.
 Pencil config v3 exposes
 `minWidthRatio` and `maxWidthRatio` to the same JSON calls. The values are fractions

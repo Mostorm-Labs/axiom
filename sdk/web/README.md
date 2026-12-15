@@ -783,15 +783,19 @@ Taper applies to world arc length and cap flags affect untapered endpoints.
 Replay uses persisted effective knots and config, never pressure simulation again.
 Historical config v1 bytes/interpretation remain unchanged; older readers reject v2.
 
-The Demo uses `selectBrush('round-handdrawn', 6)` for its default Pen. This
-preset uses the revision 4 evaluator with NearHub blue `#0A3EDB`, size 16, opacity 1,
-distance-based simulated pressure, linear easing, thinning and smoothing of 0.5,
+A new session starts with `round-handdrawn` revision 7. This
+preset uses the revision 4 evaluator with NearHub blue `#0A3EDB`, size 4, opacity 1,
+distance-based simulated pressure, linear easing, zero thinning and smoothing of 0.5,
 streamline 0, zero taper, and round caps. The Demo offers widths 4, 8, 12, 16, and 20
 in the brush toolbar. The parameter panel accepts precise values.
 
-The Demo's Pencil uses `selectBrush('pencil-compact-v1', 3)`. It uses a built-in
+The eraser starts in whole-object mode. Choosing the partial eraser
+changes the session's selection. Explicitly selecting a previous brush
+revision retains its original defaults.
+
+The Demo's Pencil uses `selectBrush('pencil-compact-v1', 4)`. It uses a built-in
 seeded graphite material. Pressure affects both width and pigment coverage, and
-fine grains soften the edge within the nib footprint. Its defaults are size 16,
+fine grains soften the edge within the nib footprint. Its defaults are size 12,
 `thinning: 1`, `minWidthRatio: 0.1`, `maxWidthRatio: 1`, and timed-speed simulated
 pressure. This model keeps simulated pressure at or above 0.2 during fast input.
 The Demo offers widths 12, 16, 20, 24, and 28. The parameter panel exposes both
@@ -817,8 +821,8 @@ taper, and flat ends. The Demo offers widths 12, 18, 24, 32, and 40.
 The parameter panel displays the angle in degrees. The SDK's `markerAngle`
 uses radians, so 45° is `Math.PI / 4`.
 
-The Demo uses `selectBrush('fountain-pen-v1', 9)` for the fountain pen, with
-default color `#000000` and width 8. The Demo offers widths 2, 4, 8, 12, and 16.
+The Demo uses `selectBrush('fountain-pen-v1', 10)` for the fountain pen, with
+default color `#000000` and width 4. The Demo offers widths 2, 4, 8, 12, and 16.
 At its default settings, downstrokes are heavier than upstrokes and horizontal
 strokes use the nominal width. At the top of a reversal, the heavier
 downstroke covers the end of the thin upstroke and reaches full width below
@@ -845,15 +849,15 @@ streamline, easing, pressure model, taper and cap fields use the same owned cont
 transport and session-begin capture. There is no per-dab or image API/persistence.
 Preview, canonical, image export and replay share the same Skia helper.
 
-The Demo selects `selectBrush('laser-transient', 2)`. Its defaults are
+The Demo selects `selectBrush('laser-transient', 3)`. Its defaults are
 `#FF1B0C`, opacity 0.75, head width 16 board units, maximum trail length
-1500 board units, and fade duration 1500 ms. The trail narrows toward the tail.
+4000 board units, and fade duration 4000 ms. The trail narrows toward the tail.
 Parameter changes apply to the next trail.
 
 
 ### Chalk and watercolor
 
-`selectBrush("chalk-compact-v1", 5)` defaults to green (`#2F9E44`), with
+`selectBrush("chalk-compact-v1", 6)` defaults to green (`#2F9E44`) and size 12, with
 irregular flanks and faint seeded dust grains. Chalk exposes `density` and
 `textureScale`.
 

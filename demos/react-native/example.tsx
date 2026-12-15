@@ -2016,9 +2016,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           : choices[0];
         if (activeBrush) {
           config = config ? await brushTray.restoreColor(activeBrush.id,config) : await brushTray.select(activeBrush);
-          if (isWindows && !current && activeBrush.id === 'round' && config?.thinning !== 0) {
-            config = await brushTray.patch('round', () => ({thinning: 0}));
-          }
         }
         if (mounted) {
           setBrushes(choices);
@@ -2051,7 +2048,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const activeShape = creating ? shapeChoices.find(shape => shape.shapeCode === state.shape) : undefined;
   const activeInsert = creating && !activeShape && state.shape !== 5
     ? DEMO_INSERT_ITEMS.find(item => item.shapeCode === state.shape) : undefined;
-  const eraser = state?.eraserMode === 1 ? 'objectEraser' : 'partialEraser';
+  const eraser = state?.eraserMode === 2 ? 'partialEraser' : 'objectEraser';
   const selectedCount = state?.selected.length ?? 0;
   useEffect(() => {
     if (!landscape && !selectedCount && dockMenu === 'objects') setDockMenu(undefined);
@@ -2261,9 +2258,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const compactInk = useRef<string | undefined>(undefined);
   const activateBrush = async (preset: DemoBrush, size?: number) => {
     let config = await brushTray.select(preset, currentBrushId.current);
-    if (isWindows && preset.id === 'round' && currentBrushId.current !== 'round' && config?.thinning !== 0) {
-      config = await brushTray.patch('round', () => ({thinning: 0}));
-    }
     const shared = !landscape && compactInk.current;
     if (shared && config && hexColor(config.color) !== shared) {
       config = await brushTray.patch(preset.id,brush => ({color:parseColor(shared,brush.color[3])}));
@@ -2296,8 +2290,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     await controller.selectBrush(preset.profileId, preset.revision);
     const config = await controller.readBrushConfig();
     if (!config) return;
-    await controller.setBrushConfig({...config, color:previous.color, opacity:previous.opacity, size:previous.size,
-      ...(isWindows ? {thinning: 0} : {})});
+    await controller.setBrushConfig({...config, color:previous.color, opacity:previous.opacity, size:previous.size});
     setBrush(await controller.readBrushConfig());
   });
   const zoom = (factor: number, absolute = false) => run(async () => {

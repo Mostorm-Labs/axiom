@@ -15,6 +15,9 @@ try{
  const build=await c.readBuildInfo();
  assert.equal(build.sdkSemver,SDK_SEMVER);assert.equal(build.sdkVersion,build.sdkSemver+'.'+build.buildNumber);assert(Number.isSafeInteger(build.buildNumber));
  assert.equal((await c.readState()).documentId,'a'.repeat(32));
+ assert.equal((await c.readState()).eraserMode,1);
+ const initialPen=await c.readBrushConfig();
+ assert.deepEqual([initialPen.size,initialPen.thinning],[4,0]);
  assert.equal(build.features.boardColorMode,1);
  assert.equal(await c.readBoardColorMode(),'light');
  const originalBackground=await c.readBackground();

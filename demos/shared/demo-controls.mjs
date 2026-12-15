@@ -4,14 +4,14 @@
  * Runtime state and command execution remain owned by the SDK Controller.
  */
 export const DEMO_BRUSHES = Object.freeze([
-  Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 6}),
+  Object.freeze({id: 'round', label: 'Pen', profileId: 'round-handdrawn', revision: 7}),
   Object.freeze({id: 'marker', label: 'Marker', profileId: 'highlighter-compact-v1', revision: 1}),
-  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 9}),
-  Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 3}),
-  Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 5}),
+  Object.freeze({id: 'fountain', label: '钢笔', profileId: 'fountain-pen-v1', revision: 10}),
+  Object.freeze({id: 'pencil', label: '铅笔', profileId: 'pencil-compact-v1', revision: 4}),
+  Object.freeze({id: 'chalk', label: '粉笔', profileId: 'chalk-compact-v1', revision: 6}),
   Object.freeze({id: 'crayon', label: '蜡笔', profileId: 'crayon-wax-v1', revision: 8}),
   Object.freeze({id: 'watercolor', label: '水彩笔', profileId: 'watercolor-lite-v1', revision: 4}),
-  Object.freeze({id: 'laser', label: '激光笔', profileId: 'laser-transient', revision: 2}),
+  Object.freeze({id: 'laser', label: '激光笔', profileId: 'laser-transient', revision: 3}),
 ]);
 
 export const DEMO_DRAWING_TOOLS = Object.freeze([
@@ -584,9 +584,9 @@ export function resolveDemoBrushControls(config, brushId) {
 }
 
 export function resolveDemoRoundModes(available, handdrawn) {
-  const regular = available.some(({profileId, revision}) => profileId === 'round-regular' && revision === 2);
+  const regular = [5, 2].find(revision => available.some(p => p.profileId === 'round-regular' && p.revision === revision));
   return regular && handdrawn ? [
-    {id: 1, label: '定宽圆头', profileId: 'round-regular', revision: 2},
+    {id: 1, label: '定宽圆头', profileId: 'round-regular', revision: regular},
     {id: 2, label: '压力圆头', profileId: handdrawn.profileId, revision: handdrawn.revision},
   ] : [];
 }
@@ -643,7 +643,7 @@ export const DEMO_LANDSCAPE_BRUSH_WIDTHS = Object.freeze({
   marker: DEMO_HIGHLIGHTER_WIDTHS,
   fountain: DEMO_FOUNTAIN_BRUSH_WIDTHS,
   pencil: numericBrushWidths([12, 16, 20, 24, 28]),
-  chalk: namedBrushWidths(24),
+  chalk: namedBrushWidths(12),
   crayon: numericBrushWidths([12, 18, 24, 32, 40]),
   watercolor: namedBrushWidths(40),
   laser: namedBrushWidths(16),

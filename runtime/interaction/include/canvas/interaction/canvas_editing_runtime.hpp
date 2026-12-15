@@ -889,7 +889,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   ink::TransientTrails transientTrails_;
   std::uint64_t laserRevision_=0;
   bool panTool_ = false;
-  std::uint32_t eraserMode_ = 2U;
+  std::uint32_t eraserMode_ = 1U;
   std::unordered_map<input::PointerKey, std::pair<float, float>, input::PointerKeyHash> panPointers_;
   std::string selectedBrushProfile_ = "vector-solid-v1";
   std::uint32_t selectedBrushRevision_ = 1U;

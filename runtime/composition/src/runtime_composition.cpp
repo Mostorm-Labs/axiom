@@ -39,6 +39,9 @@ RuntimeCompositionCore::RuntimeCompositionCore(render::ViewId viewId)
           *provider_, canvas::text::LayoutContext{128.0F, 1U})),
       ownerThread_(std::this_thread::get_id()), viewId_(viewId),
       runtimeInstanceId_(allocateRuntimeInstanceId()) {
+  // Establish the same brush for a new session and a restored document.
+  // Explicit preset selections still resolve the exact requested revision.
+  (void)runtime_->selectBrushProfile("round-handdrawn", 7U);
   runtime_->registerDisplayWorkOwner(runtimeInstanceId_);
   runtime_->bindResourceManifest(&resources_.manifest);
 #if defined(CANVAS_RENDER_HAS_SKIA)

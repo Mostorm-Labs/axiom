@@ -209,6 +209,7 @@ test('shared demo control model exposes Pen, Marker, Fountain Pen, Pencil and th
     'round-handdrawn', 'highlighter-compact-v1', 'fountain-pen-v1', 'pencil-compact-v1', 'chalk-compact-v1',
     'crayon-wax-v1', 'watercolor-lite-v1', 'laser-transient',
   ]);
+  assert.deepEqual(DEMO_BRUSHES.map(({revision})=>revision), [7,1,10,4,6,8,4,3]);
   assert.deepEqual(DEMO_DRAWING_TOOLS.map(({id}) => id), [
     'ink', 'text', 'objectEraser', 'partialEraser', 'select', 'hand',
   ]);
@@ -307,7 +308,7 @@ test('brush width shortcuts include each preset’s nominal size', async () => {
     round: [4, 8, 12, 16, 20], marker: [12, 18, 24, 32, 40],
     fountain: [2, 4, 8, 12, 16], pencil: [12, 16, 20, 24, 28], crayon: [12, 18, 24, 32, 40],
   })) assert.deepEqual(widths[id].map(choice => choice.id), expected, id);
-  for (const [id, nominalSize] of Object.entries({chalk: 24, watercolor: 40, laser: 16})) {
+  for (const [id, nominalSize] of Object.entries({chalk: 12, watercolor: 40, laser: 16})) {
     assert.deepEqual(widths[id].map(choice => choice.label), ['细', '标准', '粗'], id);
     assert.equal(widths[id][1].id, nominalSize, id);
     assert(widths[id][0].id < nominalSize && widths[id][2].id > nominalSize, id);

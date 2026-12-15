@@ -95,8 +95,8 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
         else if (p.tool == CanvasToolKind::kPan) applied = runtime.setPanTool(true);
         else if (p.tool == CanvasToolKind::kEraser)
           applied = runtime.setSelectionMode(false) && runtime.setPanTool(false) &&
-                    runtime.selectTool(p.eraser.mode.kind == OptionPatchKind::kSet &&
-                        p.eraser.mode.value == 1U
+                    runtime.selectTool((p.eraser.mode.kind == OptionPatchKind::kSet
+                        ? p.eraser.mode.value : runtime.eraserMode()) == 1U
                         ? canvas::interaction::CanvasEditingRuntime::ToolMode::kObjectEraser
                         : canvas::interaction::CanvasEditingRuntime::ToolMode::kPartialEraser);
         else
@@ -549,7 +549,7 @@ std::vector<CanvasTargetKey> CanvasRuntimeFacade::mountedCanvasTargets() const {
   return target().runtimeEpoch==0||(ownerThread()&&runtime_.closed())?std::vector<CanvasTargetKey>{}:std::vector<CanvasTargetKey>{target()};
 }
 std::vector<BrushPresetRef> CanvasRuntimeFacade::brushPresets() const {
-  return {{"round-regular",1U},{"round-regular",2U},{"round-regular",3U},{"round-regular",4U},{"round-handdrawn",1U},{"round-handdrawn",2U},{"round-handdrawn",3U},{"round-handdrawn",4U},{"round-handdrawn",5U},{"round-handdrawn",6U},{"fountain-pen-v1",1U},{"fountain-pen-v1",2U},{"fountain-pen-v1",3U},{"fountain-pen-v1",4U},{"fountain-pen-v1",5U},{"fountain-pen-v1",6U},{"fountain-pen-v1",7U},{"fountain-pen-v1",8U},{"fountain-pen-v1",9U},{"pencil-compact-v1",1U},{"pencil-compact-v1",2U},{"pencil-compact-v1",3U},{"laser-transient",1U},{"laser-transient",2U},{"marker-compact-v1",1U},{"marker-compact-v1",2U},{"marker-compact-v1",3U},{"marker-compact-v1",4U},{"highlighter-compact-v1",1U},{"chalk-compact-v1",1U},{"chalk-compact-v1",2U},{"chalk-compact-v1",3U},{"chalk-compact-v1",4U},{"chalk-compact-v1",5U},{"crayon-wax-v1",1U},{"crayon-wax-v1",2U},{"crayon-wax-v1",3U},{"crayon-wax-v1",4U},{"crayon-wax-v1",5U},{"crayon-wax-v1",6U},{"crayon-wax-v1",7U},{"crayon-wax-v1",8U},{"watercolor-lite-v1",1U},{"watercolor-lite-v1",2U},{"watercolor-lite-v1",3U},{"watercolor-lite-v1",4U},{"vector-solid-v1",1U},{"marker-flat-v1",1U},{"chalk-grain-v1",4U},{"membrane-v1",1U}};
+  return {{"round-regular",1U},{"round-regular",2U},{"round-regular",3U},{"round-regular",4U},{"round-regular",5U},{"round-handdrawn",1U},{"round-handdrawn",2U},{"round-handdrawn",3U},{"round-handdrawn",4U},{"round-handdrawn",5U},{"round-handdrawn",6U},{"round-handdrawn",7U},{"fountain-pen-v1",1U},{"fountain-pen-v1",2U},{"fountain-pen-v1",3U},{"fountain-pen-v1",4U},{"fountain-pen-v1",5U},{"fountain-pen-v1",6U},{"fountain-pen-v1",7U},{"fountain-pen-v1",8U},{"fountain-pen-v1",9U},{"fountain-pen-v1",10U},{"pencil-compact-v1",1U},{"pencil-compact-v1",2U},{"pencil-compact-v1",3U},{"pencil-compact-v1",4U},{"laser-transient",1U},{"laser-transient",2U},{"laser-transient",3U},{"marker-compact-v1",1U},{"marker-compact-v1",2U},{"marker-compact-v1",3U},{"marker-compact-v1",4U},{"highlighter-compact-v1",1U},{"chalk-compact-v1",1U},{"chalk-compact-v1",2U},{"chalk-compact-v1",3U},{"chalk-compact-v1",4U},{"chalk-compact-v1",5U},{"chalk-compact-v1",6U},{"crayon-wax-v1",1U},{"crayon-wax-v1",2U},{"crayon-wax-v1",3U},{"crayon-wax-v1",4U},{"crayon-wax-v1",5U},{"crayon-wax-v1",6U},{"crayon-wax-v1",7U},{"crayon-wax-v1",8U},{"watercolor-lite-v1",1U},{"watercolor-lite-v1",2U},{"watercolor-lite-v1",3U},{"watercolor-lite-v1",4U},{"vector-solid-v1",1U},{"marker-flat-v1",1U},{"chalk-grain-v1",4U},{"membrane-v1",1U}};
 }
 std::optional<CanvasControlReceipt> CanvasRuntimeFacade::canvasControlReceipt(CanvasControlReceiptKey key) const noexcept {
   auto receipt=service_->receipt(key);

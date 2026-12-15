@@ -198,7 +198,7 @@ struct CanvasControlSnapshot final {
   RgbaColor color{};
   float opacity = 1.0F;
   float eraserDiameterLogicalPx = 1.0F;
-  std::uint32_t eraserMode = 2;
+  std::uint32_t eraserMode = 1;
   bool writable = true;
   bool targetAvailable = false;
   bool busy = false;

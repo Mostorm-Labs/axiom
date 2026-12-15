@@ -1890,6 +1890,8 @@ bool CanvasEditingRuntime::selectTool(ToolMode mode) noexcept {
   if (closed_ || !brushSessions_.empty()) return false;
   dispatchRuntime_.cancelAll();
   toolMode_ = mode;
+  if (mode == ToolMode::kObjectEraser || mode == ToolMode::kPartialEraser)
+    eraserMode_ = static_cast<std::uint32_t>(mode);
   panTool_ = false;
   cancelPlacementCreation();
   creationMode_ = false;
@@ -3477,9 +3479,11 @@ std::optional<foundation::InkBrushConfig> CanvasEditingRuntime::inkBrushConfig()
 bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& config) noexcept {
   if(closed_||std::this_thread::get_id()!=ownerThread_||publicationCallbackActive_||!foundation::validInkBrushConfig(config))return false;
   inkBrushConfig_=config;
-  const bool preserveRoundPreset = selectedBrushProfile_ == "round-handdrawn" && selectedBrushRevision_ >= 5 &&
-      config.family == foundation::InkFamily::kRound && config.roundMode == foundation::InkRoundMode::kHanddrawn &&
-      config.algorithmVersion == 4;
+  const bool preserveRoundPreset = config.family == foundation::InkFamily::kRound &&
+      ((selectedBrushProfile_ == "round-handdrawn" && selectedBrushRevision_ >= 5 &&
+        config.roundMode == foundation::InkRoundMode::kHanddrawn && config.algorithmVersion == 4) ||
+       (selectedBrushProfile_ == "round-regular" && selectedBrushRevision_ == 5 &&
+        config.roundMode == foundation::InkRoundMode::kRegular && config.algorithmVersion == 2));
   const bool preserveHighlighterPreset = selectedBrushProfile_ == "highlighter-compact-v1" &&
       selectedBrushRevision_ == 1 && config.family == foundation::InkFamily::kMarker && config.algorithmVersion == 4;
   const bool preserveFountainPreset = selectedBrushProfile_ == "fountain-pen-v1" &&
@@ -3488,8 +3492,8 @@ bool CanvasEditingRuntime::configureInkBrush(const foundation::InkBrushConfig& c
       config.family == foundation::InkFamily::kRound && config.roundMode == foundation::InkRoundMode::kHanddrawn &&
       (config.algorithmVersion == 4 || config.materialVersion == 8);
   const bool preserveLaserPreset = selectedBrushProfile_ == "laser-transient" &&
-      selectedBrushRevision_ == 2 && config.family == foundation::InkFamily::kLaser;
-  const bool preserveChalkPreset = selectedBrushProfile_ == "chalk-compact-v1" && selectedBrushRevision_ == 5 &&
+      selectedBrushRevision_ >= 2 && config.family == foundation::InkFamily::kLaser;
+  const bool preserveChalkPreset = selectedBrushProfile_ == "chalk-compact-v1" && selectedBrushRevision_ >= 5 &&
       config.family == foundation::InkFamily::kChalk && config.materialVersion == 7;
   const bool preserveCrayonPreset = selectedBrushProfile_ == "crayon-wax-v1" &&
       config.family == foundation::InkFamily::kCrayon &&

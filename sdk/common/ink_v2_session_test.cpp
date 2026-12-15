@@ -42,6 +42,9 @@ int main(){
     };
     const auto initialState = call({{"command", "state"}}).at("value");
     const auto initialBrush = call({{"command", "readInkBrush"}}).at("value");
+    require(initialState.at("eraserMode")==1,"the first eraser should remove whole objects");
+    require(initialBrush.is_object() && initialBrush.at("size")==4 && initialBrush.at("thinning")==0 &&
+            initialBrush.at("roundMode")==2, "a new SDK session starts with the fixed-width handdrawn pen");
     const auto readMode = [&] {
         return call({{"command", "boardColorMode"}, {"action", "read"}}).at("value");
     };
@@ -82,6 +85,29 @@ int main(){
         require(updatedState.at(key) == initialState.at(key), "preview setting changed document or history");
     require(lastOperation.empty() && call({{"command", "readInkBrush"}}).at("value") == initialBrush,
             "preview setting published an operation or changed brush defaults");
+    const auto presetConfig = [&](const char* profile, unsigned revision) {
+        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",revision}});
+        return call({{"command","readInkBrush"}}).at("value");
+    };
+    require(presetConfig("round-handdrawn",7)==initialBrush, "startup brush and current round preset diverged");
+    auto regular=presetConfig("round-regular",5);
+    require(regular.at("size")==4 && regular.at("roundMode")==1, "fixed round width");
+    regular["size"]=9;
+    call({{"command","control"},{"kind","inkBrush"},{"value",regular}});
+    require(call({{"command","readInkBrush"}}).at("value").at("size")==9, "fixed round width override");
+    const auto oldRound=presetConfig("round-handdrawn",6);
+    require(oldRound.at("size")==16 && oldRound.at("thinning")==.5 &&
+            presetConfig("fountain-pen-v1",9).at("size")==8 && presetConfig("pencil-compact-v1",3).at("size")==16 &&
+            presetConfig("chalk-compact-v1",5).at("size")==24, "previous presets changed");
+    const auto laserDefaults=presetConfig("laser-transient",3);
+    require(laserDefaults.at("size")==16 && laserDefaults.at("opacity")==.75 &&
+            laserDefaults.at("laserTailLength")==4000 && laserDefaults.at("laserFadeMs")==4000,
+            "updated laser trail length and lifetime");
+    call({{"command","control"},{"kind","eraser"},{"mode",2}});
+    call({{"command","control"},{"kind","tool"},{"value",0}});
+    call({{"command","control"},{"kind","tool"},{"value",2}});
+    require(call({{"command","state"}}).at("value").at("eraserMode")==2, "reselecting eraser retains partial mode");
+    call({{"command","control"},{"kind","eraser"},{"mode",1}});
     std::uint64_t timestamp=1'000'000;
     unsigned pointer=1;
     for(const auto profile:{"round-regular","round-handdrawn","marker-compact-v1","chalk-compact-v1","crayon-wax-v1","watercolor-lite-v1","laser-transient"}){
@@ -129,9 +155,9 @@ int main(){
     require(stroke.config.algorithmVersion==4&&stroke.config.signalVersion==3,"public tuning promotion missed quality evaluator");
     require(stroke.knots.back().pressure<=stroke.knots.front().pressure,"stationary release inflated pressure");
 
-    call({{"command","control"},{"kind","preset"},{"profileId","round-handdrawn"},{"revision",6}});
+    call({{"command","control"},{"kind","preset"},{"profileId","round-handdrawn"},{"revision",7}});
     auto round=call({{"command","readInkBrush"}}).at("value");
-    require(round.at("size")==16&&round.at("opacity")==1&&round.at("thinning")==.5&&
+    require(round.at("size")==4&&round.at("opacity")==1&&round.at("thinning")==0&&
         round.at("streamline")==0&&round.at("smoothing")==.5,"general round pen defaults");
     round["size"]=8;
     call({{"command","control"},{"kind","inkBrush"},{"value",round}});
@@ -145,7 +171,7 @@ int main(){
     require(roundOperation.ok(),"general round pen operation encoding");
     const auto& roundConfig=std::get<semantic::CompactStrokeContent>(
         std::get<semantic::AddStrokeOp>(roundOperation.operation.payload).object.content).stroke.config;
-    require(roundConfig.algorithmVersion==4&&roundConfig.size==8&&roundConfig.thinning==.5&&
+    require(roundConfig.algorithmVersion==4&&roundConfig.size==8&&roundConfig.thinning==0&&
         std::lround(roundConfig.color[0]*255)==10&&std::lround(roundConfig.color[1]*255)==62&&
         std::lround(roundConfig.color[2]*255)==219,
         "general round pen did not retain its evaluator, width and color in AddStroke");
@@ -182,11 +208,11 @@ int main(){
     require(call({{"command","readInkBrush"}}).at("value").at("size")==10,"existing fountain pen revision changed");
     const auto presets=call({{"command","presets"}}).at("value");
     require(std::any_of(presets.begin(),presets.end(),[](const auto& preset){
-        return preset.at("profileId")=="fountain-pen-v1"&&preset.at("revision")==9;
+        return preset.at("profileId")=="fountain-pen-v1"&&preset.at("revision")==10;
     }),"dense fountain preset missing from the consumer catalog");
-    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",9}});
+    call({{"command","control"},{"kind","preset"},{"profileId","fountain-pen-v1"},{"revision",10}});
     auto fountain=call({{"command","readInkBrush"}}).at("value");
-    require(fountain.at("family")==1&&fountain.at("size")==8&&fountain.at("color")==sdk::Json::array({0,0,0,1}),
+    require(fountain.at("family")==1&&fountain.at("size")==4&&fountain.at("color")==sdk::Json::array({0,0,0,1}),
             "fountain pen defaults");
     fountain["size"]=12;
     call({{"command","control"},{"kind","inkBrush"},{"value",fountain}});
@@ -227,7 +253,7 @@ int main(){
     const auto& fastPencil=std::get<semantic::CompactStrokeContent>(
         std::get<semantic::AddStrokeOp>(fastPencilOperation.operation.payload).object.content).stroke;
     require(fastPencil.config.materialResourceId==foundation::kInkPencilGraphiteResourceId&&
-        fastPencil.config.size==16&&fastPencil.config.thinning==1&&fastPencil.config.minWidthRatio==.1&&
+        fastPencil.config.size==12&&fastPencil.config.thinning==1&&fastPencil.config.minWidthRatio==.1&&
         fastPencil.config.maxWidthRatio==1,"default fast pencil stroke changed its graphite material or nominal width range");
     require(fastPencil.knots.size()>2&&fastPencil.knots.back().pressure>=13107,
         "fast default Pencil collapses below the simulated pressure floor");
@@ -287,7 +313,7 @@ int main(){
     }
     for(const auto profile:{"chalk-compact-v1","watercolor-lite-v1"}){
         const bool chalk=std::string_view(profile)=="chalk-compact-v1";
-        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",chalk?5:4}});
+        call({{"command","control"},{"kind","preset"},{"profileId",profile},{"revision",chalk?6:4}});
         auto config=call({{"command","readInkBrush"}}).at("value");config["thinning"]=.4;config["streamline"]=.2;
         call({{"command","control"},{"kind","inkBrush"},{"value",config}});
         ++pointer;for(unsigned phase:{0U,1U,2U}){timestamp+=10'000'000;call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},{"phase",phase},{"x",30+40*phase},{"y",210},{"pressure",.5},{"pressureAvailable",false}});}
@@ -295,7 +321,7 @@ int main(){
         const auto& bound=std::get<semantic::CompactStrokeContent>(std::get<semantic::AddStrokeOp>(decoded.operation.payload).object.content).stroke.config;
         require(bound.algorithmVersion==6&&bound.materialVersion==(chalk?7:10)&&bound.thinning==.4,
                 "SDK lost pressure texture evaluator");
-        if(chalk)require(std::lround(bound.color[0]*255)==47&&std::lround(bound.color[1]*255)==158&&
+        if(chalk)require(bound.size==12&&std::lround(bound.color[0]*255)==47&&std::lround(bound.color[1]*255)==158&&
             std::lround(bound.color[2]*255)==68,"chalk did not retain default green in AddStroke");
         else require(std::lround(bound.color[0]*255)==115&&std::lround(bound.color[1]*255)==185&&
             std::lround(bound.color[2]*255)==239,"watercolor did not retain default light blue in AddStroke");

@@ -257,15 +257,15 @@ try {
       easing, pressureModel, startCap, endCap, color: color.map(value => Math.round(value * 255))};
   });
   const roundDefaults = {
-    family: 1, pressureSource: 1, size: 16, opacity: 1, thinning: .5, streamline: 0, smoothing: .5,
+    family: 1, pressureSource: 1, size: 4, opacity: 1, thinning: 0, streamline: 0, smoothing: .5,
     startTaper: 0, endTaper: 0, easing: 1, pressureModel: 2, startCap: true, endCap: true, color: [10,62,219,255],
   };
   assert(await page.evaluate(() => sdk.brushPresets().some(preset =>
-    preset.profileId === 'round-handdrawn' && preset.revision === 6)), 'SDK must expose the new round pen preset');
+    preset.profileId === 'round-handdrawn' && preset.revision === 7)), 'SDK must expose the new round pen preset');
   assert.deepEqual(await readRoundDefaults(), roundDefaults);
   const widthChoices = brushPanel.locator('.brush-width-choices button:visible');
   assert.deepEqual(await widthChoices.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['4','8','12','16','20']);
-  assert.equal(await widthChoices.nth(3).getAttribute('aria-pressed'), 'true');
+  assert.equal(await widthChoices.nth(0).getAttribute('aria-pressed'), 'true');
   assert.equal(await control('brush-settings-width').isVisible(), false);
   for (const width of [4,8,12,16,20]) {
     const choice = brushPanel.getByRole('button',{name:String(width),exact:true});
@@ -355,14 +355,14 @@ try {
   await waitFor(() => document.querySelector('[data-brush="fountain-pen-v1"]')?.getAttribute('aria-pressed') === 'true');
   assert.equal(await roundButton.getAttribute('aria-pressed'), 'false');
   const fountain = await page.evaluate(() => sdk.readBrushConfig());
-  assert.equal(fountain.size, 8);
+  assert.equal(fountain.size, 4);
   assert.equal(fountain.thinning, .86);
   assert.equal(fountain.smoothing, .28);
   assert.deepEqual(fountain.color, [0, 0, 0, 1]);
   await steel.click();
   const fountainWidths = widthChoices;
   assert.deepEqual(await fountainWidths.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['2','4','8','12','16']);
-  assert.equal(await fountainWidths.nth(2).getAttribute('aria-pressed'), 'true');
+  assert.equal(await fountainWidths.nth(1).getAttribute('aria-pressed'), 'true');
   assert.equal(await control('brush-settings-width').isVisible(), false);
   for (const width of [2,4,8,12,16]) {
     const choice = brushPanel.getByRole('button',{name:String(width),exact:true});
@@ -375,7 +375,7 @@ try {
   await pencilButton.click();
   await waitFor(() => sdk.readBrushConfig().version === 3);
   const pencil = await page.evaluate(() => sdk.readBrushConfig());
-  assert.equal(pencil.size, 16);
+  assert.equal(pencil.size, 12);
   assert.equal(pencil.thinning, 1);
   assert.equal(pencil.minWidthRatio, .1);
   assert.equal(pencil.maxWidthRatio, 1);
@@ -387,7 +387,7 @@ try {
     assert.equal(await brushPanel.getByRole('button',{name:selected,exact:true}).getAttribute('aria-pressed'),'true');
     await page.keyboard.press('Escape');
   };
-  await expectBrushWidths(pencilButton, ['12','16','20','24','28'], '16');
+  await expectBrushWidths(pencilButton, ['12','16','20','24','28'], '12');
   await open('parameters-toggle');
   for (const [label, key, initial, value] of [
     ['最细比例', 'minWidthRatio', '0.1', '0.2'], ['最粗比例', 'maxWidthRatio', '1', '3'],
@@ -405,7 +405,7 @@ try {
   await waitFor(() => sdk.readBrushConfig().maxWidthRatio === 0 && sdk.readBrushConfig().minWidthRatio === 0);
   await open('properties-close');
   for (const [brush, family, color, size, field, value, label] of [
-    ['粉笔', 3, [47,158,68,255], 24, 'density', .72, '粉笔覆盖率'],
+    ['粉笔', 3, [47,158,68,255], 12, 'density', .72, '粉笔覆盖率'],
     ['蜡笔', 4, [224,49,49,255], 18, 'deposition', .75, '蜡笔沉积'],
     ['水彩笔', 5, [115,185,239,255], 40, 'wetEdge', .4, '水彩湿边'],
   ]) {
@@ -434,8 +434,8 @@ try {
   const laser = await page.evaluate(() => sdk.readBrushConfig());
   assert.equal(laser.size, 16);
   assert.equal(laser.opacity, .75);
-  assert.equal(laser.laserTailLength, 1500);
-  assert.equal(laser.laserFadeMs, 1500);
+  assert.equal(laser.laserTailLength, 4000);
+  assert.equal(laser.laserFadeMs, 4000);
   assert.deepEqual(laser.color.map(channel => Math.round(channel * 255)), [255, 27, 12, 255]);
   await expectBrushWidths(laserButton, ['细','标准','粗'], '标准');
   await open('parameters-toggle');
@@ -485,8 +485,10 @@ try {
   assert.equal(historicalRound.streamline, .13);
   assert.equal(historicalRound.smoothing, .61);
   await page.evaluate(() => sdk.selectBrush('round-handdrawn', 5));
-  assert.deepEqual(await readRoundDefaults(), {...roundDefaults, color:[16,26,49,255]});
+  assert.deepEqual(await readRoundDefaults(), {...roundDefaults, size:16, thinning:.5, color:[16,26,49,255]});
   await page.evaluate(() => sdk.selectBrush('round-handdrawn', 6));
+  assert.deepEqual(await readRoundDefaults(), {...roundDefaults, size:16, thinning:.5});
+  await page.evaluate(() => sdk.selectBrush('round-handdrawn', 7));
   assert.deepEqual(await readRoundDefaults(), roundDefaults);
   await open('brush-eraser');
   await control('eraser-parameters').waitFor();
@@ -494,6 +496,7 @@ try {
   assert.equal(await control('brush-settings-toggle').isDisabled(),true);
   assert.equal(await control('brush-eraser').getAttribute('aria-pressed'),'true');
   assert.equal(await roundButton.getAttribute('aria-pressed'),'false');
+  assert.equal(await page.evaluate(() => sdk.readState().eraserMode), 1);
   const eraserMenu = control('eraser-parameters');
   assert.deepEqual(await eraserMenu.getByRole('button').allTextContents(),['局部擦除','整个对象']);
   await eraserMenu.getByRole('button',{name:'整个对象'}).click();

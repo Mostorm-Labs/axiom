@@ -26,8 +26,8 @@ const parents: Partial<Record<CompactMenu, CompactMenu>> = {
 type Brush = DemoBrush['id'];
 export const penNames = {round:'圆笔', marker:'马克笔'} as Partial<Record<Brush, string>>;
 export const widths: Record<Brush, number[]> = {
-  round:[4,8,12,16,20], marker:[4,8,12,20,32], fountain:[1,2,4,6,10], pencil:[1,2,3,5,8],
-  chalk:[2,4,8,14,22], crayon:[2,4,7,12,18], watercolor:[2,4,8,16,28], laser:[1,2,4,6,10],
+  round:[4,8,12,16,20], marker:[4,8,12,20,32], fountain:[1,2,4,6,10], pencil:[1,2,3,5,12],
+  chalk:[2,4,12,14,22], crayon:[2,4,7,12,18], watercolor:[2,4,8,16,28], laser:[1,2,4,6,10],
 };
 const light = {text:'#202632',dim:'#535c70',veil:'#f9fafff5',panel:'#f8f9fffa',edge:'#3845811f',
   accent:'#434fac',pick:'#e6eaff',field:'#f0f2f7',shadow:'#343e8018'};
