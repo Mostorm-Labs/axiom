@@ -57,6 +57,25 @@ const sk_sp<SkRuntimeEffect>& materialEffect(){
         return result.effect;
     }();return effect;
 }
+// Round and marker ink use only the smoothstep term of the V1/V2 materials.
+// A uniform family branch still runs the paper noise on Skia's CPU pipeline.
+const sk_sp<SkRuntimeEffect>& solidMaterialEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"sksl(
+            uniform shader coverage;
+            uniform float4 paint;
+            uniform float edge;
+            half4 main(float2 p) {
+                float c = coverage.eval(p).r;
+                float alpha = smoothstep(0., edge, c) * paint.a;
+                return half4(paint.rgb * alpha, alpha);
+            }
+        )sksl"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
 const sk_sp<SkRuntimeEffect>& vectorMaterialEffect(bool alphaCoverage=false){
     static const auto effect=[] {
         auto result=SkRuntimeEffect::MakeForShader(SkString(R"sksl(
@@ -314,22 +333,26 @@ void compositeCompactCoverage(SkCanvas& canvas,const SkImage& image,
     const bool dryWet=config.algorithmVersion==6;
     const bool crayon=config.algorithmVersion==5;
     const bool watercolorWash=config.materialVersion==10;
-    SkRuntimeShaderBuilder builder(watercolorWash?watercolorWashEffect(true):dryWet?dryWetEffect(true):
+    const bool solid = config.algorithmVersion <= 3 &&
+        (config.family == foundation::InkFamily::kRound || config.family == foundation::InkFamily::kMarker);
+    SkRuntimeShaderBuilder builder(solid ? solidMaterialEffect() :
+        watercolorWash?watercolorWashEffect(true):dryWet?dryWetEffect(true):
         crayon?crayonMaterialEffect():config.algorithmVersion==4?vectorMaterialEffect(image.colorType()==kAlpha_8_SkColorType):config.materialVersion==2?materialV2Effect():materialEffect());
     builder.child("coverage")=image.makeShader(SkSamplingOptions(SkFilterMode::kLinear),local);
     const auto rgba=foundation::boardColor(mode,config.color);
     builder.uniform("paint")=SkV4{float(rgba[0]),float(rgba[1]),float(rgba[2]),float(rgba[3]*config.opacity)};
-    if(dryWet){
+    if (solid) {
+        builder.uniform("edge") = config.materialVersion == 2 ? .045F : .035F;
+    } else if(dryWet){
         if(!watercolorWash)builder.uniform("family")=float(config.family);
         builder.uniform("textureScale")=float(config.textureScale);
         builder.uniform("wetEdge")=float(config.wetEdge);builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
-        SkPaint paint;paint.setShader(builder.makeShader());canvas.drawPaint(paint);return;
+    } else if (config.algorithmVersion != 4 && !crayon) {
+        builder.uniform("family")=float(config.family);
+        builder.uniform("density")=float(config.density);builder.uniform("textureScale")=float(config.textureScale);
+        builder.uniform("deposition")=float(config.deposition);builder.uniform("wetEdge")=float(config.wetEdge);
+        builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
     }
-    if(config.algorithmVersion==4||crayon){SkPaint paint;paint.setShader(builder.makeShader());canvas.drawPaint(paint);return;}
-    builder.uniform("family")=float(config.family);
-    builder.uniform("density")=float(config.density);builder.uniform("textureScale")=float(config.textureScale);
-    builder.uniform("deposition")=float(config.deposition);builder.uniform("wetEdge")=float(config.wetEdge);
-    builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
     SkPaint paint;paint.setShader(builder.makeShader());canvas.drawPaint(paint);
 }
 }

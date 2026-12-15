@@ -1352,6 +1352,19 @@ NM_INVOCATION(navigationMasks);
                 if(status==EraseMaskPathCache::NavigationMaskStatus::kInvalid){material->restore();return ns::result(BackendSubmissionResult::rejected("invalid navigation history"));}
                 if(status!=EraseMaskPathCache::NavigationMaskStatus::kReady){material->restore();continue;}
             }
+            // V1/V2 sweep between knot discs. Reuse their prepared bounds
+            // and the canonical two-pixel filter margin to avoid shading
+            // the entire tile for every short stroke. Keep the coverage
+            // image, erase clip and material sampling coordinates unchanged.
+            if (job.geometry && stroke.config.algorithmVersion <= 2) {
+                const auto matrix = material->getTotalMatrix();
+                const auto support = matrix.mapRect(job.geometry->support()).makeOutset(2, 2);
+                if (support.isFinite() && !matrix.hasPerspective()) {
+                    material->resetMatrix();
+                    material->clipIRect(support.roundOut());
+                    material->setMatrix(matrix);
+                }
+            }
             compositeCompactCoverageToSkCanvas(*material,*job.coverage->makeImageSnapshot(),stroke.config,stroke.seed,0,0,entry.colorMode);
             material->restore();
         }else if(!entry.record.eraseMasks.empty()){

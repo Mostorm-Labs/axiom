@@ -313,6 +313,29 @@ void pendingCanonicalNavigationPreservesCompletion(){
  require(c.receivePlatformPresented({*original,render::PresentOutcome::kPresented,
          render::PresentEvidenceKind::kPlatformQualified,{}}),"navigation lost original completion");
 }
+// A fresh camera on every opportunity must not leave the old viewport on
+// screen for the entire gesture while the renderer prepares legacy strokes.
+void continuousColdZoom(DemandRuntime& runtime) {
+    runtime.normalCoverage();
+    const auto generation = runtime.semanticGeneration();
+    const auto scene = runtime.sceneRevision();
+    unsigned feedback = 0;
+    for (unsigned i = 0; i < 30; ++i) {
+        require(runtime.setViewportZoomAt(1.2F + .009F * i, 100, 60), "continuous zoom");
+        bool presented = false;
+        require(runtime.serviceNavigationPresentation(runtime.cameraChangedAt(), presented),
+                "active zoom abandoned navigation");
+        if (presented) {
+            require(runtime.navWork().coverageComplete, "zoom presented incomplete coverage");
+            ++feedback;
+        }
+        require(!runtime.lastSubmittedCanonicalFrame(), "zoom fabricated a canonical receipt");
+    }
+    require(feedback > 0, "cold legacy strokes blocked feedback for the entire zoom");
+    require(runtime.semanticGeneration() == generation && runtime.sceneRevision() == scene,
+            "continuous zoom changed document state");
+}
+
 int main(int argc, char** argv){
  if (argc == 2 && std::string_view(argv[1]) == "--draw-after-zoom") {
   drawAfterZoom(false,false);
@@ -357,6 +380,7 @@ int main(int argc, char** argv){
          "incomplete coarse coverage held canonical settle after quiet interval");
  require(!r.lastSubmittedCanonicalFrame()&&r.canonicalPresentationDirty()&&
          r.semanticGeneration()==generation&&r.sceneRevision()==scene,"settle fallback fabricated canonical receipt");
+ continuousColdZoom(r);
  r.normalCoverage();require(r.setViewportZoomAt(1.2F,100,60),"fresh navigation camera");
  const auto freshCamera=r.cameraChangedAt();
  require(r.serviceNavigationPresentation(freshCamera,presented),"navigation work missing");

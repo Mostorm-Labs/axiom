@@ -12,6 +12,8 @@
 #include "include/core/SkPictureRecorder.h"
 #include "include/core/SkPicture.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -21,6 +23,35 @@ using namespace canvas;
 namespace {
 constexpr unsigned width=256,height=128;
 void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+
+// Exercise the edge of each legacy material independently of the geometry
+// renderer. The red coverage channel includes every 8-bit input value.
+void checkSolidMaterial(const foundation::InkBrushConfig& config) {
+    auto ramp = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256, 1));
+    auto result = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256, 1));
+    require(ramp && result, "legacy coverage surfaces");
+    SkPaint paint;
+    for (int x = 0; x < 256; ++x) {
+        paint.setColor(SkColorSetRGB(x, 0, 0));
+        ramp->getCanvas()->drawRect(SkRect::MakeXYWH(x, 0, 1, 1), paint);
+    }
+    result->getCanvas()->clear(SK_ColorTRANSPARENT);
+    render::internal::compositeCompactCoverageToSkCanvas(
+        *result->getCanvas(), *ramp->makeImageSnapshot(), config, 42);
+    const auto info = SkImageInfo::Make(256, 1, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    std::array<std::uint8_t, 256 * 4> pixels{};
+    require(result->readPixels(info, pixels.data(), pixels.size(), 0, 0), "legacy material readback");
+    const double edge = config.materialVersion == 1 ? .035 : .045;
+    for (unsigned x = 0; x < 256; ++x) {
+        const double t = std::min(1., x / (255. * edge));
+        const double a = t * t * (3 - 2 * t) * config.opacity * config.color[3];
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto expected = std::lround(255 * a * (i == 3 ? 1. : config.color[i]));
+            require(std::abs(pixels[4 * x + i] - expected) <= 1, "legacy material edge or paint changed");
+        }
+    }
+}
+
 std::vector<std::uint8_t> draw(const foundation::InkBrushConfig& config,
                               const std::vector<foundation::InkKnot>& knots,float scale=1,float tx=0,float ty=0,std::uint64_t seed=0){
     render::RasterSkiaSurfaceProvider provider;require(provider.resize(width,height).code==render::BackendSubmissionCode::kAccepted,"resize");
@@ -907,6 +938,8 @@ int main(int argc,char** argv){
         for(const unsigned revision:{1U,2U})for(const auto family:{foundation::InkFamily::kRound,foundation::InkFamily::kMarker,foundation::InkFamily::kChalk,foundation::InkFamily::kCrayon,foundation::InkFamily::kWatercolor}){
             c=*ink::BrushPackageCatalog{}.loadDefault("round-regular",revision).package.compactConfig;
             c.family=family;c.opacity=.5;
+            if (family == foundation::InkFamily::kRound || family == foundation::InkFamily::kMarker)
+                checkSolidMaterial(c);
             render::TransparentOverlaySkiaSurfaceProvider provider;require(provider.resize(width,height).code==render::BackendSubmissionCode::kAccepted,"resize");
             render::SkiaRenderer renderer;render::PreviewSurfaceController preview(renderer,provider);
             require(preview.begin(1,1,1,provider.generation()),"preview begin");
