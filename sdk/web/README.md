@@ -87,24 +87,49 @@ const runtime = await createRuntime({
   onStartupProgress(event) {
     if (event.phase === 'initializing') {
       status.textContent = 'Initializing canvas…';
-    } else if (event.totalBytes === null) {
-      status.textContent = `Downloading canvas engine · ${event.loadedBytes} bytes`;
+      return;
+    }
+    const {loadedBytes, totalBytes} = event.decoded;
+    const progress = totalBytes === null
+      ? `${loadedBytes} bytes`
+      : `${Math.floor(100 * loadedBytes / totalBytes)}%`;
+    if (event.transfer.source === 'cache') {
+      status.textContent = `Loaded canvas engine from cache · ${progress}`;
+    } else if (event.transfer.source === 'network' && event.transfer.loadedBytes !== null) {
+      status.textContent = `Loaded canvas engine · ${progress} (${event.transfer.loadedBytes} B transferred)`;
     } else {
-      const percent = Math.floor(100 * event.loadedBytes / event.totalBytes);
-      status.textContent = `Downloading canvas engine · ${percent}%`;
+      status.textContent = `Loading canvas engine · ${progress}`;
     }
   },
 });
 ```
 
-`RuntimeStartupProgress` is exported from the package root. Download counts
-measure decoded bytes in the main `axiom.wasm` response. Intermediate updates
-may be coalesced, and a known total matches the final download count. The
-`initializing` event follows the completed body while the factory Promise is
+`RuntimeStartupProgress` and `WasmTransferProgress` are exported from the
+package root. Each `phase: 'loading'` event separates two byte pairs for
+`axiom.wasm`:
+
+- `decoded`: `{loadedBytes, totalBytes}` measures the decompressed bytes read
+  from the response stream consumed by the loader. `decoded.loadedBytes` is
+  monotonically non-decreasing, intermediate updates may be coalesced, and a
+  known `decoded.totalBytes` matches the final `loading` count at EOF.
+- `transfer`: reports actual network-transferred WASM response body bytes
+  (excluding HTTP headers and TLS overhead) with an explicit `source`:
+  - `'network'` with `loadedBytes` / `totalBytes` (`number | null`) only when
+    confirmed from the network and reliably observable (never estimated from
+    `decoded` bytes or inferred from `Content-Length` alone).
+  - `'cache'` with `{loadedBytes: 0, totalBytes: 0}` when confirmed from HTTP
+    cache, including `304 Not Modified` revalidation reusing a cached body.
+  - `'unknown'` with `{loadedBytes: null, totalBytes: null}` whenever the
+    source cannot be reliably confirmed (including in-flight chunks before
+    Resource Timing completes, cross-origin responses without
+    `Timing-Allow-Origin`, Service Worker interceptions, or custom `fetch`
+    transports without Resource Timing).
+
+The `initializing` event follows the completed body while the factory Promise is
 still pending. Streaming compilation can already be in progress by then.
 Advance the editor's UI using the host's readiness state. A startup failure
-rejects the Promise, and a failed transfer that never completes has no
-`initializing` event. Observer failures are reported through `onError` as
+rejects the Promise, and an unrecovered transfer failure that never completes
+has no `initializing` event. Observer failures are reported through `onError` as
 `EVENT_LISTENER_FAILED`.
 
 For precompressed WASM, send `X-Axiom-Wasm-SHA256` with the lowercase hex
@@ -112,9 +137,16 @@ SHA-256 of the **uncompressed** `axiom.wasm` served by that response. The SDK
 embeds the matching hash and decoded size in the loader it already requests.
 Use `files["axiom.wasm"]` in the SDK release manifest to configure the header
 on each gzip or Brotli response for that exact artifact. For a cross-origin
-`assetBaseURL`, expose the header through `Access-Control-Expose-Headers`
-along with the usual CORS setup. The SDK reports `totalBytes: null` whenever
-it lacks a reliable decoded size.
+`assetBaseURL`, expose the header through `Access-Control-Expose-Headers` along
+with the usual CORS setup, and send `Timing-Allow-Origin` if you want
+`transfer` to report `'network'` or `'cache'` via Resource Timing instead of
+`'unknown'`. The SDK reports `decoded.totalBytes: null` whenever it lacks a
+reliable decoded size.
+
+**Migration from the earlier startup progress event shape:** `phase: 'downloading'`
+is replaced by `phase: 'loading'`, top-level `loadedBytes` and `totalBytes` moved
+to `event.decoded.loadedBytes` and `event.decoded.totalBytes`, and `event.transfer`
+(`WasmTransferProgress`) now reports network body transfer bytes separately.
 
 ### Host-supplied fonts
 

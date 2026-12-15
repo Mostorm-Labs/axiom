@@ -1147,10 +1147,12 @@ const showStartupProgress = event => {
     status.textContent = '正在初始化画布…';
     return;
   }
-  const progress = event.totalBytes === null
-    ? `${(event.loadedBytes / (1024 * 1024)).toFixed(1)} MiB`
-    : `${Math.floor(event.loadedBytes * 100 / event.totalBytes)}%`;
-  status.textContent = `正在下载画布引擎… ${progress}`;
+  const {loadedBytes, totalBytes} = event.decoded;
+  const progress = totalBytes === null
+    ? `${(loadedBytes / (1024 * 1024)).toFixed(1)} MiB`
+    : `${Math.floor(loadedBytes * 100 / totalBytes)}%`;
+  const sourceLabel = event.transfer.source === 'cache' ? '正在从缓存加载画布引擎…' : '正在加载画布引擎…';
+  status.textContent = `${sourceLabel} ${progress}`;
 };
 const show = (state = sdk?.readState()) => {
   if (!state) return;
