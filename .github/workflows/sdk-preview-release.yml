@@ -272,9 +272,10 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-web\.$GITHUB_RUN_ID\.$GITHUB_RUN_ATTEMPT$ ]]
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
-          archive="npm-assets/mostorm-axiom-$VERSION.tgz"
+          archive="./npm-assets/mostorm-axiom-$VERSION.tgz"
           printf '%s  %s\n' "$SHA256" "$archive" | sha256sum --check
           identity=$(python3 -m tools.release.wecom_release preview-identity "$archive")
+          printf 'archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"
           printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
@@ -286,6 +287,7 @@ jobs:
         id: publish
         if: github.run_attempt == '1'
         env:
+          ARCHIVE: ${{ steps.verify.outputs.archive }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
         shell: bash
         run: |
@@ -293,7 +295,7 @@ jobs:
           test -n "$NODE_AUTH_TOKEN" || { echo "Missing AXIOM_NPM_TOKEN repository secret"; exit 1; }
           npm whoami --registry="$REGISTRY"
           baseline=$(python3 -m tools.release.wecom_release capture-npm-baseline)
-          npm publish "npm-assets/mostorm-axiom-$VERSION.tgz" --ignore-scripts --access restricted \
+          npm publish "$ARCHIVE" --ignore-scripts --access restricted \
             --tag=web-preview --registry="$REGISTRY" --fetch-retries=0 --fetch-timeout=210000
           published=$(npm view "@mostorm/axiom@$VERSION" version --json --registry="$REGISTRY" --prefer-online)
           [[ "$published" == "\"$VERSION\"" ]]
