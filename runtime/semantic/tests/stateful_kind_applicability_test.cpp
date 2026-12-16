@@ -59,6 +59,12 @@ ObjectRecord makeRecord(std::uint64_t id, ObjectKind kind, std::uint32_t kind_ve
         case ObjectKind::kGroup:
             record.content = GroupContent{};
             break;
+        case ObjectKind::kSection:
+            record.content = SectionContent{{0.0, 0.0, 10.0, 20.0}, "Section", 0.0, 0.0};
+            break;
+        case ObjectKind::kTable:
+            record.content = TableContent{};
+            break;
     }
     return record;
 }
@@ -188,6 +194,8 @@ StatefulIssue expectedIssueForKindVersion(ObjectKind kind, std::uint32_t kind_ve
         case ObjectKind::kConnector:
         case ObjectKind::kSticky:
         case ObjectKind::kGroup:
+        case ObjectKind::kSection:
+        case ObjectKind::kTable:
             return StatefulIssue::kNone;
     }
     return StatefulIssue::kInvalidKindVersion;
@@ -214,7 +222,9 @@ StatefulIssue expectedIssueForStateRule(StateRule rule, ObjectKind kind) {
                        ? StatefulIssue::kNone
                        : StatefulIssue::kInvalidApplicability;
         case StateRule::kRichTextTarget:
-            return kind == ObjectKind::kRichText ? StatefulIssue::kNone : StatefulIssue::kInvalidApplicability;
+            return (kind == ObjectKind::kRichText || kind == ObjectKind::kShape)
+                       ? StatefulIssue::kNone
+                       : StatefulIssue::kInvalidApplicability;
         case StateRule::kConnectorTarget:
             return kind == ObjectKind::kConnector ? StatefulIssue::kNone : StatefulIssue::kInvalidApplicability;
     }

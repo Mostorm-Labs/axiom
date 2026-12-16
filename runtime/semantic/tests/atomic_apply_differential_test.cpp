@@ -45,7 +45,10 @@ TEST(AtomicApplyDifferential, ValidPlanMatchesExplicitExpectedProjectionForBothP
     const PreparedApplyPlan plan{.creates = {shape(1U, 1U)},
                                  .replacements = {shape(2U, 7U)},
                                  .deletes = {id(3U)},
-                                 .delete_closure = std::nullopt};
+                                 .delete_closure = std::nullopt,
+                                 .manifest = std::nullopt,
+                                 .background = std::nullopt,
+                                 .resource_changes = {}};
     ReferenceObjectStore reference;
     IndexedObjectStore indexed;
     seed(reference, initial);
@@ -66,7 +69,10 @@ TEST(AtomicApplyDifferential, InvalidPlanPreservesExplicitInitialProjectionForBo
     const PreparedApplyPlan plan{.creates = {shape(1U, 1U)},
                                  .replacements = {shape(2U, 7U)},
                                  .deletes = {id(99U)},
-                                 .delete_closure = std::nullopt};
+                                 .delete_closure = std::nullopt,
+                                 .manifest = std::nullopt,
+                                 .background = std::nullopt,
+                                 .resource_changes = {}};
     ReferenceObjectStore reference;
     IndexedObjectStore indexed;
     seed(reference, initial);

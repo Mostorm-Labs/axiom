@@ -8,6 +8,7 @@ import unittest
 import zipfile
 
 from tools.release.consumer_package import JS_REQUIRED
+from tools.release.npm_publish import prepare_web_preview
 
 REPO = Path(__file__).resolve().parents[3]
 REVISION = 'd' * 40
@@ -66,6 +67,42 @@ class NpmPublicationTest(unittest.TestCase):
             with zipfile.ZipFile(archive) as z:
                 for name in z.namelist():
                     self.assertEqual((output / name).read_bytes(), z.read(name))
+
+    def test_web_preview_preserves_the_verified_sdk_build_and_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = self.archive(root, metadata={'buildNumber': 42})
+            output = root / 'npm'
+            version = prepare_web_preview(archive, output, REVISION, 42, '123', '1')
+            package = json.loads((output / 'package.json').read_text())
+            manifest = json.loads((output / 'manifest.json').read_text())
+            self.assertEqual(version, f"{manifest['version']}-web.123.1")
+            self.assertEqual(package['name'], '@mostorm/axiom')
+            self.assertEqual(package['version'], version)
+            self.assertEqual(package['buildNumber'], 42)
+            self.assertEqual(package['publishConfig'],
+                             {'registry': REGISTRY, 'access': 'restricted', 'tag': 'web-preview'})
+            self.assertEqual(manifest['sdk_version'], f"{manifest['version']}.42")
+            self.assertEqual(manifest['source_revision'], REVISION)
+            self.assertEqual(manifest['npm_preview'], {
+                'name': '@mostorm/axiom', 'version': version, 'tag': 'web-preview',
+                'run_id': '123', 'run_attempt': '1',
+                'source_archive_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+            })
+            with zipfile.ZipFile(archive) as original:
+                for name, digest in manifest['files'].items():
+                    data = (output / name).read_bytes()
+                    self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                    if name != 'package.json':
+                        self.assertEqual(data, original.read(name))
+
+    def test_web_preview_rejects_a_rebuild_or_foreign_build_number(self):
+        for build, run_id, attempt in ((43, '123', '1'), (42, '123', '2'), (42, '0', '1')):
+            with self.subTest(build=build, run=run_id, attempt=attempt), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                archive = self.archive(root, metadata={'buildNumber': 42})
+                with self.assertRaises(ValueError):
+                    prepare_web_preview(archive, root / 'npm', REVISION, build, run_id, attempt)
 
     def test_rejects_corrupt_bytes_before_creating_output(self):
         with tempfile.TemporaryDirectory() as tmp:

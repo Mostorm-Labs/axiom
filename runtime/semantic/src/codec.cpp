@@ -34,6 +34,7 @@
 #include "auditoryworks/axiom/v1/snapshot.pb.h"
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
+#include <google/protobuf/arena.h>
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
 #endif
@@ -1442,7 +1443,9 @@ CodecResult internal::encodePreparedEraseItem(const Operation& operation,std::si
  if(operation.kind()!=OperationKind::kAddEraseMasks)return {SemanticError::kInvalidSemanticValue,{}};
  const auto& items=std::get<AddEraseMasksOp>(operation.payload).items;if(index>=items.size())return {SemanticError::kInvalidSemanticValue,{}};
  Operation item{operation.id,operation.document_id,operation.schema_version,operation.payload_version,AddEraseMasksOp{{items[index]}}};
- auditoryworks::axiom::v1::Operation wire;if(!toProtobufOperation(item,wire))return {SemanticError::kInvalidSemanticValue,{}};
+ google::protobuf::Arena arena;
+ auto& wire=*google::protobuf::Arena::Create<auditoryworks::axiom::v1::Operation>(&arena);
+ if(!toProtobufOperation(item,wire))return {SemanticError::kInvalidSemanticValue,{}};
  return canonicalEncodeProto(wire.payload().add_erase_masks().items(0));
 }
 CodecResult internal::framePreparedEraseOperation(
@@ -1579,7 +1582,10 @@ CodecResult SemanticCodec::encodeProtobufOperation(const Operation& operation) {
     if (!normalized.ok()) return {SemanticError::kInvalidSemanticValue, {}};
     if (!validateEnvelope(normalized.value, OperationFieldPresence{true, true}).ok()) return {SemanticError::kUnsupportedVersion, {}};
     if (!validatePayloadStructure(normalized.value).ok()) return {SemanticError::kInvalidSemanticValue, {}};
-    auditoryworks::axiom::v1::Operation wire;
+    // The generated setters can mark fields present before allocating them.
+    // Keep partially built DTOs in scratch storage until encoding succeeds.
+    google::protobuf::Arena arena;
+    auto& wire = *google::protobuf::Arena::Create<auditoryworks::axiom::v1::Operation>(&arena);
     if (!internal::toProtobufOperation(normalized.value, wire)) return {SemanticError::kInvalidSemanticValue, {}};
     if ((operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology) &&
         wire.ByteSizeLong() > kMaxOperationBytes) return {SemanticError::kLimitExceeded, {}};
@@ -1599,7 +1605,8 @@ OperationMeasure SemanticCodec::measureProtobufOperation(const Operation& operat
         return {SemanticError::kInvalidSemanticValue, 0};
     if (!validateEnvelope(normalized.value, OperationFieldPresence{true, true}).ok())
         return {SemanticError::kUnsupportedVersion, 0};
-    auditoryworks::axiom::v1::Operation wire;
+    google::protobuf::Arena arena;
+    auto& wire = *google::protobuf::Arena::Create<auditoryworks::axiom::v1::Operation>(&arena);
     if (!internal::toProtobufOperation(normalized.value, wire))
         return {SemanticError::kInvalidSemanticValue, 0};
     const auto bytes = wire.ByteSizeLong();

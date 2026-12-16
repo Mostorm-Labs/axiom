@@ -265,16 +265,15 @@ TEST(G106Snapshot, RejectsSemanticallyInvalidMappedRecordWithSharedValidator) {
 TEST(G106Snapshot, MapsDirectColorValueMechanicallyThenRejectsItSemantically) {
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
     auto direct_color = minimal();
-    direct_color.objects.front().properties.entries = {
-        {0x00000001U, ColorValue{0.1F, 0.2F, 0.3F, 1.0F}}};
+    constexpr ColorValue color{0.1F, 0.2F, 0.3F, 1.0F};
+    direct_color.objects.front().properties.entries = {{0x00000001U, color}};
 
     ObjectRecord mapped;
     ASSERT_TRUE(internal::roundTripProtobufObjectRecord(
         direct_color.objects.front(), mapped));
     ASSERT_EQ(mapped.properties.entries.size(), 1U);
     ASSERT_TRUE(std::holds_alternative<ColorValue>(mapped.properties.entries.front().value));
-    EXPECT_EQ(std::get<ColorValue>(mapped.properties.entries.front().value),
-              ColorValue(0.1F, 0.2F, 0.3F, 1.0F));
+    EXPECT_EQ(std::get<ColorValue>(mapped.properties.entries.front().value), color);
 
     EXPECT_EQ(SnapshotCodec::encode(direct_color).error,
               SemanticError::kInvalidSemanticValue);

@@ -57,8 +57,9 @@ template<class Store> void frozenHistory(const Json& row) {
     const auto input = read(root / row["input"]["path"].get<std::string>());
     const auto expected = read(root / row["expected"]["path"].get<std::string>());
     HistoryRuntime<Store> rt; rt.seed(input["before"]);
-    if (input.contains("intervening_operation") && !input["intervening_operation"].is_null())
+    if (input.contains("intervening_operation") && !input["intervening_operation"].is_null()) {
         ASSERT_EQ(rt.apply(carrier(input["intervening_operation"])).disposition, ApplyDisposition::kApplied);
+    }
     const auto before = records(rt.objects);
     const auto generation = rt.generation.current().value();
     const auto ordinal = rt.clock.lastCommittedOrdinal().value();
@@ -88,9 +89,11 @@ template<class Store> void frozenHistory(const Json& row) {
     }
     const auto after = records(rt.objects);
     std::printf("C observed forward records=%s\n", after.dump().c_str());
-    for (const auto& predicate : expected["predicates"])
-        if (predicate["op"] == "equal" && predicate["path"] == "canonical.records")
+    for (const auto& predicate : expected["predicates"]) {
+        if (predicate["op"] == "equal" && predicate["path"] == "canonical.records") {
             EXPECT_EQ(after, predicate["expected"]);
+        }
+    }
     ASSERT_EQ(rt.history.size(), 1U);
     EXPECT_TRUE(rt.history.executeUndoable(forward));
     EXPECT_EQ(rt.history.size(), 1U); EXPECT_EQ(rt.clock.lastCommittedOrdinal().value(), ordinal + 1U);
@@ -103,8 +106,9 @@ template<class Store> void frozenHistory(const Json& row) {
     ASSERT_EQ(rt.submitted.size(), 3U);
     EXPECT_NE(rt.submitted[0], rt.submitted[1]); EXPECT_NE(rt.submitted[1], rt.submitted[2]);
     ASSERT_TRUE(rt.history.undo()); EXPECT_EQ(records(rt.objects), before);
-    if constexpr (std::is_same_v<Store, IndexedObjectStore>)
+    if constexpr (std::is_same_v<Store, IndexedObjectStore>) {
         EXPECT_TRUE(canvas::semantic::internal::ObjectStoreMutator::indexMatchesRebuild(rt.objects));
+    }
 }
 TEST_P(SectionHistoryFrozen,ReferenceOwner) { frozenHistory<ReferenceObjectStore>(GetParam()); }
 TEST_P(SectionHistoryFrozen,IndexedOwner) { frozenHistory<IndexedObjectStore>(GetParam()); }
@@ -278,8 +282,11 @@ template<class Store> void acceptedHistory(const Json& row) {
     const auto input=read(root/row["input"]["path"].get<std::string>());
     const auto expected=read(root/row["expected"]["path"].get<std::string>());
     HistoryRuntime<Store> rt;rt.nonce=1002;rt.frozenIdSequence=true;rt.seed(input["before"]);
-    if(input.contains("setup")) for(const auto& setup:input["setup"])
-        ASSERT_EQ(rt.apply(carrier(setup["operation"])).disposition,ApplyDisposition::kApplied);
+    if(input.contains("setup")) {
+        for(const auto& setup:input["setup"]) {
+            ASSERT_EQ(rt.apply(carrier(setup["operation"])).disposition,ApplyDisposition::kApplied);
+        }
+    }
     const auto ordinal=rt.clock.lastCommittedOrdinal().value();
     const auto wire=carrier(input["forward"]);const auto decoded=SemanticCodec::decodeProtobufOperation(wire);
     ASSERT_TRUE(decoded.ok());const auto forward=decoded.operation;
@@ -344,7 +351,7 @@ TEST_P(SectionHistoryBudget,ActualBidirectionalAdmission) {
     const auto expected=read(root/row["expected"]["path"].get<std::string>());
     const auto name=variant.substr(variant.find('/')+1);
     const bool amended=row["case_id"]=="FC08-H03";
-    const auto path=root/(amended?"out/fc08-section-c/h03-input-overlay-v0.1":"out/fc08-section-c/frozen-budgets");
+    const auto path=std::filesystem::path(AXIOM_FC08_HISTORY_FIXTURE_DIR)/(amended?"h03-input-overlay-v0.1":"frozen-budgets");
     if(amended) {
         const auto overlay=read(root/".aegis/packages/FC-08-SECTION-C-H03-v0.1/input-overlay.json");
         ASSERT_EQ(overlay["status"],"ACCEPTED_BY_USER_FOR_C_VERIFICATION");
@@ -393,7 +400,9 @@ TEST_P(SectionHistoryBudget,ActualBidirectionalAdmission) {
     if(!admitted) {
         EXPECT_EQ(rt.objects.allObjects(),before);EXPECT_EQ(rt.history.size(),0U);
         EXPECT_EQ(rt.generation.current(),generation);EXPECT_EQ(rt.clock.lastCommittedOrdinal(),ordinal);
-        if(decoded.ok()) EXPECT_FALSE(rt.ledger.find(decoded.operation.id));
+        if(decoded.ok()) {
+            EXPECT_FALSE(rt.ledger.find(decoded.operation.id));
+        }
         EXPECT_FALSE(rt.history.canUndo());EXPECT_FALSE(rt.history.canRedo());
         if(amended) { EXPECT_EQ(before.size()+1U,65536U);EXPECT_EQ(rt.last,ApplyDisposition::kRejected); }
     } else {
@@ -424,7 +433,7 @@ INSTANTIATE_TEST_SUITE_P(Accepted,SectionHistoryBudget,testing::ValuesIn(budgetC
 TEST(SectionHistory,H03HistoricalOriginalRecipesRemainInvalid) {
     for(const auto& row:budgetCases())if(row["case_id"]=="FC08-H03") {
         const auto name=row["variant_id"].get<std::string>().substr(9);
-        const auto original=root/"out/fc08-section-c/frozen-budgets";
+        const auto original=std::filesystem::path(AXIOM_FC08_HISTORY_FIXTURE_DIR)/"frozen-budgets";
         const auto seedBytes=bytes(original/(name+".seed.pb"));ASSERT_FALSE(seedBytes.empty());
         const auto seed=SemanticCodec::decodeProtobufOperation(seedBytes);
         EXPECT_FALSE(seed.ok());

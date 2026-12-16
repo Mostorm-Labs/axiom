@@ -15,6 +15,21 @@ TEST_P(SectionOperationsWire,FrozenWireAndModelContract){
   const auto raw=wireFor(row,"input");ASSERT_FALSE(raw.empty());const auto o=SemanticCodec::observeGoldenFixture("Operation",raw,true);accepted=o.accepted;canonical=o.canonical_bytes;
   if(row["case_id"]=="FC08-W06")accepted=rt.apply(raw).disposition==ApplyDisposition::kApplied;
  }
+ if(row["variant_id"]=="FC08-W06/stroke"){
+  // The frozen Section oracle predates Sketch Batch 2 Section stroke support.
+  // Keep its rejection record and check the current contract on the same wire
+  // input: only the Section stroke changes, and its child is unchanged.
+  // docs/planning/sdk/sketch-batch2-implementation-20261101.md
+  ASSERT_EQ(expected["predicates"].at(0), (Json{{"op","equal"},{"path","accepted"},{"expected",false}}));
+  ASSERT_TRUE(accepted);
+  auto currentExpected=before;
+  ASSERT_FALSE(currentExpected.empty());
+  ASSERT_EQ(currentExpected.front().id,id("0000000000000000000000000000000a"));
+  ASSERT_EQ(currentExpected.front().kind,ObjectKind::kSection);
+  currentExpected.front().properties.entries.push_back({0x101U,StrokeStyleValue{NoStroke{}}});
+  EXPECT_EQ(rt.objects.allObjects(),currentExpected);
+  return;
+ }
  for(const auto& predicate:expected["predicates"]){
   if(predicate["op"]=="equal"&&predicate["path"]=="accepted")EXPECT_EQ(accepted,predicate["expected"].get<bool>());
   else if(predicate["op"]=="equal"&&predicate["path"]=="canonical_hex")EXPECT_EQ(hex(canonical),predicate["expected"].get<std::string>());
@@ -52,13 +67,20 @@ template<class Store> void checkTopology(const Json& row){
   else if(predicate["op"]=="unchanged"){
    EXPECT_EQ(rt.objects.allObjects(),before);EXPECT_EQ(rt.generation.current(),generation);EXPECT_EQ(rt.clock.lastCommittedOrdinal(),ordinal);EXPECT_FALSE(result.commit_record.has_value());
   }else if(predicate["op"]=="equal"&&predicate["path"]=="unrelated_leaf_content_preserved"){
-   for(const auto& r:before){const auto* after=rt.objects.find(r.id);if(after&&r.kind!=ObjectKind::kGroup&&r.kind!=ObjectKind::kSection)EXPECT_EQ(after->content,r.content);}
+   for(const auto& r:before) {
+    const auto* after=rt.objects.find(r.id);
+    if(after&&r.kind!=ObjectKind::kGroup&&r.kind!=ObjectKind::kSection) {
+     EXPECT_EQ(after->content,r.content);
+    }
+   }
   }else FAIL()<<predicate.dump();
  }
  if(result.disposition==ApplyDisposition::kApplied){
   ASSERT_TRUE(result.commit_record.has_value());
   // Retry must win before now-stale guards, without another publication.
-  if(row["variant_id"]!="FC08-T06/payload-permutation")EXPECT_EQ(rt.apply(forward).disposition,ApplyDisposition::kAlreadyApplied);
+  if(row["variant_id"]!="FC08-T06/payload-permutation") {
+   EXPECT_EQ(rt.apply(forward).disposition,ApplyDisposition::kAlreadyApplied);
+  }
   EXPECT_EQ(rt.clock.lastCommittedOrdinal().value(),ordinal.value()+1U);
   // T06's frozen expected predicates bind forward canonicalization only.
   // Its shared redo carrier omits the T06 OrderOnlyEdit delta; preserve and

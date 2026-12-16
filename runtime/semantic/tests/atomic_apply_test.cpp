@@ -71,7 +71,13 @@ TEST(AtomicApply, AppliesPreparedMixedPlanToBothStoresWithExplicitFinalState) {
     const std::vector<ObjectRecord> initial = {original, deleted, untouched};
     const std::vector<ObjectRecord> expected_final = {created, replacement, untouched};
     const PreparedApplyPlan plan{
-        .creates = {created}, .replacements = {replacement}, .deletes = {deleted.id}, .delete_closure = std::nullopt};
+        .creates = {created},
+        .replacements = {replacement},
+        .deletes = {deleted.id},
+        .delete_closure = std::nullopt,
+        .manifest = std::nullopt,
+        .background = std::nullopt,
+        .resource_changes = {}};
 
     ReferenceObjectStore reference;
     IndexedObjectStore indexed;
