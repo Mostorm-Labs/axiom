@@ -23,8 +23,25 @@ viewport, input and Windows Ink. The default 1080p ceiling fits the canonical
 and Skia preview buffers into 1920×1080 pixels in landscape or 1080×1920 in
 portrait. DirectComposition scales both buffers to the attached HWND.
 
-The Windows RNW Demo uses the private `windowsCanvasResolution` command over
-`axiom_native_call`. `read` returns `attachment` as a decimal generation
+## Shared Skia preview hold
+
+Use the [diagnostics commands](../../docs/planning/sdk/js-v1-contract.md#skia-preview-hold-after-presentation)
+on the attached session to read or set the post-presentation hold in milliseconds.
+The Runtime schedules each opaque stroke separately. Surface reattachment restores
+the session setting. Native ink previews keep their own timing.
+
+## Android and Windows Demo canvas resolution
+
+The Android RN Demo passes the private integer startup option
+`androidCanvasResolution: 1080` before attaching its first view. Omission
+keeps Android's native pixel size. Both Android EGL surfaces use the same
+fitted extent, with the original logical size and density for input. The
+vendor ink overlay retains its own display geometry.
+
+The Android and Windows Demos use the private `androidCanvasResolution`
+and `windowsCanvasResolution` commands respectively over `axiom_native_call`.
+These host commands do not add a public Controller method or native ABI.
+`read` returns `attachment` as a decimal generation
 string and `limit`, `renderWidth`, `renderHeight`, `windowWidth` and
 `windowHeight` as integers. `set` requires that attachment string and an
 integer `limit`. Zero uses the host pixels directly. A value from 240 to 4320
@@ -35,7 +52,7 @@ annotation host has its own presentation policy.
 
 Both actions require an attached view on the owner thread and use the existing
 native transport ownership rules. A successful `set` reports the applied
-extent. An active contact returns `BUSY`, a superseded view returns
+extent. A change during an active contact returns `BUSY`, a superseded view returns
 `STALE_ATTACHMENT`, and a failed rebind returns `SURFACE_REJECTED`. The
 command configures native presentation only. The existing Runtime owners
 continue to provide document state, camera, History and the logical dimensions

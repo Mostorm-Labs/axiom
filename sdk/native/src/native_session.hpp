@@ -8,13 +8,18 @@
 
 namespace canvas::sdk {
 // Private Host integration only. Native object references are never exposed to JS.
-struct NativeView final {void* canonical=nullptr;void* preview=nullptr;float width=0,height=0,dpr=1;};
+struct NativeView final {
+ void* canonical=nullptr;
+ void* preview=nullptr;
+ float width=0,height=0,dpr=1;
+ std::uint32_t renderLimit=0;
+};
 class NativeSessionPlatform:public SessionPlatform {
 public:
  virtual bool attach(const NativeView&)=0;
  virtual bool detach()=0;
- virtual std::optional<std::uint32_t> windowsRenderLimit() const noexcept { return std::nullopt; }
- virtual bool setWindowsRenderLimit(std::uint32_t) { return false; }
+ virtual std::optional<std::uint32_t> canvasRenderLimit() const noexcept { return std::nullopt; }
+ virtual bool setCanvasRenderLimit(std::uint32_t) { return false; }
  // Set only for the duration of a validated frame, never across attachments.
  bool roundInkCovered = false;
  virtual std::uint64_t presentedInkGeneration() const noexcept { return 0; }

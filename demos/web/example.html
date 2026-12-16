@@ -953,6 +953,118 @@
   .primary:hover:not(:disabled) { color: var(--demo-inverse); background: var(--demo-active); filter: brightness(.95); }
   #background-preview { display: block; height: 80px; border: 1px solid var(--demo-edge); border-radius: 6px; }
   .axiom-demo-board-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 100; }
+
+  /* 03-editor · Debug. Scope every override to the inspector, including the narrow sheet. */
+  #properties { color:var(--demo-ink); font-size:12px; border-color:var(--demo-edge); background:var(--demo-surface); }
+  #properties .property-header { background:transparent; padding:13px 14px 9px 16px; border:0; flex:none; }
+  #properties #property-title { font-size:16px; line-height:22px; margin:0 0 4px; font-weight:600; }
+  #properties #properties-close { font: 20px/1 system-ui; padding:0; border:none; background:transparent; color:var(--demo-muted); }
+  #properties #properties-close svg { width:16px; height:16px; }
+  #properties .debug-status { display:flex; gap:6px; align-items:center; color:var(--demo-muted); font-variant-numeric:tabular-nums; }
+  #properties .debug-status::before { content:''; width:6px; height:6px; border-radius:50%; background:#22bf69; }
+  #properties .debug-status[data-busy=true]::before { background:#f2ac45; }
+  #properties #debug-count { padding-left:7px; border-left:1px solid var(--demo-edge); }
+  #properties #debug-tabs { display:flex; height:auto; padding:0 11px; gap:2px; flex:none; border-color:var(--demo-rule); }
+  #properties #debug-tabs button { background:transparent; height:35px; min-height:35px; color:var(--demo-muted); font-size:12px; border:0; border-radius:0; padding:0; }
+  #properties #debug-tabs [aria-selected=true] { background:transparent; color:var(--demo-ink); font-weight:600; box-shadow:inset 0 -2px var(--demo-selection); }
+  #properties #property-scroll, #properties .debug-page { padding:0 15px 14px; scrollbar-width:thin; scrollbar-color:var(--demo-edge) transparent; min-height:0; }
+  #properties h3 { font-size:13px; font-weight:600; line-height:19px; margin:0; }
+  #properties .property-section, #properties .debug-section { padding:12px 0; margin:0; min-width:0; }
+  #properties .property-section + .property-section, #properties .debug-section + .debug-section { border-top:1px solid var(--demo-rule); }
+  #properties .property-section > h3 { margin-bottom:7px; }
+  #properties #context-title { font-weight:400; font-size:12px; color:var(--demo-muted); }
+  #properties .debug-section { display:grid; align-items:center; gap:10px; }
+  #properties .debug-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+  #properties .debug-row > :is(button,label) { flex:1; min-width:0; }
+  #properties :is(label,small,output,p) { color:var(--demo-muted); font-size:12px; line-height:1.45; }
+  #properties :is(p,small) { margin:0; }
+  #properties :is(button,input,select) { color:var(--demo-ink); font-size:12px; border-color:transparent; border-radius:6px; }
+  #properties :is(input:not([type=range],[type=checkbox]),select) { background:var(--demo-control); min-height:30px; padding:4px 8px; max-width:100%; }
+  #properties input[type=range] { accent-color:var(--demo-selection); min-width:0; }
+  #properties button { background:var(--demo-control); min-height:30px; padding:4px 8px; }
+  #properties button:not(:disabled):hover { box-shadow:inset 0 0 0 1px var(--demo-selection); }
+  #properties button:disabled { opacity:.5; }
+  #properties button[aria-pressed=true] { color:var(--demo-tint-ink); background:var(--demo-tint); }
+  #properties .debug-segments { background:var(--demo-control); border-radius:7px; display:flex; padding:3px; gap:2px; }
+  #properties .debug-segments button { flex:1; min-width:0; min-height:26px; padding:2px 3px; border:0; border-radius:5px; }
+  #properties .debug-segments button:not([aria-pressed=true]) { background:transparent; }
+  #properties .debug-apply { color:var(--demo-inverse); background:var(--demo-active); font-weight:600; }
+  #properties #preview-controls { gap:8px; }
+  #properties .debug-color { padding:0 8px; height:30px; display:flex; background:var(--demo-control); border-radius:6px; }
+  #properties .debug-color label { min-height:0; flex:none; font-size:0; gap:0; }
+  #properties .debug-color input[type=color] { width:17px; min-height:0; height:17px; border:none; padding:0; }
+  #properties .debug-color input[type=color]::-webkit-color-swatch-wrapper { padding:0; }
+  #properties .debug-color input[type=color]::-webkit-color-swatch { border:none; border-radius:4px; }
+  #properties .debug-color input[type=text] { width:65px; padding:0; background:transparent; font-family:inherit; }
+  #properties #preview-opacity label { font-size:0; gap:0; min-height:30px; }
+  #properties #preview-opacity output { min-width:32px; text-align:right; }
+  #properties .debug-time { display:grid; gap:5px; }
+  #properties .debug-time label { min-height:0; }
+  #properties .debug-time .debug-number { border-radius:6px; padding:0 8px 0 0; display:flex; background:var(--demo-control); color:var(--demo-muted); align-items:center; }
+  #properties #ink-preview-hold { width:55px; appearance:textfield; }
+  #properties #ink-preview-hold::-webkit-inner-spin-button { display:none; }
+  #properties .debug-time input[type=range] { width:100%; flex:1; margin:0; }
+  #properties .debug-time input[type=range], #properties #ink-preview-opacity { appearance:none; height:24px; background:linear-gradient(to right,var(--demo-selection) var(--track,0%), var(--demo-edge) 0) center/100% 4px no-repeat; }
+  #properties .debug-time input[type=range]::-webkit-slider-thumb, #properties #ink-preview-opacity::-webkit-slider-thumb { appearance:none; border-radius:50%; height:12px; width:12px; background:var(--demo-ink); }
+  #properties #path-samples { display:flex; }
+  #properties #path-samples button, #properties .debug-files button { flex:1; }
+  #properties #cache-profile { flex:1; min-width:0; max-width:65%; }
+  #properties .debug-metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  #properties .debug-metrics b { display:block; font-size:19px; font-variant-numeric:tabular-nums; }
+  #properties #cache-usage { display:grid; gap:7px; }
+  #properties .debug-stat { background:var(--demo-control); border-radius:6px; padding:7px 9px; }
+  #properties .debug-stat b { font-weight:500; }
+  #properties .debug-row #apply-cache { flex:none; }
+  #properties .debug-summary { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  #properties #diagnostic-status:empty { display:none; }
+  #properties #diagnostic-status[data-error=true] { color:var(--demo-danger); }
+  #properties .preset-preview { border:0; padding:0; margin:0; gap:12px; }
+  #properties .preset-preview span { justify-content:flex-start; font-weight:500; }
+  #properties .preset-preview small { margin-right:auto; font-weight:400; }
+  #properties .preset-preview i { width:16px; height:16px; }
+  #properties .preset-preview .stroke { width:23px; height:4px; border:0; }
+  #properties .debug-icon { width:15px; height:15px; flex:none; vertical-align:-3px; margin-right:6px; color:var(--demo-muted); }
+  #properties :is(#diagnostic-page,#drawing-page) .group { width:100%; }
+  #properties .debug-title { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+  #properties .debug-title small { font-weight:400; }
+  #properties #ink-parameters { gap:8px; }
+  #properties #ink-hint { padding:0; }
+  #properties .debug-choice { display:grid; gap:6px; min-width:0; }
+  #drawing-page .debug-choice > small { font-size:13px; font-weight:600; color:var(--demo-ink); }
+  #properties #context-title { font-size:11.5px; line-height:19px; }
+  #properties #context-title:has(+ #context-tools #ink-parameters:not([hidden])) { float:right; margin-top:12px; }
+  #properties #ink-parameters { clear:both; }
+  #properties .debug-ink-paint input[type=color] { min-height:26px; }
+  #properties #ink-parameters input[type=range] { height:18px; margin:0; }
+  #properties #debug-count { margin-left:2px; padding-inline-start:7px; }
+  #properties #ink-parameters .brush-parameter-description { font-size:11px; margin:0; }
+  #properties #ink-parameters .brush-parameter-controls { align-items:center; }
+  #properties input[type=color]:not(#ink-preview-color) { width:26px; height:26px; padding:3px; }
+  #properties input[type=color]::-webkit-color-swatch { border-radius:4px; border:0; }
+  #properties .debug-ink-paint { display:flex; flex:1; align-items:center; justify-content:end; gap:5px; }
+  #properties .debug-ink-paint input[type=text] { width:77px; }
+  #properties .debug-brush-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  #properties .debug-brush-row > div { min-width:0; }
+  #properties .debug-brush-row .brush-parameter-controls { display:grid; grid-template-columns:1fr; gap:2px; }
+  #properties .debug-brush-row input[type=number] { width:100%; }
+  #properties .debug-brush-row .brush-parameter-controls input[type=range] { flex:none; height:16px; }
+  #properties .debug-brush-row:not(:has(>div:not([hidden]))) { display:none; }
+  #properties details { border-top:1px solid var(--demo-rule); padding-block:8px; }
+  #properties details:not(:has(>div:not([hidden]))) { display:none; }
+  #properties details summary { display:flex; align-items:center; justify-content:space-between; cursor:pointer; font-size:13px; font-weight:600; min-height:26px; }
+  #properties details summary::after { content:'›'; color:var(--demo-muted); font-size:17px; font-weight:400; }
+  #properties details[open] summary::after { transform:rotate(90deg); }
+  #properties details[open]>div { margin-top:8px; }
+  #properties #diagnostic-content { border-top:1px solid var(--demo-rule); }
+  #properties #drawing-page .debug-section { gap:12px; }
+  body[data-landscape-chrome=true] #properties { bottom:auto; height:fit-content; max-height:calc(100dvh - var(--properties-top,62px) - var(--toolbar-space,0px) - var(--debug-bottom,100px)); }
+  #narrow-sheet:has(#properties:not([hidden])) { overflow:hidden; }
+  #narrow-sheet #properties { max-height:calc(100dvh - var(--narrow-top) - var(--narrow-bottom) - 196px); overflow:hidden; }
+  #narrow-sheet #properties :is(#property-scroll,.debug-page) { min-height:0; overflow:auto; padding:0 2px 14px; }
+  #narrow-sheet #properties #debug-tabs { padding:0; }
+  #narrow-sheet #properties .debug-status { padding:0 3px 4px; }
+  #narrow-sheet #properties button { min-width:0; }
+  #properties #cache-usage .debug-stat, #properties .debug-metrics { font-variant-numeric:tabular-nums; }
 </style>
 <div id="demo-board-root">
 <header id="tools" aria-busy="true" inert>
@@ -1021,11 +1133,14 @@
 </main>
 <aside id="properties" aria-labelledby="property-title" hidden>
   <header class="property-header">
-    <div><h2 id="property-title">参数</h2><span id="context-title"></span><span id="debug-count" class="hint landscape-only"></span></div>
+    <div><h2 id="property-title">诊断调试台</h2>
+      <div class="debug-status"><span id="debug-state">就绪</span><span id="debug-count"></span></div>
+    </div>
     <button type="button" id="properties-close" aria-label="关闭参数">关闭</button>
   </header>
   <nav id="debug-tabs" class="landscape-only" aria-label="调试台页签"></nav>
   <div id="property-scroll">
+    <div id="context-title"></div>
     <div id="context-tools"></div>
     <div id="detail-tools"></div>
   </div>
@@ -1036,19 +1151,31 @@
 <dialog id="diagnostic-tools" aria-labelledby="diagnostic-title">
   <h2 id="diagnostic-title">画板诊断</h2>
   <div id="diagnostic-content">
-  <div class="group">
-    <label for="cache-profile">缓存档位</label>
-    <select id="cache-profile"></select>
-    <button id="apply-cache" type="button">应用并重开</button>
-  </div>
-  <p id="limits"></p>
-  <p id="cache-usage">正在读取 SDK 渲染占用…</p>
-  <p>应用档位会重开当前画板，撤销历史重新开始。</p>
-  <div class="group">
-    <button id="debug-export" type="button">导出诊断文件</button>
-    <button id="debug-import" type="button">导入诊断文件</button>
-    <input id="debug-file" type="file" accept=".axiom-debug" hidden>
-  </div>
+    <section class="debug-section">
+      <h3>渲染缓存</h3>
+      <div class="debug-row"><label for="cache-profile">缓存档位</label><select id="cache-profile"></select></div>
+      <small>当前档位预算　·　每个渲染器，MiB</small>
+      <span id="limits" class="debug-summary"></span>
+      <div id="debug-budget" class="debug-metrics" aria-hidden="true"></div>
+    </section>
+    <section class="debug-section">
+      <div id="cache-usage">
+        <h3 class="debug-title">SDK 渲染占用<small>MiB</small></h3>
+        <span id="debug-usage-summary" class="debug-summary">正在读取 SDK 渲染占用…</span>
+        <div class="debug-row debug-stat"><small>画板</small><b>—</b></div>
+        <div class="debug-row debug-stat"><small>预览</small><b>—</b></div>
+      </div>
+      <div class="debug-row"><p>重开画板后，撤销历史重新开始。</p><button class="debug-apply" id="apply-cache" type="button">应用并重开</button></div>
+    </section>
+    <section class="debug-section">
+      <h3 class="debug-title">诊断文件<small>.axiom-debug</small></h3>
+      <div class="debug-row debug-files">
+        <button id="debug-export" type="button">导出诊断文件</button>
+        <button id="debug-import" type="button">导入诊断文件</button>
+        <input id="debug-file" type="file" accept=".axiom-debug" hidden>
+      </div>
+      <small>导入后恢复画板、资源和视图，并重置撤销历史。</small>
+    </section>
   <p id="diagnostic-status" role="status"></p>
   </div>
   <div class="dialog-actions"><button id="diagnostic-close" type="button">关闭</button></div>
@@ -1117,7 +1244,7 @@ import {createDemoBoardHost} from './demo-boards.mjs';
 import {installDemoDiagnostics, openDemoRuntime} from './demo-diagnostics.mjs';
 import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
-  DEMO_DEBUG_TABS, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_GEOMETRY_TOOLS,
+  DEMO_DEBUG_TABS, DEMO_DEBUG_THEME, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_GEOMETRY_TOOLS,
   DEMO_INK_PREVIEW_MODES, DEMO_INK_PREVIEW_TINT,
   DEMO_LANDSCAPE_BRUSH_WIDTHS, DEMO_LANDSCAPE_MINIMAP_SIZE, DEMO_LANDSCAPE_QUICK_COLORS, DEMO_LANDSCAPE_THEME, DEMO_LANDSCAPE_TOOLS, DEMO_ZOOM_PRESETS,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
@@ -1351,6 +1478,10 @@ const paintAppearance = () => {
     const key = name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
     root.style.setProperty(`--demo-${key}`,value);
   }
+  for (const [name,value] of Object.entries(DEMO_DEBUG_THEME[appearance])) {
+    const key = name.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
+    $('properties').style.setProperty('--demo-' + key, value);
+  }
   if (appearanceButton) {
     const dark = appearance === 'dark';
     labelIconButton(appearanceButton,dark ? DEMO_BOARD_CHROME.themeLight : DEMO_BOARD_CHROME.themeDark);
@@ -1477,7 +1608,7 @@ try {
   function positionProperties() {
     if (properties.hidden || !landscape.matches) return;
     properties.style.setProperty('--properties-top',`${tools.getBoundingClientRect().bottom + 10}px`);
-    properties.style.bottom = `${innerHeight - popupBottom() + 24}px`;
+    properties.style.setProperty('--debug-bottom', `${innerHeight - popupBottom() + 24}px`);
     scheduleShapeToolbar();
     scheduleVideoToolbar();
   }
@@ -2066,8 +2197,31 @@ try {
   }
   const brushHint=document.createElement('span');brushHint.id='ink-hint';brushHint.className='hint';inkGroup.append(brushHint);
 
-  const roundMode = select(inkGroup, '圆笔类型', 'ink-round-mode', roundModes.map(({id,label}) => [String(id),label]));
-  const pressureMode=select(inkGroup,'压力来源','ink-pressure',DEMO_PRESSURE_SOURCES.map(source=>[String(source.id),source.label]));
+  function debugOptions(parent,id,title,choices,change) {
+    const box = document.createElement('div'), label = document.createElement('small');
+    const container = document.createElement('div');
+    box.className = 'debug-choice';
+    label.textContent = title;
+    container.className = 'debug-segments';
+    container.id = id;
+    container.setAttribute('role','group');
+    container.setAttribute('aria-label',title);
+    box.append(label,container);
+    parent.append(box);
+    const buttons = choices.map(option=>button(container,option.label,()=>change(option.id),id+'-'+option.id));
+    return {
+      box,container,
+      update(value,hidden=false,disabled=false) {
+        box.hidden=hidden;
+        buttons.forEach((b,i)=>{
+          b.setAttribute('aria-pressed',String(choices[i].id===value));
+          b.disabled=disabled;
+        });
+      },
+    };
+  }
+  const roundMode=debugOptions(inkGroup,'ink-round-mode','圆笔类型',roundModes,id=>changeRoundMode(id));
+  const pressureMode=debugOptions(inkGroup,'ink-pressure','压力来源',DEMO_PRESSURE_SOURCES,id=>updateBrush('pressureSource',id));
   const inkColor=field(inkGroup,'笔迹颜色','color','ink-color');
   const describeBrushField = (key, input, precise) => {
     const label = input.parentElement;
@@ -2086,15 +2240,34 @@ try {
     if (precise) precise.setAttribute('aria-describedby', description.id);
     return row;
   };
-  const pressureRow = describeBrushField('pressureSource', pressureMode);
-  describeBrushField('color', inkColor);
+  const pressureHelp = document.createElement('small');
+  pressureHelp.id='ink-pressure-description';
+  pressureHelp.textContent=DEMO_BRUSH_DESCRIPTIONS.pressureSource;
+  pressureMode.box.append(pressureHelp);
+  pressureMode.container.setAttribute('aria-describedby',pressureHelp.id);
+  const paintRow=describeBrushField('color', inkColor);
+  const brushHex=document.createElement('input');
+  brushHex.type='text'; brushHex.maxLength=7;
+  brushHex.setAttribute('aria-label','笔迹色值');
+  brushHex.onchange=()=>{
+    const color=brushHex.value.trim().replace(/^#?/,'#');
+    if(!/^#[0-9a-f]{6}$/i.test(color)){brushHex.value=inkColor.value.toUpperCase(); return;}
+    inkColor.value=color;
+    inkColor.dispatchEvent(new Event('change'));
+  };
+  brushHex.onkeydown=event=>{if(event.key==='Enter')brushHex.blur();};
+  const paintLabel=inkColor.parentElement;
+  const paintBox=document.createElement('span');
+  paintBox.className='debug-ink-paint';
+  paintBox.append(inkColor,brushHex);
+  paintLabel.append(paintBox);
   const changeBrush = makePatch => queueBrush(async () => {
     await brushTray.patch(selectedBrushId,makePatch);
     syncBrush();
   });
   const updateBrush = (key, value) => run(() => changeBrush(() => ({[key]:value})));
-  roundMode.onchange = () => {
-    const preset = roundModes.find(({id}) => id === Number(roundMode.value));
+  const changeRoundMode = value => {
+    const preset = roundModes.find(({id}) => id === value);
     return run(() => queueBrush(async () => {
       const previous = sdk.readBrushConfig();
       if (!preset || selectedBrushId !== 'round' || !previous) return;
@@ -2133,6 +2306,31 @@ try {
     input.onchange = () => updateBrush(key, choices ? Number(input.value) : input.checked);
     return {key, input, choices, row: describeBrushField(key, input)};
   });
+  // Move the existing control nodes together with their precision inputs,
+  // descriptions and event handlers. The SDK still determines availability.
+  const pair = keys => {
+    const line = document.createElement('div');
+    line.className='debug-brush-row';
+    line.append(...keys.map(k=>inkControls[k].row));
+    return line;
+  };
+  const fold = (name,rows) => {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent=name;
+    details.open=true;
+    details.append(summary,...rows);
+    return details;
+  };
+  const ends = key=>/^(start|end)/.test(key);
+  const secondary = Object.entries(inkControls)
+    .filter(([key])=>!['size','opacity','colorAlpha','markerAngle','markerFlatness'].includes(key))
+    .map(([key,item])=>({key,row:item.row}));
+  const extra = [...secondary,...inkOptions.filter(o=>o.key!=='pressureModel')];
+  inkGroup.append(paintRow,inkControls.colorAlpha.row,pair(['size','opacity']),pair(['markerAngle','markerFlatness']),
+    roundMode.box,pressureMode.box,inkOptions.find(o=>o.key==='pressureModel').row,
+    fold('宽度与轨迹',extra.filter(o=>!ends(o.key)).map(o=>o.row)),
+    fold('起笔与收笔',extra.filter(o=>ends(o.key)).map(o=>o.row)));
   const syncBrush = () => {
     const config = sdk.readBrushConfig();
     const state = sdk.readState();
@@ -2144,8 +2342,7 @@ try {
     showToolChoice(brushTool,brushChoice?.id ?? 'ink',brushChoice?.label);
     brushSettingName.textContent = brushChoice?.label ?? '画笔';
     const controls = resolveDemoBrushControls(config, selectedBrushId);
-    roundMode.disabled = roundMode.parentElement.hidden = selectedBrushId !== 'round' || !roundModes.length;
-    if (config) roundMode.value = String(config.roundMode);
+    roundMode.update(config?.roundMode, selectedBrushId !== 'round' || !roundModes.length);
     for (const [key, {input, precise, row}] of Object.entries(inkControls)) {
       const available = controls.ranges.includes(key);
       precise.disabled = input.disabled = row.hidden = !available;
@@ -2174,13 +2371,13 @@ try {
       if (choices) input.value = String(config[key]);
       else input.checked = config[key];
     }
-    pressureMode.disabled = pressureRow.hidden = !controls.pressure;
+    pressureMode.update(config?.pressureSource,!controls.pressure);
     inkColor.disabled = !config;
     brushSettingsToggle.disabled = !config || erasing;
     if (config) {
       const color = boardHex(config.color);
-      pressureMode.value = String(config.pressureSource);
       inkColor.value = color;
+      setValue(brushHex,color.toUpperCase());
       setValue(trayWidth,Number(config.size.toPrecision(8)));
       for (const {brushId, element, buttons} of brushWidthGroups) {
         element.hidden = brushId !== selectedBrushId;
@@ -2197,7 +2394,6 @@ try {
     syncNarrowBrush(state);
     brushHint.textContent = controls.hint;
   };
-  pressureMode.onchange = () => updateBrush('pressureSource', Number(pressureMode.value));
   const initialBrush=new URLSearchParams(location.search).get('brush');
   const initialPreset=brushChoices.find(p=>p.id===(initialBrush==='highlighter'?'marker':initialBrush))||brushChoices[0];
   await brushTray.select(initialPreset);
@@ -2775,9 +2971,18 @@ try {
   let syncPreviewPaint;
   if (sdk.readBuildInfo().features.inkPreviewColor) {
     const previewControls = group(propertyScroll);
-    propertyScroll.prepend(propertySection(propertyScroll, '笔迹预览', previewControls));
+    previewControls.id = 'preview-controls';
+    const previewSection = propertySection(propertyScroll, '笔迹预览', previewControls);
+    propertyScroll.prepend(previewSection);
+    const heading = previewSection.querySelector('h3');
+    heading.classList.add('debug-title');
+    const title = document.createElement('span');
+    title.innerHTML = '<svg class="debug-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l4 4M3 21l5-1L21 7a3 3 0 0 0-4-4L4 16zM13 21h8"/></svg>笔迹预览';
+    const note = document.createElement('small');
+    note.textContent = '仅预览';
+    heading.replaceChildren(title,note);
     const modeRow = group(previewControls);
-    modeRow.classList.add('parameter-buttons');
+    modeRow.classList.add('debug-segments');
     let current = sdk.diagnostics.readInkPreviewColor();
     let lastFixed = current ?? [...DEMO_INK_PREVIEW_TINT];
     const apply = async color => {
@@ -2788,27 +2993,82 @@ try {
     const modes = DEMO_INK_PREVIEW_MODES.map(({id,label}) => [
       id, button(modeRow, label, () => apply(id === 'canonical' ? null : lastFixed), `ink-preview-${id}`),
     ]);
-    const picker = field(previewControls, '预览颜色', 'color', 'ink-preview-color');
+    const tint = document.createElement('div');
+    tint.className = 'debug-row';
+    previewControls.append(tint);
+    const colorBox = document.createElement('div');
+    colorBox.className = 'debug-color debug-row';
+    const picker = field(colorBox, '预览颜色', 'color', 'ink-preview-color');
+    const hex = document.createElement('input');
+    hex.type = 'text';
+    hex.maxLength = 7;
+    hex.setAttribute('aria-label', '预览色值');
+    colorBox.append(hex);
     const opacityRow = document.createElement('div');
+    opacityRow.id = 'preview-opacity';
     opacityRow.className = 'brush-parameter-controls';
-    previewControls.append(opacityRow);
+    tint.append(colorBox,opacityRow);
     const opacity = numericField(opacityRow, ['预览不透明度', 0, 100, 1], 'range', 'ink-preview-opacity');
+    const fillTrack = input => input.style.setProperty('--track', (100 * input.valueAsNumber / Number(input.max)) + '%');
     const opacityValue = document.createElement('output');
     opacityValue.setAttribute('for', opacity.id);
     opacityRow.append(opacityValue);
+    if (sdk.readBuildInfo().features.inkPreviewHold) {
+      const row = document.createElement('div');
+      row.className = 'debug-time';
+      const slider = numericField(row, ['正式笔迹上屏后停留', 0, 1000, 1], 'range', 'ink-preview-hold-slider');
+      const hold = document.createElement('input');
+      Object.assign(hold, {type:'number', id:'ink-preview-hold', min:slider.min, max:slider.max, step:slider.step});
+      hold.setAttribute('aria-label', '正式笔迹上屏后停留数值');
+      const track = document.createElement('div'), number = document.createElement('span');
+      slider.parentElement.htmlFor = slider.id;
+      number.className = 'debug-number';
+      number.append(hold,'ms');
+      track.className = 'debug-row';
+      track.append(slider,number);
+      row.append(track);
+      const hint = document.createElement('small');
+      hint.className = 'brush-parameter-description';
+      hint.id = 'ink-preview-hold-description';
+      hint.textContent = '0–1000 毫秒。半透明笔迹不额外停留。';
+      previewControls.append(row, hint);
+      const syncHold = ms => { slider.value = hold.value = String(ms); fillTrack(slider); };
+      syncHold(sdk.diagnostics.readInkPreviewHoldMs());
+      slider.oninput = () => syncHold(slider.value);
+      hold.oninput = () => { if (hold.value && hold.validity.valid) { slider.value = hold.value; fillTrack(slider); } };
+      for (const input of [slider, hold]) {
+        input.setAttribute('aria-describedby', hint.id);
+        input.onchange = () => run(async () => {
+          const ms = input.valueAsNumber;
+          if (!Number.isInteger(ms) || !input.validity.valid) {
+            syncHold(sdk.diagnostics.readInkPreviewHoldMs());
+            throw new Error('请输入 0–1000 之间的整数毫秒数');
+          }
+          syncHold(await sdk.diagnostics.setInkPreviewHoldMs(ms));
+        });
+      }
+    }
     function showPreviewPaint() {
       for (const [id, control] of modes)
         control.setAttribute('aria-pressed', String(id === (current ? 'fixed' : 'canonical')));
-      picker.parentElement.hidden = opacityRow.hidden = current === null;
+      tint.hidden = current === null;
       if (current) {
         picker.value = boardHex(current);
+        hex.value = picker.value.toUpperCase();
         opacity.value = String(Math.round(current[3] * 100));
+        fillTrack(opacity);
         opacityValue.value = opacity.value + '%';
       }
     }
     syncPreviewPaint = showPreviewPaint;
     picker.onchange = () => run(() => apply(pickerColor(picker.value, lastFixed[3])));
-    opacity.oninput = () => { opacityValue.value = opacity.value + '%'; };
+    hex.onchange = () => {
+      const input = hex.value.trim().replace(/^#?/, '#');
+      if (/^#[0-9a-f]{6}$/i.test(input)) void run(() => apply(pickerColor(input,lastFixed[3])));
+      else showPreviewPaint();
+    };
+    hex.onkeydown = event => { if (event.key === 'Enter') hex.blur(); };
+    opacity.oninput = () => { fillTrack(opacity); opacityValue.value = opacity.value + '%'; };
     opacity.onchange = () => run(() => apply([...lastFixed.slice(0,3), opacity.valueAsNumber / 100]));
     showPreviewPaint();
   }
@@ -3887,7 +4147,12 @@ try {
     }, {signal:boardSignal});
   }
   const diagnosticContent = $('diagnostic-content');
-  diagnosticPage.append(samplePaths,diagnosticContent);
+  const paths = document.createElement('section');
+  paths.className = 'debug-section';
+  const pathsTitle = document.createElement('h3');
+  pathsTitle.textContent = '路径样例';
+  paths.append(pathsTitle,samplePaths);
+  diagnosticPage.append(paths,diagnosticContent);
   if (sdk.readBuildInfo().features.diagnosticCacheProfiles) {
     installDemoDiagnostics({runtime: sdk, board: boardSlot, host: boardHost, download, closeMenu: closeDockPanel, signal: boardSignal,
       openPanel: () => showProperties(true,undefined,'diagnostics')});
@@ -3895,16 +4160,32 @@ try {
     $('debug-tab-diagnostics').hidden = true;
   }
 
-  const drawingFields = group(drawingPage);
-  const drawingStyle = select(drawingFields,'绘图风格','debug-drawing-style',
-    [['standard',DEMO_DRAWING_PRESETS.standard],['sketch',DEMO_DRAWING_PRESETS.sketch]]);
-  const drawingTone = select(drawingFields,'手绘色调','debug-drawing-tone',
-    [['warm',DEMO_DRAWING_PRESETS.warm],['blackWhite',DEMO_DRAWING_PRESETS.blackWhite]]);
+  const drawingFields = document.createElement('section');
+  drawingFields.className = 'debug-section';
+  drawingPage.append(drawingFields);
+  function drawingChoice(id, title, choices) {
+    let selected=choices[0];
+    const control=debugOptions(drawingFields,id,title,
+      choices.map(key=>({id:key,label:DEMO_DRAWING_PRESETS[key]})),
+      key=>{selected=key;syncDrawingPreview();});
+    return {
+      get value(){return selected;},
+      set value(value){selected=value;},
+      update(hidden){control.update(selected,hidden,applyingPreset);},
+    };
+  }
+  const drawingStyle = drawingChoice('debug-drawing-style','绘图风格',['standard','sketch']);
+  const drawingTone = drawingChoice('debug-drawing-tone','手绘色调',['warm','blackWhite']);
+  const drawingDetails = document.createElement('section');
+  drawingDetails.className = 'debug-section';
+  const drawingTitle = document.createElement('h3');
+  drawingTitle.textContent = '新建对象预览';
   const drawingPreview = document.createElement('div');
-  drawingPreview.className = 'preset-preview'; drawingPage.append(drawingPreview);
+  drawingPreview.className = 'preset-preview';
   const drawingScope = document.createElement('p');
-  drawingScope.textContent = '用于之后新建的图形、连线和独立文字。';
-  drawingPage.append(drawingScope);
+  drawingScope.textContent = '用于之后新建的图形、连线和独立文字。已有对象和画纸不变。';
+  drawingDetails.append(drawingTitle,drawingPreview,drawingScope);
+  drawingPage.append(drawingDetails);
   async function applyDrawingPreset(next) {
     if (next === drawingPreset || applyingPreset) return;
     applyingPreset = true;
@@ -3918,7 +4199,9 @@ try {
       syncDrawingPreview();
     }
   }
-  const drawingApply = button(drawingPage,'应用绘图风格',() => applyDrawingPreset(nextDrawingPreset()),'debug-drawing-apply');
+  const drawingApply = button(drawingDetails,'应用绘图风格',() => applyDrawingPreset(nextDrawingPreset()),'debug-drawing-apply');
+  drawingApply.className = 'debug-apply';
+  const drawingCancel = button(drawingDetails,'取消更改',() => resetDrawingDraft(),'debug-drawing-cancel');
   const nextDrawingPreset = () => drawingStyle.value === 'standard' ? 'standard' : drawingTone.value;
   const resetDrawingDraft = () => {
     drawingStyle.value = drawingPreset === 'standard' ? 'standard' : 'sketch';
@@ -3926,7 +4209,8 @@ try {
     syncDrawingPreview();
   };
   function syncDrawingPreview() {
-    drawingTone.parentElement.hidden = drawingStyle.value === 'standard';
+    drawingStyle.update(false);
+    drawingTone.update(drawingStyle.value === 'standard');
     drawingPreview.replaceChildren();
     let sample;
     try { sample = resolveDemoDrawingPreset(nextDrawingPreset(),sdk.text.fonts().entries); }
@@ -3934,19 +4218,24 @@ try {
     if (sample) {
       for (const [label,color] of [['图形填充',sample.shape.fill],['连线描边',sample.connector.stroke]]) {
         const row = document.createElement('span'), swatch = document.createElement('i');
-        row.textContent = label;
+        const title = document.createElement('small');
+        title.textContent = label;
         swatch.style.backgroundColor = swatch.title = boardHex(color);
-        row.append(swatch); drawingPreview.append(row);
+        if (label === '连线描边') swatch.className = 'stroke';
+        row.append(title,swatch,swatch.title.toUpperCase()); drawingPreview.append(row);
       }
       const font = sdk.text.fonts().entries.find(({id}) => id === sample.text.font);
-      const row = document.createElement('span'); row.textContent = `文字字体 · ${font?.family ?? ''}`;
+      const row = document.createElement('span'), title = document.createElement('small');
+      title.textContent = '文字字体';
+      row.append(title, font?.family ?? '—');
       drawingPreview.append(row);
     }
-    drawingStyle.disabled = drawingTone.disabled = applyingPreset;
+    drawingCancel.hidden = drawingPreset === nextDrawingPreset();
+    drawingCancel.disabled = applyingPreset;
     drawingApply.disabled = !sample || applyingPreset || drawingPreset === nextDrawingPreset();
     syncNarrowPreferences();
   }
-  drawingStyle.onchange = drawingTone.onchange = syncDrawingPreview;
+
 
   const narrowPages = new Map();
   function narrowSection(id, title, position = 'top') {
@@ -4431,6 +4720,13 @@ try {
         : state.tool === 0 ? `${brushLabel ?? toolName} · 下一笔` : toolName;
     const contextTitle = $('context-title');
     if (contextTitle.textContent !== contextName) contextTitle.textContent = contextName;
+    const pending = Boolean(state.pending?.intents.length);
+    const debugState = $('debug-state');
+    const message = pending ? '正在处理…' : '就绪';
+    if (debugState.textContent !== message) {
+      debugState.textContent = message;
+      debugState.parentElement.dataset.busy = String(pending);
+    }
     const countLabel = `${state.objects} 个对象 · ${selected.count ? `已选 ${selected.count}` : '未选对象'}`;
     if ($('debug-count').textContent !== countLabel) $('debug-count').textContent = countLabel;
     const propertyScope = objectContext ? `${selected.primary}:${selected.count}` : activeKey;

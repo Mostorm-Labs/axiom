@@ -590,12 +590,12 @@ struct Lab {
         range(Opacity, 0, 100, 347);
         label(L"落笔后显示延时", 19, 388, 170, 0, 3);
         label(L"", 190, 388, 100, ShowVal);
-        range(ShowTime, 0, 250, 414);
+        range(ShowTime, 0, 1000, 414);
         label(L"隐藏时机", 19, 452, 200, 0, 3);
         combo(Trigger, 480, {L"正式画面接手后", L"抬笔后"});
         label(L"隐藏前停留", 19, 519, 164, 0, 3);
         label(L"", 190, 519, 100, HoldVal);
-        range(HoldTime, 0, 250, 545);
+        range(HoldTime, 0, 1000, 545);
         button(Contrast, L"蓝色对比", 19, 588, 130);
         button(Default, L"SDK 默认", 160, 588, 132);
         dpi = int(GetDpiForWindow(root));

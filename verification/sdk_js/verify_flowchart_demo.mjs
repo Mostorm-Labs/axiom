@@ -33,7 +33,7 @@ try {
   await objects(1).waitFor();
   await frame.locator('#board-toggle').click();
   await frame.locator('#drawing-defaults').click();
-  await frame.locator('#debug-drawing-style').selectOption('sketch');
+  await frame.locator('#debug-drawing-style-sketch').click();
   await frame.locator('#debug-drawing-apply').click();
   await frame.locator('#debug-drawing-apply:disabled').waitFor();
   await frame.locator('#properties-close').click();

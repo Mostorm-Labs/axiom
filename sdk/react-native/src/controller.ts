@@ -17,10 +17,10 @@ export interface NativeInkPreviewSettings {
   readonly color: 'brush' | `#${string}`;
   /** Effective brush opacity, or a number from 0 to 1. */
   readonly opacity: 'brush' | number;
-  /** Milliseconds from pen-down to earliest display, from 0 to 250. */
+  /** Milliseconds from pen-down to earliest display, from 0 to 1000. */
   readonly showDelayMs: number;
   readonly hideAfter: 'presented' | 'lift';
-  /** Milliseconds after handoff or lift, from 0 to 250. */
+  /** Milliseconds after handoff or lift, from 0 to 1000. */
   readonly hideDelayMs: number;
 }
 
@@ -86,7 +86,7 @@ function copyInkOptions(settings: Partial<HostInkSettings>, android: boolean) {
         break;
       case 'showDelayMs':
       case 'hideDelayMs':
-        if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 250) continue;
+        if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1000) continue;
         break;
       case 'hideAfter':
         if (value === 'presented' || value === 'lift') continue;

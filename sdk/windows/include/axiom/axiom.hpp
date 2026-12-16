@@ -338,6 +338,12 @@ class Runtime final {
     std::string setBoardColorMode(std::string mode) {
         return invoke("boardColorMode", {{"action", "set"}, {"mode", std::move(mode)}}).value.at("value").get<std::string>();
     }
+    unsigned readInkPreviewHoldMs() {
+        return invoke("diagnostics", {{"action", "readInkPreviewHoldMs"}}).value.at("value").get<unsigned>();
+    }
+    unsigned setInkPreviewHoldMs(unsigned ms) {
+        return invoke("diagnostics", {{"action", "setInkPreviewHoldMs"}, {"ms", ms}}).value.at("value").get<unsigned>();
+    }
     Json readInkPreviewColor() {
         return invoke("diagnostics", {{"action", "readInkPreviewColor"}}).value.at("value");
     }

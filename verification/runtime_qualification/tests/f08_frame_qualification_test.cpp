@@ -79,6 +79,22 @@ void presented_brush_holds_only_the_overlay() {
   assert(!host.serviceBrushPreviewHolds(Clock::now() + 250ms));
   assert(!host.previewActive() && !host.previewSurfaceProvider()->overlayVisible());
 
+  assert(host.setInkPreviewHoldMs(80));
+  host.setBrushPreviewHold(250ms); // Surface rebind must preserve the override.
+  assert(host.brushPreviewHold() == 80ms && !host.setInkPreviewHoldMs(1001));
+  const auto beforeShortHold = Clock::now();
+  presentStroke(host, 910);
+  assert(host.setInkPreviewHoldMs(0));
+  assert(host.serviceBrushPreviewHolds(beforeShortHold + 79ms));
+  assert(!host.serviceBrushPreviewHolds(Clock::now() + 80ms));
+  presentStroke(host, 911);
+  assert(!host.previewActive() && !host.brushPreviewHoldPending());
+  assert(host.setInkPreviewHoldMs(1000));
+  const auto beforeLongestHold = Clock::now();
+  presentStroke(host, 912);
+  assert(host.serviceBrushPreviewHolds(beforeLongestHold + 999ms));
+  assert(!host.serviceBrushPreviewHolds(Clock::now() + 1000ms));
+  assert(host.setInkPreviewHoldMs(250));
   presentStroke(host, 903);
   assert(host.beginBrushSession(904, 1U));
   assert(host.appendBrushSample(904, 12.0, 20.0, 0.5, 1U));

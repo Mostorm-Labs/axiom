@@ -55,6 +55,9 @@ export type DemoChromeColors = Readonly<Record<
   | 'tint' | 'tintEdge' | 'tintInk' | 'selection' | 'shade' | 'danger' | 'dangerBg', string
 >>;
 export const DEMO_CHROME_THEME: Readonly<Record<DemoAppearance, DemoChromeColors>>;
+export const DEMO_DEBUG_THEME: typeof DEMO_CHROME_THEME;
+export function demoCacheMetrics(limits: import('../../sdk/api/axiom.mjs').CacheProfileState['limits']): {label:string;value:string}[];
+export function demoUsageMetrics(usage: import('../../sdk/api/axiom.mjs').CacheUsageState): {label:string;value:string}[];
 export const DEMO_LANDSCAPE_THEME: typeof DEMO_CHROME_THEME;
 export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | 'page' | 'layers' | 'settings',string>>>;
 export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;

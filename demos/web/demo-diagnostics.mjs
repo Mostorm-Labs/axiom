@@ -1,6 +1,6 @@
 import {createRuntime} from './axiom.mjs';
 import {captureBoardFile, diagnosticRestoreOptions, readBoardFile, restoreBoardResources, restoreBoardView} from './api/demo-board-file.mjs';
-import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage} from './api/demo-controls.mjs';
+import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage, demoCacheMetrics, demoUsageMetrics} from './api/demo-controls.mjs';
 
 let demoFontCatalog;
 function readDemoFontCatalog() {
@@ -105,6 +105,13 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
   board.cacheProfile = profile;
   board.readFont = (digest, size) => fontReader(runtime)(digest, size);
   $('limits').textContent = describeDemoCacheLimits(limits);
+  for (const {label,value} of demoCacheMetrics(limits)) {
+    const col = document.createElement('div'), number = document.createElement('b'), name = document.createElement('small');
+    number.textContent = value;
+    name.textContent = label;
+    col.append(number,name);
+    $('debug-budget').append(col);
+  }
   for (const key of ['default', ...supportedProfiles]) select.add(new Option(DEMO_CACHE_PROFILE_LABELS[key], key));
   select.value = profile;
 
@@ -115,8 +122,14 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
     const sample = () => {
       if (document.hidden || busy) return;
       try {
-        const text = describeDemoCacheUsage(runtime.diagnostics.readCacheUsage());
-        if (usage.textContent !== text) usage.textContent = text;
+        const current = runtime.diagnostics.readCacheUsage();
+        const text = describeDemoCacheUsage(current);
+        const summary = $('debug-usage-summary');
+        if (summary.textContent !== text) {
+          summary.textContent = text;
+          const values = usage.querySelectorAll('.debug-stat b');
+          demoUsageMetrics(current).forEach(({value},i) => { values[i].textContent = value; });
+        }
       } catch {
         usage.textContent = 'SDK 渲染占用暂不可读';
         clearInterval(timer);

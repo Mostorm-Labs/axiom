@@ -8,6 +8,17 @@ zero as invalid, so omitting the Host's identity mapping must fail the first
 contact assertion. It checks the stroke commit and its presentation receipt,
 Undo/Redo, cancellation, and ID reuse. Resizing the attached canvas twice with
 the same Android windows must preserve the camera and document.
+The fallback test checks that both native ink delays accept 1000 ms, survive
+strategy changes, and reject 1001 ms without applying any part of the patch.
+
+The Demo checks the 1080p startup ceiling and reports `initialResolution`
+and `customResolution` in the instrumentation result. It exercises native
+pixels, portrait and landscape fits, smaller windows, presets and custom
+limits. Invalid, stale and mid-stroke changes must fail. The test changes
+the limit again before undoing the first stroke to verify history survives.
+It also checks the shared Skia hold starts at zero, accepts 1000 ms, and
+survives canvas resizes and Android acceleration changes. The result includes
+`skiaHoldMs`.
 
 The test reads the Android RN Demo's startup settings and initial pen width
 variation before changing them. It expects acceleration on, `region` refresh,

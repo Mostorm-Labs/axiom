@@ -75,7 +75,7 @@ public final class ProbeActivity extends Activity {
             // Keep synthetic input on the app surface, even on an S65 with direct refresh.
             session.configureInkPreview(new JSONObject().put("refreshStrategy", "surface"));
             try {
-                session.configureInkPreview(new JSONObject("{\"enabled\":false,\"showDelayMs\":251}"));
+                session.configureInkPreview(new JSONObject("{\"enabled\":false,\"showDelayMs\":1001}"));
                 throw new AssertionError("invalid patch accepted");
             } catch (IllegalArgumentException expected) {
                 require(session.readInkPreview().getJSONObject("settings").getBoolean("enabled"), "partial change");

@@ -170,6 +170,12 @@ foundation::BoardColorMode RuntimePlatformAccess::readBoardColorMode(const Runti
 bool RuntimePlatformAccess::setBoardColorMode(RuntimeComposition& owner, foundation::BoardColorMode mode) noexcept {
   return owner.impl_->core.setBoardColorMode(mode);
 }
+std::uint32_t RuntimePlatformAccess::readInkPreviewHoldMs(const RuntimeComposition& owner) noexcept {
+  return owner.impl_->core.inkPreviewHoldMs();
+}
+bool RuntimePlatformAccess::setInkPreviewHoldMs(RuntimeComposition& owner, std::uint32_t ms) noexcept {
+  return owner.impl_->core.setInkPreviewHoldMs(ms);
+}
 std::optional<RgbaColor> RuntimePlatformAccess::readInkPreviewColor(
     const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.inkPreviewColor();

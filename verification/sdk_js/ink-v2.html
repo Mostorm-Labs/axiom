@@ -62,6 +62,15 @@ window.probe={
      const brush = sdk.readBrushConfig(), brushAlpha = Math.round(brush.color[3] * brush.opacity * 255);
      const capturedBlue = ([r, g, b, a]) => b > g && g > r && Math.abs(a - brushAlpha) <= 1;
      const fixedGreen = alpha => ([r, g, b, a]) => g > b && b > r && Math.abs(a - alpha) <= 1;
+     check(sdk.readBuildInfo().features.inkPreviewHold === 1 && diagnostics.readInkPreviewHoldMs() === 0,
+       'inkPreviewHoldDefault');
+     check(await diagnostics.setInkPreviewHoldMs(1000) === 1000 && remote.diagnostics.readInkPreviewHoldMs() === 0,
+       'inkPreviewHoldIsPerRuntime');
+     for (const invalid of [null, '40', -1, 1001, 12.5, NaN]) {
+       const code = await diagnostics.setInkPreviewHoldMs(invalid).then(() => null, error => error.code);
+       check(code === 'INVALID_ARGUMENT' && diagnostics.readInkPreviewHoldMs() === 1000, 'invalidPreviewHold');
+     }
+     await diagnostics.setInkPreviewHoldMs(0);
      check(sdk.readBuildInfo().features.inkPreviewColor === 1 && diagnostics.readInkPreviewColor() === null,
        'inkPreviewDefaultAndCapability');
      await waitForPreviewPixel(capturedBlue, 'capturedPreviewOpacity');

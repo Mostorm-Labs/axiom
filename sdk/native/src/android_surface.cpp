@@ -1,4 +1,5 @@
 #include "android_surface.hpp"
+#include "canvas_resolution.hpp"
 #include <android/native_window.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -82,6 +83,10 @@ public:
   if(retirement_==EGL_NO_SURFACE)return;
   window_=eglCreateWindowSurface(display_,config,window,nullptr);
   if(!makeCurrent(window_))return;
+  EGLint actualWidth=0,actualHeight=0;
+  if (!eglQuerySurface(display_,window_,EGL_WIDTH,&actualWidth) ||
+      !eglQuerySurface(display_,window_,EGL_HEIGHT,&actualHeight) ||
+      actualWidth!=width || actualHeight!=height) return;
   context_=GrDirectContexts::MakeGL(GrGLMakeNativeInterface());
   if(!context_)return;
   const GrGLFramebufferInfo info{0,GL_RGBA8};
@@ -153,6 +158,7 @@ class Surface final : public render::SkiaSurfaceProvider {
  std::unique_ptr<ANativeWindow,decltype(&ANativeWindow_release)> window_{nullptr,ANativeWindow_release};
  std::shared_ptr<GlesResources> gpu_=std::make_shared<GlesResources>();
  NativeView view_;
+ CanvasPixels raster_;
  std::string profile_;
  bool visible_=true,overlay_;
  std::uint64_t generation_=1,presents_=0;
@@ -165,16 +171,23 @@ class Surface final : public render::SkiaSurfaceProvider {
  }
 public:
  Surface(ANativeWindow* window,NativeView view,bool preview)
-   :view_(view),profile_(preview?"native-gles-preview":"native-gles-canonical"),overlay_(preview) {
+   :view_(view),raster_(fitCanvasRaster({std::lround(view.width*view.dpr),std::lround(view.height*view.dpr)},
+                                        view.renderLimit)),
+    profile_(preview?"native-gles-preview":"native-gles-canonical"),overlay_(preview) {
   if(!window)return;
   ANativeWindow_acquire(window);
   window_.reset(window);
-  gpu_->connect(window,int(std::round(view.width*view.dpr)),int(std::round(view.height*view.dpr)));
+  gpu_->connect(window,static_cast<int>(raster_.width),static_cast<int>(raster_.height));
  }
  ~Surface() override {if(gpu_)gpu_->disconnectWindow();}
  bool ready() const noexcept {return gpu_ && gpu_->ready();}
  std::shared_ptr<render::GpuCompletionService> gpuCompletionService() const noexcept override {return gpu_;}
- render::RenderTargetInfo describe()const noexcept override{return {profile_,render::RenderTargetKind::kGpuWindow,render::RenderTargetBackend::kOpenGL,render::RenderTargetFormat::kRgba8888,{view_.width,view_.height,unsigned(std::round(view_.width*view_.dpr)),unsigned(std::round(view_.height*view_.dpr)),view_.dpr,1},{true,false,false,false,true,true}};}
+ render::RenderTargetInfo describe()const noexcept override{
+  return {profile_,render::RenderTargetKind::kGpuWindow,render::RenderTargetBackend::kOpenGL,
+          render::RenderTargetFormat::kRgba8888,
+          {view_.width,view_.height,static_cast<unsigned>(raster_.width),
+           static_cast<unsigned>(raster_.height),view_.dpr,1},{true,false,false,false,true,true}};
+ }
  render::SkiaSurfaceAcquireResult acquire() noexcept override {
   if(auto* surface=gpu_?gpu_->acquire():nullptr)
    return render::SkiaSurfaceAcquireResult::acquired({surface,generation_});

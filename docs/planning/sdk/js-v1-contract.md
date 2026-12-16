@@ -162,6 +162,28 @@ History are unaffected. Laser and eraser feedback retain their tool paint.
 Separate host-owned ink surfaces such as Windows InkPresenter retain their
 host paint.
 
+### Skia preview hold after presentation
+
+`features.inkPreviewHold === 1` enables `diagnostics.readInkPreviewHoldMs()`
+and `diagnostics.setInkPreviewHoldMs(ms)`. The value is an integer from 0 to
+1000 milliseconds. The Windows native view defaults to 250. Other hosts
+default to 0. Zero hides the preview at the matching presentation receipt.
+Each opaque brush stroke uses the value at handoff, independent of pen-up
+and platform ink timing. Previously scheduled strokes keep their deadlines.
+Transparent strokes skip the hold to prevent double compositing. Camera
+changes, editing and surface loss may end a hold early.
+
+The setting belongs to the Runtime and survives surface rebinds. A new
+Runtime starts with the host default, including when loading a snapshot.
+The hold does not delay document commits or presentation receipts. It
+does not change brush settings, history, snapshots or exports.
+
+Read and write follow the live ink color threading and ownership rules.
+The native commands use `{"command":"diagnostics","action":"readInkPreviewHoldMs"}`
+and `{"command":"diagnostics","action":"setInkPreviewHoldMs","ms":500}`.
+Both return the applied integer in `value`. Invalid times and binary payloads
+reject with `INVALID_ARGUMENT`. A write acknowledges the setting only.
+
 CPU Worker candidate ordered editing (local unpublished development):
 `RuntimeState.pending` is an optional owned read-only value snapshot. It contains
 at most eight intents with decimal-string runtime/lifetime/serial tokens, kind,

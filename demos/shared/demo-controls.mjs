@@ -124,6 +124,26 @@ export const DEMO_CHROME_THEME = Object.freeze({
     danger:'#FFA5B0', dangerBg:'#422936',
   }),
 });
+// The inspector has its own opaque surfaces even when the toolbar uses glass.
+export const DEMO_DEBUG_THEME = Object.freeze({
+  light: Object.freeze({...DEMO_CHROME_THEME.light, surface:'#ffffff', ink:'#202126', icon:'#30323a',
+    edge:'#e3e6ef', rule:'#e6e9f0', muted:'#535c70', control:'#f0f2f7',
+    active:'#202126', inverse:'#ffffff', tint:'#e6eaff', tintInk:'#4653bd', selection:'#5e6ad2'}),
+  dark: Object.freeze({...DEMO_CHROME_THEME.dark, surface:'#18191d', ink:'#f2f3f6', icon:'#ecedf0',
+    edge:'#30323c', rule:'#292b32', muted:'#b3bacb', control:'#252831',
+    active:'#f2f3f6', inverse:'#18191d', tint:'#323858', tintInk:'#c0c7ff', selection:'#6975e1'}),
+});
+export function demoCacheMetrics({optionalBytes, sharedBytes, entryBytes}) {
+  return [optionalBytes, sharedBytes, entryBytes].map((bytes,i) => ({
+    label:['可选缓存','共享上限','单项上限'][i], value:bytes === null ? '不限' : String(bytes / 1048576),
+  }));
+}
+export function demoUsageMetrics({canonicalBytes, previewBytes}) {
+  return [canonicalBytes,previewBytes].map((bytes,i) => ({
+    label:i ? '预览' : '画板', value:(Number(bytes) / 1048576).toFixed(1),
+  }));
+}
+
 export const DEMO_LANDSCAPE_THEME = Object.freeze({
   light: Object.freeze({...DEMO_CHROME_THEME.light,
     surface:'#FFFFFF', edge:'#D4D7DF', rule:'#E2E4EA', control:'#F0F1F5',

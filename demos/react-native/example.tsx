@@ -68,6 +68,7 @@ import {
   DEMO_CONNECTOR_MARKERS,
   DEMO_CONNECTOR_ROUTES,
   DEMO_DEBUG_TABS,
+  DEMO_DEBUG_THEME,
   DEMO_DRAWING_PRESETS,
   DEMO_LINE_STYLES,
   DEMO_DOCK_ITEMS,
@@ -102,8 +103,8 @@ import {
   createDemoBrushTray,
   demoBoardTitle,
   demoLandscapeFooter,
-  describeDemoCacheLimits,
-  describeDemoCacheUsage,
+  demoCacheMetrics,
+  demoUsageMetrics,
   demoLineStyle,
   demoLineStylePatch,
   demoMinimapPoint,
@@ -145,8 +146,8 @@ import {demoIconMasks} from './src/demo-icon-masks';
 import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
 import {
   createDemoController, defaultFiles, demoInkPreview, demoControllerKey, DemoCanvas, demoSettings, isWebDemo,
-  NativeDemoGlass, useDemoSelectionEscape, useDemoTouchControls, windowsCanvasResolution,
-  type DemoController, type WindowsCanvasResolution,
+  NativeDemoGlass, useDemoSelectionEscape, useDemoTouchControls, canvasResolution,
+  type DemoController, type CanvasResolution,
 } from './src/demo-platform';
 
 export type {DemoFileHost} from './src/demo-file-host';
@@ -212,6 +213,7 @@ const LandscapeChrome = React.createContext<ReturnType<typeof landscapeChromeMet
 const GlassChrome = React.createContext(false);
 const ChromeOptions = React.createContext(false);
 const PillChrome = React.createContext(true);
+const DebugScope = React.createContext(false);
 
 function useDemoTheme(): DemoThemeState {
   const inherited = React.useContext(DemoTheme);
@@ -231,12 +233,14 @@ function useDemoTheme(): DemoThemeState {
 function useDemoStyles() {
   const chrome = React.useContext(LandscapeChrome);
   const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  if (React.useContext(DebugScope)) return consoleStyles[mode];
   return (chrome ? landscapeStyles.get(chrome.cell) ?? demoStyles : demoStyles)[mode];
 }
 
 function useDemoColors() {
   const landscape = React.useContext(LandscapeChrome);
-  return (landscape ? landscapeTheme : DEMO_CHROME_THEME)[React.useContext(DemoTheme)?.mode ?? 'light'];
+  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  return (React.useContext(DebugScope) ? DEMO_DEBUG_THEME : landscape ? landscapeTheme : DEMO_CHROME_THEME)[mode];
 }
 
 export interface DemoComment {
@@ -538,6 +542,7 @@ function QuickChoices<T extends string | number>({label, description, options, v
   visual?: (id: T) => ReactNode;
   onChoose: (value: T) => void;
 }) {
+  const inDebug = React.useContext(DebugScope);
   const current = demoQuickSelection(options,value,mixed);
   const styles = useDemoStyles();
   const visualRow = icon || visual;
@@ -545,12 +550,17 @@ function QuickChoices<T extends string | number>({label, description, options, v
     {options.map(({id,label}) => <DemoButton key={id} label={label} description={description}
       icon={icon?.(id)} visual={visual?.(id)} variant="option" active={id === current} onPress={() => onChoose(id)} />)}
   </View>;
+  if (inDebug && options.length <= 4) return <>
+    <DebugSegments label={label} options={options} value={current} onChange={onChoose} hideLabel={label==='显示颜色'} />
+    {!!description && <Text style={styles.hint}>{description}</Text>}
+  </>;
   return <Field label={label} description={description}>
     {options.map(({id,label}) => <DemoButton key={id} label={label} description={description} active={id === current} onPress={() => onChoose(id)} />)}
   </Field>;
 }
 
-function ValueInput({label, description, value, onCommit, numeric, color, disabled}: {
+function ValueInput({label, description, value, onCommit, numeric, color, disabled, compact}: {
+  compact?: boolean;
   label: string;
   description?: string;
   value: string;
@@ -581,7 +591,7 @@ function ValueInput({label, description, value, onCommit, numeric, color, disabl
       onChangeText={text => setDraft({basis:value,text})}
       onBlur={isWebDemo ? () => finish(draft?.text ?? value) : undefined}
       onEndEditing={isWebDemo ? undefined : event => finish(event.nativeEvent.text)}
-      style={[styles.input, color && styles.colorInput, disabled && styles.disabled]}
+      style={[styles.input, color && styles.colorInput, compact && {width:41,paddingHorizontal:4}, disabled && styles.disabled]}
     />
   );
 }
@@ -673,7 +683,7 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom, heading, i
 
 const TRACK_WIDTH = ui(100);
 
-function RangeField({range, description, value, onCommit, disabled, inputMax, onPreciseCommit, sliderOnly, unit = ''}: {
+function RangeField({range, description, value, onCommit, disabled, inputMax, onPreciseCommit, sliderOnly, liveInput, inline, unit = ''}: {
   range: readonly [string, number, number, number];
   description?: string;
   value: number;
@@ -682,18 +692,25 @@ function RangeField({range, description, value, onCommit, disabled, inputMax, on
   inputMax?: number;
   onPreciseCommit?: (value: number) => void;
   sliderOnly?: boolean;
+  liveInput?: boolean;
+  inline?: boolean;
   unit?: string;
 }) {
   const styles = useDemoStyles();
   const [label, min, max, step] = range;
   const chrome = React.useContext(LandscapeChrome);
   // Leave room for the percentage in the desktop selection palette's 164 px row.
-  const trackWidth = isWebDemo && sliderOnly && chrome?.cell===32 ? 72 : TRACK_WIDTH;
+  const [measured,setMeasured] = useState(0);
+  const trackWidth = liveInput ? measured || TRACK_WIDTH : isWebDemo && sliderOnly && chrome?.cell===32 ? 72 : TRACK_WIDTH;
   const [draft, setDraft] = useState<number>();
   const rounded = (value: number) => Number(value.toFixed(3));
   const normalize = (value: number) => Math.max(min, Math.min(max, rounded(value)));
+  const trackLeft = useRef(0);
   const atPointer = (event: GestureResponderEvent) => {
-    const offset = (event.nativeEvent.locationX / trackWidth) * (max - min);
+    // Android may report locationX relative to the adjacent numeric input
+    // when a drag ends past the track. Keep the original coordinate space.
+    const x = liveInput ? event.nativeEvent.pageX - trackLeft.current : event.nativeEvent.locationX;
+    const offset = (x / trackWidth) * (max - min);
     return normalize(min + Math.round(offset / step) * step);
   };
   const fillWidth = Math.max(0, Math.min(trackWidth, trackWidth * ((draft ?? value) - min) / (max - min || 1)));
@@ -701,8 +718,7 @@ function RangeField({range, description, value, onCommit, disabled, inputMax, on
     setDraft(undefined);
     if (next !== value) onCommit(next);
   };
-  return (
-    <Field label={label} description={description}>
+  const controls = <>
       <View
         accessible
         accessibilityRole="adjustable"
@@ -719,11 +735,15 @@ function RangeField({range, description, value, onCommit, disabled, inputMax, on
           if (actionName === 'decrement') commit(normalize(value - step));
         }}
         onStartShouldSetResponder={() => !disabled}
-        onResponderGrant={event => setDraft(atPointer(event))}
+        onResponderGrant={event => {
+          trackLeft.current = event.nativeEvent.pageX - event.nativeEvent.locationX;
+          setDraft(atPointer(event));
+        }}
         onResponderMove={event => setDraft(atPointer(event))}
         onResponderRelease={event => commit(atPointer(event))}
         onResponderTerminate={() => setDraft(undefined)}
-        style={[styles.rangeHitArea, {width:trackWidth}, disabled && styles.disabled]}>
+        onLayout={liveInput ? event=>setMeasured(event.nativeEvent.layout.width) : undefined}
+        style={[styles.rangeHitArea, liveInput ? {flex:1} : {width:trackWidth}, disabled && styles.disabled]}>
         <View pointerEvents="none" style={styles.rangeTrack}>
           <View style={[styles.rangeFill, {width: fillWidth}]} />
           <View style={[styles.rangeThumb, {left: fillWidth - ui(6)}]} />
@@ -732,7 +752,8 @@ function RangeField({range, description, value, onCommit, disabled, inputMax, on
       {sliderOnly ? <Text style={styles.text}>{rounded(draft ?? value)}{unit}</Text> : <ValueInput
         label={`${label}数值`}
         description={description}
-        value={String(rounded(value))}
+        compact={inline}
+        value={String(rounded(liveInput ? draft ?? value : value))}
         numeric
         disabled={disabled}
         onCommit={text => {
@@ -743,8 +764,15 @@ function RangeField({range, description, value, onCommit, disabled, inputMax, on
           }
         }}
       />}
-    </Field>
-  );
+      {liveInput && <Text style={styles.hint}>{unit.trim()}</Text>}
+    </>;
+  if (inline) return <View style={[styles.debugLine,{gap:4}]}>{controls}</View>;
+  if (liveInput) return <View style={{gap:5}}>
+    <Text style={styles.hint}>{label}</Text>
+    <View style={styles.debugLine}>{controls}</View>
+    {!!description && <Text style={styles.hint}>{description}</Text>}
+  </View>;
+  return <Field label={label} description={description}>{controls}</Field>;
 }
 
 function BackgroundDialog({value, onCancel, onApply}: {
@@ -1449,9 +1477,81 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
   </DemoTheme.Provider></View>;
 }
 
+// Only descendants of the inspector use these controls and surface tokens.
+function DebugSegments<T extends string | number>({label, options, value, onChange, disabled, hideLabel}: {
+  label:string; options:readonly {id:T; label:string}[]; value?:T;
+  onChange:(id:T)=>void; disabled?:boolean; hideLabel?:boolean;
+}) {
+  const styles = useDemoStyles();
+  const colors = useDemoColors();
+  return <View style={{gap:6}}>
+    {!hideLabel && <Text style={styles.hint}>{label}</Text>}
+    <View accessibilityLabel={label} style={styles.debugSegment}>
+      {options.map(option => {
+        const selected = value === option.id;
+        return <Pressable key={option.id} accessibilityRole="button" accessibilityLabel={option.label}
+          accessibilityState={{selected,disabled}} disabled={disabled} onPress={()=>onChange(option.id)}
+          style={({pressed})=>[styles.debugSegmentChoice, selected && {backgroundColor:colors.tint},
+            pressed && {opacity:.7},disabled && styles.disabled]}>
+          <Text style={[styles.text,{textAlign:'center'},selected && {color:colors.tintInk,fontWeight:'500'}]}>{option.label}</Text>
+        </Pressable>;
+      })}
+    </View>
+  </View>;
+}
+
+function DebugHeading({title, detail, icon}: {title:string; detail?:string; icon?:ButtonIcon}) {
+  const styles=useDemoStyles(), colors=useDemoColors();
+  return <View style={styles.debugLine}>
+    {icon && <ChromeIcon icon={icon} color={colors.muted} size={15} />}
+    <Text style={[styles.parameterHeading,{flex:1}]}>{title}</Text>
+    {!!detail && <Text style={styles.hint}>{detail}</Text>}
+  </View>;
+}
+
+function DebugDisclosure({label,children}: {label:string;children:ReactNode}) {
+  const [open,setOpen]=useState(false);
+  const styles=useDemoStyles(),colors=useDemoColors();
+  return <View style={{gap:7}}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded:open}}
+      onPress={()=>setOpen(v=>!v)} style={[styles.debugLine,{minHeight:30}]}>
+      <Text style={[styles.parameterHeading,{flex:1}]}>{label}</Text>
+      <ChromeIcon icon={open?'chevronUp':'chevron'} size={14} color={colors.muted}/>
+    </Pressable>
+    {open && children}
+  </View>;
+}
+
+function DebugCacheProfile({profile, profiles, disabled, onChange}: {
+  profile:CacheProfileState['profile']; profiles:readonly CacheProfileState['profile'][];
+  disabled:boolean; onChange:(value:CacheProfileState['profile'])=>void;
+}) {
+  const [open,setOpen]=useState(false);
+  const styles=useDemoStyles(), colors=useDemoColors();
+  return <>
+    <View style={styles.debugLine}>
+      <Text style={[styles.hint,{flex:1}]}>缓存档位</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={'缓存档位 · '+DEMO_CACHE_PROFILE_LABELS[profile]}
+        accessibilityState={{expanded:open,disabled}} disabled={disabled}
+        onPress={()=>setOpen(v=>!v)} style={[styles.debugStat,{width:'62%'}]}>
+        <Text style={styles.text}>{DEMO_CACHE_PROFILE_LABELS[profile]}</Text>
+        <ChromeIcon icon={open?'chevronUp':'chevron'} color={colors.muted} size={13} />
+      </Pressable>
+    </View>
+    {open && <View style={styles.debugMenu}>{profiles.map(key=>
+      <Pressable key={key} accessibilityRole="button" accessibilityLabel={DEMO_CACHE_PROFILE_LABELS[key]}
+        accessibilityState={{selected:key===profile,disabled}} disabled={disabled}
+        style={({pressed})=>[styles.debugStat,{backgroundColor:pressed || profile===key?colors.tint:colors.surface}]}
+        onPress={()=>{setOpen(false);onChange(key);}}>
+        <Text style={[styles.text,key===profile && styles.activeText]}>{DEMO_CACHE_PROFILE_LABELS[key]}</Text>
+        {key===profile && <Text style={styles.activeText}>✓</Text>}
+      </Pressable>)}</View>}
+  </>;
+}
+
 function DiagnosticCacheUsage({controller}: {controller: DemoController}) {
   const styles = useDemoStyles();
-  const [usage, setUsage] = useState('');
+  const [usage, setUsage] = useState<ReturnType<typeof demoUsageMetrics>>();
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1459,16 +1559,21 @@ function DiagnosticCacheUsage({controller}: {controller: DemoController}) {
       try {
         const value = await controller.diagnostics.readCacheUsage();
         if (!active) return;
-        setUsage(describeDemoCacheUsage(value));
+        setUsage(demoUsageMetrics(value));
         timer = setTimeout(sample, 1000);
       } catch {
-        if (active) setUsage('SDK 渲染占用暂不可读');
+        if (active) setUsage([]);
       }
     }
     void sample();
     return () => {active = false; if (timer !== undefined) clearTimeout(timer);};
   }, [controller]);
-  return <Text style={styles.hint}>{usage || '正在读取 SDK 渲染占用…'}</Text>;
+  return <View style={styles.parameterSection}>
+    <DebugHeading title="SDK 渲染占用" detail="MiB" />
+    {usage?.length ? usage.map(({label,value})=><View key={label} style={styles.debugStat}>
+      <Text style={styles.hint}>{label}</Text><Text style={styles.text}>{value}</Text>
+    </View>) : <Text style={styles.hint}>{usage ? 'SDK 渲染占用暂不可读' : '正在读取 SDK 渲染占用…'}</Text>}
+  </View>;
 }
 
 function DiagnosticsDialog({controller, cache, message, files, restore, onClose}: {
@@ -1506,20 +1611,27 @@ function DiagnosticsDialog({controller, cache, message, files, restore, onClose}
   };
   const profiles = ['default', ...cache.supportedProfiles] as const;
   const content = <>
-    <Text style={styles.text}>缓存档位</Text>
-    <View style={styles.wrappingGroup}>
-      {profiles.map(profile => <DemoButton key={profile} label={DEMO_CACHE_PROFILE_LABELS[profile]}
-        active={draft === profile} disabled={busy} onPress={() => setDraft(profile)} />)}
+    <View style={styles.parameterSection}>
+      <DebugHeading title="渲染缓存" />
+      <DebugCacheProfile profile={draft} profiles={profiles} disabled={busy} onChange={setDraft}/>
+      <Text style={styles.hint}>当前档位预算　·　每个渲染器，MiB</Text>
+      <View style={styles.debugLine}>{demoCacheMetrics(cache.limits).map(({label,value})=>
+        <View key={label} style={{flex:1}}>
+          <Text style={styles.debugMetrics}>{value}</Text><Text style={styles.hint}>{label}</Text>
+        </View>)}</View>
     </View>
-    <Text style={styles.text}>{describeDemoCacheLimits(cache.limits)}</Text>
     {!busy && <DiagnosticCacheUsage controller={controller} />}
-    <Text style={styles.text}>应用档位会重开当前画板，撤销历史重新开始。</Text>
-    <View style={styles.wrappingGroup}>
-      <DemoButton label="应用并重开" disabled={busy || draft === cache.profile} onPress={() => {
+    <View style={[styles.debugLine,styles.parameterSection]}>
+      <Text style={[styles.hint,{flex:1}]}>重开画板后，撤销历史重新开始。</Text>
+      <DemoButton label="应用并重开" primary disabled={busy || draft === cache.profile} onPress={() => {
         void run('正在用当前画板重开…', async () => {
           await restore(draft, await readBoardBytes(await capture()), '已应用缓存档位，撤销历史重新开始。', !onClose);
         });
       }} />
+    </View>
+    {(files.shareDiagnostic || files.pickDiagnostic) && <View style={styles.inkPreviewFields}>
+      <DebugHeading title="诊断文件" detail=".axiom-debug" />
+      <View style={styles.wrappingGroup}>
       {files.shareDiagnostic && <DemoButton label="导出诊断文件" disabled={busy} onPress={() => {
         void run('正在读取快照和资源…', async () => {
           await files.shareDiagnostic!(await capture(files.diagnosticCompression));
@@ -1537,7 +1649,9 @@ function DiagnosticsDialog({controller, cache, message, files, restore, onClose}
           await restore(draft, await readBoardBytes(bytes, files.diagnosticCompression), '画板已恢复，撤销历史重新开始。', !onClose);
         });
       }} />}
-    </View>
+      </View>
+      <Text style={styles.hint}>导入后恢复画板、资源和视图，并重置撤销历史。</Text>
+    </View>}
     {status ? <Text accessibilityLiveRegion="polite" style={styles.text}>{status}</Text> : null}
     {error ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text> : null}
     {onClose && <View style={styles.dialogActions}><DemoButton label="关闭" disabled={busy} onPress={onClose} /></View>}
@@ -1586,6 +1700,41 @@ function DrawingPresetDialog({create, initial, apply, onClose, fonts}: {
       setError(errorMessage(cause));
     });
   };
+  if (!onClose) return <>
+    <View style={styles.parameterSection}>
+      <DebugHeading title="绘图风格"/>
+      <DebugSegments label="绘图风格" hideLabel disabled={busy} value={sketch?'sketch':'standard'}
+        options={[{id:'standard',label:DEMO_DRAWING_PRESETS.standard},{id:'sketch',label:DEMO_DRAWING_PRESETS.sketch}]}
+        onChange={id=>setSketch(id==='sketch')} />
+      {sketch && <DebugSegments label="手绘色调" disabled={busy} value={palette}
+        options={(['warm','blackWhite'] as const).map(id=>({id,label:DEMO_DRAWING_PRESETS[id]}))}
+        onChange={setPalette} />}
+    </View>
+    <View style={styles.inkPreviewFields}>
+      <DebugHeading title="新建对象预览" />
+      {preview ? <>
+        {([['图形填充',preview.shape.fill],['连线描边',preview.connector.stroke]] as const).map(([label,paint])=>{
+          const hex = paint && hexColor(demoBoardColor(paint,appearance));
+          return <View key={label} style={styles.debugLine}>
+            <Text style={[styles.hint,{flex:1}]}>{label}</Text>
+            {hex && <View style={{backgroundColor:hex,width:label==='图形填充'?16:24,height:label==='图形填充'?16:4,borderRadius:3}}/>}
+            <Text style={styles.text}>{hex?.toUpperCase() || '无'}</Text>
+          </View>;
+        })}
+        <View style={styles.debugLine}>
+          <Text style={[styles.hint,{flex:1}]}>文字字体</Text>
+          <Text style={styles.text}>{fonts?.find(({id})=>id===preview.text.font)?.family ?? '—'}</Text>
+        </View>
+      </> : <Text style={styles.hint}>所需字体未加载</Text>}
+      <Text style={styles.hint}>用于之后新建的图形、连线和独立文字。已有对象和画纸不变。</Text>
+      {error && <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>}
+      <DemoButton label={busy?'正在准备…':'应用绘图风格'} primary disabled={busy || !preview || next===initial} onPress={confirm}/>
+      {next!==initial && <DemoButton label="取消更改" disabled={busy} onPress={()=>{
+        setSketch(initial!=='standard');setPalette(initial==='blackWhite'?'blackWhite':'warm');
+        setError('');
+      }}/>}
+    </View>
+  </>;
   const content = <>
     <Field label="绘图风格">
       <DemoButton label={DEMO_DRAWING_PRESETS.standard} active={!sketch} disabled={busy} onPress={() => setSketch(false)} />
@@ -1653,20 +1802,15 @@ function useInkBadge(preview: NativeInkPreview | undefined, brushId: DemoBrush['
 
 type DemoInkSettings = AndroidInkPreviewSettings & WindowsInkPreviewSettings;
 
-function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPreview<DemoInkSettings>; brush: BrushConfig | null; round: boolean}) {
-  const status = isWindows ? windowsInkStatus : androidInkStatus;
-  const title = isWindows ? 'Windows Ink 加速' : '朗国笔迹加速';
-  const styles = useDemoStyles();
-  const colors = useDemoColors();
-  const tablet = React.useContext(LandscapeChrome) !== null && isAndroid;
+function useNativeInkSettings(preview?: NativeInkPreview<DemoInkSettings>) {
   const [current, setCurrent] = useState<NativeInkPreviewEvent<DemoInkSettings>>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const applying = useRef(false);
-  useEffect(() => preview.subscribe(setCurrent), [preview]);
+  useEffect(() => preview?.subscribe(setCurrent), [preview]);
 
   const apply = async (patch: Partial<DemoInkSettings>) => {
-    if (applying.current) return;
+    if (!preview || applying.current) return;
     applying.current = true;
     setBusy(true);
     setError('');
@@ -1679,8 +1823,77 @@ function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPr
       setBusy(false);
     }
   };
+  return {current, error, busy, apply};
+}
+
+function DebugPreviewPaint({color, choose, opacity}: {
+  color:Color; choose:(hex:string)=>void; opacity:(value:number)=>void;
+}) {
+  const styles=useDemoStyles();
+  const [palette,setPalette]=useState(false);
+  const appearance=React.useContext(DemoTheme)?.mode ?? 'light';
+  const hex=hexColor(demoBoardColor(color,appearance)).toUpperCase();
+  return <>
+    <View style={styles.debugLine}>
+      <View style={[styles.debugStat,{paddingVertical:0,paddingHorizontal:6,gap:2}]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="预览颜色" accessibilityState={{expanded:palette}}
+          hitSlop={4} onPress={()=>setPalette(v=>!v)}
+          style={{backgroundColor:hex,height:17,width:17,borderRadius:4}}/>
+        <ValueInput label="自定义预览色值" color value={hex} onCommit={choose}/>
+      </View>
+      <View style={{flex:1}}>
+        <RangeField range={['预览不透明度',0,100,1]} value={Math.round(color[3]*100)}
+          unit="%" liveInput inline onCommit={opacity}/>
+      </View>
+    </View>
+    {palette && <QuickPalette label="预览颜色" color={color} none={false} ink
+      onChoose={choose} onCustom={choose}/>}
+  </>;
+}
+
+function PreviewDelayField({label, value, description, disabled, onChange}: {
+  label: string; value: number; description?: string; disabled?: boolean; onChange: (ms: number) => void;
+}) {
+  return <RangeField range={[label, 0, 1000, 1]} unit=" ms" liveInput disabled={disabled}
+    description={description} value={value} onCommit={onChange} onPreciseCommit={onChange} />;
+}
+
+function InkPreviewParameters({preview, children, holdMs, onChangeHold}: {
+  holdMs?: number;
+  onChangeHold: (value: number) => void;
+  preview?: NativeInkPreview<DemoInkSettings>;
+  children: ReactNode;
+}) {
+  const styles = useDemoStyles();
+  const colors = useDemoColors();
+  const {current, error, busy, apply} = useNativeInkSettings(preview);
+  const roundPreview = current?.settings?.roundSkiaPreview;
+  if (!children && roundPreview === undefined && holdMs === undefined) return null;
+  return <View style={styles.parameterSection}>
+    <DebugHeading title="笔迹预览" detail="仅预览" icon="ink" />
+    {children}
+    {roundPreview !== undefined && <Field label="圆头笔 Skia 预览" description={current?.status === 'unsupported'
+      ? '当前设备仍使用 Skia 预览。此设置在原生预览接手时生效。'
+      : '关闭后，原生预览接手时不再重复绘制。'}>
+      <Switch accessibilityLabel="圆头笔 Skia 预览" value={roundPreview} disabled={busy}
+        trackColor={{false:colors.edge, true:colors.selection}} thumbColor={colors.surface}
+        onValueChange={roundSkiaPreview => void apply({roundSkiaPreview})} />
+    </Field>}
+    {holdMs !== undefined && <PreviewDelayField label="正式笔迹上屏后停留" value={holdMs}
+      description="0–1000 毫秒。半透明笔迹不额外停留。" onChange={onChangeHold} />}
+    {error && <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>}
+  </View>;
+}
+
+function NativeInkPreviewControls({preview, brush}: {preview: NativeInkPreview<DemoInkSettings>; brush: BrushConfig | null}) {
+  const status = isWindows ? windowsInkStatus : androidInkStatus;
+  const title = isWindows ? 'Windows Ink 加速' : '朗国笔迹加速';
+  const styles = useDemoStyles();
+  const colors = useDemoColors();
+  const {current, error, busy, apply} = useNativeInkSettings(preview);
   const settings = current?.settings;
-  const adjustable = current && current.status !== 'unsupported' && settings;
+  // Some hosts keep editable preferences even when the driver is unavailable.
+  const adjustable = current && settings;
   const message = <Text style={styles.hint} accessibilityLiveRegion="polite">
     {current?.reason === 'requestFailed' ? '暂时无法读取加速状态，正在重试' :
       current ? status[current.status] : '正在读取加速层状态…'}
@@ -1690,92 +1903,68 @@ function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPr
     {current?.recoveryCount ? ` · 已恢复 ${current.recoveryCount} 次` : ''}
   </Text>;
   if (!adjustable) return message;
-  const acceleratedRound = round && settings.enabled && current.status === 'ready' &&
-    (settings.opacity === 'brush' ? (brush?.opacity ?? 1) * (brush?.color[3] ?? 1) : settings.opacity) > 0;
   const strategy = isAndroid ? settings.refreshStrategy : undefined;
   const region = strategy === 'region';
-  const toggle = <Switch accessibilityLabel={title} value={settings.enabled} disabled={busy}
-    trackColor={tablet ? {false:colors.edge, true:colors.selection} : undefined}
-    thumbColor={tablet ? colors.surface : undefined} onValueChange={enabled => void apply({enabled})} />;
-  return <ParameterForm.Provider value={tablet}>
-    {tablet ? <View style={[styles.parameterRow, styles.parameterSection]}>
-      <View style={styles.parameterTitle}>
-        <Text style={styles.parameterHeading}>{title}</Text>
-        {message}
+  return <ParameterForm.Provider value>
+    <View style={styles.parameterSection}>
+      <View style={styles.debugLine}>
+        <Text style={[styles.parameterHeading,{flex:1}]}>{title}</Text>
+        <Switch accessibilityLabel={title} value={settings.enabled} disabled={busy}
+          trackColor={{false:colors.edge,true:colors.selection}} thumbColor="#ffffff"
+          onValueChange={enabled => void apply({enabled})} />
       </View>
-      {toggle}
-    </View> : <>{message}<Field label={title}>{toggle}</Field></>}
-    <View style={tablet ? styles.parameterSection : styles.inkPreviewFields}>
-      {isWindows && settings.roundComposition !== undefined && <Field label="圆头笔合成方式"
-        description="仅影响加速预览。请等上一笔交接完成后再切换。">
-        <DemoButton label="Direct2D" active={settings.roundComposition === 'direct2d'} disabled={busy}
-          onPress={() => void apply({roundComposition:'direct2d'})} />
-        <DemoButton label="系统 InkPresenter" active={settings.roundComposition === 'inkPresenter'} disabled={busy}
-          onPress={() => void apply({roundComposition:'inkPresenter'})} />
+      {message}
+      {current.status==='unsupported' && <Text style={styles.hint}>以下设置仅在原生加速可用时生效。</Text>}
+      {isWindows && settings.roundComposition !== undefined && <DebugSegments label="圆头笔合成方式" disabled={busy}
+        options={[{id:'direct2d',label:'Direct2D'},{id:'inkPresenter',label:'系统 InkPresenter'}] as const}
+        value={settings.roundComposition} onChange={roundComposition => void apply({roundComposition})} />}
+      {strategy && <DebugSegments label="刷新策略" disabled={busy} value={strategy}
+        options={[{id:'surface',label:'画板内刷新'},{id:'region',label:'局部直刷'}] as const}
+        onChange={refreshStrategy => void apply({refreshStrategy})} />}
+      {region && <Text style={styles.hint}>实验模式会在书写时暂时接管整屏，抬笔立即释放。</Text>}
+      <DebugSegments label="适用笔型" disabled={busy} value={settings.brushMode}
+        options={[{id:'round',label:'仅圆头笔'},{id:'allInk',label:'全部书写笔刷（实验）'}] as const}
+        onChange={brushMode => void apply({brushMode})} />
+      <Text style={styles.hint}>从下一笔生效。加速层使用简化线条预览，激光笔除外。</Text>
+    </View>
+    <View style={styles.parameterSection}>
+      <DebugHeading title="预览外观" icon="appearance" />
+      <Field label="预览笔宽"><Text style={styles.text}>跟随正式画笔{brush ? ` · ${Number(brush.size.toFixed(2))}` : ''}</Text></Field>
+      <DebugSegments label="预览颜色" disabled={busy} value={settings.color === 'brush' ? 'brush':'fixed'}
+        options={[{id:'brush',label:'跟随笔刷'},{id:'fixed',label:'自定义'}]}
+        onChange={id=>void apply({color:id==='brush'?'brush':'#0866ff'})} />
+      {settings.color !== 'brush' && <View style={[styles.debugStat,{justifyContent:'flex-start'}]}>
+        <View style={[styles.swatch, {backgroundColor:settings.color}]} />
+        <ValueInput label="预览颜色" description="请输入 #RRGGBB" value={settings.color} color disabled={busy}
+          onCommit={color=>void apply({color:color as `#${string}`})} />
+      </View>}
+      <DebugSegments label="预览不透明度" disabled={busy} value={settings.opacity === 'brush' ? 'brush':'fixed'}
+        options={[{id:'brush',label:'跟随笔刷'},{id:'fixed',label:'自定义'}]}
+        onChange={id=>void apply({opacity:id==='brush'?'brush':.48})} />
+      {settings.opacity !== 'brush' && <Field label="自定义值">
+        <ValueInput label="预览不透明度（0–1）" numeric value={String(settings.opacity)} disabled={busy}
+          onCommit={opacity=>void apply({opacity:opacity ? Number(opacity) : NaN})} />
+        <Text style={styles.hint}>0–1</Text>
       </Field>}
-      {settings.roundSkiaPreview !== undefined && <Field label="圆头笔 Skia 预览" description={acceleratedRound
-        ? '关闭时只绘制加速笔迹。其他笔型始终保留 Skia 预览。'
-        : '圆头笔加速可用时可以关闭。未加速时自动使用 Skia 预览。'}>
-        <Switch accessibilityLabel="圆头笔 Skia 预览" value={settings.roundSkiaPreview}
-          disabled={busy || (settings.roundSkiaPreview && !acceleratedRound)}
-          onValueChange={roundSkiaPreview => void apply({roundSkiaPreview})} />
-      </Field>}
-      {strategy && <Field label="刷新策略" description={region
-        ? '实验模式会在书写时暂时接管整屏，抬笔立即释放。' : undefined}>
-        <DemoButton label="画板内刷新" active={strategy === 'surface'} disabled={busy}
-          onPress={() => void apply({refreshStrategy:'surface'})} />
-        <DemoButton label="局部直刷" active={region} disabled={busy}
-          description="实验模式，书写期间暂时接管整屏" onPress={() => void apply({refreshStrategy:'region'})} />
-      </Field>}
-      <Field label="适用笔型" description="从下一笔生效。加速层用简化线条预览，激光笔除外。">
-        <DemoButton label="仅圆头笔" active={settings.brushMode === 'round'} disabled={busy}
-          onPress={() => void apply({brushMode:'round'})} />
-        <DemoButton label="全部书写笔刷（实验）" active={settings.brushMode === 'allInk'} disabled={busy}
-          onPress={() => void apply({brushMode:'allInk'})} />
-      </Field>
-      {tablet && <Text style={styles.parameterHeading}>预览外观</Text>}
-      <Field label="预览笔宽" description="在画笔参数中调整基础笔宽。手绘笔迹的粗细还会随速度或压力变化。">
-        <Text style={styles.text}>跟随正式画笔{brush ? ` · ${Number(brush.size.toFixed(2))}` : ''}</Text>
-      </Field>
-      <Field label="预览颜色" description={tablet || settings.color === 'brush' ? undefined : '请输入 #RRGGBB'}>
-        <DemoButton label="跟随笔刷" active={settings.color === 'brush'} disabled={busy}
-          onPress={() => void apply({color:'brush'})} />
-        <DemoButton label="自定义" active={settings.color !== 'brush'} disabled={busy}
-          onPress={() => void apply({color:'#0866ff'})} />
-        {settings.color !== 'brush' && <>
-          <View style={[styles.swatch, {backgroundColor: settings.color}]} />
-          <ValueInput label="预览颜色" description="请输入 #RRGGBB" value={settings.color} color disabled={busy}
-            onCommit={color => void apply({color:color as `#${string}`})} />
-        </>}
-      </Field>
-      <Field label="预览不透明度" description={settings.opacity === 'brush'
-        ? '跟随正式画笔的颜色 Alpha 和整笔不透明度。'
-        : '当前为固定值。选择“跟随笔刷”即可随正式画笔调整。'}>
-        <DemoButton label="跟随笔刷" active={settings.opacity === 'brush'} disabled={busy}
-          onPress={() => void apply({opacity:'brush'})} />
-        <DemoButton label="自定义" active={settings.opacity !== 'brush'} disabled={busy}
-          onPress={() => void apply({opacity:.48})} />
-        {settings.opacity !== 'brush' && <ValueInput label="预览不透明度（0–1）" numeric value={String(settings.opacity)} disabled={busy}
-          onCommit={opacity => void apply({opacity:opacity ? Number(opacity) : NaN})} />}
-      </Field>
     </View>
     <View style={styles.inkPreviewFields}>
-      {tablet && <Text style={styles.parameterHeading}>显示与隐藏</Text>}
-      <Field label="落笔后显示延时（毫秒）" description={tablet ? undefined : '0–250，0 表示立即显示'}>
-        <ValueInput label="落笔后显示延时" numeric value={String(settings.showDelayMs)} disabled={busy}
-          onCommit={value => void apply({showDelayMs:value ? Number(value) : NaN})} />
-      </Field>
-      {region ? <Text style={styles.hint}>显示延时可设为 0–250 毫秒。切回画板内刷新后恢复隐藏设置。</Text> : <>
-      <Field label="抬笔后隐藏时机">
-        <DemoButton label="正式画面接手后" active={settings.hideAfter === 'presented'} disabled={busy}
-          onPress={() => void apply({hideAfter:'presented'})} />
-        <DemoButton label="抬笔后" active={settings.hideAfter === 'lift'} disabled={busy}
-          onPress={() => void apply({hideAfter:'lift'})} />
-      </Field>
-      <Field label="隐藏前停留（毫秒）" description={tablet ? '延时与停留均可设为 0–250 毫秒。' : '0–250，从选定的隐藏时机开始计时'}>
-        <ValueInput label="隐藏前停留" numeric value={String(settings.hideDelayMs)} disabled={busy}
-          onCommit={value => void apply({hideDelayMs:value ? Number(value) : NaN})} />
-      </Field>
+      <DebugHeading title="显示与隐藏" />
+      <PreviewDelayField label="落笔后显示延时" value={settings.showDelayMs} disabled={busy}
+        onChange={showDelayMs=>void apply({showDelayMs})} />
+      {region ? <>
+        {([['抬笔后隐藏时机','抬笔时释放'],['隐藏前停留','不适用']] as const).map(([label,value])=>
+          <Field key={label} label={label}>
+            <ChromeIcon icon="lock" color={colors.muted} size={13} />
+            <Text style={styles.hint}>{value}</Text>
+          </Field>)}
+        <Text style={styles.hint}>显示延时可设为 0–1000 毫秒。切回「画板内刷新」后恢复隐藏设置。</Text>
+      </> : <>
+        <DebugSegments label="抬笔后隐藏时机" value={settings.hideAfter} disabled={busy}
+          options={[{id:'presented',label:'正式画面接手后'},{id:'lift',label:'抬笔后'}] as const}
+          onChange={hideAfter=>void apply({hideAfter})} />
+        <PreviewDelayField label="隐藏前停留" value={settings.hideDelayMs} disabled={busy}
+          description="两项均为 0–1000 毫秒，可拖动或输入。"
+          onChange={hideDelayMs=>void apply({hideDelayMs})} />
       </>}
     </View>
     {error && <Text style={styles.errorText} accessibilityLiveRegion="polite">{error}</Text>}
@@ -1784,7 +1973,7 @@ function NativeInkPreviewControls({preview, brush, round}: {preview: NativeInkPr
 
 const canvasResolutionPresets = [720, 900, 1080, 1440, 2160, 0];
 
-function WindowsCanvasResolutionControls({controller, ready, width, height, displayScale}: {
+function CanvasResolutionControls({controller, ready, width, height, displayScale}: {
   controller: DemoController;
   ready: boolean;
   width: number;
@@ -1792,27 +1981,33 @@ function WindowsCanvasResolutionControls({controller, ready, width, height, disp
   displayScale: number;
 }) {
   const styles = useDemoStyles();
-  const [current, setCurrent] = useState<WindowsCanvasResolution>();
+  const [current, setCurrent] = useState<CanvasResolution>();
+  const [readError, setReadError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const applying = useRef(false);
   useEffect(() => {
-    if (!ready || !windowsCanvasResolution) return;
+    if (!ready || !canvasResolution) return;
     let active = true;
-    setError('');
-    void windowsCanvasResolution(controller).then(value => {
-      if (active && !applying.current) setCurrent(value);
-    }).catch(cause => { if (active) setError(errorMessage(cause)); });
+    // Android's keyboard resizes the surface. Reading the new dimensions
+    // must preserve any validation error from the value just submitted.
+    void canvasResolution(controller).then(value => {
+      if (!active || applying.current) return;
+      setCurrent(value);
+      setReadError('');
+    }).catch(cause => { if (active) setReadError(errorMessage(cause)); });
     return () => { active = false; };
   }, [controller, ready, width, height, displayScale]);
 
   const applyLimit = async (limit: number) => {
-    if (!current || !ready || !windowsCanvasResolution || applying.current || limit === current.limit) return;
+    if (!current || !ready || !canvasResolution || applying.current) return;
+    setError('');
+    if (limit === current.limit) return;
     applying.current = true;
     setBusy(true);
-    setError('');
     try {
-      setCurrent(await windowsCanvasResolution(controller, {attachment: current.attachment, limit}));
+      setCurrent(await canvasResolution(controller, {attachment: current.attachment, limit}));
+      setReadError('');
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -1822,15 +2017,22 @@ function WindowsCanvasResolutionControls({controller, ready, width, height, disp
   };
 
   return <>
-    {current && ready ? <View accessibilityLiveRegion="polite">
-      <Text style={styles.text}>实际渲染 {current.renderWidth} × {current.renderHeight} px</Text>
-      <Text style={styles.hint}>画布显示区域 {current.windowWidth} × {current.windowHeight} px</Text>
-    </View> : <Text style={styles.hint}>正在读取画布尺寸…</Text>}
-    <Field label="渲染分辨率上限" description="按画布比例缩放。选择原生可使用显示区域的全部像素。">
-      {canvasResolutionPresets.map(limit => <DemoButton key={limit} label={limit ? `${limit}p` : '原生'}
-        active={current?.limit === limit} disabled={busy || !current || !ready} onPress={() => void applyLimit(limit)} />)}
-    </Field>
-    <Field label="自定义上限（p）" description="240–4320。按 Enter 或离开输入框后应用。">
+    <View style={styles.parameterSection}>
+      <DebugHeading title="画布尺寸" detail="px" />
+      {current && ready ? <View accessibilityLiveRegion="polite">
+        <Field label="实际渲染"><Text style={styles.text}>{current.renderWidth} × {current.renderHeight}</Text></Field>
+        <Field label="画布显示区域"><Text style={styles.text}>{current.windowWidth} × {current.windowHeight}</Text></Field>
+      </View> : <Text style={styles.hint}>正在读取画布尺寸…</Text>}
+    </View>
+    <View style={styles.inkPreviewFields}>
+      <DebugHeading title="渲染分辨率上限" />
+      <View style={{gap:3}}>
+        {[canvasResolutionPresets.slice(0,3),canvasResolutionPresets.slice(3)].map((presets,i)=>
+          <DebugSegments key={i} hideLabel label="分辨率预设" disabled={busy || !current || !ready}
+            options={presets.map(id=>({id,label:id ? id+'p':'原生'}))} value={current?.limit} onChange={limit=>void applyLimit(limit)} />)}
+      </View>
+      <Text style={styles.hint}>按画布比例缩放。选择原生可使用显示区域的全部像素。</Text>
+      <Field label="自定义上限" description="输入 240–4320 之间的整数，按 Enter 或离开输入框后应用。">
       <ValueInput label="自定义分辨率上限" value={current?.limit ? String(current.limit) : ''}
         numeric disabled={busy || !current || !ready} onCommit={text => {
           const limit = Number(text);
@@ -1840,9 +2042,11 @@ function WindowsCanvasResolutionControls({controller, ready, width, height, disp
           }
           void applyLimit(limit);
         }} />
-    </Field>
+        <Text style={styles.hint}>p</Text>
+      </Field>
+    </View>
     {busy && <Text accessibilityLiveRegion="polite" style={styles.hint}>正在应用分辨率…</Text>}
-    {error && <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>}
+    {(error || readError) ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error || readError}</Text> : null}
   </>;
 }
 
@@ -1893,6 +2097,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [debugTab, setDebugTab] = useState<BoardDebugTab>('parameters');
   const [cacheDiagnosticsAvailable, setCacheDiagnosticsAvailable] = useState(false);
   const [inkPreviewColor, setInkPreviewColor] = useState<Color | null>();
+  const [inkPreviewHoldMs, setInkPreviewHoldMs] = useState<number>();
   const lastFixedInkPreviewColor = useRef<Color>([...DEMO_INK_PREVIEW_TINT]);
   const hasInlineDiagnostics = Boolean(diagnosticsHost);
   const diagnosticsAvailable = hasInlineDiagnostics && cacheDiagnosticsAvailable;
@@ -1977,6 +2182,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       const {features} = await controller.readBuildInfo();
       if (!active) return;
       setCacheDiagnosticsAvailable(Boolean(features.diagnosticCacheProfiles));
+      if (features.inkPreviewHold) {
+        const ms = await controller.diagnostics.readInkPreviewHoldMs();
+        if (!active) return;
+        setInkPreviewHoldMs(ms);
+      } else {
+        setInkPreviewHoldMs(undefined);
+      }
       if (!features.inkPreviewColor) return;
       const color = await controller.diagnostics.readInkPreviewColor();
       if (active) {
@@ -3017,8 +3229,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const showParameters = ready && parametersOpen && !crop;
   const activeDebugTab = debugTab;
-  // Android's extra pen acceleration tab and inline paint controls need a little more room.
-  const panelWidth = isAndroid && tabletLandscape ? 344 : landscape ? 304 : 324;
+  const panelWidth = 304;
   const parameterWidth = landscape ? Math.max(1, Math.min(ui(panelWidth),
     isWindows ? viewport.width * .46 : viewport.width - 48)) : narrow.sheetWidth;
   const showDockPanel = Boolean(dockMenu && (!isWindows || !textSession));
@@ -3067,89 +3278,124 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (shapeTargetKey) setShapeMenu(shapeMenu?.name === name && shapeMenu.key === shapeTargetKey
       ? undefined : {name, key:shapeTargetKey});
   };
+  const debugStyles = consoleStyles[chromeTheme.mode];
+  const debugColors = DEMO_DEBUG_THEME[chromeTheme.mode];
   const renderParameterSection = (title: string, children: ReactNode, name?: ShapeMenu) => children && (
-    <View style={styles.parameterSection} onLayout={name ? ({nativeEvent:{layout}}) => {
+    <View style={debugStyles.parameterSection} onLayout={name ? ({nativeEvent:{layout}}) => {
       parameterOffsets.current[name] = layout.y;
     } : undefined}>
-      <Text style={styles.parameterHeading}>{title}</Text>
+      <DebugHeading title={title} detail={title==='画笔' ? (brushChoice?.label ?? '画笔')+' · 下一笔' : undefined}/>
       {children}
     </View>
   );
   const choosePreviewPaint = (hex: string) =>
     changeInkPreviewColor(() => parseColor(hex, lastFixedInkPreviewColor.current[3]));
-  const inkPreviewProperties = inkPreviewColor !== undefined && <>
+  const previewColorControls = inkPreviewColor !== undefined && <>
     <QuickChoices label="显示颜色" options={DEMO_INK_PREVIEW_MODES}
       value={inkPreviewColor ? 'fixed' : 'canonical'} onChoose={mode =>
         changeInkPreviewColor(() => mode === 'canonical' ? null : lastFixedInkPreviewColor.current)} />
-    {inkPreviewColor && <>
-      <QuickPalette label="预览颜色" color={inkPreviewColor} none={false} heading ink
-        onChoose={choosePreviewPaint} onCustom={choosePreviewPaint} />
-      <RangeField range={['预览不透明度', 0, 100, 1]} value={Math.round(inkPreviewColor[3] * 100)} unit="%"
-        onCommit={percent => changeInkPreviewColor(() => {
-          const [r, g, b] = lastFixedInkPreviewColor.current;
-          return [r, g, b, percent / 100];
-        })} />
-    </>}
+    {inkPreviewColor && <DebugPreviewPaint color={inkPreviewColor} choose={choosePreviewPaint}
+      opacity={percent => changeInkPreviewColor(() => {
+        const [r,g,b] = lastFixedInkPreviewColor.current;
+        return [r,g,b,percent/100];
+      })}/>}
   </>;
   const brushProperties = showParameters && ink && brush && <>
-    <Text style={styles.hint}>{brushControls.hint}</Text>
+    <Text style={debugStyles.hint}>{brushControls.hint}</Text>
     {selectedBrushId === 'round' && roundModes.length > 0 &&
       <QuickChoices label="圆笔类型" options={roundModes} value={brush.roundMode} onChoose={changeRoundMode} />}
-    {brushControls.pressure && <QuickChoices label="压力来源" description={DEMO_BRUSH_DESCRIPTIONS.pressureSource}
-      options={DEMO_PRESSURE_SOURCES} value={brush.pressureSource}
-      onChoose={pressureSource => changeBrush(() => ({pressureSource}))} />}
-    {brushColorField('笔迹颜色',DEMO_BRUSH_DESCRIPTIONS.color)}
-    {brushControls.ranges.map(brushField)}
-    {brushControls.options.map(option => 'choices' in option ? (
-      <QuickChoices key={option.key} label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]}
-        options={option.choices} value={brush[option.key]}
-        onChoose={value => changeBrush(() => ({[option.key]:value}))} />
-    ) : (
-      <View key={option.key}>
-        <DemoButton label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]} active={brush[option.key]}
-          onPress={() => changeBrush(config => ({[option.key]:!config[option.key]}))} />
-        <Text style={styles.hint}>{DEMO_BRUSH_DESCRIPTIONS[option.key]}</Text>
+    <View style={debugStyles.debugLine}>
+      <Text style={[debugStyles.hint,{flex:1}]}>墨色</Text>
+      <View style={debugStyles.debugStat}>
+        <View style={[debugStyles.swatch,{backgroundColor:visibleInk ? hexColor(visibleInk) : 'transparent'}]}/>
+        <ValueInput label="笔迹颜色" value={visibleInk ? hexColor(visibleInk) : ''} color onCommit={changeBrushColor}/>
       </View>
-    ))}
+      {brushControls.ranges.includes('colorAlpha') && <View style={debugStyles.debugStat}>
+        <ValueInput label="颜色 Alpha数值" numeric compact value={String(Number(brush.color[3].toFixed(3)))}
+          onCommit={text=>text && changeBrush(config=>demoBrushFieldPatch(config,'colorAlpha',Number(text)))}/>
+        <Text style={debugStyles.hint}>α</Text>
+      </View>}
+    </View>
+    <View style={[debugStyles.debugLine,{flexWrap:'wrap'}]}>
+      {brushControls.ranges.filter(k=>['size','opacity','markerAngle','markerFlatness'].includes(k)).map(key=>{
+        const value = key==='markerAngle' ? brush.markerAngle*180/Math.PI
+          : key==='markerFlatness' ? brush.markerFlatness : key==='opacity' ? brush.opacity : brush.size;
+        return <View key={key} style={{flexBasis:'46%',flexGrow:1,gap:5}}>
+          <Text style={debugStyles.hint}>{DEMO_BRUSH_RANGES[key][0]}</Text>
+          <View style={debugStyles.debugStat}>
+            <ValueInput numeric label={DEMO_BRUSH_RANGES[key][0]+'数值'} value={String(Number(value.toFixed(5)))}
+              onCommit={text=>text && changeBrush(config=>demoBrushFieldPatch(config,key,Number(text)))}/>
+            <Text style={debugStyles.hint}>{key==='size'?'px':key==='markerAngle'?'°':''}</Text>
+          </View>
+        </View>;
+      })}
+    </View>
+    {brushControls.pressure && <QuickChoices label="压力来源" options={DEMO_PRESSURE_SOURCES}
+      value={brush.pressureSource} onChoose={pressureSource=>changeBrush(()=>({pressureSource}))} />}
+    {brushControls.options.filter(o=>o.key==='pressureModel').map(o=>'choices' in o &&
+      <QuickChoices key={o.key} label={o.label} options={o.choices} value={brush[o.key]}
+        onChoose={value=>changeBrush(()=>({[o.key]:value}))}/>)}
+    {(['宽度与轨迹','起笔与收笔'] as const).map((label,index)=>{
+      const belongs=(key:string)=>/^(start|end)/.test(key)===Boolean(index);
+      const ranges=brushControls.ranges.filter(k=>belongs(k));
+      const options=brushControls.options.filter(o=>o.key!=='pressureModel' && belongs(o.key));
+      if(!ranges.length && !options.length)return null;
+      return <DebugDisclosure key={selectedBrushId+label} label={label}>
+        {ranges.map(brushField)}
+        {options.map(option=>'choices' in option ? (
+          <QuickChoices key={option.key} label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]}
+            options={option.choices} value={brush[option.key]}
+            onChoose={value=>changeBrush(()=>({[option.key]:value}))}/>
+        ) : (
+          <View key={option.key}>
+            <DemoButton label={option.label} description={DEMO_BRUSH_DESCRIPTIONS[option.key]} active={brush[option.key]}
+              onPress={()=>changeBrush(config=>({[option.key]:!config[option.key]}))} />
+            <Text style={debugStyles.hint}>{DEMO_BRUSH_DESCRIPTIONS[option.key]}</Text>
+          </View>
+        ))}
+      </DebugDisclosure>;
+    })}
   </>;
+  const commonTabs = DEMO_DEBUG_TABS.filter(({id}) => id !== 'diagnostics' || diagnosticsAvailable);
+  const hostTabs: {id:BoardDebugTab; label:string}[] = [];
+  if (canvasResolution) hostTabs.push({id:'canvasResolution', label:'画布分辨率'});
+  if (inkPreview) hostTabs.push({id:'inkPreview', label:'笔迹加速'});
+  const pendingDebug = importing || editingGesture;
   const propertyPanel = showParameters && (
-    <ChromePanel testID="demo-parameters" style={[styles.panel, styles.parameterPanel, {width:parameterWidth},glassChrome && styles.glassSurface]}>
-      {glassChrome && <DemoGlassBackdrop cornerRadius={12} />}
-      <View style={styles.parameterHeader}>
-        <View style={styles.parameterTitle}>
-          <Text style={styles.dialogTitle}>诊断调试台</Text>
-          {activeDebugTab === 'parameters' && <Text style={styles.contextTitle}>
-            {ink && landscape ? `${brushChoice?.label ?? '画笔'} · 下一笔`
-              : creatingText || ink ? `${contextTitle} · 新建默认` : contextTitle}
-          </Text>}
+    <DebugScope.Provider value>
+    <ChromePanel testID="demo-parameters" style={[debugStyles.panel, debugStyles.parameterPanel, {width:parameterWidth},!landscape && {flex:1}]}>
+      <View style={debugStyles.parameterHeader}>
+        <View style={debugStyles.parameterTitle}>
+          <Text style={debugStyles.dialogTitle}>诊断调试台</Text>
+          <View style={debugStyles.debugLine}>
+            <View style={[debugStyles.debugDot,pendingDebug && {backgroundColor:'#F2AC45'}]} />
+            <Text style={debugStyles.hint}>{pendingDebug ? '正在处理…' : '就绪'}</Text>
+            <Text style={[debugStyles.hint,{paddingLeft:7,borderLeftWidth:1,borderColor:debugColors.edge}]}>
+              {state?.objects ?? 0} 个对象 · {selectedCount ? '已选 '+selectedCount : '未选对象'}
+            </Text>
+          </View>
         </View>
-        <DemoButton label="关闭" icon={landscape ? 'close' : undefined} variant={editorChrome && landscape ? 'option' : undefined} accessibilityLabel="关闭参数" onPress={closeParameters} />
+        <Pressable accessibilityLabel="关闭参数" accessibilityRole="button" hitSlop={5} onPress={closeParameters}
+          style={({pressed})=>[debugStyles.debugClose,pressed && {backgroundColor:debugColors.control}]}>
+          <ChromeIcon icon="close" size={16} color={debugColors.muted} />
+        </Pressable>
       </View>
-      <View style={styles.debugTabs}>
-        {DEMO_DEBUG_TABS.filter(({id}) =>
-          (id !== 'diagnostics' || diagnosticsAvailable)).map(({id,label}) =>
-          <View key={id} style={styles.debugTab}>
-            {editorChrome && landscape ? <Pressable accessibilityLabel={label} accessibilityRole="button"
-              accessibilityState={{selected:activeDebugTab===id}} onPress={()=>openDebug(id)}
-              style={({pressed})=>[styles.debugTabButton,activeDebugTab===id && {borderBottomColor:chromeColors.selection},
-                pressed && {backgroundColor:chromeColors.tint}]}>
-              <Text style={[styles.text,{fontWeight:'600',color:activeDebugTab===id?chromeColors.ink:chromeColors.muted}]}>{label}</Text>
-            </Pressable> : <DemoButton label={label} active={activeDebugTab === id} onPress={() => openDebug(id)} />}
-          </View>)}
-        {windowsCanvasResolution && <View style={styles.debugTab}>
-          <DemoButton label="画布分辨率" active={activeDebugTab === 'canvasResolution'} onPress={() => openDebug('canvasResolution')} />
-        </View>}
-        {inkPreview && <View style={styles.debugTab}>
-          <DemoButton label="笔迹加速" active={activeDebugTab === 'inkPreview'} onPress={() => openDebug('inkPreview')} />
-        </View>}
+      <View style={debugStyles.debugTabs}>
+        {[commonTabs,hostTabs].map((tabs,index) => tabs.length>0 && <View key={index} style={debugStyles.debugTabRow}>
+          {tabs.map(({id,label}) => <Pressable key={id} accessibilityLabel={label} accessibilityRole="button"
+            accessibilityState={{selected:activeDebugTab===id}} onPress={()=>openDebug(id)}
+            style={({pressed})=>[debugStyles.debugTabButton,activeDebugTab===id && {borderBottomColor:debugColors.selection},
+              pressed && {backgroundColor:debugColors.tint}]}>
+            <Text style={activeDebugTab===id ? [debugStyles.text,{fontWeight:'600'}] : debugStyles.hint}>{label}</Text>
+          </Pressable>)}
+        </View>)}
       </View>
       {activeDebugTab === 'inkPreview' && inkPreview && <ScrollView keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.parameterContent}>
-        <NativeInkPreviewControls key={demoControllerKey(controller)} preview={inkPreview} brush={ink ? brush : null}
-          round={!!ink && selectedBrushId === 'round'} />
+        <NativeInkPreviewControls key={demoControllerKey(controller)} preview={inkPreview} brush={ink ? brush : null} />
       </ScrollView>}
       {activeDebugTab === 'canvasResolution' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
-        <WindowsCanvasResolutionControls controller={controller} ready={ready} width={state?.surface.width ?? 0}
+        <CanvasResolutionControls controller={controller} ready={ready} width={state?.surface.width ?? 0}
           height={state?.surface.height ?? 0} displayScale={windowsCanvasScale} />
       </ScrollView>}
       {activeDebugTab === 'diagnostics' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
@@ -3162,8 +3408,15 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </ScrollView>}
       {activeDebugTab === 'parameters' && <ScrollView ref={parameterScroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         <ParameterForm.Provider value>
+          <InkPreviewParameters key={demoControllerKey(controller)} preview={inkPreview} holdMs={inkPreviewHoldMs}
+            onChangeHold={ms => run(async () => {
+              if (!Number.isInteger(ms) || ms < 0 || ms > 1000) throw new Error('请输入 0–1000 之间的整数毫秒数');
+              setInkPreviewHoldMs(await controller.diagnostics.setInkPreviewHoldMs(ms));
+            })}>
+            {previewColorControls}
+          </InkPreviewParameters>
           <React.Fragment key={parameterScope}>
-            {renderParameterSection('笔迹预览',inkPreviewProperties)}
+            {!ink && <Text style={[debugStyles.hint,{marginTop:10}]}>{contextTitle}</Text>}
             {renderParameterSection('画笔',brushProperties)}
             {renderParameterSection('工具选项', selecting && !selectedCount ? (
               <QuickChoices label="选择方式" options={DEMO_SELECTION_MODES} value={selectionMode}
@@ -3171,11 +3424,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             ) : erasing && (
               <QuickChoices label="擦除方式" options={DEMO_ERASER_MODES} value={eraser} onChoose={mode => selectTool(mode as Tool)} />
             ))}
+            {renderParameterSection(DEMO_PARAMETER_SECTIONS.fill,style && fillAvailable ?
+              <ShapeFields menu="fill" appearance={style} change={changeAppearance} /> : tableFillField,'fill')}
             {renderParameterSection(DEMO_PARAMETER_SECTIONS.stroke,style && strokeAvailable &&
               <ShapeFields menu="stroke" appearance={style} change={changeAppearance} />,'stroke')}
             {renderParameterSection(DEMO_PARAMETER_SECTIONS.routing,connectorFields,'routing')}
-            {renderParameterSection(DEMO_PARAMETER_SECTIONS.fill,style && fillAvailable ?
-              <ShapeFields menu="fill" appearance={style} change={changeAppearance} /> : tableFillField,'fill')}
             {renderParameterSection(floatingKind === 'ink' ? '位置' : DEMO_PARAMETER_SECTIONS.more,
               (style?.writable || objectSize || inkPosition || selectedImage?.editable || table?.editable) && (
               <>
@@ -3205,6 +3458,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         </ParameterForm.Provider>
       </ScrollView>}
     </ChromePanel>
+    </DebugScope.Provider>
   );
 
   const brushButtons = showBrushDock && <>
@@ -3563,7 +3817,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
                 windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
-                onWindowsDisplayScaleChange={windowsCanvasResolution ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
+                onWindowsDisplayScaleChange={isWindows ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
                 windowsSelectionMenuOpen={isWindows ? !!activeShapeMenu : undefined}
                 onWindowsSelectionMenuDismiss={isWindows ? ({nativeEvent: {restoreFocus}}) => dismissSelectionMenu(restoreFocus) : undefined} />}
             </View>
@@ -3751,20 +4005,27 @@ function createDemoStyles(colors: DemoChromeColors, chrome?: ReturnType<typeof l
     quickContent: {padding:landscape ? 8 : 10, gap:8},
     quickPalette: {gap:ui(6)},
     parameterFrame: {position:'absolute', zIndex:5, right:8, alignItems:'flex-end'},
-    parameterPanel: {flex:1, marginHorizontal:0},
-    debugTabs: {flexDirection:'row',flexWrap:'wrap',gap:3,paddingHorizontal:editor ? 11 : 6,paddingVertical:editor?0:6,
-      borderBottomWidth:1,borderBottomColor:colors.rule},
-    debugTabButton: {height:desktop?39:44,alignItems:'center',justifyContent:'center',borderBottomWidth:2,borderColor:'transparent'},
-    debugTab: {flexGrow:1,flexBasis:isWindows ? ui(78) : landscape ? 0 : 86},
+    parameterPanel: {flexShrink:1, maxHeight:'100%', marginHorizontal:0, borderRadius:12},
+    debugLine: {flexDirection:'row',gap:7,alignItems:'center',minWidth:0},
+    debugDot: {height:6,width:6,borderRadius:3,backgroundColor:'#22bf69'},
+    debugClose: {height:32,width:32,alignItems:'center',justifyContent:'center',borderRadius:6},
+    debugTabs: {paddingHorizontal:11,borderBottomWidth:1,borderBottomColor:colors.rule},
+    debugTabRow: {flexDirection:'row',gap:2},
+    debugTabButton: {flex:1,minHeight:35,alignItems:'center',justifyContent:'center',borderBottomWidth:2,borderColor:'transparent'},
+    debugSegment: {backgroundColor:colors.control, borderRadius:7,padding:3,flexDirection:'row',gap:2},
+    debugSegmentChoice: {flex:1,minHeight:26,paddingVertical:3,paddingHorizontal:2,borderRadius:5,alignItems:'center',justifyContent:'center'},
+    debugStat: {backgroundColor:colors.control,flexDirection:'row',alignItems:'center',justifyContent:'space-between',
+      minHeight:30,gap:6,borderRadius:6,paddingHorizontal:9,paddingVertical:5},
+    debugMenu: {borderWidth:1,borderColor:colors.edge,borderRadius:8,padding:3,backgroundColor:colors.surface},
+    debugMetrics: {fontWeight:'600',color:colors.ink,fontSize:19},
     presetPreview: {padding:ui(10),gap:ui(5),borderWidth:1,borderColor:colors.rule,borderRadius:8},
-    parameterHeader: {flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:8,
-      backgroundColor:editor ? 'transparent' : colors.control,
-      borderBottomWidth:editor ? 0 : 1, borderBottomColor:colors.edge, padding:ui(12)},
-    parameterTitle: {flexShrink:1, gap:2},
-    parameterContent: {paddingHorizontal:ui(12), paddingBottom:ui(12), gap:ui(8)},
-    inkPreviewFields: {gap:ui(8)},
-    parameterSection: {gap:ui(6), paddingVertical:ui(9), borderBottomWidth:1, borderBottomColor:colors.rule},
-    parameterHeading: {fontSize:ui(13), color:colors.ink, fontWeight:'600'},
+    parameterHeader: {flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:6,
+      paddingTop:13,paddingHorizontal:15,paddingBottom:8},
+    parameterTitle: {flexShrink:1,gap:4},
+    parameterContent: {paddingHorizontal:15,paddingBottom:14,gap:0},
+    inkPreviewFields: {gap:10,paddingTop:12},
+    parameterSection: {gap:8,paddingVertical:12,borderBottomWidth:1,borderBottomColor:colors.rule},
+    parameterHeading: {fontSize:13,color:colors.ink,fontWeight:'600'},
     parameterRow: {minHeight:ui(32), flexDirection:'row', justifyContent:'space-between', flexWrap:'wrap', alignItems:'center', gap:ui(5)},
     parameterValue: {maxWidth:'100%'},
     button: {
@@ -3849,6 +4110,25 @@ function createDemoStyles(colors: DemoChromeColors, chrome?: ReturnType<typeof l
 const demoStyles = {
   light: createDemoStyles(DEMO_CHROME_THEME.light),
   dark: createDemoStyles(DEMO_CHROME_THEME.dark),
+};
+function createConsoleStyles(colors: DemoChromeColors) {
+  const s = createDemoStyles(colors,tabletChrome);
+  return {
+    ...s,
+    text:{...s.text,fontSize:12}, hint:{...s.hint,fontSize:12,lineHeight:18},
+    dialogTitle:{...s.dialogTitle,fontSize:16},
+    input:{...s.input,fontSize:12,height:30,borderWidth:0,backgroundColor:colors.control,paddingHorizontal:8},
+    button:{...s.button,alignItems:'center' as const,minHeight:30,paddingVertical:4,borderWidth:0,borderRadius:6},
+    buttonActive:{...s.buttonActive,backgroundColor:colors.tint},
+    buttonPrimary:{...s.buttonPrimary,backgroundColor:colors.active},
+    primaryText:{...s.primaryText,color:colors.inverse},
+    rangeTrack:{...s.rangeTrack,height:4,backgroundColor:colors.edge},
+    rangeFill:{...s.rangeFill,height:4,backgroundColor:colors.selection},
+    rangeThumb:{...s.rangeThumb,backgroundColor:colors.ink},
+  };
+}
+const consoleStyles = {
+  light:createConsoleStyles(DEMO_DEBUG_THEME.light), dark:createConsoleStyles(DEMO_DEBUG_THEME.dark),
 };
 const landscapeStyles = new Map<number, typeof demoStyles>(landscapeChromeCells.map(cell => {
   const chrome = landscapeChromeMetrics(cell,editorChrome);

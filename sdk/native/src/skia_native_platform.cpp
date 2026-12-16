@@ -1,4 +1,5 @@
 #include "skia_native_platform.hpp"
+#include "canvas_resolution.hpp"
 #include <canvas/runtime/internal/runtime_composition_core.hpp>
 #include <canvas/runtime/internal/runtime_platform_access.hpp>
 #include <chrono>
@@ -49,12 +50,19 @@ public:
  std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept override {
   return defaultCacheProfile_;
  }
- Json open(runtime::RuntimeComposition& owner,const Json&)override{
+ Json open(runtime::RuntimeComposition& owner,const Json& options)override{
   owner_=&owner;
+#if defined(__ANDROID__)
+  initial_.renderLimit = options.value("androidCanvasResolution", 0u);
+#else
+  (void)options;
+#endif
   return {{"ok",attach(initial_)},{"code","SURFACE_REJECTED"}};
  }
- bool attach(const NativeView& view)override{
+ bool attach(const NativeView& incoming)override{
   if(!owner_)return false;
+  auto view = incoming;
+  view.renderLimit = initial_.renderLimit;
   try{
    const auto state=core().state();
    if(state!=runtime::RuntimeCompositionState::kBound&&state!=runtime::RuntimeCompositionState::kLost)return false;
@@ -87,6 +95,25 @@ public:
   auto view=initial_;view.width=w;view.height=h;view.dpr=dpr;
   return detach()&&attach(view);
  }
+#if defined(__ANDROID__)
+ std::optional<std::uint32_t> canvasRenderLimit() const noexcept override {
+  return initial_.renderLimit;
+ }
+ bool setCanvasRenderLimit(std::uint32_t limit) override {
+  if (!canonical_ || !preview_) return false;
+  const auto previous = initial_.renderLimit;
+  const CanvasPixels window{std::lround(initial_.width * initial_.dpr),
+                            std::lround(initial_.height * initial_.dpr)};
+  initial_.renderLimit = limit;
+  if (fitCanvasRaster(window, previous) == fitCanvasRaster(window, limit)) return true;
+  // EGL requires releasing both old window surfaces before creating replacements.
+  // Reuse the host's logical dimensions so input and camera transforms stay intact.
+  if (resize(initial_.width, initial_.height, initial_.dpr)) return true;
+  initial_.renderLimit = previous;
+  (void)resize(initial_.width, initial_.height, initial_.dpr);
+  return false;
+ }
+#endif
  bool lose()override{return detach();}
  std::uint64_t presentedInkGeneration() const noexcept override {
   return confirmed_ ? confirmed_->frame.sceneGeneration : 0;

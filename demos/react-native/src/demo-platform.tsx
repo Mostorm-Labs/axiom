@@ -10,6 +10,11 @@ import NativeCanvasView, {type NativeProps} from '../../../sdk/react-native/src/
 import {decodeImageBytes, encodeImageBytes, type DemoFileHost, type ImageMime} from './demo-file-host';
 
 export function createDemoController(options: NativeControllerOptions) {
+  if (Platform.OS === 'android') {
+    // Opt in before the first surface attaches. Other Android consumers keep native pixels.
+    const demoOptions = {...options, androidCanvasResolution: 1080};
+    return createNativeController(demoOptions);
+  }
   if (Platform.OS !== 'windows') return createNativeController(options);
   return createNativeController({...options, windowsInkPreview: {
     roundSkiaPreview: false, hideAfter: 'presented', hideDelayMs: 250, ...options.windowsInkPreview,
@@ -21,7 +26,7 @@ export const isWebDemo = false;
 export const demoSettings = Settings;
 export const demoControllerKey = (controller: NativeController) => controller.sessionToken;
 export const demoInkPreview = (controller: NativeController) => controller.windowsInkPreview ?? controller.androidInkPreview;
-export type WindowsCanvasResolution = Readonly<{
+export type CanvasResolution = Readonly<{
   attachment: string;
   limit: number;
   windowWidth: number;
@@ -30,9 +35,11 @@ export type WindowsCanvasResolution = Readonly<{
   renderHeight: number;
 }>;
 
-export const windowsCanvasResolution = Platform.OS === 'windows'
-  ? async (controller: NativeController, change?: {attachment: string; limit: number}): Promise<WindowsCanvasResolution> => {
-    const request = {command: 'windowsCanvasResolution', action: change ? 'set' : 'read', ...change};
+const resolutionCommand = Platform.OS === 'windows' ? 'windowsCanvasResolution'
+  : Platform.OS === 'android' ? 'androidCanvasResolution' : undefined;
+export const canvasResolution = resolutionCommand
+  ? async (controller: NativeController, change?: {attachment: string; limit: number}): Promise<CanvasResolution> => {
+    const request = {command: resolutionCommand, action: change ? 'set' : 'read', ...change};
     const reply = JSON.parse(await NativeAxiom.request(controller.sessionToken, JSON.stringify(request), []));
     if (!reply.ok) throw new AxiomError(reply.code ?? 'REJECTED');
     return reply.value;

@@ -11,6 +11,9 @@
 
 namespace canvas::sdk {
 namespace {
+bool validRenderLimit(const Json& value) {
+ return value.is_number_integer() && (value == 0 || (value >= 240 && value <= 4320));
+}
 std::string error(const char* code){return Json{{"ok",false},{"code",code}}.dump();}
 bool validDimensions(float w,float h,float dpr){return std::isfinite(w)&&std::isfinite(h)&&std::isfinite(dpr)&&w>0&&h>0&&dpr>0&&w*dpr<=16384&&h*dpr<=16384;}
 bool valid(const NativeView& v){return v.canonical&&v.preview&&v.canonical!=v.preview&&validDimensions(v.width,v.height,v.dpr);}
@@ -79,6 +82,13 @@ std::string NativeSessions::create(std::string_view json,std::span<const std::ui
  if(json.size()>1048576||bytes.size()>134217728||sessions_.size()>=32)throw std::runtime_error("CAPACITY");
  auto options=Json::parse(json);
  validateStartupDiagnostics(options);
+ if (const auto limit = options.find("androidCanvasResolution"); limit != options.end()) {
+#if defined(__ANDROID__)
+  if (!validRenderLimit(*limit)) throw std::invalid_argument("Invalid Android canvas resolution");
+#else
+  throw std::invalid_argument("Android canvas resolution requires an Android host");
+#endif
+ }
  if (const auto preview = options.find("windowsInkPreview"); preview != options.end()) {
 #if defined(_WIN32)
   if (!WindowsInkOptions{}.patched(*preview) ||
@@ -216,22 +226,26 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
   const auto action = actionField != request.end() && actionField->is_string()
       ? actionField->get<std::string>() : std::string{};
   if (command == "windowsInkPreview" && action == "configure" && !e->contacts.empty()) return error("BUSY");
-  if (command == "windowsCanvasResolution") {
-   auto limit = e->platform().windowsRenderLimit();
+  if (command == "windowsCanvasResolution" || command == "androidCanvasResolution") {
+#if defined(__ANDROID__)
+   if (command != "androidCanvasResolution") return error("UNSUPPORTED");
+#else
+   if (command != "windowsCanvasResolution") return error("UNSUPPORTED");
+#endif
+   auto limit = e->platform().canvasRenderLimit();
    if (!limit) return error("UNSUPPORTED");
    if (!bytes.empty() || (action != "read" && action != "set")) return error("INVALID_ARGUMENT");
    if (action == "set") {
     if (request.at("attachment").get<std::string>() != std::to_string(e->generation))
      return error("STALE_ATTACHMENT");
     const auto& value = request.at("limit");
-    if (!value.is_number_integer()) return error("INVALID_ARGUMENT");
-    const auto height = value.get<std::int64_t>();
-    if (height != 0 && (height < 240 || height > 4320)) return error("INVALID_ARGUMENT");
+    if (!validRenderLimit(value)) return error("INVALID_ARGUMENT");
+    const auto height = value.get<std::uint32_t>();
     PlatformInputPause pause(e->platform());
     if (!e->contacts.empty() || !pause.begin()) return error("BUSY");
-    if (!e->platform().setWindowsRenderLimit(static_cast<std::uint32_t>(height)))
+    if (!e->platform().setCanvasRenderLimit(height))
      return error("SURFACE_REJECTED");
-    limit = static_cast<std::uint32_t>(height);
+    limit = height;
    }
    const auto metrics = e->session->composition()->surfaceMetrics();
    if (!metrics || !metrics->available) return error("SURFACE_REJECTED");

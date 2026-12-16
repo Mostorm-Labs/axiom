@@ -70,6 +70,20 @@ int main(){
     const auto tint = sdk::Json::array({.125, .75, .25, .5});
     require(setPreviewColor(tint) == tint && diagnostic("readInkPreviewColor") == tint,
             "fixed ink preview paint round trip");
+    require(call({{"command","version"}}).at("features").at("inkPreviewHold") == 1 &&
+            diagnostic("readInkPreviewHoldMs") == 0, "default preview hold");
+    const auto hold = [](const sdk::Json& ms) {
+        return sdk::Json{{"command","diagnostics"},{"action","setInkPreviewHoldMs"},{"ms",ms}};
+    };
+    for (const int ms : {250, 251, 1000, 0, 93})
+        require(call(hold(ms)).at("value") == ms && diagnostic("readInkPreviewHoldMs") == ms,
+                "preview hold round trip");
+    for (const auto& invalid : sdk::Json::array({-1, 1001, 1.5, true, nullptr, "80"}))
+        require(sdk::Json::parse(session.call(hold(invalid).dump())).at("code") == "INVALID_ARGUMENT",
+                "invalid hold accepted");
+    require(sdk::Json::parse(session.call(hold(1).dump(), extraBytes)).at("code") == "INVALID_ARGUMENT" &&
+            diagnostic("readInkPreviewHoldMs") == 93 && diagnostic("readInkPreviewColor") == tint,
+            "rejected hold must preserve live presentation options");
     for (const auto& invalid : {sdk::Json::array({0, 1, 0}), sdk::Json::array({0, false, 0, 1}),
                                 sdk::Json::array({0, 1.1, 0, 1}), sdk::Json::array({0, 1, 0, -.01})}) {
         const auto request = sdk::Json{{"command", "diagnostics"}, {"action", "setInkPreviewColor"}, {"color", invalid}};

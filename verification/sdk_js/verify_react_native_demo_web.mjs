@@ -101,6 +101,7 @@ async function verifyInkPreviewSettings(page, name) {
   assert.equal(await sky.isVisible(), false);
   assert.equal(await readPreview(), null);
   await fixed.click();
+  await button(panel, '预览颜色').click();
   await sky.click();
   const opacity = panel.getByLabel('预览不透明度数值', {exact: true});
   await opacity.fill('25');

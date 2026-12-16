@@ -1,4 +1,5 @@
 #include "windows_surface.hpp"
+#include "canvas_resolution.hpp"
 #include "skia_native_platform.hpp"
 #include "windows_d3d12_surface_provider.hpp"
 #include "windows_ink_handoff.hpp"
@@ -21,15 +22,8 @@ struct SurfaceExtent final {
 
 SurfaceExtent surfaceExtent(const NativeView& view, std::uint32_t limit) noexcept {
     const SIZE window{std::lround(view.width * view.dpr), std::lround(view.height * view.dpr)};
-    if (!limit || window.cx <= 0 || window.cy <= 0) return {window, window};
-
-    const bool landscape = window.cx >= window.cy;
-    const double longSide = limit * (16.0 / 9.0);
-    const double maxWidth = landscape ? longSide : limit;
-    const double maxHeight = landscape ? limit : longSide;
-    const double scale = (std::min)({1.0, maxWidth / window.cx, maxHeight / window.cy});
-    return {window, {(std::max)(1L, std::lround(window.cx * scale)),
-                     (std::max)(1L, std::lround(window.cy * scale))}};
+    const auto raster = fitCanvasRaster({window.cx, window.cy}, limit);
+    return {window, {raster.width, raster.height}};
 }
 
 NativeSurfacePair makeSurfaces(const NativeView& view, bool boardInk, std::uint32_t limit) {
@@ -115,9 +109,9 @@ public:
         return true;
     }
 
-    std::optional<std::uint32_t> windowsRenderLimit() const noexcept override { return renderLimit_; }
+    std::optional<std::uint32_t> canvasRenderLimit() const noexcept override { return renderLimit_; }
 
-    bool setWindowsRenderLimit(std::uint32_t limit) override {
+    bool setCanvasRenderLimit(std::uint32_t limit) override {
         if (!window_ || !renderer_) return false;
         const auto previous = surfaceExtent(view_, renderLimit_).raster;
         const auto requested = surfaceExtent(view_, limit).raster;

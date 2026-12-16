@@ -18,7 +18,7 @@ export const NativeDemoGlass = CSS.supports('backdrop-filter','blur(1px)') ||
       borderRadius:glassCornerRadius ?? 999,backgroundColor:glassTintColor ?? tint,
       backdropFilter:filter,WebkitBackdropFilter:filter,boxShadow:`inset 0 0 0 1px ${edge}, 0 4px 16px #0002`}} />;
   } : null;
-export const windowsCanvasResolution = undefined;
+export const canvasResolution = undefined;
 export const demoInkPreview = (_controller: DemoController) => undefined;
 
 const touchPointer = matchMedia('(pointer: coarse)');

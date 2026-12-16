@@ -51,17 +51,80 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     return null;
   }
   private JSONObject request(String json) {
+    JSONObject reply = rawRequest(json);
+    if (!reply.optBoolean("ok")) throw new AssertionError(json + " -> " + reply);
+    return reply;
+  }
+  private JSONObject rawRequest(String json) {
     JSONObject[] result={null};Throwable[] failure={null};
     runOnMainSync(()->{
       try {
         result[0]=new JSONObject((String)call.invoke(module,token,json,new byte[0]));
-        if(!result[0].getBoolean("ok"))throw new AssertionError(json + " -> " + result[0]);
       }catch(Throwable ex){failure[0]=ex;}
     });
     if(failure[0]!=null)throw new AssertionError(failure[0]);
     return result[0];
   }
   private JSONObject state() throws Exception { return request("{\"command\":\"state\"}").getJSONObject("value"); }
+
+  private int skiaHold() throws Exception {
+    return request("{\"command\":\"diagnostics\",\"action\":\"readInkPreviewHoldMs\"}").getInt("value");
+  }
+
+  private void setSkiaHold(int ms) throws Exception {
+    JSONObject reply = request("{\"command\":\"diagnostics\",\"action\":\"setInkPreviewHoldMs\",\"ms\":" + ms + "}");
+    if (reply.getInt("value") != ms || skiaHold() != ms) throw new AssertionError("Skia hold: " + reply);
+  }
+
+  private JSONObject resolution() throws Exception {
+    return request("{\"command\":\"androidCanvasResolution\",\"action\":\"read\"}").getJSONObject("value");
+  }
+
+  private JSONObject changeLimit(String attachment, Number limit) throws Exception {
+    return rawRequest(new JSONObject().put("command", "androidCanvasResolution").put("action", "set")
+        .put("attachment", attachment).put("limit", limit).toString());
+  }
+
+  private void expectLimitError(String attachment, Number limit, String expected) throws Exception {
+    JSONObject reply = changeLimit(attachment, limit);
+    if (!expected.equals(reply.optString("code"))) throw new AssertionError("Limit " + limit + ": " + reply);
+  }
+
+  private void checkResolution(Bundle result, float density) throws Exception {
+    JSONObject initial = resolution();
+    String attachment = initial.getString("attachment");
+    int width = initial.getInt("windowWidth"), height = initial.getInt("windowHeight");
+    if (width != canvas.getWidth() || height != canvas.getHeight() || initial.getInt("limit") != 1080 ||
+        Math.max(initial.getInt("renderWidth"), initial.getInt("renderHeight")) > 1920 ||
+        Math.min(initial.getInt("renderWidth"), initial.getInt("renderHeight")) > 1080)
+      throw new AssertionError("Unexpected initial canvas size: " + initial);
+    expectLimitError("0", 720, "STALE_ATTACHMENT");
+    for (Number value : new Number[]{-1, 239, 4321, 720.5}) expectLimitError(attachment, value, "INVALID_ARGUMENT");
+    JSONObject before = state();
+    JSONObject original = changeLimit(attachment, 0).getJSONObject("value");
+    if (original.getInt("renderWidth") != width || original.getInt("renderHeight") != height)
+      throw new AssertionError("Native resolution must use all host pixels: " + original);
+    if (!changeLimit(attachment, 720).getBoolean("ok")) throw new AssertionError("720p rejected");
+    JSONObject after = state();
+    for (String field : new String[]{"surface", "camera", "documentId", "generation", "objects"})
+      if (!before.get(field).toString().equals(after.get(field).toString()))
+        throw new AssertionError("Resolution changed " + field);
+    // 16:10 landscape and portrait, then a smaller-than-limit surface.
+    for (int[] sample : new int[][]{{2560,1600,1152,720}, {1080,2400,576,1280}, {600,400,600,400}}) {
+      resize(sample[0] / density, sample[1] / density, density);
+      JSONObject size = resolution();
+      if (size.getInt("limit") != 720 || size.getInt("renderWidth") != sample[2] ||
+          size.getInt("renderHeight") != sample[3]) throw new AssertionError("Wrong fitted size: " + size);
+    }
+    resize(width / density, height / density, density);
+    for (int limit : new int[]{240, 900, 1080, 1440, 2160, 4320, 813}) {
+      JSONObject applied = changeLimit(attachment, limit).getJSONObject("value");
+      if (applied.getInt("limit") != limit || resolution().getInt("limit") != limit)
+        throw new AssertionError("Limit was not retained: " + applied);
+    }
+    result.putString("initialResolution", initial.toString());
+    result.putString("customResolution", resolution().toString());
+  }
 
   private JSONObject previewRequest(String action, String settings) throws Exception {
     CompletableFuture<String> result = new CompletableFuture<>();
@@ -129,6 +192,10 @@ public final class CanvasInputInstrumentation extends Instrumentation {
         || settings.getInt("hideDelayMs") != 80 || !"presented".equals(settings.getString("hideAfter"))) {
       throw new AssertionError("Ordinary Android must accept preview settings and keep EGL: " + reply);
     }
+    JSONObject maxDelay = previewRequest("configure", "{\"showDelayMs\":1000,\"hideDelayMs\":1000}")
+        .getJSONObject("value").getJSONObject("settings");
+    if (maxDelay.getInt("showDelayMs") != 1000 || maxDelay.getInt("hideDelayMs") != 1000)
+      throw new AssertionError("One-second native timing was not applied");
     JSONObject region = previewRequest("configure", "{\"refreshStrategy\":\"region\"}").getJSONObject("value");
     if (!"unsupported".equals(region.getString("status"))
         || !"region".equals(region.getJSONObject("settings").getString("refreshStrategy"))
@@ -139,7 +206,9 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     if (!"INVALID_ARGUMENT".equals(invalidStrategy.optString("code"))
         || !"region".equals(previewRequest("read", "null").getJSONObject("value").getJSONObject("settings")
             .getString("refreshStrategy"))) throw new AssertionError("Invalid strategy was accepted");
-    JSONObject rejected = previewRequest("configure", "{\"enabled\":false,\"hideDelayMs\":251}");
+    JSONObject badShow = previewRequest("configure", "{\"showDelayMs\":1001,\"hideDelayMs\":0}");
+    if (!"INVALID_ARGUMENT".equals(badShow.optString("code"))) throw new AssertionError("Invalid show delay accepted");
+    JSONObject rejected = previewRequest("configure", "{\"enabled\":false,\"hideDelayMs\":1001}");
     if (!"INVALID_ARGUMENT".equals(rejected.getString("code"))
         || !previewRequest("read", "null").getJSONObject("value").getJSONObject("settings").getBoolean("enabled")
         || !before.getString("generation").equals(state().getString("generation"))) {
@@ -148,10 +217,12 @@ public final class CanvasInputInstrumentation extends Instrumentation {
     JSONObject round = previewRequest("configure", "{\"brushMode\":\"round\",\"refreshStrategy\":\"surface\"}")
         .getJSONObject("value").getJSONObject("settings");
     if (!"round".equals(round.getString("brushMode")) || !round.getBoolean("enabled")
-        || !"surface".equals(round.getString("refreshStrategy")) || round.getInt("hideDelayMs") != 80
+        || !"surface".equals(round.getString("refreshStrategy")) || round.getInt("showDelayMs") != 1000
+        || round.getInt("hideDelayMs") != 1000
         || !"#123456".equals(round.getString("color")) || round.getDouble("opacity") != 0.48) {
       throw new AssertionError("Switching brush modes must preserve the other settings");
     }
+    previewRequest("configure", "{\"showDelayMs\":32,\"hideDelayMs\":80}");
     Class<?> overlay = AxiomCanvasView.class.getClassLoader().loadClass("dev.mostorm.axiom.xbh.XbhPreviewLayer");
     Method allowed = overlay.getDeclaredMethod("allowsBrush", long.class, boolean.class);
     allowed.setAccessible(true);
@@ -369,13 +440,19 @@ public final class CanvasInputInstrumentation extends Instrumentation {
       }
       if(canvas==null)throw new AssertionError("RN View did not attach");
       checkPreviewDefaults(result);
+      if (skiaHold() != 0) throw new AssertionError("Expected immediate handoff by default");
+      setSkiaHold(1000);
+      checkResolution(result, density[0]);
       if (verifyInkPreview) checkPreviewFallback();
+      if (skiaHold() != 1000) throw new AssertionError("Resize or native ink changed the Skia hold");
+      result.putInt("skiaHoldMs", skiaHold());
       request("{\"command\":\"control\",\"kind\":\"tool\",\"value\":0}");
       request("{\"command\":\"control\",\"kind\":\"preset\",\"profileId\":\"round-handdrawn\",\"revision\":7}");
       int before=state().getInt("objects");float d=density[0];long down=SystemClock.uptimeMillis();
       // MotionEvent.obtain uses Android's zero-based single-finger ID 0.
       touch(MotionEvent.ACTION_DOWN,down,down,60*d,80*d);
       if(state().getInt("activeContacts")!=1)throw new AssertionError("Android pointer ID 0 did not enter Runtime");
+      expectLimitError(resolution().getString("attachment"), 900, "BUSY");
       touch(MotionEvent.ACTION_MOVE,down,down+16,120*d,100*d);
       touch(MotionEvent.ACTION_MOVE,down,down+32,180*d,140*d);
       touch(MotionEvent.ACTION_UP,down,down+48,220*d,160*d);
@@ -389,6 +466,9 @@ public final class CanvasInputInstrumentation extends Instrumentation {
       }
       if(!committed.equals(after.getJSONObject("lastCommit").getString("presentedGeneration")))
         throw new AssertionError("Android committed the stroke without presenting it: "+after);
+      setSkiaHold(0);
+      if (!changeLimit(resolution().getString("attachment"), 1080).getBoolean("ok"))
+        throw new AssertionError("Restore default limit before undo");
       request("{\"command\":\"control\",\"kind\":\"undo\"}");
       if(state().getInt("objects")!=before)throw new AssertionError("Undo lost stroke identity");
       request("{\"command\":\"control\",\"kind\":\"redo\"}");

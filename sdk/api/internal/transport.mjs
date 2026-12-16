@@ -79,6 +79,11 @@ export function createTransportController(port) {
     diagnostics:Object.freeze({
       readCacheProfile:()=>read('diagnostics',{action:'readCacheProfile'}),
       readCacheUsage:()=>read('diagnostics',{action:'readCacheUsage'}),
+      readInkPreviewHoldMs:()=>read('diagnostics',{action:'readInkPreviewHoldMs'}),
+      setInkPreviewHoldMs:async ms=>{
+        if(!Number.isInteger(ms) || ms<0 || ms>1000)throw new AxiomError('INVALID_ARGUMENT');
+        return (await enqueue('diagnostics',{action:'setInkPreviewHoldMs',ms})).value;
+      },
       readInkPreviewColor:()=>read('diagnostics',{action:'readInkPreviewColor'}),
       setInkPreviewColor:color=>enqueue('diagnostics',{action:'setInkPreviewColor',color}).then(r=>r.value),
     }),

@@ -210,7 +210,7 @@ follow the brush color, effective opacity and width. Finger strokes become
 visible in Windows Ink once Axiom classifies the touch as writing. Two-finger
 navigation stays with Axiom. Other brushes use the regular Skia preview.
 
-On Windows, the native host keeps an opaque Skia stroke preview for 250 ms
+By default, the Windows native host keeps an opaque Skia stroke preview for 250 ms
 after the matching canonical presentation is acknowledged. Each stroke has
 its own deadline. This covers the gap between a successful DXGI Present and
 desktop composition. The hold does not delay document commits or presentation
@@ -248,7 +248,8 @@ The Android RN Demo inherits the SDK defaults for acceleration and Skia
 preview. The Windows Demo starts with the switch off and uses
 a 250 ms hold after presentation. The SDK selects a round pen of width 4 with
 zero thinning at startup. The eraser starts in whole-object mode.
-Use **参数 → 笔迹加速 → 圆头笔 Skia 预览** to compare both layers.
+Use **诊断调试台 → 参数 → 笔迹预览 → 圆头笔 Skia 预览** to set the preference
+independently of the current brush, preview color and acceleration switch.
 
 ### Demo calibration
 
@@ -267,7 +268,9 @@ await controller.windowsInkPreview?.configure({
 `allInk` previews persistent writing brushes with simplified Windows tips.
 Laser, eraser and non-writing tools retain their existing paths. Set either
 paint field to `'brush'` to follow the brush again. Opacity accepts 0–1.
-Both delays accept integer milliseconds from 0 to 250 and default to 0.
+Both delays accept integer milliseconds from 0 to 1000 and default to 0 in the SDK.
+Use the sliders or numeric fields under **显示与隐藏**. The Windows Demo
+starts with a 250 ms hide delay. Android region mode only uses the show delay.
 `lift` starts the hide delay at release. The default `presented` starts it
 after the corresponding document frame reaches the compositor. Contacts
 sharing a visible InkPresenter layer also share its initial reveal.
@@ -296,6 +299,13 @@ provides a palette, custom color and opacity. Consumers can call
 `await controller.diagnostics.setInkPreviewColor(null)` or pass normalized
 RGBA. See the [live ink preview contract](../../docs/planning/sdk/js-v1-contract.md#live-ink-preview-color)
 for the Runtime scope and host-preview behavior.
+
+When `(await controller.readBuildInfo()).features.inkPreviewHold` is 1, use
+`await controller.diagnostics.readInkPreviewHoldMs()` and
+`await controller.diagnostics.setInkPreviewHoldMs(500)` to configure the
+Skia hold. **正式笔迹上屏后停留** accepts 0–1000 whole milliseconds. The hold
+starts when the committed stroke appears. Android and Apple hosts default
+to zero. It is independent of native ink settings.
 
 The Demo also offers `.axiom-debug` import and export when the host supplies
 the corresponding `DemoFileHost` adapters. The bundled iOS Demo file adapter

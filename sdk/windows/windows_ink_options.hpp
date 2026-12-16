@@ -15,6 +15,7 @@ namespace canvas::sdk {
 enum class WindowsInkBrushes { kRoundPresets, kRoundAndMarker, kAllInk };
 
 struct WindowsInkOptions {
+    static constexpr std::uint32_t kMaxDelayMs = 1000;
     bool enabled = true;
     // Only round presets may omit the regular preview under a live Windows layer.
     bool roundSkiaPreview = true;
@@ -79,7 +80,7 @@ struct WindowsInkOptions {
                     next.opacity = alpha;
                 }
             } else if (key == "showDelayMs" || key == "hideDelayMs") {
-                if (!value.is_number_integer() || value.get<std::uint64_t>() > 250) return std::nullopt;
+                if (!value.is_number_integer() || value.get<std::uint64_t>() > kMaxDelayMs) return std::nullopt;
                 const auto delay = value.get<std::uint32_t>();
                 if (key == "showDelayMs") next.showDelayMs = delay;
                 else next.hideDelayMs = delay;

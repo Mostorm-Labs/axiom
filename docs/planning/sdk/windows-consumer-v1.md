@@ -4,6 +4,10 @@ The [cache diagnostics extension](diagnostic-cache-profiles.md) uses the
 existing startup JSON and `axiom_call` with the same C ABI.
 The [live ink preview color setting](js-v1-contract.md#live-ink-preview-color)
 also uses `axiom_call` and applies to the SDK's Skia preview surface.
+For `features.inkPreviewHold === 1`, the C++ wrapper exposes
+`readInkPreviewHoldMs()` and `setInkPreviewHoldMs(ms)` over the same ABI.
+The [Skia hold](js-v1-contract.md#skia-preview-hold-after-presentation)
+is independent of the Windows Ink hide policy.
 
 The user authorized JS frame closure, complete Windows DLL consumption and a
 matching prerelease in that order. This record binds the implementation choices
@@ -102,7 +106,7 @@ completed stroke once through History and OperationEngine. Windows Ink keeps
 the released preview until Axiom submits the canonical frame for that stroke
 and Windows completes composition. Cancellation clears the active preview.
 
-The optional startup integer `windowsInkReleaseHoldMs` accepts 0 to 250
+The optional startup integer `windowsInkReleaseHoldMs` accepts 0 to 1000
 milliseconds and defaults to 0. For the child canvas and the ordinary
 InkPresenter annotation preview, the SDK starts the hold when composition is
 confirmed and then retires the committed preview. New contacts can draw during
@@ -181,9 +185,9 @@ timers and graphics resources. The SDK DLL keeps its normal unload contract.
 | brushMode | `round` for the two round presets, `allInk` for persistent writing brushes, or `roundAndMarker` for the legacy Windows family filter. Laser is always excluded. |
 | color | `brush` follows the board color mode. An explicit #RRGGBB value stays fixed in both modes. |
 | opacity | `brush` for brush alpha multiplied by opacity, or a number from 0 to 1. Zero uses the ordinary input path. |
-| showDelayMs | Integer 0–250 from initial contact. Contacts overlapping a visible stroke share its layer. A stroke ending before display still delivers its input. |
+| showDelayMs | Integer 0–1000 from initial contact. Contacts overlapping a visible stroke share its layer. A stroke ending before display still delivers its input. |
 | hideAfter | `presented` waits for the matching composed frame. `lift` uses InkDesktopHost release independently of the owner render loop. |
-| hideDelayMs | Integer 0–250 added after the selected event. The board retires each Windows custom-drying batch together. |
+| hideDelayMs | Integer 0–1000 added after the selected event. The board retires each Windows custom-drying batch together. |
 
 Both delays default to zero. A valid patch updates only supplied fields and
 applies to subsequent strokes on this session. Unknown fields, invalid values

@@ -128,3 +128,25 @@ test('Controller preserves exact cache usage byte counts', async () => {
   await c.close();
   await assert.rejects(c.diagnostics.readCacheUsage(), {code: 'CLOSED'});
 });
+
+test('Skia hold uses shared diagnostics and rejects invalid times before native dispatch', async () => {
+  const requests = [];
+  const c = module.createTransportController({
+    owner: 'timing', version: '2.3.0.0',
+    async request(command, args) {
+      requests.push({command, args});
+      return {ok: true, value: args.ms ?? 250};
+    },
+    subscribe() { return () => {}; }, async close() {},
+  });
+  assert.equal(await c.diagnostics.readInkPreviewHoldMs(), 250);
+  for (const ms of [0, 623, 1000]) assert.equal(await c.diagnostics.setInkPreviewHoldMs(ms), ms);
+  for (const ms of [-1, 1001, 10.5, NaN, '500', null])
+    await assert.rejects(c.diagnostics.setInkPreviewHoldMs(ms), {code: 'INVALID_ARGUMENT'});
+  assert.deepEqual(requests, [
+    {command: 'diagnostics', args: {action: 'readInkPreviewHoldMs'}},
+    ...[0, 623, 1000].map(ms => ({command: 'diagnostics', args: {action: 'setInkPreviewHoldMs', ms}})),
+  ]);
+  await c.close();
+  await assert.rejects(c.diagnostics.readInkPreviewHoldMs(), {code: 'CLOSED'});
+});

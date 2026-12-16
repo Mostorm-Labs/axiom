@@ -8,6 +8,8 @@ async function controls(c:Controller) {
  await c.setBoardColorMode('system');
  const id:string=state.documentId;
  const config:Required<InkBrushConfig>|null=await c.readBrushConfig();
+ const hold:number=await c.diagnostics.readInkPreviewHoldMs();
+ await c.diagnostics.setInkPreviewHoldMs(hold);
  const preview:Color|null=await c.diagnostics.readInkPreviewColor();
  await c.diagnostics.setInkPreviewColor(preview);
  const selected=await c.readSelection();

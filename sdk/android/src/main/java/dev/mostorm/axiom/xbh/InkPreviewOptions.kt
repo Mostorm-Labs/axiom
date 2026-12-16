@@ -24,7 +24,7 @@ internal data class InkPreviewOptions(
     fun delay(value: Any): Int {
       require(value is Number)
       val ms = value.toDouble()
-      require(ms in 0.0..250.0 && ms % 1.0 == 0.0)
+      require(ms in 0.0..1000.0 && ms % 1.0 == 0.0)
       return ms.toInt()
     }
     return copy(

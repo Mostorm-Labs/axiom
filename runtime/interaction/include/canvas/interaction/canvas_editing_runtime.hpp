@@ -466,7 +466,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
       std::uint64_t presentCount) noexcept;
   void setPreviewOverlayVisible(bool visible) noexcept;
   void setPlatformPresentationDeferred(bool deferred) noexcept;
-  void setBrushPreviewHold(std::chrono::milliseconds duration) noexcept { brushPreviewHold_ = duration; }
+  void setBrushPreviewHold(std::chrono::milliseconds duration) noexcept { defaultBrushPreviewHold_ = duration; }
+  [[nodiscard]] std::chrono::milliseconds brushPreviewHold() const noexcept {
+    return brushPreviewHoldOverride_.value_or(defaultBrushPreviewHold_);
+  }
+  [[nodiscard]] bool setInkPreviewHoldMs(std::uint32_t ms) noexcept;
   [[nodiscard]] bool brushPreviewHoldPending() const noexcept { return heldBrushCount_ != 0; }
   [[nodiscard]] bool serviceBrushPreviewHolds(std::chrono::steady_clock::time_point now) noexcept;
   [[nodiscard]] bool platformPresentationDeferred() const noexcept {
@@ -1076,7 +1080,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     std::uint64_t session;
     std::chrono::steady_clock::time_point until;
   };
-  std::chrono::milliseconds brushPreviewHold_{};
+  std::chrono::milliseconds defaultBrushPreviewHold_{};
+  std::optional<std::chrono::milliseconds> brushPreviewHoldOverride_;
   std::array<HeldBrushPreview, displayCapacity_> heldBrushPreviews_{};
   std::size_t heldBrushCount_ = 0;
   semantic::SemanticGeneration heldBrushGeneration_{};

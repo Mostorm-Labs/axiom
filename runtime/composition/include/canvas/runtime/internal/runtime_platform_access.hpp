@@ -79,6 +79,8 @@ class RuntimePlatformAccess final {
       const RuntimeComposition&) noexcept;
   [[nodiscard]] static foundation::BoardColorMode readBoardColorMode(const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setBoardColorMode(RuntimeComposition&, foundation::BoardColorMode) noexcept;
+  [[nodiscard]] static std::uint32_t readInkPreviewHoldMs(const RuntimeComposition&) noexcept;
+  [[nodiscard]] static bool setInkPreviewHoldMs(RuntimeComposition&, std::uint32_t ms) noexcept;
   [[nodiscard]] static std::optional<RgbaColor> readInkPreviewColor(
       const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setInkPreviewColor(

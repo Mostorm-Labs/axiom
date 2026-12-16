@@ -185,6 +185,47 @@ adb -s "$SERIAL" shell am start -W -n com.axiomsdkconsumer/.MainActivity
 [Input verification](../../verification/sdk_controller/android/README.md)
 uses the test APK and restarts its own test session.
 
+### Canvas resolution on Android and Windows
+
+Open **诊断调试台 → 画布分辨率** to compare the actual render size with the
+canvas display area, both in pixels. Both Demos start each new session at a
+1080p ceiling. Choose 720p, 900p, 1080p, 1440p, 2160p or **原生** (native).
+To use another ceiling, enter an integer from 240 to 4320 and submit or
+leave the field. Finish any active stroke before applying a change.
+
+The limit fits both canvas layers inside a 16:9 box, rotated in portrait,
+without upscaling. For example, a 2560 × 1600 canvas renders at 1728 × 1080
+at the default setting. Window resizes retain the limit. The logical view,
+camera, touch coordinates, document and undo history stay independent of it.
+
+### Skia preview timing on all hosts
+
+Open **参数 → 笔迹预览 → 正式笔迹上屏后停留**. Drag the slider or enter an
+integer from 0 to 1000 ms. The preview of an opaque stroke stays visible
+for this interval after the canvas presents the stroke. Zero hides it at
+handoff. Transparent strokes skip the hold. The Windows native view defaults
+to 250 ms. Android, iOS, iPadOS and Web default to 0 ms. Changes stay in the
+current session, independent of platform acceleration and preview tint.
+
+### Round pen Skia preview on Android and Windows
+
+Open **诊断调试台 → 参数 → 笔迹预览**. The **圆头笔 Skia 预览** switch follows
+the preview color controls when the host exposes `roundSkiaPreview`. The
+preference starts on in the Android Demo and off in the Windows Demo.
+Changing it leaves acceleration, brush selection and preview paint unchanged.
+Turning it off skips duplicate round pen preview only when native preview takes
+over. Ordinary input and other brushes keep their Skia preview.
+
+### Native ink timing on Android and Windows
+
+Under **笔迹加速 → 显示与隐藏**, use the sliders or enter whole milliseconds
+from 0 to 1000 for **落笔后显示延时** and **隐藏前停留**. The latter counts
+from the selected event (presentation or lift). Both demos initially show
+the preview immediately. Windows starts with a 250 ms hold and Android
+starts with 0 ms. Android **局部直刷** applies only the show delay. Switching
+back to **画板内刷新** restores the hide controls. These values are independent
+of the shared Skia preview hold.
+
 ## Running the Android Demo on S65
 
 Open **参数 → 笔迹加速** in the Android Demo. New boards and diagnostic

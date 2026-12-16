@@ -24,7 +24,7 @@ namespace AxiomAnnotation
 
             var startup = new Dictionary<string, object> { { "windowsAnnotationOverlay", true } };
             if (uint.TryParse(Environment.GetEnvironmentVariable("AXIOM_WINDOWS_INK_RELEASE_HOLD_MS"),
-                out var configuredHoldMs) && configuredHoldMs <= 250)
+                out var configuredHoldMs) && configuredHoldMs <= 1000)
                 startup["windowsInkPreview"] = new { hideDelayMs = configuredHoldMs };
             var open = Encoding.UTF8.GetBytes(json.Serialize(startup) + "\0");
             var pinned = GCHandle.Alloc(open, GCHandleType.Pinned);

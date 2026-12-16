@@ -141,6 +141,12 @@ foundation::BoardColorMode RuntimeCompositionCore::boardColorMode() const noexce
 bool RuntimeCompositionCore::setBoardColorMode(foundation::BoardColorMode mode) noexcept {
   return runtime_->setBoardColorMode(mode);
 }
+std::uint32_t RuntimeCompositionCore::inkPreviewHoldMs() const noexcept {
+  return static_cast<std::uint32_t>(runtime_->brushPreviewHold().count());
+}
+bool RuntimeCompositionCore::setInkPreviewHoldMs(std::uint32_t ms) noexcept {
+  return runtime_->setInkPreviewHoldMs(ms);
+}
 std::optional<RgbaColor> RuntimeCompositionCore::inkPreviewColor() const noexcept {
   return runtime_->inkPreviewColor();
 }

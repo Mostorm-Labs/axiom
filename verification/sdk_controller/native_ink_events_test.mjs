@@ -87,6 +87,29 @@ for (const os of ['windows', 'android']) test(os+' preview is session scoped, de
   assert.throws(()=>preview.subscribe(()=>{}),{code:'CLOSED'});
 });
 
+for (const os of ['windows','android']) test(os+' native ink accepts only whole 0–1000 ms delays', async t=>{
+  platform.OS=os;
+  const key=os+'InkPreview';
+  const settings={showDelayMs:1000, hideDelayMs:1000, hideAfter:'presented', roundSkiaPreview:true};
+  const controller=await createNativeController({[key]:settings});
+  t.after(()=>controller.close());
+  assert.deepEqual(startup[key],settings);
+  reply={ok:true,value:{status:'ready',settings:{...settings}}};
+  const preview=controller[key];
+  for (const field of ['showDelayMs','hideDelayMs']) {
+    for (const ms of [0,251,623,1000]) {
+      assert.deepEqual((await preview.configure({[field]:ms})).settings,{...settings,[field]:ms});
+    }
+    const before=calls;
+    for (const ms of [-1,0.5,1001,'1000',null]) {
+      await assert.rejects(preview.configure({[field]:ms}),{code:'INVALID_ARGUMENT'});
+      await assert.rejects(createNativeController({[key]:{[field]:ms}}),{code:'INVALID_ARGUMENT'});
+    }
+    assert.equal(calls,before);
+    assert.deepEqual((await preview.read()).settings,settings);
+  }
+});
+
 for (const os of ['windows','android']) test(os+' round preview is independent of acceleration', async t=>{
   platform.OS=os;
   const key=os+'InkPreview';

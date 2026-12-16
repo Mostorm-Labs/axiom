@@ -640,6 +640,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,
         readCacheUsage:()=>call('diagnostics',{action:'readCacheUsage'}).value,
+        readInkPreviewHoldMs:()=>call('diagnostics',{action:'readInkPreviewHoldMs'}).value,
+        setInkPreviewHoldMs:async ms=>{
+          if(!Number.isInteger(ms) || ms<0 || ms>1000)throw new AxiomError('INVALID_ARGUMENT');
+          return enqueue(()=>call('diagnostics',{action:'setInkPreviewHoldMs',ms}).value,false);
+        },
         readInkPreviewColor:()=>call('diagnostics',{action:'readInkPreviewColor'}).value,
         setInkPreviewColor:async color=>{
           const value=copyValue(color);

@@ -123,13 +123,19 @@ void optionsAndBrushes() {
     check(clear && !clear->rgb && !clear->opacity, "restore brush paint");
     check(clear->json().at("showDelayMs") == 40 && clear->json().at("hideDelayMs") == 120,
           "preserve both timing controls");
+    for (int ms : {0, 251, 623, 1000}) {
+        const auto timing = clear->patched({{"showDelayMs", ms}, {"hideDelayMs", ms}});
+        check(timing && timing->json().at("showDelayMs") == ms && timing->json().at("hideDelayMs") == ms &&
+                  timing->hideOnLift == clear->hideOnLift, "round-trip native timing without changing the trigger");
+    }
     check(!clear->patched({{"enabled", false}})->allows("round-regular", InkFamily::kRound), "disable the overlay");
     check(!clear->patched({{"opacity", 0}})->allows("round-regular", InkFamily::kRound), "zero opacity uses normal input");
     for (const auto& invalid : std::vector<Json>{
              {{"roundComposition", "auto"}}, {{"roundComposition", false}}, {{"roundComposition", nullptr}},
              nullptr, Json::array(), {{"enabled", 1}}, {{"roundSkiaPreview", 0}}, {{"roundSkiaPreview", nullptr}}, {{"brushMode", "laser"}}, {{"color", "red"}},
              {{"color", "#12345g"}}, {{"opacity", 1.01}}, {{"opacity", nullptr}}, {{"opacity", -0.2}},
-             {{"showDelayMs", -1}}, {{"showDelayMs", 1.5}}, {{"hideDelayMs", 251}}, {{"hideAfter", "commit"}},
+             {{"showDelayMs", -1}}, {{"showDelayMs", 1.5}}, {{"showDelayMs", 1001}}, {{"hideDelayMs", 1001}},
+             {{"hideDelayMs", -1}}, {{"hideDelayMs", .5}}, {{"hideAfter", "commit"}},
              {{"showDelayMs", 4294967296ULL}}, {{"color", "#000000"}, {"unknown", 1}}}) {
         check(!configured->patched(invalid), "reject invalid settings as a unit");
     }
@@ -216,7 +222,16 @@ void visibility() {
     check(!timer.reveal(400) && !timer.next(), "fast tap or cancelled stroke never flashes later");
     timer.begin(401, 20);
     check(!timer.reveal(403) && timer.reveal(421), "an old timer cannot reveal a new stroke early");
+    timer.begin(500, 1000);
+    check(!timer.reveal(1499) && timer.reveal(1500), "one-second reveal");
+    timer.hold(11, 1500, 1000);
+    check(timer.takeDue(2499).empty() && timer.takeDue(2500) == std::vector<std::uint32_t>{11},
+          "one-second lift hold");
     std::optional<std::uint64_t> deadline;
+    check(!inkPresentationComplete(6, 6, 500, 1000, deadline) &&
+          !inkPresentationComplete(6, 6, 1499, 1000, deadline) &&
+          inkPresentationComplete(6, 6, 1500, 1000, deadline), "one-second composition hold");
+    deadline.reset();
     check(!inkPresentationComplete(7, 6, 200, 10, deadline) && !deadline, "do not consume the hold before composition");
     check(!inkPresentationComplete(7, 7, 500, 10, deadline), "start the hold on the visible frame");
     check(inkPresentationComplete(7, 8, 510, 10, deadline), "further frames do not reset the hold");

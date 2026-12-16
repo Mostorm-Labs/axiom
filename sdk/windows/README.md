@@ -141,7 +141,7 @@ preview until Axiom submits a canonical frame containing the stroke and Windows
 composes that frame. The compositor wait runs off both input threads.
 Set `windowsInkReleaseHoldMs` in `axiom_options.open_json` to keep each released
 preview for the specified number of milliseconds after composition. It accepts
-integers from 0 to 250 and defaults to 0. The next stroke can draw during the
+integers from 0 to 1000 and defaults to 0. The next stroke can draw during the
 hold. An explicit edit can end the hold once composition is ready.
 Cancellation clears the active preview. While InkDesktopHost
 owns an active contact, brush changes and controlled close can return `AXIOM_BUSY`.
@@ -168,7 +168,7 @@ fields, including any overrides already applied in this session.
 Use `enabled` to switch between Windows Ink and regular input. Use `round` for
 the round presets or `allInk` for simplified previews of all persistent writing
 brushes. The laser and eraser remain separate. Set `color` to `brush` or
-`#RRGGBB`, and `opacity` to `brush` or 0–1. Both delays are 0–250 integer
+`#RRGGBB`, and `opacity` to `brush` or 0–1. Both delays are 0–1000 integer
 milliseconds. The hide delay counts from lift or from composition of the
 matching frame (`presented`). Overlapping contacts share a visible layer.
 For accelerated round presets, `roundComposition` selects the temporary

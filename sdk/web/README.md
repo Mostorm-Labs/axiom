@@ -818,6 +818,12 @@ restore the default, or pass normalized `[r, g, b, a]` for a fixed tint.
 `sdk.diagnostics.readInkPreviewColor()` returns the current setting.
 The transient laser retains its selected color while fading.
 
+When `sdk.readBuildInfo().features.inkPreviewHold` is 1, the Demo also offers
+**正式笔迹上屏后停留**. Read `sdk.diagnostics.readInkPreviewHoldMs()` or call
+`await sdk.diagnostics.setInkPreviewHoldMs(500)`. The Web default is 0 ms.
+The [per-stroke hold](../../docs/planning/sdk/js-v1-contract.md#skia-preview-hold-after-presentation)
+accepts 0–1000 whole milliseconds after presentation of opaque ink.
+
 Persistent compact profiles also support package revision 2. The Demo uses this
 revision for smoother midpoint-quadratic centerlines and distinct dry chalk,
 directional wax and transparent watercolor materials. Revision 1 stays readable

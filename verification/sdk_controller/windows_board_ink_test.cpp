@@ -76,9 +76,9 @@ void verifyDefaults(const wchar_t* assets) {
         require(axiom_dispatch_events(board.handle) == AXIOM_OK && observer.calls == 3, "no events after unsubscribe");
     }
     {
-        Runtime board(parent.handle, assets, R"({"windowsBoardInkPreview":true,"windowsInkReleaseHoldMs":80})");
+        Runtime board(parent.handle, assets, R"({"windowsBoardInkPreview":true,"windowsInkReleaseHoldMs":1000})");
         auto held = expected;
-        held["hideDelayMs"] = 80;
+        held["hideDelayMs"] = 1000;
         require(board.call(read).at("value").at("settings") == held,
                 "the legacy enable switch does not select blue and an explicit hold still applies");
     }

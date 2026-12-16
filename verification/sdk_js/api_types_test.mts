@@ -52,6 +52,8 @@ void [optionalCacheBytes,canonicalCacheBytes];
 await createRuntime({mount:document.createElement('div'),diagnostics:{cacheProfile:'max'}});
 // @ts-expect-error Cache profiles can only be configured at startup.
 void cache.diagnostics.setCacheProfile('low');
+const hold:number=cache.diagnostics.readInkPreviewHoldMs();
+await cache.diagnostics.setInkPreviewHoldMs(hold);
 const paint:Color|null=cache.diagnostics.readInkPreviewColor();
 const applied:Color|null=await cache.diagnostics.setInkPreviewColor([0,1,0,.5]);
 await cache.diagnostics.setInkPreviewColor(null);

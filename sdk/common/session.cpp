@@ -586,7 +586,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"boardColorMode",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"boardColorMode",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -683,6 +683,17 @@ class Session::Impl {
             return error("CLOSED");
         if (command == "diagnostics") {
             const auto action = j.value("action", std::string{});
+            if (action == "readInkPreviewHoldMs" || action == "setInkPreviewHoldMs") {
+                if (!bytes.empty()) return error("INVALID_ARGUMENT");
+                if (action == "setInkPreviewHoldMs") {
+                    const auto ms = j.find("ms");
+                    if (ms == j.end() || !ms->is_number_integer() || *ms < 0 || *ms > 1000)
+                        return error("INVALID_ARGUMENT");
+                    if (!runtime::RuntimePlatformAccess::setInkPreviewHoldMs(*owner, ms->get<std::uint32_t>()))
+                        return error("REJECTED");
+                }
+                return {{"ok", true}, {"value", runtime::RuntimePlatformAccess::readInkPreviewHoldMs(*owner)}};
+            }
             if (action == "readInkPreviewColor" || action == "setInkPreviewColor") {
                 if (!bytes.empty()) return error("INVALID_ARGUMENT");
                 if (action == "setInkPreviewColor") {

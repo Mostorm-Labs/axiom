@@ -25,7 +25,7 @@ which records the stroke in History. The preview stays visible through compositi
 and the release hold that follows. The next stroke can begin during that handoff.
 The default hold is zero. Set the
 `AXIOM_WINDOWS_INK_RELEASE_HOLD_MS` environment variable before launch to an
-integer between 0 and 250. With 0, the preview retires as soon as the committed
+integer between 0 and 1000. With 0, the preview retires as soon as the committed
 frame is composed.
 
 Axiom handles the marker, laser and eraser and provides the fallback if InkPresenter

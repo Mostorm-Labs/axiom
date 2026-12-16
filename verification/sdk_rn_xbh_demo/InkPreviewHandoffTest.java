@@ -28,6 +28,8 @@ public final class InkPreviewHandoffTest {
         lift.release(80, 150, true, 20);
         expect(!lift.shouldRetire(0, 169), "on-lift mode honors its hold");
         expect(lift.shouldRetire(0, 170), "on-lift mode is independent of EGL");
+        lift.release(81, 200, true, 1000);
+        expect(!lift.shouldRetire(81, 1199) && lift.shouldRetire(81, 1200), "one-second hold from lift");
         var missingFrame = new InkPreviewHandoff();
         missingFrame.release(81, 20, false, 0);
         expect(missingFrame.shouldRetire(80, 1020), "a stalled renderer cannot strand an overlay");
@@ -35,12 +37,12 @@ public final class InkPreviewHandoffTest {
         wide.release(Long.MIN_VALUE, 20, false, 0);
         expect(!wide.shouldRetire(Long.MAX_VALUE, 27), "generation ordering is unsigned");
         var lateFrame = new InkPreviewHandoff();
-        lateFrame.release(81, 0, false, 100);
+        lateFrame.release(81, 0, false, 1000);
         expect(!lateFrame.shouldRetire(81, 995), "a late frame still requires the compositor grace frames");
         expect(!lateFrame.shouldRetire(0, 1011), "the grace period survives the deadline and a missed frame receipt");
         expect(!lateFrame.shouldRetire(81, 1027), "the full hold starts after the grace period");
-        expect(!lateFrame.shouldRetire(81, 1126), "renderer timeout must not shorten a confirmed hold");
-        expect(lateFrame.shouldRetire(81, 1127), "late frame retires when its hold ends");
+        expect(!lateFrame.shouldRetire(81, 2026), "renderer timeout must not shorten a confirmed hold");
+        expect(lateFrame.shouldRetire(81, 2027), "late frame retires when its hold ends");
         System.out.println("S65 handoff timing passed");
     }
 }

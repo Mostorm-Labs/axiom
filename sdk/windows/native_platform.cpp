@@ -416,7 +416,7 @@ class Platform final : public NativePlatform {
         }
         if (boardPreview) state_.inkPreview = AnnotationInkPreview::kLiveBoard;
         if (const auto hold = settings.find("windowsInkReleaseHoldMs"); hold != settings.end()) {
-            if (!hold->is_number_integer() || hold->get<std::uint64_t>() > 250)
+            if (!hold->is_number_integer() || hold->get<std::uint64_t>() > WindowsInkOptions::kMaxDelayMs)
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}};
             if (!preview.hideOnLift) preview.hideDelayMs = hold->get<std::uint32_t>();
         }

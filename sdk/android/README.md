@@ -141,9 +141,9 @@ controller event pump. The NDK alone has no Java layer or callback.
 | brushMode | round | round or allInk for persistent brushes |
 | color | brush | brush or #RRGGBB |
 | opacity | brush | brush or a number from 0 to 1 |
-| showDelayMs | 0 | integer from 0 to 250 |
+| showDelayMs | 0 | integer from 0 to 1000 |
 | hideAfter | presented | presented or lift |
-| hideDelayMs | 0 | integer from 0 to 250 |
+| hideDelayMs | 0 | integer from 0 to 1000, applied in surface mode |
 | refreshStrategy | region | region (direct refresh) or surface (canvas-local preview) |
 
 `round-regular` and `round-handdrawn` are the default eligible presets. The

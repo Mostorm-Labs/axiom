@@ -229,6 +229,14 @@ try {
   await open('parameters-toggle');
   assert.equal(await control('ink-preview-canonical').getAttribute('aria-pressed'), 'true');
   assert.equal(await control('ink-preview-color').isVisible(), false);
+  assert.equal(await control('ink-preview-hold').inputValue(), '0');
+  await control('ink-preview-hold-slider').press('End');
+  await waitFor(() => sdk.diagnostics.readInkPreviewHoldMs() === 1000);
+  assert.equal(await control('ink-preview-hold').inputValue(), '1000');
+  await control('ink-preview-hold').fill('125');
+  await control('ink-preview-hold').press('Tab');
+  await waitFor(() => sdk.diagnostics.readInkPreviewHoldMs() === 125);
+  assert.equal(await control('ink-preview-hold-slider').inputValue(), '125');
   await open('ink-preview-fixed');
   await control('ink-preview-color').fill('#13a262');
   await control('ink-preview-opacity').press('End');
@@ -237,6 +245,10 @@ try {
   assert.deepEqual(fixedPaint.map(value => Math.round(value * 255)), [19, 162, 98, 255]);
   await open('ink-preview-canonical');
   await waitFor(() => sdk.diagnostics.readInkPreviewColor() === null);
+  assert.equal(await control('ink-preview-hold').inputValue(), '125');
+  await control('ink-preview-hold').fill('0');
+  await control('ink-preview-hold').press('Tab');
+  await waitFor(() => sdk.diagnostics.readInkPreviewHoldMs() === 0);
   assert.equal(await control('ink-preview-opacity').isVisible(), false);
   await open('ink-preview-fixed');
   assert.equal(await control('ink-preview-color').inputValue(), '#13a262');
@@ -291,7 +303,7 @@ try {
   await waitFor(() => sdk.readBrushConfig().size === .75);
   await setBrushNumber('笔宽', 0);
   assert.equal(await brushNumber('笔宽').inputValue(), '0.75');
-  await control('ink-round-mode').selectOption('1');
+  await control('ink-round-mode-1').click();
   await waitFor(() => sdk.readBrushConfig().roundMode === 1);
   assert.equal(await control('ink-thinning').isVisible(),false);
   assert.equal(await control('ink-pressure').isVisible(),false);
@@ -299,7 +311,7 @@ try {
     const {size,color} = sdk.readBrushConfig();
     return [size,color[3]];
   }), [.75,.375]);
-  await control('ink-round-mode').selectOption('2');
+  await control('ink-round-mode-2').click();
   await waitFor(() => sdk.readBrushConfig().roundMode === 2);
   await control('ink-thinning').waitFor();
   await open('properties-close');
@@ -562,9 +574,9 @@ try {
   await waitFor(previous => sdk.readBrushConfig().pressureModel !== previous, brush.pressureModel);
   await control('ink-start-cap').setChecked(!brush.startCap);
   await waitFor(previous => sdk.readBrushConfig().startCap !== previous, brush.startCap);
-  await control('ink-pressure').selectOption('2');
+  await control('ink-pressure-2').click();
   await control('ink-pressure-model').waitFor({state:'hidden'});
-  await control('ink-pressure').selectOption('1');
+  await control('ink-pressure-1').click();
   await control('ink-pressure-model').waitFor();
   await open('board-toggle');
   await control('background-open').waitFor();

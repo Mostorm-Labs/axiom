@@ -4028,6 +4028,14 @@ bool CanvasEditingRuntime::setBoardColorMode(foundation::BoardColorMode mode) no
   return true;
 }
 
+bool CanvasEditingRuntime::setInkPreviewHoldMs(std::uint32_t ms) noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || closed_ || publicationCallbackActive_ || ms > 1000)
+    return false;
+  std::lock_guard lock(previewStateMutex_);
+  brushPreviewHoldOverride_ = std::chrono::milliseconds{ms};
+  return true;
+}
+
 bool CanvasEditingRuntime::setInkPreviewColor(std::optional<runtime::RgbaColor> color) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || closed_ || publicationCallbackActive_ ||
       (color && !validColor(*color))) return false;
@@ -4128,7 +4136,8 @@ bool CanvasEditingRuntime::renderPreviewPresentation(
 bool CanvasEditingRuntime::retirePresentedBrush(std::uint64_t session) noexcept {
   // Called under the preview locks after an exact platform-qualified handoff.
   // Leave transparent ink on the immediate path to avoid doubling its opacity.
-  if (brushPreviewHold_.count() <= 0 || !platformPresentationDeferred_ ||
+  const auto hold = brushPreviewHold();
+  if (hold.count() <= 0 || !platformPresentationDeferred_ ||
       inkAlpha_ < 1.0F || inkOpacity_ < 1.0F || heldBrushCount_ == heldBrushPreviews_.size() ||
       (heldBrushCount_ && (heldBrushGeneration_ != semanticGeneration_.current() ||
                            heldBrushCamera_ != cameraGeneration()))) {
@@ -4136,7 +4145,7 @@ bool CanvasEditingRuntime::retirePresentedBrush(std::uint64_t session) noexcept 
   }
   heldBrushGeneration_ = semanticGeneration_.current();
   heldBrushCamera_ = cameraGeneration();
-  heldBrushPreviews_[heldBrushCount_++] = {session, std::chrono::steady_clock::now() + brushPreviewHold_};
+  heldBrushPreviews_[heldBrushCount_++] = {session, std::chrono::steady_clock::now() + hold};
   return true;
 }
 
@@ -4144,7 +4153,8 @@ bool CanvasEditingRuntime::serviceBrushPreviewHolds(std::chrono::steady_clock::t
   if (!heldBrushCount_) return false;
   std::lock_guard providerLock(previewProviderMutex_);
   std::lock_guard stateLock(previewStateMutex_);
-  const bool keep = brushPreviewHold_.count() > 0 && heldBrushGeneration_ == semanticGeneration_.current() &&
+  // A new setting applies at the next handoff. Already-held strokes own their deadlines.
+  const bool keep = heldBrushGeneration_ == semanticGeneration_.current() &&
       heldBrushCamera_ == cameraGeneration() && toolMode_ == ToolMode::kBrush &&
       !panTool_ && !selectionMode_ && !textTool_ && !creationMode_;
   for (std::size_t i = 0; i < heldBrushCount_;) {
@@ -5969,7 +5979,10 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   // The Web compositor sees both layers from this owner turn. Suppress the
   // local overlay once the accepted replacement includes the brush. Session
   // retirement still requires platform-qualified presentation feedback.
-  if (activeSurfaceProvider()->describe().backend == render::RenderTargetBackend::kWebGL2)
+  // With a non-zero hold, leave opaque ink visible through the GPU
+  // fence. Its per-stroke deadline starts at the matching presentation.
+  if (activeSurfaceProvider()->describe().backend == render::RenderTargetBackend::kWebGL2 &&
+      (brushPreviewHold().count() == 0 || inkAlpha_ < 1.0F || inkOpacity_ < 1.0F))
     coverBrushDisplays(*plan);
   exactDemand_.reset();
   // Publish the replacement identity only after the provider accepts it. A

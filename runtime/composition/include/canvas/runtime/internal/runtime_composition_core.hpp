@@ -144,6 +144,8 @@ class RuntimeCompositionCore final {
   [[nodiscard]] std::pair<std::size_t, std::size_t> renderCacheUsage() const noexcept;
   [[nodiscard]] foundation::BoardColorMode boardColorMode() const noexcept;
   [[nodiscard]] bool setBoardColorMode(foundation::BoardColorMode) noexcept;
+  [[nodiscard]] std::uint32_t inkPreviewHoldMs() const noexcept;
+  [[nodiscard]] bool setInkPreviewHoldMs(std::uint32_t ms) noexcept;
   [[nodiscard]] std::optional<RgbaColor> inkPreviewColor() const noexcept;
   [[nodiscard]] bool setInkPreviewColor(std::optional<RgbaColor>) noexcept;
   [[nodiscard]] semantic::DocumentId documentId() const noexcept;

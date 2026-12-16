@@ -50,9 +50,9 @@ await controller.androidInkPreview?.configure({
 | `brushMode` | `round` for the round presets, or `allInk` to approximate any persistent writing brush. Defaults to `round`. |
 | `color` | `brush` or `#RRGGBB`, defaults to `brush`. |
 | `opacity` | `brush` or a number from 0 to 1, defaults to `brush`. |
-| `showDelayMs` | Integer from 0 to 250 after pen-down, defaults to 0. |
+| `showDelayMs` | Integer from 0 to 1000 after pen-down, defaults to 0. |
 | `hideAfter` | `presented` waits for EGL acknowledgement and two subsequent frame opportunities. `lift` starts retirement when the pen lifts. Defaults to `presented`. |
-| `hideDelayMs` | Integer from 0 to 250 after the selected hide event, defaults to 0. |
+| `hideDelayMs` | Integer from 0 to 1000 after the selected hide event in surface mode, defaults to 0. |
 
 For development builds after 2.2.0.123,
 `const stop = controller.androidInkPreview?.subscribe(event => updateTray(event.status))`
