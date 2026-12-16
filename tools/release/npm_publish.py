@@ -16,11 +16,12 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.release.consumer_package import JS_REQUIRED, require_sdk_only
 from tools.release.preview_package import require_font_free_payload, sha256
-from tools.release.version_identity import validate_manifest, identity
+from tools.release.version_identity import SEMVER, validate_manifest, identity
 
 PACKAGE_NAME = '@mostorm/axiom'
 REGISTRY = 'http://npm.nearhub.cc/'
 WEB_PREVIEW_TAG = 'web-preview'
+PREVIEW_VERSION = rf'{SEMVER}-web\.([1-9][0-9]*)\.([1-9][0-9]*)'
 
 
 def prepare_package(archive, output, revision):

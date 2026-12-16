@@ -13,13 +13,12 @@ import tempfile
 import unicodedata
 from urllib.parse import urlencode
 
-from tools.release.npm_publish import PACKAGE_NAME, REGISTRY, WEB_PREVIEW_TAG
+from tools.release.npm_publish import PACKAGE_NAME, PREVIEW_VERSION, REGISTRY, WEB_PREVIEW_TAG
 from tools.release.version_identity import SEMVER, ci_build_number, validate_manifest
 
 
 REPO = "Mostorm-Labs/axiom"
 REPO_URL = f"https://github.com/{REPO}"
-PREVIEW_VERSION = rf"{SEMVER}-web\.([1-9][0-9]*)\.([1-9][0-9]*)"
 SHA = r"[0-9a-f]{40}"
 MAX_CHANGES = 20
 MAX_MARKDOWN_BYTES = 4096

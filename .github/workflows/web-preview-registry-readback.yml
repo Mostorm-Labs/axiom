@@ -1,0 +1,35 @@
+name: Web preview npm registry readback
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact Web preview version (X.Y.Z-web.RUN_ID.ATTEMPT)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  readback:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'http://npm.nearhub.cc/'
+          scope: '@mostorm'
+          always-auth: true
+      - name: Look up the exact preview in the private registry
+        env:
+          PREVIEW_VERSION: ${{ inputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python3 -m tools.release.npm_preview_readback
