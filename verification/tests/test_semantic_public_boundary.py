@@ -13,6 +13,25 @@ boundary = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(boundary)
 
 
+BYTE_VECTOR = re.compile(r"(?:std::)?vector\s*<\s*(?:std::)?uint8_t")
+RICH_TEXT_DELTA = re.compile(r"^struct RichTextDelta final \{\n(?P<body>.*?)^\};", re.M | re.S)
+RICH_TEXT_DIGEST = re.compile(
+    r"^[ \t]*std::vector<std::uint8_t> expected_state_digest\{\};$", re.M
+)
+
+
+def find_opaque_leaf_bytes(header_name, text):
+    if header_name == "object_content.hpp":
+        # FC02_SEMANTIC_CONTRACT.md specifies this operation precondition as a
+        # 32-byte digest. It is not a value in the ObjectContent leaf variants.
+        delta = RICH_TEXT_DELTA.search(text)
+        if delta:
+            start, end = delta.span("body")
+            body = RICH_TEXT_DIGEST.sub("", delta["body"], count=1)
+            text = text[:start] + body + text[end:]
+    return BYTE_VECTOR.search(text)
+
+
 class SemanticPublicBoundaryTest(unittest.TestCase):
     def test_old_semantic_revision_is_not_a_public_contract(self):
         self.assertFalse((PUBLIC_HEADERS / "semantic_revision.hpp").exists())
@@ -68,7 +87,23 @@ class SemanticPublicBoundaryTest(unittest.TestCase):
             self.assertIn(type_name, text)
             self.assertIn("std::variant", text)
             self.assertNotIn("SemanticValue", text)
-            self.assertIsNone(re.search(r"(?:std::)?vector\s*<\s*(?:std::)?uint8_t", text))
+            self.assertIsNone(find_opaque_leaf_bytes(name, text), name)
+
+    def test_only_the_rich_text_delta_digest_is_exempt(self):
+        header = "object_content.hpp"
+        text = (PUBLIC_HEADERS / header).read_text(encoding="utf-8")
+        digest = "    std::vector<std::uint8_t> expected_state_digest{};"
+        self.assertIn(digest, text)
+        self.assertIsNone(find_opaque_leaf_bytes(header, text))
+
+        leaf = "struct OpaqueLeaf final {\n" + digest + "\n};"
+        other_delta_field = text.replace(
+            digest, digest + "\n    std::vector<std::uint8_t> opaque{};", 1
+        )
+        for invalid in (text + "\n" + leaf, other_delta_field):
+            with self.subTest(invalid=invalid[-120:]):
+                self.assertIsNotNone(find_opaque_leaf_bytes(header, invalid))
+        self.assertIsNotNone(find_opaque_leaf_bytes("property_value.hpp", text))
 
 
 if __name__ == "__main__":
