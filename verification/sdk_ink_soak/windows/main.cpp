@@ -459,8 +459,7 @@ struct Probe {
         else if (finger) {
             prepareTouch();
             touch({{0,point(0),down}});
-        }
-        else pen->down(point(0));
+        } else pen->down(point(0));
         const int steps = action == "tap" ? 0 : action == "short" ? 2 : 20;
         for (int i=1;i<=steps;++i) {
             const bool dispatch = !probe || i<=8;
@@ -503,6 +502,13 @@ struct Probe {
         const Ms lifted = elapsed();
         const POINTER_FLAGS terminal = expected ? up : up | POINTER_FLAG_CANCELED;
         const auto end = point(1);
+        if (!expected) {
+            require(state().at("activeContacts") == 1, "missing contact before cancel");
+            // Synthetic pen Up can reach InkPresenter as an ordinary release
+            // even with POINTER_FLAG_CANCELED. Cancel the active gesture through
+            // the canvas HWND first, then release the synthetic device as usual.
+            if (!finger) SendMessageW(child, WM_CANCELMODE, 0, 0);
+        }
         if (input == "mouse") mouse.send(end,child,MOUSEEVENTF_LEFTUP);
         else if (finger) {
             if (concurrent) touch({{0,end,up},{1,at(500,350),up}});
