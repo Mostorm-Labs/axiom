@@ -62,6 +62,7 @@ def verify(prefix, output, export=None, font_assets=None):
             exported=re.findall(r'^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)\s*$',records[-1]['stdout'],re.MULTILINE)
             expected={'axiom_abi_version','axiom_create','axiom_call','axiom_window','axiom_close','axiom_abandon','axiom_buffer_size','axiom_buffer_copy','axiom_buffer_release','axiom_input_source','axiom_input_begin','axiom_input_submit','axiom_input_cancel'}
             expected.update({'axiom_subscribe','axiom_unsubscribe','axiom_dispatch_events'})
+            expected.update({'axiom_windows_ink_begin','axiom_windows_ink_end'})
             if set(exported)!=expected:
                 raise RuntimeError(f'wrong v1 export surface: {exported}')
             if export:

@@ -592,9 +592,14 @@ struct Probe {
         previewEvents = version.at("features").value("windowsInkPreviewEvents",0)==1;
 #endif
         start = GetTickCount64();
+#if defined(AXIOM_SOAK_INK_SCOPE)
+        constexpr bool scoped = true;
+#else
+        constexpr bool scoped = false;
+#endif
         emit("start", {{"sdk",version.at("sdkVersion")},{"revision",version.at("sourceRevision")},
             {"dirty",version.at("dirty")},{"device","Win32 HWND"},{"mode","windows"},{"pid",GetCurrentProcessId()},
-            {"status",status()},{"seconds",seconds},{"previewEvents",previewEvents}});
+            {"status",status()},{"seconds",seconds},{"previewEvents",previewEvents},{"inkScope",scoped}});
         watchPreview();
         sample();
         while (elapsed()<Ms(seconds)*1000) {
@@ -615,9 +620,21 @@ int wmain(int argc, wchar_t** argv) {
     try {
         require(argc==5, "use run.py with the interactive Windows desktop");
         require(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2), "per-monitor DPI awareness");
+#if defined(AXIOM_SOAK_INK_SCOPE)
+        struct Scope {
+            axiom_windows_ink_scope id{};
+            ~Scope() { if (id) (void)axiom_windows_ink_end(id); }
+        } scope;
+        require(axiom_windows_ink_begin(&scope.id) == AXIOM_OK, "begin Windows Ink scope");
+#endif
         Probe probe(argv);
-        try { probe.run(); }
-        catch (const std::exception& e) {
+        try {
+            probe.run();
+#if defined(AXIOM_SOAK_INK_SCOPE)
+            require(axiom_windows_ink_end(scope.id) == AXIOM_OK, "end Windows Ink scope");
+            scope.id = 0;
+#endif
+        } catch (const std::exception& e) {
             probe.emit("error", {{"message",e.what()},{"action",probe.action},{"index",probe.index}});
             throw;
         }
