@@ -2,7 +2,7 @@ import type {Controller} from '../axiom.mjs';
 import type {FontAssetSource} from './managed-fonts.mjs';
 export interface TransportReply {ok:boolean;code?:string;message?:string;value?:unknown;bytes?:Uint8Array;[key:string]:unknown;}
 export interface ControllerTransport {
- readonly owner:string; readonly version:'2.2.0.0';
+ readonly owner:string; readonly version:'2.3.0.0';
  request(command:string,args?:unknown,bytes?:Uint8Array):Promise<TransportReply>;
  subscribe(kind:'state'|'operation',listener:(event:never)=>void):()=>void;
  dispatchEvents?():Promise<void>;
