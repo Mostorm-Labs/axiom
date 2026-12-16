@@ -1,3 +1,5 @@
+#include "annotation_ink_presenter.hpp"
+#include <utility>
 #include "native_platform.hpp"
 
 #include <atomic>
@@ -12,6 +14,13 @@
 
 namespace {
 using canvas::sdk::Json;
+// Scope transitions are UI-thread operations and must not run inside
+// consumer callbacks or while the previous COM teardown is dispatching.
+thread_local bool inInkScopeCall = false;
+struct InkScopeGuard {
+    bool previous = std::exchange(inInkScopeCall, true);
+    ~InkScopeGuard() { inInkScopeCall = previous; }
+};
 struct Context {
     std::thread::id thread = std::this_thread::get_id();
     bool busy = false;
@@ -37,6 +46,7 @@ struct Context {
         }
     }
     static void operation(void* p, const uint8_t* data, size_t n) noexcept {
+        InkScopeGuard scopeGuard;
         auto& c = *static_cast<Context*>(p);
         const bool before = c.busy;
         c.busy = true;
@@ -51,6 +61,7 @@ struct Context {
         c.busy = before;
     }
     static void error(void* p) noexcept {
+        InkScopeGuard scopeGuard;
         auto& c = *static_cast<Context*>(p);
         const bool before = c.busy;
         c.busy = true;
@@ -207,6 +218,29 @@ bool contact(Context& c,
 extern "C" {
 uint32_t axiom_abi_version(void) {
     return AXIOM_ABI_VERSION;
+}
+int axiom_windows_ink_begin(axiom_windows_ink_scope* out) {
+    if (!out) return AXIOM_INVALID_ARGUMENT;
+    *out = 0;
+    if (inInkScopeCall) return AXIOM_REENTRANT;
+    InkScopeGuard guard;
+    const auto token = next++;
+    try {
+        if (!canvas::sdk::beginWindowsInkScope(token)) return AXIOM_BUSY;
+    } catch (const std::bad_alloc&) {
+        return AXIOM_OUT_OF_MEMORY;
+    } catch (...) {
+        return AXIOM_INTERNAL_ERROR;
+    }
+    *out = token;
+    return AXIOM_OK;
+}
+int axiom_windows_ink_end(axiom_windows_ink_scope token) {
+    if (inInkScopeCall) return AXIOM_REENTRANT;
+    InkScopeGuard guard;
+    bool busy = false;
+    if (canvas::sdk::endWindowsInkScope(token, busy)) return AXIOM_OK;
+    return busy ? AXIOM_BUSY : AXIOM_INVALID_HANDLE;
 }
 int axiom_create(const axiom_options* options, axiom_runtime* out, axiom_buffer* error) {
     if (out)
@@ -420,6 +454,7 @@ int axiom_dispatch_events(axiom_runtime id) {
                                  const Json& value,
                                  std::span<const uint8_t> bytes) {
             const auto json = value.dump();
+            InkScopeGuard scopeGuard;
             CallbackGuard guard(c);
             try {
                 return s.callback(

@@ -85,6 +85,48 @@ void verifyDefaults(const wchar_t* assets) {
     std::cout << "Board defaults, brush color and opacity, disable, re-enable and explicit hold passed.\n";
 }
 
+void verifyReopen(const wchar_t* assets) {
+    Window parent;
+    SetForegroundWindow(parent.handle);
+    Pen pen(1);
+    axiom_windows_ink_scope scope{};
+    require(axiom_windows_ink_begin(&scope) == AXIOM_OK, "begin Ink reuse");
+    DWORD warm = 0, now = 0;
+    for (int i = 0; i < 12; ++i) {
+        Runtime board(parent.handle, assets);
+        require(axiom_windows_ink_end(scope) == AXIOM_BUSY, "an open presenter owns the scope");
+        useContrastPreview(board);
+        board.select("round-regular");
+        board.call({{"command", "frame"}, {"force", true}});
+        require(board.call({{"command", "state"}}).at("value").at("objects") == 0, "clean reopen");
+        void* child{};
+        require(axiom_window(board.handle, &child) == AXIOM_OK, "new child");
+        SetFocus(static_cast<HWND>(child));
+        POINT pt{200, 140};
+        ClientToScreen(static_cast<HWND>(child), &pt);
+        waitFor("empty input target", [&] {
+            return WindowFromPoint(pt) == child && color(pt) == RGB(255,255,255);
+        });
+        pen.down({pt.x - 50, pt.y});
+        for (long x = -40; x <= 50; x += 10) pen.move({pt.x + x, pt.y});
+        waitFor("independent preview after reopen", [&] { return wetOnWhite(color(pt)); }, false);
+        pen.up({pt.x + 50, pt.y});
+        pen.send({pt.x + 50, pt.y}, POINTER_FLAG_UPDATE);
+        waitFor("one presented stroke after reopen", [&] {
+            return board.call({{"command", "state"}}).at("value").at("objects") == 1 && dryRed(color(pt));
+        });
+        require(axiom_close(board.handle) == AXIOM_OK, "close reused presenter");
+        board.handle = 0;
+        require(GetProcessHandleCount(GetCurrentProcess(), &now), "read process handles");
+        if (i == 1) warm = now;
+    }
+    require(axiom_windows_ink_end(scope) == AXIOM_OK, "release idle Ink resources");
+    std::cout << "Ink reopen handles after warmup and ten more strokes: " << warm << " -> " << now << "\n";
+    // Allow threadpool and DWM variation. Retiring one input thread per
+    // written session leaked over a hundred handles in these ten iterations.
+    require(now <= warm + 32, "per-session Windows Ink handle growth");
+}
+
 void verifyPens(const wchar_t* assets) {
     Window parent;
     Runtime board(parent.handle, assets);
@@ -360,6 +402,7 @@ int wmain(int argc, wchar_t* argv[]) {
         verifyDefaults(argv[1]);
         verifyPens(argv[1]);
         verifyTouch(argv[1]);
+        verifyReopen(argv[1]);
         std::cout << "Windows Ink and Axiom concurrent preview, multi-contact lifetimes, touch gestures, and brush gating passed.\n";
         return 0;
     } catch (const std::exception& error) {

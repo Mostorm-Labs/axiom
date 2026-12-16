@@ -67,6 +67,13 @@ typedef struct axiom_options {
    A rejected JSON command still returns AXIOM_OK: inspect response.ok/code.
    Buffer copy/size/release are any-thread and remain valid after runtime close. */
 AXIOM_API uint32_t axiom_abi_version(void);
+/* Optional, non-nesting reuse across sequential windows on one UI thread.
+   The nonzero token is owned by the thread and is valid until successful end.
+   End after closing those windows and before exiting the thread or unloading
+   the DLL. BUSY leaves an existing scope intact. Do not call from callbacks. */
+typedef uint64_t axiom_windows_ink_scope;
+AXIOM_API int axiom_windows_ink_begin(axiom_windows_ink_scope* out);
+AXIOM_API int axiom_windows_ink_end(axiom_windows_ink_scope scope);
 AXIOM_API int axiom_create(const axiom_options*, axiom_runtime*, axiom_buffer* error);
 AXIOM_API int axiom_call(
     axiom_runtime, const char*, size_t, const uint8_t*, size_t, axiom_buffer*, axiom_buffer* bytes);

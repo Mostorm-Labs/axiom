@@ -147,6 +147,17 @@ Cancellation clears the active preview. While InkDesktopHost
 owns an active contact, brush changes and controlled close can return `AXIOM_BUSY`.
 The feature uses the existing ABI v1 layout.
 
+If a UI thread repeatedly opens and closes boards, call
+`axiom_windows_ink_begin(&scope)` once before opening the first board.
+Declare `axiom_windows_ink_scope scope = 0`. After all boards close, call
+`axiom_windows_ink_end(scope)` on that thread before unloading the DLL.
+Check both return codes. A busy end leaves the scope active for retry.
+The scope can retain one detached input and drawing backend for each host
+mode. This bounds the Windows 11 input and graphics driver handles left by
+repeated presenter destruction. Individual documents, callbacks, windows
+and strokes remain session-local. Older DLLs lack these optional exports.
+See the [thread and token rules](../../docs/planning/sdk/windows-consumer-v1.md).
+
 Both host modes accept `windowsInkPreview` in `open_json` and subsequent
 partial updates. The older host switches `windowsBoardInkPreview: false`
 and `windowsAnnotationInkPresenter: false` exclude their respective

@@ -36,8 +36,11 @@ def compile_windows(app, sdk, zig):
     includes = [sdk / "include", ROOT / ".deps/nlohmann-json/single_include"]
     inputs = [source, sdk / "lib/axiom.lib"]
     defines = ["UNICODE", "_UNICODE", "WINVER=0x0A00", "NTDDI_VERSION=0x0A000006"]
-    if "AXIOM_EVENT_INK_PREVIEW" in (sdk / "include/axiom/api.h").read_text(encoding="utf-8"):
+    header = (sdk / "include/axiom/api.h").read_text(encoding="utf-8")
+    if "AXIOM_EVENT_INK_PREVIEW" in header:
         defines.append("AXIOM_SOAK_PREVIEW_EVENTS")
+    if "axiom_windows_ink_begin" in header:
+        defines.append("AXIOM_SOAK_INK_SCOPE")
     libs = ["user32", "gdi32", "dwmapi", "psapi", "pdh"]
     exe = app / "AxiomInkSoak.exe"
     if zig:
