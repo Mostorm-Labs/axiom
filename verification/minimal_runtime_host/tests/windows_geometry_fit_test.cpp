@@ -1,10 +1,6 @@
 #include "minimal_runtime_facade.hpp"
 #include "windows_d3d12_surface_provider.hpp"
 #include "host_font_resources.hpp"
-#include "canvas/debug_ui/controller.hpp"
-#include "canvas/debug_ui/ui_session_state.hpp"
-#include "imgui.h"
-#include "imgui_internal.h"
 
 #include <array>
 #include <cassert>
@@ -20,7 +16,6 @@ using namespace canvas;
 struct HostFixture {
     minimal_runtime_host::MinimalRuntimeHost host;
     minimal_runtime_host::MinimalRuntimeFacade facade{host};
-    std::unique_ptr<debug_ui::DebugController> controller;
     std::uint64_t sequence=0,request=0;
     bool initialize(HWND window) {
         auto canonical=std::make_unique<platform::WindowsD3D12SurfaceProvider>(window,true);
@@ -37,10 +32,6 @@ struct HostFixture {
         assert(length>0 && length<module.size());
         const auto root=std::filesystem::path(module.data()).parent_path();
         assert(platform::bindHostTextFonts(c,root/L"axiom-font.otf",root/L"fonts"));
-        debug_ui::DebugControllerContext context{};
-        context.runtime=&facade;context.platformDiagnostics=&facade;
-        controller=std::make_unique<debug_ui::DebugController>(context);
-        controller->uiState().setWorkspace(debug_ui::WorkspaceId::kControl);
         return true;
     }
     void control(runtime::CanvasControlPayload payload) {
@@ -79,17 +70,14 @@ struct HostFixture {
         }
         assert(false && "Windows D3D12 frame did not progress within retry budget");
     }
-    void uiFrame() {ImGui::NewFrame();(void)controller->buildImGuiFrame();ImGui::Render();}
-    void fitWidget() {
-        for(unsigned i=0;i<3;++i)uiFrame();
-        ImGuiWindow* content=nullptr;
-        for(auto* window:ImGui::GetCurrentContext()->Windows)
-            if(std::string_view(window->Name).find("/##content_")!=std::string_view::npos)content=window;
-        assert(content);
-        ImGui::NewFrame();auto& gui=*ImGui::GetCurrentContext();
-        gui.NavActivateId=gui.NavActivateDownId=content->GetID("Fit Content");
-        gui.NavInputSource=ImGuiInputSource_Keyboard;
-        assert(controller->buildImGuiFrame());ImGui::Render();frame();
+    void fitContent() {
+        constexpr std::uint64_t clientId = 0xFC05D3D;
+        const auto generation = facade.readRuntimeState().identity.runtimeGeneration;
+        assert(facade.fitToContent(++request, generation, clientId).state == runtime::ProductControlState::kQueued);
+        assert(host.composition().ownerPump());
+        const auto receipt = facade.canvasControlReceipt({clientId, request});
+        assert(receipt && receipt->state == runtime::CanvasControlReceiptState::kApplied);
+        frame();
     }
 };
 void fractionalSticky(HostFixture& h) {
@@ -103,7 +91,7 @@ void fractionalSticky(HostFixture& h) {
     const auto sticky=h.facade.readSelectedSticky();
     assert(sticky.available && std::abs(sticky.content.width-24.75)<0.001 &&
         sticky.content.width==sticky.content.height);
-    h.fitWidget();h.frame();
+    h.fitContent();h.frame();
 }
 void fitAfterAttachment(HostFixture& h) {
     h.tool(runtime::CanvasToolKind::kInk);
@@ -113,7 +101,7 @@ void fitAfterAttachment(HostFixture& h) {
     h.pointer(input::PointerPhase::kDown,600,300);h.pointer(input::PointerPhase::kUp,700,400);h.frame();
     h.tool(runtime::CanvasToolKind::kSelect);h.tap(650,350);h.tap(728,350);h.frame();
     assert(h.host.composition().semanticObjectCount()==4);
-    h.fitWidget();
+    h.fitContent();
     const auto fit=h.facade.readRuntimeState().camera;
     for(const auto point:std::array<std::array<float,2>,4>{{{600,100},{700,180},{600,300},{700,400}}}) {
         const auto x=point[0]*fit.scale+fit.translationX,y=point[1]*fit.scale+fit.translationY;
@@ -130,8 +118,6 @@ int main(int argc,char** argv) {
     klass.lpszClassName=L"AxiomGeometryFitRegression";assert(RegisterClassW(&klass));
     const auto window=CreateWindowExW(0,klass.lpszClassName,L"Geometry regression",WS_OVERLAPPEDWINDOW,
         0,0,820,640,nullptr,nullptr,klass.hInstance,nullptr);assert(window);
-    ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={900,1400};io.DeltaTime=1.0F/60;
-    unsigned char* pixels=nullptr;int width=0,height=0;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
     int result=0;
     {
         HostFixture host;
@@ -140,9 +126,10 @@ int main(int argc,char** argv) {
             if(argc>1 && std::string_view(argv[1])=="sticky")fractionalSticky(host);
             else fitAfterAttachment(host);
             assert(host.host.composition().close());
-            std::puts("PASS: Windows D3D12 / real fonts / Debug UI; synthetic pointer facts, no physical input claim");
+            std::puts("PASS: Windows D3D12 / real fonts; synthetic pointer facts, no physical input claim");
         }
     }
-    ImGui::DestroyContext();assert(DestroyWindow(window));assert(UnregisterClassW(klass.lpszClassName,klass.hInstance));
+    assert(DestroyWindow(window));
+    assert(UnregisterClassW(klass.lpszClassName, klass.hInstance));
     return result;
 }

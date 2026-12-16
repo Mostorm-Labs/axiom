@@ -301,10 +301,13 @@ foreach(header IN ITEMS
 endforeach()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-add_test(
-    NAME canvas_rf01_module_boundaries
-    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_runtime_boundaries.py
-            --root ${PROJECT_SOURCE_DIR})
+# The Semantic test profile already runs this repository-wide checker.
+if(NOT CANVAS_BUILD_SEMANTIC)
+    add_test(
+        NAME canvas_rf01_module_boundaries
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_runtime_boundaries.py
+                --root ${PROJECT_SOURCE_DIR})
+endif()
 add_test(
     NAME canvas_rf01_public_abi_manifest
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_runtime_abi_manifest.py

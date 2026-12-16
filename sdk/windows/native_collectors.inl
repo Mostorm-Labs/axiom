@@ -26,7 +26,7 @@ struct State final {
     std::deque<TextFact> textFacts;
     std::optional<TextFact> pendingNativeTerminal;
     bool continuationPending = false, ownTerminalAccepted = false;
-    bool nativeComposing = false, closeAfterText = false, debugAfterText = false;
+    bool nativeComposing = false, closeAfterText = false;
     std::uint64_t imeSerial = 0, textRequest = 0, finishEffect = 0, finishSession = 0;
     char16_t highSurrogate = 0;
     canvas::runtime::TextSessionToken highSurrogateToken{};
@@ -37,14 +37,9 @@ struct State final {
     bool inCallback = false;
     std::unique_ptr<HostRef> host;
     canvas::runtime::RuntimeFacade* facade = nullptr; // borrowed from host's Composition
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-    std::unique_ptr<canvas::debug_ui::DebugController> controller;
-    std::unique_ptr<canvas::debug_ui::WindowsDebugUiHost> debugUi;
-#endif
     std::uint64_t sequence = 0;
     std::uint64_t timestamp = 0;
     std::uint64_t lastPresentedFrame = 0;
-    std::uint64_t lastDebugActivitySequence = 0;
     bool releasingPointerUp = false;
     std::optional<MOUSEMOVEPOINT> lastMousePoint;
     std::optional<canvas::input::PointerKey> mouseKey;

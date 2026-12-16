@@ -9,9 +9,10 @@ if(MSVC)
 else()
   target_compile_options(axiom_fc04_mse_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
+set(_mse_non_standalone_cases 11 15 18 22)
 foreach(number RANGE 1 27)
-  # Only the ImGui draft-cancel case needs the legacy controller.
-  if(number EQUAL 11 AND NOT AXIOM_BUILD_DEBUG_UI)
+  # 11 was the retired UI draft. 15, 18 and 22 only re-ran registered tests.
+  if(number IN_LIST _mse_non_standalone_cases)
     continue()
   endif()
   if(number LESS 10)
@@ -45,9 +46,7 @@ if(NOT EMSCRIPTEN)
   target_compile_features(axiom_fc04_mse_fault_probe PRIVATE cxx_std_20)
   add_dependencies(axiom_fc04_mse_tests axiom_fc04_mse_fault_probe)
   target_compile_definitions(axiom_fc04_mse_tests PRIVATE
-      AXIOM_MSE_FAULT_PROBE="$<TARGET_FILE:axiom_fc04_mse_fault_probe>"
-      AXIOM_MSE_FAULT_CTEST_PATH="${CMAKE_CTEST_COMMAND}"
-      AXIOM_MSE_FAULT_BUILD_DIR="${CMAKE_BINARY_DIR}")
+      AXIOM_MSE_FAULT_PROBE="$<TARGET_FILE:axiom_fc04_mse_fault_probe>")
   if(MSVC)
     target_compile_options(axiom_fc04_mse_fault_probe PRIVATE /W4 /permissive- /WX /EHsc)
   else()

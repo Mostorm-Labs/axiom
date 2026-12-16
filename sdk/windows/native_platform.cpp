@@ -19,7 +19,6 @@
 #include <utility>
 #include <vector>
 #include <windowsx.h>
-#define AXIOM_MINIMAL_HAS_DEBUG_UI 0
 namespace canvas::sdk {
 namespace {
 std::mutex classMutex;

@@ -62,9 +62,6 @@ jobs:
       - name: Install verification workspace
         working-directory: verification
         run: npm ci --ignore-scripts
-      - name: Install Playwright Chromium for shared Web checks
-        working-directory: verification
-        run: npx playwright install chromium
       - name: Build verification workspace
         working-directory: verification
         run: npm run build
@@ -111,11 +108,10 @@ jobs:
           python3 verification/tools/validate_workspace.py
           git diff --check
           cd verification
-          npm run build
           node tools/validate_schemas.mjs
           node tools/validate_platform_scenarios.mjs
           node --test tests/android_16kb.test.mjs tests/android_evidence.test.mjs
-          npm run test --workspace @axiom/platform-harness-android
+          node --test packages/platform-harness-android/test/*.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

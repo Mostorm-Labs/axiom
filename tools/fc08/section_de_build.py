@@ -25,7 +25,7 @@ def run(name,argv):
     journal.append({'name':name,'argv':list(map(str,argv)),'exit_code':r.returncode});print(name+': '+str(r.returncode),flush=True)
     (out/'invocations.json').write_text(json.dumps({'cwd':str(ROOT),'source_head':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),'commands':journal,'environment':facts['environment']},indent=2)+'\n')
     return r.returncode
-config=['cmake','-S',ROOT,'-B',build,'-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON','-DBUILD_TESTING=ON','-DCANVAS_BUILD_POC01=OFF','-DCANVAS_BUILD_SEMANTIC=ON','-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON','-DCANVAS_BUILD_RF01=ON','-DCANVAS_BUILD_RENDER=ON','-DCANVAS_RF01_BUILD_TESTS=ON','-DCANVAS_RENDER_BUILD_TESTS='+('OFF' if web else 'ON'),'-DAXIOM_BUILD_RUNTIME_QUALIFICATION=OFF','-DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON','-DCANVAS_SKIA_SDK_VARIANT=release',f'-DCANVAS_SKIA_SDK_ROOT={skia.as_posix()}','-DAXIOM_BUILD_DEBUG_UI=ON','-DAXIOM_DEBUG_UI_PROFILE=full','-DAXIOM_FC08_QUALIFICATION_HOOKS=OFF',*consumer_cmake_arguments(Path(env['AXIOM_SEMANTIC_RUNTIME_ROOT']),Path(env['AXIOM_PROTOC']))]
+config=['cmake','-S',ROOT,'-B',build,'-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON','-DBUILD_TESTING=ON','-DCANVAS_BUILD_POC01=OFF','-DCANVAS_BUILD_SEMANTIC=ON','-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON','-DCANVAS_BUILD_RF01=ON','-DCANVAS_BUILD_RENDER=ON','-DCANVAS_RF01_BUILD_TESTS=ON','-DCANVAS_RENDER_BUILD_TESTS='+('OFF' if web else 'ON'),'-DAXIOM_BUILD_RUNTIME_QUALIFICATION=OFF','-DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON','-DCANVAS_SKIA_SDK_VARIANT=release',f'-DCANVAS_SKIA_SDK_ROOT={skia.as_posix()}','-DAXIOM_FC08_QUALIFICATION_HOOKS=OFF',*consumer_cmake_arguments(Path(env['AXIOM_SEMANTIC_RUNTIME_ROOT']),Path(env['AXIOM_PROTOC']))]
 if web:
     config=['-DCANVAS_RF01_BUILD_TESTS=OFF' if x=='-DCANVAS_RF01_BUILD_TESTS=ON' else x for x in config]
     emsdk=Path('C:/Users/Chado/AppData/Local/Axiom/toolchains/emsdk-6.0.6')
@@ -41,8 +41,8 @@ targets=a.targets or (['axiom_canvas_demo_web'] if web else ['axiom_minimal_runt
     'canvas_fc05_route_test','canvas_fc02_shape_label_scene_test','canvas_g2_a3_full_incremental_equivalence',
     'canvas_g2_a6_incremental_equivalence','canvas_g2_a6_atomic_publication','canvas_g2_a6_recovery',
     'canvas_fc03_image_scene_test','canvas_fc01_derived_geometry_test','axiom_dui_m1_control_tests',
-    'axiom_selection_session_tests','axiom_transform_handle_drag_tests','axiom_debug_ui_control_router_tests',
-    'axiom_debug_ui_workbench_tests','axiom_render_headless_skia_tests','axiom_render_direct_reference_tests',
+    'axiom_selection_session_tests','axiom_transform_handle_drag_tests',
+    'axiom_render_headless_skia_tests','axiom_render_direct_reference_tests',
     'axiom_render_visibility_tests'])
 code=run('configure',config)
 if not code:code=run('build',['cmake','--build',build,'--target',*targets,'--parallel','6'])
@@ -52,7 +52,7 @@ if not code and not web:
         tests=json.loads((out/'discover.stdout.log').read_text())['tests'];names=[t['name'] for t in tests if Path(t.get('command',[''])[0]).stem in targets]
         assert names;(out/'ctest-names.txt').write_text('\n'.join(names)+'\n')
         code=run('ctest',['ctest','--test-dir',build,'--tests-from-file',out/'ctest-names.txt','--output-on-failure','--timeout','90','--output-junit',out/'ctest.xml'])
-files=subprocess.check_output(['git','ls-files','runtime','debug_ui','verification/minimal_runtime_host','verification/legacy_canvas','tools/fc08'],cwd=ROOT).decode().splitlines()
-files+=subprocess.check_output(['git','ls-files','--others','--exclude-standard','runtime','debug_ui','apps','tools/fc08'],cwd=ROOT).decode().splitlines()
+files=subprocess.check_output(['git','ls-files','runtime','verification/minimal_runtime_host','verification/legacy_canvas','tools/fc08'],cwd=ROOT).decode().splitlines()
+files+=subprocess.check_output(['git','ls-files','--others','--exclude-standard','runtime','apps','tools/fc08'],cwd=ROOT).decode().splitlines()
 (out/'source-manifest.json').write_text(json.dumps([{'path':f,'sha256':hashlib.sha256((ROOT/f).read_bytes()).hexdigest()} for f in sorted(set(files)) if (ROOT/f).is_file()],indent=2)+'\n')
 raise SystemExit(code)

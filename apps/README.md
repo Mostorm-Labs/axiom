@@ -3,7 +3,7 @@
 | 目录 | 用途 | 接入方式 |
 | --- | --- | --- |
 | [windows_annotation](windows_annotation/README.md) | WPF 桌面批注，调试透明画布、手写预览、工具栏和导出 | 直接使用已安装的 Windows SDK，也可由 [RNW Demo](../demos/react-native/README.md#desktop-annotation-on-windows-11) 一起构建 |
-| [brush_lab](brush_lab/CMakeLists.txt) | 画笔验证工具及测试 | 由 CMake 的画笔实验及测试配置管理 |
+| [brush_lab](brush_lab/CMakeLists.txt) | 画笔验证工具及测试 | 用 `AXIOM_BUILD_BRUSH_LAB=ON` 加入默认构建，或在渲染配置中按目标构建。画笔测试由 `BUILD_TESTING` 管理 |
 
 批注调试应用在 Axiom 内独立维护。产品侧批注由产品仓库另行接入，两个仓库之间没有源码路径依赖。
 

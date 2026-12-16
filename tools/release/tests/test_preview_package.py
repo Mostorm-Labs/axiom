@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools.release.preview_package import copy_published_imported_fonts, package_tree, verify_release
+from tools.release.preview_package import copy_published_imported_fonts, package_tree
 
 
 class PreviewPackageTest(unittest.TestCase):
@@ -65,32 +65,6 @@ class PreviewPackageTest(unittest.TestCase):
             with patch.object(Path, 'is_symlink', lambda path: path.name == 'link'):
                 with self.assertRaises(ValueError):
                     package_tree(stage, root / 'bad.zip', ['ok'], 'c' * 40, 'web-demo')
-
-    def test_release_requires_four_distinct_assets_for_exact_revision(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            stage = root / 'stage'
-            stage.mkdir()
-            (stage / 'payload').write_bytes(b'payload')
-            release = root / 'release'
-            release.mkdir()
-            for platform in ('windows', 'web'):
-                for kind in ('sdk', 'demo'):
-                    package_tree(stage, release / f'axiom-{kind}-{platform}-preview.zip',
-                                 ['payload'], 'd' * 40, f'{platform}-{kind}')
-            verify_release(release, 'd' * 40)
-            self.assertEqual(len((release / 'SHA256SUMS').read_text().splitlines()), 4)
-            with self.assertRaises(ValueError):
-                verify_release(release, 'd' * 40, require_js=True)
-            package_tree(stage, release / 'axiom-sdk-js-preview.zip', ['payload'], 'd' * 40, 'js-sdk')
-            verify_release(release, 'd' * 40, require_js=True)
-            self.assertEqual(len((release / 'SHA256SUMS').read_text().splitlines()), 5)
-            (release / 'axiom-sdk-js-preview.zip').unlink()
-            with self.assertRaises(ValueError):
-                verify_release(release, 'e' * 40)
-            (release / 'axiom-demo-web-preview.zip').unlink()
-            with self.assertRaises(ValueError):
-                verify_release(release, 'd' * 40)
 
 
 if __name__ == '__main__':

@@ -42,7 +42,6 @@ jobs:
             -DCANVAS_BUILD_RF01=ON -DCANVAS_BUILD_RENDER=ON `
             -DAXIOM_BUILD_RUNTIME_QUALIFICATION=ON -DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON `
             -DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON -DCANVAS_RENDER_BUILD_TESTS=ON `
-            -DAXIOM_BUILD_DEBUG_UI=ON -DAXIOM_DEBUG_UI_PROFILE=full `
             -DCANVAS_SKIA_SDK_ROOT="$sdk" -DAXIOM_PROTOC="$env:AXIOM_PROTOC" `
             -DCMAKE_PREFIX_PATH="$env:CMAKE_PREFIX_PATH" -DBUILD_TESTING=ON
           cmake --build out/g4-6-c-windows --config RelWithDebInfo --target axiom_g46c_qualification_runner --parallel 2
@@ -84,7 +83,7 @@ jobs:
           source .deps/emsdk/emsdk_env.sh
           emcmake cmake -S . -B out/g4-6-c-web -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCANVAS_BUILD_POC01=OFF -DCANVAS_BUILD_RF01=ON -DCANVAS_BUILD_RENDER=OFF \
-            -DAXIOM_BUILD_RUNTIME_QUALIFICATION=OFF -DAXIOM_BUILD_QUALIFICATION_WEB_HOST=ON -DAXIOM_BUILD_DEBUG_UI=OFF -DBUILD_TESTING=OFF
+            -DAXIOM_BUILD_RUNTIME_QUALIFICATION=OFF -DAXIOM_BUILD_QUALIFICATION_WEB_HOST=ON -DBUILD_TESTING=OFF
           cmake --build out/g4-6-c-web --target axiom_ink_playground_web --parallel
           mkdir -p out/g4-6-c-web-provider
           cp out/g4-6-c-web/verification/runtime_qualification/axiom_ink_playground_web.js out/g4-6-c-web-provider/
