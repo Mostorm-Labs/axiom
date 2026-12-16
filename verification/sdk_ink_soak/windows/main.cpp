@@ -155,7 +155,7 @@ struct Probe {
     std::vector<std::string> phases;
     std::string phase = "startup", action, input;
     int seconds, index = 0, iteration = 0, contrastCount = 0;
-    Ms start = GetTickCount64(), sampled = 0;
+    Ms start = GetTickCount64(), sampled = 0, touchAfter = 0;
     std::unique_ptr<Pen> pen, secondPen;
     Mouse mouse;
 
@@ -204,6 +204,16 @@ struct Probe {
     void settle(int ms) const {
         const auto until = GetTickCount64() + ms;
         do { pump(); Sleep(5); } while (GetTickCount64() < until);
+    }
+    void prepareTouch() const {
+        // Tool edits pause and re-enable InkPresenter. Allow the input visual
+        // to participate in hit testing before Windows routes a fresh Down.
+        pump();
+        require(SUCCEEDED(DwmFlush()), "compose input target");
+        // The synthetic devices share Windows pen/touch arbitration. Separate
+        // a new finger gesture from the last pen leaving range, never retry it.
+        const auto now = GetTickCount64();
+        if (now < touchAfter) settle(static_cast<int>(touchAfter-now));
     }
     void open(bool annotation = false) {
         // DLL and ICU data are shipped in the probe's working directory.
@@ -307,6 +317,7 @@ struct Probe {
     }
 
     void pinch(const Json& initial) {
+        prepareTouch();
         touch({{0,at(275,220),down},{1,at(445,220),down}});
         for (int n = 1; n <= 14; ++n) {
             touch({{0,at(275-n*5,220+n*2),move},{1,at(445+n*5,220+n*2),move}});
@@ -351,6 +362,7 @@ struct Probe {
     void erase(int before) {
         control("tool", {{"value",2}});
         control("eraser", {{"mode",1},{"diameter",24}});
+        prepareTouch();
         touch({{0,at(340,205),down}});
         for (int i=1;i<=8;++i) touch({{0,at(340,205+10*i),move}});
         touch({{0,at(340,285),up}});
@@ -383,13 +395,25 @@ struct Probe {
         const int radius = static_cast<int>(std::ceil(expected/2.0))+5;
         const auto dc = GetDC(nullptr);
         require(dc != nullptr, "sample accelerated stroke");
+        // A separate screen read per pixel can outlast a stationary injected
+        // touch. Snapshot the same column in one transfer while the owner is paused.
+        const int height = 2*radius + 1;
+        const auto column = CreateCompatibleDC(dc);
+        const auto bitmap = CreateCompatibleBitmap(dc, 1, height);
+        const auto previous = column && bitmap ? SelectObject(column, bitmap) : nullptr;
+        bool valid = previous && BitBlt(column, 0, 0, 1, height, dc, center.x, center.y-radius, SRCCOPY);
+        ReleaseDC(nullptr,dc);
         int width = 0;
-        for (int dy=-radius;dy<=radius;++dy) {
-            const auto pixel = GetPixel(dc,center.x,center.y+dy);
+        for (int y=0; valid && y<height; ++y) {
+            const auto pixel = GetPixel(column,0,y);
+            valid = pixel != CLR_INVALID;
             const int channels[]{GetRValue(pixel),GetGValue(pixel),GetBValue(pixel)};
             if (channels[tint] > channels[(tint+1)%3] + 30) ++width;
         }
-        ReleaseDC(nullptr,dc);
+        if (previous) SelectObject(column, previous);
+        if (bitmap) DeleteObject(bitmap);
+        if (column) DeleteDC(column);
+        require(valid, "sample accelerated stroke column");
         emit("width", {{"index",index+1},{"width",width},{"expectedWidth",expected}});
         require(std::abs(width-expected) <= 3, "independent Windows Ink width");
     }
@@ -432,7 +456,10 @@ struct Probe {
         const POINT test = mouseWave() ? point(.75) : at(440,240);
         if (probe) waitFor("expected blank probe lane", [&] { return color(test) == RGB(255,255,255); });
         if (input == "mouse") mouse.send(point(0),child,MOUSEEVENTF_LEFTDOWN);
-        else if (finger) touch({{0,point(0),down}});
+        else if (finger) {
+            prepareTouch();
+            touch({{0,point(0),down}});
+        }
         else pen->down(point(0));
         const int steps = action == "tap" ? 0 : action == "short" ? 2 : 20;
         for (int i=1;i<=steps;++i) {
@@ -487,6 +514,7 @@ struct Probe {
                 secondPen->up(at(500,350));
                 secondPen->send(at(500,350),POINTER_FLAG_UPDATE);
             }
+            touchAfter = GetTickCount64() + 500;
         }
         if (contrast) {
             DwmFlush();
