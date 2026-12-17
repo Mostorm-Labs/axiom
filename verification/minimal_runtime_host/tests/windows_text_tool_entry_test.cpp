@@ -1,7 +1,4 @@
 #include "host_font_resources.hpp"
-#include "canvas/debug_ui/snapshot_assembler.hpp"
-#include "imgui.h"
-#include "imgui_internal.h"
 
 #include <cassert>
 #include <cstdio>
@@ -38,7 +35,7 @@ SHORT observedKeyState(int key) {
 } // namespace
 
 // Hidden, isolated Win32 fixture: no physical pointer/keyboard is synthesized.
-// The actual Debug UI, Router, host window procedure and Runtime remain intact.
+// Drive the real host window procedure and Runtime facade.
 #define GetPointerInfo observedPointer
 #define GetPointerTouchInfoHistory noTouchHistory
 #define GetPointerTouchInfo noTouchInfo
@@ -88,10 +85,8 @@ int main(int argc, char** argv) {
         state.platformAdapter = std::make_unique<platform::WindowsRuntimeAdapter>(state.host->publicComposition(), owner);
         if (!state.platformAdapter->bind(800, 600, 1.0F)) return 77;
         assert(&state.host->publicComposition().controlFacade() == &composition.controlFacade());
-        debug_ui::DebugSnapshotAssembler assembler;
-        const auto snapshot = assembler.capture({state.facade, nullptr, nullptr, state.platformAdapter.get()});
-        assert(snapshot.platform.availability == debug_ui::DebugAvailability::kAvailable);
-        assert(snapshot.platform.value.width == 800 && snapshot.platform.value.height == 600);
+        const auto surface = state.platformAdapter->readPlatformDiagnostics();
+        assert(surface.surfaceAvailable && surface.width == 800 && surface.height == 600);
         assert(!state.platformAdapter->loadHostFonts(L"missing-axiom-font.otf", L"fonts"));
         assert(state.platformAdapter->loadHostFonts(L"axiom-font.otf", L"fonts"));
         assert(!state.host->publicComposition().controlFacade().readFontCatalog().entries.empty());
@@ -393,43 +388,22 @@ int main(int argc, char** argv) {
             assert(state.facade->readTextEditor().format.fontSize == 24);
             std::printf("Shape preset %u: live reedit pixels/caret and whole-label Facade format pass\n", preset);
         }
-        state.debugUi = std::make_unique<debug_ui::WindowsDebugUiHost>();
-        assert(state.debugUi->initialize(owner));
-        state.controller = std::make_unique<debug_ui::DebugController>(
-            debug_ui::DebugControllerContext{state.facade});
-        state.controller->uiState().setWorkspace(debug_ui::WorkspaceId::kControl);
-        state.debugUi->setController(state.controller.get());
-        auto& io = ImGui::GetIO();
-        io.IniFilename = nullptr;
-        io.DisplaySize = ImVec2(410, 560);
-        io.DeltaTime = 1.0F / 60.0F;
-        for (int i = 0; i < 2; ++i) {
-            ImGui::NewFrame();
-            (void)state.controller->buildImGuiFrame();
-            ImGui::Render();
-        }
-        auto& gui = *ImGui::GetCurrentContext();
-        ImGuiWindow* content = nullptr;
-        for (auto* window : gui.Windows)
-            if (std::string_view(window->Name).find("/##content_") != std::string_view::npos)
-                content = window;
-        assert(content);
-        // Exercise the real widget -> Router -> Facade -> selected Shape path,
-        // with the text editor closed and Italic as an unchanged sibling leaf.
-        const auto beforeWidget = state.facade->readTextEditor();
-        assert(!beforeWidget.formatObject.isZero());
-        assert(beforeWidget.format.bold.value_or(false));
-        ImGui::NewFrame();
-        gui.NavActivateId = gui.NavActivateDownId = content->GetID("Bold");
-        gui.NavInputSource = ImGuiInputSource_Keyboard;
-        assert(state.controller->buildImGuiFrame());
-        ImGui::Render();
+        const auto selectedLabel = state.facade->readTextEditor();
+        assert(selectedLabel.phase == runtime::TextPhase::kClosed);
+        assert(!selectedLabel.formatObject.isZero());
+        assert(selectedLabel.format.bold.value_or(false));
+        runtime::TextIntent format;
+        format.kind = runtime::TextIntentKind::kFormat;
+        format.clientId = 0xFC026;
+        format.requestId = 4;
+        format.target = control.target;
+        format.object = selectedLabel.formatObject;
+        format.format.bold = false;
+        assert(state.facade->submitTextIntent(format).status == runtime::TextStatus::kQueued);
         assert(composition.ownerPump());
         assert(state.facade->readTextEditor().phase == runtime::TextPhase::kClosed);
         assert(!state.facade->readTextEditor().format.bold.value_or(true));
         assert(state.facade->readTextEditor().format.italic.value_or(false));
-        std::puts("Real Debug UI Bold widget: selected Shape label updated without an editor session");
-        state.debugUi->shutdown();
         DestroyWindow(owner);
         UnregisterClassW(klass.lpszClassName, instance);
         return 0;
@@ -481,44 +455,24 @@ int main(int argc, char** argv) {
         assert(composition.semanticObjectCount() == 10);
     }
     const auto objectsBefore = composition.semanticObjectCount();
-    state.debugUi = std::make_unique<debug_ui::WindowsDebugUiHost>();
-    assert(state.debugUi->initialize(owner));
-    state.controller = std::make_unique<debug_ui::DebugController>(
-        debug_ui::DebugControllerContext{state.facade});
-    state.controller->uiState().setWorkspace(debug_ui::WorkspaceId::kControl);
-    state.debugUi->setController(state.controller.get());
-    auto& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = ImVec2(410, 560);
-    io.DeltaTime = 1.0F / 60.0F;
-    // Materialize real workbench child IDs, then activate the real Text widget.
-    for (int i = 0; i < 2; ++i) {
-        ImGui::NewFrame();
-        (void)state.controller->buildImGuiFrame();
-        ImGui::Render();
-    }
-    ImGuiWindow* content = nullptr;
-    auto& g = *ImGui::GetCurrentContext();
-    for (auto* window : g.Windows)
-        if (std::string_view(window->Name).find("/##content_") != std::string_view::npos)
-            content = window;
-    assert(content);
-    ImGui::NewFrame();
-    g.NavActivateId = g.NavActivateDownId = content->GetID("Text tool");
-    g.NavInputSource = ImGuiInputSource_Keyboard;
-    assert(state.controller->buildImGuiFrame());
-    ImGui::Render();
-    assert(composition.ownerPump());
-    const auto tool =
-        state.facade->readCanvasControlSnapshot(state.facade->mountedCanvasTargets().front()).tool;
-    std::printf("after Text widget: tool=%u phase=%u objects=%zu\n",
-                static_cast<unsigned>(tool),
-                static_cast<unsigned>(state.facade->readTextEditor().phase),
-                composition.semanticObjectCount());
-    std::fflush(stdout);
-    assert(tool == runtime::CanvasToolKind::kText);
-    SetFocus(state.debugUi->nativeWindow());
-    assert(GetFocus() == state.debugUi->nativeWindow());
+    runtime::CanvasControlRequest tool;
+    tool.clientId = 0xFC020;
+    tool.target = state.facade->mountedCanvasTargets().front();
+    tool.payload.kind = runtime::CanvasControlPayloadKind::kSelectTool;
+    tool.payload.tool = runtime::CanvasToolKind::kText;
+    const auto selectTextTool = [&] {
+        ++tool.requestId;
+        assert(state.facade->submitCanvasControl(tool).state == runtime::ProductControlState::kQueued);
+        assert(composition.ownerPump());
+        assert(state.facade->readCanvasControlSnapshot(tool.target).tool == runtime::CanvasToolKind::kText);
+    };
+    // Start keyboard focus on a sibling control, as a host toolbar would.
+    const auto toolbar = CreateWindowExW(0, L"BUTTON", L"Text", WS_CHILD,
+        0, 0, 100, 32, owner, nullptr, instance, nullptr);
+    assert(toolbar);
+    selectTextTool();
+    SetFocus(toolbar);
+    assert(GetFocus() == toolbar);
     if (mode == "touch") {
         POINT point{550, 200};
         assert(ClientToScreen(owner, &point));
@@ -562,38 +516,34 @@ int main(int argc, char** argv) {
         if (mode == "format") {
             textIntent(state, runtime::TextIntentKind::kSelectAll);
             pumpWindowsText(state);
-            const auto readFlag = [&](std::string_view name) {
-                const auto f = state.facade->readTextEditor().format;
-                if (name == "Bold") return f.bold.value_or(false);
-                if (name == "Italic") return f.italic.value_or(false);
-                if (name == "Underline") return f.underline.value_or(false);
-                if (name == "Strike") return f.strikethrough.value_or(false);
-                return f.bulleted.value_or(false);
+            using Format = runtime::TextFormatPatch;
+            std::optional<bool> Format::* const fields[] = {
+                &Format::bold, &Format::italic, &Format::underline,
+                &Format::strikethrough, &Format::bulleted,
             };
-            for (const char* label : {"Bold", "Italic", "Underline", "Strike", "Bulleted list"}) {
+            runtime::TextIntent format;
+            format.kind = runtime::TextIntentKind::kFormat;
+            format.clientId = 0xFC021;
+            format.target = tool.target;
+            for (const auto field : fields) {
                 for (const bool enabled : {true, false, true}) {
-                    SetFocus(state.debugUi->nativeWindow());
-                    ImGui::NewFrame();
-                    g.NavActivateId = g.NavActivateDownId = content->GetID(label);
-                    g.NavInputSource = ImGuiInputSource_Keyboard;
-                    (void)state.controller->buildImGuiFrame();
-                    ImGui::Render();
+                    ++format.requestId;
+                    format.token = state.facade->readTextEditor().token;
+                    format.format = {};
+                    format.format.*field = enabled;
+                    assert(state.facade->submitTextIntent(format).status == runtime::TextStatus::kQueued);
                     assert(composition.ownerPump());
                     for (int frame = 0; frame < 3; ++frame) {
-                        ImGui::NewFrame();
-                        (void)state.controller->buildImGuiFrame();
-                        ImGui::Render();
-                        assert(readFlag(label) == enabled);
-                        assert(state.facade->readTextEditor().phase == runtime::TextPhase::kEditing);
+                        pumpWindowsText(state);
+                        const auto editor = state.facade->readTextEditor();
+                        assert((editor.format.*field).value_or(false) == enabled);
+                        assert(editor.phase == runtime::TextPhase::kEditing);
                     }
-                    std::printf("format %s=%d selection=%u\n", label, enabled,
-                                state.facade->readTextEditor().selection.length);
                 }
             }
-            state.debugUi->shutdown();
             DestroyWindow(owner);
             UnregisterClassW(klass.lpszClassName, instance);
-            std::puts("PASS: five real format widgets keep Runtime readback across frames");
+            std::puts("PASS: five format intents keep Runtime readback across frames");
             return 0;
         }
         SendMessageW(GetFocus(), WM_KEYDOWN, VK_RETURN, 0);
@@ -615,7 +565,7 @@ int main(int argc, char** argv) {
             for (int attempt = 0; attempt < 3; ++attempt) {
                 // Selected-object click and Win32 double-click must retain the
                 // existing text session and its object identity.
-                SetFocus(state.debugUi->nativeWindow());
+                SetFocus(toolbar);
                 SendMessageW(owner, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(554, 207));
                 SendMessageW(owner, WM_LBUTTONUP, 0, MAKELPARAM(554, 207));
                 SendMessageW(owner, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(554, 207));
@@ -630,32 +580,21 @@ int main(int argc, char** argv) {
                 assert(editing.token.object == originalObject);
                 assert(editing.projection == u"A\u4f60\u597d");
                 assert(GetFocus() == owner);
-                SetFocus(state.debugUi->nativeWindow());
-                pumpWindowsText(state);
-                assert(state.facade->readTextEditor().phase == runtime::TextPhase::kEditing);
-                assert(state.facade->readTextEditor().token == editing.token);
                 textIntent(state, runtime::TextIntentKind::kFinish);
                 pumpWindowsText(state);
                 assert(state.facade->readTextEditor().phase == runtime::TextPhase::kClosed);
                 assert(composition.semanticObjectCount() == objectsBefore + 1);
             }
         }
-        // Finish returns to Select. Explicitly reselect the actual Text widget
-        // before checking that another canvas click starts an empty draft.
-        SetFocus(state.debugUi->nativeWindow());
-        ImGui::NewFrame();
-        g.NavActivateId = g.NavActivateDownId = content->GetID("Text tool");
-        g.NavInputSource = ImGuiInputSource_Keyboard;
-        assert(state.controller->buildImGuiFrame());
-        ImGui::Render();
-        assert(composition.ownerPump());
+        // Finish returns to Select. Choose Text again before starting a new draft.
+        SetFocus(toolbar);
+        selectTextTool();
         SendMessageW(owner, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(550, 300));
         SendMessageW(owner, WM_LBUTTONUP, 0, MAKELPARAM(550, 300));
         assert(state.facade->readTextEditor().phase == runtime::TextPhase::kEditing);
         assert(composition.semanticObjectCount() == objectsBefore + 1);
     }
-    state.debugUi->shutdown();
     DestroyWindow(owner);
     UnregisterClassW(klass.lpszClassName, instance);
-    std::puts("PASS: real Text widget / host canvas entry");
+    std::puts("PASS: Text tool / Win32 canvas entry");
 }

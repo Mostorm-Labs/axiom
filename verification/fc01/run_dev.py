@@ -56,7 +56,6 @@ def main() -> int:
     parser.add_argument("--android-ndk", type=Path,
                         help="Pinned Android NDK root for the android-native profile")
     parser.add_argument("--windows-host", action="store_true")
-    parser.add_argument("--debug-ui", action="store_true")
     parser.add_argument("--build-only", action="store_true")
     args = parser.parse_args()
     if args.profile == "windows-host" and not args.windows_host:
@@ -117,16 +116,13 @@ def main() -> int:
     else:
         configure += ["-DBUILD_TESTING=OFF",
                       "-DCANVAS_BUILD_RF01=ON", "-DCANVAS_BUILD_RENDER=ON",
-                      "-DAXIOM_BUILD_RUNTIME_QUALIFICATION=ON",
-                      "-DAXIOM_BUILD_DEBUG_UI=" + ("ON" if args.debug_ui else "OFF"),
-                      "-DAXIOM_DEBUG_UI_PROFILE=" + ("full" if args.debug_ui else "off")]
+                      "-DAXIOM_BUILD_RUNTIME_QUALIFICATION=ON"]
     if args.skia_root:
         configure += [f"-DCANVAS_SKIA_SDK_ROOT={args.skia_root.resolve().as_posix()}",
                       "-DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON"]
     if args.windows_host:
         configure += ["-DCANVAS_BUILD_RF01=ON", "-DCANVAS_BUILD_RENDER=ON",
-                      "-DAXIOM_BUILD_RUNTIME_QUALIFICATION=ON", "-DAXIOM_BUILD_DEBUG_UI=ON",
-                      "-DAXIOM_DEBUG_UI_PROFILE=full"]
+                      "-DAXIOM_BUILD_RUNTIME_QUALIFICATION=ON", "-DAXIOM_BUILD_MINIMAL_RUNTIME_HOST=ON"]
     rc = 0
     if not args.no_protobuf:
         facts_path = logs / "semantic-environment.json"
