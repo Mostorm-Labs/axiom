@@ -33,6 +33,7 @@ export function layoutDemoChrome(width: number, height: number, toolCount: numbe
   titleWidth: number;
   headerWidth: number;
   toolWidth: number;
+  historyWidth: number;
   toolScrollable: boolean;
   brushWidth: number;
   brushScrollable: boolean;

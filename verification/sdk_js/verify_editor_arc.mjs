@@ -108,8 +108,13 @@ const shapes = ['矩形','椭圆','三角形','菱形','平行四边形','直线
 const label = locator => locator.evaluateAll(elements => elements.map(el => el.getAttribute('aria-label') || el.textContent.trim()));
 const toolbarControls = page => control(page,'shape-toolbar-buttons').locator('button:visible');
 const focusId = page => page.evaluate(() => document.activeElement.id);
-const headerBars = ['identity','drawing-tools','share-tools'];
-const footerBars = ['navigation-tools','brush-tools','page-navigation'];
+const headerBars = ['identity','share-tools'];
+const footerBars = ['navigation-tools','drawing-tools','page-navigation'];
+async function showPens(page) {
+  const tray = control(page,'brush-tools');
+  if (!await tray.isVisible()) await page.locator('#drawing-tools [data-tool="tool:0"]').click();
+  await tray.waitFor();
+}
 async function checkLandscapeBars(page, touch) {
   const visibleBar = async id => {
     const shell = control(page,id+'-shell');
@@ -118,16 +123,19 @@ async function checkLandscapeBars(page, touch) {
   const header = await Promise.all(headerBars.map(visibleBar));
   const footer = await Promise.all(footerBars.map(visibleBar));
   const {width,height} = page.viewportSize();
-  assert.deepEqual(header.map(bar => bar.height),[38,38,38],'all three visible header bars are 38 px high');
-  assert(header.every(bar => bar.y === header[1].y),'header bars align at the top');
-  assert.deepEqual(footer.map(bar => bar.height),[38,56,38],'footer side capsules are shorter than the pen tray');
+  assert.deepEqual(header.map(bar => bar.height),[38,38]);
+  assert.equal(header[0].y,header[1].y);
+  assert.equal(header[0].x,20);
+  assert.equal(header[1].x + header[1].width,width - 20);
+  assert.deepEqual(footer.map(bar => bar.height),[38,38,38]);
   assert(footer.every(bar => bar.y + bar.height === height - 20),'footer bars align at the bottom');
-  for (const [left,center,right] of [header,footer]) {
-    assert.equal(left.x,20);
-    assert.equal(right.x + right.width,width - 20);
-    assert.equal(center.x + center.width / 2,width / 2);
-    assert(left.x + left.width < center.x && center.x + center.width < right.x,'the three bars fit on one row');
-  }
+  const [left,center,right] = footer;
+  assert.equal(left.x,20);
+  assert.equal(right.x + right.width,width - 20);
+  const history=await dimensions(control(page,'history-tools'));
+  assert(center.x+center.width<history.x && history.x+history.width<right.x);
+  assert(Math.abs(center.x+history.x+history.width-width)<2);
+  assert(left.x + left.width < center.x && center.x + center.width < right.x,'the three bars fit on one row');
   const theme = await page.locator('html').getAttribute('data-appearance');
   measures[(touch ? 'touch-' : '') + theme + '-bar-shells'] = {header,footer};
   return {header,footer};
@@ -143,7 +151,7 @@ async function desktop(theme) {
   const first = top.locator('button:visible').first();
   const main = await dimensions(first);
   assert.deepEqual([main.width,main.height],[32,32],'desktop main-tool hit area');
-  assert.deepEqual(await dimensions(top).then(({width,height}) => [width,height]),[293,38]);
+  assert.deepEqual(await dimensions(top).then(({width,height}) => [width,height]),[363,38]);
   assert((await dimensions(top)).radius >= 20,'desktop main shell is a capsule');
   assert(main.radius >= 16 && main.icon[0] < 24,'primary control and its glyph have independent sizes');
   measures[theme+'-main-button'] = main;
@@ -178,7 +186,7 @@ async function desktop(theme) {
   await control(page,'shape-tool').press('ArrowDown');
   const shapeMenu = control(page,'shape-options');
   await shapeMenu.waitFor();
-  const shapeButtons = shapeMenu.locator('button:visible');
+  const shapeButtons = shapeMenu.locator('button[data-tool]:visible');
   assert.deepEqual(await label(shapeButtons),shapes);
   assert.deepEqual(await shapeButtons.evaluateAll(buttons=>buttons.map(button=>button.innerText.trim())),shapes.map(()=>''));
   assert.equal(await shapeButtons.first().evaluate(button=>button===document.activeElement),true);
@@ -186,7 +194,9 @@ async function desktop(theme) {
   assert.equal(await shapeButtons.nth(1).evaluate(button=>button===document.activeElement),true);
   assert.equal((await dimensions(shapeButtons.nth(1))).radius,6);
   assert.deepEqual(await selection(page),beforeShape);
-  assert.deepEqual(await dimensions(control(page,'tool-options-row')).then(({width,height})=>[width,height]),[244,38]);
+  const box=await dimensions(control(page,'tool-options-row')), rail=await dimensions(top);
+  assert(Math.abs(box.x+box.width/2-rail.x-rail.width/2)<1);
+  await control(page,'shape-paint').waitFor();
   await capture(page,theme+'-shapes',{bar:top,menu:control(page,'tool-options-row')});
   await escapeMenu(page,'shape-tool','tool-options-row');
 
@@ -196,7 +206,7 @@ async function desktop(theme) {
   assert.equal(await control(page,'pdf-import').isDisabled(),true);
   await escapeMenu(page,'insert-toggle','insert-tools');
   const more = await openMenu(page,'more-toggle','more-tools',theme,'more');
-  assert.deepEqual(await label(more.locator('button:visible')),['表格','分区','视频','评论']);
+  assert.deepEqual(await label(more.locator('button:visible')),['视频','评论']);
   await escapeMenu(page,'more-toggle','more-tools');
 
   await control(page,'shape-tool').click();
@@ -300,7 +310,7 @@ async function desktop(theme) {
   assert.equal(await zoom.getByRole('button',{name:'100%'}).getAttribute('aria-pressed'),'true');
   await escapeMenu(page,'zoom-level','zoom-preset-panel');
   const pen = page.locator('#ink-options [data-brush="round-handdrawn"]');
-  await pen.click();
+  await showPens(page);
   await pen.click();
   const brush = control(page,'brush-settings-panel');
   await brush.waitFor();
@@ -467,10 +477,10 @@ async function narrowEditor() {
 
   await checkViewport(320,622);
   await view('narrow-more').press('ArrowDown');
-  assert.equal(await page.evaluate(() => document.activeElement.textContent),'平移');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent),'点选');
   const tools = view('narrow-tools');
   await tools.getByRole('button',{name:'图形',exact:true}).tap();
-  await view('shape-options').getByRole('button',{name:'矩形',exact:true}).tap();
+  await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape===0);
   await draw(page,[79,218],[240,322]);
   await page.waitForFunction(() => sdk.readSelection().kind === 1 && !sdk.readState().pending?.intents.length);
   await page.evaluate(async () => {
@@ -539,7 +549,7 @@ async function conditionalTools() {
   const first = [440,310], last = [640,435];
   await chooseShape('矩形');
   await draw(page,first,last);
-  await expectButtons(['变换图形','填充','描边','外观','更多对象操作']);
+  await expectButtons(['变换图形','填充','描边','外观','More actions']);
   await capture(page,'dark-empty-shape',{bar:control(page,'shape-toolbar-buttons')});
   const beforeLock = await selection(page);
   await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark');
@@ -583,7 +593,7 @@ async function conditionalTools() {
   await page.evaluate(() => sdk.multi.setPermission('localSingleUser'));
   await toolbar.getByRole('button',{name:'组合',exact:true}).click();
   await page.waitForFunction(() => sdk.readSelection().kind === 9);
-  await expectButtons(['取消组合','更多对象操作']);
+  await expectButtons(['取消组合','More actions']);
   assert.equal(await toolbar.getByRole('button',{name:'取消组合',exact:true}).isEnabled(),true);
   await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark','group');
   await escapeMenu(page,'shape-actions-toggle','shape-actions-panel');
@@ -622,7 +632,7 @@ async function conditionalTools() {
   await page.waitForFunction(() => sdk.readSelection().kind === 4 && sdk.text.read().phase === 0 &&
     !sdk.readState().pending?.intents.length);
   await control(page,'shape-edit-text').waitFor();
-  await expectButtons(['编辑文字','更多对象操作']);
+  await expectButtons(['编辑文字','More actions']);
   await capture(page,'dark-text',{bar:control(page,'shape-toolbar-buttons')});
   await control(page,'shape-edit-text').click();
   await page.waitForFunction(() => sdk.text.read().selection[1] === 4);
@@ -683,19 +693,20 @@ async function conditionalTools() {
 async function landscapeTouch() {
   const tablet = await open({width:1180,height:820},'light',true);
   const {header,footer} = await checkLandscapeBars(tablet,true);
-  const [identity,bar,share] = await Promise.all(headerBars.map(id => dimensions(control(tablet,id))));
+  const bar = await dimensions(control(tablet,'drawing-tools'));
+  const [identity,share] = await Promise.all(headerBars.map(id => dimensions(control(tablet,id))));
   assert.deepEqual([identity.height,bar.height,share.height],[46,46,46],'touch header row preserves its layout space');
-  assert.equal(identity.y,bar.y);
-  assert.equal(share.y,bar.y);
-  [identity,bar,share].forEach((row,index) => {
+  assert.equal(identity.y,share.y);
+  assert(bar.y > share.y);
+  [identity,share].forEach((row,index) => {
     const shell = header[index];
     assert.equal(shell.y + shell.height / 2,row.y + row.height / 2);
   });
   const activeTool = control(tablet,'drawing-tools').locator('button[aria-pressed=true]').first();
   const mainButtons = await control(tablet,'drawing-tools').locator('button:visible').all();
   const cells = await Promise.all(mainButtons.map(dimensions));
-  for (let index = 2; index < cells.length; index++) {
-    assert.equal(cells[index].x-cells[index-1].x,44,'adjacent touch controls share an edge');
+  for (let index = 1; index < cells.length; index++) {
+    assert.equal(cells[index].x-cells[index-1].x,index===2 ? 45 : 44,'only the divider after select adds a pixel');
   }
   assert.deepEqual(await activeTool.evaluate(button => {
     const {width,height,borderRadius} = getComputedStyle(button,'::before');
@@ -723,11 +734,12 @@ async function landscapeTouch() {
   };
   await tapAboveShell('board-toggle','board-tools',header[0]);
   await escapeMenu(tablet,'board-toggle','board-tools');
-  const shapeMenu = await tapAboveShell('shape-tool','tool-options-row',header[1]);
-  assert.equal((await dimensions(shapeMenu)).y,bar.y + bar.height + 6,'shape menu follows the top toolbar');
+  const shapeMenu = await tapAboveShell('shape-tool','tool-options-row',footer[1]);
+  const shapeBox = await dimensions(shapeMenu);
+  assert.equal(shapeBox.y + shapeBox.height,bar.y - 6,'shape menu opens above the primary toolbar');
   await touchTargets(['shape-options']);
   await escapeMenu(tablet,'shape-tool','tool-options-row');
-  const properties = await tapAboveShell('parameters-toggle','properties',header[2]);
+  const properties = await tapAboveShell('parameters-toggle','properties',header[1]);
   assert.equal((await dimensions(properties)).y,share.y + share.height + 10,'debug panel follows the header');
   await escapeMenu(tablet,'parameters-toggle','properties');
   const nav = await dimensions(control(tablet,'navigation-tools'));
@@ -742,11 +754,12 @@ async function landscapeTouch() {
   await escapeMenu(tablet,'zoom-level','zoom-preset-panel');
   const pages = await tapAboveShell('page-toggle','page-panel',footer[2]);
   const pageBounds = await dimensions(pages);
-  assert.equal(pageBounds.y + pageBounds.height,footer[1].y);
+  assert.equal(pageBounds.y + pageBounds.height,bar.y);
   await escapeMenu(tablet,'page-toggle','page-panel');
+  await showPens(tablet);
   const brush = await openMenu(tablet,'brush-settings-toggle','brush-settings-panel','light','touch-brush');
   const brushBounds = await dimensions(brush);
-  assert.equal(brushBounds.y + brushBounds.height,footer[1].y - 8);
+  assert.equal(brushBounds.y + brushBounds.height,(await dimensions(control(tablet,'brush-tools'))).y - 8);
   await touchTargets(['shared-colors']);
   await control(tablet,'shared-custom-color').click();
   await touchTargets(['brush-settings-panel']);
@@ -775,6 +788,7 @@ async function landscapeGlass(theme, touch = false) {
   for (const id of ['identity','drawing-tools','share-tools','navigation-tools','page-navigation']) {
     assert.match(await backdrop(id+'-shell',null),/blur\(/,id+' blurs the actual backdrop');
   }
+  await showPens(page);
   assert.match(await backdrop('brush-tools','::before'),/blur\(/);
   const triggerCheck = async (selector, state) => {
     const trigger = page.locator(selector);
@@ -825,6 +839,7 @@ async function landscapeGlass(theme, touch = false) {
   await selectedPen.click();
   for (const [trigger,panel] of [['board-toggle','board-tools'],['parameters-toggle','properties'],
     ['zoom-level','zoom-preset-panel'],['page-toggle','page-panel'],['brush-settings-toggle','brush-settings-panel']]) {
+    if (trigger==='brush-settings-toggle') await showPens(page);
     await openMenu(page,trigger,panel,theme);
     await triggerCheck('#'+trigger,'aria-expanded');
     if (touch) await capture(page,name+'-'+trigger);
@@ -841,6 +856,7 @@ async function landscapeGlass(theme, touch = false) {
   await control(page,'zoom-preset-panel').getByRole('button',{name:'200%',exact:true}).click();
   await page.waitForFunction(() => sdk.readState().camera.scale === 2);
   await page.mouse.move(965,460);
+  await showPens(page);
   await capture(page,name+'-on',{tray:control(page,'brush-tools'),header:control(page,'tools')});
   const withStroke = await selection(page);
   await openAppearance(page);
@@ -849,6 +865,7 @@ async function landscapeGlass(theme, touch = false) {
   assert.deepEqual(await selection(page),withStroke,'toggling back preserves the stroke and zoom');
   assert.equal(await backdrop('identity-shell',null),'none');
   await page.mouse.move(965,460);
+  await showPens(page);
   await capture(page,name+'-off',{tray:control(page,'brush-tools'),header:control(page,'tools')});
   await openAppearance(page);
   await glass.click();
@@ -885,6 +902,7 @@ async function brushBoardColors() {
     return ctx.getImageData(0,0,1,1).data[0]===128;
   });
   const pick = async (visible,dark) => {
+    await showPens(page);
     await control(page,'brush-settings-toggle').click();
     const choice = palette.getByRole('button',{name:visible ? '白' : '黑',exact:true});
     await choice.click();
@@ -927,6 +945,7 @@ async function brushBoardColors() {
     }
   };
   for (let i=0;i<8;i++) {
+    await showPens(page);
     if(i) await pens.nth(i).click();
     await pick(0,false);
     await drawInk(180,i,false);
@@ -945,6 +964,7 @@ async function brushBoardColors() {
   await page.waitForFunction(()=>[...document.querySelectorAll('button[data-brush] .nib-ink')]
     .every(n=>getComputedStyle(n).fill==='rgb(0, 0, 0)'));
   for (let i=0;i<8;i++) {
+    await showPens(page);
     await pens.nth(i).click();
     await pick(255,true);
     await drawInk(920,i,true);
@@ -962,6 +982,7 @@ async function landscapeBrushColors() {
   const marker = tray.getByRole('button',{name:'Marker',exact:true});
   const nib = button => button.locator('.nib-ink').evaluate(icon => getComputedStyle(icon).fill);
   const swatch = () => tray.locator('.shared-ink').evaluate(dot => getComputedStyle(dot).backgroundColor);
+  await showPens(page);
   const penGlyphs = await tray.locator('button[data-brush] .nib-ink').evaluateAll(tips => tips.map(tip => {
     const outline = tip.ownerSVGElement.querySelector('path:not(.nib-ink)');
     return {tipHeight:tip.getBBox().height, weight:parseFloat(getComputedStyle(outline).strokeWidth)};
@@ -982,6 +1003,7 @@ async function landscapeBrushColors() {
   await draw(page,[360,280],[600,280]);
   await page.waitForFunction(() => sdk.readState().objects === 1);
 
+  await showPens(page);
   await marker.click();
   await page.waitForFunction(() => sdk.readBrushConfig().family === 2);
   assert.equal(await swatch(),'rgb(255, 235, 59)');
@@ -989,6 +1011,7 @@ async function landscapeBrushColors() {
   await control(page,'ink-color').fill('#71b9b5');
   await page.waitForFunction(() => Math.round(sdk.readBrushConfig().color[0]*255) === 113);
   await escapeMenu(page,'parameters-toggle','properties');
+  await showPens(page);
   assert.equal(await nib(pen),'rgb(242, 120, 108)');
   assert.equal(await swatch(),'rgb(113, 185, 181)');
   await draw(page,[360,343],[600,343]);
@@ -1003,6 +1026,7 @@ async function landscapeBrushColors() {
   });
   assert(pixels[0][0] > 220 && pixels[0][1] < 140 && pixels[0][3] > 230,'exported Pen stroke is red');
   assert(pixels[1][1] > 165 && pixels[1][0] < 135 && pixels[1][3] > 60,'exported Marker stroke is teal');
+  await showPens(page);
   await capture(page,'brush-colors-marker',{tray});
 
   await pen.click();
@@ -1012,8 +1036,10 @@ async function landscapeBrushColors() {
   await capture(page,'brush-colors-pen',{tray});
   await page.reload();
   await page.locator('#tools[aria-busy="false"]').waitFor({timeout:30000});
+  await showPens(page);
   assert.equal(await swatch(),'rgb(242, 120, 108)');
   assert.equal(await nib(marker),'rgb(113, 185, 181)');
+  await showPens(page);
   await marker.click();
   await page.waitForFunction(() => sdk.readBrushConfig().family === 2);
   assert.equal(await swatch(),'rgb(113, 185, 181)');
@@ -1030,7 +1056,9 @@ async function responsiveFooter(touch) {
   await draw(page,[440,280],[650,405]);
   await page.waitForFunction(() => sdk.readState().selected.length === 1 && sdk.readState().canUndo);
   const before = await selection(page);
-  const controls = ['fit','anchor-zoom-out','anchor-zoom-in','undo','redo'];
+  const controls = ['fit','anchor-zoom-out','anchor-zoom-in'];
+  await page.locator('#drawing-tools [data-tool="tool:0"]').press('ArrowDown');
+  await view('brush-tools').waitFor();
   let lastWidth = Infinity;
   const sizes = [[1366,touch ? 3 : 0],[1200,touch ? 3 : 1],[1150,3],[1110,3],[1060,4],[1030,5]];
   if (touch) sizes.splice(2,0,[1180,3]);
@@ -1041,15 +1069,19 @@ async function responsiveFooter(touch) {
     const overflow = await navigation.evaluate(node => [node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight]);
     assert.deepEqual(overflow,[0,0],`${width}px navigation fits without scrolling (${touch ? 'touch' : 'mouse'})`);
     const tray = await dimensions(view('brush-tools'));
-    assert(Math.abs(tray.x + tray.width/2 - width/2) < 1,`${width}px pen tray stays centered`);
+    const main=await dimensions(view('drawing-tools'));
+    assert(Math.abs(tray.x+tray.width/2-main.x-main.width/2)<1,'pen tray centered over tools');
+    assert(await view('undo').isVisible() && await view('redo').isVisible());
     assert(touch ? tray.width <= lastWidth : tray.width < lastWidth,
       `${width}px pen tray makes room without shrinking the pen buttons`);
     lastWidth = tray.width;
     const left = await dimensions(navigation), right = await dimensions(view('page-navigation'));
-    assert(left.x + left.width < tray.x && tray.x + tray.width < right.x,'bottom controls do not overlap');
+    const dock = await dimensions(view('tool-cluster'));
+    assert(left.x + left.width < dock.x && dock.x + dock.width < right.x,'bottom controls do not overlap');
+    assert(tray.y + tray.height < dock.y,'the pen tray is above the dock');
     if (touch && width === 1180) {
-      const leftGap = tray.x - (left.x + left.width), rightGap = right.x - (tray.x + tray.width);
-      assert(Math.abs(leftGap-rightGap) <= 32,`1180px footer gaps are ${leftGap}px and ${rightGap}px`);
+      const leftGap = dock.x - (left.x + left.width), rightGap = right.x - (dock.x + dock.width);
+      assert(leftGap >= 8 && rightGap >= 8,`1180px footer gaps are ${leftGap}px and ${rightGap}px`);
       const fullPens = await view('ink-options').evaluate(strip => {
         const bounds = strip.getBoundingClientRect();
         return [...strip.querySelectorAll('button[data-brush]')].filter(button => {

@@ -68,12 +68,12 @@ export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFoo
   const divider = 1;
 
   const fullToolWidth = toolCount * (cell + toolGap) + divider + 2 * (railInset + toolPadding);
-  const toolWidth = Math.min(available, fullToolWidth);
+  const historyWidth = 2 * cell + railGap + rails;
+  const toolWidth = Math.min(Math.max(1,available - historyWidth - gap), fullToolWidth);
   // Desktop editor uses 36 + 34 px buttons, a 2 px gap and 4 px on either side.
   headerWidth ||= editor ? (touchFooter ? 2 * cell + 8 : 80) : 2 * cell + rails;
-  const headerSide = (available - toolWidth) / 2 - gap;
-  const topStacked = headerSide < Math.max(3 * cell + 20, headerWidth);
-  const titleWidth = Math.max(1, Math.min(215, topStacked ? available - headerWidth - gap : headerSide));
+  const titleWidth = Math.max(1, Math.min(215, available - headerWidth - gap));
+  const topStacked = available - titleWidth - headerWidth < 3 * cell + 2 * gap;
 
   // The eraser and color are outside the scrollable brush strip.
   const brushTrayExtras = brushCell + colorWidth + divider + 2 * brushPadding + 3 * brushGap + 2;
@@ -83,21 +83,18 @@ export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFoo
   const fullPageWidth = minimumPageWidth + 2 * (cell + railGap);
   const pageArrowsFit = minimumNavigation + gap + fullPageWidth <= available;
   const pageWidth = pageArrowsFit ? fullPageWidth : Math.min(minimumPageWidth, Math.max(1, available - minimumNavigation - gap));
-  const singleRowBrushSpace = available - 2 * (Math.max(pageWidth, minimumNavigation) + gap);
-  const minimumBrushWidth = touchFooter || editor ? Math.min(fullBrushWidth, brushTrayExtras + 3 * brushCell) : fullBrushWidth;
-  const brushSpace = singleRowBrushSpace >= minimumBrushWidth
-    ? Math.min(singleRowBrushSpace, touchFooter?.trayWidth ?? fullBrushWidth) : available;
+  // The pen palette floats above the tools and has the full row to itself.
+  const brushSpace = Math.min(available, touchFooter?.trayWidth ?? available);
   // Fit a whole number of pen buttons between the fixed controls.
   const fittedBrushes = Math.floor((brushSpace - brushTrayExtras) / brushCell);
   const brushWidth = Math.min(brushSpace, fullBrushWidth, (touchFooter || editor) && fittedBrushes > 0
     ? brushTrayExtras + fittedBrushes * brushCell : fullBrushWidth);
-  const footerSide = (available - brushWidth) / 2 - gap;
+  const footerSide = (available - toolWidth - historyWidth - gap) / 2 - gap;
   const bottomStacked = footerSide < Math.max(pageWidth, minimumNavigation);
   const navigationSpace = bottomStacked ? Math.max(1, available - pageWidth - gap) : footerSide;
 
   const slot = cell + railGap;
-  const commands = [['fit', slot], ...editor ? [] : [['zoom', 2 * slot]],
-    ['undo', slot], ['redo', slot + divider + railGap]];
+  const commands = [['fit', slot], ...editor ? [] : [['zoom', 2 * slot]]];
   let navigationWidth = minimumNavigation + zoomWidth - minimumZoomWidth + commands.reduce((total, [, size]) => total + size, 0);
   const overflow = editor ? ['zoom'] : [];
   for (const [command, size] of commands) {
@@ -106,7 +103,7 @@ export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFoo
     navigationWidth -= size;
   }
 
-  return {chrome, gutter, topStacked, bottomStacked, titleWidth, headerWidth, toolWidth,
+  return {chrome, gutter, topStacked, bottomStacked, titleWidth, headerWidth, toolWidth, historyWidth,
     toolScrollable: toolWidth < fullToolWidth, brushWidth, brushScrollable: brushWidth < fullBrushWidth,
     navigationWidth: Math.min(navigationWidth, navigationSpace), pageWidth, pageArrowsFit, overflow};
 }

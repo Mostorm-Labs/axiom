@@ -70,6 +70,7 @@ export const canvasResolution = resolutionCommand
   }
   : undefined;
 
+export function useDemoObjectKeys(_execute?: (key:string)=>void) {}
 export function useDemoSelectionEscape(_dismiss: (() => void) | undefined) {}
 export function useDemoTouchControls() {
   return Platform.OS === 'android' || (Platform.OS === 'ios' && Platform.isPad);

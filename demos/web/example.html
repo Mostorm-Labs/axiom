@@ -19,7 +19,7 @@
   .chrome-bar, .dock-panel { border: 1px solid var(--demo-edge); border-radius: 12px; background: var(--demo-surface); box-shadow: 0 5px 24px var(--demo-shade); }
   .chrome-shell { display: none; }
   #tools, #board-chrome { position: fixed; z-index: 6; inset-inline: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; pointer-events: none; }
-  #tools { top: 12px; grid-template-areas: "identity tools share"; align-items: start; }
+  #tools { top: 12px; grid-template-areas: "identity . share"; align-items: start; }
   #board-chrome { bottom: 12px; grid-template-areas: "view brush ."; align-items: end; }
   .chrome-bar { pointer-events: auto; display: flex; gap: 4px; padding: 4px; height: fit-content; min-width: 0; }
   .chrome-bar button { flex: none; padding: 4px 8px; border-color: transparent; background: transparent; }
@@ -39,7 +39,9 @@
   #document-tools #status { min-width: 0; margin: 0; padding: 3px 0; overflow: hidden; text-overflow: ellipsis; background: transparent; }
   #document-tools #status[data-error=true] { padding: 4px 6px; background: var(--demo-danger-bg); pointer-events: auto; }
   .debug-tag { padding: 2px 4px; border: 1px solid var(--demo-edge); border-radius: 4px; color: var(--demo-muted); font-size: 9px; line-height: 1; }
-  #drawing-tools { grid-area: tools; justify-self: center; max-width: 100%; padding: 5px; gap: 2px; }
+  #tool-cluster { grid-area: brush; justify-self: center; display:flex; gap:10px; align-items:center; }
+  #drawing-stack { position: relative; }
+  #drawing-tools { max-width: 100%; padding: 5px; gap: 2px; }
   #drawing-tools .chrome-icon { width: 44px; height: 44px; border-radius: 9px; }
   #drawing-tools .chrome-icon svg:not(.chrome-chevron) { width: 21px; height: 21px; }
   #drawing-tools button[aria-pressed=true] { background: var(--demo-active); color: var(--demo-inverse); }
@@ -57,7 +59,7 @@
   #zoom-preset-panel { min-width: 104px; padding: 4px; }
   #zoom-preset-panel button { display: flex; align-items: center; justify-content: space-between; width: 100%; border-color: transparent; }
   #zoom-preset-panel svg { width: 14px; height: 14px; }
-  #brush-tools { grid-area: brush; justify-self: center; align-items: center; max-width: 100%; padding: 5px 7px; gap: 6px; }
+  #brush-tools { justify-self: center; align-items: center; max-width: 100%; padding: 5px 7px; gap: 6px; }
   #ink-options {
     flex: 0 1 auto; min-width: 0; gap: 2px;
     overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
@@ -119,7 +121,7 @@
   #properties .parameter-buttons { display: flex; flex-wrap: wrap; gap: 5px; padding-block: 4px; }
   :is(#board-tools, #insert-tools) .group + .group { border-top: 1px solid var(--demo-rule); padding-top: 8px; }
   #board-tools, #insert-tools, #more-tools { display: grid; align-items: start; }
-  #canvas canvas { cursor: var(--pen-cursor, auto); }
+  #canvas canvas { cursor: var(--tool-cursor, auto); }
   #workspace { position: fixed; inset: 0; overflow: hidden; }
   #properties #ink-parameters { gap: 12px; }
   .brush-parameter-controls { display: flex; gap: 8px; align-items: end; }
@@ -249,7 +251,7 @@
   body[data-landscape-chrome=true] #share-tools .chrome-bar { box-shadow: none; border: none; padding: 0; background: none; }
   body[data-landscape-chrome=true] #share-tools .chrome-icon { width: 34px; }
   body[data-landscape-chrome=true] #share-tools #parameters-toggle { width: auto; min-width: 36px; padding-inline: 5px; }
-  body[data-landscape-chrome=true] :is(#tools :is(#identity,#drawing-tools,#share-tools),#navigation-tools,#page-navigation) {
+  body[data-landscape-chrome=true] :is(#tools :is(#identity,#share-tools),#drawing-tools,#history-tools,#navigation-tools,#page-navigation) {
     position: relative; isolation: isolate; height: var(--chrome-shell-height); padding-block: 3px;
     border: 0; background: transparent; box-shadow: none;
   }
@@ -311,11 +313,11 @@
       -webkit-backdrop-filter: none; backdrop-filter: none;
     }
   }
-  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) { padding-inline: 6px; gap: 2px; }
-  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) button {
+  body[data-landscape-chrome=true] :is(#navigation-tools,#history-tools,#page-navigation) { padding-inline: 6px; gap: 2px; }
+  body[data-landscape-chrome=true] :is(#navigation-tools,#drawing-tools,#history-tools,#page-navigation) button {
     height: var(--chrome-cell); padding-block: calc(2 * var(--footer-content-shift, 0px)) 0;
   }
-  body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) :is(.chrome-divider,#page-position) {
+  body[data-landscape-chrome=true] :is(#navigation-tools,#drawing-tools,#history-tools,#page-navigation) :is(.chrome-divider,#page-position) {
     transform: translateY(var(--footer-content-shift, 0px));
   }
   body[data-landscape-chrome=true] :is(#view-tools,#history-tools) { gap: 2px; }
@@ -343,7 +345,7 @@
   body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#tool-options-row) .group { flex-wrap: nowrap; gap: 2px; }
   body[data-landscape-chrome=true] :is(#insert-tools,#more-tools) { display: flex; gap: 2px; }
   body[data-landscape-chrome=true] #insert-tools .group + .group { border: 0; padding: 0; }
-  body[data-landscape-chrome=true] #tool-options-row:has(#shape-options:not([hidden])) { border-radius: 8px; }
+  body[data-landscape-chrome=true] #tool-options-row:has(#shape-picker:not([hidden])) { border-radius: 8px; }
   body[data-landscape-chrome=true] :is(#insert-tools,#more-tools) button {
     min-height: 28px; min-width: 61px; padding: 0 5px; justify-content: center;
   }
@@ -643,17 +645,25 @@
   }
   body[data-landscape-chrome=true] #shared-colors { margin: 0; grid-template-columns: repeat(6,27px); gap: 2px; }
   body[data-landscape-chrome=true] #shared-colors :is(.quick-color,.quick-custom) { width: 27px; height: 27px; }
-  body[data-landscape-chrome=true] #shape-actions-panel { width: max-content; max-width: calc(100vw - 16px); padding: 6px 8px; }
-  body[data-landscape-chrome=true] #shape-actions-panel #object-actions { gap: 2px; flex-wrap: nowrap; }
-  body[data-landscape-chrome=true] #shape-actions-panel #object-actions button {
-    display: grid; place-items: center; width: var(--chrome-cell); height: var(--chrome-cell); padding: 0; color: var(--demo-ink);
-    border-radius: var(--chrome-option-radius);
+  #shape-picker {flex-direction:column-reverse;align-items:center}
+  #shape-paint span,#shape-colors button::after {display:block;content:'';width:17px;height:17px;border-radius:5px;
+    border:1px solid #8791a57a;background:var(--paint)}
+  #shape-colors button {display:grid;place-items:center;min-width:27px;padding:2px}
+  #shape-colors input {width:27px;height:27px;cursor:pointer}
+  #shape-colors {padding:4px 0 6px;border-bottom:1px solid var(--demo-rule);max-width:100%}
+  body[data-landscape-chrome=true] #tool-options-row #shape-colors {flex-wrap:wrap;justify-content:center;max-width:calc(8 * var(--chrome-cell) + 18px)}
+  body[data-landscape-chrome=true] #shape-actions-panel {width:240px;max-width:calc(100vw - 16px);padding:6px;border-radius:13px}
+  #shape-actions-panel #object-actions {display:flex;flex-flow:column;gap:1px;align-items:stretch;max-height:none}
+  #shape-actions-panel #object-actions button {
+    display:grid;grid-template-columns:18px 1fr auto;align-items:center;justify-items:start;gap:10px;text-align:left;
+    width:100%;min-height:35px;padding:6px 10px;color:var(--demo-ink);font-size:13px;font-weight:500;border-radius:7px;
   }
-  body[data-landscape-chrome=true] #object-actions button svg { width: 16px; height: 16px; }
-  body[data-landscape-chrome=true] #shape-actions-panel #object-actions button:disabled { opacity: .38; }
-  body[data-landscape-chrome=true] #shape-actions-panel #object-actions #object-delete { color: var(--demo-danger); }
-  #object-actions .chrome-divider { height: 16px; margin-inline: 3px; }
-  body[data-landscape-chrome=true] #shape-actions-panel .chrome-divider { margin-inline: 5px; }
+  #shape-actions-panel #object-actions button svg {width:17px;height:17px}
+  #shape-actions-panel #object-actions kbd {font:500 11px system-ui;color:var(--demo-muted)}
+  #shape-actions-panel #object-actions button:disabled {opacity:.4}
+  #shape-actions-panel #object-actions #object-delete:hover {color:var(--demo-danger)}
+  #shape-actions-panel #object-actions .chrome-divider {display:none}
+  #shape-actions-panel [data-empty-clipboard] {display:none!important}
   body[data-landscape-chrome=true] #crop-zoom-parameters { padding-left: 6px; gap: 4px; }
   body[data-landscape-chrome=true] #crop-zoom-parameters label { font-size: 0; }
   body[data-landscape-chrome=true] #crop-zoom-parameters output { display: none; }
@@ -714,6 +724,10 @@
         0 1px 5px color-mix(in srgb, var(--glass-shadow) 60%, transparent);
     }
   }
+  body[data-landscape-chrome=true] #board-chrome #brush-tools {
+    position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+    width: max-content;
+  }
   @media (pointer: coarse) {
     .chrome-bar button, .dock-panel button, #shape-toolbar-buttons button, .shape-panel button, #object-actions button,
     #properties button, #video-toolbar button {
@@ -722,7 +736,7 @@
     #shape-toolbar-buttons .chrome-icon, .quick-color { width: 44px; height: 44px; }
     #drawing-tools { min-width: 0; }
     body[data-landscape-chrome=true] { --chrome-cell: 44px; }
-    body[data-landscape-chrome=true] :is(#tools :is(#identity,#drawing-tools,#share-tools),#navigation-tools,#page-navigation) {
+    body[data-landscape-chrome=true] :is(#tools :is(#identity,#share-tools),#drawing-tools,#history-tools,#navigation-tools,#page-navigation) {
       height: calc(var(--chrome-cell) + 2px); padding-block: 0;
     }
     body[data-landscape-chrome=true] :is(#identity,#share-tools,#navigation-tools,#page-navigation) {
@@ -730,7 +744,7 @@
     }
     body[data-landscape-chrome=true] #identity { min-width: 0; }
     body[data-landscape-chrome=true] :is(#drawing-tools,#view-tools,#history-tools) { gap: 0; }
-    body[data-landscape-chrome=true] :is(#navigation-tools,#page-navigation) {
+    body[data-landscape-chrome=true] :is(#navigation-tools,#drawing-tools,#history-tools,#page-navigation) {
       --footer-content-shift: calc((var(--chrome-cell) + 2px - var(--chrome-shell-height)) / 2);
     }
     body[data-landscape-chrome=true] #page-position { min-width: 36px; }
@@ -758,7 +772,7 @@
     font: 14px/1.4 Inter, -apple-system, system-ui, "PingFang SC", sans-serif;
   }
   body[data-landscape-chrome=false][data-narrow-chrome=short] { --narrow-pill: 10px; }
-  body[data-landscape-chrome=false] :is(#drawing-tools,#board-view,#board-home,#document-tools #status:not([data-error=true], [data-starting=true])) { display: none; }
+  body[data-landscape-chrome=false] :is(#tool-cluster,#board-view,#board-home,#document-tools #status:not([data-error=true], [data-starting=true])) { display: none; }
   body[data-landscape-chrome=true] .narrow-choice-label { display: none; }
   body[data-landscape-chrome=false] #tools {
     top: var(--narrow-top); inset-inline: var(--narrow-left) var(--narrow-right);
@@ -786,7 +800,10 @@
     inset-inline: var(--narrow-left) var(--narrow-right);
     bottom: var(--narrow-bottom); grid-template-areas: "brush"; grid-template-columns: minmax(0, 1fr);
   }
-  #narrow-primary { grid-area: brush; justify-self: center; }
+  #narrow-cluster { grid-area:brush;justify-self:center;display:flex;gap:8px;align-items:center }
+  body[data-landscape-chrome=false] #history-tools {height:54px;padding:4px;gap:2px;border-radius:var(--chrome-pill,12px)}
+  body[data-landscape-chrome=false] #history-tools button {width:44px;height:44px}
+  body[data-landscape-chrome=false]:has(#brush-settings-panel:not([hidden])) #narrow-cluster {visibility:hidden}
   body[data-landscape-chrome=false] #narrow-primary { height: 54px; padding: 4px 5px; gap: 2px; }
   #narrow-primary .chrome-divider { height: 18px; }
   #narrow-pen { position: relative; }
@@ -873,9 +890,6 @@
   #narrow-sheet #navigation-tools .chrome-icon { width: 44px; height: 44px; }
   #narrow-sheet #view-tools { justify-content: space-around; }
   #narrow-sheet #navigation-tools .chrome-divider { display: none; }
-  #narrow-sheet #history-tools { grid-column: 1 / -1; border-top: 1px solid var(--demo-rule); padding-top: 6px; }
-  #narrow-sheet #history-tools button { width: auto; gap: 5px; padding-inline: 4px; }
-  #narrow-sheet #history-tools button::after { content: attr(aria-label); }
   #narrow-sheet :is(#map-panel,#zoom-preset-panel) { padding-block: 4px; }
   #narrow-sheet #map-frame { max-width: 100%; }
   #narrow-sheet #map-preview { min-width: 0; min-height: 0; }
@@ -1167,9 +1181,6 @@
     </div>
     <output id="status" role="status" data-error="false" data-starting="true">正在连接画布…</output>
   </div>
-  <nav id="drawing-tools" class="chrome-bar" aria-label="画板主工具">
-    <span id="drawing-tools-shell" class="chrome-shell" aria-hidden="true"></span>
-  </nav>
   <div id="share-tools" class="chrome-bar">
     <span id="share-tools-shell" class="chrome-shell" aria-hidden="true"></span>
     <div id="parameters-entry" class="chrome-bar"></div>
@@ -1182,11 +1193,21 @@
       <span id="navigation-tools-shell" class="chrome-shell" aria-hidden="true"></span>
     </nav>
   </div>
-  <nav id="brush-tools" class="chrome-bar" aria-label="画笔选项"></nav>
+  <div id="tool-cluster">
+    <div id="drawing-stack">
+      <nav id="drawing-tools" class="chrome-bar" aria-label="画板主工具">
+        <span id="drawing-tools-shell" class="chrome-shell" aria-hidden="true"></span>
+      </nav>
+      <nav id="brush-tools" class="chrome-bar" aria-label="画笔选项" hidden></nav>
+    </div>
+    <nav id="history-tools" class="chrome-bar" aria-label="撤销与重做">
+      <span class="chrome-shell" aria-hidden="true"></span>
+    </nav>
+  </div>
   <nav id="page-navigation" class="chrome-bar landscape-only" aria-label="画板翻页">
     <span id="page-navigation-shell" class="chrome-shell" aria-hidden="true"></span>
   </nav>
-  <nav id="narrow-primary" class="chrome-bar" aria-label="画板主工具" hidden></nav>
+  <div id="narrow-cluster" class="compact-only"><nav id="narrow-primary" class="chrome-bar" aria-label="画板主工具" hidden></nav></div>
 </footer>
 <section id="narrow-sheet" class="dock-panel" aria-labelledby="narrow-sheet-title" hidden>
   <header class="narrow-sheet-header"><h2 id="narrow-sheet-title" tabindex="-1"></h2></header>
@@ -1345,7 +1366,7 @@ import {
   DEMO_INK_PREVIEW_MODES, DEMO_INK_PREVIEW_TINT,
   DEMO_LANDSCAPE_BRUSH_WIDTHS, DEMO_LANDSCAPE_MINIMAP_SIZE, DEMO_LANDSCAPE_QUICK_COLORS, DEMO_LANDSCAPE_THEME, DEMO_LANDSCAPE_TOOLS, DEMO_ZOOM_PRESETS,
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
-  DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_NIB_COLORS, DEMO_BRUSH_NIBS, demoBrushCursor, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
+  DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_NIB_COLORS, DEMO_BRUSH_NIBS, demoBrushCursor, demoToolCursor, DEMO_OBJECT_MENU, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
   DEMO_BRUSH_TRAY_INK_TIPS, DEMO_BRUSH_TRAY_OUTLINE_WIDTH,
   DEMO_ERASER_MODES, DEMO_ERASER_SIZES, demoEraserSize, selectDemoEraser, demoClearInk, demoClearKey,
   DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
@@ -1671,12 +1692,11 @@ try {
     const pageDrawer = dockPanel === $('page-panel');
     const zoomPopup = dockPanel === $('zoom-preset-panel');
     const isAnchored = !pageDrawer && dockPanel !== $('map-panel') && dockPanel !== board;
-    const top = drawing.contains(dockTrigger) || pageDrawer
-      ? drawing.getBoundingClientRect().bottom + (pageDrawer ? 12 : 6)
-      : tools.getBoundingClientRect().bottom + 8;
+    const top = tools.getBoundingClientRect().bottom + (pageDrawer ? 12 : 8);
     const panelGap = zoomPopup ? 14 : pageDrawer ? 0
       : dockPanel.dataset.scope === 'color' ? 8 : 6;
-    const footerAnchor = brushTools.contains(dockTrigger) ? brushTools : zoomPopup ? $('navigation-tools') : dockTrigger;
+    const footerAnchor = brushTools.contains(dockTrigger) ? brushTools : drawing.contains(dockTrigger) ? drawing
+      : zoomPopup ? $('navigation-tools') : dockTrigger;
     const bottom = (isAnchored && fromBottom
       ? footerAnchor.getBoundingClientRect().top
       : popupBottom()) - panelGap;
@@ -1691,8 +1711,8 @@ try {
       const parent = drawing.contains(dockTrigger) ? drawing.getBoundingClientRect()
         : fromBrush ? brushTools.getBoundingClientRect()
           : {left:8,right:innerWidth-8};
-      const preferred = zoomPopup
-        ? trigger.left : trigger.left + (trigger.width - width) / 2;
+      const preferred = zoomPopup ? trigger.left : dockTrigger===shapeTool
+        ? parent.left + (parent.width-width)/2 : trigger.left + (trigger.width - width) / 2;
       const left = Math.min(parent.left,innerWidth-width-8);
       const anchored = fromBrush && width > parent.width
         ? Math.min(innerWidth-width-8,parent.left + (parent.width-width)/2)
@@ -1733,6 +1753,7 @@ try {
     if (!dockPanel) return;
     const trigger = dockTrigger;
     const closingNarrowSheet = dockPanel === narrowSheet;
+    setShapeColors(false);
     if (colorEditor.parentElement === dockPanel) closeColorEditor();
     dockResize.unobserve(dockPanel);
     dockPanel.hidden = true;
@@ -1764,6 +1785,9 @@ try {
     }
     if (panel === optionsPanel) {
       panel.dataset.fromEraser = String(trigger.id === 'brush-eraser');
+      // Measure the actual row on the first frame, including when switching from erasing.
+      shapePicker.hidden = trigger !== shapeTool;
+      eraserGroup.hidden = trigger !== trayEraser;
     }
     prepare?.();
     panel.hidden = false;
@@ -1778,7 +1802,7 @@ try {
       focusChoice(panel === narrowSheet ? narrowPages.get(narrowPage).node : panel,last);
     }
   }
-  const bindPanel = (trigger, panel) => {
+  const bindPanel = (trigger, panel, activate) => {
     trigger.setAttribute('aria-controls',panel.id);
     trigger.setAttribute('aria-expanded','false');
     trigger.onpointerdown = event => {
@@ -1787,17 +1811,23 @@ try {
     const open = (keyboard,last) => panel===board && !landscape.matches
       ? toggleDockPanel(narrowSheet,trigger,keyboard,last,()=>enterNarrowPage('settings'))
       : toggleDockPanel(panel,trigger,keyboard,last);
-    trigger.onclick = event => run(() => open(event.detail === 0 && dockTrigger !== trigger));
-    onMenuArrow(trigger,last => open(true,last));
+    trigger.onclick = event => run(() => {
+      open(event.detail === 0 && dockTrigger !== trigger);
+      return activate?.();
+    });
+    onMenuArrow(trigger,last => run(()=>{ open(true,last); return activate?.(); }));
     panel.onkeydown = event => navigateChoices(event,panel);
     return trigger;
   };
   document.addEventListener('pointerdown',event => {
+    if (landscape.matches && !brushTools.hidden && !brushTool.contains(event.target) &&
+        !brushTools.contains(event.target) && !dockPanel?.contains(event.target)) setBrushTray(false);
     if (dockPanel && !(dockPanel === $('page-panel') && landscape.matches && $('workspace').contains(event.target)) &&
         !dockPanel.contains(event.target) && !dockTrigger.contains(event.target) &&
         !drawing.contains(event.target) && !event.target.closest?.('#properties, #parameters-toggle, dialog[open]') &&
+        !event.target.closest?.('#history-tools') &&
         !((landscape.matches || dockPanel.id === 'map-panel') && event.target.closest?.('#navigation-tools'))) {
-      const narrowPopup = dockPanel === narrowSheet || !landscape.matches && dockPanel === brushSettings;
+      const narrowPopup = dockPanel === narrowSheet && narrowPage !== 'shapes';
       closeDockPanel();
       if (narrowPopup && $('canvas').contains(event.target)) {
         event.preventDefault();
@@ -1806,6 +1836,13 @@ try {
     }
   }, {capture:true, signal: boardSignal});
   document.addEventListener('keydown',event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !dockPanel &&
+        landscape.matches && !brushTools.hidden && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      setBrushTray(false);
+      brushTool.focus({preventScroll:true});
+      return;
+    }
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         !dockPanel || styleDrag || (shapeMenu && dockPanel !== narrowSheet) || document.querySelector('dialog[open]')) return;
     event.preventDefault(); event.stopPropagation();
@@ -1820,7 +1857,10 @@ try {
   }, {capture:true,signal: boardSignal});
   const toolButtons = [];
   const addTool = (label, key, action, parent = drawing, icon) => {
-    const activate = () => { closeDockPanel(dockPanel?.contains(element)); return action(); };
+    const activate = () => {
+      if (parent !== shapeOptions) closeDockPanel(dockPanel?.contains(element));
+      return action();
+    };
     const element = icon ? iconButton(parent,icon,label,activate) : button(parent,label,activate);
     element.dataset.tool = key;
     element.setAttribute('aria-pressed', 'false'); toolButtons.push(element);
@@ -1828,7 +1868,13 @@ try {
   };
   const addNamedTool = (id, label) => {
     const tool = DEMO_DRAWING_TOOLS.find(tool => tool.id === id);
-    const activate = () => id === 'text' ? selectTextTool() : sdk.selectTool(tool.runtimeTool);
+    const activate = () => {
+      if (id === 'ink') {
+        const state = sdk.readState();
+        setBrushTray(brushTools.hidden || state.tool !== 0 || state.creationMode);
+      }
+      return id === 'text' ? selectTextTool() : sdk.selectTool(tool.runtimeTool);
+    };
     return addTool(label,`tool:${tool.toolCode}`,activate,drawing,id);
   };
   const selectEraser = () => selectDemoEraser(sdk,sdk.readState().eraserMode === 1 ? 'objectEraser' : 'partialEraser');
@@ -1838,30 +1884,55 @@ try {
     await creationAppearance.select(name);
   };
   let preferredShape = 'rectangle';
+  const structuralTool = id => label => {
+    const {shapeCode} = DEMO_INSERT_ITEMS.find(item=>item.id===id);
+    const control = addTool(label,'shape:'+shapeCode,()=>selectCreationTool(id),drawing,id);
+    control.id = id==='table' ? 'table-open' : 'section-create';
+    return control;
+  };
   const dockItems = {
-    hand: label => { const trigger = addNamedTool('hand',label); chromeDivider(drawing); return trigger; },
-    select: label => addNamedTool('select',label),
+    hand: label => addNamedTool('hand',label),
+    select: label => { const trigger = addNamedTool('select',label); chromeDivider(drawing); return trigger; },
     ink: label => addNamedTool('ink',label),
-    shape: label => bindPanel(iconButton(drawing,'shape',label,null,'shape-tool'),optionsPanel),
+    shape: label => bindPanel(iconButton(drawing,'shape',label,null,'shape-tool'),optionsPanel,() => selectCreationTool(preferredShape)),
     text: label => addNamedTool('text',label),
     sticky: label => {
       const trigger = addTool(label,'shape:5',() => selectCreationTool('sticky'),drawing,'sticky');
       trigger.id = 'sticky-tool';
       return trigger;
     },
-    insert: label => bindPanel(iconButton(drawing,'insert',label,null,'insert-toggle'),insertPanel),
+    table: structuralTool('table'),
+    section: structuralTool('section'),
+    insert: label => bindPanel(iconButton(drawing,'insertFile',label,null,'insert-toggle'),insertPanel),
     more: label => bindPanel(iconButton(drawing,'more',label,null,'more-toggle'),morePanel),
   };
   const {select: selectionTool, ink: brushTool, shape: shapeTool, insert: insertToggle, more: moreToggle} = Object.fromEntries(DEMO_LANDSCAPE_TOOLS.map(({id,label}) => {
     return [id,dockItems[id](label)];
   }));
+  // Keep the tray available while adjusting a pen's width, color or eraser.
+  function setBrushTray(open) {
+    brushTools.hidden = landscape.matches && !open;
+    brushTool.setAttribute('aria-expanded',String(landscape.matches && open));
+  }
+  brushTool.setAttribute('aria-controls',brushTools.id);
+  onMenuArrow(brushTool,last => {
+    closeDockPanel();
+    setBrushTray(true);
+    focusChoice(brushTools,last);
+  });
+  drawing.addEventListener('focusin',event => {
+    if (!brushTool.contains(event.target) && landscape.matches && !brushTools.hidden) {
+      closeDockPanel();
+      setBrushTray(false);
+    }
+  }, {signal:boardSignal});
   const showToolChoice = (trigger, icon, label) => {
     const usesNib = trigger === brushTool && landscape.matches && Boolean(DEMO_BRUSH_NIBS[icon]);
     const designIcon = landscape.matches && DEMO_DESKTOP_TOOL_ICONS[icon];
     const displayIcon = usesNib ? `nib:${icon}` : designIcon ? `desktop:${icon}` : icon;
     if (trigger.dataset.icon !== displayIcon) {
       for (const glyph of trigger.querySelectorAll(':scope > svg:not(.chrome-chevron)')) glyph.remove();
-      trigger.prepend(usesNib ? nibIcon(icon,false,true) : designIcon ? desktopIcon(icon) : chromeIcon(icon));
+      trigger.prepend(usesNib ? nibIcon(icon,false,icon!=='eraser') : designIcon ? desktopIcon(icon) : chromeIcon(icon));
       trigger.dataset.icon = displayIcon;
     }
     const name = trigger.getAttribute('aria-label');
@@ -2011,30 +2082,19 @@ try {
       throw new Error('请先完成画板上的手势或编辑');
   };
   const insertObjects = group(insertPanel);
-  const extraObjects = group(morePanel);
   const insertOption = (control, icon, label) => {
     control.classList.add('option-icon');
     control.prepend(wideOnly(icon));
     if (label) control.setAttribute('aria-label',label);
     return control;
   };
-  const insertButtonIds = {table: 'table-open', section: 'section-create'};
-  for (const item of DEMO_INSERT_ITEMS) {
-    const {id, label, shapeCode} = item;
-    if (id === 'sticky') continue;
-    if (shapeCode === null) {
-      insertOption(button(insertObjects,label,() => { closeDockPanel(true); chooseImage(false); },'image-import'),
-        pathIcon('M3 3h18v18H3zm0 14 6-6 4 4 3-3 5 5M15 7h1'));
-    } else {
-      const trigger = addTool(label,`shape:${shapeCode}`,() => selectCreationTool(id),extraObjects);
-      if (insertButtonIds[id]) trigger.id = insertButtonIds[id];
-      insertOption(trigger,pathIcon(id === 'table' ? 'M3 4h18v16H3zm0 6h18m-11 0v10' : 'M5 2v20M19 2v20M2 5h20'));
-    }
-  }
+  insertOption(button(insertObjects,'图片',() => { closeDockPanel(true); chooseImage(false); },'image-import'),
+    pathIcon('M3 3h18v18H3zm0 14 6-6 4 4 3-3 5 5M15 7h1'));
   const pdfImport = insertOption(button(insertObjects,'PDF',null,'pdf-import'),pathIcon('M5 3h10l4 4v14H5zm10 0v5h4'));
   unavailable(pdfImport,'PDF','当前宿主未提供 PDF 导入');
   pdfImport.classList.add('landscape-only');
-  const shapeOptions = group(toolOptions, 'shape-options');
+  const shapePicker = group(toolOptions, 'shape-picker');
+  const shapeOptions = group(shapePicker, 'shape-options');
   const shapeChoices = DEMO_GEOMETRY_TOOLS.map(shape => {
     const choice = addTool(shape.label,`shape:${shape.shapeCode}`,async () => {
       await selectCreationTool(shape.id);
@@ -2047,6 +2107,40 @@ try {
     choice.append(label);
     return [shape,choice];
   });
+  chromeDivider(shapeOptions);
+  const shapePaint = button(shapeOptions,'',()=>setShapeColors(shapeColors.hidden),'shape-paint');
+  shapePaint.className='chrome-icon';
+  labelIconButton(shapePaint,'图形颜色');
+  const paintChip = document.createElement('span');
+  shapePaint.append(paintChip);
+  const shapeColors = group(shapePicker,'shape-colors');
+  shapePaint.setAttribute('aria-controls',shapeColors.id);
+  function setShapeColors(open) {
+    shapeColors.hidden=!open;
+    shapePaint.setAttribute('aria-expanded',String(open));
+  }
+  setShapeColors(false);
+  const chooseShapeColor = async value => {
+    const state=sdk.readState();
+    if (!state.creationMode || !DEMO_GEOMETRY_TOOLS.some(item=>item.shapeCode===state.shape)) return;
+    const color=pickerColor(value,1);
+    const line=state.shape===3 || state.shape===4;
+    await creationAppearance.patch(line ? {stroke:color,strokeEnabled:true} : {fill:color,fillKind:'solid'});
+    setShapeColors(false);
+    shapePaint.focus({preventScroll:true});
+  };
+  for (const {id,label} of DEMO_LANDSCAPE_QUICK_COLORS) {
+    if(id==='none')continue;
+    const swatch=button(shapeColors,'',()=>chooseShapeColor(id));
+    swatch.dataset.paint=id;
+    swatch.style.setProperty('--paint',id);
+    labelIconButton(swatch,'图形颜色 · '+label);
+  }
+  const customShapeColor = document.createElement('input');
+  customShapeColor.type='color';
+  customShapeColor.setAttribute('aria-label','自定义图形颜色');
+  customShapeColor.onchange=()=>run(()=>chooseShapeColor(customShapeColor.value));
+  shapeColors.append(customShapeColor);
   const pathSamples={
     hole:[{op:'move',point:[0,0]},{op:'line',point:[160,0]},{op:'line',point:[160,160]},{op:'line',point:[0,160]},{op:'close'},{op:'move',point:[40,40]},{op:'line',point:[120,40]},{op:'line',point:[120,120]},{op:'line',point:[40,120]},{op:'close'}],
     curve:[{op:'move',point:[0,50]},{op:'quad',control:[50,-20],point:[100,50]},{op:'cubic',control1:[130,110],control2:[165,-10],point:[200,50]}]
@@ -2101,12 +2195,17 @@ try {
   }
   const roundModes = resolveDemoRoundModes(presets, brushChoices.find(({id}) => id === 'round'));
   let selectedBrushId, brushCursor = '', appliedCursor = '';
-  const updateBrushCursor = painting => {
-    const value = painting ? brushCursor : '';
+  const pointerCursors = new Map();
+  const updateToolCursor = state => {
+    const pointer = state.creationMode || state.tool===4 ? 'place' : state.tool===1 ? 'select'
+      : state.tool===3 ? (state.activeContacts ? 'grabbing' : 'hand') : null;
+    const key = pointer+appearance;
+    if (pointer && !pointerCursors.has(key)) pointerCursors.set(key,demoToolCursor(pointer,appearance).css);
+    const value = pointer ? pointerCursors.get(key) : state.tool===0 ? brushCursor : '';
     // Scope the cursor to the drawing surface. Selection handles remain SDK-owned.
     if (appliedCursor === value) return;
     appliedCursor = value;
-    sdk.canvas.style.setProperty('--pen-cursor',value);
+    sdk.canvas.style.setProperty('--tool-cursor',value);
   };
   const brushButtons = brushChoices.map(preset => {
     const element = button(inkChoices,'',() => queueBrush(async () => {
@@ -2426,8 +2525,8 @@ try {
     }
     const brushChoice = brushChoices.find(({id}) => id === selectedBrushId);
     brushCursor = demoBrushCursor(selectedBrushId,config && boardHex(config.color),appearance)?.css ?? '';
-    updateBrushCursor(!state.creationMode && state.tool === 0);
-    showToolChoice(brushTool,brushChoice?.id ?? 'ink',brushChoice?.label);
+    updateToolCursor(state);
+
     brushSettingName.textContent = brushChoice?.label ?? '画笔';
     const controls = resolveDemoBrushControls(config, selectedBrushId);
     roundMode.update(config?.roundMode, selectedBrushId !== 'round' || !roundModes.length);
@@ -3049,12 +3148,16 @@ try {
   const enterGroup = button(objectGroup, '进入组合', () => sdk.enterGroup());
   const leaveGroup = button(toolbarButtons,'退出组合',() => sdk.leaveGroup(),'object-leave-group');
   leaveGroup.hidden = true;
+  const wrapButton = button(objectGroup,'包入分区',()=>{
+    const {selected,generation,selectionRevision}=sdk.readState();
+    return sdk.wrapInSection({objects:selected,title:'Section',generation,selectionRevision});
+  },'object-wrap');
   const deleteButton = button(objectGroup, '删除', () => sdk.deleteSelection(), 'object-delete');
   deleteButton.title = '删除选中对象（Backspace / Delete）';
   const actionButtons = [...objectGroup.querySelectorAll('button')];
   function mirrorObjectActions(container) {
     const copies = actionButtons.map(source => {
-      const element = button(container,source.textContent);
+      const element = button(container,source.dataset.originalLabel ?? source.textContent);
       element.onclick = source.onclick;
       element.title = source.title;
       return element;
@@ -3073,10 +3176,24 @@ try {
     };
   }
   for (const [control,icon] of [
-    [copyButton,'copy'], [pasteButton,'paste'], [duplicateButton,'duplicate'], [cutButton,'cut'],
+    [copyButton,'copy'], [duplicateButton,'duplicate'], [cutButton,'cut'], [pasteButton,'paste'],
     [frontButton,'front'], [backButton,'back'], [lockButton,'lock'], [unlockButton,'unlock'],
-    [enterGroup,'enter'], [deleteButton,'delete'],
-  ]) useWideIcon(control,selectionIcon(icon));
+    [enterGroup,'enter'], [wrapButton,'section'], [deleteButton,'delete'],
+  ]) {
+    const [label,shortcut]=DEMO_OBJECT_MENU[icon];
+    control.dataset.originalLabel=control.textContent;
+    const hint=document.createElement('kbd');
+    hint.setAttribute('aria-hidden','true');
+    hint.textContent=shortcut;
+    control.replaceChildren(icon==='section'?desktopIcon(icon):selectionIcon(icon),label,hint);
+    control.lang='en';
+    control.setAttribute('aria-label',label);
+    control.title=shortcut ? label+' ('+shortcut+')' : label;
+    objectGroup.append(control);
+  }
+  objectGroup.addEventListener('click',event=>{
+    if (event.target.closest('button:not(:disabled)')) openShapeMenu(null);
+  });
   // Keep the parameter panel's copies, but surface grouping directly on the selection bar.
   for (const [control,icon] of [[leaveGroup,'leave'],[groupButton,'group'],[ungroupButton,'ungroup']]) {
     labelIconButton(control,control.textContent);
@@ -3215,7 +3332,7 @@ try {
   };
   propertySections.textColor = propertySections.text;
   for (const row of [textDetails,eraserDefaults,routeRow,parameterActions]) row.classList.add('parameter-buttons');
-  const menuLabels = {...DEMO_PARAMETER_SECTIONS,alignment:'文字对齐',actions:'更多对象操作'};
+  const menuLabels = {...DEMO_PARAMETER_SECTIONS,alignment:'文字对齐',actions:'More actions'};
   const shapeMenus = Object.fromEntries(Object.entries(menuLabels).map(([key,label]) => {
     const trigger = button(toolbarButtons,'',null,`shape-${key}-toggle`);
     trigger.classList.add('chrome-icon');
@@ -3677,7 +3794,7 @@ try {
     const {panel,trigger} = shapeMenus[shapeMenu];
     const roomAbove = y-topEdge-separation, roomBelow = bottomEdge-y-h-separation;
     const sameSideRoom = placeAbove ? roomAbove : roomBelow;
-    const panelAbove = !docked && (wide || sameSideRoom >= panel.scrollHeight ? placeAbove : roomAbove > roomBelow);
+    const panelAbove = !docked && ((wide && shapeMenu!=='actions') || sameSideRoom >= panel.scrollHeight ? placeAbove : roomAbove > roomBelow);
     panel.style.top = panelAbove ? 'auto' : `${h+separation}px`;
     panel.style.bottom = panelAbove ? `${h+separation}px` : 'auto';
     const maxHeight = docked ? roomBelow-140 : panelAbove ? roomAbove : roomBelow;
@@ -3779,7 +3896,7 @@ try {
 
   const navigation = $('navigation-tools');
   const boardLabels = Object.fromEntries(DEMO_BOARD_ACTIONS.map(action => [action.id, action.label]));
-  const insertPaste = button(extraObjects,'粘贴',async () => { closeDockPanel(true); await pasteClipboard(); },'insert-paste');
+  const insertPaste = button(board,'粘贴',async () => { closeDockPanel(true); await pasteClipboard(); },'insert-paste');
   const anchorGroup = group(morePanel, 'anchor-tools');
   const videoToolbar = $('video-toolbar'), placement = $('comment-placement');
   const playerWidth = 560, playerHeight = 315;
@@ -4049,7 +4166,7 @@ try {
   });
   const mapDivider = chromeDivider(navigation);
   mapDivider.classList.add('landscape-only');
-  const historyGroup = group(navigation,'history-tools');
+  const historyGroup = $('history-tools');
   const undo = iconButton(historyGroup,'undo',boardLabels.undo,() => sdk.undo(),'undo');
   const redo = iconButton(historyGroup,'redo',boardLabels.redo,() => sdk.redo(),'redo');
   const viewGroup = group(navigation,'view-tools');
@@ -4085,13 +4202,10 @@ try {
   const [zoomOut,zoomIn] = DEMO_BOARD_ZOOM.map(({id,label,factor}) =>
     iconButton(viewGroup,id === 'out' ? 'minus' : 'insert',label,() => zoomBoard(factor),`anchor-zoom-${id}`));
   const fit = iconButton(navigation,'fit',boardLabels.fit,() => sdk.fitContent(),'fit');
-  const historyDivider = chromeDivider(navigation);
-  const zoomActions = group(zoomPanel), zoomHistory = group(zoomPanel);
-  for (const [group,label] of [[zoomActions,'缩放操作'],[zoomHistory,'历史操作']]) {
-    group.classList.add('zoom-actions');
-    group.setAttribute('role','group');
-    group.setAttribute('aria-label',label);
-  }
+  const zoomActions = group(zoomPanel);
+  zoomActions.classList.add('zoom-actions');
+  zoomActions.setAttribute('role','group');
+  zoomActions.setAttribute('aria-label','缩放操作');
   let footerStage;
   function syncFooterNavigation() {
     const touch = landscape.matches && touchChrome.matches;
@@ -4110,15 +4224,10 @@ try {
     if (stage === footerStage) return;
     footerStage = stage;
     const foldFit = overflow.includes('fit'), foldZoom = overflow.includes('zoom');
-    const foldUndo = overflow.includes('undo'), foldRedo = overflow.includes('redo');
     viewGroup.replaceChildren(...(foldZoom ? [zoomLevel] : [zoomOut,zoomLevel,zoomIn]));
     zoomActions.replaceChildren(...(foldZoom ? [zoomOut,zoomIn] : []),...(foldFit ? [fit] : []));
-    historyGroup.replaceChildren(...(!foldUndo ? [undo,redo] : foldRedo ? [] : [redo]));
-    zoomHistory.replaceChildren(...(!foldUndo ? [] : foldRedo ? [undo,redo] : [undo]));
-    if (!foldFit) historyDivider.before(fit);
+    if (!foldFit) navigation.append(fit);
     zoomActions.hidden = !foldFit;
-    zoomHistory.hidden = !foldUndo;
-    historyDivider.hidden = historyGroup.hidden = foldRedo;
     zoomPanel.setAttribute('aria-label',foldFit ? '缩放与画板操作' : '缩放预设');
     if (active !== document.activeElement && sdk.text.read().phase === 0 &&
         (navigation.contains(active) || zoomPanel.contains(active))) {
@@ -4632,10 +4741,15 @@ try {
   for (const [id,label,icon,action] of [
     ['hand','平移',desktopIcon('hand'),() => { closeDockPanel(true); return sdk.selectTool('hand'); }],
     ['select','点选',desktopIcon('select'),() => { closeDockPanel(true); return sdk.selectTool('select'); }],
-    ['shape','图形',desktopIcon('shape'),() => pushNarrowPage('shapes',narrowTools.shape)],
+    ['shape','图形',desktopIcon('shape'),() => {
+      pushNarrowPage('shapes',narrowTools.shape);
+      return selectCreationTool(preferredShape);
+    }],
     ['text','文字',desktopIcon('text'),() => { closeDockPanel(true); return selectTextTool(); }],
     ['sticky','便签',desktopIcon('sticky'),() => { closeDockPanel(true); return selectCreationTool('sticky'); }],
-    ['insert','插入文件',chromeIcon('insert'),() => pushNarrowPage('insert',narrowTools.insert)],
+    ['table','表格',desktopIcon('table'),() => { closeDockPanel(true); return selectCreationTool('table'); }],
+    ['section','分区',desktopIcon('section'),() => { closeDockPanel(true); return selectCreationTool('section'); }],
+    ['insert','插入文件',desktopIcon('insertFile'),() => pushNarrowPage('insert',narrowTools.insert)],
     ['other','其他工具',desktopIcon('more'),() => pushNarrowPage('other',narrowTools.other)],
   ]) {
     const control = button(toolGrid,label,action);
@@ -4667,7 +4781,7 @@ try {
   const selectionLabels = [
     [changeShape,'变换图形'], [shapeMenus.fill.trigger,'填充'], [shapeMenus.stroke.trigger,'描边'],
     [shapeMenus.routing.trigger,'路径与端点'], [shapeMenus.textColor.trigger,'字色'], [shapeMenus.text.trigger,'排版'],
-    [shapeMenus.alignment.trigger,'对齐'], [shapeMenus.actions.trigger,'对象操作'], [shapeEdit,'编辑文字'],
+    [shapeMenus.alignment.trigger,'对齐'], [shapeMenus.actions.trigger,'More actions'], [shapeEdit,'编辑文字'],
     [shapeUnlock,'解锁'], [tableEdit,'编辑文字'], [crop,'裁剪'], [replace,'替换图片'],
     [$('image-download'),'下载原图'],
   ];
@@ -4704,23 +4818,24 @@ try {
     mapFrame.style.width = `${mapSize.width}px`;
     mapFrame.style.aspectRatio = `${mapSize.width} / ${mapSize.height}`;
     brushSettingsHeader.append(brushParameters);
-    morePanel.append(extraObjects,anchorGroup);
+    morePanel.append(anchorGroup);
     videoToolbar.append(videoMode);
-    navigation.replaceChildren($('navigation-tools-shell'),mapToggle,mapDivider,viewGroup,historyDivider,historyGroup);
+    navigation.replaceChildren($('navigation-tools-shell'),mapToggle,mapDivider,viewGroup);
     footerStage = undefined;
     syncFooterNavigation();
     const move = (node, desktop, narrow) => (wide ? desktop : narrow).append(node);
-    move(brushTools,footer,brushSettings);
+    move(brushTools,$('drawing-stack'),brushSettings);
+    setBrushTray(false);
     move(eraserGroup,toolOptions,brushSettings);
-    move(shapeOptions,toolOptions,shapeSection);
+    move(shapePicker,toolOptions,shapeSection);
     move(insertObjects,insertPanel,insertSection);
-    move(extraObjects,morePanel,otherSection);
     move(anchorGroup,morePanel,otherSection);
     move(shapeToolbar,desktopSlots.toolbar,selectionSection);
     move(cropZoomGroup,toolbarButtons,narrowCrop);
     move(properties,desktopSlots.properties,consoleSection);
     move(pagePanel,desktopSlots.page,pagesSection);
     move(navigation,$('board-view'),viewSection);
+    move(historyGroup,$('tool-cluster'),$('narrow-cluster'));
     move(mapPanel,desktopSlots.map,viewSection);
     move(zoomPanel,desktopSlots.zoom,viewSection);
     move(boardSessions,board,settingsSection);
@@ -4730,9 +4845,9 @@ try {
       move(control,boardGroup,settingsSection);
       control.classList.toggle('narrow-row',!wide);
     }
-    move(insertPaste,boardGroup,extraObjects);
+    move(insertPaste,boardGroup,insertObjects);
     pagePanel.hidden = zoomPanel.hidden = mapPanel.hidden = true;
-    for (const node of [shapeOptions,insertObjects,extraObjects,anchorGroup,toolbarButtons])
+    for (const node of [shapeOptions,insertObjects,anchorGroup,toolbarButtons])
       node.classList.toggle('narrow-grid',!wide);
     if (wide) {
       $('share-tools').append($('parameters-entry'),pageShare);
@@ -4797,6 +4912,14 @@ try {
     if(!objectKeyboardContext(event)||!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.key.toLowerCase()!=='d'||!sdk.readSelection().count)return;
     event.preventDefault();void run(()=>sdk.duplicateSelection());
   }, {signal: boardSignal});
+
+  document.addEventListener('keydown',event=>{
+    if (!objectKeyboardContext(event) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        !['[',']'].includes(event.key) || !sdk.readSelection().actions[actionIndex.order]?.available) return;
+    event.preventDefault();
+    openShapeMenu(null);
+    void run(()=>sdk.orderSelection(event.key===']'));
+  }, {signal:boardSignal});
 
   // Object shortcuts are Shell bindings to the existing admitted SDK command.
   // Native text/IME, HTML inputs and dialogs retain their own keyboard behavior.
@@ -4878,16 +5001,16 @@ try {
     const selectedShapeTool = state.creationMode && DEMO_SHAPES.find(tool => tool.shapeCode === state.shape && tool.id !== 'sticky');
     const wide = landscape.matches;
     shapeTool.setAttribute('aria-pressed', String(Boolean(selectedShapeTool)));
-    const activeInsert = state.creationMode && !selectedShapeTool && state.shape !== 5 &&
-      DEMO_INSERT_ITEMS.find(item => item.shapeCode === state.shape);
-    moreToggle.setAttribute('aria-pressed',String(Boolean(activeInsert)));
+    narrowTools.shape.setAttribute('aria-pressed',String(Boolean(selectedShapeTool)));
+    narrowTools.table.setAttribute('aria-pressed', String(activeKey==='shape:6'));
+    narrowTools.section.setAttribute('aria-pressed', String(activeKey==='shape:7'));
     if (selectedShapeTool) preferredShape = selectedShapeTool.id;
     const rememberedShape = DEMO_SHAPES.find(item => item.id === preferredShape);
     showToolChoice(selectionTool,'select',DEMO_POINT_HINT);
     narrowTools.select.setAttribute('aria-pressed',String(activeKey === 'tool:1'));
     showToolChoice(shapeTool,'shape',rememberedShape.label);
-    showToolChoice(insertToggle,'circledPlus');
-    showToolChoice(moreToggle,'more',activeInsert?.label);
+    showToolChoice(insertToggle,'insertFile');
+    showToolChoice(moreToggle,'more');
     for (const [shape,choice] of shapeChoices) {
       choice.setAttribute('aria-pressed',String(shape.id === preferredShape));
     }
@@ -4916,7 +5039,9 @@ try {
       if (!state.creationMode && (state.tool === 0 || state.tool === 2)) syncBrush();
     }
     const painting = !state.creationMode && state.tool === 0, erasing = !state.creationMode && state.tool === 2;
-    updateBrushCursor(painting);
+    updateToolCursor(state);
+    brushTool.setAttribute('aria-pressed',String(painting || erasing));
+    showToolChoice(brushTool, erasing ? 'eraser' : selectedBrushId ?? 'ink', erasing ? '橡皮擦' : brushLabel);
     inkGroup.hidden = !painting;
     brushSettingsToggle.disabled = erasing || !selectedBrushId;
     for (const [preset,element] of brushButtons) {
@@ -4925,7 +5050,7 @@ try {
     trayEraser.setAttribute('aria-pressed',String(erasing));
     syncNarrowBrush(state);
     const selecting = !state.creationMode && state.tool === 1;
-    shapeOptions.hidden = wide && dockTrigger !== shapeTool;
+    shapePicker.hidden = wide && dockTrigger !== shapeTool;
     eraserGroup.hidden = wide ? dockTrigger !== trayEraser : !erasing;
     eraserDefaults.hidden = !erasing;
     if (erasing) syncEraser(state);
@@ -4954,6 +5079,12 @@ try {
     }
     const defaults=editingDefaults(),styleState=defaults?sdk.appearance.readDefaults():sdk.appearance.read();
     const {values:v,mixed:fieldsMixed}=styleState,mixed=new Set(fieldsMixed);
+    if (selectedShapeTool) {
+      const color=boardHex(connectorTool?v.stroke:v.fill);
+      paintChip.style.background=color;
+      customShapeColor.value=color;
+      for (const swatch of shapeColors.querySelectorAll('button')) swatch.setAttribute('aria-pressed',String(swatch.dataset.paint===color));
+    }
     const structuralTool=state.creationMode && [6,7].includes(state.shape);
     sketchGroup.hidden=locked||(defaults?!state.creationMode:!objectContext||styleState.eligible.length===0);
     const fillAvailable = !sketchGroup.hidden && (defaults ? !connectorTool && !structuralTool : styleState.fillEligible.length > 0);
@@ -5035,6 +5166,9 @@ try {
       element.hidden = !writableSelection;
       setDisabledReason(element,clipboardDenied || (!capability('delete') ? '当前选区不支持此操作' : ''));
     }
+    wrapButton.hidden = !writableSelection || Boolean(selected.groupScope);
+    wrapButton.disabled = !capability('transform');
+    pasteButton.toggleAttribute('data-empty-clipboard',!copiedObjects);
     deleteButton.hidden = !writableSelection;
     setDisabledReason(deleteButton,capability('delete') ? '' : '当前选区不可删除');
     unlockButton.hidden = !selectionActions || !locked; unlockButton.disabled = !capability('unlock');

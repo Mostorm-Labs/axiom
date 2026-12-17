@@ -3,7 +3,7 @@ import {View, type ViewProps} from 'react-native';
 import type {Controller, ControllerOptions} from '../../../../sdk/api/axiom.mjs';
 import type {DemoFileHost, ImageMime} from '../../src/demo-file-host';
 import type * as WebSDK from '../../../../sdk/web/axiom.mjs';
-import {demoBrushCursor, type DemoPenCursor} from '../../../shared/demo-controls.mjs';
+import {demoBrushCursor, demoToolCursor, type DemoPenCursor} from '../../../shared/demo-controls.mjs';
 
 export type DemoController = Controller;
 export const isWebDemo = true;
@@ -73,7 +73,9 @@ export function DemoCanvas({controller, style, onCanvasPress, brushCursor}: {
   onCanvasPress?: () => void;
 }) {
   const cursor = React.useMemo(() => brushCursor &&
-    demoBrushCursor(brushCursor.id,brushCursor.color,brushCursor.mode)?.css, [brushCursor]);
+    (['hand','grabbing','select','place'].includes(brushCursor.id)
+      ? demoToolCursor(brushCursor.id as Parameters<typeof demoToolCursor>[0],brushCursor.mode).css
+      : demoBrushCursor(brushCursor.id,brushCursor.color,brushCursor.mode)?.css), [brushCursor]);
   const slot = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const target = slot.current;
@@ -91,6 +93,21 @@ export function DemoCanvas({controller, style, onCanvasPress, brushCursor}: {
   </View>;
 }
 
+export function useDemoObjectKeys(execute?: (key:string)=>void) {
+  useEffect(()=>{
+    if (!execute) return;
+    const handle=(e:KeyboardEvent)=>{
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey ||
+          (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],[role=dialog]')) return;
+      const keys:Record<string,string>=e.ctrlKey||e.metaKey
+        ? {c:'copy',d:'duplicate',x:'cut',v:'paste'} : {']':'front','[':'back',backspace:'delete',delete:'delete'};
+      const action=keys[e.key.toLowerCase()];
+      if(action){e.preventDefault();execute(action)}
+    };
+    window.addEventListener('keydown',handle);
+    return ()=>window.removeEventListener('keydown',handle);
+  },[execute]);
+}
 export function useDemoSelectionEscape(dismiss: (() => void) | undefined) {
   useEffect(() => {
     if (!dismiss) return;

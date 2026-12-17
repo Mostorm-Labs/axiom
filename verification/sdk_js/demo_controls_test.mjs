@@ -95,14 +95,14 @@ test('Windows toolbars fit in DIP space across display resolutions and system sc
   for (const [pixels, height] of [[1024, 768], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]]) {
     for (const scale of [1, 1.25, 1.5, 1.75, 2, 2.5]) {
       const width = pixels / scale;
-      const {gutter, topStacked, bottomStacked, titleWidth, toolWidth, headerWidth,
-        brushWidth, navigationWidth, pageWidth} = layoutDemoChrome(width, height / scale, 8, 8);
+      const {gutter, bottomStacked, titleWidth, toolWidth, historyWidth, headerWidth,
+        brushWidth, navigationWidth, pageWidth} = layoutDemoChrome(width, height / scale, 10, 8);
       const gap = 8;
       assert.ok(titleWidth + headerWidth + 2 * gutter + gap <= width);
       assert.ok(navigationWidth + pageWidth + 2 * gutter + gap <= width);
-      if (!topStacked) assert.ok(toolWidth + 2 * (Math.max(titleWidth, headerWidth) + gutter + gap) <= width);
+      assert.ok(brushWidth + 2 * gutter <= width);
       if (!bottomStacked) {
-        assert.ok(brushWidth + 2 * (Math.max(navigationWidth, pageWidth) + gutter + gap) <= width);
+        assert.ok(toolWidth + historyWidth + 8 + 2 * (Math.max(navigationWidth, pageWidth) + gutter + gap) <= width);
       }
     }
   }
@@ -111,82 +111,82 @@ test('Windows toolbars fit in DIP space across display resolutions and system sc
 test('03-editor keeps the compact desktop rails and full touch targets independent of the pen sizes', async () => {
   const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
-  const full = layoutDemoChrome(1536,960,8,8,{editor:true});
+  const full = layoutDemoChrome(1536,960,10, 8,{editor:true});
   assert.deepEqual([full.toolWidth,full.headerWidth,full.brushWidth,full.navigationWidth,full.pageWidth],
-    [293,80,459,218,161]);
+    [363,80,459,147,161]);
   assert.deepEqual(full.overflow,['zoom']);
   for (const width of [820,900,1000,1180,1280,1366,1440,1536,1920]) {
     for (const touch of [false,true]) {
-      const layout = layoutDemoChrome(width,820,8,8,{editor:true,
+      const layout = layoutDemoChrome(width,820,10, 8,{editor:true,
         touchFooter:touch ? demoLandscapeFooter(width,true) : undefined});
       const {chrome,brushWidth,navigationWidth,pageWidth,headerWidth,toolWidth,gutter} = layout;
       assert.equal(chrome.cell,touch ? 44 : 32);
       assert.equal(headerWidth,touch ? 96 : 80);
       assert.equal((brushWidth-107)%44,0);
-      assert.equal(layout.bottomStacked,false);
-      assert(brushWidth+2*(Math.max(navigationWidth,pageWidth)+gutter+8)<=width);
-      assert(layout.topStacked || toolWidth+2*(headerWidth+gutter+8)<=width);
+      assert(toolWidth+layout.historyWidth+8+2*gutter<=width);
+      if (!layout.bottomStacked) assert(toolWidth+layout.historyWidth+8+2*(Math.max(navigationWidth,pageWidth)+gutter+8)<=width);
+      assert(layout.titleWidth+headerWidth+2*gutter+8<=width);
     }
   }
 });
 
 test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {
   const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
-  const full = layoutDemoChrome(1920, 1080, 8, 8);
+  const full = layoutDemoChrome(1920, 1080, 10, 8);
   const {cell, railHeight, railShellHeight, brushHeight} = full.chrome;
   assert.deepEqual([cell, railHeight, railShellHeight, brushHeight], [44, 46, 38, 56]);
-  assert.deepEqual([full.toolWidth, full.headerWidth, full.brushWidth, full.pageWidth], [365, 98, 459, 179]);
+  assert.deepEqual([full.toolWidth, full.headerWidth, full.brushWidth, full.pageWidth], [453, 98, 459, 179]);
   assert.equal(full.topStacked, false);
   assert.equal(full.bottomStacked, false);
   assert.deepEqual(full.overflow, []);
   for (const [width, height, scale, expectedCell] of [[1920, 1080, 1.5, 40], [1920, 1080, 2, 36], [1366, 768, 2, 32]]) {
-    const {chrome, navigationWidth} = layoutDemoChrome(width / scale, height / scale, 8, 8);
+    const {chrome, navigationWidth} = layoutDemoChrome(width / scale, height / scale, 10, 8);
     assert.equal(chrome.cell, expectedCell);
     assert.ok(navigationWidth >= chrome.cell + chrome.minimumZoomWidth + 11);
   }
-  assert.equal(layoutDemoChrome(1920, 360, 8, 8).chrome.cell, 32);
+  assert.equal(layoutDemoChrome(1920, 360, 10, 8).chrome.cell, 32);
 });
 
 test('tight Windows windows keep both tool trays reachable and fold only the zoom controls that do not fit', async () => {
   const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
-  const full = layoutDemoChrome(1920, 1040, 8, 8);
+  const full = layoutDemoChrome(1920, 1040, 10, 8);
   assert.deepEqual(full.overflow, []);
-  const wide = layoutDemoChrome(960, 520, 8, 8);
+  const wide = layoutDemoChrome(960, 520, 10, 8);
   assert.equal(wide.bottomStacked, false);
-  assert.deepEqual(wide.overflow, ['fit']);
-  const twoRows = layoutDemoChrome(540, 520, 8, 8);
-  assert.equal(twoRows.topStacked, true);
+  assert.deepEqual(wide.overflow, []);
+  const twoRows = layoutDemoChrome(540, 520, 10, 8);
+  assert.equal(twoRows.topStacked, false);
   assert.equal(twoRows.bottomStacked, true);
   assert.deepEqual(twoRows.overflow, []);
-  const snapped = layoutDemoChrome(320, 520, 8, 8);
-  assert.equal(snapped.toolScrollable, false);
+  const snapped = layoutDemoChrome(320, 520, 10, 8);
+  assert.equal(snapped.toolScrollable, true);
   assert.ok(snapped.brushScrollable);
-  assert.equal(snapped.toolWidth, 269);
+  assert.equal(snapped.toolWidth, 222);
   assert.equal(snapped.brushWidth, 304);
-  assert.deepEqual(snapped.overflow, ['fit', 'zoom', 'undo']);
-  assert.ok(layoutDemoChrome(270, 520, 8, 8).toolScrollable);
+  assert.deepEqual(snapped.overflow, ['fit']);
+  assert.ok(layoutDemoChrome(270, 520, 10, 8).toolScrollable);
 });
 
 test('touch Demo packs whole pens with reachable eraser, color and side rails', async () => {
   const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
   for (const [width, height, pens, stacked] of [
-    [1280, 680, 5, false], [1180, 820, 5, false], [736, 924, 3, false], [390, 844, 6, true], [280, 720, 3, true],
+    [1280, 680, 5, false], [1180, 820, 5, false], [736, 924, 3, true], [390, 844, 3, true], [280, 720, 3, true],
   ]) {
-    const {chrome, brushWidth, brushScrollable, bottomStacked, gutter, navigationWidth, pageWidth} =
-      layoutDemoChrome(width, height, 8, 8, {touchFooter:demoLandscapeFooter(width, true), headerWidth:174});
+    const {chrome, toolWidth, historyWidth, brushWidth, brushScrollable, bottomStacked, gutter, navigationWidth, pageWidth} =
+      layoutDemoChrome(width, height, 10, 8, {touchFooter:demoLandscapeFooter(width, true), headerWidth:174});
     assert.equal(chrome.cell, 44);
     assert.equal(chrome.selectionMenuWidth, 242);
     assert.equal(brushWidth, 107 + 44 * pens);
-    assert.equal(brushScrollable, true);
+    assert.equal(brushScrollable, pens < 8);
     assert.equal(bottomStacked, stacked);
     assert.ok(navigationWidth + pageWidth + 2 * gutter + 8 <= width);
-    if (!stacked) assert.ok(brushWidth + 2 * (Math.max(navigationWidth, pageWidth) + gutter + 8) <= width);
+    if (!stacked) assert.ok(toolWidth + historyWidth + 8 + 2 * (Math.max(navigationWidth, pageWidth) + gutter + 8) <= width);
   }
-  const {brushWidth, overflow} = layoutDemoChrome(1180, 820, 8, 8, {touchFooter:demoLandscapeFooter(1180, true)});
+  const {brushWidth, overflow} = layoutDemoChrome(1180, 820, 10, 8, {touchFooter:demoLandscapeFooter(1180, true)});
   assert.equal(brushWidth, 327);
   assert.deepEqual(overflow, ['fit', 'zoom']);
-  assert.equal(layoutDemoChrome(1180, 820, 8, 8).chrome.cell, 40);
+  assert.equal(layoutDemoChrome(1180, 820, 10, 8).chrome.cell, 40);
 });
 
 test('tablet selection menu clears the object and the right panel on a short landscape canvas', async () => {
@@ -272,7 +272,7 @@ test('the sketch preset keeps Excalifont when Xiaolai cannot be used', async () 
 test('both hosts share the board navigation layout, title and minimap math', async () => {
   const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
     await import('../../demos/shared/demo-controls.mjs');
-  assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'text', 'sticky', 'shape', 'insert']);
+  assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'text', 'sticky', 'shape', 'table', 'section', 'insert']);
   assert.deepEqual(DEMO_PRIMARY_TOOLS.find(tool=>tool.id==='select'),{id:'select',label:'点选',submenu:false});
   assert.deepEqual(DEMO_PAGE_TABS?.map(({id}) => id), ['pages', 'comments', 'sections']);
   assert.equal(demoBoardTitle('  '), '无名称');
@@ -300,7 +300,7 @@ test('both hosts share the board navigation layout, title and minimap math', asy
 test('landscape controls use absolute zoom choices and keep the compact tool vocabulary', async () => {
   const controls = await import('../../demos/shared/demo-controls.mjs');
   assert.deepEqual(controls.DEMO_LANDSCAPE_TOOLS?.map(({id}) => id),
-    ['hand', 'select', 'ink', 'text', 'sticky', 'shape', 'insert', 'more']);
+    ['hand', 'select', 'ink', 'text', 'sticky', 'shape', 'table', 'section', 'insert', 'more']);
   assert.deepEqual(controls.DEMO_ZOOM_PRESETS.map(({id}) => id), [.5, .67, 1, 2]);
   assert.equal(controls.demoZoomPreset(Math.fround(.67)), .67);
   assert.equal(controls.demoZoomPreset(.669), undefined);

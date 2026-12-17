@@ -40,7 +40,9 @@ type Props = {
   show:(menu?:CompactMenu) => void; rename:() => void;
   openConsole:() => void; consoleOpen:boolean;
   icon:(id:DemoChromeIcon, color:string, size?:number, tilted?:boolean, accent?:string) => ReactNode;
-  tools:Record<'hand'|'select'|'sticky'|'text', {active:boolean; onPress:() => void}>;
+  tools:Record<'hand'|'select'|'sticky'|'text'|'shape'|'table'|'section', {active:boolean; onPress:() => void}>;
+  history:ReactNode;
+  shapeSwatch:ReactNode; shapePalette:ReactNode;
   selected?:string; currentShape?:string; selectShape:(id:(typeof DEMO_GEOMETRY_TOOLS)[number]['id']) => void;
   brush?:DemoBrush; brushes:readonly DemoBrush[]; size?:number; color?:string; ink:boolean; erasing:boolean;
   eraserPanel:ReactNode;
@@ -165,13 +167,14 @@ export function CompactChrome(props: Props) {
         </View>}
         {heading('工具')}
         <View style={s.grid}>
-          {tool('平移','hand')}{tool('点选','select')}{menuTile('图形','shape','shape')}
-          {tool('文字','text')}{tool('便签','sticky')}{menuTile('插入文件','insert','insert')}
+          {tool('平移','hand')}{tool('点选','select')}{tool('文字','text')}
+          {tool('便签','sticky')}{tool('图形','shape')}{tool('表格','table')}
+          {tool('分区','section')}{menuTile('插入文件','insertFile','insert')}
           {menuTile('其他工具','more','more')}
         </View>
       </>;
-      case 'shape': return <View style={s.grid}>{DEMO_GEOMETRY_TOOLS.map(item=>
-        button(item.label,()=>props.selectShape(item.id),item.id,{kind:'tile',active:props.currentShape===item.id}))}</View>;
+      case 'shape': return <>{props.shapePalette}<View style={s.grid}>{DEMO_GEOMETRY_TOOLS.map(item=>
+        button(item.label,()=>props.selectShape(item.id),item.id,{kind:'tile',active:props.currentShape===item.id}))}{props.shapeSwatch}</View></>;
       default: return props.children;
     }
   };
@@ -197,6 +200,7 @@ export function CompactChrome(props: Props) {
         {button('更多工具',()=>show(menu==='tools'?undefined:'tools'),'more',
           {expanded:!!menu&&!settings,disabled:!ready})}
       </View>
+      <View testID="demo-history" style={[s.shell,s.bottom,shell,{height:layout.dock}]}>{props.history}</View>
     </View>}
     {menu && <View pointerEvents="box-none" style={[s.sheetFrame,settings ? {top:layout.top,alignItems:'flex-start'}
       : {bottom:picking ? 12 : layout.bottom}]}>
@@ -228,7 +232,7 @@ const s = StyleSheet.create({
   name:{fontSize:14,fontWeight:'600',flexShrink:1},
   hit:{minWidth:44,minHeight:44,alignItems:'center',justifyContent:'center',flexShrink:0,flexDirection:'row'},
   title:{flexShrink:1,paddingHorizontal:4},
-  footer:{position:'absolute',bottom:16,left:0,right:0,alignItems:'center',zIndex:6},
+  footer:{position:'absolute',bottom:16,left:0,right:0,flexDirection:'row',gap:8,justifyContent:'center',alignItems:'center',zIndex:6},
   bottom:{paddingHorizontal:4,gap:3},
   divider:{height:19,width:1},
   sheetFrame:{position:'absolute',left:8,right:8,alignItems:'center',zIndex:7},

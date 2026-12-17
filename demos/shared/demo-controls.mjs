@@ -111,7 +111,8 @@ export const DEMO_DOCK_ITEMS = choices([
 ]);
 export const DEMO_PRIMARY_TOOLS = Object.freeze([
   ['hand',toolLabels.hand], ['select',toolLabels.select], ['ink',toolLabels.ink],
-  ['eraser','橡皮擦',true], ['text',toolLabels.text], ['sticky','便签'], ['shape','图形',true], ['insert','插入',true],
+  ['eraser','橡皮擦',true], ['text',toolLabels.text], ['sticky','便签'], ['shape','图形',true],
+  ['table','表格'], ['section','分区'], ['insert','插入',true],
 ].map(([id,label,submenu = false]) => Object.freeze({id,label,submenu})));
 export const DEMO_LANDSCAPE_TOOLS = Object.freeze([
   ...DEMO_PRIMARY_TOOLS.filter(({id}) => id !== 'eraser').map(item =>
@@ -233,6 +234,9 @@ export const DEMO_DESKTOP_TOOL_ICONS = Object.freeze({
   lasso: 'M7 22a5 5 0 0 1-2-4 M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1 M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   text: 'M4 7V4h16v3 M9 20h6 M12 4v16',
   sticky: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8ZM15 3v4a2 2 0 0 0 2 2h4',
+  table: 'M3 4h18v16H3zM3 9h18M10 9v11',
+  section: 'M6 2v20M18 2v20M2 6h20M2 18h20',
+  insertFile: 'M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10M13 3v5h5M14 3l4 4M21 14H9m4-4-4 4 4 4',
   circledPlus: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM7.5 12h9M12 7.5v9',
   more: 'M4 12h.4m7.4 0h.4m7.4 0h.4',
 });
@@ -298,6 +302,29 @@ export function demoBrushCursor(id, accent, mode = 'light') {
   return {hotX, hotY, svg, css:`url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hotX} ${hotY}, crosshair`};
 }
 
+// The pointer stays under the SDK's resize / rotate cursors at selection handles.
+const pointerShapes = {
+  select: [4,5,DEMO_DESKTOP_TOOL_ICONS.select, 'default'],
+  hand: [12,12,DEMO_DESKTOP_TOOL_ICONS.hand, 'grab'],
+  grabbing: [12,12,'M6 13V8a2 2 0 0 1 4 0v2V6a2 2 0 0 1 4 0v4-3a2 2 0 0 1 4 0v4-2a2 2 0 0 1 4 0v5a8 8 0 0 1-8 8h-2c-3 0-4.5-1-6-3l-3-4a2 2 0 0 1 3-2Z','grabbing'],
+  place: [12,12,'M3 12H21M12 3V21','crosshair'],
+};
+export function demoToolCursor(id, mode='light') {
+  const [hotX,hotY,path,fallback]=pointerShapes[id];
+  const edge=mode==='dark'?'#ffffff':'#161922', body=mode==='dark'?'#161922':'#ffffff';
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g stroke-linejoin="round" stroke-linecap="round">'+
+    '<path d="'+path+'" fill="'+(id==='place'?'none':body)+'" stroke="'+body+'" stroke-width="3.6"/>'+
+    '<path d="'+path+'" fill="none" stroke="'+edge+'" stroke-width="1.65"/></g></svg>';
+  return {hotX,hotY,svg,css:'url("data:image/svg+xml,'+encodeURIComponent(svg)+'") '+hotX+' '+hotY+', '+fallback};
+}
+
+// English action names and shortcuts are shared by the two selection menus.
+export const DEMO_OBJECT_MENU = Object.freeze({
+  copy: ['Copy','Ctrl + C'], duplicate: ['Duplicate','Ctrl + D'], cut: ['Cut','Ctrl + X'],
+  front: ['Bring to front',']'], back: ['Send to back','['], lock: ['Lock',''], unlock: ['Unlock',''],
+  section: ['Wrap in section',''], enter: ['Enter group',''], delete: ['Delete','Backspace'],
+  paste: ['Paste','Ctrl + V'], edit: ['Edit text',''],
+});
 // Paths used by the selection components in canvas.pen.
 export const DEMO_SELECTION_ICON_PATHS = Object.freeze({
   chevron:'m6 9 6 6 6-6',
@@ -329,7 +356,7 @@ export const DEMO_SELECTION_ICON_PATHS = Object.freeze({
   cornerSharp:'M5 20V5H20',
   cornerSmall:'M5 20V10a5 5 0 0 1 5-5H20',
   cornerLarge:'M5 20v-2A13 13 0 0 1 18 5h2',
-  actions:'M5 12h.6m6.1 0h.6m6.1 0h.6',
+  actions:'M12 5v.3M12 12v.3M12 19v.3',
   video:'M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z M16 10l5-3v10l-5-3',
   comment:'M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   heading1:'M4 6v12M4 12h8M12 6v12m4.5-6L20 10v8',
@@ -423,6 +450,7 @@ export const DEMO_CHROME_ICONS = Object.freeze({
   diamond: [[[12,3],[21,12],[12,21],[3,12],[12,3]]],
   parallelogram: [[[8,5],[21,5],[16,19],[3,19],[8,5]]],
   insert: [[[5,12],[19,12]], [[12,5],[12,19]]],
+  insertFile: [[[14,3],[3,3],[3,21],[15,21]],[[13,3],[13,8],[18,8],[13,3]],[[21,14],[9,14]],[[13,10],[9,14],[13,18]]],
   circledPlus: [ring(12,12,9), [[8,12],[16,12]], [[12,8],[12,16]]],
   pdf: [[[5,3],[14,3],[19,8],[19,21],[5,21],[5,3]], [[14,3],[14,8],[19,8]], [[8,12],[16,12]], [[8,16],[14,16]]],
   table: [[[3,5],[21,5],[21,19],[3,19],[3,5]], [[3,10],[21,10]], [[3,15],[21,15]], [[9,5],[9,19]], [[15,5],[15,19]]],

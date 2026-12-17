@@ -65,6 +65,7 @@ async function verify(rn,phone) {
     await drag(60,355,225,375);
     const drawn=await wait(page,{objects:3,inkStrokeCount:2});
     if (phone) await (rn?page.getByRole('button',{name:/^选择画笔/}):page.locator('#narrow-pen')).click();
+    else await button(page,'画笔').click();
     const tool=rn?button(page.getByTestId('demo-brush-tools'),phone?'橡皮':'切换橡皮擦'):page.locator('#brush-eraser');
     const menu=rn?page.getByTestId('eraser-parameters'):page.locator('#eraser-parameters');
     await tool.click();
@@ -122,7 +123,7 @@ async function verify(rn,phone) {
     for (const size of [24,80]) {
       if (!(await menu.isVisible())) {
         if (phone) await (rn?page.getByRole('button',{name:/^选择画笔/}):page.locator('#narrow-pen')).click();
-        else await tool.click();
+        else { await button(page,'画笔').click(); await tool.click(); }
       }
       await button(menu,'局部擦除').click();
       await button(menu,size+' px').click();

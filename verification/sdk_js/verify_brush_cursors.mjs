@@ -48,10 +48,16 @@ try {
       return cursor;
     };
     await page.goto(new URL(rn?'/rn-web.html':'/example.html',origin).href);
-    await button('切换橡皮擦').waitFor();
+    const openTray = async () => {
+      if (!await button('切换橡皮擦').isVisible()) await button('画笔').click();
+      await button('切换橡皮擦').waitFor();
+    };
+    await button('画笔').waitFor();
+    assert.equal(await button('切换橡皮擦').isVisible(),false);
     await page.waitForFunction(()=>document.elementFromPoint(500,390)?.tagName==='CANVAS' &&
       getComputedStyle(document.elementFromPoint(500,390)).cursor.includes('crosshair'));
     for(const pen of DEMO_BRUSHES){
+      await openTray();
       const tool=brush(pen);
       await tool.click();
       assert.doesNotMatch(await tool.evaluate(el=>getComputedStyle(el).cursor),/data:image/);
@@ -62,6 +68,7 @@ try {
       assert.equal(await canvasCursor(),cursor);
       await page.mouse.up();
     }
+    await openTray();
     await brush(DEMO_BRUSHES[0]).click();
     const initial=await waitForBrush('round');
     await button('画笔颜色').click();
@@ -70,10 +77,12 @@ try {
     const colored=await waitForBrush('round');
     assert.notEqual(colored,initial);
     for(const name of ['切换橡皮擦','点选','平移']){
+      if (name === '切换橡皮擦') await openTray();
       await button(name).click();
       await page.mouse.move(500,390);
       assert.doesNotMatch(await canvasCursor(),/crosshair/);
     }
+    await openTray();
     await brush(DEMO_BRUSHES[0]).click();
     assert.equal(await waitForBrush('round'),colored);
     assert.deepEqual(errors,[]);

@@ -68,14 +68,13 @@ try {
   assert.equal(await shape.getAttribute('aria-pressed'), 'false');
   await shape.click();
   assert.equal(await page.locator('#shape-options').getByRole('button',{name:'三角形',exact:true}).getAttribute('aria-pressed'),'true');
-  assert.equal(await page.evaluate(() => sdk.readState().creationMode),false);
-  await page.locator('#shape-options').getByRole('button',{name:'三角形',exact:true}).click();
+  // The primary button immediately arms the remembered triangle.
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 2);
   await page.keyboard.press('Escape');
   await pan.click();
 
   const insertIcon = await icon(insert);
-  await page.locator('#more-toggle').click();
+  assert(await page.locator('#drawing-tools #table-open').isVisible());
   await page.locator('#table-open').click();
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 6);
   assert.equal(await icon(insert),insertIcon);
@@ -109,8 +108,7 @@ try {
   assert.deepEqual(await compact.locator('button:visible').evaluateAll(buttons=>buttons.map(button=>button.id)),
     ['narrow-pen','narrow-more']);
   await page.locator('#narrow-more').click();
-  await page.locator('#narrow-tools').getByRole('button',{name:'其他工具',exact:true}).click();
-  await page.locator('#section-create').click();
+  await page.locator('#narrow-tools').getByRole('button',{name:'分区',exact:true}).click();
   await page.waitForFunction(() => sdk.readState().creationMode && sdk.readState().shape === 7);
   if (screenshot) await page.screenshot({path:screenshot});
   assert.deepEqual(errors,[]);

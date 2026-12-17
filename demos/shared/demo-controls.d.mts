@@ -42,8 +42,8 @@ type Choice<Id> = {readonly id: Id; readonly label: string};
 type Range = readonly [label: string, min: number, max: number, step: number];
 export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'text' | 'insert' | 'board' | 'properties';
 export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
-export const DEMO_PRIMARY_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky'> & {readonly submenu:boolean})[];
-export const DEMO_LANDSCAPE_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties' | 'eraser'> | 'sticky' | 'more'> & {readonly submenu:boolean})[];
+export const DEMO_PRIMARY_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky' | 'table' | 'section'> & {readonly submenu:boolean})[];
+export const DEMO_LANDSCAPE_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties' | 'eraser'> | 'sticky' | 'table' | 'section' | 'more'> & {readonly submenu:boolean})[];
 export type DemoSettingsTab = 'preferences' | 'appearance' | 'about';
 export const DEMO_SETTINGS_TABS: readonly Choice<DemoSettingsTab>[];
 export type DemoEditorPreferences = {pill:boolean; palette:'clear'|'mist'; preset:DemoDrawingPreset};
@@ -76,7 +76,10 @@ export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | '
 export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
 export const DEMO_BRUSH_NIBS: Readonly<Record<DemoBrush['id'] | 'eraser', readonly [ink: string | null, outline: string]>>;
-export type DemoPenCursor = {id: DemoBrush['id']; color: string; mode: DemoAppearance};
+export type DemoPointer = 'select' | 'hand' | 'grabbing' | 'place';
+export function demoToolCursor(id:DemoPointer, mode?:DemoAppearance):{hotX:number; hotY:number; svg:string; css:string};
+export const DEMO_OBJECT_MENU: Readonly<Record<'copy'|'duplicate'|'cut'|'front'|'back'|'lock'|'unlock'|'section'|'enter'|'delete'|'paste'|'edit',readonly [string,string]>>;
+export type DemoPenCursor = {id: DemoBrush['id'] | DemoPointer; color: string; mode: DemoAppearance};
 export function demoBrushCursor(id: string, accent?: string, mode?: DemoAppearance):
   {hotX: number; hotY: number; svg: string; css: string} | undefined;
 export const DEMO_BRUSH_TRAY_OUTLINE_WIDTH: number;
@@ -94,7 +97,7 @@ type DemoShapeIcon = 'rectangle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | '
 export type DemoChromeIcon = 'menu' | 'parameters' | 'undo' | 'redo' | 'hand' | 'select' | 'ink' | 'eraser' | 'text'
   | 'sticky' | 'shape' | 'insert' | 'minus' | 'chevron' | 'fit' | 'map' | 'pages' | 'share' | 'sun' | 'moon'
   | 'stroke' | 'route' | 'fill' | 'position' | 'more' | 'selectBox' | 'lasso' | 'home' | 'close'
-  | 'circledPlus' | 'pdf' | 'check' | 'chevronLeft' | 'chevronRight' | 'textColor' | 'textFormat' | 'unlock'
+  | 'insertFile' | 'circledPlus' | 'pdf' | 'check' | 'chevronLeft' | 'chevronRight' | 'textColor' | 'textFormat' | 'unlock'
   | DemoBrush['id'] | DemoShapeIcon | 'table' | 'image' | 'section';
 type DemoIconPath = readonly (readonly [x: number, y: number])[];
 export const DEMO_CHROME_ICONS: Readonly<Record<DemoChromeIcon, readonly DemoIconPath[]>>;

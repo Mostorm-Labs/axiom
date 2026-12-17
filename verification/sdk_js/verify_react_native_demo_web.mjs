@@ -12,6 +12,11 @@ const browser = await chromium.launch({
 });
 const errors = [];
 const button = (scope, name) => scope.getByRole('button', {name, exact: true});
+async function showPens(page) {
+  const tray = page.getByTestId('demo-brush-tools');
+  if (!await tray.isVisible()) await button(page.getByTestId('demo-dock'),'画笔').click();
+  await tray.waitFor();
+}
 const state = page => page.evaluate(() => window.testControllers[0].readState());
 // The bundled Playwright accepts a Promise as truthy in waitForFunction.
 // Poll completed SDK reads so admission is never mistaken for a presented frame.
@@ -179,6 +184,7 @@ async function verifyEditorAppearance(page, touch) {
   await setOption(panel,'深色模式',false);
   await button(panel,'关闭设置').click();
   await expectTheme(false);
+  await showPens(page);
   const ink = button(page.getByTestId('demo-brush-tools'),'画笔颜色');
   await ink.click();
   await button(prefs,'画笔颜色 · 墨黑').waitFor();
@@ -204,6 +210,7 @@ async function verifyBrushPalette(page) {
   const trigger = button(tray,'画笔颜色');
   const before = await state(page);
   const choose = async (label, rgb) => {
+    await showPens(page);
     await trigger.click();
     await button(palette,'画笔颜色 · ' + label).click();
     await waitForSdk(page, async rgb => {
@@ -230,7 +237,7 @@ async function verifyBrushPalette(page) {
   await palette.waitFor({state:'hidden'});
   await choose('墨黑',[198,209,223]);
   await button(tray,'钢笔').click();
-  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig()).size === 8);
+  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig()).thinning === .86);
   await button(tray,'Pen').click();
   await waitForSdk(page, async () => Math.round((await window.testControllers[0].readBrushConfig()).color[0]*255) === 198);
   await choose('白',[0,0,0]);
@@ -245,6 +252,7 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
   const tray = page.getByTestId('demo-brush-tools');
   const navigation = page.getByTestId('demo-board-navigation');
   const selection = page.getByTestId('shape-toolbar');
+  await showPens(page);
   const pen = button(tray, 'Pen');
   await pen.waitFor();
   for (const [control,size] of [[button(dock, '图形'),target],[pen,44],[button(tray,'切换橡皮擦'),44]]) {
@@ -258,31 +266,34 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
     `${name} draws the shape icon at its own size inside the button`);
   const trayBox = await tray.boundingBox();
   assert.equal(trayBox.width, 107 + pens * 44, `${name} tray fits whole pen buttons`);
-  assert(Math.abs(trayBox.x + trayBox.width / 2 - width / 2) < 2, 'The tray is centered before the canvas has any content');
+  const main = await dock.boundingBox();
+  assert(Math.abs(trayBox.x + trayBox.width / 2 - main.x - main.width/2) < 2, 'The tray is centered over the tools');
   const toolShell = await page.getByTestId('demo-dock-shell').boundingBox();
   const navigationShell = await page.getByTestId('demo-board-navigation-shell').boundingBox();
   assert.equal(toolShell.height, target === 32 ? 40 : 44);
   assert.equal(navigationShell.height,44);
   assert.equal(trayBox.height,52);
   if (target===32) {
-    assert.equal(toolShell.width,293);
-    assert.equal(navigationShell.width,218);
+    assert.equal(toolShell.width,363);
+    assert.equal(navigationShell.width,147);
   }
   const navigationBox = await navigation.boundingBox();
   const pageBox = await page.getByTestId('demo-page-navigation').boundingBox();
   if (target===32) assert.equal(pageBox.width,161);
   assert.equal(navigationBox.y + navigationBox.height, pageBox.y + pageBox.height);
-  assert(navigationBox.x + navigationBox.width < trayBox.x && trayBox.x + trayBox.width < pageBox.x);
-  assert.equal(trayBox.y + trayBox.height, height - 20);
+  assert(navigationBox.x + navigationBox.width < toolShell.x && toolShell.x + toolShell.width < pageBox.x);
+  assert(toolShell.y > height-70 && trayBox.y + trayBox.height < toolShell.y);
 
   const initialObjects = (await state(page)).objects;
   const panel = page.getByTestId('demo-dock-panel');
   await button(tray, '钢笔').click();
-  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig())?.size === 8);
+  await waitForSdk(page, async () => (await window.testControllers[0].readBrushConfig())?.thinning === .86);
   await draw(page, [width * .2, height * .55], [width * .44, height * .67]);
   await ready(page, {objects: initialObjects + 1, canUndo: true});
+  assert.equal(await tray.isVisible(),false);
+  await showPens(page);
   await button(tray, '钢笔').click();
-  await button(panel, '8').waitFor();
+  await button(panel, '4').waitFor();
   await capture(page, `${name}-brush-width`);
   await button(tray, '钢笔').click();
   await panel.waitFor({state: 'hidden'});
@@ -290,7 +301,7 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
   await button(panel, '矩形').waitFor();
   assert.equal((await state(page)).objects, initialObjects + 1, 'Opening the tool menu leaves the board unchanged');
   await capture(page, `${name}-shape-tools`);
-  await button(panel, '矩形').click();
+  await waitForSdk(page, async () => (await window.testControllers[0].readState()).creationMode);
   await draw(page, [width * .42, height * .43], [width * .76, height * .59]);
   await ready(page, {objects: initialObjects + 2, selected: 1});
   await selection.waitFor();
@@ -345,7 +356,8 @@ async function verifyCompactChrome(page, width, height) {
   const actions = await bounds(page.getByTestId('demo-parameters-entry'));
   assert(title.x+title.width < actions.x);
   const rail = await bounds(dock);
-  assert(Math.abs(rail.x+rail.width/2-width/2)<1);
+  const history=await bounds(page.getByTestId('demo-history'));
+  assert(rail.x+rail.width<history.x && Math.abs(rail.x+history.x+history.width-width)<2);
   await targets(dock);
   await capture(page, 'compact-'+width);
   const preferences = await openSettings(page,'外观');
@@ -395,11 +407,9 @@ async function verifyCompactEditing(page) {
   assert.equal((await state(page)).generation,initial.generation);
   await draw(page,[38,195],[144,239]);
   await ready(page,{objects:initial.objects+1,canUndo:true});
-  await button(page,'菜单').click();
-  await button(sheet,'视图与历史').click();
-  await button(sheet,'撤销').click();
+  await button(page.getByTestId('demo-history'),'撤销').click();
   await ready(page,{objects:initial.objects,canRedo:true});
-  await button(sheet,'重做').click();
+  await button(page.getByTestId('demo-history'),'重做').click();
   await ready(page,{objects:initial.objects+1});
   await more.click();
   await button(sheet,'图形').click();
@@ -519,9 +529,9 @@ try {
   assert.deepEqual([resized.documentId, resized.generation, resized.objects, resized.selected],
     [before.documentId, before.generation, before.objects, before.selected], 'Reflow preserves the document, history and selection');
 
-  await button(navigation, '撤销').click();
+  await button(page.getByTestId('demo-history'), '撤销').click();
   await ready(page, {objects: initialObjects + 1, canRedo: true});
-  await button(navigation, '重做').click();
+  await button(page.getByTestId('demo-history'), '重做').click();
   await ready(page, {objects: initialObjects + 2});
 
   await button(dock, '文字').click();
@@ -579,7 +589,7 @@ try {
   await button(identity, '重命名画板（第一张画板）').waitFor();
   assert.equal((await state(page)).objects, previous.objects);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="canvas-workspace"] canvas').length === 2);
-  await button(navigation, '撤销').click();
+  await button(page.getByTestId('demo-history'), '撤销').click();
   await ready(page, {objects: previous.objects - 1, canRedo: true});
 
   assert.deepEqual(errors, []);

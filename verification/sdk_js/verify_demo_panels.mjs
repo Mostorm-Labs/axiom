@@ -59,7 +59,9 @@ try {
   };
   const expectCentered = async id => {
     const panel = await control(id).boundingBox();
-    assert(panel && Math.abs(panel.x + panel.width / 2 - page.viewportSize().width / 2) < 2, id);
+    const tools = await control('drawing-tools').boundingBox();
+    const center = id==='brush-tools' ? tools.x+tools.width/2 : page.viewportSize().width/2;
+    assert(panel && Math.abs(panel.x + panel.width / 2 - center) < 2, id);
   };
   const expectRightProperties = async () => {
     const rect = await control('properties').boundingBox();
@@ -72,19 +74,26 @@ try {
     await page.mouse.up();
   };
   await load();
+  async function showPens() {
+    if (!await control('brush-tools').isVisible()) await page.locator('#drawing-tools [data-tool="tool:0"]').click();
+    await control('brush-tools').waitFor();
+  }
+  assert.equal(await control('brush-tools').isVisible(),false);
   const baseline = await geometry();
   const primary = await page.locator('#drawing-tools button:visible').evaluateAll(buttons => buttons.map(button => ({
     name: button.getAttribute('aria-label'), icon: Boolean(button.querySelector('svg')),
   })));
-  assert.deepEqual(primary.map(({name}) => name), ['平移','点选','画笔','文字','便签','图形','插入','更多工具']);
+  assert.deepEqual(primary.map(({name}) => name), ['平移','点选','画笔','文字','便签','图形','表格','分区','插入','更多工具']);
   assert(primary.every(({icon}) => icon), 'primary tools use labelled icons');
-  for (const id of ['background-open','table-open','properties','shape-toolbar','page-panel','map-panel']) {
+  for (const id of ['background-open','properties','shape-toolbar','page-panel','map-panel']) {
     assert.equal(await control(id).isVisible(),false,`${id} stays behind its entry on startup`);
   }
-  await expectCentered('drawing-tools');
+  await expectCentered('tool-cluster');
+  await showPens();
   await expectCentered('brush-tools');
   const brushDock = await control('brush-tools').boundingBox();
-  assert(brushDock.y > 720 && brushDock.y + brushDock.height > 790);
+  const mainDock = await control('drawing-tools').boundingBox();
+  assert(mainDock.y > 750 && brushDock.y + brushDock.height < mainDock.y);
   assert.equal(brushDock.height,56,'landscape pen tray matches the design height');
   const nibs = control('ink-options').locator('.brush-option');
   const nibLayout = await nibs.evaluateAll(buttons => buttons.map(button => {
@@ -103,7 +112,7 @@ try {
   assert(nibLayout.every(({iconTop}) => iconTop === 10),'selection keeps nibs at the same height');
   assert.equal(nibLayout[0].background,'rgba(0, 0, 0, 0)');
   assert.equal(nibLayout[0].marker,'14px');
-  assert(brushDock.width < 459,'the pen tray shrinks in the desktop transition');
+  assert(brushDock.width <= 459,'the floating tray fits all pens');
   assert.equal((await control('brush-settings-toggle').locator('.shared-ink').boundingBox()).width,17);
   assert((await control('identity').boundingBox()).x < 30);
   assert((await control('navigation-tools').boundingBox()).y > 750);
@@ -120,7 +129,7 @@ try {
   await open('insert-toggle');
   await control('image-import').waitFor();
   assert(await control('pdf-import').isDisabled());
-  assert.equal(await control('table-open').isVisible(),false);
+  assert.equal(await control('table-open').isVisible(),true);
   await open('more-toggle');
   assert.equal(await control('insert-tools').isVisible(),false);
   await control('table-open').waitFor();
@@ -271,6 +280,7 @@ try {
   const brushPanel = control('brush-settings-panel');
   const roundButton = page.locator('[data-brush="round-handdrawn"]');
   assert.equal(await roundButton.getAttribute('aria-pressed'), 'true');
+  await showPens();
   await roundButton.click();
   const readRoundDefaults = () => page.evaluate(() => {
     const {family, pressureSource, size, opacity, thinning, streamline, smoothing, startTaper, endTaper,
@@ -303,6 +313,7 @@ try {
     await input.fill(String(value));
     await input.press('Tab');
   };
+  await showPens();
   await roundButton.click();
   await open('brush-parameters-open');
   await control('ink-round-mode').waitFor();
@@ -329,6 +340,7 @@ try {
     preset.profileId === 'highlighter-compact-v1'));
   assert.deepEqual(highlighterPreset, {profileId:'highlighter-compact-v1', revision:1});
   const highlighter = page.getByRole('button', {name:'Marker',exact:true});
+  await showPens();
   await highlighter.click();
   await waitFor(() => sdk.readBrushConfig().family === 2);
   const highlightConfig = await page.evaluate(() => sdk.readBrushConfig());
@@ -347,6 +359,7 @@ try {
   assert.equal(highlightConfig.pressureModel, 2);
   assert.equal(highlightConfig.easing, 1);
   assert.deepEqual(highlightConfig.color.map(value => Math.round(value * 255)), [255,235,59,255]);
+  await showPens();
   await highlighter.click();
   assert.deepEqual(await widthChoices.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['12','18','24','32','40']);
   const highlightWidth = brushPanel.getByRole('button', {name:'32', exact:true});
@@ -373,6 +386,7 @@ try {
   await waitFor(() => sdk.readBrushConfig().startTaper === 2048);
   await open('properties-close');
   const steel = page.getByRole('button', {name:'钢笔',exact:true});
+  await showPens();
   await steel.click();
   await waitFor(() => document.querySelector('[data-brush="fountain-pen-v1"]')?.getAttribute('aria-pressed') === 'true');
   assert.equal(await roundButton.getAttribute('aria-pressed'), 'false');
@@ -381,6 +395,7 @@ try {
   assert.equal(fountain.thinning, .86);
   assert.equal(fountain.smoothing, .28);
   assert.deepEqual(fountain.color, [0, 0, 0, 1]);
+  await showPens();
   await steel.click();
   const fountainWidths = widthChoices;
   assert.deepEqual(await fountainWidths.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['2','4','8','12','16']);
@@ -394,6 +409,7 @@ try {
   }
   await page.keyboard.press('Escape');
   const pencilButton = page.getByRole('button', {name:'铅笔',exact:true});
+  await showPens();
   await pencilButton.click();
   await waitFor(() => sdk.readBrushConfig().version === 3);
   const pencil = await page.evaluate(() => sdk.readBrushConfig());
@@ -432,6 +448,7 @@ try {
     ['水彩笔', 5, [115,185,239,255], 40, 'wetEdge', .4, '水彩湿边'],
   ]) {
     const brushButton = page.getByRole('button', {name:brush,exact:true});
+    await showPens();
     await brushButton.click();
     await waitFor(family => sdk.readBrushConfig().family === family, family);
     const config = await page.evaluate(() => sdk.readBrushConfig());
@@ -451,6 +468,7 @@ try {
     await open('properties-close');
   }
   const laserButton = page.getByRole('button', {name:'激光笔',exact:true});
+  await showPens();
   await laserButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 6);
   const laser = await page.evaluate(() => sdk.readBrushConfig());
@@ -472,6 +490,7 @@ try {
     await waitFor(([key,value]) => sdk.readBrushConfig()[key] === value, [key,value]);
   }
   await open('properties-close');
+  await showPens();
   await roundButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 1);
   assert.deepEqual(await readRoundDefaults(), {...roundDefaults, size:.75, color:[10,62,219,96]});
@@ -482,12 +501,14 @@ try {
   await waitFor(() => getComputedStyle(document.querySelector('[data-brush="round-handdrawn"] .nib-ink'))
     .fill === 'rgb(113, 185, 181)');
   assert.equal(await readNibColor(highlighter),'rgb(255, 235, 59)');
+  await showPens();
   await highlighter.click();
   await waitFor(() => sdk.readBrushConfig().family === 2);
   assert.deepEqual(await page.evaluate(() => {
     const {color,size,opacity} = sdk.readBrushConfig();
     return [color.map(value => Math.round(value*255)),size,Number(opacity.toFixed(4))];
   }), [[255,235,59,255],32,.45]);
+  await showPens();
   await roundButton.click();
   await waitFor(() => sdk.readBrushConfig().family === 1);
   assert.equal(await page.evaluate(() => sdk.readBrushConfig().size),.75);
@@ -512,6 +533,7 @@ try {
   assert.deepEqual(await readRoundDefaults(), {...roundDefaults, size:16, thinning:.5});
   await page.evaluate(() => sdk.selectBrush('round-handdrawn', 7));
   assert.deepEqual(await readRoundDefaults(), roundDefaults);
+  await showPens();
   await open('brush-eraser');
   await control('eraser-parameters').waitFor();
   await waitFor(() => sdk.readState().tool === 2);
@@ -530,6 +552,7 @@ try {
   await waitFor(() => sdk.readState().eraserDiameter === 72);
   await eraserMenu.getByRole('button',{name:'整个对象'}).click();
   await waitFor(() => sdk.readState().eraserMode === 1);
+  await showPens();
   await roundButton.click();
   await waitFor(() => sdk.readState().tool === 0);
   assert.equal(await control('brush-settings-toggle').isEnabled(),true);
@@ -567,10 +590,10 @@ try {
   await expectGeometry(baseline);
 
   await page.locator('#drawing-tools [data-tool="tool:1"]').click();
-  await control('ink-options').waitFor();
+  await control('ink-options').waitFor({state:'hidden'});
   assert.equal(await roundButton.getAttribute('aria-pressed'),'true','selection preserves the tray’s remembered brush');
   await page.locator('#drawing-tools [data-tool="tool:0"]').click();
-  assert.equal(await brushPanel.isVisible(), false, 'the top pen activates ink without opening a width menu');
+  assert.equal(await brushPanel.isVisible(), false, 'the pen tool activates ink without opening a width menu');
   await control('ink-options').waitFor();
   await expectCentered('brush-tools');
   await expectGeometry(baseline);
@@ -718,10 +741,8 @@ try {
   await open('anchor-video');
   await video.waitFor({state:'hidden'});
   await expectGeometry(boardWithInk);
-  await open('more-toggle');
-  await control('table-open').waitFor();
   await open('table-open');
-  await control('table-open').waitFor({state:'hidden'});
+  await waitFor(()=>sdk.readState().creationMode && sdk.readState().shape===6);
   await page.mouse.click(290,350);
   await waitFor(() => sdk.readSelection().kind === 11);
   await page.keyboard.press('Control+Enter');
@@ -737,18 +758,18 @@ try {
   await open('shape-actions-toggle');
   const actions = page.getByRole('toolbar',{name:'选中对象操作'});
   await actions.waitFor();
-  assert.equal(await actions.getByRole('button',{name:'删除',exact:true}).isVisible(),true);
+  assert.equal(await actions.getByRole('button',{name:'Delete',exact:true}).isVisible(),true);
   assert.equal(await actions.evaluate(element => element.closest('#shape-toolbar')?.id),'shape-toolbar');
-  assert.equal(await actions.getByRole('button',{name:'粘贴',exact:true}).isVisible(),true);
+  assert.equal(await actions.getByRole('button',{name:'Paste',exact:true}).isVisible(),false);
   const commands = await actions.locator('button:visible').evaluateAll(buttons =>
     buttons.map(button => [button.id,Boolean(button.querySelector('svg')),button.getBoundingClientRect().y]));
   assert.deepEqual(commands.map(([id]) => id),[
-    'object-copy','object-paste','object-duplicate','object-cut','object-front','object-back','object-lock','object-delete',
+    'object-copy','object-duplicate','object-cut','object-front','object-back','object-lock','object-wrap','object-delete',
   ]);
-  assert(commands.every(([,icon,top]) => icon && top === commands[0][2]),'object commands use one row of icons');
+  assert(commands.every(([,icon,top],i) => icon && (!i || top>commands[i-1][2])),'each command has its own row');
   const commandIconSizes = await actions.locator('button:visible svg:visible').evaluateAll(icons =>
     icons.map(icon => [icon.getBoundingClientRect().width,icon.getBoundingClientRect().height]));
-  assert.deepEqual(commandIconSizes,Array.from({length:8},() => [16,16]));
+  assert.deepEqual(commandIconSizes,Array.from({length:8},() => [17,17]));
   const table = await geometry();
   await open('parameters-toggle');
   await control('table-row-height').waitFor();
@@ -760,6 +781,7 @@ try {
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:undefined}));
   if (!await actions.isVisible()) await open('shape-actions-toggle');
   await open('object-copy');
+  await open('shape-actions-toggle');
   await open('object-paste');
   await waitFor(() => sdk.readState().objects === 3);
   if (!await actions.isVisible()) await open('shape-actions-toggle');
@@ -817,7 +839,7 @@ try {
     icons.map(icon => [icon.getBoundingClientRect().width,icon.getBoundingClientRect().height])),
     [[20,20],[21,21],[16,16],[20,20],[20,20],[20,20],[18,18]]);
   assert(await control('shape-changeShape-toggle').isDisabled());
-  assert.match(await control('shape-actions-toggle').locator('svg:visible path').getAttribute('d'), /^M5 12h/);
+  assert.match(await control('shape-actions-toggle').locator('svg:visible path').getAttribute('d'), /^M12 5v/);
   const commandSeparator = control('shape-actions-toggle').locator('xpath=preceding-sibling::*[1]');
   const separatorBounds = await commandSeparator.boundingBox();
   assert.equal(await commandSeparator.getAttribute('aria-hidden'),'true');
@@ -832,6 +854,8 @@ try {
     const toolbar = document.getElementById('shape-toolbar');
     const bar = toolbar.getBoundingClientRect();
     const panel = document.getElementById(`shape-${name}-panel`).getBoundingClientRect();
+    if (name==='actions') return panel.height>0 && panel.top>=0 && panel.bottom<=innerHeight &&
+      (Math.abs(bar.top-panel.bottom-6)<.1 || Math.abs(panel.top-bar.bottom-6)<.1);
     return toolbar.dataset.placement === side && panel.height > 0 &&
       Math.abs((side === 'above' ? bar.top-panel.bottom : panel.top-bar.bottom)-6) < .1;
   },{name,side});
@@ -913,9 +937,9 @@ try {
   assert.equal(await control('shape-alignment-panel').getByRole('button',{name:'左对齐',exact:true}).getAttribute('aria-pressed'),'true');
   await page.keyboard.press('Escape');
   await open('shape-actions-toggle');
-  await expectShapeMenuSide('actions','above');
+  await control('shape-actions-panel').waitFor();
   const moreBounds = await control('shape-actions-panel').boundingBox();
-  assert.deepEqual([moreBounds.width,moreBounds.height],[312,44]);
+  assert(moreBounds.width===240 && moreBounds.height>200);
   await page.keyboard.press('Escape');
 
   // Bring the object close enough to the top that an upward menu would be clipped.
@@ -935,7 +959,7 @@ try {
   await control('narrow-settings').waitFor();
   await expectGeometry(narrow);
   const panel = await control('narrow-sheet').boundingBox();
-  await expectCentered('narrow-primary');
+  await expectCentered('narrow-cluster');
   assert(panel.x >= 0 && panel.x+panel.width <= 370 && panel.y+panel.height <= 700);
   const top = await control('tools').boundingBox();
   assert(panel.y >= top.y + top.height, 'Settings stay below the corner buttons on narrow screens');

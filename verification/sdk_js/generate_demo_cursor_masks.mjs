@@ -2,7 +2,7 @@
 // pixels; each channel encodes coverage of an independently tintable layer.
 import {writeFile} from 'node:fs/promises';
 import {chromium} from '../node_modules/playwright/index.mjs';
-import {DEMO_BRUSHES, demoBrushCursor} from '../../demos/shared/demo-controls.mjs';
+import {DEMO_BRUSHES, demoBrushCursor, demoToolCursor} from '../../demos/shared/demo-controls.mjs';
 
 const browser=await chromium.launch({executablePath:process.env.CHROME_EXECUTABLE || undefined});
 try {
@@ -31,8 +31,8 @@ try {
       rows.push('  '+id+': {x:'+hotX+',y:'+hotY+',pixels:['+mask.join(',')+']},');
     }
     return rows;
-  },DEMO_BRUSHES.map(({id})=>{
-    const {hotX,hotY,svg}=demoBrushCursor(id,'#00ff00');
+  },[...DEMO_BRUSHES.map(({id})=>id),'select','hand','grabbing','place'].map(id=>{
+    const {hotX,hotY,svg}=demoBrushCursor(id,'#00ff00') ?? demoToolCursor(id);
     return {id,hotX,hotY,svg:svg.replaceAll('#161922','#ff0000').replaceAll('#ffffff','#0000ff')};
   }));
   await writeFile(new URL('../../demos/react-native/src/demo-cursor-masks.ts',import.meta.url),

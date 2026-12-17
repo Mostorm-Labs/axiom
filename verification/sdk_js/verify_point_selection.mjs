@@ -50,11 +50,11 @@ async function verify(rn,phone){
       const turn=await hoverAt(x+sx*16,y+sy*16);
       assert.match(turn,/url\(.*svg.*16 16, default/,'rotation at '+[x,y]+' was '+turn);
       urls.add(turn);
-      assert.doesNotMatch(await hoverAt(x+sx*31,y+sy*31),/url\(|resize/);
+      assert.doesNotMatch(await hoverAt(x+sx*31,y+sy*31),/16 16, default|resize/);
     }
     assert.equal(urls.size,4);
-    assert.doesNotMatch(await hoverAt((l+r)/2,t-32),/url\(|resize/);
-    assert.doesNotMatch(await hoverAt((l+r)/2,(t+b)/2),/url\(|resize/);
+    assert.doesNotMatch(await hoverAt((l+r)/2,t-32),/16 16, default|resize/);
+    assert.doesNotMatch(await hoverAt((l+r)/2,(t+b)/2),/16 16, default|resize/);
   }
   try{
     if(rn){
@@ -77,13 +77,18 @@ async function verify(rn,phone){
     await page.waitForFunction(()=>!!window.demo);
     await wait(s=>s.surface.available);
     if(rn) {
-      const pen=phone?page.getByRole('button',{name:/^选择画笔/}):button('切换橡皮擦');
+      const pen=phone?page.getByRole('button',{name:/^选择画笔/}):button('画笔');
       await pen.waitFor();
-      await page.waitForFunction(()=>!!document.querySelector('[aria-label="切换橡皮擦"]:not([aria-disabled="true"]),[aria-label^="选择画笔"]:not([aria-disabled="true"])'));
+      await page.waitForFunction(()=>!!document.querySelector('[aria-label="画笔"]:not([aria-disabled="true"]),[aria-label^="选择画笔"]:not([aria-disabled="true"])'));
     }
+    const shapes=async()=>{
+      if(phone)await button('更多工具').click();
+      await button('图形').click();
+      await button('矩形').waitFor();
+    };
     for(const x of [75,220]){
-      await page.evaluate(()=>window.demo.selectShape('rectangle'));
-      await wait(s=>s.creationMode);
+      await shapes();
+      await wait(s=>s.creationMode && s.shape===0);
       await drag(x,245,x+82,325);
       await wait(s=>s.objects===(x===75?1:2));
     }
@@ -154,8 +159,8 @@ async function verify(rn,phone){
         await button('更多工具').tap();
         await page.getByRole('button',{name:/^编辑(选区|对象)/}).tap();
       }
-      await button(rn?'操作':'更多对象操作').click();
-      await button('进入组合').click();
+      await button('More actions').click();
+      await button('Enter group').click();
       await wait(s=>s.selected.length===0);
       const confirm=async(count,tag)=>{
         await exit.waitFor();
@@ -336,14 +341,65 @@ async function verify(rn,phone){
       const target=await box();
       await page.evaluate(()=>window.demo.lockSelection(true));
       await button('解锁').waitFor();
-      assert.doesNotMatch(await hoverAt(target[0],target[1]),/url\(|resize/);
-      assert.doesNotMatch(await hoverAt(target[2]+16,target[3]+16),/url\(|resize/);
+      assert.doesNotMatch(await hoverAt(target[0],target[1]),/16 16, default|resize/);
+      assert.doesNotMatch(await hoverAt(target[2]+16,target[3]+16),/16 16, default|resize/);
       await page.evaluate(()=>window.demo.unlockSelection());
       await button('取消组合').waitFor();
       await checkCursors(target);
       await page.mouse.click(47,447);
       await wait(s=>s.selected.length===0);
     }
+    // A submenu can change the next shape, but never consumes the first canvas drag.
+    await shapes();
+    await button('三角形').click();
+    await wait(s=>s.creationMode && s.shape===2);
+    if(phone){
+      if(!rn)await page.locator('#narrow-close').click();
+      await button('更多工具').click();
+    }
+    await button('平移').click();
+    const count=(await wait(s=>s.tool===3 && !s.creationMode)).objects;
+    await shapes();
+    await wait(s=>s.creationMode && s.shape===2);
+    if (!phone) {
+      const primary=rn?page.getByTestId('demo-dock'):page.locator('#drawing-tools');
+      const history=rn?page.getByTestId('demo-history'):page.locator('#history-tools');
+      const menu=rn?page.getByTestId('demo-dock-panel'):page.locator('#tool-options-row');
+      const [bar,actions,picker]=await Promise.all([primary,history,menu].map(node=>node.boundingBox()));
+      assert(bar.x+bar.width<actions.x && bar.y>750 && picker.y+picker.height<bar.y);
+      assert(Math.abs(bar.x+bar.width/2-picker.x-picker.width/2)<2,JSON.stringify({bar,picker}));
+      assert.equal(await primary.getByRole('button').count(),10);
+      assert.equal(await history.getByRole('button').count(),2);
+      assert.match(await hoverAt(114,222),/12 12, crosshair$/);
+    }
+    await button('图形颜色').click();
+    await button('图形颜色 · 红').click();
+    await drag(86,135,210,202);
+    await wait(s=>s.objects===count+1 && !s.creationMode);
+    const fill=await page.evaluate(async()=> (await window.demo.appearance.read()).values.fill);
+    assert(fill[0]>.8 && fill[1]<.3 && fill[2]<.3);
+    if (!phone) {
+      await button('More actions').click();
+      const commands=rn?page.getByTestId('object-actions'):page.locator('#object-actions');
+      const rows=await commands.getByRole('button').evaluateAll(items=>items.map(el=>[el.getAttribute('aria-label'),el.getBoundingClientRect().y]));
+      const labels=['Copy','Duplicate','Cut','Bring to front','Send to back','Lock','Wrap in section','Delete'];
+      assert.deepEqual(rows.filter(([key])=>labels.includes(key)).map(([key])=>key),labels);
+      assert(rows.every(([,y],i)=>!i||y>rows[i-1][1]));
+      await button('Wrap in section').click();
+      await wait(s=>s.objects===count+2);
+      await button('撤销').click();
+      await wait(s=>s.objects===count+1);
+    }
+    await button('矩形').waitFor({state:'hidden'});
+    const pen=phone?page.getByRole('button',{name:/^选择画笔/}):button('画笔');
+    await pen.click();
+    await wait(s=>s.tool===0 && !s.creationMode);
+    await drag(72,112,207,151);
+    await wait(s=>s.objects===count+2);
+    assert.equal(await button('切换橡皮擦').isVisible(),false);
+    if(phone)await button('更多工具').click();
+    await button('点选').click();
+    await wait(s=>s.tool===1);
     await page.getByRole('button',{name:'参数',exact:true}).first().click();
     const props=rn?page.getByTestId('demo-parameters'):page.locator('#properties');
     await props.waitFor();
