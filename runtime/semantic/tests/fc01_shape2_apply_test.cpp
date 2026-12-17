@@ -147,30 +147,65 @@ TEST(FC01Shape2Apply, SnapshotTriangleRequiresExplicitReaderCapability) {
     EXPECT_EQ(generation.current().value(), 0U);
 }
 
+#if !defined(CANVAS_SEMANTIC_PROTOBUF)
+void expectUnavailable(const CodecResult& result) {
+    EXPECT_EQ(result.error, SemanticError::kRuntimeUnavailable);
+    EXPECT_TRUE(result.bytes.empty());
+}
+
+void expectUnavailable(const SnapshotDecodeResult& result) {
+    EXPECT_EQ(result.error, SemanticError::kRuntimeUnavailable);
+    EXPECT_FALSE(result.snapshot.has_value());
+}
+#endif
+
+void expectRejectedGolden(const GoldenCodecObservation& observation) {
+    EXPECT_FALSE(observation.accepted);
+#if !defined(CANVAS_SEMANTIC_PROTOBUF)
+    EXPECT_EQ(observation.stage, GoldenCodecStage::kRuntimeUnavailable);
+    EXPECT_EQ(observation.category, "RUNTIME_UNAVAILABLE");
+    EXPECT_TRUE(observation.canonical_bytes.empty());
+#endif
+}
 
 TEST(FC01Shape2Apply, CapableSnapshotRoundTripAndLegacyWriterRefusal) {
     SemanticSnapshot snapshot{};
     snapshot.document_id = DocumentId{id(1000U)};
     snapshot.schema_version = 2U;
     snapshot.objects = {shape(2U, 3U, 1U)};
-    EXPECT_FALSE(SnapshotCodec::encode(snapshot).ok());
+    const auto legacyEncoding = SnapshotCodec::encode(snapshot);
     const auto encoded = SnapshotCodec::encode(snapshot, SnapshotCapability::kShape2Triangle);
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
+    EXPECT_FALSE(legacyEncoding.ok());
     ASSERT_TRUE(encoded.ok());
     EXPECT_FALSE(SnapshotCodec::decode(encoded.bytes).ok());
     const auto decoded = SnapshotCodec::decode(encoded.bytes, SnapshotCapability::kShape2Triangle);
     ASSERT_TRUE(decoded.ok());
     EXPECT_EQ(*decoded.snapshot, snapshot);
+    const auto& snapshotToRestore = *decoded.snapshot;
+#else
+    expectUnavailable(legacyEncoding);
+    expectUnavailable(encoded);
+    expectUnavailable(SnapshotCodec::decode(encoded.bytes));
+    expectUnavailable(SnapshotCodec::decode(encoded.bytes, SnapshotCapability::kShape2Triangle));
+    const auto& snapshotToRestore = snapshot;
+#endif
     IndexedObjectStore objects;
     SemanticGenerationState generation;
     DocumentRuntimeState state = DocumentRuntimeState::kLoading;
-    const auto restored = SnapshotBootstrapper::restore(*decoded.snapshot, SnapshotCapability::kShape2Triangle,
+    const auto restored = SnapshotBootstrapper::restore(snapshotToRestore, SnapshotCapability::kShape2Triangle,
                                                         state, objects, generation);
     EXPECT_TRUE(restored.restored);
     EXPECT_EQ(state, DocumentRuntimeState::kLoading);
     EXPECT_EQ(objects.allObjects(), snapshot.objects);
     auto legacy = snapshot;
     legacy.schema_version = 1U;
-    EXPECT_FALSE(SnapshotCodec::encode(legacy, SnapshotCapability::kShape2Triangle).ok());
+    const auto downgrade = SnapshotCodec::encode(legacy, SnapshotCapability::kShape2Triangle);
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
+    EXPECT_FALSE(downgrade.ok());
+#else
+    expectUnavailable(downgrade);
+#endif
 }
 
 
@@ -186,6 +221,7 @@ TEST(FC01Shape2Apply, FrozenIndependentOperationGoldenMatchesProductionEncoding)
     const auto expected = manualHex("0a120a100000000000000000000000000000000212120a1000000000000000000000000000000003180120012a750a730a710a120a100000000000000000000000000000000110011802220512030a01802a3609000000000000f03f11000000000000000019000000000000000021000000000000f03f29000000000000000031000000000000000032003a160a140803110000000000005940190000000000005440");
     ASSERT_EQ(expected.size(), 163U);
     const auto decoded = SemanticCodec::decodeProtobufOperation(expected);
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
     ASSERT_TRUE(decoded.ok());
     const auto encoded = SemanticCodec::encodeProtobufOperation(decoded.operation);
     ASSERT_TRUE(encoded.ok());
@@ -193,26 +229,37 @@ TEST(FC01Shape2Apply, FrozenIndependentOperationGoldenMatchesProductionEncoding)
     const auto observed = SemanticCodec::observeGoldenFixture("Operation", expected, true);
     EXPECT_TRUE(observed.accepted);
     EXPECT_EQ(observed.canonical_bytes, expected);
+#else
+    EXPECT_EQ(decoded.error, SemanticError::kRuntimeUnavailable);
+    EXPECT_TRUE(decoded.fields.empty());
+    expectUnavailable(SemanticCodec::encodeProtobufOperation(insert(shape(2U, 3U, 1U), 2U)));
+    expectRejectedGolden(SemanticCodec::observeGoldenFixture("Operation", expected, true));
+#endif
 }
 
 TEST(FC01Shape2Apply, GoldenRootsAndNestedUnknownWireFailClosed) {
     const auto shapeBytes = manualHex("0803110000000000005940190000000000005440");
     const auto objectBytes = manualHex("0a120a100000000000000000000000000000000110011802220512030a01802a3609000000000000f03f11000000000000000019000000000000000021000000000000f03f29000000000000000031000000000000000032003a160a140803110000000000005940190000000000005440");
     const auto shapeObserved = SemanticCodec::observeGoldenFixture("ShapeContent", shapeBytes, true);
+    const auto objectObserved = SemanticCodec::observeGoldenFixture("ObjectRecord", objectBytes, true);
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
     EXPECT_TRUE(shapeObserved.accepted);
     EXPECT_EQ(shapeObserved.canonical_bytes, shapeBytes);
-    const auto objectObserved = SemanticCodec::observeGoldenFixture("ObjectRecord", objectBytes, true);
     EXPECT_TRUE(objectObserved.accepted);
     EXPECT_EQ(objectObserved.canonical_bytes, objectBytes);
+#else
+    expectRejectedGolden(shapeObserved);
+    expectRejectedGolden(objectObserved);
+#endif
     auto unknown = shapeBytes;
     unknown.insert(unknown.end(), {0x20U, 0x01U});
-    EXPECT_FALSE(SemanticCodec::observeGoldenFixture("ShapeContent", unknown, true).accepted);
+    expectRejectedGolden(SemanticCodec::observeGoldenFixture("ShapeContent", unknown, true));
     auto missing = shapeBytes;
     missing.erase(missing.begin(), missing.begin() + 2);
-    EXPECT_FALSE(SemanticCodec::observeGoldenFixture("ShapeContent", missing, true).accepted);
+    expectRejectedGolden(SemanticCodec::observeGoldenFixture("ShapeContent", missing, true));
     auto duplicate = shapeBytes;
     duplicate.insert(duplicate.end(), {0x08U, 0x03U});
-    EXPECT_FALSE(SemanticCodec::observeGoldenFixture("ShapeContent", duplicate, true).accepted);
+    expectRejectedGolden(SemanticCodec::observeGoldenFixture("ShapeContent", duplicate, true));
 }
 
 // Expectations are the frozen SH2-G06..12/G18/G21 negatives, not values
@@ -301,15 +348,26 @@ TEST(FC01Shape2Closeout, LegacySnapshotRemainsV1AndTriangleCannotBeDowngraded) {
     legacy.objects = {shape(1U, 1U, 1U), shape(1U, 2U, 2U)};
     const auto oldReader = SnapshotCodec::encode(legacy);
     const auto newReader = SnapshotCodec::encode(legacy, SnapshotCapability::kShape2Triangle);
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
     ASSERT_TRUE(oldReader.ok());
     ASSERT_TRUE(newReader.ok());
     EXPECT_EQ(oldReader.bytes, newReader.bytes);
     const auto decoded = SnapshotCodec::decode(oldReader.bytes, SnapshotCapability::kShape2Triangle);
     ASSERT_TRUE(decoded.ok());
     EXPECT_EQ(*decoded.snapshot, legacy);
+#else
+    expectUnavailable(oldReader);
+    expectUnavailable(newReader);
+    expectUnavailable(SnapshotCodec::decode(oldReader.bytes, SnapshotCapability::kShape2Triangle));
+#endif
     auto invalid = legacy;
     invalid.objects.push_back(shape(2U, 3U, 3U));
-    EXPECT_FALSE(SnapshotCodec::encode(invalid, SnapshotCapability::kShape2Triangle).ok());
+    const auto downgrade = SnapshotCodec::encode(invalid, SnapshotCapability::kShape2Triangle);
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
+    EXPECT_FALSE(downgrade.ok());
+#else
+    expectUnavailable(downgrade);
+#endif
     ReferenceObjectStore objects;
     SemanticGenerationState generation;
     DocumentRuntimeState state = DocumentRuntimeState::kLoading;
