@@ -14,15 +14,18 @@
 // the hotspot before rotating it into the octant supplied by the Runtime.
 static CGPathRef newSelectionArrow(uint32_t cursor) {
  const bool turn=cursor>=5;
- const auto angle=(cursor-(turn?5:1))*0.7853981633974483;
+ // The curved arrow is drawn for the upper-right corner, resize for east.
+ const auto angle=(turn ? (cursor-4)%8 : cursor-1)*0.7853981633974483;
  const auto t=CGAffineTransformMakeRotation(angle);
  CGMutablePathRef path=CGPathCreateMutable();
  if(turn) {
-  CGPathMoveToPoint(path,&t,-5,-11); CGPathAddQuadCurveToPoint(path,&t,9,0,-5,11);
-  for(int sign : {-1,1}) {
-   CGPathMoveToPoint(path,&t,2,12*sign); CGPathAddLineToPoint(path,&t,-5,11*sign);
-   CGPathAddLineToPoint(path,&t,-2.5,4.5*sign);
-  }
+  CGPathMoveToPoint(path,&t,-11,-5);
+  CGPathAddArcToPoint(path,&t,5,-5,5,11,11);
+  CGPathAddLineToPoint(path,&t,5,11);
+  CGPathMoveToPoint(path,&t,-7,-9); CGPathAddLineToPoint(path,&t,-11,-5);
+  CGPathAddLineToPoint(path,&t,-7,-1);
+  CGPathMoveToPoint(path,&t,1,7); CGPathAddLineToPoint(path,&t,5,11);
+  CGPathAddLineToPoint(path,&t,9,7);
  } else {
   CGPathMoveToPoint(path,&t,-12,0); CGPathAddLineToPoint(path,&t,12,0);
   for(int sign : {-1,1}) {

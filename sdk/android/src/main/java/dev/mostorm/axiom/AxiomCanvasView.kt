@@ -124,12 +124,15 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     canvas.scale(d,d)
-    canvas.rotate(45f*(code-5),16f,16f)
+    // Start with the upper-right corner. The cursor codes start facing east.
+    canvas.rotate(45f*((code-4)%8),16f,16f)
     val path = Path().apply {
-      moveTo(11f,5f)
-      quadTo(25f,16f,11f,27f)
-      moveTo(18f,4f); lineTo(11f,5f); lineTo(13.5f,11.5f)
-      moveTo(18f,28f); lineTo(11f,27f); lineTo(13.5f,20.5f)
+      moveTo(5f,11f)
+      lineTo(10f,11f)
+      arcTo(-1f,11f,21f,33f,-90f,90f,false)
+      lineTo(21f,27f)
+      moveTo(9f,7f); lineTo(5f,11f); lineTo(9f,15f)
+      moveTo(17f,23f); lineTo(21f,27f); lineTo(25f,23f)
     }
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style=Paint.Style.STROKE

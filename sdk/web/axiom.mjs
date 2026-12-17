@@ -7,9 +7,10 @@ import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
 // Indexed by the private hover reply. Only the Runtime classifies hit zones.
 const cornerCursors = ['', 'ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
-const turnPath = 'M11 5a13 13 0 0 1 0 22M18 4l-7 1 2.5 6.5M18 28l-7-1 2.5-6.5';
+// Upper-right corner: a quarter circle with straight, tangent arrow shafts.
+const turnPath = 'M5 11H10A11 11 0 0 1 21 22V27M9 7L5 11L9 15M17 23L21 27L25 23';
 for (let i=0;i<8;i++) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g transform="rotate(${i*45} 16 16)" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="${turnPath}" stroke="white" stroke-width="4"/><path d="${turnPath}" stroke="#141925" stroke-width="2"/></g></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g transform="rotate(${((i+1)%8)*45} 16 16)" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="${turnPath}" stroke="white" stroke-width="4"/><path d="${turnPath}" stroke="#141925" stroke-width="2"/></g></svg>`;
   cornerCursors.push(`url("data:image/svg+xml,${encodeURIComponent(svg)}") 16 16, default`);
 }
 const anchorHosts = new WeakMap();
