@@ -1,10 +1,5 @@
 #include "minimal_runtime_host.hpp"
 #include "windows_presentation_cache.hpp"
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-#include "canvas/debug_ui/controller.hpp"
-#include "canvas/debug_ui/windows_host.hpp"
-#include "windows_image_file.hpp"
-#endif
 #include "canvas/platform/windows_runtime_adapter.hpp"
 
 #include <windows.h>
@@ -48,7 +43,7 @@ struct State final {
   std::deque<TextFact> textFacts;
   std::optional<TextFact> pendingNativeTerminal;
   bool continuationPending=false,ownTerminalAccepted=false;
-  bool nativeComposing=false, closeAfterText=false, debugAfterText=false;
+  bool nativeComposing=false, closeAfterText=false;
   std::uint64_t imeSerial=0,textRequest=0,finishEffect=0,finishSession=0;
   char16_t highSurrogate=0;
   canvas::runtime::TextSessionToken highSurrogateToken{};
@@ -57,14 +52,9 @@ struct State final {
   bool textFault=false;
   std::unique_ptr<MinimalRuntimeHost> host;
   canvas::runtime::RuntimeFacade* facade = nullptr; // borrowed from host's Composition
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-  std::unique_ptr<canvas::debug_ui::DebugController> controller;
-  std::unique_ptr<canvas::debug_ui::WindowsDebugUiHost> debugUi;
-#endif
   std::uint64_t sequence = 0;
   std::uint64_t timestamp = 0;
   std::uint64_t lastPresentedFrame = 0;
-  std::uint64_t lastDebugActivitySequence = 0;
   bool releasingPointerUp = false;
   std::optional<MOUSEMOVEPOINT> lastMousePoint;
   std::optional<canvas::input::PointerKey> mouseKey;
@@ -303,9 +293,6 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
   }
   if (state == nullptr) return DefWindowProcW(window, message, wParam, lParam);
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-  if (state->debugUi && state->debugUi->handleMessage(window, message, wParam, lParam)) return 0;
-#endif
   if(const auto text=windowsTextMessage(*state,message,wParam,lParam))return *text;
   switch (message) {
     case WM_POINTERDOWN:
@@ -342,9 +329,6 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     }
     case kOverlaySyncMessage:
       if (state->platformAdapter) state->platformAdapter->reposition();
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-      if (state->debugUi) state->debugUi->reposition();
-#endif
       return 0;
     case WM_TIMER: {
       pumpWindowsText(*state);
@@ -370,25 +354,6 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       if (const auto observation = state->host->publicComposition().hostObservation();
           observation && observation->lastOwnerControlCount != 0U)
         logInput(*state, "facade-control", true, {});
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-      if (state->controller) state->controller->processHostRequests();
-      if (state->debugUi) state->debugUi->refresh();
-      if (state->inputLog && state->controller) {
-        for (const auto& entry : state->controller->snapshot().activity.entries) {
-          if (entry.sequence <= state->lastDebugActivitySequence) continue;
-          const auto control = entry.productReceipt ? entry.productReceipt->control : std::nullopt;
-          std::fprintf(state->inputLog.get(),
-              "debug_control sequence=%llu request=%llu action=%s state=%u control_state=%d error=%d detail=%s\n",
-              static_cast<unsigned long long>(entry.sequence),
-              static_cast<unsigned long long>(entry.requestId), entry.action.c_str(),
-              static_cast<unsigned>(entry.state), control ? static_cast<int>(control->state) : -1,
-              control ? static_cast<int>(control->error) : -1, control ? control->detail.c_str() : "");
-          state->lastDebugActivitySequence = entry.sequence;
-          logInput(*state, "debug-control-readback",
-              entry.state == canvas::debug_ui::DebugActivityState::kApplied, {});
-        }
-      }
-#endif
       if (needsCanvasPaint) InvalidateRect(window, nullptr, FALSE);
       return 0;
     }
@@ -408,9 +373,6 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
           InvalidateRect(window, nullptr, FALSE);
         }
       }
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-      if (state->debugUi) state->debugUi->reposition();
-#endif
       return 0;
     case WM_DPICHANGED: {
       cancelHostPointers(*state, "dpi-change");
@@ -441,21 +403,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       if(wParam==VK_ESCAPE && (state->mouseKey || !state->nativeContacts.empty())){
         cancelHostPointers(*state,"escape");return 0;
       }
-      if (wParam == VK_F12) {
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-        if (state->debugUi) {
-          if(!admitWindowsDebugFocus(*state)){state->debugAfterText=true;return 0;}
-          state->debugUi->toggle();
-          logInput(*state, state->debugUi->visible() ? "debug-ui-on" : "debug-ui-off", true, {});
-          return 0;
-        }
-#endif
-      }
       return 0;
     case WM_LBUTTONDOWN:
       if (isPromotedPointerMouse()) return 0;
-      // The owned Debug UI popup can retain keyboard focus after a tool click.
-      // Canvas pointer entry must also restore the native text/IME destination.
+      // Canvas pointer entry must restore the native text/IME destination.
       if (GetFocus() != window) SetFocus(window);
       SetCapture(window);
       sendPointer(*state, lParam, canvas::input::PointerPhase::kDown, wParam);
@@ -499,9 +450,6 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       return DefWindowProcW(window, message, wParam, lParam);
     case WM_DESTROY:
       cancelHostPointers(*state, "window-destroy");
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-      if (state->debugUi) state->debugUi->shutdown();
-#endif
       if (state->platformAdapter) (void)state->platformAdapter->shutdown();
       PostQuitMessage(0); return 0;
     default: return DefWindowProcW(window, message, wParam, lParam);
@@ -526,17 +474,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     std::free(logPath);
   }
   state.facade = &state.host->publicComposition().controlFacade();
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-  state.debugUi = std::make_unique<canvas::debug_ui::WindowsDebugUiHost>();
-#endif
   state.window = CreateWindowExW(0, kWindowClass, L"Axiom Minimal Runtime Host",
       WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
       1024, 768, nullptr, nullptr, instance, &state);
   if (!state.window) return 1;
   (void)RegisterPointerDeviceNotifications(state.window, TRUE);
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-  if (!state.debugUi->initialize(state.window)) return 1;
-#endif
   RECT client{};
   GetClientRect(state.window, &client);
   const auto width = static_cast<std::uint32_t>((std::max)(client.right, 1L));
@@ -552,9 +494,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
       (std::filesystem::path(modulePath.data()).parent_path()/L"fonts").c_str()))return 1;
   if (state.inputLog) {
 #if defined(AXIOM_BUILD_SOURCE_REVISION)
-    std::fprintf(state.inputLog.get(), "build_revision=%s dirty=%d msvc=%d pid=%lu debug_ui_enabled=%d\n",
+    std::fprintf(state.inputLog.get(), "build_revision=%s dirty=%d msvc=%d pid=%lu\n",
         AXIOM_BUILD_SOURCE_REVISION, AXIOM_BUILD_DIRTY, _MSC_FULL_VER,
-        GetCurrentProcessId(), AXIOM_MINIMAL_HAS_DEBUG_UI);
+        GetCurrentProcessId());
 #endif
     const auto metrics = state.host->publicComposition().surfaceMetrics().value_or(canvas::runtime::RuntimeSurfaceMetrics{});
     std::fprintf(state.inputLog.get(), "surface physical=%ux%u logical=%.3fx%.3f dpr=%.3f dpi=%u\n",
@@ -562,23 +504,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         metrics.devicePixelRatio, GetDpiForWindow(state.window));
     logInput(state, "startup", true, {});
   }
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-  if (!state.facade->setMultiSelectionPermission(canvas::runtime::MultiSelectionPermissionMode::kLocalSingleUser)) return 1;
-  state.controller = std::make_unique<canvas::debug_ui::DebugController>(
-      canvas::debug_ui::DebugControllerContext{state.facade, nullptr, nullptr,
-          state.platformAdapter.get(), nullptr, nullptr, nullptr,
-          [&state] { return canvas::minimal_runtime_host::chooseWindowsImageFile(state.window); }});
-  state.debugUi->setController(state.controller.get());
-  state.debugUi->setFocusAdmission([&state]{return admitWindowsDebugFocus(state);});
-#endif
   SetTimer(state.window, kTimer, kTimerMs, nullptr);
   ShowWindow(state.window, show == SW_HIDE || show == 0 ? SW_SHOWNORMAL : show);
   UpdateWindow(state.window);
   MSG message{};
   while (GetMessageW(&message, nullptr, 0, 0) > 0) { TranslateMessage(&message); DispatchMessageW(&message); }
   KillTimer(state.window, kTimer);
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-  state.debugUi->shutdown();
-#endif
   return static_cast<int>(message.wParam);
 }

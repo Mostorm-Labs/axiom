@@ -1,6 +1,7 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/runtime_facade.hpp"
 
+#include <array>
 #include <cassert>
 #include <fstream>
 #include <iterator>
@@ -17,9 +18,117 @@ std::vector<std::uint8_t> readFixture(const char* name) {
                      std::ios::binary);
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
+
+void verifyCropPreview() {
+  using namespace canvas;
+  runtime::RuntimeCompositionCore composition;
+  assert(composition.open() && composition.bindSurface(800, 600));
+  auto& facade = composition.controlFacade();
+  assert(composition.setPlatformPresentationDeferred(true));
+  const auto renderPixels = [&] {
+    runtime::RuntimeFrameOpportunity frame;
+    assert(composition.serviceFrameOpportunity(true, frame));
+    std::vector<std::uint8_t> pixels(800 * 600 * 4);
+    assert(composition.readCanonicalRgba(pixels));
+    assert(frame.canonicalWork);
+    assert(composition.receivePlatformPresented({*frame.canonicalWork, render::PresentOutcome::kPresented,
+        render::PresentEvidenceKind::kPlatformQualified, {}}));
+    return pixels;
+  };
+  assert(composition.registerSource(87));
+  std::uint64_t sequence = 0;
+  const auto pointer = [&](input::PointerPhase phase, float x, float y) {
+    input::PlatformPointerBatch batch;
+    batch.samples.push_back({87, 1, ++sequence, sequence * 1000000,
+        x, y, 0, 0, 0, {}, {}, input::SampleProvenance::kConfirmedCurrent, phase});
+    assert(composition.submit(batch));
+  };
+  // A Crop preview must reveal the full source beyond its fixed trim frame,
+  // dim only that outside region, and let that visible area pan the source.
+  runtime::ImageImportRequest stripe;
+  stripe.bytes = readFixture("../../fixtures/g47/image-stripes.png");
+  stripe.mimeType = "image/png";
+  stripe.width = stripe.height = 100;
+  stripe.sourceRect = semantic::NormalizedRect{.5, 0, .5, 1};
+  stripe.transform.tx = 250; stripe.transform.ty = 350;
+  const auto stripeInserted = facade.importImage(stripe);
+  assert(stripeInserted.state == runtime::ImageCommandState::kApplied);
+  const auto stripeBefore = renderPixels();
+  const auto rgbaAt = [](const auto& pixels, int x, int y) {
+    const auto offset = static_cast<std::size_t>((y*800+x)*4);
+    return std::array<std::uint8_t,4>{pixels[offset],pixels[offset+1],pixels[offset+2],pixels[offset+3]};
+  };
+  const std::array<std::uint8_t,4> white{255,255,255,255}, blue{0,0,255,255};
+  assert(rgbaAt(stripeBefore,180,400) == white);
+  const auto generationBeforeCrop = composition.readback().semanticGeneration;
+  auto stripeCrop = facade.beginImageCrop({stripeInserted.objectId});
+  assert(stripeCrop.state == runtime::ImageCommandState::kApplied);
+  const auto stripePreview = renderPixels();
+  const auto outside = rgbaAt(stripePreview,180,400);
+  assert(outside[0] > 70 && outside[0] < 200 && outside[1] == 0 && outside[2] == 0 && outside[3] == 255);
+  assert(rgbaAt(stripePreview,300,400) == blue);
+  assert(rgbaAt(stripePreview,140,400) == white);
+  assert(facade.readSelectedImage().content == stripeInserted.content);
+  assert(composition.readback().semanticGeneration == generationBeforeCrop);
+  pointer(input::PointerPhase::kDown,180,400); // visible source outside the trim frame
+  pointer(input::PointerPhase::kMove,230,400);
+  pointer(input::PointerPhase::kUp,230,400);
+  assert(facade.readImageCrop().content.source_rect->x == .25);
+  assert(composition.readback().semanticGeneration == generationBeforeCrop);
+  assert(facade.cancelImageCrop(stripeCrop.cropToken).state == runtime::ImageCommandState::kApplied);
+  assert(renderPixels() == stripeBefore);
+  stripeCrop = facade.beginImageCrop({stripeInserted.objectId});
+  assert(stripeCrop.state == runtime::ImageCommandState::kApplied);
+  assert(facade.updateImageCrop({stripeCrop.cropToken,{0,0,.25,1},100,100}).state == runtime::ImageCommandState::kApplied);
+  const auto narrowPreview = renderPixels();
+  assert(rgbaAt(narrowPreview,260,400) == white); // Fit letterbox remains identical to Done
+  assert(facade.cancelImageCrop(stripeCrop.cropToken).state == runtime::ImageCommandState::kApplied);
+  stripeCrop = facade.beginImageCrop({stripeInserted.objectId});
+  assert(stripeCrop.state == runtime::ImageCommandState::kApplied);
+  assert(facade.updateImageCrop({stripeCrop.cropToken,{.25,0,.5,1},100,100}).state == runtime::ImageCommandState::kApplied);
+  // x=205 is inside the full-source backdrop and outside the selected
+  // image's left Connector affordance (center x=222, radius 4).
+  const auto beforeDone = rgbaAt(renderPixels(),205,400);
+  assert(beforeDone[0] > 70 && beforeDone[0] < 200 && beforeDone[1] == 0 && beforeDone[2] == 0 && beforeDone[3] == 255);
+  assert(facade.commitImageCrop(stripeCrop.cropToken).state == runtime::ImageCommandState::kApplied);
+  const auto committedStripe = renderPixels();
+  assert(rgbaAt(committedStripe,205,400) == white); // editing backdrop disappears
+  assert(facade.undo(602,facade.readRuntimeState().identity.runtimeGeneration).state == runtime::ProductControlState::kQueued);
+  assert(composition.ownerPump());
+  assert(renderPixels() == stripeBefore);
+
+  // Fit must include the earlier image after attaching a new object.
+  runtime::StickyCreateRequest sticky;
+  sticky.objectId = foundation::ObjectId::fromUint64(610);
+  sticky.transform.tx = 1000;
+  sticky.transform.ty = 650;
+  sticky.content = {90, 90};
+  assert(facade.createSticky(sticky).state == runtime::ConnectorCommandState::kApplied);
+  runtime::ConnectorCreateRequest connector;
+  connector.objectId = foundation::ObjectId::fromUint64(611);
+  connector.content = {
+      {semantic::AttachedEndpoint{stripeInserted.objectId, semantic::StablePortAnchor{2}}},
+      {semantic::AttachedEndpoint{sticky.objectId, semantic::StablePortAnchor{4}}},
+      semantic::ConnectorRouting::kOrthogonal,
+  };
+  assert(facade.createConnector(connector).state == runtime::ConnectorCommandState::kApplied);
+  const auto runtimeGeneration = facade.readRuntimeState().identity.runtimeGeneration;
+  assert(facade.fitToContent(603, runtimeGeneration).state == runtime::ProductControlState::kQueued);
+  assert(composition.ownerPump());
+  const auto receipt = facade.canvasControlReceipt({1, 603});
+  assert(receipt && receipt->state == runtime::CanvasControlReceiptState::kApplied);
+  const auto fitted = facade.readRuntimeState().camera;
+  for (const auto point : {std::array{250.0F, 350.0F}, std::array{350.0F, 450.0F},
+                          std::array{1000.0F, 650.0F}, std::array{1090.0F, 740.0F}}) {
+    const auto x = point[0] * fitted.scale + fitted.translationX;
+    const auto y = point[1] * fitted.scale + fitted.translationY;
+    assert(x >= 30.0F && x <= 770.0F && y >= 30.0F && y <= 570.0F);
+  }
+}
 }
 
 int main() {
+  verifyCropPreview();
   using namespace canvas;
   runtime::RuntimeCompositionCore composition;
   assert(composition.open());

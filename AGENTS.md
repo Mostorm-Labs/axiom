@@ -35,7 +35,7 @@ or freeze a new ABI.
 | `demos` | Standalone SDK consumers, shared UI, host samples and Demo assets. Preserve the existing React Native package exports during staging. |
 | `runtime/platform` | Private platform adapters and host font integration shared by SDK targets and verification consumers. Keep application UI out of these targets. |
 | `apps` | WPF screen annotation for debugging the Windows SDK and the brush qualification lab. Keep the WPF consumer independent of product repositories. |
-| `verification` | Verification hosts, retained fixtures, opt-in `pocs` and `legacy_debug_ui`. Production SDK builds must not depend on these hosts. Keep the historical build profiles separate from the Demo UI. |
+| `verification` | Verification hosts, retained fixtures, and opt-in `pocs`. Production SDK builds must not depend on these hosts. Keep the historical build profiles separate from the Demo UI. |
 
 The usual consumer path is Shell -> SDK facade/transport -> private Session/adapters
 -> shared Runtime owners -> OperationEngine -> canonical document, with derived

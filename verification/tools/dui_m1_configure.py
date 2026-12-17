@@ -22,8 +22,7 @@ def main() -> int:
                "-DCANVAS_BUILD_POC03=OFF", "-DCANVAS_BUILD_RF01=ON",
                "-DCANVAS_BUILD_RENDER=ON",
                "-DAXIOM_BUILD_RUNTIME_QUALIFICATION=ON", "-DCANVAS_BUILD_CONTROL=ON",
-               "-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON", "-DAXIOM_BUILD_DEBUG_UI=ON",
-               "-DAXIOM_DEBUG_UI_PROFILE=full", "-DBUILD_TESTING=ON"]
+               "-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON", "-DBUILD_TESTING=ON"]
     if args.skia:
         command.append(f"-DCANVAS_SKIA_SDK_ROOT={args.skia.resolve()}")
     if args.facts:

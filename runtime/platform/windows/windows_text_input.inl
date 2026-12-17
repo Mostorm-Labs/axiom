@@ -71,15 +71,6 @@ void textIntent(State& state, canvas::runtime::TextIntentKind kind) {
     fact.intent = kind;
     textFact(state, std::move(fact));
 }
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-bool admitWindowsDebugFocus(State& state) {
-    const auto s = state.facade->readTextEditor();
-    if (!s.composition)
-        return true;
-    textIntent(state, canvas::runtime::TextIntentKind::kCompleteComposition);
-    return false;
-}
-#endif
 bool finishWindowsText(State& state) {
     const auto value = state.facade->readTextEditor();
     if (value.phase == canvas::runtime::TextPhase::kClosed)
@@ -232,20 +223,7 @@ void pumpWindowsText(State& state) {
             state.closeAfterText = false;
             PostMessageW(state.window, WM_CLOSE, 0, 0);
         }
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-        if (state.debugAfterText && state.debugUi) {
-            state.debugAfterText = false;
-            state.debugUi->toggle();
-        }
-#endif
     }
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-    if (state.debugAfterText && !snapshot.composition &&
-        snapshot.exitStatus != TextStatus::kRejected && state.debugUi) {
-        state.debugAfterText = false;
-        state.debugUi->toggle();
-    }
-#endif
     if (!facade.readTextGeometry().diagnostics.empty())
         SetWindowTextW(state.window,
                        L"Axiom - exact font glyph unavailable; text retained, display blocked");
@@ -415,12 +393,7 @@ std::optional<LRESULT> windowsTextMessage(State& state, UINT message, WPARAM key
         }
     }
     if (message == WM_KILLFOCUS) {
-#if AXIOM_MINIMAL_HAS_DEBUG_UI
-        if (state.debugUi && reinterpret_cast<HWND>(key) == state.debugUi->nativeWindow())
-            textIntent(state, TextIntentKind::kCompleteComposition);
-        else
-#endif
-            (void)finishWindowsText(state);
+        (void)finishWindowsText(state);
     }
     return {};
 }

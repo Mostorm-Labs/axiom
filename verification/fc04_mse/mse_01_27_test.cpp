@@ -11,13 +11,6 @@
 
 #include "canvas/runtime/internal/multi_selection_port.hpp"
 #include "canvas/semantic/normalizer.hpp"
-#if AXIOM_MSE_HAS_DEBUG_UI
-#include "canvas/debug_ui/builtin_panels.hpp"
-#include "canvas/debug_ui/snapshot_assembler.hpp"
-#include "canvas/debug_ui/ui_session_state.hpp"
-#include "imgui.h"
-#include "imgui_internal.h"
-#endif
 
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {
@@ -202,40 +195,6 @@ TEST_F(MultiSelectionMSE, MSE_07) {
   EXPECT_EQ(Access::historySize(composition.qualificationRuntime()), beforeHistory);
 }
 
-#if defined(AXIOM_MSE_FAULT_CTEST_PATH) && defined(AXIOM_MSE_FAULT_BUILD_DIR)
-TEST_F(MultiSelectionMSE, MSE_22) {
-  for (const auto* name : {"FC04MSEHistoryFaultUndo", "FC04MSEHistoryFaultRedo"}) {
-    SCOPED_TRACE(name);
-    const std::string command = std::string("\"") + AXIOM_MSE_FAULT_CTEST_PATH +
-        "\" --test-dir \"" + AXIOM_MSE_FAULT_BUILD_DIR +
-        "\" -R \"^" + name + "$\" --output-on-failure --no-tests=error --timeout 20";
-#if defined(_WIN32)
-    const auto invocation = std::string("\"") + command + "\"";
-#else
-    const auto& invocation = command;
-#endif
-    EXPECT_EQ(std::system(invocation.c_str()), 0) << command;
-  }
-}
-#endif
-
-#if defined(AXIOM_MSE_FAULT_CTEST_PATH) && defined(AXIOM_MSE_FAULT_BUILD_DIR)
-TEST_F(MultiSelectionMSE, MSE_15) {
-  for (const auto* name : {"FC04MSEMultiIntent", "FC04MSEMultiIntentFault"}) {
-    SCOPED_TRACE(name);
-    const std::string command = std::string("\"") + AXIOM_MSE_FAULT_CTEST_PATH +
-        "\" --test-dir \"" + AXIOM_MSE_FAULT_BUILD_DIR +
-        "\" -R \"^" + name + "$\" --output-on-failure --no-tests=error --timeout 20";
-#if defined(_WIN32)
-    const auto invocation = std::string("\"") + command + "\"";
-#else
-    const auto& invocation = command;
-#endif
-    EXPECT_EQ(std::system(invocation.c_str()), 0) << command;
-  }
-}
-#endif
-
 TEST_F(MultiSelectionMSE, MSE_21) {
   preparePartialFillFixture();
   semantic::PatchPropertiesOp patch;
@@ -310,29 +269,6 @@ TEST_F(MultiSelectionMSE, MSE_17) {
   EXPECT_EQ(effective(0x201U), std::optional<semantic::PropertyValue>{semantic::ConnectorDecorationValue::kNone});
 }
 
-#if defined(AXIOM_MSE_REGRESSION_BUILD_DIR) && defined(AXIOM_MSE_CTEST_PATH)
-TEST_F(MultiSelectionMSE, MSE_18) {
-  // Invoke each frozen producer's existing real fixture separately so an
-  // absent test or executable cannot be hidden by another matching test.
-  for (const auto* name : {"FC01SelectedActions", "FC08SectionConsumer",
-                           "FC03ImageFacade", "FC05ConnectorFacade",
-                           "FC05ConnectorDragPreview"}) {
-    SCOPED_TRACE(name);
-    const std::string command = std::string("\"") + AXIOM_MSE_CTEST_PATH +
-        "\" --test-dir \"" + AXIOM_MSE_REGRESSION_BUILD_DIR +
-        "\" -R \"^" + name + "$\" --output-on-failure --no-tests=error";
-#if defined(_WIN32)
-    // cmd.exe needs an outer quote pair when the executable and arguments
-    // themselves contain quoted paths.
-    const auto invocation = std::string("\"") + command + "\"";
-#else
-    const auto& invocation = command;
-#endif
-    EXPECT_EQ(std::system(invocation.c_str()), 0) << command;
-  }
-}
-#endif
-
 TEST_F(MultiSelectionMSE, MSE_19) {
   preparePartialFillFixture();
   verifyPartialFillCommit(composition.multiSelectionPort());
@@ -390,9 +326,8 @@ TEST_F(MultiSelectionMSE, MSE_20) {
 
 #if defined(AXIOM_MSE_FAULT_PROBE)
 TEST_F(MultiSelectionMSE, MSE_23) {
-  // The probe replaces operator new only inside its own process.
-  for (const auto* mode : {"forward-capability", "forward-semantic", "forward-history",
-                           "forward-history-redo", "forward-scene"}) {
+  // Semantic and scene failures already run as individual CTest probes.
+  for (const auto* mode : {"forward-capability", "forward-history", "forward-history-redo"}) {
     SCOPED_TRACE(mode);
     const auto command = std::string("\"") + AXIOM_MSE_FAULT_PROBE + "\" " + mode;
 #if defined(_WIN32)
@@ -620,47 +555,6 @@ TEST_F(MultiSelectionMSE, MSE_10) {
   EXPECT_EQ(Access::historySize(composition.qualificationRuntime()), beforeHistory);
 }
 
-#if AXIOM_MSE_HAS_DEBUG_UI
-TEST_F(MultiSelectionMSE, MSE_11) {
-  preparePartialFillFixture();
-  Access::select(composition.qualificationRuntime(), {id(1), id(2)});
-  auto& facade = composition.controlFacade();
-  const auto before = composition.readback();
-  const auto history = Access::historySize(composition.qualificationRuntime());
-  const auto historyState = facade.readRuntimeState().history;
-  struct ImGuiOwner { ImGuiOwner() { ImGui::CreateContext(); } ~ImGuiOwner() { ImGui::DestroyContext(); } } imgui;
-  auto& io = ImGui::GetIO(); io.IniFilename = nullptr; io.DisplaySize = {1000,1800}; io.DeltaTime = 1.0F/60;
-  unsigned char* pixels = nullptr; int w = 0, h = 0; io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
-  ASSERT_NE(pixels, nullptr);
-  debug_ui::PanelRegistry panels; debug_ui::registerBuiltinPanels(panels);
-  debug_ui::DebugUiSessionState ui;
-  debug_ui::DebugControlRouter router(&facade, nullptr, nullptr, nullptr);
-  debug_ui::DebugSnapshotAssembler assembler;
-  const auto render = [&](bool cancel) {
-    const auto snapshot = assembler.capture({&facade}); router.beginFrame(snapshot); ui.beginFrame();
-    ImGui::NewFrame(); ImGui::SetNextWindowSize({1000,1800}, ImGuiCond_Always); ImGui::Begin("MSE cancel");
-    auto& g = *ImGui::GetCurrentContext();
-    if (cancel) { ImGui::PushID(3); g.NavActivateId = g.NavActivateDownId = ImGui::GetID("Cancel");
-      ImGui::PopID(); g.NavInputSource = ImGuiInputSource_Keyboard; }
-    debug_ui::DebugPanelContext context{snapshot, router, ui};
-    for (const auto& panel : panels.contributions(debug_ui::WorkspaceId::kControl))
-      if (panel.slot == debug_ui::PanelSlot::kTools) panel.render(context);
-    ImGui::End(); ImGui::Render(); g.NavActivateId = g.NavActivateDownId = 0; ImGui::ClearActiveID();
-  };
-  render(false); ASSERT_TRUE(ui.multiSelectionDraft().initialized);
-  ui.multiSelectionDraft().opacity = 0.25F;
-  render(true);
-  EXPECT_FALSE(ui.multiSelectionDraft().initialized);
-  render(false);
-  EXPECT_FLOAT_EQ(ui.multiSelectionDraft().opacity, 1.0F);
-  EXPECT_FALSE(router.hasMultiSelectionAdmission());
-  EXPECT_EQ(composition.readback().semanticGeneration, before.semanticGeneration);
-  EXPECT_EQ(composition.readback().sceneRevision, before.sceneRevision);
-  EXPECT_EQ(Access::historySize(composition.qualificationRuntime()), history);
-  EXPECT_EQ(facade.readRuntimeState().history.canUndo, historyState.canUndo);
-  EXPECT_EQ(facade.readRuntimeState().history.canRedo, historyState.canRedo);
-}
-#endif
 
 TEST_F(MultiSelectionMSE, MSE_24) {
   std::ifstream file(AXIOM_MSE_HOST_FONT, std::ios::binary);
@@ -1058,6 +952,41 @@ TEST_F(MultiSelectionMSE, MSE_02) {
   after = port.read();
   ASSERT_TRUE(after.properties.at(3U).uniformValue);
   EXPECT_EQ(std::get<float>(*after.properties.at(3U).uniformValue), 0.75F);
+
+  // The two selected shapes become transparent in the same canonical frame.
+  // The third shape stays visible, and one undo restores both selected shapes.
+  Access::select(composition.qualificationRuntime(), {id(1), id(2)});
+  const auto sampleShapes = [&] {
+    runtime::RuntimeFrameOpportunity frame;
+    EXPECT_TRUE(composition.serviceFrameOpportunity(true, frame));
+    std::vector<std::uint8_t> pixels(800 * 600 * 4);
+    EXPECT_TRUE(composition.readCanonicalRgba(pixels));
+    std::array<std::array<std::uint8_t, 4>, 4> samples{};
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+      // The fourth sample is beyond the last shape and supplies the background.
+      const auto offset = (15 * 800 + (i + 1) * 60 + 20) * 4;
+      std::copy_n(pixels.begin() + offset, 4, samples[i].begin());
+    }
+    return samples;
+  };
+  const auto visible = sampleShapes();
+  for (std::size_t i = 0; i < 3; ++i) EXPECT_NE(visible[i], visible[3]);
+  const auto multi = facade.readMultiSelection();
+  const auto& opacity = multi.properties.at(3U);
+  ASSERT_TRUE(facade.submitMultiSelectionProperty(3U, semantic::PropertyValue{0.0F},
+      multi.stamp, opacity.eligible, 7010U, 4U).queued);
+  ASSERT_TRUE(composition.ownerPump());
+  const auto hidden = facade.multiSelectionReceipt(7010U, 4U);
+  ASSERT_TRUE(hidden && hidden->applied);
+  EXPECT_EQ(Access::historySize(composition.qualificationRuntime()), beforeHistory + 2U);
+  const auto transparent = sampleShapes();
+  EXPECT_EQ(transparent[0], visible[3]);
+  EXPECT_EQ(transparent[1], visible[3]);
+  EXPECT_EQ(transparent[2], visible[2]);
+  ASSERT_EQ(facade.undo(5U, facade.readRuntimeState().identity.runtimeGeneration, 7010U).state,
+            runtime::ProductControlState::kQueued);
+  ASSERT_TRUE(composition.ownerPump());
+  EXPECT_EQ(sampleShapes(), visible);
 }
 
 TEST_F(MultiSelectionMSE, MSE_03) {

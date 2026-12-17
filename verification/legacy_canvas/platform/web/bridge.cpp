@@ -17,9 +17,6 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
-#if AXIOM_WEB_DEBUG_UI
-#include "web_debug_ui.inl"
-#endif
 
 EM_JS(void, axiom_web_preview_visibility, (int visible), {
     const c = document.getElementById('axiom-preview');
@@ -51,9 +48,6 @@ struct WebInstance final {
     runtime::CanvasControlReceiptState lastControl =
         runtime::CanvasControlReceiptState::kUnsupported;
     std::string error;
-#if AXIOM_WEB_DEBUG_UI
-    std::unique_ptr<WebDebugUi> debug;
-#endif
     explicit WebInstance(const render::SurfaceMetrics& m)
         : lifecycle(
               {render::ViewId{301}, render::SurfaceGeneration{1}, render::MetricsGeneration{1}, m},
@@ -131,11 +125,6 @@ EMSCRIPTEN_KEEPALIVE std::uintptr_t axiom_web_create(
     for (std::uint32_t s = 1; s <= 3; ++s)
         if (!v->lifecycle.composition().registerSource(s))
             return 0;
-#if AXIOM_WEB_DEBUG_UI
-    v->debug = std::make_unique<WebDebugUi>(v->lifecycle.composition());
-    if (!v->debug->initialize())
-        return 0;
-#endif
     return reinterpret_cast<std::uintptr_t>(v.release());
 }
 EMSCRIPTEN_KEEPALIVE void axiom_web_destroy(std::uintptr_t handle) {
@@ -419,7 +408,6 @@ EMSCRIPTEN_KEEPALIVE const char* axiom_web_snapshot(std::uintptr_t h) {
     std::ostringstream out;
     out << std::boolalpha << "{\"owner\":\"RuntimeComposition\",\"revision\":\""
         << AXIOM_BUILD_SOURCE_REVISION << "\",\"dirty\":" << AXIOM_BUILD_DIRTY
-        << ",\"debugUiEnabled\":" << (AXIOM_WEB_DEBUG_UI != 0)
         << ",\"state\":" << static_cast<int>(comp.state())
         << ",\"objects\":" << comp.semanticObjectCount()
         << ",\"operations\":" << state.control.appliedCommitOrdinal
@@ -451,59 +439,6 @@ EMSCRIPTEN_KEEPALIVE const char* axiom_web_snapshot(std::uintptr_t h) {
         << "},\"error\":" << std::quoted(v->error) << ",\"selectionSummary\":" << projection.dump() << "}";
     json = out.str();
     return json.c_str();
-}
-EMSCRIPTEN_KEEPALIVE int
-axiom_web_debug(std::uintptr_t h, int phase, float x, float y, int button) {
-#if AXIOM_WEB_DEBUG_UI
-    auto* v = instance(h);
-    return v && v->debug && v->debug->input(phase, x, y, button);
-#else
-    (void)h;
-    (void)phase;
-    (void)x;
-    (void)y;
-    (void)button;
-    return 0;
-#endif
-}
-EMSCRIPTEN_KEEPALIVE int axiom_web_debug_text(std::uintptr_t h, const char* value) {
-#if AXIOM_WEB_DEBUG_UI
-    auto* v = instance(h);
-    return v && v->debug && v->debug->text(value);
-#else
-    (void)h;
-    (void)value;
-    return 0;
-#endif
-}
-EMSCRIPTEN_KEEPALIVE std::uint64_t axiom_web_debug_image_request(std::uintptr_t h) {
-#if AXIOM_WEB_DEBUG_UI
-    auto* v = instance(h);
-    return v && v->debug ? v->debug->beginImageFileRequest() : 0;
-#else
-    (void)h;
-    return 0;
-#endif
-}
-EMSCRIPTEN_KEEPALIVE int axiom_web_debug_image_result(
-    std::uintptr_t h, std::uint64_t token, const std::uint8_t* bytes, std::size_t size,
-    const char* mime, const char* error, int cancelled) {
-#if AXIOM_WEB_DEBUG_UI
-    auto* v = instance(h);
-    if (!v || !v->debug) return 0;
-    canvas::debug_ui::ImageFileResult result;
-    result.cancelled = cancelled != 0;
-    result.mimeType = mime ? mime : "";
-    result.error = error ? error : "";
-    if (size > 128U * 1024U * 1024U || (size && !bytes))
-        result.error = "Image file buffer is invalid or exceeds 128 MiB";
-    else if (size)
-        result.bytes.assign(bytes, bytes + size);
-    return v->debug->completeImageFileRequest(token, result);
-#else
-    (void)h; (void)token; (void)bytes; (void)size; (void)mime; (void)error; (void)cancelled;
-    return 0;
-#endif
 }
 }
 

@@ -3,16 +3,13 @@ const resourceUrl = name => {
   url.search = new URL(import.meta.url).search;
   return url.href;
 };
-const [{default:createModule},{installTextInput},{installImageInput}] = await Promise.all([
+const [{default:createModule},{installTextInput}] = await Promise.all([
   import(resourceUrl('./axiom_canvas_demo_web.js')),
   import(resourceUrl('./text_input.js')),
-  import(resourceUrl('./image_input.js')),
 ]);
 
 const canvas = document.getElementById('axiom-canvas');
 const preview = document.getElementById('axiom-preview');
-const debug = document.getElementById('debugUi');
-const toggle = document.getElementById('debugUiToggle');
 const stage = document.getElementById('stage');
 const status = document.getElementById('status');
 
@@ -28,9 +25,9 @@ export const ready = globalThis.axiomMinimalReady = (async () => {
     Math.max(1, Math.round(logicalWidth * dpr)), Math.max(1, Math.round(logicalHeight * dpr)), dpr);
   module._free(selector);
   if (!handle) throw new Error('Minimal Web surface binding failed');
-  const active = new Map(), lastTimes = new Map(), debugPointers = new Map();
+  const active = new Map(), lastTimes = new Map();
   const trace = [];
-  let scheduled = 0, textOpportunityTimer = 0, demand = true, pending = false, debugVisible = false, failure = '';
+  let scheduled = 0, textOpportunityTimer = 0, demand = true, pending = false, failure = '';
   const observation = () => ({...JSON.parse(module.UTF8ToString(module._axiom_web_snapshot(handle))),
     failure, trace: trace.slice(), width: canvas.width, height: canvas.height});
   const record = value => { trace.push(value); if (trace.length > 512) trace.shift(); };
@@ -40,7 +37,6 @@ export const ready = globalThis.axiomMinimalReady = (async () => {
     if (!scheduled && handle && !document.hidden) scheduled = requestAnimationFrame(tick);
   };
   const textInput=installTextInput({module,handle,canvas,stage,schedule});
-  const imageInput=installImageInput({module,getHandle:()=>handle,schedule,restoreFocus:()=>debug.focus()});
   document.getElementById("textTool").addEventListener("click",()=>textInput.finish().then(()=>{module._axiom_web_text_tool(handle);schedule();}).catch(error=>{status.textContent=String(error);}));
   const textWidth=document.getElementById('textWidth');
   textWidth.addEventListener('pointerdown',event=>{if(textInput.snapshot().phase!==0){if(textInput.snapshot().composition!=='0')event.preventDefault();textInput.complete().then(()=>textWidth.focus()).catch(error=>{stage.dataset.textError=String(error);});}});
@@ -57,12 +53,10 @@ export const ready = globalThis.axiomMinimalReady = (async () => {
       }
       if (demand) {
         demand = false;
-        if (debugVisible) module._axiom_web_debug(handle, 5, 0, 0, 0);
         const result = module._axiom_web_begin_frame(handle);
         if (!result) throw new Error(observation().error || 'Web frame submission rejected');
         pending = result === 2;
         if (result === 3) { demand = true; schedule(false); }
-        if (debugVisible) module._axiom_web_debug(handle, 5, 0, 0, 0);
       }
       textInput.sync();
       const editor=textInput.snapshot();textWidth.disabled=editor.phase===0;if(document.activeElement!==textWidth)textWidth.value=editor.width;
@@ -230,66 +224,24 @@ export const ready = globalThis.axiomMinimalReady = (async () => {
     if (observation().controlState !== 1) throw new Error(`RuntimeFacade control not applied: ${observation().controlState}`);
     return observation();
   };
-  const toggleDebugUi = async () => {
-    try{await textInput.complete();}catch(error){status.textContent=String(error);return;}
-    if (!observation().debugUiEnabled) return;
-    cancelInputs('debug-toggle');
-    debugVisible = !debugVisible; debug.hidden = !debugVisible;
-    toggle.textContent = debugVisible ? 'Hide Debug UI' : 'Debug UI';
-    module._axiom_web_debug(handle,4,0,0,0); schedule();
-  };
-  toggle.hidden = !observation().debugUiEnabled;
-  toggle.addEventListener('click',toggleDebugUi);
-  const debugPoint = event => {
-    const r = debug.getBoundingClientRect();
-    return [(event.clientX-r.left)*debug.width/r.width,(event.clientY-r.top)*debug.height/r.height];
-  };
-  debug.addEventListener("pointerdown",event=>{if(textInput.snapshot().phase!==0){const composing=textInput.snapshot().composition!=="0";if(composing){event.preventDefault();event.stopImmediatePropagation();}textInput.complete().then(()=>debug.focus()).catch(error=>{status.textContent=String(error);});}},true);
-  for (const [type,phase] of [['pointerdown',0],['pointermove',1],['pointerup',2],['pointercancel',3],['lostpointercapture',3]]) {
-    debug.addEventListener(type,event => {
-      if (phase === 0) { cancelInputs('debug-input'); debugPointers.set(event.pointerId,event.button < 0 ? 0 : event.button); debug.setPointerCapture(event.pointerId); }
-      const button = debugPointers.get(event.pointerId);
-      if (button !== undefined) {
-        module._axiom_web_debug(handle,phase,...debugPoint(event),button);
-        imageInput.process();
-        if (phase === 2 || phase === 3) { debugPointers.delete(event.pointerId); if (debug.hasPointerCapture?.(event.pointerId)) debug.releasePointerCapture(event.pointerId); }
-        schedule();
-      } else if (phase === 1 && event.pointerType === 'mouse') {
-        module._axiom_web_debug(handle,1,...debugPoint(event),0); schedule();
-      }
-      event.preventDefault(); event.stopPropagation();
-    });
-  }
-  debug.addEventListener('wheel',event => { module._axiom_web_debug(handle,8,-event.deltaX/100,-event.deltaY/100,0); event.preventDefault(); event.stopPropagation(); schedule(); },{passive:false});
   canvas.addEventListener('wheel',event => {
     const r = canvas.getBoundingClientRect();
     const promise = event.ctrlKey ? control('zoom',(event.clientX-r.left)*logicalWidth/r.width,(event.clientY-r.top)*logicalHeight/r.height,Math.exp(-event.deltaY*.01))
       : control('pan',-event.deltaX,-event.deltaY);
     promise.catch(fail); event.preventDefault();
   },{passive:false});
-  const keys = {Tab:512,ArrowLeft:513,ArrowRight:514,ArrowUp:515,ArrowDown:516,Backspace:523,Space:524,Enter:525,Escape:526,
-    ControlLeft:527,ShiftLeft:528,AltLeft:529,ControlRight:531,ShiftRight:532,AltRight:533};
-  for (const type of ['keydown','keyup']) addEventListener(type,event => {
-    if (type === 'keydown' && event.code === 'F12') { event.preventDefault(); toggleDebugUi(); return; }
-    if (type === 'keydown' && event.ctrlKey && (event.code === 'KeyZ' || event.code === 'KeyY')) {
-      control(event.code === 'KeyZ' ? 'undo' : 'redo').catch(fail); event.preventDefault(); return;
+  addEventListener('keydown', event => {
+    if (event.ctrlKey && (event.code === 'KeyZ' || event.code === 'KeyY')) {
+      control(event.code === 'KeyZ' ? 'undo' : 'redo').catch(fail);
+      event.preventDefault();
     }
-    if (!debugVisible || (document.activeElement!==debug && document.activeElement?.id==='axiom-ime')) return;
-    module._axiom_web_debug(handle,9,0,0,(event.ctrlKey?1:0)|(event.shiftKey?2:0)|(event.altKey?4:0)|(event.metaKey?8:0));
-    const key = keys[event.code] ?? (/^Key[A-Z]$/.test(event.code) ? 546+event.code.charCodeAt(3)-65
-      : /^Digit[0-9]$/.test(event.code) ? 536+Number(event.code.slice(5)) : 0);
-    if (type === 'keydown' && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      const text = module.stringToNewUTF8(event.key);
-      module._axiom_web_debug_text(handle,text); module._free(text); schedule();
-    }
-    if (key) { module._axiom_web_debug(handle,type === 'keydown' ? 6 : 7,0,0,key); imageInput.process(); schedule(); event.preventDefault(); }
   });
-  addEventListener('blur',() => { cancelInputs('focus-loss'); for (const button of debugPointers.values()) module._axiom_web_debug(handle,3,-1,-1,button); debugPointers.clear(); });
+  addEventListener('blur', () => cancelInputs('focus-loss'));
   document.addEventListener('visibilitychange',() => { if (document.hidden) { clearTimeout(textOpportunityTimer); textOpportunityTimer = 0; cancelInputs('hidden'); } else schedule(); });
   document.addEventListener('visibilitychange',()=>{if(document.hidden)textInput.finish().catch(error=>{status.textContent=String(error);});});
   addEventListener('beforeunload',event=>{if(textInput.snapshot().phase!==0){textInput.finish().catch(()=>{});event.preventDefault();event.returnValue='';}});
-  addEventListener('pagehide',() => { if (handle) { clearTimeout(textOpportunityTimer); imageInput.dispose(); textInput.dispose(); resizeObserver.disconnect(); cancelInputs('close'); cancelAnimationFrame(scheduled); cancelAnimationFrame(restoreScheduled); module._axiom_web_destroy(handle); handle = 0; } },{once:true});
-  const host = {module,handle,observation,flush,control,resize,toggleDebugUi,textInput,
+  addEventListener('pagehide',() => { if (handle) { clearTimeout(textOpportunityTimer); textInput.dispose(); resizeObserver.disconnect(); cancelInputs('close'); cancelAnimationFrame(scheduled); cancelAnimationFrame(restoreScheduled); module._axiom_web_destroy(handle); handle = 0; } },{once:true});
+  const host = {module,handle,observation,flush,control,resize,textInput,
     loseSurface() { cancelInputs('surface-loss'); pending = false; return module._axiom_web_lose_surface(handle); }};
   globalThis.axiomMinimalHost = host;
   await flush();

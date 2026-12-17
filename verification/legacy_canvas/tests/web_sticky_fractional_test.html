@@ -7,28 +7,23 @@ frame.addEventListener('load',async()=>{
   let host;
   try {
     const win=frame.contentWindow; host=await win.axiomMinimalReady;
-    const doc=frame.contentDocument, canvas=doc.getElementById('axiom-canvas'), debug=doc.getElementById('debugUi');
+    const doc=frame.contentDocument, canvas=doc.getElementById('axiom-canvas');
     const assert=(value,message)=>{if(!value)throw new Error(message);};
     const raf=()=>new Promise(resolve=>win.requestAnimationFrame(resolve));
     let clock=1000;
-    canvas.setPointerCapture=()=>{}; debug.setPointerCapture=()=>{};
+    canvas.setPointerCapture=()=>{};
     const event=(target,type,x,y)=>{
       const r=target.getBoundingClientRect();
-      const scaleX=target===debug?r.width/410:1, scaleY=target===debug?r.height/650:1;
       const e=new win.PointerEvent(type,{pointerId:1,pointerType:'mouse',
-        clientX:r.left+x*scaleX,clientY:r.top+y*scaleY,
+        clientX:r.left+x,clientY:r.top+y,
         buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true});
       Object.defineProperty(e,'timeStamp',{value:clock+=17}); target.dispatchEvent(e);
     };
-    const click=async(x,y)=>{
-      event(debug,'pointerdown',x,y); await raf(); event(debug,'pointerup',x,y); await host.flush();
-    };
     event(canvas,'pointerdown',600,100); event(canvas,'pointermove',700,180);
     event(canvas,'pointerup',700,180); await host.flush();
-    await host.toggleDebugUi(); await host.flush();
     for(const [index,side] of [50.625,1.25,-3.5,40.75].entries()) {
-      await click(45,232); // actual Fit Content button
-      await click(135,363); // actual Sticky tool button (below the selection modes)
+      await host.control('fit');
+      await host.control('shape',5);
       assert(host.observation().creationPreset===5 && host.observation().creationMode,'Sticky tool not selected');
       const before=host.observation().objects;
       const module=host.module, complete=module._axiom_web_complete_frame;
@@ -41,7 +36,7 @@ frame.addEventListener('load',async()=>{
         event(canvas,'pointerdown',x,y); event(canvas,'pointermove',x+side/2,y+side/2);
         await raf(); event(canvas,'pointermove',x+side,y+side); await raf();
         event(canvas,'pointerup',x+side,y+side);
-        await click(45,291); // actual Select button before the GPU has settled
+        await host.control('tool',1); // Submit while the completion poll is delayed.
       } finally { module._axiom_web_complete_frame=complete; }
       await host.flush();
       const state=host.observation();

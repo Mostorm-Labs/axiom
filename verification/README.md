@@ -33,6 +33,15 @@ Windows 场景和物理 Evidence 已在 Windows runner 上完成，`GT-G0-11` �
 
 ## 骨架约定
 
+G3 的 Web/Windows 参考宿主和 G4 的 Runtime 资格验证可按各自预设或手动工作流运行。
+旧 ImGui Workbench 只在历史提交中复现。当前的 Win32 文本输入、D3D12 几何与适配、
+图像裁剪和 Section 回归使用现有 Runtime 或 SDK 入口。
+
+FC04 的 MSE-15、18、22 曾从测试进程重新调用 CTest。对应的门禁由
+`FC04MSEMultiIntent*`、`FC01SelectedActions`、`FC08SectionConsumer`、
+`FC03ImageFacade`、`FC05ConnectorFacade`、`FC05ConnectorDragPreview`
+和 `FC04MSEHistoryFault*` 直接执行。
+
 - `workspace.json` 是唯一的工作区入口，使用稳定 JSON 顺序和 UTF-8 编码；不写入绝对路径、
   runner 临时状态、机器时间或构建产物 hash。
 - `schema/workspace-manifest.schema.json` 只约束工作区 manifest；它不冻结产品 IDL、
