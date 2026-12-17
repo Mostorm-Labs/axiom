@@ -1,4 +1,6 @@
 import React from 'react';
+import type {DemoPenCursor} from '../../shared/demo-controls.mjs';
+import {cursorMasks} from './demo-cursor-masks';
 import {
   Platform, Settings, TurboModuleRegistry, UIManager, requireNativeComponent,
   type ColorValue, type TurboModule, type ViewProps,
@@ -73,13 +75,36 @@ export function useDemoTouchControls() {
   return Platform.OS === 'android' || (Platform.OS === 'ios' && Platform.isPad);
 }
 
-type DemoCanvasProps = Omit<NativeProps, 'sessionToken'> & {
+// Prepare the cursor on brush/color changes, never in the pointer stream.
+// The host receives generic pixels and a hotspot, independent of pen types.
+function cursorPixels({id,color,mode}: DemoPenCursor) {
+  const {x,y,pixels} = cursorMasks[id];
+  const result = new Array<number>(2+32*32).fill(0);
+  result[0]=x;
+  result[1]=y;
+  const ink=parseInt(color.slice(1),16);
+  for(let i=0;i<pixels.length;i+=2){
+    const mask=pixels[i+1];
+    const edge=mask>>>16, tip=(mask>>>8)&255, body=mask&255;
+    const light=mode==='dark'?edge:body;
+    const dark=mode==='dark'?body:edge;
+    const alpha=edge+tip+body;
+    const channel=(shift:number,base:number) =>
+      Math.round((255*light+base*dark+((ink>>>shift)&255)*tip)/alpha);
+    result[2+pixels[i]]=(alpha<<24)|(channel(16,22)<<16)|(channel(8,25)<<8)|channel(0,34);
+  }
+  return result;
+}
+
+type DemoCanvasProps = Omit<NativeProps, 'sessionToken' | 'mouseCursorPixels'> & {
+  brushCursor?: DemoPenCursor;
   controller: NativeController;
   onCanvasPress?: () => void;
 };
 export const DemoCanvas = React.forwardRef<React.ComponentRef<typeof NativeCanvasView>, DemoCanvasProps>(
-  function DemoCanvas({controller, onCanvasPress: _onCanvasPress, ...props}, ref) {
-    return <NativeCanvasView {...props} ref={ref} sessionToken={controller.sessionToken} />;
+  function DemoCanvas({controller, brushCursor, onCanvasPress: _onCanvasPress, ...props}, ref) {
+    const cursor = React.useMemo(() => brushCursor && cursorPixels(brushCursor), [brushCursor]);
+    return <NativeCanvasView {...props} mouseCursorPixels={cursor} ref={ref} sessionToken={controller.sessionToken} />;
   });
 
 const demoGlassViewName = 'AxiomDemoGlass';

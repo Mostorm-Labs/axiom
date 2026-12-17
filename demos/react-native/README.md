@@ -96,6 +96,19 @@ The lower-left zoom menu holds viewport actions that do not fit next to
 the brush tray. Page navigation is at the lower right. Windows keeps fixed
 bands around its native canvas window and opens RN Windows dialogs.
 
+### Mouse drawing
+
+On the canvas, each brush uses the tray glyph angled down and left. The cursor
+hotspot follows the nib, the marker's chisel edge or the laser dot. Switching
+tools clears it. The Web demos use SVG cursors. Native views receive a tinted
+32 × 32 bitmap when the brush changes. UIKit uses its monochrome pointer shape.
+
+After editing brush paths in `demos/shared/demo-controls.mjs`, run
+`node verification/sdk_js/generate_demo_cursor_masks.mjs` with the verification
+dependencies installed. Set `CHROME_EXECUTABLE` to use a local copy of Chrome.
+Then run `node verification/sdk_js/verify_brush_cursors.mjs <demo-origin>` to
+check the two staged Web demos.
+
 ### Editor settings
 
 The React Native and Web demos use **… → 设置** in both layouts.

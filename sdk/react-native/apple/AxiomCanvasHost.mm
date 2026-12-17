@@ -47,9 +47,12 @@ static CGPathRef newSelectionArrow(uint32_t cursor) {
  BOOL _mouse;
  NSTrackingArea* _hoverArea;
  NSCursor* _selectionCursors[13];
+ NSCursor* _brushCursor;
 #else
  std::map<UITouch*,std::uint64_t> _touches;
  std::uint64_t _nextTouch;
+ UIBezierPath* _brushShape;
+ UIPointerInteraction* _pointerInteraction API_AVAILABLE(ios(13.4));
 #endif
 }
 #if TARGET_OS_OSX
@@ -62,7 +65,10 @@ static CGPathRef newSelectionArrow(uint32_t cursor) {
   self.wantsLayer=YES;
 #else
   self.multipleTouchEnabled=YES;
-  if (@available(iOS 13.4,*)) [self addInteraction:[[UIPointerInteraction alloc] initWithDelegate:self]];
+  if (@available(iOS 13.4,*)) {
+   _pointerInteraction=[[UIPointerInteraction alloc] initWithDelegate:self];
+   [self addInteraction:_pointerInteraction];
+  }
 #endif
   _canonical=[CAMetalLayer layer];_preview=[CAMetalLayer layer];_preview.opaque=NO;
   // Do not rely on AppKit/Core Animation's implicit sublayer ordering. The
@@ -102,6 +108,51 @@ static CGPathRef newSelectionArrow(uint32_t cursor) {
 - (void)didMoveToWindow{[super didMoveToWindow];if(self.window)[self bind];else[self detach];}
 #endif
 - (void)serviceFrame{if(_attachment&&_sessionToken)(void)axiom_native_frame(_sessionToken.UTF8String,_attachment);}
+- (void)setMouseCursorPixels:(NSData*)value {
+ if(_mouseCursorPixels==value || [_mouseCursorPixels isEqualToData:value])return;
+ _mouseCursorPixels=[value copy];
+ const auto* data=value.length==1026*sizeof(uint32_t) ? static_cast<const uint32_t*>(value.bytes) : nullptr;
+ if(data && (data[0]>=32 || data[1]>=32))data=nullptr;
+#if TARGET_OS_OSX
+ const bool wasActive=_brushCursor && NSCursor.currentCursor==_brushCursor;
+ _brushCursor=nil;
+ if(data) {
+  NSBitmapImageRep* rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr pixelsWide:32 pixelsHigh:32
+   bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+   bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:128 bitsPerPixel:32];
+  auto* dst=rep.bitmapData;
+  if(dst) {
+   for(int i=0;i<1024;i++) {
+    const auto pixel=data[2+i];
+    *dst++=(pixel>>16)&255; *dst++=(pixel>>8)&255; *dst++=pixel&255; *dst++=pixel>>24;
+   }
+   NSImage* image=[[NSImage alloc]initWithSize:NSMakeSize(32,32)];
+   [image addRepresentation:rep];
+   _brushCursor=[[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(data[0],data[1])];
+  }
+ }
+ if(wasActive)[(_brushCursor ?: NSCursor.arrowCursor) set];
+#else
+ // UIKit pointer shapes are monochrome. Trace opaque spans relative to the nib.
+ _brushShape=nil;
+ if(data) {
+  _brushShape=[UIBezierPath bezierPath];
+  for(int y=0;y<32;++y) {
+   int start=-1;
+   for(int x=0;x<=32;++x) {
+    const bool opaque=x<32 && (data[2+32*y+x]>>24)>=128;
+    if(opaque && start<0)start=x;
+    if(!opaque && start>=0) {
+     const auto rect=CGRectMake(start-int(data[0]),y-int(data[1]),x-start,1);
+     [_brushShape appendPath:[UIBezierPath bezierPathWithRect:rect]];
+     start=-1;
+    }
+   }
+  }
+ }
+ if(@available(iOS 13.4,*))[_pointerInteraction invalidate];
+#endif
+}
 - (uint32_t)cursorAt:(CGPoint)p {
  uint32_t cursor=0;
  if(_attachment && _sessionToken.length)
@@ -119,6 +170,7 @@ static CGPathRef newSelectionArrow(uint32_t cursor) {
 }
 - (void)mouseMoved:(NSEvent*)event {
  if(_mouse)return;
+ if(_brushCursor) { [_brushCursor set]; return; }
  const auto code=[self cursorAt:[self convertPoint:event.locationInWindow fromView:nil]];
  if(!code || code>12) { [NSCursor.arrowCursor set]; return; }
  if(!_selectionCursors[code]) {
@@ -151,6 +203,7 @@ static CGPathRef newSelectionArrow(uint32_t cursor) {
 - (UIPointerRegion*)pointerInteraction:(UIPointerInteraction*)interaction
                     regionForRequest:(UIPointerRegionRequest*)request
                        defaultRegion:(UIPointerRegion*)region API_AVAILABLE(ios(13.4)) {
+ if(_brushShape)return [UIPointerRegion regionWithRect:self.bounds identifier:@"pen"];
  const auto code=[self cursorAt:request.location];
  if(!code)return nil;
  return [UIPointerRegion regionWithRect:CGRectMake(request.location.x-1,request.location.y-1,2,2)
@@ -158,6 +211,9 @@ static CGPathRef newSelectionArrow(uint32_t cursor) {
 }
 - (UIPointerStyle*)pointerInteraction:(UIPointerInteraction*)interaction
                       styleForRegion:(UIPointerRegion*)region API_AVAILABLE(ios(13.4)) {
+ if([region.identifier isEqual:@"pen"])
+  return _brushShape ? [UIPointerStyle styleWithShape:[UIPointerShape shapeWithPath:_brushShape]
+                                    constrainedAxes:static_cast<UIAxis>(0)] : nil;
  const auto code=[(NSNumber*)region.identifier unsignedIntValue];
  if(!code||code>12)return nil;
  CGPathRef line=newSelectionArrow(code);

@@ -8,7 +8,7 @@ export type {
   NativeInkPreview, NativeInkPreviewEvent, NativeInkPreviewSettings, NativeInkPreviewState,
   WindowsInkPreview, WindowsInkPreviewSettings, WindowsInkPreviewState,
 } from './controller';
-export type AxiomCanvasViewProps = Omit<NativeProps, 'windowsChromeRegions' | 'onWindowsDisplayScaleChange'>;
+export type AxiomCanvasViewProps = Omit<NativeProps, 'mouseCursorPixels' | 'windowsChromeRegions' | 'onWindowsDisplayScaleChange'>;
 export const AxiomCanvasView = NativeCanvasView as HostComponent<AxiomCanvasViewProps>;
 export * from '../../api/axiom.mjs';
 // Keep the existing Demo exports compatible. Further Demo controls use the ./demo entry.

@@ -76,6 +76,9 @@ export const DEMO_DESKTOP_TOOL_ICONS: Readonly<Partial<Record<DemoChromeIcon | '
 export const DEMO_GEOMETRY_ICONS: Readonly<Record<DemoShapeIcon,string>>;
 export const DEMO_BRUSH_GLYPHS: Readonly<Record<DemoBrush['id'], Readonly<{color:string; width:number}>>>;
 export const DEMO_BRUSH_NIBS: Readonly<Record<DemoBrush['id'] | 'eraser', readonly [ink: string | null, outline: string]>>;
+export type DemoPenCursor = {id: DemoBrush['id']; color: string; mode: DemoAppearance};
+export function demoBrushCursor(id: string, accent?: string, mode?: DemoAppearance):
+  {hotX: number; hotY: number; svg: string; css: string} | undefined;
 export const DEMO_BRUSH_TRAY_OUTLINE_WIDTH: number;
 export const DEMO_BRUSH_TRAY_INK_TIPS: Readonly<Partial<Record<DemoBrush['id'], string>>>;
 export const DEMO_BRUSH_NIB_COLORS: Readonly<Record<DemoBrush['id'], string>>;

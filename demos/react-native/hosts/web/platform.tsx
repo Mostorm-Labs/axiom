@@ -3,6 +3,7 @@ import {View, type ViewProps} from 'react-native';
 import type {Controller, ControllerOptions} from '../../../../sdk/api/axiom.mjs';
 import type {DemoFileHost, ImageMime} from '../../src/demo-file-host';
 import type * as WebSDK from '../../../../sdk/web/axiom.mjs';
+import {demoBrushCursor, type DemoPenCursor} from '../../../shared/demo-controls.mjs';
 
 export type DemoController = Controller;
 export const isWebDemo = true;
@@ -65,11 +66,14 @@ export function demoControllerKey(controller: Controller) {
   return mounts.get(controller)?.key;
 }
 
-export function DemoCanvas({controller, style, onCanvasPress}: {
+export function DemoCanvas({controller, style, onCanvasPress, brushCursor}: {
+  brushCursor?: DemoPenCursor;
   controller: Controller;
   style?: ViewProps['style'];
   onCanvasPress?: () => void;
 }) {
+  const cursor = React.useMemo(() => brushCursor &&
+    demoBrushCursor(brushCursor.id,brushCursor.color,brushCursor.mode)?.css, [brushCursor]);
   const slot = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const target = slot.current;
@@ -83,7 +87,7 @@ export function DemoCanvas({controller, style, onCanvasPress}: {
     };
   }, [controller]);
   return <View style={style}>
-    <div ref={slot} style={{position: 'absolute', inset: 0}} onPointerDownCapture={onCanvasPress} />
+    <div ref={slot} style={{position: 'absolute', inset: 0, cursor}} onPointerDownCapture={onCanvasPress} />
   </View>;
 }
 

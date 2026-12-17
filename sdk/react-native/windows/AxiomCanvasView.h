@@ -23,6 +23,45 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
  bool regionApplied_=false;
  std::map<UINT, axiom_native_sample> contacts_;
  std::optional<axiom_native_sample> mouse_;
+ HCURSOR brushCursor_=nullptr;
+ void setBrushCursor(const winrt::com_ptr<AxiomCanvasViewProps>& props) noexcept {
+  const auto& data=props->mouseCursorPixels;
+  HCURSOR next=nullptr;
+  if(data && data->size()==1026 && unsigned((*data)[0])<32 && unsigned((*data)[1])<32) {
+   BITMAPINFO info{};
+   info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+   info.bmiHeader.biWidth=32;
+   info.bmiHeader.biHeight=-32;
+   info.bmiHeader.biPlanes=1;
+   info.bmiHeader.biBitCount=32;
+   void* bits=nullptr;
+   const auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+   std::array<unsigned char,128> mask{};
+   const auto opaque=CreateBitmap(32,32,1,1,mask.data());
+   if(bitmap && bits && opaque) {
+    auto* dst=static_cast<std::uint32_t*>(bits);
+    for(unsigned i=0;i<1024;++i) {
+     const auto pixel=static_cast<std::uint32_t>((*data)[i+2]);
+     const auto alpha=pixel>>24;
+     const auto channel=[&](unsigned shift){return ((((pixel>>shift)&255)*alpha+127)/255)<<shift;};
+     dst[i]=(alpha<<24)|channel(16)|channel(8)|channel(0);
+    }
+    ICONINFO icon{};
+    icon.xHotspot=static_cast<DWORD>((*data)[0]);
+    icon.yHotspot=static_cast<DWORD>((*data)[1]);
+    icon.hbmMask=opaque;
+    icon.hbmColor=bitmap;
+    next=CreateIconIndirect(&icon);
+   }
+   if(bitmap)DeleteObject(bitmap);
+   if(opaque)DeleteObject(opaque);
+  }
+  if(brushCursor_) {
+   if(GetCursor()==brushCursor_)SetCursor(next?next:LoadCursorW(nullptr,IDC_ARROW));
+   DestroyCursor(brushCursor_);
+  }
+  brushCursor_=next;
+ }
  AxiomWindowHost windowHost_;
  void applyWindowRegions() noexcept {
   if (!window_ || width_<=0 || height_<=0) return;
@@ -62,6 +101,7 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
   else { DeleteObject(clip); windowHost_.reset(); }
  }
  void hover(float x,float y) noexcept {
+  if(brushCursor_ && x>=0 && y>=0){SetCursor(brushCursor_);return;}
   if(generation_)axiom_native_hover(token_.c_str(),generation_,x,y);
  }
 
@@ -190,6 +230,10 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
   if(self){try{
    if(message==WM_TIMER){if(self->generation_)axiom_native_frame(self->token_.c_str(),self->generation_);return 0;}
    if(message==WM_ERASEBKGND)return 1;
+   if(message==WM_SETCURSOR && LOWORD(l)==HTCLIENT && self->brushCursor_){
+    SetCursor(self->brushCursor_);
+    return TRUE;
+   }
    if(message==WM_MOUSELEAVE){
     self->trackingMouseLeave_=false;
     self->hover(-1,-1);
@@ -245,7 +289,7 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
   if(axiom_native_attach(token_.c_str(),&view,&generation_)==AXIOM_NATIVE_OK)installObserver();
  }
 public:
- ~AxiomCanvasView(){detach();windowHost_.reset();if(window_){KillTimer(window_,1);DestroyWindow(window_);}}
+ ~AxiomCanvasView(){if(brushCursor_)DestroyCursor(brushCursor_);detach();windowHost_.reset();if(window_){KillTimer(window_,1);DestroyWindow(window_);}}
  void Initialize(const winrt::Microsoft::ReactNative::ComponentView& view)noexcept{
   try{auto interop=view.as<::Microsoft::ReactNative::Composition::Experimental::IComponentViewInterop>();parent_=interop->GetHwndForParenting();}catch(...){parent_=nullptr;}
   static const auto registered=[](){WNDCLASSW c{};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=L"AxiomRNCanvasV1";c.hCursor=LoadCursorW(nullptr,IDC_ARROW);return RegisterClassW(&c);}();(void)registered;
@@ -253,6 +297,7 @@ public:
  winrt::Microsoft::UI::Composition::Visual CreateVisual(const winrt::Microsoft::ReactNative::ComponentView& view)noexcept{auto v=view.as<winrt::Microsoft::ReactNative::Composition::ComponentView>().Compositor().CreateSpriteVisual();v.Opacity(0);return v;}
  void UpdateProps(const winrt::Microsoft::ReactNative::ComponentView& view,const winrt::com_ptr<AxiomCanvasViewProps>& props,const winrt::com_ptr<AxiomCanvasViewProps>& previous)noexcept{
   BaseAxiomCanvasView<AxiomCanvasView>::UpdateProps(view,props,previous);
+  if (!previous || previous->mouseCursorPixels!=props->mouseCursorPixels) setBrushCursor(props);
   if (!previous || previous->windowsChromeRegions!=props->windowsChromeRegions) applyWindowRegions();
   const auto& token=props->sessionToken;if(token!=token_){detach();token_=token;attach();}
  }

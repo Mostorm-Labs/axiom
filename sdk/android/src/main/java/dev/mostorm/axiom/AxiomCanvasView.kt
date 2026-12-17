@@ -149,6 +149,7 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
   }
   override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
     if (generation!=0L && event.getToolType(pointerIndex)==MotionEvent.TOOL_TYPE_MOUSE) {
+      pointerIcon?.let { return it }
       val d=resources.displayMetrics.density
       val code=hoverCursor(token,generation,event.getX(pointerIndex)/d,event.getY(pointerIndex)/d)
       if (code in 5..12) return turnCursors.getOrPut(code) { turnCursor(code) }

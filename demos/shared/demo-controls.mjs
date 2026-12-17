@@ -272,6 +272,32 @@ export const DEMO_BRUSH_TRAY_INK_TIPS = Object.freeze({
   crayon: 'M10.75 4.35h2.5l.95 2.8H9.8z',
   watercolor: 'M15 4.3q1.65 1.78 1.65 4.55l-1.55-.55q.15-1.9-.8-2.68z',
 });
+// Each point is measured on the 24-unit tray path, before rotation. The
+// marker writes at the middle of its chisel edge and the laser at its dot.
+const nibContacts = Object.freeze({
+  round:[12,2.35], marker:[12,5.65], fountain:[12,2.25], pencil:[12,2.2],
+  chalk:[11.6,4], crayon:[12,3.65], watercolor:[15.25,2.2], laser:[12,6.7],
+});
+
+export function demoBrushCursor(id, accent, mode = 'light') {
+  if (!Object.hasOwn(nibContacts,id)) return undefined;
+  const [tip,outline] = DEMO_BRUSH_NIBS[id];
+  const [x,y] = nibContacts[id];
+  const scale = 1.26;
+  const diagonal = scale * Math.SQRT1_2;
+  const hotX = Math.round(16 + (y-x)*diagonal);
+  const hotY = Math.round(16 + (24-x-y)*diagonal);
+  const ink = /^#[\da-f]{6}$/i.test(accent) ? accent : DEMO_BRUSH_NIB_COLORS[id];
+  const dark = mode === 'dark';
+  const edge = dark ? '#ffffff' : '#161922', body = dark ? '#161922' : '#ffffff';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">` +
+    `<g transform="translate(16 16) rotate(-135) scale(${scale}) translate(-12 -12)" stroke-linejoin="round" stroke-linecap="round">` +
+    `<path d="${outline}" fill="${body}" stroke="${body}" stroke-width="2.65"/>` +
+    `<path d="${tip}" fill="${ink}"/>` +
+    `<path d="${outline}" fill="none" stroke="${edge}" stroke-width="1.25"/></g></svg>`;
+  return {hotX, hotY, svg, css:`url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hotX} ${hotY}, crosshair`};
+}
+
 // Paths used by the selection components in canvas.pen.
 export const DEMO_SELECTION_ICON_PATHS = Object.freeze({
   chevron:'m6 9 6 6 6-6',

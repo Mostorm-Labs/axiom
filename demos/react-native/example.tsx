@@ -2516,6 +2516,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     });
   };
   const visibleInk = brush && demoBoardColor(brush.color,chromeTheme.mode);
+  const cursorColor = visibleInk && hexColor(visibleInk);
+  const brushCursor = React.useMemo(() =>
+    ready && ink && !textSession && !crop && selectedBrushId && cursorColor
+      ? {id:selectedBrushId, color:cursorColor, mode:chromeTheme.mode} : undefined,
+    [ready,ink,textSession,crop,selectedBrushId,cursorColor,chromeTheme.mode]);
   const brushColorField = (label: string, description?: string) => brush && (
     <ColorField label={label} description={description} value={brush.color} onCommit={changeBrushColor} />
   );
@@ -3856,7 +3861,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             <View style={styles.workspace}
               testID="canvas-workspace" onTouchStart={isWebDemo ? undefined : onCanvasPress}
               onLayout={isIPad || isWindows ? undefined : measureViewport}>
-              {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas}
+              {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas} brushCursor={brushCursor}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
                 windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
                 onWindowsDisplayScaleChange={isWindows ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
