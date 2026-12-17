@@ -25,6 +25,8 @@ export function createDemoController(options: NativeControllerOptions) {
 export type {NativeController as DemoController} from '../../../sdk/react-native/src/controller';
 
 export const isWebDemo = false;
+export const DemoVideo: React.ComponentType<{left:number;top:number;width:number}> | null = null;
+
 // Apple hosts provide Settings. Windows and Android keep a single Demo-only
 // preference record and expose its initial value before the first board starts.
 interface DemoPreferencesModule extends TurboModule {

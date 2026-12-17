@@ -501,7 +501,7 @@ TEST_F(SelectionInput, PointSelectsVisibleInkOrTheObjectUnderItsGap) {
     EXPECT_EQ(snapshot().semanticGeneration,generation);
 }
 
-TEST_F(SelectionInput, PointPicksThroughTransformedDabGapsAndErasedPigment) {
+TEST_F(SelectionInput, PointAndRegionSkipTransformedDabsIncludingVisiblePigment) {
     semantic::StrokeRecord ink;
     ink.brush.brush_family_id=1;
     ink.brush.brush_version=1;
@@ -540,11 +540,17 @@ TEST_F(SelectionInput, PointPicksThroughTransformedDabGapsAndErasedPigment) {
         ASSERT_TRUE(editor.selectAtViewPoint(x,y));
         EXPECT_EQ(selected(),std::vector{expected});
     };
-    pick(114,130,stamps.id);
+    pick(114,130,line.id);   // Solid pigment also lets the line through.
     pick(150,130,line.id);   // The center of this stamp was erased.
-    pick(150,135,stamps.id);
+    pick(150,136,a);         // Off the line, the shape underneath is selectable.
     pick(131,130,line.id);   // Between stamps, the underlying line is visible.
     pick(131,136,a);
+    mode(runtime::CanvasSelectionMode::kRectangle);
+    rectangle(90,90,190,170);
+    const auto roots=selected();
+    EXPECT_EQ(roots.size(),2U);
+    EXPECT_NE(std::find(roots.begin(),roots.end(),a),roots.end());
+    EXPECT_NE(std::find(roots.begin(),roots.end(),line.id),roots.end());
 }
 
 TEST_F(SelectionInput, RealBrushRegionUsesPublishedVisibleOutlineWithoutDocumentWrites) {

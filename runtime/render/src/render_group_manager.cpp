@@ -70,7 +70,7 @@ bool samePaintCommand(const ReferenceCommand& before,const ReferenceCommand& aft
             return a.content==b.content&&a.showExpandButton==b.showExpandButton&&samePaintLayout(a.labelLayout,b.labelLayout);
         else if constexpr(std::is_same_v<Command,RichTextReferenceCommand>)
             return a.content==b.content&&a.showExpandButton==b.showExpandButton&&
-                a.suppressBorder==b.suppressBorder&&samePaintLayout(a.layout,b.layout);
+                a.applyLabelScale==b.applyLabelScale&&samePaintLayout(a.layout,b.layout);
         else if constexpr(std::is_same_v<Command,TableReferenceCommand>)
             return a.content==b.content&&a.activeCell==b.activeCell&&samePaintLayout(a.layout,b.layout);
         else if constexpr(std::is_same_v<Command,SectionReferenceCommand>)

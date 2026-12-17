@@ -11,8 +11,8 @@ const browser=await chromium.launch({
   executablePath:process.env.CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   args:['--no-proxy-server','--enable-unsafe-swiftshader'],
 });
-async function verify(rn,phone){
-  const name=(rn?'rn':'web')+(phone?'-compact':'-desktop');
+async function verify(rn,phone,brushes=false){
+  const name=(rn?'rn':'web')+(brushes?'-brushes':phone?'-compact':'-desktop');
   const page=await browser.newPage({viewport:phone?{width:390,height:844}:{width:1280,height:900},
     isMobile:phone,hasTouch:phone,ignoreHTTPSErrors:true});
   page.setDefaultTimeout(8000);
@@ -80,6 +80,58 @@ async function verify(rn,phone){
       const pen=phone?page.getByRole('button',{name:/^选择画笔/}):button('画笔');
       await pen.waitFor();
       await page.waitForFunction(()=>!!document.querySelector('[aria-label="画笔"]:not([aria-disabled="true"]),[aria-label^="选择画笔"]:not([aria-disabled="true"])'));
+    }
+    if(brushes){
+      // Draw foreground pigment across empty canvas, a shape and ordinary ink.
+      await button('图形').click();
+      await wait(s=>s.creationMode && s.shape===0);
+      await drag(460,350,580,690);
+      const shape=(await wait(s=>s.objects===1 && s.selected.length===1)).primary;
+      const drawBrush=async(label,y,count)=>{
+        if(!await button('切换橡皮擦').isVisible())await button('画笔').click();
+        await button(label).last().click();
+        await wait(s=>s.tool===0 && !s.creationMode);
+        await drag(150,y,555,y);
+        await wait(s=>s.objects===count && !s.pending?.intents.length);
+      };
+      const pens=['Pen','Marker','钢笔','铅笔','粉笔','蜡笔','水彩笔'];
+      for(const [i,label] of pens.entries())await drawBrush(label,150+i*80,i+2);
+      await drawBrush('粉笔',150,9); // A second layer over the round pen.
+      await button('点选').click();
+      const start=await wait(s=>s.tool===1 && s.selectionMode===0);
+      const ordinary=[];
+      for(const y of [150,230,310]){
+        await page.mouse.click(800,670);
+        await wait(s=>!s.selected.length);
+        await page.mouse.click(340,y);
+        ordinary.push((await wait(s=>s.selected.length===1)).primary);
+      }
+      assert.equal(new Set(ordinary).size,3);
+      for(const y of [390,470,550,630]){
+        await page.mouse.click(340,y);
+        await wait(s=>!s.selected.length);
+        await page.mouse.click(520,y);
+        await wait(s=>s.primary===shape && s.selected.length===1);
+      }
+      // The texture-only area clears the prior selection. A mixed marquee
+      // includes exactly the three ordinary strokes plus the rectangle.
+      await drag(90,356,425,710);
+      await wait(s=>!s.selected.length);
+      await drag(90,95,605,730);
+      const mixed=await wait(s=>s.selected.length===4);
+      assert.deepEqual(new Set(mixed.selected),new Set([...ordinary,shape]));
+      assert.equal(mixed.generation,start.generation);
+      await page.mouse.click(800,670);
+      await wait(s=>!s.selected.length);
+      // Object erasure still removes all four textured strokes.
+      await button('画笔').click();
+      await button('切换橡皮擦').click();
+      await wait(s=>s.tool===2 && s.eraserMode===1);
+      await drag(300,365,300,665);
+      await wait(s=>s.objects===5);
+      assert.deepEqual(errors,[]);
+      console.log(name,'PASS');
+      return;
     }
     const shapes=async()=>{
       if(phone)await button('更多工具').click();
@@ -413,5 +465,8 @@ async function verify(rn,phone){
   }finally{await page.close()}
 }
 try {
-  for(const rn of [false,true]) for(const phone of [false,true])await verify(rn,phone);
+  for(const rn of [false,true]){
+    for(const phone of [false,true])await verify(rn,phone);
+    await verify(rn,false,true);
+  }
 } finally {await browser.close()}

@@ -31,7 +31,7 @@ try {
       rows.push('  '+id+': {x:'+hotX+',y:'+hotY+',pixels:['+mask.join(',')+']},');
     }
     return rows;
-  },[...DEMO_BRUSHES.map(({id})=>id),'select','hand','grabbing','place'].map(id=>{
+  },[...DEMO_BRUSHES.map(({id})=>id),'eraser','select','hand','grabbing','place'].map(id=>{
     const {hotX,hotY,svg}=demoBrushCursor(id,'#00ff00') ?? demoToolCursor(id);
     return {id,hotX,hotY,svg:svg.replaceAll('#161922','#ff0000').replaceAll('#ffffff','#0000ff')};
   }));

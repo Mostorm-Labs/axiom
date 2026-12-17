@@ -11,6 +11,22 @@
 #include <map>
 
 namespace canvas::interaction {
+namespace {
+// Textured strokes are transparent to selection, including over visible pigment.
+// Compact brushes use vector records, and the graphite pencil shares the round family.
+bool isDabStroke(const semantic::ObjectRecord& object) noexcept {
+    if (object.kind == semantic::ObjectKind::kDabStroke) return true;
+    if (object.kind != semantic::ObjectKind::kVectorStroke) return false;
+    const auto* compact = std::get_if<semantic::CompactStrokeContent>(&object.content);
+    if (!compact) return false;
+    const auto& config = compact->stroke.config;
+    using foundation::InkFamily;
+    return config.family == InkFamily::kChalk || config.family == InkFamily::kCrayon ||
+           config.family == InkFamily::kWatercolor ||
+           config.materialResourceId == foundation::kInkPencilGraphiteResourceId;
+}
+} // namespace
+
 void CanvasEditingRuntime::appendGroupScopeOutline(render::EditingOverlay& overlay) noexcept {
     const auto scope=selection_.groupScope();
     if(!scope || !sceneCoordinator_ || !viewportController_)return;
@@ -211,7 +227,7 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
     for (const auto id : ids) {
         if (resolveSelectionRoot(id).isZero()) continue;
         const auto* object = pendingObject(id);
-        if (!object) continue;
+        if (!object || isDabStroke(*object)) continue;
         const auto* record = projection(id);
         if (!record) return foundation::Result<HitTestResult>::failure(
             {foundation::ErrorCode::kInvalidRecord, "Selection geometry unavailable"});
@@ -362,7 +378,9 @@ CanvasEditingRuntime::RegionQueryResult CanvasEditingRuntime::querySelectionRegi
         const auto* projection=projected.find(id);
         if (!projection) {result.status=Status::kStale;return result;}
         RegionIntersection intersection=RegionIntersection::kInvalid;
-        if(canonical->kind==semantic::ObjectKind::kVectorStroke&&
+        if (isDabStroke(*canonical)) {
+            intersection=RegionIntersection::kUnsupported;
+        } else if(canonical->kind==semantic::ObjectKind::kVectorStroke&&
            std::holds_alternative<semantic::CompactStrokeContent>(projection->content.get())){
             std::vector<foundation::WorldPoint> query;query.reserve(world.size());
             for(const auto p:world)query.push_back({float(p.x),float(p.y)});

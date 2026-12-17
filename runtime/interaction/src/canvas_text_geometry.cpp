@@ -387,7 +387,7 @@ void CanvasEditingRuntime::textFinished(semantic::ObjectId id) noexcept {
 }
 std::optional<std::array<float,8>> CanvasEditingRuntime::textEditingBox() {
     semantic::Transform2D transform;
-    float width = 320, height = 24;
+    float width = 320, height = 24, top = 0;
     if (textCreation_) {
         transform.tx = std::min(textCreation_->startX, textCreation_->currentX);
         transform.ty = textCreation_->startY;
@@ -401,12 +401,17 @@ std::optional<std::array<float,8>> CanvasEditingRuntime::textEditingBox() {
         if (!content || !content->layout) return {};
         transform = object->transform;
         width = static_cast<float>(content->layout->wrap_width);
-        if (const auto layout = textLayoutService_->resolve(object->id, *content))
-            height = std::max(height, layout->localBounds.bottom);
+        if (const auto layout = textLayoutService_->resolve(object->id, *content)) {
+            // Center the editing outline around the actual line. Keep glyphs,
+            // caret and IME coordinates in the same layout space.
+            const auto lineHeight = layout->localBounds.bottom;
+            height = std::max(height, lineHeight);
+            top = (lineHeight - height) * .5F;
+        }
     }
     const auto view = viewportGesture();
     std::array<float,8> box{};
-    const std::array<foundation::WorldPoint,4> corners{{{0,0},{width,0},{width,height},{0,height}}};
+    const std::array<foundation::WorldPoint,4> corners{{{0,top},{width,top},{width,top+height},{0,top+height}}};
     for (std::size_t i=0;i<4;++i) {
         box[i*2] = static_cast<float>((transform.a*corners[i].x+transform.c*corners[i].y+transform.tx)*view.scale+view.translationX);
         box[i*2+1] = static_cast<float>((transform.b*corners[i].x+transform.d*corners[i].y+transform.ty)*view.scale+view.translationY);

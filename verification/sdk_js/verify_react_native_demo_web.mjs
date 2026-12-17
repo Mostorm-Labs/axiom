@@ -66,7 +66,7 @@ async function openDemo({width, height, touch, mobile}) {
   assert(response?.ok(), 'The standalone React Native Web Demo page should be served');
   assert.match(await page.title(), /React Native Web/);
   await page.waitForFunction(() => window.testControllers?.length > 0);
-  await button(page.getByTestId('demo-dock'), '更多工具').waitFor();
+  await page.getByTestId('demo-dock').getByRole('button',{name:/^(评论|更多工具)$/}).waitFor();
   await ready(page);
   assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch);
   return page;
@@ -99,6 +99,44 @@ async function setTheme(page,label) {
   const settings = await openSettings(page,'外观');
   await setOption(settings,'深色模式',label==='暗色');
   await button(settings,'关闭设置').click();
+}
+
+async function verifyCommentAndVideo(page,compact) {
+  const dock=page.getByTestId('demo-dock');
+  const tools=compact ? page.getByTestId('demo-dock-panel') : dock;
+  const before=await state(page);
+  const comment=async()=>{
+    if (compact) await button(dock,'更多工具').click();
+    assert.equal(await button(tools,compact?'其他工具':'更多工具').count(),0);
+    assert.equal(await button(tools,'视频').count(),0);
+    await button(tools,'评论').click();
+  };
+  await comment();
+  await page.getByTestId('comment-placement').waitFor();
+  await page.mouse.click(234,316);
+  const marker=page.getByTestId('comment-marker');
+  await marker.waitFor();
+  const pos=await marker.boundingBox();
+  assert(Math.abs(pos.x+pos.width/2-234)<1 && Math.abs(pos.y+pos.height/2-316)<1);
+  await comment();
+  await marker.waitFor({state:'hidden'});
+  await page.route('https://www.youtube.com/embed/**',route=>route.fulfill({
+    contentType:'text/html',body:'<button>Play</button>',
+  }));
+  const video=page.locator('iframe[title="YouTube 视频"]');
+  for(const label of ['插入视频','移除视频']){
+    await button(page,'参数').first().click();
+    const panel=page.getByTestId('demo-parameters');
+    await button(panel,'诊断').click();
+    await button(panel,label).click();
+    await panel.waitFor({state:'hidden'});
+    if(label==='插入视频'){
+      await video.waitFor();
+      const box=await video.boundingBox();
+      assert(Math.abs(box.width/box.height-16/9)<.01);
+    } else await video.waitFor({state:'hidden'});
+  }
+  assert.equal((await state(page)).generation,before.generation);
 }
 
 async function verifyInkPreviewSettings(page, name) {
@@ -449,6 +487,7 @@ try {
     {name: 'phone', width: 390, height: 844, touch: true, mobile: true},
   ]) {
     const preview = await openDemo(profile);
+    await verifyCommentAndVideo(preview,profile.name === 'phone');
     if (profile.name === 'desktop') {
       await verifyEditorAppearance(preview,false);
       await verifyInkPreviewSettings(preview, profile.name);

@@ -25,6 +25,9 @@ try {
   const bar = name => page.getByRole('toolbar',{name});
   const wait = (condition, arg) => page.waitForFunction(condition,arg,{timeout:5000});
   const click = id => control(id).click({timeout:5000});
+  // The dark board reflects lightness. Its white swatch stores black in the document.
+  const expectWhiteFill = () => wait(expected => sdk.table.read().cells.every(cell =>
+    cell.fill.join(',') === expected),output ? '0,0,0,1' : '1,1,1,1');
   const capture = async name => {
     if (output) {
       await page.screenshot({path:path.join(output,`dark-${name}.png`)});
@@ -98,7 +101,6 @@ try {
   await assert.rejects(page.evaluate(({expected,image}) => sdk.replaceImage(Uint8Array.from(atob(image),c=>c.charCodeAt(0)),'image/png',expected),
     {expected,image}),/STALE_SELECTION/);
 
-  await click('more-toggle');
   await click('table-open');
   await page.mouse.click(185,335);
   await bar('表格工具栏').waitFor({timeout:5000});
@@ -123,7 +125,7 @@ try {
   await click('shape-fill-toggle');
   await control('shape-fill-panel').getByRole('group',{name:'表格填充',exact:true})
     .getByRole('button',{name:'白',exact:true}).click();
-  await wait(() => sdk.table.read().cells.every(cell => cell.fill.join(',') === '1,1,1,1'));
+  await expectWhiteFill();
   await capture('table-fill');
   await click('parameters-toggle');
   await control('table-cell-size').fill('24');
@@ -167,8 +169,7 @@ try {
   await wait(() => !sdk.readCrop().active);
   assert.deepEqual(await page.evaluate(() => sdk.readSelectedImage()),narrowOriginal);
 
-  await openNarrowTools('其他工具');
-  await click('table-open');
+  await openNarrowTools('表格');
   await page.mouse.click(65,195);
   await wait(() => sdk.table.read().editable && sdk.text.read().phase === 1);
   await page.keyboard.insertText('窄屏表格');
@@ -191,7 +192,7 @@ try {
   await click('shape-fill-toggle');
   await control('shape-fill-panel').getByRole('group',{name:'表格填充',exact:true})
     .getByRole('button',{name:'白',exact:true}).click();
-  await wait(() => sdk.table.read().cells.every(cell => cell.fill.join(',') === '1,1,1,1'));
+  await expectWhiteFill();
   if (output) await page.screenshot({path:path.join(output,'dark-narrow-table-fill.png')});
   assert.deepEqual(errors,[]);
   console.log('Chrome verified desktop image replacement, crop, original download and table undo, plus narrow image import, crop and table editing.');

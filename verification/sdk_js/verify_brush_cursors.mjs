@@ -28,14 +28,16 @@ try {
       await page.waitForFunction(outline=>decodeURIComponent(getComputedStyle(
         document.elementFromPoint(500,390)).cursor).includes(outline),path);
       const cursor=await canvasCursor();
-      const match=/^url\("data:image\/svg\+xml,([^"]+)"\) (\d+) (\d+), crosshair$/.exec(cursor);
+      const match=/^url\("data:image\/svg\+xml,([^"]+)"\) (\d+) (\d+), (crosshair|default)$/.exec(cursor);
       assert(match,id);
       const svg=decodeURIComponent(match[1]);
       const {hotX,hotY}=demoBrushCursor(id);
-      assert.deepEqual(match.slice(2).map(Number),[hotX,hotY]);
+      assert.deepEqual(match.slice(2,4).map(Number),[hotX,hotY]);
+      assert.equal(match[4],id==='eraser'?'default':'crosshair');
       assert(svg.includes('rotate(-135)'));
       assert(svg.includes('stroke="'+(mode==='light'?'#161922':'#ffffff')+'" stroke-width="1.25"'));
-      assert(svg.includes(DEMO_BRUSH_NIBS[id][0]));
+      if (id==='eraser') assert.doesNotMatch(svg,/null|undefined/);
+      else assert(svg.includes(DEMO_BRUSH_NIBS[id][0]));
       const alpha=await page.evaluate(async({svg,hotX,hotY})=>{
         const image=new Image();
         image.src='data:image/svg+xml,'+encodeURIComponent(svg);
@@ -76,17 +78,29 @@ try {
     await page.waitForFunction(old=>getComputedStyle(document.elementFromPoint(500,390)).cursor!==old,initial);
     const colored=await waitForBrush('round');
     assert.notEqual(colored,initial);
-    for(const name of ['切换橡皮擦','点选','平移']){
-      if (name === '切换橡皮擦') await openTray();
+    await openTray();
+    await button('切换橡皮擦').click();
+    const eraser=await waitForBrush('eraser');
+    for (const label of ['局部擦除','整个对象']) {
+      await button(label).click();
+      assert.equal(await waitForBrush('eraser'),eraser);
+    }
+    await page.mouse.move(500,390);
+    await page.mouse.down();
+    await page.mouse.move(574,405,{steps:6});
+    assert.equal(await canvasCursor(),eraser);
+    await page.mouse.up();
+    for(const name of ['点选','平移']){
       await button(name).click();
       await page.mouse.move(500,390);
+      assert.notEqual(await canvasCursor(),eraser);
       assert.doesNotMatch(await canvasCursor(),/crosshair/);
     }
     await openTray();
     await brush(DEMO_BRUSHES[0]).click();
     assert.equal(await waitForBrush('round'),colored);
     assert.deepEqual(errors,[]);
-    console.log(rn?'RN Web':'Web',mode,'PASS: all eight nibs, hotspot pixels, drawing, color and tool switches');
+    console.log(rn?'RN Web':'Web',mode,'PASS: eight nibs, both eraser modes, hotspot pixels, drawing, color and tool switches');
     await page.close();
   }
 } finally {await browser.close()}

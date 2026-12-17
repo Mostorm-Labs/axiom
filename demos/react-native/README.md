@@ -66,6 +66,12 @@ each comment on that page. The comments stay owned by the host. The Demo reads
 Section entries and minimap bounds from the controller. The editable board name
 belongs to the Demo session.
 
+The comment bubble at the end of the drawing toolbar places a local marker.
+Click the bubble again to remove it. The compact tool grid has the same action.
+Host comments remain read-only. The Web host supports inserting and removing
+a YouTube player through **诊断 → 媒体工具**. Hosts without a player disable
+this action. Neither overlay is saved into the board.
+
 The Demo accepts optional `files` callbacks. `pickImage()` returns image bytes
 and the PNG, JPEG, or WebP MIME type, or `null` on cancellation.
 `shareImage(filename, bytes)` saves or shares an image with the platform's
@@ -99,8 +105,8 @@ bands around its native canvas window and opens RN Windows dialogs.
 ### Mouse drawing
 
 On the canvas, each brush uses the tray glyph angled down and left. The cursor
-hotspot follows the nib, the marker's chisel edge or the laser dot. Switching
-tools clears it. The Web demos use SVG cursors. Native views receive a tinted
+hotspot follows the nib, the marker's chisel edge or the laser dot. Both
+eraser modes use the same eraser glyph with the hotspot on its leading edge. The Web demos use SVG cursors. Native views receive a tinted
 32 × 32 bitmap when the brush changes. UIKit uses its monochrome pointer shape.
 
 After editing brush paths in `demos/shared/demo-controls.mjs`, run

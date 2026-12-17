@@ -205,9 +205,11 @@ async function desktop(theme) {
   assert.equal(await control(page,'image-import').isEnabled(),true);
   assert.equal(await control(page,'pdf-import').isDisabled(),true);
   await escapeMenu(page,'insert-toggle','insert-tools');
-  const more = await openMenu(page,'more-toggle','more-tools',theme,'more');
-  assert.deepEqual(await label(more.locator('button:visible')),['视频','评论']);
-  await escapeMenu(page,'more-toggle','more-tools');
+  await control(page,'anchor-comment').click();
+  await control(page,'comment-placement').waitFor();
+  await page.keyboard.press('Escape');
+  await control(page,'comment-placement').waitFor({state:'hidden'});
+  assert.equal(await focusId(page),'anchor-comment');
 
   await control(page,'shape-tool').click();
   await shapeMenu.getByRole('button',{name:'矩形',exact:true}).click();
@@ -642,7 +644,9 @@ async function conditionalTools() {
   for (const theme of ['light','dark']) {
     await toggleTheme(page);
     await page.waitForFunction(theme => document.documentElement.dataset.appearance === theme,theme);
-    assert.deepEqual(await page.evaluate(() => sdk.text.read()),textBeforeTheme,
+    // The settings dialog completes the IME composition (kApplied) without
+    // ending the session or changing its selection, layout or text.
+    assert.deepEqual(await page.evaluate(() => sdk.text.read()),{...textBeforeTheme,exit:3},
       'switching UI theme preserves an active text session');
     assert.deepEqual(await selection(page),beforeTheme);
   }

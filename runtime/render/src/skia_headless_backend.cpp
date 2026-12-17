@@ -632,7 +632,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
         } else if constexpr (std::is_same_v<T, RichTextReferenceCommand>) {
             if (command.layout && textResources) {
                 canvas.save();
-                if (command.suppressBorder) {
+                if (command.applyLabelScale) {
                     canvas.scale(command.layout->labelScaleX,
                                  command.layout->labelScaleY);
                 }
@@ -641,7 +641,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             }
             if (command.showExpandButton && command.layout && command.layout->overflow) {
                 canvas.save();
-                if (command.suppressBorder) {
+                if (command.applyLabelScale) {
                     canvas.scale(command.layout->labelScaleX,
                                  command.layout->labelScaleY);
                 }
@@ -654,10 +654,6 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 canvas.drawRect(SkRect::MakeLTRB(r.left + 3, r.top + 7, r.right - 3, r.top + 9), button);
                 canvas.drawRect(SkRect::MakeLTRB(r.left + 7, r.top + 3, r.left + 9, r.bottom - 3), button);
                 canvas.restore();
-            }
-            if(!legacyHeadlessGolden && !command.suppressBorder && command.content.get().layout && command.layout) {
-                SkPaint border;border.setAntiAlias(true);border.setStyle(SkPaint::kStroke_Style);border.setStrokeWidth(0);border.setColor4f(color({0,0,0,1}, mode));
-                canvas.drawRect(SkRect::MakeLTRB(1,1,static_cast<float>(command.content.get().layout->wrap_width)-1,command.layout->localBounds.bottom-1),border);
             }
         } else if constexpr (std::is_same_v<T, VectorStrokeReferenceCommand>) {
             const auto& stroke = command.content.get().stroke;

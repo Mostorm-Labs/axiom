@@ -114,10 +114,11 @@ export const DEMO_PRIMARY_TOOLS = Object.freeze([
   ['eraser','橡皮擦',true], ['text',toolLabels.text], ['sticky','便签'], ['shape','图形',true],
   ['table','表格'], ['section','分区'], ['insert','插入',true],
 ].map(([id,label,submenu = false]) => Object.freeze({id,label,submenu})));
+export const DEMO_SAMPLE_VIDEO_ID = 'M7lc1UVf-VE';
 export const DEMO_LANDSCAPE_TOOLS = Object.freeze([
   ...DEMO_PRIMARY_TOOLS.filter(({id}) => id !== 'eraser').map(item =>
     item.id === 'insert' ? Object.freeze({...item, submenu:false}) : item),
-  Object.freeze({id:'more', label:'更多工具', submenu:false}),
+  Object.freeze({id:'comment', label:'评论', submenu:false}),
 ]);
 export const DEMO_SETTINGS_TABS = choices([['preferences','偏好'], ['appearance','外观'], ['about','关于']]);
 
@@ -234,9 +235,9 @@ export const DEMO_DESKTOP_TOOL_ICONS = Object.freeze({
   lasso: 'M7 22a5 5 0 0 1-2-4 M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1 M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   text: 'M4 7V4h16v3 M9 20h6 M12 4v16',
   sticky: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8ZM15 3v4a2 2 0 0 0 2 2h4',
-  table: 'M3 4h18v16H3zM3 9h18M10 9v11',
+  table: 'M4.5 3.75h15a2 2 0 0 1 2 2v12.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V5.75a2 2 0 0 1 2-2ZM2.5 9.25h19M2.5 14.75h19M8.8 3.75v16.5M15.2 3.75v16.5',
   section: 'M6 2v20M18 2v20M2 6h20M2 18h20',
-  insertFile: 'M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10M13 3v5h5M14 3l4 4M21 14H9m4-4-4 4 4 4',
+  insertFile: 'M12 15V3m-5 5 5-5 5 5M3 14v4a2.5 2.5 0 0 0 2.5 2.5h13A2.5 2.5 0 0 0 21 18v-4',
   circledPlus: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM7.5 12h9M12 7.5v9',
   more: 'M4 12h.4m7.4 0h.4m7.4 0h.4',
 });
@@ -277,10 +278,10 @@ export const DEMO_BRUSH_TRAY_INK_TIPS = Object.freeze({
   watercolor: 'M15 4.3q1.65 1.78 1.65 4.55l-1.55-.55q.15-1.9-.8-2.68z',
 });
 // Each point is measured on the 24-unit tray path, before rotation. The
-// marker writes at the middle of its chisel edge and the laser at its dot.
+// marker and eraser use their working edges, and the laser uses its dot.
 const nibContacts = Object.freeze({
   round:[12,2.35], marker:[12,5.65], fountain:[12,2.25], pencil:[12,2.2],
-  chalk:[11.6,4], crayon:[12,3.65], watercolor:[15.25,2.2], laser:[12,6.7],
+  chalk:[11.6,4], crayon:[12,3.65], watercolor:[15.25,2.2], laser:[12,6.7], eraser:[13,3.45],
 });
 
 export function demoBrushCursor(id, accent, mode = 'light') {
@@ -297,9 +298,9 @@ export function demoBrushCursor(id, accent, mode = 'light') {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">` +
     `<g transform="translate(16 16) rotate(-135) scale(${scale}) translate(-12 -12)" stroke-linejoin="round" stroke-linecap="round">` +
     `<path d="${outline}" fill="${body}" stroke="${body}" stroke-width="2.65"/>` +
-    `<path d="${tip}" fill="${ink}"/>` +
+    (tip ? `<path d="${tip}" fill="${ink}"/>` : '') +
     `<path d="${outline}" fill="none" stroke="${edge}" stroke-width="1.25"/></g></svg>`;
-  return {hotX, hotY, svg, css:`url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hotX} ${hotY}, crosshair`};
+  return {hotX, hotY, svg, css:`url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hotX} ${hotY}, ${tip ? 'crosshair' : 'default'}`};
 }
 
 // The pointer stays under the SDK's resize / rotate cursors at selection handles.
@@ -450,7 +451,8 @@ export const DEMO_CHROME_ICONS = Object.freeze({
   diamond: [[[12,3],[21,12],[12,21],[3,12],[12,3]]],
   parallelogram: [[[8,5],[21,5],[16,19],[3,19],[8,5]]],
   insert: [[[5,12],[19,12]], [[12,5],[12,19]]],
-  insertFile: [[[14,3],[3,3],[3,21],[15,21]],[[13,3],[13,8],[18,8],[13,3]],[[21,14],[9,14]],[[13,10],[9,14],[13,18]]],
+  insertFile: [[[12,15],[12,3]],[[7,8],[12,3],[17,8]],[[3,14],[3,20],[21,20],[21,14]]],
+  comment: [[[3,4],[21,4],[21,17],[8,17],[3,21],[3,4]]],
   circledPlus: [ring(12,12,9), [[8,12],[16,12]], [[12,8],[12,16]]],
   pdf: [[[5,3],[14,3],[19,8],[19,21],[5,21],[5,3]], [[14,3],[14,8],[19,8]], [[8,12],[16,12]], [[8,16],[14,16]]],
   table: [[[3,5],[21,5],[21,19],[3,19],[3,5]], [[3,10],[21,10]], [[3,15],[21,15]], [[9,5],[9,19]], [[15,5],[15,19]]],

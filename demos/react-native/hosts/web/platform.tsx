@@ -3,7 +3,7 @@ import {View, type ViewProps} from 'react-native';
 import type {Controller, ControllerOptions} from '../../../../sdk/api/axiom.mjs';
 import type {DemoFileHost, ImageMime} from '../../src/demo-file-host';
 import type * as WebSDK from '../../../../sdk/web/axiom.mjs';
-import {demoBrushCursor, demoToolCursor, type DemoPenCursor} from '../../../shared/demo-controls.mjs';
+import {DEMO_SAMPLE_VIDEO_ID, demoBrushCursor, demoToolCursor, type DemoPenCursor} from '../../../shared/demo-controls.mjs';
 
 export type DemoController = Controller;
 export const isWebDemo = true;
@@ -64,6 +64,12 @@ export async function createDemoController(options: ControllerOptions): Promise<
 
 export function demoControllerKey(controller: Controller) {
   return mounts.get(controller)?.key;
+}
+
+export function DemoVideo({left,top,width}: {left:number;top:number;width:number}) {
+  return <iframe title="YouTube 视频" src={'https://www.youtube.com/embed/'+DEMO_SAMPLE_VIDEO_ID}
+    referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen; picture-in-picture" allowFullScreen
+    style={{position:'absolute',left,top,width,height:width*9/16,border:0,background:'#161922'}} />;
 }
 
 export function DemoCanvas({controller, style, onCanvasPress, brushCursor}: {

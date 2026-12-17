@@ -300,7 +300,7 @@ test('both hosts share the board navigation layout, title and minimap math', asy
 test('landscape controls use absolute zoom choices and keep the compact tool vocabulary', async () => {
   const controls = await import('../../demos/shared/demo-controls.mjs');
   assert.deepEqual(controls.DEMO_LANDSCAPE_TOOLS?.map(({id}) => id),
-    ['hand', 'select', 'ink', 'text', 'sticky', 'shape', 'table', 'section', 'insert', 'more']);
+    ['hand', 'select', 'ink', 'text', 'sticky', 'shape', 'table', 'section', 'insert', 'comment']);
   assert.deepEqual(controls.DEMO_ZOOM_PRESETS.map(({id}) => id), [.5, .67, 1, 2]);
   assert.equal(controls.demoZoomPreset(Math.fround(.67)), .67);
   assert.equal(controls.demoZoomPreset(.669), undefined);

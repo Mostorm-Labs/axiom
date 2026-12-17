@@ -152,8 +152,8 @@ void identities() {
         check(before,after,true,kind,"command-affordance");
     }
     auto before=source(3,cell),after=before;
-    std::get<RichTextReferenceCommand>(after.command).suppressBorder=true;
-    check(before,after,true,3,"command-border");
+    std::get<RichTextReferenceCommand>(after.command).applyLabelScale=true;
+    check(before,after,true,3,"command-label-scale");
     auto semanticChanged=source(0,cell);
     std::get<ShapeReferenceCommand>(semanticChanged.command).content.update([](auto& content){++content.width;});
     check(source(0,cell),semanticChanged,true,0,"command-content");

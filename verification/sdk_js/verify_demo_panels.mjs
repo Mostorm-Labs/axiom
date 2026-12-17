@@ -83,7 +83,7 @@ try {
   const primary = await page.locator('#drawing-tools button:visible').evaluateAll(buttons => buttons.map(button => ({
     name: button.getAttribute('aria-label'), icon: Boolean(button.querySelector('svg')),
   })));
-  assert.deepEqual(primary.map(({name}) => name), ['平移','点选','画笔','文字','便签','图形','表格','分区','插入','更多工具']);
+  assert.deepEqual(primary.map(({name}) => name), ['平移','点选','画笔','文字','便签','图形','表格','分区','插入','评论']);
   assert(primary.every(({icon}) => icon), 'primary tools use labelled icons');
   for (const id of ['background-open','properties','shape-toolbar','page-panel','map-panel']) {
     assert.equal(await control(id).isVisible(),false,`${id} stays behind its entry on startup`);
@@ -130,7 +130,8 @@ try {
   await control('image-import').waitFor();
   assert(await control('pdf-import').isDisabled());
   assert.equal(await control('table-open').isVisible(),true);
-  await open('more-toggle');
+  await open('anchor-comment');
+  await control('comment-placement').waitFor();
   assert.equal(await control('insert-tools').isVisible(),false);
   await control('table-open').waitFor();
   assert.equal(await control('image-import').isVisible(),false);
@@ -665,23 +666,19 @@ try {
   }, boardWithInk.camera);
   await expectGeometry(boardWithInk);
 
-  await open('more-toggle');
-  const moreBox = await control('more-toggle').boundingBox();
-  const morePanel = await control('more-tools').boundingBox();
-  assert(Math.abs(moreBox.x + moreBox.width - morePanel.x - morePanel.width + 6) < 2,
-    'the menu stays inside the right edge of the dock');
-  const unusedInsertWidth = await control('more-tools').evaluate(panel =>
-    panel.getBoundingClientRect().right - Math.max(...Array.from(panel.querySelectorAll('button'), button =>
-      button.getBoundingClientRect().right)));
-  assert(unusedInsertWidth < 28,'Insert fits its rows of actions');
-  assert.equal(await control('anchor-video').isVisible(),true);
-  assert.equal(await control('anchor-video-mode').isVisible(),false);
+  assert.equal(await control('more-toggle').count(),0);
+  assert.equal(await control('anchor-video').isVisible(),false);
+  assert.equal(await control('anchor-comment').evaluate(n=>n.parentElement.id),'drawing-tools');
   await open('anchor-comment');
   await control('comment-placement').waitFor();
   assert.equal(await page.locator('.anchor-note').count(),0);
+  assert.equal(await page.locator('#drawing-tools button[aria-pressed=true]').count(),1);
+  assert.equal(await control('anchor-comment').getAttribute('aria-pressed'),'true');
+  await open('anchor-comment');
+  await control('comment-placement').waitFor({state:'hidden'});
+  await open('anchor-comment');
   await page.keyboard.press('Escape');
   await control('comment-placement').waitFor({state:'hidden'});
-  await open('more-toggle');
   await open('anchor-comment');
   await page.mouse.click(735,590);
   const note = page.locator('.anchor-note');
@@ -696,11 +693,13 @@ try {
   await open('page-tab-comments');
   await control('page-list').getByRole('button',{name:'评论标记'}).waitFor();
   await open('page-toggle');
-  await open('more-toggle');
   await open('anchor-comment');
   await note.waitFor({state:'hidden'});
-  await open('more-toggle');
+  await open('parameters-toggle');
+  await open('debug-tab-diagnostics');
+  assert.equal(await control('diagnostic-page').locator('#anchor-video').isVisible(),true);
   await open('anchor-video');
+  await control('properties').waitFor({state:'hidden'});
   const video = page.locator('.anchor-video');
   const iframe = video.locator('iframe');
   await control('video-toolbar').waitFor();
@@ -737,8 +736,11 @@ try {
     const {x,y,width,height}=element.getBoundingClientRect();
     return document.elementFromPoint(x+width/2,y+height/2)===sdk.canvas;
   }),true);
-  await open('more-toggle');
+  await open('parameters-toggle');
+  await open('debug-tab-diagnostics');
+  assert.equal(await control('diagnostic-page').locator('#anchor-video').isVisible(),true);
   await open('anchor-video');
+  await control('properties').waitFor({state:'hidden'});
   await video.waitFor({state:'hidden'});
   await expectGeometry(boardWithInk);
   await open('table-open');

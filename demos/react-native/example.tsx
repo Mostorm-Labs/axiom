@@ -147,7 +147,7 @@ import {
 import {demoIconMasks} from './src/demo-icon-masks';
 import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
 import {
-  createDemoController, defaultFiles, demoInkPreview, demoControllerKey, DemoCanvas, demoSettings, isWebDemo,
+  createDemoController, defaultFiles, demoInkPreview, demoControllerKey, DemoCanvas, DemoVideo, demoSettings, isWebDemo,
   NativeDemoGlass, useDemoObjectKeys, useDemoSelectionEscape, useDemoTouchControls, canvasResolution,
   type DemoController, type CanvasResolution,
 } from './src/demo-platform';
@@ -1593,10 +1593,11 @@ function DiagnosticCacheUsage({controller}: {controller: DemoController}) {
   </View>;
 }
 
-function DiagnosticsDialog({controller, cache, message, files, restore, onClose}: {
+function DiagnosticsDialog({controller, cache, message, files, restore, onClose, video}: {
   controller: DemoController; cache: CacheProfileState; message?: string; files: DemoFileHost;
   restore: RestoreDemoDiagnostic;
   onClose?: () => void;
+  video?: {inserted:boolean; toggle:()=>void};
 }) {
   const styles = useDemoStyles();
   const [draft, setDraft] = useState(cache.profile);
@@ -1628,6 +1629,11 @@ function DiagnosticsDialog({controller, cache, message, files, restore, onClose}
   };
   const profiles = ['default', ...cache.supportedProfiles] as const;
   const content = <>
+    <View style={styles.parameterSection}>
+      <DebugHeading title="媒体工具" />
+      <DemoButton label={video?.inserted ? '移除视频' : '插入视频'} icon="video" withLabel disabled={busy || !video}
+        description={video ? undefined : '当前宿主未提供视频播放'} onPress={video?.toggle} />
+    </View>
     <View style={styles.parameterSection}>
       <DebugHeading title="渲染缓存" />
       <DebugCacheProfile profile={draft} profiles={profiles} disabled={busy} onChange={setDraft}/>
@@ -2128,6 +2134,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [renaming, setRenaming] = useState(false);
   const nameDraft = useRef('');
   const [pageTab, setPageTab] = useState<DemoPageTab>('pages');
+  // Like the Web demo, allow one local marker without changing the host's comments.
+  const [localComment,setLocalComment] = useState<DemoComment>();
+  const [placingComment,setPlacingComment] = useState(false);
+  const [videoAnchor,setVideoAnchor] = useState<{x:number;y:number;width:number}>();
+  const pageComments = localComment ? [...comments,localComment] : comments;
+  useEffect(() => {setLocalComment(undefined); setPlacingComment(false); setVideoAnchor(undefined);},[controller]);
   const [boardSummary, setBoardSummary] = useState<{key: string; value: BoardOverview}>();
   const [mapFrame, setMapFrame] = useState<{key: string; image: DemoMinimap | null}>();
   const [state, setState] = useState<RuntimeState>();
@@ -2468,11 +2480,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   });
   const penOptions = (menu?: DockMenu) => menu === 'brush' || menu === 'inkWidth' || menu === 'eraserTray';
   const toggleDock = (menu: DockMenu, activate?: () => void) => {
+    setPlacingComment(false);
     if (landscape) setShapeMenu(undefined);
     setDockMenu(open => open !== menu ? menu : landscape && penOptions(menu) ? 'pens' : undefined);
     activate?.();
   };
   const choose = (action: () => void) => {
+    setPlacingComment(false);
     if (landscape) setShapeMenu(undefined);
     setDockMenu(undefined);
     action();
@@ -2528,10 +2542,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (selecting && selectedCount && !isWebDemo && !isAndroid) return;
     const mode=chromeTheme.mode;
     if (ink && selectedBrushId && cursorColor) return {id:selectedBrushId, color:cursorColor, mode};
-    const id=creating || tool===tools.text.toolCode ? 'place' : selecting ? 'select'
+    const id=creating || tool===tools.text.toolCode ? 'place' : erasing ? 'eraser' : selecting ? 'select'
       : tool===tools.hand.toolCode ? (activeContacts ? 'grabbing' : 'hand') : undefined;
     if (id) return {id,mode,color:'#000000'};
-  },[ready,ink,textSession,crop,selectedBrushId,cursorColor,chromeTheme.mode,creating,tool,selecting,selectedCount,activeContacts]);
+  },[ready,ink,erasing,textSession,crop,selectedBrushId,cursorColor,chromeTheme.mode,creating,tool,selecting,selectedCount,activeContacts]);
   const brushColorField = (label: string, description?: string) => brush && (
     <ColorField label={label} description={description} value={brush.color} onCommit={changeBrushColor} />
   );
@@ -3041,6 +3055,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     }
   })();
   const openDebug = (tab: BoardDebugTab) => {
+    setPlacingComment(false);
     setDockMenu(undefined);
     setShapeMenu(undefined);
     setDebugTab(tab);
@@ -3222,16 +3237,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <View style={styles.chromeDivider} />{shapeSwatch}
         </View>
       </>}
-      {(dockMenu === 'insert' || dockMenu === 'more') && (
+      {dockMenu === 'insert' && (
         <View style={landscape ? styles.optionRow : styles.wrappingGroup}>
-          {dockMenu === 'insert' && <DemoButton label="图片" icon="image" withLabel
-            disabled={!ready || !files.pickImage || importing} onPress={() => choose(() => importImage())} />}
-          {dockMenu === 'insert' && <DemoButton label="PDF" icon="pdf" withLabel disabled
-            description="当前宿主未提供 PDF 导入" />}
-          {dockMenu === 'more' && <>
-            <DemoButton label="视频" icon="video" withLabel disabled description="当前宿主未提供视频播放" />
-            <DemoButton label="评论" icon="comment" withLabel disabled description="当前宿主未提供评论编辑" />
-          </>}
+          <DemoButton label="图片" icon="image" withLabel
+            disabled={!ready || !files.pickImage || importing} onPress={() => choose(() => importImage())} />
+          <DemoButton label="PDF" icon="pdf" withLabel disabled description="当前宿主未提供 PDF 导入" />
         </View>
       )}
       {dockMenu === 'board' && (
@@ -3267,7 +3277,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             {DEMO_PAGE_TABS.map(({id, label}) => <DemoButton key={id} label={label} active={id === pageTab} onPress={() => setPageTab(id)} />)}
           </View>
           {pageTab === 'pages' && <Text style={styles.text}>{DEMO_BOARD_CHROME.page} · {activeTitle}</Text>}
-          {pageTab === 'comments' && (comments.length ? comments.map(({id, title, point}) => (
+          {pageTab === 'comments' && (pageComments.length ? pageComments.map(({id, title, point}) => (
             <DemoButton key={id} label={title} truncate onPress={() => choose(() => focusPoint(...point))} />
           )) : <Text style={styles.hint}>暂无评论</Text>)}
           {pageTab === 'sections' && (overview?.sections.length ? overview.sections.map(({objectId, title}) => (
@@ -3291,17 +3301,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     table: {active: activeInsert?.id==='table', onPress: () => choose(() => selectShape('table'))},
     section: {active: activeInsert?.id==='section', onPress: () => choose(() => selectShape('section'))},
     insert: {active: dockMenu === 'insert', onPress: () => toggleDock('insert')},
-    more: {active:dockMenu==='more', onPress:() => toggleDock('more')},
+    comment: {active:placingComment, onPress:() => choose(() => {
+      if (localComment) setLocalComment(undefined);
+      else setPlacingComment(!placingComment);
+    })},
     board: {active: !landscape && dockMenu === 'board', onPress: () => toggleDock('board')},
-  } satisfies Record<Exclude<DemoDockItem,'properties'> | 'sticky' | 'table' | 'section' | 'more', {active: boolean; onPress: () => void}>;
+  } satisfies Record<Exclude<DemoDockItem,'properties'> | 'sticky' | 'table' | 'section' | 'comment', {active: boolean; onPress: () => void}>;
   const shapeChoice = activeShape ?? shapeChoices.find(({id}) => id === preferredShape);
 
-  const toolbarChoices: Partial<Record<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky' | 'table' | 'section' | 'more',
+  const toolbarChoices: Partial<Record<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky' | 'table' | 'section' | 'comment',
     {icon?: DemoChromeIcon; label?: string}>> = {
     select: {icon:'select', label:DEMO_POINT_HINT},
     ink: erasing ? {icon:'eraser', label:'橡皮擦'} : {icon: brushChoice?.id, label: brushChoice?.label},
     shape: {icon: landscape ? 'shape' : shapeChoice?.id, label: shapeChoice?.label},
     insert: {icon:'insertFile'},
+    comment: {label:localComment ? '移除评论标记' : placingComment ? '取消放置评论' : '添加本地评论标记'},
   };
   const showBrushDock = landscape && brushes.length > 0 && (dockMenu === 'pens' || penOptions(dockMenu));
   const eraserButton = <DemoButton label="切换橡皮擦" icon="eraser" variant="brush" active={erasing}
@@ -3319,7 +3333,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const bottomStacked = responsiveLayout?.bottomStacked ?? false;
   const toolBottom = dockBottom + (bottomStacked ? railHeight + chromeGap : 0);
   const panelTop = landscape ? dockTop + railHeight + chromeGap : narrow.top;
-  const toolbarMenu = dockMenu==='shape' || dockMenu==='insert' || dockMenu==='more';
+  const toolbarMenu = dockMenu==='shape' || dockMenu==='insert';
   const widthMenu = editorChrome && dockMenu==='inkWidth';
   const inkMenu = editorChrome && dockMenu==='brush';
   const brushBottom = toolBottom + railHeight + chromeGap;
@@ -3363,12 +3377,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     });
   };
   const showCompact = (page?:CompactMenu) => {
+    setPlacingComment(false);
     closeParameters();
     setShapeMenu(undefined);
     if (page === 'navigator') setPageTab('pages');
     setDockMenu(page);
   };
-  useDemoSelectionEscape(activeShapeMenu ? () => dismissSelectionMenu(true) :
+  useDemoSelectionEscape(placingComment ? () => setPlacingComment(false) : activeShapeMenu ? () => dismissSelectionMenu(true) :
     landscape && dockMenu ? () => setDockMenu(penOptions(dockMenu) ? 'pens' : undefined) :
     !landscape && (dockMenu || parametersOpen) ? () => showCompact() : undefined);
   const onCanvasPress = () => {
@@ -3464,6 +3479,17 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </DebugDisclosure>;
     })}
   </>;
+  const toggleVideo = () => {
+    if (!state || !DemoVideo) return;
+    const {surface,camera}=state;
+    const width=Math.max(1,Math.min(560,surface.width-32,(surface.height-144)*16/9));
+    setVideoAnchor(videoAnchor ? undefined : {
+      x:((surface.width-width)/2-camera.x)/camera.scale,
+      y:((surface.height-width*9/16)/2-camera.y)/camera.scale,
+      width:width/camera.scale,
+    });
+    closeParameters();
+  };
   const commonTabs = DEMO_DEBUG_TABS.filter(({id}) => id !== 'diagnostics' || diagnosticsAvailable);
   const hostTabs: {id:BoardDebugTab; label:string}[] = [];
   if (canvasResolution) hostTabs.push({id:'canvasResolution', label:'画布分辨率'});
@@ -3508,7 +3534,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </ScrollView>}
       {activeDebugTab === 'diagnostics' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
         {inlineDiagnostic && diagnosticsHost
-          ? <DiagnosticsDialog key={demoControllerKey(controller)} {...inlineDiagnostic} files={files} restore={diagnosticsHost.restore} />
+          ? <DiagnosticsDialog key={demoControllerKey(controller)} {...inlineDiagnostic} files={files} restore={diagnosticsHost.restore}
+              video={DemoVideo && ready ? {inserted:!!videoAnchor,toggle:toggleVideo} : undefined} />
           : <Text style={styles.hint}>{error || '正在读取诊断…'}</Text>}
       </ScrollView>}
       {activeDebugTab === 'drawing' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.parameterContent}>
@@ -3746,14 +3773,15 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             keyboardShouldPersistTaps="handled" contentContainerStyle={styles.toolDockContent}>
             {(landscape ? DEMO_LANDSCAPE_TOOLS : DEMO_PRIMARY_TOOLS).map(({id,label,submenu}) => {
               const choice = toolbarChoices[id];
-              const hasPanel = id === 'shape' || id === 'insert' || id === 'more';
+              const hasPanel = id === 'shape' || id === 'insert';
               return <React.Fragment key={id}>
                 <DemoButton label={label} description={choice?.label} icon={choice?.icon ?? id}
                   variant="tool" submenu={!landscape && submenu}
                   expanded={id === 'ink' ? showBrushDock : landscape && hasPanel ? dockMenu === id : undefined}
                   iconSize={landscape ? id === 'shape' ? 20 : id === 'ink' ? 19 : 17 : undefined}
                   tilted={landscape && id === 'ink' && !erasing && !!brushChoice}
-                  {...dockItems[id]} disabled={!ready || !!crop} />
+                  {...dockItems[id]} active={placingComment ? id==='comment' : dockItems[id].active}
+                  disabled={!ready || !!crop} />
                 {id === 'select' && <View style={styles.chromeDivider} />}
               </React.Fragment>;
             })}
@@ -3911,6 +3939,16 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     </>
   );
 
+  const placeComment = ({nativeEvent}: GestureResponderEvent) => {
+    if (!state || !placingComment) return;
+    // Web Pressable delivers a click with offsets relative to the canvas cover.
+    const {offsetX,offsetY,locationX,locationY}=nativeEvent as typeof nativeEvent & {offsetX?:number;offsetY?:number};
+    const {x,y,scale}=state.camera;
+    const point: [number,number]=[((offsetX ?? locationX)-x)/scale,((offsetY ?? locationY)-y)/scale];
+    if (!point.every(Number.isFinite)) return;
+    setLocalComment({id:'demo-local',title:'评论标记',point});
+    setPlacingComment(false);
+  };
   const measureViewport = ({nativeEvent: {layout}}: LayoutChangeEvent) => {
     setViewport(layout);
     refreshWindowsChrome?.();
@@ -3933,6 +3971,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
                 onWindowsDisplayScaleChange={isWindows ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
                 windowsSelectionMenuOpen={isWindows ? !!activeShapeMenu : undefined}
                 onWindowsSelectionMenuDismiss={isWindows ? ({nativeEvent: {restoreFocus}}) => dismissSelectionMenu(restoreFocus) : undefined} />}
+              {DemoVideo && ready && state && videoAnchor && <DemoVideo
+                left={videoAnchor.x*currentZoom+state.camera.x} top={videoAnchor.y*currentZoom+state.camera.y}
+                width={videoAnchor.width*currentZoom} />}
+              {ready && placingComment && <>
+                <Pressable testID="comment-placement" accessibilityLabel="在画布上放置评论标记"
+                  style={StyleSheet.absoluteFill} onPress={placeComment} />
+                <View pointerEvents="none" style={[styles.commentHint,{backgroundColor:chromeColors.surface}]}>
+                  <Text style={styles.text}>点击画布放置评论标记</Text>
+                </View>
+              </>}
+              {ready && localComment && state && <View pointerEvents="none" testID="comment-marker"
+                style={[styles.commentMarker,{left:localComment.point[0]*currentZoom+state.camera.x-54,
+                  top:localComment.point[1]*currentZoom+state.camera.y-17,backgroundColor:chromeColors.surface}]}>
+                <ChromeIcon icon="comment" color={chromeColors.ink} size={16} />
+                <Text style={styles.text}>{localComment.title}</Text>
+              </View>}
             </View>
             <PillChrome.Provider value={pill}>
               <GlassChrome.Provider value={glassChrome}>
@@ -3985,6 +4039,10 @@ function createDemoStyles(colors: DemoChromeColors, chrome?: ReturnType<typeof l
   const footerShadow = colors.shade.slice(0,-2) + footerShadowAlpha;
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: colors.workspace},
+    commentHint: {position:'absolute',top:68,alignSelf:'center',paddingHorizontal:14,paddingVertical:8,borderRadius:12,
+      borderWidth:1,borderColor:colors.edge},
+    commentMarker: {position:'absolute',width:108,height:34,flexDirection:'row',gap:6,alignItems:'center',
+      justifyContent:'center',borderRadius:17,borderWidth:1,borderColor:colors.selection},
     workspace: {flex: 1, minHeight: 0},
     canvas: {flex: 1},
     panel: {

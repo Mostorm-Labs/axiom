@@ -12,7 +12,7 @@ import {inks, palettes, type useEditorPreferences} from './editor-appearance';
 const titles = {
   navigator:'画板页面', history:'视图与历史',
   board:'画板菜单', map:'地图', zoom:'缩放比例', tools:'更多工具', objects:'对象工具',
-  shape:'创建图形', insert:'插入文件', more:'其他工具',
+  shape:'创建图形', insert:'插入文件',
   pens:'画笔选择', colors:'共享墨色',
 };
 export type CompactMenu = keyof typeof titles;
@@ -21,7 +21,7 @@ export function compactMenu(menu?:string): CompactMenu | undefined {
 }
 const parents: Partial<Record<CompactMenu, CompactMenu>> = {
   navigator:'board', history:'board',
-  map:'history', zoom:'history', shape:'tools', insert:'tools', more:'tools', objects:'tools',
+  map:'history', zoom:'history', shape:'tools', insert:'tools', objects:'tools',
 };
 type Brush = DemoBrush['id'];
 export const penNames = {round:'圆笔', marker:'马克笔'} as Partial<Record<Brush, string>>;
@@ -40,7 +40,7 @@ type Props = {
   show:(menu?:CompactMenu) => void; rename:() => void;
   openConsole:() => void; consoleOpen:boolean;
   icon:(id:DemoChromeIcon, color:string, size?:number, tilted?:boolean, accent?:string) => ReactNode;
-  tools:Record<'hand'|'select'|'sticky'|'text'|'shape'|'table'|'section', {active:boolean; onPress:() => void}>;
+  tools:Record<'hand'|'select'|'sticky'|'text'|'shape'|'table'|'section'|'comment', {active:boolean; onPress:() => void}>;
   history:ReactNode;
   shapeSwatch:ReactNode; shapePalette:ReactNode;
   selected?:string; currentShape?:string; selectShape:(id:(typeof DEMO_GEOMETRY_TOOLS)[number]['id']) => void;
@@ -170,7 +170,7 @@ export function CompactChrome(props: Props) {
           {tool('平移','hand')}{tool('点选','select')}{tool('文字','text')}
           {tool('便签','sticky')}{tool('图形','shape')}{tool('表格','table')}
           {tool('分区','section')}{menuTile('插入文件','insertFile','insert')}
-          {menuTile('其他工具','more','more')}
+          {tool('评论','comment')}
         </View>
       </>;
       case 'shape': return <>{props.shapePalette}<View style={s.grid}>{DEMO_GEOMETRY_TOOLS.map(item=>

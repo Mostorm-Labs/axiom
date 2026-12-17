@@ -45,7 +45,7 @@ struct RichTextReferenceCommand final {
     scene::ImmutableValue<semantic::RichTextContent> content;
     std::shared_ptr<const text::TextLayoutSnapshot> layout;
     bool showExpandButton = false;
-    bool suppressBorder = false;
+    bool applyLabelScale = false;
     bool operator==(const RichTextReferenceCommand&) const = default;
 };
 struct VectorStrokeReferenceCommand final {

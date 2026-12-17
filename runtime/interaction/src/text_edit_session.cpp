@@ -836,11 +836,17 @@ runtime::TextReceipt TextEditSession::intent(const TextIntent& request) {
         paragraphStyle_ = {existing && shapeLabelTarget(*existing) ? ParagraphAlignment::kCenter
                                                                    : ParagraphAlignment::kLeft, 1, 0, 0};
         style_ = {*font, 16, 400, false, false, {0, 0, 0, 1}};
-        if (request.kind == TextIntentKind::kCreate ||
+        // Empty cells and sticky labels have no run to supply their font.
+        // Use the board's configured typeface but preserve their own color.
+        const bool emptyLabel = existing &&
+            (existing->kind == ObjectKind::kTable ||
+             (existing->kind == ObjectKind::kRichText && existing->placement.parent_id)) &&
+            richContent(*existing)->document.paragraphs.empty();
+        if (request.kind == TextIntentKind::kCreate || emptyLabel ||
             (existing && shapeLabelTarget(*existing) && !std::get<ShapeContent>(existing->content).label)) {
             TextFormatPatch patch;
             patch.font = defaults_.font;
-            patch.color = defaults_.color;
+            if (!emptyLabel) patch.color = defaults_.color;
             if (!validFormat(patch, manifest)) {
                 end();
                 return outcome(TextStatus::kRejected, request.requestId);
