@@ -3778,7 +3778,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
                 <DemoButton label={label} description={choice?.label} icon={choice?.icon ?? id}
                   variant="tool" submenu={!landscape && submenu}
                   expanded={id === 'ink' ? showBrushDock : landscape && hasPanel ? dockMenu === id : undefined}
-                  iconSize={landscape ? id === 'shape' ? 20 : id === 'ink' ? 19 : 17 : undefined}
+                  iconSize={landscape ? id === 'shape' || id === 'ink' ? 19 : id === 'table' ? 18 : 17 : undefined}
                   tilted={landscape && id === 'ink' && !erasing && !!brushChoice}
                   {...dockItems[id]} active={placingComment ? id==='comment' : dockItems[id].active}
                   disabled={!ready || !!crop} />

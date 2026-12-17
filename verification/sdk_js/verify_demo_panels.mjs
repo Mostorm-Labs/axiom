@@ -85,6 +85,10 @@ try {
   })));
   assert.deepEqual(primary.map(({name}) => name), ['平移','点选','画笔','文字','便签','图形','表格','分区','插入','评论']);
   assert(primary.every(({icon}) => icon), 'primary tools use labelled icons');
+  for (const [id,size] of [['shape-tool',19],['table-open',18]]) {
+    const icon = await control(id).locator('svg:visible').boundingBox();
+    assert.deepEqual([icon.width,icon.height],[size,size],id+' icon size');
+  }
   for (const id of ['background-open','properties','shape-toolbar','page-panel','map-panel']) {
     assert.equal(await control(id).isVisible(),false,`${id} stays behind its entry on startup`);
   }

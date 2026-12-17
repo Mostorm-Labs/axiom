@@ -297,11 +297,12 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
     const {width, height} = await control.boundingBox();
     assert.deepEqual([width, height], [size, size], `${name} tool target size`);
   }
-  const shapeIcon = button(dock, '图形').locator('img').first();
-  await shapeIcon.evaluate(image => image.decode());
-  const iconBox = await shapeIcon.boundingBox();
-  assert.deepEqual([iconBox.width, iconBox.height], [20,20],
-    `${name} draws the shape icon at its own size inside the button`);
+  for (const [label,size] of [['图形',19],['表格',18]]) {
+    const icon = button(dock,label).locator('img').first();
+    await icon.evaluate(image => image.decode());
+    const box = await icon.boundingBox();
+    assert.deepEqual([box.width,box.height],[size,size],name+' '+label+' icon size');
+  }
   const trayBox = await tray.boundingBox();
   assert.equal(trayBox.width, 107 + pens * 44, `${name} tray fits whole pen buttons`);
   const main = await dock.boundingBox();
