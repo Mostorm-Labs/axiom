@@ -110,7 +110,21 @@ bool CanvasEditingRuntime::renderAcquisitionOverlay() noexcept {
             outlines.push_back(render::SelectionOutline{{map(b.left,b.top),map(b.right,b.top),map(b.right,b.bottom),map(b.left,b.bottom)},{},true});
         }
     };
-    append(selection_.selected(),overlay.readOnlyOutlines);
+    if (selectedObjectCount() > 1U) {
+        const auto bounds = multiSelectionBounds();
+        if (bounds && !regionSelection_.dragged()) {
+            const bool editable = selectionMode_ && !panTool_ && !regionSelectionActive() &&
+                selectionAcquisitionMode_ == runtime::CanvasSelectionMode::kPoint &&
+                multiSelectionPermissionAllowed_ && canonicalWriteAdmission() &&
+                std::all_of(selection_.selected().begin(), selection_.selected().end(),
+                            [&](auto id) { return textWritable(id); });
+            (void)overlay.update(render::EditingOverlayInput{
+                selection_.primary(), *bounds, {}, true, false, transformDrag_.active(),
+                render::HandleCapabilities{editable, false, false}, {}, {}});
+        }
+    } else {
+        append(selection_.selected(),overlay.readOnlyOutlines);
+    }
     append(regionCandidates_,overlay.candidateOutlines);
     if (regionSelection_.active()&&regionSelection_.dragged())
         for (auto p:regionSelection_.outline()) overlay.acquisitionOutline.push_back({static_cast<float>(p.x),static_cast<float>(p.y)});
@@ -458,7 +472,7 @@ bool CanvasEditingRuntime::acquisitionPointer(const input::PointerSample& sample
         if (sample.phase==input::PointerPhase::kUp||sample.phase==input::PointerPhase::kCancel) {
             pendingMultiClick_.reset();
             if (clickOnly && root) {
-                const std::array roots{*root};
+                const std::span<const foundation::ObjectId> roots(&*root, root->isZero() ? 0U : 1U);
                 (void)publishSelectionAcquisition(roots,SelectionCombineMode::kReplace,selection_.revision());
                 canonicalPresentationDirty_=true;(void)renderSelectionOverlay();
             }
@@ -478,16 +492,40 @@ bool CanvasEditingRuntime::acquisitionPointer(const input::PointerSample& sample
     const auto w=viewportController_->viewToContent(sample.x,sample.y);
     const auto hit=selectionPointHits({w.first,w.second});
     if (!hit) {regionQueryStatus_=runtime::SelectionQueryStatus::kFailed;return true;}
-    if (hit.value().frontToBack.empty()) return regionSelectionPointer(sample);
-    const auto root=resolveSelectionRoot(hit.value().frontToBack.front());
+    const auto root = hit.value().frontToBack.empty() ? foundation::ObjectId{}
+        : resolveSelectionRoot(hit.value().frontToBack.front());
+    // Defer the click until Up. Dragging a gap (even over another object)
+    // belongs to the existing selection, while a plain blank tap clears it.
+    const auto* overlay = selectionOverlay();
+    const auto insideFrame = [&] {
+        if (!overlay || !overlay->selectionOutline().visible) return false;
+        const auto& p = overlay->selectionOutline().corners;
+        bool positive = false, negative = false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            const auto& a = p[i];
+            const auto& b = p[(i + 1) % p.size()];
+            const auto cross = (b.x-a.x)*(sample.y-a.y) - (b.y-a.y)*(sample.x-a.x);
+            positive |= cross > 0;
+            negative |= cross < 0;
+        }
+        return positive != negative;
+    };
     if (!input::hasShift(sample.modifiers) && selection_.selected().size()>1) {
-        if (!root.isZero() && std::find(selection_.selected().begin(),selection_.selected().end(),root)!=selection_.selected().end()) {
+        if (insideFrame() || (!root.isZero() &&
+            std::find(selection_.selected().begin(),selection_.selected().end(),root)!=selection_.selected().end())) {
             pendingMultiClick_=root;
             if (!selectionPointer(sample.key,sample.phase,sample.x,sample.y,root,touch)) {
                 pendingMultiClick_.reset();acquisitionClickPointers_.insert(sample.key);
             }
             return true;
         }
+    }
+    if (hit.value().frontToBack.empty()) {
+        const auto* selected = pendingObject(selection_.primary());
+        if (!input::hasShift(sample.modifiers) && selected &&
+            selected->kind == semantic::ObjectKind::kGroup && insideFrame())
+            return selectionPointer(sample.key,sample.phase,sample.x,sample.y,selection_.primary(),touch);
+        return regionSelectionPointer(sample);
     }
     if (input::hasShift(sample.modifiers)||selection_.selected().size()>1) {
         if (!root.isZero()) {

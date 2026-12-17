@@ -12,7 +12,7 @@ import {inks, palettes, type useEditorPreferences} from './editor-appearance';
 const titles = {
   navigator:'画板页面', history:'视图与历史',
   board:'画板菜单', map:'地图', zoom:'缩放比例', tools:'更多工具', objects:'对象工具',
-  shape:'创建图形', insert:'插入文件', more:'其他工具', select:'选择方式',
+  shape:'创建图形', insert:'插入文件', more:'其他工具',
   pens:'画笔选择', colors:'共享墨色',
 };
 export type CompactMenu = keyof typeof titles;
@@ -21,7 +21,7 @@ export function compactMenu(menu?:string): CompactMenu | undefined {
 }
 const parents: Partial<Record<CompactMenu, CompactMenu>> = {
   navigator:'board', history:'board',
-  map:'history', zoom:'history', shape:'tools', insert:'tools', more:'tools', objects:'tools', select:'more',
+  map:'history', zoom:'history', shape:'tools', insert:'tools', more:'tools', objects:'tools',
 };
 type Brush = DemoBrush['id'];
 export const penNames = {round:'圆笔', marker:'马克笔'} as Partial<Record<Brush, string>>;
@@ -165,14 +165,13 @@ export function CompactChrome(props: Props) {
         </View>}
         {heading('工具')}
         <View style={s.grid}>
-          {tool('平移','hand')}{tool('选择','select')}{menuTile('图形','shape','shape')}
+          {tool('平移','hand')}{tool('点选','select')}{menuTile('图形','shape','shape')}
           {tool('文字','text')}{tool('便签','sticky')}{menuTile('插入文件','insert','insert')}
           {menuTile('其他工具','more','more')}
         </View>
       </>;
       case 'shape': return <View style={s.grid}>{DEMO_GEOMETRY_TOOLS.map(item=>
         button(item.label,()=>props.selectShape(item.id),item.id,{kind:'tile',active:props.currentShape===item.id}))}</View>;
-      case 'more': return <>{props.children}{row('选择方式','selectBox',()=>show('select'))}</>;
       default: return props.children;
     }
   };

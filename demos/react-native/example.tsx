@@ -97,7 +97,7 @@ import {
   DEMO_QUICK_COLORS,
   DEMO_QUICK_FILL_MODES,
   DEMO_QUICK_PARAMETERS,
-  DEMO_SELECTION_MODES,
+  DEMO_POINT_HINT,
   DEMO_SHAPES,
   DEMO_TEXT_ALIGNMENTS,
   DEMO_TEXT_FORMATS,
@@ -173,7 +173,6 @@ const dockLabels = Object.fromEntries(DEMO_DOCK_ITEMS.map(({id, label}) => [id, 
 
 type Tool = Parameters<DemoController['selectTool']>[0];
 type Shape = Parameters<DemoController['selectShape']>[0];
-type SelectionMode = Parameters<DemoController['setSelectionMode']>[0];
 type BrushConfig = Required<InkBrushConfig>;
 type ImageReplaceTarget = NonNullable<Parameters<DemoController['replaceImage']>[2]>;
 type SelectedImage = Awaited<ReturnType<DemoController['readSelectedImage']>>;
@@ -183,7 +182,7 @@ type Table = Extract<Awaited<ReturnType<DemoController['table']['read']>>, {avai
 type ConnectorStyle = Awaited<ReturnType<DemoController['readConnectorDefaults']>>;
 type ShapeMenu = DemoParameterSection;
 type SelectionMenu = ShapeMenu | 'alignment';
-type DockMenu = Exclude<DemoDockItem, 'hand' | 'ink' | 'text' | 'properties'> |
+type DockMenu = Exclude<DemoDockItem, 'hand' | 'select' | 'ink' | 'text' | 'properties'> |
   CompactMenu | 'brush' | 'eraserTray' | 'inkWidth';
 type ExportFormat = NonNullable<ImageExportOptions['format']>;
 const dockTop = 12;
@@ -452,6 +451,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         submenu && styles.toolMenuButton,
         landscape && submenu && swatch && styles.inkMenuButton,
         variant === 'object' && styles.objectButton,
+        variant === 'object' && withLabel && styles.iconLabelButton,
         variant === 'brush' && styles.brushButton,
         swatch && styles.quickColorButton,
         tabletTrayButton && styles.trayButton,
@@ -2276,8 +2276,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   useEffect(() => {
     if (!landscape && !selectedCount && dockMenu === 'objects') setDockMenu(undefined);
   },[selectedCount,landscape,dockMenu]);
-  const selectionChoice = DEMO_SELECTION_MODES[state?.selectionMode ?? 0];
-  const selectionMode = selectionChoice?.id;
   const viewBasis = state ? [state.target.viewEpoch, state.target.attachmentEpoch].join(':') : '';
   const appearanceKey = ready && state && (creating || (selecting && selectedCount > 0))
     ? (creating ? `shape:${state.shape}:${viewBasis}`
@@ -2731,6 +2729,12 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       await controller.transformSelection(current.transform);
     }
   });
+  const groupCommands = <>
+    {can('group') && <DemoButton label="组合" icon="group" withLabel variant={landscape ? 'object' : undefined}
+      onPress={() => actOnSelection(() => controller.group(), true)} />}
+    {can('ungroup') && <DemoButton label="取消组合" icon="ungroup" withLabel variant={landscape ? 'object' : undefined}
+      onPress={() => actOnSelection(() => controller.ungroup(), true)} />}
+  </>;
   const objectActions = (
     <>
       {floatingKind === 'shape' && editableObjectText && !hasShapeText &&
@@ -2761,10 +2765,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         onPress={() => actOnSelection(() => controller.lockSelection(true), true)} />}
       {can('unlock') && <DemoButton label="解锁" icon={landscape ? 'unlock' : undefined}
         onPress={() => actOnSelection(() => controller.unlockSelection(), true)} />}
-      {can('group') && <DemoButton label="组合" icon={landscape ? 'group' : undefined}
-        onPress={() => actOnSelection(() => controller.group(), true)} />}
-      {can('ungroup') && <DemoButton label="取消组合" icon={landscape ? 'ungroup' : undefined}
-        onPress={() => actOnSelection(() => controller.ungroup(), true)} />}
       {selection?.kind === 9 && can('transform') && (
         <DemoButton label="进入组合" icon={landscape ? 'enter' : undefined}
           onPress={() => actOnSelection(() => controller.enterGroup(), true)} />
@@ -3093,18 +3093,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   );
   const dockContents = (
     <>
-      {dockMenu === 'select' && (
-        <View style={landscape ? styles.optionRow : styles.wrappingGroup}>
-          {DEMO_SELECTION_MODES.map(mode => (
-            <DemoButton key={mode.id} label={mode.label} icon={landscape ? mode.icon : undefined} withLabel={landscape}
-              active={selectionMode === mode.id} disabled={!ready}
-              onPress={() => choose(() => run(async () => {
-                if (!landscape) await controller.selectTool('select');
-                await controller.setSelectionMode(mode.id as SelectionMode);
-              }))} />
-          ))}
-        </View>
-      )}
       {(dockMenu === 'eraser' || dockMenu === 'eraserTray') && eraserPanel}
       {dockMenu === 'brush' && brush && (
         <>
@@ -3223,7 +3211,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const dockItems = {
     hand: {active: !creating && tool === tools.hand.toolCode, onPress: () => choose(() => selectTool('hand'))},
-    select: {active: selecting, onPress: () => toggleDock('select', landscape ? undefined : () => selectTool('select'))},
+    select: {active: selecting, onPress: () => choose(() => selectTool('select'))},
     ink: {active: ink, onPress: () => choose(() => selectTool('ink'))},
     eraser: {active: erasing, onPress: () => toggleDock('eraser', () => selectTool(eraser))},
     shape: {active: Boolean(activeShape), onPress: () => toggleDock('shape', landscape ? undefined : () => selectShape(preferredShape))},
@@ -3238,7 +3226,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const toolbarChoices: Partial<Record<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky' | 'more',
     {icon?: DemoChromeIcon; label?: string}>> = {
-    select: {icon: selectionChoice?.icon, label: selectionChoice?.label},
+    select: {icon:'select', label:DEMO_POINT_HINT},
     ink: {icon: brushChoice?.id, label: brushChoice?.label},
     shape: {icon: landscape ? 'shape' : shapeChoice?.id, label: shapeChoice?.label},
     insert: landscape ? {icon:'circledPlus'} : {icon:insertChoice?.id,label:insertChoice?.label},
@@ -3260,7 +3248,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const bottomStacked = responsiveLayout?.bottomStacked ?? false;
   const toolTop = dockTop + (topStacked ? railHeight + chromeGap : 0);
   const panelTop = landscape ? toolTop + railHeight + chromeGap : narrow.top;
-  const toolbarMenu = dockMenu==='shape' || dockMenu==='select' || dockMenu==='insert' || dockMenu==='more';
+  const toolbarMenu = dockMenu==='shape' || dockMenu==='insert' || dockMenu==='more';
   const widthMenu = editorChrome && dockMenu==='inkWidth';
   const inkMenu = editorChrome && dockMenu==='brush';
   const brushBottom = dockBottom + (bottomStacked ? railHeight + chromeGap : 0);
@@ -3467,10 +3455,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           <React.Fragment key={parameterScope}>
             {!ink && <Text style={[debugStyles.hint,{marginTop:10}]}>{contextTitle}</Text>}
             {renderParameterSection('画笔',brushProperties)}
-            {renderParameterSection('工具选项', selecting && !selectedCount ? (
-              <QuickChoices label="选择方式" options={DEMO_SELECTION_MODES} value={selectionMode}
-                onChoose={mode => run(() => controller.setSelectionMode(mode as SelectionMode))} />
-            ) : erasing && (
+            {selecting && !selectedCount && <Text style={styles.hint}>{DEMO_POINT_HINT}</Text>}
+            {renderParameterSection('工具选项', erasing && (
               <View style={{gap:9}}>
                 <QuickChoices label="擦除方式" options={[...DEMO_ERASER_MODES].reverse()} value={eraser} onChoose={mode => selectTool(mode as Tool)} />
                 {eraserSizes(true)}
@@ -3501,7 +3487,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               {(editsObjectText || hasShapeText) && <DemoButton label="编辑文字" onPress={editSelectedText} />}
             </>),'text')}
             {renderParameterSection(DEMO_PARAMETER_SECTIONS.actions,actionsAvailable && !unlockOnly &&
-              <View style={styles.wrappingGroup}>{objectActions}</View>,'actions')}
+              <View style={styles.wrappingGroup}>{groupCommands}{objectActions}</View>,'actions')}
             {!brushProperties && !selecting && !erasing && !creatingText && !style?.writable && !objectSize && !actionsAvailable && (
               <Text style={styles.hint}>{tool === tools.hand.toolCode ? '拖动画板移动视角' : '选择工具或对象以调整参数'}</Text>
             )}
@@ -3534,9 +3520,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     {!landscape && eraserButton}
   </>;
 
-  const showSelectionToolbar = landscape && floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession &&
-    (!landscape || crop || unlockOnly || menus.length || selectedImage?.available || editableObjectText);
+  const compactGrouping = !landscape && !dockMenu && !showParameters && !crop && (can('group') || can('ungroup'));
+  const showSelectionToolbar = floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession &&
+    (landscape ? crop || unlockOnly || menus.length || selectedImage?.available || editableObjectText : compactGrouping);
   const selectionCommands = <>
+    {!crop && !unlockOnly && groupCommands}
     {crop && (
       <>
         <RangeField key={crop.token} range={['图片缩放 (%)', cropMinimum, 400, 1]} value={Math.round(crop.scale * 100)}
@@ -3596,7 +3584,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       ready={ready} menu={compactMenu(dockMenu)} show={showCompact} title={activeTitle}
       rename={rename} openConsole={() => openDebug('parameters')} consoleOpen={showParameters}
       icon={(icon,color,size,tilted,accent)=><ChromeIcon {...{icon,color,size,tilted,accent}} />}
-      tools={{...dockItems,select:{active:selecting,onPress:()=>choose(()=>selectTool('select'))}}}
+      tools={dockItems}
       selected={objectsSelected ? selectedCount > 1 ? '编辑已选的 '+selectedCount+' 个对象' : '编辑'+objectName : undefined}
       currentShape={activeShape?.id} selectShape={id=>choose(()=>selectShape(id))}
       brush={brushChoice} brushes={brushes} size={brush?.size} ink={ink} erasing={erasing} eraser={eraser} eraserPanel={eraserPanel}
@@ -3632,20 +3620,20 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const chrome = (
     <>
-      {landscape ? <>
-      {(hasNativePopup ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
+      {(hasNativePopup && landscape ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
         <SelectionToolbar selection={showSelectionToolbar ? selection : undefined} camera={state?.camera} viewport={viewport}
           topInset={panelTop} bottomInset={bottomInset}
           rightInset={showParameters || dockMenu === 'navigator' ? parameterWidth + dockGutter : 0}
-          menus={crop || unlockOnly ? [] : menus} activeMenu={activeShapeMenu} appearance={style}
+          menus={compactGrouping || crop || unlockOnly ? [] : menus} activeMenu={activeShapeMenu} appearance={style}
           tableFill={tableColor ? {color:tableColor,mixed:tableFillMixed} : undefined}
           textColor={selectedFormat && !selectedFormatMixed ? selectedTextColor : undefined}
           onOpen={openParameterSection} onDismiss={dismissSelectionMenu} activeTrigger={activeSelectionTrigger} quick={quickMenu}
           popupRef={selectionPopupRef} compact={compactParameters} onQuickLayout={setQuickHeight}>
-          {selectionCommands}
+          {compactGrouping ? groupCommands : selectionCommands}
         </SelectionToolbar>
       ) : null}
 
+      {landscape ? <>
       <View style={[styles.chromeLeft, styles.documentTools, {top:dockTop,left:dockGutter,
         maxWidth: responsiveLayout?.titleWidth}, editorChrome && {alignItems:'flex-start'}]}>
         <DemoChromeBar shellStyle={styles.headerShell} style={[styles.chromeDock, styles.identity, {maxWidth:responsiveLayout?.titleWidth ?? (landscape ? 215 : '100%')}]}
@@ -3680,7 +3668,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             keyboardShouldPersistTaps="handled" contentContainerStyle={styles.toolDockContent}>
             {(landscape ? DEMO_LANDSCAPE_TOOLS : DEMO_PRIMARY_TOOLS).map(({id,label,submenu}) => {
               const choice = toolbarChoices[id];
-              const hasPanel = id === 'select' || id === 'shape' || id === 'insert' || id === 'more';
+              const hasPanel = id === 'shape' || id === 'insert' || id === 'more';
               return <React.Fragment key={id}>
                 <DemoButton label={label} description={choice?.label} icon={choice?.icon ?? id}
                   variant="tool" submenu={!landscape && submenu}

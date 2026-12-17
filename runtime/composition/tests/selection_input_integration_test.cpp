@@ -330,13 +330,28 @@ TEST_F(SelectionInput, SectionHasResizeHandlesOnlyAndTitleFocusKeepsHistory) {
     EXPECT_EQ(snapshot().semanticGeneration,state.semanticGeneration);
     EXPECT_EQ(ink_playground::InkPlaygroundHistoryTestAccess::historySize(editor),history);
 }
-TEST_F(SelectionInput, MultipleRootsHaveNoSingleObjectHandlesOrPorts) {
+TEST_F(SelectionInput, MultipleRootsShareOneFrameAndOnlyWritableCorners) {
     rectangle(90,90,345,165);ASSERT_EQ(selected().size(),2U);
-    auto& editor=c.qualificationRuntime();ASSERT_TRUE(editor.renderSelectionOverlay());
-    const auto* overlay=editor.selectionOverlay();ASSERT_TRUE(overlay);
-    EXPECT_EQ(overlay->handle(render::HandleKind::kTopLeft).kind,render::HandleKind::kNone);
-    EXPECT_TRUE(overlay->attachmentPoints().empty());
-    EXPECT_EQ(overlay->readOnlyOutlines.size(),2U);
+    auto& editor=c.qualificationRuntime();
+    const auto check=[&](bool writable) {
+        ASSERT_TRUE(editor.renderSelectionOverlay());
+        const auto* overlay=editor.selectionOverlay();ASSERT_TRUE(overlay);
+        EXPECT_TRUE(overlay->attachmentPoints().empty());
+        EXPECT_TRUE(overlay->readOnlyOutlines.empty());
+        const auto& frame=overlay->selectionOutline();
+        ASSERT_TRUE(frame.visible);
+        EXPECT_GT(frame.corners[2].x-frame.corners[0].x,200);
+        using H=render::HandleKind;
+        const std::array corners{H::kTopLeft,H::kTopRight,H::kBottomRight,H::kBottomLeft};
+        for (std::size_t i=0;i<corners.size();++i)
+            EXPECT_EQ(overlay->hitTest(frame.corners[i]),writable?corners[i]:H::kNone);
+        EXPECT_EQ(overlay->handle(H::kTop).kind,H::kNone);
+        EXPECT_EQ(overlay->handle(H::kRotation).kind,H::kNone);
+    };
+    ASSERT_TRUE(f.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kContextUnavailable));
+    check(false);
+    ASSERT_TRUE(f.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    check(true);
 }
 TEST_F(SelectionInput, FitSelectionIncludesAllRootsWithoutChangingDocument) {
     rectangle(90,90,345,165);ASSERT_EQ(selected().size(),2U);const auto before=snapshot();

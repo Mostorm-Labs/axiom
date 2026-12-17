@@ -1040,6 +1040,7 @@ void drawFadingTrail(SkCanvas& canvas,const ink::FadingTrailPreview& input,SkCol
     const auto mesh=SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode,static_cast<int>(positions.size()),positions.data(),nullptr,colors.data());
     if(mesh)canvas.drawVertices(mesh,SkBlendMode::kModulate,paint);
 }
+constexpr SkColor kSelectionBlue = SkColorSetRGB(0x5E, 0x6A, 0xD2);
 void drawAcquisition(SkCanvas& canvas,const EditingOverlay& overlay) {
     SkPaint paint;paint.setAntiAlias(true);paint.setStrokeWidth(1.5F);
     const auto drawOutline=[&](const SelectionOutline& outline,bool candidate) {
@@ -1047,8 +1048,8 @@ void drawAcquisition(SkCanvas& canvas,const EditingOverlay& overlay) {
         SkPathBuilder path;path.moveTo(outline.corners[0].x,outline.corners[0].y);
         for (std::size_t i=1;i<4;++i) path.lineTo(outline.corners[i].x,outline.corners[i].y);
         path.close();const auto polygon=path.detach();
-        if (candidate) {paint.setStyle(SkPaint::kFill_Style);paint.setColor4f({.12F,.5F,.9F,.10F},nullptr);canvas.drawPath(polygon,paint);}
-        paint.setStyle(SkPaint::kStroke_Style);paint.setColor4f({.12F,.65F,.85F,candidate?.55F:.95F},nullptr);canvas.drawPath(polygon,paint);
+        if (candidate) {paint.setStyle(SkPaint::kFill_Style);paint.setColor(SkColorSetA(kSelectionBlue, 24));canvas.drawPath(polygon,paint);}
+        paint.setStyle(SkPaint::kStroke_Style);paint.setColor(SkColorSetA(kSelectionBlue, candidate ? 140 : 255));canvas.drawPath(polygon,paint);
     };
     for (const auto& outline:overlay.readOnlyOutlines) drawOutline(outline,false);
     for (const auto& outline:overlay.candidateOutlines) drawOutline(outline,true);
@@ -1057,8 +1058,8 @@ void drawAcquisition(SkCanvas& canvas,const EditingOverlay& overlay) {
     path.moveTo(overlay.acquisitionOutline[0].x,overlay.acquisitionOutline[0].y);
     for (std::size_t i=1;i<overlay.acquisitionOutline.size();++i) path.lineTo(overlay.acquisitionOutline[i].x,overlay.acquisitionOutline[i].y);
     path.close();const auto polygon=path.detach();
-    paint.setStyle(SkPaint::kFill_Style);paint.setColor4f({.12F,.5F,.9F,.08F},nullptr);canvas.drawPath(polygon,paint);
-    paint.setStyle(SkPaint::kStroke_Style);paint.setColor4f({.12F,.5F,.9F,.85F},nullptr);canvas.drawPath(polygon,paint);
+    paint.setStyle(SkPaint::kFill_Style);paint.setColor(SkColorSetA(kSelectionBlue, 20));canvas.drawPath(polygon,paint);
+    paint.setStyle(SkPaint::kStroke_Style);paint.setColor(kSelectionBlue);canvas.drawPath(polygon,paint);
 }
 }
 
@@ -1148,7 +1149,7 @@ void drawEditingOverlayToSkCanvas(SkCanvas& canvas, const SurfaceMetrics& metric
         chrome.setAntiAlias(true);
         chrome.setStyle(SkPaint::kStroke_Style);
         chrome.setStrokeWidth(1.25F);
-        chrome.setColor(SkColorSetRGB(0x69, 0x65, 0xFF));
+        chrome.setColor(kSelectionBlue);
         const auto& outline = overlay.selectionOutline();
         SkPathBuilder path;
         path.moveTo(outline.corners[0].x, outline.corners[0].y);

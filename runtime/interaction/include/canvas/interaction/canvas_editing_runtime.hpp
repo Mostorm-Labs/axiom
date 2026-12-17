@@ -1219,6 +1219,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
       SelectionCombineMode, std::uint64_t expectedRevision);
   [[nodiscard]] bool acquisitionPointer(const input::PointerSample&) noexcept;
   [[nodiscard]] bool renderAcquisitionOverlay() noexcept;
+  [[nodiscard]] std::optional<foundation::WorldRect> multiSelectionBounds() const noexcept;
+  void previewMultiDescendant(RuntimeSceneRecord& record) const noexcept;
   void appendGroupScopeOutline(render::EditingOverlay&) noexcept;
   [[nodiscard]] bool singleSelectionAffordances() const noexcept {
     return selectedObjectCount()==1U && !regionSelectionActive() && !panTool_ &&
@@ -1232,6 +1234,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::uint64_t editingPermissionRevision_ = 0;
   std::optional<foundation::ObjectId> pendingMultiClick_;
   std::vector<std::pair<foundation::ObjectId, semantic::Transform2D>> editingMultiInitial_;
+  semantic::Transform2D editingMultiDelta_{};
   interaction::TransientSceneOverride transformOverrides_;
   interaction::TransformHandleDrag transformDrag_{*this, transformOverrides_};
   input::PointerKey editingPointer_{};

@@ -31,18 +31,13 @@ try {
   };
   const pointIcon = await icon(selection);
   await selection.click();
-  await page.locator('#selection-parameters [data-selection="lasso"]').click();
-  await page.waitForFunction(() => sdk.readState().selectionMode === 2);
-  await changed(selection, pointIcon, '套索');
-  const lassoIcon = await icon(selection);
-  await selection.click();
-  await page.locator('#selection-parameters [data-selection="rectangle"]').click();
-  await page.waitForFunction(() => sdk.readState().selectionMode === 1);
-  await changed(selection, lassoIcon, '框选');
-  assert.notEqual(await icon(selection), pointIcon);
-  const boxIcon = await icon(selection);
+  await page.waitForFunction(() => sdk.readState().selectionMode === 0 && sdk.readState().tool === 1);
+  assert.equal(await selection.getAttribute('aria-label'),'点选');
+  assert.equal(await selection.getAttribute('aria-expanded'),null);
+  assert.equal(await page.locator('#selection-parameters,[data-selection]').count(),0);
+  assert.equal(await icon(selection),pointIcon);
   await pan.click();
-  assert.equal(await icon(selection), boxIcon);
+  assert.equal(await icon(selection),pointIcon);
   assert.equal(await selection.getAttribute('aria-pressed'), 'false');
 
   await brush.click();
@@ -69,6 +64,7 @@ try {
   await page.mouse.up();
   await page.waitForFunction(() => sdk.readState().objects === 1 && !sdk.readState().creationMode);
   assert.equal(await icon(shape), rectangleIcon);
+  await page.locator('#shape-tool[aria-pressed="false"]').waitFor();
   assert.equal(await shape.getAttribute('aria-pressed'), 'false');
   await shape.click();
   assert.equal(await page.locator('#shape-options').getByRole('button',{name:'三角形',exact:true}).getAttribute('aria-pressed'),'true');

@@ -76,7 +76,7 @@ try {
   const primary = await page.locator('#drawing-tools button:visible').evaluateAll(buttons => buttons.map(button => ({
     name: button.getAttribute('aria-label'), icon: Boolean(button.querySelector('svg')),
   })));
-  assert.deepEqual(primary.map(({name}) => name), ['平移','选择','画笔','文字','便签','图形','插入','更多工具']);
+  assert.deepEqual(primary.map(({name}) => name), ['平移','点选','画笔','文字','便签','图形','插入','更多工具']);
   assert(primary.every(({icon}) => icon), 'primary tools use labelled icons');
   for (const id of ['background-open','table-open','properties','shape-toolbar','page-panel','map-panel']) {
     assert.equal(await control(id).isVisible(),false,`${id} stays behind its entry on startup`);

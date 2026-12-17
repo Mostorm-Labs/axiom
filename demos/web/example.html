@@ -137,6 +137,15 @@
   .hint { color: var(--demo-muted); white-space: nowrap; }
   #context-title { color: var(--demo-muted); font-weight: 500; white-space: nowrap; flex: none; }
   #canvas { position: absolute; z-index: 0; inset: 0; overflow: hidden; background: var(--demo-workspace); }
+  #compact-group-toolbar {
+    position: absolute; z-index: 4; padding: 3px; border-radius: 12px;
+    border: 1px solid var(--demo-edge); background: var(--demo-surface); box-shadow: 0 4px 16px var(--demo-shade);
+  }
+  #compact-group-toolbar .group-command {
+    display: inline-flex; gap: 6px; align-items: center; width: auto; min-height: 38px;
+    padding: 0 10px; border: none; color: var(--demo-ink); background: transparent; font-weight: 500;
+  }
+  #compact-group-toolbar svg { width: 17px; height: 17px; }
   #shape-toolbar { position: absolute; z-index: 4; width: max-content; max-width: calc(100% - 16px); }
   #shape-toolbar-buttons { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--demo-edge); border-radius: 12px; background: var(--demo-surface); box-shadow: 0 4px 16px var(--demo-shade); }
   #shape-toolbar-buttons button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; border: 0; padding: 4px 8px; background: transparent; }
@@ -334,11 +343,10 @@
   body[data-landscape-chrome=true] :is(#insert-tools,#more-tools) { display: flex; gap: 2px; }
   body[data-landscape-chrome=true] #insert-tools .group + .group { border: 0; padding: 0; }
   body[data-landscape-chrome=true] #tool-options-row:has(#shape-options:not([hidden])) { border-radius: 8px; }
-  body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#selection-parameters) button {
+  body[data-landscape-chrome=true] :is(#insert-tools,#more-tools) button {
     min-height: 28px; min-width: 61px; padding: 0 5px; justify-content: center;
   }
-  body[data-landscape-chrome=true] #selection-parameters button { min-width: 62px; }
-  body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#selection-parameters) button svg { width: 14px; height: 14px; }
+  body[data-landscape-chrome=true] :is(#insert-tools,#more-tools) button svg { width: 14px; height: 14px; }
   body[data-landscape-chrome=true] #shape-options .chrome-icon { width: var(--chrome-cell); height: 30px; min-height: 30px; padding: 0; }
   body[data-landscape-chrome=true] #shape-options .chrome-icon svg { width: 19px; height: 16px; }
   body[data-landscape-chrome=true] #shape-options .chrome-icon[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--chrome-focus); }
@@ -493,6 +501,12 @@
   body[data-landscape-chrome=true] #shape-toolbar-buttons .chrome-icon {
     flex: none; width: var(--chrome-cell); height: var(--chrome-cell); min-height: var(--chrome-cell); padding: 0;
     color: var(--demo-ink);
+  }
+  body[data-landscape-chrome=true] #shape-toolbar-buttons .chrome-icon.group-command {
+    width: auto; padding-inline: 9px; font-size: 13px; font-weight: 500; white-space: nowrap;
+  }
+  body[data-landscape-chrome=true] #shape-toolbar-buttons .group-command::before {
+    width: calc(100% - 4px); border-radius: var(--chrome-pill);
   }
   body[data-landscape-chrome=true] #shape-toolbar-buttons .chrome-icon:is(:disabled,[aria-disabled=true]) {
     color: var(--demo-disabled); background: transparent; cursor: default;
@@ -721,7 +735,7 @@
     body[data-landscape-chrome=true] #page-position { min-width: 36px; }
     body[data-landscape-chrome=true] #brush-tools { padding-inline: 2.5px; }
     body[data-landscape-chrome=true] :is(#shape-options .chrome-icon,#zoom-preset-panel button,#page-tabs button,#page-close,#properties-close),
-    body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#selection-parameters,#eraser-parameters,.shape-panel,#brush-settings-panel) button {
+    body[data-landscape-chrome=true] :is(#insert-tools,#more-tools,#eraser-parameters,.shape-panel,#brush-settings-panel) button {
       min-height: 44px;
     }
     body[data-landscape-chrome=true] :is(#page-close,#properties-close) { width: 44px; }
@@ -1198,6 +1212,7 @@
 </aside>
 <main id="workspace">
   <div id="canvas"></div>
+  <div id="compact-group-toolbar" role="toolbar" aria-label="组合操作" hidden></div>
   <div id="shape-toolbar" hidden>
     <div id="shape-toolbar-buttons" role="toolbar" aria-label="图形工具栏"></div>
   </div>
@@ -1334,7 +1349,7 @@ import {
   DEMO_ERASER_MODES, DEMO_ERASER_SIZES, demoEraserSize, selectDemoEraser, demoClearInk, demoClearKey,
   DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
-  DEMO_SELECTION_ICON_PATHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_INK_PALETTE, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoBrushTray, createDemoCreationAppearance,
+  DEMO_SELECTION_ICON_PATHS, DEMO_POINT_HINT, DEMO_SHAPES, DEMO_INK_PALETTE, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoBrushTray, createDemoCreationAppearance,
   demoBoardTitle, demoLandscapeFooter, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
   demoBrushFieldBounds, demoBrushFieldPatch, demoBoardColor, demoBoardSwatch, demoQuickColor, demoQuickSelection, demoZoomPreset, positionDemoShapeToolbar, resolveDemoBrushChoices,
   resolveDemoBrushControls, resolveDemoDrawingPreset, resolveDemoFontChoices, resolveDemoRoundModes, resolveDemoSelectionToolbar,
@@ -1675,7 +1690,7 @@ try {
       const parent = drawing.contains(dockTrigger) ? drawing.getBoundingClientRect()
         : fromBrush ? brushTools.getBoundingClientRect()
           : {left:8,right:innerWidth-8};
-      const preferred = dockTrigger === selectionTool || zoomPopup
+      const preferred = zoomPopup
         ? trigger.left : trigger.left + (trigger.width - width) / 2;
       const left = Math.min(parent.left,innerWidth-width-8);
       const anchored = fromBrush && width > parent.width
@@ -1824,7 +1839,7 @@ try {
   let preferredShape = 'rectangle';
   const dockItems = {
     hand: label => { const trigger = addNamedTool('hand',label); chromeDivider(drawing); return trigger; },
-    select: label => bindPanel(addNamedTool('select',label),optionsPanel),
+    select: label => addNamedTool('select',label),
     ink: label => addNamedTool('ink',label),
     shape: label => bindPanel(iconButton(drawing,'shape',label,null,'shape-tool'),optionsPanel),
     text: label => addNamedTool('text',label),
@@ -2467,15 +2482,6 @@ try {
   selectedBrushId = initialPreset.id;
   syncBrush();
 
-  const selectionGroup = group(toolOptions, 'selection-parameters');
-  const selectionButtons = DEMO_SELECTION_MODES.map((mode, code) => {
-    const element = button(selectionGroup, mode.label, () => { closeDockPanel(true); return sdk.setSelectionMode(mode.id); });
-    const icon = DEMO_DESKTOP_TOOL_ICONS[mode.icon] ? desktopIcon(mode.icon) : chromeIcon(mode.icon);
-    icon.classList.add('landscape-only');
-    element.prepend(icon);
-    element.classList.add('option-icon');
-    element.dataset.selection = mode.id; element.setAttribute('aria-pressed', 'false'); return [code, element];
-  });
   const eraserGroup = group(toolOptions, 'eraser-parameters');
   const modeRow = document.createElement('div');
   modeRow.className = 'eraser-choices';
@@ -2537,9 +2543,6 @@ try {
     clearInkButton.title=undo?'恢复刚清除的笔迹':'仅清除当前画板的笔迹，保留其他对象';
   }
   const inputToolDefaults = group(context, 'input-tool-defaults');
-  const selectionDefaults = group(inputToolDefaults);
-  DEMO_SELECTION_MODES.forEach((mode, code) => selectionButtons.push([code,
-    button(selectionDefaults, mode.label, () => sdk.setSelectionMode(mode.id))]));
   const eraserDefaults = group(inputToolDefaults);
   [...DEMO_ERASER_MODES].reverse().forEach(mode => eraserButtons.push([mode.id,
     button(eraserDefaults, mode.label, () => chooseMode(mode.id))]));
@@ -3061,14 +3064,21 @@ try {
   for (const [control,icon] of [
     [copyButton,'copy'], [pasteButton,'paste'], [duplicateButton,'duplicate'], [cutButton,'cut'],
     [frontButton,'front'], [backButton,'back'], [lockButton,'lock'], [unlockButton,'unlock'],
-    [groupButton,'group'], [ungroupButton,'ungroup'], [enterGroup,'enter'], [leaveGroup,'leave'], [deleteButton,'delete'],
+    [enterGroup,'enter'], [leaveGroup,'leave'], [deleteButton,'delete'],
   ]) useWideIcon(control,selectionIcon(icon));
+  // Keep the parameter panel's copies, but surface grouping directly on the selection bar.
+  for (const [control,icon] of [[groupButton,'group'],[ungroupButton,'ungroup']]) {
+    labelIconButton(control,control.textContent);
+    control.classList.add('chrome-icon','group-command');
+    control.prepend(selectionIcon(icon));
+  }
   const orderDivider = wideOnly(chromeDivider(objectGroup));
   frontButton.before(orderDivider);
   const lockDivider = wideOnly(chromeDivider(objectGroup));
   lockButton.before(lockDivider);
 
   const shapeToolbar = $('shape-toolbar'), workspace = $('workspace');
+  const compactGroup = $('compact-group-toolbar');
   const toolbarLabels = {connector:'连线工具栏',shape:'图形工具栏',ink:'笔迹工具栏',sticky:'便签工具栏',text:'文本工具栏',image:'图片工具栏',table:'表格工具栏',selection:'选区工具栏'};
   function propertySection(parent, label, ...groups) {
     const section = document.createElement('section'), heading = document.createElement('h3');
@@ -3193,7 +3203,7 @@ try {
     actions:propertySection(details,DEMO_PARAMETER_SECTIONS.actions,parameterActions),
   };
   propertySections.textColor = propertySections.text;
-  for (const row of [textDetails,selectionDefaults,eraserDefaults,routeRow,parameterActions]) row.classList.add('parameter-buttons');
+  for (const row of [textDetails,eraserDefaults,routeRow,parameterActions]) row.classList.add('parameter-buttons');
   const menuLabels = {...DEMO_PARAMETER_SECTIONS,alignment:'文字对齐',actions:'更多对象操作'};
   const shapeMenus = Object.fromEntries(Object.entries(menuLabels).map(([key,label]) => {
     const trigger = button(toolbarButtons,'',null,`shape-${key}-toggle`);
@@ -3216,7 +3226,7 @@ try {
   const shapeEdit = iconButton(toolbarButtons,'text','编辑文字',editObjectText,'shape-edit-text');
   shapeEdit.replaceChildren(selectionIcon('edit'));
   toolbarButtons.append(
-    changeShape,shapeDivider,shapeMenus.fill.trigger,shapeMenus.stroke.trigger,shapeMenus.routing.trigger,shapeMenus.more.trigger,
+    groupButton,ungroupButton,changeShape,shapeDivider,shapeMenus.fill.trigger,shapeMenus.stroke.trigger,shapeMenus.routing.trigger,shapeMenus.more.trigger,
     textDivider,shapeEdit,shapeMenus.textColor.trigger,shapeMenus.text.trigger,shapeMenus.alignment.trigger,
     actionDivider,shapeMenus.actions.trigger);
   const shapeUnlock = iconButton(toolbarButtons,'unlock','解锁',() => sdk.unlockSelection(),'shape-unlock');
@@ -3608,8 +3618,22 @@ try {
   const clamp = (value,min,max) => Math.min(Math.max(value,min),Math.max(min,max));
   const positionShapeToolbar = () => {
     shapeFrame = 0;
-    if (!landscape.matches) return;
     const transform = shapeBounds && anchors.readTransform();
+    if (!landscape.matches) {
+      compactGroup.hidden = !transform || !!dockPanel || !properties.hidden;
+      if (compactGroup.hidden) {
+        if (compactGroup.childElementCount) toolbarButtons.prepend(groupButton,ungroupButton);
+        return;
+      }
+      if (!compactGroup.childElementCount) compactGroup.append(groupButton,ungroupButton);
+      const pos = positionDemoShapeToolbar(shapeBounds,transform,
+        [8,64,workspace.clientWidth-8,workspace.clientHeight-84],
+        [compactGroup.offsetWidth,compactGroup.offsetHeight]);
+      if (!pos) { compactGroup.hidden = true; return; }
+      compactGroup.style.left = pos.x+'px';
+      compactGroup.style.top = pos.y+'px';
+      return;
+    }
     if (!transform) { shapeToolbar.hidden = true; properties.style.removeProperty('--toolbar-space'); return; }
     const stage = workspace.getBoundingClientRect(), margin = 8, separation = 6;
     const topEdge = Math.max(0,tools.getBoundingClientRect().bottom-stage.top)+margin;
@@ -3674,7 +3698,12 @@ try {
     }
     shapeTarget = target;
     const toolbarAvailable = Boolean(kind && state.surface.available && !state.activeContacts && selected.bounds && (!unlockOnly || canUnlock));
-    shapeBounds = wide && toolbarAvailable ? selected.bounds : null;
+    const offersGroup = !groupButton.hidden || !ungroupButton.hidden;
+    shapeBounds = toolbarAvailable && (wide || offersGroup) ? selected.bounds : null;
+    if (wide || !shapeBounds) {
+      compactGroup.hidden = true;
+      if (compactGroup.childElementCount) toolbarButtons.prepend(groupButton,ungroupButton);
+    }
     parametersToggle.disabled = cropActive;
     narrowCrop.hidden = wide || !cropActive;
     for (const control of [narrowPen,narrowMore,boardToggle,parametersToggle]) control.disabled = cropActive;
@@ -3719,7 +3748,7 @@ try {
     const hasAppearance = appearanceTriggers.some(trigger => !trigger.hidden);
     shapeDivider.hidden = changeShape.hidden || !hasAppearance;
     textDivider.hidden = changeShape.hidden || !hasAppearance || textTriggers.every(trigger => trigger.hidden);
-    const beforeActions = [tableQuick,imageGroup,cropZoomGroup,shapeEdit,changeShape,
+    const beforeActions = [groupButton,ungroupButton,tableQuick,imageGroup,cropZoomGroup,shapeEdit,changeShape,
       ...Object.values(shapeMenus).filter(menu => menu !== shapeMenus.actions).map(({trigger}) => trigger)];
     actionDivider.hidden = shapeMenus.actions.trigger.hidden || beforeActions.every(element => element.hidden);
     if (shapeMenu && (shapeMenus[shapeMenu].trigger.hidden || shapeMenus[shapeMenu].trigger.disabled)) openShapeMenu(null);
@@ -3730,6 +3759,7 @@ try {
     } else {
       shapeToolbar.hidden = !hasControls;
       syncNarrowSelection(hasControls,selected,text);
+      scheduleShapeToolbar();
     }
   }
 
@@ -4334,7 +4364,6 @@ try {
   const consoleSection = narrowSection('console','控制台');
   const toolsSection = narrowSection('tools','更多工具','bottom');
   const selectionSection = narrowSection('selection','对象工具','bottom');
-  const selectSection = narrowSection('select','选择','bottom');
   const shapeSection = narrowSection('shapes','图形','bottom');
   const insertSection = narrowSection('insert','插入文件','bottom');
   const otherSection = narrowSection('other','其他工具','bottom');
@@ -4588,7 +4617,7 @@ try {
   const narrowTools = {};
   for (const [id,label,icon,action] of [
     ['hand','平移',desktopIcon('hand'),() => { closeDockPanel(true); return sdk.selectTool('hand'); }],
-    ['select','选择',desktopIcon('select'),() => pushNarrowPage('select',narrowTools.select)],
+    ['select','点选',desktopIcon('select'),() => { closeDockPanel(true); return sdk.selectTool('select'); }],
     ['shape','图形',desktopIcon('shape'),() => pushNarrowPage('shapes',narrowTools.shape)],
     ['text','文字',desktopIcon('text'),() => { closeDockPanel(true); return selectTextTool(); }],
     ['sticky','便签',desktopIcon('sticky'),() => { closeDockPanel(true); return selectCreationTool('sticky'); }],
@@ -4629,7 +4658,7 @@ try {
     [$('image-download'),'下载原图'],
   ];
   for (const [control,label] of selectionLabels) control.dataset.narrowLabel = label;
-  for (const control of [shapeEdit,tableEdit,crop,replace]) {
+  for (const control of [groupButton,ungroupButton,shapeEdit,tableEdit,crop,replace]) {
     const action = control.onclick;
     control.onclick = event => {
       if (!landscape.matches) closeDockPanel(true);
@@ -4669,7 +4698,6 @@ try {
     const move = (node, desktop, narrow) => (wide ? desktop : narrow).append(node);
     move(brushTools,footer,brushSettings);
     move(eraserGroup,toolOptions,brushSettings);
-    move(selectionGroup,toolOptions,selectSection);
     move(shapeOptions,toolOptions,shapeSection);
     move(insertObjects,insertPanel,insertSection);
     move(extraObjects,morePanel,otherSection);
@@ -4691,7 +4719,7 @@ try {
     move(insertPaste,boardGroup,extraObjects);
     move(leaveGroup,objectGroup,otherSection);
     pagePanel.hidden = zoomPanel.hidden = mapPanel.hidden = true;
-    for (const node of [shapeOptions,selectionGroup,insertObjects,extraObjects,anchorGroup,toolbarButtons])
+    for (const node of [shapeOptions,insertObjects,extraObjects,anchorGroup,toolbarButtons])
       node.classList.toggle('narrow-grid',!wide);
     if (wide) {
       $('share-tools').append($('parameters-entry'),pageShare);
@@ -4843,8 +4871,8 @@ try {
     moreToggle.setAttribute('aria-pressed',String(Boolean(activeInsert)));
     if (selectedShapeTool) preferredShape = selectedShapeTool.id;
     const rememberedShape = DEMO_SHAPES.find(item => item.id === preferredShape);
-    const selectionChoice = DEMO_SELECTION_MODES[state.selectionMode];
-    showToolChoice(selectionTool,selectionChoice?.icon ?? 'select',selectionChoice?.label);
+    showToolChoice(selectionTool,'select',DEMO_POINT_HINT);
+    narrowTools.select.setAttribute('aria-pressed',String(activeKey === 'tool:1'));
     showToolChoice(shapeTool,'shape',rememberedShape.label);
     showToolChoice(insertToggle,'circledPlus');
     showToolChoice(moreToggle,'more',activeInsert?.label);
@@ -4885,13 +4913,10 @@ try {
     syncNarrowBrush(state);
     const selecting = !state.creationMode && state.tool === 1;
     shapeOptions.hidden = wide && dockTrigger !== shapeTool;
-    selectionGroup.hidden = wide && dockTrigger !== selectionTool;
     eraserGroup.hidden = wide ? dockTrigger !== trayEraser : !erasing;
-    selectionDefaults.hidden = objectContext || !selecting;
     eraserDefaults.hidden = !erasing;
     if (erasing) syncEraser(state);
-    inputToolDefaults.hidden = selectionDefaults.hidden && eraserDefaults.hidden;
-    for (const [code, element] of selectionButtons) element.setAttribute('aria-pressed', String(code === state.selectionMode));
+    inputToolDefaults.hidden = !erasing;
     for (const [id, element] of eraserButtons) element.setAttribute('aria-pressed', String(id === (state.eraserMode === 1 ? 'objectEraser' : 'partialEraser')));
     const connectorTool=state.creationMode && (state.shape===3 || state.shape===4);
     connectorOptions.hidden=!(connectorTool || (objectContext && !locked && selected.count===1 && selected.kind===7));
@@ -5001,8 +5026,8 @@ try {
     setDisabledReason(deleteButton,capability('delete') ? '' : '当前选区不可删除');
     unlockButton.hidden = !selectionActions || !locked; unlockButton.disabled = !capability('unlock');
     groupButton.hidden = !writableSelection || selected.count < 2; groupButton.disabled = !capability('group');
-    ungroupButton.hidden = !writableSelection || selected.kind !== 9; ungroupButton.disabled = !capability('ungroup');
-    enterGroup.hidden = !writableSelection || selected.kind !== 9;
+    ungroupButton.hidden = !writableSelection || selected.count !== 1 || selected.kind !== 9; ungroupButton.disabled = !capability('ungroup');
+    enterGroup.hidden = !writableSelection || selected.count !== 1 || selected.kind !== 9;
     leaveGroup.hidden = !clipboardReady || !selected.groupScope;
     pasteButton.hidden = !clipboardReady || !(writableSelection || copiedObjects) || locked;
     const pasteReason = clipboardDenied || (!copiedObjects && !navigator.clipboard?.readText ? '系统剪贴板不可读，当前画板没有复制的对象' : '');
@@ -5021,7 +5046,7 @@ try {
       section.hidden = ![...section.children].some(element => element.classList.contains('group') && !element.hidden);
     }
     contextHint.hidden = Object.values(propertySections).some(section => !section.hidden);
-    contextHint.textContent = locked ? '解锁后可编辑对象' : state.creationMode ? '点击按默认大小创建，拖动可自定范围' : state.tool === 3 ? '拖动画板移动视角' : '选择工具或对象以调整参数';
+    contextHint.textContent = locked ? '解锁后可编辑对象' : state.creationMode ? '点击按默认大小创建，拖动可自定范围' : state.tool === 3 ? '拖动画板移动视角' : selecting ? DEMO_POINT_HINT : '选择工具或对象以调整参数';
     shapeAppearance = floatingKind && styleState.writable ? styleState : null;
     const showQuickFormat = !locked && (hasCellText || hasShapeText || hasObjectText || editingObjectText);
     const quickStyleEnabled = Boolean(shapeAppearance);

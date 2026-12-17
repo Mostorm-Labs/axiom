@@ -19,7 +19,7 @@ export const DEMO_DRAWING_TOOLS = Object.freeze([
   Object.freeze({id: 'text', label: '文字', runtimeTool: 'text', toolCode: 4}),
   Object.freeze({id: 'objectEraser', label: '对象橡皮擦', runtimeTool: 'objectEraser', toolCode: 2}),
   Object.freeze({id: 'partialEraser', label: '局部橡皮擦', runtimeTool: 'partialEraser', toolCode: 2}),
-  Object.freeze({id: 'select', label: '选择', runtimeTool: 'select', toolCode: 1}),
+  Object.freeze({id: 'select', label: '点选', runtimeTool: 'select', toolCode: 1}),
   Object.freeze({id: 'hand', label: '平移', runtimeTool: 'hand', toolCode: 3}),
 ]);
 
@@ -50,6 +50,8 @@ export const DEMO_SHAPES = Object.freeze([
 export const DEMO_GEOMETRY_TOOLS = Object.freeze(
   ['rectangle','ellipse','triangle','diamond','parallelogram','line','arrow'].map(id => DEMO_SHAPES.find(shape => shape.id === id)));
 
+export const DEMO_POINT_HINT = '点击对象选中，从空白处拖动可框选多个对象。';
+// Keep the SDK's mode vocabulary available to consumers. The Demo exposes only point.
 export const DEMO_SELECTION_MODES = Object.freeze([
   Object.freeze({id: 'point', label: '点选', icon: 'select'}),
   Object.freeze({id: 'rectangle', label: '框选', icon: 'selectBox'}),
@@ -108,7 +110,7 @@ export const DEMO_DOCK_ITEMS = choices([
   ['board', '画板'], ['properties', '参数'],
 ]);
 export const DEMO_PRIMARY_TOOLS = Object.freeze([
-  ['hand',toolLabels.hand], ['select',toolLabels.select,true], ['ink',toolLabels.ink],
+  ['hand',toolLabels.hand], ['select',toolLabels.select], ['ink',toolLabels.ink],
   ['eraser','橡皮擦',true], ['text',toolLabels.text], ['sticky','便签'], ['shape','图形',true], ['insert','插入',true],
 ].map(([id,label,submenu = false]) => Object.freeze({id,label,submenu})));
 export const DEMO_LANDSCAPE_TOOLS = Object.freeze([

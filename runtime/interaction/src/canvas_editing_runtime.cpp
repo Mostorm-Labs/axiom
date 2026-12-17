@@ -2906,6 +2906,41 @@ bool CanvasEditingRuntime::toggleSelectionAtViewPoint(float x, float y) noexcept
   return renderSelectionOverlay();
 }
 
+// The toolbar, frame and drag anchors all refer to the selected roots in
+// world coordinates. During a gesture the live poses take precedence.
+std::optional<foundation::WorldRect> CanvasEditingRuntime::multiSelectionBounds() const noexcept {
+  if (!sceneCoordinator_ || selectedObjectCount() < 2U) return {};
+  std::optional<foundation::WorldRect> result;
+  for (const auto id : selection_.selected()) {
+    const auto* record = sceneCoordinator_->runtimeScene().find(id);
+    if (!record) return {};
+    const auto* live = transformOverrides_.find(id);
+    const auto pending = !live && pendingLocalEnabled() ? pendingPose(id) : std::nullopt;
+    const auto& pose = live ? *live : pending ? *pending : record->transform;
+    const auto bounds = pose == record->transform ? interactionBounds(*record)
+        : transformedBounds(record->kind == semantic::ObjectKind::kSection || usesDerivedAppearance(record->properties)
+                            ? record->geometryBounds : record->visualBounds, pose);
+    if (!bounds.isFiniteAndOrdered()) return {};
+    result = result ? foundation::unionRects(*result, bounds) : bounds;
+  }
+  return result;
+}
+
+void CanvasEditingRuntime::previewMultiDescendant(RuntimeSceneRecord& record) const noexcept {
+  // A selected root owns its descendants. Apply the same world delta once,
+  // including the scale of nested groups and sticky labels.
+  auto parent = record.placement.parent_id;
+  for (std::size_t depth = 0; parent && depth <= semanticObjects_.size(); ++depth) {
+    if (transformOverrides_.find(*parent)) {
+      record.transform = scene::composeTransform(editingMultiDelta_, record.transform);
+      record.worldBounds = transformedBounds(record.visualBounds, record.transform);
+      return;
+    }
+    const auto* node = semanticObjects_.find(*parent);
+    parent = node ? node->placement.parent_id : std::nullopt;
+  }
+}
+
 bool CanvasEditingRuntime::renderSelectionOverlay() noexcept {
   if (sectionTitleEditor_ && !sectionTitleEditorCurrent()) {
     sectionTitleEditor_.reset();
@@ -3101,16 +3136,22 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
         if (selection_.resolveHit(id, semanticObjects_).isZero()) return false;
       const auto roots = selection_.resolveRoots(selection_.selected(), semanticObjects_);
       if (!roots || roots->empty() || !sceneCoordinator_) return false;
+      const auto bounds = multiSelectionBounds();
+      if (!bounds || roots->size() != selectedObjectCount()) return false;
       std::vector<std::pair<foundation::ObjectId, semantic::Transform2D>> initial;
       initial.reserve(roots->size());
       for (const auto id : *roots) {
         const auto* record = sceneCoordinator_->runtimeScene().find(id);
         if (!record || !textWritable(id)) return false;
-        initial.emplace_back(id, record->transform);
+        initial.emplace_back(id, pendingLocalEnabled() ? pendingPose(id).value_or(record->transform) : record->transform);
       }
-      if (!transformDrag_.begin(initial)) return false;
+      if (!reservePendingLocal(key, "transform")) return false;
+      if (!transformDrag_.begin(initial)) { cancelPendingLocal(key); return false; }
       editingMultiInitial_ = std::move(initial);
-      editingPointer_ = key; editingHandle_ = render::HandleKind::kNone;
+      editingPointer_ = key;
+      editingHandle_ = selectionOverlay() ? selectionOverlay()->hitTest({x,y}) : render::HandleKind::kNone;
+      editingLocalBounds_ = *bounds;
+      editingMultiDelta_ = {};
       editingDownWorld_ = {world.first, world.second}; editingDropWorld_ = editingDownWorld_;
       editingGeneration_ = semanticGeneration_.current(); editingCameraGeneration_ = cameraGeneration();
       editingMetricsGeneration_ = surface_.metricsGeneration; editingSurfaceGeneration_ = surface_.generation;
@@ -3131,10 +3172,26 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
     }
     try {
       const double dx = world.first - editingDownWorld_.x, dy = world.second - editingDownWorld_.y;
+      // Rebuild from the down poses so the opposite corner stays fixed, even
+      // after many events or when the pointer grabbed the edge of a grip.
+      semantic::Transform2D delta{1, 0, 0, 1, dx, dy};
+      if (editingHandle_ != render::HandleKind::kNone) {
+        using H = render::HandleKind;
+        const bool left = editingHandle_ == H::kTopLeft || editingHandle_ == H::kBottomLeft;
+        const bool top = editingHandle_ == H::kTopLeft || editingHandle_ == H::kTopRight;
+        const auto& box = editingLocalBounds_;
+        const double ax = left ? box.right : box.left, ay = top ? box.bottom : box.top;
+        const double vx = (left ? box.left : box.right) - ax, vy = (top ? box.top : box.bottom) - ay;
+        const double length2 = vx * vx + vy * vy;
+        const double scale = length2 > 1e-12
+            ? std::clamp(1.0 + (dx * vx + dy * vy) / length2, 0.01, 100.0) : 1.0;
+        delta = {scale, 0, 0, scale, ax * (1 - scale), ay * (1 - scale)};
+      }
       auto values = editingMultiInitial_;
-      for (auto& [id, transform] : values) { (void)id; transform.tx += dx; transform.ty += dy; }
-      editingChanged_ = dx != 0.0 || dy != 0.0;
+      for (auto& item : values) item.second = scene::composeTransform(delta, item.second);
+      editingChanged_ = delta != semantic::Transform2D{};
       if (!transformDrag_.preview(values)) { cancelSelectionTransform(); return false; }
+      editingMultiDelta_ = delta;
       (void)renderSelectionOverlay(); canonicalPresentationDirty_ = true;
       (void)G5_CALL(g5::Tag::transient,g5::Purpose::transient,presentTransientOverlayFrame(nextCanonicalFrameId()));
       if (phase == input::PointerPhase::kUp) {
@@ -3259,14 +3316,15 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
     const bool top=editingHandle_==H::kTop||editingHandle_==H::kTopLeft||editingHandle_==H::kTopRight;
     const bool bottom=editingHandle_==H::kBottom||editingHandle_==H::kBottomLeft||editingHandle_==H::kBottomRight;
     const auto* selectedObject = pendingObject(selection_.primary());
-    const bool imageResize = selectedObject && selectedObject->kind == semantic::ObjectKind::kImage &&
-                             (left || right || top || bottom);
+    const bool uniformResize = selectedObject &&
+        ((selectedObject->kind == semantic::ObjectKind::kImage && (left || right || top || bottom)) ||
+         (selectedObject->kind == semantic::ObjectKind::kGroup && (left || right) && (top || bottom)));
     const auto& box = editingLocalBounds_;
     // On a side drag keep the opposite edge's midpoint fixed. On a corner
     // drag the diagonally opposite corner remains fixed.
-    const double ax = imageResize && !(left || right) ? (box.left + box.right) * 0.5 :
+    const double ax = uniformResize && !(left || right) ? (box.left + box.right) * 0.5 :
                       left ? box.right : box.left;
-    const double ay = imageResize && !(top || bottom) ? (box.top + box.bottom) * 0.5 :
+    const double ay = uniformResize && !(top || bottom) ? (box.top + box.bottom) * 0.5 :
                       top ? box.bottom : box.top;
     double sx=1.0, sy=1.0;
     if (editingHandle_ == render::HandleKind::kNone) {
@@ -3293,7 +3351,7 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
       const double height=editingLocalBounds_.bottom-editingLocalBounds_.top;
       sx=(left||right)&&width>1e-6 ? std::clamp(1.0+localDx/(left?-width:width),0.01,100.0):1.0;
       sy=(top||bottom)&&height>1e-6 ? std::clamp(1.0+localDy/(top?-height:height),0.01,100.0):1.0;
-      if (imageResize) {
+      if (uniformResize) {
         // Project the pointer displacement onto the transformed handle axis.
         // Both dimensions track the same factor even after cropping or rotation.
         const double spanX = left ? -width : right ? width : 0.0;
@@ -3409,7 +3467,7 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
       };
       const bool resizeX = left || right;
       const bool resizeY = top || bottom;
-      if (imageResize) {
+      if (uniformResize) {
         // Uniform scaling moves every world-space bounds feature along a ray
         // from the fixed anchor. Choose the snap requiring the least scale change.
         const auto candidateScale = [&](const auto& candidate, bool horizontal) -> std::optional<double> {
@@ -5688,6 +5746,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   for (auto& entry: references.value().entries) {
     if (const auto* transform=transformOverrides_.find(entry.record.objectId)) {
       entry.record.transform=*transform;
+      entry.record.worldBounds=transformedBounds(entry.record.visualBounds,*transform);
       G5_OBSERVE(g5::Kind::Basis,g5::Tag::transient,true,g5::word(entry.record.objectId,0),g5::word(entry.record.objectId,1),frameId,cameraGeneration(),g5::bits(transform->a),g5::bits(transform->b),g5::bits(transform->c),g5::bits(transform->d),g5::bits(transform->tx),g5::bits(transform->ty),sceneRevision(),semanticGeneration_.current().value());
       if (textLayoutService_) {
         if (const auto* shape = std::get_if<semantic::ShapeContent>(&entry.record.content.get())) {
@@ -5703,6 +5762,8 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
       G5_OBSERVE(g5::Kind::Counter,g5::Tag::reference_encode,false,2,references.value().canonicalBytes.size());
     references.value().canonicalBytes.clear();
       references.value().digest.clear();
+    } else if (!editingMultiInitial_.empty()) {
+      previewMultiDescendant(entry.record);
     }
   }
   if (textLayoutService_) {
@@ -6366,24 +6427,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
       entry.record.worldBounds = transformedBounds(entry.record.visualBounds, *transform);
     }
     if(transform)G5_OBSERVE(g5::Kind::Basis,g5::Tag::transient,true,g5::word(entry.record.objectId,0),g5::word(entry.record.objectId,1),frameId,cameraGeneration(),g5::bits(transform->a),g5::bits(transform->b),g5::bits(transform->c),g5::bits(transform->d),g5::bits(transform->tx),g5::bits(transform->ty),sceneRevision(),semanticGeneration_.current().value());
-    if (!transform && !editingMultiInitial_.empty()) {
-      auto ancestor = entry.record.placement.parent_id;
-      for (std::size_t depth = 0; ancestor && depth <= semanticObjects_.size(); ++depth) {
-        const auto root = std::find_if(editingMultiInitial_.begin(), editingMultiInitial_.end(),
-                                       [&](const auto& item) { return item.first == *ancestor; });
-        if (root != editingMultiInitial_.end()) {
-          if (const auto* moved = transformOverrides_.find(root->first)) {
-            const double dx = moved->tx - root->second.tx, dy = moved->ty - root->second.ty;
-            entry.record.transform.tx += dx; entry.record.transform.ty += dy;
-            entry.record.worldBounds.left += static_cast<float>(dx); entry.record.worldBounds.right += static_cast<float>(dx);
-            entry.record.worldBounds.top += static_cast<float>(dy); entry.record.worldBounds.bottom += static_cast<float>(dy);
-          }
-          break;
-        }
-        const auto* parent = semanticObjects_.find(*ancestor);
-        ancestor = parent ? parent->placement.parent_id : std::nullopt;
-      }
-    }
+    if (!transform && !editingMultiInitial_.empty()) previewMultiDescendant(entry.record);
     if (editingMultiInitial_.empty() && selectedTransform && entry.record.placement.parent_id &&
         *entry.record.placement.parent_id == selection_.primary()) {
       // RuntimeScene records for RichText children are already projected into

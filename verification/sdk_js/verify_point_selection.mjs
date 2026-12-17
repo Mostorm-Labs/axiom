@@ -1,0 +1,255 @@
+// Public SDK reads confirm real point and marquee gestures in both Web shells.
+import assert from 'node:assert/strict';
+import {chromium} from '../node_modules/playwright/index.mjs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const [origin, output] = process.argv.slice(2);
+if (!origin) throw Error('Pass the staged Demo origin and optional screenshot directory');
+if (output) await fs.mkdir(output,{recursive:true});
+const browser=await chromium.launch({
+  executablePath:process.env.CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  args:['--no-proxy-server','--enable-unsafe-swiftshader'],
+});
+async function verify(rn,phone){
+  const name=(rn?'rn':'web')+(phone?'-compact':'-desktop');
+  const page=await browser.newPage({viewport:phone?{width:390,height:844}:{width:1280,height:900},
+    isMobile:phone,hasTouch:phone,ignoreHTTPSErrors:true});
+  page.setDefaultTimeout(8000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const url=new URL(rn?'/rn-web.html':'/example.html',origin).href;
+  const read=()=>page.evaluate(()=>window.demo.readState());
+  async function wait(check){
+    const end=Date.now()+6000;
+    let state;
+    do{
+      state=await read();
+      if(!state.activeContacts && check(state))return state;
+      await page.waitForTimeout(40);
+    }while(Date.now()<end);
+    assert.fail(check+' '+JSON.stringify({tool:state.tool,mode:state.selectionMode,objects:state.objects,selected:state.selected}));
+  }
+  const button=label=>page.getByRole('button',{name:label,exact:true});
+  async function drag(x,y,u,v,capture){
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(u,v,{steps:14});
+    if(output&&capture)await page.screenshot({path:path.join(output,name+'-drag.png')});
+    await page.mouse.up();
+  }
+  try{
+    if(rn){
+      const sdk=new URL('/axiom.mjs',origin).href;
+      await page.route(sdk,route=>route.fulfill({contentType:'text/javascript',body:`
+        import {createController as create} from './point-original.mjs';
+        export * from './point-original.mjs';
+        export async function createController(options){return window.demo=await create(options)}`}));
+      await page.route(new URL('/point-original.mjs',origin).href,async route=>
+        route.fulfill({response:await route.fetch({url:sdk})}));
+    }else{
+      await page.route(url,async route=>{
+        const response=await route.fetch();
+        const html=(await response.text()).replace('sdk = await openDemoRuntime(','sdk = window.demo = await openDemoRuntime(');
+        await route.fulfill({response,body:html});
+      });
+    }
+    await page.goto(url);
+    if(!rn)await page.locator('#tools[aria-busy="false"]').waitFor();
+    await page.waitForFunction(()=>!!window.demo);
+    await wait(s=>s.surface.available);
+    if(rn) {
+      const pen=phone?page.getByRole('button',{name:/^选择画笔/}):button('切换橡皮擦');
+      await pen.waitFor();
+      await page.waitForFunction(()=>!!document.querySelector('[aria-label="切换橡皮擦"]:not([aria-disabled="true"]),[aria-label^="选择画笔"]:not([aria-disabled="true"])'));
+    }
+    for(const x of [75,220]){
+      await page.evaluate(()=>window.demo.selectShape('rectangle'));
+      await wait(s=>s.creationMode);
+      await drag(x,245,x+82,325);
+      await wait(s=>s.objects===(x===75?1:2));
+    }
+    const before=await read();
+    await page.evaluate(()=>window.demo.selectTool('hand'));
+    if(phone)await button('更多工具').click();
+    const point=button('点选');
+    await point.waitFor();
+    assert.equal(await point.count(),1);
+    assert.equal(await point.getAttribute('aria-expanded'),null);
+    await point.click();
+    await wait(s=>s.tool===1 && s.selectionMode===0);
+    assert.equal(await page.locator('#selection-parameters, #narrow-select, [data-selection]').count(),0);
+    assert.equal(await page.getByRole('button',{name:/^(套索|框选|选择方式)$/}).count(),0);
+    await page.mouse.click(45,450);
+    await wait(s=>!s.selected.length);
+    await page.mouse.click(112,285);
+    const one=await wait(s=>s.selected.length===1);
+    await drag(39,115,340,392,true);
+    const both=await wait(s=>s.selected.length===2);
+    assert(both.selected.includes(one.primary));
+    assert.equal(both.generation,before.generation);
+    assert.equal(both.selectionMode,0);
+    assert.equal(both.tool,1);
+    await button('组合').waitFor();
+    await page.waitForTimeout(120);
+    if(output)await page.screenshot({path:path.join(output,name+'-selected.png')});
+    await page.mouse.click(39,476);
+    await wait(s=>!s.selected.length);
+    await drag(331,375,41,199);
+    await wait(s=>s.selected.length===2);
+    const box=()=>page.evaluate(async()=>{
+      const {camera:c}=await window.demo.readState();
+      return (await window.demo.readSelection()).bounds.map((p,i)=>p*c.scale+(i%2?c.y:c.x));
+    });
+    function closeTo(actual,expected,tolerance=1.25){
+      actual.forEach((v,i)=>assert(Math.abs(v-expected[i])<tolerance,
+        JSON.stringify({actual,expected})));
+    }
+    const changed=async (from,count=2)=>wait(s=>s.generation!==from.generation &&
+      s.selected.length===count&&!s.pending?.intents.length);
+    if(!phone){
+      const group=button('组合');
+      await group.waitFor();
+      assert.equal(await group.count(),1);
+      const initial=await box();
+      assert((await group.boundingBox()).y<initial[1]);
+      const moved=initial.map((v,i)=>v+(i%2?64:35));
+      await drag(188,285,223,349);
+      let state=await changed(before);
+      closeTo(await box(),moved);
+      for(const [ix,iy] of [[2,3],[0,1],[2,1],[0,3]]){
+        const b=await box();
+        const s=ix===2?1.25:0.8;
+        const x=b[2-ix],y=b[4-iy];
+        const expected=b.map((v,i)=>s*v+(1-s)*(i%2?y:x));
+        await drag(b[ix],b[iy],expected[ix],expected[iy]);
+        state=await changed(state);
+        closeTo(await box(),expected,2);
+      }
+      const last=await box();
+      await page.evaluate(()=>window.demo.undo());
+      state=await changed(state);
+      assert(last[0]-(await box())[0]>25);
+      await page.evaluate(()=>window.demo.redo());
+      state=await changed(state);
+      closeTo(await box(),last);
+      await group.click();
+      state=await changed(state,1);
+      await button('取消组合').waitFor();
+      assert.equal(await page.evaluate(async()=>(await window.demo.readSelection()).kind),9);
+      const grouped=await box();
+      const cx=(grouped[2]+grouped[0])/2,cy=(grouped[3]+grouped[1])/2;
+      await drag(cx,cy,cx+20,cy+35);
+      state=await changed(state,1);
+      closeTo(await box(),grouped.map((v,i)=>v+(i%2?35:20)));
+      const afterMove=await box();
+      await drag(afterMove[2],afterMove[3],afterMove[2]+51,afterMove[3]+36);
+      state=await changed(state,1);
+      const big=await box();
+      closeTo(big.slice(0,2),afterMove.slice(0,2));
+      const sx=(big[2]-big[0])/(afterMove[2]-afterMove[0]);
+      const sy=(big[3]-big[1])/(afterMove[3]-afterMove[1]);
+      assert(sx>1.1 && Math.abs(sx-sy)<0.02);
+      await button('取消组合').click();
+      await changed(state);
+      await button('组合').waitFor();
+    }
+    await page.mouse.click(47,447);
+    await wait(s=>s.selected.length===0);
+    if(phone){
+      const session=await page.context().newCDPSession(page);
+      const touch=(type,x,y)=>session.send('Input.dispatchTouchEvent',{
+        type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x,y}],
+      });
+      await page.touchscreen.tap(112,285);
+      await wait(s=>s.selected.length===1);
+      await touch('touchStart',39,115);
+      for(let i=1;i<=12;i++)await touch('touchMove',39+25*i,115+23*i);
+      await touch('touchEnd');
+      await wait(s=>s.selected.length===2 && s.generation===before.generation);
+      const original=await box();
+      await touch('touchStart',original[2],original[3]);
+      await touch('touchMove',original[2]+45,original[3]+16);
+      await touch('touchCancel');
+      await wait(s=>s.selected.length===2&&!s.pending?.intents.length);
+      closeTo(await box(),original);
+      const touchDrag=async(x,y,dx,dy)=>{
+        await touch('touchStart',x,y);
+        for(let i=1;i<=12;i++)await touch('touchMove',x+dx*i/12,y+dy*i/12);
+        await touch('touchEnd');
+      };
+      const b=await box();
+      await touchDrag(188,285,12,54);
+      const moved=await changed(before);
+      closeTo(await box(),b.map((p,i)=>p+(i%2?54:12)));
+      await touchDrag(b[2]+12,b[3]+54,45,16);
+      await changed(moved);
+      closeTo(await box(),[b[0]+12,b[1]+54,b[2]+57,b[3]+70],2);
+      await button('组合').tap();
+      await button('取消组合').waitFor();
+      await wait(s=>s.selected.length===1);
+      await button('取消组合').tap();
+      await wait(s=>s.selected.length===2);
+      await button('组合').waitFor();
+      await page.touchscreen.tap(47,447);
+      await wait(s=>s.selected.length===0);
+      await session.detach();
+    }
+    if(!phone){
+      // Different object kinds should share the same box and world transform.
+      await page.evaluate(()=>window.demo.selectShape('sticky'));
+      await wait(s=>s.creationMode);
+      await page.mouse.click(623,400);
+      await page.waitForFunction(async()=> (await window.demo.text.read()).phase!==0);
+      await page.evaluate(()=>window.demo.text.finish());
+      await wait(s=>s.selected.length===1&&!s.pending?.intents.length);
+      const sticky=await box();
+      await page.evaluate(()=>window.demo.selectTool('ink'));
+      const start=await wait(s=>s.tool===0);
+      await page.mouse.move(856,331);
+      await page.mouse.down();
+      for(let i=0;i<=42;i++){
+        const t=i*Math.PI/16;
+        await page.mouse.move(856+4*i+52*Math.sin(t),406-75*Math.cos(t));
+      }
+      await page.mouse.up();
+      await wait(s=>s.objects>start.objects&&!s.pending?.intents.length);
+      await button('点选').click();
+      await wait(s=>s.tool===1);
+      await drag(sticky[0]-25,214,1140,695);
+      let pair=await wait(s=>s.selected.length===2);
+      await button('组合').waitFor();
+      const b=await box();
+      closeTo([b[0],b[3]],[sticky[0],sticky[3]]);
+      assert(b[2]>1000);
+      const expected=b.map((v,i)=>v+(i%2?30:-50));
+      await drag(832,405,782,435);
+      pair=await changed(pair);
+      closeTo(await box(),expected);
+      const scaled=expected.map((v,i)=>0.8*v+0.2*expected[i%2]);
+      await drag(expected[2],expected[3],scaled[2],scaled[3]);
+      pair=await changed(pair);
+      closeTo(await box(),scaled,3);
+      await button('组合').waitFor();
+      if(output)await page.screenshot({path:path.join(output,name+'-mixed.png')});
+      await button('组合').click();
+      await changed(pair,1);
+      await button('取消组合').waitFor();
+      await page.mouse.click(47,447);
+      await wait(s=>s.selected.length===0);
+    }
+    await page.getByRole('button',{name:'参数',exact:true}).first().click();
+    const props=rn?page.getByTestId('demo-parameters'):page.locator('#properties');
+    await props.waitFor();
+    assert.equal(await props.getByRole('button',{name:/^(套索|框选|点选|选择方式)$/}).count(),0);
+    assert.deepEqual(errors,[]);
+    console.log(name,'PASS');
+  }catch(e){
+    console.error(name,errors,e.stack.slice(0,720));
+    if(output)await page.screenshot({path:path.join(output,name+'-failed.png')});
+    process.exitCode=1;
+  }finally{await page.close()}
+}
+try {
+  for(const rn of [false,true]) for(const phone of [false,true])await verify(rn,phone);
+} finally {await browser.close()}

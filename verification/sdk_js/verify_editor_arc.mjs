@@ -167,22 +167,12 @@ async function desktop(theme) {
   if (output) await selector.screenshot({path:path.join(output,theme+'-selector-pressed.png')});
   await page.mouse.move(1150,150);
   await page.mouse.up();
-  const beforeSelectionMenu = await selection(page);
-  await selector.press('ArrowDown');
-  const selectionOptions = control(page,'selection-parameters');
-  assert.deepEqual(await selectionOptions.locator('button:visible').allTextContents(),['点选','框选','套索']);
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.selection),'rectangle');
-  assert.deepEqual(await selection(page),beforeSelectionMenu);
-  await capture(page,theme+'-selector',{menu:control(page,'tool-options-row')});
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => sdk.readState().selectionMode === 1 && sdk.readState().tool === 1);
-  assert.match(await selector.getAttribute('title'),/框选/);
-  await selector.press('ArrowDown');
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.selection),'rectangle');
-  await page.keyboard.press('Home');
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => sdk.readState().selectionMode === 0);
+  await selector.press('Enter');
+  await page.waitForFunction(() => sdk.readState().selectionMode === 0 && sdk.readState().tool === 1);
+  assert.equal(await selector.getAttribute('aria-label'),'点选');
+  assert.equal(await selector.getAttribute('aria-expanded'),null);
+  assert.equal(await control(page,'tool-options-row').isVisible(),false);
+  assert.equal(await control(page,'selection-parameters').count(),0);
 
   const beforeShape = await selection(page);
   await control(page,'shape-tool').press('ArrowDown');
@@ -571,7 +561,8 @@ async function conditionalTools() {
   await draw(page,[780,330],[960,475]);
   await page.waitForFunction(() => sdk.readState().objects === 2 && !sdk.readState().creationMode &&
     !sdk.readState().pending?.intents.length);
-  await page.evaluate(() => sdk.setSelectionMode('rectangle'));
+  await page.locator('#drawing-tools [data-tool="tool:1"]').click();
+  await page.waitForFunction(() => sdk.readState().selectionMode === 0 && sdk.readState().tool === 1);
   await draw(page,[380,255],[1010,510]);
   await page.waitForFunction(() => sdk.readSelection().count === 2);
   const multi = await openMenu(page,'shape-fill-toggle','shape-fill-panel','dark','multi');
@@ -590,12 +581,11 @@ async function conditionalTools() {
   assert.deepEqual(await selection(page),beforePermission);
   await escapeMenu(page,'shape-actions-toggle','shape-actions-panel');
   await page.evaluate(() => sdk.multi.setPermission('localSingleUser'));
-  await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark');
-  await control(page,'shape-actions-panel').getByRole('button',{name:'组合',exact:true}).click();
+  await toolbar.getByRole('button',{name:'组合',exact:true}).click();
   await page.waitForFunction(() => sdk.readSelection().kind === 9);
-  await expectButtons(['更多对象操作']);
-  const group = await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark','group');
-  assert.equal(await group.getByRole('button',{name:'取消组合',exact:true}).isEnabled(),true);
+  await expectButtons(['取消组合','更多对象操作']);
+  assert.equal(await toolbar.getByRole('button',{name:'取消组合',exact:true}).isEnabled(),true);
+  await openMenu(page,'shape-actions-toggle','shape-actions-panel','dark','group');
   await escapeMenu(page,'shape-actions-toggle','shape-actions-panel');
 
   await chooseShape('连线');
@@ -681,7 +671,6 @@ async function conditionalTools() {
   await draw(page,[535,630],[690,670]);
   await page.waitForFunction(count => sdk.readState().objects === count && !sdk.readState().pending?.intents.length,inkCount);
   await page.locator('#drawing-tools [data-tool="tool:1"]').click();
-  await control(page,'selection-parameters').getByRole('button',{name:'点选',exact:true}).click();
   await page.mouse.click(610,650);
   await page.waitForFunction(() => [5,6].includes(sdk.readSelection().kind));
   const ink = await openMenu(page,'shape-more-toggle','properties','dark');

@@ -273,6 +273,7 @@ test('both hosts share the board navigation layout, title and minimap math', asy
   const {DEMO_PRIMARY_TOOLS, DEMO_PAGE_TABS, demoBoardTitle, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint} =
     await import('../../demos/shared/demo-controls.mjs');
   assert.deepEqual(DEMO_PRIMARY_TOOLS?.map(({id}) => id), ['hand', 'select', 'ink', 'eraser', 'text', 'sticky', 'shape', 'insert']);
+  assert.deepEqual(DEMO_PRIMARY_TOOLS.find(tool=>tool.id==='select'),{id:'select',label:'点选',submenu:false});
   assert.deepEqual(DEMO_PAGE_TABS?.map(({id}) => id), ['pages', 'comments', 'sections']);
   assert.equal(demoBoardTitle('  '), '无名称');
   assert.equal(demoBoardTitle('  Sprint board  '), 'Sprint board');
@@ -491,16 +492,16 @@ test('demo creation defaults preserve a separate palette for shapes, arrows, and
 test('React Native demo consumes the shared control model and reads native brush state asynchronously', async () => {
   const source = await (await import('node:fs/promises')).readFile(new URL('../../demos/react-native/example.tsx', import.meta.url), 'utf8');
   for (const token of [
-    'DEMO_BOARD_ACTIONS', 'DEMO_DRAWING_TOOLS', 'DEMO_PRESSURE_SOURCES', 'DEMO_SHAPES', 'DEMO_SELECTION_MODES', 'DEMO_ERASER_MODES', 'resolveDemoBrushChoices',
-    'await controller.brushPresets()', 'await controller.readBrushConfig()', 'state?.selectionMode', 'state?.eraserMode',
+    'DEMO_BOARD_ACTIONS', 'DEMO_DRAWING_TOOLS', 'DEMO_PRESSURE_SOURCES', 'DEMO_SHAPES', 'DEMO_POINT_HINT', 'DEMO_ERASER_MODES', 'resolveDemoBrushChoices',
+    'await controller.brushPresets()', 'await controller.readBrushConfig()', 'state?.eraserMode',
   ]) assert.match(source, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
 test('Web demo consumes the same shape, selection and eraser vocabularies', async () => {
   const source = await (await import('node:fs/promises')).readFile(new URL('../../demos/web/example.html', import.meta.url), 'utf8');
   for (const token of [
-    'DEMO_SHAPES', 'DEMO_SELECTION_MODES', 'DEMO_ERASER_MODES',
-    'DEMO_GEOMETRY_TOOLS.map', 'DEMO_SELECTION_MODES.map', 'DEMO_ERASER_MODES.map',
+    'DEMO_SHAPES', 'DEMO_POINT_HINT', 'DEMO_ERASER_MODES',
+    'DEMO_GEOMETRY_TOOLS.map', 'DEMO_ERASER_MODES.map',
   ]) assert.match(source, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 

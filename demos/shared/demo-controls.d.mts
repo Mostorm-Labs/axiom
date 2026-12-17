@@ -27,6 +27,7 @@ export const DEMO_DRAWING_PRESETS: Readonly<Record<DemoDrawingPreset | 'sketch',
 export function resolveDemoDrawingPreset(preset: DemoDrawingPreset, fonts: readonly Pick<FontEntry, 'id' | 'family' | 'fallback'>[]): {
   shape: AppearancePatch; connector: AppearancePatch; text: TextCreationDefaults;
 };
+export const DEMO_POINT_HINT: string;
 export const DEMO_SELECTION_MODES: readonly (DemoChoice & {readonly icon: 'select' | 'selectBox' | 'lasso'})[];
 export const DEMO_ERASER_SIZES: readonly number[];
 export function demoEraserSize(state?: RuntimeState): number;
