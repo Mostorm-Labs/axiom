@@ -492,7 +492,7 @@
   body[data-landscape-chrome=true] #debug-tabs button { color: var(--demo-muted); }
   body[data-landscape-chrome=true] #property-scroll { padding-inline: 15px; }
   body[data-landscape-chrome=true] #properties label { min-height: 30px; }
-  #shape-toolbar[data-locked=true] #shape-toolbar-buttons > :not(#shape-unlock) { display: none; }
+  #shape-toolbar[data-locked=true] #shape-toolbar-buttons > :not(#shape-unlock,#object-leave-group) { display: none; }
   body[data-landscape-chrome=true] #shape-toolbar-buttons {
     align-items: center; flex-wrap: nowrap; gap: 0; padding: 4px 3px; border: 0;
     box-shadow: inset 0 0 0 1px var(--demo-edge), var(--chrome-shadow);
@@ -3037,7 +3037,8 @@ try {
   const groupButton = button(objectGroup, '组合', () => sdk.group());
   const ungroupButton = button(objectGroup, '取消组合', () => sdk.ungroup());
   const enterGroup = button(objectGroup, '进入组合', () => sdk.enterGroup());
-  const leaveGroup = button(objectGroup,'退出组合',() => sdk.leaveGroup(),'object-leave-group');
+  const leaveGroup = button(toolbarButtons,'退出组合',() => sdk.leaveGroup(),'object-leave-group');
+  leaveGroup.hidden = true;
   const deleteButton = button(objectGroup, '删除', () => sdk.deleteSelection(), 'object-delete');
   deleteButton.title = '删除选中对象（Backspace / Delete）';
   const actionButtons = [...objectGroup.querySelectorAll('button')];
@@ -3064,10 +3065,10 @@ try {
   for (const [control,icon] of [
     [copyButton,'copy'], [pasteButton,'paste'], [duplicateButton,'duplicate'], [cutButton,'cut'],
     [frontButton,'front'], [backButton,'back'], [lockButton,'lock'], [unlockButton,'unlock'],
-    [enterGroup,'enter'], [leaveGroup,'leave'], [deleteButton,'delete'],
+    [enterGroup,'enter'], [deleteButton,'delete'],
   ]) useWideIcon(control,selectionIcon(icon));
   // Keep the parameter panel's copies, but surface grouping directly on the selection bar.
-  for (const [control,icon] of [[groupButton,'group'],[ungroupButton,'ungroup']]) {
+  for (const [control,icon] of [[leaveGroup,'leave'],[groupButton,'group'],[ungroupButton,'ungroup']]) {
     labelIconButton(control,control.textContent);
     control.classList.add('chrome-icon','group-command');
     control.prepend(selectionIcon(icon));
@@ -3226,7 +3227,7 @@ try {
   const shapeEdit = iconButton(toolbarButtons,'text','编辑文字',editObjectText,'shape-edit-text');
   shapeEdit.replaceChildren(selectionIcon('edit'));
   toolbarButtons.append(
-    groupButton,ungroupButton,changeShape,shapeDivider,shapeMenus.fill.trigger,shapeMenus.stroke.trigger,shapeMenus.routing.trigger,shapeMenus.more.trigger,
+    leaveGroup,groupButton,ungroupButton,changeShape,shapeDivider,shapeMenus.fill.trigger,shapeMenus.stroke.trigger,shapeMenus.routing.trigger,shapeMenus.more.trigger,
     textDivider,shapeEdit,shapeMenus.textColor.trigger,shapeMenus.text.trigger,shapeMenus.alignment.trigger,
     actionDivider,shapeMenus.actions.trigger);
   const shapeUnlock = iconButton(toolbarButtons,'unlock','解锁',() => sdk.unlockSelection(),'shape-unlock');
@@ -3618,17 +3619,18 @@ try {
   const clamp = (value,min,max) => Math.min(Math.max(value,min),Math.max(min,max));
   const positionShapeToolbar = () => {
     shapeFrame = 0;
-    const transform = shapeBounds && anchors.readTransform();
+    const groupScope = !leaveGroup.hidden;
+    const transform = (shapeBounds || groupScope) && anchors.readTransform();
     if (!landscape.matches) {
       compactGroup.hidden = !transform || !!dockPanel || !properties.hidden;
       if (compactGroup.hidden) {
-        if (compactGroup.childElementCount) toolbarButtons.prepend(groupButton,ungroupButton);
+        if (compactGroup.childElementCount) toolbarButtons.prepend(leaveGroup,groupButton,ungroupButton);
         return;
       }
-      if (!compactGroup.childElementCount) compactGroup.append(groupButton,ungroupButton);
+      if (!compactGroup.childElementCount) compactGroup.append(leaveGroup,groupButton,ungroupButton);
       const pos = positionDemoShapeToolbar(shapeBounds,transform,
         [8,64,workspace.clientWidth-8,workspace.clientHeight-84],
-        [compactGroup.offsetWidth,compactGroup.offsetHeight]);
+        [compactGroup.offsetWidth,compactGroup.offsetHeight],{groupScope});
       if (!pos) { compactGroup.hidden = true; return; }
       compactGroup.style.left = pos.x+'px';
       compactGroup.style.top = pos.y+'px';
@@ -3644,7 +3646,7 @@ try {
     // Leave the connectable objects' bottom attachment port and its hit area clear.
     const hasPorts = ['shape','sticky','image'].includes(shapeToolbar.dataset.kind) && shapeToolbar.dataset.locked !== 'true';
     const position = positionDemoShapeToolbar(shapeBounds, transform, [margin, topEdge, stage.width-margin, bottomEdge], [w,h],
-      wide ? {gapBelow:hasPorts ? 44 : 24,panelSpace:41+separation} : undefined);
+      {gapBelow:hasPorts ? 44 : 24,panelSpace:41+separation,groupScope});
     if (!position) { shapeToolbar.hidden = true; properties.style.removeProperty('--toolbar-space'); return; }
     const sidebar = visibleRightPanel();
     const sidebarLeft = sidebar ? sidebar.getBoundingClientRect().left-stage.left : stage.width;
@@ -3656,7 +3658,7 @@ try {
     const {placement,selection:[x0,,x1]} = position;
     const x = docked ? margin : Math.min(position.x,rightEdge-w);
     const y = docked ? topEdge : position.y;
-    const placeAbove = placement === 'above';
+    const placeAbove = placement === 'above' && (!groupScope || y-topEdge >= bottomEdge-y-h);
     shapeToolbar.dataset.placement = docked ? 'docked' : placement;
     shapeToolbar.style.left = `${x}px`; shapeToolbar.style.top = `${y}px`;
     if (docked) properties.style.setProperty('--toolbar-space',`${h+8}px`);
@@ -3683,7 +3685,7 @@ try {
     panel.style.left = `${panelX-x}px`;
   };
   scheduleShapeToolbar = () => {
-    if (shapeBounds && !shapeFrame) shapeFrame = requestAnimationFrame(positionShapeToolbar);
+    if ((shapeBounds || !leaveGroup.hidden) && !shapeFrame) shapeFrame = requestAnimationFrame(positionShapeToolbar);
   };
   const shapeResize = new ResizeObserver(() => { scheduleShapeToolbar(); scheduleVideoToolbar(); });
   shapeResize.observe(workspace); shapeResize.observe(tools); shapeResize.observe(properties);
@@ -3697,12 +3699,14 @@ try {
       openShapeMenu(null);
     }
     shapeTarget = target;
-    const toolbarAvailable = Boolean(kind && state.surface.available && !state.activeContacts && selected.bounds && (!unlockOnly || canUnlock));
+    const groupScope = !leaveGroup.hidden;
+    const toolbarAvailable = groupScope || Boolean(kind && state.surface.available && !state.activeContacts && selected.bounds && (!unlockOnly || canUnlock));
     const offersGroup = !groupButton.hidden || !ungroupButton.hidden;
-    shapeBounds = toolbarAvailable && (wide || offersGroup) ? selected.bounds : null;
-    if (wide || !shapeBounds) {
+    shapeBounds = groupScope ? selected.groupScopeBounds ?? null
+      : toolbarAvailable && (wide || offersGroup) ? selected.bounds : null;
+    if (wide || (!shapeBounds && !groupScope)) {
       compactGroup.hidden = true;
-      if (compactGroup.childElementCount) toolbarButtons.prepend(groupButton,ungroupButton);
+      if (compactGroup.childElementCount) toolbarButtons.prepend(leaveGroup,groupButton,ungroupButton);
     }
     parametersToggle.disabled = cropActive;
     narrowCrop.hidden = wide || !cropActive;
@@ -3718,12 +3722,12 @@ try {
       }
       return;
     }
-    shapeToolbar.dataset.kind = kind;
-    toolbarButtons.setAttribute('aria-label',cropActive ? '图片裁剪工具栏' : toolbarLabels[kind]);
+    shapeToolbar.dataset.kind = kind ?? 'selection';
+    toolbarButtons.setAttribute('aria-label',groupScope ? '组合编辑工具栏' : cropActive ? '图片裁剪工具栏' : toolbarLabels[kind]);
     for (const key of ['stroke','fill']) {
       const {trigger} = shapeMenus[key];
       const isTableFill = key === 'fill' && kind === 'table';
-      trigger.hidden = cropActive || (isTableFill ? tableFillGroup.hidden
+      trigger.hidden = !kind || cropActive || (isTableFill ? tableFillGroup.hidden
         : !(style.writable || appearanceDenied) || style[`${key}Eligible`].length === 0);
       setDisabledReason(trigger,!isTableFill && appearanceDenied ? '当前权限上下文不可用，无法调整选区外观' : '');
     }
@@ -3738,7 +3742,7 @@ try {
     appearanceIcon.toggleAttribute('hidden',showsPosition);
     changeShape.hidden = kind !== 'shape' || cropActive || locked;
     shapeMenus.routing.trigger.hidden = kind !== 'connector' || connectorOptions.hidden;
-    more.hidden = cropActive || (!visibleQuickControls(shapeMenus.more.panel) &&
+    more.hidden = !kind || cropActive || (!visibleQuickControls(shapeMenus.more.panel) &&
       [inkPosition,sizeGroup,imageSizeGroup,sectionGroup,tableGroup].every(group => group.hidden));
     shapeMenus.actions.trigger.hidden = cropActive || objectGroup.hidden;
     shapeEdit.hidden = editButton.hidden || wide && hasText || cropActive;
@@ -3748,7 +3752,7 @@ try {
     const hasAppearance = appearanceTriggers.some(trigger => !trigger.hidden);
     shapeDivider.hidden = changeShape.hidden || !hasAppearance;
     textDivider.hidden = changeShape.hidden || !hasAppearance || textTriggers.every(trigger => trigger.hidden);
-    const beforeActions = [groupButton,ungroupButton,tableQuick,imageGroup,cropZoomGroup,shapeEdit,changeShape,
+    const beforeActions = [leaveGroup,groupButton,ungroupButton,tableQuick,imageGroup,cropZoomGroup,shapeEdit,changeShape,
       ...Object.values(shapeMenus).filter(menu => menu !== shapeMenus.actions).map(({trigger}) => trigger)];
     actionDivider.hidden = shapeMenus.actions.trigger.hidden || beforeActions.every(element => element.hidden);
     if (shapeMenu && (shapeMenus[shapeMenu].trigger.hidden || shapeMenus[shapeMenu].trigger.disabled)) openShapeMenu(null);
@@ -3758,7 +3762,7 @@ try {
       else { shapeBounds = null; shapeToolbar.hidden = true; }
     } else {
       shapeToolbar.hidden = !hasControls;
-      syncNarrowSelection(hasControls,selected,text);
+      syncNarrowSelection(hasControls && selected.count > 0,selected,text);
       scheduleShapeToolbar();
     }
   }
@@ -4658,7 +4662,7 @@ try {
     [$('image-download'),'下载原图'],
   ];
   for (const [control,label] of selectionLabels) control.dataset.narrowLabel = label;
-  for (const control of [groupButton,ungroupButton,shapeEdit,tableEdit,crop,replace]) {
+  for (const control of [enterGroup,leaveGroup,groupButton,ungroupButton,shapeEdit,tableEdit,crop,replace]) {
     const action = control.onclick;
     control.onclick = event => {
       if (!landscape.matches) closeDockPanel(true);
@@ -4717,7 +4721,6 @@ try {
       control.classList.toggle('narrow-row',!wide);
     }
     move(insertPaste,boardGroup,extraObjects);
-    move(leaveGroup,objectGroup,otherSection);
     pagePanel.hidden = zoomPanel.hidden = mapPanel.hidden = true;
     for (const node of [shapeOptions,insertObjects,extraObjects,anchorGroup,toolbarButtons])
       node.classList.toggle('narrow-grid',!wide);
@@ -4726,7 +4729,6 @@ try {
       boardGroup.insertBefore(insertPaste,settingsOpen);
       board.insertBefore(boardSessions,boardGroup);
       toolbarButtons.insertBefore(cropZoomGroup,changeShape);
-      deleteButton.before(leaveGroup);
       if (active === narrowPen || compactBrushFocus) brushTool.focus({preventScroll:true});
       else if (active === narrowMore || narrowTrigger === narrowMore) moreToggle.focus({preventScroll:true});
     } else {
@@ -5028,7 +5030,7 @@ try {
     groupButton.hidden = !writableSelection || selected.count < 2; groupButton.disabled = !capability('group');
     ungroupButton.hidden = !writableSelection || selected.count !== 1 || selected.kind !== 9; ungroupButton.disabled = !capability('ungroup');
     enterGroup.hidden = !writableSelection || selected.count !== 1 || selected.kind !== 9;
-    leaveGroup.hidden = !clipboardReady || !selected.groupScope;
+    leaveGroup.hidden = !clipboardReady || !selecting || !selected.groupScope;
     pasteButton.hidden = !clipboardReady || !(writableSelection || copiedObjects) || locked;
     const pasteReason = clipboardDenied || (!copiedObjects && !navigator.clipboard?.readText ? '系统剪贴板不可读，当前画板没有复制的对象' : '');
     setDisabledReason(pasteButton,pasteReason);
@@ -5037,8 +5039,8 @@ try {
     setDisabledReason(insertPaste,!clipboardReady ? '请先完成正在进行的编辑' : pasteReason);
     const anchorActions = selectionActions && Boolean(floatingKind) && Boolean(selected.bounds);
     syncObjectActionsDock(anchorActions);
-    objectGroup.hidden = !anchorActions && (!wide || leaveGroup.hidden);
-    objectGroup.setAttribute('aria-label',selectionActions ? '选中对象操作' : '剪贴板与组合操作');
+    objectGroup.hidden = !anchorActions;
+    objectGroup.setAttribute('aria-label','选中对象操作');
     syncParameterActions(selectionActions);
     setDisabledReason(undo,state.canUndo ? '' : '没有可撤销的编辑');
     setDisabledReason(redo,state.canRedo ? '' : '没有可重做的编辑');

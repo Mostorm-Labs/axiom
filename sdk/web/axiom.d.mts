@@ -106,7 +106,7 @@ export interface Runtime {
   cutSelection(stamp:Stamp):Promise<CommandResult>;
   duplicateSelection(options?:{offset?:[number,number]}):Promise<CommandResult>;
   pasteObjects(bytes:Uint8Array,options?:{offset?:[number,number]}):Promise<CommandResult>;
-  readSelection():{count:number;roots:Id128[];primary:Id128;status:number;reason:number;groupScope:Id128|null;bounds:[number,number,number,number]|null;actions:{available:boolean;state:number;reason:number}[];generation:Revision;selectionRevision:Revision;kind:number;width:number;height:number;transform:[number,number,number,number,number,number]|null;appearance:{fill:Color;stroke:Color;strokeWidth:number;opacity:number;fillEnabled:boolean;strokeEnabled:boolean}|null};
+  readSelection():{count:number;roots:Id128[];primary:Id128;status:number;reason:number;groupScope:Id128|null;groupScopeBounds:[number,number,number,number]|null;bounds:[number,number,number,number]|null;actions:{available:boolean;state:number;reason:number}[];generation:Revision;selectionRevision:Revision;kind:number;width:number;height:number;transform:[number,number,number,number,number,number]|null;appearance:{fill:Color;stroke:Color;strokeWidth:number;opacity:number;fillEnabled:boolean;strokeEnabled:boolean}|null};
   selectTool(name:'ink'|'select'|'objectEraser'|'partialEraser'|'hand'|'text'):Promise<CommandResult>;
   selectShape(name:'rectangle'|'ellipse'|'triangle'|'line'|'arrow'|'sticky'|'table'|'section'|'diamond'|'parallelogram'):Promise<CommandResult>;
   setSelectionMode(name:'point'|'rectangle'|'lasso'):Promise<CommandResult>;

@@ -1063,7 +1063,7 @@ function ExportDialog({onClose, onExport}: {
 }
 
 function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, rightInset, menus, activeMenu, appearance,
-  tableFill, textColor, onOpen, onDismiss, activeTrigger, popupRef, children, quick, compact, onQuickLayout}: {
+  tableFill, textColor, onOpen, onDismiss, activeTrigger, popupRef, exitGroup, children, quick, compact, onQuickLayout}: {
   selection?: Selection;
   camera?: RuntimeState['camera'];
   viewport: LayoutRectangle;
@@ -1079,6 +1079,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   onDismiss: (restoreFocus: boolean) => void;
   activeTrigger?: React.Ref<React.ElementRef<typeof Pressable>>;
   popupRef?: React.Ref<SelectionPopupHandle>;
+  exitGroup?: ReactNode;
   children?: ReactNode;
   quick?: ReactNode;
   compact?: {maxQuickHeight: number};
@@ -1099,10 +1100,12 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const {x: chromeX, y: chromeY, width, height} = viewport;
   const hasPorts = kind === 'shape' || kind === 'sticky' || kind === 'image';
   // The iPad toolbar uses safe-area coordinates inside the full canvas.
-  const position = selection?.bounds && camera && size ? positionDemoShapeToolbar(
-    selection.bounds, [camera.scale, 0, 0, camera.scale, camera.x - chromeX, camera.y - chromeY],
+  const groupScope = Boolean(exitGroup && selection?.groupScope);
+  const position = selection && camera && size ? positionDemoShapeToolbar(
+    groupScope ? selection.groupScopeBounds : selection.bounds,
+    [camera.scale, 0, 0, camera.scale, camera.x - chromeX, camera.y - chromeY],
     [8, topInset, width - 8, height - bottomInset], size,
-    chrome ? {gapBelow:hasPorts ? 44 : 24, panelSpace:chrome.selectionMenuSpace} : undefined,
+    {groupScope,gapBelow:hasPorts ? 44 : 24,panelSpace:chrome?.selectionMenuSpace},
   ) : null;
   const visible = Boolean(position);
   const menuWidth = Math.max(0, Math.min(chrome?.selectionMenuWidth ?? ui(264), width - 16));
@@ -1111,7 +1114,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const left = position ? Math.min(position.x, rightEdge - (size?.[0] ?? 0)) : 0;
   const roomAbove = position ? position.y - topInset - 6 : 0;
   const roomBelow = position && size ? height - bottomInset - position.y - size[1] - 6 : 0;
-  const preferAbove = landscape ? position?.placement === 'above' : roomAbove > roomBelow;
+  const preferAbove = landscape && !groupScope ? position?.placement === 'above' : roomAbove > roomBelow;
   const sidebarOverlap = !compact && rightInset > 0 && rightEdge > leftOfSidebar;
   const showsPosition = kind === 'ink' && selection?.actions[selectionAction.transform]?.available;
   const values = appearance?.values;
@@ -1155,6 +1158,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   };
   const controls = (
     <>
+      {exitGroup}
       {changeShape && <>
         <DemoButton label="变换图形" description="当前 SDK 不支持变换选中对象的图形" icon="shape" variant="object" disabled />
         {divider}
@@ -2681,7 +2685,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const unlockOnly = can('unlock');
   const actionsAvailable = ready && selectedCount > 0 && !textSession && !crop && !activeContacts &&
     (can('delete') || can('order') || can('lock') || can('unlock') || can('group') || can('ungroup') ||
-      selection?.kind === 9 && can('transform') || Boolean(clipboard || selection?.groupScope));
+      selection?.kind === 9 && can('transform') || Boolean(clipboard));
   const canFormatText = can('transform') && (hasShapeText || editsObjectText && inspected?.text.hasText);
   const tableCellText = table?.editable && cellTarget && selectedCell?.text ? selectedCell : undefined;
   const selectedFormat = tableCellText?.format ?? (canFormatText ? inspected?.text.format : undefined);
@@ -2712,7 +2716,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   }, true);
   const objectsSelected = Boolean(selection?.count);
   const footerVisible = landscape && (!floatingKind || !selection?.bounds) && ready && !textSession && !crop && !activeContacts &&
-    (objectsSelected || Boolean(clipboard || selection?.groupScope));
+    !selection?.groupScope && (objectsSelected || Boolean(clipboard));
   const objectSize = can('size') && selection?.count === 1 && floatingKind !== 'image' && (
     <>
       <NumberField label="宽" value={selection.width}
@@ -2769,8 +2773,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <DemoButton label="进入组合" icon={landscape ? 'enter' : undefined}
           onPress={() => actOnSelection(() => controller.enterGroup(), true)} />
       )}
-      {!unlockOnly && selection?.groupScope && <DemoButton label="退出组合" icon={landscape ? 'leave' : undefined}
-        onPress={() => run(() => controller.leaveGroup())} />}
       {can('delete') && <DemoButton label="删除" icon={landscape ? 'delete' : undefined}
         onPress={() => actOnSelection(() => controller.deleteSelection(), true)} />}
     </>
@@ -3520,9 +3522,15 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     {!landscape && eraserButton}
   </>;
 
-  const compactGrouping = !landscape && !dockMenu && !showParameters && !crop && (can('group') || can('ungroup'));
-  const showSelectionToolbar = floatingKind && shapeTargetKey && state && selection?.bounds && !activeContacts && !textSession &&
-    (landscape ? crop || unlockOnly || menus.length || selectedImage?.available || editableObjectText : compactGrouping);
+  const inGroup = Boolean(selection?.groupScope && !crop);
+  const exitGroup = inGroup && <DemoButton label="退出组合" icon="leave" withLabel variant={landscape ? 'object' : undefined}
+    onPress={() => {
+      setDockMenu(undefined);
+      actOnSelection(() => controller.leaveGroup(), true);
+    }} />;
+  const compactGrouping = !landscape && !dockMenu && !showParameters && !crop && (inGroup || can('group') || can('ungroup'));
+  const showSelectionToolbar = (inGroup || (floatingKind && selection?.bounds)) && shapeTargetKey && state && !activeContacts && !textSession &&
+    (landscape ? inGroup || crop || unlockOnly || menus.length || selectedImage?.available || editableObjectText : compactGrouping);
   const selectionCommands = <>
     {!crop && !unlockOnly && groupCommands}
     {crop && (
@@ -3604,6 +3612,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <View style={styles.wrappingGroup}>{historyButton('undo')}{historyButton('redo')}</View>
       </> : dockMenu === 'objects' ? <>
         <View style={styles.wrappingGroup}>
+          {exitGroup}
           {selectionCommands}
           {!unlockOnly && menus.map(name => name !== 'alignment' &&
             <DemoButton key={name} label={DEMO_PARAMETER_SECTIONS[name]} active={activeShapeMenu===name}
@@ -3624,11 +3633,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <SelectionToolbar selection={showSelectionToolbar ? selection : undefined} camera={state?.camera} viewport={viewport}
           topInset={panelTop} bottomInset={bottomInset}
           rightInset={showParameters || dockMenu === 'navigator' ? parameterWidth + dockGutter : 0}
-          menus={compactGrouping || crop || unlockOnly ? [] : menus} activeMenu={activeShapeMenu} appearance={style}
+          menus={compactGrouping || crop || unlockOnly || !objectsSelected ? [] : menus} activeMenu={activeShapeMenu} appearance={style}
           tableFill={tableColor ? {color:tableColor,mixed:tableFillMixed} : undefined}
           textColor={selectedFormat && !selectedFormatMixed ? selectedTextColor : undefined}
           onOpen={openParameterSection} onDismiss={dismissSelectionMenu} activeTrigger={activeSelectionTrigger} quick={quickMenu}
-          popupRef={selectionPopupRef} compact={compactParameters} onQuickLayout={setQuickHeight}>
+          popupRef={selectionPopupRef} compact={compactParameters} onQuickLayout={setQuickHeight} exitGroup={exitGroup}>
           {compactGrouping ? groupCommands : selectionCommands}
         </SelectionToolbar>
       ) : null}

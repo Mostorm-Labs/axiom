@@ -102,6 +102,8 @@ struct SelectionSummary final {
     std::vector<foundation::ObjectId> roots{};
     std::vector<SelectionKindCount> kindCounts{};
     std::optional<foundation::ObjectId> groupScope{};
+    // Independent of the selected members. Entering a group clears the selection.
+    std::optional<foundation::WorldRect> groupScopeBounds{};
     std::uint64_t selectionRevision = 0, semanticGeneration = 0, sceneGeneration = 0,
                   sceneRevision = 0;
     SelectionBoundsSummary bounds{};

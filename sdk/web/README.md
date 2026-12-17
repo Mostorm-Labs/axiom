@@ -358,6 +358,10 @@ when the editor is closed. Active editing keeps its existing formatting scope.
 The Demo uses the flag
 to show text controls in the selected Shape toolbar. The Shell positions the
 toolbar using `readSelection().bounds` and the submitted AnchorLayer transform.
+While editing a group, `readSelection().groupScopeBounds` supplies the active
+group's published world rectangle [left, top, right, bottom], even when no
+member is selected. It is null outside a group or without a usable scene
+rectangle. The ordinary `bounds` field describes selected members only.
 
 Creation tools show a translucent default object under the mouse before pressing:
 rectangles, ellipses and triangles use 120×80 world units, Sticky uses 200×200,

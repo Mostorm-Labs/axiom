@@ -520,6 +520,19 @@ test('shared shape toolbar follows camera projection and moves below a shape nea
   assert.equal(positionDemoShapeToolbar([50, -100, 150, -30], matrix, viewport, toolbar), null);
 });
 
+test('group editing toolbar stays above the scope or pins to the top of the usable viewport', async () => {
+  const {positionDemoShapeToolbar} = await import('../../demos/shared/demo-controls.mjs');
+  const place = bounds => positionDemoShapeToolbar(bounds,[2,0,0,2,10,20],[8,60,492,500],[100,40],
+    {groupScope:true,panelSpace:54});
+  assert.deepEqual(place([40,100,200,250]),
+    {x:200,y:144,placement:'above',selection:[90,220,410,520]});
+  assert.equal(place([0,20,160,140]).y,60);
+  assert.equal(place([-100,100,80,220]).x,39);
+  for (const bounds of [null,[0,400,150,500],[1000,100,1200,300]]) {
+    assert.deepEqual([place(bounds).x,place(bounds).y],[200,60]);
+  }
+});
+
 test('selection toolbar keeps the same DIP gaps when the Windows viewport or camera changes', async () => {
   const {positionDemoShapeToolbar} = await import('../../demos/shared/demo-controls.mjs');
   const selection = [400, 280, 610, 375];

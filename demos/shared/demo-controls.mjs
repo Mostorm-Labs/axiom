@@ -853,24 +853,34 @@ export function describeDemoImage(bytes) {
   return null;
 }
 
-export function positionDemoShapeToolbar(bounds, transform, viewport, size, {gapBelow = 24, panelSpace = 0} = {}) {
-  const [left, top, right, bottom] = bounds;
+export function positionDemoShapeToolbar(bounds, transform, viewport, size, {gapBelow = 24, panelSpace = 0, groupScope = false} = {}) {
   const [a, b, c, d, tx, ty] = transform;
   const [minX, minY, maxX, maxY] = viewport;
   const [width, height] = size;
   if (width > maxX - minX || height > maxY - minY) return null;
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+  const pinned = {x: (minX + maxX - width) / 2, y: minY, placement: 'above',
+    selection: [minX, minY, maxX, minY]};
+  if (!bounds) return groupScope ? pinned : null;
+  const [left, top, right, bottom] = bounds;
   const corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
   const xs = corners.map(([x, y]) => a * x + c * y + tx);
   const ys = corners.map(([x, y]) => b * x + d * y + ty);
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   const y0 = Math.min(...ys), y1 = Math.max(...ys);
-  if (x1 < minX || x0 > maxX || y1 < minY || y0 > maxY) return null;
+  if (x1 < minX || x0 > maxX || y1 < minY || y0 > maxY) return groupScope ? pinned : null;
+  // Scope navigation stays above the group, even when the selection is empty.
+  // Center on the visible portion and pin below the header at the top edge.
+  if (groupScope) return {
+    x: clamp((Math.max(x0,minX) + Math.min(x1,maxX) - width) / 2,minX,maxX-width),
+    y: Math.max(minY, y0 - height - 36),
+    placement: 'above', selection: [x0,y0,x1,y1],
+  };
   // Keep room for selection handles and prefer a side that can also fit the menu.
   const aboveY = y0 - 42 - height, belowY = y1 + gapBelow;
   const above = aboveY - minY, below = maxY - belowY - height;
   const placeAbove = above >= panelSpace || (below < panelSpace && above >= below);
   const room = Math.min(panelSpace, maxY - minY - height);
-  const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
   return {
     x: clamp((x0 + x1 - width) / 2, minX, maxX - width),
     y: clamp(placeAbove ? aboveY : belowY, minY + (placeAbove ? room : 0), maxY - height - (placeAbove ? 0 : room)),

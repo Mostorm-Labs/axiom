@@ -129,6 +129,7 @@ runtime::SelectionSummary CanvasEditingRuntime::selectionSummary() const noexcep
             out.status = S::kStale;
             out.reason = R::kStaleScene;
             out.bounds = {S::kStale, R::kStaleScene, {}};
+            out.groupScopeBounds.reset();
             for (auto& p : out.properties) {
                 p.state = runtime::SelectionPropertyState::kUnavailable;
                 p.reason = R::kStaleScene;
@@ -149,12 +150,17 @@ runtime::SelectionSummary CanvasEditingRuntime::selectionSummary() const noexcep
             stale();
             return out;
         }
+        const auto& projection = sceneCoordinator_->runtimeScene();
+        if (out.groupScope) {
+            const auto* group = projection.find(*out.groupScope);
+            if (group && group->kind == semantic::ObjectKind::kGroup && measured(*group))
+                out.groupScopeBounds = group->worldBounds;
+        }
         if (out.count == 0) {
             out.bounds.reason = R::kNoSelection;
             denyLive(R::kNoSelection);
             return out;
         }
-        const auto& projection = sceneCoordinator_->runtimeScene();
         std::optional<foundation::WorldRect> bounds;
         bool ready = true;
         for (const auto id : out.roots) {

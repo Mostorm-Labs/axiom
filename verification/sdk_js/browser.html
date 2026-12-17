@@ -128,7 +128,12 @@ try {
   assert(b.readState().selected.length===2,'whole multiselection through real region input');
   const grouped=await b.group();const groupId=grouped.section.objectId;
   assert(b.readState().objects===3,'real Group wrapper creation');await b.enterGroup(groupId);
-  assert(b.readSelection().groupScope===groupId,'Group scope readback');await b.leaveGroup();await b.ungroup(groupId);
+  const scope=b.readSelection();
+  assert(scope.groupScope===groupId && scope.groupScopeBounds?.length===4,'Entered group bounds');
+  assert(!scope.count && scope.bounds===null,'Group bounds do not select a member');
+  await b.leaveGroup();
+  assert(b.readSelection().groupScopeBounds===null,'Group scope bounds cleared');
+  await b.ungroup(groupId);
   assert(b.readState().objects===2,'Ungroup preserves both children');
   const section=await b.createSection({title:'JS Section',boundary:[0,0,400,250]});
   assert(b.readSection(section.section.objectId).title==='JS Section','Section create and read');

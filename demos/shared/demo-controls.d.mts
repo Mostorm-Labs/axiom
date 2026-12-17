@@ -184,11 +184,11 @@ export function demoQuickSelection<T extends string | number>(options: readonly 
 export function resolveDemoSelectionToolbar(selection: {count: number; kind: number}): 'shape' | 'connector' | 'text' | 'ink' | 'sticky' | 'image' | 'table' | null;
 export function describeDemoImage(bytes: Uint8Array): {filename: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'} | null;
 export function positionDemoShapeToolbar(
-  bounds: readonly [number, number, number, number],
+  bounds: readonly [number, number, number, number] | null,
   transform: readonly [number, number, number, number, number, number],
   viewport: readonly [number, number, number, number],
   size: readonly [number, number],
-  options?: {gapBelow?: number; panelSpace?: number},
+  options?: {gapBelow?: number; panelSpace?: number; groupScope?: boolean},
 ): {x: number; y: number; placement: 'above' | 'below'; selection: [number, number, number, number]} | null;
 export function resolveDemoBrushChoices(available?: readonly {profileId:string;revision:number}[]): DemoBrush[];
 export function createDemoCreationAppearance(appearance: Pick<AppearanceAPI | Controller['appearance'], 'readDefaults' | 'setDefaults'>): {

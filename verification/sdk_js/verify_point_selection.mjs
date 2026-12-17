@@ -144,6 +144,62 @@ async function verify(rn,phone){
       closeTo(await box(),b);
       return restored;
     }
+    async function checkGroupExit(){
+      const inspect=()=>page.evaluate(()=>window.demo.readSelection());
+      const group=await inspect(), [l,t,r,b]=await box();
+      const contact=(x,y)=>phone?page.touchscreen.tap(x,y):page.mouse.click(x,y);
+      const exit=button('退出组合');
+      const member=[l+(r-l)*0.15,(t+b)/2];
+      if(phone){
+        await button('更多工具').tap();
+        await page.getByRole('button',{name:/^编辑(选区|对象)/}).tap();
+      }
+      await button(rn?'操作':'更多对象操作').click();
+      await button('进入组合').click();
+      await wait(s=>s.selected.length===0);
+      const confirm=async(count,tag)=>{
+        await exit.waitFor();
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        const selection=await inspect();
+        assert.equal(selection.count,count);
+        assert.equal(selection.groupScope,group.primary);
+        if(!count)assert.equal(selection.bounds,null);
+        closeTo(selection.groupScopeBounds,group.bounds);
+        assert.equal(await exit.count(),1);
+        const rect=await exit.boundingBox();
+        const view=(await read()).camera;
+        const screenTop=selection.groupScopeBounds[1]*view.scale+view.y;
+        assert(rect.y>0 && rect.y+rect.height<screenTop,tag+' '+JSON.stringify({rect,screenTop}));
+        if(output)await page.screenshot({path:path.join(output,name+'-scope-'+tag+'.png')});
+        return rect;
+      };
+      const entered=await confirm(0,'entered');
+      await contact(...member);
+      await wait(s=>s.selected.length===1);
+      const picked=await confirm(1,'member');
+      assert(Math.abs(entered.y-picked.y)<3);
+      // Keep clear of the member’s right connector port at mid-height.
+      await contact((l+r)/2,b-(b-t)*0.14);
+      await wait(s=>s.selected.length===0);
+      const empty=await confirm(0,'empty');
+      assert(Math.abs(entered.y-empty.y)<3);
+      const camera=(await read()).camera;
+      await page.evaluate(()=>window.demo.panBy(0,-80));
+      const panned=await wait(s=>s.camera.y!==camera.y);
+      const moved=await confirm(0,'pan');
+      closeTo([moved.y-entered.y],[panned.camera.y-camera.y],2);
+      await page.evaluate(()=>window.demo.panBy(0,80));
+      await wait(s=>s.camera.y===camera.y);
+      await confirm(0,'restored');
+      if(phone)await exit.tap();else await exit.click();
+      await exit.waitFor({state:'hidden'});
+      assert.equal((await inspect()).groupScope,null);
+      assert.equal((await inspect()).groupScopeBounds,null);
+      assert.equal((await inspect()).generation,group.generation);
+      await contact(...member);
+      await button('取消组合').waitFor();
+      assert.equal((await inspect()).primary,group.primary);
+    }
     if(!phone){
       const group=button('组合');
       await group.waitFor();
@@ -189,6 +245,7 @@ async function verify(rn,phone){
       const sx=(big[2]-big[0])/(afterMove[2]-afterMove[0]);
       const sy=(big[3]-big[1])/(afterMove[3]-afterMove[1]);
       assert(sx>1.1 && Math.abs(sx-sy)<0.02);
+      await checkGroupExit();
       await button('取消组合').click();
       await changed(state);
       await button('组合').waitFor();
@@ -227,6 +284,7 @@ async function verify(rn,phone){
       await button('组合').tap();
       await button('取消组合').waitFor();
       await wait(s=>s.selected.length===1);
+      await checkGroupExit();
       await button('取消组合').tap();
       await wait(s=>s.selected.length===2);
       await button('组合').waitFor();

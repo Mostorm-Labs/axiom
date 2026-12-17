@@ -1122,11 +1122,10 @@ class Session::Impl {
             for (const auto& a : s.actions)
                 actions.push_back(
                     {{"available", a.available()}, {"state", a.state}, {"reason", a.reason}});
-            J bounds = nullptr;
-            if (s.bounds.world) {
-                const auto& b = *s.bounds.world;
-                bounds = {b.left, b.top, b.right, b.bottom};
-            }
+            const auto rect = [](const std::optional<foundation::WorldRect>& box) -> J {
+                if (!box) return nullptr;
+                return {box->left, box->top, box->right, box->bottom};
+            };
             const auto c = facade().readCanvasControlSnapshot(target());
             J appearance = {{"fill",
                              {c.selectedAppearance.fill.r,
@@ -1150,7 +1149,8 @@ class Session::Impl {
                       {"status", s.status},
                       {"reason", s.reason},
                       {"groupScope", s.groupScope ? J(hexId(*s.groupScope)) : J(nullptr)},
-                      {"bounds", bounds},
+                      {"groupScopeBounds", rect(s.groupScopeBounds)},
+                      {"bounds", rect(s.bounds.world)},
                       {"actions", actions},
                       {"generation", std::to_string(s.semanticGeneration)},
                       {"selectionRevision", std::to_string(s.selectionRevision)},
