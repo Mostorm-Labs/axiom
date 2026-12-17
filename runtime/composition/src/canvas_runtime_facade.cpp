@@ -130,6 +130,7 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
       case CanvasControlPayloadKind::kUndo: applied = runtime.undo(); break;
       case CanvasControlPayloadKind::kRedo: applied = runtime.redo(); break;
       case CanvasControlPayloadKind::kClearCanvas: applied = runtime.clearCanvas(); break;
+      case CanvasControlPayloadKind::kClearInk: applied = runtime.clearInk(); break;
       case CanvasControlPayloadKind::kSelectCreationPreset:
         applied = runtime.setPanTool(false) &&
                   runtime.selectCreationPreset(static_cast<canvas::interaction::CreationPreset>(p.creationPreset));
@@ -228,6 +229,7 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
     out.size = runtime.inkSize(); out.opacity = runtime.inkOpacity();
     const auto color = runtime.inkColor(); out.color = {color[0], color[1], color[2], color[3]};
     out.eraserMode = runtime.eraserMode(); out.eraserDiameterLogicalPx = runtime.eraserDiameterLogicalPx();
+    out.inkStrokeCount = runtime.inkStrokeCount();
     out.tool = runtime.textTool() ? CanvasToolKind::kText : runtime.selectionMode() ? CanvasToolKind::kSelect
         : runtime.panTool() ? CanvasToolKind::kPan
         : runtime.toolMode() == canvas::interaction::CanvasEditingRuntime::ToolMode::kObjectEraser ||

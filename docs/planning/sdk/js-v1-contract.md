@@ -134,6 +134,27 @@ Snapshots, History and exported images use authored colors. Changing the
 mode does not finish text editing, change the selection or move the camera.
 Existing close, owner-thread and non-reentrancy rules apply.
 
+### Eraser diameter and ink-only clear
+
+`readBuildInfo().features.clearInk === 1` advertises the additive v1 capability.
+`Runtime.readState()` and the asynchronous Controller state include numeric
+`eraserDiameter` (logical pixels) and `inkStrokeCount` (committed vector and dab
+stroke objects, including off-screen strokes). An omitted diameter in
+`setEraser({mode, diameter})` retains the previous setting. The Demo chooses
+24 px on first use and offers 24, 40, 56, 72 and 80 px. These presets do not
+restrict the SDK's existing positive, finite diameter range.
+
+`clearInk(): Promise<CommandResult>` takes no arguments. It operates on the
+active Runtime document independently of selection, visibility of the viewport
+and tool. A nonempty clear commits a single DeleteObjects operation with a
+RestoreObjects inverse. This preserves non-ink content and other documents.
+An idle clear with no ink succeeds without an operation or history entry.
+Active contacts, competing edits, locked or non-writable ink, and delete
+closures that include non-ink objects prevent the clear. A rejected operation
+does not partially clear ink. Presentation and external durability remain
+separate from the ordinary control receipt. No new handle or byte buffer
+crosses the v1 boundary.
+
 ### Live ink preview color
 
 `readBuildInfo().features.inkPreviewColor === 1` advertises the live ink paint

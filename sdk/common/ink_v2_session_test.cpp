@@ -343,6 +343,38 @@ int main(){
     const auto before=call({{"command","state"}}).at("value").at("generation");
     const auto rejected=sdk::Json::parse(session.call(R"({"command":"control","kind":"inkBrush","value":{"family":7}})"));
     require(!rejected.value("ok",true)&&call({{"command","state"}}).at("value").at("generation")==before,"invalid native config mutated document");
+    const auto stateNow=[&] {return call({{"command","state"}}).at("value");};
+    require(call({{"command","version"}}).at("features").at("clearInk")==1, "missing ink clear support");
+    for (unsigned size : {24,40,56,72,80}) {
+        call({{"command","control"},{"kind","eraser"},{"mode",2},{"diameter",size}});
+        require(stateNow().at("eraserDiameter")==size, "eraser diameter did not round trip");
+    }
+    call({{"command","control"},{"kind","eraser"},{"mode",1}});
+    require(stateNow().at("eraserDiameter")==80 && stateNow().at("generation")==before, "mode reset diameter or edited board");
+    const auto inkCount=stateNow().at("inkStrokeCount").get<unsigned>();
+    require(inkCount>1 && stateNow().at("objects")==inkCount, "committed vector and material ink count");
+    call({{"command","control"},{"kind","shape"},{"value",0}});
+    ++pointer;
+    for (unsigned phase:{0U,1U,2U}) {
+        timestamp+=10'000'000;
+        call({{"command","pointer"},{"source",1},{"pointer",pointer},{"timestampNs",timestamp},
+              {"phase",phase},{"x",15+55*phase},{"y",25+30*phase},{"pressure",.5}});
+        if(!phase)require(!sdk::Json::parse(session.call(R"({"command":"control","kind":"clearInk"})")).at("ok").get<bool>(),
+                          "clear accepted while drawing");
+    }
+    require(stateNow().at("objects")==inkCount+1,"missing non-ink object");
+    call({{"command","control"},{"kind","clearInk"}});
+    const auto cleared=stateNow();
+    require(cleared.at("objects")==1 && cleared.at("inkStrokeCount")==0,"clear must preserve non-ink objects");
+    const auto deletion=semantic::SemanticCodec::decodeProtobufOperation(lastOperation);
+    require(deletion.ok() && std::get<semantic::DeleteObjectsOp>(deletion.operation.payload).object_ids.size()==inkCount,
+            "clear must commit one deletion of ink only");
+    call({{"command","control"},{"kind","clearInk"}});
+    require(stateNow().at("generation")==cleared.at("generation"), "empty clear changed history");
+    call({{"command","control"},{"kind","undo"}});
+    require(stateNow().at("objects")==inkCount+1 && stateNow().at("inkStrokeCount")==inkCount, "undo did not restore all ink");
+    call({{"command","control"},{"kind","redo"}});
+    require(stateNow().at("objects")==1 && stateNow().at("inkStrokeCount")==0, "redo affected other objects");
     call({{"command","close"}});
     std::cout<<"InkV2NativeSession: brush presets, default simulated, real ingress, snapshot, invalid rejection PASS\n";
 }

@@ -520,7 +520,14 @@ try {
   assert.equal(await roundButton.getAttribute('aria-pressed'),'false');
   assert.equal(await page.evaluate(() => sdk.readState().eraserMode), 1);
   const eraserMenu = control('eraser-parameters');
-  assert.deepEqual(await eraserMenu.getByRole('button').allTextContents(),['局部擦除','整个对象']);
+  assert.deepEqual(await eraserMenu.locator('[data-eraser]').allTextContents(),['局部擦除','整个对象']);
+  assert.equal(await eraserMenu.locator('.eraser-sizes').isVisible(),false);
+  await eraserMenu.getByRole('button',{name:'局部擦除'}).click();
+  await control('eraser-size-24').waitFor();
+  assert.deepEqual(await eraserMenu.locator('.eraser-sizes button').allTextContents(),Array(5).fill(''));
+  assert.equal(await control('clear-ink').isDisabled(), true);
+  await control('eraser-size-72').click();
+  await waitFor(() => sdk.readState().eraserDiameter === 72);
   await eraserMenu.getByRole('button',{name:'整个对象'}).click();
   await waitFor(() => sdk.readState().eraserMode === 1);
   await roundButton.click();

@@ -552,6 +552,8 @@ class Session::Impl {
             {"creationMode", s.creationMode},
             {"shape", s.creationPreset},
             {"eraserMode", s.eraserMode},
+            {"eraserDiameter", s.eraserDiameterLogicalPx},
+            {"inkStrokeCount", s.inkStrokeCount},
             {"objects", o ? o->objectCount : 0},
             {"activeContacts", contacts.size() + adapter->activeContacts()},
             {"selected", ids(selected.roots)},
@@ -586,7 +588,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"boardColorMode",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"clearInk",1}, {"boardColorMode",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -1752,6 +1754,10 @@ class Session::Impl {
                 p.kind = K::kUndo;
             else if (kind == "redo")
                 p.kind = K::kRedo;
+            else if (kind == "clearInk") {
+                if (!contacts.empty() || adapter->activeContacts() != 0) return error("BUSY");
+                p.kind = K::kClearInk;
+            }
             else if (kind == "clearCanvas" && adapter->annotationOverlay())
                 p.kind = K::kClearCanvas;
             else if (kind == "pan") {

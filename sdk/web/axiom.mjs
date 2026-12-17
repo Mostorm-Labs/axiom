@@ -709,6 +709,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       zoomAt:(x,y,scale)=>control({kind:'zoom',x,y,scale}),fitContent:()=>control({kind:'fit'}),
       fitSelection:()=>control({kind:'fit',target:1}),fitObject:objectId=>control({kind:'fit',target:2,objectId}),
       resizeSelection:(width,height)=>control({kind:'size',width,height}),transformSelection:matrix=>control({kind:'transform',matrix}),
+      clearInk:()=>control({kind:'clearInk'}),
       deleteSelection:()=>control({kind:'delete'}),lockSelection:value=>control({kind:'lock',value}),
       setSelectionVisible:value=>control({kind:'visible',value}),unlockSelection:()=>control({kind:'unlock'}),
       createSection:options=>section(0,options),wrapInSection:options=>section(1,options),releaseSection:objectId=>section(2,{objectId}),

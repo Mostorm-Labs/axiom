@@ -28,6 +28,11 @@ export function resolveDemoDrawingPreset(preset: DemoDrawingPreset, fonts: reado
   shape: AppearancePatch; connector: AppearancePatch; text: TextCreationDefaults;
 };
 export const DEMO_SELECTION_MODES: readonly (DemoChoice & {readonly icon: 'select' | 'selectBox' | 'lasso'})[];
+export const DEMO_ERASER_SIZES: readonly number[];
+export function demoEraserSize(state?: RuntimeState): number;
+export function selectDemoEraser(sdk: Pick<Controller,'readState'|'selectTool'|'setEraser'>,tool:'partialEraser'|'objectEraser'): Promise<void>;
+export function demoClearKey(state?:RuntimeState): string | undefined;
+export function demoClearInk(sdk: Pick<Controller,'readState'|'clearInk'|'undo'>,undoKey?:string): Promise<string | undefined>;
 export const DEMO_ERASER_MODES: readonly DemoChoice[];
 export const DEMO_PAPER_BACKGROUNDS: Readonly<Record<'parchment' | 'notebook', Readonly<{
   color: string; patternColor: string; opacity: number;

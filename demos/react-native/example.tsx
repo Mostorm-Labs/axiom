@@ -74,6 +74,8 @@ import {
   DEMO_DOCK_ITEMS,
   DEMO_DRAWING_TOOLS,
   DEMO_ERASER_MODES,
+  DEMO_ERASER_SIZES,
+  demoEraserSize, selectDemoEraser, demoClearInk, demoClearKey,
   DEMO_FILL_MODES,
   DEMO_GEOMETRY_TOOLS,
   DEMO_INK_PALETTE,
@@ -2122,6 +2124,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [boardSummary, setBoardSummary] = useState<{key: string; value: BoardOverview}>();
   const [mapFrame, setMapFrame] = useState<{key: string; image: DemoMinimap | null}>();
   const [state, setState] = useState<RuntimeState>();
+  const [clearedInk, setClearedInk] = useState<string>();
   const inkPreview = surfaceEnabled && viewMounted ? demoInkPreview(controller) : undefined;
   const [importing, setImporting] = useState(false);
   const [roundModes, setRoundModes] = useState<ReturnType<typeof resolveDemoRoundModes>>([]);
@@ -2467,7 +2470,19 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     setDockMenu(undefined);
     action();
   };
-  const selectTool = (name: Tool) => run(() => controller.selectTool(name));
+  const selectTool = (name: Tool) => run(() =>
+    name === 'partialEraser' || name === 'objectEraser'
+      ? selectDemoEraser(controller, name) : controller.selectTool(name));
+  const eraserSize = demoEraserSize(state);
+  const setEraserSize = (diameter:number) => run(async () => {
+    const current = await controller.readState();
+    if (current.tool === 2 && !current.creationMode && current.eraserMode === 2)
+      await controller.setEraser({mode:current.eraserMode, diameter});
+  });
+  const undoClear = clearedInk && clearedInk === demoClearKey(state) ? clearedInk : undefined;
+  const clearDisabled = !ready || !!state?.activeContacts || !!state?.pending?.intents.length ||
+    (!undoClear && !state?.inkStrokeCount);
+  const clearAction = () => run(async () => setClearedInk(await demoClearInk(controller,undoClear)));
   const selectShape = (name: Shape, fromInsert = false) => run(async () => {
     await controller.selectShape(name);
     await creationAppearance.select(name);
@@ -3026,6 +3041,56 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       } else toggleDock('map');
     }} />;
   const menuAction = {variant:'menu',withLabel:true,iconSize:17} as const;
+  const eraserSizes = (debug:boolean) => eraser === 'partialEraser' && (
+    <View testID={debug?'eraser-debug-sizes':'eraser-sizes'} style={{gap:5}}>
+      <Text style={{fontSize:12,color:chromeColors.muted}}>橡皮大小</Text>
+      <View accessibilityLabel="橡皮大小" style={{flexDirection:'row',gap:4}}>
+        {DEMO_ERASER_SIZES.map(size=>{
+          const selected=eraserSize===size;
+          return <Pressable key={size} testID={(debug?'eraser-debug-size-':'eraser-size-')+size}
+            accessibilityRole="button" accessibilityLabel={size+' px'}
+            accessibilityState={{selected,disabled:!ready}} disabled={!ready}
+            {...(isWebDemo ? {'aria-pressed':selected} : {})}
+            onPress={()=>setEraserSize(size)}
+            style={({pressed})=>({flex:1,borderRadius:6,minHeight:debug && !touch ? 32 : 44,
+              alignItems:'center',justifyContent:'center',
+              backgroundColor:selected?chromeColors.tint:pressed?chromeColors.control:'transparent'})}>
+            <View style={{width:size/4,height:size/4,borderRadius:size/8,
+              backgroundColor:selected?chromeColors.tintInk:chromeColors.ink}} />
+          </Pressable>;
+        })}
+      </View>
+    </View>
+  );
+  const eraserPanel = (
+    <View testID="eraser-parameters" style={{padding:landscape ? 7 : 5, gap:9}}>
+      <View style={{flexDirection:'row',padding:2,gap:3,borderRadius:8,backgroundColor:chromeColors.control}}>
+        {[...DEMO_ERASER_MODES].reverse().map(mode => {
+          const selected = eraser === mode.id;
+          return <Pressable key={mode.id} accessibilityRole="button" accessibilityLabel={mode.label}
+            accessibilityState={{selected,disabled:!ready}} disabled={!ready}
+            {...(isWebDemo ? {'aria-pressed':selected} : {})}
+            onPress={()=>selectTool(mode.id as Tool)}
+            style={({pressed})=>({flex:1,minHeight:touch||!landscape?44:32,alignItems:'center',justifyContent:'center',
+              borderRadius:6,backgroundColor:selected?chromeColors.tint:'transparent',opacity:pressed ? 0.7 : 1})}>
+            <Text style={{fontSize:13,fontWeight:selected?'600':'400',color:selected?chromeColors.tintInk:chromeColors.ink}}>{mode.label}</Text>
+          </Pressable>;
+        })}
+      </View>
+      {eraserSizes(false)}
+      <Pressable testID="clear-ink" accessibilityRole="button" accessibilityLabel={undoClear?'撤销清空':'清空画板'}
+        accessibilityHint={undoClear?'恢复刚清除的笔迹':'仅清除当前画板的笔迹，保留其他对象'}
+        disabled={clearDisabled} accessibilityState={{disabled:clearDisabled}} onPress={clearAction}
+        style={({pressed})=>({flexDirection:'row',alignItems:'center',gap:6,paddingTop:6,
+          minHeight:touch||!landscape?44:34,borderTopWidth:1,borderTopColor:chromeColors.rule,opacity:clearDisabled ? 0.48 : pressed ? 0.7 : 1})}>
+        <ChromeIcon icon={undoClear?'undo':'delete'} size={16} color={undoClear?chromeColors.tintInk:chromeColors.danger} />
+        <Text style={{flex:1,fontSize:13,fontWeight:'500',color:undoClear?chromeColors.tintInk:chromeColors.danger}}>
+          {undoClear?'撤销清空':'清空画板'}
+        </Text>
+        <Text style={{fontSize:11,color:chromeColors.muted}}>{undoClear?'已清除笔迹':'仅清除笔迹'}</Text>
+      </Pressable>
+    </View>
+  );
   const dockContents = (
     <>
       {dockMenu === 'select' && (
@@ -3040,15 +3105,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           ))}
         </View>
       )}
-      {(dockMenu === 'eraser' || dockMenu === 'eraserTray') && (
-        <View style={landscape ? styles.optionRow : styles.wrappingGroup}>
-          {DEMO_ERASER_MODES.map(mode => (
-            <DemoButton key={mode.id} label={mode.label} active={eraser === mode.id} disabled={!ready}
-              icon={landscape ? mode.id === 'partialEraser' ? 'eraser' : 'selectBox' : undefined} withLabel={landscape}
-              onPress={() => choose(() => selectTool(mode.id as Tool))} />
-          ))}
-        </View>
-      )}
+      {(dockMenu === 'eraser' || dockMenu === 'eraserTray') && eraserPanel}
       {dockMenu === 'brush' && brush && (
         <>
           {landscape ? <QuickPalette label="画笔颜色" scheme={useClassicInk && preferences.palette==='clear' ? undefined : preferences.palette} color={brush.color} none={false} onChoose={changeBrushColor}
@@ -3414,7 +3471,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               <QuickChoices label="选择方式" options={DEMO_SELECTION_MODES} value={selectionMode}
                 onChoose={mode => run(() => controller.setSelectionMode(mode as SelectionMode))} />
             ) : erasing && (
-              <QuickChoices label="擦除方式" options={DEMO_ERASER_MODES} value={eraser} onChoose={mode => selectTool(mode as Tool)} />
+              <View style={{gap:9}}>
+                <QuickChoices label="擦除方式" options={[...DEMO_ERASER_MODES].reverse()} value={eraser} onChoose={mode => selectTool(mode as Tool)} />
+                {eraserSizes(true)}
+              </View>
             ))}
             {renderParameterSection(DEMO_PARAMETER_SECTIONS.fill,style && fillAvailable ?
               <ShapeFields menu="fill" appearance={style} change={changeAppearance} /> : tableFillField,'fill')}
@@ -3539,7 +3599,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       tools={{...dockItems,select:{active:selecting,onPress:()=>choose(()=>selectTool('select'))}}}
       selected={objectsSelected ? selectedCount > 1 ? '编辑已选的 '+selectedCount+' 个对象' : '编辑'+objectName : undefined}
       currentShape={activeShape?.id} selectShape={id=>choose(()=>selectShape(id))}
-      brush={brushChoice} brushes={brushes} size={brush?.size} ink={ink} erasing={erasing} eraser={eraser}
+      brush={brushChoice} brushes={brushes} size={brush?.size} ink={ink} erasing={erasing} eraser={eraser} eraserPanel={eraserPanel}
       badge={compactBadge} color={visibleInk ? hexColor(visibleInk) : undefined}
       startPen={()=>{showCompact('pens');if (!erasing && !ink) selectTool('ink');}}
       pickPen={pen=>{setDockMenu('pens');selectBrush(pen);}}
@@ -3689,7 +3749,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           bottomPanel ? {bottom: landscape && dockMenu === 'zoom' && !bottomStacked ? dockBottom + railHeight + chromeGap
             : widthMenu ? bottomInset-2 : bottomInset}
             : {top:editorChrome && toolbarMenu ? toolTop + chromeMetrics.cell + (touch ? 6 : 14) : panelTop},
-          inkMenu && {alignItems:'flex-end', right:(viewport.width-(brushTrayWidth ?? 0))/2},
+          (inkMenu || dockMenu === 'eraserTray') && {alignItems:'flex-end', right:(viewport.width-(brushTrayWidth ?? 0))/2},
           (boardMenu || dockMenu === 'map') && [styles.leftPanel, (editorChrome || isWindows) && {left:dockGutter}],
           navigator && styles.rightPanel,
           landscape && navigator && {bottom:bottomInset,right:dockGutter},
@@ -3699,6 +3759,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             maxHeight: dockPanelMaxHeight,
           }, landscape && navigator && {width:parameterWidth,flex:1}, isWindows && dockMenu === 'zoom' && {width:124},
           dockMenu === 'map' && styles.mapDockPanel,
+          (dockMenu === 'eraserTray' || dockMenu === 'eraser') && {width:276},
           widthMenu && {width:Math.max(282,brushTrayWidth ?? 0)},
           glassChrome && styles.glassSurface]} testID="demo-dock-panel">
             {glassChrome && <DemoGlassBackdrop cornerRadius={9} />}

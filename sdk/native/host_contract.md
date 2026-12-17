@@ -23,6 +23,20 @@ viewport, input and Windows Ink. The default 1080p ceiling fits the canonical
 and Skia preview buffers into 1920×1080 pixels in landscape or 1080×1920 in
 portrait. DirectComposition scales both buffers to the attached HWND.
 
+## Clear committed ink
+
+A Session with `version.features.clearInk === 1` exposes `eraserDiameter` in
+logical pixels and `inkStrokeCount` in its ordinary state response. Send
+`{"command":"control","kind":"eraser","mode":2,"diameter":40}` to set the
+diameter. Mode 1 erases whole objects and mode 2 erases locally.
+
+Use `{"command":"control","kind":"clearInk"}` on the attached owner thread
+with no payload bytes. This uses the existing control receipt and session
+lifetime rules. Active contacts report BUSY. Non-writable ink or a cascade
+into another object rejects the operation. See the [v1 undo and no-op semantics](../../docs/planning/sdk/js-v1-contract.md#eraser-diameter-and-ink-only-clear).
+The Windows annotation overlay's separate `clearCanvas` command still clears
+all object types. No native export or ABI change is required.
+
 ## Shared Skia preview hold
 
 Use the [diagnostics commands](../../docs/planning/sdk/js-v1-contract.md#skia-preview-hold-after-presentation)

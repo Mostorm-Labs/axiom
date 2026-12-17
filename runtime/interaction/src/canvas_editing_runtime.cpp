@@ -2859,12 +2859,26 @@ bool CanvasEditingRuntime::clearCanvas() noexcept {
   } catch (const std::bad_alloc&) { return false; }
 }
 
-bool CanvasEditingRuntime::deleteObjectBatch(std::vector<foundation::ObjectId> ids) {
+bool CanvasEditingRuntime::clearInk() noexcept {
+  if (!textReady() || explicitIntentActive_) return false;
+  try {
+    auto strokes = semanticObjects_.inkStrokeIds();
+    if (strokes.empty()) return true;
+    // Never bypass a lock on a stroke or one of its ancestors.
+    for (const auto id : strokes) if (!textWritable(id)) return false;
+    return deleteObjectBatch(std::move(strokes), false);
+  } catch (const std::bad_alloc&) { return false; }
+}
+
+bool CanvasEditingRuntime::deleteObjectBatch(std::vector<foundation::ObjectId> ids, bool allowCascade) {
+  const auto requested = ids.size();
   const auto forwardId=allocateOperationId(),inverseId=allocateOperationId();
   semantic::Operation operation{forwardId,documentId_,1,1,
       semantic::DeleteObjectsOp{std::move(ids)}};
   const auto plan=operationEngine_.prepare(operation,{semanticObjects_,appliedOperations_,resourceManifestPort_});
   if(plan.disposition!=semantic::PrepareDisposition::kPrepared || !plan.plan) return false;
+  // The delete closure includes the requested IDs. Reject any extra child or connector.
+  if (!allowCascade && plan.plan->deletes.size() != requested) return false;
   semantic::RestoreObjectsOp inverse;
   for(const auto id:plan.plan->deletes) {
     const auto* object=semanticObjects_.find(id); if(!object) return false;

@@ -16,6 +16,9 @@
 namespace canvas::semantic {
 
 namespace {
+constexpr bool isInk(const ObjectRecord& record) noexcept {
+    return record.kind == ObjectKind::kVectorStroke || record.kind == ObjectKind::kDabStroke;
+}
 thread_local bool probe_enabled = false;
 thread_local internal::IndexedAccessProbeSnapshot probe{};
 }
@@ -23,6 +26,7 @@ thread_local internal::IndexedAccessProbeSnapshot probe{};
 class IndexedObjectStore::Storage final {
   public:
     std::map<ObjectId, ObjectRecord> records;
+    std::size_t inkCount = 0;
 };
 
 IndexedObjectStore::IndexedObjectStore()
@@ -32,6 +36,18 @@ IndexedObjectStore::~IndexedObjectStore() = default;
 
 std::size_t IndexedObjectStore::size() const noexcept {
     return storage_->records.size();
+}
+
+std::size_t IndexedObjectStore::inkStrokeCount() const noexcept {
+    return storage_->inkCount;
+}
+
+std::vector<ObjectId> IndexedObjectStore::inkStrokeIds() const {
+    std::vector<ObjectId> result;
+    result.reserve(storage_->inkCount);
+    for (const auto& [id, record] : storage_->records)
+        if (isInk(record)) result.push_back(id);
+    return result;
 }
 
 bool IndexedObjectStore::contains(const ObjectId& id) const noexcept {
@@ -103,6 +119,7 @@ bool IndexedObjectStore::insertFreshInternal(ObjectRecord record) {
     if (!inserted) {
         return false;
     }
+    storage_->inkCount += isInk(record_it->second);
     object_index_->insert(record_it->second);
     return true;
 }
@@ -115,6 +132,8 @@ bool IndexedObjectStore::replaceExistingInternal(ObjectRecord record) {
     }
 
     object_index_->erase(record_it->second);
+    storage_->inkCount -= isInk(record_it->second);
+    storage_->inkCount += isInk(record);
     record_it->second = std::move(record);
     object_index_->insert(record_it->second);
     return true;
@@ -128,6 +147,7 @@ bool IndexedObjectStore::eraseExistingInternal(const ObjectId& id) {
     }
 
     object_index_->erase(record_it->second);
+    storage_->inkCount -= isInk(record_it->second);
     storage_->records.erase(record_it);
     return true;
 }
@@ -169,8 +189,18 @@ void PreparedIndexedContainerApply::publish() noexcept {
         records.find(id)->second = std::move(prepared->second);
         state_->reserved_records.erase(prepared);
     }
-    while (!state_->reserved_records.empty()) records.insert(state_->reserved_records.extract(state_->reserved_records.begin()));
-    for (const auto& id : state_->deletes) records.erase(id);
+    // Prepared replacements preserve kind. Only inserts and removals change the count.
+    auto& inkCount = state_->store.storage_->inkCount;
+    while (!state_->reserved_records.empty()) {
+        auto inserted = records.insert(state_->reserved_records.extract(state_->reserved_records.begin()));
+        if (inserted.inserted) inkCount += isInk(inserted.position->second);
+    }
+    for (const auto& id : state_->deletes) {
+        const auto it = records.find(id);
+        if (it == records.end()) continue;
+        inkCount -= isInk(it->second);
+        records.erase(it);
+    }
     if (state_->stagedIndex) {
         state_->store.object_index_.swap(state_->stagedIndex);
     } else {

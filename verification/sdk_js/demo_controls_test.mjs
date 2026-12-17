@@ -18,6 +18,7 @@ import {
   DEMO_SHAPES,
   DEMO_SELECTION_MODES,
   DEMO_ERASER_MODES,
+  DEMO_ERASER_SIZES, demoEraserSize, selectDemoEraser, demoClearInk, demoClearKey,
   resolveDemoBrushChoices,
 } from '../../demos/shared/demo-controls.mjs';
 
@@ -575,4 +576,49 @@ test('editor preferences validate stored options and leave the active board inde
   assert.deepEqual(demoBuildRows({sdkSemver:'2.3.0',sdkVersion:'2.3.0.0',buildNumber:0}),
     [['SDK 版本','2.3.0'],['Build 号','0']]);
   assert.equal(demoBuildRows({sdkVersion:'1.0.0.7'})[0][1],'1.0.0.7');
+});
+
+test('eraser activation retains a supported diameter and defaults to 24', async () => {
+  assert.deepEqual(DEMO_ERASER_SIZES,[24,40,56,72,80]);
+  const calls=[];
+  let state={tool:0,eraserDiameter:18};
+  const sdk={
+    readState:async()=>state,
+    selectTool:async tool=>calls.push(tool),
+    setEraser:async options=>calls.push(options),
+  };
+  await selectDemoEraser(sdk,'partialEraser');
+  state={tool:2,eraserDiameter:72};
+  assert.equal(demoEraserSize(state),72);
+  await selectDemoEraser(sdk,'objectEraser');
+  assert.deepEqual(calls,['partialEraser',{mode:2,diameter:24},{mode:1,diameter:72}]);
+});
+
+test('clear rejects empty boards, pending input and stale undo buttons', async () => {
+  const calls=[];
+  const state={documentId:'A',target:{runtimeEpoch:'9'},inkStrokeCount:0,canUndo:true,generation:'9007199254740993'};
+  const sdk={
+    readState:()=>({...state}),
+    clearInk:async()=>{calls.push('clear');state.generation='9007199254740994';state.inkStrokeCount=0;},
+    undo:async()=>calls.push('undo'),
+  };
+  await demoClearInk(sdk);
+  state.inkStrokeCount=3;
+  state.activeContacts=1;
+  await demoClearInk(sdk);
+  state.activeContacts=0;
+  state.pending={intents:[{}]};
+  await demoClearInk(sdk);
+  state.pending=undefined;
+  assert.deepEqual(calls,[]);
+  const key=await demoClearInk(sdk);
+  assert.equal(key,demoClearKey(state));
+  state.documentId='B';
+  await demoClearInk(sdk,key);
+  state.documentId='A';
+  state.generation='9007199254740995';
+  await demoClearInk(sdk,key);
+  state.inkStrokeCount=1;
+  await demoClearInk(sdk,key);
+  assert.deepEqual(calls,['clear']);
 });

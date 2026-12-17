@@ -152,6 +152,16 @@ Source and host setup instructions live in `demos/react-native/` in the matching
 Axiom checkout. Applications using their own UI can import the Controller and
 `AxiomCanvasView` directly from `@mostorm/axiom-react-native`.
 
+## Eraser controls
+
+The brush tray and parameter panel show five dot sizes only for partial erase.
+They correspond to 24, 40, 56, 72 and 80 logical pixels. Switching to whole-object
+erase hides the size picker and preserves the selection. The Demo checks
+`inkStrokeCount` for the active board and uses `await controller.clearInk()`.
+The inline undo action is available only while this clear is the latest
+document change. When mixing SDK versions, check
+`(await controller.readBuildInfo()).features.clearInk === 1`.
+
 ## Observing pen acceleration on Android and Windows
 
 The platform preview is a public, session-local capability. The subscription

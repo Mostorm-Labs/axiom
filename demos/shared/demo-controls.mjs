@@ -56,6 +56,40 @@ export const DEMO_SELECTION_MODES = Object.freeze([
   Object.freeze({id: 'lasso', label: '套索', icon: 'lasso'}),
 ]);
 
+export const DEMO_ERASER_SIZES = Object.freeze([24, 40, 56, 72, 80]);
+export function demoEraserSize(state) {
+  return DEMO_ERASER_SIZES.includes(state?.eraserDiameter) ? state.eraserDiameter : DEMO_ERASER_SIZES[0];
+}
+
+// Selecting the tool also exits shape creation, selection and text modes.
+export async function selectDemoEraser(sdk, tool) {
+  const state = await sdk.readState();
+  const mode = tool === 'partialEraser' ? 2 : 1;
+  if (state.creationMode || state.tool !== 2) await sdk.selectTool(tool);
+  await sdk.setEraser({mode, diameter:demoEraserSize(state)});
+}
+
+export function demoClearKey(state) {
+  return state && state.canUndo && state.inkStrokeCount === 0
+    ? [state.documentId, state.target.runtimeEpoch, state.generation].join('/') : undefined;
+}
+
+// The inline Undo belongs only to this clear. Never undo another edit or clear
+// newly arrived ink in response to an old Undo button.
+export async function demoClearInk(sdk, undoKey) {
+  const state = await sdk.readState();
+  if (state.activeContacts || state.pending?.intents.length) return;
+  if (undoKey) {
+    if (demoClearKey(state) === undoKey) await sdk.undo();
+    return;
+  }
+  if (!state.inkStrokeCount) return;
+  await sdk.clearInk();
+  const next = await sdk.readState();
+  if (next.documentId === state.documentId && next.target.runtimeEpoch === state.target.runtimeEpoch &&
+      BigInt(next.generation) === BigInt(state.generation) + 1n) return demoClearKey(next);
+}
+
 export const DEMO_ERASER_MODES = Object.freeze([
   Object.freeze({id: 'objectEraser', label: '整个对象'}),
   Object.freeze({id: 'partialEraser', label: '局部擦除'}),

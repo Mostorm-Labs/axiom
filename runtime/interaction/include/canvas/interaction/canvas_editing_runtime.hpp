@@ -286,6 +286,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                             semantic::PropertyValue value) noexcept;
   [[nodiscard]] bool deleteSelectedObjects() noexcept;
   [[nodiscard]] bool clearCanvas() noexcept;
+  [[nodiscard]] bool clearInk() noexcept;
+  [[nodiscard]] std::size_t inkStrokeCount() const noexcept { return semanticObjects_.inkStrokeCount(); }
   [[nodiscard]] bool selectedObjectLocked() const noexcept;
   [[nodiscard]] std::optional<semantic::ObjectRecord> selectedObjectRecord() const;
   [[nodiscard]] bool setSelectedTransform(const semantic::Transform2D&) noexcept;
@@ -846,7 +848,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::pair<float,float> textContentPoint(float x,float y) const noexcept override { return viewportController_->viewToContent(x,y); }
   void observeApplied(const semantic::Operation&, const semantic::ApplyResult&) noexcept;
   void observeApplied(const semantic::Operation&, semantic::ApplyResult&&) noexcept;
-  [[nodiscard]] bool deleteObjectBatch(std::vector<foundation::ObjectId> ids);
+  [[nodiscard]] bool deleteObjectBatch(std::vector<foundation::ObjectId> ids, bool allowCascade = true);
   [[nodiscard]] bool applyLocalHistoryOperation(
       semantic::Operation forward, semantic::Operation inverse,
       std::span<const std::uint8_t> verifiedBytes = {}) noexcept;

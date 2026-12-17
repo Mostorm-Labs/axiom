@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState, type ReactNode} from 'react';
 import {BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {
-  DEMO_ERASER_MODES, DEMO_GEOMETRY_TOOLS,
+  DEMO_GEOMETRY_TOOLS,
   type DemoBrush, type DemoChromeIcon,
 } from '../../shared/demo-controls.mjs';
 import {compactLayout} from './demo-windows-layout.mjs';
@@ -43,6 +43,7 @@ type Props = {
   tools:Record<'hand'|'select'|'sticky'|'text', {active:boolean; onPress:() => void}>;
   selected?:string; currentShape?:string; selectShape:(id:(typeof DEMO_GEOMETRY_TOOLS)[number]['id']) => void;
   brush?:DemoBrush; brushes:readonly DemoBrush[]; size?:number; color?:string; ink:boolean; erasing:boolean;
+  eraserPanel:ReactNode;
   eraser:'partialEraser'|'objectEraser'; startPen:() => void; pickPen:(pen:DemoBrush) => void;
   setWidth:(width:number) => void; setColor:(hex:string) => void; erase:(id:Props['eraser']) => void;
   badge?:'ready'|'fallback'; colorInput?:ReactNode; children?:ReactNode;
@@ -131,10 +132,7 @@ export function CompactChrome(props: Props) {
             <View style={[s.color,{backgroundColor:hex,borderColor:c.edge}]} />
           </View>,{kind:'chip',active:props.color?.toLowerCase()===hex}))}</View>
       {props.colorInput}
-    </> : erasing ? <View style={s.options}>
-      {DEMO_ERASER_MODES.map(mode=>button(mode.label,()=>props.erase(mode.id as Props['eraser']),
-        tint=><Text style={{color:tint,fontSize:13}}>{mode.label}</Text>,{kind:'choice',active:props.eraser===mode.id}))}
-    </View> : brush && <View style={s.widths} testID="compact-widths">
+    </> : erasing ? props.eraserPanel : brush && <View style={s.widths} testID="compact-widths">
       {widths[brush.id].map((v,i)=>button(name+' · '+['极细','细','适中','粗','极粗'][i],()=>props.setWidth(v),
         tint=><WidthSample pen={brush.id} index={i} color={tint}/>,{kind:'width',active:props.size===v,hint:v+' 画板单位'}))}
     </View>}

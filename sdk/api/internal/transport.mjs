@@ -108,6 +108,7 @@ export function createTransportController(port) {
     undo:()=>control({kind:'undo'}),redo:()=>control({kind:'redo'}),panBy:(x,y)=>control({kind:'pan',x,y}),zoomAt:(x,y,scale)=>control({kind:'zoom',x,y,scale}),
     fitContent:()=>control({kind:'fit'}),fitSelection:()=>control({kind:'fit',target:1}),fitObject:objectId=>control({kind:'fit',target:2,objectId}),
     resizeSelection:(width,height)=>control({kind:'size',width,height}),transformSelection:matrix=>control({kind:'transform',matrix}),
+    clearInk:()=>control({kind:'clearInk'}),
     deleteSelection:()=>control({kind:'delete'}),lockSelection:value=>control({kind:'lock',value}),setSelectionVisible:value=>control({kind:'visible',value}),unlockSelection:()=>control({kind:'unlock'}),
     createSection:options=>section(0,options),wrapInSection:options=>section(1,options),releaseSection:objectId=>section(2,{objectId}),
     reparent:options=>section(3,options),resizeSection:(objectId,boundary)=>section(4,{objectId,boundary}),renameSection:(objectId,title)=>section(5,{objectId,title}),

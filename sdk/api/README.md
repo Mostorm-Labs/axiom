@@ -29,6 +29,18 @@ The query does not alter selection, camera, text editing, or the document.
 The camera accepts positive absolute zoom targets and clamps them to 10%–300%.
 Point-anchored zoom and fit-to-content, selection or object share these limits.
 
+## Eraser and ink-only clear
+
+With `features.clearInk === 1`, `readState()` reports `eraserDiameter` in logical
+pixels and `inkStrokeCount` for the entire active document. Choose an eraser tool
+and use `setEraser({mode:2, diameter:40})` for partial erase or mode 1 for
+whole-object erase. Changing modes alone retains the diameter.
+
+`await controller.clearInk()` removes committed vector and dab strokes in one
+undoable operation, preserving other content. An empty document is a no-op.
+Wait for active contacts and pending edits to finish. Protected ink or a delete
+cascade affecting another object rejects the entire clear.
+
 ## Connector commands
 
 The Controller exposes `createConnector`, `readConnector`, `readConnectorDefaults`, `setConnectorRouting`, `setConnectorDecoration`, and `setConnectorEndpoint`. Read the connector generation before setting an endpoint. Supply one side and a connector-local point or an attachment by object ID. One successful edit produces one operation. Both the anchor route and visible route are read-only coordinate arrays. The Controller copies values across the transport boundary. See the Web SDK documentation for the shared endpoint and receipt contract.

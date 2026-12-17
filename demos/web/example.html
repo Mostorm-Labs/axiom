@@ -416,17 +416,32 @@
   body[data-landscape-chrome=true] #brush-settings-width-row input:is(:hover,:focus) {
     background: var(--demo-control); border-color: var(--demo-edge);
   }
-  body[data-landscape-chrome=true] #tool-options-row[data-from-eraser=true] { width: min(214px, calc(100vw - 16px)); padding: 7px; }
-  body[data-landscape-chrome=true] #eraser-parameters { width: 100%; display: grid; gap: 3px; }
-  .eraser-menu-label { padding: 5px 7px; font-weight: 600; }
-  body[data-landscape-chrome=true] #eraser-parameters button {
-    display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 29px; border: 0;
-    border-radius: 5px; background: transparent; color: var(--demo-ink); font-size: 12px;
+  body[data-landscape-chrome=true] #tool-options-row[data-from-eraser=true] { width:min(276px,calc(100vw - 16px)); padding:12px; }
+  #brush-settings-panel #eraser-parameters, #tool-options-row #eraser-parameters {
+    display:grid; gap:9px; grid-template-columns:minmax(0,1fr); align-items:stretch;
   }
-  body[data-landscape-chrome=true] #eraser-parameters button:is(:hover,[aria-pressed=true]) { background: var(--demo-control); }
-  body[data-landscape-chrome=true] #eraser-parameters svg { width: 14px; height: 14px; color: var(--demo-muted); }
-  body[data-landscape-chrome=true] #eraser-parameters .eraser-check { margin-left: auto; color: var(--demo-ink); }
-  #eraser-parameters [aria-pressed=false] .eraser-check { visibility: hidden; }
+  #tool-options-row #eraser-parameters {width:100%}
+  .eraser-size-picker {display:grid;gap:5px;width:100%;font-size:12px;color:var(--demo-muted)}
+  #eraser-parameters .eraser-choices, #eraser-parameters .eraser-sizes, #properties .eraser-sizes {
+    display:flex; gap:4px; width:100%; margin:0;
+  }
+  #eraser-parameters .eraser-choices, #properties .eraser-sizes {background:var(--demo-control);border-radius:8px;padding:2px}
+  #eraser-parameters button, #properties .eraser-sizes button {
+    flex:1; padding:0; border:none; font-size:13px; color:var(--demo-ink); border-radius:6px; background:transparent;
+  }
+  #eraser-parameters .eraser-sizes button, #properties .eraser-sizes button {display:grid;place-items:center}
+  #eraser-parameters .eraser-sizes button {min-height:44px}
+  .eraser-sizes i {width:var(--dot);height:var(--dot);border-radius:50%;background:currentColor}
+  #tool-options-row #eraser-parameters button[aria-pressed=true], #properties .eraser-sizes button[aria-pressed=true] {
+    background:var(--demo-tint);color:var(--demo-tint-ink);font-weight:600;
+  }
+  #eraser-parameters #clear-ink {
+    display:flex; align-items:center; gap:6px; padding:6px 0 0; border-radius:0;
+    border-top:1px solid var(--demo-rule); color:var(--demo-danger); font-weight:500;
+  }
+  #eraser-parameters #clear-ink[data-undo] {color:var(--demo-tint-ink)}
+  #clear-ink small {margin-left:auto;color:var(--demo-muted);font-size:11px}
+  #clear-ink svg {width:16px;height:16px}
   body[data-landscape-chrome=true] #page-panel { right: 8px; width: 304px; padding: 15px; }
   body[data-landscape-chrome=true] #page-panel > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   body[data-landscape-chrome=true] .page-panel-title { display: flex; align-items: center; gap: 9px; }
@@ -966,9 +981,7 @@
     display: grid; grid-auto-flow: column; grid-auto-columns: minmax(44px,1fr); gap: 1px; margin: 0 5px 6px;
   }
   body[data-landscape-chrome=false] .brush-width-choices button { padding: 0; }
-  body[data-landscape-chrome=false] #eraser-parameters { gap: 4px; margin: 0 5px 6px; }
-  body[data-landscape-chrome=false] #eraser-parameters button { padding-inline: 10px; }
-  body[data-landscape-chrome=false] #eraser-parameters :is(svg,.eraser-menu-label) { display: none; }
+  body[data-landscape-chrome=false] #eraser-parameters { margin:0 5px 6px; }
   body[data-landscape-chrome=false] #shared-colors {
     display: grid; grid-template-columns: repeat(5,minmax(44px,1fr)); justify-items: center; gap: 1px; margin: 0 0 6px;
   }
@@ -1318,7 +1331,8 @@ import {
   DEMO_CONNECTOR_MARKERS, DEMO_CONNECTOR_ROUTES, DEMO_DRAWING_PRESETS, DEMO_LINE_STYLES,
   DEMO_BRUSH_DESCRIPTIONS, DEMO_BRUSH_FAMILIES, DEMO_BRUSH_NIB_COLORS, DEMO_BRUSH_NIBS, DEMO_BRUSH_OPTION_FIELDS, DEMO_BRUSH_RANGES, DEMO_COMPACT_WIDTH, DEMO_DRAWING_TOOLS,
   DEMO_BRUSH_TRAY_INK_TIPS, DEMO_BRUSH_TRAY_OUTLINE_WIDTH,
-  DEMO_ERASER_MODES, DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
+  DEMO_ERASER_MODES, DEMO_ERASER_SIZES, demoEraserSize, selectDemoEraser, demoClearInk, demoClearKey,
+  DEMO_FILL_MODES, DEMO_INSERT_ITEMS, DEMO_PAPER_BACKGROUNDS, DEMO_PRESSURE_SOURCES,
   DEMO_MINIMAP_SIZE, DEMO_PAGE_TABS, DEMO_PARAMETER_SECTIONS, DEMO_QUICK_FILL_MODES, DEMO_QUICK_PARAMETERS,
   DEMO_SELECTION_ICON_PATHS, DEMO_SELECTION_MODES, DEMO_SHAPES, DEMO_INK_PALETTE, DEMO_TEXT_ALIGNMENTS, DEMO_TEXT_FORMATS, createDemoBrushTray, createDemoCreationAppearance,
   demoBoardTitle, demoLandscapeFooter, demoLineStyle, demoLineStylePatch, demoMinimapPoint, demoMinimapRequest, demoMinimapViewport, demoPanToPoint, describeDemoImage,
@@ -1801,7 +1815,7 @@ try {
     const activate = () => id === 'text' ? selectTextTool() : sdk.selectTool(tool.runtimeTool);
     return addTool(label,`tool:${tool.toolCode}`,activate,drawing,id);
   };
-  const selectEraser = () => sdk.selectTool(sdk.readState().eraserMode === 1 ? 'objectEraser' : 'partialEraser');
+  const selectEraser = () => selectDemoEraser(sdk,sdk.readState().eraserMode === 1 ? 'objectEraser' : 'partialEraser');
   const creationAppearance = createDemoCreationAppearance(sdk.appearance);
   const selectCreationTool = async name => {
     await sdk.selectShape(name);
@@ -2463,32 +2477,73 @@ try {
     element.dataset.selection = mode.id; element.setAttribute('aria-pressed', 'false'); return [code, element];
   });
   const eraserGroup = group(toolOptions, 'eraser-parameters');
-  const eraserMenuLabel = wideOnly(document.createElement('span'));
-  eraserMenuLabel.classList.add('eraser-menu-label');
-  eraserMenuLabel.textContent = '擦除方式';
-  eraserGroup.append(eraserMenuLabel);
+  const modeRow = document.createElement('div');
+  modeRow.className = 'eraser-choices';
+  modeRow.setAttribute('role','group');
+  modeRow.setAttribute('aria-label','擦除方式');
+  eraserGroup.append(modeRow);
+  const chooseMode = mode => queueBrush(() => selectDemoEraser(sdk,mode));
   const eraserButtons = DEMO_ERASER_MODES.map(mode => {
-    const element = button(eraserGroup, mode.label, () => {
-      if (landscape.matches) closeDockPanel(true);
-      return sdk.selectTool(mode.id);
-    });
-    const icon = mode.id === 'partialEraser' ? chromeIcon('eraser')
-      : pathIcon('M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4');
-    const check = selectionIcon('done');
-    check.classList.add('eraser-check');
-    element.prepend(wideOnly(icon));
-    element.append(wideOnly(check));
-    element.dataset.eraser = mode.id; element.setAttribute('aria-pressed', 'false'); return [mode.id, element];
+    const element = button(modeRow,mode.label,()=>chooseMode(mode.id));
+    element.dataset.eraser = mode.id;
+    return [mode.id,element];
   });
-  const trayPartialEraser = eraserButtons.find(([id]) => id === 'partialEraser')[1];
-  const trayObjectEraser = eraserButtons.find(([id]) => id === 'objectEraser')[1];
+  modeRow.prepend(eraserButtons.find(([id])=>id==='partialEraser')[1]);
+  const eraserSizes = [];
+  function addEraserSizes(parent,tray) {
+    const picker=document.createElement('div');
+    picker.className='eraser-size-picker';
+    picker.hidden=true;
+    const row = document.createElement('div');
+    row.className = 'eraser-sizes';
+    row.setAttribute('role','group');
+    row.setAttribute('aria-label','橡皮大小');
+    picker.append('橡皮大小',row);
+    parent.append(picker);
+    for (const diameter of DEMO_ERASER_SIZES) {
+      const control = button(row,'',()=>queueBrush(async()=>{
+        const state=sdk.readState();
+        if (state.tool===2 && !state.creationMode && state.eraserMode===2)
+          await sdk.setEraser({mode:2,diameter});
+      }));
+      control.setAttribute('aria-label',diameter+' px');
+      const dot=document.createElement('i');
+      dot.style.setProperty('--dot',diameter/4+'px');
+      control.append(dot);
+      if (tray) control.id='eraser-size-'+diameter;
+      eraserSizes.push([diameter,control]);
+    }
+    return picker;
+  }
+  const trayEraserSizes=addEraserSizes(eraserGroup,true);
+  let clearKey;
+  const clearInkButton = button(eraserGroup,'',()=>{
+    const requested = clearInkButton.hasAttribute('data-undo') ? clearKey : undefined;
+    return queueBrush(async()=>{ clearKey = await demoClearInk(sdk,requested); });
+  },'clear-ink');
+  function syncEraser(state) {
+    const diameter=demoEraserSize(state);
+    trayEraserSizes.hidden = debugEraserSizes.hidden = state.eraserMode !== 2;
+    for(const [value,control] of eraserSizes) control.setAttribute('aria-pressed',String(value===diameter));
+    const undo = Boolean(clearKey && clearKey===demoClearKey(state));
+    clearInkButton.disabled=!!state.activeContacts || !!state.pending?.intents.length || (!undo && !state.inkStrokeCount);
+    if (clearInkButton.childElementCount && clearInkButton.hasAttribute('data-undo')===undo) return;
+    clearInkButton.toggleAttribute('data-undo',undo);
+    const note=document.createElement('small');
+    note.textContent=undo?'已清除笔迹':'仅清除笔迹';
+    const title=undo?'撤销清空':'清空画板';
+    clearInkButton.replaceChildren(undo?chromeIcon('undo'):selectionIcon('delete'),title,note);
+    clearInkButton.setAttribute('aria-label',title);
+    clearInkButton.title=undo?'恢复刚清除的笔迹':'仅清除当前画板的笔迹，保留其他对象';
+  }
   const inputToolDefaults = group(context, 'input-tool-defaults');
   const selectionDefaults = group(inputToolDefaults);
   DEMO_SELECTION_MODES.forEach((mode, code) => selectionButtons.push([code,
     button(selectionDefaults, mode.label, () => sdk.setSelectionMode(mode.id))]));
   const eraserDefaults = group(inputToolDefaults);
-  DEMO_ERASER_MODES.forEach(mode => eraserButtons.push([mode.id,
-    button(eraserDefaults, mode.label, () => sdk.selectTool(mode.id))]));
+  [...DEMO_ERASER_MODES].reverse().forEach(mode => eraserButtons.push([mode.id,
+    button(eraserDefaults, mode.label, () => chooseMode(mode.id))]));
+  const debugEraserSizes=addEraserSizes(eraserDefaults,false);
 
   const connectorOptions=group(context,'connector-options');
   const connectorScope=()=>{
@@ -4605,7 +4660,6 @@ try {
     mapSize = wide ? DEMO_LANDSCAPE_MINIMAP_SIZE : DEMO_MINIMAP_SIZE;
     mapFrame.style.width = `${mapSize.width}px`;
     mapFrame.style.aspectRatio = `${mapSize.width} / ${mapSize.height}`;
-    eraserGroup.append(trayPartialEraser,trayObjectEraser);
     brushSettingsHeader.append(brushParameters);
     morePanel.append(extraObjects,anchorGroup);
     videoToolbar.append(videoMode);
@@ -4835,6 +4889,7 @@ try {
     eraserGroup.hidden = wide ? dockTrigger !== trayEraser : !erasing;
     selectionDefaults.hidden = objectContext || !selecting;
     eraserDefaults.hidden = !erasing;
+    if (erasing) syncEraser(state);
     inputToolDefaults.hidden = selectionDefaults.hidden && eraserDefaults.hidden;
     for (const [code, element] of selectionButtons) element.setAttribute('aria-pressed', String(code === state.selectionMode));
     for (const [id, element] of eraserButtons) element.setAttribute('aria-pressed', String(id === (state.eraserMode === 1 ? 'objectEraser' : 'partialEraser')));

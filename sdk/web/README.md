@@ -448,6 +448,18 @@ outcomes, never a generic transaction or local echo. `resources.list/readBytes`
 allow an external data owner to discover and retain actual resource bytes.
 See `docs/planning/sdk/shell-axis-integration.md` in the source repository.
 
+## Eraser controls
+
+After `await sdk.selectTool('partialEraser')`, use
+`await sdk.setEraser({mode:2,diameter:40})`. Mode 1 removes whole objects.
+The Demo shows five dot sizes only in partial erase mode and retains the
+chosen diameter when switching modes.
+On builds with `sdk.readBuildInfo().features.clearInk === 1`, read
+`eraserDiameter` and `inkStrokeCount` from `sdk.readState()`. Call
+`await sdk.clearInk()` to remove the current document's committed vector and
+dab strokes, including those outside the viewport. A nonempty clear is one
+undo step. Protected ink and cascades to other objects reject the command.
+
 ## Connector editing
 
 Choose the line tool for a free straight segment. The connector tool and quick-create ports initially use orthogonal routing with an end arrow. Each tool remembers its own settings. The Demo exposes route and arrow direction in the properties row.
@@ -508,7 +520,7 @@ or `穿透视频` in the same menu to send gestures through to the canvas. The
 
 | Area | Public methods |
 |---|---|
-| Tools and style | `selectTool`, `selectShape`, `setSelectionMode`, `brushPresets`, `selectBrush`, `setInk`, `setEraser`, `setAppearance` |
+| Tools and style | `selectTool`, `selectShape`, `setSelectionMode`, `brushPresets`, `selectBrush`, `setInk`, `setEraser`, `clearInk`, `setAppearance` |
 | Board display | `readBoardColorMode`, `setBoardColorMode` |
 | Document background | `readBackground`, `setBackground` |
 | View and selection | `readState`, `readBoardOverview`, `readSelection`, `panBy`, `zoomAt`, `fitContent`, `fitSelection`, `fitObject`, `resizeSelection`, `transformSelection`, `deleteSelection`, `lockSelection`, `unlockSelection`, `orderSelection`, `setSelectionVisible` |

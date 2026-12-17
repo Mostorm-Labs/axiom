@@ -102,6 +102,7 @@ enum class CanvasControlPayloadKind : std::uint8_t {
   kDocumentBackground,
   kInkBrushConfig,
   kClearCanvas,
+  kClearInk,
 };
 
 enum class CanvasFitTarget : std::uint8_t { kContent, kSelection, kObject, kWorldRect };
@@ -198,6 +199,7 @@ struct CanvasControlSnapshot final {
   RgbaColor color{};
   float opacity = 1.0F;
   float eraserDiameterLogicalPx = 1.0F;
+  std::uint64_t inkStrokeCount = 0;
   std::uint32_t eraserMode = 1;
   bool writable = true;
   bool targetAvailable = false;
