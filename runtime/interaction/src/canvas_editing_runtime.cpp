@@ -3017,12 +3017,9 @@ bool CanvasEditingRuntime::renderSelectionOverlay() noexcept {
     overlayBounds={static_cast<float>(b.x),static_cast<float>(b.y),static_cast<float>(b.x+b.width),static_cast<float>(b.y+b.height)};
   }
   auto frameStyle = record->kind==semantic::ObjectKind::kConnector ? render::SelectionFrameStyle::kConnector : render::SelectionFrameStyle::kTight;
-  if (record->kind == semantic::ObjectKind::kTable)
+  if (record->kind == semantic::ObjectKind::kTable || record->kind == semantic::ObjectKind::kShape ||
+      record->kind == semantic::ObjectKind::kSticky)
     frameStyle = render::SelectionFrameStyle::kPadded;
-  else if (record->kind == semantic::ObjectKind::kShape || record->kind == semantic::ObjectKind::kSticky)
-    frameStyle = render::SelectionFrameStyle::kPaddedWithCornerRotation;
-  else if (record->kind == semantic::ObjectKind::kImage && !imageCropPresentation_)
-    frameStyle = render::SelectionFrameStyle::kTightWithCornerRotation;
   const auto* previewPose=transformOverrides_.find(record->objectId);
   const auto& pose=previewPose ? *previewPose : record->transform;
   const bool canTransform = !selectedObjectLocked() && !sectionTitleEditorCurrent();
@@ -3032,7 +3029,7 @@ bool CanvasEditingRuntime::renderSelectionOverlay() noexcept {
       record->objectId, overlayBounds, pose,
       true, false, transformDrag_.active(),
       render::HandleCapabilities{canTransform && record->kind!=semantic::ObjectKind::kConnector, canTransform && record->kind!=semantic::ObjectKind::kConnector, canRotate && record->kind!=semantic::ObjectKind::kConnector},
-      snapGuides_, attachmentPoints, hasAttachmentPorts ? 60.0F : 32.0F, frameStyle});
+      snapGuides_, attachmentPoints, frameStyle});
   if(updated)connectorFeedback(selectionView_->editingOverlay());
   if (updated) appendGroupScopeOutline(selectionView_->editingOverlay());
   if (updated) ++selectionOverlayUpdates_;
@@ -3065,6 +3062,13 @@ bool CanvasEditingRuntime::selectionPointer(std::uint64_t pointer, input::Pointe
 
 bool CanvasEditingRuntime::hoverSelectionAtViewPoint(float x,float y) noexcept {
   bool changed=false;
+  // The last preview handoff may have released the overlay even though its
+  // selection is still painted on the canonical canvas. Restore hit geometry
+  // on demand, without forcing a frame for a cursor-only change.
+  if (selectionMode_ && !panTool_ && !selection_.primary().isZero() && !regionSelectionActive() &&
+      !selectionTransformActive() && x>=0 && y>=0 &&
+      (!selectionView_ || selectionView_->editingOverlay().viewGeneration()!=cameraGeneration()))
+    (void)renderSelectionOverlay();
   const auto prior=connectorHover_;
   connectorHover_.reset();
   if(std::isfinite(x)&&std::isfinite(y)&&x>=0&&y>=0&&!endpointDrag_ && !creationActive()) {
@@ -3175,7 +3179,14 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
       // Rebuild from the down poses so the opposite corner stays fixed, even
       // after many events or when the pointer grabbed the edge of a grip.
       semantic::Transform2D delta{1, 0, 0, 1, dx, dy};
-      if (editingHandle_ != render::HandleKind::kNone) {
+      if (editingHandle_ == render::HandleKind::kRotation) {
+        const auto& box = editingLocalBounds_;
+        const double cx = (box.left + box.right)*0.5, cy = (box.top + box.bottom)*0.5;
+        const double angle = std::atan2(world.second-cy,world.first-cx) -
+                             std::atan2(editingDownWorld_.y-cy,editingDownWorld_.x-cx);
+        const double c=std::cos(angle), s=std::sin(angle);
+        delta = {c,s,-s,c,cx*(1-c)+cy*s,cy*(1-c)-cx*s};
+      } else if (editingHandle_ != render::HandleKind::kNone) {
         using H = render::HandleKind;
         const bool left = editingHandle_ == H::kTopLeft || editingHandle_ == H::kBottomLeft;
         const bool top = editingHandle_ == H::kTopLeft || editingHandle_ == H::kTopRight;

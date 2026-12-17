@@ -346,7 +346,7 @@ TEST_F(SelectionInput, MultipleRootsShareOneFrameAndOnlyWritableCorners) {
         for (std::size_t i=0;i<corners.size();++i)
             EXPECT_EQ(overlay->hitTest(frame.corners[i]),writable?corners[i]:H::kNone);
         EXPECT_EQ(overlay->handle(H::kTop).kind,H::kNone);
-        EXPECT_EQ(overlay->handle(H::kRotation).kind,H::kNone);
+        EXPECT_EQ(overlay->handle(H::kRotation).kind,writable ? H::kRotation : H::kNone);
     };
     ASSERT_TRUE(f.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kContextUnavailable));
     check(false);

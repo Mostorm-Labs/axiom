@@ -84,6 +84,12 @@ AXIOM_NATIVE_API int axiom_native_android_ink_covered_frame(const char* session,
    on leave. This call uses the current attachment generation and has no
    borrowed buffers. OK means the fact was accepted for transient feedback. */
 AXIOM_NATIVE_API int axiom_native_hover(const char* session,uint64_t generation,float x,float y);
+/* Same admission and coordinates as hover. cursor is required, borrowed only
+   during this call and set to zero on leave or error. On OK: 0 default,
+   1..4 resize (EW, NWSE, NS, NESW), 5..12 curved rotation arrows facing
+   east, southeast, south, southwest, west, northwest, north, northeast. */
+AXIOM_NATIVE_API int axiom_native_hover_cursor(const char* session,uint64_t generation,
+ float x,float y,uint32_t* cursor);
 /* Borrowed for this synchronous UI-owner-thread, non-reentrant call only.
    Requires the exact current attachment generation; no buffer is retained.
    OK means camera applied, not frame presentation or document persistence. */

@@ -56,6 +56,12 @@ JNIEXPORT jlong JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_attach(JNIEnv* e,
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_detach(JNIEnv* e,jobject,jstring t,jlong g){return axiom_native_detach(string(e,t).c_str(),std::uint64_t(g))==0;}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_resize(JNIEnv* e,jobject,jstring t,jlong g,jfloat w,jfloat h,jfloat d){return axiom_native_resize(string(e,t).c_str(),std::uint64_t(g),w,h,d)==0;}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_frame(JNIEnv* e,jobject,jstring t,jlong g){return axiom_native_frame(string(e,t).c_str(),std::uint64_t(g))==0;}
+JNIEXPORT jint JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_hoverCursor(
+    JNIEnv* e, jobject, jstring token, jlong generation, jfloat x, jfloat y) {
+  uint32_t cursor=0;
+  return axiom_native_hover_cursor(string(e,token).c_str(),std::uint64_t(generation),x,y,&cursor)==AXIOM_NATIVE_OK
+    ? static_cast<jint>(cursor) : 0;
+}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_input(
     JNIEnv* e,jobject,jstring t,jlong g,jlong pointer,jlongArray time,jfloatArray points,
     jint phase,jint tool,jboolean pressure) {

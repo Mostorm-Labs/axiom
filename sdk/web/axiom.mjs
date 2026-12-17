@@ -5,6 +5,13 @@ import {adaptController} from '../api/internal/controller.mjs';
 import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
+// Indexed by the private hover reply. Only the Runtime classifies hit zones.
+const cornerCursors = ['', 'ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
+const turnPath = 'M11 5a13 13 0 0 1 0 22M18 4l-7 1 2.5 6.5M18 28l-7-1 2.5-6.5';
+for (let i=0;i<8;i++) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g transform="rotate(${i*45} 16 16)" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="${turnPath}" stroke="white" stroke-width="4"/><path d="${turnPath}" stroke="#141925" stroke-width="2"/></g></svg>`;
+  cornerCursors.push(`url("data:image/svg+xml,${encodeURIComponent(svg)}") 16 16, default`);
+}
 const anchorHosts = new WeakMap();
 export function createAnchorLayer(options) {
   const attach = anchorHosts.get(options?.runtime);
@@ -553,9 +560,32 @@ export async function createRuntime({mount, documentId, restore, initialResource
     }});
     const listen=(name,fn,options)=>{canonical.addEventListener(name,fn,options);events.push([name,fn,options]);};
     listen('dblclick',event=>{const s=call('state').value;if(s.tool!==4 && !(s.tool===1&&s.selectionMode===0))event.stopImmediatePropagation();},true);
-    listen('pointermove',e=>{if(e.pointerType==='mouse'&&!e.buttons){const r=canonical.getBoundingClientRect();try{call('hover',{x:e.clientX-r.left,y:e.clientY-r.top});schedule();}catch(error){emitError(error);}}});
-    const clearHover=()=>{try{call('hover',{x:-1,y:-1});schedule();}catch(error){emitError(error);}};
+    let lastCursor = 0;
+    const applyCursor = code => {
+      if (lastCursor === code) return;
+      lastCursor = code;
+      canonical.style.cursor = cornerCursors[code] ?? '';
+    };
+    const hover = e => {
+      if (e.pointerType !== 'mouse' || e.buttons) return;
+      const r = canonical.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      try {
+        const {cursor,changed} = call('hover',{
+          x:(e.clientX-r.left)*boundWidth/r.width, y:(e.clientY-r.top)*boundHeight/r.height,
+        });
+        applyCursor(cursor);
+        if (changed) schedule();
+      } catch(error) { applyCursor(0); emitError(error); }
+    };
+    const clearHover=()=>{
+      applyCursor(0);
+      try { if (call('hover',{x:-1,y:-1}).changed) schedule(); } catch(error) { emitError(error); }
+    };
+    listen('pointermove',hover);
+    listen('pointerup',hover);
     listen('pointerleave',clearHover);
+    listen('pointercancel',clearHover);
     window.addEventListener('blur',clearHover);
 
     listen('wheel',e=>{e.preventDefault();const r=canonical.getBoundingClientRect();try{

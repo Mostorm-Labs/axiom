@@ -151,13 +151,15 @@ bool NativeSessions::frame(const std::string& token,std::uint64_t generation,std
  if(ok&&presented)*presented=e->platform().presentedInkGeneration();
  return ok;
 }
-bool NativeSessions::hover(const std::string& token, std::uint64_t generation, float x, float y) {
+bool NativeSessions::hover(const std::string& token, std::uint64_t generation, float x, float y, std::uint32_t* cursor) {
  if (std::this_thread::get_id() != thread_ || !std::isfinite(x) || !std::isfinite(y)) return false;
  auto* entry = find(token);
  if (!entry || entry->busy || !entry->attached || entry->generation != generation) return false;
  entry->busy = true;
  struct Reset { bool& busy; ~Reset() { busy = false; } } reset{entry->busy};
- (void)entry->session->composition()->hoverSelectionAtViewPoint(x, y);
+ auto& composition = *entry->session->composition();
+ (void)composition.hoverSelectionAtViewPoint(x, y);
+ if (cursor) *cursor = runtime::RuntimePlatformAccess::selectionCursor(composition, x, y);
  return true;
 }
 bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,

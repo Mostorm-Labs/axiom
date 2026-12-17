@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 #include <windowsx.h>
+#include "../common/windows_selection_cursor.hpp"
 #define AXIOM_MINIMAL_HAS_DEBUG_UI 0
 namespace canvas::sdk {
 namespace {
@@ -259,10 +260,13 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT),TME_LEAVE,w,0};
                 (void)TrackMouseEvent(&tracking);
                 auto metrics = s->host->publicComposition().surfaceMetrics();
-                if (metrics && metrics->width && metrics->height)
-                    (void)s->host->publicComposition().hoverSelectionAtViewPoint(
-                        GET_X_LPARAM(b) * metrics->logicalWidth / metrics->width,
-                        GET_Y_LPARAM(b) * metrics->logicalHeight / metrics->height);
+                if (metrics && metrics->width && metrics->height) {
+                    auto& owner = s->host->publicComposition();
+                    const float x = GET_X_LPARAM(b) * metrics->logicalWidth / metrics->width;
+                    const float y = GET_Y_LPARAM(b) * metrics->logicalHeight / metrics->height;
+                    (void)owner.hoverSelectionAtViewPoint(x,y);
+                    setSelectionCursor(runtime::RuntimePlatformAccess::selectionCursor(owner,x,y));
+                }
             }
             return 0;
         case WM_LBUTTONUP:

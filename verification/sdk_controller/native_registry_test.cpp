@@ -254,7 +254,8 @@ int main(){
  const auto after=readState();
  expect(after.at("generation")==before.at("generation")&&after.at("objects")==1&&after.at("activeContacts")==0,
   "hover leaves the document and contacts unchanged");
- expect(sessions.hover(token,next,-1,-1),"host hover leave admission");
+ std::uint32_t cursor=99;
+ expect(sessions.hover(token,next,-1,-1,&cursor)&&cursor==0,"host hover leave resets cursor");
  expect(Json::parse(sessions.call(token,R"({"command":"close"})",{})).at("code")=="HOST_ONLY","explicit close lane");
  expect(sessions.close(token),"close");expect(!sessions.close(token),"closed token");
  expect(Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("code")=="INVALID_SESSION","late command");

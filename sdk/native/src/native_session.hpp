@@ -48,7 +48,7 @@ public:
             input::InputSourceId coveredSource=0, input::PointerId coveredPointer=0);
  bool input(const std::string&,std::uint64_t,const input::PlatformPointerBatch&,
             AndroidInkFeedback* feedback=nullptr);
- bool hover(const std::string&,std::uint64_t,float x,float y);
+ bool hover(const std::string&,std::uint64_t,float x,float y,std::uint32_t* cursor=nullptr);
  bool navigate(const std::string&,std::uint64_t,const interaction::ViewportNavigationSample&);
  std::string call(const std::string&,std::string_view,std::span<const std::uint8_t>);
  bool close(const std::string&);

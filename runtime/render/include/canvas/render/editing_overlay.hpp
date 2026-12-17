@@ -68,7 +68,7 @@ struct SelectionOutline final {
     bool operator==(const SelectionOutline&) const = default;
 };
 
-enum class SelectionFrameStyle { kTight, kPadded, kPaddedWithCornerRotation, kTightWithCornerRotation, kConnector };
+enum class SelectionFrameStyle { kTight, kPadded, kConnector };
 
 struct EditingOverlayInput final {
     foundation::ObjectId selectedObject{};
@@ -80,8 +80,6 @@ struct EditingOverlayInput final {
     HandleCapabilities capabilities{};
     std::span<const SnapGuideGeometry> guides{};
     std::span<const AttachmentPointGeometry> attachmentPoints{};
-    // Retain layout clearance while attachment affordances are hidden in a drag.
-    float rotationGap = 32.0F;
     SelectionFrameStyle frameStyle = SelectionFrameStyle::kTight;
 };
 
@@ -157,6 +155,9 @@ class EditingOverlay final {
         return attachmentPoints_;
     }
     [[nodiscard]] HandleKind hitTest(ScreenPoint point, float hitSlop = 0.0F) const noexcept;
+    // Host cursor codes: 0 default, 1..4 resize axes, 5..12 outward rotation
+    // octants. Both ranges start pointing right and advance clockwise by 45°.
+    [[nodiscard]] std::uint32_t cursorAt(ScreenPoint point) const noexcept;
 
   private:
     static constexpr std::size_t kHandleCount = 9;
@@ -164,6 +165,8 @@ class EditingOverlay final {
     EditingOverlayInput input_{};
     SelectionOutline outline_{};
     std::array<HandleGeometry, kHandleCount> handles_{};
+    std::array<ScreenPoint, 4> rotationCenters_{};
+    [[nodiscard]] std::size_t nearestRotation(ScreenPoint point) const noexcept;
     std::vector<SnapGuideGeometry> guides_{};
     std::vector<AttachmentPointGeometry> attachmentPoints_{};
     std::uint64_t updateCount_ = 0;

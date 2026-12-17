@@ -1634,9 +1634,12 @@ class Session::Impl {
             G5_OBSERVE(g5::Kind::Terminal,g5::Tag::input_result,true,ok,phase,p.source,p.pointer,p.sequence);
             return {{"ok", ok}, {"code", "INPUT_REJECTED"}};
         }
-        if (command == "hover")
-            return {{"ok", true},
-                    {"changed", owner->hoverSelectionAtViewPoint(j.at("x"), j.at("y"))}};
+        if (command == "hover") {
+            const float x = j.at("x"), y = j.at("y");
+            const bool changed = owner->hoverSelectionAtViewPoint(x,y);
+            return {{"ok", true}, {"changed", changed},
+                    {"cursor", runtime::RuntimePlatformAccess::selectionCursor(*owner,x,y)}};
+        }
         if (command == "control") {
             auto r = request();
             auto& p = r.payload;

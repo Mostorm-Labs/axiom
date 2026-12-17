@@ -365,7 +365,12 @@ and Table uses 2×2 cells. Click creates that default; drag specifies custom siz
 or Table counts. The ghost is drawn at 25% of the object's opacity using the same
 shared Skia geometry and style. Runtime reserves the prospective identity/style
 once and reuses them on creation; hovering publishes no operation or History.
-A selected Shape, Sticky or Image has four side ports and a rotation handle outside its upper-right corner.
+Selection frames show four corner grips. Hover over a corner for a double-headed
+resize arrow. For a rotatable selection, move about 22 logical pixels outward
+along the diagonal to get a curved double-headed cursor. Drag there to rotate
+about the center. The same zones apply to groups and editable multiselections.
+Locked objects, Tables, Sections and image crop mode have no rotation zones.
+A selected Shape, Sticky or Image has four side ports.
 Hovering a port previews the connected sibling. Clicking an Image port creates a connected rectangle. Each click first checks the footprint 148 board units straight out from the source port. An empty footprint with a reachable port is reused even if an earlier sibling was moved. An occupied footprint or blocked destination port sends the new object to the nearest free slot on the established row (top or bottom port) or column (left or right port). The row or column with the most visible targets connected from that same port to the opposite port takes precedence, including targets outside the viewport. A tie favors the row or column nearest the default placement. Hover shows the planned slot, and each node and its connector form one undo step.
 Image crop mode shows the crop controls. Tables expose resize handles at the boundary. Leaving the canvas/point, changing
 tools, editing text, navigation or stale context removes the preview. Ghosts are

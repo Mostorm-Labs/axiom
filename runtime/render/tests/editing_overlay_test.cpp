@@ -163,42 +163,48 @@ void attachment_points_are_offset_from_selection_outline() {
     assert(ports[3].center.x < outline.corners[3].x);
     const auto rotation = view.editingOverlay().handle(HandleKind::kRotation).center;
     const auto topX = (outline.corners[0].x + outline.corners[1].x) * 0.5F;
-    assert(rotation.x == topX);
-    assert(rotation.y < ports[0].center.y);
-    assert(std::hypot(rotation.x - ports[0].center.x, rotation.y - ports[0].center.y) >= 32.0F);
+    assert(rotation.x > outline.corners[1].x);
+    assert(rotation.y < outline.corners[1].y);
+    assert(view.editingOverlay().cursorAt({topX,ports[0].center.y}) == 0);
     assert(view.editingOverlay().hitTest(rotation) == HandleKind::kRotation);
-    // During a drag the ports disappear, but the rotation grip must not jump.
-    input.rotationGap = 62.0F;
     input.attachmentPoints = {};
     input.active = true;
     assert(view.editingOverlay().update(input));
     assert(view.editingOverlay().handle(HandleKind::kRotation).center == rotation);
 }
-void rotation_follows_top_edge_and_preserves_edge_hit_targets() {
+void rotation_follows_all_corners_and_preserves_edge_hit_targets() {
     RenderViewRuntime view(frame(ViewId(8), CameraGeneration(17), 1.0F));
     EditingOverlayInput input{id(17), WorldRect{-100.0F, -50.0F, 100.0F, 50.0F}, {}, true};
     assert(view.editingOverlay().update(input));
     const auto& overlay = view.editingOverlay();
-    const auto rotation = overlay.handle(HandleKind::kRotation).center;
-    assert(rotation.x == 400.0F && rotation.y == 218.0F);
+    assert(overlay.hitTest({400,218}) == HandleKind::kNone);
     const auto side = overlay.handle(HandleKind::kRight).center;
     assert(overlay.hitTest(side) == HandleKind::kRight);
-    // A quarter-turn moves the top edge to the right of the object.
+    const auto check = [&] {
+        for (const auto& corner : overlay.selectionOutline().corners) {
+            const float dx = corner.x < 400 ? -16.0F : 16.0F;
+            const float dy = corner.y < 300 ? -16.0F : 16.0F;
+            const canvas::render::ScreenPoint turn{corner.x+dx,corner.y+dy};
+            assert(overlay.cursorAt(corner) == (dx==dy ? 2U : 4U));
+            assert(overlay.hitTest(turn) == HandleKind::kRotation);
+            assert(overlay.cursorAt(turn) >= 5U);
+            assert(overlay.cursorAt({corner.x-dx,corner.y-dy}) == 0);
+            assert(overlay.cursorAt({corner.x+2*dx,corner.y+2*dy}) == 0);
+        }
+    };
+    check();
     input.objectTransform = {0, 1, -1, 0, 0, 0};
     assert(view.editingOverlay().update(input));
-    const auto turned = overlay.handle(HandleKind::kRotation).center;
-    assert(turned.x == 482.0F && turned.y == 300.0F);
-    assert(overlay.hitTest(turned) == HandleKind::kRotation);
-    // Reflected geometry must keep the affordance outside the selection.
+    check();
     input.objectTransform = {-1, 0, 0, 1, 0, 0};
     assert(view.editingOverlay().update(input));
-    assert(overlay.handle(HandleKind::kRotation).center == rotation);
+    check();
 }
 void padded_shape_handles_follow_local_corner_at_constant_screen_distance() {
     for (float zoom : {0.5F, 1.0F, 3.0F}) {
         RenderViewRuntime view(frame(ViewId(1), CameraGeneration(1), zoom));
         EditingOverlayInput input{id(18), {-50,-25,50,25}, {}, true};
-        input.frameStyle = canvas::render::SelectionFrameStyle::kPaddedWithCornerRotation;
+        input.frameStyle = canvas::render::SelectionFrameStyle::kPadded;
         auto& overlay = view.editingOverlay();
         assert(overlay.update(input));
         const auto corner = overlay.handle(HandleKind::kTopRight).center;
@@ -207,7 +213,7 @@ void padded_shape_handles_follow_local_corner_at_constant_screen_distance() {
         assert(rotation.x > corner.x && rotation.y < corner.y);
         assert(overlay.hitTest(rotation) == HandleKind::kRotation);
         assert(overlay.hitTest(corner) == HandleKind::kTopRight);
-        input.frameStyle = canvas::render::SelectionFrameStyle::kTightWithCornerRotation;
+        input.frameStyle = canvas::render::SelectionFrameStyle::kTight;
         assert(overlay.update(input));
         const auto imageCorner = overlay.handle(HandleKind::kTopRight).center;
         const auto imageRotation = overlay.handle(HandleKind::kRotation).center;
@@ -219,9 +225,9 @@ void padded_shape_handles_follow_local_corner_at_constant_screen_distance() {
         assert(overlay.update(input));
         assert(overlay.handle(HandleKind::kTopRight).center == corner);
         assert(overlay.handle(HandleKind::kRotation).kind == HandleKind::kNone);
-        assert(overlay.hitTest({400, corner.y - input.rotationGap}) == HandleKind::kNone);
+        assert(overlay.hitTest({400, corner.y - 32.0F}) == HandleKind::kNone);
         input.capabilities.rotation = true;
-        input.frameStyle = canvas::render::SelectionFrameStyle::kPaddedWithCornerRotation;
+        input.frameStyle = canvas::render::SelectionFrameStyle::kPadded;
         input.objectTransform = {0,1,-1,0,0,0};
         assert(overlay.update(input));
         const auto turned = overlay.handle(HandleKind::kRotation).center;
@@ -240,6 +246,6 @@ int main() {
     unsupported_handle_capabilities_do_not_create_hit_targets();
     guides_are_transient_screen_space_overlay_geometry();
     attachment_points_are_offset_from_selection_outline();
-    rotation_follows_top_edge_and_preserves_edge_hit_targets();
+    rotation_follows_all_corners_and_preserves_edge_hit_targets();
     return 0;
 }

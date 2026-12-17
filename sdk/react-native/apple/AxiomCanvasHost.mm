@@ -5,6 +5,34 @@
 #include <map>
 #include <vector>
 
+#if !TARGET_OS_OSX
+@interface AxiomCanvasHost () <UIPointerInteractionDelegate>
+@end
+#endif
+
+// Both host views use logical points with positive Y down. Center the path on
+// the hotspot before rotating it into the octant supplied by the Runtime.
+static CGPathRef newSelectionArrow(uint32_t cursor) {
+ const bool turn=cursor>=5;
+ const auto angle=(cursor-(turn?5:1))*0.7853981633974483;
+ const auto t=CGAffineTransformMakeRotation(angle);
+ CGMutablePathRef path=CGPathCreateMutable();
+ if(turn) {
+  CGPathMoveToPoint(path,&t,-5,-11); CGPathAddQuadCurveToPoint(path,&t,9,0,-5,11);
+  for(int sign : {-1,1}) {
+   CGPathMoveToPoint(path,&t,2,12*sign); CGPathAddLineToPoint(path,&t,-5,11*sign);
+   CGPathAddLineToPoint(path,&t,-2.5,4.5*sign);
+  }
+ } else {
+  CGPathMoveToPoint(path,&t,-12,0); CGPathAddLineToPoint(path,&t,12,0);
+  for(int sign : {-1,1}) {
+   CGPathMoveToPoint(path,&t,7*sign,-5); CGPathAddLineToPoint(path,&t,12*sign,0);
+   CGPathAddLineToPoint(path,&t,7*sign,5);
+  }
+ }
+ return path;
+}
+
 @implementation AxiomCanvasHost{
  CAMetalLayer* _canonical;
  CAMetalLayer* _preview;
@@ -14,6 +42,8 @@
  CGFloat _scale;
 #if TARGET_OS_OSX
  BOOL _mouse;
+ NSTrackingArea* _hoverArea;
+ NSCursor* _selectionCursors[13];
 #else
  std::map<UITouch*,std::uint64_t> _touches;
  std::uint64_t _nextTouch;
@@ -29,6 +59,7 @@
   self.wantsLayer=YES;
 #else
   self.multipleTouchEnabled=YES;
+  if (@available(iOS 13.4,*)) [self addInteraction:[[UIPointerInteraction alloc] initWithDelegate:self]];
 #endif
   _canonical=[CAMetalLayer layer];_preview=[CAMetalLayer layer];_preview.opaque=NO;
   // Do not rely on AppKit/Core Animation's implicit sublayer ordering. The
@@ -68,6 +99,71 @@
 - (void)didMoveToWindow{[super didMoveToWindow];if(self.window)[self bind];else[self detach];}
 #endif
 - (void)serviceFrame{if(_attachment&&_sessionToken)(void)axiom_native_frame(_sessionToken.UTF8String,_attachment);}
+- (uint32_t)cursorAt:(CGPoint)p {
+ uint32_t cursor=0;
+ if(_attachment && _sessionToken.length)
+  axiom_native_hover_cursor(_sessionToken.UTF8String,_attachment,float(p.x),float(p.y),&cursor);
+ return cursor;
+}
+#if TARGET_OS_OSX
+- (void)updateTrackingAreas {
+ [super updateTrackingAreas];
+ if(_hoverArea) [self removeTrackingArea:_hoverArea];
+ _hoverArea=[[NSTrackingArea alloc] initWithRect:NSZeroRect
+   options:NSTrackingMouseMoved|NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect
+   owner:self userInfo:nil];
+ [self addTrackingArea:_hoverArea];
+}
+- (void)mouseMoved:(NSEvent*)event {
+ if(_mouse)return;
+ const auto code=[self cursorAt:[self convertPoint:event.locationInWindow fromView:nil]];
+ if(!code || code>12) { [NSCursor.arrowCursor set]; return; }
+ if(!_selectionCursors[code]) {
+  NSImage* image=[NSImage imageWithSize:NSMakeSize(32,32) flipped:YES drawingHandler:^BOOL(NSRect rect) {
+   auto context=NSGraphicsContext.currentContext.CGContext;
+   CGPathRef arrow=newSelectionArrow(code);
+   CGContextSaveGState(context);
+   CGContextTranslateCTM(context,NSMidX(rect),NSMidY(rect));
+   CGContextSetLineJoin(context,kCGLineJoinRound);
+   CGContextSetLineCap(context,kCGLineCapRound);
+   for(int w : {4,2}) {
+    CGContextSetGrayStrokeColor(context,w==4?1:0,1);
+    CGContextSetLineWidth(context,w);
+    CGContextAddPath(context,arrow); CGContextStrokePath(context);
+   }
+   CGContextRestoreGState(context); CGPathRelease(arrow);
+   return YES;
+  }];
+  _selectionCursors[code]=[[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(16,16)];
+ }
+ [_selectionCursors[code] set];
+}
+- (void)mouseEntered:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)mouseExited:(NSEvent*)event {
+ (void)event;
+ [self cursorAt:CGPointMake(-1,-1)];
+ [NSCursor.arrowCursor set];
+}
+#else
+- (UIPointerRegion*)pointerInteraction:(UIPointerInteraction*)interaction
+                    regionForRequest:(UIPointerRegionRequest*)request
+                       defaultRegion:(UIPointerRegion*)region API_AVAILABLE(ios(13.4)) {
+ const auto code=[self cursorAt:request.location];
+ if(!code)return nil;
+ return [UIPointerRegion regionWithRect:CGRectMake(request.location.x-1,request.location.y-1,2,2)
+                            identifier:@(code)];
+}
+- (UIPointerStyle*)pointerInteraction:(UIPointerInteraction*)interaction
+                      styleForRegion:(UIPointerRegion*)region API_AVAILABLE(ios(13.4)) {
+ const auto code=[(NSNumber*)region.identifier unsignedIntValue];
+ if(!code||code>12)return nil;
+ CGPathRef line=newSelectionArrow(code);
+ CGPathRef filled=CGPathCreateCopyByStrokingPath(line,nullptr,2.5,kCGLineCapRound,kCGLineJoinRound,1);
+ UIBezierPath* path=[UIBezierPath bezierPathWithCGPath:filled];
+ CGPathRelease(filled);CGPathRelease(line);
+ return [UIPointerStyle styleWithShape:[UIPointerShape shapeWithPath:path] constrainedAxes:static_cast<UIAxis>(0)];
+}
+#endif
 #if TARGET_OS_OSX
 - (void)sendMouse:(NSEvent*)event phase:(unsigned)phase{
  if(!_attachment)return;const auto p=[self convertPoint:event.locationInWindow fromView:nil];

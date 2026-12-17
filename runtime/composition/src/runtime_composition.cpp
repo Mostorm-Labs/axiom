@@ -366,6 +366,16 @@ bool RuntimeCompositionCore::submit(const input::PlatformPointerBatch& batch,
   }
   return accepted;
 }
+std::uint32_t RuntimePlatformAccess::selectionCursor(RuntimeComposition& owner, float x, float y) noexcept {
+  return core(owner).selectionCursor(x,y);
+}
+std::uint32_t RuntimeCompositionCore::selectionCursor(float x, float y) const noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || !runtime_ || !runtime_->selectionMode() ||
+      !std::isfinite(x) || !std::isfinite(y) || x < 0 || y < 0 ||
+      runtime_->regionSelectionActive() || runtime_->creationActive()) return 0;
+  const auto* overlay = runtime_->selectionOverlay();
+  return overlay ? overlay->cursorAt({x,y}) : 0;
+}
 bool RuntimeCompositionCore::hoverSelectionAtViewPoint(float x, float y) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || !canMutate()) return false;
   return runtime_->hoverSelectionAtViewPoint(x, y);

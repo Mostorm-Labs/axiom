@@ -14,6 +14,9 @@
 #include <cstring>
 #include <atomic>
 #include <cmath>
+#if defined(_WIN32)
+#include "../../common/windows_selection_cursor.hpp"
+#endif
 
 namespace {
 std::unique_ptr<canvas::sdk::NativeSessions> registry;
@@ -65,12 +68,23 @@ int axiom_native_attach(const char* s,const axiom_native_view* view,uint64_t* ge
 int axiom_native_detach(const char* s,uint64_t g){return safe([&]() -> int {if(const int status=check())return status;if(!token(s))return AXIOM_NATIVE_INVALID_ARGUMENT;return registry->detach(s,g)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;});}
 int axiom_native_resize(const char* s,uint64_t g,float w,float h,float d){return safe([&]() -> int {if(const int status=check())return status;if(!token(s))return AXIOM_NATIVE_INVALID_ARGUMENT;return registry->resize(s,g,w,h,d)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;});}
 int axiom_native_frame(const char* s,uint64_t g){return safe([&]() -> int {if(const int status=check())return status;if(!token(s))return AXIOM_NATIVE_INVALID_ARGUMENT;return registry->frame(s,g)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;});}
-int axiom_native_hover(const char* session, uint64_t generation, float x, float y) {
+int axiom_native_hover_cursor(const char* session, uint64_t generation, float x, float y, uint32_t* cursor) {
+ if (!cursor) return AXIOM_NATIVE_INVALID_ARGUMENT;
+ *cursor = 0;
  return safe([&]() -> int {
   if (const int status = check()) return status;
   if (!token(session) || !std::isfinite(x) || !std::isfinite(y)) return AXIOM_NATIVE_INVALID_ARGUMENT;
-  return registry->hover(session, generation, x, y) ? AXIOM_NATIVE_OK : AXIOM_NATIVE_REJECTED;
+  return registry->hover(session, generation, x, y, cursor) ? AXIOM_NATIVE_OK : AXIOM_NATIVE_REJECTED;
  });
+}
+int axiom_native_hover(const char* session, uint64_t generation, float x, float y) {
+ uint32_t cursor = 0;
+ const auto status=axiom_native_hover_cursor(session, generation, x, y, &cursor);
+#if defined(_WIN32)
+ // The existing RNW HWND already forwards local hover samples here.
+ if (status==AXIOM_NATIVE_OK && x>=0 && y>=0) canvas::sdk::setSelectionCursor(cursor);
+#endif
+ return status;
 }
 int axiom_native_navigation(const char* s,uint64_t g,const axiom_native_navigation_sample* sample){return safe([&]() -> int {
  if(const int status=check())return status;

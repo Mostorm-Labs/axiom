@@ -1,6 +1,12 @@
 package dev.mostorm.axiom
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.view.PointerIcon
 import android.graphics.PixelFormat
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -109,6 +115,55 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
       ink?.onFrame(0)
     }
     Choreographer.getInstance().postFrameCallback(this)
+  }
+  private external fun hoverCursor(token: String, generation: Long, x: Float, y: Float): Int
+  private val turnCursors = mutableMapOf<Int, PointerIcon>()
+  private fun turnCursor(code: Int): PointerIcon {
+    val d = resources.displayMetrics.density
+    val size = (32*d).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.scale(d,d)
+    canvas.rotate(45f*(code-5),16f,16f)
+    val path = Path().apply {
+      moveTo(11f,5f)
+      quadTo(25f,16f,11f,27f)
+      moveTo(18f,4f); lineTo(11f,5f); lineTo(13.5f,11.5f)
+      moveTo(18f,28f); lineTo(11f,27f); lineTo(13.5f,20.5f)
+    }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style=Paint.Style.STROKE
+      strokeJoin=Paint.Join.ROUND
+      strokeCap=Paint.Cap.ROUND
+    }
+    paint.color=Color.WHITE
+    paint.strokeWidth=4f
+    canvas.drawPath(path, paint)
+    paint.color=Color.BLACK
+    paint.strokeWidth=2f
+    canvas.drawPath(path, paint)
+    return PointerIcon.create(bitmap, size/2f, size/2f)
+  }
+  override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+    if (generation!=0L && event.getToolType(pointerIndex)==MotionEvent.TOOL_TYPE_MOUSE) {
+      val d=resources.displayMetrics.density
+      val code=hoverCursor(token,generation,event.getX(pointerIndex)/d,event.getY(pointerIndex)/d)
+      if (code in 5..12) return turnCursors.getOrPut(code) { turnCursor(code) }
+      val axis=when (code) {
+        1 -> PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW
+        2 -> PointerIcon.TYPE_TOP_LEFT_DIAGONAL_DOUBLE_ARROW
+        3 -> PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW
+        4 -> PointerIcon.TYPE_TOP_RIGHT_DIAGONAL_DOUBLE_ARROW
+        else -> null
+      }
+      if (axis!=null) return PointerIcon.getSystemIcon(context,axis)
+    }
+    return super.onResolvePointerIcon(event,pointerIndex)
+  }
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+    if (generation!=0L && event.actionMasked==MotionEvent.ACTION_HOVER_EXIT)
+      hoverCursor(token,generation,-1f,-1f)
+    return super.dispatchHoverEvent(event)
   }
   override fun onInterceptTouchEvent(event: MotionEvent)=true
   override fun onTouchEvent(e: MotionEvent): Boolean {

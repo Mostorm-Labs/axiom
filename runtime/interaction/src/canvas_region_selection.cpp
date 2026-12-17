@@ -118,9 +118,17 @@ bool CanvasEditingRuntime::renderAcquisitionOverlay() noexcept {
                 multiSelectionPermissionAllowed_ && canonicalWriteAdmission() &&
                 std::all_of(selection_.selected().begin(), selection_.selected().end(),
                             [&](auto id) { return textWritable(id); });
+            const bool rotatable = editable && std::all_of(selection_.selected().begin(), selection_.selected().end(),
+                [&](auto id) {
+                    const auto* item = pendingObject(id);
+                    return item && item->kind != semantic::ObjectKind::kTable &&
+                        item->kind != semantic::ObjectKind::kSection && item->kind != semantic::ObjectKind::kConnector;
+                });
+            const bool rotating = !editingMultiInitial_.empty() && editingHandle_ == render::HandleKind::kRotation;
             (void)overlay.update(render::EditingOverlayInput{
-                selection_.primary(), *bounds, {}, true, false, transformDrag_.active(),
-                render::HandleCapabilities{editable, false, false}, {}, {}});
+                selection_.primary(), rotating ? editingLocalBounds_ : *bounds,
+                rotating ? editingMultiDelta_ : semantic::Transform2D{}, true, false, transformDrag_.active(),
+                render::HandleCapabilities{editable, false, rotatable}, {}, {}});
         }
     } else {
         append(selection_.selected(),overlay.readOnlyOutlines);

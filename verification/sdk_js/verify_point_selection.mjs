@@ -38,6 +38,24 @@ async function verify(rn,phone){
     if(output&&capture)await page.screenshot({path:path.join(output,name+'-drag.png')});
     await page.mouse.up();
   }
+  async function hoverAt(x,y){
+    await page.mouse.move(x,y);
+    return page.evaluate(([x,y])=>getComputedStyle(document.elementFromPoint(x,y)).cursor,[x,y]);
+  }
+  async function checkCursors([l,t,r,b]){
+    const urls=new Set();
+    for(const [x,y,sx,sy] of [[l,t,-1,-1],[r,t,1,-1],[l,b,-1,1],[r,b,1,1]]){
+      const size=await hoverAt(x,y);
+      assert.equal(size,sx===sy?'nwse-resize':'nesw-resize','resize at '+[x,y]+' was '+size);
+      const turn=await hoverAt(x+sx*16,y+sy*16);
+      assert.match(turn,/url\(.*svg.*16 16, default/,'rotation at '+[x,y]+' was '+turn);
+      urls.add(turn);
+      assert.doesNotMatch(await hoverAt(x+sx*31,y+sy*31),/url\(|resize/);
+    }
+    assert.equal(urls.size,4);
+    assert.doesNotMatch(await hoverAt((l+r)/2,t-32),/url\(|resize/);
+    assert.doesNotMatch(await hoverAt((l+r)/2,(t+b)/2),/url\(|resize/);
+  }
   try{
     if(rn){
       const sdk=new URL('/axiom.mjs',origin).href;
@@ -84,6 +102,7 @@ async function verify(rn,phone){
     await wait(s=>!s.selected.length);
     await page.mouse.click(112,285);
     const one=await wait(s=>s.selected.length===1);
+    if(!phone)await checkCursors([72,242,160,328]);
     await drag(39,115,340,392,true);
     const both=await wait(s=>s.selected.length===2);
     assert(both.selected.includes(one.primary));
@@ -107,15 +126,34 @@ async function verify(rn,phone){
     }
     const changed=async (from,count=2)=>wait(s=>s.generation!==from.generation &&
       s.selected.length===count&&!s.pending?.intents.length);
+    async function rotateAndUndo(state,count){
+      const b=await box();
+      await checkCursors(b);
+      const x=b[2]+16,y=b[3]+16,cx=(b[0]+b[2])/2,cy=(b[1]+b[3])/2;
+      // A quarter turn around the selection center exchanges width and height.
+      await drag(x,y,cx-(y-cy),cy+x-cx);
+      const rotated=await changed(state,count);
+      await button(count===2?'组合':'取消组合').waitFor();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const result=await box();
+      closeTo([result[2]-result[0],result[3]-result[1]],[b[3]-b[1],b[2]-b[0]],3);
+      await checkCursors(result);
+      if(output)await page.screenshot({path:path.join(output,name+'-rotated-'+count+'.png')});
+      await page.evaluate(()=>window.demo.undo());
+      const restored=await changed(rotated,count);
+      closeTo(await box(),b);
+      return restored;
+    }
     if(!phone){
       const group=button('组合');
       await group.waitFor();
       assert.equal(await group.count(),1);
       const initial=await box();
       assert((await group.boundingBox()).y<initial[1]);
+      let state=await rotateAndUndo(before,2);
       const moved=initial.map((v,i)=>v+(i%2?64:35));
       await drag(188,285,223,349);
-      let state=await changed(before);
+      state=await changed(state);
       closeTo(await box(),moved);
       for(const [ix,iy] of [[2,3],[0,1],[2,1],[0,3]]){
         const b=await box();
@@ -137,6 +175,7 @@ async function verify(rn,phone){
       state=await changed(state,1);
       await button('取消组合').waitFor();
       assert.equal(await page.evaluate(async()=>(await window.demo.readSelection()).kind),9);
+      state=await rotateAndUndo(state,1);
       const grouped=await box();
       const cx=(grouped[2]+grouped[0])/2,cy=(grouped[3]+grouped[1])/2;
       await drag(cx,cy,cx+20,cy+35);
@@ -235,6 +274,15 @@ async function verify(rn,phone){
       await button('组合').click();
       await changed(pair,1);
       await button('取消组合').waitFor();
+      // A locked group keeps its outline, but advertises neither operation.
+      const target=await box();
+      await page.evaluate(()=>window.demo.lockSelection(true));
+      await button('解锁').waitFor();
+      assert.doesNotMatch(await hoverAt(target[0],target[1]),/url\(|resize/);
+      assert.doesNotMatch(await hoverAt(target[2]+16,target[3]+16),/url\(|resize/);
+      await page.evaluate(()=>window.demo.unlockSelection());
+      await button('取消组合').waitFor();
+      await checkCursors(target);
       await page.mouse.click(47,447);
       await wait(s=>s.selected.length===0);
     }

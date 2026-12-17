@@ -23,6 +23,21 @@ viewport, input and Windows Ink. The default 1080p ceiling fits the canonical
 and Skia preview buffers into 1920×1080 pixels in landscape or 1080×1920 in
 portrait. DirectComposition scales both buffers to the attached HWND.
 
+## Selection cursor
+
+On the UI owner thread, a mouse host can use `axiom_native_hover_cursor` instead
+of `axiom_native_hover`. Supply the current session and attachment generation,
+finite view-local coordinates in logical units and a writable `uint32_t*`.
+The output lives in caller storage, is written synchronously and is never retained.
+This non-reentrant call uses normal hover admission. A rejected or stale call,
+or a leave at (-1,-1), clears the output. A missing output is invalid.
+
+Zero uses the normal pointer. Values 1 through 4 mean EW, NWSE, NS and NESW
+resize. Values 5 through 12 are double-ended curved arrows, starting at the
+right and advancing clockwise in 45-degree steps. The same projected corners
+drive pointer down. The host holds the cursor through a drag and clears it
+on leave or cancellation. Hover never changes the document or history.
+
 ## Clear committed ink
 
 A Session with `version.features.clearInk === 1` exposes `eraserDiameter` in

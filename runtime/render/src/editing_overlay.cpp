@@ -60,12 +60,8 @@ bool EditingOverlay::update(const EditingOverlayInput& input) noexcept {
     };
     std::array<ScreenPoint, 4> corners{
         map(localTopLeft), map(localTopRight), map(localBottomRight), map(localBottomLeft)};
-    ScreenPoint cornerDirection{};
-    const bool padded = input.frameStyle == SelectionFrameStyle::kPadded ||
-                        input.frameStyle == SelectionFrameStyle::kPaddedWithCornerRotation;
-    const bool cornerRotation = input.frameStyle == SelectionFrameStyle::kPaddedWithCornerRotation ||
-                                input.frameStyle == SelectionFrameStyle::kTightWithCornerRotation;
-    if (padded || cornerRotation) {
+
+    if (input.frameStyle == SelectionFrameStyle::kPadded) {
         // Offset the projected sides in logical pixels. Correct for shear so
         // the perpendicular gap is constant, with a bounded miter at acute joins.
         const auto unit = [](ScreenPoint a, ScreenPoint b, ScreenPoint fallback) {
@@ -77,14 +73,13 @@ bool EditingOverlay::update(const EditingOverlayInput& input) noexcept {
         const auto down = unit(corners[0], corners[3], {-across.y, across.x});
         const float sine = std::abs(across.x * down.y - across.y * down.x);
         constexpr float selectionGap = 3.0F;
-        const float outset = padded ? selectionGap / std::max(0.25F, sine) : 0.0F;
+        const float outset = selectionGap / std::max(0.25F, sine);
         for (std::size_t i = 0; i < corners.size(); ++i) {
             const float dx = (i == 1 || i == 2) ? outset : -outset;
             const float dy = i >= 2 ? outset : -outset;
             corners[i].x += dx * across.x + dy * down.x;
             corners[i].y += dx * across.y + dy * down.y;
         }
-        cornerDirection = unit(down, across, {across.y, -across.x});
     }
     const ScreenPoint top{(corners[0].x + corners[1].x) * 0.5F,
                           (corners[0].y + corners[1].y) * 0.5F};
@@ -94,45 +89,25 @@ bool EditingOverlay::update(const EditingOverlayInput& input) noexcept {
                              (corners[2].y + corners[3].y) * 0.5F};
     const ScreenPoint left{(corners[3].x + corners[0].x) * 0.5F,
                            (corners[3].y + corners[0].y) * 0.5F};
-    // Screen-space outward normal keeps the rotation target above the local
-    // top edge after object/camera rotation, at a fixed distance from the box.
-    float nx = corners[1].y - corners[0].y;
-    float ny = corners[0].x - corners[1].x;
-    const float edgeLength = std::hypot(nx, ny);
-    if (edgeLength > 1.0e-5F) {
-        nx /= edgeLength;
-        ny /= edgeLength;
-        if (nx * (top.x - bottom.x) + ny * (top.y - bottom.y) < 0.0F) {
-            nx = -nx;
-            ny = -ny;
-        }
-    } else {
-        nx = 0.0F;
-        ny = -1.0F;
+    // Invisible rotation zones lie beyond the four corners. Use the outside
+    // bisector of the projected edges so a long, rotated, or reflected object
+    // still has diagonal targets at a fixed distance in logical screen pixels.
+    constexpr float offset = 22.0F;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const auto p = corners[i];
+        const auto outward = [p](ScreenPoint neighbor) {
+            const float dx=p.x-neighbor.x, dy=p.y-neighbor.y;
+            const float length=std::hypot(dx,dy);
+            return length > 1e-5F ? ScreenPoint{dx/length,dy/length} : ScreenPoint{};
+        };
+        const auto u = outward(corners[(i+1)%4]), v = outward(corners[(i+3)%4]);
+        const float dx=u.x+v.x, dy=u.y+v.y, len=std::hypot(dx,dy);
+        const float x=len>1e-5F ? dx/len : (i==0||i==3 ? -.7071F : .7071F);
+        const float y=len>1e-5F ? dy/len : (i<2 ? -.7071F : .7071F);
+        rotationCenters_[i]={p.x+offset*x,p.y+offset*y};
     }
-    ScreenPoint rotation;
-    if (cornerRotation) {
-        constexpr float cornerClearance = 28.0F;
-        rotation = {corners[1].x + cornerDirection.x * cornerClearance,
-                    corners[1].y + cornerDirection.y * cornerClearance};
-    } else {
-        float rotationGap = input.rotationGap;
-        // Connector ports have a 16px hit radius, rotation has 12px. Leave a
-        // further 4px gap so neither visible affordance steals the other's drag.
-        constexpr float kPortClearance = 32.0F;
-        for (const auto& point : attachmentPoints_) {
-            if (!point.active) continue;
-            const float dx = point.center.x - top.x;
-            const float dy = point.center.y - top.y;
-            const float along = dx * nx + dy * ny;
-            const float across = dx * ny - dy * nx;
-            if (std::abs(across) < kPortClearance) {
-                rotationGap = std::max(rotationGap, along +
-                    std::sqrt(kPortClearance * kPortClearance - across * across));
-            }
-        }
-        rotation = {top.x + nx * rotationGap, top.y + ny * rotationGap};
-    }
+    // Keep one representative anchor for the existing geometry inspector.
+    const auto rotation = rotationCenters_[1];
     outline_ = SelectionOutline{corners, rotation, input.selected && input.frameStyle!=SelectionFrameStyle::kConnector};
     const std::array<std::pair<HandleKind, ScreenPoint>, kHandleCount> geometry{{
         {HandleKind::kTopLeft, corners[0]},
@@ -157,7 +132,7 @@ bool EditingOverlay::update(const EditingOverlayInput& input) noexcept {
              input.capabilities.sides);
         handles_[index] = enabled
                               ? HandleGeometry{kind, geometry[index].second,
-                                               kind == HandleKind::kRotation ? 7.5F : 4.0F, 12.0F,
+                                               kind == HandleKind::kRotation ? 0.0F : 4.0F, 12.0F,
                                                input.active}
                               : HandleGeometry{};
     }
@@ -190,7 +165,7 @@ HandleKind EditingOverlay::hitTest(ScreenPoint point, float hitSlop) const noexc
     HandleKind nearest = HandleKind::kNone;
     float nearestDistanceSquared = 0.0F;
     for (const auto& handle : handles_) {
-        if (handle.kind == HandleKind::kNone) continue;
+        if (handle.kind == HandleKind::kNone || handle.kind == HandleKind::kRotation) continue;
         const float radius = std::max(handle.hitRadius, hitSlop);
         const float distance = distanceSquared(point, handle.center);
         // Thin selections have overlapping hit areas. Keep the first handle on exact ties.
@@ -199,7 +174,37 @@ HandleKind EditingOverlay::hitTest(ScreenPoint point, float hitSlop) const noexc
             nearestDistanceSquared = distance;
         }
     }
-    return nearest;
+    if (nearest != HandleKind::kNone) return nearest;
+    const auto& rotation = handle(HandleKind::kRotation);
+    if (rotation.kind == HandleKind::kNone || !outline_.visible) return HandleKind::kNone;
+    for (const auto& port : attachmentPoints_)
+        if (port.active && distanceSquared(point,port.center) <= 16.0F*16.0F) return HandleKind::kNone;
+    const auto center = rotationCenters_[nearestRotation(point)];
+    return distanceSquared(center,point) <= rotation.hitRadius*rotation.hitRadius
+        ? HandleKind::kRotation : HandleKind::kNone;
+}
+
+std::size_t EditingOverlay::nearestRotation(ScreenPoint point) const noexcept {
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < rotationCenters_.size(); ++i)
+        if (distanceSquared(point,rotationCenters_[i]) < distanceSquared(point,rotationCenters_[best])) best=i;
+    return best;
+}
+
+std::uint32_t EditingOverlay::cursorAt(ScreenPoint point) const noexcept {
+    const auto hit = hitTest(point);
+    std::size_t index;
+    switch (hit) {
+        case HandleKind::kTopLeft: index=0; break;
+        case HandleKind::kTopRight: index=1; break;
+        case HandleKind::kBottomRight: index=2; break;
+        case HandleKind::kBottomLeft: index=3; break;
+        case HandleKind::kRotation: index=nearestRotation(point); break;
+        default: return 0;
+    }
+    const auto p=outline_.corners[index], q=rotationCenters_[index];
+    const auto octant = static_cast<unsigned>(8 + std::lround(std::atan2(q.y-p.y,q.x-p.x) * (4.0 / 3.141592653589793)));
+    return hit == HandleKind::kRotation ? 5 + octant%8 : 1 + octant%4;
 }
 
 } // namespace canvas::render

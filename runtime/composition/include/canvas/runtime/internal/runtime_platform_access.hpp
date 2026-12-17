@@ -52,6 +52,7 @@ struct FontImportResult final {
 class RuntimePlatformAccess final {
  public:
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
+  [[nodiscard]] static std::uint32_t selectionCursor(RuntimeComposition&, float x, float y) noexcept;
   [[nodiscard]] static FontImportResult importFont(
       RuntimeComposition&, std::vector<std::uint8_t>, std::optional<foundation::ObjectId> fallback);
   static void configureManagedFonts(RuntimeComposition&);

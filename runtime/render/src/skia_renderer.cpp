@@ -1161,39 +1161,17 @@ void drawEditingOverlayToSkCanvas(SkCanvas& canvas, const SurfaceMetrics& metric
         // Four quiet corner grips; edge midpoint hit targets retain single-axis
         // resizing without adding more dots to the selection outline.
         for (const auto kind : {HandleKind::kTopLeft, HandleKind::kTopRight,
-                                HandleKind::kBottomRight, HandleKind::kBottomLeft,
-                                HandleKind::kRotation}) {
+                                HandleKind::kBottomRight, HandleKind::kBottomLeft}) {
             const auto& handle = overlay.handle(kind);
             if (handle.kind == HandleKind::kNone) continue;
-            const auto drawGrip = [&](const SkPaint& paint) {
-                if (kind == HandleKind::kRotation) {
-                    canvas.drawCircle(handle.center.x, handle.center.y,
-                                      handle.visualRadius, paint);
-                } else {
-                    const auto bounds = SkRect::MakeLTRB(
-                        handle.center.x - handle.visualRadius, handle.center.y - handle.visualRadius,
-                        handle.center.x + handle.visualRadius, handle.center.y + handle.visualRadius);
-                    canvas.drawRoundRect(bounds, 2.0F, 2.0F, paint);
-                }
-            };
+            const auto bounds = SkRect::MakeLTRB(
+                handle.center.x - handle.visualRadius, handle.center.y - handle.visualRadius,
+                handle.center.x + handle.visualRadius, handle.center.y + handle.visualRadius);
             SkPaint fill;
             fill.setAntiAlias(true);
             fill.setColor(SK_ColorWHITE);
-            drawGrip(fill);
-            drawGrip(chrome);
-            if (kind == HandleKind::kRotation) {
-                const auto [x, y] = handle.center;
-                SkPaint ink = chrome;
-                ink.setStrokeCap(SkPaint::kRound_Cap);
-                ink.setStrokeJoin(SkPaint::kRound_Join);
-                canvas.drawArc(SkRect::MakeLTRB(x-3.5F, y-3.5F, x+3.5F, y+3.5F),
-                               42.0F, 278.0F, false, ink);
-                SkPathBuilder arrow;
-                arrow.moveTo(x+0.2F, y-2.0F);
-                arrow.lineTo(x+3.0F, y-2.0F);
-                arrow.lineTo(x+3.0F, y-4.8F);
-                canvas.drawPath(arrow.detach(), ink);
-            }
+            canvas.drawRoundRect(bounds, 2.0F, 2.0F, fill);
+            canvas.drawRoundRect(bounds, 2.0F, 2.0F, chrome);
         }
     }
     canvas.restore();

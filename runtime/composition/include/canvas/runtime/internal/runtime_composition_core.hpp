@@ -186,6 +186,7 @@ class RuntimeCompositionCore final {
   [[nodiscard]] std::size_t semanticObjectCount() const noexcept;
   [[nodiscard]] bool submit(const input::PlatformPointerBatch& batch,
                             bool platformPresentedInk = false) noexcept;
+  [[nodiscard]] std::uint32_t selectionCursor(float x, float y) const noexcept;
   [[nodiscard]] bool hoverSelectionAtViewPoint(float x, float y) noexcept;
   [[nodiscard]] semantic::ApplyResult applyExternalOperation(
       const semantic::Operation& operation, semantic::ApplySource source) noexcept;
