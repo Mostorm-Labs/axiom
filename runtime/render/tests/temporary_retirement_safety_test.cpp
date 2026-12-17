@@ -62,6 +62,51 @@ void streamedHistory(const std::shared_ptr<NativeMetalCompletion>& metal) {
  require(blue(96,64)>240 && blue(124,64)<60 && blue(96,92)<60,"streamed history changed the cut or adjacent ink");
  target.release();
 }
+void canonicalTilePressure(const std::shared_ptr<NativeMetalCompletion>& metal) {
+ NativeMetalTarget target(metal);
+ require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"tile pressure target");
+ auto entry=source();
+ entry.record.content.update([](auto& content){
+  std::get<semantic::CompactStrokeContent>(content).stroke.knots={{12,64,32768},{220,64,32768}};
+ });
+ entry.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(entry.record.content)};
+ const auto plan=renderPlan(entry,1,1);
+ SkiaRenderCache cache;
+ cache.budget=std::make_shared<resources::ResourceBudgetManager>();
+ cache.sourcePool=std::make_shared<SourceRetentionPool>();
+ cache.preparedGeometry=std::make_shared<PreparedGeometryCache>();
+ cache.preparedGeometry->setRetentionPool(cache.sourcePool);
+ auto* surface=target.acquire().frame.surface;
+ cache.begin(plan,&target,*surface,0);
+ // Resident navigation leaves room for the shared body and one tile, but
+ // not both device layers. Retiring an epoch must advance the same plan.
+ constexpr std::size_t freeBytes=400U*1024;
+ const auto token=cache.budget->reserve(resources::ResourceClass::kNavigation,
+     cache.options.sharedMaxBytes-cache.budget->used()-freeBytes,true);
+ require(bool(token),"tile pressure reservation");
+ resources::ResourceLease held(cache.budget,*token);
+ for(unsigned i=0;;++i) {
+  const auto epoch=cache.budget->beginGpuEpoch();
+  require(bool(epoch),"tile pressure epoch");
+  RenderPreparationBudget slice{64,500000,4096};
+  PreparationAllowance allowance(slice);
+  const auto status=cache.prepare(*surface->getCanvas(),plan,slice,nullptr,nullptr,&allowance);
+  metal->context->flushAndSubmit(GrSyncCpu::kYes);
+  require(cache.budget->endGpuEpoch(*epoch)&&cache.budget->completeGpuEpoch(*epoch),"tile pressure retirement");
+  if(status==SkiaRenderCache::Preparation::kReady)break;
+  require(status==SkiaRenderCache::Preparation::kPending&&i<8,"canonical tile prefix rebuilt after GPU completion");
+ }
+ require(cache.work.bodyTileBuilds>0,"tile pressure did not exercise device layers");
+ surface->getCanvas()->clear(SK_ColorWHITE);
+ require(cache.compositePreparedFrame(*surface->getCanvas())||
+         cache.draw(*surface->getCanvas(),plan,entry,true,true,false),"tile pressure draw");
+ require(target.present().code==BackendSubmissionCode::kAccepted,"tile pressure present");
+ std::vector<std::uint8_t> pixels(256*128*4);
+ require(target.readbackRgba(pixels).code==BackendSubmissionCode::kAccepted,"tile pressure readback");
+ const auto blue=[&](unsigned x,unsigned y){return pixels[(y*256+x)*4+2];};
+ require(blue(60,64)<60&&blue(192,64)<60&&blue(60,16)>240,"incomplete tile pressure stroke");
+ target.release();
+}
 void bodyAdmissionPressure(const std::shared_ptr<NativeMetalCompletion>& metal) {
  using Class=resources::ResourceClass;
  using Status=SkiaInkLayers::BodyPreparation;
@@ -175,6 +220,7 @@ json completionSafety(){json rows=json::array();for(std::string mode:{"failed_su
 int main(int argc,char**argv){try{
 #if defined(__APPLE__)
  auto autorelease=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");auto d=MTLCreateSystemDefaultDevice(),q=message(d,"newCommandQueue");auto metal=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(d),sk_cfp<GrMTLHandle>(q)};metal->context=GrDirectContexts::MakeMetal(backend);require(bool(metal->context),"REQUIRED_ACTUAL_METAL_CONTEXT_UNAVAILABLE");
+ canonicalTilePressure(metal);
  streamedHistory(metal);
  bodyAdmissionPressure(metal);
  json report={{"actual_Metal",true},{"resident",cachePressure(metal,"resident")},{"after_reclaim",cachePressure(metal,"reclaim_pending")},{"transient_stream",streamedTransientWait(metal,false)},{"canonical_staged",streamedTransientWait(metal,true)},{"completion_race",completionBetweenDenialAndQuery(metal)},{"query",querySafety()},{"completion",completionSafety()}};if(argc>1)std::ofstream(argv[1])<<report.dump(2)<<'\n';std::cout<<report.dump()<<'\n';metal.reset();message(autorelease,"drain");return 0;
