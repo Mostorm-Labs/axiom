@@ -13,6 +13,17 @@ const browser = await chromium.launch({
 const errors = [];
 const screenshots = [];
 const measures = {};
+async function openAppearance(page) {
+  await page.locator('#board-toggle').click();
+  await page.locator('#settings-open').click();
+  await page.locator('#settings-nav').getByRole('button',{name:'外观'}).click();
+}
+async function toggleTheme(page) {
+  await openAppearance(page);
+  await page.locator('#settings-theme').click();
+  await page.locator('#settings-close').click();
+}
+
 async function open(viewport, theme, touch = false) {
   const page = await browser.newPage({viewport, hasTouch:touch, isMobile:touch, ignoreHTTPSErrors:true});
   page.setDefaultTimeout(5000);
@@ -428,10 +439,9 @@ async function narrowEditor() {
   assert.equal(await view('narrow-pen').getAttribute('aria-pressed'),'false');
 
   await checkViewport(580,622);
-  await openMenu(page,'narrow-settings-toggle','narrow-sheet','light','narrow-580-settings');
-  assert.deepEqual(await view('narrow-settings').getByRole('button').allTextContents(),['外观','页面','视图与历史','控制台Debug']);
-  assert.equal(await view('narrow-settings').getByRole('button',{name:'控制台',exact:true}).locator('.debug-tag').isVisible(),true);
-  assert.deepEqual(await dimensions(sheet).then(({x,y,width})=>[x,y,width]),[271,63,300]);
+  await openMenu(page,'board-toggle','narrow-sheet','light','narrow-580-settings');
+  await view('settings-open').waitFor();
+  assert.deepEqual(await dimensions(sheet).then(({x,y,width})=>[x,y,width]),[9,63,300]);
   await view('narrow-settings').getByRole('button',{name:'视图与历史',exact:true}).tap();
   await press('undo');
   await page.waitForFunction(() => sdk.readState().objects === 1);
@@ -443,23 +453,27 @@ async function narrowEditor() {
   await capture(page,'narrow-580-view',{panel:sheet});
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => document.activeElement.textContent),'视图与历史');
-  await view('narrow-settings').getByRole('button',{name:'外观',exact:true}).tap();
-  const appearance = view('narrow-appearance');
-  await appearance.getByRole('button',{name:'短圆角',exact:true}).tap();
+  await press('settings-open');
+  const appearance = view('editor-settings');
+  await appearance.getByRole('button',{name:'外观',exact:true}).tap();
+  const pill=appearance.getByRole('switch',{name:'胶囊工具栏'});
+  await pill.tap();
   assert.equal((await dimensions(view('narrow-primary'))).radius,10);
-  await appearance.getByRole('button',{name:'胶囊型',exact:true}).tap();
+  await pill.tap();
+  await appearance.getByRole('button',{name:'偏好',exact:true}).tap();
   await appearance.getByRole('button',{name:'雾调莫兰迪',exact:true}).tap();
   assert.deepEqual(await selection(page),zoomed,'appearance preferences preserve document and camera');
-  await capture(page,'narrow-580-appearance',{panel:sheet});
-  await press('narrow-back');
+  await capture(page,'narrow-580-appearance',{panel:appearance});
+  await press('settings-close');
+  await press('board-toggle');
   await view('narrow-settings').getByRole('button',{name:'页面',exact:true}).tap();
   assert.equal(await view('page-list').locator('[aria-current=page]').count(),1);
   await press('narrow-back');
-  await view('narrow-settings').getByRole('button',{name:'控制台',exact:true}).tap();
+  await press('parameters-toggle');
   await view('debug-tab-diagnostics').tap();
   await view('diagnostic-content').waitFor();
   await press('narrow-close');
-  assert.equal(await focusId(page),'narrow-settings-toggle');
+  assert.equal(await focusId(page),'parameters-toggle');
 
   await checkViewport(320,622);
   await view('narrow-more').press('ArrowDown');
@@ -626,7 +640,7 @@ async function conditionalTools() {
   const beforeTheme = await selection(page);
   const textBeforeTheme = await page.evaluate(() => sdk.text.read());
   for (const theme of ['light','dark']) {
-    await control(page,'appearance-toggle').click();
+    await toggleTheme(page);
     await page.waitForFunction(theme => document.documentElement.dataset.appearance === theme,theme);
     assert.deepEqual(await page.evaluate(() => sdk.text.read()),textBeforeTheme,
       'switching UI theme preserves an active text session');
@@ -755,9 +769,8 @@ async function landscapeTouch() {
 async function landscapeGlass(theme, touch = false) {
   const page = await open({width:1180,height:820},theme,touch);
   const name = 'glass-'+theme+(touch ? '-touch' : '');
-  const board = await openMenu(page,'board-toggle','board-tools',theme);
-  const glass = board.getByRole('switch',{name:'毛玻璃工具栏'});
-  assert.equal(await glass.count(),1,'the landscape board menu offers the glass preference');
+  await openAppearance(page);
+  const glass = control(page,'editor-settings').getByRole('switch',{name:'毛玻璃浮层'});
   assert.equal(await glass.getAttribute('aria-checked'),'false');
   const before = await selection(page);
   const positions = async () => Promise.all([...headerBars,...footerBars].map(id => control(page,id).boundingBox()));
@@ -766,7 +779,7 @@ async function landscapeGlass(theme, touch = false) {
   assert.equal(await glass.getAttribute('aria-checked'),'true');
   assert.deepEqual(await selection(page),before,'toggling glass preserves the board, camera and history');
   assert.deepEqual(await positions(),solidPositions,'the material does not move the controls');
-  await escapeMenu(page,'board-toggle','board-tools');
+  await control(page,'settings-close').click();
 
   const backdrop = async (id, pseudo) => control(page,id).evaluate((el, pseudo) =>
     getComputedStyle(el,pseudo).backdropFilter || getComputedStyle(el,pseudo).webkitBackdropFilter,pseudo);
@@ -841,14 +854,14 @@ async function landscapeGlass(theme, touch = false) {
   await page.mouse.move(965,460);
   await capture(page,name+'-on',{tray:control(page,'brush-tools'),header:control(page,'tools')});
   const withStroke = await selection(page);
-  await control(page,'board-toggle').click();
+  await openAppearance(page);
   await glass.click();
-  await escapeMenu(page,'board-toggle','board-tools');
+  await control(page,'settings-close').click();
   assert.deepEqual(await selection(page),withStroke,'toggling back preserves the stroke and zoom');
   assert.equal(await backdrop('identity-shell',null),'none');
   await page.mouse.move(965,460);
   await capture(page,name+'-off',{tray:control(page,'brush-tools'),header:control(page,'tools')});
-  await control(page,'board-toggle').click();
+  await openAppearance(page);
   await glass.click();
   await page.reload();
   await page.locator('#tools[aria-busy="false"]').waitFor({timeout:30000});
@@ -864,7 +877,8 @@ async function landscapeGlass(theme, touch = false) {
   await escapeMenu(page,'shape-fill-toggle','shape-fill-panel');
   await page.setViewportSize({width:900,height:800});
   await page.waitForFunction(() => document.body.dataset.landscapeChrome === 'false');
-  assert.equal(await control(page,'toolbar-glass-toggle').evaluate(button => getComputedStyle(button).display),'none');
+  await openAppearance(page);
+  assert.equal(await glass.isVisible(),false);
   assert.equal(await backdrop('brush-tools','::before'),'none','narrow layout keeps its solid controls');
   await page.close();
 }
@@ -932,7 +946,7 @@ async function brushBoardColors() {
   }
   await capture(page,'ink-palette-light');
   const before = await selection(page);
-  await control(page,'appearance-toggle').click();
+  await toggleTheme(page);
   await page.waitForFunction(()=>sdk.readBoardColorMode()==='dark');
   assert.deepEqual(await selection(page),before);
   for (let i=0;i<7;i++) {
@@ -947,7 +961,7 @@ async function brushBoardColors() {
     await drawInk(920,i,true);
   }
   await capture(page,'ink-palette-dark');
-  await control(page,'appearance-toggle').click();
+  await toggleTheme(page);
   for (let i=0;i<7;i++) await sample(920,row(i),false,false);
   await page.close();
 }
@@ -1123,7 +1137,7 @@ async function responsiveFooter(touch) {
   await view('narrow-primary').waitFor();
   assert.equal(await view('navigation-tools').isVisible(),false);
   assert.deepEqual(await selection(page),after);
-  await view('narrow-settings-toggle').click();
+  await view('board-toggle').click();
   await view('narrow-settings').getByRole('button',{name:'视图与历史',exact:true}).click();
   for (const id of controls) assert.equal(await view(id).isVisible(),true,`${id} restored in narrow navigation`);
   const sheet = view('narrow-sheet');

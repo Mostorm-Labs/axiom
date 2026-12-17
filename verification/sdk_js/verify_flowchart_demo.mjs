@@ -31,8 +31,8 @@ try {
   await draw([280, 330], [450, 470]);
   const objects = count => frame.locator(`#status[data-objects="${count}"]`);
   await objects(1).waitFor();
-  await frame.locator('#board-toggle').click();
-  await frame.locator('#drawing-defaults').click();
+  await frame.locator('#parameters-toggle').click();
+  await frame.locator('#debug-tab-drawing').click();
   await frame.locator('#debug-drawing-style-sketch').click();
   await frame.locator('#debug-drawing-apply').click();
   await frame.locator('#debug-drawing-apply:disabled').waitFor();
@@ -68,8 +68,7 @@ try {
   await createBoard('warm', '#fff1d6');
   await createBoard('blackWhite', '#ffffff');
   await frame.locator('#properties-close').click();
-  await frame.locator('#board-toggle').click();
-  await frame.locator('#switch-board').click();
+  await frame.locator('#board-home').click();
   await frame.getByRole('button', {name: '旧画板', exact: true}).click();
   frame = page;
   await frame.locator('#demo-board-root[aria-hidden="false"]').waitFor({state:'attached'});

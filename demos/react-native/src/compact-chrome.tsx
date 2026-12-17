@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState, type ReactNode} from 'react';
 import {BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {
   DEMO_ERASER_MODES, DEMO_GEOMETRY_TOOLS,
-  type DemoBrush, type DemoChromeIcon, type DemoDrawingPreset,
+  type DemoBrush, type DemoChromeIcon,
 } from '../../shared/demo-controls.mjs';
 import {compactLayout} from './demo-windows-layout.mjs';
 import {inks, palettes, type useEditorPreferences} from './editor-appearance';
@@ -10,7 +10,7 @@ import {inks, palettes, type useEditorPreferences} from './editor-appearance';
 // canvas.pen / 03-editor / WK9TF. All values here are presentation choices.
 // The parent owns the active panel so that a canvas press also dismisses it.
 const titles = {
-  settings:'画板设置', appearance:'外观', navigator:'画板页面', history:'视图与历史',
+  navigator:'画板页面', history:'视图与历史',
   board:'画板菜单', map:'地图', zoom:'缩放比例', tools:'更多工具', objects:'对象工具',
   shape:'创建图形', insert:'插入文件', more:'其他工具', select:'选择方式',
   pens:'画笔选择', colors:'共享墨色',
@@ -20,7 +20,7 @@ export function compactMenu(menu?:string): CompactMenu | undefined {
   return menu && Object.hasOwn(titles,menu) ? menu as CompactMenu : undefined;
 }
 const parents: Partial<Record<CompactMenu, CompactMenu>> = {
-  appearance:'settings', navigator:'settings', history:'settings', board:'settings',
+  navigator:'board', history:'board',
   map:'history', zoom:'history', shape:'tools', insert:'tools', more:'tools', objects:'tools', select:'more',
 };
 type Brush = DemoBrush['id'];
@@ -37,8 +37,7 @@ const dark = {text:'#eef0f7',dim:'#b3bacb',veil:'#191b29f5',panel:'#191b26fa',ed
 type Props = {
   preferences:ReturnType<typeof useEditorPreferences>;
   width:number; height:number; darkMode:boolean; title:string; menu?:CompactMenu; ready:boolean;
-  show:(menu?:CompactMenu) => void; onHome?:() => void; rename:() => void; toggleTheme:() => void;
-  drawing:DemoDrawingPreset; applyPreset:(preset:DemoDrawingPreset) => void;
+  show:(menu?:CompactMenu) => void; rename:() => void;
   openConsole:() => void; consoleOpen:boolean;
   icon:(id:DemoChromeIcon, color:string, size?:number, tilted?:boolean, accent?:string) => ReactNode;
   tools:Record<'hand'|'select'|'sticky'|'text', {active:boolean; onPress:() => void}>;
@@ -72,13 +71,13 @@ export function WidthSample({pen,index,color}: {pen:Brush;index:number;color:str
 
 export function CompactChrome(props: Props) {
   const {width,height,darkMode,title,menu,show,ready,icon,brush,erasing,ink,tools} = props;
-  const {pill,setPill,palette,setPalette} = props.preferences;
+  const {pill,palette} = props.preferences;
   const strip = useRef<ScrollView>(null);
   const [stripWidth,setStripWidth] = useState(0);
   const c = darkMode ? dark : light;
   const layout = compactLayout(width,height);
   const picking = menu === 'pens' || menu === 'colors';
-  const settings = menu === 'settings' || menu === 'zoom' || menu === 'map' || menu && parents[menu] === 'settings';
+  const settings = menu === 'board' || menu === 'zoom' || menu === 'map' || menu && parents[menu] === 'board';
   const parent = menu && parents[menu];
   const close = () => show();
   const activeIndex = erasing ? props.brushes.length : props.brushes.findIndex(p => p.id === brush?.id);
@@ -124,9 +123,6 @@ export function CompactChrome(props: Props) {
     button(label,()=>show(target),glyph,{kind:'tile',disabled:!ready});
   const color = props.color ?? c.text;
   const brushIcon = erasing ? 'eraser' : brush?.id ?? 'ink';
-  const tab = (label:string,action:()=>void,active:boolean,sample:ReactNode) =>
-    button(label,action,tint=><>{sample}<Text style={{color:tint,fontWeight:active?'600':'400',fontSize:13}}>{label}</Text></>,
-      {kind:'choice',active});
   const picker = picking && <>
     {menu==='colors' ? <>
       <View style={s.grid}>{palettes[palette].map((hex,i) =>
@@ -136,7 +132,8 @@ export function CompactChrome(props: Props) {
           </View>,{kind:'chip',active:props.color?.toLowerCase()===hex}))}</View>
       {props.colorInput}
     </> : erasing ? <View style={s.options}>
-      {DEMO_ERASER_MODES.map(mode=>tab(mode.label,()=>props.erase(mode.id as Props['eraser']),props.eraser===mode.id,null))}
+      {DEMO_ERASER_MODES.map(mode=>button(mode.label,()=>props.erase(mode.id as Props['eraser']),
+        tint=><Text style={{color:tint,fontSize:13}}>{mode.label}</Text>,{kind:'choice',active:props.eraser===mode.id}))}
     </View> : brush && <View style={s.widths} testID="compact-widths">
       {widths[brush.id].map((v,i)=>button(name+' · '+['极细','细','适中','粗','极粗'][i],()=>props.setWidth(v),
         tint=><WidthSample pen={brush.id} index={i} color={tint}/>,{kind:'width',active:props.size===v,hint:v+' 画板单位'}))}
@@ -158,40 +155,10 @@ export function CompactChrome(props: Props) {
   </>;
   const content = () => {
     switch (menu) {
-      case 'settings': return <>
-        {row('外观',darkMode?'moon':'sun',()=>show('appearance'),!ready)}
+      case 'board': return <>
         {row('页面','pages',()=>show('navigator'),!ready)}
         {row('视图与历史','map',()=>show('history'),!ready)}
-        {row('控制台','parameters',props.openConsole,!ready)}
-        {row('画板菜单','menu',()=>show('board'))}
-      </>;
-      case 'appearance': return <>
-        {heading('画板默认风格')}
-        <View style={s.options}>
-          {tab('标准绘图',()=>props.applyPreset('standard'),props.drawing==='standard',icon('line',c.text,21))}
-          {tab('手绘草图',()=>props.applyPreset(props.drawing==='blackWhite'?'blackWhite':'warm'),
-            props.drawing!=='standard',icon('round',c.text,20,true))}
-        </View>
-        {props.drawing!=='standard' && <View style={s.options}>
-          {tab('暖色',()=>props.applyPreset('warm'),props.drawing==='warm',null)}
-          {tab('黑白',()=>props.applyPreset('blackWhite'),props.drawing==='blackWhite',null)}
-        </View>}
-        <Text style={[s.note,{color:c.dim}]}>只影响后续绘制，已有内容保持不变。</Text>
-        {heading('UI 风格')}
-        <View style={s.options}>{[false,true].map(rounded=>tab(rounded?'胶囊型':'短圆角',()=>setPill(rounded),pill===rounded,
-          <View style={[s.outline,{borderRadius:rounded?9:2,borderColor:c.dim}]}>
-            {[0,1].map(i=><View key={i} style={{width:6,height:6,borderRadius:rounded?3:1,backgroundColor:c.dim}} />)}
-          </View>))}</View>
-        {heading('画笔配色方案')}
-        <View style={s.options}>{(['clear','mist'] as const).map(id=>{
-          const label = id==='clear' ? '清晰标记' : '雾调莫兰迪';
-          return button(label,()=>setPalette(id),tint=><View style={s.ribbonWrap}>
-            <Text style={{color:tint,fontSize:13}}>{label}</Text>
-            <View style={s.ribbon}>{palettes[id].map(hex=><View key={hex} style={{backgroundColor:hex,flex:1}} />)}</View>
-          </View>,{kind:'choice',active:palette===id});
-        })}</View>
-        <Text style={[s.note,{color:c.dim}]}>十个默认墨色，供各笔种共用。</Text>
-        {row(darkMode?'切换为浅色':'切换为深色',darkMode?'moon':'sun',props.toggleTheme)}
+        {props.children}
       </>;
       case 'tools': return <>
         {props.selected && <View style={[s.selection,{borderBottomColor:c.edge}]}>
@@ -215,14 +182,14 @@ export function CompactChrome(props: Props) {
   return <>
     <View pointerEvents="box-none" style={s.header}>
       <View testID="demo-board-identity" style={[s.shell,s.document,shell,{height:layout.header}]}>
-        {props.onHome && button('返回画板列表',props.onHome,'home',{disabled:!ready})}
         {button('重命名画板（'+title+'）',props.rename,tint=>
           <Text numberOfLines={1} ellipsizeMode="tail" style={[s.name,{color:tint}]}>{title}</Text>,{kind:'title'})}
+        {button('菜单',()=>show(settings?undefined:'board'),'more',{expanded:Boolean(settings)})}
       </View>
       <View style={[s.shell,shell,{height:layout.header}]} testID="demo-parameters-entry">
         {button('分享',()=>{},'share',{disabled:true,hint:'当前宿主未接入画板分享'})}
-        {button('画板设置',()=>show(settings||props.consoleOpen?undefined:'settings'),'parameters',
-          {expanded:Boolean(settings||props.consoleOpen)})}
+        {button('参数',()=>props.consoleOpen?show():props.openConsole(),'parameters',
+          {expanded:props.consoleOpen,disabled:!ready})}
       </View>
     </View>
     {!picking && <View pointerEvents="box-none" style={s.footer}>
@@ -234,7 +201,7 @@ export function CompactChrome(props: Props) {
           {expanded:!!menu&&!settings,disabled:!ready})}
       </View>
     </View>}
-    {menu && <View pointerEvents="box-none" style={[s.sheetFrame,settings ? {top:layout.top,alignItems:'flex-end'}
+    {menu && <View pointerEvents="box-none" style={[s.sheetFrame,settings ? {top:layout.top,alignItems:'flex-start'}
       : {bottom:picking ? 12 : layout.bottom}]}>
       <View testID="demo-dock-panel" onAccessibilityEscape={close}
         style={[s.sheet,{width:picking?layout.penWidth:settings?layout.settingsWidth:layout.sheetWidth,
@@ -287,12 +254,8 @@ const s = StyleSheet.create({
   row:{justifyContent:'flex-start',gap:10,paddingHorizontal:4},
   tile:{flexDirection:'column',width:'33.33%',minHeight:55,gap:3},
   label:{fontSize:12,fontWeight:'600',marginTop:9,marginBottom:6},
-  note:{fontSize:12,lineHeight:18,marginVertical:5},
   selection:{borderBottomWidth:1,paddingBottom:5},
   grid:{flexDirection:'row',flexWrap:'wrap'},
   options:{flexDirection:'row',gap:6,marginBottom:3},
   choice:{flex:1,minHeight:48,gap:6,padding:5},
-  outline:{width:25,height:15,borderWidth:1,flexDirection:'row',alignItems:'center',padding:2,gap:2},
-  ribbonWrap:{width:'100%',gap:6},
-  ribbon:{flexDirection:'row',height:9,borderRadius:3,overflow:'hidden'},
 });

@@ -82,6 +82,23 @@ export const DEMO_LANDSCAPE_TOOLS = Object.freeze([
     item.id === 'insert' ? Object.freeze({...item, submenu:false}) : item),
   Object.freeze({id:'more', label:'更多工具', submenu:false}),
 ]);
+export const DEMO_SETTINGS_TABS = choices([['preferences','偏好'], ['appearance','外观'], ['about','关于']]);
+
+// Read the original narrow Web preferences as well as the current layout-independent format.
+export function demoEditorPreferences(saved, defaultPill = false) {
+  return {
+    pill: typeof saved?.pill === 'boolean' ? saved.pill : saved?.chrome === 'short' ? false : saved?.chrome === 'pill' || defaultPill,
+    palette: saved?.palette === 'mist' || saved?.palette === 'morandi' ? 'mist' : 'clear',
+    preset: ['warm','blackWhite'].includes(saved?.preset) ? saved.preset : 'standard',
+  };
+}
+export function demoFirstPen(preset) {
+  return preset === 'standard' ? {id:'round',size:4} : {id:'pencil',size:2};
+}
+export function demoBuildRows(info) {
+  return [['SDK 版本', info?.sdkSemver || info?.sdkVersion || '—'], ['Build 号', String(info?.buildNumber ?? '—')]];
+}
+
 export const DEMO_DEBUG_TABS = choices([
   ['parameters', '参数'], ['diagnostics', '诊断'], ['drawing', '绘图风格'],
 ]);
@@ -90,10 +107,10 @@ export const DEMO_INK_PREVIEW_MODES = choices([
 ]);
 export const DEMO_INK_PREVIEW_TINT = Object.freeze([1, 0.62, 0.04, 0.55]);
 export const DEMO_BOARD_CHROME = Object.freeze({
-  create: '新建画板', defaults: '绘图默认设置', switchBoard: '切换画板',
+  create: '新建画板', settings: '设置', switchBoard: '切换画板',
   menu: '菜单', title: '无名称', rename: '重命名画板', share: '分享',
   parameters: '参数', navigator: '分页', map: '地图', page: '第 1 页',
-  themeLight: '切换为浅色', themeDark: '切换为深色', brushSettings: '颜色与线宽', eraserSettings: '擦除方式',
+  brushSettings: '颜色与线宽', eraserSettings: '擦除方式',
 });
 
 export const DEMO_CACHE_PROFILE_LABELS = Object.freeze({

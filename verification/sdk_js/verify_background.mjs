@@ -92,7 +92,7 @@ try {
   let beforeDraft;
   for(let n=0;n<100;++n){beforeDraft=await demoPixel();if(beforeDraft[3]===255)break;await delay(25);}
   for (const [mode,value] of [['dark',0],['light',255]]) {
-    await evaluate("document.getElementById('appearance-toggle').click()");
+    await evaluate("document.querySelector('#settings-open').click();document.querySelector('#settings-theme').click();document.querySelector('#settings-close').click()");
     let pixel;
     for(let n=0;n<100;++n){pixel=await demoPixel();if(pixel[3]===255&&pixel[0]===value)break;await delay(25);}
     observation.checks['demoTheme_'+mode]=pixel[3]===255&&pixel.slice(0,3).every(n=>n===value);

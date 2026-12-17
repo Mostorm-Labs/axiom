@@ -81,9 +81,9 @@ use them in portrait. RN Web and macOS also use them when the available
 width is below 820 layout units. iPhone keeps the compact controls in both
 orientations. The open panel scrolls independently of the canvas.
 
-- Tap the home icon for the session's board list. Tap the title to rename the board.
-- Open **画板设置** for appearance, pages, view history, the diagnostic console
-  and board commands. Share stays disabled until the host supplies a sharing flow.
+- Tap the title to rename the board. Use **…** at the upper left to switch
+  boards, open pages and view history, or choose **设置**. The right corner
+  contains the diagnostic console and Share. Share requires a host sharing flow.
 - Tap the nib for five widths, scrollable pens and eraser, and a fixed ink
   control. The down arrow keeps the drawing tool active. The check mark switches
   to pan. Each pen remembers its width. Selecting a compact ink color applies
@@ -95,6 +95,22 @@ In wider landscape views the phone controls give way to the full toolbars.
 The lower-left zoom menu holds viewport actions that do not fit next to
 the brush tray. Page navigation is at the lower right. Windows keeps fixed
 bands around its native canvas window and opens RN Windows dialogs.
+
+### Editor settings
+
+The React Native and Web demos use **… → 设置** in both layouts.
+
+- **偏好** sets the starting style and sketch colors for new boards. Standard
+  starts with the round pen at width 4. Sketch starts with the pencil at width 2.
+  An explicit choice in the new-board dialog applies once. Ink palettes are
+  shared across boards. The console's **绘图风格** controls subsequent objects
+  on the current board only.
+- **外观** changes the interface theme, toolbar corners and, on supported wide
+  layouts, the overlay material. The current board's paper stays in **… → 背景**.
+- **关于** reads the running SDK version and build number from `readBuildInfo()`.
+
+Settings are local to each Demo host. Restoring a board keeps its contents
+independent of the new-board defaults.
 
 ## Running the React Native Web Demo
 

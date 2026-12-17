@@ -25,6 +25,16 @@ try {
   }));
   const control = id => page.locator('#'+id);
   const open = id => control(id).click();
+  async function openAppearance(page) {
+    if (!await control('settings-open').isVisible()) await open('board-toggle');
+    await page.locator('#settings-open').click();
+    await page.locator('#settings-nav').getByRole('button',{name:'外观'}).click();
+  }
+  async function toggleTheme(page) {
+    await openAppearance(page);
+    await page.locator('#settings-theme').click();
+    await page.locator('#settings-close').click();
+  }
   const waitFor = (test, arg) => page.waitForFunction(test,arg,{timeout:7000});
   const load = async () => {
     await page.goto(url);
@@ -97,10 +107,10 @@ try {
   assert.equal((await control('brush-settings-toggle').locator('.shared-ink').boundingBox()).width,17);
   assert((await control('identity').boundingBox()).x < 30);
   assert((await control('navigation-tools').boundingBox()).y > 750);
-  const [home, name, menu, parameters, pages, share, theme] = await Promise.all(
-    ['board-home','board-name','board-toggle','parameters-toggle','page-toggle','board-share','appearance-toggle'].map(id => control(id).boundingBox()));
+  const [home, name, menu, parameters, pages, share] = await Promise.all(
+    ['board-home','board-name','board-toggle','parameters-toggle','page-toggle','board-share'].map(id => control(id).boundingBox()));
   assert(home && home.x < name.x && name.x < menu.x);
-  assert(parameters.x < share.x && share.x < theme.x && pages.y > 750);
+  assert(parameters.x < share.x && pages.y > 750);
   assert.equal(await control('page-position').textContent(), '1 / 1');
   assert(await control('page-previous').isDisabled() && await control('page-next').isDisabled());
   await open('board-home');
@@ -135,12 +145,12 @@ try {
   await load();
   await expectGeometry(baseline);
   const background = await page.evaluate(() => sdk.readBackground());
-  await open('appearance-toggle');
+  await toggleTheme(page);
   await waitFor(() => document.documentElement.dataset.appearance === 'dark');
   assert.equal(await control('drawing-tools-shell').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 25, 29)');
   assert.deepEqual(await page.evaluate(() => sdk.readBackground()), background, 'interface theme keeps the board background');
   await expectGeometry(baseline);
-  await open('appearance-toggle');
+  await toggleTheme(page);
   await waitFor(() => document.documentElement.dataset.appearance === 'light');
 
   // Exercise the actual palette. A direct SDK patch with [0,0,0,1] would
@@ -176,7 +186,7 @@ try {
       return {generation,selected,canUndo,canRedo,camera,values:sdk.appearance.read().values};
     });
     const before = await snapshot();
-    await open('appearance-toggle');
+    await toggleTheme(page);
     await checkRectangle(mode,visible);
     assert.deepEqual(await snapshot(),before);
   };
@@ -192,7 +202,7 @@ try {
   await switchBoard('dark',0);
   await chooseFill('白');
   await switchBoard('light',0);
-  await open('appearance-toggle');
+  await toggleTheme(page);
   await waitFor(() => sdk.readBoardColorMode()==='dark' && document.getElementById('ink-color').value==='#2458f5');
   await chooseFill('红');
   const colorBytes = rgba => rgba.map(c => Math.round(c*255));
@@ -214,7 +224,7 @@ try {
   const authored = await page.evaluate(() => sdk.readBackground());
   assert.deepEqual(colorBytes(authored.color),[184,184,184,255]);
   assert.deepEqual(colorBytes(authored.patternColor).slice(0,3),[200,210,224]);
-  await open('appearance-toggle');
+  await toggleTheme(page);
   await waitFor(() => sdk.readBoardColorMode()==='light' && document.getElementById('background-color').value==='#b8b8b8');
   assert.equal(await control('background-pattern-color').inputValue(),'#c8d2e0');
   assert.deepEqual(await page.evaluate(() => sdk.readBackground()),authored);
@@ -775,7 +785,7 @@ try {
 
   await page.setViewportSize({width:1536,height:960});
   await load();
-  await open('appearance-toggle');
+  await toggleTheme(page);
   await waitFor(() => document.documentElement.dataset.appearance === 'dark' && sdk.readState().camera.scale === 1);
   await open('shape-tool');
   await control('shape-options').getByRole('button',{name:'矩形',exact:true}).click();
@@ -914,7 +924,7 @@ try {
   await page.setViewportSize({width:370,height:700});
   await load();
   const narrow = await geometry();
-  await open('narrow-settings-toggle');
+  await open('board-toggle');
   await control('narrow-settings').waitFor();
   await expectGeometry(narrow);
   const panel = await control('narrow-sheet').boundingBox();
@@ -923,9 +933,9 @@ try {
   const top = await control('tools').boundingBox();
   assert(panel.y >= top.y + top.height, 'Settings stay below the corner buttons on narrow screens');
   await control('narrow-settings').getByRole('button',{name:'页面',exact:true}).click();
-  await control('export-open').waitFor();
+  await control('page-list').waitFor();
   await open('narrow-back');
-  await control('narrow-settings').getByRole('button',{name:'外观',exact:true}).click();
+  await control('export-open').waitFor();
   await open('background-open');
   await control('background-panel').waitFor();
   await expectGeometry(narrow);

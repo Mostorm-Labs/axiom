@@ -23,7 +23,29 @@ export function createDemoController(options: NativeControllerOptions) {
 export type {NativeController as DemoController} from '../../../sdk/react-native/src/controller';
 
 export const isWebDemo = false;
-export const demoSettings = Settings;
+// Apple hosts provide Settings. Windows and Android keep a single Demo-only
+// preference record and expose its initial value before the first board starts.
+interface DemoPreferencesModule extends TurboModule {
+  getConstants(): {initial:string};
+  save(value:string): void;
+}
+function makeDemoSettings() {
+  if (Platform.OS!=='windows' && Platform.OS!=='android') return Settings;
+  const host = TurboModuleRegistry.get<DemoPreferencesModule>('AxiomDemoPreferences');
+  let prefs:Record<string,unknown> = {};
+  try {
+    const saved = JSON.parse(host?.getConstants().initial ?? '{}');
+    if (saved && typeof saved==='object' && !Array.isArray(saved)) prefs=saved;
+  } catch { /* Ignore a damaged local preference record. */ }
+  return {
+    get: (key:string) => prefs[key],
+    set: (values:Record<string,unknown>) => {
+      prefs = {...prefs,...values};
+      host?.save(JSON.stringify(prefs));
+    },
+  };
+}
+export const demoSettings = makeDemoSettings();
 export const demoControllerKey = (controller: NativeController) => controller.sessionToken;
 export const demoInkPreview = (controller: NativeController) => controller.windowsInkPreview ?? controller.androidInkPreview;
 export type CanvasResolution = Readonly<{

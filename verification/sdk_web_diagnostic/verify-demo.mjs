@@ -68,8 +68,8 @@ try {
   }
   async function showDiagnostics(container = board) {
     if (await container.locator('#diagnostic-content').isVisible()) return;
-    await showBoardMenu(container);
-    await container.locator('#diagnostic-open').click({timeout:5000});
+    if (!await container.locator('#properties').isVisible()) await container.locator('#parameters-toggle').click();
+    await container.locator('#debug-tab-diagnostics').click({timeout:5000});
     await container.locator('#diagnostic-content').waitFor();
   }
   async function closeDiagnostics(container = board) {

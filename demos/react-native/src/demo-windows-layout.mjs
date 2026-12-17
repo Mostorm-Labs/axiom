@@ -69,7 +69,8 @@ export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFoo
 
   const fullToolWidth = toolCount * (cell + toolGap) + divider + 2 * (railInset + toolPadding);
   const toolWidth = Math.min(available, fullToolWidth);
-  headerWidth ||= editor ? (touchFooter ? 5 * cell + 8 : 188) : 3 * cell + rails;
+  // Desktop editor uses 36 + 34 px buttons, a 2 px gap and 4 px on either side.
+  headerWidth ||= editor ? (touchFooter ? 2 * cell + 8 : 80) : 2 * cell + rails;
   const headerSide = (available - toolWidth) / 2 - gap;
   const topStacked = headerSide < Math.max(3 * cell + 20, headerWidth);
   const titleWidth = Math.max(1, Math.min(215, topStacked ? available - headerWidth - gap : headerSide));

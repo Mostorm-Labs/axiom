@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "AutolinkedNativeModules.g.h"
 #include <NativeModules.h>
+#pragma comment(lib, "advapi32.lib")
 
 #include <algorithm>
 #include <optional>
@@ -78,6 +79,30 @@ winrt::fire_and_forget pickImageFile(ReactContext context, ReactPromise<std::opt
     promise.Reject(error.what());
   }
 }
+
+// Host preferences are independent of the SDK and of any open board.
+REACT_MODULE(AxiomDemoPreferences)
+struct AxiomDemoPreferences {
+  static constexpr auto key = L"Software\\Mostorm\\AxiomDemo";
+
+  static std::wstring load() {
+    wchar_t buffer[2048]{};
+    DWORD bytes = sizeof(buffer);
+    if (RegGetValueW(HKEY_CURRENT_USER, key, L"EditorSettings", RRF_RT_REG_SZ, nullptr, buffer, &bytes) != ERROR_SUCCESS)
+      return L"{}";
+    return buffer;
+  }
+
+  REACT_CONSTANT(initial)
+  std::wstring initial = load();
+
+  REACT_METHOD(save)
+  void save(std::wstring const& value) noexcept {
+    if (value.size() >= 2048) return;
+    RegSetKeyValueW(HKEY_CURRENT_USER, key, L"EditorSettings", REG_SZ, value.c_str(),
+                    static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+  }
+};
 
 REACT_MODULE(AxiomDemoImagePicker)
 struct AxiomDemoImagePicker {

@@ -78,6 +78,24 @@ async function draw(page, [x1, y1], [x2, y2]) {
   await page.mouse.up();
 }
 
+async function openSettings(page,tab='偏好') {
+  await button(page.getByTestId('demo-board-identity'),'菜单').click();
+  await button(page.getByTestId('demo-dock-panel'),'设置').click();
+  const settings=page.getByTestId('demo-settings');
+  await button(settings,tab).click();
+  return settings;
+}
+async function setOption(panel,name,enabled) {
+  const toggle=panel.getByRole('switch',{name,exact:true});
+  if (await toggle.getAttribute('aria-checked')!==String(enabled)) await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-checked'),String(enabled));
+}
+async function setTheme(page,label) {
+  const settings = await openSettings(page,'外观');
+  await setOption(settings,'深色模式',label==='暗色');
+  await button(settings,'关闭设置').click();
+}
+
 async function verifyInkPreviewSettings(page, name) {
   const readPaintState = () => page.evaluate(async () => {
     const controller = window.testControllers[0];
@@ -86,8 +104,8 @@ async function verifyInkPreviewSettings(page, name) {
   });
   const readPreview = () => page.evaluate(() => window.testControllers[0].diagnostics.readInkPreviewColor());
   const before = await readPaintState();
-  for (const [action,expected] of [['切换为深色','dark'],['切换为浅色','light']]) {
-    await button(page, action).click();
+  for (const [action,expected] of [['暗色','dark'],['亮色','light']]) {
+    await setTheme(page,action);
     await waitForSdk(page, async mode => await window.testControllers[0].readBoardColorMode() === mode, expected);
     assert.deepEqual(await readPaintState(), before);
     await capture(page, name + '-board-' + expected);
@@ -131,56 +149,50 @@ async function verifyInkPreviewSettings(page, name) {
 
 async function verifyEditorAppearance(page, touch) {
   const header = page.getByTestId('demo-parameters-entry');
-  const gear = button(header,'画板设置 · 外观');
   const shell = page.getByTestId('demo-dock-shell');
   const box = await header.boundingBox();
-  assert.deepEqual([box.width,box.height],touch ? [228,44] : [188,42]);
+  assert.deepEqual([box.width,box.height],touch ? [96,44] : [80,42]);
   assert.deepEqual(await header.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.ariaLabel)),
-    ['参数','分享','切换为深色','毛玻璃效果','画板设置 · 外观']);
+    ['参数','分享']);
   assert(await button(header,'分享').isDisabled());
   const before = await state(page);
-  const masks = await fs.readFile(new URL('../../demos/react-native/src/demo-icon-masks.ts',import.meta.url),'utf8');
-  const expectTheme = async (dark) => {
-    const icon = dark ? 'moon' : 'sun';
-    const data = masks.split(icon+": {uri: '")[1].split("'")[0];
-    const trigger = button(header,dark?'切换为浅色':'切换为深色');
-    await waitForSdk(page,async mode=>await window.testControllers[0].readBoardColorMode()===mode,dark?'dark':'light');
-    await trigger.locator('img').evaluate(image=>image.decode());
-    assert.equal(await trigger.locator('img').getAttribute('src'),data,icon+' represents the current theme');
-  };
+  const expectTheme = dark=>waitForSdk(page,async mode=>await window.testControllers[0].readBoardColorMode()===mode,dark?'dark':'light');
   await expectTheme(false);
-  await gear.click();
-  const panel = page.getByTestId('demo-appearance');
+  const panel = await openSettings(page,'外观');
   const prefs = page.getByTestId('demo-dock-panel');
-  assert.equal((await prefs.boundingBox()).width,320);
+  assert.equal((await panel.boundingBox()).width,344);
   assert.equal(await shell.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
-  await button(panel,'暗色').click();
+  await setOption(panel,'深色模式',true);
   await expectTheme(true);
   await capture(page,touch?'tablet-appearance-dark':'desktop-appearance-dark');
-  await button(panel,'胶囊型').click();
+  await setOption(panel,'胶囊工具栏',true);
   assert.equal(await shell.evaluate(el=>getComputedStyle(el).borderRadius),'999px');
-  await button(panel,'毛玻璃').click();
+  await setOption(panel,'毛玻璃浮层',true);
   assert(await shell.evaluate(el=>[...el.children].some(n=>getComputedStyle(n).backdropFilter.includes('blur'))));
+  await button(panel,'偏好').click();
   await button(panel,'雾调莫兰迪').click();
   await capture(page,touch?'tablet-frosted':'desktop-frosted');
   await page.keyboard.press('Escape');
   await panel.waitFor({state:'hidden'});
-  assert(await gear.evaluate(node=>node===document.activeElement));
-  await button(header,'毛玻璃效果').click();
-  await button(header,'切换为浅色').click();
+  await openSettings(page,'外观');
+  await setOption(panel,'毛玻璃浮层',false);
+  await setOption(panel,'深色模式',false);
+  await button(panel,'关闭设置').click();
   await expectTheme(false);
   const ink = button(page.getByTestId('demo-brush-tools'),'画笔颜色');
   await ink.click();
   await button(prefs,'画笔颜色 · 墨黑').waitFor();
   assert(await prefs.evaluate(el=>[...el.querySelectorAll('*')].some(n=>getComputedStyle(n).backgroundColor==='rgb(74, 73, 79)')));
   await ink.click();
-  await gear.click();
+  await openSettings(page);
   await button(panel,'清晰标记').click();
-  await button(panel,'短圆角').click();
-  await button(panel,'手绘').click();
-  await waitForSdk(page,async () => (await window.testControllers[0].readBrushConfig()).size===2);
-  await button(panel,'Architect').click();
-  await waitForSdk(page,async () => (await window.testControllers[0].readBrushConfig()).size===4);
+  const pen = await page.evaluate(()=>window.testControllers[0].readBrushConfig());
+  await button(panel,'手绘草图').click();
+  await button(panel,'黑白').click();
+  assert.deepEqual(await page.evaluate(()=>window.testControllers[0].readBrushConfig()),pen);
+  await button(panel,'标准绘图').click();
+  await button(panel,'外观').click();
+  await setOption(panel,'胶囊工具栏',false);
   await button(panel,'关闭设置').click();
   const stable = s => [s.generation,s.selected,s.camera,s.objects,s.canUndo,s.canRedo];
   assert.deepEqual(stable(await state(page)),stable(before));
@@ -202,7 +214,7 @@ async function verifyBrushPalette(page) {
     await palette.waitFor({state:'hidden'});
   };
   await choose('墨黑',[32,43,57]);
-  await button(page,'切换为深色').click();
+  await setTheme(page,'暗色');
   await waitForSdk(page, async () => await window.testControllers[0].readBoardColorMode() === 'dark');
   await choose('蓝',[51,120,198]); // displayed #397ecc
   await trigger.click();
@@ -222,7 +234,7 @@ async function verifyBrushPalette(page) {
   await button(tray,'Pen').click();
   await waitForSdk(page, async () => Math.round((await window.testControllers[0].readBrushConfig()).color[0]*255) === 198);
   await choose('白',[0,0,0]);
-  await button(page,'切换为浅色').click();
+  await setTheme(page,'亮色');
   await waitForSdk(page, async () => await window.testControllers[0].readBoardColorMode() === 'light');
   const after = await state(page);
   assert.deepEqual([after.generation,after.canUndo,after.objects],[before.generation,before.canUndo,before.objects]);
@@ -309,7 +321,7 @@ async function verifyChrome(page, {name, width, height, target, pens}) {
 
 async function verifyCompactChrome(page, width, height) {
   const dock = page.getByTestId('demo-dock');
-  const settings = button(page, '画板设置');
+  const settings = button(page, '菜单');
   const sheet = page.getByTestId('demo-dock-panel');
   await settings.waitFor();
   assert.equal(await dock.getByRole('button').count(),2);
@@ -336,17 +348,13 @@ async function verifyCompactChrome(page, width, height) {
   assert(Math.abs(rail.x+rail.width/2-width/2)<1);
   await targets(dock);
   await capture(page, 'compact-'+width);
-  await settings.click();
-  await button(sheet,'外观').click();
-  await targets(sheet);
-  const popover = await bounds(sheet);
-  assert(popover.y>=title.y+title.height && popover.y+popover.height<rail.y);
-  await button(sheet,'短圆角').click();
-  await button(sheet,'胶囊型').click();
+  const preferences = await openSettings(page,'外观');
+  await bounds(preferences);
+  await setOption(preferences,'胶囊工具栏',false);
+  await setOption(preferences,'胶囊工具栏',true);
   await capture(page,'compact-appearance-'+width);
-  await button(sheet,'关闭面板').click();
-  await settings.click();
-  await button(sheet,'控制台').click();
+  await button(preferences,'关闭设置').click();
+  await button(page.getByTestId('demo-parameters-entry'),'参数').click();
   const consoleBox = await bounds(page.getByTestId('demo-parameters'));
   if (height < 360) {
     assert(consoleBox.height >= height - 20, 'Short windows leave enough room to scroll parameter fields');
@@ -387,7 +395,7 @@ async function verifyCompactEditing(page) {
   assert.equal((await state(page)).generation,initial.generation);
   await draw(page,[38,195],[144,239]);
   await ready(page,{objects:initial.objects+1,canUndo:true});
-  await button(page,'画板设置').click();
+  await button(page,'菜单').click();
   await button(sheet,'视图与历史').click();
   await button(sheet,'撤销').click();
   await ready(page,{objects:initial.objects,canRedo:true});
@@ -459,7 +467,7 @@ try {
       await preview.keyboard.press('Escape');
       await menu.waitFor({state:'hidden'});
       const painted = await state(preview);
-      await button(preview,'切换为深色').click();
+      await setTheme(preview,'暗色');
       await waitForSdk(preview, async () => await window.testControllers[0].readBoardColorMode() === 'dark');
       assert.equal((await state(preview)).generation,painted.generation);
       await button(toolbar,'填充').click();
@@ -566,8 +574,7 @@ try {
     return different?.surface.available && different.objects === 0;
   });
   await button(identity, '重命名画板（无名称）').waitFor();
-  await button(identity, '菜单').click();
-  await button(page.getByTestId('demo-dock-panel'), '切换画板').click();
+  await button(identity, '返回画板列表').click();
   await button(page, '第一张画板').click();
   await button(identity, '重命名画板（第一张画板）').waitFor();
   assert.equal((await state(page)).objects, previous.objects);

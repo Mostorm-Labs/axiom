@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
 import {
+  demoEditorPreferences, demoBuildRows, demoFirstPen,
   DEMO_BOARD_ACTIONS,
   DEMO_BRUSH_NIBS,
   DEMO_BRUSHES,
@@ -111,7 +112,7 @@ test('03-editor keeps the compact desktop rails and full touch targets independe
   const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
   const full = layoutDemoChrome(1536,960,8,8,{editor:true});
   assert.deepEqual([full.toolWidth,full.headerWidth,full.brushWidth,full.navigationWidth,full.pageWidth],
-    [293,188,459,218,161]);
+    [293,80,459,218,161]);
   assert.deepEqual(full.overflow,['zoom']);
   for (const width of [820,900,1000,1180,1280,1366,1440,1536,1920]) {
     for (const touch of [false,true]) {
@@ -119,6 +120,7 @@ test('03-editor keeps the compact desktop rails and full touch targets independe
         touchFooter:touch ? demoLandscapeFooter(width,true) : undefined});
       const {chrome,brushWidth,navigationWidth,pageWidth,headerWidth,toolWidth,gutter} = layout;
       assert.equal(chrome.cell,touch ? 44 : 32);
+      assert.equal(headerWidth,touch ? 96 : 80);
       assert.equal((brushWidth-107)%44,0);
       assert.equal(layout.bottomStacked,false);
       assert(brushWidth+2*(Math.max(navigationWidth,pageWidth)+gutter+8)<=width);
@@ -132,7 +134,7 @@ test('Windows keeps the landscape rail proportions while sizing to resolution an
   const full = layoutDemoChrome(1920, 1080, 8, 8);
   const {cell, railHeight, railShellHeight, brushHeight} = full.chrome;
   assert.deepEqual([cell, railHeight, railShellHeight, brushHeight], [44, 46, 38, 56]);
-  assert.deepEqual([full.toolWidth, full.headerWidth, full.brushWidth, full.pageWidth], [365, 142, 459, 179]);
+  assert.deepEqual([full.toolWidth, full.headerWidth, full.brushWidth, full.pageWidth], [365, 98, 459, 179]);
   assert.equal(full.topStacked, false);
   assert.equal(full.bottomStacked, false);
   assert.deepEqual(full.overflow, []);
@@ -562,4 +564,15 @@ test('narrow panels respect both rails and keep 44 point targets even at 320 wid
     assert(top >= header + 8 && bottom >= dock + 8 && top + heightLimit + bottom <= height);
     for (const w of [penWidth,sheetWidth,settingsWidth]) assert(w <= width - 16 && w >= 5 * 44 + 24);
   }
+});
+
+test('editor preferences validate stored options and leave the active board independent', () => {
+  const prefs = demoEditorPreferences({chrome:'short',palette:'morandi',preset:'blackWhite'});
+  assert.deepEqual(prefs,{pill:false,palette:'mist',preset:'blackWhite'});
+  assert.deepEqual(demoEditorPreferences({pill:true,preset:'missing',palette:'missing'}),{pill:true,palette:'clear',preset:'standard'});
+  assert.deepEqual(demoFirstPen(prefs.preset),{id:'pencil',size:2});
+  assert.deepEqual(demoFirstPen('standard'),{id:'round',size:4});
+  assert.deepEqual(demoBuildRows({sdkSemver:'2.3.0',sdkVersion:'2.3.0.0',buildNumber:0}),
+    [['SDK 版本','2.3.0'],['Build 号','0']]);
+  assert.equal(demoBuildRows({sdkVersion:'1.0.0.7'})[0][1],'1.0.0.7');
 });

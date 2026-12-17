@@ -38,13 +38,20 @@ export type DemoDockItem = 'hand' | 'select' | 'ink' | 'eraser' | 'shape' | 'tex
 export const DEMO_DOCK_ITEMS: readonly Choice<DemoDockItem>[];
 export const DEMO_PRIMARY_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties'> | 'sticky'> & {readonly submenu:boolean})[];
 export const DEMO_LANDSCAPE_TOOLS: readonly (Choice<Exclude<DemoDockItem, 'board' | 'properties' | 'eraser'> | 'sticky' | 'more'> & {readonly submenu:boolean})[];
+export type DemoSettingsTab = 'preferences' | 'appearance' | 'about';
+export const DEMO_SETTINGS_TABS: readonly Choice<DemoSettingsTab>[];
+export type DemoEditorPreferences = {pill:boolean; palette:'clear'|'mist'; preset:DemoDrawingPreset};
+export function demoEditorPreferences(saved:unknown,defaultPill?:boolean): DemoEditorPreferences;
+export function demoFirstPen(preset:DemoDrawingPreset): {id:'round'|'pencil';size:number};
+export type DemoBuildDetails = {sdkSemver?:string; sdkVersion?:string; buildNumber?:number};
+export function demoBuildRows(info?:DemoBuildDetails): [string,string][];
 export type DemoDebugTab = 'parameters' | 'diagnostics' | 'drawing';
 export const DEMO_DEBUG_TABS: readonly Choice<DemoDebugTab>[];
 export const DEMO_INK_PREVIEW_MODES: readonly Choice<'canonical' | 'fixed'>[];
 export const DEMO_INK_PREVIEW_TINT: Readonly<Color>;
 export const DEMO_BOARD_CHROME: Readonly<Record<
-  'create' | 'defaults' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page'
-  | 'themeLight' | 'themeDark' | 'brushSettings' | 'eraserSettings', string
+  'create' | 'settings' | 'switchBoard' | 'menu' | 'title' | 'rename' | 'share' | 'parameters' | 'navigator' | 'map' | 'page'
+  | 'brushSettings' | 'eraserSettings', string
 >>;
 export const DEMO_CACHE_PROFILE_LABELS: Readonly<Record<import('../../sdk/api/axiom.mjs').CacheProfileState['profile'], string>>;
 export function describeDemoCacheLimits(limits: import('../../sdk/api/axiom.mjs').CacheProfileState['limits']): string;

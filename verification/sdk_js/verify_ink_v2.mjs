@@ -112,7 +112,7 @@ try {
       await fs.writeFile(path.resolve(process.argv[4]).replace(/\.json$/,'-demo-crayon.png'),Buffer.from(swatch.data,'base64'));
       // The live Demo shares its appearance toggle with the board. Material
       // ink must stay colored as both its paper and cached pixels are redrawn.
-      await evaluate("document.getElementById('appearance-toggle').click()");
+      await evaluate("document.querySelector('#settings-open').click();document.querySelector('#settings-theme').click();document.querySelector('#settings-close').click()");
       for (let n=0;n<100;++n){
         const dark=await evaluate(`(()=>{
           const canvas=document.querySelector('#canvas canvas');

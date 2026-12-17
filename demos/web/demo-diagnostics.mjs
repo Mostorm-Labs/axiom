@@ -187,9 +187,6 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
     sync();
     openPanel();
   };
-  const entry = $('diagnostic-open');
-  entry.hidden = false;
-  entry.onclick = () => board.openDiagnostics();
   close.onclick = () => dialog.close();
   dialog.oncancel = event => { if (busy) event.preventDefault(); };
   select.onchange = sync;
