@@ -36,7 +36,7 @@ document.getElementById('app').addEventListener('load',async()=>{
    assert(host.observation().objects===before.objects && host.observation().operations===before.operations+1,'Chinese confirmation did not submit once');
    key('a',true);await settle();insert('Canvas');await settle();
   });
-  await test('Debug focus completes composition and retains editor / width persistence',async()=>{
+  await test('Host control completes composition and retains editor / width persistence',async()=>{
    native('compositionstart','');native('compositionupdate',' A');await settle();const completing=text.complete();await settle();assert(snapshot().effect!=='0','native completion effect missing');
    native('compositionend',' A');await completing;await settle();assert(snapshot().phase===1 && projection()==='Canvas A','format focus closed editor');
    const field=doc.getElementById('textWidth');field.dispatchEvent(new win.PointerEvent('pointerdown',{bubbles:true,cancelable:true}));await settle();field.focus();field.value='120';field.dispatchEvent(new win.Event('change',{bubbles:true}));await settle();assert(snapshot().width===120,'width readback mismatch');

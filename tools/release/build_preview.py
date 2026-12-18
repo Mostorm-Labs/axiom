@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.semantic.cmake_consumer import consumer_cmake_arguments
-from tools.release.preview_package import build_assets, sha256, stage_external_fonts
+from tools.release.preview_package import sha256, stage_external_fonts
 from tools.release.consumer_package import JS_REQUIRED, package as build_consumer_assets, require_sdk_only
 from tools.release.npm_publish import prepare_web_preview
 from tools.release.version_identity import ci_build_number, require_fresh_build
@@ -23,40 +23,6 @@ from tools.release.version_identity import ci_build_number, require_fresh_build
 def run(args, env=None):
     print('COMMAND', json.dumps([str(arg) for arg in args]), flush=True)
     subprocess.run([str(arg) for arg in args], env=env, check=True)
-
-
-def verify_bundle(platform, archive, env, emsdk=None, chrome=None):
-    with tempfile.TemporaryDirectory(prefix='axiom-preview-consumer-') as temp:
-        root = Path(temp).resolve()
-        with zipfile.ZipFile(archive) as package:
-            package.extractall(root)
-        source, build = root / 'example', root / 'build'
-        configure = ['cmake', '-S', source, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-                     '-DAxiomRuntime_DIR=' + str(root / 'sdk/lib/cmake/AxiomRuntime'),
-                     '-DCMAKE_PREFIX_PATH=' + str(root / 'dependencies/semantic'),
-                     '-DProtobuf_DIR=' + str(root / 'dependencies/semantic/lib/cmake/protobuf'),
-                     '-DCanvasSkia_DIR=' + str(root / 'dependencies/skia/lib/cmake/CanvasSkia')]
-        if platform == 'windows':
-            configure.append('-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded')
-        else:
-            configure += ['-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=NEVER',
-                          '-DCMAKE_TOOLCHAIN_FILE=' + str(emsdk / 'upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake')]
-        run(configure, env)
-        run(['cmake', '--build', build], env)
-        if platform == 'windows':
-            junit = root / 'results.xml'
-            run(['ctest', '--test-dir', build, '-R', '^ExternalWindowsSdkWindow$',
-                 '--no-tests=error', '--output-on-failure', '--output-junit', junit], env)
-            cases = ET.parse(junit).getroot().findall('.//testcase')
-            if len(cases) != 1 or any(cases[0].find(status) is not None for status in ('failure', 'error', 'skipped')):
-                raise RuntimeError('packaged Windows SDK consumer did not run and pass')
-        else:
-            run([emsdk / 'node/24.19.0_64bit/node.exe',
-                 Path(__file__).resolve().parents[2] / 'verification/sdk_web_external/verify_manual_browser.mjs',
-                 build, chrome], env)
-            run([emsdk / 'node/24.19.0_64bit/node.exe',
-                 Path(__file__).resolve().parents[2] / 'verification/sdk_js/verify_browser.mjs',
-                 root / 'sdk/js', chrome], env)
 
 
 def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_preview_dir=None):
@@ -195,8 +161,6 @@ def main():
         '-DCANVAS_BUILD_SEMANTIC=ON', '-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON',
         '-DCANVAS_BUILD_RENDER=ON', '-DCANVAS_BUILD_RF01=ON',
         '-DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON',
-        '-DAXIOM_BUILD_DEBUG_UI=' + ('ON' if args.platform == 'windows' else 'OFF'),
-        '-DAXIOM_DEBUG_UI_PROFILE=' + ('full' if args.platform == 'windows' else 'off'),
         '-DCANVAS_SKIA_SDK_VARIANT=release',
         '-DCANVAS_SKIA_SDK_ROOT=' + skia.as_posix(),
         '-DCanvasSkia_DIR=' + (skia / 'lib/cmake/CanvasSkia').as_posix(),

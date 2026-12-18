@@ -76,8 +76,6 @@ jobs:
             -DCANVAS_RENDER_BUILD_TESTS=ON `
             -DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON `
             -DAXIOM_BUILD_RUNTIME_QUALIFICATION=ON `
-            -DAXIOM_BUILD_DEBUG_UI=ON `
-            -DAXIOM_DEBUG_UI_PROFILE=full `
             -DCANVAS_SKIA_SDK_ROOT="$sdkRoot" `
             -DAXIOM_BUILD_BRUSH_LAB=ON `
             -DBUILD_TESTING=ON

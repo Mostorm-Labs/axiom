@@ -51,7 +51,7 @@ class SkiaInkLayers final {
         std::uint64_t used=0;std::size_t bytes=0;bool completeSupport=true;};
     std::map<NavigationBodyKey,FullBody> fullBodies_;
     void bindNavigationBudget(const std::shared_ptr<resources::ResourceBudgetManager>&);
-    bool evictNavigationBody();
+    bool evictNavigationBody(std::uint64_t evictThrough=UINT64_MAX);
     static NavigationBodyKey navigationKey(const PreparedNavigationGeometry&,const SkImageInfo&,const void*,const SkMatrix&,SkIRect);
     std::weak_ptr<resources::ResourceBudgetManager> navigationBudget_;
     static NavigationBodyKey navigationKey(const PreparedNavigationGeometry&,SkCanvas&,SkIRect bodyClip);
@@ -83,7 +83,7 @@ class SkiaInkLayers final {
     std::uint64_t tick_=0;
     unsigned drawDepth_=0;
     bool reserve(std::size_t,const Key&,const RenderCacheOptions&,
-        const std::shared_ptr<resources::ResourceBudgetManager>&,resources::ResourceLease&);
+        const std::shared_ptr<resources::ResourceBudgetManager>&,resources::ResourceLease&,std::uint64_t evictThrough);
     void eraseSource(foundation::ObjectId);
     static void drawMask(SkCanvas&,const MaskPrimitive&);
 };

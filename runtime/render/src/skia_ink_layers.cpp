@@ -37,7 +37,7 @@ void SkiaInkLayers::prune(std::span<const ReferenceTraversalEntry> entries){
         if(std::none_of(entries.begin(),entries.end(),[&](const auto& e){return e.record.objectId==id;}))eraseSource(id);}
 }
 bool SkiaInkLayers::reserve(std::size_t bytes,const Key& key,const RenderCacheOptions& limits,
-    const std::shared_ptr<resources::ResourceBudgetManager>& budget,resources::ResourceLease& lease){
+    const std::shared_ptr<resources::ResourceBudgetManager>& budget,resources::ResourceLease& lease,std::uint64_t evictThrough){
     if(bytes>limits.maxBytes||bytes>limits.maxEntryBytes)return false;
     for(;;){
         const bool newKey=!tiles_.contains(key);
@@ -48,7 +48,8 @@ bool SkiaInkLayers::reserve(std::size_t bytes,const Key& key,const RenderCacheOp
         if(token){lease=resources::ResourceLease(budget,*token);return true;}
         auto victim=tiles_.end();for(auto it=tiles_.begin();it!=tiles_.end();++it)
             if((it->first<key||key<it->first)&&(victim==tiles_.end()||it->second.used<victim->second.used))victim=it;
-        if(victim==tiles_.end()){if(evictNavigationBody())continue;return false;}
+        if(victim==tiles_.end()){if(evictNavigationBody(evictThrough))continue;return false;}
+        if(victim->second.used>evictThrough)return false;
         bytes_-=victim->second.bytes;tiles_.erase(victim);
     }
 }
@@ -148,6 +149,11 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
     auto demand=destination.getDeviceClipBounds();if(!demand.intersect(viewport))return true;
     const CompactDeviceGrid grid=originalGrid?*originalGrid:CompactDeviceGrid{viewport.left(),viewport.top(),viewport.right(),viewport.bottom()};
     const auto& stroke=compact->content.get().stroke;
+    // Cooperative retries replay the tile prefix from the start. Evicting
+    // that prefix or its shared body creates a pending GPU release which
+    // can only fund rebuilding the same prefix on the next opportunity.
+    // Keep this draw intact so the caller can take its exact fallback.
+    const auto evictThrough=allowance?tick_:UINT64_MAX;
     sk_sp<SkImage> sharedWhite;SkMatrix whiteBasis;
     if(allowance&&limits.gpuCoverageCandidate&&destination.recordingContext()){
         const auto preparation=prepareNavigationBody(entry,source.geometry,matrix,destination,limits,budget,targets,work,*allowance,sharedWhite,whiteBasis);
@@ -160,7 +166,7 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
         if(allowance&&allowance->exhausted())return pending();
         if(tile==tiles_.end()){
             constexpr auto tileMetadataBytes=sizeof(Tile)+sizeof(Key)+sizeof(CompactStrokeRasterJob)+128;
-            resources::ResourceLease lease;if(!reserve(bytes+tileMetadataBytes,key,limits,budget,lease))return pending();
+            resources::ResourceLease lease;if(!reserve(bytes+tileMetadataBytes,key,limits,budget,lease,evictThrough))return pending();
             auto target=destination.makeSurface(scratch.imageInfo().makeWH(crop.width(),crop.height()));if(!target)return pending();
             G5_TARGET(target,true);
             auto* canvas=target->getCanvas();canvas->clear(SK_ColorTRANSPARENT);
@@ -222,7 +228,7 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
             // twice. Full device coordinates still bind geometry and material.
             constexpr int guard=maskGuard;
             const auto resultBytes=std::size_t(crop.width()+2*guard)*(crop.height()+2*guard)*4;
-            resources::ResourceLease lease;if(!reserve(resultBytes,key,limits,budget,lease))return pending();
+            resources::ResourceLease lease;if(!reserve(resultBytes,key,limits,budget,lease,evictThrough))return pending();
             auto target=destination.makeSurface(scratch.imageInfo().makeWH(crop.width()+2*guard,crop.height()+2*guard));if(!target)return pending();
             G5_TARGET(target,true);
             auto* canvas=target->getCanvas();canvas->clear(SK_ColorTRANSPARENT);
@@ -271,9 +277,11 @@ SkiaInkLayers::NavigationBodyKey SkiaInkLayers::navigationKey(const PreparedNavi
 void SkiaInkLayers::bindNavigationBudget(const std::shared_ptr<resources::ResourceBudgetManager>&budget){
  if(navigationBudget_.lock()==budget)return;navigationBodies_.clear();fullBodies_.clear();navigationWork_={};navigationBudget_=budget;
 }
-bool SkiaInkLayers::evictNavigationBody(){
+bool SkiaInkLayers::evictNavigationBody(std::uint64_t evictThrough){
  auto a=navigationBodies_.end();for(auto it=navigationBodies_.begin();it!=navigationBodies_.end();++it)if(a==navigationBodies_.end()||it->second.used<a->second.used)a=it;
  auto b=fullBodies_.end();for(auto it=fullBodies_.begin();it!=fullBodies_.end();++it)if(it->second.pixels&&(b==fullBodies_.end()||it->second.used<b->second.used))b=it;
+ if(a!=navigationBodies_.end()&&a->second.used>evictThrough)a=navigationBodies_.end();
+ if(b!=fullBodies_.end()&&b->second.used>evictThrough)b=fullBodies_.end();
  if(a==navigationBodies_.end()&&b==fullBodies_.end())return false;
  if(b==fullBodies_.end()||(a!=navigationBodies_.end()&&a->second.used<b->second.used)){navigationWork_.bytes-=a->second.bytes;navigationBodies_.erase(a);}
  else {navigationWork_.bytes-=b->second.bytes;fullBodies_.erase(b);}

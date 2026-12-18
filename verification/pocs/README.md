@@ -27,11 +27,7 @@ The POC-03 host preset enables the scene adapter. Full Runtime verification
 continues to use the RF-01 and G3 profiles. Historical outcomes and unresolved
 physical gates retain their original scope. See [archived reports](../../docs/history/README.md).
 
-## Debug UI
-
-The [ImGui workbench](../legacy_debug_ui/CMakeLists.txt) serves the G4.5–G4.7
-verification profiles and the [minimal host](../minimal_runtime_host/).
-Use `AXIOM_BUILD_DEBUG_UI=ON` with `AXIOM_DEBUG_UI_PROFILE=full` for those
-builds. The selection summary and control router tests need Runtime Composition.
-The `debug_ui/` build directory and `canvas_debug_ui` target are preserved.
-Web and RN Demo settings live in the [shared controls](../../demos/shared/).
+The G4.5–G4.7 qualification profiles use the brush lab and Runtime fixtures.
+The retired ImGui workbench is available at earlier revisions for historical
+reproduction. Use the [SDK demos](../../demos/README.md) for interactive
+verification of current builds.

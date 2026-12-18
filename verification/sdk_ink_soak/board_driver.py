@@ -120,12 +120,16 @@ class AppleBoard:
     def __init__(self, cfg, output, run):
         self.cfg = cfg
         self.device = cfg["device"]
+        self.run = run
         self.file = f"Documents/{run}.jsonl"
         self.output = output
+        # ios-deploy takes a hardware UDID, not a display name or CoreDevice UUID.
+        self.usb = os.environ.get("AXIOM_IOS_DEPLOY") if re.fullmatch(
+            r"(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{16}|[0-9a-fA-F]{40})", self.device) else None
 
-    def invoke(self, operation, *params, timeout=25):
+    def invoke(self, operation, *params, timeout=25, budget=float("inf")):
         return command(["xcrun","devicectl","device",*operation.split(),"--device",self.device,
-                        "--timeout",str(timeout),*params],timeout+10)
+                        "--timeout",str(timeout),*params],min(timeout+10, budget))
 
     def launch(self, spec):
         app = self.cfg.get("app")
@@ -137,14 +141,41 @@ class AppleBoard:
         self.invoke("process launch","--terminate-existing","--environment-variables",
                     json.dumps({"AXIOM_SOAK":spec}), PACKAGE)
 
-    def read(self, offset):
-        with tempfile.TemporaryDirectory(dir=self.output) as tmp:
-            dest = Path(tmp)/"progress.jsonl"
-            self.invoke("copy from","--domain-type","appDataContainer","--domain-identifier",PACKAGE,
-                        "--source",self.file,"--destination",dest, timeout=12)
-            with dest.open("rb") as stream:
-                stream.seek(offset)
-                return stream.read()
+    def copy_log(self, dest, usb, budget):
+        if usb:
+            command([self.usb, "--id", self.device, "--no-wifi", "--timeout", "12",
+                     "--bundle_id", PACKAGE, "--download=/"+self.file, "--to", dest], min(22, budget))
+            return (dest/self.file).read_bytes()
+        path = dest/"progress.jsonl"
+        self.invoke("copy from","--domain-type","appDataContainer","--domain-identifier",PACKAGE,
+                    "--source",self.file,"--destination",path, timeout=12, budget=budget)
+        return path.read_bytes()
+
+    def read(self, offset, deadline):
+        for usb in (False, True):
+            started = time.monotonic()
+            if started >= deadline:
+                raise TimeoutError("iOS evidence collection deadline exceeded")
+            attempt = dict(utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                           transport="ios-deploy" if usb else "devicectl", offset=offset)
+            try:
+                with tempfile.TemporaryDirectory(dir=self.output) as tmp:
+                    data = self.copy_log(Path(tmp), usb, deadline-started)
+                attempt["bytes"] = len(data)
+                break
+            except (RuntimeError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
+                attempt["error"] = str(exc)
+                if usb or not self.usb or time.monotonic() >= deadline:
+                    raise RuntimeError(str(exc)) from exc
+            finally:
+                attempt["elapsedMs"] = round(1000*(time.monotonic()-started))
+                with (self.output/"collection.jsonl").open("a", encoding="utf-8") as log:
+                    print(json.dumps(attempt), file=log)
+        # Every transfer is a full snapshot. Only newline-terminated records
+        # were accepted before this read, so a partial last line is re-read.
+        if offset and (len(data) < offset or data[:offset] != (self.output/"events.jsonl").read_bytes()):
+            raise ValueError("iOS log truncated or previously accepted prefix changed")
+        return data[offset:]
 
     def stop(self):
         # No PID search / mass termination. The finite job remains in its own sandbox
@@ -157,26 +188,43 @@ def collect_device(host, spec, seconds, file, stop):
     deadline = time.monotonic()+seconds+150
     last = time.monotonic()
     error = ""
+    apple = isinstance(host, AppleBoard)
     try:
         with file.open("xb", buffering=0) as stream:
-            while time.monotonic() < deadline and time.monotonic()-last<70 and not stop.is_set():
+            while not stop.is_set():
+                cutoff = min(deadline, last+70)
+                if time.monotonic() >= cutoff:
+                    break
                 try:
-                    data = host.read(stream.tell())
+                    data = host.read(stream.tell(), cutoff) if apple else host.read(stream.tell())
+                    error = ""
                 except (RuntimeError,subprocess.TimeoutExpired) as e:
                     error = str(e)
-                    time.sleep(3)
+                    time.sleep(max(0, min(3, cutoff-time.monotonic())))
                     continue
+                if time.monotonic() >= cutoff:
+                    break
                 complete = data[:data.rfind(b"\n")+1]
                 if complete:
+                    rows = [json.loads(raw) for raw in complete.splitlines()]
+                    if apple:
+                        for i, row in enumerate(rows):
+                            first = not stream.tell() and i == 0
+                            if row["kind"] == "start":
+                                if not first or row.get("run") != host.run:
+                                    raise ValueError("Unexpected iOS run ID or repeated start")
+                            elif first and row["kind"] != "error":
+                                raise ValueError("Missing iOS start record")
                     stream.write(complete)
-                    for raw in complete.splitlines():
-                        row = json.loads(raw)
+                    for row in rows:
                         if row["kind"] in ("error","finish"):
                             return
                         if row["kind"] in ("op","navigation","phase"):
                             last = time.monotonic()
-                time.sleep(6 if isinstance(host, AppleBoard) else 1.5)
-        reason = error or getattr(host,"reason","") or "probe stopped responding"
+                time.sleep(max(0, min(6 if apple else 1.5, last+70-time.monotonic())))
+        if error:
+            raise TimeoutError("Evidence collection failed before progress deadline: "+error)
+        reason = getattr(host,"reason","") or "probe stopped responding"
         raise TimeoutError("Stopped or no progress for 70s: "+reason)
     except BaseException:
         host.stop()

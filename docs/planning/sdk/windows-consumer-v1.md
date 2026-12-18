@@ -174,8 +174,31 @@ The ABI v1 layout, DLL export set and document wire formats are unchanged.
 
 On Windows 11, asynchronous system input work can outlive the presenter
 thread. The host retains the already loaded system InputHost module until
-process exit. Closing the board still releases its contacts, presenter,
-timers and graphics resources. The SDK DLL keeps its normal unload contract.
+process exit. By default, closing a board releases its presenter and graphics
+resources as well as all session state.
+
+The optional ABI v1 exports `axiom_windows_ink_begin` and
+`axiom_windows_ink_end` bound reuse to the host UI thread's lifetime. A host
+opening many boards can begin once before the first board and end once after
+the last close, before unloading the DLL or leaving the thread. Dynamic
+consumers must resolve both exports before use. Old DLLs and consumers
+without a scope retain the original lifetime. No struct layout changes.
+
+Begin accepts a non-null output pointer and returns a nonzero opaque 64-bit
+token on success, or zeros the output on failure. Nesting returns
+`AXIOM_BUSY`. End takes the token by value. Zero, stale and foreign-thread
+tokens return `AXIOM_INVALID_HANDLE`. End returns `AXIOM_BUSY` while a scoped
+presenter is active. Retry after closing it. Both calls reject callback
+reentry with `AXIOM_REENTRANT`. A successful end joins the Ink hosts, balances
+the scope's COM initialization and invalidates the token. Keep an existing
+COM apartment alive through end.
+
+Each active presenter remains exclusive. Up to one idle board backend and
+one idle annotation backend can stay detached on that thread. No borrowed
+window, input subscription, timer, contact, stroke or document is reused.
+A failed detach or unsafe handoff discards the backend. On affected Windows
+and graphics driver versions, retiring a presenter can leave OS handles
+until process exit. Use a single scope per UI lifetime, not per document.
 
 | Field | Accepted value and effect |
 | --- | --- |

@@ -78,7 +78,7 @@ physical latency gates remain visible until their own evidence closes.
 - [Verification strategy](docs/quality/VERIFICATION_STRATEGY.md)
 - [Vibe architecture findings](docs/research/VIBE_ARCHITECTURE_FINDINGS.md)
 - [Architecture decisions](docs/adr/README.md)
-- [Historical POCs and the opt-in Debug UI](verification/pocs/README.md)
+- [Historical verification profiles](verification/pocs/README.md)
 - [Archived execution tools, reports and offline recovery](docs/history/README.md)
 - [Semantic SDK Store usage](docs/semantic-sdk-store.md)
 - [Prebuilt Skia SDK supply chain](docs/architecture/SKIA_SDK_SUPPLY_CHAIN.md)

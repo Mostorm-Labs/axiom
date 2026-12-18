@@ -14,6 +14,18 @@ typedef int (*create_fn)(const axiom_options*, axiom_runtime*, axiom_buffer*);
 typedef int (*close_fn)(axiom_runtime);
 typedef int (*release_fn)(axiom_buffer);
 typedef uint32_t (*version_fn)(void);
+typedef int (*ink_begin_fn)(axiom_windows_ink_scope*);
+typedef int (*ink_end_fn)(axiom_windows_ink_scope);
+struct foreign_end {
+    ink_end_fn end;
+    axiom_windows_ink_scope id;
+    int status;
+};
+static DWORD WINAPI try_end(void* data) {
+    struct foreign_end* foreign = data;
+    foreign->status = foreign->end(foreign->id);
+    return 0;
+}
 int main(void) {
     WNDCLASSW cls = {0};
     HWND w;
@@ -44,6 +56,9 @@ int main(void) {
         close_fn close;
         release_fn release;
         version_fn version;
+        ink_begin_fn begin;
+        ink_end_fn end;
+        axiom_windows_ink_scope scope = 0;
         axiom_options options = {0};
         axiom_runtime runtime = 0;
         axiom_runtime other = 0;
@@ -66,7 +81,27 @@ int main(void) {
             FARPROC p = GetProcAddress(dll, "axiom_abi_version");
             memcpy(&version, &p, sizeof(version));
         }
-        CHECK(create && close && release && version && version() == 1);
+        {
+            FARPROC p = GetProcAddress(dll, "axiom_windows_ink_begin");
+            memcpy(&begin, &p, sizeof(begin));
+            p = GetProcAddress(dll, "axiom_windows_ink_end");
+            memcpy(&end, &p, sizeof(end));
+        }
+        CHECK(create && close && release && version && version() == 1 && begin && end);
+        /* Exercise both the original unscoped lifetime and scoped reuse. */
+        if (i >= 2) {
+            axiom_windows_ink_scope nested = 123;
+            struct foreign_end foreign = {end, 0, 0};
+            HANDLE thread;
+            CHECK(begin(NULL) == AXIOM_INVALID_ARGUMENT);
+            CHECK(end(0) == AXIOM_INVALID_HANDLE);
+            CHECK(begin(&scope) == AXIOM_OK && scope != 0);
+            CHECK(begin(&nested) == AXIOM_BUSY && nested == 0);
+            foreign.id = scope;
+            thread = CreateThread(NULL, 0, try_end, &foreign, 0, NULL);
+            CHECK(thread && WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0);
+            CHECK(CloseHandle(thread) && foreign.status == AXIOM_INVALID_HANDLE);
+        }
         options.size = sizeof(options);
         options.abi_version = 99;
         options.parent_window = w;
@@ -86,6 +121,13 @@ int main(void) {
         CHECK(close(runtime) == AXIOM_INVALID_HANDLE);
         if (other)
             CHECK(close(other) == AXIOM_OK);
+        if (scope) {
+            CHECK(create(&options, &runtime, &error) == AXIOM_OK && error == 0);
+            CHECK(end(runtime) == AXIOM_INVALID_HANDLE);
+            CHECK(close(runtime) == AXIOM_OK);
+            CHECK(end(scope) == AXIOM_OK);
+            CHECK(end(scope) == AXIOM_INVALID_HANDLE);
+        }
         CHECK(FreeLibrary(dll));
         CHECK(GetModuleHandleW(L"axiom.dll") == NULL);
     }

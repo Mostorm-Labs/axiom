@@ -11,6 +11,9 @@
 
 namespace canvas::sdk {
 
+bool beginWindowsInkScope(std::uint64_t token);
+bool endWindowsInkScope(std::uint64_t token, bool& busy) noexcept;
+
 inline constexpr UINT kAnnotationInkReady = WM_APP + 0x51;
 
 struct AnnotationInkStroke {

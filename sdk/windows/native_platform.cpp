@@ -20,7 +20,6 @@
 #include <vector>
 #include <windowsx.h>
 #include "../common/windows_selection_cursor.hpp"
-#define AXIOM_MINIMAL_HAS_DEBUG_UI 0
 namespace canvas::sdk {
 namespace {
 std::mutex classMutex;

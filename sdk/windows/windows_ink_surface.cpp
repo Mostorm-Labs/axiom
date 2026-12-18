@@ -24,6 +24,10 @@ WindowsInkSurface::WindowsInkSurface(IDCompositionDesktopDevice* device, IDCompo
     winrt::check_hresult(root->AddVisual(visual_.Get(), TRUE, nullptr));
 }
 
+WindowsInkSurface::~WindowsInkSurface() {
+    (void)visual_->SetContent(nullptr);
+}
+
 void WindowsInkSurface::resize(const AnnotationInkSettings& settings) {
     if (!settings.width || !settings.height) return;
     std::lock_guard lock(mutex_);

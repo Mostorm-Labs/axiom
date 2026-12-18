@@ -106,6 +106,10 @@ struct Mailbox {
         SetThreadpoolWait(previewWait, previewTimer.get(), armed ? nullptr : &fallback);
     }
 
+    // Independent input can overlap the last InkDesktopHost work item.
+    // Drain callbacks already using the session before revoking and reusing.
+    std::mutex input;
+    bool closed = false;
     std::mutex mutex;
     HWND window;
     winrt::handle previewTimer;
@@ -266,9 +270,101 @@ void filterTouchPreview(Mailbox& box, const InkCore::CoreWetStrokeUpdateEventArg
     preview.buffered.clear();
 }
 
+// Windows 11 retains kernel handles for the independent input thread of
+// each retired presenter. Keep its apartment and device together across
+// sequential windows, with no HWND, event subscription or session state.
+struct InkBackend {
+    ComPtr<IInkDesktopHost> host;
+    winrt::handle inkThread;
+    winrt::com_ptr<IInkPresenterDesktop> desktop;
+    Ink::InkPresenter ink{nullptr};
+    Ink::InkSynchronizer boardSynchronizer{nullptr};
+    InkCore::CoreInkIndependentInputSource raw{nullptr};
+    InkCore::CoreWetStrokeUpdateSource wet{nullptr};
+    ComPtr<IDCompositionDesktopDevice> composition;
+    ComPtr<IDCompositionVisual3> opacityVisual;
+    ComPtr<IDCompositionVisual2> visual;
+    std::unique_ptr<WindowsInkSurface> surface;
+
+    template <typename Action>
+    bool run(Action&& action, bool wait = true) noexcept {
+        try {
+            const auto work = Make<WorkItem>(std::forward<Action>(action), wait);
+            if (!work || FAILED(host->QueueWorkItem(work.Get()))) return false;
+            if (!wait) return true;
+            waitForSignal(work->done);
+            const auto hr = work->result.load();
+            if (FAILED(hr)) std::fprintf(stderr, "[axiom-ink] Ink thread operation failed hr=0x%08lx\n", static_cast<unsigned long>(hr));
+            return SUCCEEDED(hr);
+        } catch (...) {
+            return false;
+        }
+    }
+
+    void shutdown() noexcept {
+        if (!host) return;
+        (void)run([this] {
+            wet = nullptr;
+            raw = nullptr;
+            boardSynchronizer = nullptr;
+            ink = nullptr;
+            desktop = nullptr;
+            if (opacityVisual) (void)opacityVisual->RemoveAllVisuals();
+            surface.reset();
+            visual.Reset();
+            opacityVisual.Reset();
+            // Submit the visual detach before releasing the drawing device.
+            // Otherwise Intel D3D11 can retain the entire backing surface.
+            if (composition && SUCCEEDED(composition->Commit()))
+                (void)composition->WaitForCommitCompletion();
+            composition.Reset();
+        });
+        host.Reset();
+        // The final work item can signal before returning from Invoke.
+        if (inkThread) waitForSignal(inkThread.get());
+    }
+};
+
+// The creating UI thread owns both slots. Active boards always take
+// exclusive ownership. Never wait for COM from a DLL or TLS destructor.
+struct InkScope {
+    std::uint64_t token;
+    unsigned active = 0;
+    bool ownsCom = false;
+    InkBackend board, annotation;
+    InkBackend& slot(AnnotationInkPreview preview) {
+        return preview == AnnotationInkPreview::kLiveBoard ? board : annotation;
+    }
+};
+thread_local InkScope* scope = nullptr;
 } // namespace
 
-class AnnotationInkPresenter::Impl {
+bool beginWindowsInkScope(std::uint64_t token) {
+    if (scope) return false;
+    auto pending = std::make_unique<InkScope>();
+    pending->token = token;
+    const auto hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) winrt::throw_hresult(hr);
+    pending->ownsCom = SUCCEEDED(hr);
+    scope = pending.release();
+    return true;
+}
+
+bool endWindowsInkScope(std::uint64_t token, bool& busy) noexcept {
+    if (!scope || !token || scope->token != token) return false;
+    if (scope->active) {
+        busy = true;
+        return false;
+    }
+    scope->token = 0;
+    scope->board.shutdown();
+    scope->annotation.shutdown();
+    if (scope->ownsCom) CoUninitialize();
+    delete std::exchange(scope, nullptr);
+    return true;
+}
+
+class AnnotationInkPresenter::Impl : public InkBackend {
 public:
     Impl(HWND window, AnnotationInkPreview preview) : box(std::make_shared<Mailbox>(window)), preview(preview) {}
 
@@ -396,15 +492,21 @@ public:
         scheduleDeadline();
     }
 
+    bool reusable = false;
+    InkScope* owner = nullptr;
+
     ~Impl() noexcept {
         // Windows 11 can still dispatch an InputHost callback after the
         // InkDesktopHost thread exits and CoUninitialize returns. Keep the
         // already loaded system module mapped for the lifetime of this process.
-        // Axiom itself and all per-presenter resources remain unloadable.
+        // The SDK itself remains unloadable after the owner scope exits.
         HMODULE inputHost = nullptr;
         if (host) (void)GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"InputHost.dll", &inputHost);
         {
+            std::lock_guard drain(box->input);
+            box->closed = true;
             std::lock_guard lock(box->mutex);
+            reusable = reusable && box->contacts.empty() && box->completed.empty();
             box->window = nullptr;
             box->frames.clear();
         }
@@ -423,7 +525,7 @@ public:
             CloseThreadpoolWork(displayWait);
         }
         if (host) {
-            (void)run([this] {
+            const bool detached = run([this] {
                 rawPress.revoke();
                 rawMove.revoke();
                 rawUp.revoke();
@@ -437,48 +539,39 @@ public:
                 cancelled.revoke();
                 collected.revoke();
                 if (boardDryActive && !surfaceDry) {
-                    try { boardSynchronizer.EndDry(); } catch (...) {}
+                    try { boardSynchronizer.EndDry(); } catch (...) { reusable = false; }
                 }
                 if (ink) {
-                    try { ink.IsInputEnabled(false); } catch (...) {}
+                    try {
+                        ink.IsInputEnabled(false);
+                        if (reusable) {
+                            // A custom-drying board has no system stroke container.
+                            if (const auto strokes = ink.StrokeContainer()) strokes.Clear();
+                            ink.InputProcessingConfiguration().Mode(Ink::InkInputProcessingMode::Inking);
+                        }
+                    } catch (...) { reusable = false; }
                 }
                 if (desktop) {
-                    if (preview == AnnotationInkPreview::kLiveBoard) (void)desktop->SetCommitRequestHandler(nullptr);
-                    (void)desktop->SetRootVisual(nullptr, nullptr);
+                    if (preview == AnnotationInkPreview::kLiveBoard &&
+                        FAILED(desktop->SetCommitRequestHandler(nullptr))) reusable = false;
+                    if (FAILED(desktop->SetRootVisual(nullptr, nullptr))) reusable = false;
                 }
-                if (target) (void)target->SetRoot(nullptr);
-                if (composition) (void)composition->Commit();
-                wet = nullptr;
-                raw = nullptr;
-                boardSynchronizer = nullptr;
-                ink = nullptr;
-                desktop = nullptr;
-                surface.reset();
-                opacityVisual.Reset();
+                if (target && FAILED(target->SetRoot(nullptr))) reusable = false;
                 target.Reset();
-                composition.Reset();
+                if (composition && FAILED(composition->Commit())) reusable = false;
+                if (previewFailed) reusable = false;
+                if (surface && reusable) {
+                    surface->cancel();
+                    if (surface->failed()) reusable = false;
+                }
             });
-            host.Reset();
-            // The final work item can signal before the Windows thread has
-            // returned from Invoke. Keep COM alive until that thread exits.
-            if (inkThread) waitForSignal(inkThread.get());
+            if (owner && detached && reusable && !owner->slot(preview).host)
+                owner->slot(preview) = std::move(static_cast<InkBackend&>(*this));
+            else
+                shutdown();
         }
+        if (owner) --owner->active;
         if (ownsCom) CoUninitialize();
-    }
-
-    template <typename Action>
-    bool run(Action&& action, bool wait = true) noexcept {
-        try {
-            const auto work = Make<WorkItem>(std::forward<Action>(action), wait);
-            if (!work || FAILED(host->QueueWorkItem(work.Get()))) return false;
-            if (!wait) return true;
-            waitForSignal(work->done);
-            const auto hr = work->result.load();
-            if (FAILED(hr)) std::fprintf(stderr, "[axiom-ink] Ink thread operation failed hr=0x%08lx\n", static_cast<unsigned long>(hr));
-            return SUCCEEDED(hr);
-        } catch (...) {
-            return false;
-        }
     }
 
     bool initialize(WindowsInkDevices inputDevices) {
@@ -505,36 +598,45 @@ public:
         const auto comStatus = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         ownsCom = SUCCEEDED(comStatus);
         if (!ownsCom && comStatus != RPC_E_CHANGED_MODE) return false;
-        if (FAILED(CoCreateInstance(__uuidof(InkDesktopHost), nullptr, CLSCTX_INPROC_SERVER,
+        if (scope && scope->token) {
+            owner = scope;
+            ++owner->active;
+            static_cast<InkBackend&>(*this) = std::move(owner->slot(preview));
+        }
+        if (!host && FAILED(CoCreateInstance(__uuidof(InkDesktopHost), nullptr, CLSCTX_INPROC_SERVER,
                                     IID_PPV_ARGS(&host)))) return false;
         return run([this, inputDevices] {
-            inkThread.attach(OpenThread(SYNCHRONIZE, FALSE, GetCurrentThreadId()));
+            if (!inkThread) inkThread.attach(OpenThread(SYNCHRONIZE, FALSE, GetCurrentThreadId()));
             if (!inkThread) winrt::throw_last_error();
-            winrt::check_hresult(DCompositionCreateDevice3(nullptr, IID_PPV_ARGS(&composition)));
-            winrt::check_hresult(composition->CreateTargetForHwnd(box->window, TRUE, &target));
-            ComPtr<IDCompositionVisual2> visual;
-            winrt::check_hresult(composition->CreateVisual(&visual));
-            // Apply the brush opacity to both live strokes and strokes awaiting
-            // the canonical frame, since Windows Ink colors ignore alpha.
-            ComPtr<IDCompositionVisual2> root;
-            winrt::check_hresult(composition->CreateVisual(&root));
-            winrt::check_hresult(root.As(&opacityVisual));
-            winrt::check_hresult(root->AddVisual(visual.Get(), TRUE, nullptr));
-            winrt::check_hresult(target->SetRoot(root.Get()));
-            winrt::check_hresult(composition->Commit());
-            winrt::check_hresult(host->CreateInkPresenter(winrt::guid_of<Ink::InkPresenter>(), winrt::put_abi(ink)));
-            desktop = ink.as<IInkPresenterDesktop>();
             const bool board = preview == AnnotationInkPreview::kLiveBoard;
+            if (!composition) {
+                winrt::check_hresult(DCompositionCreateDevice3(nullptr, IID_PPV_ARGS(&composition)));
+                // Apply brush opacity to live strokes and strokes awaiting the canonical frame.
+                ComPtr<IDCompositionVisual2> root;
+                winrt::check_hresult(composition->CreateVisual(&root));
+                winrt::check_hresult(root.As(&opacityVisual));
+                winrt::check_hresult(composition->CreateVisual(&visual));
+                winrt::check_hresult(root->AddVisual(visual.Get(), TRUE, nullptr));
+                surface = std::make_unique<WindowsInkSurface>(composition.Get(), root.Get());
+            }
+            winrt::check_hresult(composition->CreateTargetForHwnd(box->window, TRUE, &target));
+            winrt::check_hresult(target->SetRoot(opacityVisual.Get()));
+            winrt::check_hresult(composition->Commit());
+            if (!ink) {
+                winrt::check_hresult(host->CreateInkPresenter(winrt::guid_of<Ink::InkPresenter>(), winrt::put_abi(ink)));
+                desktop = ink.as<IInkPresenterDesktop>();
+            }
             winrt::check_hresult(desktop->SetRootVisual(visual.Get(), board ? composition.Get() : nullptr));
             ink.IsInputEnabled(false);
             auto devices = CoreInputDeviceTypes::Pen | CoreInputDeviceTypes::Mouse;
             if (inputDevices == WindowsInkDevices::kPenTouchAndMouse) devices |= CoreInputDeviceTypes::Touch;
             ink.InputDeviceTypes(devices);
-            surface = std::make_unique<WindowsInkSurface>(composition.Get(), root.Get());
             // A single independent input source drives both host profiles.
             // Markers still use the system's rotated rectangular tip.
             const auto callback = [this, board](WindowsInkPhase phase) {
-                return [this, board, phase](const auto&, const PointerEventArgs& args) {
+                return [this, box = box, board, phase](const auto&, const PointerEventArgs& args) {
+                    std::lock_guard drain(box->input);
+                    if (box->closed) return;
                     const bool useSurface = independent.load();
                     if (!board && !useSurface) return;
                     const auto accepted = publishInput(*box, args, phase, board, useSurface);
@@ -544,7 +646,7 @@ public:
                     if (accepted == WindowsInkPhase::kCancel) resetVisibilityIfIdle();
                 };
             };
-            raw = InkCore::CoreInkIndependentInputSource::Create(ink);
+            if (!raw) raw = InkCore::CoreInkIndependentInputSource::Create(ink);
             rawPress = raw.PointerPressing(winrt::auto_revoke, callback(WindowsInkPhase::kDown));
             rawMove = raw.PointerMoving(winrt::auto_revoke, callback(WindowsInkPhase::kMove));
             rawUp = raw.PointerReleasing(winrt::auto_revoke, callback(WindowsInkPhase::kUp));
@@ -553,9 +655,11 @@ public:
                 const auto commit = Make<InkCommitHandler>(composition);
                 if (!commit) winrt::throw_hresult(E_OUTOFMEMORY);
                 winrt::check_hresult(desktop->SetCommitRequestHandler(commit.Get()));
-                boardSynchronizer = ink.ActivateCustomDrying();
-                ink.SetPredefinedConfiguration(Ink::InkPresenterPredefinedConfiguration::SimpleMultiplePointer);
-                wet = InkCore::CoreWetStrokeUpdateSource::Create(ink);
+                if (!boardSynchronizer) {
+                    boardSynchronizer = ink.ActivateCustomDrying();
+                    ink.SetPredefinedConfiguration(Ink::InkPresenterPredefinedConfiguration::SimpleMultiplePointer);
+                    wet = InkCore::CoreWetStrokeUpdateSource::Create(ink);
+                }
                 const auto filter = [box = box](const auto&, const auto& args) { filterTouchPreview(*box, args); };
                 wetStart = wet.WetStrokeStarting(winrt::auto_revoke, filter);
                 wetMove = wet.WetStrokeContinuing(winrt::auto_revoke, filter);
@@ -699,8 +803,6 @@ public:
     }
 
     bool ownsCom = false;
-    ComPtr<IInkDesktopHost> host;
-    winrt::handle inkThread;
     std::shared_ptr<Mailbox> box;
     PTP_WORK displayWait = nullptr;
     PTP_TIMER timer = nullptr;
@@ -711,13 +813,7 @@ public:
     WindowsInkClock clock;
     bool visible = false;
     std::uint64_t boardReleasedAt = 0;
-    ComPtr<IDCompositionDesktopDevice> composition;
     ComPtr<IDCompositionTarget> target;
-    ComPtr<IDCompositionVisual3> opacityVisual;
-    winrt::com_ptr<IInkPresenterDesktop> desktop;
-    Ink::InkPresenter ink{nullptr};
-    Ink::InkSynchronizer boardSynchronizer{nullptr};
-    std::unique_ptr<WindowsInkSurface> surface;
     std::map<std::uint32_t, std::uint32_t> systemStrokes;
     std::atomic<bool> independent{false}, previewFailed{false};
     bool surfaceDry = false;
@@ -726,8 +822,6 @@ public:
     std::uint64_t nextDryBatch = 0;
     bool boardDryActive = false;
     bool boardDryRequested = false;
-    InkCore::CoreInkIndependentInputSource raw{nullptr};
-    InkCore::CoreWetStrokeUpdateSource wet{nullptr};
     InkCore::CoreInkIndependentInputSource::PointerPressing_revoker rawPress;
     InkCore::CoreInkIndependentInputSource::PointerMoving_revoker rawMove;
     InkCore::CoreInkIndependentInputSource::PointerReleasing_revoker rawUp;
@@ -750,7 +844,10 @@ std::unique_ptr<AnnotationInkPresenter> AnnotationInkPresenter::create(
         HWND window, const AnnotationInkSettings& settings, AnnotationInkPreview preview, WindowsInkDevices devices) noexcept {
     try {
         auto presenter = std::unique_ptr<AnnotationInkPresenter>(new AnnotationInkPresenter(window, preview));
-        if (presenter->impl_->initialize(devices) && presenter->configure(settings)) return presenter;
+        if (presenter->impl_->initialize(devices) && presenter->configure(settings)) {
+            presenter->impl_->reusable = presenter->impl_->owner != nullptr;
+            return presenter;
+        }
     } catch (...) {
     }
     return nullptr;

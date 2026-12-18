@@ -6,14 +6,14 @@ frame.addEventListener('load',async()=>{
   let host;
   try {
     const win=frame.contentWindow;host=await win.axiomMinimalReady;
-    const doc=frame.contentDocument,canvas=doc.getElementById('axiom-canvas'),debug=doc.getElementById('debugUi');
-    canvas.setPointerCapture=()=>{};debug.setPointerCapture=()=>{};
+    const doc=frame.contentDocument,canvas=doc.getElementById('axiom-canvas');
+    canvas.setPointerCapture=()=>{};
     const assert=(v,message)=>{if(!v)throw new Error(message);};
     const raf=()=>new Promise(resolve=>win.requestAnimationFrame(resolve));let time=1000;
     const event=(target,type,x,y)=>{
-      const rect=target.getBoundingClientRect();const sx=target===debug?rect.width/410:1,sy=target===debug?rect.height/650:1;
-      const e=new win.PointerEvent(type,{pointerId:1,pointerType:'mouse',clientX:rect.left+x*sx,
-        clientY:rect.top+y*sy,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true});
+      const rect=target.getBoundingClientRect();
+      const e=new win.PointerEvent(type,{pointerId:1,pointerType:'mouse',clientX:rect.left+x,
+        clientY:rect.top+y,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true});
       Object.defineProperty(e,'timeStamp',{value:time+=17});target.dispatchEvent(e);
     };
     const click=async(target,x,y)=>{time+=600;event(target,'pointerdown',x,y);await raf();event(target,'pointerup',x,y);await host.flush();};
@@ -24,7 +24,7 @@ frame.addEventListener('load',async()=>{
     const count=host.observation().objects;
     await click(canvas,728,350); // selected Shape's external right attachment
     assert(host.observation().objects===count+2,'Attachment click must create a target and Connector');
-    await host.toggleDebugUi();await host.flush();await click(debug,45,232); // actual Fit Content
+    await host.control('fit');
     const state=host.observation(),cam=state.camera;
     const screen=(x,y)=>[x*cam.scale+cam.x,y*cam.scale+cam.y];
     for(const [x,y] of [[600,100],[700,180],[600,300],[700,400]]) {

@@ -58,6 +58,25 @@ python3.12 "$SOAK/run.py" --platform ios --profile board --device "$IPHONE" \
   --app out/board-derived/Build/Products/Release-iphoneos/AxiomSdkConsumer.app --duration 10m
 ```
 
+### iOS 设备日志采集
+
+主控每次用 `devicectl device copy from` 读取本次运行的 `Documents/<运行 ID>.jsonl`。
+如需 USB 只读回退，使用已配对设备的硬件 UDID，并将 `AXIOM_IOS_DEPLOY` 指向本机已有的
+`ios-deploy` 可执行文件。设备名称和 CoreDevice UUID 只走原有的 devicectl 路径。
+
+```sh
+AXIOM_IOS_DEPLOY=/absolute/path/to/ios-deploy python3.12 "$SOAK/run.py" \
+  --platform ios --profile board --device "$IPAD_UDID" --duration 6m --objects 10000
+```
+
+启用后，每次复制失败或超时时，主控只对同一 UDID 和测试包尝试一次 USB 下载，下次轮询仍先用 devicectl。
+`collection.jsonl` 保留每次读取的通道、字节偏移、耗时和错误。主控只追加完整行，运行 ID 不匹配、
+重复启动、已采集内容被截断或改写都会判失败。两条通道共享 70 秒进度时限，资源采样与重试不重置计时。
+若最终采集失败，保留主控的 `run.json`、`events.jsonl` 和报告。设备上的有限时长任务仍可能继续，
+可另行只读取回同一运行的文件复核，保留两个结果。
+
+### 多端执行
+
 将下面示例另存为 `out/targets.json`，改为实际地址、设备名和安装包路径。所有路径相对当前工作目录。
 同一 ADB 服务有多台同型号设备时选完整序列号。保留原始结果目录，失败设备可以单独复测。
 

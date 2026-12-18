@@ -71,6 +71,9 @@ python3 run.py --platform android --device S65 --duration 10m
 
 加速通知按会话统计 `reason` 和 `recoveryCount`，活动重建沿用原会话计数。计时器检测到的等待单独统计。
 旧版 Windows SDK 未声明笔迹事件时只报告轮询，恢复计数明确显示未提供。
+支持 `axiom_windows_ink_begin` 的 Windows SDK 在整个测试 UI 线程上使用一次复用范围，
+启动记录中 `inkScope` 为 true。每次重开仍关闭旧会话并检查新会话的默认设置和空文档。
+第一次打开批注窗口会初始化第二套独立的输入和绘图资源。比较句柄趋势时请同时检查后续重开轮次。
 
 结束后查看 `report.html`、`summary.json`、`run.json` 和 `events.jsonl`。退出码 0 表示该模式的检查通过，
 失败返回非零。可用 `python3 report.py PATH` 从原始数据重新生成报告。Windows 另保留 `probe.log` 和

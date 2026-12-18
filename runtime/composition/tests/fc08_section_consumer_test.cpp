@@ -8,6 +8,14 @@ using namespace canvas;
 TEST(FC08SectionConsumer, EmptyCreateRenameResizeReleaseUseRealHistory) {
     runtime::RuntimeCompositionCore c;ASSERT_TRUE(c.open());ASSERT_TRUE(c.bindSurface(800,600));
     runtime::RuntimeFacade& f=c.controlFacade();
+    const auto readPixels = [&] {
+        runtime::RuntimeFrameOpportunity frame;
+        EXPECT_TRUE(c.serviceFrameOpportunity(true, frame));
+        std::vector<std::uint8_t> pixels(800 * 600 * 4);
+        EXPECT_TRUE(c.readCanonicalRgba(pixels));
+        return pixels;
+    };
+    const auto emptyCanvas = readPixels();
     const auto emptyBoard = f.readBoardOverview();
     EXPECT_TRUE(emptyBoard.available);
     EXPECT_FALSE(emptyBoard.bounds.has_value());
@@ -24,6 +32,12 @@ TEST(FC08SectionConsumer, EmptyCreateRenameResizeReleaseUseRealHistory) {
     submit(1);ASSERT_EQ(c.semanticObjectCount(),1U);
     auto s=f.readSection(intent.objectId);ASSERT_TRUE(s.available);ASSERT_TRUE(s.projectionReady);
     EXPECT_EQ(s.content.title,"Section");EXPECT_FLOAT_EQ(s.worldQuad[0].x,50);
+    EXPECT_EQ(s.content.boundary.width, 320);
+    EXPECT_EQ(s.content.boundary.height, 240);
+    const auto summary = f.readSelectionSummary();
+    EXPECT_EQ(summary.roots, s.selectedRoots);
+    EXPECT_EQ(summary.primary, intent.objectId);
+    EXPECT_NE(readPixels(), emptyCanvas);
     intent.action=runtime::SectionAction::kRename;intent.content.title="区域 A";submit(2);
     EXPECT_EQ(f.readSection(intent.objectId).content.title,"区域 A");
     const auto overview = f.readBoardOverview();
@@ -40,8 +54,14 @@ TEST(FC08SectionConsumer, EmptyCreateRenameResizeReleaseUseRealHistory) {
     ASSERT_TRUE(c.ownerPump());EXPECT_DOUBLE_EQ(f.readSection(intent.objectId).content.boundary.x,0);
     intent.action=runtime::SectionAction::kRelease;submit(5);EXPECT_EQ(c.semanticObjectCount(),0U);
     EXPECT_TRUE(f.readBoardOverview().sections.empty());
+    EXPECT_EQ(readPixels(), emptyCanvas);
     EXPECT_EQ(f.undo(6,state.identity.runtimeGeneration,8800).state,runtime::ProductControlState::kQueued);
     ASSERT_TRUE(c.ownerPump());EXPECT_EQ(f.readSection(intent.objectId).content.title,"区域 A");
+    EXPECT_NE(readPixels(), emptyCanvas);
+    EXPECT_EQ(f.redo(7, state.identity.runtimeGeneration, 8800).state, runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(c.ownerPump());
+    EXPECT_EQ(c.semanticObjectCount(), 0U);
+    EXPECT_EQ(readPixels(), emptyCanvas);
     EXPECT_TRUE(c.close());
 }
 TEST(FC08SectionConsumer, TitleAuthoringLimitsApplyToWholeUnicodeCharactersAndOneLine) {

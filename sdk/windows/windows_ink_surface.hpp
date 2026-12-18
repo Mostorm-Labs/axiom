@@ -19,6 +19,7 @@ namespace canvas::sdk {
 class WindowsInkSurface {
 public:
     WindowsInkSurface(IDCompositionDesktopDevice*, IDCompositionVisual2* root);
+    ~WindowsInkSurface();
     void resize(const AnnotationInkSettings&);
     void update(const WindowsInkUpdate&, bool admitted, const AnnotationInkSettings&,
                 std::uint64_t receivedMs = GetTickCount64());

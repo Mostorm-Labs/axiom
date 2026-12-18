@@ -4,12 +4,10 @@
 <style>
   #surfaces { position: relative; height: 256px; }
   canvas { position: absolute; inset: 0; width: 256px; height: 256px; }
-  #debugUi { left: 270px; width: 410px; height: 560px; }
   #result { white-space: pre-wrap; margin-top: 320px; }
 </style>
 <div id="surfaces"><canvas id="ink" width="256" height="256"></canvas>
-<canvas id="arcPreview" width="256" height="256"></canvas>
-<canvas id="debugUi" width="410" height="560"></canvas></div>
+<canvas id="arcPreview" width="256" height="256"></canvas></div>
 <pre id="result">RUNNING</pre>
 <script type="module">
 // Runs the production WASM bridge and Skia/WebGL providers, with deterministic
@@ -25,7 +23,6 @@ try {
   const host = module._axiom_ink_create();
   assert(host && module._axiom_ink_bind_surface(host, 256, 256), "canonical bind");
   assert(module._axiom_ink_bind_preview_surface(host, 256, 256), "preview bind");
-  assert(module._axiom_ink_debug_ui_init(host, 410, 560), "debug bind");
   const preview = document.getElementById("arcPreview");
   const visible = () => getComputedStyle(preview).visibility !== "hidden";
   let sequence = 0;
@@ -84,16 +81,6 @@ try {
       finish(10 + i, 50 + i * 20);
       assert(!visible(), `stroke ${i} must retire preview`);
     }
-  });
-  test("Debug UI refresh cannot reveal retired preview", () => {
-    module._axiom_ink_debug_ui_toggle(host);
-    begin(20, 165);
-    finish(20, 165);
-    module._axiom_ink_debug_ui_render(host);
-    assert(!visible(), "debug redraw must retain hidden preview");
-    module._axiom_ink_debug_ui_toggle(host);
-    module._axiom_ink_debug_ui_toggle(host);
-    assert(!visible(), "F12-equivalent toggles must retain hidden preview");
   });
   test("retiring one pointer preserves the second active contour", () => {
     begin(30, 180);
