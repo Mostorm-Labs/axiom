@@ -181,6 +181,7 @@ type DemoQuickColor = 'none' | `#${string}`;
 export const DEMO_QUICK_COLORS: readonly Choice<DemoQuickColor>[];
 export const DEMO_LANDSCAPE_QUICK_COLORS: typeof DEMO_QUICK_COLORS;
 export const DEMO_INK_PALETTE: readonly Choice<`#${string}`>[];
+export function demoPenColors(mode: DemoAppearance, scheme?: DemoEditorPreferences['palette']): typeof DEMO_INK_PALETTE;
 export const DEMO_TEXT_ALIGNMENTS: readonly Choice<NonNullable<TextFormat['alignment']>>[];
 export const DEMO_TEXT_FORMATS: readonly Choice<'bold' | 'italic' | 'underline' | 'strikethrough' | 'bulleted'>[];
 export function demoBoardColor(color: Color, mode: DemoAppearance): Color;

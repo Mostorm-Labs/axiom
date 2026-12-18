@@ -13,6 +13,7 @@ import {
   DEMO_LANDSCAPE_QUICK_COLORS,
   demoBoardColor,
   demoBoardSwatch,
+  demoPenColors,
   demoQuickColor,
   DEMO_DRAWING_TOOLS,
   DEMO_SHAPES,
@@ -54,6 +55,24 @@ test('board colors reflect HSL lightness and preserve hue, saturation and alpha'
   }
   assert.equal(demoBoardSwatch('FFFFFF','dark'),'#000000');
   for (const input of ['none','invalid','#ffff','#12gg00']) assert.equal(demoBoardSwatch(input,'dark'),input);
+});
+
+test('all pen swatches and custom paint reflect lightness and round-trip without hue drift', () => {
+  for (const scheme of ['clear','mist']) {
+    const light=demoPenColors('light',scheme), dark=demoPenColors('dark',scheme);
+    assert.deepEqual(light.map(c=>c.label),['黑','蓝','绿','黄','红']);
+    assert.deepEqual(dark.map(c=>c.label),['白','蓝','绿','黄','红']);
+    assert.equal(light[0].id,'#000000');
+    assert.equal(dark[0].id,'#ffffff');
+    for (const [i,{id}] of light.entries()) {
+      assert.notEqual(dark[i].id,id);
+      assert.equal(demoBoardSwatch(id,'dark'),dark[i].id);
+      assert.equal(demoBoardSwatch(dark[i].id,'dark'),id);
+    }
+  }
+  assert.equal(demoBoardSwatch('#303b61','dark'),'#9ea9cf');
+  assert.equal(demoBoardSwatch('#9ea9cf','dark'),'#303b61');
+  assert.equal(demoBoardSwatch('#00ff80','dark'),'#00ff80');
 });
 
 test('each ink and object swatch remains selectable after conversion through SDK float precision', () => {
@@ -101,8 +120,9 @@ test('Windows toolbars fit in DIP space across display resolutions and system sc
       assert.ok(titleWidth + headerWidth + 2 * gutter + gap <= width);
       assert.ok(navigationWidth + pageWidth + 2 * gutter + gap <= width);
       assert.ok(brushWidth + 2 * gutter <= width);
+      assert(navigationWidth > historyWidth);
       if (!bottomStacked) {
-        assert.ok(toolWidth + historyWidth + 8 + 2 * (Math.max(navigationWidth, pageWidth) + gutter + gap) <= width);
+        assert.ok(toolWidth + 2 * (Math.max(navigationWidth, pageWidth) + gutter + gap) <= width);
       }
     }
   }
@@ -113,7 +133,7 @@ test('03-editor keeps the compact desktop rails and full touch targets independe
   const {demoLandscapeFooter} = await import('../../demos/shared/demo-controls.mjs');
   const full = layoutDemoChrome(1536,960,10, 8,{editor:true});
   assert.deepEqual([full.toolWidth,full.headerWidth,full.brushWidth,full.navigationWidth,full.pageWidth],
-    [363,80,459,147,161]);
+    [363,80,459,218,161]);
   assert.deepEqual(full.overflow,['zoom']);
   for (const width of [820,900,1000,1180,1280,1366,1440,1536,1920]) {
     for (const touch of [false,true]) {
@@ -123,8 +143,9 @@ test('03-editor keeps the compact desktop rails and full touch targets independe
       assert.equal(chrome.cell,touch ? 44 : 32);
       assert.equal(headerWidth,touch ? 96 : 80);
       assert.equal((brushWidth-107)%44,0);
-      assert(toolWidth+layout.historyWidth+8+2*gutter<=width);
-      if (!layout.bottomStacked) assert(toolWidth+layout.historyWidth+8+2*(Math.max(navigationWidth,pageWidth)+gutter+8)<=width);
+      assert(toolWidth+2*gutter<=width);
+      assert(navigationWidth>=layout.historyWidth+chrome.cell+chrome.minimumZoomWidth);
+      if (!layout.bottomStacked) assert(toolWidth+2*(Math.max(navigationWidth,pageWidth)+gutter+8)<=width);
       assert(layout.titleWidth+headerWidth+2*gutter+8<=width);
     }
   }
@@ -153,7 +174,7 @@ test('tight Windows windows keep both tool trays reachable and fold only the zoo
   assert.deepEqual(full.overflow, []);
   const wide = layoutDemoChrome(960, 520, 10, 8);
   assert.equal(wide.bottomStacked, false);
-  assert.deepEqual(wide.overflow, []);
+  assert.deepEqual(wide.overflow, ['fit']);
   const twoRows = layoutDemoChrome(540, 520, 10, 8);
   assert.equal(twoRows.topStacked, false);
   assert.equal(twoRows.bottomStacked, true);
@@ -161,9 +182,9 @@ test('tight Windows windows keep both tool trays reachable and fold only the zoo
   const snapped = layoutDemoChrome(320, 520, 10, 8);
   assert.equal(snapped.toolScrollable, true);
   assert.ok(snapped.brushScrollable);
-  assert.equal(snapped.toolWidth, 222);
+  assert.equal(snapped.toolWidth, 304);
   assert.equal(snapped.brushWidth, 304);
-  assert.deepEqual(snapped.overflow, ['fit']);
+  assert.deepEqual(snapped.overflow, ['fit','zoom']);
   assert.ok(layoutDemoChrome(270, 520, 10, 8).toolScrollable);
 });
 
@@ -178,10 +199,11 @@ test('touch Demo packs whole pens with reachable eraser, color and side rails', 
     assert.equal(chrome.cell, 44);
     assert.equal(chrome.selectionMenuWidth, 242);
     assert.equal(brushWidth, 107 + 44 * pens);
+    assert(navigationWidth > historyWidth);
     assert.equal(brushScrollable, pens < 8);
     assert.equal(bottomStacked, stacked);
     assert.ok(navigationWidth + pageWidth + 2 * gutter + 8 <= width);
-    if (!stacked) assert.ok(toolWidth + historyWidth + 8 + 2 * (Math.max(navigationWidth, pageWidth) + gutter + 8) <= width);
+    if (!stacked) assert.ok(toolWidth + 2 * (Math.max(navigationWidth, pageWidth) + gutter + 8) <= width);
   }
   const {brushWidth, overflow} = layoutDemoChrome(1180, 820, 10, 8, {touchFooter:demoLandscapeFooter(1180, true)});
   assert.equal(brushWidth, 327);
@@ -313,9 +335,8 @@ test('brush width shortcuts include each preset’s nominal size', async () => {
     fountain: [2, 4, 8, 12, 16], pencil: [12, 16, 20, 24, 28], crayon: [12, 18, 24, 32, 40],
   })) assert.deepEqual(widths[id].map(choice => choice.id), expected, id);
   for (const [id, nominalSize] of Object.entries({chalk: 12, watercolor: 40, laser: 16})) {
-    assert.deepEqual(widths[id].map(choice => choice.label), ['细', '标准', '粗'], id);
-    assert.equal(widths[id][1].id, nominalSize, id);
-    assert(widths[id][0].id < nominalSize && widths[id][2].id > nominalSize, id);
+    assert.deepEqual(widths[id].map(choice => choice.id),
+      [.5,.75,1,1.25,1.5].map(ratio => nominalSize * ratio), id);
   }
 });
 

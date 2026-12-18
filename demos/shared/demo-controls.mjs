@@ -765,7 +765,7 @@ export const DEMO_QUICK_PARAMETERS = Object.freeze({
   fontSize: choices([[16, '正文'], [20, '小标题'], [24, '标题'], [32, '大标题']]),
 });
 const numericBrushWidths = widths => choices(widths.map(size => [size, String(size)]));
-const namedBrushWidths = size => choices([[size / 2, '细'], [size, '标准'], [size * 1.5, '粗']]);
+const centeredBrushWidths = size => numericBrushWidths([.5, .75, 1, 1.25, 1.5].map(ratio => size * ratio));
 export const DEMO_ROUND_BRUSH_WIDTHS = numericBrushWidths([4, 8, 12, 16, 20]);
 export const DEMO_HIGHLIGHTER_WIDTHS = numericBrushWidths([12, 18, 24, 32, 40]);
 export const DEMO_FOUNTAIN_BRUSH_WIDTHS = numericBrushWidths([2, 4, 8, 12, 16]);
@@ -774,10 +774,10 @@ export const DEMO_LANDSCAPE_BRUSH_WIDTHS = Object.freeze({
   marker: DEMO_HIGHLIGHTER_WIDTHS,
   fountain: DEMO_FOUNTAIN_BRUSH_WIDTHS,
   pencil: numericBrushWidths([12, 16, 20, 24, 28]),
-  chalk: namedBrushWidths(12),
+  chalk: centeredBrushWidths(12),
   crayon: numericBrushWidths([12, 18, 24, 32, 40]),
-  watercolor: namedBrushWidths(40),
-  laser: namedBrushWidths(16),
+  watercolor: centeredBrushWidths(40),
+  laser: centeredBrushWidths(16),
 });
 
 // The Demo remembers colors by pen and widths for the current tray session.
@@ -845,6 +845,16 @@ export const DEMO_INK_PALETTE = choices([
   ['#f2786c','朱红'], ['#e9b96e','琥珀'], ['#ecd977','柠黄'], ['#80cfa4','薄荷'], ['#71b9b5','湖青'],
   ['#8bbcf0','天空'],
 ]);
+// Store light-mode paint once. The brush row and ink use the same board transform.
+const penSchemes = {
+  clear: ['#000000', '#0075e2', '#30b515', '#edbf00', '#e31318'],
+  mist: ['#000000', '#5f84a7', '#609377', '#bb9c51', '#b56165'],
+};
+export function demoPenColors(mode, scheme = 'clear') {
+  const labels = [mode === 'dark' ? '白' : '黑', '蓝', '绿', '黄', '红'];
+  return choices(penSchemes[scheme].map((hex, i) => [demoBoardSwatch(hex, mode), labels[i]]));
+}
+
 export const DEMO_TEXT_ALIGNMENTS = choices([[2, '居中'], [1, '左对齐'], [3, '右对齐']]);
 export const DEMO_TEXT_FORMATS = choices([
   ['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线'], ['strikethrough', '删除线'], ['bulleted', '项目符号'],

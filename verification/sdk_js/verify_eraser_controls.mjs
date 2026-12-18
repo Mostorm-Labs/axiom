@@ -23,14 +23,14 @@ const wait=async (page,props)=>{
   } while(Date.now()<deadline);
   assert.fail('Expected '+JSON.stringify(props)+' but received '+JSON.stringify(state)?.slice(0,700));
 };
-async function verify(rn,phone) {
-  const name=(rn?'rn':'web')+(phone?'-phone':'-wide');
+async function verify(rn,phone,split=false) {
+  const name=(rn?'rn':split?'web-split':'web')+(phone?'-phone':'-wide');
   const viewport=phone ? {width:390,height:844}:{width:1280,height:900};
   const page=await browser.newPage({viewport,hasTouch:phone,isMobile:phone,ignoreHTTPSErrors:true});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(9000);
-  const url=new URL(rn?'/rn-web.html':'/example.html',origin).href;
+  const url=new URL(rn?'/rn-web.html':split?'/example.html?layout=split':'/example.html',origin).href;
   if(rn) {
     const original=new URL('/axiom.mjs',origin).href;
     await page.route(original,route=>route.fulfill({contentType:'text/javascript',body:`
@@ -59,17 +59,40 @@ async function verify(rn,phone) {
     await wait(page,{creationMode:true});
     await drag(60,150,165,220);
     await wait(page,{objects:1,inkStrokeCount:0});
-    await page.evaluate(()=>window.inkSdk.selectTool('ink'));
+    const penToggle=page.locator('#pen-toggle');
+    if(split) await penToggle.click();
+    else await page.evaluate(()=>window.inkSdk.selectTool('ink'));
     await wait(page,{creationMode:false,tool:0});
     await drag(55,280,230,280);
     await wait(page,{objects:2,inkStrokeCount:1});
+    const navigation=rn?page.getByTestId('demo-board-navigation'):page.locator(phone?'#compact-view':'#navigation-tools');
+    const history=rn?navigation.getByTestId('demo-history'):navigation.locator('#history-tools');
+    const undo=button(history,'撤销'), redo=button(history,'重做');
+    const historyBox=await history.boundingBox();
+    const navBox=await navigation.boundingBox();
+    assert(navBox && navBox.x<=24 && navBox.y>viewport.height*.7);
+    assert(historyBox && historyBox.x>navBox.x && historyBox.x+historyBox.width<=navBox.x+navBox.width+1);
+    assert(Math.abs(historyBox.y+historyBox.height/2-navBox.y-navBox.height/2)<6);
+    assert((await undo.boundingBox()).x < (await redo.boundingBox()).x);
+    await undo.click();
+    await wait(page,{objects:1,inkStrokeCount:0});
+    await redo.click();
+    await wait(page,{objects:2,inkStrokeCount:1});
+    if(split) {
+      await penToggle.click();
+      await page.locator('#brush-tools').waitFor({state:'hidden'});
+    }
     await drag(60,355,225,375);
     const drawn=await wait(page,{objects:3,inkStrokeCount:2});
+    if(split) await penToggle.click();
     const tool=rn?button(page.getByTestId('demo-brush-tools'),'橡皮擦'):page.locator('#brush-eraser');
     const menu=rn?page.getByTestId('eraser-parameters'):page.locator('#eraser-parameters');
+    await tool.click({position:{x:10,y:40}});
+    await wait(page,{tool:2,eraserMode:1});
+    assert(!await menu.isVisible());
+    await page.waitForTimeout(350);
     await tool.click();
     await menu.waitFor();
-    await wait(page,{tool:2,eraserMode:1});
     const sizes=menu.getByRole('button',{name:/^\d+ px$/});
     const expectWhole=async()=>{
       await menu.getByText('橡皮大小').waitFor({state:'hidden'});
@@ -157,5 +180,6 @@ async function verify(rn,phone) {
   } finally {await page.close()}
 }
 try {
+  for (const phone of [false,true])await verify(false,phone,true);
   for (const rn of [false,true]) for(const phone of [false,true])await verify(rn,phone);
 } finally {await browser.close()}

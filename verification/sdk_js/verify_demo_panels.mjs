@@ -320,7 +320,8 @@ try {
   };
   await showPens();
   await roundButton.click();
-  await open('brush-parameters-open');
+  await page.keyboard.press('Escape');
+  await open('parameters-toggle');
   await control('ink-round-mode').waitFor();
   assert.equal(await brushPanel.isVisible(),false);
   await setBrushNumber('颜色 Alpha', .375);
@@ -461,7 +462,7 @@ try {
     assert.equal(config.size, size, brush);
     assert.equal(config[field], value, brush);
     if (family === 4) await expectBrushWidths(brushButton, ['12','18','24','32','40'], '18');
-    else await expectBrushWidths(brushButton, ['细','标准','粗'], '标准');
+    else await expectBrushWidths(brushButton, [.5,.75,1,1.25,1.5].map(ratio=>String(size*ratio)), String(size));
     await open('parameters-toggle');
     await setBrushNumber(label, .25);
     await waitFor(field => sdk.readBrushConfig()[field] === .25, field);
@@ -482,7 +483,7 @@ try {
   assert.equal(laser.laserTailLength, 4000);
   assert.equal(laser.laserFadeMs, 4000);
   assert.deepEqual(laser.color.map(channel => Math.round(channel * 255)), [255, 27, 12, 255]);
-  await expectBrushWidths(laserButton, ['细','标准','粗'], '标准');
+  await expectBrushWidths(laserButton, ['8','12','16','20','24'], '16');
   await open('parameters-toggle');
   assert.equal(await control('ink-color').inputValue(), '#ff1b0c');
   for (const [field, key, value] of [

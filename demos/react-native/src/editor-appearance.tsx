@@ -1,16 +1,9 @@
 import React, {useState, type ReactNode} from 'react';
 import {Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {DEMO_LANDSCAPE_THEME, DEMO_SETTINGS_TABS, demoEditorPreferences, demoBuildRows,
-  type DemoSettingsTab, type DemoBuildDetails, type DemoDrawingPreset, type DemoAppearance, type DemoChromeColors} from '../../shared/demo-controls.mjs';
+  type DemoEditorPreferences, type DemoSettingsTab, type DemoBuildDetails, type DemoDrawingPreset, type DemoAppearance, type DemoChromeColors} from '../../shared/demo-controls.mjs';
 
-// NearHub canvas.pen / 03-editor / m5I3dp and WK9TF. Both layouts use the same ink slots.
-export const palettes = {
-  clear:['#202b39','#ffffff','#d65345','#e38b30','#e4bf39','#408455','#168e91','#397ecc','#7754ad','#bf5888'],
-  mist:['#4a494f','#ffffff','#ac7375','#bc8a68','#c8b068','#85977b','#639993','#718daa','#9181a0','#b47f98'],
-} as const;
-export type InkScheme = keyof typeof palettes;
-export const inks = ['墨黑','白','红','橙','黄','绿','青','蓝','紫','玫红'];
-export const inkOptions = (scheme: InkScheme) => palettes[scheme].map((id,i) => ({id,label:inks[i]}));
+export type InkScheme = DemoEditorPreferences['palette'];
 
 export const editorColors: Record<DemoAppearance,DemoChromeColors> = {
   light:{...DEMO_LANDSCAPE_THEME.light, edge:'#3845811f',rule:'#3845811f',control:'#f0f2f7',

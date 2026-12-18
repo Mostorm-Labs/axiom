@@ -43,7 +43,8 @@ export function demoChromeMode(platform, width, height, touch) {
 // Layout is relative to the safe viewport. Panels float above the same canvas.
 export function compactLayout(width, height) {
   const header = 48, dock = 68;
-  const top = 8 + header + 6, bottom = 16 + dock + 8;
+  const actions = 48;
+  const top = 8 + header + 6, bottom = 16 + actions + 8 + dock + 8;
   const available = Math.max(1, width - 16);
   return {
     header, dock, top, bottom, fullHeightConsole:height < 360, heightLimit: Math.max(1, height - top - bottom),
@@ -68,8 +69,8 @@ export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFoo
   const divider = 1;
 
   const fullToolWidth = toolCount * (cell + toolGap) + divider + 2 * (railInset + toolPadding);
-  const historyWidth = 2 * cell + railGap + rails;
-  const toolWidth = Math.min(Math.max(1,available - historyWidth - gap), fullToolWidth);
+  const historyWidth = 2 * cell + divider + 3 * railGap;
+  const toolWidth = Math.min(available, fullToolWidth);
   // Desktop editor uses 36 + 34 px buttons, a 2 px gap and 4 px on either side.
   headerWidth ||= editor ? (touchFooter ? 2 * cell + 8 : 80) : 2 * cell + rails;
   const titleWidth = Math.max(1, Math.min(215, available - headerWidth - gap));
@@ -78,7 +79,7 @@ export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFoo
   // The eraser and color are outside the scrollable brush strip.
   const brushTrayExtras = brushCell + colorWidth + divider + 2 * brushPadding + 3 * brushGap + 2;
   const fullBrushWidth = brushCount * brushCell + brushTrayExtras;
-  const minimumNavigation = cell + divider + minimumZoomWidth + rails + 2 * railGap;
+  const minimumNavigation = cell + divider + minimumZoomWidth + rails + 2 * railGap + historyWidth;
   const minimumPageWidth = cell + pageLabelWidth + divider + rails + 2 * railGap;
   const fullPageWidth = minimumPageWidth + 2 * (cell + railGap);
   const pageArrowsFit = minimumNavigation + gap + fullPageWidth <= available;
@@ -89,7 +90,7 @@ export function layoutDemoChrome(width, height, toolCount, brushCount, {touchFoo
   const fittedBrushes = Math.floor((brushSpace - brushTrayExtras) / brushCell);
   const brushWidth = Math.min(brushSpace, fullBrushWidth, (touchFooter || editor) && fittedBrushes > 0
     ? brushTrayExtras + fittedBrushes * brushCell : fullBrushWidth);
-  const footerSide = (available - toolWidth - historyWidth - gap) / 2 - gap;
+  const footerSide = (available - toolWidth) / 2 - gap;
   const bottomStacked = footerSide < Math.max(pageWidth, minimumNavigation);
   const navigationSpace = bottomStacked ? Math.max(1, available - pageWidth - gap) : footerSide;
 

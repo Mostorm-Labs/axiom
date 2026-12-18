@@ -1,11 +1,11 @@
 import React, {useEffect, type ReactNode} from 'react';
 import {BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {
-  DEMO_GEOMETRY_TOOLS,
+  DEMO_GEOMETRY_TOOLS, DEMO_LANDSCAPE_BRUSH_WIDTHS,
   type DemoBrush, type DemoChromeIcon,
 } from '../../shared/demo-controls.mjs';
 import {compactLayout} from './demo-windows-layout.mjs';
-import {inks, palettes, type useEditorPreferences} from './editor-appearance';
+import type {useEditorPreferences} from './editor-appearance';
 
 // canvas.pen / 03-editor / WK9TF. All values here are presentation choices.
 // The parent owns the active panel so that a canvas press also dismisses it.
@@ -13,7 +13,7 @@ const titles = {
   navigator:'画板页面', history:'视图与历史',
   board:'画板菜单', map:'地图', zoom:'缩放比例', tools:'更多工具', objects:'对象工具',
   shape:'创建图形', insert:'插入文件',
-  pens:'画笔选择', colors:'共享墨色',
+  pens:'画笔选择', colors:'画笔颜色',
 };
 export type CompactMenu = keyof typeof titles;
 export function compactMenu(menu?:string): CompactMenu | undefined {
@@ -21,14 +21,11 @@ export function compactMenu(menu?:string): CompactMenu | undefined {
 }
 const parents: Partial<Record<CompactMenu, CompactMenu>> = {
   navigator:'board', history:'board',
-  map:'history', zoom:'history', shape:'tools', insert:'tools', objects:'tools',
+  map:'history', zoom:'history', insert:'tools', objects:'board',
 };
 type Brush = DemoBrush['id'];
 export const penNames = {round:'圆笔', marker:'马克笔'} as Partial<Record<Brush, string>>;
-export const widths: Record<Brush, number[]> = {
-  round:[4,8,12,16,20], marker:[4,8,12,20,32], fountain:[1,2,4,6,10], pencil:[1,2,3,5,12],
-  chalk:[2,4,12,14,22], crayon:[2,4,7,12,18], watercolor:[2,4,8,16,28], laser:[1,2,4,6,10],
-};
+
 const light = {text:'#202632',dim:'#535c70',veil:'#f9fafff5',panel:'#f8f9fffa',edge:'#3845811f',
   accent:'#434fac',pick:'#e6eaff',field:'#f0f2f7',shadow:'#343e8018'};
 const dark = {text:'#eef0f7',dim:'#b3bacb',veil:'#191b29f5',panel:'#191b26fa',edge:'#b1bcee26',
@@ -41,39 +38,23 @@ type Props = {
   openConsole:() => void; consoleOpen:boolean;
   icon:(id:DemoChromeIcon, color:string, size?:number, tilted?:boolean, accent?:string) => ReactNode;
   tools:Record<'hand'|'select'|'sticky'|'text'|'shape'|'table'|'section'|'comment', {active:boolean; onPress:() => void}>;
-  history:ReactNode;
+  navigation:ReactNode; history:ReactNode;
   shapeSwatch:ReactNode; shapePalette:ReactNode;
   selected?:string; currentShape?:string; selectShape:(id:(typeof DEMO_GEOMETRY_TOOLS)[number]['id']) => void;
-  rack:ReactNode; brush?:DemoBrush; size?:number; color?:string; erasing:boolean;
+  rack:ReactNode; brush?:DemoBrush; size?:number; erasing:boolean;
   eraserPanel:ReactNode;
-  setWidth:(width:number) => void; setColor:(hex:string) => void;
-  colorInput?:ReactNode; children?:ReactNode;
+  setWidth:(width:number) => void;
+  penPalette?:ReactNode; children?:ReactNode;
 };
 
-// Draw a small width sample with the current tool's profile, without a second drawing surface.
-export function WidthSample({pen,index,color}: {pen:Brush;index:number;color:string}) {
-  const thickness = [1.3,2.1,3.1,4.5,6][index];
-  const dry = pen === 'pencil' || pen === 'chalk';
-  const wide = pen === 'marker' || pen === 'crayon';
-  const path = Array.from({length:17}, (_,i) => {
-    const x = i * 2;
-    return [x, wide || dry ? 15 - x / 4 : 15 - x / 4 + Math.sin(x * .27) * 1.8];
-  });
-  return <View pointerEvents="none" style={{width:32,height:22}}>
-    {path.slice(1).map(([x,y],i) => {
-      const [x0,y0] = path[i];
-      const h = pen === 'fountain' ? thickness * (.3 + 1.2 * Math.sin(i / 15 * Math.PI))
-        : pen === 'laser' ? 1 + thickness * (i / 15) ** 3 : wide ? thickness + 2 : thickness;
-      return <View key={i} style={{position:'absolute',left:x0-h/2,top:(y+y0-h)/2,width:2+h,height:h,
-        backgroundColor:color,borderRadius:wide ? 0 : h/2,opacity:dry && i%3===0 ? .38 : pen==='watercolor' ? .45 : 1,
-        transform:[{rotate:Math.atan2(y-y0,2)+'rad'}]}} />;
-    })}
-  </View>;
+export function WidthSample({index,color}: {index:number;color:string}) {
+  const height = [1.35,2.2,3.2,4.6,6][index];
+  return <View pointerEvents="none" style={{width:26,height,backgroundColor:color,borderRadius:height/2}}/>;
 }
 
 export function CompactChrome(props: Props) {
   const {width,height,darkMode,title,menu,show,ready,icon,brush,erasing,tools} = props;
-  const {pill,palette} = props.preferences;
+  const {pill} = props.preferences;
   const c = darkMode ? dark : light;
   const layout = compactLayout(width,height);
   const picking = menu === 'pens' || menu === 'colors';
@@ -92,59 +73,47 @@ export function CompactChrome(props: Props) {
   const shell = {backgroundColor:c.veil,borderColor:c.edge,borderRadius:pill ? 28 : 10,
     boxShadow:'0px 2px 6px '+c.shadow+', 0px 8px 24px '+c.shadow};
   const button = (label:string, action:()=>void, content:DemoChromeIcon | ((tint:string)=>ReactNode),
-    options:{active?:boolean;disabled?:boolean;expanded?:boolean;kind?:'row'|'tile'|'choice'|'width'|'title'|'chip'|'side';
+    options:{active?:boolean;disabled?:boolean;expanded?:boolean;kind?:'row'|'tile'|'choice'|'width'|'title'|'side';
       key?:string;hint?:string} = {}) => {
     const {active,expanded,disabled,kind} = options;
     const selected = active || expanded;
-    const tint = selected ? c.accent : c.text;
+    const primary = kind==='side' && selected;
+    const tint = primary ? '#fff' : selected ? c.accent : c.text;
     return <Pressable key={options.key ?? label} accessibilityRole="button" accessibilityLabel={label}
       accessibilityHint={options.hint} accessibilityState={{selected:active,expanded,disabled}}
       disabled={disabled} onPress={action} style={({pressed})=>[s.hit,kind && s[kind],
-        {borderRadius:kind ? 7 : pill ? 24 : 6,opacity:disabled ? .4 : 1,
-          backgroundColor:selected || pressed ? c.pick : kind==='choice' ? c.field : 'transparent'}]}>
+        {borderRadius:kind==='side' ? 22 : kind ? 7 : pill ? 24 : 6,opacity:disabled ? .4 : 1,
+          backgroundColor:primary ? '#5e6ad2' : selected || pressed ? c.pick : kind==='choice' ? c.field : 'transparent'}]}>
       {typeof content==='string' ? icon(content,tint) : content(tint)}
       {(kind==='tile' || kind==='row') && <Text style={{color:tint,fontSize:kind==='tile' ? 12 : 14}}>{label}</Text>}
     </Pressable>;
   };
   const row = (label:string, glyph:DemoChromeIcon, action:()=>void, disabled=false) =>
     button(label,action,glyph,{kind:'row',disabled});
-  const heading = (value:string) => <Text style={[s.label,{color:c.dim}]}>{value}</Text>;
-  const tool = (label:string, id:keyof Props['tools']) =>
-    button(label,tools[id].onPress,id,{active:tools[id].active,disabled:!ready,kind:'tile'});
-  const menuTile = (label:string, glyph:DemoChromeIcon, target:CompactMenu) =>
-    button(label,()=>show(target),glyph,{kind:'tile',disabled:!ready});
   const picker = picking && <>
-    {menu==='colors' ? <>
-      <View style={s.grid}>{palettes[palette].map((hex,i) =>
-        button('墨色 · '+inks[i],()=>props.setColor(hex),tint=>
-          <View style={[s.chipRing,{borderColor:props.color?.toLowerCase()===hex ? tint : 'transparent'}]}>
-            <View style={[s.color,{backgroundColor:hex,borderColor:c.edge}]} />
-          </View>,{kind:'chip',active:props.color?.toLowerCase()===hex}))}</View>
-      {props.colorInput}
-    </> : erasing ? props.eraserPanel : brush && <View style={s.widths} testID="compact-widths">
-      {widths[brush.id].map((v,i)=>button(name+' · '+['极细','细','适中','粗','极粗'][i],()=>props.setWidth(v),
-        tint=><WidthSample pen={brush.id} index={i} color={tint}/>,{kind:'width',active:props.size===v,hint:v+' 画板单位'}))}
-    </View>}
+    {erasing ? props.eraserPanel : brush && <>
+      <View style={s.widths} testID="compact-widths">
+        {DEMO_LANDSCAPE_BRUSH_WIDTHS[brush.id].map(({id:v},i)=>button(name+' · '+['极细','细','适中','粗','极粗'][i],()=>props.setWidth(v),
+          tint=><WidthSample index={i} color={tint}/>,{kind:'width',active:props.size===v,hint:v+' 画板单位'}))}
+      </View>
+      <View style={{height:1,marginVertical:5,backgroundColor:c.edge}}/>
+      {props.penPalette}
+    </>}
   </>;
   const content = () => {
     switch (menu) {
       case 'board': return <>
+        {props.selected && row(props.selected,'parameters',()=>show('objects'))}
         {row('页面','pages',()=>show('navigator'),!ready)}
         {row('视图与历史','map',()=>show('history'),!ready)}
         {props.children}
       </>;
       case 'tools': return <>
-        {props.selected && <View style={[s.selection,{borderBottomColor:c.edge}]}>
-          {heading('当前选区')}
-          {row(props.selected,'parameters',()=>show('objects'))}
-        </View>}
-        {heading('工具')}
-        <View style={s.grid}>
-          {tool('平移','hand')}{tool('点选','select')}{tool('文字','text')}
-          {tool('便签','sticky')}{tool('图形','shape')}{tool('表格','table')}
-          {tool('分区','section')}{menuTile('插入文件','insertFile','insert')}
-          {tool('评论','comment')}
-        </View>
+        {row('Comment','comment',tools.comment.onPress,!ready)}
+        {row('Table','table',tools.table.onPress,!ready)}
+        {row('Section','section',tools.section.onPress,!ready)}
+        {row('Text','text',tools.text.onPress,!ready)}
+        {row('Insert','insertFile',()=>show('insert'),!ready)}
       </>;
       case 'shape': return <>{props.shapePalette}<View style={s.grid}>{DEMO_GEOMETRY_TOOLS.map(item=>
         button(item.label,()=>props.selectShape(item.id),item.id,{kind:'tile',active:props.currentShape===item.id}))}{props.shapeSwatch}</View></>;
@@ -166,32 +135,42 @@ export function CompactChrome(props: Props) {
       </View>
     </View>
     <View pointerEvents="box-none" style={s.footer}>
-      {!menu && <View testID="demo-history" style={[s.shell,shell,{alignSelf:'flex-end',marginRight:8}]}>{props.history}</View>}
+      <View pointerEvents="box-none" style={s.actions}>
+        <View testID="demo-board-navigation" style={[s.shell,shell]}>
+          {props.navigation}
+          <View style={[s.divider,{backgroundColor:c.edge,marginHorizontal:3}]} />
+          <View testID="demo-history" style={s.history}>{props.history}</View>
+        </View>
+        <View style={[s.shell,shell]}>
+          {button('平移',tools.hand.onPress,'hand',{active:tools.hand.active && !menu,disabled:!ready,kind:'side'})}
+          {button('点选',tools.select.onPress,'select',{active:tools.select.active && !menu,disabled:!ready,kind:'side'})}
+        </View>
+      </View>
       <View testID="demo-dock" style={[s.shell,shell,{height:68,paddingHorizontal:3,borderRadius:21}]}>
-        {button('点选',tools.select.onPress,'select',{active:tools.select.active,disabled:!ready,kind:'side'})}
-        <View style={[s.divider,{backgroundColor:c.edge,marginHorizontal:3}]}/>
         {props.rack}
         <View style={[s.divider,{backgroundColor:c.edge,marginHorizontal:3}]}/>
-        {button('更多工具',()=>show(menu==='tools'?undefined:'tools'),'insert',
-          {expanded:!!menu&&!settings&&!picking,disabled:!ready,kind:'side'})}
+        {button('便签',tools.sticky.onPress,'sticky',{active:tools.sticky.active && menu!=='tools',disabled:!ready,kind:'side'})}
+        {button('图形',tools.shape.onPress,'shape',{active:tools.shape.active && menu!=='tools',disabled:!ready,kind:'side'})}
+        {button('更多工具',()=>show(menu==='tools'||menu==='insert'?undefined:'tools'),menu==='tools'||menu==='insert'?'close':'insert',
+          {expanded:menu==='tools'||menu==='insert',disabled:!ready,kind:'side'})}
       </View>
     </View>
     {menu && <View pointerEvents="box-none" style={[s.sheetFrame,settings ? {top:layout.top,alignItems:'flex-start'}
-      : {bottom:layout.bottom}]}>
+      : menu==='tools'?{bottom:layout.bottom,alignItems:'flex-end'}:{bottom:layout.bottom}]}>
       <View testID="demo-dock-panel" onAccessibilityEscape={close}
-        style={[s.sheet,{width:picking?layout.penWidth:settings?layout.settingsWidth:layout.sheetWidth,
-          maxHeight:layout.heightLimit,
+        style={[s.sheet,{width:menu==='tools'?174:picking?layout.penWidth:settings?layout.settingsWidth:layout.sheetWidth,
+          maxHeight:menu==='tools'?Math.min(layout.heightLimit,height-210):layout.heightLimit,
           backgroundColor:c.panel,borderColor:c.edge,boxShadow:'0px 6px 24px '+c.shadow}]}>
-        <View style={s.sheetHeader}>
+        {menu!=='tools' && <View style={s.sheetHeader}>
           {parent && button('返回'+titles[parent],()=>show(parent),'chevronLeft')}
           <Text numberOfLines={1} style={[s.heading,{color:c.text}]}>
-            {menu==='pens' ? name+(erasing?' · 擦除方式':' · 笔宽') : titles[menu]}
+            {menu==='pens' ? (erasing?'橡皮 · 擦除方式':'笔宽与颜色') : titles[menu]}
           </Text>
           {picking && button('收起选笔，继续绘制',close,'chevron')}
           {picking ? button('结束绘制，返回浏览',tools.hand.onPress,'check') : button('关闭面板',close,'close')}
-        </View>
+        </View>}
         <ScrollView key={picking?'picker':menu} style={s.body} nestedScrollEnabled keyboardShouldPersistTaps="handled"
-          contentContainerStyle={picking?s.pickerContent:s.content}>
+          contentContainerStyle={menu==='tools'?{gap:2,padding:6}:picking?s.pickerContent:s.content}>
           {picking ? picker : content()}
         </ScrollView>
       </View>
@@ -206,7 +185,9 @@ const s = StyleSheet.create({
   name:{fontSize:14,fontWeight:'600',flexShrink:1},
   hit:{minWidth:44,minHeight:44,alignItems:'center',justifyContent:'center',flexShrink:0,flexDirection:'row'},
   title:{flexShrink:1,paddingHorizontal:4},
-  footer:{position:'absolute',bottom:16,left:0,right:0,flexDirection:'column',gap:8,justifyContent:'center',alignItems:'center',zIndex:6},
+  footer:{position:'absolute',bottom:16,left:0,right:0,flexDirection:'column-reverse',gap:8,justifyContent:'center',alignItems:'center',zIndex:6},
+  history:{flexDirection:'row',alignItems:'center'},
+  actions:{flexDirection:'row',alignSelf:'stretch',justifyContent:'space-between',paddingHorizontal:8},
   bottom:{paddingHorizontal:4,gap:3},
   divider:{height:19,width:1},
   sheetFrame:{position:'absolute',left:8,right:8,alignItems:'center',zIndex:7},
@@ -217,14 +198,11 @@ const s = StyleSheet.create({
   content:{paddingHorizontal:14,paddingBottom:12},
   pickerContent:{paddingHorizontal:9,paddingBottom:6},
   widths:{flexDirection:'row',justifyContent:'center',gap:1},
-  width:{flex:1,maxWidth:76},
+  width:{flex:1,maxWidth:44},
   strip:{marginTop:6,paddingTop:6,borderTopWidth:1,flexDirection:'row',alignItems:'center',gap:4},
   scroller:{flex:1,minWidth:0},
   nibs:{gap:2},
-  side:{width:34,minWidth:34},
-  color:{width:22,height:22,borderRadius:12,borderWidth:1},
-  chip:{width:'20%'},
-  chipRing:{padding:3,borderWidth:2,borderRadius:17},
+  side:{width:34,minWidth:34,height:34,minHeight:34},
   badge:{position:'absolute',right:6,bottom:6,width:6,height:6,borderRadius:3},
   row:{justifyContent:'flex-start',gap:10,paddingHorizontal:4},
   tile:{flexDirection:'column',width:'33.33%',minHeight:55,gap:3},

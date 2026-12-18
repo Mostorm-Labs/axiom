@@ -1,19 +1,23 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Animated, Image, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent} from 'react-native';
+import {Animated, Image, Platform, StyleSheet, View, type GestureResponderEvent} from 'react-native';
 import type {DemoBrush} from '../../shared/demo-controls.mjs';
 import {materials, penArt, penOrder} from './pen-art';
 
 type Pen = DemoBrush['id'];
+type InstrumentId = Pen | 'eraser';
+type RackItem = DemoBrush | {id:'eraser'};
 type Preferences = {get:(key:string)=>unknown; set:(values:Record<string,unknown>)=>void};
 const preference = 'axiom.demo.rn-pen-order.v1';
-function loadOrder(storage:Preferences): Pen[] {
-  const saved = storage.get(preference);
-  return Array.isArray(saved) && saved.length === penOrder.length && new Set(saved).size === saved.length &&
+function loadOrder(storage:Preferences): InstrumentId[] {
+  const value = storage.get(preference);
+  const saved = Array.isArray(value) ? value.slice() : [];
+  if (saved.length===penOrder.length-1 && !saved.includes('eraser')) saved.splice(penOrder.indexOf('eraser'),0,'eraser');
+  return saved.length === penOrder.length && new Set(saved).size === saved.length &&
     saved.every(id => penOrder.includes(id)) ? saved : [...penOrder];
 }
 
 function Instrument({id, dark, color, active, held}: {
-  id:Pen|'eraser';dark:boolean;color?:string;active:boolean;held?:boolean;
+  id:InstrumentId;dark:boolean;color?:string;active:boolean;held?:boolean;
 }) {
   const lift = useRef(new Animated.Value(active ? -14 : 0)).current;
   useEffect(()=>{
@@ -34,21 +38,22 @@ type Gesture = {
 };
 type Props = {
   brushes:readonly DemoBrush[]; active?:Pen; erasing:boolean; dark:boolean; ready:boolean; width:number;
-  size?:number; ink?:string; color:(id:Pen)=>string|undefined; storage:Preferences;
-  select:(preset:DemoBrush)=>void; erase:()=>void; settings:()=>void; badge?:React.ReactNode;
+  color:(id:Pen)=>string|undefined; storage:Preferences;
+  select:(preset:DemoBrush)=>void; erase:()=>void; badge?:React.ReactNode;
 };
 const clamp=(x:number,max:number)=>Math.max(0,Math.min(x,max));
 
 export function PenRack(props:Props) {
   const [order,setOrder]=useState(()=>loadOrder(props.storage));
-  const pens=order.flatMap(id=>props.brushes.filter(p=>p.id===id));
-  const cell=Math.min(42,Math.max(34,(props.width-150)/2));
-  const slot=Math.min(42,Math.max(1,(props.width-cell*2-12)/4.5));
+  const pens=order.flatMap<RackItem>(id=>id==='eraser'?[{id}]:props.brushes.filter(p=>p.id===id));
+  const active = props.erasing?'eraser':props.active;
+  const select=(p:RackItem)=>p.id==='eraser'?props.erase():props.select(p);
+  const slot=Math.min(42,Math.max(1,props.width/4.5));
   const viewport=slot*4.5, limit=Math.max(0,slot*pens.length-viewport);
   const drag=useRef<Gesture|null>(null);
   const scroll=useRef(new Animated.Value(0)).current;
   const offsets=useRef(penOrder.map(()=>new Animated.Value(0))).current;
-  const [held,setHeld]=useState<Pen>();
+  const [held,setHeld]=useState<InstrumentId>();
   const left=useRef(0);
   const rail=useRef<View>(null);
   const [edge,setEdge]=useState(0);
@@ -68,8 +73,8 @@ export function PenRack(props:Props) {
   };
   useEffect(()=>{
     settle(left.current);
-    reveal(pens.findIndex(p=>p.id===props.active));
-  },[slot,limit,props.active]);
+    reveal(pens.findIndex(p=>p.id===active));
+  },[slot,limit,active]);
   function stop() {
     const d=drag.current;
     if(!d)return;
@@ -148,15 +153,14 @@ export function PenRack(props:Props) {
     stop();setHeld(undefined);
     settle(left.current);
     if(d.mode==='sort') move(d.index,d.target);
-    if(d.mode==='tap'){reveal(d.index);props.select(pens[d.index])}
+    if(d.mode==='tap'){reveal(d.index);select(pens[d.index])}
   }
-  const tone=props.dark?'#C0C6D4':'#4E5669', edgeColor=props.dark?'#ffffff24':'#17274424';
   return <View style={styles.rack} testID="demo-brush-tools">
     <View ref={rail} style={[styles.clip,{width:viewport}]}>
       <Animated.View style={[styles.row,{width:slot*pens.length,transform:[{translateX:scroll}]}]}>
         {pens.map((p,i)=>{
           const meta=materials[p.id];
-          const selected=p.id===props.active;
+          const selected=p.id===active;
           const partial=i*slot<edge-.5 || (i+1)*slot>edge+viewport+.5;
           return <Animated.View key={p.id} testID={'rack-'+p.id} accessible accessibilityRole="button"
             accessibilityLabel={'label' in meta ? meta.label : meta.name} accessibilityHint="长按拖动排序"
@@ -166,12 +170,12 @@ export function PenRack(props:Props) {
                 if(!props.ready)return;
                 if(event.altKey && ['ArrowLeft','ArrowRight'].includes(event.key)){
                   event.preventDefault();move(i,i+(event.key==='ArrowRight'?1:-1));
-                } else if(event.key==='Enter'||event.key===' '){event.preventDefault();reveal(i);props.select(p)}
+                } else if(event.key==='Enter'||event.key===' '){event.preventDefault();reveal(i);select(p)}
               }} : {})}
             accessibilityActions={[{name:'activate'},{name:'decrement',label:'向左移'},{name:'increment',label:'向右移'}]}
             onAccessibilityAction={({nativeEvent:{actionName}})=>{
               if(!props.ready)return;
-              if(actionName==='activate')props.select(p);
+              if(actionName==='activate')select(p);
               else move(i,i+(actionName==='increment'?1:-1));
             }}
             onStartShouldSetResponder={()=>props.ready}
@@ -180,28 +184,12 @@ export function PenRack(props:Props) {
             onResponderTerminationRequest={()=>false}
             style={[styles.cell,{width:slot,zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
               transform:[{translateX:offsets[i]}]}]}>
-            <Instrument id={p.id} dark={props.dark} color={props.color(p.id)} active={selected} held={held===p.id}/>
-            {selected && props.badge}
+            <Instrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id}/>
+            {selected && p.id!=='eraser' && props.badge}
           </Animated.View>;
         })}
       </Animated.View>
     </View>
-    <View style={[styles.rule,{backgroundColor:edgeColor}]} />
-    <Pressable accessibilityRole="button" accessibilityLabel="橡皮擦" disabled={!props.ready}
-      accessibilityState={{selected:props.erasing}} onPress={props.erase} style={[styles.cell,styles.clip,{width:cell}]}>
-      <Instrument id="eraser" dark={props.dark} active={props.erasing}/>
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={props.erasing?'橡皮擦设置':'画笔颜色'}
-      disabled={!props.ready} onPress={props.settings} style={[styles.settings,{width:cell}]}>
-      {props.erasing?<View style={[styles.cross,{borderColor:tone}]}>
-        {['45deg','-45deg'].map(rotate=><View key={rotate} style={[styles.line,{backgroundColor:tone,transform:[{rotate}]}]}/>)}
-      </View>:<>
-        <View style={[styles.swatch,{borderColor:edgeColor}]}><View style={[styles.dot,{backgroundColor:props.ink??tone}]}/></View>
-        <Text style={[styles.width,{borderColor:edgeColor,color:tone,backgroundColor:props.dark?'#1e212a':'white'}]}>
-          {props.size===undefined?'':Number(props.size.toPrecision(3))}
-        </Text>
-      </>}
-    </Pressable>
   </View>;
 }
 const styles=StyleSheet.create({
@@ -211,12 +199,4 @@ const styles=StyleSheet.create({
   cell:{height:68,alignItems:'center',justifyContent:'flex-start'},
   art:{position:'absolute',top:13,width:48,height:96},
   layer:{position:'absolute',width:48,height:96},
-  rule:{height:21,width:1,marginHorizontal:4},
-  settings:{marginLeft:3,height:42,justifyContent:'center',alignItems:'center'},
-  swatch:{width:29,height:29,borderRadius:15,borderWidth:1,alignItems:'center',justifyContent:'center'},
-  dot:{width:23,height:23,borderRadius:12},
-  width:{position:'absolute',bottom:1,right:0,borderWidth:1,borderRadius:6,fontSize:10,fontWeight:'600',
-    paddingHorizontal:2,textAlign:'center',minWidth:16,lineHeight:14},
-  cross:{width:25,height:25,borderRadius:13,borderWidth:1.8,alignItems:'center',justifyContent:'center'},
-  line:{position:'absolute',width:12,height:1.8,borderRadius:1},
 });

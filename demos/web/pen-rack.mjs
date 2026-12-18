@@ -10,13 +10,7 @@ const BRUSH_META = [
   { name: '激光笔', darkInk: '#F35C61', lightInk: '#D53D46' },
   { name: '橡皮',   label: '橡皮擦', darkInk: '#B8C1D5', lightInk: '#707B93' }
 ];
-const RACK_ORDER = [0, 1, 2, 5, 4, 3, 6, 7];
-const ERASER_SETTINGS_ICON = `
-  <svg class="hd-eraser-icon" width="26" height="26" viewBox="0 0 26 26"
-       fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-    <circle cx="13" cy="13" r="11.5"/>
-    <path d="M9 9L17 17M17 9L9 17"/>
-  </svg>`;
+const RACK_ORDER = [0, 1, 2, 5, 8, 4, 3, 6, 7];
 
 // All working tips start near y=7. The dock masks the tail, never the tip.
 // Keep the artwork 1:1 — changes in the size of the hit target must not resize it.
@@ -59,9 +53,9 @@ function physicalToolSVG(index) {
         <path d="M27.8 14.4L30.8 20.6L28.5 31.8H26.8L27.8 14.4Z" fill="var(--p-metal-sh)"/>
         <line x1="24" y1="7.4" x2="24" y2="20.4" stroke="#181c26" stroke-width="1.1" stroke-linecap="round"/>
         <circle cx="24" cy="21.5" r="1.65" fill="var(--pen-ink)" stroke="#181c26" stroke-width="0.8"/>
-        <path d="M18.2 31.8H29.8L33.4 42.2V96H14.6V42.2L18.2 31.8Z" fill="var(--p-dark)"/>
-        <path d="M16.9 42.2L19.6 31.8H21.7L19.5 42.2V96H16.9V42.2Z" fill="var(--p-dark-hi)"/>
-        <path d="M29.8 31.8L33.4 42.2V96H29.5V42.2L27.6 31.8H29.8Z" fill="var(--p-dark-sh)"/>
+        <path d="M18.2 31.8H29.8L33.4 42.2V96H14.6V42.2L18.2 31.8Z" fill="var(--p-barrel)"/>
+        <path d="M16.9 42.2L19.6 31.8H21.7L19.5 42.2V96H16.9V42.2Z" fill="var(--p-barrel-hi)"/>
+        <path d="M29.8 31.8L33.4 42.2V96H29.5V42.2L27.6 31.8H29.8Z" fill="var(--p-barrel-sh)"/>
         <rect x="14.6" y="42.0" width="18.8" height="2.4" fill="var(--p-trim)"/>
         <rect x="14.6" y="44.4" width="18.8" height="3.6" fill="var(--pen-ink)"/>
         <rect x="29.5" y="44.4" width="3.9" height="3.6" fill="#000000" opacity="0.20"/>
@@ -148,14 +142,14 @@ function physicalToolSVG(index) {
         <path d="M23.2 20.0L23.6 12.6H24.4L24.8 20.0H23.2Z" fill="var(--pen-ink)" opacity="0.54"/>
         <circle cx="24.0" cy="11.2" r="2.35" fill="var(--pen-ink)"/>
         <circle cx="23.5" cy="10.7" r="0.85" fill="#ffffff" opacity="0.74"/>
-        <path d="M15.4 31.4H32.6V96H15.4V31.4Z" fill="var(--p-dark)"/>
-        <path d="M17.3 31.4H19.6V96H17.3V31.4Z" fill="var(--p-dark-hi)"/>
-        <path d="M28.7 31.4H32.6V96H28.7V31.4Z" fill="var(--p-dark-sh)"/>
+        <path d="M15.4 31.4H32.6V96H15.4V31.4Z" fill="var(--p-barrel)"/>
+        <path d="M17.3 31.4H19.6V96H17.3V31.4Z" fill="var(--p-barrel-hi)"/>
+        <path d="M28.7 31.4H32.6V96H28.7V31.4Z" fill="var(--p-barrel-sh)"/>
         <rect x="15.4" y="33.4" width="17.2" height="3.4" fill="var(--pen-ink)"/>
         <rect x="17.3" y="33.4" width="2.3" height="3.4" fill="#ffffff" opacity="0.22"/>
         <rect x="28.7" y="33.4" width="3.9" height="3.4" fill="#000000" opacity="0.22"/>
         <line x1="15.7" y1="31.4" x2="32.3" y2="31.4" stroke="var(--p-seam)" stroke-width="1.0"/>
-        <rect x="20.4" y="41.8" width="7.2" height="13.8" rx="3.6" fill="var(--p-dark-sh)" stroke="var(--p-metal-sh)" stroke-width="0.9"/>
+        <rect x="20.4" y="41.8" width="7.2" height="13.8" rx="3.6" fill="var(--p-switch)" stroke="var(--p-metal-sh)" stroke-width="0.9"/>
         <circle cx="24.0" cy="45.6" r="2.15" fill="var(--pen-ink)"/>
         <circle cx="23.4" cy="45.0" r="0.65" fill="#ffffff" opacity="0.55"/>
         <line x1="22.4" y1="51.6" x2="25.6" y2="51.6" stroke="var(--p-metal)" stroke-width="1.15" stroke-linecap="round" opacity="0.65"/>
@@ -190,7 +184,7 @@ function eraserArtwork(edge) {
     <path d="${sleeve}" ${edge}/>`;
 }
 
-// The fixed eraser is outside the reorderable track.
+// All nine tools, including the eraser, use the same drag and reveal logic.
 function bindPenRack(scroll, hideTip = () => {}, signal) {
   const track = scroll.querySelector('.hd-pen-track');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -225,6 +219,9 @@ function bindPenRack(scroll, hideTip = () => {}, signal) {
   const byId = new Map(buttons().map(b => [id(b),b]));
   try {
     const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved) && saved.length === byId.size-1 && !saved.includes('8')) {
+      saved.splice(RACK_ORDER.indexOf(8),0,'8');
+    }
     if (Array.isArray(saved) && saved.length === byId.size && new Set(saved).size === byId.size &&
         saved.every(k => byId.has(k))) track.append(...saved.map(k => byId.get(k)));
   } catch {} // Data URLs and private browsing may disallow preferences.
@@ -372,4 +369,4 @@ function bindPenRack(scroll, hideTip = () => {}, signal) {
   return reveal;
 }
 
-export {BRUSH_META, RACK_ORDER, ERASER_SETTINGS_ICON, physicalToolSVG, bindPenRack};
+export {BRUSH_META, RACK_ORDER, physicalToolSVG, bindPenRack};
