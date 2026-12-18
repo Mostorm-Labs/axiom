@@ -12,6 +12,14 @@
 | RN Web | [浏览器入口](react-native/hosts/web/main.tsx) | [运行 RN Web](react-native/README.md#running-the-react-native-web-demo) |
 | Windows C++ | [main.cpp](windows-cpp/main.cpp) | 解压 `axiom-demo-windows.zip` 运行 `axiom_example.exe`。用 [SDK 说明](../sdk/windows/README.md) 编译包内的 `example/` |
 
+## Web 与 React Native 笔盘
+
+底部常驻四支半画笔，橡皮擦与墨色入口固定在右侧。轻点选笔，再点调笔宽。直接横滑浏览，按住约 360 毫秒再拖动调整顺序。拖至笔架两端可移动到屏外位置，松开确定。笔盘顺序跟随本地偏好，不改变文档历史、画笔参数或 SDK 的预设编号。
+
+在支持键盘的 Web 页面中，按 Esc 取消拖动，按 Alt 加左右方向键移动焦点所在的画笔。修改 [Web 画具路径](web/pen-rack.mjs) 或 [材质颜色](web/pen-rack.css) 后，从仓库根目录执行 `node verification/sdk_js/generate_pen_art.mjs`，为 RN 重新生成带有可着色图层的画具资源。验证环境使用仓库的 Playwright 依赖，可通过 `CHROME_EXECUTABLE` 指定浏览器。
+
+在包含 `example.html` 和 `rn-web.html` 的同一个 Demo 服务上，执行 `node verification/sdk_js/verify_pen_rack.mjs <Demo服务地址>` 验证两套界面的鼠标和触屏排序。执行 `node verification/sdk_js/verify_eraser_controls.mjs <Demo服务地址>` 验证擦除和撤销。
+
 ## 统一管理 RN 宿主
 
 五端共用 [example.tsx](react-native/example.tsx)。每端的工程、依赖锁文件、入口和平台专属代码都在 [hosts](react-native/hosts) 下。原生端通过公共包的 `/demo` 入口加载 UI。Web 端通过同一份源码调用 WASM SDK。新增控件和交互先改共享 UI，设备加速留在 SDK 适配层。

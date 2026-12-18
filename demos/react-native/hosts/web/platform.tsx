@@ -148,7 +148,7 @@ export const demoSettings = {
 const imageTypes: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
 export const defaultFiles: DemoFileHost = {
   async readFont(relativePath) {
-    const response = await fetch(new URL('./font-assets/' + relativePath, import.meta.url));
+    const response = await fetch(new URL('./' + relativePath, import.meta.url));
     if (response.status === 404) return null;
     if (!response.ok) throw new Error('无法读取 Demo 外部字体');
     return new Uint8Array(await response.arrayBuffer());

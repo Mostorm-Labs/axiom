@@ -42,7 +42,7 @@ export function demoChromeMode(platform, width, height, touch) {
 
 // Layout is relative to the safe viewport. Panels float above the same canvas.
 export function compactLayout(width, height) {
-  const header = 48, dock = 54;
+  const header = 48, dock = 68;
   const top = 8 + header + 6, bottom = 16 + dock + 8;
   const available = Math.max(1, width - 16);
   return {

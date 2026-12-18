@@ -25,7 +25,7 @@ const options = {
   minify: true,
   nodePaths: [path.join(demoPath, 'node_modules')],
   alias: {'react-native': 'react-native-web'},
-  define: {'process.env.NODE_ENV': '"production"'},
+  define: {global: 'globalThis', 'process.env.NODE_ENV': '"production"'},
   plugins: [{
     name: 'axiom-demo-platform',
     setup(builder) {

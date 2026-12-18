@@ -1,0 +1,190 @@
+/* Shared by the standalone trial and the inline pen comparison. */
+.hd-studio {
+  --p-edge: #f1f3ff38;
+  --p-seam: #0d0f1b66;
+  --p-body: #363c4b;
+  --p-body-hi: #454d61;
+  --p-body-sh: #272c39;
+  --p-dark: #282e3c;
+  --p-dark-hi: #3b4253;
+  --p-dark-sh: #1b202b;
+  --p-metal: #a5afc2;
+  --p-metal-hi: #dce3f1;
+  --p-metal-sh: #767f93;
+  --p-trim: #c4ae7d;
+  --p-wood: #e0c19c;
+  --p-wood-sh: #b18c66;
+  --p-rubber: #e9edf6;
+  --p-rubber-hi: #f8fafe;
+  --p-rubber-sh: #bcc7dc;
+  --p-sleeve: var(--p-dark);
+  --p-eraser-accent: #7a89eb;
+  --pen-rest: 41px;
+  --pen-lift: 14px;
+  --pen-peek: 4px;
+  --slot: 42px;
+  --rack-slots: 4.5;
+}
+.hd-studio.light {
+  --p-edge: #16243c35;
+  --p-seam: #18243c2e;
+  --p-body: #e1e5ed;
+  --p-body-hi: #f7f8fc;
+  --p-body-sh: #c6cdda;
+  --p-dark: #303647;
+  --p-dark-hi: #454d61;
+  --p-dark-sh: #202430;
+  --p-metal: #b4bed1;
+  --p-metal-hi: #dce3f0;
+  --p-metal-sh: #8a95ab;
+  --p-trim: #b5995f;
+  --p-wood: #dcbc97;
+  --p-wood-sh: #aa845e;
+  --p-rubber: #eaedf4;
+  --p-rubber-hi: #f8fafe;
+  --p-rubber-sh: #c1cbe0;
+  --p-eraser-accent: #5663cf;
+}
+
+.hd-pen-stage, .hd-pen-track, .hd-eraser-well {
+  display: flex;
+  flex: none;
+  height: 68px;
+  align-items: flex-end;
+}
+.hd-pen-scroll, .hd-eraser-well {
+  clip-path: inset(0 0 1px);
+}
+.hd-pen-scroll {
+  position: relative;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  container-type: inline-size;
+  min-width: 0;
+  scroll-snap-type: x mandatory;
+  width: calc(var(--rack-slots) * var(--slot));
+  overscroll-behavior-x: contain;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  /* Keep the exposed half of the next tip legible right up to the cut. */
+  mask-image: linear-gradient(to right, var(--left-edge, black), black 13px,
+    black calc(100% - 13px), var(--right-edge, black));
+}
+.hd-pen-scroll:is(.dragging, .wheeling) {scroll-snap-type: none}
+/* Only the rack can shrink. Its last half-slot stays visible. */
+.hd-pen-track {--slot: calc(100cqi / var(--rack-slots))}
+.hd-pen-track button {scroll-snap-align: start}
+.hd-pen-track button:last-child {scroll-snap-align: end}
+.hd-pen-scroll::-webkit-scrollbar {display: none}
+.hd-pen-scroll:is([data-fade="left"], [data-fade="both"]) {--left-edge: #0006}
+.hd-pen-scroll:is([data-fade="right"], [data-fade="both"]) {--right-edge: #0006}
+/* The 48 px SVG margins must not add blank scroll space after the last slot. */
+.hd-pen-track {width: max-content; overflow: clip}
+.hd-pen-slot {
+  position: relative;
+  display: flex;
+  flex: 0 0 var(--slot);
+  width: var(--slot);
+  height: 68px;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 11px;
+}
+.hd-pen-svg {
+  display: block;
+  flex: none;
+  width: 48px;
+  height: 96px;
+  pointer-events: none;
+  transform: translateY(var(--pen-rest));
+  transition: transform .19s cubic-bezier(.2,.74,.23,1);
+}
+@media (hover:hover) {
+  .hd-pen-slot:hover .hd-pen-svg {
+    transform: translateY(calc(var(--pen-rest) - var(--pen-peek)));
+  }
+}
+.hd-pen-slot[aria-pressed="true"] .hd-pen-svg {
+  transform: translateY(calc(var(--pen-rest) - var(--pen-lift)));
+}
+/* Both eraser modes share one settings icon. */
+.hd-ink-orb:not([data-eraser]) .hd-eraser-icon,
+.hd-ink-orb[data-eraser] :is(.hd-ink-ring, .hd-ink-orb-dot) {display: none}
+.hd-eraser-icon {display: block; pointer-events: none}
+.hd-ink-orb[aria-expanded=true] .hd-eraser-icon {color: var(--hd-active-fg)}
+.hd-pen-scroll.dragging .hd-pen-slot {cursor: grabbing !important}
+.hd-pen-scroll.dragging .hd-pen-slot[aria-pressed="false"] .hd-pen-svg {transform: translateY(var(--pen-rest))}
+.hd-rack-status {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+.hd-pen-scroll.sorting .hd-pen-slot:not(.hd-held) {transition: transform .13s ease-out}
+.hd-pen-scroll.sorting .hd-held {z-index: 1; transition: none}
+.hd-pen-scroll.sorting .hd-pen-slot.hd-held .hd-pen-svg {
+  transform: translateY(calc(var(--pen-rest) - var(--pen-lift) - 3px));
+  filter: drop-shadow(0 2px 3px #0005);
+}
+@media (prefers-reduced-motion:reduce) {
+  .hd-pen-svg, .hd-pen-scroll.sorting .hd-pen-slot:not(.hd-held) {transition: none}
+}
+
+/* The dock shares the Demo's appearance and retains all SDK tool buttons. */
+#board-chrome #brush-tools {
+  --hd-active-fg: var(--demo-tint-ink);
+  position: relative; display: flex; flex: 0 1 auto; min-width: 0; padding: 0; gap: 0;
+  height: 68px; border: 0; box-shadow: none; background: transparent;
+}
+#board-chrome #brush-tools .hd-pen-slot {
+  display:flex; flex:0 0 var(--slot); width:var(--slot); min-width:0; height:68px; border:none;
+  align-items:flex-end; justify-content:center; padding:0; background:transparent; overflow:visible;
+  touch-action:none; cursor:pointer;
+}
+#board-chrome #brush-tools .hd-pen-slot::before,
+#board-chrome #brush-tools .hd-pen-slot::after,
+#board-chrome #brush-tools::before {content:none}
+#board-chrome #brush-tools .hd-pen-slot:focus-visible {outline:2px solid var(--demo-tint-ink);outline-offset:-3px}
+#board-chrome #brush-tools .hd-pen-svg {width:48px;height:96px}
+#board-chrome #brush-tools .chrome-divider {height:21px;margin-inline:4px}
+#board-chrome #brush-tools .hd-ink-orb {
+  display:grid;place-items:center;position:relative;flex:none;min-width:0;width:42px;height:42px;
+  margin-left:3px;padding:0;align-self:center;border:none;border-radius:10px;color:var(--demo-muted);
+}
+#board-chrome #brush-settings-toggle .shared-ink {
+  width:23px;height:23px;border-radius:50%;background:var(--paint);
+  box-shadow:0 0 0 2px var(--demo-surface),0 0 0 3px var(--demo-edge);
+}
+#brush-settings-toggle .hd-ink-orb-dot {
+  position:absolute;right:0;bottom:2px;min-width:16px;padding:0 3px;border-radius:6px;
+  font:600 10px/14px system-ui;color:var(--demo-ink);background:var(--demo-surface);border:1px solid var(--demo-edge);
+}
+body[data-landscape-chrome=true] #board-chrome #drawing-tools {
+  height:68px;padding:0 14px;gap:3px;align-items:center;--footer-content-shift:0px;
+}
+#board-chrome #drawing-tools-shell {height:68px;border-radius:21px}
+body[data-landscape-chrome=true] #drawing-tools > .chrome-icon {width:42px;height:42px;min-width:0}
+body[data-landscape-chrome=true] #drawing-tools > .chrome-icon svg:not(.chrome-chevron) {width:21px;height:21px}
+#drawing-tools > .chrome-divider {margin-inline:10px}
+body[data-landscape-chrome=true] #board-chrome {align-items:center}
+body[data-landscape-chrome=true] #tools {grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"identity history share"}
+#studio-history {grid-area:history}
+#studio-history #history-tools {height:38px;align-items:center}
+#board-chrome #brush-tools .hd-pen-scroll.dragging button {cursor:grabbing}
+#board-chrome #brush-tools .hd-pen-slot.hd-held {z-index:2}
+#board-chrome #brush-tools .hd-pen-slot.hd-held .hd-pen-svg {filter:drop-shadow(0 1px 4px #0005)}
+body[data-landscape-chrome=false] #board-chrome #narrow-cluster {
+  max-width:100%; visibility:visible; flex-direction:column-reverse; align-items:flex-end;
+}
+body[data-landscape-chrome=false] #board-chrome #narrow-primary {
+  width:min(100vw - 12px,397px); max-width:100%;visibility:visible;
+  height:68px;padding:0 6px;gap:2px;align-items:center;border-radius:21px;
+}
+body[data-landscape-chrome=false] #narrow-primary > button {width:clamp(32px,10vw,42px);min-width:0;padding:0}
+body[data-landscape-chrome=false] #board-chrome #history-tools {height:38px;padding:2px}
+body[data-landscape-chrome=false] #board-chrome #history-tools button {min-width:0;min-height:0;width:34px;height:34px}
+body[data-landscape-chrome=false] #brush-settings-panel,
+body[data-landscape-chrome=false] #narrow-sheet[data-position=bottom] {
+  bottom:calc(var(--narrow-bottom) + 122px);max-height:calc(100dvh - var(--narrow-bottom) - 134px);
+}
+@media(max-width:380px) {
+  #board-chrome #brush-tools .hd-eraser-well {--slot:36px}
+  #board-chrome #brush-tools .hd-ink-orb {width:34px;margin-left:0}
+  #board-chrome #brush-tools .chrome-divider {margin-inline:1px}
+}

@@ -10,7 +10,7 @@ from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, copy_file, stag
 
 
 SHARED = ('demo-controls.mjs', 'demo-controls.d.mts', 'demo-board-file.mjs', 'demo-board-file.d.mts')
-WEB_FILES = ('example.html', 'demo-boards.mjs', 'demo-diagnostics.mjs', 'serve.py')
+WEB_FILES = ('example.html', 'pen-rack.mjs', 'pen-rack.css', 'demo-boards.mjs', 'demo-diagnostics.mjs', 'serve.py')
 WEB_DEMO_REQUIRED = (*WEB_FILES, 'demo-icon.svg', 'index.html',
                      *('api/' + name for name in SHARED),
                      *EXTERNAL_FONT_PAYLOAD)

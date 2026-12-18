@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState, type ReactNode} from 'react';
+import React, {useEffect, type ReactNode} from 'react';
 import {BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {
   DEMO_GEOMETRY_TOOLS,
@@ -44,11 +44,10 @@ type Props = {
   history:ReactNode;
   shapeSwatch:ReactNode; shapePalette:ReactNode;
   selected?:string; currentShape?:string; selectShape:(id:(typeof DEMO_GEOMETRY_TOOLS)[number]['id']) => void;
-  brush?:DemoBrush; brushes:readonly DemoBrush[]; size?:number; color?:string; ink:boolean; erasing:boolean;
+  rack:ReactNode; brush?:DemoBrush; size?:number; color?:string; erasing:boolean;
   eraserPanel:ReactNode;
-  eraser:'partialEraser'|'objectEraser'; startPen:() => void; pickPen:(pen:DemoBrush) => void;
-  setWidth:(width:number) => void; setColor:(hex:string) => void; erase:(id:Props['eraser']) => void;
-  badge?:'ready'|'fallback'; colorInput?:ReactNode; children?:ReactNode;
+  setWidth:(width:number) => void; setColor:(hex:string) => void;
+  colorInput?:ReactNode; children?:ReactNode;
 };
 
 // Draw a small width sample with the current tool's profile, without a second drawing surface.
@@ -73,23 +72,15 @@ export function WidthSample({pen,index,color}: {pen:Brush;index:number;color:str
 }
 
 export function CompactChrome(props: Props) {
-  const {width,height,darkMode,title,menu,show,ready,icon,brush,erasing,ink,tools} = props;
+  const {width,height,darkMode,title,menu,show,ready,icon,brush,erasing,tools} = props;
   const {pill,palette} = props.preferences;
-  const strip = useRef<ScrollView>(null);
-  const [stripWidth,setStripWidth] = useState(0);
   const c = darkMode ? dark : light;
   const layout = compactLayout(width,height);
   const picking = menu === 'pens' || menu === 'colors';
   const settings = menu === 'board' || menu === 'zoom' || menu === 'map' || menu && parents[menu] === 'board';
   const parent = menu && parents[menu];
   const close = () => show();
-  const activeIndex = erasing ? props.brushes.length : props.brushes.findIndex(p => p.id === brush?.id);
   const name = erasing ? '橡皮' : brush && (penNames[brush.id] ?? brush.label);
-  useEffect(() => {
-    if (picking && stripWidth > 0 && activeIndex >= 0) {
-      strip.current?.scrollTo({x:Math.max(0,46*activeIndex + 22 - stripWidth/2),animated:false});
-    }
-  }, [picking,stripWidth,activeIndex]);
   useEffect(() => {
     if (Platform.OS !== 'android' || (!menu && !props.consoleOpen)) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {show(parent);return true;});
@@ -100,10 +91,8 @@ export function CompactChrome(props: Props) {
 
   const shell = {backgroundColor:c.veil,borderColor:c.edge,borderRadius:pill ? 28 : 10,
     boxShadow:'0px 2px 6px '+c.shadow+', 0px 8px 24px '+c.shadow};
-  const badge = props.badge && <View pointerEvents="none" testID={'ink-badge-'+props.badge}
-    style={[s.badge,{backgroundColor:props.badge==='ready' ? '#359980' : '#c78a38'}]} />;
   const button = (label:string, action:()=>void, content:DemoChromeIcon | ((tint:string)=>ReactNode),
-    options:{active?:boolean;disabled?:boolean;expanded?:boolean;kind?:'row'|'tile'|'choice'|'width'|'title'|'chip'|'pen';
+    options:{active?:boolean;disabled?:boolean;expanded?:boolean;kind?:'row'|'tile'|'choice'|'width'|'title'|'chip'|'side';
       key?:string;hint?:string} = {}) => {
     const {active,expanded,disabled,kind} = options;
     const selected = active || expanded;
@@ -124,8 +113,6 @@ export function CompactChrome(props: Props) {
     button(label,tools[id].onPress,id,{active:tools[id].active,disabled:!ready,kind:'tile'});
   const menuTile = (label:string, glyph:DemoChromeIcon, target:CompactMenu) =>
     button(label,()=>show(target),glyph,{kind:'tile',disabled:!ready});
-  const color = props.color ?? c.text;
-  const brushIcon = erasing ? 'eraser' : brush?.id ?? 'ink';
   const picker = picking && <>
     {menu==='colors' ? <>
       <View style={s.grid}>{palettes[palette].map((hex,i) =>
@@ -138,20 +125,6 @@ export function CompactChrome(props: Props) {
       {widths[brush.id].map((v,i)=>button(name+' · '+['极细','细','适中','粗','极粗'][i],()=>props.setWidth(v),
         tint=><WidthSample pen={brush.id} index={i} color={tint}/>,{kind:'width',active:props.size===v,hint:v+' 画板单位'}))}
     </View>}
-    <View style={[s.strip,{borderTopColor:c.edge}]} testID="demo-brush-tools">
-      <ScrollView horizontal ref={strip} showsHorizontalScrollIndicator={false} style={s.scroller}
-        onLayout={e=>setStripWidth(e.nativeEvent.layout.width)} contentContainerStyle={s.nibs}
-        keyboardShouldPersistTaps="handled">
-        {props.brushes.map((pen,index)=>button(penNames[pen.id] ?? pen.label,()=>props.pickPen(pen),
-          tint=><>{icon(pen.id,tint,23,false,color)}{activeIndex===index && badge}</>,
-          {kind:'pen',active:ink && pen.id===brush?.id,key:pen.id}))}
-        {button('橡皮',()=>props.erase(props.eraser),'eraser',{kind:'pen',active:erasing})}
-      </ScrollView>
-      <View style={[s.divider,{backgroundColor:c.edge}]} />
-      {button('选择共享墨色',()=>show(menu==='colors'?'pens':'colors'),()=>
-        <View style={[s.color,{backgroundColor:color,borderColor:c.edge}]} />,
-        {expanded:menu==='colors',disabled:erasing})}
-    </View>
   </>;
   const content = () => {
     switch (menu) {
@@ -192,21 +165,22 @@ export function CompactChrome(props: Props) {
           {expanded:props.consoleOpen,disabled:!ready})}
       </View>
     </View>
-    {!picking && <View pointerEvents="box-none" style={s.footer}>
-      <View testID="demo-dock" style={[s.shell,s.bottom,shell,{height:layout.dock}]}>
-        {button('选择画笔，当前：'+(name ?? '画笔'),props.startPen,tint=>
-          <>{icon(brushIcon,tint,20,true)}{badge}</>,{active:ink || erasing,disabled:!ready || !brush})}
-        <View style={[s.divider,{backgroundColor:c.edge}]} />
-        {button('更多工具',()=>show(menu==='tools'?undefined:'tools'),'more',
-          {expanded:!!menu&&!settings,disabled:!ready})}
+    <View pointerEvents="box-none" style={s.footer}>
+      {!menu && <View testID="demo-history" style={[s.shell,shell,{alignSelf:'flex-end',marginRight:8}]}>{props.history}</View>}
+      <View testID="demo-dock" style={[s.shell,shell,{height:68,paddingHorizontal:3,borderRadius:21}]}>
+        {button('点选',tools.select.onPress,'select',{active:tools.select.active,disabled:!ready,kind:'side'})}
+        <View style={[s.divider,{backgroundColor:c.edge,marginHorizontal:3}]}/>
+        {props.rack}
+        <View style={[s.divider,{backgroundColor:c.edge,marginHorizontal:3}]}/>
+        {button('更多工具',()=>show(menu==='tools'?undefined:'tools'),'insert',
+          {expanded:!!menu&&!settings&&!picking,disabled:!ready,kind:'side'})}
       </View>
-      <View testID="demo-history" style={[s.shell,s.bottom,shell,{height:layout.dock}]}>{props.history}</View>
-    </View>}
+    </View>
     {menu && <View pointerEvents="box-none" style={[s.sheetFrame,settings ? {top:layout.top,alignItems:'flex-start'}
-      : {bottom:picking ? 12 : layout.bottom}]}>
+      : {bottom:layout.bottom}]}>
       <View testID="demo-dock-panel" onAccessibilityEscape={close}
         style={[s.sheet,{width:picking?layout.penWidth:settings?layout.settingsWidth:layout.sheetWidth,
-          maxHeight:layout.heightLimit+(picking?layout.bottom-12:0),
+          maxHeight:layout.heightLimit,
           backgroundColor:c.panel,borderColor:c.edge,boxShadow:'0px 6px 24px '+c.shadow}]}>
         <View style={s.sheetHeader}>
           {parent && button('返回'+titles[parent],()=>show(parent),'chevronLeft')}
@@ -232,7 +206,7 @@ const s = StyleSheet.create({
   name:{fontSize:14,fontWeight:'600',flexShrink:1},
   hit:{minWidth:44,minHeight:44,alignItems:'center',justifyContent:'center',flexShrink:0,flexDirection:'row'},
   title:{flexShrink:1,paddingHorizontal:4},
-  footer:{position:'absolute',bottom:16,left:0,right:0,flexDirection:'row',gap:8,justifyContent:'center',alignItems:'center',zIndex:6},
+  footer:{position:'absolute',bottom:16,left:0,right:0,flexDirection:'column',gap:8,justifyContent:'center',alignItems:'center',zIndex:6},
   bottom:{paddingHorizontal:4,gap:3},
   divider:{height:19,width:1},
   sheetFrame:{position:'absolute',left:8,right:8,alignItems:'center',zIndex:7},
@@ -247,7 +221,7 @@ const s = StyleSheet.create({
   strip:{marginTop:6,paddingTop:6,borderTopWidth:1,flexDirection:'row',alignItems:'center',gap:4},
   scroller:{flex:1,minWidth:0},
   nibs:{gap:2},
-  pen:{width:44,height:44},
+  side:{width:34,minWidth:34},
   color:{width:22,height:22,borderRadius:12,borderWidth:1},
   chip:{width:'20%'},
   chipRing:{padding:3,borderWidth:2,borderRadius:17},

@@ -46,7 +46,8 @@ async function verify(rn,phone) {
   }
   try {
     await page.goto(url);
-    if (!rn) await page.locator('#tools[aria-busy="false"]').waitFor();
+    if (rn) await button(page.getByTestId('demo-brush-tools'),'圆头笔').waitFor();
+    else await page.locator('#tools[aria-busy="false"]').waitFor();
     await wait(page,{objects:0,inkStrokeCount:0});
     const drag=async(x,y,u,v)=>{
       await page.mouse.move(x,y);
@@ -64,9 +65,7 @@ async function verify(rn,phone) {
     await wait(page,{objects:2,inkStrokeCount:1});
     await drag(60,355,225,375);
     const drawn=await wait(page,{objects:3,inkStrokeCount:2});
-    if (phone) await (rn?page.getByRole('button',{name:/^选择画笔/}):page.locator('#narrow-pen')).click();
-    else await button(page,'画笔').click();
-    const tool=rn?button(page.getByTestId('demo-brush-tools'),phone?'橡皮':'切换橡皮擦'):page.locator('#brush-eraser');
+    const tool=rn?button(page.getByTestId('demo-brush-tools'),'橡皮擦'):page.locator('#brush-eraser');
     const menu=rn?page.getByTestId('eraser-parameters'):page.locator('#eraser-parameters');
     await tool.click();
     await menu.waitFor();
@@ -121,10 +120,7 @@ async function verify(rn,phone) {
     await page.evaluate(()=>window.inkSdk.undo());
     await wait(page,{objects:3,inkStrokeCount:2});
     for (const size of [24,80]) {
-      if (!(await menu.isVisible())) {
-        if (phone) await (rn?page.getByRole('button',{name:/^选择画笔/}):page.locator('#narrow-pen')).click();
-        else { await button(page,'画笔').click(); await tool.click(); }
-      }
+      if (!(await menu.isVisible())) await tool.click();
       await button(menu,'局部擦除').click();
       await button(menu,size+' px').click();
       await wait(page,{eraserDiameter:size,eraserMode:2});
