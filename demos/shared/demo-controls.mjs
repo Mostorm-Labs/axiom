@@ -101,8 +101,13 @@ export const DEMO_PAPER_BACKGROUNDS = Object.freeze({
   parchment: Object.freeze({color: '#f3dfb5', patternColor: '#88552b', opacity: 0.52}),
   notebook: Object.freeze({color: '#fffefd', patternColor: '#779ec7', opacity: 0.48}),
 });
+export const DEMO_PAPER_PREVIEW_PATH = 'M5 33C37 11 57 10 51 21S22 48 38 30S78 3 72 16S44 49 73 31Q91 20 105 24';
 
 const choices = entries => Object.freeze(entries.map(([id, label]) => Object.freeze({id, label})));
+export const DEMO_PAPER_COLORS = choices([
+  ['#ffffff','白色'], ['#f3dfb5','浅黄'], ['#dceee0','浅绿'],
+  ['#503729','深棕'], ['#13274d','深蓝'], ['#000000','黑色'],
+]);
 const toolLabels = Object.fromEntries(DEMO_DRAWING_TOOLS.map(({id, label}) => [id, label]));
 export const DEMO_DOCK_ITEMS = choices([
   ['hand', toolLabels.hand], ['select', toolLabels.select], ['ink', toolLabels.ink],
@@ -871,6 +876,96 @@ export function demoBoardColor(color, mode) {
   if (mode !== 'dark') return color;
   const [r,g,b,a] = color;
   return [...reflectLightness(r,g,b,1),a];
+}
+
+// Rec. 709 luma of the visible base only. A pattern, ink or image cannot change the UI.
+export function demoPaperAppearance([r,g,b]) {
+  return .2126*r + .7152*g + .0722*b <= .5 ? 'dark' : 'light';
+}
+
+export function demoPaperPaints(paper,mode) {
+  return {...paper, color:demoBoardColor(paper.color,mode), patternColor:demoBoardColor(paper.patternColor,mode)};
+}
+
+export const demoPaperKey = paper => [paper.mode,...paper.color,...paper.patternColor].join('/');
+
+// One binding per Runtime. History restores authored paint, while the display
+// transform is local. Remember the corresponding transform for previously seen paper.
+export function createDemoPaperView(sdk) {
+  const views = new Map();
+  let alternate, pending = 0;
+  let tail = Promise.resolve();
+  function enqueue(operation) {
+    pending++;
+    const work = tail.then(operation).finally(() => { pending--; });
+    tail = work.catch(() => {});
+    return work;
+  }
+  function preferredMode(paper,mode) {
+    const key = demoPaperKey(paper);
+    if (!views.has(key)) views.set(key,mode);
+    return views.get(key);
+  }
+  function result(paper,mode) {
+    views.set(demoPaperKey(paper),mode);
+    const displayed = demoPaperPaints(paper,mode);
+    return {mode, displayed, appearance:demoPaperAppearance(displayed.color)};
+  }
+  async function read() {
+    const paper = await sdk.readBackground();
+    const mode = await sdk.readBoardColorMode();
+    return {paper,mode};
+  }
+  async function change({paper,mode},target,displayed) {
+    if (displayed) {
+      // Use the destination mode for the inverse, so selecting black stays black.
+      await sdk.setBackground(demoPaperPaints(displayed,target));
+      paper = await sdk.readBackground();
+    }
+    if (mode !== target) await sdk.setBoardColorMode(target);
+    return result(paper,target);
+  }
+  return {
+    get busy() {return pending !== 0;},
+    preferredMode,
+    refresh(initialMode) {
+      return enqueue(async () => {
+        const current = await read();
+        return change(current,preferredMode(current.paper,initialMode ?? current.mode));
+      });
+    },
+    apply(displayed) {
+      return enqueue(async () => {
+        const current = await read();
+        preferredMode(current.paper,current.mode);
+        const next = await change(current,demoPaperAppearance(displayed.color),displayed);
+        alternate = undefined;
+        return next;
+      });
+    },
+    switchTheme(theme,localClick = true) {
+      return enqueue(async () => {
+        const current = await read();
+        const {paper,mode} = current;
+        const visible = demoBoardColor(paper.color,mode);
+        if (demoPaperAppearance(visible) === theme) return result(paper,mode);
+        const target = mode === 'dark' ? 'light' : 'dark';
+        const reflected = demoPaperPaints(paper,target);
+        const returning = alternate?.key === demoPaperKey(paper);
+        if (!returning && demoPaperAppearance(reflected.color) === theme) {
+          return change(current,target);
+        }
+        // HSL reflection can leave saturated hues on the same side of 50%.
+        // Only an explicit local tap may change the paper in this case.
+        if (!localClick) return result(paper,mode);
+        const end = theme === 'dark' ? 0 : 1;
+        const color = returning ? alternate.color : visible.map((v,i) => i === 3 ? v : .4*v + .6*end);
+        const next = await change(current,target,{...reflected,color});
+        alternate = returning ? undefined : {key:demoPaperKey(await sdk.readBackground()),color:visible};
+        return next;
+      });
+    },
+  };
 }
 
 // Preserve "none" and leave validation of custom input to the existing picker.

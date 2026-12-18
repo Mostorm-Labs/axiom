@@ -124,8 +124,12 @@ The React Native and Web demos use **… → 设置** in both layouts.
   An explicit choice in the new-board dialog applies once. Ink palettes are
   shared across boards. The console's **绘图风格** controls subsequent objects
   on the current board only.
-- **外观** changes the interface theme, toolbar corners and, on supported wide
-  layouts, the overlay material. The current board's paper stays in **… → 背景**.
+- **外观** switches the paper, ink and interface between light and dark together.
+  Toolbar corners and the overlay material on supported wide layouts stay independent.
+  **… → 背景** previews the selected base color and the default ink. Apply uses the
+  visible base alone to choose a theme, with dark UI at or below 50% luma.
+  For saturated colors that stay on the same side after HSL reflection, switching
+  themes adds an undoable paper edit. Switching back restores the original color.
 - **关于** reads the running SDK version and build number from `readBuildInfo()`.
 
 Settings are local to each Demo host. Restoring a board keeps its contents

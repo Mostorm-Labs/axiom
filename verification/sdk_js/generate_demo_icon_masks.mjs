@@ -4,7 +4,7 @@ import {writeFile} from 'node:fs/promises';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import {
   DEMO_BRUSH_NIBS, DEMO_BRUSH_TRAY_INK_TIPS, DEMO_BRUSH_TRAY_OUTLINE_WIDTH, DEMO_CHROME_ICONS,
-  DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_SELECTION_ICON_PATHS,
+  DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_SELECTION_ICON_PATHS, DEMO_PAPER_PREVIEW_PATH,
 } from '../../demos/shared/demo-controls.mjs';
 
 const entries = [
@@ -19,6 +19,7 @@ const entries = [
     ...(tip ? [{id:`tray_${id}Tip`,path:DEMO_BRUSH_TRAY_INK_TIPS[id] ?? tip,fill:true}] : []),
   ]),
   {id:'chevronUp', path:DEMO_SELECTION_ICON_PATHS.chevron, angle:180},
+  {id:'paperInk', path:DEMO_PAPER_PREVIEW_PATH, weight:3.2, viewBox:'0 0 110 48', width:330, height:144},
 ];
 const drawn = new Set(entries.map(({id}) => id));
 for (const [id, lines] of Object.entries(DEMO_CHROME_ICONS)) {
@@ -32,16 +33,16 @@ try {
   const page = await browser.newPage({viewport: {width: 72, height: 72}});
   const masks = await page.evaluate(async entries => {
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 72;
     const ctx = canvas.getContext('2d');
-    return Promise.all(entries.map(async ({id, path, weight = 1.65, angle = 0, viewBox = '0 0 24 24', fill}) => {
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="${viewBox}">
+    return Promise.all(entries.map(async ({id, path, weight = 1.65, angle = 0, viewBox = '0 0 24 24', fill, width=72, height=72}) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox}">
 <path fill="${fill ? '#000' : 'none'}" stroke="${fill ? 'none' : '#000'}" stroke-width="${weight}" stroke-linecap="round"
  stroke-linejoin="round" transform="rotate(${angle} 12 12)" d="${path}"/></svg>`;
       const image = new Image();
       image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
       await image.decode();
-      ctx.clearRect(0, 0, 72, 72);
+      canvas.width = width;
+      canvas.height = height;
       ctx.drawImage(image, 0, 0);
       return [id, canvas.toDataURL('image/png')];
     }));

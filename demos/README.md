@@ -12,6 +12,14 @@
 | RN Web | [浏览器入口](react-native/hosts/web/main.tsx) | [运行 RN Web](react-native/README.md#running-the-react-native-web-demo) |
 | Windows C++ | [main.cpp](windows-cpp/main.cpp) | 解压 `axiom-demo-windows.zip` 运行 `axiom_example.exe`。用 [SDK 说明](../sdk/windows/README.md) 编译包内的 `example/` |
 
+## Web 与 React Native 画板背景
+
+在「… → 背景」选择底色，预览线会显示默认墨色。点击「应用背景」后，按可见底色的加权明度（0.2126 R + 0.7152 G + 0.0722 B）切换主题。明度不超过 50% 时使用深色界面和白色首格，超过时使用浅色界面和黑色首格。图案颜色不参与判断。颜色选择器使用屏幕显示值，SDK 在目标视图模式下接收逆变换后的文档颜色。
+
+「… → 设置 → 外观」的日月开关使用 SDK 的本地视图变换。若反转 HSL 明度后仍未跨过明暗分界（例如纯蓝、纯黄），Demo 会通过背景编辑将底色向目标黑色或白色混合 60%，再切一次恢复原底色。此时背景编辑会进入文档历史。
+
+两端共用 `demos/shared/demo-controls.mjs` 的配色逻辑。每张画板独立记录底色对应的显示模式，撤销、重做或切换画板时一同恢复。
+
 ## Web 与 React Native 笔盘
 
 Web Demo 默认打开 [底部一体版](web/example.html)，一级工具和画笔放在底部同一条工具栏里。两版共用本地画笔顺序。

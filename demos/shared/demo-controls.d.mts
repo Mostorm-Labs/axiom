@@ -64,6 +64,23 @@ export const DEMO_CACHE_PROFILE_LABELS: Readonly<Record<import('../../sdk/api/ax
 export function describeDemoCacheLimits(limits: import('../../sdk/api/axiom.mjs').CacheProfileState['limits']): string;
 export function describeDemoCacheUsage(usage: import('../../sdk/api/axiom.mjs').CacheUsageState): string;
 export type DemoAppearance = 'light' | 'dark';
+export const DEMO_PAPER_COLORS: readonly DemoChoice[];
+export const DEMO_PAPER_PREVIEW_PATH: string;
+export function demoPaperAppearance(color: Color): DemoAppearance;
+export function demoPaperPaints(paper: DocumentBackground, mode: DemoAppearance): DocumentBackground;
+export function demoPaperKey(paper: DocumentBackground): string;
+export interface DemoPaperView {
+  mode: DemoAppearance;
+  appearance: DemoAppearance;
+  displayed: DocumentBackground;
+}
+export function createDemoPaperView(sdk: Pick<Controller,'readBackground'|'setBackground'|'readBoardColorMode'|'setBoardColorMode'>): {
+  readonly busy: boolean;
+  preferredMode(paper: DocumentBackground, mode: DemoAppearance): DemoAppearance;
+  refresh(initialMode?: DemoAppearance): Promise<DemoPaperView>;
+  apply(displayed: DocumentBackground): Promise<DemoPaperView>;
+  switchTheme(theme: DemoAppearance, localClick?: boolean): Promise<DemoPaperView>;
+};
 export type DemoChromeColors = Readonly<Record<
   'workspace' | 'surface' | 'edge' | 'rule' | 'control' | 'ink' | 'icon' | 'muted' | 'disabled' | 'active' | 'inverse'
   | 'tint' | 'tintEdge' | 'tintInk' | 'selection' | 'shade' | 'danger' | 'dangerBg', string

@@ -12,6 +12,7 @@ import {
   DEMO_INK_PALETTE,
   DEMO_LANDSCAPE_QUICK_COLORS,
   demoBoardColor,
+  createDemoPaperView, demoPaperAppearance, DEMO_PAPER_COLORS,
   demoBoardSwatch,
   demoPenColors,
   demoQuickColor,
@@ -29,6 +30,42 @@ test('both object palettes use exact black and white and keep no fill separate',
     assert.equal(byLabel('黑'),'#000000');
     assert.equal(byLabel('白'),'#ffffff');
     assert.equal(byLabel('无'),'none');
+  }
+});
+
+test('paper, UI and ink use the visible background in sync and async controllers', async () => {
+  assert.equal(DEMO_PAPER_COLORS.length, 6);
+  assert.equal(demoPaperAppearance([.5,.5,.5,1]),'dark');
+  assert.equal(demoPaperAppearance([.51,.51,.51,1]),'light');
+  for (const asyncReads of [false,true]) {
+    const initial = {mode:'grid',color:[1,1,1,1],patternColor:[.625,.75,.875,.75]};
+    let paper = initial, mode = 'light', edits = 0;
+    const read = v => asyncReads ? Promise.resolve(v) : v;
+    const view = createDemoPaperView({
+      readBackground:()=>read(paper), readBoardColorMode:()=>read(mode),
+      setBackground:async p=>{edits++;paper=p;}, setBoardColorMode:async m=>{mode=m;},
+    });
+    assert.equal((await view.refresh()).appearance,'light');
+    const dark = {...initial,color:[0,0,0,1]};
+    assert.deepEqual((await view.apply(dark)).displayed,dark);
+    const saved=paper;
+    assert.equal(mode,'dark');
+    paper=initial;
+    assert.equal((await view.refresh()).appearance,'light');
+    paper=saved;
+    assert.equal((await view.refresh()).appearance,'dark');
+    await view.switchTheme('light');
+    assert.equal(edits,1);
+    assert.deepEqual((await view.switchTheme('dark')).displayed,dark);
+    for(const [color,theme] of [[[1,1,0,1],'light'],[[0,0,1,1],'dark']]) {
+      const selected={...initial,color};
+      const applied=await view.apply(selected);
+      assert.equal(applied.appearance,theme);
+      assert.deepEqual(applied.displayed.color,color);
+      const other=theme==='dark'?'light':'dark';
+      assert.equal((await view.switchTheme(other)).appearance,other);
+      assert.deepEqual((await view.switchTheme(theme)).displayed.color,color);
+    }
   }
 });
 

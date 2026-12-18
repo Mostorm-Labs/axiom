@@ -977,7 +977,13 @@
   #video-url { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--demo-edge); border-radius: 8px; color: inherit; background: var(--demo-control); }
   .primary { color: var(--demo-inverse); background: var(--demo-active); border-color: var(--demo-active); }
   .primary:hover:not(:disabled) { color: var(--demo-inverse); background: var(--demo-active); filter: brightness(.95); }
-  #background-preview { display: block; height: 80px; border: 1px solid var(--demo-edge); border-radius: 6px; }
+  #background-preview { display: grid; place-items: center; height: 94px; border: 1px solid var(--demo-edge); border-radius: 9px; }
+  #background-preview svg { width: 110px; height: 48px; }
+  #background-swatches { display: flex; justify-content: space-between; gap: 4px; }
+  #background-swatches button { width: 36px; height: 36px; padding: 4px; border-radius: 50%; border: 0; background: transparent; }
+  #background-swatches button::before { content: ''; display: block; pointer-events: none; width: 100%; height: 100%; border-radius: 50%;
+    background: var(--paper); box-shadow: inset 0 0 0 1px #81899855; }
+  #background-swatches button:is(:hover,[aria-pressed=true]) { box-shadow: inset 0 0 0 2px var(--demo-selection); }
   .axiom-demo-board-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 100; }
 
   /* 03-editor · Debug. Scope every override to the inspector, including the narrow sheet. */
@@ -1250,9 +1256,12 @@
   <h2 id="background-title">画板背景</h2>
   <div class="settings">
     <label>背景样式<select id="background-mode"></select></label>
+    <span id="background-preview" aria-label="背景与默认墨色预览">
+      <svg viewBox="0 0 110 48" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/></svg>
+    </span>
     <label>底色<input id="background-color" type="color" aria-label="底色"></label>
+    <div id="background-swatches" role="group" aria-label="常用底色"></div>
     <label>图案颜色<input id="background-pattern-color" type="color" aria-label="图案颜色"></label>
-    <span id="background-preview" aria-label="背景预览"></span>
   </div>
   <div class="dialog-actions"><button id="background-cancel" type="button">取消更改</button><button id="background-apply" type="button" class="primary">应用背景</button></div>
 </dialog>
@@ -1284,6 +1293,7 @@ import {createDemoBoardHost} from './demo-boards.mjs';
 import {installDemoDiagnostics, openDemoRuntime} from './demo-diagnostics.mjs';
 import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
+  DEMO_PAPER_COLORS, DEMO_PAPER_PREVIEW_PATH, createDemoPaperView, demoPaperAppearance, demoPaperPaints, demoPaperKey,
   DEMO_SETTINGS_TABS, demoBuildRows, demoFirstPen, demoEditorPreferences,
   DEMO_DEBUG_TABS, DEMO_DEBUG_THEME, DEMO_DESKTOP_TOOL_ICONS, DEMO_GEOMETRY_ICONS, DEMO_GEOMETRY_TOOLS,
   DEMO_INK_PREVIEW_MODES, DEMO_INK_PREVIEW_TINT,
@@ -1331,7 +1341,7 @@ const show = (state = sdk?.readState()) => {
     if (status.textContent !== message) status.textContent = message;
   }
   try {
-    syncBoardChrome(state); syncContext(state); syncBackground();
+    syncBackground(); syncBoardChrome(state); syncContext(state);
   } catch (error) {
     // Detailed panel reads can be temporarily unavailable during an ordered edit.
     if (error.code !== 'BUSY') throw error;
@@ -1536,12 +1546,6 @@ const paintAppearance = () => {
   }
 };
 paintAppearance();
-window.addEventListener('storage', event => {
-  if (event.key !== appearanceKey) return;
-  appearance = event.newValue === 'dark' ? 'dark' : 'light';
-  paintAppearance();
-  if (sdk) void run(() => sdk.setBoardColorMode(appearance));
-}, {signal: boardSignal});
 try {
   sdk = await openDemoRuntime({mount: $('canvas'), permission: 'localSingleUser', onError: fail, onChange: show,
     onStartupProgress: showStartupProgress,
@@ -2153,9 +2157,11 @@ try {
     }
   });
 
-  const boardColor = color => demoBoardColor(color, appearance);
+  // The SDK view transform is not necessarily the theme (e.g. an imported blackboard).
+  let viewMode = sdk.readBoardColorMode();
+  const boardColor = color => demoBoardColor(color, viewMode);
   const boardPaint = color => paintColor(boardColor(color));
-  const authoredSwatch = value => demoBoardSwatch(value, appearance);
+  const authoredSwatch = value => demoBoardSwatch(value, viewMode);
   const boardHex = color => hex(boardColor(color));
   const pickerColor = (value, alpha) => rgba(authoredSwatch(value), alpha);
   const inkGroup = group(context, 'ink-parameters');
@@ -4633,10 +4639,8 @@ try {
   });
   appearanceSwitch('theme','主题',()=>appearance==='dark',async dark=>{
     const mode=dark?'dark':'light';
-    await sdk.setBoardColorMode(mode);
-    appearance=mode;
+    await switchPaperTheme(mode);
     try { localStorage.setItem(appearanceKey,mode); } catch { /* Session only. */ }
-    paintAppearance();
   });
   appearanceSwitch('pill','胶囊工具栏',()=>prefs.pill,pill=>savePreferences({pill}));
   const material=appearanceSwitch('glass','毛玻璃浮层',()=>glass,enabled=>{
@@ -5208,14 +5212,32 @@ try {
 
   const backgroundMode = $('background-mode'), backgroundColor = $('background-color'), patternColor = $('background-pattern-color');
   for (const {id, label} of DEMO_BACKGROUND_MODES) backgroundMode.add(new Option(label, id));
-  let backgroundDirty = false, backgroundDraft = sdk.readBackground();
+  // Keep the draft in display space until Apply. The inverse transform must use
+  // the destination mode, otherwise choosing black would turn the paper white.
+  const paperView = createDemoPaperView(sdk);
+  let backgroundDirty = false, paperKey;
+  let backgroundDraft = demoPaperPaints(sdk.readBackground(),viewMode);
+  $('background-preview').querySelector('path').setAttribute('d',DEMO_PAPER_PREVIEW_PATH);
+  const paperButtons = new Map();
+  for (const {label,id:color} of DEMO_PAPER_COLORS) {
+    const item = button($('background-swatches'),'',() => {
+      backgroundColor.value = color;
+      backgroundColor.dispatchEvent(new Event('input'));
+    });
+    labelIconButton(item,label);
+    item.style.setProperty('--paper',color);
+    paperButtons.set(color,item);
+  }
   const previewDraft = () => {
-    backgroundColor.value = boardHex(backgroundDraft.color);
-    patternColor.value = boardHex(backgroundDraft.patternColor);
-    const channels = boardColor(backgroundDraft.patternColor).slice(0, 3).map(n => Math.round(n * 255)).join(' ');
+    backgroundColor.value = hex(backgroundDraft.color);
+    patternColor.disabled = backgroundDraft.mode === 'plain';
+    patternColor.value = hex(backgroundDraft.patternColor);
+    const channels = backgroundDraft.patternColor.slice(0, 3).map(n => Math.round(n * 255)).join(' ');
     const tint = amount => `rgb(${channels} / ${backgroundDraft.patternColor[3] * amount})`;
     const ink = tint(1), preview = $('background-preview');
     preview.style.backgroundColor = backgroundColor.value;
+    preview.style.color = demoPaperAppearance(backgroundDraft.color)==='dark' ? '#fff' : '#000';
+    for (const [color,item] of paperButtons) item.setAttribute('aria-pressed',String(backgroundColor.value===color));
     const swatches = {
       plain: ['none', 'auto'],
       dots: [`radial-gradient(circle,${ink} 1px,transparent 1.5px)`, '12px 12px'],
@@ -5234,19 +5256,60 @@ try {
         backgroundDraft.color = rgba(preset.color);
         backgroundDraft.patternColor = rgba(preset.patternColor, preset.opacity);
       }
-    } else if (input === backgroundColor) backgroundDraft.color = pickerColor(input.value);
-    else backgroundDraft.patternColor = pickerColor(input.value, backgroundDraft.patternColor[3]);
+    } else if (input === backgroundColor) backgroundDraft.color = rgba(input.value);
+    else backgroundDraft.patternColor = rgba(input.value, backgroundDraft.patternColor[3]);
     previewDraft();
   };
   syncBackground = () => {
-    if (!backgroundDirty) {
-      backgroundDraft = sdk.readBackground();
-      backgroundMode.value = backgroundDraft.mode;
+    if (paperView.busy) return;
+    const mode = sdk.readBoardColorMode();
+    const paper = sdk.readBackground();
+    const key = demoPaperKey(paper);
+    if (key === paperKey && viewMode === mode) return;
+    const preferred = paperView.preferredMode(paper,mode);
+    if (key !== paperKey && preferred !== mode) {
+      void run(() => paperView.refresh());
+      return;
     }
+    paperKey = key;
+    const displayed = demoPaperPaints(paper, mode);
+    const next = demoPaperAppearance(displayed.color);
+    if (appearance !== next || viewMode !== mode) {
+      viewMode = mode;
+      appearance = next;
+      paintAppearance();
+      syncPreferences();
+    }
+    if (!backgroundDirty) {
+      backgroundDraft = displayed;
+      backgroundMode.value = backgroundDraft.mode;
+      previewDraft();
+    }
+  };
+  async function switchPaperTheme(theme,localClick = true) {
+    if (paperView.busy || theme === appearance) return;
+    await paperView.switchTheme(theme,localClick);
+    syncBackground();
+  }
+  window.addEventListener('storage', event => {
+    if (event.key === appearanceKey && !backgroundDirty) void run(() => switchPaperTheme(event.newValue === 'dark' ? 'dark' : 'light',false));
+  }, {signal:boardSignal});
+  $('background-apply').onclick = () => run(async () => {
+    if (paperView.busy) return;
+    if (backgroundDirty) {
+      await paperView.apply(backgroundDraft);
+      syncBackground();
+    }
+    discardBackground();
+    $('background-panel').close();
+    closeDockPanel();
+  });
+  const discardBackground = () => {
+    backgroundDirty = false;
+    backgroundDraft = demoPaperPaints(sdk.readBackground(),viewMode);
+    backgroundMode.value = backgroundDraft.mode;
     previewDraft();
   };
-  $('background-apply').onclick = () => run(async () => { await sdk.setBackground(backgroundDraft); backgroundDirty = false; $('background-panel').close(); });
-  const discardBackground = () => { backgroundDirty = false; syncBackground(); };
   $('background-panel').oncancel = discardBackground;
   $('background-cancel').onclick = () => { discardBackground(); $('background-panel').close(); };
 

@@ -93,6 +93,8 @@ import {
   DEMO_PARAMETER_ICONS,
   DEMO_PARAMETER_SECTIONS,
   DEMO_PAPER_BACKGROUNDS,
+  DEMO_PAPER_COLORS,
+  createDemoPaperView, demoPaperAppearance, type DemoPaperView,
   DEMO_PRESSURE_SOURCES,
   DEMO_QUICK_COLORS,
   DEMO_QUICK_FILL_MODES,
@@ -206,7 +208,8 @@ const fontSizes = [...DEMO_QUICK_PARAMETERS.fontSize].reverse();
 type DemoThemeState = {
   preferences: ReturnType<typeof useEditorPreferences>;
   mode: DemoAppearance;
-  toggle: () => void;
+  paintMode: DemoAppearance;
+  setMode: (mode: DemoAppearance) => void;
   glassEnabled: boolean;
   setGlassEnabled: (enabled: boolean) => void;
 };
@@ -224,11 +227,7 @@ function useDemoTheme(): DemoThemeState {
   const [glassEnabled,setGlass] = useState(() =>
     !!NativeDemoGlass && Number(demoSettings.get(glassPreferenceKey) ?? 0) !== 0);
   const local = React.useMemo(() => ({
-    preferences, mode, toggle: () => {
-      const next = mode === 'light' ? 'dark' : 'light';
-      demoSettings.set({'axiom.demo.theme':next});
-      setMode(next);
-    }, glassEnabled,
+    preferences, mode, paintMode:mode, setMode, glassEnabled,
     setGlassEnabled: (enabled: boolean) => {
       demoSettings.set({[glassPreferenceKey]: Number(enabled)});
       setGlass(enabled);
@@ -614,7 +613,7 @@ function ColorField({label, description, value, onCommit}: {
   onCommit: (value: string) => void;
 }) {
   const styles = useDemoStyles();
-  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  const mode = React.useContext(DemoTheme)?.paintMode ?? 'light';
   const hex = hexColor(demoBoardColor(value,mode));
   return (
     <Field label={label} description={description}>
@@ -659,10 +658,12 @@ function StrokeChip({paint, line = 'solid', width = 2}: {
 }
 
 function PenPalette({scheme, color, onChoose}: {scheme:InkScheme; color:Color; onChoose:(hex:string)=>void}) {
-  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  const theme = React.useContext(DemoTheme);
+  const mode = theme?.mode ?? 'light';
+  const paintMode = theme?.paintMode ?? 'light';
   const [open,setOpen] = useState(false);
   const swatches = demoPenColors(mode,scheme);
-  const current = hexColor(demoBoardColor(color,mode)).toLowerCase();
+  const current = hexColor(demoBoardColor(color,paintMode)).toLowerCase();
   const edge = mode==='light' ? '#26304125' : '#ffffff35';
   const styles = useDemoStyles();
   return <View style={{width:'100%',alignItems:'center'}}>
@@ -677,7 +678,7 @@ function PenPalette({scheme, color, onChoose}: {scheme:InkScheme; color:Color; o
           onPress={()=>{
             if (custom) return setOpen(v=>!v);
             setOpen(false);
-            onChoose(demoBoardSwatch(id,mode));
+            onChoose(demoBoardSwatch(id,paintMode));
           }}>
           <View style={[styles.penRing,{borderColor:selected ? current : 'transparent'},selected && {boxShadow:'0 0 0 1px '+edge}]}>
             {custom ? <>
@@ -708,7 +709,7 @@ function QuickPalette({label, color, none, mixed, onChoose, onCustom, heading, i
   const [custom, setCustom] = useState(false);
   const options = solidOnly ? DEMO_LANDSCAPE_QUICK_COLORS.filter(choice=>choice.id!=='none')
     : ink ? DEMO_INK_PALETTE : landscape ? DEMO_LANDSCAPE_QUICK_COLORS : DEMO_QUICK_COLORS;
-  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  const mode = React.useContext(DemoTheme)?.paintMode ?? 'light';
   const shown = demoBoardColor(color,mode);
   const current = ink ? hexColor(shown) : demoQuickColor(shown,none,mixed);
   return <View style={styles.quickPalette}>
@@ -827,11 +828,17 @@ function BackgroundDialog({value, onCancel, onApply}: {
   onApply: (value: DocumentBackground) => Promise<void>;
 }) {
   const styles = useDemoStyles();
-  const appearance = React.useContext(DemoTheme)?.mode ?? 'light';
+  const colors = useDemoColors();
+  // Keep the picker and preview in display space until the user applies the paper.
   const [draft, setDraft] = useState(value);
+  const [fields,setFields] = useState({color:hexColor(value.color),patternColor:hexColor(value.patternColor)});
+  const invalid = (text:string) => !/^#?[0-9a-f]{6}$/i.test(text);
+  const hasInvalidColor = invalid(fields.color) || (draft.mode !== 'plain' && invalid(fields.patternColor));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const apply = async () => {
+    if (saving || hasInvalidColor) return;
+    if (value === draft) return onCancel();
     setSaving(true);
     try {
       await onApply(draft);
@@ -841,18 +848,28 @@ function BackgroundDialog({value, onCancel, onApply}: {
     }
   };
   const changeColor = (key: 'color' | 'patternColor', value: string) => {
-    try {
-      const color = parseColor(value, draft[key][3]);
-      setDraft(previous => ({...previous, [key]: color}));
-      setError('');
-    } catch (error) {
-      setError(errorMessage(error));
-    }
+    setError('');
+    setFields(previous => ({...previous,[key]:value}));
+    if (!invalid(value)) setDraft(previous => ({...previous,[key]:parseColor(value,previous[key][3])}));
   };
-  const patternColor = hexColor(demoBoardColor(draft.patternColor,appearance))
+  const colorField = (key:'color'|'patternColor',label:string) => {
+    const enabled = !saving && (key === 'color' || draft.mode !== 'plain');
+    return <View style={[styles.paperField,!enabled && styles.disabled]}>
+      <Text style={[styles.text,{flex:1}]}>{label}</Text>
+      <View style={[styles.swatch,{backgroundColor:hexColor(draft[key])}]} />
+      <TextInput accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} selectTextOnFocus
+        maxLength={7} editable={enabled} value={fields[key]} onChangeText={text=>changeColor(key,text)}
+        style={[styles.input,{width:96},enabled && invalid(fields[key]) && {borderColor:colors.danger}]} />
+    </View>;
+  };
+  const base = hexColor(draft.color);
+  const contrast = demoPaperAppearance(draft.color) === 'dark' ? '#ffffff' : '#000000';
+  const patternColor = hexColor(draft.patternColor)
     + Math.round(draft.patternColor[3] * 255).toString(16).padStart(2, '0');
   const changeMode = (mode: DocumentBackground['mode']) => {
     const preset = mode === 'parchment' || mode === 'notebook' ? DEMO_PAPER_BACKGROUNDS[mode] : undefined;
+    if (preset) setFields({color:preset.color,patternColor:preset.patternColor});
+    setError('');
     setDraft(previous => preset ? {
       mode, color: parseColor(preset.color, 1), patternColor: parseColor(preset.patternColor, preset.opacity),
     } : {...previous, mode});
@@ -862,13 +879,11 @@ function BackgroundDialog({value, onCancel, onApply}: {
       <Text style={styles.text}>背景样式</Text>
       <View style={styles.wrappingGroup}>
         {DEMO_BACKGROUND_MODES.map(mode => (
-          <DemoButton key={mode.id} label={mode.label} active={mode.id === draft.mode}
+          <DemoButton key={mode.id} label={mode.label} active={mode.id === draft.mode} disabled={saving}
             onPress={() => changeMode(mode.id)} />
         ))}
       </View>
-      <ColorField label="底色" value={draft.color} onCommit={value => changeColor('color', value)} />
-      <ColorField label="点线颜色" value={draft.patternColor} onCommit={value => changeColor('patternColor', value)} />
-      <View style={[styles.backgroundPreview, {backgroundColor: hexColor(demoBoardColor(draft.color,appearance))}]}>
+      <View testID="paper-preview" style={[styles.backgroundPreview,{backgroundColor:base}]}>
         {draft.mode === 'parchment' && (
           <View style={[styles.paperSwatch, {backgroundColor: patternColor}]} />
         )}
@@ -881,11 +896,29 @@ function BackgroundDialog({value, onCancel, onApply}: {
             ))}
           </View>
         ))}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill,{alignItems:'center',justifyContent:'center'}]}>
+          <Image key={contrast} source={demoIconMasks.paperInk} fadeDuration={0} resizeMode="contain"
+            style={{width:110,height:48,tintColor:contrast}} />
+        </View>
       </View>
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {colorField('color','底色')}
+      <View testID="paper-swatches" style={styles.paperColors}>
+        {DEMO_PAPER_COLORS.map(({id,label})=>{
+          const selected=base===id && !invalid(fields.color);
+          return <Pressable key={id} accessibilityRole="button" accessibilityLabel={label} disabled={saving}
+            accessibilityState={{selected}} onPress={()=>changeColor('color',id)}
+            style={({pressed})=>[styles.paperColor,{opacity:pressed ? .7 : 1}]}>
+            <View style={[styles.paperRing,{borderColor:selected ? colors.selection : 'transparent'}]}>
+              <View style={[styles.paperDot,{backgroundColor:id}]} />
+            </View>
+          </Pressable>;
+        })}
+      </View>
+      {colorField('patternColor','点线颜色')}
+      {error || hasInvalidColor ? <Text style={styles.errorText}>{error || '请输入六位十六进制颜色'}</Text> : null}
       <View style={styles.dialogActions}>
         <DemoButton label="取消更改" disabled={saving} onPress={onCancel} />
-        <DemoButton label="应用背景" primary disabled={saving || !!error} onPress={() => {void apply();}} />
+        <DemoButton label="应用背景" primary disabled={saving || hasInvalidColor} onPress={() => {void apply();}} />
       </View>
     </DemoDialog>
   );
@@ -1126,7 +1159,7 @@ function SelectionToolbar({selection, camera, viewport, topInset, bottomInset, r
   const chrome = React.useContext(LandscapeChrome);
   const landscape = chrome !== null;
   const glass = React.useContext(GlassChrome);
-  const mode = React.useContext(DemoTheme)?.mode ?? 'light';
+  const mode = React.useContext(DemoTheme)?.paintMode ?? 'light';
   const railRadius = React.useContext(PillChrome) ? 999 : 9;
   const [size, setSize] = useState<[number, number]>();
   const [triggers, setTriggers] = useState<Partial<Record<SelectionMenu, number>>>({});
@@ -1736,7 +1769,7 @@ function DrawingPresetDialog({initial, apply, onClose, fonts}: {
   fonts?: FontEntry[];
 }) {
   const styles = useDemoStyles();
-  const appearance = React.useContext(DemoTheme)?.mode ?? 'light';
+  const appearance = React.useContext(DemoTheme)?.paintMode ?? 'light';
   const [sketch, setSketch] = useState(initial !== 'standard');
   const [palette, setPalette] = useState<'warm' | 'blackWhite'>(initial === 'blackWhite' ? 'blackWhite' : 'warm');
   const [busy, setBusy] = useState(false);
@@ -1872,7 +1905,7 @@ function DebugPreviewPaint({color, choose, opacity}: {
 }) {
   const styles=useDemoStyles();
   const [palette,setPalette]=useState(false);
-  const appearance=React.useContext(DemoTheme)?.mode ?? 'light';
+  const appearance=React.useContext(DemoTheme)?.paintMode ?? 'light';
   const hex=hexColor(demoBoardColor(color,appearance)).toUpperCase();
   return <>
     <View style={styles.debugLine}>
@@ -2105,7 +2138,16 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   onNameChange?: (name: string) => void;
   switchBoards?: () => BoardChoice[];
 }) {
-  const chromeTheme = useDemoTheme();
+  const shellTheme = useDemoTheme();
+  const paperView = React.useMemo(()=>createDemoPaperView(controller),[controller]);
+  const initialTheme = useRef<DemoAppearance | undefined>(shellTheme.mode);
+  const [paperTone,setPaperTone] = useState({appearance:shellTheme.mode,mode:shellTheme.mode});
+  const showPaper = React.useCallback(({appearance,mode}:DemoPaperView)=>{
+    setPaperTone(previous=>previous.appearance===appearance && previous.mode===mode ? previous : {appearance,mode});
+  },[]);
+  // Each retained board has its own Runtime and paper. Only the visible one
+  // should drive the outer shell (including the native status bar).
+  const chromeTheme = {...shellTheme,mode:paperTone.appearance,paintMode:paperTone.mode};
   const [viewport, setViewport] = useState<LayoutRectangle>({x: 0, y: 0, width: 0, height: 0});
   const [viewMounted, setViewMounted] = useState(true);
   const [windowsCanvasScale, setWindowsCanvasScale] = useState(0);
@@ -2302,13 +2344,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const ready = surfaceEnabled && viewMounted && state?.surface.available === true;
   useEffect(() => {
-    if (!ready) return;
-    let active = true;
-    void controller.setBoardColorMode(chromeTheme.mode).catch(cause => {
-      if (active) setError(errorMessage(cause));
-    });
-    return () => {active = false;};
-  }, [controller, ready, chromeTheme.mode, setError]);
+    if (ready) shellTheme.setMode(paperTone.appearance);
+  }, [ready,shellTheme.setMode,paperTone.appearance]);
   const creating = state?.creationMode === true;
   const tool = state?.tool ?? tools.ink.toolCode;
   const ink = !creating && tool === tools.ink.toolCode;
@@ -2338,6 +2375,18 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const presentedGeneration = state?.lastCommit.presentedGeneration;
   const generation = state?.generation;
   const editingGesture = Boolean(activeContacts || state?.pending?.intents.length);
+  const lastPaperRead = useRef('');
+  useEffect(() => {
+    if (!ready || editingGesture || lastPaperRead.current === boardKey) return;
+    let active = true;
+    void paperView.refresh(initialTheme.current).then(view=>{
+      if (!active) return;
+      initialTheme.current=undefined;
+      lastPaperRead.current=boardKey;
+      showPaper(view);
+    }).catch(cause=>{if (active) setError(errorMessage(cause));});
+    return () => {active=false;};
+  },[ready,editingGesture,boardKey,paperView,showPaper,setError]);
   useEffect(() => {
     if (!wantsOverview || !ready || !generation || editingGesture || overview) return;
     let current = true;
@@ -2553,7 +2602,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       return {color};
     });
   };
-  const visibleInk = brush && demoBoardColor(brush.color,chromeTheme.mode);
+  const visibleInk = brush && demoBoardColor(brush.color,chromeTheme.paintMode);
   const cursorColor = visibleInk && hexColor(visibleInk);
   const brushCursor = React.useMemo<DemoPenCursor | undefined>(() => {
     if (!ready || textSession || crop) return;
@@ -2979,7 +3028,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   </>;
   const quickMenu = (() => {
     const values = style?.values, mixed = style?.mixed ?? [];
-    const strokePaint = values?.strokeEnabled && values.stroke[3] ? paintColor(values.stroke,chromeTheme.mode) : chromeColors.ink;
+    const strokePaint = values?.strokeEnabled && values.stroke[3] ? paintColor(values.stroke,chromeTheme.paintMode) : chromeColors.ink;
     switch (activeShapeMenu) {
       case 'stroke':
         return values && strokeAvailable && <>
@@ -3007,7 +3056,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             onCustom={color => changeFillColor(color,true)} />
           <QuickChoices label="填充方式" options={landscape ? landscapeFillModes : DEMO_QUICK_FILL_MODES}
             value={!landscape && values.fillKind === 'none' ? undefined : values.fillKind}
-            visual={landscape ? kind => <FillChip kind={kind} paint={values.fill[3] ? paintColor(values.fill,chromeTheme.mode) : chromeColors.ink}
+            visual={landscape ? kind => <FillChip kind={kind} paint={values.fill[3] ? paintColor(values.fill,chromeTheme.paintMode) : chromeColors.ink}
               size={ui(22)} /> : undefined}
             mixed={mixed.includes('fillKind')} onChoose={fillKind => changeAppearance({fillKind})} />
           {landscape && quickOpacity}
@@ -3135,7 +3184,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     if (activeShape) changeAppearance(lineShape ? {stroke:color,strokeEnabled:true} : {fill:color,fillKind:'solid'});
     setShapeColors(false);
   };
-  const shapeSwatch=<DemoButton label="图形颜色" swatch={defaultPaint ? hexColor(demoBoardColor(defaultPaint,chromeTheme.mode)) as QuickColor : 'none'}
+  const shapeSwatch=<DemoButton label="图形颜色" swatch={defaultPaint ? hexColor(demoBoardColor(defaultPaint,chromeTheme.paintMode)) as QuickColor : 'none'}
     disabled={!defaultPaint || !activeShape} variant={landscape?'option':undefined} expanded={shapeColors}
     onPress={()=>setShapeColors(open=>!open)} />;
   const shapePalette=shapeColors && defaultPaint && <View style={{alignSelf:'center',paddingVertical:6}}>
@@ -3280,7 +3329,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {onCreateBoard && <DemoButton {...menuAction} icon="circledPlus" label={DEMO_BOARD_CHROME.create} disabled={!ready}
             onPress={() => choose(() => setCreatingBoard(true))} />}
           {switchBoards && !showBoardHome && <DemoButton {...menuAction} icon="home" label={DEMO_BOARD_CHROME.switchBoard} disabled={!ready} onPress={openBoardList} />}
-          <DemoButton {...menuAction} icon="table" label={board.background} disabled={!ready} onPress={() => run(async () => setBackground(await controller.readBackground()))} />
+          <DemoButton {...menuAction} icon="table" label={board.background} disabled={!ready} onPress={() => run(async () => {
+            const view=await paperView.refresh();
+            showPaper(view);
+            setBackground(view.displayed);
+          })} />
           <DemoButton {...menuAction} icon="image" label={board.export} disabled={!ready || !shareImage} onPress={() => setExporting(true)} />
           {onOpenDiagnostics && !hasInlineDiagnostics &&
             <DemoButton {...menuAction} icon="parameters" label="诊断" debug={landscape} disabled={!ready} onPress={() => choose(onOpenDiagnostics)} />}
@@ -3666,7 +3719,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     width={landscape ? brushTrayWidth : viewport.width-128} ready={ready && !crop}
     active={ink ? selectedBrushId : undefined} color={id=>{
       const value = id===selectedBrushId ? brush?.color : brushTray.readColor(id);
-      return value ? hexColor(demoBoardColor(value,chromeTheme.mode)) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[id],chromeTheme.mode);
+      return value ? hexColor(demoBoardColor(value,chromeTheme.paintMode)) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[id],chromeTheme.mode);
     }}
     badge={badge && <View testID={'ink-badge-'+badge} pointerEvents="none" style={{position:'absolute',top:5,right:3,
       width:6,height:6,borderRadius:3,backgroundColor:badge==='ready'?'#359980':'#c78a38'}}/>}
@@ -3879,8 +3932,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {background && (
         <BackgroundDialog value={background} onCancel={() => setBackground(undefined)}
           onApply={async value => {
-            await controller.setBackground(value);
+            showPaper(await paperView.apply(value));
             setBackground(undefined);
+            setDockMenu(undefined);
           }} />
       )}
       {exporting && shareImage && (
@@ -3893,7 +3947,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       {settingsOpen && <EditorSettings dark={chromeTheme.mode==='dark'} touch={touch} compact={!landscape}
         close={()=>setSettingsOpen(false)} preferences={preferences} build={build}
         glass={landscape && NativeDemoGlass ? chromeTheme.glassEnabled : undefined}
-        toggleTheme={chromeTheme.toggle} setGlass={chromeTheme.setGlassEnabled}
+        toggleTheme={()=>run(async()=>{
+          const view=await paperView.switchTheme(chromeTheme.mode==='dark'?'light':'dark');
+          showPaper(view);
+          demoSettings.set({'axiom.demo.theme':view.appearance});
+        })} setGlass={chromeTheme.setGlassEnabled}
         icon={(icon,color)=><ChromeIcon icon={icon} size={16} color={color} />} />}
       {creatingBoard && onCreateBoard && <DrawingPresetDialog initial={preferences.preset}
         onClose={() => setCreatingBoard(false)} apply={onCreateBoard} />}
@@ -4247,6 +4305,11 @@ function createDemoStyles(colors: DemoChromeColors, chrome?: ReturnType<typeof l
       color: colors.ink, backgroundColor: colors.control, fontSize: ui(14), paddingHorizontal: ui(9),
     },
     backgroundPreview: {height: 76, overflow: 'hidden', borderRadius: 6, borderWidth: 1, borderColor: colors.edge},
+    paperField: {flexDirection:'row',alignItems:'center',gap:8},
+    paperColors: {flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+    paperColor: {alignItems:'center',justifyContent:'center',width:44,height:44,flexShrink:1},
+    paperRing: {width:34,height:34,borderRadius:17,borderWidth:2,alignItems:'center',justifyContent:'center'},
+    paperDot: {width:26,height:26,borderRadius:13,borderWidth:1,borderColor:'#81899855'},
     paperSwatch: {position: 'absolute', top: -46, left: -46, width: 120, height: 120, borderRadius: 60, opacity: .18},
     textEditor: {
       height: 92, borderWidth: 1, borderColor: colors.edge, borderRadius: 6, padding: 10,
