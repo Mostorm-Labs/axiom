@@ -1,6 +1,6 @@
-export const SDK_SEMVER: '2.5.0';
+export const SDK_SEMVER: '2.6.0';
 export const SDK_BUILD_NUMBER: 0;
-export const SDK_VERSION: '2.5.0.0';
+export const SDK_VERSION: '2.6.0.0';
 export class AxiomError extends Error {code: string; details: Record<string,unknown>; constructor(code:string,message?:string,details?:Record<string,unknown>);}
 export type Id128 = string;
 export type Revision = string;
@@ -198,7 +198,7 @@ interface ControlMethods {
   readVectorPath(objectId?:Id128):VectorPathSnapshot;
   table:TableAPI;
   appearance:AppearanceAPI;
-  readonly version:'2.5.0.0';
+  readonly version:'2.6.0.0';
   readonly diagnostics:{
     readCacheProfile():CacheProfileState;
     readCacheUsage():CacheUsageState;
