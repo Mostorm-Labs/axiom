@@ -119,3 +119,26 @@ class TestRouting(TestCase):
         """
         subprocess.run(['node','-e',harness,script],check=True,timeout=10,
                        env=dict(os.environ,TARGET='windows',PARENT_RUN='1234'))
+
+    def test_direct_pr_policy_is_restricted_in_both_workflows(self):
+        for name in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
+            text = (ROOT/'.github/workflows'/name).read_text()
+            condition = text.split('runs-on: >-',1)[1].split('}}',1)[0]
+            for term in ['github.event.repository.private', "github.base_ref == 'main'",
+                         "github.event_name == 'pull_request'", "github.repository == 'Mostorm-Labs/axiom'",
+                         'github.triggering_actor == github.actor', 'vars.AXIOM_LOCAL_ACTOR',
+                         'github.event.pull_request.head.repo.full_name == github.repository',
+                         'github.event.pull_request.user.login == github.actor', 'ubuntu-24.04']:
+                self.assertIn(term,condition)
+            self.assertNotIn('pull_request_target:',text)
+            self.assertIn('persist-credentials: false',text)
+
+    def test_emsdk_paths_on_both_pr_hosts(self):
+        from tools.release.build_preview import emsdk_node
+        root = Path('emsdk')
+        for host, binary, npm in [('nt','node.exe','node_modules/npm/bin/npm-cli.js'),
+                                  ('posix','bin/node','lib/node_modules/npm/bin/npm-cli.js')]:
+            with patch.object(os, 'name', host):
+                node, cli = emsdk_node(root)
+            self.assertEqual(node,root/'node/24.19.0_64bit'/binary)
+            self.assertEqual(cli,root/'node/24.19.0_64bit'/npm)

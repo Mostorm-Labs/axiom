@@ -50,8 +50,15 @@ concurrency:
 jobs:
   identity:
     if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only || inputs.web_preview != 'off'
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
+      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.actor) &&
+      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
     outputs:
+      direct: ${{ steps.identity.outputs.direct }}
       build_number: ${{ steps.identity.outputs.build_number }}
     steps:
       - name: Validate Web preview dispatch
@@ -75,23 +82,34 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - name: Enable long evidence paths before checkout
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
+      - name: Verify Mac identity before checkout
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Test local admission, fallback and desktop receipt rules
-        run: |
-          python3 -m unittest tools.release.tests.test_sdk_routing -v
-          python3 -m unittest discover -s .github/desktop -v
-      - name: Test publication notification routing and messages
-        run: python3 -m unittest tools.release.tests.test_wecom_release -v
+          path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
       - id: identity
+        name: Check release identity, notification routing and worker rules
         shell: bash
         run: |
-          python tools/release/version_identity.py --ci --require-fresh-build
+          if [[ "${{ runner.environment }}" == self-hosted ]]; then
+            cd "w$GITHUB_RUN_ID"
+            source .github/routing/mac-tools.sh
+            echo 'direct=true' >> "$GITHUB_OUTPUT"
+          fi
+          python3 -m unittest tools.release.tests.test_sdk_routing -v
+          python3 -m unittest discover -s .github/desktop -v
+          python3 -m unittest tools.release.tests.test_wecom_release -v
+          python3 tools/release/version_identity.py --ci --require-fresh-build
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'
 
   browser-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.browser_probe_only && inputs.web_preview == 'off'
@@ -142,56 +160,74 @@ jobs:
       (needs.select-windows.result == 'success' || needs.select-windows.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only)
     name: Build and verify ${{ matrix.platform }}
-    runs-on: ${{ matrix.platform == 'windows' && needs.select-windows.outputs.windows != '' && 'ubuntu-24.04' || 'windows-2025' }}
+    runs-on: >-
+      ${{ fromJSON(needs.identity.outputs.direct == 'true' &&
+      (matrix.platform == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') ||
+      (matrix.platform == 'windows' && needs.select-windows.outputs.windows != '' && '"ubuntu-24.04"' || '"windows-2025"')) }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON((inputs.web_preview == 'validate' || inputs.web_preview == 'publish') && '["web"]' || '["windows","web"]') }}
     env:
+      DIRECT: ${{ needs.identity.outputs.direct == 'true' }}
+      PARENT_RUN: ${{ github.run_id }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      EVIDENCE_DIR: ${{ needs.identity.outputs.direct == 'true' && (matrix.platform == 'windows' && format('w{0}/out/b', github.run_id) || format('w{0}/out/preview-build-web', github.run_id)) || format('out/preview-build-{0}', matrix.platform) }}
       LOCAL_RUN: ${{ matrix.platform == 'windows' && needs.select-windows.outputs.windows || '' }}
       SEMANTIC_TARGET: ${{ matrix.platform == 'web' && 'web-wasm32' || 'windows-x64-msvc-static' }}
       SKIA_TARGET: ${{ matrix.platform == 'web' && 'web-wasm-webgl2' || 'windows-x64-d3d12' }}
       WEB_PREVIEW: ${{ inputs.web_preview == 'validate' || inputs.web_preview == 'publish' }}
     steps:
-      - name: Enable long evidence paths before checkout
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
+      - name: Verify Windows desktop machine before checkout
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        shell: powershell
+        run: |
+          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
+      - name: Verify Mac before checkout
+        if: env.DIRECT == 'true' && matrix.platform == 'web'
+        shell: bash
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+          path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
       - uses: actions/setup-python@v5
+        if: env.DIRECT != 'true'
         with:
           python-version: '3.12'
       - name: Ensure locked MSVC toolset is installed
-        if: env.LOCAL_RUN == '' && matrix.platform == 'windows'
+        if: env.DIRECT != 'true' && env.LOCAL_RUN == '' && matrix.platform == 'windows'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: env.LOCAL_RUN == '' && matrix.platform == 'windows'
+        if: env.DIRECT != 'true' && env.LOCAL_RUN == '' && matrix.platform == 'windows'
         with:
           arch: x64
           toolset: '14.51'
       - name: Verify Chrome environment before SDK build
-        if: matrix.platform == 'web'
+        if: env.DIRECT != 'true' && matrix.platform == 'web'
         shell: pwsh
         run: |
           node tools/release/chrome_probe.mjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" out/preview-build-web/chrome-probe.json
           exit $LASTEXITCODE
       - name: Install build utilities
-        if: env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
         run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
       - name: Stage locked private release assets
-        if: env.LOCAL_RUN == '' && github.event.repository.private
+        if: env.DIRECT != 'true' && env.LOCAL_RUN == '' && github.event.repository.private
         env:
           READ_TOKEN: ${{ github.token }}
         shell: pwsh
         run: python tools/release/stage_locked_assets.py $env:SEMANTIC_TARGET $env:SKIA_TARGET
       - name: Resolve locked Semantic SDK and lightweight dependencies
-        if: env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
         shell: pwsh
         run: |
           python tools/setup_build_environment.py --core --semantic --target $env:SEMANTIC_TARGET --facts-output out/preview-facts.json --status
@@ -199,14 +235,15 @@ jobs:
           python tools/setup_build_environment.py --semantic --target $env:SEMANTIC_TARGET --offline --status
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install locked Emscripten toolchain
-        if: matrix.platform == 'web'
+        if: env.DIRECT != 'true' && matrix.platform == 'web'
         run: python tools/bootstrap_deps.py --web
       - name: Fetch locked Skia SDK
-        if: env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
         run: >-
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json
           --lock r1-full-skia-sdk.lock.json --target $env:SKIA_TARGET --variant release
       - name: Test release packaging rules
+        if: env.DIRECT != 'true'
         run: >-
           python -m unittest
           tools.release.tests.test_preview_package
@@ -215,13 +252,13 @@ jobs:
           tools.release.tests.test_native_package
           tools.release.tests.test_version_identity -v
       - name: Check public JavaScript SDK types
-        if: matrix.platform == 'web'
+        if: env.DIRECT != 'true' && matrix.platform == 'web'
         run: npx --yes --ignore-scripts --package typescript@5.9.3 -- tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext verification/sdk_js/api_types_test.mts
       - name: Test standalone JavaScript SDK server
-        if: matrix.platform == 'web'
+        if: env.DIRECT != 'true' && matrix.platform == 'web'
         run: python -m unittest verification.sdk_js.test_server -v
       - name: Build, test and package
-        if: env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
         shell: pwsh
         run: |
           $taskArgs = @('--platform', '${{ matrix.platform }}', '--facts', 'out/preview-facts.json', '--skia', ".deps/skia-sdk/$env:SKIA_TARGET/release", '--build', 'out/preview-build-${{ matrix.platform }}', '--output', 'out/preview-assets', '--revision', '${{ github.sha }}')
@@ -233,6 +270,73 @@ jobs:
           }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare isolated Windows tools
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+      - name: Stage private Windows inputs
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python tools/release/stage_locked_assets.py windows-x64-msvc-static windows-x64-d3d12
+      - name: Stage private Web inputs
+        if: env.DIRECT == 'true' && matrix.platform == 'web'
+        shell: bash
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+          SSL_CERT_FILE: /etc/ssl/cert.pem
+        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
+      - name: Web SDK, browser, package and consumer tests
+        if: env.DIRECT == 'true' && matrix.platform == 'web'
+        shell: bash
+        working-directory: w${{ github.run_id }}
+        run: bash .github/routing/web-pr.sh
+      - name: Windows packaging regression tests
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        shell: cmd
+        working-directory: w${{ github.run_id }}
+        run: |
+          python tools/bootstrap_deps.py --node || exit /b 1
+          set "PATH=%CD%\.deps\node;%PATH%"
+          python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_native_package tools.release.tests.test_version_identity -v || exit /b 1
+      - name: Locked SDK and Windows tests
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        timeout-minutes: 55
+        shell: cmd
+        run: |
+          call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
+      - name: Submit the immutable desktop test packet
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        shell: powershell
+        id: share
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\share.ps1"
+      - name: Launch and verify the limited Session 1 Worker
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        shell: powershell
+        timeout-minutes: 26
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+          PACKET_SHA: ${{ steps.share.outputs.sha }}
+          LAUNCHER_SHA: ${{ steps.share.outputs.launcher }}
+          DISPLAY_VERSION: ${{ steps.share.outputs.build }}
+          EVIDENCE: ${{ github.workspace }}/w${{ github.run_id }}/out/b
+          DLL_SHA: ${{ steps.share.outputs.dll }}
+          ADAPTER_SHA: ${{ steps.share.outputs.adapter }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1"
+      - name: Verify task removal and delete handoff
+        if: always() && runner.name == 'windows-ci-02' && steps.share.outputs.id != ''
+        shell: powershell
+        timeout-minutes: 3
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly
       - name: Require successful local Windows verification
         if: env.LOCAL_RUN != ''
         env:
@@ -261,34 +365,46 @@ jobs:
           "version=$($package.version)" >> $env:GITHUB_OUTPUT
           "sha256=$($package.sha256)" >> $env:GITHUB_OUTPUT
           "Verified npm tarball: $($package.filename)" >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: env.WEB_PREVIEW == 'true'
         with:
           name: axiom-web-preview-npm-${{ github.run_attempt }}
           path: out/web-preview/*.tgz
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: env.WEB_PREVIEW != 'true'
         with:
           name: axiom-consumer-${{ matrix.platform }}
-          path: out/preview-assets/*.zip
+          path: ${{ env.DIRECT == 'true' && (matrix.platform == 'windows' && format('{0}/packet/packages/*.zip', env.ROOT) || format('w{0}/out/preview-assets/*.zip', github.run_id)) || 'out/preview-assets/*.zip' }}
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: axiom-sdk-evidence-${{ matrix.platform }}-${{ github.run_attempt }}
           path: |
-            out/preview-build-${{ matrix.platform }}/windows-external.json
-            out/preview-build-${{ matrix.platform }}/windows-zip-external.json
-            out/preview-build-${{ matrix.platform }}/sdk-consumer-regressions.xml
-            out/preview-build-${{ matrix.platform }}/desktop.xml
-            out/preview-build-${{ matrix.platform }}/js-browser.json
-            out/preview-build-${{ matrix.platform }}/chrome-probe.json
-            out/preview-build-${{ matrix.platform }}/evidence/*.json
+            ${{ env.EVIDENCE_DIR }}/windows-external.json
+            ${{ env.EVIDENCE_DIR }}/windows-zip-external.json
+            ${{ env.EVIDENCE_DIR }}/sdk-consumer-regressions.xml
+            ${{ env.EVIDENCE_DIR }}/desktop.xml
+            ${{ env.EVIDENCE_DIR }}/js-browser.json
+            ${{ env.EVIDENCE_DIR }}/chrome-probe.json
+            ${{ env.EVIDENCE_DIR }}/evidence/*.json
           if-no-files-found: warn
           retention-days: 90
+
+      - name: Remove isolated Windows checkout
+        if: always() && env.DIRECT == 'true' && runner.name == 'windows-ci-02'
+        shell: powershell
+        run: |
+          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'
 
   publish-web-preview:
     if: >-

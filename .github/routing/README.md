@@ -8,9 +8,15 @@ The SDK and RN release workflows own the build identity, concurrency, checks, ar
 | Windows native RN runtime | windows-ci-01 (464), windows-build-signing | windows-2025 |
 | macOS ARM64 native RN runtime | mac-ci-arm64-02 (490), Default | macos-15 |
 
-PR builds, alternate source revisions, Web, iOS, Android, package aggregation and publication stay hosted. The selector permits first attempts on main via workflow dispatch or release tags pointing to the current main commit. While a ref has no protection, the controlling actor must match AXIOM_LOCAL_ACTOR (default luckievan). Set this repository variable to a trusted release operator when ownership changes. Ordinary RN dispatch must resolve to exactly the workflow SHA. A tag pointing elsewhere stays hosted.
+Alternate release revisions, release Web builds, iOS, Android, package aggregation and publication stay hosted. The selector permits first attempts on main via workflow dispatch or release tags pointing to the current main commit. While a ref has no protection, the controlling actor must match AXIOM_LOCAL_ACTOR (default luckievan). Set this repository variable to a trusted release operator when ownership changes. Ordinary RN dispatch must resolve to exactly the workflow SHA. A tag pointing elsewhere stays hosted.
 
-## Failure rules
+## Trusted PR checks
+
+On private, same-repository PRs into main, only a matching trusted operator as author, event actor and triggering actor may run direct local checks. AXIOM_LOCAL_ACTOR defaults to luckievan. The operator must review every proposed commit before triggering an update. Forks and other actors retain hosted jobs. Keep workflow and repository write access tightly controlled.
+
+These jobs verify the GitHub PR merge SHA with read-only permissions. mac-ci-arm64-02 runs boundary, identity and Web/WASM checks with an isolated home, Python, Node and Chrome profile. windows-ci-02 runs the SDK suite and limited desktop worker. No PR jobs use the signing runner or control other workflows. Direct placement avoids any prerequisite hosted compute. Unlike release selection, a direct PR job waits in the GitHub queue if its machine is unavailable. The main push boundary check uses the same Mac for the trusted operator.
+
+## Failure rules for release selection
 
 1. Check the main revision before loading the selector. A failed read selects hosted. Dispatch one candidate per eligible target. No organization token is required.
 2. For up to 120 seconds watch the specific run for the expected job, group, runner ID, name, SHA, attempt and completed host preflight. Only a job waiting for a matching grant can be selected. A candidate waiting in queue, inaccessible, offline, busy for the entire window, or missing its desktop receives no grant. Request cancellation of that candidate and route to hosted. REST requests have separate short timeouts. Hosted capacity and billing must be available.

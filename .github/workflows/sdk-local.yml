@@ -105,22 +105,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-          mkdir $root | Out-Null
-          curl.exe -q -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o "$root\py.zip"
-          if ((Get-FileHash "$root\py.zip").Hash -ne '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8') { throw 'Python SHA256 mismatch' }
-          tar.exe -xf "$root\py.zip" -C "$root" tools
-          if ($LASTEXITCODE) { throw 'Python archive failed' }
-          & "$root\tools\python.exe" -I -m venv "$root\v"
-          if ($LASTEXITCODE) { throw 'venv failed' }
-          $python = "$root\v\Scripts\python.exe"
-          & $python -c "import sys; print(sys.version); assert sys.version_info[:2]==(3,12)"
-          if ($LASTEXITCODE) { throw 'Python 3.12 required' }
-          & $python -m pip --isolated install --retries 5 --timeout 60 --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
-          if ($LASTEXITCODE) { throw 'tool setup failed' }
-          "ROOT=$root" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
-          "$root\v\Scripts" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_PATH
-          "AXIOM_SDK_STORE=$root\store" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
       - name: Isolate Mac tools
         if: runner.os == 'macOS'
         shell: bash
@@ -165,17 +150,7 @@ jobs:
         timeout-minutes: 55
         shell: cmd
         run: |
-          cd /d "w%GITHUB_RUN_ID%" || exit /b 1
-          call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
-          set "PATH=%ROOT%\v\Scripts;%PATH%"
-          python -B -m unittest discover .github\desktop || exit /b 1
-          python -c "import shutil; p=shutil.which('cl.exe'); print(p); assert '14.51.' in p and 'hostx64' in p.lower()" || exit /b 1
-          cmake --version
-          ninja --version
-          python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
-          python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
-          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
-          python .github\desktop\submit.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output "%ROOT%\packet\packages" --revision %GITHUB_SHA% || exit /b 1
+          call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
       - name: Submit the immutable desktop test packet
         if: inputs.target == 'windows'
         shell: powershell
