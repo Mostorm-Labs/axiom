@@ -16,7 +16,7 @@ WORKFLOW = 'sdk-local.yml'
 TARGETS = {
     'windows': (463, 'windows-ci-02', 'nearcast-tx-release-service'),
     'windows-x64': (464, 'windows-ci-01', 'windows-build-signing'),
-    'macos-arm64': (490, 'mac-ci-arm64-02', 'Default'),
+    'macos-arm64': (490, 'mac-ci-arm64-02', 'default'),
 }
 
 
@@ -24,9 +24,9 @@ def api(path, body=None):
     request = urllib.request.Request(
         f'https://api.github.com/repos/{REPO}/actions/{path}',
         data=None if body is None else json.dumps(body).encode(),
-        headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
-                 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json',
+        headers={'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json',
                  'X-GitHub-Api-Version': '2026-03-10'})
+    request.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
     with urllib.request.urlopen(request, timeout=8) as response:
         return json.loads(response.read() or b'{}')
 
@@ -36,7 +36,7 @@ def jobs(run):
 
 
 def assigned(job, target, sha):
-    return (job['runner_id'], job['runner_name'], job['runner_group_name']) == TARGETS[target] and (
+    return (job['runner_id'], job['runner_name'], str(job['runner_group_name']).casefold()) == TARGETS[target] and (
         job['head_sha'] == sha and job['run_attempt'] == 1 and job['name'] == 'Local ' + target)
 
 

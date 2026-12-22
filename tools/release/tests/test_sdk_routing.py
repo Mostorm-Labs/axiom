@@ -70,3 +70,52 @@ class TestRouting(TestCase):
         self.assertIn('github.sha == inputs.revision',local)
         self.assertIn('persist-credentials: false',local)
         self.assertIn('always() && runner.name',local)
+
+    def test_default_group_matches_actual_jobs_api(self):
+        # 157398198397 used group Default in runs-on, reported lowercase by the API.
+        self.assertTrue(route.ready(job('macos-arm64', runner_id=490, runner_name='mac-ci-arm64-02',
+                                        runner_group_name='default'), 'macos-arm64', SHA))
+        self.assertFalse(route.ready(job('macos-arm64', runner_group_name='mac-ci-group'),'macos-arm64',SHA))
+
+    def test_checked_in_child_requires_exact_active_parent_and_grant(self):
+        import subprocess
+        import textwrap
+        source = (ROOT/'.github/workflows/sdk-local.yml').read_text()
+        script = textwrap.dedent(source.split('          script: |\n',1)[1].split('\n      - uses:',1)[0])
+        harness = """
+        const assert = require('node:assert/strict')
+        const execute = new (async () => {}).constructor('github','context',process.argv[1])
+        const context = {repo:{owner:'Mostorm-Labs',repo:'axiom'}, runId:44, sha:'a'.repeat(40)}
+        const base = {path:'.github/workflows/sdk-preview-release.yml',event:'workflow_dispatch',
+                      head_sha:context.sha, run_attempt:1,status:'in_progress',run_number:150}
+        const originalNow = Date.now
+        async function check(change,expected=true,artifact='grant-windows-44-150') {
+          let time = 0
+          Date.now = () => (time += 100000)
+          global.setTimeout = f => f()
+          const github = {rest:{actions:{
+            async getWorkflowRun({run_id}) {
+              assert.equal(run_id,1234)
+              return {data:{...base,...change}}
+            },
+            async listWorkflowRunArtifacts({name}) {
+              return {data:{artifacts:[{name:artifact,expired:false}]}}
+            }
+          }}}
+          if (expected) await execute(github,context)
+          else await assert.rejects(execute(github,context),/Parent mismatch|No permission/)
+          Date.now = originalNow
+        }
+        ;(async () => {
+          await check({})
+          for (const state of [{status:'completed'},{event:'pull_request'},{head_sha:'b'.repeat(40)},
+                               {run_attempt:2},{run_number:149},{path:'.github/workflows/other.yml'}])
+            await check(state,false)
+          await check({},false,'grant-windows-45-150')
+          process.env.TARGET='macos-arm64'
+          process.env.AXIOM_BUILD_NUMBER='0'
+          await check({path:'.github/workflows/rn-sdk-release.yml'},true,'grant-macos-arm64-44-0')
+        })().catch(e=>{ console.error(e); process.exit(1) })
+        """
+        subprocess.run(['node','-e',harness,script],check=True,timeout=10,
+                       env=dict(os.environ,TARGET='windows',PARENT_RUN='1234'))
