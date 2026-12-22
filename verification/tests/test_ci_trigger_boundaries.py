@@ -17,20 +17,12 @@ def trigger_block(name: str) -> str:
 
 
 class CiTriggerBoundaryTest(unittest.TestCase):
-    def test_linux_probe_is_trusted_pr_only_and_has_no_checkout_or_token(self):
+    def test_linux_probe_is_removed_and_identity_is_hosted(self):
         workflow = (WORKFLOWS / 'sdk-preview-release.yml').read_text(encoding='utf-8')
-        probe = workflow.split('  linux-runner-probe:\n', 1)[1].split('  identity:\n', 1)[0]
-        for guard in ("github.repository == 'Mostorm-Labs/axiom'", 'github.event.repository.private',
-                      "github.event_name == 'pull_request'", "github.base_ref == 'main'",
-                      "github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')",
-                      'github.triggering_actor == github.actor',
-                      'github.event.pull_request.head.repo.full_name == github.repository',
-                      'github.event.pull_request.user.login == github.actor',
-                      '[self-hosted, Linux, X64, linux-amd64-ci-01]', 'permissions: {}'):
-            self.assertIn(guard, probe)
-        self.assertNotIn('actions/checkout', probe)
-        self.assertNotIn('secrets.', probe)
-        self.assertNotIn('github.token', probe)
+        self.assertNotIn('linux-runner-probe:', workflow)
+        identity = workflow.split('  identity:\n', 1)[1].split('  browser-probe:\n', 1)[0]
+        self.assertIn('runs-on: ubuntu-24.04', identity)
+        self.assertIn('github.event.repository.private', identity)
 
     def test_g0_bootstrap_keeps_original_source_identity(self):
         presets = json.loads((ROOT / 'CMakePresets.json').read_text(encoding='utf-8'))

@@ -20,56 +20,29 @@ def evaluate(expression, github, matrix=None, inputs=None):
 
 
 class LinuxPrRoutingTest(unittest.TestCase):
-    def test_react_native_manual_preflight_requires_exact_main_revision(self):
-        text = (ROOT / 'rn-sdk-release.yml').read_text().split('  preflight:\n', 1)[1].split('  select-native:', 1)[0]
-        expression = re.search(r'runs-on:\s*>-\s*\$\{\{\s*(.*?)\s*\}\}', text, re.S).group(1)
-        github = {'repository': 'Mostorm-Labs/axiom', 'event': {'repository': {'private': True}},
-                  'event_name': 'workflow_dispatch', 'ref': 'refs/heads/main', 'sha': 'exact',
-                  'actor': 'luckievan', 'triggering_actor': 'luckievan'}
-        self.assertIn('linux-amd64-ci-01', evaluate(expression, github, inputs={'tag': 'exact'}))
-        self.assertEqual('ubuntu-24.04', evaluate(expression, github, inputs={'tag': 'attacker'}))
-        self.assertEqual('ubuntu-24.04', evaluate(expression, {**github, 'actor': 'other'}, inputs={'tag': 'exact'}))
+    def test_all_linux_routes_are_hosted(self):
+        for path in ROOT.glob('*.yml'):
+            text = path.read_text()
+            with self.subTest(workflow=path.name):
+                self.assertNotIn('linux-amd64-ci-01', text)
+                self.assertNotIn('linux-python.sh', text)
 
-    def test_all_routed_jobs_refuse_untrusted_sources(self):
-        github = {'repository': 'Mostorm-Labs/axiom', 'event_name': 'pull_request', 'ref': 'refs/pull/192/merge',
-                  'base_ref': 'main', 'sha': 'merge', 'actor': 'luckievan',
-                  'triggering_actor': 'luckievan', 'event': {'repository': {'private': True},
-                  'pull_request': {'base': {'sha': 'base'}, 'head': {'repo': {'full_name': 'Mostorm-Labs/axiom'}, 'sha': 'head'},
-                                   'user': {'login': 'luckievan'}}}}
+    def test_matrix_routes_are_hosted_for_public_repositories(self):
+        github = {'repository': 'Mostorm-Labs/axiom', 'event_name': 'pull_request',
+                  'ref': 'refs/pull/199/merge', 'base_ref': 'main', 'sha': 'merge',
+                  'actor': 'luckievan', 'triggering_actor': 'luckievan',
+                  'event': {'repository': {'private': False}, 'pull_request': {
+                      'base': {'sha': 'base'}, 'head': {'repo': {'full_name': 'Mostorm-Labs/axiom'}, 'sha': 'head'},
+                      'user': {'login': 'luckievan'}}}}
         count = 0
         for name in FILES:
-            text = (ROOT / name).read_text()
-            for match in re.finditer(r'runs-on:\s*(?:>-\s*)?\$\{\{\s*(.*?)\s*\}\}', text, re.S):
-                expr = match.group(1)
-                if 'linux-amd64-ci-01' not in expr:
+            for expr in re.findall(r'runs-on:\s*\$\{\{\s*(.*?)\s*\}\}', (ROOT / name).read_text()):
+                if 'matrix.os' not in expr or 'fromJSON' not in expr:
                     continue
                 count += 1
-                with self.subTest(name=name, expr=expr):
-                    self.assertIn('linux-amd64-ci-01', evaluate(expr, github))
-                    fork = json.loads(json.dumps(github))
-                    fork['event']['pull_request']['head']['repo']['full_name'] = 'attacker/axiom'
-                    self.assertNotIn('linux-amd64-ci-01', evaluate(expr, fork))
-                    stranger = {**github, 'actor': 'stranger'}
-                    self.assertNotIn('linux-amd64-ci-01', evaluate(expr, stranger))
-                    main = {**github, 'event_name': 'workflow_dispatch', 'ref': 'refs/heads/main'}
-                    self.assertIn('linux-amd64-ci-01', evaluate(expr, main, inputs={'checkout_ref': '', 'accepted_ref': 'merge'}))
-                    branch = {**main, 'ref': 'refs/heads/attacker'}
-                    self.assertNotIn('linux-amd64-ci-01', evaluate(expr, branch))
-                    if 'matrix.os' in expr:
-                        windows = evaluate(expr, github, {'os': 'windows-2025', 'key': 'windows-x64-msvc-static'})
-                        mac = evaluate(expr, github, {'os': 'macos-15', 'key': 'macos-arm64'})
-                        if 'windows-ci-02' in expr:
-                            self.assertIn('windows-ci-02', windows['labels'])
-                            self.assertIn('macOS', mac['labels'])
-                            self.assertEqual('windows-2025', evaluate(expr, fork, {'os': 'windows-2025', 'key': 'windows-x64-msvc-static'}))
-                            self.assertEqual('macos-15', evaluate(expr, fork, {'os': 'macos-15', 'key': 'macos-arm64'}))
-                        else:
-                            self.assertEqual('windows-2025', windows)
-                    if 'inputs.accepted_ref' in expr:
-                        self.assertNotIn('linux-amd64-ci-01', evaluate(expr, github, inputs={'accepted_ref': 'attacker'}))
-                    if 'inputs.checkout_ref' in expr:
-                        self.assertNotIn('linux-amd64-ci-01', evaluate(expr, github, inputs={'checkout_ref': 'attacker'}))
-        self.assertGreaterEqual(count, 20)
+                for os_name, key in [('ubuntu-24.04', 'linux-x86_64'), ('windows-2025', 'windows-x64-msvc-static'), ('macos-15', 'macos-arm64')]:
+                    self.assertEqual(os_name, evaluate(expr, github, {'os': os_name, 'key': key}))
+        self.assertGreaterEqual(count, 3)
 
     def test_consumer_preserves_real_macos_architecture(self):
         text = (ROOT / 'semantic-sdk-consumer-validation.yml').read_text()
@@ -105,18 +78,6 @@ class LinuxPrRoutingTest(unittest.TestCase):
             self.assertIn("main != os.environ['GITHUB_SHA']", block)
             self.assertNotIn('secrets.', block)
 
-    def test_local_jobs_do_not_request_write_permissions_or_secrets(self):
-        for name in (*FILES, 'rn-sdk-release.yml'):
-            text = (ROOT / name).read_text()
-            for block in re.split(r'(?=^  [a-z][a-z0-9-]*:\s*$)', text, flags=re.M):
-                header = block.split('    steps:', 1)[0]
-                if 'runs-on:' not in header or 'linux-amd64-ci-01' not in header:
-                    continue
-                with self.subTest(name=name, job=block.splitlines()[0]):
-                    self.assertNotIn('actions: write', block)
-                    self.assertNotIn('contents: write', block)
-                    self.assertNotIn('packages: write', block)
-                    self.assertNotIn('secrets.', block)
 
 
 if __name__ == '__main__':

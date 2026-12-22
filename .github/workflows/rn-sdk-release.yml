@@ -26,25 +26,11 @@ env:
 
 jobs:
   preflight:
-    runs-on: >-
-      ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
-      (inputs.tag == '' || inputs.tag == github.sha)) &&
-      '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     outputs:
       revision: ${{ steps.identity.outputs.revision }}
       version: ${{ steps.identity.outputs.version }}
     steps:
-      - name: Isolate trusted Linux preflight
-        if: runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
-          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$sandbox/home" "$sandbox/tmp"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
       - name: Enable long evidence paths before checkout
         if: runner.os == 'Windows'
         run: git config --global core.longpaths true
@@ -53,9 +39,6 @@ jobs:
           ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Set up isolated Linux Python
-        if: runner.name == 'linux-amd64-ci-01'
-        run: bash .github/routing/linux-python.sh
       - id: identity
         shell: bash
         run: |
@@ -70,11 +53,6 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           git diff --check
           python3 -m unittest discover -s tools/release/tests -v
-      - name: Remove isolated Linux preflight tools
-        if: always() && runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-
   select-native:
     needs: preflight
     if: needs.preflight.outputs.revision == github.sha

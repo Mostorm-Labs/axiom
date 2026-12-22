@@ -123,12 +123,16 @@ class TestRouting(TestCase):
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):
         for name in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
             text = (ROOT/'.github/workflows'/name).read_text()
-            condition = text.split('runs-on: >-',1)[1].split('}}',1)[0]
+            if name == 'sdk-preview-release.yml':
+                condition = text.split('Select trusted private PR desktop workers', 1)[1].split('        id: direct', 1)[0]
+                self.assertIn('runs-on: ubuntu-24.04', text.split('  identity:\n', 1)[1].split('  browser-probe:\n', 1)[0])
+            else:
+                condition = text.split('runs-on: >-',1)[1].split('}}',1)[0]
             for term in ['github.event.repository.private', "github.base_ref == 'main'",
                          "github.event_name == 'pull_request'", "github.repository == 'Mostorm-Labs/axiom'",
                          'github.triggering_actor == github.actor', 'vars.AXIOM_LOCAL_ACTOR',
                          'github.event.pull_request.head.repo.full_name == github.repository',
-                         'github.event.pull_request.user.login == github.actor', 'ubuntu-24.04']:
+                         'github.event.pull_request.user.login == github.actor']:
                 self.assertIn(term,condition)
             self.assertNotIn('pull_request_target:',text)
             self.assertIn('persist-credentials: false',text)
