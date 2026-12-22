@@ -9,6 +9,8 @@ export async function launchChrome(executable,profile) {
   executable=path.resolve(executable);profile=path.resolve(profile);
   await fs.access(executable);await fs.mkdir(profile,{recursive:true});
   const args=['--headless=new','--no-first-run','--no-default-browser-check','--enable-unsafe-swiftshader','--use-angle=swiftshader','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'];
+  // A new headless profile must never wait for access to the login keychain.
+  if(process.platform==='darwin')args.unshift('--use-mock-keychain');
   const start=Date.now(),browser=spawn(executable,args,{windowsHide:true,stdio:['ignore','ignore','pipe']});
   let stderr='',spawnError;
   browser.stderr.on('data',data=>{stderr=(stderr+data.toString()).slice(-32768);});
