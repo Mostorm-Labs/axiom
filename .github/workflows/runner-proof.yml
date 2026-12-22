@@ -1,0 +1,49 @@
+name: Isolated runner routing proof
+on:
+  push:
+    branches: [ci/runner-proof-e50560ac]
+permissions: {}
+jobs:
+  decide:
+    if: github.event.created && github.repository == 'Mostorm-Labs/axiom'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.route.outputs.matrix }}
+    steps:
+      - id: route
+        shell: python
+        run: |
+          import os, json
+          rows = []
+          for rid, hosted, label in [(490,'macos-15','axiom-mac-490'), (464,'windows-2025','axiom-win-464')]:
+              for state in ['unknown-403','simulated-offline']:
+                  authorized = False
+                  selected = label if authorized and state == 'online-idle' else hosted
+                  assert selected == hosted
+                  rows.append(dict(id=rid, state=state, selected=selected))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              print('matrix=' + json.dumps(dict(include=rows)),file=out)
+  check:
+    needs: decide
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.decide.outputs.matrix) }}
+    runs-on: ${{ matrix.selected }}
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set -eu
+          echo "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH $RUNNER_ENVIRONMENT"
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          if test "${{ matrix.id }}" = 490; then
+            test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+          else
+            test "$RUNNER_OS/$RUNNER_ARCH" = Windows/X64
+            pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
+          fi
+          cmake --version
+          ninja --version
+          node --version
