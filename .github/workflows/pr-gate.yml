@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/ci/classify.py "$BASE" "$HEAD" "$COUNT" > selection.json
-          python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f); print("sdk_platforms="+json.dumps([p for p in ("web","windows") if p in x],separators=(",",":")),file=f)'
+          python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f); print("sdk_platforms="+json.dumps([p for p in ("web","windows") if p in x or (p == "web" and "mcp" in x)],separators=(",",":")),file=f)'
           cat selection.json >> "$GITHUB_STEP_SUMMARY"
   docs:
     needs: classify
@@ -57,10 +57,22 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - run: if test -f plugins/axiom-orca/editor/sync.test.ts; then node --experimental-strip-types --test plugins/axiom-orca/editor/sync.test.ts; fi
+      - name: Install verified Orca test host
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
+            https://github.com/stablyai/orca/releases/download/v1.4.319/orca-ide_1.4.319_amd64.deb \
+            --output "$RUNNER_TEMP/orca-test.deb"
+          echo "0b55cd3bb0f9f0844647f453c71f4dbbb05c80fb808c5e8b47986685e4ea5a51  $RUNNER_TEMP/orca-test.deb" | sha256sum --check
+          dpkg-deb -x "$RUNNER_TEMP/orca-test.deb" "$RUNNER_TEMP/orca-test"
+      - name: Run Orca plugin tests
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/orca-test/opt/Orca/resources/bin/orca-ide" plugin test plugins/axiom-orca
       - run: python3 tools/ci/validate_special.py plugin
   mcp:
-    needs: classify
+    needs: [classify, sdk]
     if: contains(fromJSON(needs.classify.outputs.selected), 'mcp')
     runs-on: ubuntu-24.04
     steps:
@@ -68,7 +80,12 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - run: if test -f packages/axiom-mcp/package.json; then npm ci --ignore-scripts --prefix packages/axiom-mcp && npm test --prefix packages/axiom-mcp; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-sdk-web-mcp
+          path: out/mcp-sdk
+      - name: Verify SDK artifact and test isolated MCP consumer
+        run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}"
   protocol_package:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'protocol_package')
@@ -90,10 +107,11 @@ jobs:
     uses: ./.github/workflows/g1-semantic-codec.yml
   sdk:
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'windows')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'windows') || contains(fromJSON(needs.classify.outputs.selected), 'mcp')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       platforms: ${{ needs.classify.outputs.sdk_platforms }}
+      mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'mcp') }}
   windows_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'windows')
