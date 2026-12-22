@@ -39,6 +39,7 @@ jobs:
       aggregate: true
       accepted_ref: ${{ needs.guard.outputs.source_sha }}
       artifact_prefix: semantic-sdk-release
+      artifact_retention_days: 14
 
   promote:
     needs: [guard, producer]
@@ -180,6 +181,7 @@ jobs:
     with:
       checkout_ref: ${{ needs.promote.outputs.candidate_ref }}
       require_v2_lock: true
+      artifact_retention_days: 14
 
   open-lock-pr:
     needs: [guard, promote, candidate-consumer]

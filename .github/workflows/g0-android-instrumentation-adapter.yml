@@ -121,4 +121,4 @@ jobs:
             out/g0-12-android-instrumentation
             out/g0-12-android-alignment
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1

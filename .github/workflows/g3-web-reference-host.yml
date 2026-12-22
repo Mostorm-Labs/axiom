@@ -51,5 +51,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 1
           name: gt-g3-10-web-reference-host
           path: out/g3-10-web-result/web-hosted-evidence.json

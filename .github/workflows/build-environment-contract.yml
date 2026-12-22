@@ -124,7 +124,7 @@ jobs:
           name: build-environment-${{ github.sha }}
           path: ${{ runner.temp }}/build-environment.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
       - name: Remove trusted Linux job environment
         if: always() && runner.name == 'linux-amd64-ci-01'
         shell: bash

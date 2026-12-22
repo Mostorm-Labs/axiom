@@ -57,5 +57,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: gt-g3-09-windows-reference-host
           path: out/g3-09-windows-result/windows-smoke-evidence.json

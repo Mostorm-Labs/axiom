@@ -47,10 +47,12 @@ jobs:
           ctest --preset poc03-host-asan --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: poc03-host-result
           path: out/poc03-integrated-host/result-100000.json
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: poc03-integrated-host-matrix
           path: out/poc03-integrated-host
 
@@ -107,6 +109,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 1
           name: poc03-web-result
           path: |
             out/poc03-web-result
@@ -154,6 +157,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 1
           name: poc03-windows-result
           path: out/poc03-windows-result
 
@@ -229,6 +233,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 1
           name: poc03-android-result
           path: |
             out/poc03-android-result
@@ -266,5 +271,6 @@ jobs:
           --output out/acceptance/cross-platform-result.json
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: poc03-cross-platform-acceptance
           path: out/acceptance/cross-platform-result.json

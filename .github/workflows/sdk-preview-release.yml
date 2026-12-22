@@ -193,6 +193,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
+          retention-days: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 90 || 1 }}
           name: axiom-protocol-candidate
           path: out/protocol-candidate/*.tgz
           if-no-files-found: error
@@ -340,6 +341,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 1
           name: axiom-chrome-probe-${{ github.run_attempt }}
           path: out/chrome-probe.json
   select-windows:
@@ -610,14 +612,14 @@ jobs:
           name: axiom-web-preview-npm-${{ github.run_attempt }}
           path: out/web-preview/*.tgz
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.web_preview == 'publish' && 14 || 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: env.WEB_PREVIEW != 'true' && env.DIRECT != 'true'
         with:
           name: axiom-consumer-${{ matrix.platform }}
           path: out/preview-assets/*.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ (github.event_name == 'push' || inputs.publish_release) && 14 || 1 }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && env.DIRECT != 'true'
         with:
@@ -631,7 +633,7 @@ jobs:
             ${{ env.EVIDENCE_DIR }}/chrome-probe.json
             ${{ env.EVIDENCE_DIR }}/evidence/*.json
           if-no-files-found: warn
-          retention-days: 90
+          retention-days: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 90 || 1 }}
 
       - name: Remove isolated Windows checkout
         if: always() && env.DIRECT == 'true' && runner.name == 'windows-ci-02'

@@ -46,6 +46,7 @@ jobs:
           out/g47-windows/verification/runtime_qualification/axiom_g47_qualification_runner.exe out/g47-windows/qualification-100k 50000
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: g4-7-windows-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             out/g47-windows-environment.json
@@ -80,6 +81,7 @@ jobs:
           cmake --build out/g47-web --target axiom_ink_playground_web --parallel 2
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: g4-7-web-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             out/g47-web-environment.json

@@ -196,7 +196,7 @@ jobs:
           name: verified-${{ inputs.target }}
           path: ${{ inputs.target == 'windows' && format('{0}/packet/packages/*.zip', env.ROOT) || format('w{0}/out/install', github.run_id) }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 1
       - name: Remove Windows checkout
         if: always() && runner.os == 'Windows'
         shell: powershell
