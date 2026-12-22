@@ -1,0 +1,16 @@
+sample,count,bytes,mode,iterations_per_batch,median_us_batch_mean,p95_us_batch_mean,ops_per_sec,MiB_per_sec
+size_single,1,88,encode,1000,2.106,3.931,474927.621,39.858
+size_single,1,88,decode,1000,0.958,1.049,1043705.153,87.591
+size_single,1,88,edit_encode,1000,2.326,2.402,429953.483,36.083
+size_batch,100,4050,encode,100,35.534,36.180,28142.259,108.696
+size_batch,100,4050,decode,100,19.512,20.062,51250.302,197.948
+size_batch,100,4050,edit_encode,100,55.693,56.604,17955.472,69.351
+compact_stroke,128,2704,encode,100,9.011,9.267,110972.396,286.168
+compact_stroke,128,2704,decode,100,2.775,2.924,360414.910,929.415
+compact_stroke,128,2704,edit_encode,100,12.121,12.629,82502.601,212.752
+compact_stroke,2048,37270,encode,10,84.379,88.850,11851.276,421.235
+compact_stroke,2048,37270,decode,10,10.350,10.442,96618.357,3434.149
+compact_stroke,2048,37270,edit_encode,10,96.104,98.096,10405.373,369.843
+compact_stroke,16384,295320,encode,2,652.938,745.730,1531.540,431.342
+compact_stroke,16384,295320,decode,2,66.146,67.416,15118.072,4257.840
+compact_stroke,16384,295320,edit_encode,2,711.562,725.812,1405.358,395.804

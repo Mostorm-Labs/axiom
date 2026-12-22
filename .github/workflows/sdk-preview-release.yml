@@ -3,6 +3,10 @@ name: Axiom SDK and demo release
 on:
   workflow_dispatch:
     inputs:
+      protocol_validate:
+        description: 'Validate and package the standalone protocol candidate only; never publish it'
+        type: boolean
+        default: false
       web_preview:
         description: 'Web only: validate and upload an npm tarball, or also publish it from main'
         type: choice
@@ -44,12 +48,75 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  protocol-candidate:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.protocol_validate && !inputs.browser_probe_only)
+    needs: identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install protocol dependencies and resolve locked Semantic SDK
+        run: |
+          npm ci --prefix sdk/protocol --ignore-scripts
+          python tools/setup_build_environment.py --semantic --facts-output out/protocol-facts.json --status
+      - name: Build native verification fixtures
+        run: |
+          python - <<'PYCODE'
+          import json, pathlib, subprocess
+          from tools.semantic.cmake_consumer import consumer_cmake_arguments
+          f=json.load(open('out/protocol-facts.json'))['environment']
+          subprocess.run(['cmake','-S','.','-B','out/protocol-native','-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DBUILD_TESTING=OFF','-DCANVAS_BUILD_SEMANTIC=ON','-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON','-DAXIOM_BUILD_PROTOCOL_FIXTURES=ON',*consumer_cmake_arguments(pathlib.Path(f['AXIOM_SEMANTIC_RUNTIME_ROOT']),pathlib.Path(f['AXIOM_PROTOC']))],check=True)
+          PYCODE
+          cmake --build out/protocol-native --target axiom_parser_kinds_fixture --parallel 4
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture out/protocol-fixtures
+          node sdk/protocol/test.mjs out/protocol-fixtures sdk/protocol/descriptor.pb
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture verify_protocol out/protocol-fixtures
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture reject_unknown out/protocol-fixtures/simulated-future.bin
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture reject_unknown out/protocol-fixtures/simulated-future-oneof.bin
+      - name: Validate generated schema and rehearse npm publish
+        env:
+          AXIOM_PROTOCOL_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+        run: python tools/release/protocol_package.py dry-run --output out/protocol-candidate --build-number "$AXIOM_PROTOCOL_BUILD_NUMBER"
+      - name: Verify packaged protocol in a clean consumer
+        run: |
+          mkdir -p "$RUNNER_TEMP/protocol-consumer"
+          npm install --prefix "$RUNNER_TEMP/protocol-consumer" --ignore-scripts --no-audit --no-fund "$PWD/out/protocol-candidate/axiom-protocol-$(python -c 'import json;print(json.load(open("sdk/version.json"))["version"])').tgz" typescript@5.9.3
+          cp sdk/protocol/test.mjs sdk/protocol/typecheck.mts "$RUNNER_TEMP/protocol-consumer/"
+          node "$RUNNER_TEMP/protocol-consumer/test.mjs" out/protocol-fixtures "$PWD/sdk/protocol/descriptor.pb"
+          "$RUNNER_TEMP/protocol-consumer/node_modules/.bin/tsc" --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 "$RUNNER_TEMP/protocol-consumer/typecheck.mts"
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture verify_protocol out/protocol-fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axiom-protocol-candidate
+          path: out/protocol-candidate/*.tgz
+          if-no-files-found: error
+
   identity:
     if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only || inputs.web_preview != 'off'
     runs-on: ubuntu-24.04
     outputs:
       build_number: ${{ steps.identity.outputs.build_number }}
     steps:
+      - name: Validate protocol candidate dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.protocol_validate
+        env:
+          WEB_MODE: ${{ inputs.web_preview }}
+          OTHER_MODE: ${{ inputs.publish_release || inputs.browser_probe_only }}
+        run: |
+          if [[ "$WEB_MODE" != off || "$OTHER_MODE" == true ]]; then
+            echo "Select protocol validation on its own." >&2
+            exit 1
+          fi
       - name: Validate Web preview dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.web_preview != 'off'
         shell: bash

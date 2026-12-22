@@ -1,0 +1,1 @@
+const fs=require('node:fs'),p=require('protobufjs');require('protobufjs/ext/descriptor');const data=JSON.stringify(p.Root.fromDescriptor(fs.readFileSync(process.argv[2])).toJSON());fs.writeFileSync(process.argv[3],data+'\n');fs.writeFileSync(process.argv[4],'export default '+data+';\n');
