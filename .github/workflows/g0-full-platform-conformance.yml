@@ -12,6 +12,10 @@ on:
       repeat_count:
         required: true
         type: number
+      logical_apple_on_linux:
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       cadence:
@@ -26,6 +30,11 @@ on:
         required: true
         default: 2
         type: number
+      logical_apple_on_linux:
+        description: Run the platform-neutral iOS and iPadOS logical profiles on Ubuntu
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -92,7 +101,7 @@ jobs:
           - { profile: android, adapter: android, os: ubuntu-24.04 }
           - { profile: ios, adapter: ios, os: macos-15 }
           - { profile: ipados, adapter: ipados, os: macos-15 }
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ inputs.logical_apple_on_linux && matrix.os == 'macos-15' && 'ubuntu-24.04' || matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -208,3 +217,11 @@ jobs:
           path: out/g0-15
           if-no-files-found: error
           retention-days: 30
+      - name: Enforce full regression results
+        if: always()
+        env:
+          ROOT_RESULT: ${{ needs.trusted-roots.result }}
+          PLATFORM_RESULT: ${{ needs.platform.result }}
+          REPEATS: ${{ inputs.repeat_count }}
+          SOURCE: ${{ inputs.source_commit }}
+        run: python3 tools/ci/check_full_decisions.py

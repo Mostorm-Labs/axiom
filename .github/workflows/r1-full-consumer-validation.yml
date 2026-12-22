@@ -2,6 +2,18 @@ name: R1 Full Skia Consumer Validation
 
 on:
   workflow_call:
+    inputs:
+      include_macos:
+        required: false
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      include_macos:
+        description: Include optional macOS desktop consumer targets
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -35,15 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - windows-x64-d3d12
-          - web-wasm-webgl2
-          - macos-arm64-metal
-          - macos-x64-metal
-          - ios-arm64-metal
-          - ios-simulator-arm64-metal
-          - android-arm64-v8a-gles3
-          - android-x86_64-gles3
+        target: ${{ fromJSON(inputs.include_macos && '["windows-x64-d3d12","web-wasm-webgl2","macos-arm64-metal","macos-x64-metal","ios-arm64-metal","ios-simulator-arm64-metal","android-arm64-v8a-gles3","android-x86_64-gles3"]' || '["windows-x64-d3d12","web-wasm-webgl2","ios-arm64-metal","ios-simulator-arm64-metal","android-arm64-v8a-gles3","android-x86_64-gles3"]') }}
     runs-on: ubuntu-24.04
     name: fetch-${{ matrix.target }}
     steps:
@@ -86,15 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: windows-x64-d3d12, os: windows-2025, family: windows }
-          - { target: web-wasm-webgl2, os: ubuntu-24.04, family: web }
-          - { target: macos-arm64-metal, os: macos-15, family: apple }
-          - { target: macos-x64-metal, os: macos-15, family: apple }
-          - { target: ios-arm64-metal, os: macos-15, family: apple }
-          - { target: ios-simulator-arm64-metal, os: macos-15, family: apple }
-          - { target: android-arm64-v8a-gles3, os: ubuntu-24.04, family: android }
-          - { target: android-x86_64-gles3, os: ubuntu-24.04, family: android }
+        include: ${{ fromJSON(inputs.include_macos && '[{"target":"windows-x64-d3d12","os":"windows-2025","family":"windows"},{"target":"web-wasm-webgl2","os":"ubuntu-24.04","family":"web"},{"target":"macos-arm64-metal","os":"macos-15","family":"apple"},{"target":"macos-x64-metal","os":"macos-15","family":"apple"},{"target":"ios-arm64-metal","os":"macos-15","family":"apple"},{"target":"ios-simulator-arm64-metal","os":"macos-15","family":"apple"},{"target":"android-arm64-v8a-gles3","os":"ubuntu-24.04","family":"android"},{"target":"android-x86_64-gles3","os":"ubuntu-24.04","family":"android"}]' || '[{"target":"windows-x64-d3d12","os":"windows-2025","family":"windows"},{"target":"web-wasm-webgl2","os":"ubuntu-24.04","family":"web"},{"target":"ios-arm64-metal","os":"macos-15","family":"apple"},{"target":"ios-simulator-arm64-metal","os":"macos-15","family":"apple"},{"target":"android-arm64-v8a-gles3","os":"ubuntu-24.04","family":"android"},{"target":"android-x86_64-gles3","os":"ubuntu-24.04","family":"android"}]') }}
     runs-on: ${{ matrix.os }}
     name: smoke-${{ matrix.target }}
     steps:

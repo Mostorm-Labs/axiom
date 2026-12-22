@@ -11,29 +11,14 @@ on:
         required: false
         type: boolean
         default: false
-  pull_request:
-    paths:
-      - "semantic-sdk.lock.json"
-      - "tools/sdk/**"
-      - "tools/semantic/provider.py"
-      - "tools/setup_build_environment.py"
-      - "runtime/semantic/CMakeLists.txt"
-      - "deps.lock.json"
-      - "semantic-toolchain.lock.json"
-      - "tools/semantic_fetch.py"
-      - "tools/semantic_sdk.py"
-      - "tools/semantic/contract.py"
-      - "tools/semantic/profile-v2.json"
-      - "tools/semantic/package_*.py"
-      - "tools/semantic/tests/provider_fixtures.py"
-      - "tools/semantic/tests/test_provider_v2.py"
-      - "tools/semantic/tests/test_contract_v2.py"
-      - "verification/tests/test_semantic_provider_workflows.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - "verification/tests/test_build_environment*.py"
-      - "verification/tests/test_semantic_cmake_contract.py"
-      - ".github/workflows/semantic-sdk-consumer-validation.yml"
+      include_macos:
+        required: false
+        type: boolean
+        default: true
+      include_ios:
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       checkout_ref:
@@ -46,6 +31,16 @@ on:
         required: false
         type: boolean
         default: false
+      include_macos:
+        description: Include macOS desktop consumer targets
+        required: false
+        type: boolean
+        default: true
+      include_ios:
+        description: Include iOS cross consumers
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -96,11 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {key: linux-x86_64, os: ubuntu-24.04, arch: x86_64, family: linux}
-          - {key: windows-x64-msvc-static, os: windows-2025, arch: x64, family: windows}
-          - {key: macos-arm64, os: macos-15, arch: arm64, family: macos}
-          - {key: macos-x64, os: macos-15-intel, arch: x86_64, family: macos}
+        include: ${{ fromJSON(inputs.include_macos && '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"},{"key":"macos-arm64","os":"macos-15","arch":"arm64","family":"macos"},{"key":"macos-x64","os":"macos-15-intel","arch":"x86_64","family":"macos"}]' || '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
@@ -199,12 +190,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {key: ios-arm64, os: macos-15, family: ios}
-          - {key: ios-simulator-arm64, os: macos-15, family: ios-simulator}
-          - {key: android-arm64-v8a, os: ubuntu-24.04, family: android, abi: arm64-v8a}
-          - {key: android-x86_64, os: ubuntu-24.04, family: android, abi: x86_64}
-          - {key: web-wasm32, os: ubuntu-24.04, family: web}
+        include: ${{ fromJSON(inputs.include_ios && '[{"key":"ios-arm64","os":"macos-15","family":"ios"},{"key":"ios-simulator-arm64","os":"macos-15","family":"ios-simulator"},{"key":"android-arm64-v8a","os":"ubuntu-24.04","family":"android","abi":"arm64-v8a"},{"key":"android-x86_64","os":"ubuntu-24.04","family":"android","abi":"x86_64"},{"key":"web-wasm32","os":"ubuntu-24.04","family":"web"}]' || '[{"key":"android-arm64-v8a","os":"ubuntu-24.04","family":"android","abi":"arm64-v8a"},{"key":"android-x86_64","os":"ubuntu-24.04","family":"android","abi":"x86_64"},{"key":"web-wasm32","os":"ubuntu-24.04","family":"web"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:

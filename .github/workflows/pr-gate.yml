@@ -1,0 +1,164 @@
+name: PR checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    outputs:
+      selected: ${{ steps.select.outputs.selected }}
+      sdk_platforms: ${{ steps.select.outputs.sdk_platforms }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/ci/classify.py "$BASE" "$HEAD" "$COUNT" > selection.json
+          python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f); print("sdk_platforms="+json.dumps([p for p in ("web","windows") if p in x],separators=(",",":")),file=f)'
+          cat selection.json >> "$GITHUB_STEP_SUMMARY"
+  docs:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'docs')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: git diff --check "${{ github.event.pull_request.base.sha }}" HEAD
+  skill:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'skill')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: if test -f verification/scene_skill/login.test.mjs; then node --test verification/scene_skill/login.test.mjs; fi
+      - run: python3 tools/ci/validate_special.py skill
+  plugin:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'plugin')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: if test -f plugins/axiom-orca/editor/sync.test.ts; then node --experimental-strip-types --test plugins/axiom-orca/editor/sync.test.ts; fi
+      - run: python3 tools/ci/validate_special.py plugin
+  mcp:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'mcp')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: if test -f packages/axiom-mcp/package.json; then npm ci --ignore-scripts --prefix packages/axiom-mcp && npm test --prefix packages/axiom-mcp; fi
+  protocol_package:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'protocol_package')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Check generated package and packaging contracts
+        run: python3 tools/ci/protocol_package.py
+  core:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'core')
+    uses: ./.github/workflows/g0-pr-ci-dag.yml
+  semantic:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'core')
+    uses: ./.github/workflows/g1-semantic-codec.yml
+  sdk:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'windows')
+    uses: ./.github/workflows/ci-sdk.yml
+    with:
+      platforms: ${{ needs.classify.outputs.sdk_platforms }}
+  windows_adapter:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'windows')
+    uses: ./.github/workflows/g0-windows-native-adapter.yml
+  android:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'android')
+    uses: ./.github/workflows/ci-native.yml
+    with:
+      targets: '["android-arm64-v8a","android-x86_64"]'
+  android_adapter:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'android')
+    uses: ./.github/workflows/g0-android-instrumentation-adapter.yml
+  apple:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    uses: ./.github/workflows/ci-native.yml
+    with:
+      targets: '["ios-arm64","ios-simulator-arm64"]'
+  apple_adapter:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    uses: ./.github/workflows/g0-apple-xctest-adapter.yml
+  ci:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'ci')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
+  infrastructure:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
+    uses: ./.github/workflows/build-environment-contract.yml
+  release_contract:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
+    uses: ./.github/workflows/semantic-release-set-contract.yml
+  semantic_producer:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'semantic_producer')
+    uses: ./.github/workflows/semantic-sdk-producer-contract.yml
+  skia_producer:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'skia_producer')
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/r1-full-producer-contract.yml
+  pr-gate:
+    name: pr-gate
+    if: ${{ always() }}
+    needs: [classify, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Reject cancelled workflow
+        if: ${{ cancelled() }}
+        run: exit 1
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() }}
+        with: {persist-credentials: false}
+      - if: ${{ !cancelled() }}
+        env:
+          SELECTION: ${{ needs.classify.outputs.selected }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m tools.ci.pr_gate

@@ -46,10 +46,9 @@ def strip_android_runtime(output, ndk):
     run([candidates[0], '--strip-unneeded', binary])
 
 
-def build(target, directory, output, ndk=None, offline=False, nearhub_import=True):
+def _compile_install(target, directory, output, ndk=None, offline=False, nearhub_import=True):
     if output.exists():
         raise ValueError('refusing to overwrite native install: ' + str(output))
-    require_fresh_build(os.environ)
     semantic, skia_target = TARGETS[target]
     directory.mkdir(parents=True, exist_ok=True)
     facts_path = directory / 'environment.json'
@@ -95,6 +94,11 @@ def build(target, directory, output, ndk=None, offline=False, nearhub_import=Tru
     run(['cmake', '--install', directory, '--prefix', output, '--component', 'AxiomNative'], env)
     if target.startswith('android-'):
         strip_android_runtime(output, ndk)
+
+
+def build(target, directory, output, ndk=None, offline=False, nearhub_import=True):
+    require_fresh_build(os.environ)
+    _compile_install(target, directory, output, ndk, offline, nearhub_import)
     metadata = {'format': 'axiom-native-development-v1', 'target': target, 'runtime_name': 'axiom',
                 **manifest_identity(read_identity(REPO)),
                 'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),

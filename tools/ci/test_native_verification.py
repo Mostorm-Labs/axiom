@@ -1,0 +1,91 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools.ci import verify_native_sdk
+from tools.release import build_native_sdk, native_package
+from tools.release.version_identity import read_identity
+
+
+SHA = 'a' * 40
+ENV = {'GITHUB_ACTIONS': 'true', 'GITHUB_EVENT_NAME': 'pull_request',
+       'GITHUB_RUN_ID': '12', 'GITHUB_RUN_ATTEMPT': '2',
+       'GITHUB_SHA': SHA, 'AXIOM_BUILD_NUMBER': '0'}
+
+
+class NativeVerificationTest(unittest.TestCase):
+    def test_retry_produces_evidence_but_no_packagable_provenance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            version = read_identity(verify_native_sdk.REPO, {})['version']
+
+            def compile_install(target, directory, output, ndk):
+                output.mkdir(parents=True)
+                binary = native_package.PLATFORMS[target][1]
+                for name in (binary, 'include/axiom/native.h', 'licenses/skia/Skia.txt',
+                             'licenses/semantic/Protobuf.txt', 'share/axiom-native/version.json'):
+                    file = output / name
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(json.dumps({'version': version, 'buildNumber': 0}))
+
+            with patch.object(verify_native_sdk.subprocess, 'check_output', return_value=SHA + '\n'), \
+                    patch.object(verify_native_sdk, '_compile_install', side_effect=compile_install), \
+                    patch.dict(os.environ, {'AXIOM_BUILD_NUMBER': '0'}):
+                evidence = verify_native_sdk.verify('ios-arm64', ENV, repo)
+                self.assertEqual(evidence['run_attempt'], '2')
+                self.assertEqual(evidence['source_revision'], SHA)
+                output = repo / 'out/ci-native-install-ios-arm64'
+                self.assertFalse((output / 'native-manifest.json').exists())
+                with self.assertRaisesRegex(ValueError, 'provenance is required'):
+                    native_package.validate_install(output, 'ios-arm64', version, SHA)
+                self.assertEqual(json.loads((repo / 'out/ci-native-evidence-ios-arm64.json').read_text()), evidence)
+
+    def test_pr_identity_is_required_before_compilation(self):
+        invalid = [dict(GITHUB_EVENT_NAME='push'), dict(GITHUB_EVENT_NAME='workflow_dispatch'),
+                   dict(GITHUB_ACTIONS='false'), dict(AXIOM_BUILD_NUMBER='1'),
+                   dict(GITHUB_RUN_ID='0'), dict(GITHUB_RUN_ATTEMPT='0'), dict(GITHUB_SHA='b' * 40)]
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(verify_native_sdk.subprocess, 'check_output', return_value=SHA + '\n'), \
+                patch.object(verify_native_sdk, '_compile_install') as compile_install:
+            for change in invalid:
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    verify_native_sdk.verify('ios-arm64', {**ENV, **change}, Path(temp))
+            compile_install.assert_not_called()
+
+    def test_rejects_unexpected_publishable_provenance(self):
+        def compile_install(target, directory, output, ndk):
+            output.mkdir(parents=True)
+            (output / 'native-manifest.json').write_text('{}')
+
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(verify_native_sdk.subprocess, 'check_output', return_value=SHA + '\n'), \
+                patch.object(verify_native_sdk, '_compile_install', side_effect=compile_install):
+            with self.assertRaisesRegex(ValueError, 'must not produce publishable provenance'):
+                verify_native_sdk.verify('ios-arm64', ENV, Path(temp))
+            self.assertFalse((Path(temp) / 'out/ci-native-evidence-ios-arm64.json').exists())
+
+    def test_production_build_still_rejects_retry(self):
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), \
+                patch.object(build_native_sdk, '_compile_install') as compile_install:
+            with self.assertRaisesRegex(ValueError, 'new workflow run'):
+                build_native_sdk.build('ios-arm64', Path(temp) / 'build', Path(temp) / 'install')
+            compile_install.assert_not_called()
+
+    def test_workflow_separates_pr_evidence_from_production_provenance(self):
+        workflow = (verify_native_sdk.REPO / '.github/workflows/ci-native.yml').read_text()
+        self.assertIn("if: github.event_name == 'pull_request'", workflow)
+        self.assertIn('python tools/ci/verify_native_sdk.py "$TARGET"', workflow)
+        self.assertIn("if: github.event_name != 'pull_request'", workflow)
+        self.assertIn('python tools/release/build_native_sdk.py --target "$TARGET"', workflow)
+        self.assertIn("if: success() && github.event_name == 'pull_request'", workflow)
+        self.assertIn('path: out/ci-native-evidence-${{ matrix.target }}.json', workflow)
+        self.assertIn("if: always() && github.event_name != 'pull_request'", workflow)
+        self.assertIn('path: out/install-${{ matrix.target }}/native-manifest.json', workflow)
+
+
+if __name__ == '__main__':
+    unittest.main()

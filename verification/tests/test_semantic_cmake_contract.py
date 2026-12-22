@@ -39,7 +39,7 @@ class SemanticCmakeStaticTest(unittest.TestCase):
 
     def test_cmake_qualification_runs_before_producer_and_on_real_v2_package(self):
         source = (ROOT / '.github/workflows/semantic-sdk-producer-contract.yml').read_text()
-        discovery = source.split('  runtime-discovery:', 1)[1].split('  producer:', 1)[0]
+        discovery = source.split('  runtime-discovery:', 1)[1].split('  producer-check:', 1)[0]
         self.assertIn('verification.tests.test_semantic_cmake_contract', discovery)
         source = (ROOT / '.github/workflows/semantic-sdk-producer.yml').read_text()
         self.assertIn('  axiom-cmake-consumer:', source)

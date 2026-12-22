@@ -7,11 +7,19 @@ import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
+
+
+def local_link_path(raw: str) -> str | None:
+    """Return the filesystem part of a local link, keeping URL escapes intact."""
+    parts = urlsplit(raw)
+    if parts.scheme or parts.netloc or not parts.path:
+        return None
+    return parts.path
 
 
 def source_markdown():
@@ -52,8 +60,8 @@ def main() -> int:
             raw = match.group(1).strip()
             if raw.startswith("<") and raw.endswith(">"):
                 raw = raw[1:-1]
-            target = raw.split("#", 1)[0]
-            if not target or "://" in target or target.startswith(("mailto:", "#")):
+            target = local_link_path(raw)
+            if target is None:
                 continue
             resolved = source_target(path, target)
             if not resolved.exists():
