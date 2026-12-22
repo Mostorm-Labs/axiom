@@ -106,7 +106,8 @@ jobs:
         with:
           script: |
             const root = require('node:path').resolve('w' + context.runId)
-            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha)
+            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
+            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - name: Prepare isolated Windows tools
         if: runner.os == 'Windows'
         shell: powershell

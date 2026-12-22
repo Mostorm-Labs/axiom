@@ -40,15 +40,46 @@ async function download(url) {
   return Buffer.concat(parts)
 }
 
-module.exports = async function restore(cwd, sha) {
+// The Windows network intermittently resets connections to the raw host.
+// Prefer the authenticated read-only Git database API, then ask Git for
+// just this public blob. Never retry a successful transfer with a bad hash.
+async function windowsBlob(cwd, oid, github) {
+  for (let round = 1; round <= 3; ++round) {
+    try {
+      const result = await github.request('GET /repos/{owner}/{repo}/git/blobs/{file_sha}', {
+        owner: 'Mostorm-Labs', repo: 'axiom', file_sha: oid,
+        headers: {accept: 'application/vnd.github.raw+json'},
+        request: {signal: AbortSignal.timeout(240000), redirect: 'error'},
+      })
+      return Buffer.from(result.data)
+    } catch {
+      console.log('GitHub blob download interrupted, trying Git for ' + oid)
+    }
+    try {
+      const options = {cwd, timeout: 240000, stdio: ['ignore', 'pipe', 'ignore'],
+        env: {...process.env, GIT_TERMINAL_PROMPT: '0'}, maxBuffer: 64 * 1024 * 1024}
+      execFileSync('git', ['-c', 'credential.helper=', '-c', 'core.askPass=', '-c', 'http.extraHeader=',
+        '-c', 'http.version=HTTP/1.1', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head',
+        '--depth=1', 'https://github.com/Mostorm-Labs/axiom.git', oid], options)
+      return execFileSync('git', ['cat-file', 'blob', oid], options)
+    } catch {
+      console.log('Git blob transfer interrupted on attempt ' + round)
+    }
+  }
+  throw Error('Cannot retrieve reviewed Git blob ' + oid)
+}
+
+module.exports = async function restore(cwd, sha, windowsApi) {
   const git = (args, input) => execFileSync('git', args, {cwd, input, encoding:'utf8'}).trim()
   if (!/^[0-9a-f]{40}$/.test(sha) || git(['rev-parse', 'HEAD']) !== sha) throw Error('Unexpected revision')
-  await Promise.all(fonts.map(async file => {
+  for (const file of fonts) {
     const expected = git(['rev-parse', sha + ':' + file])
-    const bytes = await download('https://raw.githubusercontent.com/Mostorm-Labs/axiom/' + sha + '/' + file)
+    if (!/^[0-9a-f]{40}$/.test(expected)) throw Error('Unexpected Git object')
+    const bytes = windowsApi ? await windowsBlob(cwd, expected, windowsApi)
+      : await download('https://raw.githubusercontent.com/Mostorm-Labs/axiom/' + sha + '/' + file)
     if (git(['hash-object', '-w', '--stdin'], bytes) !== expected) throw Error('Unexpected font ' + file)
     console.log('Verified ' + file + ' at ' + expected)
-  }))
+  }
   git(['sparse-checkout', 'add', ...fonts.map(file => '/' + file)])
   for (const file of fonts) {
     if (git(['hash-object', file]) !== git(['rev-parse', sha + ':' + file])) throw Error('Wrong materialized font')
