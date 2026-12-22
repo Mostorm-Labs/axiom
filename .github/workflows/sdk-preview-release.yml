@@ -195,7 +195,7 @@ jobs:
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
-      EVIDENCE_DIR: ${{ needs.identity.outputs.direct == 'true' && (matrix.platform == 'windows' && format('w{0}/out/b', github.run_id) || format('w{0}/out/preview-build-web', github.run_id)) || format('out/preview-build-{0}', matrix.platform) }}
+      EVIDENCE_DIR: out/preview-build-${{ matrix.platform }}
       LOCAL_RUN: ${{ matrix.platform == 'windows' && needs.select-windows.outputs.windows || '' }}
       SEMANTIC_TARGET: ${{ matrix.platform == 'web' && 'web-wasm32' || 'windows-x64-msvc-static' }}
       SKIA_TARGET: ${{ matrix.platform == 'web' && 'web-wasm-webgl2' || 'windows-x64-d3d12' }}
@@ -211,10 +211,36 @@ jobs:
         shell: bash
         run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: env.DIRECT != 'true'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
+      # Retry only Git transport. The third checkout and every build/test are mandatory.
+      - id: source
+        if: env.DIRECT == 'true'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &pr-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/.aegis/results/
+            !/verification/corpus/
+            !/verification/evidence/
+            !/verification/pocs/
+      - id: retry
+        if: steps.source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
+      - name: Last checkout attempt
+        if: steps.retry.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
       - uses: actions/setup-python@v5
         if: env.DIRECT != 'true'
         with:
@@ -354,6 +380,11 @@ jobs:
           PACKET_ID: ${{ steps.share.outputs.id }}
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly
+      - name: Record local Windows package identities
+        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+        shell: cmd
+        working-directory: w${{ github.run_id }}
+        run: python .github/routing/pr_summary.py windows
       - name: Require successful local Windows verification
         if: env.LOCAL_RUN != ''
         env:
@@ -390,14 +421,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: env.WEB_PREVIEW != 'true'
+        if: env.WEB_PREVIEW != 'true' && env.DIRECT != 'true'
         with:
           name: axiom-consumer-${{ matrix.platform }}
-          path: ${{ env.DIRECT == 'true' && (matrix.platform == 'windows' && format('{0}/packet/packages/*.zip', env.ROOT) || format('w{0}/out/preview-assets/*.zip', github.run_id)) || 'out/preview-assets/*.zip' }}
+          path: out/preview-assets/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && env.DIRECT != 'true'
         with:
           name: axiom-sdk-evidence-${{ matrix.platform }}-${{ github.run_attempt }}
           path: |

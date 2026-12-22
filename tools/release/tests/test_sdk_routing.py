@@ -142,3 +142,25 @@ class TestRouting(TestCase):
                 node, cli = emsdk_node(root)
             self.assertEqual(node,root/'node/24.19.0_64bit'/binary)
             self.assertEqual(cli,root/'node/24.19.0_64bit'/npm)
+
+    def test_pr_packages_require_matching_merge_sha_and_build(self):
+        import json
+        import tempfile
+        import zipfile
+        module = spec_from_file_location('pr_summary', ROOT / '.github/routing/pr_summary.py')
+        summary = module_from_spec(module)
+        module.loader.exec_module(summary)
+        version = json.loads((ROOT / 'sdk/version.json').read_text())['version']
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+                os.environ, ROOT=temp, AXIOM_BUILD_NUMBER='150', GITHUB_STEP_SUMMARY=temp+'/summary'):
+            folder = Path(temp) / 'packet/packages'
+            folder.mkdir(parents=True)
+            for name in ['axiom-sdk-windows.zip', 'axiom-demo-windows.zip']:
+                with zipfile.ZipFile(folder/name, 'w') as archive:
+                    archive.writestr('manifest.json', json.dumps(dict(
+                        source_revision=SHA, version=version, buildNumber=150)))
+            summary.record('windows')
+            self.assertEqual((Path(temp)/'summary').read_text().count('SHA256'), 2)
+            for change in [dict(AXIOM_BUILD_NUMBER='151'), dict(GITHUB_SHA='b'*40)]:
+                with patch.dict(os.environ, **change), self.assertRaises(ValueError):
+                    summary.record('windows')

@@ -16,6 +16,8 @@ On private, same-repository PRs into main, only a matching trusted operator as a
 
 These jobs verify the GitHub PR merge SHA with read-only permissions. mac-ci-arm64-02 runs boundary, identity and Web/WASM checks with an isolated home, Python, Node and Chrome profile. windows-ci-02 runs the SDK suite and limited desktop worker. No PR jobs use the signing runner or control other workflows. Direct placement avoids any prerequisite hosted compute. Unlike release selection, a direct PR job waits in the GitHub queue if its machine is unavailable. The main push boundary check uses the same Mac for the trusted operator.
 
+Local PRs build and exercise both ZIPs, validate their revision and version, and record SHA256 digests in the job summary. The temporary packages are removed without uploading to Actions storage. Release workflows still require artifact quota for grants, evidence and packages.
+
 ## Failure rules for release selection
 
 1. Check the main revision before loading the selector. A failed read selects hosted. Dispatch one candidate per eligible target. No organization token is required.
