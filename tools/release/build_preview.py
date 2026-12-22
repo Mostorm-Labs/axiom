@@ -25,13 +25,19 @@ def run(args, env=None):
     subprocess.run([str(arg) for arg in args], env=env, check=True)
 
 
+def emsdk_node(emsdk):
+    root = emsdk / 'node/24.19.0_64bit'
+    if os.name == 'nt':
+        return root / 'node.exe', root / 'node_modules/npm/bin/npm-cli.js'
+    return root / 'bin/node', root / 'lib/node_modules/npm/bin/npm-cli.js'
+
+
 def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_preview_dir=None):
     with tempfile.TemporaryDirectory(prefix='axiom-js-package-') as temp:
         root = Path(temp).resolve()
         with zipfile.ZipFile(archive) as package:
             package.extractall(root)
-        node_root = emsdk / 'node/24.19.0_64bit'
-        node = node_root / 'node.exe'
+        node, npm = emsdk_node(emsdk)
         verifier = Path(__file__).resolve().parents[2] / 'verification/sdk_js/verify_browser.mjs'
         evidence=Path(env.get('AXIOM_VERIFICATION_OUTPUT_DIR',root/'evidence'))
         evidence.mkdir(parents=True,exist_ok=True)
@@ -47,7 +53,7 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_pr
                 env['GITHUB_RUN_ID'], env['GITHUB_RUN_ATTEMPT'])
         packed = root / 'npm-packed'
         packed.mkdir()
-        command = [node, node_root / 'node_modules/npm/bin/npm-cli.js', 'pack',
+        command = [node, npm, 'pack',
                    '--ignore-scripts', '--json', '--pack-destination', packed]
         print('COMMAND', json.dumps([str(arg) for arg in command]), flush=True)
         result = subprocess.run([str(arg) for arg in command], cwd=package_root, env=env,
@@ -86,14 +92,14 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_pr
         (application / 'package.json').write_text(
             '{"name":"axiom-external-type-consumer","private":true,"type":"module"}\n',
             encoding='utf-8')
-        install = [node, node_root / 'node_modules/npm/bin/npm-cli.js', 'install',
+        install = [node, npm, 'install',
                    '--offline', '--ignore-scripts', '--no-audit', '--no-fund', packed / filename]
         print('COMMAND', json.dumps([str(arg) for arg in install]), flush=True)
         subprocess.run([str(arg) for arg in install], cwd=application, env=env, check=True)
         types = (verifier.parent / 'api_types_test.mts').read_text(encoding='utf-8')
         (application / 'consumer.mts').write_text(
             types.replace("'../../sdk/web/axiom.mjs'", "'@mostorm/axiom'"), encoding='utf-8')
-        typecheck = [node, node_root / 'node_modules/npm/bin/npm-cli.js', 'exec',
+        typecheck = [node, npm, 'exec',
                      '--yes', '--ignore-scripts', '--package', 'typescript@5.9.3', '--',
                      'tsc', '--noEmit', '--strict', '--target', 'es2022', '--module',
                      'nodenext', '--moduleResolution', 'nodenext', 'consumer.mts']
@@ -124,7 +130,7 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_pr
 
 
 
-def main():
+def main(*, desktop_gate=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--platform', required=True, choices=['windows', 'web'])
     p.add_argument('--facts', required=True, type=Path)
@@ -173,7 +179,7 @@ def main():
         emsdk = args.emsdk.resolve(strict=True)
         env.update({'EMSDK': str(emsdk), 'EM_CONFIG': str(emsdk / '.emscripten'),
                     'EMSDK_PYTHON': sys.executable,
-                    'EMSDK_NODE': str(emsdk / 'node/24.19.0_64bit/node.exe')})
+                    'EMSDK_NODE': str(emsdk_node(emsdk)[0])})
         env['PATH'] = str(emsdk / 'upstream/emscripten') + os.pathsep + env['PATH']
         configure += ['-DAXIOM_CPU_PENDING_ERASE=ON', '-DCMAKE_TOOLCHAIN_FILE=' + (emsdk / 'upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake').as_posix(), '-DAXIOM_BUILD_JS_SDK=ON']
     run(configure, env)
@@ -203,6 +209,9 @@ def main():
                     'FC00XBrushBatchEvaluation','FC00XBrushPressureCapability','FC00XBrushBatchSemantics',
                     'FC00XCanonicalBusyPreviewProgress','FC00XPreviewBusyCanonicalProgress','FC00XBusyCanonicalPendingFeedback',
                     'FC00XFatalProviderFailure','FC00XCancelKeepsViewport','FC00XFitFullScene'}
+        if desktop_gate is not None:
+            # Trusted service builds once. A limited desktop verifies the same install and ZIPs.
+            return desktop_gate(required, build, args.output, args.revision, env)
         run(['ctest', '--test-dir', build, '-R','^('+'|'.join(sorted(required))+')$',
              '--no-tests=error', '--output-on-failure','--output-junit',build/'sdk-consumer-regressions.xml'], env)
         cases=ET.parse(build/'sdk-consumer-regressions.xml').getroot().findall('.//testcase')
@@ -216,9 +225,9 @@ def main():
         run([sys.executable, '-X', 'utf8', repo / 'verification/sdk_windows_dll/run_external.py', '--prefix', prefix,
              '--output', build / 'windows-external.json', '--export-dir', demo, '--font-assets', font_assets], env)
     else:
-        run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/api_test.mjs'], env)
-        run([emsdk / 'node/24.19.0_64bit/node.exe', '--test', repo / 'verification/sdk_js/pointer_input_test.mjs'], env)
-        run([emsdk / 'node/24.19.0_64bit/node.exe', repo / 'verification/sdk_js/verify_browser.mjs', build / 'sdk/web', args.chrome,build/'js-browser.json'], env)
+        run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/api_test.mjs'], env)
+        run([emsdk_node(emsdk)[0], '--test', repo / 'verification/sdk_js/pointer_input_test.mjs'], env)
+        run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/verify_browser.mjs', build / 'sdk/web', args.chrome,build/'js-browser.json'], env)
         run(['cmake', '--install', build, '--prefix', prefix], env)
         demo = prefix / 'js'
     assets = build_consumer_assets(args.platform, prefix, demo, repo, args.output, args.revision)

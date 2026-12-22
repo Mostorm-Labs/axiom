@@ -28,11 +28,53 @@ permissions:
 jobs:
   static-contract:
     name: ci-boundary / static-contract
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
+      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.actor) || (github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan'))) &&
+      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - name: Verify Mac identity before checkout
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
+          sparse-checkout: |
+            .github
+            tools/release
+            verification/pocs
+            verification/tools
+            verification/tests
+            verification/sdk_js
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.12"
       - name: Validate workflow routing boundaries
-        run: python3 -m unittest verification.tests.test_ci_trigger_boundaries -v
+        shell: bash
+        run: |
+          if [[ "${{ runner.environment }}" == self-hosted ]]; then
+            cd "w$GITHUB_RUN_ID"
+            export PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin"
+            export HOME="$RUNNER_TEMP/boundary-home"
+            mkdir -p "$HOME"
+          fi
+          python3 -m unittest verification.tests.test_ci_trigger_boundaries -v
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
