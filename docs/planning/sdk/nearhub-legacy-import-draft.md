@@ -1,0 +1,9 @@
+# NearHub legacy page import: development contract
+
+Status: **draft implementation, not a released SDK contract**. See [the Chinese integration guide](nearhub-legacy-integration-zh-draft.md) for actual public entry points, the JSON envelope, resource limits, ownership, platform verification and current limitations. `AXIOM_ENABLE_NEARHUB_IMPORT` defaults to ON and can be explicitly disabled.
+
+The host owns legacy SQLite and MessagePack decoding, resources, page identity and ordering, durability, retry and publication. Axiom accepts host-decoded JSON for one legacy page per fresh isolated document and uses the shared Runtime and OperationEngine; it does not read the source database or persist product data. A failed or cancelled staging document must be discarded. Completion of Runtime operations is distinct from persistence.
+
+A caller may provide an entire page once or append complete JSON envelopes in source order, once each. Batch sizing is an internal scheduling choice, subject to documented per-page and per-record resource limits, backpressure and explicit errors. Planning preserves cross-batch references and erase chronology; output reports skipped and degraded records. Native uses an asynchronous worker and private temporary files; Web uses a Worker and IndexedDB. Runtime owner-thread commits and expensive individual objects can still cause long frames. Temporary storage, source input, Runtime state and snapshot allocations all contribute to peak memory.
+
+The host must prefer previously saved new documents and must never overwrite newer edits on retry. Cross-page atomic publication, resource persistence and Axis integration are outside the current implementation and need independent product verification. Neither an implementation path nor this draft establishes cross-platform release qualification.

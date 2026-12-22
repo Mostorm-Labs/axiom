@@ -14,8 +14,9 @@ jobs:
       github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
       github.event_name == 'pull_request' && github.base_ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.actor) || (github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan'))) &&
+      github.event.pull_request.user.login == github.actor) || (github.repository == 'Mostorm-Labs/axiom' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.triggering_actor == github.actor &&
+      (github.actor == 'luckievan' || (github.event.repository.private && github.actor == vars.AXIOM_LOCAL_ACTOR)))) &&
       '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     steps:

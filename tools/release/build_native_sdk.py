@@ -46,7 +46,7 @@ def strip_android_runtime(output, ndk):
     run([candidates[0], '--strip-unneeded', binary])
 
 
-def build(target, directory, output, ndk=None, offline=False):
+def build(target, directory, output, ndk=None, offline=False, nearhub_import=True):
     if output.exists():
         raise ValueError('refusing to overwrite native install: ' + str(output))
     require_fresh_build(os.environ)
@@ -69,6 +69,7 @@ def build(target, directory, output, ndk=None, offline=False):
                  '-DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON', '-DAXIOM_BUILD_NATIVE_SDK=ON',
                  '-DAXIOM_BUILD_RUNTIME_QUALIFICATION=OFF', '-DAXIOM_INSTALL_DEVELOPER_COMPONENTS=OFF',
                  '-DAXIOM_BUILD_WINDOWS_SDK=OFF',
+                 '-DAXIOM_ENABLE_NEARHUB_IMPORT=' + ('ON' if nearhub_import else 'OFF'),
                  '-DCANVAS_SKIA_SDK_ROOT=' + skia.as_posix(),
                  '-DCanvasSkia_DIR=' + (skia / 'lib/cmake/CanvasSkia').as_posix(),
                  *consumer_cmake_arguments(Path(env['AXIOM_SEMANTIC_RUNTIME_ROOT']), Path(env['AXIOM_PROTOC']))]
@@ -98,6 +99,7 @@ def build(target, directory, output, ndk=None, offline=False):
                 **manifest_identity(read_identity(REPO)),
                 'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
                 'dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=REPO, text=True).strip()),
+                'nearhub_legacy_import': nearhub_import,
                 'qualification': 'NOT_QUALIFIED',
                 'files': {p.relative_to(output).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in output.rglob('*') if p.is_file()}}
@@ -112,6 +114,9 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--ndk', type=Path)
     parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--nearhub-import', choices=('on', 'off'), default='on',
+                        help='include the shared NearHub importer (default: on)')
     args = parser.parse_args()
-    metadata = build(args.target, args.build.resolve(), args.output.resolve(), args.ndk, args.offline)
+    metadata = build(args.target, args.build.resolve(), args.output.resolve(), args.ndk, args.offline,
+                     args.nearhub_import == 'on')
     print(json.dumps({k: v for k, v in metadata.items() if k != 'files'}))

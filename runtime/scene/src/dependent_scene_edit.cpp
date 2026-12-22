@@ -58,16 +58,25 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
             siblings = false;
             changesGroups = true;
         } else if (kind == Kind::kRichText) {
-            // An existing root text leaf owns its wrap width. Children can
-            // instead depend on a Sticky's viewport and need the full context.
-            if (!_textLayoutService || !before || !after || after->placement.parent_id ||
-                (change.flags != Flags::kContent && change.flags != Flags::kTransform) ||
+            // Root text leaves own their wrap width, including on creation.
+            // Children can depend on a Sticky viewport and need full context.
+            const bool createdRoot = !before && after && change.flags == Flags::kCreated;
+            const bool updatedRoot = before && after &&
+                (change.flags == Flags::kContent || change.flags == Flags::kTransform);
+            if (!_textLayoutService || !after || after->placement.parent_id ||
+                (!createdRoot && !updatedRoot) ||
                 !std::holds_alternative<semantic::RichTextContent>(after->content))
                 return rebuild();
             textLayout = true;
         } else if (kind == Kind::kVectorStroke || kind == Kind::kDabStroke) {
             if ((before && after) || (after && !std::holds_alternative<semantic::CompactStrokeContent>(after->content)) ||
                 (before && !std::holds_alternative<semantic::CompactStrokeContent>(before->content.get())))
+                return rebuild();
+        } else if (kind == Kind::kVectorPath) {
+            // A fresh root path has no inherited transform. Existing
+            // dependencies and routing admission are checked below.
+            if (before || !after || change.flags != Flags::kCreated || after->placement.parent_id ||
+                !after->erase_masks.empty() || !std::holds_alternative<semantic::VectorPathContent>(after->content))
                 return rebuild();
         } else if (kind != Kind::kShape && kind != Kind::kConnector) {
             return rebuild();

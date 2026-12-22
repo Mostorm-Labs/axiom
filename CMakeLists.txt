@@ -4,6 +4,8 @@ project(canvas_v2_pocs VERSION 0.1.0 LANGUAGES C CXX)
 include(cmake/AxiomSdkVersion.cmake)
 include(cmake/AxiomBuildInfo.cmake)
 
+option(AXIOM_ENABLE_NEARHUB_IMPORT
+  "Build shared NearHub legacy JSON importer" ON)
 option(AXIOM_G5_UR0_DIAGNOSTICS "Enable non-installed private UR0 observation variant" OFF)
 if(AXIOM_G5_UR0_DIAGNOSTICS)
   if(NOT EMSCRIPTEN)

@@ -1,5 +1,6 @@
 #include <axiom/native.h>
 #include "native_session.hpp"
+#include "importers/nearhub/legacy_actions.hpp"
 #include "skia_native_platform.hpp"
 #if defined(__APPLE__)
 #include "metal_surface.hpp"
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <atomic>
 #include <cmath>
+#include <iterator>
 #if defined(_WIN32)
 #include "../../common/windows_selection_cursor.hpp"
 #endif
@@ -148,6 +150,44 @@ int axiom_native_call(const char* s,const char* json,size_t length,const uint8_t
  try{slot->second=registry->call(s,{json,length},{bytes,size});}catch(...){buffers.erase(slot);throw;}
  *out=handle;return AXIOM_NATIVE_OK;
 });}
+int axiom_native_call_binary(const char* s,const char* json,size_t length,const uint8_t* bytes,size_t size,
+                             axiom_native_buffer* out,axiom_native_buffer* binary){return safe([&]() -> int {
+ if(const int status=check())return status;
+ if(!out||!binary||out==binary)return AXIOM_NATIVE_INVALID_ARGUMENT;
+ *out=0;*binary=0;
+ if(!token(s)||!json||(!bytes&&size))return AXIOM_NATIVE_INVALID_ARGUMENT;
+ std::lock_guard lock(bufferMutex);
+ if(buffers.size()>126||nextBuffer>=UINT64_MAX-1)return AXIOM_NATIVE_REJECTED;
+ const auto jsonHandle=nextBuffer++,binaryHandle=nextBuffer++;
+ auto [jsonSlot,jsonInserted]=buffers.emplace(jsonHandle,std::string{});(void)jsonInserted;
+ try {
+  auto [binarySlot,binaryInserted]=buffers.emplace(binaryHandle,std::string{});(void)binaryInserted;
+  try {jsonSlot->second=registry->call(s,{json,length},{bytes,size},&binarySlot->second);}
+  catch(...){buffers.erase(binarySlot);throw;}
+  if(binarySlot->second.empty())buffers.erase(binarySlot);else *binary=binaryHandle;
+ } catch(...){buffers.erase(jsonSlot);throw;}
+ *out=jsonHandle;return AXIOM_NATIVE_OK;
+});}
+int axiom_native_import_legacy_json(const char* s,uint32_t action,const uint8_t* bytes,size_t size,
+                                    const char* font,size_t fontLength,axiom_native_buffer* out){
+ return safe([&]() -> int {
+  if(const int status=check())return status;
+  if(!out)return AXIOM_NATIVE_INVALID_ARGUMENT;
+  *out=0;
+  if(!token(s)||action>=canvas::sdk::nearhub::kActions.size()||(!bytes&&size)||size>134217728||
+     (!font&&fontLength)||
+     (fontLength!=0&&fontLength!=32)||(fontLength&&action>AXIOM_NATIVE_LEGACY_BEGIN))
+   return AXIOM_NATIVE_INVALID_ARGUMENT;
+  if(fontLength&&!std::all_of(font,font+fontLength,[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}))
+   return AXIOM_NATIVE_INVALID_ARGUMENT;
+  std::lock_guard lock(bufferMutex);
+  if(buffers.size()>=128||nextBuffer==UINT64_MAX)return AXIOM_NATIVE_REJECTED;
+  const auto handle=nextBuffer++;auto [slot,inserted]=buffers.emplace(handle,std::string{});(void)inserted;
+  try{slot->second=registry->importLegacy(s,canvas::sdk::nearhub::kActions[action],{bytes,size},fontLength?std::string_view(font,fontLength):std::string_view{});}
+  catch(...){buffers.erase(slot);throw;}
+  *out=handle;return AXIOM_NATIVE_OK;
+ });
+}
 int axiom_native_close(const char* s){return safe([&]() -> int {if(const int status=check())return status;if(!token(s))return AXIOM_NATIVE_INVALID_ARGUMENT;return registry->close(s)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;});}
 int axiom_native_buffer_copy(axiom_native_buffer id,void* dest,size_t capacity,size_t* required){return safe([&]() -> int {std::lock_guard lock(bufferMutex);const auto it=buffers.find(id);if(it==buffers.end()||!required)return AXIOM_NATIVE_INVALID_ARGUMENT;*required=it->second.size();if(!dest||capacity<*required)return AXIOM_NATIVE_BUFFER_TOO_SMALL;std::memcpy(dest,it->second.data(),*required);return AXIOM_NATIVE_OK;});}
 int axiom_native_buffer_release(axiom_native_buffer id){return safe([&]() -> int {std::lock_guard lock(bufferMutex);return buffers.erase(id)?AXIOM_NATIVE_OK:AXIOM_NATIVE_INVALID_ARGUMENT;});}

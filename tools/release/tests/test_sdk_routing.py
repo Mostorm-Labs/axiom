@@ -5,120 +5,25 @@ from unittest import TestCase
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = spec_from_file_location('route', ROOT / '.github/routing/route.py')
-route = module_from_spec(spec)
-spec.loader.exec_module(route)
 SHA = 'a' * 40
-
-
-def job(target='windows', **overrides):
-    number, name, group = route.TARGETS[target]
-    return dict(dict(name='Local '+target, head_sha=SHA, run_attempt=1, runner_id=number,
-                     runner_name=name, runner_group_name=group, status='in_progress',
-                     steps=[{'name':'Wait for grant','status':'in_progress'}], html_url='run'),**overrides)
 
 
 @patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID='1234', AXIOM_BUILD_NUMBER='150')
 class TestRouting(TestCase):
-    def test_only_positively_identified_preflight_can_claim(self):
-        for target in route.TARGETS:
-            self.assertTrue(route.ready(job(target), target, SHA))
-        for change in (dict(head_sha='b'*40), dict(run_attempt=2), dict(runner_id=464),
-                       dict(runner_group_name='Default'), dict(runner_name='other'),
-                       dict(steps=[]), dict(status='queued'), dict(status='completed')):
-            self.assertFalse(route.ready(job(**change), 'windows', SHA))
-
-    def test_fresh_child_receives_parent_build_and_sha(self):
-        with patch.object(route,'api', side_effect=[{'workflow_run_id':88},{'jobs':[job()]}]) as api:
-            self.assertEqual(route.route('windows'),'88')
-            self.assertEqual(api.call_args_list[0].args[1],dict(ref='main', inputs=dict(
-                revision=SHA, build='150', parent='1234', target='windows')))
-            self.assertEqual(api.call_count,2)
-
-    def test_offline_busy_timeout_or_missing_desktop_is_not_granted(self):
-        for candidate in ([],[job(status='queued')],[job(status='completed')],[job(steps=[])]):
-            with patch.object(route,'api',side_effect=[{'workflow_run_id':77},{'jobs':candidate},{}]) as api, \
-                    patch.object(route.time,'monotonic',side_effect=[0,2,121]), patch.object(route.time,'sleep'):
-                self.assertEqual(route.route('windows'),'')
-                api.assert_called_with('runs/77/cancel',{})
-
-    def test_no_grant_on_dispatch_query_or_cancellation_error(self):
-        for replies in ([OSError()], [{}], [{'workflow_run_id':22},OSError(),OSError()]):
-            with patch.object(route,'api',side_effect=replies):
-                self.assertEqual(route.route('windows'),'')
-
-    def test_late_claim_is_rejected(self):
-        with patch.object(route,'api',side_effect=[{'workflow_run_id':11},{'jobs':[job()]},{}]) as api, \
-                patch.object(route.time,'monotonic',side_effect=[0,119,121,126]), patch.object(route.time,'sleep'):
-            self.assertEqual(route.route('windows'),'')
-            api.assert_called_with('runs/11/cancel',{})
-
-    def test_never_fallback_after_grant(self):
-        for state in ['failure','cancelled','skipped','timed_out','success']:
-            with patch.object(route,'jobs',return_value=[job(status='completed',conclusion=state, steps=[])]):
-                with self.assertRaises(RuntimeError):
-                    route.wait('11','windows')
-        uploaded = [dict(name='Upload verified payload',conclusion='success')]
-        with patch.object(route,'jobs',return_value=[job(status='completed',conclusion='success',steps=uploaded)]):
-            route.wait('11','windows')
-
-    def test_local_job_has_no_release_authority(self):
-        local = (ROOT/'.github/workflows/sdk-local.yml').read_text()
-        for forbidden in ['secrets.', 'actions: write', 'contents: write','npm publish','gh release','pull_request:']:
-            self.assertNotIn(forbidden,local)
-        self.assertLess(local.index('Wait for grant'),local.index('actions/checkout@'))
-        self.assertIn('github.sha == inputs.revision',local)
-        self.assertIn('persist-credentials: false',local)
-        self.assertIn('always() && runner.name',local)
-
-    def test_default_group_matches_actual_jobs_api(self):
-        # 157398198397 used group Default in runs-on, reported lowercase by the API.
-        self.assertTrue(route.ready(job('macos-arm64', runner_id=490, runner_name='mac-ci-arm64-02',
-                                        runner_group_name='default'), 'macos-arm64', SHA))
-        self.assertFalse(route.ready(job('macos-arm64', runner_group_name='mac-ci-group'),'macos-arm64',SHA))
-
-    def test_checked_in_child_requires_exact_active_parent_and_grant(self):
-        import subprocess
-        import textwrap
-        source = (ROOT/'.github/workflows/sdk-local.yml').read_text()
-        script = textwrap.dedent(source.split('          script: |\n',1)[1].split('\n      - uses:',1)[0])
-        harness = """
-        const assert = require('node:assert/strict')
-        const execute = new (async () => {}).constructor('github','context',process.argv[1])
-        const context = {repo:{owner:'Mostorm-Labs',repo:'axiom'}, runId:44, sha:'a'.repeat(40)}
-        const base = {path:'.github/workflows/sdk-preview-release.yml',event:'workflow_dispatch',
-                      head_sha:context.sha, run_attempt:1,status:'in_progress',run_number:150}
-        const originalNow = Date.now
-        async function check(change,expected=true,artifact='grant-windows-44-150') {
-          let time = 0
-          Date.now = () => (time += 100000)
-          global.setTimeout = f => f()
-          const github = {rest:{actions:{
-            async getWorkflowRun({run_id}) {
-              assert.equal(run_id,1234)
-              return {data:{...base,...change}}
-            },
-            async listWorkflowRunArtifacts({name}) {
-              return {data:{artifacts:[{name:artifact,expired:false}]}}
-            }
-          }}}
-          if (expected) await execute(github,context)
-          else await assert.rejects(execute(github,context),/Parent mismatch|No permission/)
-          Date.now = originalNow
-        }
-        ;(async () => {
-          await check({})
-          for (const state of [{status:'completed'},{event:'pull_request'},{head_sha:'b'.repeat(40)},
-                               {run_attempt:2},{run_number:149},{path:'.github/workflows/other.yml'}])
-            await check(state,false)
-          await check({},false,'grant-windows-45-150')
-          process.env.TARGET='macos-arm64'
-          process.env.AXIOM_BUILD_NUMBER='0'
-          await check({path:'.github/workflows/rn-sdk-release.yml'},true,'grant-macos-arm64-44-0')
-        })().catch(e=>{ console.error(e); process.exit(1) })
-        """
-        subprocess.run(['node','-e',harness,script],check=True,timeout=10,
-                       env=dict(os.environ,TARGET='windows',PARENT_RUN='1234'))
+    def test_manual_run_has_no_publication_or_hosted_selector(self):
+        workflow = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        self.assertNotIn('actions: write', workflow)
+        self.assertNotIn('actions/upload-artifact', workflow)
+        self.assertNotIn('actions/download-artifact', workflow)
+        for job in ['publish', 'publish-npm', 'publish-rn-npm']:
+            condition = workflow.split('  '+job+':\n', 1)[1].split('    needs:', 1)[0]
+            self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
+            self.assertIn("github.event_name == 'push' || inputs.publish_release", condition)
+        rn = (ROOT/'.github/workflows/rn-sdk-release.yml').read_text()
+        self.assertIn("github.event_name != 'pull_request'", rn)
+        self.assertIn('github.triggering_actor == github.actor', rn)
+        self.assertNotIn('secrets.', rn)
+        self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):
         for name in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
@@ -164,3 +69,90 @@ class TestRouting(TestCase):
             for change in [dict(AXIOM_BUILD_NUMBER='151'), dict(GITHUB_SHA='b'*40)]:
                 with patch.dict(os.environ, **change), self.assertRaises(ValueError):
                     summary.record('windows')
+
+    def test_public_prs_never_select_persistent_workers(self):
+        import subprocess
+        code = """
+const assert = require('node:assert/strict')
+const expression = process.argv[1]
+const run = new Function('github','vars','inputs','startsWith','return !!('+expression+')')
+const base = {repository:'Mostorm-Labs/axiom',actor:'luckievan',triggering_actor:'luckievan',sha:'abc',
+              event:{repository:{private:false},pull_request:{user:{login:'luckievan'},
+                     head:{repo:{full_name:'Mostorm-Labs/axiom'}}}},base_ref:'main',
+              ref:'refs/heads/ci/reviewed',event_name:'pull_request'}
+function check(changes, inputs, expected) {
+  assert.equal(run({...base,...changes},{},inputs,(s,p)=>s.startsWith(p)),expected)
+}
+if(process.argv[2]==='runner') {
+  check({}, {}, false)
+  check({actor:'external',triggering_actor:'external'}, {}, false)
+  check({event:{...base.event,repository:{private:true}}}, {}, true)
+} else {
+  const manual={event_name:'workflow_dispatch',ref:'refs/heads/feature'}
+  check(manual, {}, false)
+  check(manual, {reviewed_sha:'abc'}, true)
+  check(manual, {reviewed_sha:'def'}, false)
+  check({...manual,triggering_actor:'external'}, {reviewed_sha:'abc'}, false)
+  check({...manual,ref:'refs/heads/main'}, {}, true)
+  check({...manual,ref:'refs/heads/main',actor:'external',triggering_actor:'external'}, {}, false)
+  check({event_name:'push',ref:'refs/tags/v2.3.0'}, {}, true)
+}
+"""
+        for workflow in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
+            text = (ROOT/'.github/workflows'/workflow).read_text()
+            condition = text.split('runs-on: >-',1)[1].split('fromJSON(',1)[1].split("&&\n      '{",1)[0]
+            subprocess.run(['node','-e',code,' '.join(condition.split()),'runner'],check=True)
+        guard = text.split('  identity:',1)[1].split('    if: >-',1)[1].split('    runs-on:',1)[0]
+        subprocess.run(['node','-e',code,' '.join(guard.split()),'event'],check=True)
+
+    def test_chunked_public_fonts_must_match_git_objects(self):
+        import subprocess
+        import tempfile
+        script = """
+const assert = require('node:assert/strict')
+const restore = require(process.argv[1])
+const [cwd, sha] = process.argv.slice(2)
+const blob = Buffer.alloc(1024 * 1024 + 5, 65)
+let attempts = 0
+global.fetch = async (url, options) => {
+  assert(url.startsWith('https://raw.githubusercontent.com/Mostorm-Labs/axiom/' + sha + '/'))
+  assert.deepEqual(Object.keys(options.headers), ['Range'])
+  const [start, limit] = options.headers.Range.slice(6).split('-').map(Number)
+  const end = Math.min(limit, blob.length - 1)
+  if (++attempts === 1) throw Error('network')
+  return new Response(blob.subarray(start, end+1), {status:206, headers:{
+    'Content-Range':'bytes ' + start + '-' + end + '/' + blob.length}})
+}
+async function test() {
+  await assert.rejects(restore(cwd, '0'.repeat(40)), /Unexpected revision/)
+  await restore(cwd, sha)
+  assert.equal(attempts, 5)
+  const api = {request: async (endpoint, args) => {
+    assert.equal(endpoint, 'GET /repos/{owner}/{repo}/git/blobs/{file_sha}')
+    assert.equal(args.request.redirect, 'error')
+    assert.equal(args.owner + '/' + args.repo, 'Mostorm-Labs/axiom')
+    assert.match(args.file_sha, /^[a-f0-9]{40}$/)
+    return {data: blob}
+  }}
+  await restore(cwd, sha, api)
+  blob[0] = 0
+  await assert.rejects(restore(cwd, sha, api), /Unexpected font/)
+  await assert.rejects(restore(cwd, sha), /Unexpected font/)
+}
+test().catch(err => {console.error(err); process.exitCode = 1})
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=tmp, text=True).strip()
+            git('init', '--quiet')
+            for file in ['imported/Xiaolai/Xiaolai-Regular.ttf', 'noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf']:
+                path = Path(tmp)/'assets/fonts'/file
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b'A' * (1024 * 1024 + 5))
+            git('add', 'assets')
+            git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
+                'commit', '-m', 'test', '--quiet')
+            git('sparse-checkout', 'set', '--no-cone', '/.github/')
+            subprocess.run(['node','-e',script,ROOT/'.github/routing/restore-fonts.cjs',tmp,git('rev-parse','HEAD')],
+                           check=True)
+            self.assertFalse(git('status', '--porcelain'))

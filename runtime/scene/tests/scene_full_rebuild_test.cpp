@@ -1,3 +1,4 @@
+#include "canvas/scene/paint_order.hpp"
 #include "canvas/scene/direct_render_scene.hpp"
 #include "canvas/scene/scene.hpp"
 #include "canvas/scene/scene_record_store.hpp"
@@ -7,6 +8,7 @@
 #include "canvas/scene/testing/fake_spatial_index.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -561,6 +563,70 @@ void testShadowPrepareFailureDoesNotCommitEitherParticipant(TestContext& context
     EXPECT(context, diagnostics.shadow.revision == SceneRevision(0U));
 }
 
+void testFlatMixedObjectsRespectSemanticOrder(TestContext& context) {
+    // A text, shape and sticky with increasing semantic keys must form a
+    // total order regardless of ID/spatial-index candidate ordering.
+    std::array<int, 3> ids{1, 2, 3};
+    do {
+        auto text = makeRecord(ids[0], 1, WorldRect{0, 0, 10, 10});
+        auto shape = makeRecord(ids[1], 2, WorldRect{0, 0, 10, 10});
+        auto sticky = makeRecord(ids[2], 3, WorldRect{0, 0, 10, 10});
+        text.kind = canvas::SceneObjectKind::kRichText;
+        shape.kind = canvas::SceneObjectKind::kShape;
+        sticky.kind = canvas::SceneObjectKind::kSticky;
+        Scene scene(std::make_unique<DirectRenderScene>(),
+                    std::make_unique<UniformGridSpatialIndex>());
+        std::vector<SceneRecord> records{text, shape, sticky};
+        std::sort(records.begin(), records.end(), [](const auto& a, const auto& b) {
+            return a.objectId < b.objectId;
+        });
+        // Exercise the exact comparator with every possible candidate order.
+        auto actual = records;
+        const auto less = [](const auto& a, const auto& b) {
+            return canvas::scene::detail::paintOrderLess(false, a.hierarchyOrder, a.orderKey,
+                a.objectId, false, b.hierarchyOrder, b.orderKey, b.objectId);
+        };
+        std::sort(actual.begin(), actual.end(), less);
+        EXPECT(context, actual[0].objectId == text.objectId);
+        EXPECT(context, actual[1].objectId == shape.objectId);
+        EXPECT(context, actual[2].objectId == sticky.objectId);
+        for (const auto& a : actual) for (const auto& b : actual) {
+            EXPECT(context, !(less(a,b) && less(b,a)));
+            for (const auto& c : actual)
+                EXPECT(context, !(less(a,b) && less(b,c)) || less(a,c));
+        }
+        EXPECT(context, scene.replace(CompiledSceneSnapshot{
+            .sourceRevision = SceneRevision(1), .records = std::move(records)}).hasValue());
+        const auto visible = scene.query(SceneQuery{WorldRect{-1, -1, 11, 11}});
+        EXPECT(context, visible.hasValue());
+        if (visible) {
+            const auto& order = visible.value().backToFront;
+            EXPECT(context, order.size() == 3);
+            if (order.size() == 3) {
+                EXPECT(context, order[0] == text.objectId);
+                EXPECT(context, order[1] == shape.objectId);
+                EXPECT(context, order[2] == sticky.objectId);
+            }
+        }
+    } while (std::next_permutation(ids.begin(), ids.end()));
+
+    // Cross-mode comparisons must also remain transitive while an old and a
+    // new projection coexist during a publication transition.
+    struct OrderingProbe { bool ink; std::uint64_t hierarchy; std::uint64_t key; int id; };
+    std::array<OrderingProbe, 5> probes{{
+        {false, 0, 2, 1}, {false, 0, 1, 2}, {false, 1, 1, 3},
+        {false, 2, 0, 4}, {true, 0, 1, 5}}};
+    const auto less = [](const auto& a, const auto& b) {
+        return canvas::scene::detail::paintOrderLess(a.ink, a.hierarchy, a.key, a.id,
+                                                     b.ink, b.hierarchy, b.key, b.id);
+    };
+    for (const auto& a : probes) for (const auto& b : probes) for (const auto& c : probes) {
+        EXPECT(context, !less(a, a));
+        EXPECT(context, !(less(a,b) && less(b,a)));
+        EXPECT(context, !(less(a,b) && less(b,c)) || less(a,c));
+    }
+}
+
 void testFrameInputUsesOneSceneRevision(TestContext& context) {
     Scene scene(std::make_unique<DirectRenderScene>(),
                 std::make_unique<UniformGridSpatialIndex>());
@@ -600,6 +666,7 @@ int main() {
     testSpatialPrepareFailurePreservesScene(context);
     testDeltaSpatialPrepareFailurePreservesScene(context);
     testFrameInputUsesOneSceneRevision(context);
+    testFlatMixedObjectsRespectSemanticOrder(context);
     testTwoStageHitTestIsOrderIndependentAndFiltered(context);
     testInkStaysAboveShapesWithoutChangingCanonicalKeys(context);
     testHitTestToleranceAndInvalidRequests(context);

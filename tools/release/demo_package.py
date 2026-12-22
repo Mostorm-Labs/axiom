@@ -1,11 +1,12 @@
 """Assemble demo consumers separately from the SDK install tree."""
 import argparse
+import json
 from pathlib import Path
 import shutil
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.release.web_package import JS_REQUIRED
+from tools.release.web_package import validate_js_features
 from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, copy_file, stage_external_fonts
 
 
@@ -38,7 +39,9 @@ def stage_web_demo(repo, sdk, output):
     if output.is_symlink() or (output.exists() and any(output.iterdir())):
         raise ValueError(f'expected an empty Web Demo directory: {output}')
     output.mkdir(parents=True, exist_ok=True)
-    for name in JS_REQUIRED:
+    required = validate_js_features(json.loads((sdk / 'package.json').read_text()),
+                                    (p.relative_to(sdk).as_posix() for p in sdk.rglob('*') if p.is_file()))
+    for name in required:
         if not name.startswith('licenses/'):
             copy_file(sdk / name, output / name)
     shutil.copytree(sdk / 'licenses', output / 'licenses')

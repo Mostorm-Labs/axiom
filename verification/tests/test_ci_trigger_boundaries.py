@@ -211,24 +211,30 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
-        self.assertIn("needs: [identity, build, react-native, regression-proof, release-conformance, release-semantic]", github_job)
-        self.assertIn("pattern: axiom-consumer-*", github_job)
-        self.assertIn("name: axiom-consumer-native", rn)
-        standalone = rn.split("- name: Package standalone native SDKs", 1)[1].split("- uses: actions/upload-artifact@v4", 2)
-        for step in standalone[:2]:
-            self.assertIn("if: inputs.release_build_number != ''", step)
-        self.assertNotIn("if: inputs.release_build_number", standalone[2])
-        self.assertNotIn("gh release create", rn)
-        self.assertNotIn("npm publish", rn)
+        collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
+        self.assertIn("needs: [identity, build, react-native, handoff]", collector)
+        self.assertIn("local_delivery collect", collector)
+        self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic]", github_job)
+        self.assertIn("--verify-release release-assets", github_job)
+        self.assertIn("gh release create", github_job)
+        for forbidden in ("gh release", "npm publish", "contents: write", "secrets."):
+            self.assertNotIn(forbidden, rn)
+        for workflow in (release, rn):
+            for forbidden in ("actions/upload-artifact", "actions/download-artifact", "actions/cache", "actions: write"):
+                self.assertNotIn(forbidden, workflow)
         npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]
-        self.assertIn("needs: publish", npm_job)
-        self.assertIn("name: rn-sdk-packages", npm_job)
+        self.assertIn("needs: [publish, verify-release]", npm_job)
+        self.assertIn("needs.verify-release.outputs.files", npm_job)
         self.assertIn("npm publish", npm_job)
 
-    def test_react_native_android_and_web_probe_use_hosted_runner_contracts(self):
+    def test_react_native_android_and_web_probe_use_local_toolchains(self):
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
-        self.assertIn('"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"', rn)
-        self.assertNotIn("sdkmanager --licenses", rn)
+        self.assertIn("mac-ci-arm64-02/macOS/ARM64", rn)
+        self.assertIn("windows-ci-01/Windows/X64", rn)
+        self.assertIn("native-mac.sh", rn)
+        ndk = (ROOT / ".github/routing/ndk.sh").read_text()
+        self.assertIn("27.2.12479018", ndk)
+        self.assertIn("shasum -a 256 -c -", ndk)
         probe = (ROOT / "tools/release/chrome_probe.mjs").read_text(encoding="utf-8")
         self.assertIn("AbortSignal.timeout(60000)", probe)
         self.assertIn("diagnostics()", probe)

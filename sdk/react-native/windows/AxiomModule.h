@@ -55,6 +55,16 @@ struct AxiomNative {
    }catch(const std::exception& e){promise.Reject(e.what());}
   });
  }
+ REACT_METHOD(importLegacyJson)
+ void importLegacyJson(std::string token,double action,std::vector<double> input,std::string font,winrt::Microsoft::ReactNative::ReactPromise<std::string> promise)noexcept{
+  context.UIDispatcher().Post([token=std::move(token),action,input=std::move(input),font=std::move(font),promise]()mutable{
+   try{if(!std::isfinite(action)||action<0||action>8||std::floor(action)!=action)throw std::invalid_argument("action");
+    std::vector<std::uint8_t> bytes;for(auto v:input){if(v<0||v>255||std::floor(v)!=v)throw std::invalid_argument("byte");bytes.push_back(static_cast<std::uint8_t>(v));}
+    axiom_native_buffer buffer=0;if(axiom_native_import_legacy_json(token.c_str(),static_cast<uint32_t>(action),bytes.data(),bytes.size(),font.empty()?nullptr:font.data(),font.size(),&buffer))throw std::runtime_error("legacy import rejected");
+    struct Release{axiom_native_buffer b;~Release(){axiom_native_buffer_release(b);}}release{buffer};size_t n=0;axiom_native_buffer_copy(buffer,nullptr,0,&n);std::string reply(n,'\0');if(axiom_native_buffer_copy(buffer,reply.data(),n,&n))throw std::runtime_error("copy");promise.Resolve(reply);
+   }catch(const std::exception& e){promise.Reject(e.what());}
+  });
+ }
  REACT_METHOD(close)
  void close(std::string token,winrt::Microsoft::ReactNative::ReactPromise<void> promise)noexcept{context.UIDispatcher().Post([token=std::move(token),promise](){if(axiom_native_close(token.c_str()))promise.Reject("CLOSE_REJECTED: finish IME or drain data custody");else promise.Resolve();});}
 };

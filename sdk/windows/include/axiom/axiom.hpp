@@ -71,6 +71,13 @@ struct Response {
     Json value;
     std::vector<uint8_t> bytes;
 };
+enum class LegacyImportAction : uint32_t {
+    once=AXIOM_LEGACY_ONCE, begin=AXIOM_LEGACY_BEGIN, append=AXIOM_LEGACY_APPEND,
+    finish=AXIOM_LEGACY_FINISH,
+    progress=AXIOM_LEGACY_PROGRESS, cancel=AXIOM_LEGACY_CANCEL,
+    fragmentBegin=AXIOM_LEGACY_FRAGMENT_BEGIN, fragmentAppend=AXIOM_LEGACY_FRAGMENT_APPEND,
+    fragmentEnd=AXIOM_LEGACY_FRAGMENT_END
+};
 struct FontLoadProgress {
     enum class Phase { downloading, binding };
     std::string key, label, fontId;
@@ -312,6 +319,18 @@ class Runtime final {
         if (!j.value("ok", false))
             throw Error(AXIOM_REJECTED, j.value("code", std::string{"REJECTED"}), j);
         return {std::move(j), binary.bytes()};
+    }
+    Json importLegacyJson(LegacyImportAction action, std::span<const uint8_t> bytes = {},
+                          std::string_view font = {}) {
+        axiom_buffer out = 0;
+        const auto status = axiom_import_legacy_json(id_, static_cast<uint32_t>(action),
+            bytes.data(), bytes.size(), font.data(), font.size(), &out);
+        Buffer response(out);
+        check(status);
+        auto value = Json::parse(response.text());
+        if (!value.value("ok", false))
+            throw Error(AXIOM_REJECTED, value.value("code", std::string{"REJECTED"}), value);
+        return value;
     }
     bool close() {
         if (!id_)

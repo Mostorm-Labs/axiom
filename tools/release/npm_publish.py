@@ -14,7 +14,8 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.release.consumer_package import JS_REQUIRED, require_sdk_only
+from tools.release.consumer_package import require_sdk_only
+from tools.release.web_package import validate_js_features
 from tools.release.preview_package import require_font_free_payload, sha256
 from tools.release.version_identity import SEMVER, validate_manifest, identity
 
@@ -54,8 +55,6 @@ def prepare_package(archive, output, revision):
         if set(manifest['files']) != set(names) - {'manifest.json'}:
             raise ValueError('manifest file set mismatch')
         require_sdk_only(names)
-        if set(JS_REQUIRED) - set(names):
-            raise ValueError('missing required Web SDK assets')
         require_font_free_payload(names)
         for name, digest in manifest['files'].items():
             with z.open(name) as stream:
@@ -63,6 +62,7 @@ def prepare_package(archive, output, revision):
             if actual != digest:
                 raise ValueError('release member hash mismatch: ' + name)
         package = json.loads(z.read('package.json'))
+        validate_js_features(package, names)
         if package.get('name') != PACKAGE_NAME or package.get('private') is not False:
             raise ValueError('npm scope/name/private policy mismatch')
         if package.get('publishConfig') != {'access': 'restricted', 'registry': REGISTRY, 'tag': 'latest'}:

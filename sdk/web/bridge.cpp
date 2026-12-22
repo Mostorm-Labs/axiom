@@ -1,6 +1,7 @@
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 #include "session.hpp"
+#include "importers/nearhub/legacy_actions.hpp"
 
 #include <canvas/platform/web_runtime_adapter.hpp>
 #include <cmath>
@@ -137,6 +138,47 @@ axiom_js_call(const char* input, const std::uint8_t* data, std::size_t size) {
     } catch (...) {
         return "{\"ok\":false,\"code\":\"INTERNAL_FAILURE\"}";
     }
+}
+// Private WASM bridge for the root SDK's named importer facade.
+EMSCRIPTEN_KEEPALIVE const char* axiom_js_import_legacy(std::uint32_t action,
+    const std::uint8_t* data, std::size_t size, const char* font, std::size_t fontSize) {
+    static std::string output;
+    if (action >= canvas::sdk::nearhub::kActions.size() || size > 134217728 || (size && !data) ||
+        (fontSize != 0 && fontSize != 32) || (fontSize && (!font || action > 1)))
+        return "{\"ok\":false,\"code\":\"INVALID_ARGUMENT\"}";
+    try {
+        session.activateTextAccess();
+        output = session.importLegacyAction(canvas::sdk::nearhub::kActions[action], {data, size},
+                                           fontSize ? std::string_view(font, fontSize) : std::string_view{});
+        return output.c_str();
+    } catch (const std::bad_alloc&) {
+        return "{\"ok\":false,\"code\":\"OUT_OF_MEMORY\"}";
+    } catch (...) {
+        return "{\"ok\":false,\"code\":\"INTERNAL_FAILURE\"}";
+    }
+}
+EMSCRIPTEN_KEEPALIVE const char* axiom_js_import_legacy_advance() {
+    static std::string output;
+    try {
+        session.activateTextAccess();
+        output = session.importLegacyAction("advanceSingle");
+        return output.c_str();
+    } catch (...) {
+        return "{\"ok\":false,\"code\":\"INTERNAL_FAILURE\"}";
+    }
+}
+// Private worker-to-Session transport. It is not exported from the JS facade.
+EMSCRIPTEN_KEEPALIVE const char* axiom_js_nearhub_planned(std::uint32_t action,
+    const std::uint8_t* data, std::size_t size) {
+    static std::string output;
+    static constexpr std::string_view actions[] = {"beginPlanned", "reportPlanned", "appendPlanned", "finishPlanned"};
+    if (action >= 4 || size > 32 * 1024 * 1024 || (size && !data))
+        return "{\"ok\":false,\"code\":\"INVALID_ARGUMENT\"}";
+    try {
+        session.activateTextAccess();
+        output = session.importLegacyAction(actions[action], {data, size});
+        return output.c_str();
+    } catch (...) { return "{\"ok\":false,\"code\":\"INTERNAL_FAILURE\"}"; }
 }
 }
 

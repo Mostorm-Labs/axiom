@@ -3,8 +3,12 @@ name: Axiom SDK and demo release
 on:
   workflow_dispatch:
     inputs:
+      reviewed_sha:
+        description: 'Full reviewed commit SHA for a manual build outside main'
+        type: string
+        required: false
       web_preview:
-        description: 'Web only: validate and upload an npm tarball, or also publish it from main'
+        description: 'Web only: validate a local npm tarball, or also publish it from main'
         type: choice
         default: 'off'
         options:
@@ -63,18 +67,36 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
     uses: ./.github/workflows/g1-semantic-codec.yml
   identity:
-    if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only || inputs.web_preview != 'off'
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
+       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
+        (!github.event.repository.private && github.actor == 'luckievan')) &&
+       ((github.event_name == 'workflow_dispatch' &&
+         (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha))) ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) &&
+       (!inputs.browser_probe_only || inputs.web_preview != 'off'))
     runs-on: >-
-      ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
-      github.event_name == 'pull_request' && github.base_ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.actor) &&
+      ${{ fromJSON((github.event_name != 'pull_request' ||
+      (github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+       github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
+       github.event_name == 'pull_request' && github.base_ref == 'main' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == github.actor)) &&
       '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
+    timeout-minutes: 20
     outputs:
       direct: ${{ steps.identity.outputs.direct }}
       build_number: ${{ steps.identity.outputs.build_number }}
     steps:
+      - name: Require a trusted main commit for publication
+        if: github.event_name == 'push' || inputs.publish_release
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref:'main'})
+            if (!context.ref.startsWith('refs/tags/v') || main.sha !== context.sha)
+              throw Error('Publication requires a main release tag')
       - name: Validate Web preview dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.web_preview != 'off'
         shell: bash
@@ -100,8 +122,10 @@ jobs:
         if: runner.environment == 'self-hosted'
         shell: bash
         run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
+      - id: checkout_source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &identity-source
           ref: ${{ github.sha }}
           persist-credentials: false
           path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
@@ -109,6 +133,15 @@ jobs:
             .github
             tools
             sdk
+      - id: retry_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *identity-source
+      - name: Require a successful checkout
+        if: steps.retry_source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *identity-source
       - name: Use the runner's Node runtime for identity unit tests
         if: runner.environment == 'self-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -130,6 +163,9 @@ jobs:
           python3 -m unittest discover -s .github/desktop -v
           python3 -m unittest tools.release.tests.test_wecom_release -v
           python3 tools/release/version_identity.py --ci --require-fresh-build
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            test "$GITHUB_REF_NAME" = "v$(python3 -c 'import json; print(json.load(open("sdk/version.json"))["version"])')"
+          fi
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
       - name: Remove isolated Mac checkout
         if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
@@ -143,58 +179,52 @@ jobs:
           exit 1
 
   browser-probe:
-    if: github.event_name == 'workflow_dispatch' && inputs.browser_probe_only && inputs.web_preview == 'off'
-    runs-on: windows-2025
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.browser_probe_only && !inputs.publish_release &&
+      inputs.web_preview == 'off' && github.repository == 'Mostorm-Labs/axiom' &&
+      (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha)) &&
+      github.actor == 'luckievan' && github.triggering_actor == github.actor
+    runs-on: &mac
+      group: Default
+      labels: [self-hosted, macOS, ARM64]
     timeout-minutes: 10
     steps:
-      - name: Enable long evidence paths before checkout
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
+      - name: Verify Mac before checkout
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Probe real Chrome startup
-        shell: pwsh
-        run: |
-          node --version
-          Get-Item "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" | Select-Object FullName, @{Name='Version';Expression={$_.VersionInfo.ProductVersion}}
-          node tools/release/chrome_probe.mjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" out/chrome-probe.json
-          exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
-        if: always()
+          path: probe${{ github.run_id }}
+          sparse-checkout: tools/release
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
-          name: axiom-chrome-probe-${{ github.run_attempt }}
-          path: out/chrome-probe.json
-  select-windows:
-    needs: identity
-    if: >-
-      github.event_name != 'pull_request' && !inputs.browser_probe_only &&
-      inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
-    permissions:
-      actions: write
-      contents: read
-    uses: ./.github/workflows/sdk-route.yml
-    with:
-      scope: sdk
-      build: ${{ needs.identity.outputs.build_number }}
+          script: core.addPath(require('node:path').dirname(process.execPath))
+      - name: Probe isolated Chrome on the Web builder
+        working-directory: probe${{ github.run_id }}
+        run: |
+          export HOME="$RUNNER_TEMP/probe"
+          mkdir -p "$HOME"
+          node tools/release/chrome_probe.mjs '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' "$RUNNER_TEMP/probe.json"
+      - if: always() && runner.name == 'mac-ci-arm64-02'
+        run: /usr/bin/python3 -c 'import os,shutil; shutil.rmtree("probe"+os.environ["GITHUB_RUN_ID"],ignore_errors=True)'
 
   build:
-    needs: [identity, select-windows]
+    needs: identity
     permissions:
       contents: read
-      actions: read
     outputs:
+      windows: ${{ steps.windows.outputs.windows }}
+      web: ${{ steps.web.outputs.web }}
       npm_preview_version: ${{ steps.preview.outputs.version }}
       npm_preview_sha256: ${{ steps.preview.outputs.sha256 }}
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
-      (needs.select-windows.result == 'success' || needs.select-windows.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only)
     name: Build and verify ${{ matrix.platform }}
     runs-on: >-
       ${{ fromJSON(needs.identity.outputs.direct == 'true' &&
       (matrix.platform == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') ||
-      (matrix.platform == 'windows' && needs.select-windows.outputs.windows != '' && '"ubuntu-24.04"' || '"windows-2025"')) }}
+      '"windows-2025"') }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -209,8 +239,8 @@ jobs:
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
-      EVIDENCE_DIR: out/preview-build-${{ matrix.platform }}
-      LOCAL_RUN: ${{ matrix.platform == 'windows' && needs.select-windows.outputs.windows || '' }}
+      FULL_CI: ${{ github.event_name != 'pull_request' && inputs.web_preview != 'validate' && inputs.web_preview != 'publish' }}
+      DELIVER: ${{ github.event_name != 'pull_request' && inputs.web_preview != 'validate' && inputs.web_preview != 'publish' }}
       SEMANTIC_TARGET: ${{ matrix.platform == 'web' && 'web-wasm32' || 'windows-x64-msvc-static' }}
       SKIA_TARGET: ${{ matrix.platform == 'web' && 'web-wasm-webgl2' || 'windows-x64-d3d12' }}
       WEB_PREVIEW: ${{ inputs.web_preview == 'validate' || inputs.web_preview == 'publish' }}
@@ -246,6 +276,9 @@ jobs:
             !/verification/corpus/
             !/verification/evidence/
             !/verification/pocs/
+            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
+            ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
+            ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
       - id: retry
         if: steps.source.outcome == 'failure'
         continue-on-error: true
@@ -255,16 +288,24 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - name: Verify and restore the reviewed public font blobs
+        if: env.DIRECT == 'true' && !github.event.repository.private
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
+            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - uses: actions/setup-python@v5
         if: env.DIRECT != 'true'
         with:
           python-version: '3.12'
       - name: Ensure locked MSVC toolset is installed
-        if: env.DIRECT != 'true' && env.LOCAL_RUN == '' && matrix.platform == 'windows'
+        if: env.DIRECT != 'true' && matrix.platform == 'windows'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: env.DIRECT != 'true' && env.LOCAL_RUN == '' && matrix.platform == 'windows'
+        if: env.DIRECT != 'true' && matrix.platform == 'windows'
         with:
           arch: x64
           toolset: '14.51'
@@ -275,16 +316,16 @@ jobs:
           node tools/release/chrome_probe.mjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" out/preview-build-web/chrome-probe.json
           exit $LASTEXITCODE
       - name: Install build utilities
-        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true'
         run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
       - name: Stage locked private release assets
-        if: env.DIRECT != 'true' && env.LOCAL_RUN == '' && github.event.repository.private
+        if: env.DIRECT != 'true' && github.event.repository.private
         env:
           READ_TOKEN: ${{ github.token }}
         shell: pwsh
         run: python tools/release/stage_locked_assets.py $env:SEMANTIC_TARGET $env:SKIA_TARGET
       - name: Resolve locked Semantic SDK and lightweight dependencies
-        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true'
         shell: pwsh
         run: |
           python tools/setup_build_environment.py --core --semantic --target $env:SEMANTIC_TARGET --facts-output out/preview-facts.json --status
@@ -295,7 +336,7 @@ jobs:
         if: env.DIRECT != 'true' && matrix.platform == 'web'
         run: python tools/bootstrap_deps.py --web
       - name: Fetch locked Skia SDK
-        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true'
         run: >-
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json
           --lock r1-full-skia-sdk.lock.json --target $env:SKIA_TARGET --variant release
@@ -315,7 +356,7 @@ jobs:
         if: env.DIRECT != 'true' && matrix.platform == 'web'
         run: python -m unittest verification.sdk_js.test_server -v
       - name: Build, test and package
-        if: env.DIRECT != 'true' && env.LOCAL_RUN == ''
+        if: env.DIRECT != 'true'
         shell: pwsh
         run: |
           $taskArgs = @('--platform', '${{ matrix.platform }}', '--facts', 'out/preview-facts.json', '--skia', ".deps/skia-sdk/$env:SKIA_TARGET/release", '--build', 'out/preview-build-${{ matrix.platform }}', '--output', 'out/preview-assets', '--revision', '${{ github.sha }}')
@@ -347,7 +388,8 @@ jobs:
           READ_TOKEN: ${{ github.token }}
           SSL_CERT_FILE: /etc/ssl/cert.pem
         run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
-      - name: Web SDK, browser, package and consumer tests
+      - id: web
+        name: Web SDK, browser, package and consumer tests
         if: env.DIRECT == 'true' && matrix.platform == 'web'
         shell: bash
         working-directory: w${{ github.run_id }}
@@ -394,68 +436,35 @@ jobs:
           PACKET_ID: ${{ steps.share.outputs.id }}
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly
-      - name: Record local Windows package identities
+      - id: windows
+        name: Record local Windows package identities
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
         shell: cmd
         working-directory: w${{ github.run_id }}
-        run: python .github/routing/pr_summary.py windows
-      - name: Require successful local Windows verification
-        if: env.LOCAL_RUN != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/routing/route.py wait "$LOCAL_RUN" windows
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: env.LOCAL_RUN != ''
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ env.LOCAL_RUN }}
-          name: verified-windows
-          path: out/preview-assets
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: env.LOCAL_RUN != ''
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ env.LOCAL_RUN }}
-          name: desktop-evidence
-          path: out/preview-build-windows
+        run: |
+          python .github/routing/pr_summary.py windows || exit /b 1
+          if /i "%FULL_CI%"=="true" (
+            python -m tools.release.local_delivery windows || exit /b 1
+          )
       - name: Record verified npm tarball
         if: env.WEB_PREVIEW == 'true'
         id: preview
-        shell: pwsh
+        shell: bash
+        working-directory: w${{ github.run_id }}
+        env:
+          KEEP: ${{ inputs.web_preview == 'publish' }}
         run: |
-          $package = Get-Content -Raw out/preview-build-web/evidence/npm-preview.json | ConvertFrom-Json
-          "version=$($package.version)" >> $env:GITHUB_OUTPUT
-          "sha256=$($package.sha256)" >> $env:GITHUB_OUTPUT
-          "Verified npm tarball: $($package.filename)" >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: env.WEB_PREVIEW == 'true'
-        with:
-          name: axiom-web-preview-npm-${{ github.run_attempt }}
-          path: out/web-preview/*.tgz
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: env.WEB_PREVIEW != 'true' && env.DIRECT != 'true'
-        with:
-          name: axiom-consumer-${{ matrix.platform }}
-          path: out/preview-assets/*.zip
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && env.DIRECT != 'true'
-        with:
-          name: axiom-sdk-evidence-${{ matrix.platform }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.EVIDENCE_DIR }}/windows-external.json
-            ${{ env.EVIDENCE_DIR }}/windows-zip-external.json
-            ${{ env.EVIDENCE_DIR }}/sdk-consumer-regressions.xml
-            ${{ env.EVIDENCE_DIR }}/desktop.xml
-            ${{ env.EVIDENCE_DIR }}/js-browser.json
-            ${{ env.EVIDENCE_DIR }}/chrome-probe.json
-            ${{ env.EVIDENCE_DIR }}/evidence/*.json
-          if-no-files-found: warn
-          retention-days: 90
-
+          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 - <<'PYTHON'
+          import json, os, pathlib, shutil
+          info = json.loads(pathlib.Path('out/preview-build-web/evidence/npm-preview.json').read_text())
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              for key in ('version','sha256'):
+                  print(key+'='+info[key],file=output)
+          if os.environ['KEEP']=='true':
+              folder = pathlib.Path(os.environ['RUNNER_TEMP']).parent/('axiom-preview-'+os.environ['GITHUB_RUN_ID'])
+              folder.mkdir(mode=0o700)
+              shutil.copyfile(pathlib.Path('out/web-preview')/info['filename'],folder/info['filename'])
+          PYTHON
       - name: Remove isolated Windows checkout
         if: always() && env.DIRECT == 'true' && runner.name == 'windows-ci-02'
         shell: powershell
@@ -473,13 +482,158 @@ jobs:
           done
           exit 1
 
+  react-native:
+    if: github.event_name != 'pull_request' && !inputs.browser_probe_only && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
+    needs: identity
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rn-sdk-release.yml
+    with:
+      release_build_number: ${{ needs.identity.outputs.build_number }}
+      reviewed_sha: ${{ github.sha }}
+
+  handoff:
+    name: Local delivery ${{ matrix.role }}
+    needs: [identity, build, react-native]
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [web, windows, winrn]
+    runs-on: >-
+      ${{ fromJSON(matrix.role == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' ||
+      matrix.role == 'winrn' && '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
+      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    timeout-minutes: 15
+    steps:
+      - name: Require original runner and load bundled Node
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          ROLE: ${{ matrix.role }}
+        with:
+          script: |
+            const machines = {web:'mac-ci-arm64-02/macOS/ARM64',windows:'windows-ci-02/Windows/X64',winrn:'windows-ci-01/Windows/X64'}
+            const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, ROLE} = process.env
+            if ([RUNNER_NAME,RUNNER_OS,RUNNER_ARCH].join('/') !== machines[ROLE]) throw Error('Unexpected host')
+            core.addPath(require('node:path').dirname(process.execPath))
+      - id: checkout_source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &handoff-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/routing
+          path: transfer-${{ github.run_id }}
+      - id: retry_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *handoff-source
+      - name: Require a successful checkout
+        if: steps.retry_source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *handoff-source
+      - name: Transfer only the expected Windows files over temporary mutual TLS
+        working-directory: transfer-${{ github.run_id }}
+        env:
+          ROLE: ${{ matrix.role }}
+          WINDOWS_RECEIPT: ${{ needs.build.outputs.windows }}
+          WEB_RECEIPT: ${{ needs.build.outputs.web }}
+          WINRN_RECEIPT: ${{ needs.react-native.outputs.winrn }}
+        run: node .github/routing/handoff.mjs
+      - name: Remove handoff checkout
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            require('node:fs').rmSync('transfer-' + context.runId, {recursive:true,force:true,maxRetries:3})
+
+  verify-release:
+    needs: [identity, build, react-native, handoff]
+    runs-on: *mac
+    timeout-minutes: 15
+    outputs:
+      files: ${{ steps.collect.outputs.files }}
+    steps:
+      - name: Verify Mac identity
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - id: checkout_source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &verify-release-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+          path: w${{ github.run_id }}
+      - id: retry_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *verify-release-source
+      - name: Require a successful checkout
+        if: steps.retry_source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *verify-release-source
+      - id: collect
+        name: Verify release identity, SDK and demo pairs, shared fonts and native receipts
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          WINDOWS_RECEIPT: ${{ needs.build.outputs.windows }}
+          WEB_RECEIPT: ${{ needs.build.outputs.web }}
+          APPLE_RECEIPT: ${{ needs.react-native.outputs.apple }}
+          WINRN_RECEIPT: ${{ needs.react-native.outputs.winrn }}
+        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m tools.release.local_delivery collect
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
+  cleanup-delivery:
+    needs: [identity, build, react-native, handoff, verify-release]
+    if: >-
+      always() && needs.identity.outputs.direct == 'true' && github.event_name != 'pull_request' &&
+      !inputs.browser_probe_only && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [web, windows, winrn]
+    runs-on: >-
+      ${{ fromJSON(matrix.role == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' ||
+      matrix.role == 'winrn' && '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
+      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Remove run keys and temporary packages
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          ROLE: ${{ matrix.role }}
+          KEEP: ${{ matrix.role == 'web' && needs.verify-release.result == 'success' && (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') }}
+        with:
+          script: |
+            const machines = {web:'mac-ci-arm64-02',windows:'windows-ci-02',winrn:'windows-ci-01'}
+            if (process.env.RUNNER_NAME !== machines[process.env.ROLE]) throw Error('Unexpected cleanup host')
+            const dest = require('node:path').join(process.env.RUNNER_TEMP, '..', 'axiom-delivery-' + context.runId)
+            const fs = require('node:fs')
+            const opts = {recursive:true,force:true,maxRetries:3}
+            if (process.env.KEEP === 'true') fs.rmSync(dest+'/tls',opts)
+            else fs.rmSync(dest,opts)
+
   publish-web-preview:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
       !inputs.publish_release && !inputs.browser_probe_only &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
     needs: [build, regression-proof, release-conformance, release-semantic]
-    runs-on: macos-15
+    runs-on: *mac
     timeout-minutes: 15
     outputs:
       published_identity: ${{ steps.verify.outputs.identity }}
@@ -491,36 +645,44 @@ jobs:
       SHA256: ${{ needs.build.outputs.npm_preview_sha256 }}
       REGISTRY: http://npm.nearhub.cc/
     steps:
-      - name: Require a new preview dispatch
-        if: github.run_attempt != '1'
+      - name: Require the release Mac and isolate tools
         shell: bash
         run: |
-          echo "Start a new dispatch. Inspect the original npm version before retrying publication." >&2
-          exit 1
-      - uses: actions/checkout@v4
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
+          echo "HOME=$home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
+          path: w${{ github.run_id }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: axiom-web-preview-npm-${{ github.run_attempt }}
-          path: npm-assets
+          sparse-checkout: |
+            tools
+            sdk
+      - name: Load locked Node and isolate npm credentials
+        working-directory: w${{ github.run_id }}
+        run: |
+          python3 tools/bootstrap_deps.py --node
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+          printf '%s\n' '@mostorm:registry=http://npm.nearhub.cc/' '//npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}' > "$HOME/.npmrc"
+          echo "NPM_CONFIG_USERCONFIG=$HOME/.npmrc" >> "$GITHUB_ENV"
       - name: Bind the tarball to the successful Web verification
         id: verify
         shell: bash
+        working-directory: w${{ github.run_id }}
         run: |
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-web\.$GITHUB_RUN_ID\.$GITHUB_RUN_ATTEMPT$ ]]
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
-          archive="./npm-assets/mostorm-axiom-$VERSION.tgz"
+          archive="$RUNNER_TEMP/../axiom-preview-$GITHUB_RUN_ID/mostorm-axiom-$VERSION.tgz"
           printf '%s  %s\n' "$SHA256" "$archive" | /usr/bin/shasum -a 256 --check
           identity=$(python3 -m tools.release.wecom_release preview-identity "$archive")
           printf 'archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"
           printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          registry-url: 'http://npm.nearhub.cc/'
-          scope: '@mostorm'
-          always-auth: true
       - name: Publish and verify the private Web preview
         id: publish
         if: github.run_attempt == '1'
@@ -528,6 +690,7 @@ jobs:
           ARCHIVE: ${{ steps.verify.outputs.archive }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
         shell: bash
+        working-directory: w${{ github.run_id }}
         run: |
           set -euo pipefail
           test -n "$NODE_AUTH_TOKEN" || { echo "Missing AXIOM_NPM_TOKEN repository secret"; exit 1; }
@@ -540,47 +703,59 @@ jobs:
           tags=$(npm view @mostorm/axiom dist-tags --json --registry="$REGISTRY" --prefer-online)
           node -e 'if (JSON.parse(process.argv[1])["web-preview"] !== process.env.VERSION) process.exit(1)' "$tags"
           printf 'baseline=%s\n' "$baseline" >> "$GITHUB_OUTPUT"
-
-  react-native:
-    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: identity
-    # Forward only to the nested hosted selector. Native and package jobs stay read-only.
-    permissions:
-      contents: read
-      actions: write
-    uses: ./.github/workflows/rn-sdk-release.yml
-    with:
-      release_build_number: ${{ needs.identity.outputs.build_number }}
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
 
   publish:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: [identity, build, react-native, regression-proof, release-conformance, release-semantic]
+    needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic]
     env:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
-    runs-on: ubuntu-24.04
+    runs-on: *mac
     timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - name: Enable long evidence paths before checkout
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: axiom-consumer-*
-          path: release-assets
-          merge-multiple: true
-      - name: Verify all assets and source identity
+      - name: Require the release Mac and isolate tools
+        shell: bash
         run: |
-          python tools/release/consumer_package.py --package-fonts release-assets --revision "$GITHUB_SHA"
-          python tools/release/consumer_package.py --verify-release release-assets --revision "$GITHUB_SHA"
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
+          echo "HOME=$home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: w${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+      - name: Restore exactly the approved bytes from the private handoff
+        env:
+          DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
+        working-directory: w${{ github.run_id }}
+        run: python3 -m tools.release.local_delivery restore release-assets
+      - name: Recheck the exact archives before publication
+        working-directory: w${{ github.run_id }}
+        run: python3 tools/release/consumer_package.py --verify-release release-assets --revision "$GITHUB_SHA"
       - name: Publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
+        working-directory: w${{ github.run_id }}
         run: |
           set -euo pipefail
           cat > release-notes.txt <<'EOF'
@@ -592,90 +767,156 @@ jobs:
           EOF
           printf '\nSee the [release workflow](%s/%s/actions/runs/%s) for npm publication status.\n' \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-notes.txt
-          display_version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
-          version=$(python -c 'import json; print(json.load(open("release-assets/release.json"))["version"])')
+          display_version=$(python3 -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
+          version=$(python3 -c 'import json; print(json.load(open("release-assets/release.json"))["version"])')
           test "$GITHUB_REF_NAME" = "v$version"
           gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --title "Axiom SDK $display_version" --notes-file release-notes.txt
           gh release upload "$GITHUB_REF_NAME" release-assets/*.zip release-assets/SHA256SUMS release-assets/release.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest=true
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
 
   publish-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: publish
-    runs-on: macos-15
+    needs: [publish, verify-release]
+    runs-on: *mac
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - name: Enable long evidence paths before checkout
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
+      - name: Require the release Mac and isolate tools
+        shell: bash
+        run: |
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
+          echo "HOME=$home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
+          path: w${{ github.run_id }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          registry-url: 'http://npm.nearhub.cc/'
-          scope: '@mostorm'
-          always-auth: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: axiom-consumer-web
-          path: npm-assets
+          sparse-checkout: |
+            tools
+            sdk
+      - name: Restore exactly the approved bytes from the private handoff
+        env:
+          DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
+        working-directory: w${{ github.run_id }}
+        run: python3 -m tools.release.local_delivery restore release-assets
+      - name: Load locked Node and isolate npm credentials
+        working-directory: w${{ github.run_id }}
+        run: |
+          python3 tools/bootstrap_deps.py --node
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+          printf '%s\n' '@mostorm:registry=http://npm.nearhub.cc/' '//npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}' > "$HOME/.npmrc"
+          echo "NPM_CONFIG_USERCONFIG=$HOME/.npmrc" >> "$GITHUB_ENV"
       - name: Verify the exact Web Release payload
+        working-directory: w${{ github.run_id }}
         run: >-
-          python tools/release/npm_publish.py
-          --archive npm-assets/axiom-sdk-js.zip
+          python3 tools/release/npm_publish.py
+          --archive release-assets/axiom-sdk-js.zip
           --output npm-package --revision "$GITHUB_SHA"
       - name: Publish the private npm package
         env:
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
         shell: bash
+        working-directory: w${{ github.run_id }}
         run: |
           set -euo pipefail
           test -n "$NODE_AUTH_TOKEN" || { echo "Missing AXIOM_NPM_TOKEN repository secret"; exit 1; }
           npm whoami --registry=http://npm.nearhub.cc/
           version=$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync("npm-package/package.json", "utf8")).version)')
-          npm pack ./npm-package --ignore-scripts --pack-destination npm-assets
-          npm publish "./npm-assets/mostorm-axiom-$version.tgz" --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/ --fetch-retries=0 --fetch-timeout=210000
+          npm pack ./npm-package --ignore-scripts --pack-destination release-assets
+          npm publish "./release-assets/mostorm-axiom-$version.tgz" --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/ --fetch-retries=0 --fetch-timeout=210000
           npm view "@mostorm/axiom@$version" version --json --registry=http://npm.nearhub.cc/
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
 
   publish-rn-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: publish
-    runs-on: macos-15
+    needs: [publish, verify-release]
+    runs-on: *mac
     timeout-minutes: 25
     permissions:
       contents: read
     steps:
-      - uses: actions/setup-node@v4
+      - name: Require the release Mac and isolate tools
+        shell: bash
+        run: |
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
+          echo "HOME=$home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          node-version: '22'
-          registry-url: 'http://npm.nearhub.cc/'
-          scope: '@mostorm'
-          always-auth: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: rn-sdk-packages
-          path: out/rn-sdk
+          ref: ${{ github.sha }}
+          path: w${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+      - name: Restore exactly the approved bytes from the private handoff
+        env:
+          DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
+        working-directory: w${{ github.run_id }}
+        run: python3 -m tools.release.local_delivery restore release-assets
+      - name: Load locked Node and isolate npm credentials
+        working-directory: w${{ github.run_id }}
+        run: |
+          python3 tools/bootstrap_deps.py --node
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+          printf '%s\n' '@mostorm:registry=http://npm.nearhub.cc/' '//npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}' > "$HOME/.npmrc"
+          echo "NPM_CONFIG_USERCONFIG=$HOME/.npmrc" >> "$GITHUB_ENV"
       - name: Publish five packages to the restricted registry
         env:
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
         shell: bash
+        working-directory: w${{ github.run_id }}
         run: |
           set -euo pipefail
           test -n "$NODE_AUTH_TOKEN"
           npm whoami --registry=http://npm.nearhub.cc/
           version=${GITHUB_REF_NAME#v}
           for package in mostorm-axiom-react-native mostorm-axiom-react-native-{macos,ios,android,windows}; do
-            npm publish "out/rn-sdk/rn-tarballs/$package-$version.tgz" \
+            npm publish "release-assets/$package-$version.tgz" \
               --ignore-scripts --access restricted --tag latest --registry=http://npm.nearhub.cc/ \
               --fetch-retries=0 --fetch-timeout=210000
           done
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
 
   notify-wecom:
     name: Notify WeCom of the SDK publication
@@ -690,17 +931,38 @@ jobs:
         !inputs.publish_release && !inputs.browser_probe_only && github.ref == 'refs/heads/main' &&
         needs.publish-web-preview.result == 'success'))
     needs: [publish, publish-npm, publish-rn-npm, publish-web-preview]
-    runs-on: ubuntu-24.04
+    runs-on: *mac
     timeout-minutes: 10
     permissions:
       actions: read
       contents: read
     steps:
+      - name: Require the release Mac and isolate tools
+        shell: bash
+        run: |
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
+          echo "HOME=$home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: w${{ github.run_id }}
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: |
+            tools
+            sdk
       - name: Check for an accepted notification from this run
         id: prior
         if: github.run_attempt > 1
         env:
           GH_TOKEN: ${{ github.token }}
+        working-directory: w${{ github.run_id }}
         run: |
           # A skipped or failed send has no receipt. A successful send step is the receipt.
           sent=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
@@ -709,11 +971,6 @@ jobs:
             echo "accepted=true" >> "$GITHUB_OUTPUT"
             echo "WeCom already accepted this release notification in a prior attempt."
           fi
-      - uses: actions/checkout@v4
-        if: steps.prior.outputs.accepted != 'true'
-        with:
-          persist-credentials: false
-          fetch-depth: 0
       - name: Prepare the verified publication message
         if: steps.prior.outputs.accepted != 'true'
         env:
@@ -721,9 +978,21 @@ jobs:
           CHANNEL: ${{ needs.publish-web-preview.result == 'success' && 'web' || 'full' }}
           WEB_IDENTITY: ${{ needs.publish-web-preview.outputs.published_identity }}
           WEB_BASELINE: ${{ needs.publish-web-preview.outputs.baseline }}
+        working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.wecom_release render > "$RUNNER_TEMP/wecom-message.md"
       - name: Send WeCom notification
         if: steps.prior.outputs.accepted != 'true'
         env:
           WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
+        working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.wecom_release send "$RUNNER_TEMP/wecom-message.md"
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1

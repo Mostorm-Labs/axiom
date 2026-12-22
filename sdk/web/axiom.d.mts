@@ -20,6 +20,26 @@ export interface AnchorLayer {
   dispose(): void;
 }
 export function createAnchorLayer(options: {runtime: Runtime}): AnchorLayer;
+/** Host-decoded UTF-8 JSON. One old page maps to one fresh Axiom document. */
+export type LegacyJson = string | Uint8Array;
+export interface LegacyImportReport {
+  converted: number;
+  skipped: {id:string;reason:string}[];
+  degradations: string[];
+  degradedItems?: {id:string;reason:string}[];
+}
+export interface LegacyImportProgress {
+  phase:string;
+  processed?:number; total?:number|null; pass?:number;
+  scannedRows?:number; replayedRows?:number; totalRows?:number|null;
+  processedSteps?:number; skipped?:number; readyForInput?:boolean; report?:LegacyImportReport;
+}
+export interface LegacyImportSession {
+  append(json:LegacyJson):Promise<LegacyImportProgress>;
+  finish():Promise<LegacyImportReport>;
+  progress():Promise<LegacyImportProgress>;
+  cancel():Promise<LegacyImportProgress>;
+}
 export type WasmTransferProgress =
   | {
       source: 'network';
@@ -69,6 +89,9 @@ export interface RuntimeOptions {
   restore?: {bytes:Uint8Array;metadata:{documentRevision:Revision;recoveryFrontier:number[];checkpointDigest:number[];resourceBinding:Revision}};
 }
 export interface Runtime {
+  importLegacyJson(json:LegacyJson,options?:{fontId?:Id128;signal?:AbortSignal;
+    onProgress?:(progress:LegacyImportProgress)=>void}):Promise<LegacyImportReport>;
+  beginLegacyImport(options?:{fontId?:Id128;onProgress?:(progress:LegacyImportProgress)=>void}):Promise<LegacyImportSession>;
   createVectorPath(options:VectorPathOptions):Promise<{objectId:Id128;generation:Revision}>;
   readVectorPath(objectId?:Id128):VectorPathSnapshot;
   table:TableAPI;
@@ -86,7 +109,7 @@ export interface Runtime {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -158,4 +181,5 @@ export interface Runtime {
   applyRemoteOperation(bytes:Uint8Array):Promise<CommandResult>;close():Promise<void>;
 }
 export function createRuntime(options:RuntimeOptions):Promise<Runtime>;
-export function createController(options:RuntimeOptions):Promise<Controller>;
+export type WebController = Controller & Pick<Runtime,'importLegacyJson'|'beginLegacyImport'>;
+export function createController(options:RuntimeOptions):Promise<WebController>;

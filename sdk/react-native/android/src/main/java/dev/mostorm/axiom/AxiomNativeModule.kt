@@ -22,13 +22,22 @@ class AxiomNativeModule(context: ReactApplicationContext) : NativeAxiomSpec(cont
   }
   override fun createSession(options: String, snapshot: ReadableArray, promise: Promise) {
     owner(promise) {
-      val session = AxiomAndroidSession.create(options, data(snapshot))
+      val session = AxiomAndroidSession.create(reactApplicationContext, options, data(snapshot))
       sessions[session.token] = session
       session.token
     }
   }
   override fun request(session: String, request: String, bytes: ReadableArray, promise: Promise) {
     owner(promise) { call(session, request, data(bytes)) }
+  }
+  override fun importLegacyJson(session: String, action: Double, bytes: ReadableArray, font: String, promise: Promise) {
+    owner(promise) {
+      require(action.isFinite() && action >= 0 && action <= 8 && action % 1.0 == 0.0)
+      val kind = LegacyImportAction.values().firstOrNull { it.code == action.toInt() }
+        ?: throw IllegalArgumentException("Invalid import action")
+      checkNotNull(sessions[session]) { "INVALID_SESSION" }
+        .importLegacyJson(kind, data(bytes), font.ifEmpty { null })
+    }
   }
   override fun close(session: String, promise: Promise) {
     owner(promise) {
