@@ -55,11 +55,21 @@ env:
 
 jobs:
   preflight:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && (inputs.checkout_ref == '' || inputs.checkout_ref == github.sha || inputs.checkout_ref == github.event.pull_request.head.sha)) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     outputs:
       v2_locked: ${{ steps.lock.outputs.v2_locked }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
@@ -88,6 +98,10 @@ jobs:
           print("SEMANTIC_V2_LOCKED")
           PY
           echo "v2_locked=true" >> "$GITHUB_OUTPUT"
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
 
   native:
     needs: preflight
@@ -101,7 +115,7 @@ jobs:
           - {key: windows-x64-msvc-static, os: windows-2025, arch: x64, family: windows}
           - {key: macos-arm64, os: macos-15, arch: arm64, family: macos}
           - {key: macos-x64, os: macos-15-intel, arch: x86_64, family: macos}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && (inputs.checkout_ref == '' || inputs.checkout_ref == github.sha || inputs.checkout_ref == github.event.pull_request.head.sha)) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
     timeout-minutes: 35
     env:
       AXIOM_SDK_STORE: out/semantic-consumer-sdk-store
@@ -109,6 +123,16 @@ jobs:
       TARGET_FAMILY: ${{ matrix.family }}
       TARGET_ARCH: ${{ matrix.arch }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
@@ -191,6 +215,10 @@ jobs:
           path: out/consumer-facts
           retention-days: 14
           if-no-files-found: error
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
 
   cross:
     needs: preflight
@@ -205,7 +233,7 @@ jobs:
           - {key: android-arm64-v8a, os: ubuntu-24.04, family: android, abi: arm64-v8a}
           - {key: android-x86_64, os: ubuntu-24.04, family: android, abi: x86_64}
           - {key: web-wasm32, os: ubuntu-24.04, family: web}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && (inputs.checkout_ref == '' || inputs.checkout_ref == github.sha || inputs.checkout_ref == github.event.pull_request.head.sha)) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
     timeout-minutes: 35
     env:
       AXIOM_SDK_STORE: out/semantic-consumer-sdk-store
@@ -213,6 +241,16 @@ jobs:
       TARGET_FAMILY: ${{ matrix.family }}
       TARGET_ABI: ${{ matrix.abi }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
@@ -304,12 +342,26 @@ jobs:
           path: out/consumer-facts
           retention-days: 14
           if-no-files-found: error
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
 
   result:
     if: always()
     needs: [preflight, native, cross]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && (inputs.checkout_ref == '' || inputs.checkout_ref == github.sha || inputs.checkout_ref == github.event.pull_request.head.sha)) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - name: Enforce transition or complete consumer matrix success
         shell: bash
         env:
@@ -325,3 +377,7 @@ jobs:
             exit 0
           fi
           [[ "$NATIVE" == success && "$CROSS" == success ]]
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"

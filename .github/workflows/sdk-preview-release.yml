@@ -102,13 +102,29 @@ jobs:
       (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_publish &&
        (inputs.protocol_validate || inputs.publish_release || inputs.web_preview != 'off'))
     needs: identity
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.actor) &&
+      '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     permissions:
       contents: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Isolate trusted Linux protocol job
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home/.local/bin" "$sandbox/tmp"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -120,8 +136,9 @@ jobs:
           node-version: '22'
       - name: Install protocol dependencies and resolve locked Semantic SDK
         run: |
+          if [[ "$RUNNER_NAME" == linux-amd64-ci-01 ]]; then python -m pip install ninja==1.11.1.4; fi
           npm ci --prefix sdk/protocol --ignore-scripts
-          python -m unittest tools.release.tests.test_protocol_registry tools.release.tests.test_protocol_run tools.release.tests.test_protocol_package tools.release.tests.test_protocol_workflow
+          python -m unittest tools.release.tests.test_protocol_registry tools.release.tests.test_protocol_run tools.release.tests.test_protocol_package tools.release.tests.test_protocol_workflow verification.tests.test_linux_pr_routing
           python tools/setup_build_environment.py --semantic --facts-output out/protocol-facts.json --status
       - name: Build native verification fixtures
         run: |
@@ -165,6 +182,10 @@ jobs:
           name: axiom-protocol-candidate
           path: out/protocol-candidate/*.tgz
           if-no-files-found: error
+      - name: Remove trusted Linux protocol environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
 
   identity:
     if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only || inputs.web_preview != 'off' || inputs.protocol_validate || inputs.protocol_publish
@@ -174,7 +195,7 @@ jobs:
       github.event_name == 'pull_request' && github.base_ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == github.actor) &&
-      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
+      '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     outputs:
       direct: ${{ steps.identity.outputs.direct }}
       build_number: ${{ steps.identity.outputs.build_number }}
@@ -227,10 +248,14 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - name: Verify Mac identity before checkout
+      - name: Verify trusted Linux identity before checkout
         if: runner.environment == 'self-hosted'
         shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+      - uses: actions/setup-python@v5
+        if: runner.name == 'linux-amd64-ci-01'
+        with:
+          python-version: '3.12'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -253,7 +278,6 @@ jobs:
             cd "w$GITHUB_RUN_ID"
             export HOME="$RUNNER_TEMP/identity-home"
             mkdir -p "$HOME"
-            export PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:$PATH"
             node --version
             echo 'direct=true' >> "$GITHUB_OUTPUT"
           fi
@@ -262,16 +286,11 @@ jobs:
           python3 -m unittest tools.release.tests.test_wecom_release -v
           python3 tools/release/version_identity.py --ci --require-fresh-build
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-      - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+      - name: Remove isolated Linux checkout
+        if: always() && runner.name == 'linux-amd64-ci-01'
         shell: bash
         run: |
-          # Finder can recreate .DS_Store between directory enumeration and removal.
-          for attempt in 1 2 3; do
-            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
-            sleep 1
-          done
-          exit 1
+          rm -rf -- "$GITHUB_WORKSPACE/w$GITHUB_RUN_ID" "$RUNNER_TEMP/identity-home"
 
   browser-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.browser_probe_only && inputs.web_preview == 'off'
