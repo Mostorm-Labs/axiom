@@ -64,37 +64,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linux-runner-probe:
-    # Do not execute checkout content or provide credentials on this probe.
-    if: >-
-      github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.event_name == 'pull_request' && github.base_ref == 'main' &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') &&
-      github.triggering_actor == github.actor &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.actor
-    runs-on: [self-hosted, Linux, X64, linux-amd64-ci-01]
-    permissions: {}
-    timeout-minutes: 5
-    steps:
-      - name: Verify Linux runner and inspect available isolation tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
-          printf 'runner=%s os=%s arch=%s\n' "$RUNNER_NAME" "$RUNNER_OS" "$RUNNER_ARCH"
-          for tool in python3 node cmake ninja docker podman; do
-            if command -v "$tool" >/dev/null 2>&1; then
-              printf '%s: ' "$tool"
-              "$tool" --version || true
-            else
-              printf '%s: unavailable\n' "$tool"
-            fi
-          done
-          if command -v docker >/dev/null 2>&1; then
-            docker info --format 'docker-server={{.ServerVersion}}' 2>/dev/null || echo 'docker-server: unavailable'
-          fi
-
   protocol-candidate:
     if: >-
       github.event_name == 'pull_request' ||
@@ -102,55 +71,24 @@ jobs:
       (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_publish &&
        (inputs.protocol_validate || inputs.publish_release || inputs.web_preview != 'off'))
     needs: identity
-    runs-on: >-
-      ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
-      ((github.event_name == 'pull_request' && github.base_ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))) &&
-      '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Isolate trusted Linux protocol job
-        if: runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
-          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$sandbox/home/.local/bin" "$sandbox/tmp"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
-          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
-      - name: Verify tag is current main before checkout
-        if: runner.name == 'linux-amd64-ci-01' && github.event_name == 'push'
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          request = urllib.request.Request('https://api.github.com/repos/Mostorm-Labs/axiom/commits/main', headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
-          with urllib.request.urlopen(request, timeout=15) as response: main = json.load(response)['sha']
-          if main != os.environ['GITHUB_SHA']: raise SystemExit('Tag revision is not current main')
-          PY
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
-        if: runner.name != 'linux-amd64-ci-01'
         with:
           python-version: '3.12'
-      - name: Set up isolated Linux Python
-        if: runner.name == 'linux-amd64-ci-01'
-        run: bash .github/routing/linux-python.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Install protocol dependencies and resolve locked Semantic SDK
         run: |
-          if [[ "$RUNNER_NAME" == linux-amd64-ci-01 ]]; then python -m pip install ninja==1.11.1.4; fi
           npm ci --prefix sdk/protocol --ignore-scripts
           python -m unittest tools.release.tests.test_protocol_registry tools.release.tests.test_protocol_run tools.release.tests.test_protocol_package tools.release.tests.test_protocol_workflow verification.tests.test_linux_pr_routing
           python tools/setup_build_environment.py --semantic --facts-output out/protocol-facts.json --status
@@ -197,21 +135,15 @@ jobs:
           name: axiom-protocol-candidate
           path: out/protocol-candidate/*.tgz
           if-no-files-found: error
-      - name: Remove trusted Linux protocol environment
-        if: always() && runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-
   identity:
     if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only || inputs.web_preview != 'off' || inputs.protocol_validate || inputs.protocol_publish
     runs-on: >-
       ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
       github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
-      ((github.event_name == 'pull_request' && github.base_ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))) &&
-      '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.actor) &&
+      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
     outputs:
       direct: ${{ steps.identity.outputs.direct }}
       build_number: ${{ steps.identity.outputs.build_number }}
@@ -264,25 +196,10 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - name: Verify trusted Linux identity before checkout
+      - name: Verify Mac identity before checkout
         if: runner.environment == 'self-hosted'
         shell: bash
-        run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
-          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$sandbox/home" "$sandbox/tmp"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
-      - name: Verify tag is current main before identity checkout
-        if: runner.name == 'linux-amd64-ci-01' && github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          request = urllib.request.Request('https://api.github.com/repos/Mostorm-Labs/axiom/commits/main', headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
-          with urllib.request.urlopen(request, timeout=15) as response: main = json.load(response)['sha']
-          if main != os.environ['GITHUB_SHA']: raise SystemExit('Tag revision is not current main')
-          PY
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -292,9 +209,6 @@ jobs:
             .github
             tools
             sdk
-      - name: Set up isolated Linux Python
-        if: runner.name == 'linux-amd64-ci-01'
-        run: bash "w$GITHUB_RUN_ID/.github/routing/linux-python.sh"
       - name: Use the runner's Node runtime for identity unit tests
         if: runner.environment == 'self-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -306,19 +220,27 @@ jobs:
         run: |
           if [[ "${{ runner.environment }}" == self-hosted ]]; then
             cd "w$GITHUB_RUN_ID"
+            export HOME="$RUNNER_TEMP/identity-home"
+            mkdir -p "$HOME"
+            export PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:$PATH"
             node --version
-            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then echo 'direct=true' >> "$GITHUB_OUTPUT"; fi
+            echo 'direct=true' >> "$GITHUB_OUTPUT"
           fi
           python3 -m unittest tools.release.tests.test_sdk_routing -v
           python3 -m unittest discover -s .github/desktop -v
           python3 -m unittest tools.release.tests.test_wecom_release -v
           python3 tools/release/version_identity.py --ci --require-fresh-build
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-      - name: Remove isolated Linux checkout
-        if: always() && runner.name == 'linux-amd64-ci-01'
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
         shell: bash
         run: |
-          rm -rf -- "$GITHUB_WORKSPACE/w$GITHUB_RUN_ID" "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
 
   browser-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.browser_probe_only && inputs.web_preview == 'off'

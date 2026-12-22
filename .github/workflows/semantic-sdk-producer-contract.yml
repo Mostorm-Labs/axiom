@@ -29,7 +29,7 @@ env:
 
 jobs:
   classify:
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       host_tools: ${{ steps.select.outputs.host_tools }}
@@ -38,24 +38,10 @@ jobs:
       should_build: ${{ steps.select.outputs.should_build }}
       verify_partial: ${{ steps.select.outputs.verify_partial }}
     steps:
-      - name: Isolate trusted Linux job environment
-        if: runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
-          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
-          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: actions/setup-python@v5
-        if: runner.name != 'linux-amd64-ci-01'
         with: {python-version: "3.12"}
-      - name: Set up isolated Linux Python
-        if: runner.name == 'linux-amd64-ci-01'
-        run: bash .github/routing/linux-python.sh
       - name: Verify classification and orchestration contracts
         run: >-
           python -m unittest tools.semantic.tests.test_producer_change_classifier
@@ -90,30 +76,15 @@ jobs:
           path: selection.json
           retention-days: 1
           if-no-files-found: error
-      - name: Remove trusted Linux job environment
-        if: always() && runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-
   runtime-discovery:
     name: runtime-discovery / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && (matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || github.event_name == 'pull_request' && matrix.os == 'windows-2025' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || github.event_name == 'pull_request' && matrix.os == 'macos-15' && '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || toJSON(matrix.os)) || toJSON(matrix.os)) }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && (github.event_name == 'pull_request' && matrix.os == 'windows-2025' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || github.event_name == 'pull_request' && matrix.os == 'macos-15' && '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || toJSON(matrix.os)) || toJSON(matrix.os)) }}
     timeout-minutes: 10
     steps:
-      - name: Isolate trusted Linux job environment
-        if: runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
-          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
-          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - name: Verify trusted Windows worker
         if: runner.name == 'windows-ci-02'
         shell: pwsh
@@ -141,9 +112,6 @@ jobs:
       - uses: actions/setup-python@v5
         if: runner.environment == 'github-hosted'
         with: {python-version: "3.12"}
-      - name: Set up isolated Linux Python
-        if: runner.name == 'linux-amd64-ci-01'
-        run: bash .github/routing/linux-python.sh
       - name: Install the producer CMake version
         run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
       - uses: ilammy/msvc-dev-cmd@v1
@@ -156,10 +124,6 @@ jobs:
           tools.semantic.tests.test_producer_change_classifier
           verification.tests.test_semantic_cmake_contract
           verification.tests.test_semantic_sdk_workflows -v
-      - name: Remove trusted Linux job environment
-        if: always() && runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
       - name: Remove isolated Mac test tools
         if: always() && runner.name == 'mac-ci-arm64-02'
         shell: bash
@@ -206,19 +170,9 @@ jobs:
   result:
     needs: [classify, runtime-discovery, producer, empty-selection, partial-runtime-proof]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Isolate trusted Linux job environment
-        if: runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
-          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
-          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - name: Reject failed classification or unexpectedly skipped producer
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -236,7 +190,3 @@ jobs:
           assert needs["partial-runtime-proof"]["result"] == partial, needs["partial-runtime-proof"]
           print("PASS: producer selection and reusable workflow results agree")
           PYTHON
-      - name: Remove trusted Linux job environment
-        if: always() && runner.name == 'linux-amd64-ci-01'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
