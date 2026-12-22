@@ -24,15 +24,20 @@ class RuntimeFacade {
  public:
   virtual ~RuntimeFacade() = default;
   [[nodiscard]] virtual ProgrammaticStrokeResult submitProgrammaticStroke(const ProgrammaticStrokeRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticRoundStrokeSnapshot readProgrammaticRoundStroke(foundation::ObjectId) const { return {}; }
+  [[nodiscard]] virtual ProgrammaticStrokeResult insertProgrammaticRoundStroke(const ProgrammaticRoundStrokeInsert&) { return {}; }
   [[nodiscard]] virtual ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticShapeSnapshot readProgrammaticShape(foundation::ObjectId) const { return {}; }
   [[nodiscard]] virtual ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticStickyText(const ProgrammaticTextUpdate&) { return {}; }
   [[nodiscard]] virtual std::optional<std::string> readProgrammaticText(foundation::ObjectId) const { return {}; }
+  [[nodiscard]] virtual ProgrammaticPlainTextSnapshot readProgrammaticPlainText(foundation::ObjectId) const { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult transformProgrammaticObjects(const ProgrammaticTransformRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const { return {}; }
+  [[nodiscard]] virtual ProgrammaticSceneIndex readProgrammaticSceneIndex() const { return {}; }
   [[nodiscard]] virtual ProgrammaticStrokeResult groupProgrammaticObjects(const ProgrammaticGroupRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult replaceProgrammaticImage(const ImageReplaceRequest&, std::uint64_t) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticCell(const ProgrammaticCellUpdate&) { return {}; }
@@ -119,6 +124,7 @@ class RuntimeFacade {
   [[nodiscard]] virtual StickyCommandReceipt createSticky(const StickyCreateRequest&) { return {}; }
   [[nodiscard]] virtual ConnectorSnapshot readSelectedConnector() const { return {}; }
   [[nodiscard]] virtual ConnectorSnapshot readConnectorState(semantic::ObjectId) const { return {}; }
+  [[nodiscard]] virtual ProgrammaticConnectorSnapshot readProgrammaticConnector(semantic::ObjectId) const { return {}; }
   [[nodiscard]] virtual VectorPathResult createVectorPath(const VectorPathCreateRequest&) { return {}; }
   [[nodiscard]] virtual VectorPathSnapshot readVectorPath(foundation::ObjectId = {}) const { return {}; }
   [[nodiscard]] virtual AppearanceSnapshot readAppearance(bool = false) const { return {}; }

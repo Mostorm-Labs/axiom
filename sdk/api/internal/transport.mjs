@@ -1,6 +1,7 @@
 import {AxiomError} from '../axiom.mjs';
 import {copyValue, fontImportArgs} from './values.mjs';
 import {createManagedFonts, fontAssetSource} from './managed-fonts.mjs';
+import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch} from './scene-json.mjs';
 
 // Private native transport adapter. No raw transport is returned by the factory.
 export function createTransportController(port) {
@@ -119,21 +120,31 @@ export function createTransportController(port) {
     ungroup:objectId=>run(async()=>{const s=await read('state');return request('section',{action:11,objectId:objectId??s.primary,generation:s.generation,selectionRevision:s.selectionRevision});}),
     enterGroup:objectId=>run(async()=>{const s=await read('state');return request('section',{action:8,objectId:objectId??s.primary});}),leaveGroup:()=>section(9),
     queryObjects:(input={})=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='bounds'&&k!=='kinds'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return read('queryObjects',input);},
+    readSceneIndex:()=>read('readSceneIndex'),
+    readSceneBasis:()=>readSceneBasis(api,port.owner),
+    exportSceneJson:()=>exportSceneJson(api,port.owner),
+    importSceneJson:(scene,options)=>importSceneJson(api,port.owner,scene,options),
+    applyScenePatch:(changes,options)=>applyScenePatch(api,port.owner,changes,options),
     groupObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('groupObjects',input);},
     deleteObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('deleteObjects',input);},
     transformObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','matrix','generation'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('transformObjects',input);},
-    createTextObject:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['x','y','width','content'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('createTextObject',input);},
+    createTextObject:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['x','y','width','content','objectId','generation','expectedFont'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('createTextObject',input);},
     updateTextObject:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectId','content','generation'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('updateTextObject',input);},
     updateStickyText:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectId','content','generation'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('updateStickyText',input);},
     readTextObject:objectId=>read('readTextObject',{objectId}),
-    createShape:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='kind'&&k!=='bounds'&&k!=='style'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('createShape',input);},
-    submitStroke:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='brush'&&k!=='samples'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('submitStroke',input);},
+    readPlainText:objectId=>read('readPlainText',{objectId}),
+    createShape:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['kind','bounds','style','objectId','generation'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('createShape',input);},
+    readShape:objectId=>read('readShape',{objectId}),
+    submitStroke:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['brush','samples','objectId','generation'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('submitStroke',input);},
+    readRoundStroke:objectId=>read('readRoundStroke',{objectId}),
+    insertRoundStroke:input=>enqueue('insertRoundStroke',input),
     erasePath:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='points'&&k!=='diameter'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('erasePath',input);},
     createVectorPath:options=>enqueue('vectorPath',{action:'create',...options}),readVectorPath:objectId=>read('vectorPath',{action:'read',...(objectId?{objectId}:{})}),
     readConnectorDefaults:()=>read('connector',{action:'readDefaults'}),
     setConnectorEndpoint:options=>enqueue('connector',{...options,action:'endpoint'}),
     setConnectorDecoration:options=>enqueue('connector',{...options,action:'decoration'}),
-    createConnector:options=>enqueue('connector',{action:'create',...options}),setConnectorRouting:options=>enqueue('connector',{action:'routing',...options}),readConnector:objectId=>read('connector',{action:'read',...(objectId?{objectId}:{})}),
+    createConnector:options=>{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['objectId','generation','transform','style','start','end','routing','bend','startArrow','endArrow','startMarker','endMarker'].includes(k))||(options.generation!==undefined&&!options.objectId))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('connector',{...options,action:'create'});},setConnectorRouting:options=>enqueue('connector',{action:'routing',...options}),readConnector:objectId=>read('connector',{action:'read',...(objectId?{objectId}:{})}),
+    readSimpleConnector:objectId=>read('readSimpleConnector',{objectId}),
     createSticky:options=>{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['objectId','size','x','y','preserveSelection'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('sticky',{...options,action:'create'});},readSelectedSticky:()=>read('sticky',{action:'read'}),
     importImage:(bytes,mime)=>enqueue('image',{action:'import',mime},bytes),replaceImage:(bytes,mime,target)=>enqueue('image',{action:'replace',mime,...(target===undefined?{}:{target})},bytes),readSelectedImage:()=>read('image',{action:'read'}),readCrop:()=>read('image',{action:'readCrop'}),
     replaceImageById:(bytes,mime,target)=>{if(!target||typeof target!=='object'||Array.isArray(target)||Object.keys(target).some(k=>k!=='objectId'&&k!=='generation'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('replaceImageById',{...target,mime},bytes);},

@@ -42,15 +42,20 @@ class CanvasRuntimeFacade : public RuntimeFacade {
 #endif
   ~CanvasRuntimeFacade() override;
   [[nodiscard]] ProgrammaticStrokeResult submitProgrammaticStroke(const ProgrammaticStrokeRequest&) override;
+  [[nodiscard]] ProgrammaticRoundStrokeSnapshot readProgrammaticRoundStroke(foundation::ObjectId) const override;
+  [[nodiscard]] ProgrammaticStrokeResult insertProgrammaticRoundStroke(const ProgrammaticRoundStrokeInsert&) override;
   [[nodiscard]] ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) override;
   [[nodiscard]] ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) override;
+  [[nodiscard]] ProgrammaticShapeSnapshot readProgrammaticShape(foundation::ObjectId) const override;
   [[nodiscard]] ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) override;
   [[nodiscard]] ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) override;
   [[nodiscard]] ProgrammaticTextResult updateProgrammaticStickyText(const ProgrammaticTextUpdate&) override;
   [[nodiscard]] std::optional<std::string> readProgrammaticText(foundation::ObjectId) const override;
+  [[nodiscard]] ProgrammaticPlainTextSnapshot readProgrammaticPlainText(foundation::ObjectId) const override;
   [[nodiscard]] ProgrammaticTextResult transformProgrammaticObjects(const ProgrammaticTransformRequest&) override;
   [[nodiscard]] ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) override;
   [[nodiscard]] ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const override;
+  [[nodiscard]] ProgrammaticSceneIndex readProgrammaticSceneIndex() const override;
   [[nodiscard]] ProgrammaticStrokeResult groupProgrammaticObjects(const ProgrammaticGroupRequest&) override;
   [[nodiscard]] ProgrammaticTextResult replaceProgrammaticImage(const ImageReplaceRequest&, std::uint64_t) override;
   [[nodiscard]] ProgrammaticTextResult updateProgrammaticCell(const ProgrammaticCellUpdate&) override;
@@ -90,6 +95,7 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] StickyCommandReceipt createSticky(const StickyCreateRequest&) override;
   [[nodiscard]] ConnectorSnapshot readSelectedConnector() const override;
   [[nodiscard]] ConnectorSnapshot readConnectorState(semantic::ObjectId) const override;
+  [[nodiscard]] ProgrammaticConnectorSnapshot readProgrammaticConnector(semantic::ObjectId) const override;
   [[nodiscard]] VectorPathResult createVectorPath(const VectorPathCreateRequest&) override;
   [[nodiscard]] VectorPathSnapshot readVectorPath(foundation::ObjectId = {}) const override;
   [[nodiscard]] AppearanceSnapshot readAppearance(bool = false) const override;

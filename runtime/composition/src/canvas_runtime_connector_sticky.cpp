@@ -9,6 +9,134 @@
 #include <unordered_set>
 
 namespace canvas::runtime {
+ProgrammaticConnectorSnapshot CanvasRuntimeFacade::readProgrammaticConnector(foundation::ObjectId id) const {
+  ProgrammaticConnectorSnapshot result;
+  if(!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady()) {result.reason=ConnectorFailureReason::kNotReady;return result;}
+  if(id.isZero()) {result.reason=ConnectorFailureReason::kInvalidRequest;return result;}
+  const auto* object=runtime_.semanticObjects_.find(id);
+  if(!object) {result.reason=ConnectorFailureReason::kStale;return result;}
+  if(object->kind!=semantic::ObjectKind::kConnector || object->placement.parent_id || !object->erase_masks.empty())return result;
+  const auto* content=std::get_if<semantic::ConnectorContent>(&object->content);if(!content)return result;
+  for(const auto& entry:object->properties.entries) {
+    if(entry.field_id==3U) {const auto* value=std::get_if<float>(&entry.value);if(!value)return {};result.style.opacity=*value;}
+    else if(entry.field_id==0x101U) {
+      const auto* style=std::get_if<semantic::StrokeStyleValue>(&entry.value);if(!style)return {};
+      const auto* stroke=std::get_if<semantic::SolidStroke>(style);if(!stroke)return {};
+      const auto* join=std::get_if<semantic::MiterJoin>(&stroke->join);
+      if(stroke->cap!=semantic::StrokeCap::kButt||!join||join->limit!=4||!std::holds_alternative<semantic::SolidDash>(stroke->dash))return {};
+      result.style.stroke=*stroke;
+    } else if(entry.field_id!=0x200U && entry.field_id!=0x201U) return {};
+  }
+  result.available=true;result.reason=ConnectorFailureReason::kNone;result.objectId=id;result.generation=runtime_.semanticGeneration().value();
+  result.content=*content;result.transform=object->transform;
+  result.startMarker=semantic::connectorMarker(object->properties,true);result.endMarker=semantic::connectorMarker(object->properties,false);
+  return result;
+}
+ProgrammaticSceneIndex CanvasRuntimeFacade::readProgrammaticSceneIndex() const {
+  ProgrammaticSceneIndex result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady()) {result.error=ProgrammaticInkError::kBusy;return result;}
+  const auto roots=runtime_.semanticObjects_.children(std::nullopt);
+  if (roots.size()!=runtime_.semanticObjects_.size() || roots.size()>4096) return result;
+  result.generation=runtime_.semanticGeneration().value();
+  result.objects.reserve(roots.size());
+  for(const auto& object:roots) result.objects.emplace_back(object.id,static_cast<std::uint32_t>(object.kind));
+  result.error=ProgrammaticInkError::kNone;return result;
+}
+ProgrammaticPlainTextSnapshot CanvasRuntimeFacade::readProgrammaticPlainText(foundation::ObjectId id) const {
+  ProgrammaticPlainTextSnapshot result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady()) { result.error=ProgrammaticInkError::kBusy;return result; }
+  if (id.isZero()) {result.error=ProgrammaticInkError::kInvalid;return result;}
+  const auto* object=runtime_.semanticObjects_.find(id);
+  if (!object) {result.error=ProgrammaticInkError::kStale;return result;}
+  const auto* text=std::get_if<semantic::RichTextContent>(&object->content);
+  const auto font=runtime_.initialTextFont();
+  if(object->kind!=semantic::ObjectKind::kRichText || object->kind_version!=2 || !text || !font || !text->layout ||
+     object->placement.parent_id || !object->erase_masks.empty() || !object->properties.entries.empty()) return result;
+  const semantic::TextStyle style{*font,16,400,false,false,{0,0,0,1}};
+  const semantic::ParagraphStyle paragraphStyle{semantic::ParagraphAlignment::kLeft,1,0,0};
+  for(std::size_t i=0;i<text->document.paragraphs.size();++i) {
+    const auto& p=text->document.paragraphs[i]; if(p.style!=paragraphStyle) return result;
+    if(i)result.content.push_back('\n');
+    for(const auto& run:p.runs) {if(run.style!=style || run.text.find('\n')!=std::string::npos) return {};result.content+=run.text;}
+  }
+  if(result.content.empty() || result.content.size()>65536) return {};
+  const auto& t=object->transform;
+  result.error=ProgrammaticInkError::kNone;result.objectId=id;result.fontId=font->value;
+  result.generation=runtime_.semanticGeneration().value();result.width=text->layout->wrap_width;
+  result.transform={t.a,t.b,t.c,t.d,t.tx,t.ty};return result;
+}
+ProgrammaticShapeSnapshot CanvasRuntimeFacade::readProgrammaticShape(foundation::ObjectId id) const {
+  ProgrammaticShapeSnapshot result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady()) { result.error=ProgrammaticInkError::kBusy; return result; }
+  if(id.isZero()) {result.error=ProgrammaticInkError::kInvalid; return result;}
+  const auto* object=runtime_.semanticObjects_.find(id);
+  if(!object) {result.error=ProgrammaticInkError::kStale; return result;}
+  const auto* shape=std::get_if<semantic::ShapeContent>(&object->content);
+  if(object->kind!=semantic::ObjectKind::kShape || !shape || shape->label || shape->shape_kind<1 || shape->shape_kind>5 ||
+     object->placement.parent_id || !object->erase_masks.empty()) return result;
+  result.appearance.opacity=1; result.appearance.fillEnabled=false; result.appearance.strokeEnabled=false;
+  bool opacity=false,fill=false,stroke=false;
+  for(const auto& entry:object->properties.entries) {
+    if(entry.field_id==3 && !opacity) {
+      const auto* value=std::get_if<float>(&entry.value); if(!value)return result;
+      result.appearance.opacity=*value;opacity=true;
+    } else if(entry.field_id==0x100U && !fill) {
+      const auto* value=std::get_if<semantic::FillStyleValue>(&entry.value);if(!value)return result;
+      if(const auto* solid=std::get_if<semantic::SolidFill>(value)) {const auto c=solid->color; result.appearance.fill={c.r,c.g,c.b,c.a};result.appearance.fillEnabled=true;}
+      else if(std::holds_alternative<semantic::NoFill>(*value)) result.appearance.fillEnabled=false; else return result;
+      fill=true;
+    } else if(entry.field_id==0x101U && !stroke) {
+      const auto* value=std::get_if<semantic::StrokeStyleValue>(&entry.value);if(!value)return result;
+      if(const auto* solid=std::get_if<semantic::SolidStroke>(value)) {
+        const auto* join=std::get_if<semantic::MiterJoin>(&solid->join);
+        if(solid->cap!=semantic::StrokeCap::kButt || !join || join->limit!=4 || !std::holds_alternative<semantic::SolidDash>(solid->dash)) return result;
+        const auto c=solid->color;result.appearance.stroke={c.r,c.g,c.b,c.a};result.appearance.strokeWidth=static_cast<float>(solid->width);result.appearance.strokeEnabled=true;
+        if(static_cast<double>(result.appearance.strokeWidth)!=solid->width) return result;
+      } else if(std::holds_alternative<semantic::NoStroke>(*value)) result.appearance.strokeEnabled=false; else return result;
+      stroke=true;
+    } else return result;
+  }
+  const auto& t=object->transform;
+  result.error=ProgrammaticInkError::kNone;result.objectId=id;result.generation=runtime_.semanticGeneration().value();
+  result.kind=shape->shape_kind;result.width=shape->width;result.height=shape->height;result.transform={t.a,t.b,t.c,t.d,t.tx,t.ty};return result;
+}
+ProgrammaticStrokeResult CanvasRuntimeFacade::insertProgrammaticRoundStroke(const ProgrammaticRoundStrokeInsert& request) {
+  ProgrammaticStrokeResult result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate()) { result.error=ProgrammaticInkError::kBusy; return result; }
+  if (!runtime_.multiSelectionPermissionAllowed_) { result.error=ProgrammaticInkError::kPermission; return result; }
+  if (!runtime_.textReady() || runtime_.explicitIntentActive_ || runtime_.appearanceSession_) { result.error=ProgrammaticInkError::kBusy; return result; }
+  if (request.generation!=runtime_.semanticGeneration().value()) { result.error=ProgrammaticInkError::kStale; return result; }
+  foundation::InkBrushConfig supported; supported.size=request.brush.size; supported.color=request.brush.color;
+  supported.opacity=request.brush.opacity; supported.roundMode=request.brush.roundMode; supported.pressureSource=request.brush.pressureSource;
+  if (request.objectId.isZero() || supported!=request.brush || !foundation::validInkBrushConfig(request.brush,true) || request.knots.empty() || request.knots.size()>262144 ||
+      !std::all_of(request.transform.begin(),request.transform.end(),[](double x){return std::isfinite(x)&&std::abs(x)<=1e7;}) ||
+      !std::all_of(request.knots.begin(),request.knots.end(),[](const auto& k){return std::isfinite(k.x)&&std::isfinite(k.y)&&std::abs(k.x)<=1e7&&std::abs(k.y)<=1e7;})) { result.error=ProgrammaticInkError::kInvalid; return result; }
+  if (!runtime_.insertProgrammaticRoundStroke(request)) return result;
+  const auto outcome=runtime_.operationOutcome(); if (!outcome.applied) return result;
+  result.error=ProgrammaticInkError::kNone; result.objectId=request.objectId;
+  result.operationId=outcome.applied->operation_id.value(); result.runtimeEpoch=outcome.applied->commit_stamp.runtime_epoch.value();
+  result.ordinal=outcome.applied->commit_stamp.ordinal.value(); return result;
+}
+ProgrammaticRoundStrokeSnapshot CanvasRuntimeFacade::readProgrammaticRoundStroke(foundation::ObjectId id) const {
+  ProgrammaticRoundStrokeSnapshot result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady()) { result.error=ProgrammaticInkError::kBusy; return result; }
+  if (id.isZero()) { result.error=ProgrammaticInkError::kInvalid; return result; }
+  const auto* object=runtime_.semanticObjects_.find(id);
+  if (!object) { result.error=ProgrammaticInkError::kStale; return result; }
+  const auto* content=std::get_if<semantic::CompactStrokeContent>(&object->content);
+  if (object->kind!=semantic::ObjectKind::kVectorStroke || !content || object->placement.parent_id ||
+      !object->erase_masks.empty() || !object->properties.entries.empty()) return result;
+  const auto& config=content->stroke.config;
+  foundation::InkBrushConfig supported;
+  supported.size=config.size; supported.color=config.color; supported.opacity=config.opacity;
+  supported.roundMode=config.roundMode; supported.pressureSource=config.pressureSource;
+  if (supported!=config) return result;
+  const auto& t=object->transform;
+  result.error=ProgrammaticInkError::kNone; result.objectId=id;
+  result.generation=runtime_.semanticGeneration().value(); result.seed=content->stroke.seed;
+  result.transform={t.a,t.b,t.c,t.d,t.tx,t.ty}; result.brush=config; result.knots=content->stroke.knots;
+  return result;
+}
 ProgrammaticTextResult CanvasRuntimeFacade::styleProgrammaticObjects(const ProgrammaticAppearanceRequest& request) {
   ProgrammaticTextResult result;
   if (!ownerThread() || !composition_ || !composition_->canMutate()) {result.error=ProgrammaticInkError::kBusy;return result;}
@@ -178,10 +306,13 @@ ProgrammaticStrokeResult CanvasRuntimeFacade::createProgrammaticText(const Progr
   if (!ownerThread() || !composition_ || !composition_->canMutate()) { result.error=ProgrammaticInkError::kBusy;return result; }
   if (!runtime_.multiSelectionPermissionAllowed_) { result.error=ProgrammaticInkError::kPermission;return result; }
   if (!runtime_.textReady() || runtime_.explicitIntentActive_ || runtime_.appearanceSession_) { result.error=ProgrammaticInkError::kBusy;return result; }
+  if(request.objectId.has_value()!=request.generation.has_value() || (request.objectId && request.objectId->isZero())) {result.error=ProgrammaticInkError::kInvalid;return result;}
+  if(request.generation && *request.generation!=runtime_.semanticGeneration().value()) {result.error=ProgrammaticInkError::kStale;return result;}
+  if(request.expectedFont && (!runtime_.initialTextFont() || runtime_.initialTextFont()->value!=*request.expectedFont)) return result;
   if (!std::isfinite(request.x) || !std::isfinite(request.y) || !std::isfinite(request.width) ||
       std::abs(request.x)>1e7 || std::abs(request.y)>1e7 || request.width<=0 || request.width>1e7 ||
       request.content.empty() || request.content.size()>65536) { result.error=ProgrammaticInkError::kInvalid;return result; }
-  const auto objectId=runtime_.createProgrammaticText(request.x,request.y,request.width,request.content);
+  const auto objectId=runtime_.createProgrammaticText(request.x,request.y,request.width,request.content,std::nullopt,request.objectId);
   if (!objectId) return result;
   const auto outcome=runtime_.operationOutcome();if (!outcome.applied) return result;
   result.error=ProgrammaticInkError::kNone;result.objectId=*objectId;
@@ -252,6 +383,8 @@ ProgrammaticShapeResult CanvasRuntimeFacade::createProgrammaticShape(const Progr
   if (!ownerThread() || !composition_ || !composition_->canMutate()) { result.error=ProgrammaticInkError::kBusy; return result; }
   if (!runtime_.multiSelectionPermissionAllowed_) { result.error=ProgrammaticInkError::kPermission; return result; }
   if (!runtime_.textReady() || runtime_.explicitIntentActive_ || runtime_.appearanceSession_) { result.error=ProgrammaticInkError::kBusy; return result; }
+  if (request.objectId.has_value() != request.generation.has_value() || (request.objectId && request.objectId->isZero())) { result.error=ProgrammaticInkError::kInvalid; return result; }
+  if (request.generation && *request.generation != runtime_.semanticGeneration().value()) { result.error=ProgrammaticInkError::kStale; return result; }
   const auto validColor=[](RgbaColor c){return std::isfinite(c.r)&&c.r>=0&&c.r<=1&&std::isfinite(c.g)&&c.g>=0&&c.g<=1&&
     std::isfinite(c.b)&&c.b>=0&&c.b<=1&&std::isfinite(c.a)&&c.a>=0&&c.a<=1;};
   const auto& style=request.appearance;
@@ -260,7 +393,7 @@ ProgrammaticShapeResult CanvasRuntimeFacade::createProgrammaticShape(const Progr
       request.width<=0 || request.height<=0 || request.width>1e7 || request.height>1e7 ||
       !validColor(style.fill) || !validColor(style.stroke) || !std::isfinite(style.strokeWidth) || style.strokeWidth<=0 ||
       !std::isfinite(style.opacity) || style.opacity<0 || style.opacity>1) { result.error=ProgrammaticInkError::kInvalid; return result; }
-  const auto objectId=runtime_.createProgrammaticShape(request.kind,request.x,request.y,request.width,request.height,style);
+  const auto objectId=runtime_.createProgrammaticShape(request.kind,request.x,request.y,request.width,request.height,style,request.objectId);
   if (!objectId) return result;
   const auto outcome=runtime_.operationOutcome();
   if (!outcome.applied) return result;
@@ -304,6 +437,8 @@ ProgrammaticStrokeResult CanvasRuntimeFacade::submitProgrammaticStroke(const Pro
   if (!ownerThread() || !composition_ || !composition_->canMutate()) { result.error=ProgrammaticInkError::kBusy; return result; }
   if (!runtime_.multiSelectionPermissionAllowed_) { result.error=ProgrammaticInkError::kPermission; return result; }
   if (!runtime_.textReady() || runtime_.explicitIntentActive_ || runtime_.appearanceSession_) { result.error=ProgrammaticInkError::kBusy; return result; }
+  if (request.objectId.has_value() != request.generation.has_value() || (request.objectId && request.objectId->isZero())) { result.error=ProgrammaticInkError::kInvalid; return result; }
+  if (request.generation && *request.generation != runtime_.semanticGeneration().value()) { result.error=ProgrammaticInkError::kStale; return result; }
   if (!foundation::validInkBrushConfig(request.brush, true) || request.brush.family != foundation::InkFamily::kRound ||
       request.samples.empty() || request.samples.size() > 262144) { result.error=ProgrammaticInkError::kInvalid; return result; }
   std::vector<ink::BrushSample> samples;
@@ -321,7 +456,7 @@ ProgrammaticStrokeResult CanvasRuntimeFacade::submitProgrammaticStroke(const Pro
     samples.push_back({sample.x,sample.y,sample.pressure.value_or(0),sample.pressure.has_value(),i+1,
                        sample.timestampNs,sample.pressure.has_value(),i+1==request.samples.size()});
   }
-  const auto objectId=runtime_.submitProgrammaticStroke(request.brush, samples);
+  const auto objectId=runtime_.submitProgrammaticStroke(request.brush, samples, request.objectId);
   if (!objectId) return result;
   const auto outcome=runtime_.operationOutcome();
   if (!outcome.applied) return result;
@@ -365,8 +500,15 @@ bool assignSiblingOrderKey(const semantic::IndexedObjectStore& objects,
 ConnectorCommandReceipt CanvasRuntimeFacade::createConnector(const ConnectorCreateRequest& request) {
   if (!ownerThread()) return rejectConnector(ConnectorFailureReason::kWrongThread);
   if (!composition_ || !composition_->canMutate()) return rejectConnector(ConnectorFailureReason::kNotReady);
+  if(request.expectedSemanticGeneration && request.objectId.isZero()) return rejectConnector(ConnectorFailureReason::kInvalidRequest);
+  if(request.expectedSemanticGeneration && *request.expectedSemanticGeneration!=runtime_.semanticGeneration().value()) return rejectConnector(ConnectorFailureReason::kStale);
   semantic::ObjectRecord object{}; object.id=request.objectId.isZero()?runtime_.allocateTextIdentity():request.objectId; if(object.id.isZero())return rejectConnector(ConnectorFailureReason::kObjectRejected); object.kind=semantic::ObjectKind::kConnector; object.kind_version=semantic::connectorKindVersion(request.content.routing); object.placement=request.placement; object.transform=request.transform; object.content=request.content;
-  runtime_.materializeAppearance(object,false);
+  if(request.simpleStyle) {
+    const auto& simple=*request.simpleStyle;
+    if(!std::isfinite(simple.opacity)||simple.opacity<0||simple.opacity>1) return rejectConnector(ConnectorFailureReason::kInvalidRequest);
+    object.properties.entries.push_back({3U,simple.opacity});
+    if(simple.stroke) object.properties.entries.push_back({0x101U,semantic::StrokeStyleValue{*simple.stroke}});
+  } else runtime_.materializeAppearance(object,false);
   const auto style = runtime_.resolvedConnectorDefaults(true);
   if (!validMarker(request.startMarker) || !validMarker(request.endMarker) ||
       (request.startMarker && request.startArrow) || (request.endMarker && request.endArrow))
@@ -390,7 +532,9 @@ ConnectorCommandReceipt CanvasRuntimeFacade::createConnector(const ConnectorCrea
     if(failure!=ConnectorFailureReason::kNone)return rejectConnector(failure);
   }
   if(!runtime_.applyLocalHistoryOperation(forward,{i,runtime_.textDocument(),1,1,semantic::DeleteObjectsOp{{object.id}}})) return rejectConnector(ConnectorFailureReason::kObjectRejected);
-  ConnectorCommandReceipt r{}; r.state=ConnectorCommandState::kApplied; r.reason=ConnectorFailureReason::kNone; r.objectId=object.id; r.semanticGeneration=runtime_.semanticGeneration().value(); r.historyChanged=true; return r;
+  ConnectorCommandReceipt r{}; r.state=ConnectorCommandState::kApplied; r.reason=ConnectorFailureReason::kNone; r.objectId=object.id; r.semanticGeneration=runtime_.semanticGeneration().value(); r.historyChanged=true;
+  if(const auto outcome=runtime_.operationOutcome();outcome.applied) {r.operationId=outcome.applied->operation_id.value();r.commitEpoch=outcome.applied->commit_stamp.runtime_epoch.value();r.commitOrdinal=outcome.applied->commit_stamp.ordinal.value();}
+  return r;
 }
 
 StickyCommandReceipt CanvasRuntimeFacade::createSticky(const StickyCreateRequest& request) {
@@ -456,7 +600,11 @@ CanvasRuntimeFacade::setConnectorEndpoint(const ConnectorEndpointRequest& r) {
     if (!composition_ || !composition_->canMutate() || !runtime_.textReady() ||
         runtime_.appearanceSession_)
         return rejectConnector(ConnectorFailureReason::kNotReady);
-    return runtime_.editConnectorEndpoint(r);
+    auto result=runtime_.editConnectorEndpoint(r);
+    if(result.historyChanged) if(const auto outcome=runtime_.operationOutcome();outcome.applied) {
+      result.operationId=outcome.applied->operation_id.value();result.commitEpoch=outcome.applied->commit_stamp.runtime_epoch.value();result.commitOrdinal=outcome.applied->commit_stamp.ordinal.value();
+    }
+    return result;
 }
 ConnectorCommandReceipt
 CanvasRuntimeFacade::setConnectorDecoration(const ConnectorDecorationRequest& r) {

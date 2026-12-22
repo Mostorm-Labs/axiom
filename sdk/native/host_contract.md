@@ -14,6 +14,10 @@ requests use the same Session transport vocabulary and concurrency rules as
 the Web facade documented in `sdk/web/README.md`. Native consumers retain the
 ABI's owner-thread and response-buffer ownership rules; the caller-side native
 controller returns asynchronous results for reads as well as mutations.
+The same Session offers canonical scene index, shape, plain-text, compact round
+stroke and simple connector readbacks; the JS controller implements Scene JSON
+import, export and patch on those calls. Its supported subset, conflict and
+partial-result rules are in `sdk/api/scene-json.md`.
 
 A Host must provide the existing Runtime platform seam, not a parallel editor:
 

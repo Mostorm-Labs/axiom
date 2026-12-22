@@ -17,6 +17,8 @@ struct ProgrammaticInkSample final {
 struct ProgrammaticStrokeRequest final {
   foundation::InkBrushConfig brush;
   std::vector<ProgrammaticInkSample> samples;
+  std::optional<foundation::ObjectId> objectId;
+  std::optional<std::uint64_t> generation;
 };
 enum class ProgrammaticInkError : std::uint8_t { kNone, kInvalid, kPermission, kBusy, kStale, kRejected };
 struct ProgrammaticStrokeResult final {
@@ -24,6 +26,21 @@ struct ProgrammaticStrokeResult final {
   foundation::ObjectId objectId{};
   foundation::ObjectId operationId{};
   std::uint64_t runtimeEpoch = 0, ordinal = 0;
+};
+struct ProgrammaticRoundStrokeSnapshot final {
+  ProgrammaticInkError error = ProgrammaticInkError::kRejected;
+  foundation::ObjectId objectId{};
+  std::uint64_t generation = 0, seed = 0;
+  std::array<double,6> transform{};
+  foundation::InkBrushConfig brush;
+  std::vector<foundation::InkKnot> knots;
+};
+struct ProgrammaticRoundStrokeInsert final {
+  foundation::ObjectId objectId{};
+  std::uint64_t generation=0, seed=0;
+  std::array<double,6> transform{1,0,0,1,0,0};
+  foundation::InkBrushConfig brush;
+  std::vector<foundation::InkKnot> knots;
 };
 struct ProgrammaticErasePoint final { double x = 0, y = 0; };
 struct ProgrammaticEraseRequest final {
@@ -40,10 +57,32 @@ struct ProgrammaticShapeRequest final {
   std::uint32_t kind = 0;
   double x = 0, y = 0, width = 0, height = 0;
   CanvasAppearance appearance;
+  std::optional<foundation::ObjectId> objectId;
+  std::optional<std::uint64_t> generation;
 };
 using ProgrammaticShapeResult = ProgrammaticStrokeResult;
+struct ProgrammaticShapeSnapshot final {
+  ProgrammaticInkError error=ProgrammaticInkError::kRejected;
+  foundation::ObjectId objectId{};
+  std::uint64_t generation=0;
+  std::uint32_t kind=0;
+  double width=0,height=0;
+  std::array<double,6> transform{};
+  CanvasAppearance appearance;
+};
 struct ProgrammaticTextRequest final {
   double x=0, y=0, width=0;
+  std::string content;
+  std::optional<foundation::ObjectId> objectId;
+  std::optional<std::uint64_t> generation;
+  std::optional<foundation::ObjectId> expectedFont;
+};
+struct ProgrammaticPlainTextSnapshot final {
+  ProgrammaticInkError error=ProgrammaticInkError::kRejected;
+  foundation::ObjectId objectId{}, fontId{};
+  std::uint64_t generation=0;
+  double width=0;
+  std::array<double,6> transform{};
   std::string content;
 };
 struct ProgrammaticTextUpdate final { foundation::ObjectId objectId{}; std::string content; std::uint64_t generation=0; };
@@ -78,5 +117,10 @@ struct ProgrammaticObjectQueryResult final {
   ProgrammaticInkError error=ProgrammaticInkError::kRejected;
   std::uint64_t generation=0;
   std::vector<ProgrammaticObjectSummary> objects;
+};
+struct ProgrammaticSceneIndex final {
+  ProgrammaticInkError error=ProgrammaticInkError::kRejected;
+  std::uint64_t generation=0;
+  std::vector<std::pair<foundation::ObjectId,std::uint32_t>> objects;
 };
 }

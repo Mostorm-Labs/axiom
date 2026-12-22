@@ -1,6 +1,7 @@
 #pragma once
 #include "canvas/runtime/connector_sticky_input.hpp"
 #include "canvas/runtime/object_clipboard.hpp"
+#include "canvas/runtime/programmatic_ink.hpp"
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
 #include "canvas/runtime/image_input.hpp"
 #include "canvas/ink/laser_trail.hpp"
@@ -265,15 +266,18 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                        std::uint32_t profile = 1U) noexcept;
   // Internal command path: explicit brush and confirmed document-space samples.
   [[nodiscard]] std::optional<foundation::ObjectId> submitProgrammaticStroke(
-      const foundation::InkBrushConfig&, std::span<const ink::BrushSample>) noexcept;
+      const foundation::InkBrushConfig&, std::span<const ink::BrushSample>,
+      std::optional<foundation::ObjectId> = std::nullopt) noexcept;
+  [[nodiscard]] bool insertProgrammaticRoundStroke(const runtime::ProgrammaticRoundStrokeInsert&) noexcept;
   [[nodiscard]] std::optional<std::vector<foundation::ObjectId>> applyProgrammaticErasePath(
       std::span<const foundation::WorldPoint>, double diameter, bool* locked = nullptr) noexcept;
   [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticShape(
       std::uint32_t kind, double x, double y, double width, double height,
-      const runtime::CanvasAppearance&) noexcept;
+      const runtime::CanvasAppearance&, std::optional<foundation::ObjectId> = std::nullopt) noexcept;
   [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticText(
       double x, double y, double width, std::string_view content,
-      std::optional<foundation::ObjectId> parent = std::nullopt) noexcept;
+      std::optional<foundation::ObjectId> parent = std::nullopt,
+      std::optional<foundation::ObjectId> requestedId = std::nullopt) noexcept;
   [[nodiscard]] std::optional<bool> updateProgrammaticText(
       foundation::ObjectId, std::string_view content) noexcept;
   [[nodiscard]] std::optional<std::string> readProgrammaticText(foundation::ObjectId) const;

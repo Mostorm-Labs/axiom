@@ -39,6 +39,8 @@ try {
   await fs.copyFile(new URL(entry, import.meta.url), path.join(files, 'index.html'));
   if(programmaticOnly && process.env.AXIOM_193_AXIS_BUNDLE)
     await fs.copyFile(process.env.AXIOM_193_AXIS_BUNDLE,path.join(files,'axis-probe.mjs'));
+  if(programmaticOnly)
+    await fs.copyFile(new URL('../../docs/planning/sdk/examples/scene-json-194-flow.json',import.meta.url),path.join(files,'scene-example.json'));
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
   await fs.copyFile(new URL('./shell_axis.html',import.meta.url),path.join(files,'shell_axis.html'));
   await fs.copyFile(new URL('./pointer_capture.html',import.meta.url),path.join(files,'pointer_capture.html'));

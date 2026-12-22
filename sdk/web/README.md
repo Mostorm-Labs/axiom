@@ -39,6 +39,35 @@ The result contains the new object ID and the same Runtime-only commit receipt.
 This creates a native shape without changing selection or text editing state;
 use `createConnector` with object IDs to bind endpoints.
 
+For `createShape`, `createTextObject`, and `submitStroke`, callers may provide
+`objectId` and `generation` together. The Runtime rejects a stale generation and
+rejects an ID already present; it does not treat a repeated creation as success.
+Without either field, the Runtime allocates an ID as before. Connector creation
+also accepts a generation with an explicit ID. This is a Runtime commit fence,
+not a durable retry receipt; after an uncertain result, inspect the document
+and reconcile the requested ID before retrying.
+
+`readShape(id)` reads the supported root shape subset from canonical state and
+returns its generation, local transform, kind, dimensions and simple appearance.
+`readRoundStroke(id)` returns the canonical compact stroke seed, brush and
+effective-pressure knots and local transform. These reads reject unsupported
+properties, hierarchy or erase masks instead of discarding them. The returned
+values are owned copies. `insertRoundStroke` accepts those round-stroke values,
+an explicit `objectId` and current `generation`, and commits a native stroke
+through the existing Operation and History path. It rejects an existing ID or
+stale generation; it does not implement a scene-level retry or merge protocol.
+
+`exportSceneJson()` returns `{basis, generation, scene}` from canonical root objects;
+`readSceneBasis()` obtains the target document and Runtime identity fence.
+`importSceneJson(scene, {basis})` performs an additive import;
+`applyScenePatch(changes, {basis})` applies explicit before/after changes.
+The versioned format, supported subset, resource rules, ordering, failure
+receipts and recovery procedure are specified in
+`api/scene-json.md` and `api/scene-json.schema.json`. These calls reject unsupported
+content rather than omit it. Export is fenced by one Runtime generation, and
+each imported or patched item is a separate Runtime Operation. They do not
+replace `.axiom` or make an Axis durability claim.
+
 `createTextObject({x, y, width, content})` creates root rich text using the
 available default font at 16 document units. Content is UTF-8, at most 65536
 bytes and nonempty at creation. `readTextObject(id)` returns its content and

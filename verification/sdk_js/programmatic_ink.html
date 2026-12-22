@@ -204,6 +204,74 @@ try {
       const label=await persistedFlow.createTextObject({x:153,y:95,width:68,content:'Review'});
       const link=await persistedFlow.createConnector({start:{objectId:nodes[0].objectId,port:2},end:{objectId:nodes[1].objectId,port:4},routing:1});
       await persistedFlow.createConnector({start:{objectId:nodes[1].objectId,port:2},end:{objectId:nodes[2].objectId,port:4},routing:1});
+      const strokeId='19400000000000000000000000000001',copyId='19400000000000000000000000000002';
+      await persistedFlow.submitStroke({objectId:strokeId,generation:persistedFlow.readState().generation,brush:{size:4,color:[.1,.2,.7,1]},samples:[{x:20,y:165,tMs:0},{x:80,y:180,tMs:16},{x:140,y:165,tMs:32}]});
+      const originalStroke=persistedFlow.readRoundStroke(strokeId);
+      const {id:discardId,kind:discardKind,generation:discardGeneration,...strokeData}=originalStroke;
+      await persistedFlow.insertRoundStroke({...strokeData,objectId:copyId,generation:persistedFlow.readState().generation});
+      check(JSON.stringify(persistedFlow.readRoundStroke(copyId).knots)===JSON.stringify(originalStroke.knots),'canonical stroke read and insert');
+      check(persistedFlow.readShape(nodes[0].objectId).shape==='rectangle','canonical shape read');
+      {
+        const exported=await persistedFlow.exportSceneJson();
+        check(exported.scene.objects.length===8,'scene JSON export of flow and round strokes');
+        const targetId='19400000000000000000000000000003';
+        const targetMount=document.createElement('div');targetMount.className='mount';document.body.append(targetMount);
+        const targetOptions={...flowOptions,documentId:targetId,mount:targetMount};
+        const targetStore=new IndexedDbStorageAdapter('axiom-194-scene-source');
+        const targetAxis=new DocumentSession({documentId:targetId,adapter:targetStore});
+        let target=await createRuntime(targetOptions);targetAxis.bindRuntime(target);
+        const imported=await target.importSceneJson(exported.scene,{basis:await target.readSceneBasis()});
+        check(imported.status==='applied'&&imported.results.length===8,'scene JSON import commits eight objects');
+        const repeat=await target.importSceneJson(exported.scene,{basis:await target.readSceneBasis()});
+        check(repeat.status==='applied'&&repeat.results.every(item=>item.status==='alreadyApplied'),'scene JSON repeated import idempotent');
+        check(target.readSimpleConnector(link.objectId).end.objectId===nodes[1].objectId&&target.readPlainText(label.objectId).content==='Review','scene JSON bindings and text');
+        const invalidCases=[
+          ['DUPLICATE_ID',s=>s.objects[1].id=s.objects[0].id],
+          ['UNSUPPORTED_VERSION',s=>s.version=99],
+          ['DANGLING_REFERENCE',s=>s.objects.find(o=>o.kind==='connector').start.objectId='ffffffffffffffffffffffffffffffff'],
+        ];
+        for(const [code,mutate] of invalidCases) {
+          const invalid=structuredClone(exported.scene);mutate(invalid);let rejected=false;
+          try{await target.importSceneJson(invalid,{basis:await target.readSceneBasis()});}catch(error){rejected=error.code===code;}
+          check(rejected&&target.readState().objects===8,'scene JSON rejects '+code);
+        }
+        let stale=false;try{const basis=await target.readSceneBasis();basis.generation='0';await target.importSceneJson(exported.scene,{basis});}catch(error){stale=error.code==='STALE';}
+        check(stale,'scene JSON rejects stale generation');
+        const oldText=exported.scene.objects.find(o=>o.id===label.objectId),newText={...oldText,content:'AI edit'};
+        await target.updateTextObject({objectId:label.objectId,content:'User edit',generation:target.readState().generation});
+        let conflict=false;try{await target.applyScenePatch([{action:'update',before:oldText,after:newText}],{basis:await target.readSceneBasis()});}catch(error){conflict=error.code==='CONFLICT';}
+        check(conflict&&target.readPlainText(label.objectId).content==='User edit','scene JSON preserves conflicting user edit');
+        await target.updateTextObject({objectId:label.objectId,content:'Review',generation:target.readState().generation});
+        await targetAxis.checkpoint();const sceneBundle=await exportDocumentBundle({session:targetAxis});await targetAxis.close();
+        const restoredStore=new IndexedDbStorageAdapter('axiom-194-scene-import');
+        await importDocumentBundle({bundleBytes:sceneBundle,targetDocumentId:targetId,adapter:restoredStore});
+        const restoredSession=new DocumentSession({documentId:targetId,adapter:restoredStore});
+        const restoreScene=await restoredSession.getRestoreConfig();const sceneCp=restoreScene.checkpoint;
+        target=await createRuntime({...targetOptions,restore:{bytes:sceneCp.bytes,metadata:{documentRevision:sceneCp.documentRevision,recoveryFrontier:sceneCp.recoveryFrontier,checkpointDigest:sceneCp.checkpointDigest,resourceBinding:'1'}}});
+        restoredSession.bindRuntime(target);
+        const reexport=await target.exportSceneJson();
+        check(JSON.stringify(reexport.scene)===JSON.stringify(exported.scene),'scene JSON export after Axis save and reopen');
+        const sceneImage=await target.exportImage({bounds:[0,0,400,200],padding:0});
+        check(sceneImage.bytes.length>100,'scene JSON imported flow rendered');
+        const scenePreview=document.getElementById('flow-preview');scenePreview.src=URL.createObjectURL(new Blob([sceneImage.bytes],{type:sceneImage.mimeType}));await scenePreview.decode();
+        const inkEdit=await target.erasePath({points:[[80,176],[80,184]],diameter:8});
+        check(inkEdit.changed,'scene JSON reopened native ink editable');await target.undo();
+        check(JSON.stringify(target.readRoundStroke(strokeId).knots)===JSON.stringify(originalStroke.knots),'scene JSON reopened ink undo restores canonical data');
+        await target.updateTextObject({objectId:label.objectId,content:'Edited',generation:target.readState().generation});
+        await target.transformObjects({objectIds:[nodes[1].objectId],matrix:[1,0,0,1,0,10],generation:target.readState().generation});
+        check(target.readPlainText(label.objectId).content==='Edited'&&target.readSimpleConnector(link.objectId).end.objectId===nodes[1].objectId,'scene JSON reopened objects editable and bound');
+        await restoredSession.checkpoint();await restoredSession.close();
+        const example=await (await fetch('scene-example.json')).json();
+        target=await createRuntime({...targetOptions,documentId:'19400000000000000000000000000004'});
+        const exampleImport=await target.importSceneJson(example,{basis:await target.readSceneBasis()});
+        check(exampleImport.status==='applied'&&target.readState().objects===9,'scene JSON example imports three nodes labels bindings and round stroke');
+        const exampleExport=await target.exportSceneJson();
+        const exampleRetry=await target.importSceneJson(exampleExport.scene,{basis:exampleExport.basis});
+        check(exampleRetry.status==='applied'&&exampleRetry.results.every(item=>item.status==='alreadyApplied'),'scene JSON example exports and reimports');
+        check(target.readSimpleConnector('30000000000000000000000000000001').end.objectId==='10000000000000000000000000000002'&&
+          target.readPlainText('20000000000000000000000000000002').content==='Review'&&target.readRoundStroke('40000000000000000000000000000001').knots.length===3,'scene JSON example retains bindings text and native ink');
+        await target.close();targetMount.remove();
+      }
       const asset=await persistedFlow.importImage(png.bytes,'image/png');
       const redSurface=new OffscreenCanvas(2,2),red=redSurface.getContext('2d');red.fillStyle='red';red.fillRect(0,0,2,2);
       const redBytes=new Uint8Array(await (await redSurface.convertToBlob({type:'image/png'})).arrayBuffer());
@@ -225,8 +293,9 @@ try {
       persistedFlow=await createRuntime({...flowOptions,restore:{bytes:cp.bytes,metadata:{documentRevision:cp.documentRevision,recoveryFrontier:cp.recoveryFrontier,checkpointDigest:cp.checkpointDigest,resourceBinding:'1'}}});
       check((await restoreImageResources(persistedFlow.resources,flowImported)).size===0,'Axis image bytes restored');
       reopenedAxis.bindRuntime(persistedFlow);
-      check(persistedFlow.readState().objects===10&&persistedFlow.readConnector(link.objectId).end.objectId===nodes[1].objectId&&
+      check(persistedFlow.readState().objects===12&&persistedFlow.readConnector(link.objectId).end.objectId===nodes[1].objectId&&
         persistedFlow.readTextObject(axisNote.childId).content==='Note'&&persistedFlow.table.read(axisTable.objectId).cells[0].text==='Ready','Axis reopened bound flow sticky and table');
+      check(JSON.stringify(persistedFlow.readRoundStroke(copyId).knots)===JSON.stringify(originalStroke.knots),'Axis reopened inserted round stroke');
       await persistedFlow.transformObjects({objectIds:[nodes[1].objectId,label.objectId],matrix:[1,0,0,1,0,10],generation:persistedFlow.readState().generation});
       await persistedFlow.updateTextObject({objectId:label.objectId,content:'Reviewed',generation:persistedFlow.readState().generation});
       await persistedFlow.setConnectorEndpoint({objectId:link.objectId,side:'end',endpoint:{objectId:nodes[2].objectId,port:4},generation:persistedFlow.readState().generation});

@@ -1950,12 +1950,14 @@ std::optional<std::string> CanvasEditingRuntime::readProgrammaticText(foundation
 }
 
 std::optional<foundation::ObjectId> CanvasEditingRuntime::createProgrammaticText(
-    double x, double y, double width, std::string_view text, std::optional<foundation::ObjectId> parent) noexcept {
+    double x, double y, double width, std::string_view text, std::optional<foundation::ObjectId> parent,
+    std::optional<foundation::ObjectId> requestedId) noexcept {
   if (!textReady() || explicitIntentActive_ || appearanceSession_ || !resourceManifestPort_ ||
       !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
       std::abs(x)>1e7 || std::abs(y)>1e7 || width<=0 || width>1e7 || text.empty() || text.size()>65536)
     return std::nullopt;
   try {
+    if(requestedId && (requestedId->isZero() || semanticObjects_.contains(*requestedId))) return std::nullopt;
     if (parent) {
       const auto* sticky=semanticObjects_.find(*parent);
       if (!sticky || sticky->kind!=semantic::ObjectKind::kSticky || !textWritable(*parent)) return std::nullopt;
@@ -1976,7 +1978,7 @@ std::optional<foundation::ObjectId> CanvasEditingRuntime::createProgrammaticText
       if (end==std::string_view::npos) break;
       start=end+1;
     } while (start<=text.size());
-    semantic::ObjectRecord object; object.id=allocateTextIdentity();
+    semantic::ObjectRecord object; object.id=requestedId ? *requestedId : allocateTextIdentity();
     if (object.id.isZero()) return std::nullopt;
     object.kind=semantic::ObjectKind::kRichText; object.kind_version=2;
     object.transform.tx=x;object.transform.ty=y;object.content=std::move(content);object.placement.parent_id=parent;
@@ -2033,14 +2035,15 @@ std::optional<bool> CanvasEditingRuntime::updateProgrammaticText(
 
 std::optional<foundation::ObjectId> CanvasEditingRuntime::createProgrammaticShape(
     std::uint32_t kind, double x, double y, double width, double height,
-    const runtime::CanvasAppearance& style) noexcept {
+    const runtime::CanvasAppearance& style, std::optional<foundation::ObjectId> requestedId) noexcept {
   if (!textReady() || explicitIntentActive_ || appearanceSession_ || kind<1 || kind>5 ||
       !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height) ||
       std::abs(x)>1e7 || std::abs(y)>1e7 || width<=0 || height<=0 || width>1e7 || height>1e7 ||
       !validAppearance(style)) return std::nullopt;
   try {
     semantic::ObjectRecord object;
-    object.id=allocateTextIdentity();
+    object.id=requestedId ? *requestedId : allocateTextIdentity();
+    if (requestedId && semanticObjects_.contains(*requestedId)) return std::nullopt;
     if (object.id.isZero()) return std::nullopt;
     object.kind=semantic::ObjectKind::kShape;
     object.kind_version=shapeCreationVersion(kind);
@@ -2058,8 +2061,31 @@ std::optional<foundation::ObjectId> CanvasEditingRuntime::createProgrammaticShap
   } catch (...) { return std::nullopt; }
 }
 
+bool CanvasEditingRuntime::insertProgrammaticRoundStroke(const runtime::ProgrammaticRoundStrokeInsert& request) noexcept {
+  if (!textReady() || explicitIntentActive_ || appearanceSession_ || request.objectId.isZero() ||
+      request.generation!=semanticGeneration().value() || semanticObjects_.contains(request.objectId) ||
+      !foundation::validInkBrushConfig(request.brush,true) || request.brush.family!=foundation::InkFamily::kRound ||
+      request.knots.empty() || request.knots.size()>262144 ||
+      !std::all_of(request.transform.begin(),request.transform.end(),[](double x){return std::isfinite(x) && std::abs(x)<=1e7;}) ||
+      !std::all_of(request.knots.begin(),request.knots.end(),[](const auto& k){return std::isfinite(k.x)&&std::isfinite(k.y)&&std::abs(k.x)<=1e7&&std::abs(k.y)<=1e7;})) return false;
+  try {
+    semantic::ObjectRecord object;
+    object.id=request.objectId; object.kind=semantic::ObjectKind::kVectorStroke; object.kind_version=3;
+    object.content=semantic::CompactStrokeContent{{request.brush,request.seed,request.knots}};
+    const auto& m=request.transform; object.transform={m[0],m[1],m[2],m[3],m[4],m[5]};
+    auto order=semanticObjects_.lastChildOrderBytes(std::nullopt);
+    if (!nextSiblingOrderKey(order)) return false;
+    object.placement.order_key=semantic::OrderKey(std::move(order));
+    const auto forward=allocateOperationId(), inverse=allocateOperationId();
+    if (forward.isZero() || inverse.isZero()) return false;
+    return applyLocalHistoryOperation({forward,documentId_,1,3,semantic::AddStrokeOp{object}},
+      {inverse,documentId_,1,1,semantic::DeleteObjectsOp{{object.id}}});
+  } catch (...) { return false; }
+}
+
 std::optional<foundation::ObjectId> CanvasEditingRuntime::submitProgrammaticStroke(
-    const foundation::InkBrushConfig& config, std::span<const ink::BrushSample> samples) noexcept {
+    const foundation::InkBrushConfig& config, std::span<const ink::BrushSample> samples,
+    std::optional<foundation::ObjectId> requestedId) noexcept {
   if (closed_ || std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_ ||
       !textReady() || explicitIntentActive_ || appearanceSession_ ||
       !foundation::validInkBrushConfig(config, true) ||
@@ -2087,7 +2113,8 @@ std::optional<foundation::ObjectId> CanvasEditingRuntime::submitProgrammaticStro
     if (!session.begin() || session.append(samples, {}, unused) != ink::BrushSessionError::kNone ||
         session.seal(intent) != ink::BrushSessionError::kNone || !BrushCommitAdapter::valid(intent, package))
       return std::nullopt;
-    const auto objectId = allocateObjectIdentity(foundation::ObjectId::fromUint64(ordinal));
+    const auto objectId = requestedId ? *requestedId : allocateObjectIdentity(foundation::ObjectId::fromUint64(ordinal));
+    if (requestedId && semanticObjects_.contains(*requestedId)) return std::nullopt;
     const auto inverseId = allocateOperationId();
     if (objectId.isZero() || inverseId.isZero()) return std::nullopt;
     auto forward = BrushCommitAdapter::build(intent, package, ordinal, documentId_,

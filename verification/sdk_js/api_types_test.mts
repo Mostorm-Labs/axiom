@@ -204,6 +204,13 @@ if(table.available){
  await sdk.table.clearContent({objectId:table.objectId});
 }
 const selectedImage=sdk.readSelectedImage();
+const sceneExport=await sdk.exportSceneJson();
+const sceneImport=await sdk.importSceneJson(sceneExport.scene,{basis:sceneExport.basis});
+await sdk.applyScenePatch([],{basis:sceneImport.basis});
+// @ts-expect-error scene mutation requires an explicit generation
+await sdk.importSceneJson(sceneExport.scene,{});
+// @ts-expect-error scene patch actions have a closed vocabulary
+await sdk.applyScenePatch([{action:'replace'}],{basis:sceneExport.basis});
 const {generation,selectionRevision}=sdk.readSelection();
 const stickyResult=await sdk.updateStickyText({objectId:selectedImage.objectId,content:'note',generation});
 if(stickyResult.childId)sdk.readTextObject(stickyResult.childId);

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "objects": [
+    {"id":"10000000000000000000000000000001","kind":"shape","transform":[1,0,0,1,20,80],"shape":"rectangle","width":85,"height":50,"style":{"fill":[0.9,0.95,1,1],"stroke":[0,0,0,1],"fillEnabled":true,"strokeEnabled":true,"strokeWidth":2,"opacity":1}},
+    {"id":"10000000000000000000000000000002","kind":"shape","transform":[1,0,0,1,145,80],"shape":"diamond","width":85,"height":50,"style":{"fill":[1,0.95,0.8,1],"stroke":[0,0,0,1],"fillEnabled":true,"strokeEnabled":true,"strokeWidth":2,"opacity":1}},
+    {"id":"10000000000000000000000000000003","kind":"shape","transform":[1,0,0,1,270,80],"shape":"rectangle","width":85,"height":50,"style":{"fill":[0.9,1,0.9,1],"stroke":[0,0,0,1],"fillEnabled":true,"strokeEnabled":true,"strokeWidth":2,"opacity":1}},
+    {"id":"20000000000000000000000000000001","kind":"text","transform":[1,0,0,1,28,95],"content":"Start","width":68,"fontId":"bd33d3f01e91dea357eb3d95bbcfd0f5"},
+    {"id":"20000000000000000000000000000002","kind":"text","transform":[1,0,0,1,153,95],"content":"Review","width":68,"fontId":"bd33d3f01e91dea357eb3d95bbcfd0f5"},
+    {"id":"20000000000000000000000000000003","kind":"text","transform":[1,0,0,1,278,95],"content":"Done","width":68,"fontId":"bd33d3f01e91dea357eb3d95bbcfd0f5"},
+    {"id":"30000000000000000000000000000001","kind":"connector","transform":[1,0,0,1,0,0],"start":{"objectId":"10000000000000000000000000000001","port":2},"end":{"objectId":"10000000000000000000000000000002","port":4},"routing":1,"bend":0,"startMarker":1,"endMarker":2,"style":{"stroke":null,"opacity":1}},
+    {"id":"30000000000000000000000000000002","kind":"connector","transform":[1,0,0,1,0,0],"start":{"objectId":"10000000000000000000000000000002","port":2},"end":{"objectId":"10000000000000000000000000000003","port":4},"routing":1,"bend":0,"startMarker":1,"endMarker":2,"style":{"stroke":null,"opacity":1}},
+    {"id":"40000000000000000000000000000001","kind":"roundStroke","transform":[1,0,0,1,0,0],"brush":{"size":4,"color":[0.08,0.24,0.74,1],"opacity":1,"roundMode":1,"pressureSource":2},"seed":"42","knots":[[30,180,32768],[80,200,40000],[130,180,32768]]}
+  ]
+}
