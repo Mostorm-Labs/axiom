@@ -1,32 +1,33 @@
-name: Windows interactive session check
+name: Read desktop verifier interface
 on:
   push:
-    branches: [ci/foreground-02-session]
+    branches: [ci/foreground-02-contract]
 permissions: {}
 jobs:
-  windows:
+  inspect:
     if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     runs-on:
       group: nearcast-tx-release-service
       labels: [self-hosted, Windows, X64, build, windows-ci-02]
     timeout-minutes: 3
     steps:
-      - name: Inspect runner session and available toolset only
+      - name: Check only NearCast RX desktop verifier contract
         shell: powershell
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Unexpected runner' }
-          $current = $PID
-          for ($i=0; $i -lt 8; $i++) {
-            $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -Property Name,ParentProcessId,SessionId
-            if (!$proc -or $proc.Name -notmatch '^(powershell|cmd|Runner\.Worker|Runner\.Listener|RunnerService|services|pwsh)\.exe$') { break }
-            Write-Output "::notice::ancestor[$i]=$($proc.Name) session=$($proc.SessionId)"
-            $current = $proc.ParentProcessId
+          $dir = 'C:\DevTools\NearCastCI\RxDesktopTests'
+          $entry = Join-Path $dir 'Invoke-NearCastRxDesktopTests.ps1'
+          if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { Write-Output '::notice::RX entry absent'; exit 0 }
+          if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unverified path' }
+          Get-ChildItem -LiteralPath $dir -Filter '*.ps1' -File | Where-Object { $_.Name -match 'DesktopTest|RxUi|CTest' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object {
+            $tokens=$null
+            $errors=$null
+            $ast=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            $params=@($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+            Write-Output "::notice::script=$($_.Name) parameterNames=$($params -join ',')"
+            $commands=$ast.FindAll({param($a) $a -is [Management.Automation.Language.CommandAst]},$true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match 'ScheduledTask|schtasks|ctest|Start-Process|Start-Job|Invoke-Command|Start-Sleep|Get-FileHash' } | Sort-Object -Unique
+            Write-Output "::notice::commands=$($commands -join ',')"
+            $flags=@('windows-ci-01','NearCast\NearCast','nearcast.exe','CTestTestfile','NearCastRxUi','GITHUB_WORKSPACE','GITHUB_REPOSITORY','GITHUB_SHA','GITHUB_RUN_ID','Axiom','SHA256','Start-ScheduledTask','request.json','result.json')
+            $refs=@($flags | Where-Object { $ast.Extent.Text.IndexOf($_,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+            Write-Output "::notice::references=$($refs -join ',')"
           }
-          $desktop = @(Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty SessionId -Unique)
-          Write-Output "::notice::desktop sessions=$($desktop -join ',') interactive=$([Environment]::UserInteractive)"
-          $service = @(Get-Service -Name 'actions.runner.*windows-ci-02' -ErrorAction SilentlyContinue)
-          Write-Output "::notice::matching services=$($service.Count) status=$($service.Status)"
-          $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $compilers = @(& $vs -products '*' -prerelease -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe')
-          $compilers | ForEach-Object { Write-Output "::notice::MSVC=$((Get-Item $_).Directory.Parent.Parent.Parent.Name)" }
-          if (![Environment]::UserInteractive) { throw 'This job has no interactive desktop' }
