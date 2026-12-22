@@ -108,11 +108,34 @@ export interface NativeControllerOptions extends ControllerOptions {
   readonly windowsInkPreview?: Partial<WindowsInkPreviewSettings>;
 }
 
+export interface LegacyImportReport {
+  converted:number;
+  skipped:ReadonlyArray<{id:string;reason:string}>;
+  degradations:ReadonlyArray<string>;
+  degradedItems?:ReadonlyArray<{id:string;reason:string}>;
+}
+export interface LegacyImportProgress {
+  phase:string; processed?:number; total?:number|null; pass?:number;
+  scannedRows?:number; replayedRows?:number; totalRows?:number|null;
+  processedSteps?:number; skipped?:number; readyForInput?:boolean; report?:LegacyImportReport;
+}
+export interface LegacyImportSession {
+  /** Keep these bytes alive and unchanged until this promise settles. The SDK
+   * transports the source in bounded fragments without asking for replay. */
+  append(json:Uint8Array):Promise<LegacyImportProgress>; finish():Promise<LegacyImportReport>;
+  progress():Promise<LegacyImportProgress>;
+  cancel():Promise<LegacyImportProgress>;
+}
+
 export interface NativeController extends Controller {
   /** Opaque native registry token; never a pointer or JS number ID. */
   readonly sessionToken:string;
   readonly androidInkPreview?: AndroidInkPreview;
   readonly windowsInkPreview?: WindowsInkPreview;
+  /** Keep json alive and unchanged until the returned promise settles. */
+  importLegacyJson(json:Uint8Array,options?:{fontId?:string;signal?:AbortSignal;
+    onProgress?:(progress:LegacyImportProgress)=>void}):Promise<LegacyImportReport>;
+  beginLegacyImport(options?:{fontId?:string;onProgress?:(progress:LegacyImportProgress)=>void}):Promise<LegacyImportSession>;
 }
 /** Bind this Controller's token to one AxiomCanvasView. */
 export async function createNativeController(options:NativeControllerOptions):Promise<NativeController> {
@@ -144,6 +167,75 @@ export async function createNativeController(options:NativeControllerOptions):Pr
     const reply=JSON.parse(await NativeAxiom.request(sessionToken,json,owned));
     if(reply.bytes)reply.bytes=new Uint8Array(reply.bytes);return reply;
     });nativeTail=task.catch(()=>{});return task.finally(()=>{--pendingCalls;});
+  };
+  const legacyAction=(action:number,input?:Uint8Array,font=''):Promise<LegacyImportProgress>=>{
+    if(closed||closing)return Promise.reject(new AxiomError(closed?'CLOSED':'BUSY'));
+    if(pendingCalls>=256)return Promise.reject(new AxiomError('CAPACITY'));
+    if(input!==undefined && (!(input instanceof Uint8Array)||input.byteLength>134217728))
+      return Promise.reject(new AxiomError('INVALID_ARGUMENT','Import input exceeds the byte limit'));
+    if(font && (!/^[0-9a-f]{32}$/.test(font)||action>1))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));
+    const bytes=Array.from(input??[]);++pendingCalls;
+    const task=nativeTail.then(async()=>{
+      if(typeof NativeAxiom.importLegacyJson!=='function')throw new AxiomError('INCOMPATIBLE_ENGINE');
+      const reply=JSON.parse(await NativeAxiom.importLegacyJson(sessionToken,action,bytes,font));
+      if(!reply.ok)throw new AxiomError(reply.code||'REJECTED',reply.message||reply.code,reply);
+      return reply as LegacyImportProgress;
+    });nativeTail=task.catch(()=>{});return task.finally(()=>{--pendingCalls;});
+  };
+  const awaitLegacy=async(onProgress?:(progress:LegacyImportProgress)=>void,signal?:AbortSignal):Promise<LegacyImportReport>=>{
+    for(;;){
+      if(signal?.aborted)throw new AxiomError('CANCELLED');
+      const result=await legacyAction(4);onProgress?.(result);
+      if(result.phase==='completed'&&result.report)return result.report;
+      if(result.phase==='cancelled')throw new AxiomError('CANCELLED');
+      if(result.phase==='failed')throw new AxiomError('IMPORT_FAILED_DISCARD_STAGING');
+      await new Promise<void>(resolve=>setTimeout(resolve,10));
+    }
+  };
+  const beginLegacyImport=async(options:{fontId?:string;onProgress?:(progress:LegacyImportProgress)=>void}={}):Promise<LegacyImportSession>=>{
+    if(options.onProgress!==undefined&&typeof options.onProgress!=='function')throw new AxiomError('INVALID_ARGUMENT');
+    await legacyAction(1,undefined,options.fontId);
+    let sending=false,finishing=false;
+    const send=async(action:number,bytes?:Uint8Array)=>{
+      let result=await legacyAction(action,bytes);options.onProgress?.(result);
+      while(result.readyForInput===false){
+        await new Promise<void>(resolve=>setTimeout(resolve,1));result=await legacyAction(4);
+        options.onProgress?.(result);
+        if(result.phase==='cancelled')throw new AxiomError('CANCELLED');
+        if(result.phase==='failed')throw new AxiomError('IMPORT_FAILED_DISCARD_STAGING');
+      }
+      return result;
+    };
+    return Object.freeze({append:async(json:Uint8Array)=>{
+      if(!(json instanceof Uint8Array)||!json.byteLength||json.byteLength>134217728)throw new AxiomError('INVALID_ARGUMENT');
+      if(sending||finishing)throw new AxiomError('IMPORT_BACKPRESSURE');
+      sending=true;
+      try {
+        await send(6);
+        for(let offset=0;offset<json.byteLength;offset+=65536)
+          await send(7,json.subarray(offset,Math.min(offset+65536,json.byteLength)));
+        return await send(8);
+      } finally {sending=false;}
+    },
+      finish:async()=>{
+        if(sending||finishing)throw new AxiomError('IMPORT_BACKPRESSURE');finishing=true;
+        await legacyAction(3);return awaitLegacy(options.onProgress);
+      },
+      progress:()=>legacyAction(4),cancel:()=>legacyAction(5)});
+  };
+  const importLegacyJson=async(json:Uint8Array,options:{fontId?:string;signal?:AbortSignal;
+      onProgress?:(progress:LegacyImportProgress)=>void}={}):Promise<LegacyImportReport>=>{
+    if(options.signal?.aborted)throw new AxiomError('CANCELLED');
+    if(!(json instanceof Uint8Array)||!json.byteLength||json.byteLength>134217728)throw new AxiomError('INVALID_ARGUMENT');
+    let importer:LegacyImportSession|undefined,abortTask:Promise<unknown>|undefined;
+    const abort=()=>{if(importer)abortTask=importer.cancel().catch(()=>{});};
+    options.signal?.addEventListener('abort',abort,{once:true});
+    try{
+      importer=await beginLegacyImport({fontId:options.fontId,onProgress:options.onProgress});
+      if(options.signal?.aborted)abort();
+      await importer.append(json);return await importer.finish();
+    }catch(error){if(options.signal?.aborted)await abortTask;else if(importer)try{await importer.cancel();}catch{}throw error;}
+    finally{options.signal?.removeEventListener('abort',abort);}
   };
   let nextPreviewRead=0, recoveryCount=0;
   const requestInkPreview=async(action:'read'|'configure',settings?:Partial<HostInkSettings>)=>{
@@ -243,7 +335,7 @@ export async function createNativeController(options:NativeControllerOptions):Pr
     read:()=>requestInkPreview('read'),
     configure:(settings:Partial<HostInkSettings>)=>requestInkPreview('configure',settings),
   });
-  return Object.freeze({...controller,sessionToken,
+  return Object.freeze({...controller,sessionToken,importLegacyJson,beginLegacyImport,
     androidInkPreview:android ? preview : undefined,
     windowsInkPreview:windows ? preview : undefined,
   });

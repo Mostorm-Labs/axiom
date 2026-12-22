@@ -54,10 +54,11 @@ void observeInk(runtime::RuntimeComposition& owner, const input::PointerKey& key
 class NativeSessions::Entry final {
 public:
  Json options;
+ std::string legacyTemporaryRoot;
  std::vector<std::uint8_t> snapshot;
  std::unique_ptr<Session> session;
  std::uint64_t generation=0;
- bool attached=false,busy=false;
+ bool attached=false,busy=false,importPaused=false;
  std::map<std::pair<input::InputSourceId,input::PointerId>,input::PointerKey> contacts;
  std::optional<input::PointerKey> observedRound;
  void observe(const input::PointerKey& key, AndroidInkFeedback& feedback) {
@@ -82,6 +83,18 @@ std::string NativeSessions::create(std::string_view json,std::span<const std::ui
  if(json.size()>1048576||bytes.size()>134217728||sessions_.size()>=32)throw std::runtime_error("CAPACITY");
  auto options=Json::parse(json);
  validateStartupDiagnostics(options);
+ std::string legacyTemporaryRoot;
+ if (const auto cache = options.find("legacyImportCacheDir"); cache != options.end()) {
+#if defined(__ANDROID__)
+  if (!cache->is_string()) throw std::invalid_argument("Invalid import cache directory");
+  legacyTemporaryRoot = cache->get<std::string>();
+  if (legacyTemporaryRoot.empty() || legacyTemporaryRoot.size() > 4096 || legacyTemporaryRoot.front() != '/' ||
+      legacyTemporaryRoot.find('\0') != std::string::npos) throw std::invalid_argument("Invalid import cache directory");
+  options.erase(cache);
+#else
+  throw std::invalid_argument("Import cache directory requires Android");
+#endif
+ }
  if (const auto limit = options.find("androidCanvasResolution"); limit != options.end()) {
 #if defined(__ANDROID__)
   if (!validRenderLimit(*limit)) throw std::invalid_argument("Invalid Android canvas resolution");
@@ -104,7 +117,7 @@ std::string NativeSessions::create(std::string_view json,std::span<const std::ui
  }
  const auto id=options.at("documentId").get<std::string>();
  if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos||id.find_first_not_of('0')==std::string::npos)throw std::invalid_argument("documentId");
- auto entry=std::make_unique<Entry>();entry->options=options;entry->snapshot={bytes.begin(),bytes.end()};
+ auto entry=std::make_unique<Entry>();entry->options=options;entry->legacyTemporaryRoot=std::move(legacyTemporaryRoot);entry->snapshot={bytes.begin(),bytes.end()};
  std::string token;do{token=opaque();}while(sessions_.contains(token));sessions_.emplace(token,std::move(entry));return token;
 }
 std::uint64_t NativeSessions::attach(const std::string& token,const NativeView& view){
@@ -124,13 +137,13 @@ std::uint64_t NativeSessions::attach(const std::string& token,const NativeView& 
 }
 bool NativeSessions::detach(const std::string& token,std::uint64_t generation){
  if(std::this_thread::get_id()!=thread_)return false;
- auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation||!e->cancel())return false;
+ auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation||e->importPaused||!e->cancel())return false;
  if(!e->platform().detach())return false;
  e->attached=false;return true;
 }
 bool NativeSessions::resize(const std::string& token,std::uint64_t generation,float w,float h,float dpr){
  if(std::this_thread::get_id()!=thread_||!validDimensions(w,h,dpr)||std::round(w*dpr)<1||std::round(h*dpr)<1)return false;
- auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation||!e->cancel())return false;
+ auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation||e->importPaused||!e->cancel())return false;
  e->platform().cancelPlatformInput();
  return Json::parse(e->session->call(Json{{"command","resize"},{"width",w},{"height",h},{"dpr",dpr}}.dump())).value("ok",false);
 }
@@ -139,6 +152,18 @@ bool NativeSessions::frame(const std::string& token,std::uint64_t generation,std
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation)return false;
  e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
+ if(e->importPaused) {
+  (void)e->session->importLegacyAction("advanceSingle");
+  if(!e->session->importInProgress()) {e->platform().resumePlatformInput();e->importPaused=false;}
+  else {
+   auto* composition=e->session->composition();
+   // The isolated staging document is not yet publishable. Avoid repeatedly
+   // painting its entire growing scene; pending CPU operations still require
+   // their ordinary frame opportunity to make forward progress.
+   if(composition && !runtime::RuntimePlatformAccess::cpuPendingStatus(*composition).reserved)
+    return composition->ownerPump();
+  }
+ }
  auto& covered=e->platform().roundInkCovered;
  struct ResetCoverage{bool& value;~ResetCoverage(){value=false;}}resetCoverage{covered};
  if (coveredPointer && e->contacts.size()==1 && e->observedRound) {
@@ -166,7 +191,7 @@ bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,
                              const interaction::ViewportNavigationSample& sample){
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);
- if(!e||e->busy||!e->attached||e->generation!=generation||!e->session)return false;
+ if(!e||e->busy||!e->attached||e->generation!=generation||!e->session||e->importPaused)return false;
  e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
  PlatformInputPause pause(e->platform());
  if(e->contacts.empty()&&!pause.begin())return false;
@@ -175,7 +200,7 @@ bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,
 bool NativeSessions::input(const std::string& token,std::uint64_t generation,
                            const input::PlatformPointerBatch& batch,AndroidInkFeedback* feedback){
  if(std::this_thread::get_id()!=thread_||batch.samples.empty()||batch.samples.size()>4096)return false;
- auto* e=find(token);if(!e||!e->attached||e->busy||e->generation!=generation)return false;
+ auto* e=find(token);if(!e||!e->attached||e->busy||e->generation!=generation||e->importPaused)return false;
  const auto& identity=batch.samples.front();
  if(identity.source<1||identity.source>3||batch.sourceLost||batch.terminalCancel)return false;
  for(const auto& sample:batch.samples)if(sample.source!=identity.source||sample.pointer!=identity.pointer)return false;
@@ -216,7 +241,8 @@ bool NativeSessions::input(const std::string& token,std::uint64_t generation,
  }
  return accepted;
 }
-std::string NativeSessions::call(const std::string& token,std::string_view json,std::span<const std::uint8_t> bytes){
+std::string NativeSessions::call(const std::string& token,std::string_view json,std::span<const std::uint8_t> bytes,
+                                 std::string* binaryOutput){
  if(std::this_thread::get_id()!=thread_)return error("WRONG_THREAD");
  auto* e=find(token);if(!e)return error("INVALID_SESSION");if(!e->attached)return error("NOT_ATTACHED");if(e->busy)return error("REENTRANT");
  try{
@@ -263,21 +289,41 @@ std::string NativeSessions::call(const std::string& token,std::string_view json,
       (command == "text" && action == "intent") ||
       (command == "image" && action != "readCrop" && action != "read");
   PlatformInputPause pause(e->platform());
-  if (changesToolOrCamera && e->contacts.empty() && !pause.begin()) return error("BUSY");
+  if (changesToolOrCamera && !e->importPaused && e->contacts.empty() && !pause.begin()) return error("BUSY");
   auto result=Json::parse(e->session->call(json,bytes));
   if(command=="state"&&result.value("ok",false))
    result["value"]["activeContacts"]=e->contacts.size()+e->platform().activeContacts();
-  if(result.value("ok",false)&&!e->session->bytes().empty())result["bytes"]=e->session->bytes();
+  if(result.value("ok",false)&&!e->session->bytes().empty()) {
+   const auto output=e->session->bytes();
+   if(binaryOutput)binaryOutput->assign(reinterpret_cast<const char*>(output.data()),output.size());
+   else result["bytes"]=output;
+  }
   return result.dump();
- }catch(const std::exception& ex){return Json{{"ok",false},{"code","INVALID_ARGUMENT"},{"message",ex.what()}}.dump();}
+ }catch(const std::exception& ex){if(binaryOutput)binaryOutput->clear();return Json{{"ok",false},{"code","INVALID_ARGUMENT"},{"message",ex.what()}}.dump();}
+}
+std::string NativeSessions::importLegacy(const std::string& token,std::string_view action,
+                                         std::span<const std::uint8_t> bytes,std::string_view font){
+ if(std::this_thread::get_id()!=thread_)return error("WRONG_THREAD");
+ auto* e=find(token);if(!e)return error("INVALID_SESSION");
+ if(!e->attached)return error("NOT_ATTACHED");if(e->busy)return error("REENTRANT");
+ if(!e->contacts.empty()||e->platform().activeContacts())return error("BUSY");
+ e->busy=true;struct Reset{bool& value;~Reset(){value=false;}}reset{e->busy};
+ PlatformInputPause pause(e->platform());
+ if(!e->importPaused&&!pause.begin())return error("BUSY");
+ const auto reply=e->session->importLegacyAction(action,bytes,font,e->legacyTemporaryRoot);
+ if(e->session->importInProgress()) {
+  if(!e->importPaused){pause.keepPaused();e->importPaused=true;}
+ } else if(e->importPaused) {e->platform().resumePlatformInput();e->importPaused=false;}
+ return reply;
 }
 bool NativeSessions::close(const std::string& token){
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);if(!e||e->busy)return false;
  if(e->session){
   PlatformInputPause pause(e->platform());
-  if(!e->cancel()||!pause.begin()||!Json::parse(e->session->call(R"({"command":"close"})")).value("ok",false))return false;
-  pause.keepPaused();
+  if(!e->cancel()||(!e->importPaused&&!pause.begin())||
+     !Json::parse(e->session->call(R"({"command":"close"})")).value("ok",false))return false;
+  if(!e->importPaused)pause.keepPaused();
  }
  sessions_.erase(token);return true;
 }

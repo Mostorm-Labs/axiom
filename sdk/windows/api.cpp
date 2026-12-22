@@ -1,8 +1,10 @@
 #include "annotation_ink_presenter.hpp"
 #include <utility>
 #include "native_platform.hpp"
+#include "importers/nearhub/legacy_actions.hpp"
 
 #include <atomic>
+#include <algorithm>
 #include <axiom/api.h>
 #include <canvas/input/platform_input_contract.hpp>
 #include <cstring>
@@ -11,6 +13,7 @@
 #include <objbase.h>
 #include <set>
 #include <thread>
+#include <string_view>
 
 namespace {
 using canvas::sdk::Json;
@@ -25,6 +28,7 @@ struct Context {
     std::thread::id thread = std::this_thread::get_id();
     bool busy = false;
     bool publicationClosing = false;
+    bool importPaused = false;
     axiom_options options{};
     std::unique_ptr<canvas::sdk::Session> session;
     std::set<uint64_t> sources;
@@ -344,11 +348,11 @@ int axiom_call(axiom_runtime id,
             cmd == "readSection" || cmd == "readBoardOverview" || cmd == "presets" || action == "list" || action == "bytes" ||
             action == "read" || action == "readCrop" || action == "token" || action == "receipt";
         InkChange ink;
-        if ((!editing || format) && !ink.begin(c.platform())) return AXIOM_BUSY;
+        if ((!editing || format) && !c.importPaused && !ink.begin(c.platform())) return AXIOM_BUSY;
         if (cmd == "control" && c.platform().annotationOverlay() && j.value("kind", std::string{}) == "clearCanvas" &&
             (!c.contacts.empty() || c.platform().activeContacts()))
             return AXIOM_BUSY;
-        if ((!editing || format) && cmd != "boardColorMode" && !c.platform().finishText(format))
+        if ((!editing || format) && !c.importPaused && cmd != "boardColorMode" && !c.platform().finishText(format))
             return AXIOM_BUSY;
         auto reply = c.session->call(std::string_view(data, size), {bytes, count});
         if (cmd == "state" && !c.contacts.empty()) {
@@ -375,6 +379,46 @@ int axiom_call(axiom_runtime id,
         return AXIOM_OK;
     });
 }
+int axiom_import_legacy_json(axiom_runtime id, uint32_t action, const uint8_t* bytes, size_t count,
+                             const char* font, size_t fontLength, axiom_buffer* out) {
+    if (out) *out = 0;
+    if (!out || action >= canvas::sdk::nearhub::kActions.size() || (!bytes && count) || count > 134217728 ||
+        (!font && fontLength) || (fontLength != 0 && fontLength != 32) ||
+        (fontLength && action > AXIOM_LEGACY_BEGIN)) return AXIOM_INVALID_ARGUMENT;
+    if (fontLength && !std::all_of(font, font + fontLength, [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        })) return AXIOM_INVALID_ARGUMENT;
+    return checked(id, [&](Context& c) -> int {
+        InkChange ink;
+        if (!c.contacts.empty() || c.platform().activeContacts() ||
+            (!c.importPaused && !ink.begin(c.platform()))) return AXIOM_BUSY;
+        const auto result = c.session->importLegacyAction(canvas::sdk::nearhub::kActions[action],
+            {bytes, count}, fontLength ? std::string_view(font, fontLength) : std::string_view{});
+        if (c.session->importInProgress()) {
+            if (!c.importPaused) { ink.platform = nullptr; c.importPaused = true; c.platform().blockInputForImport(true); }
+        } else if (c.importPaused) {
+            c.platform().setImportPump({});
+            c.platform().blockInputForImport(false); c.platform().endInkChange(); c.importPaused = false;
+        }
+        if (action == AXIOM_LEGACY_CANCEL) c.platform().setImportPump({});
+        else if ((action == AXIOM_LEGACY_ONCE || action == AXIOM_LEGACY_FINISH) &&
+                 c.session->importInProgress()) {
+            c.platform().setImportPump([context = &c] {
+                if (context->busy || !context->importPaused) return;
+                Guard guard(*context);
+                const auto result = Json::parse(context->session->importLegacyAction("advanceSingle"));
+                if (!context->session->importInProgress()) {
+                    context->platform().setImportPump({});
+                    context->platform().blockInputForImport(false);
+                    context->platform().endInkChange(); context->importPaused = false;
+                } else if (!result.value("ok", false) || result.value("phase", "") == "failed" ||
+                           result.value("phase", "") == "cancelled") context->platform().setImportPump({});
+            });
+        }
+        *out = put(result);
+        return AXIOM_OK;
+    });
+}
 int axiom_window(axiom_runtime id, void** out) {
     if (!out)
         return AXIOM_INVALID_ARGUMENT;
@@ -387,8 +431,8 @@ int axiom_window(axiom_runtime id, void** out) {
 int axiom_close(axiom_runtime id) {
     return checked(id, [&](Context& c) -> int {
         InkChange ink;
-        if (!c.contacts.empty() || !ink.begin(c.platform()) || c.platform().activeContacts() ||
-            !c.platform().finishText(false))
+        if (!c.contacts.empty() || (!c.importPaused && !ink.begin(c.platform())) || c.platform().activeContacts() ||
+            (!c.importPaused && !c.platform().finishText(false)))
             return AXIOM_BUSY;
         const auto result = Json::parse(c.session->call("{\"command\":\"close\"}"));
         if (!result.value("ok", false)) {
@@ -577,7 +621,7 @@ int axiom_input_begin(axiom_runtime id, const axiom_sample* s, size_t n, axiom_c
         return AXIOM_INVALID_ARGUMENT;
     *out = {};
     return checked(id, [&](Context& c) -> int {
-        if (c.publicationClosing) return AXIOM_BUSY;
+        if (c.publicationClosing || c.importPaused) return AXIOM_BUSY;
         auto b = batch(s, n);
         if (!c.sources.contains(s->source) || c.contacts.contains({s->source, s->pointer}))
             return AXIOM_REJECTED;

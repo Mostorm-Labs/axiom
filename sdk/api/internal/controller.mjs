@@ -18,6 +18,14 @@ export function adaptController(engine) {
           list: async () => {check(); return value.list();},
           load: async (...args) => {check(); return value.load(...args);},
         });
+      } else if (root && key === 'importLegacyJson') {
+        target[key] = async (json, options = {}) => {
+          check();
+          if (!options || typeof options !== 'object' || Array.isArray(options)) throw new AxiomError('INVALID_ARGUMENT');
+          return value.call(source, copy(json), {fontId: options.fontId, signal: options.signal, onProgress: options.onProgress});
+        };
+      } else if (root && key === 'beginLegacyImport') {
+        target[key] = async (options = {}) => {check(); return value.call(source, copy(options));};
       } else if (root && key === 'close') {
         target.close = async () => {
           if (closed) return;

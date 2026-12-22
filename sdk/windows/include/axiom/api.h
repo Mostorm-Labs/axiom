@@ -14,6 +14,11 @@ extern "C" {
 typedef uint64_t axiom_runtime;
 typedef uint64_t axiom_buffer;
 typedef uint64_t axiom_subscription;
+enum axiom_legacy_action {
+    AXIOM_LEGACY_ONCE=0, AXIOM_LEGACY_BEGIN=1, AXIOM_LEGACY_APPEND=2,
+    AXIOM_LEGACY_FINISH=3, AXIOM_LEGACY_PROGRESS=4, AXIOM_LEGACY_CANCEL=5,
+    AXIOM_LEGACY_FRAGMENT_BEGIN=6, AXIOM_LEGACY_FRAGMENT_APPEND=7, AXIOM_LEGACY_FRAGMENT_END=8
+};
 enum axiom_event_mask {
     AXIOM_EVENT_OPERATION = 1,
     AXIOM_EVENT_STATE = 2,
@@ -77,6 +82,17 @@ AXIOM_API int axiom_windows_ink_end(axiom_windows_ink_scope scope);
 AXIOM_API int axiom_create(const axiom_options*, axiom_runtime*, axiom_buffer* error);
 AXIOM_API int axiom_call(
     axiom_runtime, const char*, size_t, const uint8_t*, size_t, axiom_buffer*, axiom_buffer* bytes);
+/* One legacy page into one isolated fresh document. Inputs are borrowed for
+   this owner-thread call and copied before return. ONCE accepts a complete
+   {"version":1,"rows":[...]} page; BEGIN, FINISH, PROGRESS and CANCEL have
+   empty input, while each APPEND accepts that envelope with any number of
+   complete rows in source order. Wait for PROGRESS.readyForInput before the
+   next APPEND or FINISH. FRAGMENT_BEGIN/FRAGMENT_APPEND/FRAGMENT_END may
+   instead deliver one envelope as raw UTF-8 fragments split at any byte.
+   The returned buffer is UTF-8 JSON; transport OK is
+   distinct from import success and persistence. See the NearHub contract. */
+AXIOM_API int axiom_import_legacy_json(axiom_runtime, uint32_t action, const uint8_t* json,
+    size_t size, const char* font, size_t font_length, axiom_buffer* result);
 AXIOM_API int axiom_window(axiom_runtime, void**);
 AXIOM_API int
     axiom_close(axiom_runtime); /* BUSY: pump native work or drain data custody, then retry. */

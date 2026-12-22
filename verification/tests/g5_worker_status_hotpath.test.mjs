@@ -49,6 +49,6 @@ test('actual root submit and asynchronous result errors preserve completion and 
 test('actual render consumes current status on both sides of owner frame mutation',()=>{
  const source=root.slice(root.indexOf('  const render = () => {'),root.indexOf('  const schedule =',root.indexOf('  const render = () => {')));
  const f=rootFixture();let ready=false,reads=[];f.c.call=(cmd,args)=>{if(cmd==='frame'){ready=true;return{pending:false,retry:false};}reads.push(ready);return{failed:'0',requestReady:false};};
- Object.assign(f.c,{scheduled:1,retainedActive:false,pendingResize:false,resolveTerminals(){},dispatch(){},terminalWaiters:new Map(),text:null,schedule(){}});
+ Object.assign(f.c,{scheduled:1,pendingReceiptTimer:0,clearTimeout(){},retainedActive:false,pendingResize:false,resolveTerminals(){},dispatch(){},terminalWaiters:new Map(),text:null,schedule(){}});
  vm.runInContext(source+';render();',f.c);assert.deepEqual(reads,[false,true]);
 });

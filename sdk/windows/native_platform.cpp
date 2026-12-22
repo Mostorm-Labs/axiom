@@ -137,6 +137,13 @@ void service(State& s) {
     } reset{s.pumping};
     if (s.annotationResizePending && !updateAnnotationSurface(s))
         return;
+    const auto pump = s.importPump;
+    if (pump) pump();
+    if (s.importBlocked && s.host &&
+        !runtime::RuntimePlatformAccess::cpuPendingStatus(s.host->publicComposition()).reserved) {
+        (void)s.host->publicComposition().ownerPump();
+        return;
+    }
     collectWindowsInk(s);
     pumpWindowsText(s);
     refreshWindowsInk(s);
@@ -157,7 +164,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     try {
         if (m == WM_LBUTTONDBLCLK && isPromotedPointerMouse())
             return 0;
-        if (s->inCallback &&
+        if ((s->inCallback || s->importBlocked) &&
             ((m >= WM_KEYFIRST && m <= WM_KEYLAST) || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) ||
              (m >= WM_POINTERUPDATE && m <= WM_POINTERUP) ||
              (m >= WM_IME_STARTCOMPOSITION && m <= WM_IME_COMPOSITION) || m==WM_IME_CHAR))
@@ -328,6 +335,8 @@ class Platform final : public NativePlatform {
     void inCallback(bool value) override {
         state_.inCallback = value || publicationClosing_;
     }
+    void blockInputForImport(bool value) noexcept override { state_.importBlocked = value; }
+    void setImportPump(std::function<void()> value) override { state_.importPump = std::move(value); }
     void pauseInputForClose() override { publicationClosing_=true;state_.inCallback=true; }
     bool annotationOverlay() const noexcept override { return state_.annotationScale.has_value(); }
     std::optional<bool> annotationNativeInk() const noexcept override {

@@ -68,6 +68,15 @@ class RuntimeComposition::Impl final {
 RuntimeCompositionCore& RuntimePlatformAccess::core(RuntimeComposition& owner) noexcept {
   return owner.impl_->core;
 }
+ShapeCommandReceipt RuntimePlatformAccess::createShape(RuntimeComposition& owner, const ShapeCreateRequest& request) {
+  return static_cast<CanvasRuntimeFacade&>(owner.impl_->core.controlFacade()).createShape(request);
+}
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+NearHubShapeBatchReceipt RuntimePlatformAccess::createNearHubShapeBatch(
+    RuntimeComposition& owner, std::span<const ShapeCreateRequest> requests) {
+  return static_cast<CanvasRuntimeFacade&>(owner.impl_->core.controlFacade()).createNearHubShapeBatch(requests);
+}
+#endif
 FontImportResult RuntimePlatformAccess::importFont(
     RuntimeComposition& owner, std::vector<std::uint8_t> bytes,
     std::optional<foundation::ObjectId> fallback) {
