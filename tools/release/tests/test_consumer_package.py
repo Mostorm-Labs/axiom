@@ -13,9 +13,22 @@ from tools.release.consumer_package import (
 )
 from tools.release.demo_package import WEB_DEMO_REQUIRED, WINDOWS_EXAMPLE
 from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, package_tree
+from tools.release.web_package import JS_BASE_REQUIRED, JS_IMPORT_REQUIRED, validate_js_features
 
 REPO = Path(__file__).resolve().parents[3]
 REVISION = 'd' * 40
+
+
+class WebImportPackageFeatures(unittest.TestCase):
+    def test_worker_assets_match_feature_metadata(self):
+        disabled = {'axiomFeatures': {'nearhubLegacyImport': False}}
+        enabled = {'axiomFeatures': {'nearhubLegacyImport': True}}
+        self.assertEqual(validate_js_features(disabled, JS_BASE_REQUIRED), JS_BASE_REQUIRED)
+        self.assertEqual(validate_js_features(enabled, JS_REQUIRED), JS_REQUIRED)
+        with self.assertRaises(ValueError):
+            validate_js_features(enabled, JS_BASE_REQUIRED)
+        with self.assertRaises(ValueError):
+            validate_js_features(disabled, (*JS_BASE_REQUIRED, JS_IMPORT_REQUIRED[0]))
 WEB_WINDOWS = {
     'axiom-sdk-windows.zip': 'windows-sdk', 'axiom-sdk-js.zip': 'js-sdk',
     'axiom-demo-windows.zip': 'windows-demo', 'axiom-demo-web.zip': 'web-demo',
@@ -101,7 +114,7 @@ def rn_package_fixtures(root, version, build):
             write_file(package, name, data)
         manifest = {'format': 'axiom-react-native-platform-v1', 'platform': platform,
                     'version': version, 'buildNumber': build, 'sdk_version': f'{version}.{build}',
-                    'source_revision': REVISION, 'targets': targets,
+                    'source_revision': REVISION, 'targets': targets, 'nearhub_legacy_import': True,
                     'files': {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
         write_file(package, 'manifest.json', json.dumps(manifest).encode())
 

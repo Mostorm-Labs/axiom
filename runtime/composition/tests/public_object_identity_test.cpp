@@ -1,6 +1,8 @@
 #include "canvas/runtime/runtime_composition.hpp"
+#include "canvas/runtime/internal/runtime_platform_access.hpp"
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -320,3 +322,88 @@ TEST(GeneratedObjectIdentity, StickyRichTextChildrenAreIndependentAcrossWriters)
   EXPECT_EQ(first.owner.hostObservation()->objectCount, 4U);
 }
 } // namespace
+
+TEST(GeneratedObjectIdentity, ProgrammaticShapesAreCanonicalAndReloadable) {
+  Host source;
+  ASSERT_TRUE(source.owner.openDocument(foundation::ObjectId::fromUint64(0x4321)));
+  source.bind(); source.font();
+  auto& facade = source.owner.controlFacade();
+  std::set<foundation::ObjectId> ids;
+  for (std::uint32_t kind : {1U, 2U, 4U}) {
+    runtime::CanvasControlPayload style{};
+    style.kind = runtime::CanvasControlPayloadKind::kFutureAppearance;
+    style.appearance.fillEnabled = kind != 4U;
+    style.appearance.fill = kind == 1U ? runtime::RgbaColor{0, 1, 0, 1}
+                                       : runtime::RgbaColor{1, 0, 0, 1};
+    style.appearance.strokeEnabled = false;
+    source.control(style);
+    runtime::ShapeCreateRequest request{};
+    request.content = semantic::ShapeContent{kind, 120, 80};
+    request.transform.tx = static_cast<double>(kind) * 50;
+    const auto result = runtime::RuntimePlatformAccess::createShape(source.owner, request);
+    ASSERT_EQ(result.state, runtime::ConnectorCommandState::kApplied);
+    EXPECT_TRUE(ids.insert(result.objectId).second);
+    const auto& object = createdObject(source.recorder.operations.back());
+    EXPECT_EQ(object.kind, semantic::ObjectKind::kShape);
+    EXPECT_EQ(object.id, result.objectId);
+    EXPECT_EQ(std::get<semantic::ShapeContent>(object.content).shape_kind, kind);
+    EXPECT_EQ(object.transform.tx, request.transform.tx);
+    const auto entry = std::find_if(object.properties.entries.begin(), object.properties.entries.end(),
+                                    [](const auto& p) { return p.field_id == 0x100U; });
+    ASSERT_NE(entry, object.properties.entries.end());
+    const auto* fill = std::get_if<semantic::FillStyleValue>(&entry->value);
+    ASSERT_NE(fill, nullptr);
+    if (kind == 4U) {
+      EXPECT_TRUE(std::holds_alternative<semantic::NoFill>(*fill));
+    } else {
+      const auto* solid = std::get_if<semantic::SolidFill>(fill);
+      ASSERT_NE(solid, nullptr);
+      EXPECT_FLOAT_EQ(solid->color.r, kind == 1U ? 0.F : 1.F);
+      EXPECT_FLOAT_EQ(solid->color.g, kind == 1U ? 1.F : 0.F);
+    }
+  }
+  runtime::ShapeCreateRequest invalid{};
+  invalid.content = semantic::ShapeContent{99, 10, 10};
+  EXPECT_EQ(runtime::RuntimePlatformAccess::createShape(source.owner, invalid).state, runtime::ConnectorCommandState::kRejected);
+  invalid.content = semantic::ShapeContent{1, -1, 10};
+  EXPECT_EQ(runtime::RuntimePlatformAccess::createShape(source.owner, invalid).state, runtime::ConnectorCommandState::kRejected);
+  invalid.content = semantic::ShapeContent{1, 10, 10};
+  invalid.objectId = *ids.begin();
+  EXPECT_EQ(runtime::RuntimePlatformAccess::createShape(source.owner, invalid).state, runtime::ConnectorCommandState::kRejected);
+  EXPECT_EQ(source.recorder.operations.size(), 3U);
+  runtime::DocumentSnapshotRequest request{};
+  request.expectedSemanticGeneration = facade.readCanvasControlSnapshot(
+      facade.mountedCanvasTargets().front()).semanticGeneration;
+  request.documentRevision = 1; request.recoveryFrontier = {8, 1, 16, 1, 24, 1};
+  const auto saved = source.owner.captureDocumentSnapshot(request);
+  ASSERT_EQ(saved.status, runtime::DocumentSnapshotStatus::kCaptured);
+  const auto decoded = semantic::SnapshotCodec::decode(saved.bytes, semantic::SnapshotCapability::kCurrent);
+  ASSERT_TRUE(decoded.ok());
+  for (const auto& operation : source.recorder.operations) {
+    const auto& original = createdObject(operation);
+    const auto restoredObject = std::find_if(decoded.snapshot->objects.begin(), decoded.snapshot->objects.end(),
+        [&](const auto& object) { return object.id == original.id; });
+    ASSERT_NE(restoredObject, decoded.snapshot->objects.end());
+    const auto originalFill = std::find_if(original.properties.entries.begin(), original.properties.entries.end(),
+        [](const auto& p) { return p.field_id == 0x100U; });
+    const auto restoredFill = std::find_if(restoredObject->properties.entries.begin(), restoredObject->properties.entries.end(),
+        [](const auto& p) { return p.field_id == 0x100U; });
+    ASSERT_NE(originalFill, original.properties.entries.end());
+    if (restoredFill == restoredObject->properties.entries.end()) {
+      const auto* fill = std::get_if<semantic::FillStyleValue>(&originalFill->value);
+      ASSERT_NE(fill, nullptr);
+      EXPECT_TRUE(std::holds_alternative<semantic::NoFill>(*fill));
+    } else {
+      EXPECT_EQ(originalFill->value, restoredFill->value);
+    }
+  }
+  runtime::DocumentRestoreRequest checkpoint{};
+  checkpoint.bytes = saved.bytes; checkpoint.expectedDocumentId = *source.owner.documentId();
+  checkpoint.documentRevision = request.documentRevision;
+  checkpoint.recoveryFrontier = request.recoveryFrontier;
+  checkpoint.resourceBinding = 55; checkpoint.checkpointDigest = decoded.snapshot->checkpoint_digest;
+  Host restored;
+  ASSERT_EQ(restored.owner.openDocumentFromSnapshot(checkpoint), runtime::DocumentRestoreStatus::kRestored);
+  restored.bind();
+  EXPECT_EQ(restored.owner.hostObservation()->objectCount, 3U);
+}

@@ -1,5 +1,21 @@
 # @mostorm/axiom-react-native (2.3.0 package)
 
+### NearHub legacy page import
+
+On a fresh, attached controller, `await controller.importLegacyJson(pageBytes,
+{onProgress, signal})` accepts a host-decoded UTF-8 page. For incremental input,
+use `await controller.beginLegacyImport()`, await `append(batchBytes)` for each
+complete `{version:1,rows:[...]}` envelope in source order, then `finish()`.
+The SDK divides large envelopes internally. Keep each `Uint8Array` unchanged
+until its Promise settles; call `cancel()` and discard the staging document on
+failure. SQLite/MessagePack, assets and snapshot persistence belong to the host.
+After attaching the canvas and importing, read the native state with
+`const state = await controller.readState()`; its public return type is
+`Promise<RuntimeState>`. Use `state.generation` when requesting a snapshot,
+with the host-supplied checkpoint revision and frontier. After restoring a new
+controller and attaching its canvas, await its `readState()` in the same way.
+The source integration guide specifies limits, progress and platform status.
+
 This package exposes the shared async Controller and Fabric `AxiomCanvasView`
 contract for the React Native development lanes below. The same TypeScript calls are used on
 Windows/RNW, macOS/RN macOS, Android and iOS. Native implementations must bind

@@ -34,7 +34,8 @@ struct State final {
     canvas::runtime::TextRange nativeTextRange{};
     bool textFault = false;
     bool pumping = false;
-    bool inCallback = false;
+    bool inCallback = false, importBlocked = false;
+    std::function<void()> importPump;
     std::unique_ptr<HostRef> host;
     canvas::runtime::RuntimeFacade* facade = nullptr; // borrowed from host's Composition
     std::uint64_t sequence = 0;

@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><title>Pending create without animation frames</title>
+<div id="board" style="width:800px;height:600px"></div><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const nativeRaf=window.requestAnimationFrame, nativeCancel=window.cancelAnimationFrame;
+let ticket=0;window.requestAnimationFrame=()=>++ticket;window.cancelAnimationFrame=()=>{};
+const output=document.querySelector('#result');let sdk;
+try {
+ sdk=await createRuntime({mount:document.querySelector('#board'),documentId:'ab'.repeat(16),permission:'localSingleUser'});
+ const timeout=new Promise((_,reject)=>setTimeout(()=>reject(Error('pending create did not complete while animation frames were suspended')),3000));
+ const receipt=await Promise.race([sdk.createSticky({size:48,x:-563,y:-133}),timeout]);
+ if(!receipt.objectId||sdk.readState().objects!==1)throw Error('sticky was not committed');
+ const second=await Promise.race([sdk.createSticky({size:48,x:90,y:40}),timeout]);
+ if(!second.objectId||second.objectId===receipt.objectId||sdk.readState().objects!==2)throw Error('second sticky was not committed');
+ const snap=await sdk.captureSnapshot({generation:sdk.readState().generation,documentRevision:'1',recoveryFrontier:[8,1,16,1,24,1]});
+ if(!snap.bytes.length)throw Error('snapshot was empty');
+ await sdk.close();sdk=null;output.textContent='PASS';
+}catch(e){output.textContent='FAIL: '+String(e);}
+finally{window.requestAnimationFrame=nativeRaf;window.cancelAnimationFrame=nativeCancel;}
+</script>

@@ -3,6 +3,8 @@
 #include "canvas/scene/testing/fake_render_scene.hpp"
 #include "canvas/scene/testing/fake_spatial_index.hpp"
 #include "canvas/semantic/reference_object_store.hpp"
+#include "canvas/text/text_layout.hpp"
+#include "canvas/runtime/resource_provider.hpp"
 #include "incremental_runtime_test_access.hpp"
 #include "object_store_mutator.hpp"
 #include <cmath>
@@ -17,6 +19,7 @@ SceneRecord sceneRecord(const auto& r,semantic::SemanticGeneration generation){
  out.kind=SceneObjectKind::kShape;
  if(r.kind==semantic::ObjectKind::kVectorStroke)out.kind=SceneObjectKind::kVectorStroke;
  if(r.kind==semantic::ObjectKind::kConnector)out.kind=SceneObjectKind::kConnector;
+ if(r.kind==semantic::ObjectKind::kRichText)out.kind=SceneObjectKind::kRichText;
  out.flags=SceneRecordFlags::kVisible;out.worldBounds=r.worldBounds;out.localTransform=r.transform;out.derivedGeometry=r.derivedGeometry;out.properties=r.properties;
  out.contentRevision=ContentRevision(generation.value());out.renderPayload={unsigned(r.objectId.bytes.back()),unsigned(generation.value())};out.hitGeometry={out.renderPayload.slot,out.renderPayload.generation};return out;
 }
@@ -609,6 +612,59 @@ void dependentEdits(std::string_view mode) {
           "restored route did not shrink ancestor bounds");
  }
 }
+void rootRichTextCreate(){
+ using Kind=semantic::ObjectKind;using Flags=semantic::SemanticChangeFlags;
+ using Mutator=semantic::internal::ObjectStoreMutator;
+ for (unsigned routeIndex=0;routeIndex<4;++routeIndex) for (const bool hierarchical : {false,true}) for (const bool deferred : {false,true}) for (const std::uint8_t textOrder : {std::uint8_t{2},std::uint8_t{22},std::uint8_t{255}}) {
+  const auto routing=routeIndex==0?semantic::ConnectorRouting::kStraight:routeIndex==1?semantic::ConnectorRouting::kCurved:semantic::ConnectorRouting::kOrthogonal;
+  Fixture f(false); runtime::MemoryResourceProvider resources; text::RichTextLayoutService layout(resources,{300.0F,1U});
+  f.coordinator.setTextLayoutService(&layout);
+  f.coordinator.setDeferredConnectorRouting(deferred);
+  semantic::ObjectRecord shape;shape.id=ObjectId::fromUint64(20);shape.kind=Kind::kShape;shape.kind_version=1;
+  shape.placement.order_key=semantic::OrderKey({20});shape.content=semantic::ShapeContent{1,30,40};
+  if(hierarchical){semantic::ObjectRecord group;group.id=ObjectId::fromUint64(19);group.kind=Kind::kGroup;group.kind_version=1;group.placement.order_key=semantic::OrderKey({19});group.content=semantic::GroupContent{};require(Mutator::insertFresh(f.store,group),"seed text hierarchy");shape.placement.parent_id=group.id;}
+  semantic::ObjectRecord sticky;sticky.id=ObjectId::fromUint64(18);sticky.kind=Kind::kSticky;sticky.kind_version=1;sticky.placement.order_key=semantic::OrderKey({18});sticky.content=semantic::StickyContent{80,80};
+  require(Mutator::insertFresh(f.store,sticky),"seed root sticky");
+  semantic::ObjectRecord link;link.id=ObjectId::fromUint64(21);link.kind=Kind::kConnector;link.kind_version=semantic::connectorKindVersion(routing);
+  link.placement.order_key=semantic::OrderKey({21});
+  link.content=semantic::ConnectorContent{{semantic::AttachedEndpoint{shape.id,semantic::StablePortAnchor{2}}},{semantic::FreePointEndpoint{{300,80}}},routing};
+  require(Mutator::insertFresh(f.store,shape),"seed root text shape");
+  if(routeIndex<3)require(Mutator::insertFresh(f.store,link),"seed root text route");
+  auto before=semantic::SemanticGeneration(++f.generation);auto initial=semantic::SemanticReadView(f.store,before);
+  require(bool(f.coordinator.recover(f.compiler,SceneCommitInput(before,initial))),"seed root text recovery");
+  const auto held=f.coordinator.runtimeScene().records();const auto oldCount=held.size();
+  semantic::ObjectRecord rich;rich.id=ObjectId::fromUint64(22);rich.kind=Kind::kRichText;rich.kind_version=1;
+  rich.placement.order_key=semantic::OrderKey({textOrder});rich.transform.tx=100;
+  semantic::TextStyle style;style.font_resource_id=semantic::ResourceId{ObjectId::fromUint64(77)};style.font_size=16;style.weight=400;style.color={0,0,0,1};
+  semantic::Paragraph paragraph;paragraph.id=ObjectId::fromUint64(23);paragraph.style={semantic::ParagraphAlignment::kLeft,1,0,0,false};paragraph.runs={{"Example",style}};
+  semantic::RichTextContent content;content.document.paragraphs={paragraph};content.layout=semantic::RichTextLayout{120};rich.content=content;
+  require(Mutator::insertFresh(f.store,rich),"insert root text");const auto after=semantic::SemanticGeneration(++f.generation);
+  const auto changes=semantic::ChangeSet::fromChanges(before,after,{{rich.id,Flags::kCreated,{}}});const auto post=semantic::SemanticReadView(f.store,after);
+  const auto result=f.coordinator.apply(f.compiler,SceneCommitInput(before,after,post,&changes));
+  require(bool(result),"root text publication failed");
+  require(result.value().disposition==SceneSyncDisposition::kAppliedIncremental,"root text creation rebuilt entire scene");
+  require(held.size()==oldCount && std::none_of(held.begin(),held.end(),[&](const auto& record){return record.objectId==rich.id;}),"held snapshot changed");
+  const auto expected=scene::FullSceneCompiler::compile(post,&layout,deferred);require(bool(expected),"root text full projection");
+  const auto& actual=f.coordinator.runtimeScene();require(actual.records().size()==expected.value().records.size(),"root text count mismatch");
+  const auto drawn=f.scene.read();const auto* textRecord=drawn.find(rich.id);
+  require(textRecord && textRecord->kind==SceneObjectKind::kRichText && textRecord->worldBounds==actual.find(rich.id)->worldBounds,"text scene publication differs");
+  for(const auto& e:expected.value().records){const auto* a=actual.find(e.objectId);require(a && a->kind==e.kind && a->kindVersion==e.kindVersion && a->placement==e.placement && a->transform==e.transform && a->properties==e.properties && a->content==e.content && a->eraseMasks==e.eraseMasks && a->worldBounds==e.worldBounds && a->geometryBounds==e.geometryBounds && a->visualBounds==e.visualBounds && a->derivedGeometry==e.derivedGeometry && a->directDependencies==e.directDependencies && a->referenceGeometryDigest==e.referenceGeometryDigest && a->hierarchyOrder==e.hierarchyOrder,"root text or route differs from full projection");}
+  if(hierarchical) {
+   auto child=rich;child.id=ObjectId::fromUint64(24);child.placement.parent_id=ObjectId::fromUint64(19);
+   std::get<semantic::RichTextContent>(child.content).document.paragraphs.front().id=ObjectId::fromUint64(25);
+   require(Mutator::insertFresh(f.store,child),"insert grouped text");
+   const auto childAfter=semantic::SemanticGeneration(++f.generation);
+   const auto childChanges=semantic::ChangeSet::fromChanges(after,childAfter,{{child.id,Flags::kCreated,{}}});
+   const auto childPost=semantic::SemanticReadView(f.store,childAfter);
+   const auto childResult=f.coordinator.apply(f.compiler,SceneCommitInput(after,childAfter,childPost,&childChanges));
+   require(bool(childResult)&&childResult.value().disposition==SceneSyncDisposition::kRebuiltFull,"grouped text must retain conservative fallback");
+   const auto childExpected=scene::FullSceneCompiler::compile(childPost,&layout,deferred);require(bool(childExpected),"group text full projection");
+   const auto* childActual=f.coordinator.runtimeScene().find(child.id);
+   const auto* childFull=childExpected.value().find(child.id);
+   require(childActual&&childFull&&childActual->worldBounds==childFull->worldBounds&&childActual->referenceGeometryDigest==childFull->referenceGeometryDigest,"group text fallback mismatch");
+  }
+ }
+}
 void atomic(){
  for(unsigned cp=0;cp<9;++cp){Fixture f(true);const auto old=f.coordinator.runtimeScene().records();const auto before=f.scene.revision();auto object=*f.store.find(ObjectId::fromUint64(1));object.erase_masks.push_back(mask(1));
   IncrementalRuntimeTestAccess::failAt(f.coordinator,static_cast<RuntimeCheckpoint>(cp));auto result=f.update(object);IncrementalRuntimeTestAccess::clear(f.coordinator);
@@ -623,7 +679,8 @@ void atomic(){
 int main(int argc,char** argv) {
  try {
   const auto mode = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
-  if (mode=="--background") backgroundReuse();
+  if (mode=="--root-text-create") rootRichTextCreate();
+  else if (mode=="--background") backgroundReuse();
   else if (mode=="--shapes" || mode=="--shape-fallback") groupedShapeEdits(mode=="--shape-fallback");
   else if (mode=="--group-child" || mode=="--shape-label" || mode=="--connector-closure" ||
            mode=="--group-label-links") dependentEdits(mode);

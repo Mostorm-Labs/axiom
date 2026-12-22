@@ -15,7 +15,7 @@ from tools.release.preview_package import (
 )
 from tools.release.version_identity import read_identity, manifest_identity, validate_manifest
 from tools.release.android_host import ANDROID_HOST_FILES
-from tools.release.web_package import JS_REQUIRED
+from tools.release.web_package import JS_REQUIRED, validate_js_features
 from tools.release.demo_package import (
     WEB_DEMO_REQUIRED, WINDOWS_EXAMPLE, stage_web_demo, stage_windows_example,
 )
@@ -69,6 +69,7 @@ def package_native(packages, output, repo, revision):
         raise ValueError('refusing to overwrite native SDK archives')
     build = read_identity(repo)
     manifests = {}
+    import_features = set()
     for platform, targets in NATIVE_PLATFORM_TARGETS.items():
         package_root = packages / f'rn-{platform}'
         manifest = json.loads((package_root / 'manifest.json').read_text(encoding='utf-8'))
@@ -76,7 +77,12 @@ def package_native(packages, output, repo, revision):
                 manifest.get('platform') != platform or manifest.get('source_revision') != revision or
                 set(manifest.get('targets', [])) != targets or validate_manifest(manifest) != build):
             raise ValueError(f'native package identity mismatch: {platform}')
+        if not isinstance(manifest.get('nearhub_legacy_import'), bool):
+            raise ValueError(f'native import feature provenance is required: {platform}')
+        import_features.add(manifest['nearhub_legacy_import'])
         manifests[platform] = manifest['files']
+    if len(import_features) != 1:
+        raise ValueError('native import feature differs across platforms')
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.axiom-native-sdk-', dir=output.parent) as temp:
@@ -148,7 +154,8 @@ def package(platform,prefix,demo,repo,output,revision):
             require_font_free_payload(path.relative_to(stage).as_posix() for path in stage.rglob('*') if path.is_file())
             metadata=json.loads((stage/'package.json').read_text())
             if metadata['version']!=version or metadata.get('buildNumber')!=build['buildNumber']:raise ValueError('JS version/build mismatch')
-            name='axiom-sdk-js.zip';required=list(JS_REQUIRED);kind='js-sdk'
+            js_required=validate_js_features(metadata, (p.relative_to(stage).as_posix() for p in stage.rglob('*') if p.is_file()))
+            name='axiom-sdk-js.zip';required=list(js_required);kind='js-sdk'
         require_sdk_only(path.relative_to(stage).as_posix() for path in stage.rglob('*') if path.is_file())
         package_tree(stage,output/name,required,revision,kind,version=version,build_number=build['buildNumber']);assets.append(output/name)
         app=root/'demo'
@@ -162,7 +169,7 @@ def package(platform,prefix,demo,repo,output,revision):
             (app/'README.md').write_text('Axiom DLL demo. Run axiom_example.exe. Keep DLL, ICU, share/ and licenses/ together. Tools/Create/Edit/Image/Text format/Font menus exercise the public SDK. Native IME/touch still require physical validation.\n',encoding='utf-8')
         else:
             stage_web_demo(repo, stage, app)
-            required = [*JS_REQUIRED, *WEB_DEMO_REQUIRED]
+            required = [*js_required, *WEB_DEMO_REQUIRED]
         name=f'axiom-demo-{platform}.zip'
         package_tree(app,output/name,required,revision,platform+'-demo',version=version,build_number=build['buildNumber']);assets.append(output/name)
     return assets
@@ -177,9 +184,9 @@ def package_fonts(repo, output, revision):
                      version=build['version'], build_number=build['buildNumber'])
 
 
-def verify_demo_pairs(payloads):
+def verify_demo_pairs(payloads, js_required=JS_REQUIRED):
     requirements = {
-        'js-sdk': JS_REQUIRED,
+        'js-sdk': js_required,
         'web-demo': WEB_DEMO_REQUIRED,
         'windows-sdk': ('bin/axiom.dll', 'bin/share/axiom/icudtl.dat'),
         'windows-demo': ('axiom_example.exe', 'axiom.dll', 'icudtl.dat',
@@ -217,6 +224,7 @@ def verify_release(directory, revision, expected_build=None):
 
     build = None
     payloads = {}
+    js_required = JS_REQUIRED
     for name, path in actual.items():
         with zipfile.ZipFile(path) as archive:
             members = archive.namelist()
@@ -255,12 +263,15 @@ def verify_release(directory, revision, expected_build=None):
                 npm = json.loads(archive.read('package.json'))
                 if npm['version'] != build['version'] or npm.get('buildNumber') != build['buildNumber']:
                     raise ValueError(f'npm version/build mismatch: {name}')
+                required = validate_js_features(npm, members)
+                if name == 'axiom-sdk-js.zip':
+                    js_required = required
             for member, digest in files.items():
                 with archive.open(member) as contents:
                     if hashlib.file_digest(contents, 'sha256').hexdigest() != digest:
                         raise ValueError(f'member hash mismatch: {name}/{member}')
 
-    verify_demo_pairs(payloads)
+    verify_demo_pairs(payloads, js_required)
     hashes = {name: sha256(path) for name, path in sorted(actual.items())}
     checksums = ''.join(f'{digest}  {name}\n' for name, digest in hashes.items())
     (directory / 'SHA256SUMS').write_text(checksums, encoding='ascii')

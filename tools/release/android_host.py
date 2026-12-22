@@ -7,6 +7,7 @@ ANDROID_HOST_FILES = (
     'src/main/AndroidManifest.xml', 'src/main/cpp/axiom_jni.cpp',
     'src/main/java/com/xbh/whiteboard/AccelerateDraw.java',
     'src/main/java/dev/mostorm/axiom/AxiomAndroidSession.kt',
+    'src/main/java/dev/mostorm/axiom/LegacyImportSession.kt',
     'src/main/java/dev/mostorm/axiom/AxiomCanvasView.kt',
     'src/main/java/dev/mostorm/axiom/AxiomFonts.kt',
     *(f'src/main/java/dev/mostorm/axiom/xbh/{name}' for name in (

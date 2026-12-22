@@ -3,6 +3,7 @@
   "version": "2.3.0",
   "type": "module",
   "private": false,
+  "axiomFeatures": {"nearhubLegacyImport": true},
   "publishConfig": {
     "access": "restricted",
     "registry": "http://npm.nearhub.cc/",

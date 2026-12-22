@@ -2,6 +2,7 @@
 #include <android/native_window_jni.h>
 #include <axiom/native.h>
 #include <array>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -51,6 +52,28 @@ extern "C" {
 JNIEXPORT jint JNICALL Java_dev_mostorm_axiom_AxiomAndroidBridge_initializeRuntime(JNIEnv*,jobject){return axiom_native_initialize(nullptr,0);}
 JNIEXPORT jstring JNICALL Java_dev_mostorm_axiom_AxiomAndroidBridge_create(JNIEnv* e,jobject,jstring options,jbyteArray snapshot){try{const auto json=string(e,options);const auto data=bytes(e,snapshot);char token[33]{};if(axiom_native_create(json.data(),json.size(),data.data(),data.size(),token))throw std::runtime_error("create rejected");return e->NewStringUTF(token);}catch(const std::exception& ex){failure(e,ex);return nullptr;}}
 JNIEXPORT jstring JNICALL Java_dev_mostorm_axiom_AxiomAndroidBridge_call(JNIEnv* e,jobject,jstring token,jstring request,jbyteArray input){try{const auto s=string(e,token),json=string(e,request);const auto data=bytes(e,input);axiom_native_buffer buffer=0;if(axiom_native_call(s.c_str(),json.data(),json.size(),data.data(),data.size(),&buffer))throw std::runtime_error("call rejected");struct Release{axiom_native_buffer b;~Release(){axiom_native_buffer_release(b);}}release{buffer};size_t n=0;axiom_native_buffer_copy(buffer,nullptr,0,&n);std::string reply(n,'\0');if(axiom_native_buffer_copy(buffer,reply.data(),reply.size(),&n))throw std::runtime_error("buffer copy");return string(e,reply);}catch(const std::exception& ex){failure(e,ex);return nullptr;}}
+JNIEXPORT jobject JNICALL Java_dev_mostorm_axiom_AxiomAndroidBridge_callBinary(JNIEnv* e,jobject,jstring token,jstring request,jbyteArray input){try{
+ const auto s=string(e,token),json=string(e,request);const auto data=bytes(e,input);
+ axiom_native_buffer response=0,payload=0;
+ if(axiom_native_call_binary(s.c_str(),json.data(),json.size(),data.data(),data.size(),&response,&payload))throw std::runtime_error("call rejected");
+ struct Release{axiom_native_buffer a,b;~Release(){if(a)axiom_native_buffer_release(a);if(b)axiom_native_buffer_release(b);}}release{response,payload};
+ size_t n=0;if(axiom_native_buffer_copy(response,nullptr,0,&n)!=AXIOM_NATIVE_BUFFER_TOO_SMALL)throw std::runtime_error("response size");
+ std::string reply(n,'\0');if(axiom_native_buffer_copy(response,reply.data(),n,&n))throw std::runtime_error("response copy");
+ size_t count=0;if(payload&&axiom_native_buffer_copy(payload,nullptr,0,&count)!=AXIOM_NATIVE_BUFFER_TOO_SMALL)throw std::runtime_error("payload size");
+ if(count>static_cast<size_t>(std::numeric_limits<jsize>::max()))throw std::runtime_error("payload too large");
+ auto resultBytes=e->NewByteArray(static_cast<jsize>(count));if(!resultBytes)throw std::runtime_error("payload allocation");
+ if(payload){auto* destination=e->GetByteArrayElements(resultBytes,nullptr);if(!destination)throw std::runtime_error("payload access");
+  const auto status=axiom_native_buffer_copy(payload,destination,count,&count);
+  e->ReleaseByteArrayElements(resultBytes,destination,status?JNI_ABORT:0);
+  if(status||e->ExceptionCheck())throw std::runtime_error("payload copy");}
+ auto resultJson=string(e,reply);auto type=e->FindClass("dev/mostorm/axiom/AxiomBinaryResponse");
+ if(!type||!resultJson||e->ExceptionCheck())throw std::runtime_error("response type");
+ auto constructor=e->GetMethodID(type,"<init>","(Ljava/lang/String;[B)V");
+ if(!constructor||e->ExceptionCheck())throw std::runtime_error("response constructor");
+ auto result=e->NewObject(type,constructor,resultJson,resultBytes);
+ e->DeleteLocalRef(type);e->DeleteLocalRef(resultJson);e->DeleteLocalRef(resultBytes);return result;
+ }catch(const std::exception& ex){if(!e->ExceptionCheck())failure(e,ex);return nullptr;}}
+JNIEXPORT jstring JNICALL Java_dev_mostorm_axiom_AxiomAndroidBridge_importLegacyJson(JNIEnv* e,jobject,jstring token,jint action,jbyteArray input,jstring font){try{const auto s=string(e,token),f=font?string(e,font):std::string{};const auto data=bytes(e,input);axiom_native_buffer buffer=0;if(axiom_native_import_legacy_json(s.c_str(),static_cast<std::uint32_t>(action),data.data(),data.size(),f.empty()?nullptr:f.data(),f.size(),&buffer))throw std::runtime_error("legacy import rejected");struct Release{axiom_native_buffer b;~Release(){axiom_native_buffer_release(b);}}release{buffer};size_t n=0;axiom_native_buffer_copy(buffer,nullptr,0,&n);std::string reply(n,'\0');if(axiom_native_buffer_copy(buffer,reply.data(),reply.size(),&n))throw std::runtime_error("buffer copy");return string(e,reply);}catch(const std::exception& ex){failure(e,ex);return nullptr;}}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomAndroidBridge_dispose(JNIEnv* e,jobject,jstring token){try{return axiom_native_close(string(e,token).c_str())==0;}catch(const std::exception& ex){failure(e,ex);return false;}}
 JNIEXPORT jlong JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_attach(JNIEnv* e,jobject,jstring token,jobject a,jobject b,jfloat w,jfloat h,jfloat d){try{const auto s=string(e,token);auto* first=ANativeWindow_fromSurface(e,a);auto* second=ANativeWindow_fromSurface(e,b);axiom_native_view view{sizeof(view),1,first,second,w,h,d};std::uint64_t generation=0;const auto code=axiom_native_attach(s.c_str(),&view,&generation);ANativeWindow_release(first);ANativeWindow_release(second);return code?0:static_cast<jlong>(generation);}catch(const std::exception& ex){failure(e,ex);return 0;}}
 JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_detach(JNIEnv* e,jobject,jstring t,jlong g){return axiom_native_detach(string(e,t).c_str(),std::uint64_t(g))==0;}

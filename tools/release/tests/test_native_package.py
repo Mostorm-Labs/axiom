@@ -189,7 +189,7 @@ class NativePackageTest(unittest.TestCase):
                for p in stage.rglob('*') if p.is_file() and p.name!='native-manifest.json'}
         (stage/'native-manifest.json').write_text(json.dumps({'format':'axiom-native-development-v1','runtime_name':'axiom','source_revision':'a'*40,
           'sdk_version':json.loads((REPO/'sdk/version.json').read_text())['version']+'.0','buildNumber':0,
-          'target':target,'dirty':False,'files':files}))
+          'target':target,'dirty':False,'nearhub_legacy_import':True,'files':files}))
 
     def test_stage_has_self_contained_shared_api_and_native_payload(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -346,6 +346,19 @@ class NativePackageTest(unittest.TestCase):
             self.module().stage_react_native(REPO, {'macos-arm64': stage}, root / 'output', 'a'*40)
             self.assertFalse((root / 'output/native/AxiomAssets.bundle').exists())
             self.assertNotIn('s.resources', (root / 'output/AxiomReactNative.podspec').read_text())
+
+    def test_ios_slices_must_agree_on_import_feature(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            installs = {t: self.apple_fixture(root / t, t)
+                        for t in ['ios-arm64', 'ios-simulator-arm64']}
+            path = installs['ios-simulator-arm64'] / 'native-manifest.json'
+            manifest = json.loads(path.read_text())
+            manifest['nearhub_legacy_import'] = False
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'feature differs'):
+                self.module().stage_react_native(REPO, installs, root / 'output', 'a'*40)
+            self.assertFalse((root / 'output').exists())
 
     def test_incomplete_ios_pair_and_failed_assembly_leave_no_output(self):
         with tempfile.TemporaryDirectory() as temp:

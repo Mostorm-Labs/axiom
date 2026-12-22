@@ -21,6 +21,31 @@ extern "C" {
    Opaque output buffers are immutable and survive session close. Copy/release
    use these functions; no CRT allocation is transferred across this ABI. */
 typedef uint64_t axiom_native_buffer;
+/* One legacy page is imported into one fresh, isolated document. JSON is
+   already decoded by the host; inputs are borrowed only for this owner-thread
+   call. Results are UTF-8 JSON in a normal immutable buffer and distinguish
+   admission, commit, cancellation, errors and skips; persistence is external.
+   A failed/cancelled staging document must be discarded. Calls are non-reentrant.
+   ONCE takes one complete {"version":1,"rows":[...]} page. BEGIN takes no
+   JSON; each APPEND takes the same envelope with any number of complete rows,
+   supplied once in source order; FINISH, PROGRESS and CANCEL take no JSON.
+   APPEND may report backpressure until PROGRESS.readyForInput is true. The
+   worker owns an input copy after return; never retain caller pointers.
+   Alternatively, after BEGIN, FRAGMENT_BEGIN/FRAGMENT_APPEND/FRAGMENT_END
+   deliver one envelope as raw UTF-8 fragments, including splits within a row
+   or multibyte character. Poll readyForInput between these calls. Fragments
+   are consumed once and do not commit until FINISH.
+   An attached view and its normal frame callbacks advance Runtime commits.
+   Android C hosts should set legacyImportCacheDir to their private application
+   cache directory in the creation JSON; the Kotlin Context overload supplies it.
+   See the NearHub contract for resource limits, progress and cancellation. */
+enum axiom_native_legacy_action {
+ AXIOM_NATIVE_LEGACY_ONCE=0, AXIOM_NATIVE_LEGACY_BEGIN=1,
+ AXIOM_NATIVE_LEGACY_APPEND=2, AXIOM_NATIVE_LEGACY_FINISH=3,
+ AXIOM_NATIVE_LEGACY_PROGRESS=4, AXIOM_NATIVE_LEGACY_CANCEL=5,
+ AXIOM_NATIVE_LEGACY_FRAGMENT_BEGIN=6, AXIOM_NATIVE_LEGACY_FRAGMENT_APPEND=7,
+ AXIOM_NATIVE_LEGACY_FRAGMENT_END=8
+};
 enum axiom_native_status { AXIOM_NATIVE_OK=0, AXIOM_NATIVE_INVALID_ARGUMENT=1,
  AXIOM_NATIVE_WRONG_THREAD=2, AXIOM_NATIVE_REJECTED=3, AXIOM_NATIVE_INTERNAL=4,
  AXIOM_NATIVE_BUFFER_TOO_SMALL=5 };
@@ -98,6 +123,20 @@ AXIOM_NATIVE_API int axiom_native_navigation(const char* session,uint64_t genera
    succeeded; inspect JSON ok/code for semantic rejection. For native marked text,
    see the textInput transport contract in sdk/native/host_contract.md. */
 AXIOM_NATIVE_API int axiom_native_call(const char* session,const char* json,size_t length,const uint8_t*,size_t size,axiom_native_buffer*);
+/* Like call(), but returns binary command output in a separate immutable buffer
+   instead of expanding it into the response JSON's numeric bytes array. Both
+   output pointers are required and must be distinct. On transport success,
+   result_json is a valid JSON buffer and result_bytes is zero when no binary
+   payload exists. Copy/release each nonzero buffer using the functions below;
+   they remain valid after session close and may be copied/released on any
+   thread. Inputs are borrowed for the owner-thread, non-reentrant call only.
+   Transport OK is distinct from result_json.ok and durable persistence. */
+AXIOM_NATIVE_API int axiom_native_call_binary(const char* session,const char* json,size_t length,
+ const uint8_t* input,size_t size,axiom_native_buffer* result_json,axiom_native_buffer* result_bytes);
+/* font is absent (NULL,0) or 32 lowercase hexadecimal bytes, only on ONCE or
+   BEGIN. Transport OK does not mean import success; inspect JSON. */
+AXIOM_NATIVE_API int axiom_native_import_legacy_json(const char* session,uint32_t action,
+ const uint8_t* json,size_t size,const char* font,size_t font_length,axiom_native_buffer* result);
 AXIOM_NATIVE_API int axiom_native_close(const char* session);
 AXIOM_NATIVE_API int axiom_native_buffer_copy(axiom_native_buffer,void*,size_t capacity,size_t* required);
 AXIOM_NATIVE_API int axiom_native_buffer_release(axiom_native_buffer);
