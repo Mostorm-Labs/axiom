@@ -1,0 +1,215 @@
+name: Local SDK candidate
+run-name: Local ${{ inputs.target }} for ${{ inputs.parent }}
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        required: true
+        options: [windows, windows-x64, macos-arm64]
+      parent:
+        type: string
+        required: true
+      revision:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    name: Local ${{ inputs.target }}
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
+      github.sha == inputs.revision && github.run_attempt == 1 &&
+      (github.actor == 'github-actions[bot]' || github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
+      contains(fromJSON('["windows","windows-x64","macos-arm64"]'), inputs.target)
+    runs-on:
+      group: ${{ inputs.target == 'windows' && 'nearcast-tx-release-service' || inputs.target == 'windows-x64' && 'windows-build-signing' || 'Default' }}
+      labels: ${{ fromJSON(inputs.target == 'windows' && '["self-hosted","Windows","X64","build","windows-ci-02"]' || inputs.target == 'windows-x64' && '["self-hosted","Windows","X64","build","windows-ci-01"]' || '["self-hosted","macOS","ARM64"]') }}
+    timeout-minutes: 95
+    env:
+      TARGET: ${{ inputs.target }}
+      PARENT_RUN: ${{ inputs.parent }}
+      AXIOM_BUILD_NUMBER: ${{ inputs.build }}
+      PYTHONUTF8: '1'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+    steps:
+      - name: Check Windows and Session 1 availability
+        if: inputs.target != 'macos-arm64'
+        shell: powershell
+        run: |
+          $expected = if ($env:TARGET -eq 'windows') { 'windows-ci-02' } else { 'windows-ci-01' }
+          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne "$expected/Windows/X64") { throw 'Wrong runner' }
+          if ($env:TARGET -eq 'windows') {
+            $desktop = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" |
+              ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Sort-Object -Unique)
+            if ($desktop.Count -ne 1 -or $desktop[0] -notmatch '^S-1-5-21-' -or
+                $desktop[0] -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw 'Desktop unavailable' }
+            $scheduler = New-Object -ComObject 'Schedule.Service'
+            $scheduler.Connect()
+          }
+          $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          foreach ($tool in 'python','py','git','pwsh','cmake','ninja') {
+            $cmd = Get-Command "$tool.exe" -ErrorAction SilentlyContinue
+            if ($cmd) { Write-Output "$tool $($cmd.Version)" } else { Write-Output "$tool missing" }
+          }
+          $compilers = @(& $vs -products '*' -prerelease -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe')
+          $compilers | ForEach-Object { ($_ -split 'MSVC\\')[1].Split('\')[0] }
+          $cl = $compilers | Where-Object { $_ -match 'MSVC\\14\.51\.' } | Select-Object -First 1
+          if (!$cl) { throw 'Locked MSVC 14.51 x64 not installed' }
+          $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullName
+          "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+      - name: Check Mac availability
+        if: inputs.target == 'macos-arm64'
+        shell: bash
+        run: |
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          test -x /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+          xcrun --sdk macosx --show-sdk-path
+      - name: Wait for grant
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 4
+        with:
+          script: |
+            const {TARGET, PARENT_RUN, AXIOM_BUILD_NUMBER} = process.env
+            if (!/^[1-9][0-9]*$/.test(PARENT_RUN) || !/^(0|[1-9][0-9]*)$/.test(AXIOM_BUILD_NUMBER)) throw Error("Bad identity")
+            const parent = {...context.repo, run_id: Number(PARENT_RUN)}
+            const grant = `grant-${TARGET}-${context.runId}-${AXIOM_BUILD_NUMBER}`
+            const deadline = Date.now() + 180000
+            while (Date.now() < deadline) {
+              const {data: run} = await github.rest.actions.getWorkflowRun(parent)
+              const sdk = run.path === '.github/workflows/sdk-preview-release.yml'
+              const rn = run.path === '.github/workflows/rn-sdk-release.yml'
+              if ((!sdk && !rn) || (rn && TARGET === 'windows') ||
+                  !['push','workflow_dispatch'].includes(run.event) || run.head_sha !== context.sha ||
+                  run.run_attempt !== 1 || run.status !== 'in_progress' ||
+                  String(sdk ? run.run_number : 0) !== AXIOM_BUILD_NUMBER) throw Error("Parent mismatch or inactive")
+              const {data} = await github.rest.actions.listWorkflowRunArtifacts({...parent, name:grant})
+              if (data.artifacts.some(a => a.name === grant && !a.expired)) return
+              await new Promise(resolve => setTimeout(resolve, 5000))
+            }
+            throw Error("No permission to build")
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+      - name: Isolate Windows tools
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+      - name: Isolate Mac tools
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/axiom.XXXXXXXX")
+          mkdir "$root/home" "$root/tmp"
+          export HOME="$root/home" TMPDIR="$root/tmp" SSL_CERT_FILE=/etc/ssl/cert.pem
+          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv "$root/v"
+          "$root/v/bin/python" -m pip --isolated install --cert "$SSL_CERT_FILE" --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
+          echo "$root/v/bin" >> "$GITHUB_PATH"
+          echo "ROOT=$root" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=$SSL_CERT_FILE" >> "$GITHUB_ENV"
+      - name: Stage locked binaries with a read-only token
+        env:
+          READ_TOKEN: ${{ github.token }}
+        working-directory: w${{ github.run_id }}
+        shell: python
+        run: |
+          import os, subprocess, sys
+          args = ['windows-x64-msvc-static','windows-x64-d3d12'] if os.environ['TARGET']=='windows' else [os.environ['TARGET']]
+          subprocess.run([sys.executable,'tools/release/stage_locked_assets.py',*args], check=True)
+      - name: Build native macOS SDK
+        if: inputs.target == 'macos-arm64'
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          env -i HOME="$ROOT/home" TMPDIR="$ROOT/tmp" SSL_CERT_FILE="$SSL_CERT_FILE" LANG=en_US.UTF-8 \
+            PATH="$ROOT/v/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            AXIOM_SDK_STORE="$ROOT/store" AXIOM_BUILD_NUMBER="$AXIOM_BUILD_NUMBER" AXIOM_SDK_MIRROR="$AXIOM_SDK_MIRROR" \
+            CANVAS_SKIA_SDK_BASE_URL="$CANVAS_SKIA_SDK_BASE_URL" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+            python tools/release/build_native_sdk.py --target macos-arm64 --build out/b --output out/install
+      - name: Build native Windows SDK without desktop access
+        if: inputs.target == 'windows-x64'
+        working-directory: w${{ github.run_id }}
+        shell: cmd
+        run: |
+          call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
+          set "PATH=%ROOT%\v\Scripts;%PATH%"
+          python tools/release/build_native_sdk.py --target windows-x64 --build out/b --output out/install || exit /b 1
+      - name: Locked SDK and Windows tests
+        if: inputs.target == 'windows'
+        timeout-minutes: 55
+        shell: cmd
+        run: |
+          call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
+      - name: Submit the immutable desktop test packet
+        if: inputs.target == 'windows'
+        shell: powershell
+        id: share
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\share.ps1"
+      - name: Launch and verify the limited Session 1 Worker
+        if: inputs.target == 'windows'
+        shell: powershell
+        timeout-minutes: 26
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+          PACKET_SHA: ${{ steps.share.outputs.sha }}
+          LAUNCHER_SHA: ${{ steps.share.outputs.launcher }}
+          DISPLAY_VERSION: ${{ steps.share.outputs.build }}
+          EVIDENCE: ${{ github.workspace }}/w${{ github.run_id }}/out/b
+          DLL_SHA: ${{ steps.share.outputs.dll }}
+          ADAPTER_SHA: ${{ steps.share.outputs.adapter }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1"
+      - name: Verify task removal and delete handoff
+        if: always() && runner.name == 'windows-ci-02' && steps.share.outputs.id != ''
+        shell: powershell
+        timeout-minutes: 3
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly
+      - name: Upload desktop evidence
+        if: always() && inputs.target == 'windows' && steps.share.outputs.id != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-evidence
+          path: |
+            w${{ github.run_id }}/out/b/*.xml
+            w${{ github.run_id }}/out/b/windows-*.json
+            w${{ github.run_id }}/out/b/evidence/*.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload verified payload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-${{ inputs.target }}
+          path: ${{ inputs.target == 'windows' && format('{0}/packet/packages/*.zip', env.ROOT) || format('w{0}/out/install', github.run_id) }}
+          if-no-files-found: error
+          retention-days: 2
+      - name: Remove Windows checkout
+        if: always() && runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+      - name: Remove Mac checkout
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
