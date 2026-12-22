@@ -22,6 +22,10 @@ on:
   pull_request:
     paths:
       - '.github/workflows/sdk-preview-release.yml'
+      - '.github/workflows/sdk-route.yml'
+      - '.github/workflows/sdk-local.yml'
+      - '.github/desktop/**'
+      - '.github/routing/**'
       - 'tools/release/**'
       - 'runtime/**'
       - 'verification/minimal_runtime_host/**'
@@ -108,14 +112,33 @@ jobs:
         with:
           name: axiom-chrome-probe-${{ github.run_attempt }}
           path: out/chrome-probe.json
-  build:
+  select-windows:
     needs: identity
+    if: >-
+      github.event_name != 'pull_request' && !inputs.browser_probe_only &&
+      inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/sdk-route.yml
+    with:
+      scope: sdk
+      build: ${{ needs.identity.outputs.build_number }}
+
+  build:
+    needs: [identity, select-windows]
+    permissions:
+      contents: read
+      actions: read
     outputs:
       npm_preview_version: ${{ steps.preview.outputs.version }}
       npm_preview_sha256: ${{ steps.preview.outputs.sha256 }}
-    if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only
+    if: >-
+      !cancelled() && needs.identity.result == 'success' &&
+      (needs.select-windows.result == 'success' || needs.select-windows.result == 'skipped') &&
+      (github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only)
     name: Build and verify ${{ matrix.platform }}
-    runs-on: windows-2025
+    runs-on: ${{ matrix.platform == 'windows' && needs.select-windows.outputs.windows != '' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -125,6 +148,7 @@ jobs:
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      LOCAL_RUN: ${{ matrix.platform == 'windows' && needs.select-windows.outputs.windows || '' }}
       SEMANTIC_TARGET: ${{ matrix.platform == 'web' && 'web-wasm32' || 'windows-x64-msvc-static' }}
       SKIA_TARGET: ${{ matrix.platform == 'web' && 'web-wasm-webgl2' || 'windows-x64-d3d12' }}
       WEB_PREVIEW: ${{ inputs.web_preview == 'validate' || inputs.web_preview == 'publish' }}
@@ -139,11 +163,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Ensure locked MSVC toolset is installed
-        if: matrix.platform == 'windows'
+        if: env.LOCAL_RUN == '' && matrix.platform == 'windows'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.platform == 'windows'
+        if: env.LOCAL_RUN == '' && matrix.platform == 'windows'
         with:
           arch: x64
           toolset: '14.51'
@@ -154,8 +178,16 @@ jobs:
           node tools/release/chrome_probe.mjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" out/preview-build-web/chrome-probe.json
           exit $LASTEXITCODE
       - name: Install build utilities
+        if: env.LOCAL_RUN == ''
         run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
+      - name: Stage locked private release assets
+        if: env.LOCAL_RUN == '' && github.event.repository.private
+        env:
+          READ_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python tools/release/stage_locked_assets.py $env:SEMANTIC_TARGET $env:SKIA_TARGET
       - name: Resolve locked Semantic SDK and lightweight dependencies
+        if: env.LOCAL_RUN == ''
         shell: pwsh
         run: |
           python tools/setup_build_environment.py --core --semantic --target $env:SEMANTIC_TARGET --facts-output out/preview-facts.json --status
@@ -166,6 +198,7 @@ jobs:
         if: matrix.platform == 'web'
         run: python tools/bootstrap_deps.py --web
       - name: Fetch locked Skia SDK
+        if: env.LOCAL_RUN == ''
         run: >-
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json
           --lock r1-full-skia-sdk.lock.json --target $env:SKIA_TARGET --variant release
@@ -184,6 +217,7 @@ jobs:
         if: matrix.platform == 'web'
         run: python -m unittest verification.sdk_js.test_server -v
       - name: Build, test and package
+        if: env.LOCAL_RUN == ''
         shell: pwsh
         run: |
           $taskArgs = @('--platform', '${{ matrix.platform }}', '--facts', 'out/preview-facts.json', '--skia', ".deps/skia-sdk/$env:SKIA_TARGET/release", '--build', 'out/preview-build-${{ matrix.platform }}', '--output', 'out/preview-assets', '--revision', '${{ github.sha }}')
@@ -195,6 +229,25 @@ jobs:
           }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Require successful local Windows verification
+        if: env.LOCAL_RUN != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/routing/route.py wait "$LOCAL_RUN" windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: env.LOCAL_RUN != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.LOCAL_RUN }}
+          name: verified-windows
+          path: out/preview-assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: env.LOCAL_RUN != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.LOCAL_RUN }}
+          name: desktop-evidence
+          path: out/preview-build-windows
       - name: Record verified npm tarball
         if: env.WEB_PREVIEW == 'true'
         id: preview
@@ -226,6 +279,7 @@ jobs:
             out/preview-build-${{ matrix.platform }}/windows-external.json
             out/preview-build-${{ matrix.platform }}/windows-zip-external.json
             out/preview-build-${{ matrix.platform }}/sdk-consumer-regressions.xml
+            out/preview-build-${{ matrix.platform }}/desktop.xml
             out/preview-build-${{ matrix.platform }}/js-browser.json
             out/preview-build-${{ matrix.platform }}/chrome-probe.json
             out/preview-build-${{ matrix.platform }}/evidence/*.json
@@ -303,6 +357,10 @@ jobs:
   react-native:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: identity
+    # Forward only to the nested hosted selector. Native and package jobs stay read-only.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/rn-sdk-release.yml
     with:
       release_build_number: ${{ needs.identity.outputs.build_number }}

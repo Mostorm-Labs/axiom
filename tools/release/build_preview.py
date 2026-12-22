@@ -124,7 +124,7 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_pr
 
 
 
-def main():
+def main(*, desktop_gate=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--platform', required=True, choices=['windows', 'web'])
     p.add_argument('--facts', required=True, type=Path)
@@ -203,6 +203,9 @@ def main():
                     'FC00XBrushBatchEvaluation','FC00XBrushPressureCapability','FC00XBrushBatchSemantics',
                     'FC00XCanonicalBusyPreviewProgress','FC00XPreviewBusyCanonicalProgress','FC00XBusyCanonicalPendingFeedback',
                     'FC00XFatalProviderFailure','FC00XCancelKeepsViewport','FC00XFitFullScene'}
+        if desktop_gate is not None:
+            # Trusted service builds once. A limited desktop verifies the same install and ZIPs.
+            return desktop_gate(required, build, args.output, args.revision, env)
         run(['ctest', '--test-dir', build, '-R','^('+'|'.join(sorted(required))+')$',
              '--no-tests=error', '--output-on-failure','--output-junit',build/'sdk-consumer-regressions.xml'], env)
         cases=ET.parse(build/'sdk-consumer-regressions.xml').getroot().findall('.//testcase')
