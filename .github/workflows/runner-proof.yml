@@ -1,51 +1,101 @@
-name: Isolated macOS native SDK smoke
+name: Windows isolated SDK smoke
 on:
   push:
-    branches: [ci/mac-sdk-ca-e82151c6]
-permissions: {}
+    branches: [ci/win-sdk-1edfbf33]
+permissions:
+  contents: read
 jobs:
-  mac:
+  windows:
     if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     runs-on:
-      group: Default
-      labels: [self-hosted, macOS, ARM64]
-    timeout-minutes: 40
+      group: windows-build-signing
+      labels: [self-hosted, Windows, X64, build, windows-ci-01]
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: powershell
+    env:
+      REV: b50709eb54eb6049ec5739fe364f78d89b2953c8
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
     steps:
-      - name: Verify machine
-        shell: bash
+      - name: Identity and existing MSVC
         run: |
-          set -eu
-          echo "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-      - name: Build locked macOS SDK and run native C consumer
-        shell: bash
+          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/Windows/X64') { throw 'Unexpected runner' }
+          Write-Output "$env:RUNNER_NAME $env:RUNNER_OS $env:RUNNER_ARCH"
+          $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          foreach ($tool in 'python','py','git','pwsh','cmake','ninja') {
+            $cmd = Get-Command "$tool.exe" -ErrorAction SilentlyContinue
+            if ($cmd) { Write-Output "$tool $($cmd.Version)" } else { Write-Output "$tool missing" }
+          }
+          $compilers = @(& $vs -products '*' -prerelease -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe')
+          $compilers | ForEach-Object { ($_ -split 'MSVC\\')[1].Split('\')[0] }
+          $cl = $compilers | Where-Object { $_ -match 'MSVC\\14\.51\.' } | Select-Object -First 1
+          if (!$cl) { throw 'Locked MSVC 14.51 x64 not installed' }
+          $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullName
+          "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.REV }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+      - name: Isolate tools
         run: |
-          set -euo pipefail
-          root=$(mktemp -d "$RUNNER_TEMP/axiom-smoke.XXXXXXXX")
-          trap 'rm -rf -- "$root"' EXIT
-          mkdir "$root/home" "$root/tmp"
-          cd "$root"
-          env -i HOME="$root/home" TMPDIR="$root/tmp" PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8 SSL_CERT_FILE=/etc/ssl/cert.pem GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 AXIOM_SDK_STORE="$root/store" AXIOM_BUILD_NUMBER=0 /bin/bash -eu -o pipefail <<'SCRIPT'
-          root=$PWD
-          sha=b50709eb54eb6049ec5739fe364f78d89b2953c8
-          git init -q source
-          cd source
-          git -c credential.helper= fetch -q --depth=1 --no-tags https://github.com/Mostorm-Labs/axiom.git "$sha"
-          git checkout -q --detach "$sha"
-          test "$(git rev-parse HEAD)" = "$sha"
-          echo "source=$sha"
-          xcodebuild -version
-          python3 --version
-          python3 -m venv "$root/tools"
-          export PATH="$root/tools/bin:$PATH"
-          python -m pip --isolated install --cert /etc/ssl/cert.pem --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
+          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
+          mkdir $root | Out-Null
+          if (Get-Command py.exe -ErrorAction SilentlyContinue) { py -3.12 -m venv "$root\v" }
+          else { python -m venv "$root\v" }
+          if ($LASTEXITCODE) { throw 'venv failed' }
+          $python = "$root\v\Scripts\python.exe"
+          & $python -c "import sys; print(sys.version); assert sys.version_info[:2]==(3,12)"
+          if ($LASTEXITCODE) { throw 'Python 3.12 required' }
+          & $python -m pip --isolated install --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
+          if ($LASTEXITCODE) { throw 'tool setup failed' }
+          "ROOT=$root" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          "$root\v\Scripts" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_PATH
+          "AXIOM_SDK_STORE=$root\store" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          "AXIOM_SDK_MIRROR=$root\mirror" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          "CANVAS_SKIA_SDK_BASE_URL=$(([uri]"$root\mirror").AbsoluteUri)" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+      - name: Stage read-only locked assets
+        env:
+          READ_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import os, urllib.request as u, json, pathlib, shutil
+          class Redirect(u.HTTPRedirectHandler):
+              def redirect_request(self,req,*args):
+                  new=super().redirect_request(req,*args)
+                  if new: new.remove_header('Authorization')
+                  return new
+          opener=u.build_opener(Redirect)
+          def fetch(url,accept):
+              return opener.open(u.Request(url,headers={'Authorization':'Bearer '+os.environ['READ_TOKEN'],'Accept':accept}),timeout=120)
+          for tag,prefixes in [('semantic-sdk-v2-14e3d492c9b7f970',('semantic-sdk-index.json','axiom-semantic-protoc-windows-x64-','axiom-semantic-runtime-windows-x64-msvc-static-')),('skia-sdk-r1-full-v1-54c1999dc79d094d',('skia-sdk-r1-full-v1-windows-x64-d3d12-release.zip',))]:
+              folder=pathlib.Path(os.environ['AXIOM_SDK_MIRROR'])/tag
+              folder.mkdir(parents=True)
+              assets=json.load(fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/tags/'+tag,'application/vnd.github+json'))['assets']
+              for prefix in prefixes:
+                  a,=[a for a in assets if a['name'].startswith(prefix)]
+                  assert pathlib.Path(a['name']).name==a['name']
+                  print(a['name'])
+                  with fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/assets/'+str(int(a['id'])),'application/octet-stream') as src,(folder/a['name']).open('xb') as dst: shutil.copyfileobj(src,dst)
+      - name: Locked SDK and Windows tests
+        shell: cmd
+        run: |
+          cd /d "w%GITHUB_RUN_ID%" || exit /b 1
+          call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
+          set "PATH=%ROOT%\v\Scripts;%PATH%"
           cmake --version
           ninja --version
-          python tools/release/build_native_sdk.py --target macos-arm64 --build "$root/build" --output "$root/sdk"
-          cd "$root/sdk"
-          shasum -a 256 native-manifest.json lib/axiom.framework/axiom
-          python -c 'import json,sys; m=json.load(open("native-manifest.json")); assert m["source_revision"]==sys.argv[1] and not m["dirty"] and m["target"]=="macos-arm64"' "$sha"
-          clang "$root/source/verification/sdk_controller/native_c_test.c" -I include -F lib -framework axiom "-Wl,-rpath,$PWD/lib" -o "$root/consumer"
-          "$root/consumer" "$PWD/assets"
-          echo "Native C consumer passed"
-          SCRIPT
+          python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
+          python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
+          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
+          python tools/release/build_preview.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output out/assets --revision %REV% || exit /b 1
+      - name: Remove only this checkout
+        if: always() && runner.name == 'windows-ci-01'
+        run: |
+          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
