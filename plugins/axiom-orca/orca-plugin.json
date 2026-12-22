@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 2,
+  "id": "axiom-scene",
+  "name": "Axiom Scene",
+  "version": "0.1.0",
+  "description": "Edit Axiom Scene JSON v1 documents.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "sandboxed-ui",
+  "pluginApi": 1,
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "axiom-scene",
+        "title": "Axiom Scene",
+        "extensions": [
+          ".axiom.json"
+        ],
+        "entry": "editor/main.ts",
+        "frame": "isolated",
+        "priority": "default"
+      }
+    ],
+    "newFiles": [
+      {"id": "axiom-scene-new", "title": "New Axiom scene", "extension": ".axiom.json", "template": "templates/empty.axiom.json"}
+    ]
+  }
+}
