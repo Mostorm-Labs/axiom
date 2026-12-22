@@ -1,7 +1,7 @@
 name: Windows isolated SDK smoke
 on:
   push:
-    branches: [ci/ui02-submit-v1]
+    branches: [ci/ui02-submit-v2]
 permissions:
   contents: read
 jobs:
@@ -66,7 +66,7 @@ jobs:
           $python = "$root\v\Scripts\python.exe"
           & $python -c "import sys; print(sys.version); assert sys.version_info[:2]==(3,12)"
           if ($LASTEXITCODE) { throw 'Python 3.12 required' }
-          & $python -m pip --isolated install --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
+          & $python -m pip --isolated install --retries 5 --timeout 60 --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
           if ($LASTEXITCODE) { throw 'tool setup failed' }
           "ROOT=$root" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
           "$root\v\Scripts" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_PATH
@@ -78,7 +78,7 @@ jobs:
           READ_TOKEN: ${{ github.token }}
         shell: python
         run: |
-          import os, urllib.request as u, json, pathlib, shutil
+          import os, urllib.request as u, urllib.error, http.client, json, pathlib, shutil, time
           class Redirect(u.HTTPRedirectHandler):
               def redirect_request(self,req,*args):
                   new=super().redirect_request(req,*args)
@@ -87,15 +87,32 @@ jobs:
           opener=u.build_opener(Redirect)
           def fetch(url,accept):
               return opener.open(u.Request(url,headers={'Authorization':'Bearer '+os.environ['READ_TOKEN'],'Accept':accept}),timeout=120)
+          def transfer(url, accept, path=None, expected=None):
+              for n in range(5):
+                  try:
+                      with fetch(url,accept) as src:
+                          if path is None:
+                              return json.load(src)
+                          with path.open('wb') as dst:
+                              shutil.copyfileobj(src,dst)
+                          if path.stat().st_size!=expected:
+                              raise OSError('Incomplete download')
+                          return
+                  except (OSError,http.client.HTTPException,json.JSONDecodeError) as e:
+                      if isinstance(e,urllib.error.HTTPError) and e.code not in (408,429,500,502,503,504):
+                          raise RuntimeError('GitHub responded '+str(e.code)) from None
+                      print('Download interrupted',type(e).__name__,n+1,flush=True)
+                      if n==4: raise RuntimeError('Retry limit reached') from None
+                      time.sleep(2**(n+1))
           for tag,prefixes in [('semantic-sdk-v2-14e3d492c9b7f970',('semantic-sdk-index.json','axiom-semantic-protoc-windows-x64-','axiom-semantic-runtime-windows-x64-msvc-static-')),('skia-sdk-r1-full-v1-54c1999dc79d094d',('skia-sdk-r1-full-v1-windows-x64-d3d12-release.zip',))]:
               folder=pathlib.Path(os.environ['AXIOM_SDK_MIRROR'])/tag
               folder.mkdir(parents=True)
-              assets=json.load(fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/tags/'+tag,'application/vnd.github+json'))['assets']
+              assets=transfer('https://api.github.com/repos/Mostorm-Labs/axiom/releases/tags/'+tag,'application/vnd.github+json')['assets']
               for prefix in prefixes:
                   a,=[a for a in assets if a['name'].startswith(prefix)]
                   assert pathlib.Path(a['name']).name==a['name']
                   print(a['name'])
-                  with fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/assets/'+str(int(a['id'])),'application/octet-stream') as src,(folder/a['name']).open('xb') as dst: shutil.copyfileobj(src,dst)
+                  transfer('https://api.github.com/repos/Mostorm-Labs/axiom/releases/assets/'+str(int(a['id'])),'application/octet-stream',folder/a['name'],a['size'])
       - name: Locked SDK and Windows tests
         shell: cmd
         run: |
