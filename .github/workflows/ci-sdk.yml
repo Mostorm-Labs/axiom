@@ -76,6 +76,11 @@ jobs:
         if: always()
         with:
           name: ci-sdk-evidence-${{ matrix.platform }}
-          path: out/ci-build-${{ matrix.platform }}
+          path: |
+            out/ci-build-${{ matrix.platform }}/evidence
+            out/ci-build-${{ matrix.platform }}/sdk-consumer-regressions.xml
+            out/ci-build-${{ matrix.platform }}/windows-external.json
+            out/ci-build-${{ matrix.platform }}/windows-zip-external.json
+            out/chrome-probe.json
           if-no-files-found: ignore
           retention-days: 3

@@ -30,6 +30,11 @@ evidence are missing or non-passing. A manual main regression does not replace
 the required push run. A new release system therefore cannot publish a commit
 until its first main-push regression has completed successfully.
 
+A tag-push workflow is loaded from the tagged revision. A tag on a historical
+commit predating this gate therefore runs that historical workflow; repository
+release policy or tag controls must prevent such a tag from directly releasing.
+This change does not modify those controls.
+
 The workflow never uses `pull_request_target`, never forwards secrets into PR
 jobs and requests read-only repository permissions. Existing separate manual
 producer/release workflows remain available. Direct PR evidence expires after

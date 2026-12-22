@@ -47,6 +47,13 @@ class GateTests(unittest.TestCase):
             self.assertIn(job, gate.split('runs-on:', 1)[0])
         self.assertEqual(workflow.count('name: pr-gate'), 1)
 
+    def test_sdk_uploads_evidence_not_the_build_tree(self):
+        workflow = (ROOT / '.github/workflows/ci-sdk.yml').read_text()
+        self.assertIn('out/ci-build-${{ matrix.platform }}/evidence', workflow)
+        self.assertIn('out/ci-build-${{ matrix.platform }}/sdk-consumer-regressions.xml', workflow)
+        self.assertNotIn('path: out/ci-build-${{ matrix.platform }}\n', workflow)
+        self.assertIn('retention-days: 3', workflow)
+
     def test_gate_process_fails_closed_on_bad_environment(self):
         env = {**os.environ, 'SELECTION': 'broken', 'NEEDS': '{}'}
         result = subprocess.run([sys.executable, '-m', 'tools.ci.pr_gate'], cwd=ROOT, env=env, capture_output=True)
