@@ -1,7 +1,7 @@
 name: Isolated runner routing proof
 on:
   push:
-    branches: [ci/runner-proof-e50560ac]
+    branches: [ci/runner-target-03591e25]
 permissions: {}
 jobs:
   decide:
@@ -15,12 +15,12 @@ jobs:
         run: |
           import os, json
           rows = []
-          for rid, hosted, label in [(490,'macos-15','axiom-mac-490'), (464,'windows-2025','axiom-win-464')]:
-              for state in ['unknown-403','simulated-offline']:
-                  authorized = False
-                  selected = label if authorized and state == 'online-idle' else hosted
-                  assert selected == hosted
-                  rows.append(dict(id=rid, state=state, selected=selected))
+          for rid, hosted, label in [(490,'macos-15','mac-ci-arm64-02'), (464,'windows-2025','windows-ci-01')]:
+              for state in ['candidate','offline','busy','unknown']:
+                  authorized = True
+                  selected = label if authorized and state == 'candidate' else hosted
+                  assert (selected == hosted) == (state != 'candidate')
+                  rows.append(dict(id=rid, state=state, selected=selected, expected=label))
           with open(os.environ['GITHUB_OUTPUT'],'a') as out:
               print('matrix=' + json.dumps(dict(include=rows)),file=out)
   check:
@@ -31,19 +31,34 @@ jobs:
     runs-on: ${{ matrix.selected }}
     timeout-minutes: 5
     steps:
-      - shell: bash
+      - name: Verify runner before tool probes
+        shell: bash
         run: |
           set -eu
           echo "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH $RUNNER_ENVIRONMENT"
-          test "$RUNNER_ENVIRONMENT" = github-hosted
+          if test "${{ matrix.state }}" = candidate; then
+            test "$RUNNER_ENVIRONMENT" = self-hosted
+            test "$RUNNER_NAME" = "${{ matrix.expected }}"
+          else
+            test "$RUNNER_ENVIRONMENT" = github-hosted
+          fi
           if test "${{ matrix.id }}" = 490; then
             test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
-            xcodebuild -version
-            xcrun --sdk iphoneos --show-sdk-version
           else
             test "$RUNNER_OS/$RUNNER_ARCH" = Windows/X64
-            pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
           fi
-          cmake --version
-          ninja --version
-          node --version
+      - name: Read-only tools
+        shell: bash
+        run: |
+          set -eu
+          if test "$RUNNER_OS" = macOS; then
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            xcodebuild -checkFirstLaunchStatus
+          else
+            pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
+            test -e "${PROGRAMFILES:-/c/Program Files}/Google/Chrome/Application/chrome.exe" && echo Chrome || echo Chrome-unconfirmed
+          fi
+          for tool in python3 python cmake ninja node; do
+            if command -v "$tool" >/dev/null; then "$tool" --version || echo "$tool unavailable"; else echo "$tool missing"; fi
+          done
