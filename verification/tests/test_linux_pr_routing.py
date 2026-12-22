@@ -72,11 +72,11 @@ class LinuxPrRoutingTest(unittest.TestCase):
 
     def test_tag_jobs_verify_main_before_checkout(self):
         text = (ROOT / 'sdk-preview-release.yml').read_text()
-        for job, following, name in [('identity', 'browser-probe', 'Verify tag is current main before identity checkout')]:
-            block = text.split('  ' + job + ':\n', 1)[1].split('  ' + following + ':\n', 1)[0]
-            self.assertLess(block.index(name), block.index('uses: actions/checkout'))
-            self.assertIn("main != os.environ['GITHUB_SHA']", block)
-            self.assertNotIn('secrets.', block)
+        block = text.split('  identity:\n', 1)[1].split('  browser-probe:\n', 1)[0]
+        self.assertLess(block.index('Require a trusted main commit for publication'), block.index('uses: actions/checkout'))
+        self.assertIn("main.sha !== context.sha", block)
+        self.assertIn("context.ref.startsWith('refs/tags/v')", block)
+        self.assertNotIn('secrets.', block)
 
 
 

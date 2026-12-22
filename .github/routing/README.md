@@ -1,42 +1,25 @@
-# SDK build placement
+# Local SDK release builds
 
-The SDK and RN release workflows own the build identity, concurrency, checks, artifacts and publication. Only their hosted selector can dispatch or cancel a local candidate. A candidate can read the repository and Actions metadata. It cannot publish. Keep runner groups restricted to trusted workflows and refs at the organization level. Workflow conditions alone cannot constrain arbitrary new workflows.
+Dispatch **Axiom SDK and demo release** on main with all defaults for a full verification without publication. The workflow SHA and positive parent run number identify all packages. Use a fresh run for every new compilation. For manual dispatch on a different ref, pass the full reviewed SHA as reviewed_sha. Standalone RN dispatch accepts main on main or the full selected SHA as tag. Standalone builds use Build 0.
 
-| Build | Preferred worker | Fallback |
-| --- | --- | --- |
-| Windows SDK, desktop gate and demo | windows-ci-02 (463), nearcast-tx-release-service | windows-2025 |
-| Windows native RN runtime | windows-ci-01 (464), windows-build-signing | windows-2025 |
-| macOS ARM64 native RN runtime | mac-ci-arm64-02 (490), Default | macos-15 |
+| Machine | Work |
+| --- | --- |
+| mac-ci-arm64-02 (490) | Identity, Web and Chrome, Apple device and simulator, Android arm64 and x86_64, RN packaging and release checks |
+| windows-ci-02 (463) | Windows SDK, Demo, 33 service tests, Session 1 test and both external consumers |
+| windows-ci-01 (464) | Noninteractive Windows x64 native build and RN Windows package |
 
-Alternate release revisions, release Web builds, iOS, Android, package aggregation and publication stay hosted. The selector permits first attempts on main via workflow dispatch or release tags pointing to the current main commit. While a ref has no protection, the controlling actor must match AXIOM_LOCAL_ACTOR (default luckievan). Set this repository variable to a trusted release operator when ownership changes. Ordinary RN dispatch must resolve to exactly the workflow SHA. A tag pointing elsewhere stays hosted.
+Keep the ordinary desktop user logged into Session 1 on 02. Each verification uses a unique passwordless limited task with no triggers. Its scheduler limit is 22 minutes. The controller waits at most 23 minutes and removes the task and handoff. Inspect the identified directory and task after an interrupted machine shutdown.
 
-## Trusted PR checks
+## Scope and trust
 
-All Linux checks, including reusable workflows, manual runs and release identity, use GitHub-hosted Ubuntu runners. Public-repository pull requests must never be routed to internal workers or given publication credentials.
+All Linux checks, including reusable, manual and release workflows, use GitHub-hosted Ubuntu runners.
 
-On private, same-repository PRs into main, only a matching trusted operator as author, event actor and triggering actor may run direct local checks. AXIOM_LOCAL_ACTOR defaults to luckievan. The operator must review every proposed commit before triggering an update. Forks and other actors retain hosted jobs. Keep workflow and repository write access tightly controlled.
+Only luckievan can request local release builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. Only tag push or explicit publication on that tag can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
 
-These jobs verify the GitHub PR merge SHA with read-only permissions. GitHub-hosted Ubuntu runs SDK identity and Linux checks; mac-ci-arm64-02 runs boundary, Web/WASM checks and the trusted PR infrastructure and producer-discovery matrix with an isolated Python environment. windows-ci-02 runs the SDK suite, limited desktop worker and those two matrix checks with the existing isolated Windows tools. No PR jobs use the signing runner or control other workflows. Unlike release selection, a direct PR job waits in the GitHub queue if its machine is unavailable. The main push boundary check uses the same Mac for the trusted operator.
+All public-repository PRs stay on hosted machines. In a private repository, PRs from the same trusted operator into main use 490 and 463 for the Web and Windows checks. Other PRs use GitHub-hosted workers. PRs never use 464 or release handoff. Local jobs queue when machines are unavailable. There is no hosted selector, Actions write permission, hosted build fallback, or Actions artifact/cache dependency for the release path. GitHub Actions orchestration, private checkout, existing locked SDK releases, tool downloads and the configured registries still require connectivity.
 
-Local PRs build and exercise both ZIPs, validate their revision and version, and record SHA256 digests in the job summary. The temporary packages are removed without uploading to Actions storage. Release workflows still require artifact quota for grants, evidence and packages.
+## Delivery
 
-## Failure rules for release selection
+Each producing machine keeps checked files under a unique delivery directory beside the runner temporary directory, outside checkout cleanup. The jobs exchange only run-bound receipts, public certificates and checksums through GitHub job outputs. The temporary HTTPS receiver on 490 listens only on private addresses for up to ten minutes. Both Windows clients must reach the same Mac via the LAN. No firewall changes or persistent services are required. Certificates are pinned for each side. Only three fixed Windows outputs can be sent. A missing file, different digest or mismatched identity fails verification.
 
-1. Check the main revision before loading the selector. A failed read selects hosted. Dispatch one candidate per eligible target. No organization token is required.
-2. For up to 120 seconds watch the specific run for the expected job, group, runner ID, name, SHA, attempt and completed host preflight. Only a job waiting for a matching grant can be selected. A candidate waiting in queue, inaccessible, offline, busy for the entire window, or missing its desktop receives no grant. Request cancellation of that candidate and route to hosted. REST requests have separate short timeouts. Hosted capacity and billing must be available.
-3. A one-day parent artifact binds the grant to the candidate, target and build. The candidate checks the live parent and exact grant before checkout. A late start cannot build without this grant. Once granted, failures, skipped checks, cancellations, identity changes, lost workers and missing artifacts fail the parent. Start a fresh run to recompile.
-4. A hosted collector verifies the accepted job and downloads only its named payload and evidence. It preserves the original artifact names. Publishing stays in the existing release jobs. Never start the candidate directly for a release.
-
-## Desktop gate
-
-Keep an ordinary user signed in to Session 1 on 02. A unique demand-only scheduled task runs with the interactive token and limited privileges. There is no stored password or persistent agent. The service builds both ZIPs and the desktop reads them, returning only evidence and a receipt. The scheduler enforces 22 minutes. The controller stops waiting after 23 minutes and removes the task in a finally block. A second cleanup step verifies task and handoff removal. A machine crash may interrupt cleanup. Inspect only the task and directory identified by the affected run before any manual recovery.
-
-## Non-publishing verification
-
-On main dispatch “Axiom SDK and demo release” with all defaults. Verify the selector links to 463, all 33 service tests and one desktop test pass, FC08 and both consumers pass, the temporary task disappears, and the Web job stays hosted. A standalone RN dispatch with the same main SHA and build zero exercises 464 and 490. Use the mocked queue scenarios below instead of stopping shared workers.
-
-```sh
-python3 -m unittest discover -s .github/desktop
-python3 -m unittest discover -s tools/release/tests
-python3 -m unittest verification.tests.test_ci_trigger_boundaries
-```
+The Mac checks all nine ZIPs and five RN tarballs and generates the shared release record and checksums. A dry run removes the temporary delivery directories on all three machines. For publication, only the Mac retains the verified files by run ID to support publication-only retries. Each publication job checks its copy against the successful verification output. Remove the specific retained directory when publication and its retry window are complete. Interrupted runs may need per-run cleanup. GitHub Release creation, npm and notifications remain separate from read-only builds.
