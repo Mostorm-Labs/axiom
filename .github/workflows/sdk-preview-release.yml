@@ -64,6 +64,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  linux-runner-probe:
+    # Do not execute checkout content or provide credentials on this probe.
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') &&
+      github.triggering_actor == github.actor &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.actor
+    runs-on: [self-hosted, Linux, X64, linux-amd64-ci-01]
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Verify Linux runner and inspect available isolation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          printf 'runner=%s os=%s arch=%s\n' "$RUNNER_NAME" "$RUNNER_OS" "$RUNNER_ARCH"
+          for tool in python3 node cmake ninja docker podman; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              printf '%s: ' "$tool"
+              "$tool" --version || true
+            else
+              printf '%s: unavailable\n' "$tool"
+            fi
+          done
+          if command -v docker >/dev/null 2>&1; then
+            docker info --format 'docker-server={{.ServerVersion}}' 2>/dev/null || echo 'docker-server: unavailable'
+          fi
+
   protocol-candidate:
     if: >-
       github.event_name == 'pull_request' ||

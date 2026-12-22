@@ -12,6 +12,8 @@ Alternate release revisions, release Web builds, iOS, Android, package aggregati
 
 ## Trusted PR checks
 
+The SDK workflow has a credential-free, no-checkout probe for `linux-amd64-ci-01`, restricted to the same trusted PR identity conditions below. It reports the actual runner identity and installed isolation/build tools; it does not route builds or publication. The runner must be available to this repository before the probe can start. The probe queues directly and does not use the bounded Windows/macOS release selector. Linux build routing requires a separate change after examining the host, toolchain, isolation and workspace lifecycle; do not treat this probe as proof that Linux jobs are already local.
+
 On private, same-repository PRs into main, only a matching trusted operator as author, event actor and triggering actor may run direct local checks. AXIOM_LOCAL_ACTOR defaults to luckievan. The operator must review every proposed commit before triggering an update. Forks and other actors retain hosted jobs. Keep workflow and repository write access tightly controlled.
 
 These jobs verify the GitHub PR merge SHA with read-only permissions. mac-ci-arm64-02 runs boundary, identity and Web/WASM checks with an isolated home, Python, Node and Chrome profile. windows-ci-02 runs the SDK suite and limited desktop worker. No PR jobs use the signing runner or control other workflows. Direct placement avoids any prerequisite hosted compute. Unlike release selection, a direct PR job waits in the GitHub queue if its machine is unavailable. The main push boundary check uses the same Mac for the trusted operator.
