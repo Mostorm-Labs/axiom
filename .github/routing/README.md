@@ -14,6 +14,8 @@ Alternate release revisions, release Web builds, iOS, Android, package aggregati
 
 Linux CI, including release and manual validation, uses GitHub-hosted Ubuntu. The repository is public: direct local PR routing for Windows and macOS retains its private-repository guard and therefore does not select those workers for public PRs. Fork and untrusted PR code must never be given self-hosted machine access; organization runner-group policy is the enforcement boundary because a PR can change its own workflow conditions.
 
+For the reviewed `operation-parsing` branch only, an operator can explicitly dispatch the SDK workflow with `mac_probe_only=true` and `mac_probe_revision` set to that branch's exact SHA. The probe has no checkout, Actions permissions, publish credentials or PR trigger and checks the named ARM64 worker and its macOS/iOS SDKs. Probe mode disables build, release, publish and notification paths, even if conflicting inputs are supplied. A queued job is not proof that the runner is available; cancel a probe that remains queued after the operator's bounded observation. The probe does not authorize running PR code on a persistent worker.
+
 The existing private-repository Windows and macOS routing remains available under its original trusted-operator conditions. The Semantic SDK consumer matrix preserves native macOS x64 on `macos-15-intel`; the ARM64 machine is never used as a substitute. Release selection, publish gates and credential handling retain their existing rules.
 
 ## Failure rules for release selection
