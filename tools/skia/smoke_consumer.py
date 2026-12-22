@@ -158,6 +158,7 @@ def main() -> int:
     configure = [
         "cmake", "-S", str(ROOT), "-B", str(build),
         f"-DCMAKE_BUILD_TYPE={configuration}",
+        "-DCANVAS_BUILD_POC01=ON",
         "-DCANVAS_POC01_BUILD_TESTS=OFF",
         "-DCANVAS_POC01_ENABLE_SKIA=ON",
         f"-DCANVAS_SKIA_SDK_ROOT={sdk_root}",
