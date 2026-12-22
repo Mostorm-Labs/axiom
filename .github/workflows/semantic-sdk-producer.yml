@@ -23,7 +23,7 @@ env:
 
 jobs:
   prepare:
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && inputs.accepted_ref == github.event.pull_request.base.sha) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (github.event_name == 'pull_request' && inputs.accepted_ref == github.event.pull_request.base.sha || github.event_name != 'pull_request' && inputs.accepted_ref == github.sha)) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     outputs:
       host_matrix: ${{ steps.plan.outputs.host_matrix }}
@@ -40,12 +40,16 @@ jobs:
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
           sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
           printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: {python-version: "3.12"}
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - name: Validate exact selections and snapshot accepted base authority
         id: plan
         env:
@@ -76,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.host_matrix) }}
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && inputs.accepted_ref == github.event.pull_request.base.sha) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (github.event_name == 'pull_request' && inputs.accepted_ref == github.event.pull_request.base.sha || github.event_name != 'pull_request' && inputs.accepted_ref == github.sha)) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
     timeout-minutes: 15
     env:
       CELL_KEY: ${{ matrix.key }}
@@ -90,12 +94,16 @@ jobs:
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
           sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
           printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: {python-version: "3.12"}
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.artifact_prefix }}-producer-authority
@@ -159,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.runtime_matrix) }}
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && inputs.accepted_ref == github.event.pull_request.base.sha) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (github.event_name == 'pull_request' && inputs.accepted_ref == github.event.pull_request.base.sha || github.event_name != 'pull_request' && inputs.accepted_ref == github.sha)) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
     timeout-minutes: 60
     env:
       CELL_KEY: ${{ matrix.key }}
@@ -174,12 +182,16 @@ jobs:
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
           sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
           printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: {python-version: "3.12"}
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - name: Install CMake and Ninja
         run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
       - name: Test runtime package and source-free smoke contracts
@@ -296,7 +308,7 @@ jobs:
   release-set:
     needs: [prepare, host-tools, runtimes]
     if: needs.prepare.outputs.aggregate == 'true'
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && inputs.accepted_ref == github.event.pull_request.base.sha) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (github.event_name == 'pull_request' && inputs.accepted_ref == github.event.pull_request.base.sha || github.event_name != 'pull_request' && inputs.accepted_ref == github.sha)) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 15
     outputs:
       release_set_artifact: ${{ steps.names.outputs.release_set_artifact }}
@@ -310,12 +322,16 @@ jobs:
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
           sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
           printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: {python-version: "3.12"}
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - uses: actions/download-artifact@v4
         with:
           pattern: ${{ inputs.artifact_prefix }}-host-*
@@ -369,7 +385,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && inputs.accepted_ref == github.event.pull_request.base.sha) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (github.event_name == 'pull_request' && inputs.accepted_ref == github.event.pull_request.base.sha || github.event_name != 'pull_request' && inputs.accepted_ref == github.sha)) && matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || toJSON(matrix.os)) }}
     timeout-minutes: 15
     steps:
       - name: Isolate trusted Linux job environment
@@ -380,12 +396,16 @@ jobs:
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
           sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
           printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: {python-version: "3.12"}
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.artifact_prefix }}-release-set
@@ -409,7 +429,7 @@ jobs:
   axiom-cmake-consumer:
     needs: release-set
     name: axiom-cmake-consumer / linux-v2
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && inputs.accepted_ref == github.event.pull_request.base.sha) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (github.event_name == 'pull_request' && inputs.accepted_ref == github.event.pull_request.base.sha || github.event_name != 'pull_request' && inputs.accepted_ref == github.sha)) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     steps:
       - name: Isolate trusted Linux job environment
@@ -420,12 +440,16 @@ jobs:
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
           sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
           printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: {python-version: "3.12"}
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - name: Install build tools and lightweight core sources only
         run: |
           python -m pip install cmake==3.30.5 ninja==1.11.1.4
@@ -512,7 +536,7 @@ jobs:
   result:
     needs: [prepare, host-tools, runtimes, release-set, provider-consumer, axiom-cmake-consumer]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.event_name == 'pull_request' && github.base_ref == 'main' && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor && inputs.accepted_ref == github.event.pull_request.base.sha) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (github.event_name == 'pull_request' && inputs.accepted_ref == github.event.pull_request.base.sha || github.event_name != 'pull_request' && inputs.accepted_ref == github.sha)) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     steps:
       - name: Isolate trusted Linux job environment
@@ -523,7 +547,7 @@ jobs:
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
           sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
           printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - name: Enforce requested-job success and deliberate skips
         env:
