@@ -5,6 +5,13 @@ on:
       targets:
         required: true
         type: string
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: JSON array of native SDK targets, including optional macOS
+        required: true
+        type: string
+        default: '["macos-arm64"]'
 permissions:
   contents: read
 jobs:
@@ -19,6 +26,7 @@ jobs:
     env:
       AXIOM_BUILD_NUMBER: '0'
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,8 +50,8 @@ jobs:
       - name: Build and verify locked native SDK
         shell: bash
         run: >-
-          python tools/release/build_native_sdk.py --target '${{ matrix.target }}'
-          --build 'out/native-${{ matrix.target }}' --output 'out/install-${{ matrix.target }}'
+          python tools/release/build_native_sdk.py --target "$TARGET"
+          --build "out/native-$TARGET" --output "out/install-$TARGET"
           --ndk "${ANDROID_NDK_HOME:-}"
       - name: Pack and run macOS consumer
         if: matrix.target == 'macos-arm64'

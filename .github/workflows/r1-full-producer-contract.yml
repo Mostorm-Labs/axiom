@@ -40,6 +40,8 @@ jobs:
     needs: classify
     if: needs.classify.outputs.mode == 'consumer'
     uses: ./.github/workflows/r1-full-consumer-validation.yml
+    with:
+      include_macos: false
 
   result:
     if: ${{ always() }}

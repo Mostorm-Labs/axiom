@@ -22,7 +22,7 @@ def classify(paths):
             result |= CORE | {"ci", "infrastructure"}
             if path in (".github/workflows/semantic-sdk-producer.yml", ".github/workflows/semantic-sdk-producer-contract.yml"):
                 result.add("semantic_producer")
-            if path in (".github/workflows/skia-sdk-r1-full-producer.yml", ".github/workflows/r1-full-producer-contract.yml"):
+            if path in (".github/workflows/skia-sdk-r1-full-producer.yml", ".github/workflows/r1-full-producer-contract.yml", ".github/workflows/r1-full-consumer-validation.yml"):
                 result.add("skia_producer")
         elif path.startswith("sdk/protocol/"):
             result.add("protocol_package")
@@ -44,9 +44,14 @@ def classify(paths):
             result |= CORE
         elif path.startswith(("sdk/windows/", "verification/sdk_windows_dll/", "verification/native/platform/windows/")):
             result.add("windows")
+        elif path.startswith(("sdk/react-native-macos/", "sdk/macos/", "runtime/platform/macos/",
+                              "runtime/platform/apple/macos/", "verification/sdk_macos/")):
+            # Desktop macOS is not a required product target. Keep a cheap
+            # whitespace check while preserving shared Apple and iOS coverage.
+            result.add("docs")
         elif path.startswith(("sdk/react-native-android/", "runtime/platform/android/", "verification/native/platform/android/")):
             result.add("android")
-        elif path.startswith(("sdk/react-native-ios/", "sdk/react-native-macos/", "runtime/platform/apple/", "verification/native/platform/apple/")):
+        elif path.startswith(("sdk/react-native-ios/", "runtime/platform/apple/", "verification/native/platform/apple/")):
             result.add("apple")
         elif path.startswith(("tools/semantic/", "tools/sdk/")):
             result |= CORE | {"infrastructure", "semantic_producer"}

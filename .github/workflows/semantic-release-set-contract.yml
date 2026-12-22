@@ -2,6 +2,18 @@ name: Semantic Release Set Contract
 
 on:
   workflow_call:
+    inputs:
+      include_macos:
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      include_macos:
+        description: Include optional macOS desktop contract tests
+        required: false
+        type: boolean
+        default: true
 permissions:
   contents: read
 
@@ -29,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: ${{ fromJSON(inputs.include_macos && '["ubuntu-24.04","windows-2025","macos-15"]' || '["ubuntu-24.04","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

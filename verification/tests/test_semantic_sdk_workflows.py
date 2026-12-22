@@ -101,7 +101,8 @@ class SemanticSdkWorkflowTest(unittest.TestCase):
     def test_package_discovery_preflight_remains_source_free(self):
         source = (WORKFLOWS / 'semantic-sdk-producer-contract.yml').read_text()
         preflight = job(source, 'runtime-discovery')
-        self.assertIn('os: [ubuntu-24.04, windows-2025, macos-15]', preflight)
+        self.assertIn('os: [ubuntu-24.04, windows-2025]', preflight)
+        self.assertNotIn('macos-15', preflight)
         self.assertIn('tools.semantic.tests.test_runtime_cmake_discovery', preflight)
         self.assertIn('verification.tests.test_semantic_cmake_contract', preflight)
         self.assertIn('tools.semantic.tests.test_producer_orchestration', preflight)

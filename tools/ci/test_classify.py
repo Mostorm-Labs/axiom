@@ -15,6 +15,10 @@ class ClassificationTests(unittest.TestCase):
                                ("packages/axiom-mcp/src/a", {"mcp"}),
                                ("sdk/protocol/index.mjs", {"protocol_package"}),
                                ("sdk/web/a", {"web"}),
+                               ("sdk/react-native-macos/package.json", {"docs"}),
+                               ("runtime/platform/macos/presenter.cpp", {"docs"}),
+                               ("sdk/react-native-ios/package.json", {"apple"}),
+                               ("runtime/platform/apple/surface.cpp", {"apple"}),
                                ("runtime/interaction/a.cpp", CORE),
                                (".github/workflows/a.yml", CORE | {"ci", "infrastructure"}),
                                ("sdk/windows/include/axiom/api.h", CORE),
@@ -22,6 +26,7 @@ class ClassificationTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(classify([path]), expected)
         self.assertEqual(classify(["docs/a", "sdk/web/a"]), {"docs", "web"})
+        self.assertEqual(classify(["sdk/react-native-macos/a", "sdk/react-native-ios/b"]), {"docs", "apple"})
 
     def test_conservative_fallback(self):
         for paths in ([], ["new/unknown"], ["docs/a", "new/unknown"], ["../x"], [""]):

@@ -12,15 +12,25 @@ The lanes form a union: docs, skill, plugin, MCP and standalone protocol
 package changes have their own checks; Web, Windows, Android and Apple changes
 select their corresponding SDK and adapter checks. Shared Runtime, schema,
 common SDK and public Windows headers also select schema, protocol, semantic
-replay, C++, Web and all platform checks. CI and dependency changes select
+replay, C++, Web, Windows, Android and iOS checks. CI and dependency changes select
 shared checks and infrastructure contracts. Semantic or Skia producer inputs
 add their existing change classifiers and recipe tests in PRs. The heavy
 Semantic and Skia producers are available through manual, non-publishing
 qualification workflows. Locked published dependencies remain
 the normal consumer source. Every Linux job uses hosted Ubuntu.
 
-`Main regression` runs the complete consumer and cross-platform graph for each
-main push, with a final result job. `Axiom SDK and demo release` additionally
+`Main regression` runs the complete active-product consumer and cross-platform
+graph for each main push, with a final result job. macOS desktop is not an
+active required product: macOS-only paths receive the whitespace check, while
+shared Apple and iOS paths still select iOS device and simulator SDK builds and
+the iPhone/iPad adapter. Generic SDK infrastructure and release contract tests
+run on Ubuntu and Windows; their Mac runs and macOS native/Semantic/Skia desktop
+consumer targets remain available on explicit dispatch. The iOS SDK builds
+already exercise the locked Semantic resolver and offline Store, so PR/main do
+not repeat separate iOS Semantic cross-compiles. Platform-neutral iOS/iPadOS
+logical profiles run on Ubuntu; the Apple native adapter still uses macOS.
+The release workflow and directly dispatched full Semantic/Skia consumer
+workflows retain their original macOS targets. `Axiom SDK and demo release` additionally
 requires the newest main push regression for the exact source SHA to have
 succeeded and runs release conformance and semantic validation before either
 tag publication or Web preview publication. Its existing SDK/native build,
@@ -66,7 +76,9 @@ integrate by reconciling the final graphs and revalidating their package checks.
 Typical routing estimates: a docs-only change selects docs; Web SDK changes
 select Web; public Windows ABI or shared Runtime changes select the shared
 cross-platform set; a CI workflow change selects shared checks and the CI and
-infrastructure contracts. Unknown paths conservatively select every lane.
+infrastructure contracts; a macOS desktop-only path selects whitespace, while
+iOS changes select device, simulator and adapter checks. Unknown paths
+conservatively select every lane.
 Actual runner counts, durations and outcomes require a hosted run.
 
 The historical C8 exact-source test now uses its frozen C8 revision instead of

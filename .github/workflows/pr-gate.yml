@@ -113,7 +113,7 @@ jobs:
     if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
     uses: ./.github/workflows/ci-native.yml
     with:
-      targets: '["macos-arm64","ios-arm64","ios-simulator-arm64"]'
+      targets: '["ios-arm64","ios-simulator-arm64"]'
   apple_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'apple')

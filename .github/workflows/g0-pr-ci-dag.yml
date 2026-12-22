@@ -66,7 +66,7 @@ jobs:
           node packages/platform-conformance-cli/dist/main.js classify \
             --changed-paths ../out/g0-14/schema/changed-paths.txt \
             --output ../out/g0-14/schema/run-set.json
-          platforms=$(jq -c '[.selectedPlatforms[] as $p | if $p == "web" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-web"} elif $p == "windows" then {platform:$p, os:"windows-2025", workspace:"native-windows"} elif $p == "android" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-android"} else {platform:$p, os:"macos-15", workspace:"@axiom/platform-harness-apple"} end]' ../out/g0-14/schema/run-set.json)
+          platforms=$(jq -c '[.selectedPlatforms[] as $p | if $p == "web" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-web"} elif $p == "windows" then {platform:$p, os:"windows-2025", workspace:"native-windows"} elif $p == "android" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-android"} else {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-apple"} end]' ../out/g0-14/schema/run-set.json)
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
       - name: Validate schemas and corpus
         id: schema

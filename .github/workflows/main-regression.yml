@@ -13,6 +13,7 @@ jobs:
       cadence: NIGHTLY
       source_commit: ${{ github.sha }}
       repeat_count: 1
+      logical_apple_on_linux: true
   semantic:
     uses: ./.github/workflows/g1-semantic-codec.yml
   sdk:
@@ -22,7 +23,7 @@ jobs:
   native:
     uses: ./.github/workflows/ci-native.yml
     with:
-      targets: '["android-arm64-v8a","android-x86_64","macos-arm64","ios-arm64","ios-simulator-arm64"]'
+      targets: '["android-arm64-v8a","android-x86_64","ios-arm64","ios-simulator-arm64"]'
   infrastructure:
     uses: ./.github/workflows/build-environment-contract.yml
   release_contract:
