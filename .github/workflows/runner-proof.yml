@@ -1,227 +1,32 @@
-name: Windows isolated SDK smoke
+name: Windows interactive session check
 on:
   push:
-    branches: [ci/foreground-02-a]
-permissions:
-  contents: read
+    branches: [ci/foreground-02-session]
+permissions: {}
 jobs:
   windows:
     if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     runs-on:
       group: nearcast-tx-release-service
       labels: [self-hosted, Windows, X64, build, windows-ci-02]
-    timeout-minutes: 55
-    defaults:
-      run:
-        shell: powershell
-    env:
-      REV: b50709eb54eb6049ec5739fe364f78d89b2953c8
-      PYTHONUTF8: '1'
-      AXIOM_BUILD_NUMBER: '0'
-      GIT_CONFIG_COUNT: '1'
-      GIT_CONFIG_KEY_0: core.longpaths
-      GIT_CONFIG_VALUE_0: 'true'
+    timeout-minutes: 3
     steps:
-      - name: Check identity and probe graphics on hidden windows
+      - name: Inspect runner session and available toolset only
         shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ("$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'Windows/X64') { throw 'Invalid architecture' }
-          if ($env:RUNNER_NAME -cne 'windows-ci-02') { throw 'Unexpected machine' }
-          Write-Output "::notice::machine=$env:RUNNER_NAME session=$((Get-Process -Id $PID).SessionId) interactive=$([Environment]::UserInteractive) os=$([Environment]::OSVersion.Version)"
-          $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $dir = & $vs -latest -products '*' -prerelease -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$dir) { throw 'No VS' }
-          $tmp = Join-Path $env:RUNNER_TEMP "graphics-$env:GITHUB_RUN_ID"
-          New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
-          Push-Location $tmp
-          try {
-            @'
-          #include <windows.h>
-          #include <dxgi1_6.h>
-          #include <d3d12.h>
-          #include <dcomp.h>
-          #include <wrl/client.h>
-          #include <cstdio>
-          using Microsoft::WRL::ComPtr;
-          bool ok(const char* stage,HRESULT h) {
-            printf("%s=0x%08lX\n",stage,(unsigned long)h);
-            return SUCCEEDED(h);
-          }
-          #define STEP(s,expr) if(!ok(s,expr))return false
-          bool composition(HWND w,IUnknown* content,bool top) {
-            ComPtr<IDCompositionDevice> d;
-            ComPtr<IDCompositionTarget> t;
-            ComPtr<IDCompositionVisual> v;
-            STEP("DCompositionCreateDevice",DCompositionCreateDevice(nullptr,IID_PPV_ARGS(&d)));
-            STEP("CreateTargetForHwnd",d->CreateTargetForHwnd(w,top,&t));
-            STEP("CreateVisual",d->CreateVisual(&v));
-            if(content){STEP("SetContent",v->SetContent(content));}
-            STEP("SetRoot",t->SetRoot(v.Get()));
-            STEP("Commit",d->Commit());
-            return true;
-          }
-          bool graphics(IDXGIFactory6* f, ID3D12Device* d, HWND w) {
-            D3D12_COMMAND_QUEUE_DESC qd{};
-            ComPtr<ID3D12CommandQueue> q;
-            STEP("CreateQueue",d->CreateCommandQueue(&qd,IID_PPV_ARGS(&q)));
-            ComPtr<ID3D12Fence> fence;
-            STEP("CreateFence",d->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)));
-            DXGI_SWAP_CHAIN_DESC1 sd{};
-            sd.Width=sd.Height=256; sd.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
-            sd.BufferCount=3; sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
-            sd.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL; sd.SampleDesc.Count=1;
-            sd.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
-            ComPtr<IDXGISwapChain1> sc;
-            STEP("CreateSwapChainForComposition",f->CreateSwapChainForComposition(q.Get(),&sd,nullptr,&sc));
-            ComPtr<IDXGISwapChain3> sc3;
-            STEP("SwapChain3",sc.As(&sc3));
-            for(UINT i=0;i<3;++i){ComPtr<ID3D12Resource> r; STEP("GetBuffer",sc3->GetBuffer(i,IID_PPV_ARGS(&r)));}
-            return composition(w,sc.Get(),true);
-          }
-          int main(){
-            USEROBJECTFLAGS flags{}; DWORD n=0;
-            if(GetUserObjectInformationW(GetProcessWindowStation(),UOI_FLAGS,&flags,sizeof(flags),&n))
-              printf("visible_station=%d monitors=%d\n",!!(flags.dwFlags & WSF_VISIBLE),GetSystemMetrics(SM_CMONITORS));
-            auto w=CreateWindowExW(0,L"STATIC",L"probe",WS_OVERLAPPEDWINDOW,0,0,400,400,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-            if(!w){printf("CreateWindow failed=%lu\n",GetLastError());return 2;}
-            auto test=CreateWindowExW(0,L"STATIC",L"isolated",WS_OVERLAPPEDWINDOW,0,0,400,400,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-            printf("independent_composition=%d\n",composition(test,nullptr,false));
-            DestroyWindow(test);
-            ComPtr<IDXGIFactory6> f;
-            if(!ok("DXGIFactory6",CreateDXGIFactory2(0,IID_PPV_ARGS(&f))))return 3;
-            bool selected=false,pass=false;
-            for(UINT i=0;i<16;++i){
-              ComPtr<IDXGIAdapter1> a;
-              auto hr=f->EnumAdapterByGpuPreference(i,DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,IID_PPV_ARGS(&a));
-              if(hr==DXGI_ERROR_NOT_FOUND)break;
-              if(!ok("Enum",hr))break;
-              DXGI_ADAPTER_DESC1 info{}; a->GetDesc1(&info);
-              printf("adapter=%u gpu=%ls vendor=%04X device=%04X software=%d\n",i,info.Description,info.VendorId,info.DeviceId,!!(info.Flags&DXGI_ADAPTER_FLAG_SOFTWARE));
-              if(info.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)continue;
-              ComPtr<ID3D12Device> d;
-              if(!ok("D3D12CreateDevice_FL11",D3D12CreateDevice(a.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&d)))||selected)continue;
-              selected=true;
-              pass=graphics(f.Get(),d.Get(),w);
-              if(pass){
-                auto p=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_LAYERED|WS_EX_TRANSPARENT,L"STATIC",L"overlay",WS_POPUP,0,0,256,256,w,nullptr,GetModuleHandleW(nullptr),nullptr);
-                pass=p&&SetLayeredWindowAttributes(p,0,255,LWA_ALPHA)&&graphics(f.Get(),d.Get(),p);
-                printf("overlay=%d\n",pass);
-                if(p)DestroyWindow(p);
-              }
-            }
-            DestroyWindow(w);
-            printf("hardware_selected=%d graphics_pass=%d\n",selected,pass);
-            return pass?0:4;
-          }
-          '@ | Set-Content -Encoding ascii probe.cpp
-            $line = 'call "' + $dir + '\VC\Auxiliary\Build\vcvars64.bat" && cl /nologo /EHsc /std:c++17 probe.cpp user32.lib dxgi.lib d3d12.lib dcomp.lib'
-            & cmd.exe /d /c $line
-            if ($LASTEXITCODE) { throw 'Compilation failed' }
-            $lines = & .\probe.exe
-            $code = $LASTEXITCODE
-            $lines | ForEach-Object { Write-Output "::notice::$_" }
-            if ($code) { throw "Graphics probe failed $code" }
-          } finally {
-            Pop-Location
-            Remove-Item -LiteralPath $tmp -Recurse -Force
-          }
-      - name: Identity and existing MSVC
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Unexpected runner' }
-          Write-Output "$env:RUNNER_NAME $env:RUNNER_OS $env:RUNNER_ARCH"
+          $current = $PID
+          for ($i=0; $i -lt 8; $i++) {
+            $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -Property Name,ParentProcessId,SessionId
+            if (!$proc -or $proc.Name -notmatch '^(powershell|cmd|Runner\.Worker|Runner\.Listener|RunnerService|services|pwsh)\.exe$') { break }
+            Write-Output "::notice::ancestor[$i]=$($proc.Name) session=$($proc.SessionId)"
+            $current = $proc.ParentProcessId
+          }
+          $desktop = @(Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty SessionId -Unique)
+          Write-Output "::notice::desktop sessions=$($desktop -join ',') interactive=$([Environment]::UserInteractive)"
+          $service = @(Get-Service -Name 'actions.runner.*windows-ci-02' -ErrorAction SilentlyContinue)
+          Write-Output "::notice::matching services=$($service.Count) status=$($service.Status)"
           $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          foreach ($tool in 'python','py','git','pwsh','cmake','ninja') {
-            $cmd = Get-Command "$tool.exe" -ErrorAction SilentlyContinue
-            if ($cmd) { Write-Output "$tool $($cmd.Version)" } else { Write-Output "$tool missing" }
-          }
           $compilers = @(& $vs -products '*' -prerelease -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe')
-          $compilers | ForEach-Object { ($_ -split 'MSVC\\')[1].Split('\')[0] }
-          Write-Output "::notice::MSVC toolsets $($compilers.Count)"
-          $cl = $compilers | Where-Object { $_ -match 'MSVC\\14\.51\.' } | Select-Object -First 1
-          if (!$cl) { throw 'Locked MSVC 14.51 x64 not installed' }
-          $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullName
-          "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ env.REV }}
-          persist-credentials: false
-          path: w${{ github.run_id }}
-      - name: Isolate tools
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-          mkdir $root | Out-Null
-          curl.exe -q -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o "$root\py.zip"
-          if ((Get-FileHash "$root\py.zip").Hash -ne '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8') { throw 'Python SHA256 mismatch' }
-          tar.exe -xf "$root\py.zip" -C "$root" tools
-          if ($LASTEXITCODE) { throw 'Python archive failed' }
-          & "$root\tools\python.exe" -I -m venv "$root\v"
-          if ($LASTEXITCODE) { throw 'venv failed' }
-          $python = "$root\v\Scripts\python.exe"
-          & $python -c "import sys; print(sys.version); assert sys.version_info[:2]==(3,12)"
-          if ($LASTEXITCODE) { throw 'Python 3.12 required' }
-          & $python -m pip --isolated install --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
-          if ($LASTEXITCODE) { throw 'tool setup failed' }
-          "ROOT=$root" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
-          "$root\v\Scripts" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_PATH
-          "AXIOM_SDK_STORE=$root\store" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
-          "AXIOM_SDK_MIRROR=$root\mirror" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
-          "CANVAS_SKIA_SDK_BASE_URL=$(([uri]"$root\mirror").AbsoluteUri)" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
-      - name: Stage read-only locked assets
-        env:
-          READ_TOKEN: ${{ github.token }}
-        shell: python
-        run: |
-          import os, urllib.request as u, json, pathlib, shutil
-          class Redirect(u.HTTPRedirectHandler):
-              def redirect_request(self,req,*args):
-                  new=super().redirect_request(req,*args)
-                  if new: new.remove_header('Authorization')
-                  return new
-          opener=u.build_opener(Redirect)
-          def fetch(url,accept):
-              return opener.open(u.Request(url,headers={'Authorization':'Bearer '+os.environ['READ_TOKEN'],'Accept':accept}),timeout=120)
-          for tag,prefixes in [('semantic-sdk-v2-14e3d492c9b7f970',('semantic-sdk-index.json','axiom-semantic-protoc-windows-x64-','axiom-semantic-runtime-windows-x64-msvc-static-')),('skia-sdk-r1-full-v1-54c1999dc79d094d',('skia-sdk-r1-full-v1-windows-x64-d3d12-release.zip',))]:
-              folder=pathlib.Path(os.environ['AXIOM_SDK_MIRROR'])/tag
-              folder.mkdir(parents=True)
-              assets=json.load(fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/tags/'+tag,'application/vnd.github+json'))['assets']
-              for prefix in prefixes:
-                  a,=[a for a in assets if a['name'].startswith(prefix)]
-                  assert pathlib.Path(a['name']).name==a['name']
-                  print(a['name'])
-                  with fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/assets/'+str(int(a['id'])),'application/octet-stream') as src,(folder/a['name']).open('xb') as dst: shutil.copyfileobj(src,dst)
-      - name: Locked SDK and Windows tests
-        shell: cmd
-        run: |
-          cd /d "w%GITHUB_RUN_ID%" || exit /b 1
-          call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
-          set "PATH=%ROOT%\v\Scripts;%PATH%"
-          git rev-parse HEAD
-          python -c "import shutil; p=shutil.which('cl.exe'); print(p); assert '14.51.' in p and 'hostx64' in p.lower()" || exit /b 1
-          cmake --version
-          ninja --version
-          python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
-          python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
-          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
-          python tools/release/build_preview.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output out/assets --revision %REV% || exit /b 1
-          echo ::notice::Windows SDK installed and ZIP external consumers passed
-      - name: Inspect test result
-        if: always() && runner.name == 'windows-ci-02'
-        run: |
-          $b = "w$env:GITHUB_RUN_ID\out\b"
-          if (Test-Path "$b\sdk-consumer-regressions.xml") {
-            $cases = ([xml](Get-Content -Raw "$b\sdk-consumer-regressions.xml")).SelectNodes('//testcase')
-            $bad = @($cases | Where-Object { $_.SelectSingleNode('failure|error|skipped') })
-            Write-Output "::notice::CTest count=$($cases.Count) failed-or-skipped=$($bad.Count) $($bad.name)"
-          }
-          foreach ($name in 'windows-external','windows-zip-external') {
-            if (Test-Path "$b\$name.json") {
-              $r = Get-Content -Raw "$b\$name.json" | ConvertFrom-Json
-              Write-Output "::notice::$name status=$($r.status) dll=$($r.dll_sha256) error=$($r.error)"
-            }
-          }
-      - name: Remove only this checkout
-        if: always() && runner.name == 'windows-ci-02'
-        run: |
-          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
-          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+          $compilers | ForEach-Object { Write-Output "::notice::MSVC=$((Get-Item $_).Directory.Parent.Parent.Parent.Name)" }
+          if (![Environment]::UserInteractive) { throw 'This job has no interactive desktop' }
