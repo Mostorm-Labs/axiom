@@ -1,7 +1,7 @@
-name: Isolated group identity check
+name: Isolated macOS native SDK smoke
 on:
   push:
-    branches: [ci/group-proof-eae0ef50]
+    branches: [ci/mac-sdk-e82151c6]
 permissions: {}
 jobs:
   mac:
@@ -9,47 +9,43 @@ jobs:
     runs-on:
       group: Default
       labels: [self-hosted, macOS, ARM64]
-    timeout-minutes: 3
+    timeout-minutes: 40
     steps:
-      - name: Verify identity
+      - name: Verify machine
         shell: bash
         run: |
           set -eu
           echo "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-      - name: Check compiler and tools
+      - name: Build locked macOS SDK and run native C consumer
         shell: bash
         run: |
-          set -eu
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/axiom-smoke.XXXXXXXX")
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir "$root/home" "$root/tmp"
+          cd "$root"
+          env -i HOME="$root/home" TMPDIR="$root/tmp" PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 AXIOM_SDK_STORE="$root/store" AXIOM_BUILD_NUMBER=0 /bin/bash -eu -o pipefail <<'SCRIPT'
+          root=$PWD
+          sha=b50709eb54eb6049ec5739fe364f78d89b2953c8
+          git init -q source
+          cd source
+          git -c credential.helper= fetch -q --depth=1 --no-tags https://github.com/Mostorm-Labs/axiom.git "$sha"
+          git checkout -q --detach "$sha"
+          test "$(git rev-parse HEAD)" = "$sha"
+          echo "source=$sha"
           xcodebuild -version
-          xcodebuild -checkFirstLaunchStatus
-          xcrun --sdk iphoneos --show-sdk-version
-          echo 'static_assert(sizeof(void*) == 8);' | xcrun clang++ -std=c++20 -x c++ -fsyntax-only -
-          for tool in python3 cmake ninja node; do
-            if command -v "$tool" >/dev/null; then "$tool" --version; else echo "$tool missing"; fi
-          done
-  windows:
-    if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
-    runs-on:
-      group: windows-build-signing
-      labels: [self-hosted, Windows, X64, build, windows-ci-01]
-    timeout-minutes: 3
-    steps:
-      - name: Verify identity
-        shell: powershell
-        run: |
-          Write-Output "$env:GITHUB_SHA $env:RUNNER_NAME $env:RUNNER_OS $env:RUNNER_ARCH"
-          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/Windows/X64') { throw 'Unexpected runner' }
-      - name: Check build tools
-        shell: powershell
-        run: |
-          foreach ($tool in 'python','cmake','ninja','node','pwsh','bash') {
-            $cmd = Get-Command "$tool.exe" -ErrorAction SilentlyContinue
-            if ($cmd) { Write-Output "$tool $($cmd.Version)" } else { Write-Output "$tool missing" }
-          }
-          Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (!(Test-Path $vswhere)) { throw 'vswhere missing' }
-          $cl = & $vswhere -products '*' -prerelease -find 'VC\Tools\MSVC\14.51.*\bin\Hostx64\x64\cl.exe'
-          if (!$cl) { throw 'MSVC 14.51 x64 missing' }
-          Write-Output 'MSVC 14.51 x64 present'
+          python3 --version
+          python3 -m venv "$root/tools"
+          export PATH="$root/tools/bin:$PATH"
+          python -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
+          cmake --version
+          ninja --version
+          python tools/release/build_native_sdk.py --target macos-arm64 --build "$root/build" --output "$root/sdk"
+          cd "$root/sdk"
+          shasum -a 256 native-manifest.json lib/axiom.framework/axiom
+          python -c 'import json,sys; m=json.load(open("native-manifest.json")); assert m["source_revision"]==sys.argv[1] and not m["dirty"] and m["target"]=="macos-arm64"' "$sha"
+          clang "$root/source/verification/sdk_controller/native_c_test.c" -I include -F lib -framework axiom "-Wl,-rpath,$PWD/lib" -o "$root/consumer"
+          "$root/consumer" "$PWD/assets"
+          echo "Native C consumer passed"
+          SCRIPT
