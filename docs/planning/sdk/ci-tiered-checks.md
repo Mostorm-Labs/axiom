@@ -53,6 +53,13 @@ full release decisions retain 30 days. Branch protection needs coordination: the
 repository administrator must replace legacy required checks with `pr-gate`
 after rollout; this change does not modify protection.
 
+Native SDK compilation requires a fresh workflow run: its version-identity
+guard rejects `GITHUB_RUN_ATTEMPT` greater than one, including PR checks.
+When an infrastructure failure requires another native build, start a new PR
+workflow run (for example, by pushing a new commit) instead of rerunning failed
+jobs in the existing run. Do not override the guard; release publication retries
+must reuse the original verified artifacts.
+
 ## Local estimates and existing checks
 
 At main `e58cc5f12d9ce84a4e7479cebc88588f1f174924`, direct classification of
