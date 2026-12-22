@@ -213,7 +213,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
-        self.assertIn("needs: [identity, build, react-native]", github_job)
+        self.assertIn("needs: [identity, build, react-native, protocol-candidate]", github_job)
         self.assertIn("pattern: axiom-consumer-*", github_job)
         self.assertIn("name: axiom-consumer-native", rn)
         standalone = rn.split("- name: Package standalone native SDKs", 1)[1].split("- uses: actions/upload-artifact@v4", 2)

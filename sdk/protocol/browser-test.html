@@ -4,7 +4,7 @@
 <script type="importmap">{"imports":{"protobufjs":"./protobuf-wrapper.mjs"}}</script>
 <pre id="result">RUNNING</pre>
 <script type="module">
-import {Operation} from './node_modules/@axiom/protocol/index.mjs';
+import {Operation} from './node_modules/@mostorm/axiom-protocol/index.mjs';
 try {
  for(let i=1;i<=20;i++){const input=new Uint8Array(await(await fetch(`./fixtures/kind_${i}.bin`)).arrayBuffer());const op=Operation.decode(input),out=Operation.encode(op);if(input.length!==out.length||input.some((v,k)=>v!==out[k]))throw Error(`kind ${i}`);}
  let b=new Uint8Array(await(await fetch('./fixtures/kind_10.bin')).arrayBuffer()),op=Operation.decode(b);op.payload.addStroke.object.content.vectorStroke.stroke.deterministicSeed=Long.fromString('18446744073709551615',true);if(Operation.decode(Operation.encode(op)).payload.addStroke.object.content.vectorStroke.stroke.deterministicSeed.toString()!=='18446744073709551615')throw Error('uint64 precision');

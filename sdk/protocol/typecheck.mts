@@ -1,4 +1,4 @@
-import {Operation,type Operation as OperationMessage} from '@axiom/protocol';
+import {Operation,type Operation as OperationMessage} from '@mostorm/axiom-protocol';
 import type Long from 'long';
 const input=new Uint8Array();const operation:OperationMessage=Operation.decode(input);
 const item=operation.payload?.setObjectSize?.items?.[0];if(item)item.width=100;

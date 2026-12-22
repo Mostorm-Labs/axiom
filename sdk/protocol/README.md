@@ -1,9 +1,9 @@
-# @axiom/protocol
+# @mostorm/axiom-protocol
 
 Independent generated Protobuf wire package for Node and Web; no canvas, Session or WASM. The authoritative schema is `schema/axiom/v1/proto` in Axiom; the bundled `proto/`, `descriptor.pb`, protobuf.js reflection schema and TypeScript types are generated copies. Package version and build identity track `sdk/version.json` and the release build number.
 
 ```ts
-import { Operation } from '@axiom/protocol';
+import { Operation } from '@mostorm/axiom-protocol';
 const op = Operation.decode(bytes); // single raw Operation Uint8Array
 const item = op.payload?.setObjectSize?.items?.[0];
 if (item) item.width = 120;
@@ -27,7 +27,7 @@ python3 tools/release/protocol_package.py check
 python3 tools/release/protocol_package.py dry-run --output out/protocol-candidate
 ```
 
-`check` regenerates from the authoritative proto and compares descriptor, JS schema, TypeScript and copied protos. The dry run creates a tarball and invokes `npm publish --dry-run --ignore-scripts`; it does not publish. The separate `publish` action additionally requires a tarball, `--confirm-package @axiom/protocol`, and `AXIOM_PROTOCOL_PUBLISH=1`, and follows the existing npm registry/tag convention. Never publish a local build 0 as a qualified release; release builds use the shared positive workflow build number and immutable npm version policy in `sdk/VERSIONING.md`.
+`check` regenerates from the authoritative proto and compares descriptor, JS schema, TypeScript and copied protos. The dry run creates a tarball and invokes `npm publish --dry-run --ignore-scripts`; it does not publish. The separate `publish` action requires an exact verified tarball, source run and build number, `--confirm-package @mostorm/axiom-protocol`, `AXIOM_PROTOCOL_PUBLISH=1`, and registry credentials; it checks revision, clean build identity, schema, package bytes and existing registry integrity before publication. Never publish a local build 0 as a qualified release; release builds use the shared positive workflow build number and immutable npm version policy in `sdk/VERSIONING.md`.
 
 With the native fixture target built using the command below, the package tests can be rerun with:
 
@@ -47,6 +47,8 @@ node sdk/protocol/test.mjs /tmp/axiom-parser-fixtures sdk/protocol/descriptor.pb
 /tmp/axiom-operation-bench-build/runtime/semantic/axiom_parser_kinds_fixture reject_unknown /tmp/axiom-parser-fixtures/simulated-future-oneof.bin
 ```
 
-The test future schema is synthetic, not a claim that such a production version exists. The release workflow offers a manually dispatched `protocol_validate` candidate job; it validates, performs a dry-run and uploads a candidate, and has no automatic protocol publish step.
+The test future schema is synthetic, not a claim that such a production version exists. The SDK release workflow builds and tests a protocol candidate first. An actual Web preview publication also publishes the same-version protocol preview to the existing private registry with the `web-preview` tag; an actual tagged SDK release publishes the protocol package under the stable version with the `latest` tag. PRs and validation-only runs never publish.
+
+For an independent validation run, dispatch the SDK workflow on main with `protocol_validate=true` and all other modes off. For protocol-only publication or recovery after a partial failure, dispatch on main with `protocol_publish=true`, the original completed SDK workflow `protocol_source_run` and its exact `protocol_source_revision`, and all other modes off. The original run must have a successful candidate job, use attempt 1, and identify a commit on main. The job downloads the original candidate artifact, checks its source and shared build number, and does not recompile it. Registry credentials use the same restricted `@mostorm` npm configuration and `AXIOM_NPM_TOKEN` as the other SDKs. An existing identical version is accepted only if its tarball integrity and tag match; a differing tarball, tag, authentication error or inconclusive registry query fails without overwrite. If a previous publication succeeded but verification was interrupted, retrying the exact artifact is safe; a changed tag needs explicit operator investigation rather than automatic rollback. Artifacts expire according to Actions retention, so retain verified artifacts for any later publication retry.
 
 The packed candidate has been exercised in Chrome both as an explicit import-map setup and through an esbuild browser bundle with a bare package import; the latter included protobuf.js and `long` without application globals. Browser compatibility beyond those configurations requires consumer testing.

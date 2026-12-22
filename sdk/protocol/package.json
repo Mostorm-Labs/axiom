@@ -1,5 +1,5 @@
 {
-  "name": "@axiom/protocol",
+  "name": "@mostorm/axiom-protocol",
   "version": "2.3.0",
   "buildNumber": 0,
   "type": "module",

@@ -1,4 +1,4 @@
-import {Operation} from '@axiom/protocol';
+import {Operation} from '@mostorm/axiom-protocol';
 try {
  let b=new Uint8Array(await(await fetch('./kind_10.bin')).arrayBuffer()),op=Operation.decode(b);
  if(typeof op.payload.addStroke.object.content.vectorStroke.stroke.deterministicSeed.toString!=='function')throw Error('missing Long');
