@@ -52,7 +52,7 @@ def main() -> int:
             raw = match.group(1).strip()
             if raw.startswith("<") and raw.endswith(">"):
                 raw = raw[1:-1]
-            target = raw.split("#", 1)[0]
+            target = raw.split("#", 1)[0].split("?", 1)[0]
             if not target or "://" in target or target.startswith(("mailto:", "#")):
                 continue
             resolved = source_target(path, target)

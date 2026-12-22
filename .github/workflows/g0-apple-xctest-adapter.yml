@@ -55,6 +55,7 @@ jobs:
         run: |
           python3 verification/tools/validate_workspace.py
           python3 tools/check_docs.py
+          python3 -m unittest verification.tests.test_check_docs_links -q
           git diff --check
           cd verification
           node --test tests/apple_evidence.test.mjs
