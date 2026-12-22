@@ -24,6 +24,9 @@ struct WebGlSurfaceProvider::Impl final : GpuCompletionService {
     WebGlSurfaceConfig config;
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE webgl = 0;
     sk_sp<GrDirectContext> context;
+    // Skia can leave an offscreen FBO bound between frames. The presentation
+    // target belongs to this context attachment for the provider's lifetime.
+    GrGLFramebufferInfo displayTarget{};
     sk_sp<SkSurface> surface;
     std::string error;
     std::uint64_t presents = 0;
@@ -88,8 +91,10 @@ WebGlSurfaceProvider::WebGlSurfaceProvider(WebGlSurfaceConfig config) : impl_(st
     std::free(supported);
     impl_->context = GrDirectContexts::MakeGL(GrGLMakeNativeInterface());
     if (!impl_->context) { impl_->error = "Skia WebGL2 context creation failed"; return; }
-    GLint framebuffer = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer); GrGLFramebufferInfo info{static_cast<GrGLuint>(framebuffer), static_cast<GrGLenum>(GL_RGBA8)};
-    const auto target = GrBackendRenderTargets::MakeGL(static_cast<int>(impl_->config.physicalWidth), static_cast<int>(impl_->config.physicalHeight), 1, 8, info);
+    GLint framebuffer = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+    impl_->displayTarget = {static_cast<GrGLuint>(framebuffer), static_cast<GrGLenum>(GL_RGBA8)};
+    const auto target = GrBackendRenderTargets::MakeGL(static_cast<int>(impl_->config.physicalWidth), static_cast<int>(impl_->config.physicalHeight), 1, 8, impl_->displayTarget);
     impl_->surface = SkSurfaces::WrapBackendRenderTarget(impl_->context.get(), target, kBottomLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, SkColorSpace::MakeSRGB(), nullptr);
     if (!impl_->surface) impl_->error = "Skia WebGL2 surface wrapping failed";
     impl_->observe("created");
@@ -155,12 +160,8 @@ BackendSubmissionResult WebGlSurfaceProvider::resize(
   // The Web App has already resized the drawing buffer. Rewrap that same
   // framebuffer in a new SkSurface while retaining the context and provider
   // identity. The registry will advance the provider generation atomically.
-  impl_->surface.reset();
-  GLint framebuffer = 0;
-  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
   const auto target = GrBackendRenderTargets::MakeGL(
-      static_cast<int>(width), static_cast<int>(height), 1, 8,
-      GrGLFramebufferInfo{static_cast<GrGLuint>(framebuffer), static_cast<GrGLenum>(GL_RGBA8)});
+      static_cast<int>(width), static_cast<int>(height), 1, 8, impl_->displayTarget);
   impl_->surface = SkSurfaces::WrapBackendRenderTarget(
       impl_->context.get(), target, kBottomLeft_GrSurfaceOrigin,
       kRGBA_8888_SkColorType, SkColorSpace::MakeSRGB(), nullptr);
