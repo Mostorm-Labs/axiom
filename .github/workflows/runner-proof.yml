@@ -1,7 +1,7 @@
 name: Isolated macOS native SDK smoke
 on:
   push:
-    branches: [ci/mac-sdk-e82151c6]
+    branches: [ci/mac-sdk-ca-e82151c6]
 permissions: {}
 jobs:
   mac:
@@ -25,7 +25,7 @@ jobs:
           trap 'rm -rf -- "$root"' EXIT
           mkdir "$root/home" "$root/tmp"
           cd "$root"
-          env -i HOME="$root/home" TMPDIR="$root/tmp" PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 AXIOM_SDK_STORE="$root/store" AXIOM_BUILD_NUMBER=0 /bin/bash -eu -o pipefail <<'SCRIPT'
+          env -i HOME="$root/home" TMPDIR="$root/tmp" PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8 SSL_CERT_FILE=/etc/ssl/cert.pem GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 AXIOM_SDK_STORE="$root/store" AXIOM_BUILD_NUMBER=0 /bin/bash -eu -o pipefail <<'SCRIPT'
           root=$PWD
           sha=b50709eb54eb6049ec5739fe364f78d89b2953c8
           git init -q source
@@ -38,7 +38,7 @@ jobs:
           python3 --version
           python3 -m venv "$root/tools"
           export PATH="$root/tools/bin:$PATH"
-          python -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
+          python -m pip --isolated install --cert /etc/ssl/cert.pem --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
           cmake --version
           ninja --version
           python tools/release/build_native_sdk.py --target macos-arm64 --build "$root/build" --output "$root/sdk"
