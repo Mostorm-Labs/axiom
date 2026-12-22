@@ -1,0 +1,88 @@
+name: Native SDK checks
+on:
+  workflow_call:
+    inputs:
+      targets:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: JSON array of native SDK targets, including optional macOS
+        required: true
+        type: string
+        default: '["macos-arm64"]'
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Native ${{ matrix.target }}
+    runs-on: ${{ startsWith(matrix.target, 'android-') && 'ubuntu-24.04' || 'macos-15' }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.targets) }}
+    env:
+      AXIOM_BUILD_NUMBER: '0'
+      AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
+      - name: Configure Android toolchain
+        if: startsWith(matrix.target, 'android-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-35" "platform-tools"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Verify locked native SDK for PR
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: python tools/ci/verify_native_sdk.py "$TARGET"
+      - name: Build and verify locked native SDK
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: >-
+          python tools/release/build_native_sdk.py --target "$TARGET"
+          --build "out/native-$TARGET" --output "out/install-$TARGET"
+          --ndk "${ANDROID_NDK_HOME:-}"
+      - name: Pack and run macOS consumer
+        if: matrix.target == 'macos-arm64' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/release/native_package.py --platform macos --install macos-arm64=out/install-macos-arm64 --output out/rn-macos --revision "$GITHUB_SHA"
+          npm pack ./out/rn-macos --ignore-scripts --pack-destination out
+          mkdir -p out/rn-consumer
+          tar -xzf out/mostorm-axiom-react-native-macos-*.tgz -C out/rn-consumer
+          package="$PWD/out/rn-consumer/package"
+          frameworks="$package/native/macos"
+          codesign --verify --strict "$frameworks/axiom.framework"
+          clang verification/sdk_controller/native_c_test.c -I "$package/native/include" -F "$frameworks" -framework axiom "-Wl,-rpath,$frameworks" -o out/rn-consumer/test
+          out/rn-consumer/test "$package/native/assets"
+      - uses: actions/upload-artifact@v4
+        if: success() && github.event_name == 'pull_request'
+        with:
+          name: ci-native-evidence-${{ matrix.target }}
+          path: out/ci-native-evidence-${{ matrix.target }}.json
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'pull_request'
+        with:
+          name: ci-native-evidence-${{ matrix.target }}
+          path: out/install-${{ matrix.target }}/native-manifest.json
+          if-no-files-found: ignore
+          retention-days: 1

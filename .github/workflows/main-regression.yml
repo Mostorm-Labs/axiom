@@ -1,0 +1,45 @@
+name: Main regression
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  conformance:
+    uses: ./.github/workflows/g0-full-platform-conformance.yml
+    with:
+      cadence: NIGHTLY
+      source_commit: ${{ github.sha }}
+      repeat_count: 1
+      logical_apple_on_linux: true
+  semantic:
+    uses: ./.github/workflows/g1-semantic-codec.yml
+  sdk:
+    uses: ./.github/workflows/ci-sdk.yml
+    with:
+      platforms: '["web","windows"]'
+  native:
+    uses: ./.github/workflows/ci-native.yml
+    with:
+      targets: '["android-arm64-v8a","android-x86_64","ios-arm64","ios-simulator-arm64"]'
+  infrastructure:
+    uses: ./.github/workflows/build-environment-contract.yml
+  release_contract:
+    uses: ./.github/workflows/semantic-release-set-contract.yml
+  windows_adapter:
+    uses: ./.github/workflows/g0-windows-native-adapter.yml
+  android_adapter:
+    uses: ./.github/workflows/g0-android-instrumentation-adapter.yml
+  apple_adapter:
+    uses: ./.github/workflows/g0-apple-xctest-adapter.yml
+  gate:
+    name: main-regression
+    if: ${{ always() }}
+    needs: [conformance, semantic, sdk, native, infrastructure, release_contract, windows_adapter, android_adapter, apple_adapter]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 -c 'import json,os,sys; r=json.loads(os.environ["RESULTS"]); sys.exit(not r or any(v["result"] != "success" for v in r.values()))'

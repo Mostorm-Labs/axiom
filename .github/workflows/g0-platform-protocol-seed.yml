@@ -1,14 +1,6 @@
 name: G0 Platform Protocol Seed
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/g0-platform-protocol-seed.yml"
-  push:
-    branches: [main]
-    paths:
-      - "verification/**"
-      - ".github/workflows/g0-platform-protocol-seed.yml"
   workflow_dispatch:
 
 concurrency:

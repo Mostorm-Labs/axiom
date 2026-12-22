@@ -1,5 +1,28 @@
 # Axiom JavaScript SDK
 
+## NearHub legacy page import
+
+When `runtime.readBuildInfo().features.nearhubLegacyImport` is 1, an empty,
+isolated document can receive one host-decoded NearHub page. The host owns
+SQLite/MessagePack decoding, assets and snapshot persistence.
+
+```js
+const abortController = new AbortController();
+const report = await runtime.importLegacyJson(JSON.stringify({version: 1, rows: []}), {
+  onProgress: p => console.log(p.phase), signal: abortController.signal,
+});
+// Or: const importer = await runtime.beginLegacyImport();
+// await importer.append(batchJson); await importer.finish();
+```
+
+Append complete envelopes in source order and await each call. The SDK splits
+internally; caller batches are not subject to an internal scheduling size.
+There are page, row, point, index and temporary-storage budgets; a failed or
+cancelled staging document must be discarded. Large inputs use a Worker and
+private IndexedDB storage, which requires a secure context, IndexedDB and Web
+Locks. Inspect `report.skipped` and `report.degradations` before the host saves
+and verifies a snapshot. See the source integration guide for limits and status.
+
 Versioning uses `x.y.z`: `z` for small improvements and fixes; `y` for small feature
 iterations (reset `z`); `x` for large feature iterations (reset `y` and `z`). A
 release with multiple change levels uses the highest one. API/ABI and data-format
@@ -1024,7 +1047,10 @@ The controlled erase domain remains algorithm-v4 compact round/marker with
 translation/rotation/uniform scale; unsupported document brush mixes use the
 existing legacy path. One fixed 64 MiB Worker and at most eight intents remain.
 Pending state is a read-only DTO; mutation promises resolve at terminal Runtime
-commit/failure, never at admission. Worker tail latency and physical-platform
+commit/failure, never at admission. While such a promise is pending, the Web owner
+can also pump its queue on a timer if animation frames stop; this is not a
+presentation or durability acknowledgement, and a browser may suspend all
+execution for a frozen page. Worker tail latency and physical-platform
 qualification remain open. Native package build profiles do not enable this Web
 executor. All assets must come from the same installed package.
 

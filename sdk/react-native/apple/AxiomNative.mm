@@ -29,6 +29,13 @@ RCT_EXPORT_MODULE(AxiomNative)
   struct Release{axiom_native_buffer buffer;~Release(){axiom_native_buffer_release(buffer);}}release{buffer};size_t n=0;axiom_native_buffer_copy(buffer,nullptr,0,&n);std::string reply(n,'\0');if(axiom_native_buffer_copy(buffer,reply.data(),n,&n))throw std::runtime_error("buffer copy");resolve(@(reply.c_str()));
  }catch(const std::exception& e){reject(@"TRANSPORT_REJECTED",@(e.what()),nil);}});
 }
+- (void)importLegacyJson:(NSString*)session action:(double)action bytes:(NSArray*)value font:(NSString*)font resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject{
+ session=[session copy];value=[value copy];font=[font copy];
+ dispatch_async(dispatch_get_main_queue(), ^{try{if(!std::isfinite(action)||action<0||action>8||std::floor(action)!=action)throw std::invalid_argument("action");const auto data=bytes(value);const char* f=font.UTF8String;axiom_native_buffer buffer=0;
+  if(axiom_native_import_legacy_json(session.UTF8String,static_cast<uint32_t>(action),data.data(),data.size(),f,strlen(f),&buffer))throw std::runtime_error("legacy import rejected");
+  struct Release{axiom_native_buffer buffer;~Release(){axiom_native_buffer_release(buffer);}}release{buffer};size_t n=0;axiom_native_buffer_copy(buffer,nullptr,0,&n);std::string reply(n,'\0');if(axiom_native_buffer_copy(buffer,reply.data(),n,&n))throw std::runtime_error("buffer copy");resolve(@(reply.c_str()));
+ }catch(const std::exception& e){reject(@"IMPORT_REJECTED",@(e.what()),nil);}});
+}
 - (void)close:(NSString*)session resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject{
  session=[session copy];dispatch_async(dispatch_get_main_queue(), ^{if(axiom_native_close(session.UTF8String)==0)resolve(nil);else reject(@"CLOSE_REJECTED",@"Finish IME or drain data custody, then retry",nil);});
 }

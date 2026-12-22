@@ -3,6 +3,7 @@ name: Semantic SDK Consumer Validation
 on:
   workflow_call:
     inputs:
+      artifact_retention_days: {required: false, type: number, default: 1}
       checkout_ref:
         required: false
         type: string
@@ -11,35 +12,17 @@ on:
         required: false
         type: boolean
         default: false
-      artifact_retention_days:
+      include_macos:
         required: false
-        type: number
-        default: 1
-  pull_request:
-    paths:
-      - "semantic-sdk.lock.json"
-      - "tools/sdk/**"
-      - "tools/semantic/provider.py"
-      - "tools/setup_build_environment.py"
-      - "runtime/semantic/CMakeLists.txt"
-      - "deps.lock.json"
-      - "semantic-toolchain.lock.json"
-      - "tools/semantic_fetch.py"
-      - "tools/semantic_sdk.py"
-      - "tools/semantic/contract.py"
-      - "tools/semantic/profile-v2.json"
-      - "tools/semantic/package_*.py"
-      - "tools/semantic/tests/provider_fixtures.py"
-      - "tools/semantic/tests/test_provider_v2.py"
-      - "tools/semantic/tests/test_contract_v2.py"
-      - "verification/tests/test_semantic_provider_workflows.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - "verification/tests/test_build_environment*.py"
-      - "verification/tests/test_semantic_cmake_contract.py"
-      - ".github/workflows/semantic-sdk-consumer-validation.yml"
+        type: boolean
+        default: true
+      include_ios:
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
+      artifact_retention_days: {required: false, type: number, default: 1}
       checkout_ref:
         description: Exact repository ref to validate
         required: false
@@ -50,6 +33,16 @@ on:
         required: false
         type: boolean
         default: false
+      include_macos:
+        description: Include macOS desktop consumer targets
+        required: false
+        type: boolean
+        default: true
+      include_ios:
+        description: Include iOS cross consumers
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -92,6 +85,7 @@ jobs:
           print("SEMANTIC_V2_LOCKED")
           PY
           echo "v2_locked=true" >> "$GITHUB_OUTPUT"
+
   native:
     needs: preflight
     if: needs.preflight.outputs.v2_locked == 'true'
@@ -99,12 +93,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {key: linux-x86_64, os: ubuntu-24.04, arch: x86_64, family: linux}
-          - {key: windows-x64-msvc-static, os: windows-2025, arch: x64, family: windows}
-          - {key: macos-arm64, os: macos-15, arch: arm64, family: macos}
-          - {key: macos-x64, os: macos-15-intel, arch: x86_64, family: macos}
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (inputs.checkout_ref == '' || inputs.checkout_ref == github.sha || (github.event_name == 'pull_request' && inputs.checkout_ref == github.event.pull_request.head.sha))) && (github.event_name == 'pull_request' && matrix.key == 'windows-x64-msvc-static' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || github.event_name == 'pull_request' && matrix.key == 'macos-arm64' && '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || toJSON(matrix.os)) || toJSON(matrix.os)) }}
+        include: ${{ fromJSON(inputs.include_macos && '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"},{"key":"macos-arm64","os":"macos-15","arch":"arm64","family":"macos"},{"key":"macos-x64","os":"macos-15-intel","arch":"x86_64","family":"macos"}]' || '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"}]') }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
       AXIOM_SDK_STORE: out/semantic-consumer-sdk-store
@@ -112,37 +102,16 @@ jobs:
       TARGET_FAMILY: ${{ matrix.family }}
       TARGET_ARCH: ${{ matrix.arch }}
     steps:
-      - name: Verify trusted Windows worker
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
-      - name: Verify trusted Mac arm64 worker
-        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
-        shell: bash
-        run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-          test "$(uname -m)" = arm64
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Set up isolated Windows tools
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: ./.github/desktop/windows-tools.ps1
-      - name: Set up isolated Mac Python
-        if: runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$root/home" "$root/tmp"
-          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv "$root/v"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\n' "$root" "$root" >> "$GITHUB_ENV"
-          printf '%s/v/bin\n' "$root" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v5
-        if: runner.environment == 'github-hosted'
         with: {python-version: "3.12"}
+      - name: Verify native macOS architecture
+        if: matrix.family == 'macos'
+        shell: bash
+        run: test "$(uname -m)" = "$TARGET_ARCH"
       - name: Install build tools and lightweight core dependencies
         shell: bash
         run: |
@@ -159,23 +128,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "LLVM download failed" }
           $installer = Resolve-Path .deps/downloads/LLVM-22.1.8-win64.exe
           $installDir = Join-Path $PWD .deps/llvm
-          if ($env:RUNNER_NAME -eq 'windows-ci-02') {
-            $seven = Get-Command 7z.exe -ErrorAction SilentlyContinue
-            if ($seven) { $extractor = $seven.Source }
-            else { $extractor = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
-            if (!(Test-Path $extractor)) { throw '7-Zip is required to extract LLVM without modifying the host' }
-            & $extractor x -y "-o$installDir" "$installer"
-            if ($LASTEXITCODE -ne 0) { throw "LLVM extraction failed" }
-            $compilers = @(Get-ChildItem $installDir -Recurse -File -Filter clang-cl.exe)
-            if ($compilers.Count -ne 1) { throw "Expected exactly one extracted clang-cl" }
-            $version = & $compilers[0].FullName --version
-            if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch 'clang version 22\.1\.8') { throw "Unexpected clang-cl version" }
-            $compilers[0].DirectoryName | Out-File $env:GITHUB_PATH -Append
-          } else {
-            $process = Start-Process $installer -ArgumentList /S,"/D=$installDir" -Wait -PassThru
-            if ($process.ExitCode -ne 0) { throw "LLVM installation failed" }
-            (Join-Path $installDir bin) | Out-File $env:GITHUB_PATH -Append
-          }
+          $process = Start-Process $installer -ArgumentList /S,"/D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "LLVM installation failed" }
+          (Join-Path $installDir bin) | Out-File $env:GITHUB_PATH -Append
       - name: Resolve locked SDK then prove Store-only second resolution
         shell: bash
         run: |
@@ -231,19 +186,8 @@ jobs:
         with:
           name: semantic-sdk-consumer-${{ matrix.key }}
           path: out/consumer-facts
-          retention-days: ${{ inputs.artifact_retention_days || 1 }}
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
-      - name: Remove isolated Mac test tools
-        if: always() && runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-      - name: Remove isolated Windows test tools
-        if: always() && runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
-
 
   cross:
     needs: preflight
@@ -252,13 +196,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {key: ios-arm64, os: macos-15, family: ios}
-          - {key: ios-simulator-arm64, os: macos-15, family: ios-simulator}
-          - {key: android-arm64-v8a, os: ubuntu-24.04, family: android, abi: arm64-v8a}
-          - {key: android-x86_64, os: ubuntu-24.04, family: android, abi: x86_64}
-          - {key: web-wasm32, os: ubuntu-24.04, family: web}
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main')) && (inputs.checkout_ref == '' || inputs.checkout_ref == github.sha || (github.event_name == 'pull_request' && inputs.checkout_ref == github.event.pull_request.head.sha))) && (github.event_name == 'pull_request' && (matrix.key == 'ios-arm64' || matrix.key == 'ios-simulator-arm64') && '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || toJSON(matrix.os)) || toJSON(matrix.os)) }}
+        include: ${{ fromJSON(inputs.include_ios && '[{"key":"ios-arm64","os":"macos-15","family":"ios"},{"key":"ios-simulator-arm64","os":"macos-15","family":"ios-simulator"},{"key":"android-arm64-v8a","os":"ubuntu-24.04","family":"android","abi":"arm64-v8a"},{"key":"android-x86_64","os":"ubuntu-24.04","family":"android","abi":"x86_64"},{"key":"web-wasm32","os":"ubuntu-24.04","family":"web"}]' || '[{"key":"android-arm64-v8a","os":"ubuntu-24.04","family":"android","abi":"arm64-v8a"},{"key":"android-x86_64","os":"ubuntu-24.04","family":"android","abi":"x86_64"},{"key":"web-wasm32","os":"ubuntu-24.04","family":"web"}]') }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
       AXIOM_SDK_STORE: out/semantic-consumer-sdk-store
@@ -266,36 +205,11 @@ jobs:
       TARGET_FAMILY: ${{ matrix.family }}
       TARGET_ABI: ${{ matrix.abi }}
     steps:
-      - name: Verify trusted Windows worker
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
-      - name: Verify trusted Mac arm64 worker
-        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
-        shell: bash
-        run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-          test "$(uname -m)" = arm64
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Set up isolated Windows tools
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: ./.github/desktop/windows-tools.ps1
-      - name: Set up isolated Mac Python
-        if: runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$root/home" "$root/tmp"
-          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv "$root/v"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\n' "$root" "$root" >> "$GITHUB_ENV"
-          printf '%s/v/bin\n' "$root" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v5
-        if: runner.environment == 'github-hosted'
         with: {python-version: "3.12"}
       - name: Install CMake, Ninja and lightweight core dependencies
         shell: bash
@@ -380,19 +294,8 @@ jobs:
         with:
           name: semantic-sdk-consumer-${{ matrix.key }}
           path: out/consumer-facts
-          retention-days: ${{ inputs.artifact_retention_days || 1 }}
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
-      - name: Remove isolated Mac test tools
-        if: always() && runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-      - name: Remove isolated Windows test tools
-        if: always() && runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
-
 
   result:
     if: always()

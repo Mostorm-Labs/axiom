@@ -69,6 +69,8 @@ def validate_install(root, target, version, revision):
             provenance.get('sdk_version') != identity(version, expected_build)['displayVersion'] or
             provenance.get('buildNumber') != expected_build or provenance.get('dirty') is not False):
         raise ValueError('native build provenance mismatch: ' + target)
+    if not isinstance(provenance.get('nearhub_legacy_import'), bool):
+        raise ValueError('native import feature provenance is required: ' + target)
     actual = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in root.rglob('*') if p.is_file() and p != provenance_path}
     require_font_free_payload(actual)
@@ -97,6 +99,14 @@ def validate_install(root, target, version, revision):
     return root
 
 
+def import_feature(validated):
+    features = {json.loads((root / 'native-manifest.json').read_text())['nearhub_legacy_import']
+                for root in validated.values()}
+    if len(features) != 1:
+        raise ValueError('native import feature differs across platform slices')
+    return features.pop()
+
+
 def _stage_react_native(repo, installs, output, revision):
     repo, output = Path(repo), Path(output)
     if output.exists() or output.is_symlink() or not installs or not re.fullmatch('[0-9a-f]{40}', revision):
@@ -109,6 +119,7 @@ def _stage_react_native(repo, installs, output, revision):
     if ios and len(ios) != 2:
         raise ValueError('iOS delivery requires device and simulator installs')
     validated = {target: validate_install(root, target, version, revision) for target, root in installs.items()}
+    nearhub_import = import_feature(validated)
     package = json.loads((repo / 'sdk/react-native/package.json').read_text())
     if (package['version'] != version or
             json.loads((repo / 'sdk/api/package.json').read_text())['version'] != version):
@@ -161,7 +172,7 @@ def _stage_react_native(repo, installs, output, revision):
              for p in output.rglob('*') if p.is_file()}
     manifest = {'format': 'axiom-react-native-development-v1', 'source_revision': revision,
                 **manifest_identity(build), 'targets': sorted(installs),
-                'qualification': 'NOT_QUALIFIED', 'files': files}
+                'nearhub_legacy_import': nearhub_import, 'qualification': 'NOT_QUALIFIED', 'files': files}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     return manifest
 
@@ -279,6 +290,7 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
     if platform == 'android' and not targets <= expected:
         raise ValueError('Android delivery contains an unsupported ABI')
     validated = {target: validate_install(root, target, version, revision) for target, root in installs.items()}
+    nearhub_import = import_feature(validated)
     common_package = json.loads((repo / 'sdk/react-native/package.json').read_text())
     platform_package = json.loads((repo / f'sdk/react-native-{platform}/package.json').read_text())
     if common_package.get('version') != version or common_package.get('private') is not False:
@@ -298,7 +310,7 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
     shutil.copy2(repo / f'sdk/react-native-{readme_platform}/README.md', output / 'README.md')
     manifest = {'format': 'axiom-react-native-platform-v1', 'platform': platform,
                 'source_revision': revision, **manifest_identity(build), 'targets': sorted(targets),
-                'runtime': 'axiom', 'adapter': 'consumer-built',
+                'runtime': 'axiom', 'adapter': 'consumer-built', 'nearhub_legacy_import': nearhub_import,
                 'runtime_files': {
                     'windows': ['native/windows/bin/axiom.dll', 'native/windows/lib/axiom.lib'],
                     'android': sorted(str(p.relative_to(output)) for p in (output / 'native/android').rglob('libaxiom.so')),

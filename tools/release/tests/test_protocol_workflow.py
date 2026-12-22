@@ -52,20 +52,10 @@ class WorkflowPublicationTests(unittest.TestCase):
   self.run_case(False,inputs={'protocol_publish':True},github={'repository':'other/repo'})
   self.run_case(False,inputs={'protocol_publish':True},needs={'identity':'failure'})
   self.run_case(False,github={'event_name':'push','ref':'refs/tags/v2.3.0'},needs={'protocol-candidate':'success','publish-npm':'failure'})
-  self.run_case(False,inputs={'mac_probe_only':True,'protocol_publish':True})
-  self.run_case(False,inputs={'mac_probe_only':True,'web_preview':'publish'},needs={'protocol-candidate':'success','publish-web-preview':'success'})
 
- def test_mac_probe_is_manual_exact_reviewed_ref_without_credentials(self):
-  text=WORKFLOW.read_text();block=text.split('  mac-runner-probe:\n',1)[1].split('  protocol-candidate:\n',1)[0]
-  expression=' '.join(x.strip() for x in block.split('    if: >-\n',1)[1].split('    runs-on:',1)[0].splitlines())
-  code='const [github,inputs,vars]=JSON.parse(process.argv[1]);console.log(Boolean('+expression+'));'
-  github={'event_name':'workflow_dispatch','repository':'Mostorm-Labs/axiom','ref':'refs/heads/operation-parsing','actor':'luckievan','triggering_actor':'luckievan','sha':'abc'}
-  inputs={'mac_probe_only':True,'mac_probe_revision':'abc','publish_release':False,'protocol_validate':False,'protocol_publish':False,'browser_probe_only':False,'web_preview':'off'}
-  def check(g,i):return subprocess.check_output(['node','-e',code,json.dumps([g,i,{}])],text=True).strip()=='true'
-  self.assertTrue(check(github,inputs))
-  for g in ({**github,'event_name':'pull_request'},{**github,'actor':'attacker'},{**github,'triggering_actor':'attacker'},{**github,'sha':'other'},{**github,'ref':'refs/heads/main'}):self.assertFalse(check(g,inputs))
-  for change in ({'mac_probe_only':False},{'protocol_publish':True},{'publish_release':True},{'browser_probe_only':True},{'protocol_validate':True},{'web_preview':'publish'}):self.assertFalse(check(github,{**inputs,**change}))
-  self.assertIn('permissions: {}',block)
-  self.assertNotIn('uses:',block)
-  self.assertNotIn('secrets.',block)
-  self.assertNotIn('github.token',block)
+ def test_local_release_is_not_a_public_pr_path(self):
+  text = WORKFLOW.read_text()
+  self.assertNotIn('mac-runner-probe:', text)
+  self.assertIn("github.event.repository.private", text)
+  self.assertIn("github.event_name == 'pull_request'", text)
+  self.assertIn('needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]', text)

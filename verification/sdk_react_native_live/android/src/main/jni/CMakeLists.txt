@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(appmodules)
+include(${REACT_ANDROID_DIR}/cmake-utils/ReactNative-application.cmake)
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../../codegen axiom-codegen)
+target_link_libraries(appmodules react_codegen_AxiomNativeSpec)
+target_link_libraries(react_codegen_AxiomNativeSpec common_flags)
+target_link_libraries(appmodules common_flags)

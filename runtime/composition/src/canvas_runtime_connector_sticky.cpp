@@ -1,6 +1,7 @@
 #include "canvas/interaction/sibling_order.hpp"
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
+#include "canvas/runtime/internal/runtime_platform_access.hpp"
 #include "canvas/scene/derived_geometry.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "canvas/semantic/validator.hpp"
@@ -83,6 +84,109 @@ StickyCommandReceipt CanvasRuntimeFacade::createSticky(const StickyCreateRequest
   if(!runtime_.applyLocalHistoryOperation(forward,{i,runtime_.textDocument(),1,1,semantic::DeleteObjectsOp{{object.id}}})) return rejectSticky(ConnectorFailureReason::kObjectRejected);
   StickyCommandReceipt r{}; r.state=ConnectorCommandState::kApplied; r.reason=ConnectorFailureReason::kNone; r.objectId=object.id; r.semanticGeneration=runtime_.semanticGeneration().value(); r.historyChanged=true; return r;
 }
+
+ShapeCommandReceipt CanvasRuntimeFacade::createShape(const ShapeCreateRequest& request) {
+  if (!ownerThread()) return rejectSticky(ConnectorFailureReason::kWrongThread);
+  if (!composition_ || !composition_->canMutate() || !runtime_.canonicalWriteAdmission() ||
+      runtime_.appearanceSession_ || runtime_.creationActive() || runtime_.selectionTransformActive() ||
+      runtime_.dispatchRuntime_.activeCount() != 0) return rejectSticky(ConnectorFailureReason::kNotReady);
+  const auto& content = request.content;
+  if ((content.shape_kind != 1U && content.shape_kind != 2U && content.shape_kind != 4U) ||
+      !std::isfinite(content.width) || !std::isfinite(content.height) ||
+      content.width <= 0 || content.height <= 0 || content.label)
+    return rejectSticky(ConnectorFailureReason::kInvalidRequest);
+  semantic::ObjectRecord object{};
+  object.id = request.objectId.isZero() ? runtime_.allocateTextIdentity() : request.objectId;
+  if (object.id.isZero()) return rejectSticky(ConnectorFailureReason::kObjectRejected);
+  object.kind = semantic::ObjectKind::kShape;
+  object.kind_version = content.shape_kind == 4U ? 4U : 1U;
+  object.placement = request.placement;
+  object.transform = request.transform;
+  object.content = content;
+  runtime_.materializeCreationAppearance(object, true);
+  if (!assignSiblingOrderKey(runtime_.semanticObjects_, object.placement))
+    return rejectSticky(ConnectorFailureReason::kInvalidRequest);
+  if (runtime_.pendingLocalEnabled()) {
+    if (!runtime_.enqueuePendingCreate({object}, false)) return rejectSticky(ConnectorFailureReason::kObjectRejected);
+    ShapeCommandReceipt result{};
+    result.state = ConnectorCommandState::kPending; result.pendingSerial = runtime_.lastPendingLocalSerial();
+    result.reason = ConnectorFailureReason::kNone; result.objectId = object.id; return result;
+  }
+  const auto forwardId = runtime_.allocateOperationId(), inverseId = runtime_.allocateOperationId();
+  if (forwardId.isZero() || inverseId.isZero()) return rejectSticky(ConnectorFailureReason::kObjectRejected);
+  semantic::Operation forward{forwardId, runtime_.textDocument(), 1, 1, semantic::InsertObjectsOp{{object}}};
+  if (runtime_.prepareTextOperation(forward).disposition != semantic::PrepareDisposition::kPrepared ||
+      !runtime_.historySceneReady()) return rejectSticky(ConnectorFailureReason::kObjectRejected);
+  if (!runtime_.applyLocalHistoryOperation(forward, {inverseId, runtime_.textDocument(), 1, 1,
+                                                     semantic::DeleteObjectsOp{{object.id}}}))
+    return rejectSticky(ConnectorFailureReason::kObjectRejected);
+  ShapeCommandReceipt result{}; result.state = ConnectorCommandState::kApplied;
+  result.reason = ConnectorFailureReason::kNone; result.objectId = object.id;
+  result.semanticGeneration = runtime_.semanticGeneration().value(); result.historyChanged = true; return result;
+}
+
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+NearHubShapeBatchReceipt CanvasRuntimeFacade::createNearHubShapeBatch(
+    std::span<const ShapeCreateRequest> requests) {
+  NearHubShapeBatchReceipt out{};
+  if (!ownerThread()) { out.reason = ConnectorFailureReason::kWrongThread; return out; }
+  if (!composition_ || !composition_->canMutate() || !runtime_.canonicalWriteAdmission() ||
+      runtime_.appearanceSession_ || runtime_.creationActive() || runtime_.selectionTransformActive() ||
+      runtime_.dispatchRuntime_.activeCount() != 0) {
+    out.reason = ConnectorFailureReason::kNotReady; return out;
+  }
+  if (requests.empty() || requests.size() > 32) {
+    out.reason = ConnectorFailureReason::kInvalidRequest; return out;
+  }
+  std::vector<semantic::ObjectRecord> objects;
+  objects.reserve(requests.size());
+  out.objectIds.reserve(requests.size());
+  auto order = runtime_.semanticObjects_.lastChildOrderBytes(std::nullopt);
+  for (const auto& request : requests) {
+    const auto& content = request.content;
+    if (!request.objectId.isZero() || request.placement.parent_id ||
+        !request.placement.order_key.bytes().empty() ||
+        (content.shape_kind != 1U && content.shape_kind != 2U && content.shape_kind != 4U) ||
+        !std::isfinite(content.width) || !std::isfinite(content.height) ||
+        content.width <= 0 || content.height <= 0 || content.label ||
+        !canvas::interaction::nextSiblingOrderKey(order)) {
+      out.reason = ConnectorFailureReason::kInvalidRequest; out.objectIds.clear(); return out;
+    }
+    semantic::ObjectRecord object{};
+    object.id = runtime_.allocateTextIdentity();
+    if (object.id.isZero()) { out.objectIds.clear(); return out; }
+    object.kind = semantic::ObjectKind::kShape;
+    object.kind_version = content.shape_kind == 4U ? 4U : 1U;
+    object.placement = request.placement;
+    object.placement.order_key = semantic::OrderKey(order);
+    object.transform = request.transform;
+    object.content = content;
+    runtime_.materializeCreationAppearance(object, true);
+    out.objectIds.push_back(object.id);
+    objects.push_back(std::move(object));
+  }
+  if (runtime_.pendingLocalEnabled()) {
+    if (!runtime_.enqueuePendingCreate(std::move(objects), false)) { out.objectIds.clear(); return out; }
+    out.state = ConnectorCommandState::kPending;
+    out.pendingSerial = runtime_.lastPendingLocalSerial();
+    out.reason = ConnectorFailureReason::kNone;
+    return out;
+  }
+  const auto forwardId = runtime_.allocateOperationId(), inverseId = runtime_.allocateOperationId();
+  if (forwardId.isZero() || inverseId.isZero()) { out.objectIds.clear(); return out; }
+  semantic::Operation forward{forwardId, runtime_.textDocument(), 1, 1,
+                              semantic::InsertObjectsOp{std::move(objects)}};
+  if (runtime_.prepareTextOperation(forward).disposition != semantic::PrepareDisposition::kPrepared ||
+      !runtime_.historySceneReady() ||
+      !runtime_.applyLocalHistoryOperation(forward, {inverseId, runtime_.textDocument(), 1, 1,
+                                                     semantic::DeleteObjectsOp{out.objectIds}})) {
+    out.objectIds.clear(); return out;
+  }
+  out.state = ConnectorCommandState::kApplied;
+  out.reason = ConnectorFailureReason::kNone;
+  return out;
+}
+#endif
 
 ConnectorCommandReceipt CanvasRuntimeFacade::setConnectorRouting(const ConnectorRoutingRequest& request) {
   if(!ownerThread())return rejectConnector(ConnectorFailureReason::kWrongThread);

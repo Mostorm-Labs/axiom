@@ -1,5 +1,16 @@
 # Axiom Windows consumer SDK
 
+### NearHub legacy page import
+
+The candidate C ABI exposes `axiom_import_legacy_json` and `axiom_legacy_action`
+in `<axiom/api.h>`; `<axiom/axiom.hpp>` wraps it with
+`Runtime::importLegacyJson`. Supply one host-decoded UTF-8 page to `ONCE`, or
+use `BEGIN`, ordered complete-envelope `APPEND`, `FINISH` and `PROGRESS`.
+Poll `readyForInput` for backpressure and inspect JSON results, not only the
+transport status. Use the normal UI message pump; `CANCEL` invalidates staging.
+Snapshot persistence and legacy SQLite/MessagePack decoding remain host work.
+Windows runtime qualification is still required for this candidate.
+
 Versioning uses `x.y.z`: `z` for small improvements and fixes; `y` for small feature
 iterations (reset `z`); `x` for large feature iterations (reset `y` and `z`). A
 release with multiple change levels uses the highest one. API/ABI and data-format

@@ -1,0 +1,24 @@
+name: Semantic producer qualification
+on:
+  workflow_dispatch:
+    inputs:
+      host_tools:
+        description: JSON array of host tool keys
+        required: true
+        type: string
+        default: '["linux-x86_64","windows-x64","macos-universal"]'
+      runtimes:
+        description: JSON array of target runtime keys
+        required: true
+        type: string
+        default: '["linux-x86_64","windows-x64-msvc-static","macos-arm64","macos-x64","ios-arm64","ios-simulator-arm64","android-arm64-v8a","android-x86_64","web-wasm32"]'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    uses: ./.github/workflows/semantic-sdk-producer.yml
+    with:
+      host_tools: ${{ inputs.host_tools }}
+      runtimes: ${{ inputs.runtimes }}
+      aggregate: false
+      accepted_ref: ${{ github.sha }}

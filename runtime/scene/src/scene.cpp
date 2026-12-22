@@ -1,3 +1,4 @@
+#include "canvas/scene/paint_order.hpp"
 #include "canvas/scene/scene.hpp"
 #include "incremental_runtime_full_materialization_bridge.hpp"
 #include "canvas/scene/scene_delta.hpp"
@@ -149,29 +150,13 @@ bool isInkRecord(const SceneRecord& record) noexcept {
 }
 
 bool backToFrontLess(const SceneRecord& left, const SceneRecord& right) noexcept {
-    if(left.hierarchyOrder&&right.hierarchyOrder) {
-        const bool a=isInkRecord(left),b=isInkRecord(right);if(a!=b)return !a;
-        return left.hierarchyOrder<right.hierarchyOrder;
-    }
-    if (left.kind == SceneObjectKind::kSticky && right.kind == SceneObjectKind::kRichText) return true;
-    if (left.kind == SceneObjectKind::kRichText && right.kind == SceneObjectKind::kSticky) return false;
-    const bool leftInk = isInkRecord(left);
-    const bool rightInk = isInkRecord(right);
-    if (leftInk != rightInk) return !leftInk;
-    return left.orderKey < right.orderKey ||
-           (left.orderKey == right.orderKey && left.objectId < right.objectId);
+    return scene::detail::paintOrderLess(isInkRecord(left), left.hierarchyOrder, left.orderKey,
+                                         left.objectId, isInkRecord(right), right.hierarchyOrder,
+                                         right.orderKey, right.objectId);
 }
 
 bool frontToBackLess(const SceneRecord& left, const SceneRecord& right) noexcept {
-    if(left.hierarchyOrder&&right.hierarchyOrder) {
-        const bool a=isInkRecord(left),b=isInkRecord(right);if(a!=b)return a;
-        return left.hierarchyOrder>right.hierarchyOrder;
-    }
-    const bool leftInk = isInkRecord(left);
-    const bool rightInk = isInkRecord(right);
-    if (leftInk != rightInk) return leftInk;
-    return right.orderKey < left.orderKey ||
-           (right.orderKey == left.orderKey && right.objectId < left.objectId);
+    return backToFrontLess(right, left);
 }
 
 foundation::Error makeError(foundation::ErrorCode code, const char* message) {
@@ -610,7 +595,8 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                         std::tie(record.placement.order_key, record.objectId) >=
                         std::tie(after->placement.order_key, after->id)) return false;
                 } else {
-                    // Flat drawing gives sticky/text a special relative order.
+                    // Conservatively rebuild mixed Sticky/text scenes until the
+                    // independent-ink fast path proves label dependencies safe.
                     if (record.hierarchyOrder || record.placement.parent_id) return false;
                     hasSticky |= record.kind == semantic::ObjectKind::kSticky;
                     hasRichText |= record.kind == semantic::ObjectKind::kRichText;

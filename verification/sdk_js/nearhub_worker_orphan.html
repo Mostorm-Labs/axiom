@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>NearHub crash cleanup verification</title>
+<script type="module">
+const prefix='axiom-nearhub-stage-v1-',pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function instance(name){
+ const worker=new Worker('./internal/nearhub-worker.mjs',{type:'module'}),pending=new Map();let id=0,onStorage;
+ const storage=new Promise(resolve=>{onStorage=resolve;});
+ worker.onmessage=event=>{const m=event.data;if(m.event==='storage'){onStorage(m.name);return;}if(m.event)return;
+  const p=pending.get(m.id);if(!p)return;pending.delete(m.id);m.error?p.reject(Error(m.error.code)):p.resolve(m.result);};
+ worker.onerror=event=>{for(const p of pending.values())p.reject(Error(event.message));pending.clear();};
+ return {worker,storage,call:(action,extra={},transfer=[])=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});worker.postMessage({id:n,action,...extra},transfer);}),name};
+}
+window.nearHubProbe={run:async()=>{
+ const rows=Array.from({length:1200},(_,i)=>({status:1,data:{id:`row-${i}`,name:'displayGraphics',x:i,y:0,width:10,height:10,item:{id:0},bgColor:'{"placeIndex":11}',lineColor:'{"placeIndex":0}',fontColor:'{"placeIndex":0}',text:'x'.repeat(4000)}}));
+ const encode=()=>new TextEncoder().encode(JSON.stringify({version:1,rows}));
+ const old=instance(prefix+crypto.randomUUID());await old.call('begin',{font:'',storageName:old.name});
+ let bytes=encode();void old.call('append',{bytes:bytes.buffer},[bytes.buffer]);
+ await old.storage;old.worker.terminate();await pause(50);
+ const next=instance(prefix+crypto.randomUUID());
+ try {
+  await next.call('begin',{font:'',storageName:next.name});bytes=encode();
+  await next.call('append',{bytes:bytes.buffer},[bytes.buffer]);
+  const after=await indexedDB.databases();if(after.some(item=>item.name===old.name))throw Error('abandoned spool remained');
+  await next.call('close');
+  const final=await indexedDB.databases();if(final.some(item=>item.name===next.name))throw Error('new spool remained');
+  return {abandonedCleaned:true,newSpoolCleaned:true};
+ } finally {next.worker.terminate();}
+}};
+</script>

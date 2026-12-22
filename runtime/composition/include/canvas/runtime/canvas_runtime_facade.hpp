@@ -20,6 +20,7 @@ namespace canvas::runtime {
 
 class RuntimeCompositionCore;
 struct FontImportResult;
+struct NearHubShapeBatchReceipt;
 struct MultiSelectionControlWork;
 
 // Shared product-control owner used by Minimal, Playground, Windows and Web.
@@ -73,6 +74,11 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] ConnectorCommandReceipt setConnectorRouting(const ConnectorRoutingRequest&) override;
   [[nodiscard]] semantic::ConnectorRouting readConnectorRoutingPreset() const override;
   [[nodiscard]] StickyCommandReceipt createSticky(const StickyCreateRequest&) override;
+  [[nodiscard]] ShapeCommandReceipt createShape(const ShapeCreateRequest&);
+ private:
+  friend class RuntimePlatformAccess;
+  [[nodiscard]] NearHubShapeBatchReceipt createNearHubShapeBatch(std::span<const ShapeCreateRequest>);
+ public:
   [[nodiscard]] ConnectorSnapshot readSelectedConnector() const override;
   [[nodiscard]] ConnectorSnapshot readConnectorState(semantic::ObjectId) const override;
   [[nodiscard]] VectorPathResult createVectorPath(const VectorPathCreateRequest&) override;

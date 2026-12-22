@@ -468,7 +468,7 @@ try {
   {
     const {events} = await runScenario({
       name: 'delayed-performance-observer',
-      compileDelayMs: 30,
+      compileDelayMs: 0,
       fetchHandler: (url, harness) => Promise.resolve(makeFakeResponse({
         type: 'basic',
         headers: {

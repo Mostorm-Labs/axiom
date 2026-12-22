@@ -4,6 +4,7 @@ import NativeCanvasView, {type NativeProps} from './specs/AxiomCanvasViewNativeC
 
 export {createNativeController} from './controller';
 export type {
+  LegacyImportProgress, LegacyImportReport, LegacyImportSession,
   AndroidInkPreview, AndroidInkPreviewSettings, AndroidInkPreviewState, NativeController, NativeControllerOptions,
   NativeInkPreview, NativeInkPreviewEvent, NativeInkPreviewSettings, NativeInkPreviewState,
   WindowsInkPreview, WindowsInkPreviewSettings, WindowsInkPreviewState,

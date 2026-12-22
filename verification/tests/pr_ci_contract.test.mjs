@@ -24,7 +24,7 @@ test("semantic bootstrap is explicitly non-G1 and bound to deterministic sources
 
 test("PR workflow exposes the accepted dependency layers and aggregate always runs", async () => {
   const workflow = await readFile(join(root, ".github/workflows/g0-pr-ci-dag.yml"), "utf8");
-  for (const name of ["verification/schema-validate", "platform/protocol-seed", "conformance/pr-seed", "platform/pr-contract", "platform/pr-gate"]) {
+  for (const name of ["verification/schema-validate", "platform/protocol-seed", "conformance/pr-seed", "platform/pr-contract", "platform/pr-decision"]) {
     assert.match(workflow, new RegExp(name.replace("/", "\\/")));
   }
   assert.match(workflow, /needs:\s*\[schema-validate, protocol-seed, semantic-seed\]/);

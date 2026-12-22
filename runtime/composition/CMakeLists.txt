@@ -22,6 +22,9 @@ target_compile_features(canvas_runtime_composition PUBLIC cxx_std_20)
 # seam so white-box tests link against the same declaration shape. Ordinary
 # consumers compile without this definition and only see RuntimeFacade.
 target_compile_definitions(canvas_runtime_composition PRIVATE AXIOM_RUNTIME_QUALIFICATION=1)
+if(AXIOM_ENABLE_NEARHUB_IMPORT)
+  target_compile_definitions(canvas_runtime_composition PRIVATE AXIOM_ENABLE_NEARHUB_IMPORT=1)
+endif()
 if(MSVC)
   target_compile_options(canvas_runtime_composition PRIVATE /W4 /permissive- /WX /EHsc)
 else()

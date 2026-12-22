@@ -1,72 +1,28 @@
 name: Build Environment Contract
 
 on:
-  pull_request:
-    paths:
-      - "runtime/semantic/CMakeLists.txt"
-      - "verification/tests/test_semantic_cmake_contract.py"
-      - "tools/sdk/**"
-      - "semantic-sdk.lock.json"
-      - "tools/semantic/provider.py"
-      - "tools/semantic/package_host.py"
-      - "tools/semantic/package_runtime.py"
-      - "tools/semantic/package_common.py"
-      - "tools/semantic/tests/provider_fixtures.py"
-      - "tools/semantic/tests/test_provider_v2.py"
-      - "verification/tests/test_build_environment_v2.py"
-      - "verification/tests/test_semantic_provider_workflows.py"
-      - "tools/semantic/contract.py"
-      - "tools/semantic/profile-v2.json"
-      - "tools/semantic/tests/test_contract_v2.py"
-      - "verification/tests/test_sdk_infrastructure_workflow.py"
-      - "deps.lock.json"
-      - "semantic-toolchain.lock.json"
-      - "r1-full-skia-sdk.lock.json"
-      - "tools/setup_build_environment.py"
-      - "tools/semantic_fetch.py"
-      - "tools/semantic_sdk.py"
-      - "tools/skia/fetch.py"
-      - "tools/skia/consumer.py"
-      - "verification/tests/test_build_environment.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - ".github/workflows/build-environment-contract.yml"
-      - ".github/workflows/g1-semantic-codec.yml"
-      - ".github/workflows/semantic-sdk-consumer-validation.yml"
-  push:
-    branches: [main]
-    paths:
-      - "runtime/semantic/CMakeLists.txt"
-      - "verification/tests/test_semantic_cmake_contract.py"
-      - "tools/sdk/**"
-      - "semantic-sdk.lock.json"
-      - "tools/semantic/provider.py"
-      - "tools/semantic/package_host.py"
-      - "tools/semantic/package_runtime.py"
-      - "tools/semantic/package_common.py"
-      - "tools/semantic/tests/provider_fixtures.py"
-      - "tools/semantic/tests/test_provider_v2.py"
-      - "verification/tests/test_build_environment_v2.py"
-      - "verification/tests/test_semantic_provider_workflows.py"
-      - "tools/semantic/contract.py"
-      - "tools/semantic/profile-v2.json"
-      - "tools/semantic/tests/test_contract_v2.py"
-      - "verification/tests/test_sdk_infrastructure_workflow.py"
-      - "deps.lock.json"
-      - "semantic-toolchain.lock.json"
-      - "r1-full-skia-sdk.lock.json"
-      - "tools/setup_build_environment.py"
-      - "tools/semantic_fetch.py"
-      - "tools/semantic_sdk.py"
-      - "tools/skia/fetch.py"
-      - "tools/skia/consumer.py"
-      - "verification/tests/test_build_environment.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - ".github/workflows/build-environment-contract.yml"
-      - ".github/workflows/g1-semantic-codec.yml"
-      - ".github/workflows/semantic-sdk-consumer-validation.yml"
+  workflow_call:
+    inputs:
+      include_macos:
+        required: false
+        type: boolean
+        default: false
+      include_ios:
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: Include optional macOS desktop validation
+        type: boolean
+        required: false
+        default: true
+      include_ios:
+        description: Include separate iOS Semantic consumers
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -79,10 +35,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: Install build tools
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Run build-environment contracts
         run: >-
           python3 -m unittest
@@ -108,6 +61,7 @@ jobs:
           path: ${{ runner.temp }}/build-environment.json
           if-no-files-found: error
           retention-days: 1
+
   skia-historical-consumer:
     runs-on: ubuntu-24.04
     steps:
@@ -132,40 +86,18 @@ jobs:
             --variant release \
             --summary-file "$GITHUB_STEP_SUMMARY"
           test ! -d .deps/skia
+
   sdk-infrastructure:
     name: sdk-infrastructure / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && (github.event_name == 'pull_request' && matrix.os == 'windows-2025' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || github.event_name == 'pull_request' && matrix.os == 'macos-15' && '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || toJSON(matrix.os)) || toJSON(matrix.os)) }}
+        os: ${{ fromJSON(inputs.include_macos && '["ubuntu-24.04","windows-2025","macos-15"]' || '["ubuntu-24.04","windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - name: Verify trusted Windows worker
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
-      - name: Verify trusted Mac worker
-        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - uses: actions/checkout@v4
-      - name: Set up isolated Windows tools
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: ./.github/desktop/windows-tools.ps1
-      - name: Set up isolated Mac Python
-        if: runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$root/home" "$root/tmp"
-          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv "$root/v"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\n' "$root" "$root" >> "$GITHUB_ENV"
-          printf '%s/v/bin\n' "$root" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v5
-        if: runner.environment == 'github-hosted'
         with: { python-version: "3.12" }
       - name: Test generic SDK infrastructure without dependency builds
         run: python -m unittest discover -s tools/sdk/tests -v
@@ -181,21 +113,7 @@ jobs:
       - name: Check whitespace
         run: git diff --check
 
-  # The direct consumer workflow owns the full matrix for pull requests.
-      - name: Remove isolated Mac test tools
-        if: always() && runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-      - name: Remove isolated Windows test tools
-        if: always() && runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
-
-
   semantic-v2-detect:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
       locked: ${{ steps.lock.outputs.locked }}
@@ -213,11 +131,28 @@ jobs:
             echo "SEMANTIC_V2_NOT_LOCKED"
             echo "locked=false" >> "$GITHUB_OUTPUT"
           fi
+
   semantic-v2-validation:
     needs: semantic-v2-detect
-    if: github.event_name != 'pull_request' && needs.semantic-v2-detect.outputs.locked == 'true'
+    if: needs.semantic-v2-detect.outputs.locked == 'true'
     uses: ./.github/workflows/semantic-sdk-consumer-validation.yml
     with:
       checkout_ref: ${{ github.sha }}
+      include_macos: ${{ inputs.include_macos }}
+      # PR/main iOS SDK builds already resolve this locked target, prove an
+      # offline Store read and build the Semantic consumer as part of the SDK.
+      include_ios: ${{ inputs.include_ios }}
     permissions:
       contents: read
+  semantic-v2-result:
+    if: ${{ always() }}
+    needs: [semantic-v2-detect, semantic-v2-validation]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          DETECT: ${{ needs.semantic-v2-detect.result }}
+          LOCKED: ${{ needs.semantic-v2-detect.outputs.locked }}
+          VALIDATE: ${{ needs.semantic-v2-validation.result }}
+        run: |
+          test "$DETECT" = success
+          if [ "$LOCKED" = true ]; then test "$VALIDATE" = success; elif [ "$LOCKED" = false ]; then test "$VALIDATE" = skipped; else exit 1; fi

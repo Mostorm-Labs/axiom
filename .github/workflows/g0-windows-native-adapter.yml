@@ -1,12 +1,7 @@
 name: G0 Windows Native Adapter
 
 on:
-  pull_request:
-    paths:
-      - "verification/native/platform/**"
-      - "verification/tools/generate_windows_adapter_evidence.mjs"
-      - "verification/platform/v1/**"
-      - ".github/workflows/g0-windows-native-adapter.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

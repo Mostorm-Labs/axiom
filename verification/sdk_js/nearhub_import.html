@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><title>NearHub SDK import consumer</title>
+<div id="mount" style="width:400px;height:200px"></div>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const mount=document.querySelector('#mount'),id='77777777777777777777777777777777';
+const color=JSON.stringify({placeIndex:11}),stroke=JSON.stringify({placeIndex:0});
+const shape=(id,x)=>({status:1,data:{id,name:'displayGraphics',x,y:30,width:80,height:50,item:{id:0},bgColor:color,lineColor:stroke}});
+const line=(id,time,erase)=>({status:1,data:{id,name:'displayLine',x:0,y:140,createTime:time,isEraser:erase,lineWidth:2,lineColor:stroke,points:[{x:0,y:0},{x:80,y:0}]}});
+const link={status:1,data:{id:'link',name:'displayLink',from:{target:'a',direction:'InRectPosition.rightCenter'},to:{target:'b',direction:'InRectPosition.leftCenter'},linkStyle:1,lineColor:stroke,arrowStyle:['none','triangle']}};
+const rows=[link,shape('b',160),line('erase',2,true),shape('a',20),line('old',1,false),line('later',3,false)];
+const page=values=>JSON.stringify({version:1,rows:values});
+const open=restore=>createRuntime({mount,documentId:id,permission:'localSingleUser',...(restore?{restore}:{})});
+const image=runtime=>runtime.exportImage({format:'png',scale:1,padding:0,background:[1,1,1,1],bounds:[0,0,300,200]});
+const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+const check=(condition,message)=>{if(!condition)throw Error(message);};
+window.nearHubProbe={run:async()=>{
+ let maxSkipped=0;let runtime=await open();let report=await runtime.importLegacyJson(page(rows),{onProgress:p=>{maxSkipped=Math.max(maxSkipped,p.skipped||0)}});
+ check(report.converted===4,'one-shot count');const once=await image(runtime);await runtime.close();
+ check(maxSkipped>=2,'progress did not expose known skips');
+ runtime=await open();const importer=await runtime.beginLegacyImport();
+ await importer.append(page([{status:0,data:{id:'inactive-large',padding:'x'.repeat(270000)}}]));
+ const many=Array.from({length:1000},(_,i)=>({status:0,data:{id:`inactive-${i}`,padding:'x'.repeat(300)}}));
+ await importer.append(page(many));
+ let consumed=0;
+ function* source(){consumed++;yield page(rows.slice(0,3));consumed++;yield page(rows.slice(3));}
+ const iterator=source();for(const batch of iterator)await importer.append(batch);
+ check(iterator.next().done&&consumed===2,'source reread');
+ report=await importer.finish();check(report.converted===4,'stream count');
+ check(report.skipped.some(x=>x.id==='old'&&x.reason==='erased-stroke'),'earlier stroke not erased');
+ const streamed=await image(runtime);check(same(once.bytes,streamed.bytes),'single input changed rendering');
+ const state=runtime.readState();check(state.objects===4,'object count');
+ const frontier=[8,1,16,1,24,1];const saved=await runtime.captureSnapshot({generation:state.generation,documentRevision:'1',recoveryFrontier:frontier});
+ const restore={bytes:saved.bytes,metadata:{documentRevision:'1',recoveryFrontier:frontier,checkpointDigest:saved.checkpointDigest,resourceBinding:'1'}};
+ await runtime.close();runtime=await open(restore);check(runtime.readState().objects===4,'reload count');
+ const reloaded=await image(runtime);check(same(streamed.bytes,reloaded.bytes),'reload changed rendering');
+ let rejected=false;try{await runtime.beginLegacyImport();}catch(e){rejected=e.code==='IMPORT_REQUIRES_EMPTY_DOCUMENT';}
+ check(rejected,'reloaded document accepted duplicate import');await runtime.close();
+ const active=Array.from({length:1000},(_,i)=>shape(`active-${i}`,(i%20)*12));
+ active[500].data.unusedPadding='x'.repeat(270000); // one active row crosses the internal byte chunk boundary
+ runtime=await open();report=await runtime.importLegacyJson(page(active));
+ check(report.converted===1000,'whole-page active count');const activeOnce=await image(runtime);await runtime.close();
+ runtime=await open();const chunks=await runtime.beginLegacyImport();
+ for(let i=0;i<active.length;i+=37)await chunks.append(page(active.slice(i,i+37)));
+ report=await chunks.finish();check(report.converted===1000,'chunked active count');
+ const activeState=runtime.readState();const activeSaved=await runtime.captureSnapshot({generation:activeState.generation,documentRevision:'1',recoveryFrontier:frontier});
+ const activeRestore={bytes:activeSaved.bytes,metadata:{documentRevision:'1',recoveryFrontier:frontier,checkpointDigest:activeSaved.checkpointDigest,resourceBinding:'1'}};
+ await runtime.close();runtime=await open(activeRestore);check(runtime.readState().objects===1000,'active reload count');
+ const activeReload=await image(runtime);check(same(activeOnce.bytes,activeReload.bytes),'1000 row whole-page and chunks differ after reload');await runtime.close();
+ return {oneShot:true,singleSource:true,forwardBinding:true,erase:true,reload:true,duplicateRejected:true,largeRecordAccepted:true,thousandRowsAccepted:true,thousandActiveRowsReloadEqual:true};
+}};
+</script>

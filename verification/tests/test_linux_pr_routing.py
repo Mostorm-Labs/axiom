@@ -47,12 +47,11 @@ class HostedLinuxRoutingTest(unittest.TestCase):
         identity=text.split('  identity:\n',1)[1].split('  browser-probe:\n',1)[0]
         self.assertIn('github.event.repository.private', identity)
 
-    def test_consumer_keeps_x64_and_portable_windows_llvm(self):
-        text=(ROOT/'semantic-sdk-consumer-validation.yml').read_text()
-        self.assertIn('key: macos-x64, os: macos-15-intel, arch: x86_64', text)
-        self.assertIn('test "$(uname -m)" = arm64', text)
-        step=text.split('      - name: Install pinned Windows LLVM\n',1)[1].split('      - name:',1)[0]
-        local=step.split("if ($env:RUNNER_NAME -eq 'windows-ci-02') {",1)[1].split('} else {',1)[0]
-        self.assertIn('7z.exe',local)
-        self.assertIn('clang version 22\\.1\\.8',local)
-        self.assertNotIn('Start-Process',local)
+    def test_consumer_keeps_native_intel_and_hosted_windows_llvm(self):
+        text = (ROOT / 'semantic-sdk-consumer-validation.yml').read_text()
+        self.assertIn('"key":"macos-x64","os":"macos-15-intel","arch":"x86_64"', text)
+        self.assertIn('"key":"macos-arm64","os":"macos-15","arch":"arm64"', text)
+        self.assertIn('test "$(uname -m)" = "$TARGET_ARCH"', text)
+        step = text.split('      - name: Install pinned Windows LLVM\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('python tools/bootstrap_deps.py --windows-llvm', step)
+        self.assertNotIn('windows-ci-02', step)

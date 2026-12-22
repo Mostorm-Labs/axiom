@@ -17,11 +17,6 @@ def trigger_block(name: str) -> str:
 
 
 class CiTriggerBoundaryTest(unittest.TestCase):
-    def test_sdk_workflow_has_no_local_linux_probe(self):
-        workflow = (WORKFLOWS / 'sdk-preview-release.yml').read_text(encoding='utf-8')
-        self.assertNotIn('linux-runner-probe:', workflow)
-        self.assertNotIn('linux-amd64-ci-01', workflow)
-
     def test_g0_bootstrap_keeps_original_source_identity(self):
         presets = json.loads((ROOT / 'CMakePresets.json').read_text(encoding='utf-8'))
         host = next(p for p in presets['configurePresets'] if p['name'] == 'host-debug')
@@ -57,9 +52,10 @@ class CiTriggerBoundaryTest(unittest.TestCase):
 
     def test_g1_semantic_lane_owns_semantic_inputs_without_poc03_dependency(self):
         trigger = trigger_block("g1-semantic-codec.yml")
-        self.assertIn('"runtime/semantic/**"', trigger)
-        self.assertIn('"schema/axiom/v1/**"', trigger)
-        self.assertIn('"tools/setup_build_environment.py"', trigger)
+        self.assertIn('workflow_call:', trigger)
+        from tools.ci.classify import classify
+        for path in ('runtime/semantic/source.cpp', 'schema/axiom/v1/a.proto', 'tools/setup_build_environment.py'):
+            self.assertIn('core', classify([path]))
         self.assertNotIn("poc03", trigger.lower())
         self.assertNotIn("needs:", trigger)
         workflow = (WORKFLOWS / "g1-semantic-codec.yml").read_text(encoding="utf-8")
@@ -86,11 +82,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
     def test_semantic_producer_keeps_business_changes_out_and_checks_new_orchestration(self):
         workflow = (WORKFLOWS / "semantic-sdk-producer-contract.yml").read_text()
         triggers = workflow.split("permissions:", 1)[0]
-        self.assertNotIn('"runtime/semantic/**"', triggers)
-        for path in ('"tools/semantic/**"', '"tools/sdk/**"',
-                     '".github/workflows/semantic-sdk-producer.yml"',
-                     '"verification/tests/test_semantic_sdk_workflows.py"'):
-            self.assertIn(path, triggers)
+        self.assertIn('workflow_call:', triggers)
+        from tools.ci.classify import classify
+        self.assertNotIn('semantic_producer', classify(['runtime/semantic/source.cpp']))
+        for path in ('tools/semantic/source.py', 'tools/sdk/source.py', '.github/workflows/semantic-sdk-producer.yml'):
+            self.assertIn('semantic_producer', classify([path]))
         self.assertIn("needs.classify.outputs.should_build == 'true'", workflow)
         self.assertIn("uses: ./.github/workflows/semantic-sdk-producer.yml", workflow)
 
@@ -126,27 +122,24 @@ class CiTriggerBoundaryTest(unittest.TestCase):
 
     def test_pr_dag_owns_protocol_verification_except_for_standalone_workflow_edits(self):
         standalone = trigger_block("g0-platform-protocol-seed.yml")
-        pr_paths = standalone.split("  pull_request:", 1)[1].split("  push:", 1)[0]
-        self.assertNotIn('"verification/**"', pr_paths)
-        self.assertIn('"verification/**"', standalone.split("  push:", 1)[1])
+        self.assertNotIn('  pull_request:', standalone)
+        self.assertNotIn('  push:', standalone)
         self.assertIn("workflow_dispatch:", standalone)
         dag = (WORKFLOWS / "g0-pr-ci-dag.yml").read_text(encoding="utf-8")
-        for check in ('"verification/**"', 'tools/validate_workspace.py',
+        for check in ('workflow_call:', 'tools/validate_workspace.py',
                       '--boundary in-process --boundary serialized-loopback',
-                      'git diff --exit-code -- platform/protocol/v1', 'name: platform/pr-gate'):
+                      'git diff --exit-code -- platform/protocol/v1', 'name: platform/pr-decision'):
             self.assertIn(check, dag)
 
     def test_semantic_sdk_matrix_has_one_pr_entrypoint_for_infrastructure(self):
         consumer = (WORKFLOWS / "semantic-sdk-consumer-validation.yml").read_text(encoding="utf-8")
-        pr_paths = consumer.split("  pull_request:", 1)[1].split("  workflow_dispatch:", 1)[0]
-        for path in ('"semantic-sdk.lock.json"', '"tools/sdk/**"', '"deps.lock.json"',
-                     '"runtime/semantic/CMakeLists.txt"', '"tools/setup_build_environment.py"'):
-            self.assertIn(path, pr_paths)
-        self.assertNotIn('"runtime/semantic/**"', pr_paths)
+        self.assertNotIn('  pull_request:', consumer)
+        from tools.ci.classify import classify
+        for path in ('semantic-sdk.lock.json', 'tools/sdk/a.py', 'deps.lock.json', 'tools/setup_build_environment.py'):
+            self.assertIn('infrastructure', classify([path]))
         environment = (WORKFLOWS / "build-environment-contract.yml").read_text(encoding="utf-8")
-        self.assertIn("semantic-v2-detect:\n    if: github.event_name != 'pull_request'", environment)
-        self.assertIn("semantic-v2-validation:\n    needs: semantic-v2-detect\n"
-                      "    if: github.event_name != 'pull_request'", environment)
+        self.assertIn("semantic-v2-detect:", environment)
+        self.assertIn("if: needs.semantic-v2-detect.outputs.locked == 'true'", environment)
         for workflow in (environment, trigger_block("semantic-sdk-producer-contract.yml")):
             self.assertNotIn('- "verification/tests/test_ci_trigger_boundaries.py"', workflow)
 
@@ -205,7 +198,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
         for name in ('g4-5-programmable-brush.yml', 'g4-6-c-qualification.yml', 'g4-7-qualification.yml'):
             self.assertNotIn(name, release)
-        self.assertIn("  pull_request:", release)
+        self.assertNotIn("  pull_request:", release)
         self.assertIn("  push:", release)
         self.assertIn("tools/release/build_preview.py", release)
         builder = (ROOT / "tools/release/build_preview.py").read_text(encoding="utf-8")
@@ -218,24 +211,36 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
-        self.assertIn("needs: [identity, build, react-native, protocol-candidate]", github_job)
-        self.assertIn("pattern: axiom-consumer-*", github_job)
-        self.assertIn("name: axiom-consumer-native", rn)
-        standalone = rn.split("- name: Package standalone native SDKs", 1)[1].split("- uses: actions/upload-artifact@v4", 2)
-        for step in standalone[:2]:
-            self.assertIn("if: inputs.release_build_number != ''", step)
-        self.assertNotIn("if: inputs.release_build_number", standalone[2])
-        self.assertNotIn("gh release create", rn)
-        self.assertNotIn("npm publish", rn)
+        collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
+        self.assertIn("needs: [identity, build, react-native, handoff]", collector)
+        self.assertIn("local_delivery collect", collector)
+        self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
+        self.assertIn("--verify-release release-assets", github_job)
+        self.assertIn("gh release create", github_job)
+        for forbidden in ("gh release", "npm publish", "contents: write", "secrets."):
+            self.assertNotIn(forbidden, rn)
+        # Protocol artifacts are the only Actions payloads; product releases still use LAN delivery.
+        for workflow in (release, rn):
+            for forbidden in ("actions/cache", "actions: write"):
+                self.assertNotIn(forbidden, workflow)
+        self.assertNotIn("actions/upload-artifact", rn)
+        self.assertNotIn("actions/download-artifact", rn)
+        self.assertEqual(release.count("actions/upload-artifact"), 1)
+        self.assertEqual(release.count("actions/download-artifact"), 2)
+        self.assertIn("name: axiom-protocol-candidate", release)
         npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]
-        self.assertIn("needs: publish", npm_job)
-        self.assertIn("name: rn-sdk-packages", npm_job)
+        self.assertIn("needs: [publish, verify-release]", npm_job)
+        self.assertIn("needs.verify-release.outputs.files", npm_job)
         self.assertIn("npm publish", npm_job)
 
-    def test_react_native_android_and_web_probe_use_hosted_runner_contracts(self):
+    def test_react_native_android_and_web_probe_use_local_toolchains(self):
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
-        self.assertIn('"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"', rn)
-        self.assertNotIn("sdkmanager --licenses", rn)
+        self.assertIn("mac-ci-arm64-02/macOS/ARM64", rn)
+        self.assertIn("windows-ci-01/Windows/X64", rn)
+        self.assertIn("native-mac.sh", rn)
+        ndk = (ROOT / ".github/routing/ndk.sh").read_text()
+        self.assertIn("27.2.12479018", ndk)
+        self.assertIn("shasum -a 256 -c -", ndk)
         probe = (ROOT / "tools/release/chrome_probe.mjs").read_text(encoding="utf-8")
         self.assertIn("AbortSignal.timeout(60000)", probe)
         self.assertIn("diagnostics()", probe)

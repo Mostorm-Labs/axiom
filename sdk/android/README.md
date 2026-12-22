@@ -24,6 +24,21 @@ The Axiom React Native Android package already builds this host.
 
 ## Kotlin and Java
 
+For the optional NearHub legacy page importer, use
+`AxiomAndroidSession.create(context)` so temporary files remain under the
+application's private cache directory. `beginLegacyImport` accepts source
+envelopes in order and `importLegacyJson` is the one-page convenience method;
+keep each byte array unchanged until its completion callback. Cancellation or
+failure requires discarding the staging session. The host owns decoding,
+snapshot persistence and resources. See the NearHub import integration guide.
+
+For large snapshots or other commands with binary results, use
+`session.requestBinary(requestJson)` and inspect `response.json` for `ok`.
+The caller-owned `response.bytes` is the binary payload; it is empty if the
+command produced none. This avoids the numeric JSON array produced by the
+compatible `request` method. Both calls must use the owner/UI thread, and
+capturing a snapshot is not the same as persisting it.
+
 Create, bind, call and close on the Android main thread. The view owns the
 two EGL surfaces, MotionEvent routing, frame callbacks and optional firmware
 overlay. Use a hardware-accelerated window.

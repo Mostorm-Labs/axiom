@@ -1,5 +1,9 @@
 #include "canvas/render/skia_headless_backend.hpp"
 #include "canvas/render/skia_renderer.hpp"
+#include "canvas/render/skia_scene_renderer.hpp"
+#include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkSurface.h"
 #include "canvas/render/selection_region_geometry.hpp"
 #include "canvas/render/skia_surface_provider.hpp"
 #include "canvas/render/image_resource.hpp"
@@ -874,6 +878,36 @@ void ellipseUsesLocalOvalGeometryAfterTransform() {
 
 } // namespace
 
+void canonicalShapeFillDefaultsAndColors() {
+    const auto frame = fixtureFrame(FrameId{930});
+    ReferenceDrawList list{.frame=frame,.queryWorldRect=frame.worldViewport,
+        .candidatesExamined=4,.visibleRecords=4,.worldToView={},.viewportClip=frame.worldViewport,
+        .entries={},.diagnostics={},.canonicalBytes={},.digest={}};
+    const auto add = [&](std::uint64_t id, float x, std::uint32_t kind,
+                         canvas::semantic::PropertyBag properties) {
+        auto record = baseRecord(id, ObjectKind::kShape, WorldRect{x, 8, x+24, 32});
+        record.transform.tx=x; record.transform.ty=8;
+        record.kindVersion=kind==4U?4U:1U; record.properties=std::move(properties);
+        const canvas::semantic::ShapeContent content{kind,24,24}; record.content=content;
+        list.entries.push_back({record,true,ShapeReferenceCommand{content}});
+    };
+    add(501,8,1,{});
+    add(502,40,1,solidFill({0,1,0,1}));
+    add(503,72,2,solidFill({1,0,0,1}));
+    add(504,104,4,solidFill({0,1,1,1}));
+    FramePlan plan{.frame=frame,.referenceDrawList=list,.transparentBackground=true};
+    const auto info=SkImageInfo::Make(256,256,kRGBA_8888_SkColorType,kPremul_SkAlphaType,SkColorSpace::MakeSRGB());
+    auto surface=SkSurfaces::Raster(info); assert(surface);
+    assert(canvas::render::internal::drawReferencePlanToSkCanvas(*surface->getCanvas(),plan).code==BackendSubmissionCode::kAccepted);
+    std::vector<std::uint8_t> rgba(256*256*4); assert(surface->readPixels(info,rgba.data(),256*4,0,0));
+    const auto at=[&](int x,int y) { const auto i=4*(y*256+x);return Rgba{rgba[i],rgba[i+1],rgba[i+2],rgba[i+3]}; };
+    assert(at(20,20)==(Rgba{0,0,0,0}));
+    assert(at(52,20)==(Rgba{0,255,0,255}));
+    assert(at(84,20)==(Rgba{255,0,0,255}));
+    assert(at(116,20)==(Rgba{0,255,255,255}));
+    std::cout << "PASS canonical shape default fill and colors\n";
+}
+
 int main(int argc,char** argv) {
     if(argc>1){
         if (std::string_view(argv[1]) == "connector-pending") pendingConnectorKeepsSolidStyleAndFailureStaysDistinct();
@@ -885,6 +919,7 @@ int main(int argc,char** argv) {
         else fc01TriangleAndConnectorStyleProbes();
         return 0;
     }
+    canonicalShapeFillDefaultsAndColors();
     exactNineKindGoldenIsIndependentAndDeterministic();
     transformClipAndEraseAreObservable();
     sweptCircleEraseMaskIsRendered();

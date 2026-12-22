@@ -1,15 +1,6 @@
 name: Semantic Toolchain Producer
 
 on:
-  pull_request:
-    paths:
-      - "deps.lock.json"
-      - "tools/bootstrap_deps.py"
-      - "tools/semantic_sdk.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - "tools/semantic/classify_producer_changes.py"
-      - "tools/semantic/tests/test_producer_change_classifier.py"
-      - ".github/workflows/semantic-toolchain-producer.yml"
   workflow_dispatch:
     inputs:
       publish:

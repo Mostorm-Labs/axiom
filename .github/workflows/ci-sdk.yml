@@ -1,0 +1,86 @@
+name: SDK consumer checks
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  sdk:
+    name: SDK ${{ matrix.platform }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platforms) }}
+    env:
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      SEMANTIC_TARGET: ${{ matrix.platform == 'web' && 'web-wasm32' || 'windows-x64-msvc-static' }}
+      SKIA_TARGET: ${{ matrix.platform == 'web' && 'web-wasm-webgl2' || 'windows-x64-d3d12' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install locked MSVC toolset
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: ./tools/release/install_msvc_14_51.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows'
+        with:
+          arch: x64
+          toolset: '14.51'
+      - name: Probe Chrome
+        if: matrix.platform == 'web'
+        shell: pwsh
+        run: node tools/release/chrome_probe.mjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" out/chrome-probe.json
+      - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
+      - name: Resolve locked Semantic SDK
+        shell: pwsh
+        run: |
+          python tools/setup_build_environment.py --core --semantic --target $env:SEMANTIC_TARGET --facts-output out/ci-facts.json --status
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/setup_build_environment.py --semantic --target $env:SEMANTIC_TARGET --offline --status
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Emscripten
+        if: matrix.platform == 'web'
+        run: python tools/bootstrap_deps.py --web
+      - name: Fetch locked Skia SDK
+        run: >-
+          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json
+          --lock r1-full-skia-sdk.lock.json --target $env:SKIA_TARGET --variant release
+      - name: Test package contracts
+        run: >-
+          python -m unittest tools.release.tests.test_preview_package
+          tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish
+          tools.release.tests.test_native_package tools.release.tests.test_version_identity -v
+      - name: Check public JavaScript types
+        if: matrix.platform == 'web'
+        run: npx --yes --ignore-scripts --package typescript@5.9.3 -- tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext verification/sdk_js/api_types_test.mts
+      - name: Build, test and verify package consumer
+        shell: pwsh
+        run: |
+          $taskArgs = @('--platform', '${{ matrix.platform }}', '--facts', 'out/ci-facts.json', '--skia', ".deps/skia-sdk/$env:SKIA_TARGET/release", '--build', 'out/ci-build-${{ matrix.platform }}', '--output', 'out/ci-assets', '--revision', '${{ github.sha }}')
+          if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") }
+          python tools/release/build_preview.py @taskArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-sdk-evidence-${{ matrix.platform }}
+          path: |
+            out/ci-build-${{ matrix.platform }}/evidence
+            out/ci-build-${{ matrix.platform }}/sdk-consumer-regressions.xml
+            out/ci-build-${{ matrix.platform }}/windows-external.json
+            out/ci-build-${{ matrix.platform }}/windows-zip-external.json
+            out/chrome-probe.json
+          if-no-files-found: ignore
+          retention-days: 1

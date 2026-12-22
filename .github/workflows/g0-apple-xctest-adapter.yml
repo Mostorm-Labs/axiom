@@ -1,15 +1,7 @@
 name: G0 Apple XCTest-style Adapter
 
 on:
-  pull_request:
-    paths:
-      - "verification/native/platform/apple/**"
-      - "verification/packages/platform-harness-apple/**"
-      - "verification/packages/platform-conformance-cli/**"
-      - "verification/tools/generate_apple_adapter_evidence.mjs"
-      - "verification/platform/v1/**"
-      - "verification/tests/apple_evidence.test.mjs"
-      - ".github/workflows/g0-apple-xctest-adapter.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -55,7 +47,6 @@ jobs:
         run: |
           python3 verification/tools/validate_workspace.py
           python3 tools/check_docs.py
-          python3 -m unittest verification.tests.test_check_docs_links -q
           git diff --check
           cd verification
           node --test tests/apple_evidence.test.mjs

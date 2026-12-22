@@ -1,12 +1,12 @@
 name: G0 PR CI DAG
 
 on:
-  pull_request:
-    paths:
-      - "verification/**"
-      - "schema/**"
-      - "runtime/semantic/**"
-      - ".github/workflows/g0-pr-ci-dag.yml"
+  workflow_call:
+    inputs:
+      failure_layer:
+        type: string
+        default: none
+        required: false
   workflow_dispatch:
     inputs:
       failure_layer:
@@ -66,7 +66,7 @@ jobs:
           node packages/platform-conformance-cli/dist/main.js classify \
             --changed-paths ../out/g0-14/schema/changed-paths.txt \
             --output ../out/g0-14/schema/run-set.json
-          platforms=$(node -e 'const p=require("../out/g0-14/schema/run-set.json").selectedPlatforms; console.log(JSON.stringify(p.map(platform => platform === "web" ? {platform,os:"ubuntu-24.04",workspace:"@axiom/platform-harness-web"} : platform === "windows" ? {platform,os:"windows-2025",workspace:"native-windows"} : platform === "android" ? {platform,os:"ubuntu-24.04",workspace:"@axiom/platform-harness-android"} : {platform,os:"macos-15",workspace:"@axiom/platform-harness-apple"})))')
+          platforms=$(jq -c '[.selectedPlatforms[] as $p | if $p == "web" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-web"} elif $p == "windows" then {platform:$p, os:"windows-2025", workspace:"native-windows"} elif $p == "android" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-android"} else {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-apple"} end]' ../out/g0-14/schema/run-set.json)
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
       - name: Validate schemas and corpus
         id: schema
@@ -96,6 +96,7 @@ jobs:
       - name: Enforce schema result
         if: steps.schema.outcome != 'success'
         run: exit 1
+
   protocol-seed:
     name: platform/protocol-seed
     needs: schema-validate
@@ -138,6 +139,7 @@ jobs:
           retention-days: 1
       - if: steps.protocol.outcome != 'success'
         run: exit 1
+
   semantic-seed:
     name: conformance/pr-seed
     needs: schema-validate
@@ -181,6 +183,7 @@ jobs:
           retention-days: 1
       - if: steps.semantic.outcome != 'success' || steps.summary.outcome != 'success'
         run: exit 1
+
   platform-contract:
     name: platform/pr-contract (${{ matrix.platform }})
     needs: [schema-validate, protocol-seed, semantic-seed]
@@ -254,8 +257,9 @@ jobs:
         run: |
           test "${{ steps.comparator.outcome }}" = success
           if [ "${{ matrix.platform }}" = windows ]; then test "${{ steps.native.outcome }}" = success; else test "${{ steps.logical.outcome }}" = success; fi
+
   platform-gate:
-    name: platform/pr-gate
+    name: platform/pr-decision
     if: ${{ always() }}
     needs: [schema-validate, protocol-seed, semantic-seed, platform-contract]
     runs-on: ubuntu-24.04

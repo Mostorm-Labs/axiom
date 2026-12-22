@@ -1,0 +1,139 @@
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from tools.ci.classify import LANES
+from tools.ci.pr_gate import JOBS, check
+from tools.ci.check_full_decisions import check as check_full
+from tools.ci.check_regression import check as check_regression
+from tools.ci.check_skia_result import check as check_skia
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class GateTests(unittest.TestCase):
+    def test_selected_jobs_must_all_succeed(self):
+        for lane in LANES:
+            good = {"classify": {"result": "success"}}
+            good.update({job: {"result": "success"} for job in JOBS[lane]})
+            self.assertTrue(check([lane], good), lane)
+            for job in JOBS[lane]:
+                for result in ("failure", "cancelled", "skipped", "", None):
+                    bad = {key: dict(value) for key, value in good.items()}
+                    bad[job]["result"] = result
+                    self.assertFalse(check([lane], bad), (lane, job, result))
+            good["classify"]["result"] = "failure"
+            self.assertFalse(check([lane], good))
+        self.assertFalse(check([], {"classify": {"result": "success"}}))
+        self.assertFalse(check(["unknown"], {"classify": {"result": "success"}}))
+        self.assertFalse(check(["web", "web"], {"classify": {"result": "success"}}))
+
+    def test_workflow_calls_gate_with_all_required_results(self):
+        workflow = (ROOT / '.github/workflows/pr-gate.yml').read_text()
+        gate = workflow.split('  pr-gate:\n', 1)[1]
+        self.assertIn('if: ${{ always() }}', gate)
+        self.assertIn('if: ${{ cancelled() }}', gate)
+        self.assertIn('run: exit 1', gate)
+        self.assertIn('if: ${{ !cancelled() }}', gate)
+        self.assertIn('NEEDS: ${{ toJSON(needs) }}', gate)
+        self.assertIn('python3 -m tools.ci.pr_gate', gate)
+        for job in set().union(*map(set, JOBS.values())) | {'classify'}:
+            self.assertIn(f'  {job}:\n', workflow)
+            self.assertIn(job, gate.split('runs-on:', 1)[0])
+        self.assertEqual(workflow.count('name: pr-gate'), 1)
+
+    def test_sdk_uploads_evidence_not_the_build_tree(self):
+        workflow = (ROOT / '.github/workflows/ci-sdk.yml').read_text()
+        self.assertIn('out/ci-build-${{ matrix.platform }}/evidence', workflow)
+        self.assertIn('out/ci-build-${{ matrix.platform }}/sdk-consumer-regressions.xml', workflow)
+        self.assertNotIn('path: out/ci-build-${{ matrix.platform }}\n', workflow)
+        self.assertIn('retention-days: 1', workflow)
+
+    def test_default_paths_keep_ios_without_macos_desktop(self):
+        pr = (ROOT / '.github/workflows/pr-gate.yml').read_text()
+        apple = pr.split('  apple:\n', 1)[1].split('  apple_adapter:', 1)[0]
+        self.assertIn('"ios-arm64"', apple)
+        self.assertIn('"ios-simulator-arm64"', apple)
+        self.assertNotIn('macos-arm64', apple)
+        main = (ROOT / '.github/workflows/main-regression.yml').read_text()
+        self.assertIn('"ios-arm64"', main)
+        self.assertIn('"ios-simulator-arm64"', main)
+        self.assertNotIn('macos-arm64', main)
+        self.assertIn('logical_apple_on_linux: true', main)
+        semantic = (ROOT / '.github/workflows/semantic-sdk-consumer-validation.yml').read_text()
+        self.assertIn('inputs.include_macos &&', semantic)
+        self.assertIn('inputs.include_ios &&', semantic)
+        cross = semantic.split('  cross:\n', 1)[1].split('    runs-on:', 1)[0]
+        self.assertIn('"ios-arm64"', cross)
+        self.assertIn('"ios-simulator-arm64"', cross)
+        for field in ('include_macos', 'include_ios'):
+            call_inputs = semantic.split('  workflow_call:', 1)[1].split('  workflow_dispatch:', 1)[0]
+            self.assertIn(f'{field}:\n        required: false\n        type: boolean\n        default: true', call_inputs)
+        native = (ROOT / '.github/workflows/ci-native.yml').read_text()
+        self.assertIn('workflow_dispatch:', native)
+        self.assertIn('macos-arm64', native)
+
+    def test_semantic_and_skia_consumer_matrices_preserve_optional_targets(self):
+        semantic = (ROOT / '.github/workflows/semantic-sdk-consumer-validation.yml').read_text()
+        skia = (ROOT / '.github/workflows/r1-full-consumer-validation.yml').read_text()
+        def options(text, field):
+            match = re.search(r"fromJSON\(inputs\." + field + r" && '([^']+)' \|\| '([^']+)'\)", text)
+            self.assertIsNotNone(match, field)
+            return tuple(json.loads(item) for item in match.groups())
+        full, ordinary = options(semantic, 'include_macos')
+        self.assertEqual({x['key'] for x in full} - {x['key'] for x in ordinary}, {'macos-arm64', 'macos-x64'})
+        full, ordinary = options(semantic, 'include_ios')
+        self.assertEqual({x['key'] for x in full} - {x['key'] for x in ordinary}, {'ios-arm64', 'ios-simulator-arm64'})
+        full, ordinary = options(skia.split('  fetch-release:', 1)[1].split('  source-free-smoke:', 1)[0], 'include_macos')
+        self.assertEqual(set(full) - set(ordinary), {'macos-arm64-metal', 'macos-x64-metal'})
+        self.assertTrue({'ios-arm64-metal', 'ios-simulator-arm64-metal'} <= set(ordinary))
+        full, ordinary = options(skia.split('  source-free-smoke:', 1)[1], 'include_macos')
+        self.assertEqual({x['target'] for x in full} - {x['target'] for x in ordinary}, {'macos-arm64-metal', 'macos-x64-metal'})
+        self.assertTrue({'ios-arm64-metal', 'ios-simulator-arm64-metal'} <= {x['target'] for x in ordinary})
+        caller = (ROOT / '.github/workflows/r1-full-producer-contract.yml').read_text()
+        self.assertIn('include_macos: false', caller)
+        self.assertIn('include_macos:\n        required: false\n        type: boolean\n        default: true', skia)
+
+    def test_gate_process_fails_closed_on_bad_environment(self):
+        env = {**os.environ, 'SELECTION': 'broken', 'NEEDS': '{}'}
+        result = subprocess.run([sys.executable, '-m', 'tools.ci.pr_gate'], cwd=ROOT, env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        env.update({'SELECTION': '["docs"]', 'NEEDS': json.dumps({'classify': {'result': 'success'}, 'docs': {'result': 'success'}})})
+        self.assertEqual(subprocess.run([sys.executable, '-m', 'tools.ci.pr_gate'], cwd=ROOT, env=env, capture_output=True).returncode, 0)
+
+    def test_full_decision_requires_passing_jobs_and_matching_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'platform-release-decision-1.json').write_text(json.dumps({'decision': 'PASS', 'identity': {'sourceCommit': 'abc'}}))
+            self.assertTrue(check_full('success', 'success', 1, 'abc', root))
+            for job in ('failure', 'cancelled', 'skipped'):
+                self.assertFalse(check_full('success', job, 1, 'abc', root))
+            self.assertFalse(check_full('success', 'success', 1, 'other', root))
+            self.assertFalse(check_full('success', 'success', 2, 'abc', root))
+
+    def test_regression_proof_is_exact_latest_main_push(self):
+        good = {'databaseId': 1, 'headSha': 'abc', 'headBranch': 'main', 'event': 'push', 'status': 'completed', 'conclusion': 'success'}
+        self.assertTrue(check_regression([good], 'abc'))
+        self.assertFalse(check_regression([good], 'other'))
+        for field, value in [('event', 'workflow_dispatch'), ('headBranch', 'other'), ('status', 'in_progress'), ('conclusion', 'failure')]:
+            self.assertFalse(check_regression([{**good, field: value}], 'abc'))
+        self.assertFalse(check_regression([good, {**good, 'databaseId': 2, 'conclusion': 'failure'}], 'abc'))
+
+    def test_skia_selected_result_is_not_silently_skipped(self):
+        self.assertTrue(check_skia('none', 'success', 'skipped', 'skipped'))
+        self.assertTrue(check_skia('consumer', 'success', 'skipped', 'success'))
+        self.assertTrue(check_skia('full', 'success', 'success', 'skipped'))
+        self.assertFalse(check_skia('full', 'success', 'skipped', 'skipped'))
+        self.assertFalse(check_skia('consumer', 'success', 'skipped', 'cancelled'))
+        self.assertFalse(check_skia('', 'success', 'skipped', 'skipped'))
+        self.assertFalse(check_skia('none', 'failure', 'skipped', 'skipped'))
+
+
+if __name__ == '__main__':
+    unittest.main()

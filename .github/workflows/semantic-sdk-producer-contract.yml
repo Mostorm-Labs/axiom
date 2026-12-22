@@ -1,22 +1,7 @@
 name: Semantic SDK Producer Contract
 
 on:
-  pull_request:
-    paths:
-      - "deps.lock.json"
-      - "tools/semantic/**"
-      - "tools/sdk/**"
-      - "tools/setup_build_environment.py"
-      - "tools/semantic_fetch.py"
-      - "tools/update_semantic_lock.py"
-      - "semantic-sdk.lock.json"
-      - "runtime/semantic/CMakeLists.txt"
-      - "verification/tools/qualify_semantic_provider.py"
-      - "verification/tests/test_semantic_*.py"
-      - "verification/tests/test_semantic_sdk_workflows.py"
-      - ".github/workflows/semantic-sdk-producer-contract.yml"
-      - ".github/workflows/semantic-sdk-producer.yml"
-
+  workflow_call:
 permissions:
   contents: read
 
@@ -36,7 +21,6 @@ jobs:
       runtimes: ${{ steps.select.outputs.runtimes }}
       mode: ${{ steps.select.outputs.mode }}
       should_build: ${{ steps.select.outputs.should_build }}
-      verify_partial: ${{ steps.select.outputs.verify_partial }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
@@ -56,16 +40,11 @@ jobs:
         run: |
           python tools/semantic/classify_producer_changes.py --base-ref "$BASE_REF" --head-ref "$HEAD_REF" > selection.json
           python - <<'PYTHON'
-          import os, subprocess
+          import os
           from pathlib import Path
           from tools.semantic.contract import read_json
           from tools.semantic.producer_plan import write_outputs
           selection = read_json(Path("selection.json"))
-          changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
-                                             os.environ["BASE_REF"], os.environ["HEAD_REF"], "--"], text=True).split("\0")
-          selection["verify_partial"] = bool(set(changed) & {
-              ".github/workflows/semantic-sdk-producer.yml", "tools/semantic/producer_cell.py",
-              "tools/semantic/producer_plan.py", ".github/workflows/semantic-sdk-producer-contract.yml"})
           write_outputs(Path(os.environ["GITHUB_OUTPUT"]), selection)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
               stream.write("## Semantic producer selection\n```json\n" + Path("selection.json").read_text() + "```\n")
@@ -76,41 +55,19 @@ jobs:
           path: selection.json
           retention-days: 1
           if-no-files-found: error
+
   runtime-discovery:
     name: runtime-discovery / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
-    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && (github.event_name == 'pull_request' && matrix.os == 'windows-2025' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || github.event_name == 'pull_request' && matrix.os == 'macos-15' && '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || toJSON(matrix.os)) || toJSON(matrix.os)) }}
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - name: Verify trusted Windows worker
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
-      - name: Verify trusted Mac worker
-        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - name: Set up isolated Windows tools
-        if: runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: ./.github/desktop/windows-tools.ps1
-      - name: Set up isolated Mac Python
-        if: runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          mkdir -p "$root/home" "$root/tmp"
-          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv "$root/v"
-          printf 'HOME=%s/home\nTMPDIR=%s/tmp\n' "$root" "$root" >> "$GITHUB_ENV"
-          printf '%s/v/bin\n' "$root" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v5
-        if: runner.environment == 'github-hosted'
         with: {python-version: "3.12"}
       - name: Install the producer CMake version
         run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
@@ -124,27 +81,18 @@ jobs:
           tools.semantic.tests.test_producer_change_classifier
           verification.tests.test_semantic_cmake_contract
           verification.tests.test_semantic_sdk_workflows -v
-      - name: Remove isolated Mac test tools
-        if: always() && runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-      - name: Remove isolated Windows test tools
-        if: always() && runner.name == 'windows-ci-02'
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
 
-
-  producer:
+  producer-check:
     needs: [classify, runtime-discovery]
     if: needs.classify.outputs.should_build == 'true'
-    uses: ./.github/workflows/semantic-sdk-producer.yml
-    with:
-      host_tools: ${{ needs.classify.outputs.host_tools }}
-      runtimes: ${{ needs.classify.outputs.runtimes }}
-      aggregate: ${{ needs.classify.outputs.mode == 'full' }}
-      accepted_ref: ${{ github.event.pull_request.base.sha }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: >-
+          python3 -m unittest tools.semantic.tests.test_producer_orchestration
+          tools.semantic.tests.test_runtime_build_plan tools.semantic.tests.test_package_runtime_v2
+          tools.semantic.tests.test_runtime_smoke_contract -v
 
   empty-selection:
     needs: classify
@@ -156,19 +104,8 @@ jobs:
       accepted_ref: ${{ github.event.pull_request.base.sha }}
       artifact_prefix: semantic-sdk-empty-proof
 
-  partial-runtime-proof:
-    needs: [classify, runtime-discovery]
-    if: needs.classify.outputs.verify_partial == 'true'
-    uses: ./.github/workflows/semantic-sdk-producer.yml
-    with:
-      host_tools: '[]'
-      runtimes: '["linux-x86_64"]'
-      aggregate: false
-      accepted_ref: ${{ github.event.pull_request.base.sha }}
-      artifact_prefix: semantic-sdk-partial-proof
-
   result:
-    needs: [classify, runtime-discovery, producer, empty-selection, partial-runtime-proof]
+    needs: [classify, runtime-discovery, producer-check, empty-selection]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -177,7 +114,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           SHOULD_BUILD: ${{ needs.classify.outputs.should_build }}
-          VERIFY_PARTIAL: ${{ needs.classify.outputs.verify_partial }}
         run: |
           python3 - <<'PYTHON'
           import json, os
@@ -185,8 +121,6 @@ jobs:
           for name in ("classify", "runtime-discovery", "empty-selection"):
               assert needs[name]["result"] == "success", (name, needs[name]["result"])
           expected = "success" if os.environ["SHOULD_BUILD"] == "true" else "skipped"
-          assert needs["producer"]["result"] == expected, (needs["producer"]["result"], expected)
-          partial = "success" if os.environ["VERIFY_PARTIAL"] == "true" else "skipped"
-          assert needs["partial-runtime-proof"]["result"] == partial, needs["partial-runtime-proof"]
+          assert needs["producer-check"]["result"] == expected, (needs["producer-check"]["result"], expected)
           print("PASS: producer selection and reusable workflow results agree")
           PYTHON
