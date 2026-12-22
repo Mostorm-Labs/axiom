@@ -104,3 +104,46 @@ if(process.argv[2]==='runner') {
             subprocess.run(['node','-e',code,' '.join(condition.split()),'runner'],check=True)
         guard = text.split('  identity:',1)[1].split('    if: >-',1)[1].split('    runs-on:',1)[0]
         subprocess.run(['node','-e',code,' '.join(guard.split()),'event'],check=True)
+
+    def test_chunked_public_fonts_must_match_git_objects(self):
+        import subprocess
+        import tempfile
+        script = """
+const assert = require('node:assert/strict')
+const restore = require(process.argv[1])
+const [cwd, sha] = process.argv.slice(2)
+const blob = Buffer.alloc(1024 * 1024 + 5, 65)
+let attempts = 0
+global.fetch = async (url, options) => {
+  assert(url.startsWith('https://raw.githubusercontent.com/Mostorm-Labs/axiom/' + sha + '/'))
+  assert.deepEqual(Object.keys(options.headers), ['Range'])
+  const [start, limit] = options.headers.Range.slice(6).split('-').map(Number)
+  const end = Math.min(limit, blob.length - 1)
+  if (++attempts === 1) throw Error('network')
+  return new Response(blob.subarray(start, end+1), {status:206, headers:{
+    'Content-Range':'bytes ' + start + '-' + end + '/' + blob.length}})
+}
+async function test() {
+  await assert.rejects(restore(cwd, '0'.repeat(40)), /Unexpected revision/)
+  await restore(cwd, sha)
+  assert.equal(attempts, 5)
+  blob[0] = 0
+  await assert.rejects(restore(cwd, sha), /Unexpected font/)
+}
+test().catch(err => {console.error(err); process.exitCode = 1})
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=tmp, text=True).strip()
+            git('init', '--quiet')
+            for file in ['imported/Xiaolai/Xiaolai-Regular.ttf', 'noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf']:
+                path = Path(tmp)/'assets/fonts'/file
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b'A' * (1024 * 1024 + 5))
+            git('add', 'assets')
+            git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
+                'commit', '-m', 'test', '--quiet')
+            git('sparse-checkout', 'set', '--no-cone', '/.github/')
+            subprocess.run(['node','-e',script,ROOT/'.github/routing/restore-fonts.cjs',tmp,git('rev-parse','HEAD')],
+                           check=True)
+            self.assertFalse(git('status', '--porcelain'))
