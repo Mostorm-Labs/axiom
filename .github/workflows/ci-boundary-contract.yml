@@ -47,6 +47,13 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
+          sparse-checkout: |
+            .github
+            tools/release
+            verification/pocs
+            verification/tools
+            verification/tests
+            verification/sdk_js
       - uses: actions/setup-python@v5
         if: runner.environment == 'github-hosted'
         with:
