@@ -1,7 +1,7 @@
 name: Windows isolated SDK smoke
 on:
   push:
-    branches: [ci/win-sdk-1edfbf33]
+    branches: [ci/win-sdk-d399f17a]
 permissions:
   contents: read
 jobs:
@@ -46,8 +46,11 @@ jobs:
         run: |
           $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
           mkdir $root | Out-Null
-          if (Get-Command py.exe -ErrorAction SilentlyContinue) { py -3.12 -m venv "$root\v" }
-          else { python -m venv "$root\v" }
+          curl.exe -q -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o "$root\py.zip"
+          if ((Get-FileHash "$root\py.zip").Hash -ne '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8') { throw 'Python SHA256 mismatch' }
+          tar.exe -xf "$root\py.zip" -C "$root" tools
+          if ($LASTEXITCODE) { throw 'Python archive failed' }
+          & "$root\tools\python.exe" -I -m venv "$root\v"
           if ($LASTEXITCODE) { throw 'venv failed' }
           $python = "$root\v\Scripts\python.exe"
           & $python -c "import sys; print(sys.version); assert sys.version_info[:2]==(3,12)"
@@ -88,6 +91,8 @@ jobs:
           cd /d "w%GITHUB_RUN_ID%" || exit /b 1
           call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
           set "PATH=%ROOT%\v\Scripts;%PATH%"
+          git rev-parse HEAD
+          python -c "import shutil; p=shutil.which('cl.exe'); print(p); assert '14.51.' in p and 'hostx64' in p.lower()" || exit /b 1
           cmake --version
           ninja --version
           python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
