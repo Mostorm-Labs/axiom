@@ -1,7 +1,7 @@
 name: Windows isolated SDK smoke
 on:
   push:
-    branches: [ci/win-sdk-d399f17a]
+    branches: [ci/win-sdk-d399diag]
 permissions:
   contents: read
 jobs:
@@ -99,6 +99,21 @@ jobs:
           python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
           python tools/release/build_preview.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output out/assets --revision %REV% || exit /b 1
+      - name: Diagnose regression and independently exercise installed DLL
+        if: failure() && hashFiles('w*/out/b/sdk-consumer-regressions.xml') != ''
+        shell: cmd
+        run: |
+          cd /d "w%GITHUB_RUN_ID%" || exit /b 1
+          call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
+          set "PATH=%ROOT%\v\Scripts;%PATH%"
+          set "AXIOM_EXPECTED_REVISION=%REV%"
+          powershell -NoProfile -Command "(Get-Process -Id $PID).SessionId"
+          findstr /C:"BLOCKED_ENVIRONMENT" out\b\Testing\Temporary\LastTest.log
+          ctest --test-dir out/b -R "^SDKWindowsPublicAdapter$" -V
+          cmake --install out/b --component AxiomSDK --prefix out/diag || exit /b 1
+          python -c "from pathlib import Path; from tools.release.preview_package import stage_external_fonts; stage_external_fonts(Path.cwd(),Path('out/fonts').resolve())" || exit /b 1
+          python -X utf8 verification/sdk_windows_dll/run_external.py --prefix out/diag --output out/result.json --font-assets out/fonts --export-dir out/demo || exit /b 1
+          type out\result.json | findstr /C:"dll_sha256"
       - name: Remove only this checkout
         if: always() && runner.name == 'windows-ci-01'
         run: |
