@@ -74,5 +74,31 @@ int main() {
     assert(canonical->describe().metrics.physicalWidth == physicalBefore);
     assert(canonical->generation() == generationBefore);
     assert(binding.surfaces().lifecycle().available());
+    // A resize keeps both providers and publishes their new generations together.
+    RuntimeAppBinding pair{ViewId{2}, SurfaceProfile{info("main"),
+                                                     std::make_unique<RasterSkiaSurfaceProvider>()}};
+    assert(pair.registerPreviewSurfaceProfile(SurfaceProfile{
+        info("overlay"), std::make_unique<RasterSkiaSurfaceProvider>()}) ==
+        SurfaceProviderDisposition::kCommitted);
+    auto* mainProvider = pair.surfaces().activeProvider();
+    auto* overlayProvider = pair.previewSurfaces()->activeProvider();
+    const auto mainBefore = pair.surfaces().lifecycle().current();
+    const auto overlayBefore = pair.previewSurfaces()->lifecycle().current();
+    assert(pair.updateSurfacePair({64.0F, 64.0F, 64U, 64U, 1.0F, 1.0F},
+        noCanonical, noPreview, false, false, [] { return true; }) ==
+        SurfaceProviderDisposition::kCommitted);
+    assert(pair.surfaces().activeProvider() == mainProvider);
+    assert(pair.previewSurfaces()->activeProvider() == overlayProvider);
+    assert(mainProvider->generation() == mainBefore.surfaceGeneration.value() + 1U);
+    assert(overlayProvider->generation() == overlayBefore.surfaceGeneration.value() + 1U);
+
+    // Admission can expire after both active providers have been resized.
+    // Neither side may remain presentable with a stale generation.
+    int checks = 0;
+    assert(pair.updateSurfacePair({80.0F, 64.0F, 80U, 64U, 1.0F, 1.0F},
+        noCanonical, noPreview, false, false, [&] { return ++checks < 2; }) ==
+        SurfaceProviderDisposition::kStaleFrame);
+    assert(!pair.surfaces().lifecycle().available());
+    assert(!pair.previewSurfaces()->lifecycle().available());
     return 0;
 }
