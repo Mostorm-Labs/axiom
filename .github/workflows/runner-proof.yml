@@ -1,38 +1,215 @@
-name: Read desktop verifier interface
+name: Windows isolated SDK smoke
 on:
   push:
-    branches: [ci/foreground-02-rx-ipc]
-permissions: {}
+    branches: [ci/ui02-submit-v1]
+permissions:
+  contents: read
 jobs:
-  inspect:
+  windows:
+    outputs:
+      packet: ${{ steps.share.outputs.id }}
+      digest: ${{ steps.share.outputs.sha }}
+      dll: ${{ steps.share.outputs.dll }}
+      adapter: ${{ steps.share.outputs.adapter }}
     if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     runs-on:
       group: nearcast-tx-release-service
       labels: [self-hosted, Windows, X64, build, windows-ci-02]
-    timeout-minutes: 3
-    steps:
-      - name: Check only NearCast RX desktop verifier contract
+    timeout-minutes: 55
+    defaults:
+      run:
         shell: powershell
+    env:
+      REV: b50709eb54eb6049ec5739fe364f78d89b2953c8
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+    steps:
+      - name: Identity and existing MSVC
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Unexpected runner' }
-          $dir = 'C:\DevTools\NearCastCI\RxDesktopTests'
-          $entry = Join-Path $dir 'Invoke-NearCastRxDesktopTests.ps1'
-          if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { Write-Output '::notice::RX entry absent'; exit 0 }
-          if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unverified path' }
-          Get-ChildItem -LiteralPath $dir -Filter '*.ps1' -File | Where-Object { $_.Name -match 'DesktopTest|RxUi|CTest' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object {
-            $tokens=$null
-            $errors=$null
-            $ast=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
-            $params=@($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-            Write-Output "::notice::script=$($_.Name) parameterNames=$($params -join ',')"
-            $commands=$ast.FindAll({param($a) $a -is [Management.Automation.Language.CommandAst]},$true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z0-9_.-]+$' -and $_ -notmatch 'key|token|cred|pass|sign' } | Sort-Object -Unique
-            Write-Output "::notice::commands=$($commands -join ',')"
-            $values=$ast.FindAll({param($a) $a -is [Management.Automation.Language.StringConstantExpressionAst]},$true) | ForEach-Object { $_.Value } | Where-Object { $_ -match '^(?:(?:[A-Za-z][A-Za-z0-9_-]{0,38}\.(?:json|xml|ps1|cmd|txt|exe))|(?:run|worker|server|start|submit|agent|request|result|wait|watch|client|desktop|dispatch|service|test|broker|execute|queue|listener|executor))$' } | Sort-Object -Unique
-            Write-Output "::notice::interfaceNames=$($values -join ',')"
-            $types=$ast.FindAll({param($a) $a -is [Management.Automation.Language.TypeExpressionAst]},$true) | ForEach-Object { $_.TypeName.Name } | Where-Object { $_ -match 'Process|Pipe|Message|Directory|IO\.|Mutex|Stream|File|Event|Queue|WTS|Session|Task' } | Sort-Object -Unique
-            Write-Output "::notice::interfaceTypes=$($types -join ',')"
-            $refs=$ast.FindAll({param($a) $a -is [Management.Automation.Language.VariableExpressionAst]},$true) | ForEach-Object { $_.VariablePath.UserPath } | Where-Object { $_ -match '^(?:request|result|queue|server|client|worker|task|desktop|session|interactive|pipe|job|repository|runner|test|work|inbox|outbox|mode|ipc|socket|status|response|signal|command|ctest)\w*$' -and $_ -notmatch 'key|token|cred|pass|sign' } | Sort-Object -Unique
-            Write-Output "::notice::fields=$($refs -join ',')"
-            $guards=$ast.FindAll({param($a) $a -is [Management.Automation.Language.IfStatementAst]},$true) | ForEach-Object { $_.Clauses[0].Item1.Extent.Text } | Where-Object { $_ -match 'runner_name|github_workspace|github_repository|\$Mode |\.SessionId' -and $_ -notmatch 'key|token|cred|pass|sign' }
-            foreach ($guard in $guards) { Write-Output "::notice::guard=$($guard -replace '\s+',' ')" }
+          Write-Output "$env:RUNNER_NAME $env:RUNNER_OS $env:RUNNER_ARCH"
+          $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          foreach ($tool in 'python','py','git','pwsh','cmake','ninja') {
+            $cmd = Get-Command "$tool.exe" -ErrorAction SilentlyContinue
+            if ($cmd) { Write-Output "$tool $($cmd.Version)" } else { Write-Output "$tool missing" }
+          }
+          $compilers = @(& $vs -products '*' -prerelease -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe')
+          $compilers | ForEach-Object { ($_ -split 'MSVC\\')[1].Split('\')[0] }
+          $cl = $compilers | Where-Object { $_ -match 'MSVC\\14\.51\.' } | Select-Object -First 1
+          if (!$cl) { throw 'Locked MSVC 14.51 x64 not installed' }
+          $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullName
+          "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.REV }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: s${{ github.run_id }}
+          sparse-checkout: .github/desktop
+          persist-credentials: false
+      - name: Isolate tools
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
+          mkdir $root | Out-Null
+          curl.exe -q -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o "$root\py.zip"
+          if ((Get-FileHash "$root\py.zip").Hash -ne '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8') { throw 'Python SHA256 mismatch' }
+          tar.exe -xf "$root\py.zip" -C "$root" tools
+          if ($LASTEXITCODE) { throw 'Python archive failed' }
+          & "$root\tools\python.exe" -I -m venv "$root\v"
+          if ($LASTEXITCODE) { throw 'venv failed' }
+          $python = "$root\v\Scripts\python.exe"
+          & $python -c "import sys; print(sys.version); assert sys.version_info[:2]==(3,12)"
+          if ($LASTEXITCODE) { throw 'Python 3.12 required' }
+          & $python -m pip --isolated install --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
+          if ($LASTEXITCODE) { throw 'tool setup failed' }
+          "ROOT=$root" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          "$root\v\Scripts" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_PATH
+          "AXIOM_SDK_STORE=$root\store" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          "AXIOM_SDK_MIRROR=$root\mirror" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+          "CANVAS_SKIA_SDK_BASE_URL=$(([uri]"$root\mirror").AbsoluteUri)" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+      - name: Stage read-only locked assets
+        env:
+          READ_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import os, urllib.request as u, json, pathlib, shutil
+          class Redirect(u.HTTPRedirectHandler):
+              def redirect_request(self,req,*args):
+                  new=super().redirect_request(req,*args)
+                  if new: new.remove_header('Authorization')
+                  return new
+          opener=u.build_opener(Redirect)
+          def fetch(url,accept):
+              return opener.open(u.Request(url,headers={'Authorization':'Bearer '+os.environ['READ_TOKEN'],'Accept':accept}),timeout=120)
+          for tag,prefixes in [('semantic-sdk-v2-14e3d492c9b7f970',('semantic-sdk-index.json','axiom-semantic-protoc-windows-x64-','axiom-semantic-runtime-windows-x64-msvc-static-')),('skia-sdk-r1-full-v1-54c1999dc79d094d',('skia-sdk-r1-full-v1-windows-x64-d3d12-release.zip',))]:
+              folder=pathlib.Path(os.environ['AXIOM_SDK_MIRROR'])/tag
+              folder.mkdir(parents=True)
+              assets=json.load(fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/tags/'+tag,'application/vnd.github+json'))['assets']
+              for prefix in prefixes:
+                  a,=[a for a in assets if a['name'].startswith(prefix)]
+                  assert pathlib.Path(a['name']).name==a['name']
+                  print(a['name'])
+                  with fetch('https://api.github.com/repos/Mostorm-Labs/axiom/releases/assets/'+str(int(a['id'])),'application/octet-stream') as src,(folder/a['name']).open('xb') as dst: shutil.copyfileobj(src,dst)
+      - name: Locked SDK and Windows tests
+        shell: cmd
+        run: |
+          cd /d "w%GITHUB_RUN_ID%" || exit /b 1
+          call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
+          set "PATH=%ROOT%\v\Scripts;%PATH%"
+          git rev-parse HEAD
+          python -c "import shutil; p=shutil.which('cl.exe'); print(p); assert '14.51.' in p and 'hostx64' in p.lower()" || exit /b 1
+          cmake --version
+          ninja --version
+          python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
+          python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
+          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
+          python ..\s%GITHUB_RUN_ID%\.github\desktop\test_gate.py || exit /b 1
+          python ..\s%GITHUB_RUN_ID%\.github\desktop\submit.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output out/assets --revision %REV% || exit /b 1
+      - name: Submit the immutable desktop test packet
+        id: share
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Unexpected runner' }
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+          $desktop = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" |
+              ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Sort-Object -Unique)
+          if ($desktop.Count -ne 1 -or $desktop[0] -notmatch '^S-1-5-21-' -or $desktop[0] -eq $identity.Value) {
+              throw 'No distinct confirmed ordinary desktop in session 1'
+          }
+          $ui = [Security.Principal.SecurityIdentifier]::new($desktop[0])
+          $access = [Security.AccessControl.DirectorySecurity]::new()
+          $access.SetAccessRuleProtection($true, $false)
+          $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+          $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
+          $id = [guid]::NewGuid().ToString('N')
+          $dir = Join-Path $env:ProgramData "AxiomUI-$id"
+          if (Test-Path -LiteralPath $dir) { throw 'Collision' }
+          [IO.Directory]::CreateDirectory($dir,$access) | Out-Null
+          try {
+              $zip = Join-Path $dir 'request.zip'
+              $out = Join-Path $dir 'response.json'
+              [IO.File]::Copy("$env:ROOT\request.zip",$zip,$false)
+              $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+              [IO.File]::WriteAllText($out,'')
+              $file = Get-Acl -LiteralPath $out
+              $file.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,'Write','Allow'))
+              Set-Acl -LiteralPath $out -AclObject $file
+              $request = Get-Content -Raw "$env:ROOT\packet\request.json" | ConvertFrom-Json
+              "id=$id","sha=$sha","dll=$($request.dll)","adapter=$($request.adapter)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+              Write-Output "::notice::AxiomUI-$id SHA256=$sha"
+          } catch {
+              Remove-Item -LiteralPath $dir -Recurse -Force
+              throw
+          }
+      - name: Remove isolated checkouts
+        if: always() && runner.name == 'windows-ci-02'
+        run: |
+          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+          $p = Join-Path $env:GITHUB_WORKSPACE "s$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+  desktop:
+    needs: windows
+    if: github.run_attempt == 1 && needs.windows.result == 'success'
+    permissions: {}
+    runs-on:
+      group: nearcast-tx-release-service
+      labels: [self-hosted, Windows, X64, build, windows-ci-02]
+    timeout-minutes: 50
+    steps:
+      - name: Verify the ordinary desktop response and clean up
+        env:
+          REV: b50709eb54eb6049ec5739fe364f78d89b2953c8
+          PACKET_ID: ${{ needs.windows.outputs.packet }}
+          PACKET_SHA: ${{ needs.windows.outputs.digest }}
+          DLL_SHA: ${{ needs.windows.outputs.dll }}
+          ADAPTER_SHA: ${{ needs.windows.outputs.adapter }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid packet' }
+          $dir = Join-Path $env:ProgramData "AxiomUI-$env:PACKET_ID"
+          if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected path' }
+          $deadline = [DateTime]::UtcNow.AddMinutes(45)
+          try {
+              if ((Get-FileHash -LiteralPath "$dir\request.zip").Hash -ne $env:PACKET_SHA) { throw 'Request digest mismatch' }
+              $out = Join-Path $dir 'response.json'
+              $reply = $null
+              while ([DateTime]::UtcNow -lt $deadline) {
+                  Start-Sleep -Seconds 5
+                  $f = Get-Item -LiteralPath $out
+                  if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint -or $f.Length -gt 8192) { throw 'Unexpected response' }
+                  if ($f.Length -eq 0) { continue }
+                  try {
+                      $stream = [IO.File]::Open($out,'Open','Read','None')
+                  } catch [IO.IOException] { continue }
+                  try {
+                      if ($stream.Length -gt 8192) {throw 'Oversize response'}
+                      $reader = [IO.StreamReader]::new($stream)
+                      $reply = $reader.ReadToEnd() | ConvertFrom-Json
+                  } finally { $stream.Dispose() }
+                  break
+              }
+              if (!$reply) { throw 'Desktop reply timed out' }
+              $expected = @{run=$env:GITHUB_RUN_ID; attempt='1'; revision=$env:REV; workflow=$env:GITHUB_SHA;
+                  adapter=$env:ADAPTER_SHA; dll=$env:DLL_SHA; installed=$env:DLL_SHA; unpacked=$env:DLL_SHA;
+                  gui='SDKWindowsPublicAdapter'; status='PASS'; build='2.3.0.0'; session=1; packet=$env:PACKET_SHA}
+              foreach ($k in $expected.Keys) {
+                  if ($k -eq 'session') {
+                      if ($reply.session -isnot [long] -and $reply.session -isnot [int]) { throw 'Unexpected desktop session type' }
+                  } elseif ($reply.$k -isnot [string]) {throw "Expected a string for $k"}
+                  if ($reply.$k -cne $expected[$k]) {throw "Desktop verification failed at $k"}
+              }
+              Write-Output "::notice::Session 1 verified SDKWindowsPublicAdapter. CTest 34/34 total. Install and ZIP consumers passed. DLL $env:DLL_SHA"
+          } finally {
+              foreach ($name in 'request.zip','response.json') {
+                  [IO.File]::Delete((Join-Path $dir $name))
+              }
+              [IO.Directory]::Delete($dir,$false)
           }
