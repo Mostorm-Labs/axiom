@@ -251,6 +251,34 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
   return applied(objectId, runtime_, content, true);
 }
 
+ProgrammaticTextResult CanvasRuntimeFacade::replaceProgrammaticImage(const ImageReplaceRequest& request, std::uint64_t generation) {
+  ProgrammaticTextResult result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate()) { result.error=ProgrammaticInkError::kBusy;return result; }
+  if (!runtime_.multiSelectionPermissionAllowed_) { result.error=ProgrammaticInkError::kPermission;return result; }
+  if (generation!=runtime_.semanticGeneration().value()) { result.error=ProgrammaticInkError::kStale;return result; }
+  if (request.objectId.isZero() || request.bytes.empty() || !request.resourceId.value.isZero()) { result.error=ProgrammaticInkError::kInvalid;return result; }
+  const auto* object=runtime_.textRecord(request.objectId);
+  if (!validImage(object)) { result.error=ProgrammaticInkError::kStale;return result; }
+  if (!runtime_.textWritable(request.objectId)) { result.error=ProgrammaticInkError::kPermission;return result; }
+  if (imageCrop_ || readTextEditor().phase!=TextPhase::kClosed || pendingWork_.load()!=0 || !runtime_.textReady()) {
+    result.error=ProgrammaticInkError::kBusy;return result;
+  }
+  const auto probe=registerImageBytes(request.bytes,request.mimeType,false);
+  if(probe.state!=ImageCommandState::kApplied)return result;
+  const auto& prior=std::get<semantic::ImageContent>(object->content);
+  if(probe.content.resource_id==prior.resource_id && probe.content.intrinsic_width==prior.intrinsic_width &&
+     probe.content.intrinsic_height==prior.intrinsic_height) {result.error=ProgrammaticInkError::kNone;return result;}
+  auto prepared=request;
+  prepared.content=prior;
+  const auto receipt=replaceImage(prepared);
+  if (receipt.state!=ImageCommandState::kApplied || !receipt.historyChanged) return result;
+  const auto outcome=runtime_.operationOutcome();
+  if (!outcome.applied) return result;
+  result.error=ProgrammaticInkError::kNone;result.changed=true;
+  result.operationId=outcome.applied->operation_id.value();result.runtimeEpoch=outcome.applied->commit_stamp.runtime_epoch.value();
+  result.ordinal=outcome.applied->commit_stamp.ordinal.value();return result;
+}
+
 ImageCommandReceipt CanvasRuntimeFacade::replaceImage(const ImageReplaceRequest& request) {
   if (!ownerThread()) return rejected(ImageFailureReason::kWrongThread);
   if (composition_ == nullptr || !composition_->canMutate()) return rejected(ImageFailureReason::kNotReady);

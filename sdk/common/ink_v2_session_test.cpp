@@ -5,6 +5,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <iostream>
+#include <fstream>
 
 using namespace canvas;
 namespace {
@@ -24,8 +25,214 @@ public:
     std::uint64_t nowNs()const noexcept override{return 1'000'000'000;}
 };
 void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
+void programmaticImageSession() {
+    std::ifstream stream(AXIOM_193_IMAGE_FIXTURE,std::ios::binary);
+    const std::vector<std::uint8_t> png((std::istreambuf_iterator<char>(stream)),{});
+    require(!png.empty(),"image fixture missing");
+    sdk::Session session(std::make_unique<RasterHost>(),{});
+    const auto send=[&](const sdk::Json& input,std::span<const std::uint8_t> bytes=std::span<const std::uint8_t>{}){return sdk::Json::parse(session.call(input.dump(),bytes));};
+    require(send({{"command","open"},{"documentId",std::string(32,'7')},{"builtinFonts",false}}).value("ok",false),"open image session");
+    require(send({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"image permission");
+    const auto first=send({{"command","image"},{"action","import"},{"mime","image/png"}},png);
+    const auto second=send({{"command","image"},{"action","import"},{"mime","image/png"}},png);
+    require(first.value("ok",false)&&second.value("ok",false),"import image fixture");
+    const auto before=send({{"command","state"}}).at("value");
+    const sdk::Json request={{"command","replaceImageById"},{"objectId",first.at("objectId")},{"generation",before.at("generation")},{"mime","image/png"}};
+    const auto noop=send(request,png);
+    require(noop.value("ok",false)&&!noop.at("changed").get<bool>()&&!noop.contains("commit"),"identical image must be a no-op");
+    const std::vector<std::uint8_t> redPng{137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,248,207,192,240,31,0,5,0,1,255,137,153,61,29,0,0,0,0,73,69,78,68,174,66,96,130};
+    const auto changed=send(request,redPng);
+    require(changed.value("ok",false)&&changed.at("changed").get<bool>()&&changed.contains("commit"),"replace image by ID");
+    const auto after=send({{"command","state"}}).at("value");
+    require(after.at("selected")==before.at("selected")&&after.at("tool")==before.at("tool")&&after.at("text")==before.at("text"),"image replacement disturbed state");
+    require(send(request,redPng).value("code",std::string{})=="STALE","stale image replace accepted");
+    auto invalid=request;invalid["generation"]=after.at("generation");
+    require(!send(invalid,std::vector<std::uint8_t>{1,2,3}).value("ok",true),"invalid image accepted");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false)&&send({{"command","control"},{"kind","redo"}}).value("ok",false),"image replacement undo redo");
+    const auto selectedBefore=send({{"command","state"}}).at("value").at("selected");
+    const auto sticky=send({{"command","sticky"},{"action","create"},{"size",40},{"x",20},{"y",20},{"preserveSelection",true}});
+    require(sticky.value("ok",false)&&send({{"command","state"}}).at("value").at("selected")==selectedBefore,"sticky creation changed unrelated selection");
+    require(send({{"command","close"}}).value("ok",false),"close image session");
+}
+void programmaticSession() {
+    std::vector<std::uint8_t> operation;
+    sdk::SessionCallbacks callbacks; callbacks.context=&operation;
+    callbacks.operation=[](void* context,const std::uint8_t* data,std::size_t size) noexcept {
+        *static_cast<std::vector<std::uint8_t>*>(context)={data,data+size};
+    };
+    sdk::Session session(std::make_unique<RasterHost>(),callbacks);
+    const auto send=[&](const sdk::Json& input){return sdk::Json::parse(session.call(input.dump()));};
+    require(send({{"command","open"},{"documentId",std::string(32,'8')},{"builtinFonts",false}}).value("ok",false),"open programmatic session");
+    const sdk::Json input={{"command","submitStroke"},
+      {"brush",{{"size",4},{"color",{.1,.2,.8,1}},{"pressureSource",2}}},
+      {"samples",{{{"x",30},{"y",50},{"tMs",0},{"pressure",.4}},
+                  {{"x",80},{"y",70},{"tMs",16},{"pressure",.6}}}}};
+    require(send(input).value("code",std::string{})=="PERMISSION_DENIED", "stroke without permission accepted");
+    require(send({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"enable permission");
+    const auto before=send({{"command","state"}}).at("value");
+    auto invalid=input; invalid["samples"][1]["tMs"]=-1;
+    const auto invalidResult=send(invalid);
+    if(invalidResult.value("code",std::string{})!="INVALID_ARGUMENT" || !operation.empty())
+        throw std::runtime_error("invalid sample result: "+invalidResult.dump()+" bytes="+std::to_string(operation.size()));
+    const auto result=send(input);
+    require(result.value("ok",false) && result.at("objectId").get<std::string>().size()==32 &&
+            result.at("commit").at("operationId").get<std::string>().size()==32 && !operation.empty(),"stroke receipt");
+    const auto after=send({{"command","state"}}).at("value");
+    require(after.at("objects")==1 && after.at("selected")==before.at("selected") &&
+            after.at("tool")==before.at("tool") && after.at("text")==before.at("text") &&
+            after.at("lastCommit").at("ordinal")==result.at("commit").at("ordinal"),"stroke state isolation");
+    const auto miss=send({{"command","erasePath"},{"points",{{5,5},{10,5}}},{"diameter",4}});
+    require(miss.value("ok",false) && !miss.at("changed").get<bool>() && !miss.contains("commit"),"erase miss must not commit");
+    const auto erase=send({{"command","erasePath"},{"points",{{55,40},{55,80}}},{"diameter",8}});
+    require(erase.value("ok",false) && erase.at("changed").get<bool>() &&
+            erase.at("affectedObjectIds").at(0)==result.at("objectId") && erase.contains("commit"),"erase stroke receipt");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false) &&
+            send({{"command","control"},{"kind","redo"}}).value("ok",false) &&
+            send({{"command","control"},{"kind","undo"}}).value("ok",false),"session erase history");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false) &&
+            send({{"command","state"}}).at("value").at("objects")==0 &&
+            send({{"command","control"},{"kind","redo"}}).value("ok",false) &&
+            send({{"command","state"}}).at("value").at("objects")==1,"session stroke undo redo");
+    std::vector<std::string> boxes;
+    std::vector<std::string> wires;
+    for (int x : {10,90,170}) {
+        const auto shape=send({{"command","createShape"},{"kind","rectangle"},
+          {"bounds",{{"x",x},{"y",160},{"width",50},{"height",40}}}});
+        require(shape.value("ok",false),"session shape create");
+        boxes.push_back(shape.at("objectId").get<std::string>());
+    }
+    for (unsigned i=0;i<2;++i) {
+        const auto wire=send({{"command","connector"},{"action","create"},{"routing",1},
+          {"start",{{"objectId",boxes[i]},{"port",2}}},{"end",{{"objectId",boxes[i+1]},{"port",4}}}});
+        require(wire.value("ok",false),"session bound connector create");
+        wires.push_back(wire.at("objectId").get<std::string>());
+        const auto read=send({{"command","connector"},{"action","read"},{"objectId",wire.at("objectId")}}).at("value");
+        require(read.at("start").at("objectId")==boxes[i] && read.at("end").at("objectId")==boxes[i+1],"bound connector readback");
+    }
+    const auto afterShapes=send({{"command","state"}}).at("value");
+    require(afterShapes.at("objects")==6 && afterShapes.at("selected")==before.at("selected") &&
+            afterShapes.at("text")==before.at("text"),"shape creation must preserve selection and text");
+    const auto query=send({{"command","queryObjects"},{"kinds",{"shape"}}});
+    if (!query.value("ok",false) || query.at("value").at("objects").size()!=3 ||
+        query.at("value").at("generation")!=afterShapes.at("generation"))
+      throw std::runtime_error("read-only shape query: "+query.dump());
+    const auto moved=send({{"command","transformObjects"},{"objectIds",{boxes[1]}},
+      {"matrix",{1,0,0,1,10,0}},{"generation",afterShapes.at("generation")}});
+    require(moved.value("ok",false) && moved.at("changed").get<bool>() && moved.contains("commit"),"shape ID transform");
+    require(send({{"command","transformObjects"},{"objectIds",{boxes[1]}},
+      {"matrix",{1,0,0,1,10,0}},{"generation",afterShapes.at("generation")}}).value("code",std::string{})=="STALE","stale transform accepted");
+    auto movedState=send({{"command","state"}}).at("value");
+    const auto noMove=send({{"command","transformObjects"},{"objectIds",{boxes[1]}},
+      {"matrix",{1,0,0,1,0,0}},{"generation",movedState.at("generation")}});
+    require(noMove.value("ok",false) && !noMove.at("changed").get<bool>() && !noMove.contains("commit"),"identity transform committed");
+    const auto rewire=send({{"command","connector"},{"action","endpoint"},{"objectId",wires[0]},
+      {"side","end"},{"generation",movedState.at("generation")},{"endpoint",{{"objectId",boxes[2]},{"port",4}}}});
+    require(rewire.value("ok",false),"connector rewire");
+    require(send({{"command","connector"},{"action","read"},{"objectId",wires[0]}}).at("value").at("end").at("objectId")==boxes[2],"rewire readback");
+    const auto spare=send({{"command","createShape"},{"kind","ellipse"},
+      {"bounds",{{"x",200},{"y",20},{"width",30},{"height",30}}}});
+    require(spare.value("ok",false),"delete target create");
+    const auto deleteBasis=send({{"command","state"}}).at("value");
+    const auto badDelete=send({{"command","deleteObjects"},{"objectIds",{spare.at("objectId"),std::string(32,'6')}},
+      {"generation",deleteBasis.at("generation")}});
+    require(badDelete.value("code",std::string{})=="STALE" && send({{"command","state"}}).at("value").at("generation")==deleteBasis.at("generation"),"delete rejects missing target atomically");
+    const auto deleted=send({{"command","deleteObjects"},{"objectIds",{spare.at("objectId")}},
+      {"generation",deleteBasis.at("generation")}});
+    require(deleted.value("ok",false) && deleted.at("changed").get<bool>() &&
+      send({{"command","control"},{"kind","undo"}}).value("ok",false),"ID delete and undo");
+    const auto another=send({{"command","createShape"},{"kind","ellipse"},
+      {"bounds",{{"x",150},{"y",20},{"width",30},{"height",30}}}});
+    require(another.value("ok",false),"group target create");
+    const auto groupBasis=send({{"command","state"}}).at("value");
+    const auto group=send({{"command","groupObjects"},{"objectIds",{spare.at("objectId"),another.at("objectId")}},
+      {"generation",groupBasis.at("generation")}});
+    if (!group.value("ok",false)) throw std::runtime_error("ID group: "+group.dump());
+    require(send({{"command","state"}}).at("value").at("selected")==groupBasis.at("selected") &&
+      send({{"command","control"},{"kind","undo"}}).value("ok",false),"ID group preserves selection and undo");
+    auto orderBasis=send({{"command","state"}}).at("value");
+    const auto order=send({{"command","orderObjects"},{"objectIds",{boxes[0],boxes[1]}},{"generation",orderBasis.at("generation")},{"placement","front"}});
+    require(order.value("ok",false)&&order.at("changed").get<bool>(),"ID order");
+    require(send({{"command","orderObjects"},{"objectIds",{boxes[0]}},{"generation",orderBasis.at("generation")},{"placement","back"}}).value("code",std::string{})=="STALE","order stale");
+    orderBasis=send({{"command","state"}}).at("value");
+    const auto style=send({{"command","styleObjects"},{"objectIds",{boxes[0],boxes[1]}},{"generation",orderBasis.at("generation")},{"patch",{{"opacity",.4}}}});
+    require(style.value("ok",false)&&style.at("changed").get<bool>()&&send({{"command","state"}}).at("value").at("selected")==orderBasis.at("selected"),"ID style or selection");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false)&&send({{"command","control"},{"kind","redo"}}).value("ok",false),"ID style history");
+    require(send({{"command","close"}}).value("ok",false),"close programmatic session");
+}
+void programmaticTextSession() {
+    sdk::Session session(std::make_unique<RasterHost>(),{});
+    const auto send=[&](const sdk::Json& input,std::span<const std::uint8_t> bytes=std::span<const std::uint8_t>{}){return sdk::Json::parse(session.call(input.dump(),bytes));};
+    require(send({{"command","open"},{"documentId",std::string(32,'7')}}).value("ok",false),"text test open");
+    require(send({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"text permission");
+    std::ifstream fontStream(AXIOM_193_FONT_FIXTURE,std::ios::binary);
+    const std::vector<std::uint8_t> font((std::istreambuf_iterator<char>(fontStream)),{});
+    require(!font.empty(),"font fixture missing");
+    const auto imported=send({{"command","text"},{"action","importFont"}},font);
+    require(imported.value("ok",false),"import test font");
+    require(send({{"command","text"},{"action","setCreationDefaults"},{"defaults",{{"font",imported.at("value").at("fontId")},{"color",{0,0,0,1}}}}}).value("ok",false),"set test font");
+    const auto before=send({{"command","state"}}).at("value");
+    const auto made=send({{"command","createTextObject"},{"x",20},{"y",30},{"width",180},{"content","Start"}});
+    if (!made.value("ok",false)) throw std::runtime_error("text creation: "+made.dump());
+    const auto id=made.at("objectId");
+    const auto generation=[&]{return send({{"command","state"}}).at("value").at("generation");};
+    const auto staleGeneration=generation();
+    const auto updated=send({{"command","updateTextObject"},{"objectId",id},{"content","Done"},{"generation",staleGeneration}});
+    require(updated.value("ok",false) && updated.at("changed").get<bool>(),"direct text update");
+    require(send({{"command","updateTextObject"},{"objectId",id},{"content","stale"},{"generation",staleGeneration}}).value("code",std::string{})=="STALE","stale text update accepted");
+    const auto read=send({{"command","readTextObject"},{"objectId",id}});
+    require(read.value("ok",false) && read.at("value").at("content")=="Done","direct text read");
+    const auto stable=send({{"command","state"}}).at("value").at("generation");
+    const auto unchanged=send({{"command","updateTextObject"},{"objectId",id},{"content","Done"},{"generation",generation()}});
+    require(unchanged.value("ok",false) && !unchanged.at("changed").get<bool>() && !unchanged.contains("commit") &&
+            send({{"command","state"}}).at("value").at("generation")==stable,"text no-op created a commit");
+    require(send({{"command","updateTextObject"},{"objectId",std::string(32,'6')},{"content","foreign"},{"generation",generation()}}).value("code",std::string{})=="STALE","foreign text target accepted");
+    const auto state=send({{"command","state"}}).at("value");
+    require(state.at("text")==before.at("text") && state.at("selected")==before.at("selected"),"text session disturbed");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false) &&
+            send({{"command","readTextObject"},{"objectId",id}}).at("value").at("content")=="Start", "direct text undo");
+    require(send({{"command","control"},{"kind","redo"}}).value("ok",false) &&
+            send({{"command","readTextObject"},{"objectId",id}}).at("value").at("content")=="Done", "direct text redo");
+    require(send({{"command","updateTextObject"},{"objectId",id},{"content","完成\n阶段"},{"generation",generation()}}).value("ok",false) &&
+            send({{"command","readTextObject"},{"objectId",id}}).at("value").at("content")=="完成\n阶段", "Unicode multiline text");
+    const auto table=send({{"command","table"},{"action","create"},{"x",5},{"y",5},{"rows",2},{"columns",2},{"generation",generation()}});
+    require(table.value("ok",false),"create table for direct cell edit");
+    const auto tableId=table.at("objectId");
+    const auto cells=send({{"command","table"},{"action","read"},{"objectId",tableId}}).at("value");
+    const auto cellBefore=send({{"command","state"}}).at("value");
+    sdk::Json cell={{"command","updateTableCell"},{"objectId",tableId},{"rowId",cells.at("rows")[0].at("id")},
+        {"columnId",cells.at("columns")[0].at("id")},{"content","阶段 one"},{"generation",generation()}};
+    require(send(cell).value("code",std::string{})=="BUSY","active cell editor should reject direct edit");
+    const auto editor=send({{"command","text"},{"action","snapshot"}}).at("value");
+    require(send({{"command","text"},{"action","intent"},{"intent",{{"kind",2},{"clientId","17"},{"requestId","1"},{"target",editor.at("target")},{"token",editor.at("token")}}}}).value("ok",false),"finish cell editor");
+    cell["generation"]=generation();
+    const auto written=send(cell);
+    if(!written.value("ok",false)||!written.value("changed",false)||!written.contains("commit"))throw std::runtime_error("direct cell write: "+written.dump());
+    auto updatedCell=send({{"command","table"},{"action","read"},{"objectId",tableId}}).at("value");
+    require(updatedCell.at("cells")[0].at("text")=="阶段 one" && send({{"command","state"}}).at("value").at("selected")==cellBefore.at("selected"),"direct cell readback and selection");
+    require(send(cell).value("code",std::string{})=="STALE","stale cell write accepted");
+    cell["generation"]=generation();const auto noChange=send(cell);
+    require(noChange.value("ok",false)&&!noChange.at("changed").get<bool>()&&!noChange.contains("commit"),"cell no-op committed");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false) && send({{"command","table"},{"action","read"},{"objectId",tableId}}).at("value").at("cells")[0].at("text")=="", "cell undo");
+    require(send({{"command","control"},{"kind","redo"}}).value("ok",false) && send({{"command","table"},{"action","read"},{"objectId",tableId}}).at("value").at("cells")[0].at("text")=="阶段 one", "cell redo");
+    const auto priorSelection=send({{"command","state"}}).at("value").at("selected");
+    const auto sticky=send({{"command","sticky"},{"action","create"},{"size",80},{"x",100},{"y",100},{"preserveSelection",true}});
+    require(sticky.value("ok",false),"create sticky for direct text");
+    const auto note=send({{"command","updateStickyText"},{"objectId",sticky.at("objectId")},{"content","Note"},{"generation",generation()}});
+    require(note.value("ok",false)&&note.at("changed").get<bool>()&&!note.at("childId").is_null(),"create sticky text child");
+    const auto child=note.at("childId");
+    require(send({{"command","readTextObject"},{"objectId",child}}).at("value").at("content")=="Note"&&
+       send({{"command","state"}}).at("value").at("selected")==priorSelection,"sticky text changed unrelated selection");
+    const auto noopNote=send({{"command","updateStickyText"},{"objectId",sticky.at("objectId")},{"content","Note"},{"generation",generation()}});
+    require(noopNote.value("ok",false)&&!noopNote.at("changed").get<bool>()&&!noopNote.contains("commit"),"sticky text no-op");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false)&&send({{"command","control"},{"kind","redo"}}).value("ok",false)&&
+       send({{"command","readTextObject"},{"objectId",child}}).at("value").at("content")=="Note","sticky text history");
+    require(send({{"command","close"}}).value("ok",false),"close text session");
+}
 }
 int main(){
+    programmaticSession();
+    programmaticTextSession();
+    programmaticImageSession();
     std::vector<std::uint8_t> lastOperation;
     sdk::SessionCallbacks callbacks;callbacks.context=&lastOperation;
     callbacks.operation=[](void* context,const std::uint8_t* data,std::size_t size)noexcept{

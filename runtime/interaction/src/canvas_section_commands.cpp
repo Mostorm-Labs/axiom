@@ -328,9 +328,13 @@ std::optional<interaction::SubmitResult> CanvasEditingRuntime::tryCommitSectionD
 runtime::SectionOutcome CanvasEditingRuntime::executeSectionIntent(const runtime::SectionIntent& intent) noexcept {
     return executeSectionCommand(intent,nullptr);
 }
+runtime::SectionOutcome CanvasEditingRuntime::executeProgrammaticGroup(const runtime::SectionIntent& intent) noexcept {
+    if (intent.action!=runtime::SectionAction::kGroup) return {};
+    return executeSectionCommand(intent,nullptr,nullptr,true);
+}
 
 runtime::SectionOutcome CanvasEditingRuntime::executeSectionCommand(const runtime::SectionIntent& intent,
-    const semantic::SetTransformsOp* confirmedDrop, const semantic::PropertyBag* appearance) noexcept {
+    const semantic::SetTransformsOp* confirmedDrop, const semantic::PropertyBag* appearance, bool preserveSelection) noexcept {
     using A=runtime::SectionAction;using Failure=runtime::SectionFailure;
     const bool groupWrap=intent.action==A::kGroup;
     const bool groupRelease=intent.action==A::kUngroup;
@@ -384,12 +388,14 @@ runtime::SectionOutcome CanvasEditingRuntime::executeSectionCommand(const runtim
            (interaction_&&interaction_->textSession()&&interaction_->textSession()->read().phase!=runtime::TextPhase::kClosed))return fail(Failure::kBusy);
         const auto* object=semanticObjects_.find(intent.objectId);
         auto chosen=roots(intent.objects,semanticObjects_);
+        if (preserveSelection) for (auto selected:selection_.selected()) for (auto target:chosen)
+            if (under(selected,target,semanticObjects_) || under(target,selected,semanticObjects_)) return fail(Failure::kBusy);
         const bool selectionOnly=intent.action==A::kSelect||intent.action==A::kSelectChildren||intent.action==A::kEnterGroupScope||intent.action==A::kLeaveGroupScope;
         if(!selectionOnly) {
             auto checked=chosen;if(object)checked.push_back(object->id);if(intent.parentId)checked.push_back(*intent.parentId);
             if((groupWrap||groupRelease)&&std::any_of(checked.begin(),checked.end(),[&](auto id){return !textWritable(id);}))
                 return fail(Failure::kInvalidTarget);
-            if(const auto scope=selection_.groupScope())
+            if(const auto scope=selection_.groupScope();scope && !preserveSelection)
                 for(auto id:checked)if(!under(id,*scope,semanticObjects_))return fail(Failure::kInvalidHierarchy);
             for(auto id:checked)if(const auto* record=sceneCoordinator_->runtimeScene().find(id))
                 for(const auto& property:record->properties.entries)
@@ -589,7 +595,7 @@ runtime::SectionOutcome CanvasEditingRuntime::executeSectionCommand(const runtim
         if(!accepted)return fail(Failure::kCommandRejected);
         // Prepared local consequence is installed before the same owner publishes
         // Scene; no delayed Scene callback can overwrite a newer selection.
-        selection_=std::move(afterSelection);selectionView_.reset();
+        if (!preserveSelection) { selection_=std::move(afterSelection);selectionView_.reset(); }
         publishAdmitted();canonicalPresentationDirty_=true;
         result.failure=Failure::kNone;result.canonical=runtime::SectionCanonicalOutcome::kCommitted;
         result.operationId=operationId.value();result.semanticGeneration=semanticGeneration().value();result.sceneRevision=sceneRevision();

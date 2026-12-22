@@ -41,6 +41,21 @@ class CanvasRuntimeFacade : public RuntimeFacade {
  public:
 #endif
   ~CanvasRuntimeFacade() override;
+  [[nodiscard]] ProgrammaticStrokeResult submitProgrammaticStroke(const ProgrammaticStrokeRequest&) override;
+  [[nodiscard]] ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) override;
+  [[nodiscard]] ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) override;
+  [[nodiscard]] ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) override;
+  [[nodiscard]] ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) override;
+  [[nodiscard]] ProgrammaticTextResult updateProgrammaticStickyText(const ProgrammaticTextUpdate&) override;
+  [[nodiscard]] std::optional<std::string> readProgrammaticText(foundation::ObjectId) const override;
+  [[nodiscard]] ProgrammaticTextResult transformProgrammaticObjects(const ProgrammaticTransformRequest&) override;
+  [[nodiscard]] ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) override;
+  [[nodiscard]] ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const override;
+  [[nodiscard]] ProgrammaticStrokeResult groupProgrammaticObjects(const ProgrammaticGroupRequest&) override;
+  [[nodiscard]] ProgrammaticTextResult replaceProgrammaticImage(const ImageReplaceRequest&, std::uint64_t) override;
+  [[nodiscard]] ProgrammaticTextResult updateProgrammaticCell(const ProgrammaticCellUpdate&) override;
+  [[nodiscard]] ProgrammaticTextResult orderProgrammaticObjects(const ProgrammaticOrderRequest&) override;
+  [[nodiscard]] ProgrammaticTextResult styleProgrammaticObjects(const ProgrammaticAppearanceRequest&) override;
   [[nodiscard]] FontImportResult importFont(
       std::vector<std::uint8_t>, std::optional<foundation::ObjectId> fallback);
   [[nodiscard]] ClipboardResult clipboardCommand(const ClipboardRequest&) override;

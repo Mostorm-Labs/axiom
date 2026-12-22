@@ -12,6 +12,7 @@
 #include "canvas/runtime/appearance.hpp"
 #include "canvas/runtime/object_clipboard.hpp"
 #include "canvas/runtime/vector_path_input.hpp"
+#include "canvas/runtime/programmatic_ink.hpp"
 
 #include <utility>
 #include <vector>
@@ -22,6 +23,21 @@ namespace canvas::runtime {
 class RuntimeFacade {
  public:
   virtual ~RuntimeFacade() = default;
+  [[nodiscard]] virtual ProgrammaticStrokeResult submitProgrammaticStroke(const ProgrammaticStrokeRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticStickyText(const ProgrammaticTextUpdate&) { return {}; }
+  [[nodiscard]] virtual std::optional<std::string> readProgrammaticText(foundation::ObjectId) const { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult transformProgrammaticObjects(const ProgrammaticTransformRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const { return {}; }
+  [[nodiscard]] virtual ProgrammaticStrokeResult groupProgrammaticObjects(const ProgrammaticGroupRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult replaceProgrammaticImage(const ImageReplaceRequest&, std::uint64_t) { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticCell(const ProgrammaticCellUpdate&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult orderProgrammaticObjects(const ProgrammaticOrderRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticTextResult styleProgrammaticObjects(const ProgrammaticAppearanceRequest&) { return {}; }
   [[nodiscard]] virtual ClipboardResult clipboardCommand(const ClipboardRequest&) { return {}; }
   [[nodiscard]] virtual bool transientInkActive() const noexcept { return false; }
   [[nodiscard]] virtual ImageExportResult exportImage(const ImageExportOptions&) noexcept { return {}; }

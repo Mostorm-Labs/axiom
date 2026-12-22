@@ -1,5 +1,20 @@
 # Native Host contract
 
+`submitStroke` and `erasePath` use the same JSON requests and results as the
+Web facade's programmatic round-ink contract in `sdk/web/README.md`. They run
+on the owning Session thread through `axiom_native_call` or `axiom_call`; the
+normal caller copies and releases response buffers using that ABI's rules.
+They require explicit local-single-user permission. Their commit is not a
+presentation or persistence acknowledgement. No internal brush/session,
+selection, or document object crosses the native boundary.
+
+The programmatic shape, text, cell, image, object-query, transform, style,
+ordering, grouping and deletion
+requests use the same Session transport vocabulary and concurrency rules as
+the Web facade documented in `sdk/web/README.md`. Native consumers retain the
+ABI's owner-thread and response-buffer ownership rules; the caller-side native
+controller returns asynchronous results for reads as well as mutations.
+
 A Host must provide the existing Runtime platform seam, not a parallel editor:
 
 1. Create one `Session` and open a document with a full 128-bit ID.

@@ -68,6 +68,7 @@ struct StickyCreateRequest final {
   semantic::StickyContent content{200.0, 200.0};
   semantic::Placement placement{};
   semantic::Transform2D transform{};
+  bool preserveSelection = false;
 };
 struct StickyCommandReceipt final {
   ConnectorCommandState state = ConnectorCommandState::kRejected;

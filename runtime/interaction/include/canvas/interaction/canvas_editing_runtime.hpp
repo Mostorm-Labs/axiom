@@ -263,6 +263,27 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   // and present output, but it cannot own BrushRuntime/BrushDefinition state.
   [[nodiscard]] bool beginBrushSession(std::uint64_t pointerId,
                                        std::uint32_t profile = 1U) noexcept;
+  // Internal command path: explicit brush and confirmed document-space samples.
+  [[nodiscard]] std::optional<foundation::ObjectId> submitProgrammaticStroke(
+      const foundation::InkBrushConfig&, std::span<const ink::BrushSample>) noexcept;
+  [[nodiscard]] std::optional<std::vector<foundation::ObjectId>> applyProgrammaticErasePath(
+      std::span<const foundation::WorldPoint>, double diameter, bool* locked = nullptr) noexcept;
+  [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticShape(
+      std::uint32_t kind, double x, double y, double width, double height,
+      const runtime::CanvasAppearance&) noexcept;
+  [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticText(
+      double x, double y, double width, std::string_view content,
+      std::optional<foundation::ObjectId> parent = std::nullopt) noexcept;
+  [[nodiscard]] std::optional<bool> updateProgrammaticText(
+      foundation::ObjectId, std::string_view content) noexcept;
+  [[nodiscard]] std::optional<std::string> readProgrammaticText(foundation::ObjectId) const;
+  [[nodiscard]] std::optional<bool> updateProgrammaticCell(foundation::ObjectId, foundation::ObjectId, foundation::ObjectId, std::string_view) noexcept;
+  [[nodiscard]] std::optional<bool> orderProgrammaticObjects(const std::vector<foundation::ObjectId>&, bool) noexcept;
+  [[nodiscard]] std::optional<bool> styleProgrammaticObjects(const std::vector<foundation::ObjectId>&, const runtime::AppearancePatch&) noexcept;
+  [[nodiscard]] std::optional<bool> transformProgrammaticObjects(
+      std::span<const foundation::ObjectId>, const semantic::Transform2D&, std::uint64_t generation) noexcept;
+  [[nodiscard]] std::optional<bool> deleteProgrammaticObjects(
+      std::span<const foundation::ObjectId>, std::uint64_t generation) noexcept;
   [[nodiscard]] bool selectTool(ToolMode mode) noexcept;
   [[nodiscard]] bool setPanTool(bool enabled) noexcept;
   [[nodiscard]] bool panTool() const noexcept { return panTool_; }
@@ -278,6 +299,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void cancelRegionSelection() noexcept;
   [[nodiscard]] bool selectAtViewPoint(float x, float y) noexcept;
   [[nodiscard]] runtime::SectionOutcome executeSectionIntent(const runtime::SectionIntent&) noexcept;
+  [[nodiscard]] runtime::SectionOutcome executeProgrammaticGroup(const runtime::SectionIntent&) noexcept;
   [[nodiscard]] runtime::SectionSnapshot sectionSnapshot(foundation::ObjectId = {}) const;
   [[nodiscard]] runtime::BoardOverview boardOverview() const;
   [[nodiscard]] std::optional<runtime::SectionOutcome> removeSelectedSections() noexcept;
@@ -824,7 +846,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::optional<semantic::ObjectRecord> textPresentation();
   bool expandShapeLabel(semantic::ObjectId);
   bool textClosed() const noexcept override { return closed_; }
-  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit) const;
+  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit, bool rejectReadOnly = false, bool* locked = nullptr) const;
   [[nodiscard]] bool applyPartialErasePreview(render::ReferenceDrawList&) const;
   [[nodiscard]] bool appendPartialEraseMasks(std::span<render::ReferenceTraversalEntry>) const;
   bool textWritable(semantic::ObjectId) const noexcept override;
@@ -848,7 +870,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::pair<float,float> textContentPoint(float x,float y) const noexcept override { return viewportController_->viewToContent(x,y); }
   void observeApplied(const semantic::Operation&, const semantic::ApplyResult&) noexcept;
   void observeApplied(const semantic::Operation&, semantic::ApplyResult&&) noexcept;
-  [[nodiscard]] bool deleteObjectBatch(std::vector<foundation::ObjectId> ids, bool allowCascade = true);
+  [[nodiscard]] bool deleteObjectBatch(std::vector<foundation::ObjectId> ids, bool allowCascade = true, bool clearSelection = true);
   [[nodiscard]] bool applyLocalHistoryOperation(
       semantic::Operation forward, semantic::Operation inverse,
       std::span<const std::uint8_t> verifiedBytes = {}) noexcept;
@@ -998,7 +1020,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool sectionBoundaryPointer(const input::PointerKey&,input::PointerPhase,float,float) noexcept;
   bool placeInContainingSection(semantic::ObjectRecord& worldRecord,std::optional<semantic::ObjectId> preferred={}) const;
   std::optional<interaction::SubmitResult> tryCommitSectionDrop(const semantic::SetTransformsOp&, foundation::WorldPoint release) noexcept;
-  runtime::SectionOutcome executeSectionCommand(const runtime::SectionIntent&,const semantic::SetTransformsOp* confirmedDrop, const semantic::PropertyBag* appearance = nullptr) noexcept;
+  runtime::SectionOutcome executeSectionCommand(const runtime::SectionIntent&,const semantic::SetTransformsOp* confirmedDrop, const semantic::PropertyBag* appearance = nullptr, bool preserveSelection = false) noexcept;
   struct SectionTitleEditorFocus final {
     foundation::ObjectId section;
     std::uint64_t selectionRevision;

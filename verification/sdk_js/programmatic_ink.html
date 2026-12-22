@@ -1,0 +1,245 @@
+<!doctype html><meta charset="utf-8"><title>Programmatic native ink</title>
+<style>body{font:16px system-ui;background:#edf1f7}.mount{width:400px;height:300px;background:white}pre{white-space:pre-wrap}</style>
+<div id="board" class="mount"></div><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const results=[], errors=[];
+const check=(value,label)=>{if(!value)throw Error(label);results.push(label);};
+const options={documentId:'19300000000000000000000000000001',permission:'localSingleUser',
+  builtinFonts:false,onError:e=>errors.push(String(e))};
+const mount=document.getElementById('board');
+let sdk;
+try {
+  sdk=await createRuntime({...options,mount});
+  const buildInfo=sdk.readBuildInfo();
+  check(buildInfo.features.programmaticInk===1,'capability');
+  sdk.data.attach(); const packets=[]; const stop=sdk.subscribeOperations(p=>packets.push(p));
+  const initial=sdk.readState();
+  const lines=[
+    [[65,120],[67,98],[80,83],[103,76],[127,78],[148,90],[155,110],[153,133],[140,150],[120,158],[96,157],[77,147],[65,120]],
+    [[84,84],[75,55],[77,26],[88,20],[98,35],[102,76]],
+    [[119,77],[126,35],[138,20],[148,29],[147,57],[138,86]],
+    [[91,110],[93,115]],[[130,110],[128,115]],[[107,125],[113,129],[119,125]],
+    [[113,129],[113,138],[105,142]],[[113,138],[121,142]],
+    [[78,127],[48,121]],[[78,135],[48,139]],[[147,127],[178,121]],[[147,135],[178,139]]];
+  const brush={size:4,color:[.08,.24,.74,1]};
+  const created=[];
+  for(const line of lines) created.push(await sdk.submitStroke({brush,samples:line.map(([x,y],i)=>({x,y,tMs:i*16}))}));
+  check(created.every(v=>v.objectId.length===32&&v.commit.operationId.length===32),'created receipts');
+  check(new Set(created.map(v=>v.objectId)).size===lines.length,'unique identities');
+  check(sdk.readState().objects===lines.length,'native objects');
+  check(sdk.readState().tool===initial.tool&&JSON.stringify(sdk.readState().selected)===JSON.stringify(initial.selected),'tool and selection unchanged');
+  let rejected=false;try{await sdk.submitStroke({brush,samples:[{x:1,y:2,tMs:-1}]});}catch(e){rejected=e.code==='INVALID_ARGUMENT';}
+  check(rejected&&sdk.readState().objects===lines.length,'invalid rejection is atomic');
+  const miss=await sdk.erasePath({points:[[2,2],[4,2]],diameter:2});
+  check(!miss.changed&&!miss.commit,'erase miss');
+  const erase=await sdk.erasePath({points:[[48,118],[48,125]],diameter:6});
+  check(erase.changed&&erase.affectedObjectIds.length>0&&!!erase.commit,'erase committed');
+  await sdk.undo();await sdk.redo();check(sdk.readState().objects===lines.length,'erase undo redo');
+  const png=await sdk.exportImage({bounds:[0,0,250,200],padding:0});
+  check(png.bytes.length>100,'image export');
+  await sdk.dispatchEvents();
+  check(packets.length>=lines.length+3,'operations retained');
+  const checkpoint={generation:sdk.readState().generation,documentRevision:'1',recoveryFrontier:[8,1,16,1,24,1]};
+  const saved=await sdk.captureSnapshot(checkpoint);
+  check(saved.bytes.length>0,'snapshot');
+  sdk.data.release(packets.at(-1));stop();await sdk.close();
+  sdk=await createRuntime({...options,mount,restore:{bytes:saved.bytes,metadata:{...checkpoint,checkpointDigest:saved.checkpointDigest,resourceBinding:'55'}}});
+  check(sdk.readState().objects===lines.length,'restored native objects');
+  const edit=await sdk.erasePath({points:[[178,136],[178,142]],diameter:5});
+  check(edit.changed&&edit.affectedObjectIds.length>0,'restored stroke editable');
+  await sdk.undo();check(sdk.readState().objects===lines.length,'restored edit undo');
+  {
+    const flowMount=document.createElement('div');flowMount.className='mount';document.body.append(flowMount);
+    const flowOptions={...options,documentId:'19300000000000000000000000000002',mount:flowMount,builtinFonts:true};
+    let flow=await createRuntime(flowOptions);
+    check(flow.readBuildInfo().features.programmaticShapes===1,'shape capability');
+    const boxes=[];
+    for(const x of [20,145,270]) boxes.push(await flow.createShape({kind:'rectangle',bounds:{x,y:80,width:85,height:50}}));
+    const texts=[];
+    for(const [x,content] of [[28,'Start'],[153,'Review'],[278,'Done']])
+      texts.push(await flow.createTextObject({x,y:95,width:68,content}));
+    const editText=await flow.updateTextObject({objectId:texts[1].objectId,content:'Check',generation:flow.readState().generation});
+    check(editText.changed&&flow.readTextObject(texts[1].objectId).content==='Check','direct text update');
+    const connectors=[];
+    for(let i=0;i<2;i++) connectors.push(await flow.createConnector({start:{objectId:boxes[i].objectId,port:2},end:{objectId:boxes[i+1].objectId,port:4},routing:1}));
+    check(flow.readState().objects===8&&flow.readState().selected.length===0,'three shapes, labels and two bound connectors');
+    const shapeQuery=flow.queryObjects({kinds:['shape']});
+    check(shapeQuery.objects.length===3&&shapeQuery.generation===flow.readState().generation,'read-only shape query');
+    check(flow.readConnector(connectors[0].objectId).start.objectId===boxes[0].objectId,'connector identity readback');
+    const waitRoute=async()=>{for(let i=0;i<120;i++){const r=flow.readConnector(connectors[0].objectId);if(r.routeStatus===1&&r.route.length>1)return r;await new Promise(resolve=>setTimeout(resolve,25));}throw Error('connector route timeout');};
+    const original=await waitRoute();
+    const move=await flow.transformObjects({objectIds:[boxes[1].objectId,texts[1].objectId],matrix:[1,0,0,1,0,20],generation:flow.readState().generation});
+    check(move.changed&&flow.readState().selected.length===0,'node and text moved by ID');
+    let rerouted;
+    for(let i=0;i<120;i++){const r=await waitRoute();if(JSON.stringify(r.route)!==JSON.stringify(original.route)){rerouted=r;break;}await new Promise(resolve=>setTimeout(resolve,25));}
+    check(!!rerouted&&rerouted.end.objectId===boxes[1].objectId,'bound connector followed moved node');
+    await flow.setConnectorEndpoint({objectId:connectors[0].objectId,side:'end',endpoint:{objectId:boxes[2].objectId,port:4},generation:flow.readState().generation});
+    check(flow.readConnector(connectors[0].objectId).end.objectId===boxes[2].objectId,'connector reconnected by ID');
+    await flow.setConnectorEndpoint({objectId:connectors[0].objectId,side:'end',endpoint:{objectId:boxes[1].objectId,port:4},generation:flow.readState().generation});
+    await flow.updateTextObject({objectId:texts[1].objectId,content:'Review',generation:flow.readState().generation});
+    check(flow.readTextObject(texts[1].objectId).content==='Review','text remains editable after move');
+    await waitRoute();
+    const image=await flow.exportImage({bounds:[0,0,400,200],padding:0});check(image.bytes.length>100,'shape image export');
+    const preview=document.createElement('img');preview.id='flow-preview';preview.style.cssText='position:absolute;left:420px;top:8px;width:400px;height:200px';
+    preview.src=URL.createObjectURL(new Blob([image.bytes],{type:image.mimeType}));document.body.append(preview);
+    const cp={generation:flow.readState().generation,documentRevision:'1',recoveryFrontier:[8,1,16,1,24,1]};
+    const snap=await flow.captureSnapshot(cp);await flow.close();
+    flow=await createRuntime({...flowOptions,restore:{bytes:snap.bytes,metadata:{...cp,checkpointDigest:snap.checkpointDigest,resourceBinding:'55'}}});
+    check(flow.readState().objects===8&&flow.readConnector(connectors[1].objectId).end.objectId===boxes[2].objectId&&
+      flow.readTextObject(texts[1].objectId).content==='Review','bound shapes and text restored');
+    const deleted=await flow.deleteObjects({objectIds:[texts[0].objectId],generation:flow.readState().generation});
+    check(deleted.changed&&flow.readState().objects===7,'delete by ID');
+    await flow.undo();check(flow.readState().objects===8,'delete undo');
+    const extra1=await flow.createShape({kind:'ellipse',bounds:{x:20,y:240,width:40,height:30}});
+    const extra2=await flow.createShape({kind:'ellipse',bounds:{x:80,y:240,width:40,height:30}});
+    const grouped=await flow.groupObjects({objectIds:[extra1.objectId,extra2.objectId],generation:flow.readState().generation});
+    check(grouped.objectId.length===32&&flow.readState().selected.length===0,'group by ID preserves selection');
+    await flow.undo();check(flow.readState().objects===10,'group undo');
+    const sticky=await flow.createSticky({x:250,y:220,size:50,preserveSelection:true});
+    const stickyStyle=await flow.styleObjects({objectIds:[sticky.objectId],patch:{fillKind:'solid',fill:[1,.9,.4,1]},generation:flow.readState().generation});
+    const stickyMove=await flow.transformObjects({objectIds:[sticky.objectId],matrix:[1,0,0,1,5,0],generation:flow.readState().generation});
+    const stickyQuery=flow.queryObjects({kinds:['sticky']});
+    if(!stickyStyle.changed||!stickyMove.changed||stickyQuery.objects.length!==1||flow.readState().selected.length!==0)
+      throw Error('sticky ID details: '+JSON.stringify({stickyStyle,stickyMove,stickyQuery,selected:flow.readState().selected}));
+    check(true,'sticky created and edited by ID');
+    const note=await flow.updateStickyText({objectId:sticky.objectId,content:'Note',generation:flow.readState().generation});
+    check(note.changed&&flow.readTextObject(note.childId).content==='Note'&&flow.readState().selected.length===0,'sticky text by ID');
+    await flow.undo();await flow.redo();check(flow.readTextObject(note.childId).content==='Note','sticky text undo redo');
+    const styled=await flow.styleObjects({objectIds:[extra1.objectId,extra2.objectId],patch:{opacity:.5},generation:flow.readState().generation});
+    check(styled.changed&&flow.readState().selected.length===0,'style by ID');
+    await flow.undo();await flow.redo();
+    const ordered=await flow.orderObjects({objectIds:[boxes[0].objectId],placement:'front',generation:flow.readState().generation});
+    check(ordered.changed&&flow.readState().selected.length===0,'order by ID');
+    await flow.undo();await flow.redo();
+    const pic1=await flow.importImage(png.bytes,'image/png');
+    await flow.importImage(png.bytes,'image/png');
+    const selection=JSON.stringify(flow.readState().selected);
+    const replaced=await flow.replaceImageById(image.bytes,'image/png',{objectId:pic1.objectId,generation:flow.readState().generation});
+    check(replaced.changed&&JSON.stringify(flow.readState().selected)===selection,'image replace by ID preserves selection');
+    await flow.undo();await flow.redo();
+    const table=await flow.table.create({x:20,y:20,rows:2,columns:2});
+    await flow.text.finish();
+    const tableView=flow.table.read(table.objectId);
+    const cell=await flow.updateTableCell({objectId:table.objectId,rowId:tableView.rows[0].id,columnId:tableView.columns[0].id,content:'Ready',generation:flow.readState().generation});
+    check(cell.changed&&flow.table.read(table.objectId).cells[0].text==='Ready','table cell update by ID');
+    await flow.undo();check(flow.table.read(table.objectId).cells[0].text==='','table cell undo');
+    await flow.redo();check(flow.table.read(table.objectId).cells[0].text==='Ready','table cell redo');
+    await flow.text.edit(sticky.objectId);const stickyEditor=flow.text.read();let noteBusy=false;
+    try{await flow.updateStickyText({objectId:sticky.objectId,content:'Conflict',generation:flow.readState().generation});}catch(error){noteBusy=error.code==='BUSY';}
+    check(noteBusy&&flow.text.read().phase===stickyEditor.phase&&JSON.stringify(flow.text.read().token)===JSON.stringify(stickyEditor.token),'sticky editor conflict preserves session');
+    await flow.text.finish();
+    await flow.close();flowMount.remove();
+  }
+  {
+    const pathMount=document.createElement('div');pathMount.className='mount';document.body.append(pathMount);
+    const pathRuntime=await createRuntime({...options,documentId:'19300000000000000000000000000004',mount:pathMount,builtinFonts:true});
+    const commands=[{op:'move',point:[10,10]},{op:'line',point:[100,10]},{op:'line',point:[50,100]},{op:'close'}];
+    const vector=await pathRuntime.createVectorPath({commands});
+    check(pathRuntime.readVectorPath(vector.objectId).commands.length===4,'vector path retained');
+    const output=await pathRuntime.exportImage({bounds:[0,0,120,120],padding:0});
+    const bitmap=await createImageBitmap(new Blob([output.bytes],{type:output.mimeType}));
+    const surface=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=surface.getContext('2d');ctx.drawImage(bitmap,0,0);
+    const pixels=ctx.getImageData(0,0,bitmap.width,bitmap.height).data;let colored=0;
+    for(let i=0;i<pixels.length;i+=4)if(pixels[i+3]>0&&(pixels[i]<240||pixels[i+1]<240||pixels[i+2]<240))colored++;
+    check(colored>20,'vector path visible in export');bitmap.close();
+    const textObject=await pathRuntime.createTextObject({x:10,y:150,width:100,content:'Editing'});
+    await pathRuntime.text.edit(textObject.objectId);
+    const active=pathRuntime.text.read(),selectedBefore=JSON.stringify(pathRuntime.readState().selected);
+    await pathRuntime.submitStroke({brush,samples:[{x:10,y:200,tMs:0},{x:30,y:210,tMs:16}]});
+    const activeBox1=await pathRuntime.createShape({kind:'ellipse',bounds:{x:100,y:200,width:30,height:30}});
+    const activeBox2=await pathRuntime.createShape({kind:'rectangle',bounds:{x:180,y:200,width:30,height:30}});
+    const activeBox3=await pathRuntime.createShape({kind:'rectangle',bounds:{x:250,y:200,width:30,height:30}});
+    const activeConnector=await pathRuntime.createConnector({start:{objectId:activeBox1.objectId,port:2},end:{objectId:activeBox2.objectId,port:4},routing:1});
+    await pathRuntime.setConnectorEndpoint({objectId:activeConnector.objectId,side:'end',endpoint:{objectId:activeBox3.objectId,port:4},generation:pathRuntime.readState().generation});
+    let sameTextBusy=false,styleBusy=false;
+    try{await pathRuntime.updateTextObject({objectId:textObject.objectId,content:'Conflict',generation:pathRuntime.readState().generation});}catch(error){sameTextBusy=error.code==='BUSY';}
+    try{await pathRuntime.styleObjects({objectIds:[activeBox1.objectId],patch:{opacity:.5},generation:pathRuntime.readState().generation});}catch(error){styleBusy=error.code==='BUSY';}
+    check(sameTextBusy&&styleBusy,'conflicting direct commands reject without finishing editor');
+    const afterActive=pathRuntime.text.read();
+    if(!(active.phase!==0&&afterActive.phase===active.phase&&JSON.stringify(afterActive.token)===JSON.stringify(active.token)&&
+      JSON.stringify(pathRuntime.readState().selected)===selectedBefore))throw Error('active editor details: '+JSON.stringify({active,afterActive,selectedBefore,selectedAfter:pathRuntime.readState().selected}));
+    check(true,'stroke shape and connector preserve unrelated active editor');
+    await pathRuntime.text.finish();await pathRuntime.close();pathMount.remove();
+  }
+  if (new URLSearchParams(location.search).has('axis')) {
+    const {DocumentSession,IndexedDbStorageAdapter,exportDocumentBundle,importDocumentBundle,restoreImageResources}=await import('./axis-probe.mjs');
+    await sdk.close();
+    const adapter=new IndexedDbStorageAdapter('axiom-193-source');
+    const axis=new DocumentSession({documentId:options.documentId,adapter});
+    sdk=await createRuntime({...options,mount});axis.bindRuntime(sdk);
+    for(const line of lines) await sdk.submitStroke({brush,samples:line.map(([x,y],i)=>({x,y,tMs:i*16}))});
+    const changed=await sdk.erasePath({points:[[48,118],[48,125]],diameter:6});
+    check(changed.changed,'axis source erase');
+    const savedByAxis=await axis.checkpoint();
+    const journal=await adapter.readJournal(options.documentId);
+    check(journal.length>=lines.length+1 && savedByAxis.bytes.length>0,'Axis IndexedDB journal and checkpoint');
+    check(sdk.data.status().pending===0,'Axis released operation custody after local writes');
+    const bundle=await exportDocumentBundle({session:axis});
+    check(bundle.length>savedByAxis.bytes.length,'Axis editable bundle export');
+    await axis.close();
+    const importedAdapter=new IndexedDbStorageAdapter('axiom-193-import');
+    await importDocumentBundle({bundleBytes:bundle,targetDocumentId:options.documentId,adapter:importedAdapter});
+    const restoredAxis=new DocumentSession({documentId:options.documentId,adapter:importedAdapter});
+    const {checkpoint,pendingReplayOps}=await restoredAxis.getRestoreConfig();
+    check(!!checkpoint && pendingReplayOps.length===0,'Axis bundle imported to IndexedDB');
+    sdk=await createRuntime({...options,mount,restore:{bytes:checkpoint.bytes,metadata:{documentRevision:checkpoint.documentRevision,
+      recoveryFrontier:checkpoint.recoveryFrontier,checkpointDigest:checkpoint.checkpointDigest,resourceBinding:'1'}}});
+    restoredAxis.bindRuntime(sdk);
+    check(sdk.readState().objects===lines.length,'Axis bundle reopened native strokes');
+    const postRestore=await sdk.erasePath({points:[[178,136],[178,142]],diameter:5});
+    check(postRestore.changed,'Axis restored stroke editable');
+    await sdk.undo();
+    await restoredAxis.checkpoint();
+    check((await importedAdapter.readJournal(options.documentId)).length>=2,'restored edits locally durable');
+    {
+      const flowId='19300000000000000000000000000003';
+      const flowMount=document.createElement('div');flowMount.className='mount';document.body.append(flowMount);
+      const flowOptions={...options,documentId:flowId,mount:flowMount,builtinFonts:true};
+      const flowStore=new IndexedDbStorageAdapter('axiom-193-flow-source');
+      const flowAxis=new DocumentSession({documentId:flowId,adapter:flowStore});
+      let persistedFlow=await createRuntime(flowOptions);flowAxis.bindRuntime(persistedFlow);
+      const nodes=[];
+      for(const x of [20,145,270])nodes.push(await persistedFlow.createShape({kind:'rectangle',bounds:{x,y:80,width:85,height:50}}));
+      const label=await persistedFlow.createTextObject({x:153,y:95,width:68,content:'Review'});
+      const link=await persistedFlow.createConnector({start:{objectId:nodes[0].objectId,port:2},end:{objectId:nodes[1].objectId,port:4},routing:1});
+      await persistedFlow.createConnector({start:{objectId:nodes[1].objectId,port:2},end:{objectId:nodes[2].objectId,port:4},routing:1});
+      const asset=await persistedFlow.importImage(png.bytes,'image/png');
+      const redSurface=new OffscreenCanvas(2,2),red=redSurface.getContext('2d');red.fillStyle='red';red.fillRect(0,0,2,2);
+      const redBytes=new Uint8Array(await (await redSurface.convertToBlob({type:'image/png'})).arrayBuffer());
+      await persistedFlow.replaceImageById(redBytes,'image/png',{objectId:asset.objectId,generation:persistedFlow.readState().generation});
+      const axisSticky=await persistedFlow.createSticky({x:20,y:200,size:50,preserveSelection:true});
+      const axisNote=await persistedFlow.updateStickyText({objectId:axisSticky.objectId,content:'Note',generation:persistedFlow.readState().generation});
+      const axisTable=await persistedFlow.table.create({x:100,y:200,rows:1,columns:1});await persistedFlow.text.finish();
+      const axisCells=persistedFlow.table.read(axisTable.objectId);
+      await persistedFlow.updateTableCell({objectId:axisTable.objectId,rowId:axisCells.rows[0].id,columnId:axisCells.columns[0].id,content:'Ready',generation:persistedFlow.readState().generation});
+      await flowAxis.checkpoint();const flowBundle=await exportDocumentBundle({session:flowAxis});
+      check((await flowStore.readJournal(flowId)).length>=6&&flowBundle.length>0,'Axis flow journal and bundle');
+      await flowAxis.close();
+      const flowImported=new IndexedDbStorageAdapter('axiom-193-flow-import');
+      await importDocumentBundle({bundleBytes:flowBundle,targetDocumentId:flowId,adapter:flowImported});
+      const reopenedAxis=new DocumentSession({documentId:flowId,adapter:flowImported});
+      const restore=await reopenedAxis.getRestoreConfig();
+      check(!!restore.checkpoint&&restore.pendingReplayOps.length===0,'Axis flow bundle imported');
+      const cp=restore.checkpoint;
+      persistedFlow=await createRuntime({...flowOptions,restore:{bytes:cp.bytes,metadata:{documentRevision:cp.documentRevision,recoveryFrontier:cp.recoveryFrontier,checkpointDigest:cp.checkpointDigest,resourceBinding:'1'}}});
+      check((await restoreImageResources(persistedFlow.resources,flowImported)).size===0,'Axis image bytes restored');
+      reopenedAxis.bindRuntime(persistedFlow);
+      check(persistedFlow.readState().objects===10&&persistedFlow.readConnector(link.objectId).end.objectId===nodes[1].objectId&&
+        persistedFlow.readTextObject(axisNote.childId).content==='Note'&&persistedFlow.table.read(axisTable.objectId).cells[0].text==='Ready','Axis reopened bound flow sticky and table');
+      await persistedFlow.transformObjects({objectIds:[nodes[1].objectId,label.objectId],matrix:[1,0,0,1,0,10],generation:persistedFlow.readState().generation});
+      await persistedFlow.updateTextObject({objectId:label.objectId,content:'Reviewed',generation:persistedFlow.readState().generation});
+      await persistedFlow.setConnectorEndpoint({objectId:link.objectId,side:'end',endpoint:{objectId:nodes[2].objectId,port:4},generation:persistedFlow.readState().generation});
+      const replacedAfterOpen=await persistedFlow.replaceImageById(png.bytes,'image/png',{objectId:asset.objectId,generation:persistedFlow.readState().generation});
+      await persistedFlow.updateStickyText({objectId:axisSticky.objectId,content:'Done',generation:persistedFlow.readState().generation});
+      await persistedFlow.updateTableCell({objectId:axisTable.objectId,rowId:axisCells.rows[0].id,columnId:axisCells.columns[0].id,content:'Done',generation:persistedFlow.readState().generation});
+      check(replacedAfterOpen.changed&&persistedFlow.table.read(axisTable.objectId).cells[0].text==='Done'&&persistedFlow.readTextObject(axisNote.childId).content==='Done'&&persistedFlow.readTextObject(label.objectId).content==='Reviewed'&&persistedFlow.readConnector(link.objectId).end.objectId===nodes[2].objectId,'Axis reopened flow image sticky and table editable');
+      await reopenedAxis.checkpoint();check((await flowImported.readJournal(flowId)).length>=3,'Axis flow edits locally durable');
+      await reopenedAxis.close();flowMount.remove();
+    }
+  }
+  await new Promise(r=>setTimeout(r,300));
+  check(errors.length===0,'no runtime errors');
+  document.getElementById('result').textContent=JSON.stringify({status:'PASS',results,errors,buildInfo});
+}catch(error){document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,errors,error:String(error?.stack||error)});}
+</script>
