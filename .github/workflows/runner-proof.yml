@@ -1,21 +1,16 @@
-name: Windows isolated SDK smoke
+name: Windows SDK and interactive desktop verification
 on:
   push:
-    branches: [ci/ui02-submit-v2]
+    branches: ['ci/axiom-ui02-auto-*']
 permissions:
   contents: read
 jobs:
   windows:
-    outputs:
-      packet: ${{ steps.share.outputs.id }}
-      digest: ${{ steps.share.outputs.sha }}
-      dll: ${{ steps.share.outputs.dll }}
-      adapter: ${{ steps.share.outputs.adapter }}
-    if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
+    if: github.event.created && github.actor == 'luckievan' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     runs-on:
       group: nearcast-tx-release-service
       labels: [self-hosted, Windows, X64, build, windows-ci-02]
-    timeout-minutes: 55
+    timeout-minutes: 85
     defaults:
       run:
         shell: powershell
@@ -53,6 +48,19 @@ jobs:
           path: s${{ github.run_id }}
           sparse-checkout: .github/desktop
           persist-credentials: false
+      - name: Verify desktop availability and reviewed scripts
+        run: |
+          $scripts = "$env:GITHUB_WORKSPACE\s$env:GITHUB_RUN_ID\.github\desktop"
+          foreach ($script in Get-ChildItem -LiteralPath $scripts -Filter '*.ps1') {
+            $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$null,[ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell in $($script.Name) $errors" }
+          }
+          . "$scripts\identity.ps1"
+          $scheduler = New-Object -ComObject 'Schedule.Service'
+          $scheduler.Connect()
+          if ((git -C "w$env:GITHUB_RUN_ID" rev-parse HEAD) -cne $env:REV -or
+              (git -C "s$env:GITHUB_RUN_ID" rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Checkout mismatch' }
       - name: Isolate tools
         run: |
           $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
@@ -73,6 +81,8 @@ jobs:
           "AXIOM_SDK_STORE=$root\store" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
           "AXIOM_SDK_MIRROR=$root\mirror" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
           "CANVAS_SKIA_SDK_BASE_URL=$(([uri]"$root\mirror").AbsoluteUri)" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
+      - name: Validate handoff and worker gates
+        run: python -B -m unittest discover "s$env:GITHUB_RUN_ID\.github\desktop"
       - name: Stage read-only locked assets
         env:
           READ_TOKEN: ${{ github.token }}
@@ -114,6 +124,7 @@ jobs:
                   print(a['name'])
                   transfer('https://api.github.com/repos/Mostorm-Labs/axiom/releases/assets/'+str(int(a['id'])),'application/octet-stream',folder/a['name'],a['size'])
       - name: Locked SDK and Windows tests
+        timeout-minutes: 35
         shell: cmd
         run: |
           cd /d "w%GITHUB_RUN_ID%" || exit /b 1
@@ -126,44 +137,28 @@ jobs:
           python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
           python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
-          python ..\s%GITHUB_RUN_ID%\.github\desktop\test_gate.py || exit /b 1
           python ..\s%GITHUB_RUN_ID%\.github\desktop\submit.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output out/assets --revision %REV% || exit /b 1
       - name: Submit the immutable desktop test packet
         id: share
         run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Unexpected runner' }
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
-          $desktop = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" |
-              ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Sort-Object -Unique)
-          if ($desktop.Count -ne 1 -or $desktop[0] -notmatch '^S-1-5-21-' -or $desktop[0] -eq $identity.Value) {
-              throw 'No distinct confirmed ordinary desktop in session 1'
-          }
-          $ui = [Security.Principal.SecurityIdentifier]::new($desktop[0])
-          $access = [Security.AccessControl.DirectorySecurity]::new()
-          $access.SetAccessRuleProtection($true, $false)
-          $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
-          $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
-          $id = [guid]::NewGuid().ToString('N')
-          $dir = Join-Path $env:ProgramData "AxiomUI-$id"
-          if (Test-Path -LiteralPath $dir) { throw 'Collision' }
-          [IO.Directory]::CreateDirectory($dir,$access) | Out-Null
-          try {
-              $zip = Join-Path $dir 'request.zip'
-              $out = Join-Path $dir 'response.json'
-              [IO.File]::Copy("$env:ROOT\request.zip",$zip,$false)
-              $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-              [IO.File]::WriteAllText($out,'')
-              $file = Get-Acl -LiteralPath $out
-              $file.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,'Write','Allow'))
-              Set-Acl -LiteralPath $out -AclObject $file
-              $request = Get-Content -Raw "$env:ROOT\packet\request.json" | ConvertFrom-Json
-              "id=$id","sha=$sha","dll=$($request.dll)","adapter=$($request.adapter)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-              Write-Output "::notice::AxiomUI-$id SHA256=$sha"
-          } catch {
-              Remove-Item -LiteralPath $dir -Recurse -Force
-              throw
-          }
+          & "$env:GITHUB_WORKSPACE\s$env:GITHUB_RUN_ID\.github\desktop\share.ps1"
+      - name: Launch and verify the limited Session 1 Worker
+        timeout-minutes: 26
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+          PACKET_SHA: ${{ steps.share.outputs.sha }}
+          LAUNCHER_SHA: ${{ steps.share.outputs.launcher }}
+          DLL_SHA: ${{ steps.share.outputs.dll }}
+          ADAPTER_SHA: ${{ steps.share.outputs.adapter }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\s$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1"
+      - name: Verify task removal and delete handoff
+        if: always() && runner.name == 'windows-ci-02' && steps.share.outputs.id != ''
+        timeout-minutes: 3
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\s$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly
       - name: Remove isolated checkouts
         if: always() && runner.name == 'windows-ci-02'
         run: |
@@ -171,62 +166,3 @@ jobs:
           if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
           $p = Join-Path $env:GITHUB_WORKSPACE "s$env:GITHUB_RUN_ID"
           if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
-  desktop:
-    needs: windows
-    if: github.run_attempt == 1 && needs.windows.result == 'success'
-    permissions: {}
-    runs-on:
-      group: nearcast-tx-release-service
-      labels: [self-hosted, Windows, X64, build, windows-ci-02]
-    timeout-minutes: 50
-    steps:
-      - name: Verify the ordinary desktop response and clean up
-        env:
-          REV: b50709eb54eb6049ec5739fe364f78d89b2953c8
-          PACKET_ID: ${{ needs.windows.outputs.packet }}
-          PACKET_SHA: ${{ needs.windows.outputs.digest }}
-          DLL_SHA: ${{ needs.windows.outputs.dll }}
-          ADAPTER_SHA: ${{ needs.windows.outputs.adapter }}
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid packet' }
-          $dir = Join-Path $env:ProgramData "AxiomUI-$env:PACKET_ID"
-          if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected path' }
-          $deadline = [DateTime]::UtcNow.AddMinutes(45)
-          try {
-              if ((Get-FileHash -LiteralPath "$dir\request.zip").Hash -ne $env:PACKET_SHA) { throw 'Request digest mismatch' }
-              $out = Join-Path $dir 'response.json'
-              $reply = $null
-              while ([DateTime]::UtcNow -lt $deadline) {
-                  Start-Sleep -Seconds 5
-                  $f = Get-Item -LiteralPath $out
-                  if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint -or $f.Length -gt 8192) { throw 'Unexpected response' }
-                  if ($f.Length -eq 0) { continue }
-                  try {
-                      $stream = [IO.File]::Open($out,'Open','Read','None')
-                  } catch [IO.IOException] { continue }
-                  try {
-                      if ($stream.Length -gt 8192) {throw 'Oversize response'}
-                      $reader = [IO.StreamReader]::new($stream)
-                      $reply = $reader.ReadToEnd() | ConvertFrom-Json
-                  } finally { $stream.Dispose() }
-                  break
-              }
-              if (!$reply) { throw 'Desktop reply timed out' }
-              $expected = @{run=$env:GITHUB_RUN_ID; attempt='1'; revision=$env:REV; workflow=$env:GITHUB_SHA;
-                  adapter=$env:ADAPTER_SHA; dll=$env:DLL_SHA; installed=$env:DLL_SHA; unpacked=$env:DLL_SHA;
-                  gui='SDKWindowsPublicAdapter'; status='PASS'; build='2.3.0.0'; session=1; packet=$env:PACKET_SHA}
-              foreach ($k in $expected.Keys) {
-                  if ($k -eq 'session') {
-                      if ($reply.session -isnot [long] -and $reply.session -isnot [int]) { throw 'Unexpected desktop session type' }
-                  } elseif ($reply.$k -isnot [string]) {throw "Expected a string for $k"}
-                  if ($reply.$k -cne $expected[$k]) {throw "Desktop verification failed at $k"}
-              }
-              Write-Output "::notice::Session 1 verified SDKWindowsPublicAdapter. CTest 34/34 total. Install and ZIP consumers passed. DLL $env:DLL_SHA"
-          } finally {
-              foreach ($name in 'request.zip','response.json') {
-                  [IO.File]::Delete((Join-Path $dir $name))
-              }
-              [IO.Directory]::Delete($dir,$false)
-          }

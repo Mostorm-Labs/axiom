@@ -1,0 +1,33 @@
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Unexpected runner' }
+. "$PSScriptRoot\identity.ps1"
+$access = [Security.AccessControl.DirectorySecurity]::new()
+$access.SetAccessRuleProtection($true, $false)
+$access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+$access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
+$id = [guid]::NewGuid().ToString('N')
+$dir = Join-Path $env:ProgramData "AxiomUI-$id"
+if (Test-Path -LiteralPath $dir) { throw 'Collision' }
+[IO.Directory]::CreateDirectory($dir,$access) | Out-Null
+try {
+    $zip = Join-Path $dir 'request.zip'
+    $out = Join-Path $dir 'response.json'
+    [IO.File]::Copy("$env:ROOT\request.zip",$zip,$false)
+    $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    [IO.File]::WriteAllText($out,'')
+    $file = Get-Acl -LiteralPath $out
+    $file.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,'Write','Allow'))
+    Set-Acl -LiteralPath $out -AclObject $file
+    $request = Get-Content -Raw "$env:ROOT\packet\request.json" | ConvertFrom-Json
+    Push-Location -LiteralPath $dir
+    try {
+        & "$env:ROOT\v\Scripts\python.exe" -I -B "$PSScriptRoot\make_worker.py" $env:GITHUB_RUN_ID $env:GITHUB_SHA $id $sha $request.dll $request.adapter
+        if ($LASTEXITCODE) { throw 'Could not pin desktop worker' }
+    } finally { Pop-Location }
+    $launcher = (Get-FileHash -LiteralPath "$dir\Run.cmd").Hash
+    "launcher=$launcher","id=$id","sha=$sha","dll=$($request.dll)","adapter=$($request.adapter)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+    Write-Output "::notice::AxiomUI-$id SHA256=$sha"
+} catch {
+    Remove-Item -LiteralPath $dir -Recurse -Force
+    throw
+}

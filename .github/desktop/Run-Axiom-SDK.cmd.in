@@ -1,0 +1,48 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+title Axiom Windows SDK - one-time desktop test __RUN__
+set "AX_SCRIPT=%~f0"
+set "AX_TEMP=%TEMP%\axui-%RANDOM%-%RANDOM%-%RANDOM%"
+set "AX_PACKET=%ProgramData%\AxiomUI-__PACKET_ID__\request.zip"
+set "AX_SHA=__PACKET_SHA__"
+set "AX_POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+set "AX_VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+set "AX_EXIT=1"
+echo Axiom Windows SDK 2.3.0.0 - run __RUN__ - desktop only
+echo Please leave the desktop available. Several SDK windows will open and close.
+if not exist "%AX_PACKET%" goto :unavailable
+if not exist "%AX_VSWHERE%" goto :unavailable
+mkdir "%AX_TEMP%" || goto :end
+pushd "%AX_TEMP%" || goto :end
+"%AX_POWERSHELL%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$s=(Get-Process -Id $PID).SessionId;$a=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);if($s -ne 1 -or ![Environment]::UserInteractive -or $a){throw 'Please use the original non-elevated Session 1 desktop.'}; $body=[IO.File]::ReadAllText($env:AX_SCRIPT);$src=$body.Substring($body.LastIndexOf('# Axiom worker source'));[IO.File]::WriteAllText((Join-Path $env:AX_TEMP 'worker.py'),$src,[Text.Encoding]::ASCII)"
+if errorlevel 1 goto :done
+echo Checking the SDK packet SHA-256...
+"%AX_POWERSHELL%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$zip=Join-Path $env:AX_TEMP 'request.zip';[IO.File]::Copy($env:AX_PACKET,$zip,$false);if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne $env:AX_SHA) {throw 'Wrong request digest'};Add-Type -AssemblyName System.IO.Compression.FileSystem;[IO.Compression.ZipFile]::ExtractToDirectory($zip,(Join-Path $env:AX_TEMP 'payload'))"
+if errorlevel 1 goto :done
+"%AX_VSWHERE%" -latest -products * -prerelease -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > vs-path.txt
+set "AX_VS="
+set /p "AX_VS=" < vs-path.txt
+if not defined AX_VS goto :done
+call "%AX_VS%\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.51
+if errorlevel 1 goto :done
+cd /d "%AX_TEMP%\payload" || goto :done
+set "PATH=%CD%\cmake\bin;%PATH%"
+set "PYTHONPATH="
+set "PYTHONHOME="
+set "PYTHONUTF8=1"
+set "CMAKE_GENERATOR="
+set "CMAKE_TOOLCHAIN_FILE="
+set "TEMP=%AX_TEMP%"
+set "TMP=%AX_TEMP%"
+"%CD%\py\python.exe" -I -B -u "%AX_TEMP%\worker.py"
+set "AX_EXIT=%ERRORLEVEL%"
+:done
+popd
+"%AX_POWERSHELL%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$d=Get-Item -LiteralPath $env:AX_TEMP;if($d.Name -notmatch '^axui-[0-9]+-[0-9]+-[0-9]+$' -or $d.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected temporary folder'};Remove-Item -LiteralPath $d.FullName -Recurse -Force"
+if errorlevel 1 set "AX_EXIT=9"
+goto :end
+:unavailable
+echo Request unavailable. Check machine, account, time window, and Visual Studio installation.
+:end
+echo Desktop exit code %AX_EXIT%
+exit /b %AX_EXIT%
