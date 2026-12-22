@@ -6,10 +6,15 @@ on:
       release_build_number:
         required: true
         type: string
+    outputs:
+      apple:
+        value: ${{ jobs.native.outputs.apple }}
+      winrn:
+        value: ${{ jobs.native.outputs.winrn }}
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Exact source ref to build without publishing'
+        description: 'Current selected ref or its exact SHA, without publishing'
         required: true
         type: string
 
@@ -20,244 +25,121 @@ concurrency:
   group: axiom-rn-sdk-release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  AXIOM_BUILD_NUMBER: ${{ inputs.release_build_number || '0' }}
-  AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
-
 jobs:
-  preflight:
-    runs-on: ubuntu-24.04
-    outputs:
-      revision: ${{ steps.identity.outputs.revision }}
-      version: ${{ steps.identity.outputs.version }}
-    steps:
-      - name: Enable long evidence paths before checkout
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - id: identity
-        shell: bash
-        run: |
-          set -euo pipefail
-          revision=$(git rev-parse HEAD)
-          version=$(python3 -c 'import json; print(json.load(open("sdk/version.json"))["version"])')
-          python3 tools/release/version_identity.py --require-fresh-build
-          if [[ "$AXIOM_BUILD_NUMBER" != 0 ]]; then
-            test "$GITHUB_REF" = "refs/tags/v$version"
-          fi
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          git diff --check
-          python3 -m unittest discover -s tools/release/tests -v
-
-  select-native:
-    needs: preflight
-    if: needs.preflight.outputs.revision == github.sha
-    permissions:
-      actions: write
-      contents: read
-    uses: ./.github/workflows/sdk-route.yml
-    with:
-      scope: native
-      build: ${{ inputs.release_build_number || '0' }}
-
   native:
-    needs: [preflight, select-native]
     if: >-
-      !cancelled() && needs.preflight.result == 'success' &&
-      (needs.select-native.result == 'success' || needs.select-native.result == 'skipped')
-    permissions:
-      contents: read
-      actions: read
+      github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
+      github.event_name != 'pull_request' && github.run_attempt == 1
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: macos
-            runner: macos-15
-            target: macos-arm64
-          - platform: ios
-            runner: macos-15
-            target: ios-arm64
-          - platform: ios-simulator
-            runner: macos-15
-            target: ios-simulator-arm64
-          - platform: android
-            runner: ubuntu-24.04
-            target: android-arm64-v8a
-          - platform: android-x86_64
-            runner: ubuntu-24.04
-            target: android-x86_64
-          - platform: windows
-            runner: windows-2025
-            target: windows-x64
-    runs-on: ${{ ((matrix.target == 'macos-arm64' && needs.select-native.outputs.macos != '') || (matrix.target == 'windows-x64' && needs.select-native.outputs.native != '')) && 'ubuntu-24.04' || matrix.runner }}
+        platform: [apple, winrn]
+    runs-on: >-
+      ${{ fromJSON(matrix.platform == 'winrn' &&
+      '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
+      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    timeout-minutes: 210
+    outputs:
+      apple: ${{ steps.apple.outputs.apple }}
+      winrn: ${{ steps.winrn.outputs.winrn }}
     env:
-      LOCAL_RUN: ${{ matrix.target == 'macos-arm64' && needs.select-native.outputs.macos || matrix.target == 'windows-x64' && needs.select-native.outputs.native || '' }}
-    timeout-minutes: 180
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: ${{ inputs.release_build_number || '0' }}
+      SOURCE_REF: ${{ inputs.tag }}
+      DELIVER: ${{ inputs.release_build_number != '' }}
     steps:
-      - name: Enable long evidence paths before checkout
+      - name: Check Windows identity and source
         if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.preflight.outputs.revision }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        if: env.LOCAL_RUN == ''
-        with:
-          node-version: '22'
-      - name: Ensure locked MSVC toolset is installed
-        if: env.LOCAL_RUN == '' && matrix.platform == 'windows'
-        shell: pwsh
-        run: ./tools/release/install_msvc_14_51.ps1
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: env.LOCAL_RUN == '' && matrix.platform == 'windows'
-        with:
-          arch: x64
-          toolset: '14.51'
-      - name: Install build tools
-        if: env.LOCAL_RUN == ''
-        shell: bash
-        run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
-      - name: Configure Android toolchain
-        if: startsWith(matrix.target, 'android-')
+        shell: powershell
+        run: |
+          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/Windows/X64') { throw 'Wrong runner' }
+          if ($env:SOURCE_REF -and $env:SOURCE_REF -cnotin $env:GITHUB_REF_NAME,$env:GITHUB_SHA,$env:GITHUB_REF) { throw 'Select the requested workflow ref' }
+      - name: Check Mac identity and source
+        if: runner.os == 'macOS'
         shell: bash
         run: |
-          set -euo pipefail
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-35" "platform-tools"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - name: Stage locked private release assets
-        if: env.LOCAL_RUN == '' && github.event.repository.private
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          [[ -z "$SOURCE_REF" || "$SOURCE_REF" == "$GITHUB_REF_NAME" || "$SOURCE_REF" == "$GITHUB_SHA" || "$SOURCE_REF" == "$GITHUB_REF" ]]
+      # Retry only Git transport. The third checkout and every build/test are mandatory.
+      - id: source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &pr-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/.aegis/results/
+            !/verification/corpus/
+            !/verification/evidence/
+            !/verification/pocs/
+      - id: retry
+        if: steps.source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
+      - name: Last checkout attempt
+        if: steps.retry.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
+      - name: Prepare isolated Windows tools
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+      - name: Stage private Windows inputs
+        if: runner.os == 'Windows'
+        working-directory: w${{ github.run_id }}
+        shell: powershell
         env:
           READ_TOKEN: ${{ github.token }}
-        run: python tools/release/stage_locked_assets.py ${{ matrix.target }}
-      - name: Build locked native Runtime
-        if: env.LOCAL_RUN == ''
-        shell: bash
-        run: |
-          set -euo pipefail
-          python tools/release/build_native_sdk.py \
-            --target '${{ matrix.target }}' \
-            --build "out/rn-native-${{ matrix.target }}" \
-            --output "out/rn-install-${{ matrix.target }}" \
-            --ndk "${ANDROID_NDK_HOME:-}"
-      - name: Require successful local native verification
-        if: env.LOCAL_RUN != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/routing/route.py wait "$LOCAL_RUN" "${{ matrix.target }}"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: env.LOCAL_RUN != ''
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ env.LOCAL_RUN }}
-          name: verified-${{ matrix.target }}
-          path: out/rn-install-${{ matrix.target }}
-      - name: Upload native install
-        uses: actions/upload-artifact@v4
-        with:
-          name: rn-native-${{ matrix.target }}
-          path: out/rn-install-${{ matrix.target }}
-          if-no-files-found: error
-          retention-days: 30
-
-  package:
-    needs: [preflight, native]
-    runs-on: macos-15
-    steps:
-      - name: Enable long evidence paths before checkout
+        run: python tools/release/stage_locked_assets.py windows-x64
+      - name: Build and verify Windows native SDK and RN tarball
+        id: winrn
         if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.preflight.outputs.revision }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: rn-native-*
-          path: out/native
-      - name: Stage and verify RN packages
-        shell: bash
+        working-directory: w${{ github.run_id }}
+        shell: cmd
         run: |
-          set -euo pipefail
-          REVISION='${{ needs.preflight.outputs.revision }}'
-          python tools/release/native_package.py --common \
-            --output out/rn-common --revision "$REVISION"
-          python tools/release/native_package.py --platform macos \
-            --install macos-arm64=out/native/rn-native-macos-arm64 \
-            --output out/rn-macos --revision "$REVISION"
-          python tools/release/native_package.py --platform ios \
-            --install ios-arm64=out/native/rn-native-ios-arm64 \
-            --install ios-simulator-arm64=out/native/rn-native-ios-simulator-arm64 \
-            --output out/rn-ios --revision "$REVISION"
-          python tools/release/native_package.py --platform android \
-            --install android-arm64-v8a=out/native/rn-native-android-arm64-v8a \
-            --install android-x86_64=out/native/rn-native-android-x86_64 \
-            --output out/rn-android --revision "$REVISION"
-          python tools/release/native_package.py --platform windows \
-            --install windows-x64=out/native/rn-native-windows-x64 \
-            --output out/rn-windows --revision "$REVISION"
-          mkdir -p out/rn-tarballs
-          for package in ./out/rn-common ./out/rn-macos ./out/rn-ios ./out/rn-android ./out/rn-windows; do
-            npm pack "$package" --ignore-scripts --pack-destination out/rn-tarballs
-          done
-      - name: Link and run against the packed macOS SDK
-        env:
-          SDK_VERSION: ${{ needs.preflight.outputs.version }}
+          call .github\routing\native-windows.cmd || exit /b 1
+          python -m tools.release.local_delivery winrn || exit /b 1
+      - name: Stage locked Apple and Android inputs
+        if: runner.os == 'macOS'
+        working-directory: w${{ github.run_id }}
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out/rn-verify-macos
-          tar -xzf "out/rn-tarballs/mostorm-axiom-react-native-macos-$SDK_VERSION.tgz" -C out/rn-verify-macos
-          package="$PWD/out/rn-verify-macos/package"
-          frameworks="$package/native/macos"
-          codesign --verify --strict "$frameworks/axiom.framework"
-          clang verification/sdk_controller/native_c_test.c \
-            -I "$package/native/include" -F "$frameworks" -framework axiom \
-            "-Wl,-rpath,$frameworks" -o out/rn-verify-macos/consumer
-          out/rn-verify-macos/consumer "$package/native/assets"
-      - name: Package standalone native SDKs
-        if: inputs.release_build_number != ''
         env:
-          SOURCE_REVISION: ${{ needs.preflight.outputs.revision }}
+          READ_TOKEN: ${{ github.token }}
+          SSL_CERT_FILE: /etc/ssl/cert.pem
         run: >-
-          python tools/release/consumer_package.py --package-native out
-          --output out/native-release-assets --revision "$SOURCE_REVISION"
-      - uses: actions/upload-artifact@v4
-        if: inputs.release_build_number != ''
-        with:
-          name: axiom-consumer-native
-          path: out/native-release-assets/*.zip
-          if-no-files-found: error
-          retention-days: 30
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rn-sdk-packages
-          path: |
-            out/rn-common
-            out/rn-macos
-            out/rn-ios
-            out/rn-android
-            out/rn-windows
-            out/rn-tarballs
-          if-no-files-found: error
-          retention-days: 30
+          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py
+          --native macos-arm64 ios-arm64 ios-simulator-arm64 android-arm64-v8a android-x86_64
+      - name: Build and verify Apple and Android SDKs and RN tarballs
+        id: apple
+        if: runner.os == 'macOS'
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          source .github/routing/native-mac.sh
+          python -m tools.release.local_delivery apple
+      - name: Remove isolated Windows checkout
+        if: always() && runner.name == 'windows-ci-01'
+        shell: powershell
+        run: |
+          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1

@@ -54,14 +54,21 @@ def stage(semantic, skia):
             if Path(asset['name']).name != asset['name']:
                 raise ValueError('Invalid release asset name')
             print(asset['name'],flush=True)
-            transfer(API+'assets/'+str(int(asset['id'])),folder/asset['name'],asset['size'])
+            # A single isolated job can resolve several targets using the same host tools.
+            path = folder/asset['name']
+            if not path.is_file() or path.stat().st_size != asset['size']:
+                transfer(API+'assets/'+str(int(asset['id'])),path,asset['size'])
     with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f:
         print(f'AXIOM_SDK_MIRROR={mirror}',file=f)
         print(f'CANVAS_SKIA_SDK_BASE_URL={mirror.as_uri()}',file=f)
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 2:
+    if sys.argv[1] == '--native':
+        from build_native_sdk import TARGETS
+        for target in sys.argv[2:]:
+            stage(*TARGETS[target])
+    elif len(sys.argv) == 2:
         from build_native_sdk import TARGETS
         stage(*TARGETS[sys.argv[1]])
     else:
