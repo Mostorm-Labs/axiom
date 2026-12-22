@@ -1,64 +1,55 @@
-name: Isolated runner routing proof
+name: Isolated group identity check
 on:
   push:
-    branches: [ci/runner-target-03591e25]
+    branches: [ci/group-proof-eae0ef50]
 permissions: {}
 jobs:
-  decide:
-    if: github.event.created && github.repository == 'Mostorm-Labs/axiom'
-    runs-on: ubuntu-24.04
-    outputs:
-      matrix: ${{ steps.route.outputs.matrix }}
+  mac:
+    if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
+    runs-on:
+      group: Default
+      labels: [self-hosted, macOS, ARM64]
+    timeout-minutes: 3
     steps:
-      - id: route
-        shell: python
-        run: |
-          import os, json
-          rows = []
-          for rid, hosted, label in [(490,'macos-15','mac-ci-arm64-02'), (464,'windows-2025','windows-ci-01')]:
-              for state in ['candidate','offline','busy','unknown']:
-                  authorized = True
-                  selected = label if authorized and state == 'candidate' else hosted
-                  assert (selected == hosted) == (state != 'candidate')
-                  rows.append(dict(id=rid, state=state, selected=selected, expected=label))
-          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
-              print('matrix=' + json.dumps(dict(include=rows)),file=out)
-  check:
-    needs: decide
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.decide.outputs.matrix) }}
-    runs-on: ${{ matrix.selected }}
-    timeout-minutes: 5
-    steps:
-      - name: Verify runner before tool probes
+      - name: Verify identity
         shell: bash
         run: |
           set -eu
-          echo "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH $RUNNER_ENVIRONMENT"
-          if test "${{ matrix.state }}" = candidate; then
-            test "$RUNNER_ENVIRONMENT" = self-hosted
-            test "$RUNNER_NAME" = "${{ matrix.expected }}"
-          else
-            test "$RUNNER_ENVIRONMENT" = github-hosted
-          fi
-          if test "${{ matrix.id }}" = 490; then
-            test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
-          else
-            test "$RUNNER_OS/$RUNNER_ARCH" = Windows/X64
-          fi
-      - name: Read-only tools
+          echo "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - name: Check compiler and tools
         shell: bash
         run: |
           set -eu
-          if test "$RUNNER_OS" = macOS; then
-            xcodebuild -version
-            xcrun --sdk iphoneos --show-sdk-version
-            xcodebuild -checkFirstLaunchStatus
-          else
-            pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
-            test -e "${PROGRAMFILES:-/c/Program Files}/Google/Chrome/Application/chrome.exe" && echo Chrome || echo Chrome-unconfirmed
-          fi
-          for tool in python3 python cmake ninja node; do
-            if command -v "$tool" >/dev/null; then "$tool" --version || echo "$tool unavailable"; else echo "$tool missing"; fi
+          xcodebuild -version
+          xcodebuild -checkFirstLaunchStatus
+          xcrun --sdk iphoneos --show-sdk-version
+          echo 'static_assert(sizeof(void*) == 8);' | xcrun clang++ -std=c++20 -x c++ -fsyntax-only -
+          for tool in python3 cmake ninja node; do
+            if command -v "$tool" >/dev/null; then "$tool" --version; else echo "$tool missing"; fi
           done
+  windows:
+    if: github.event.created && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
+    runs-on:
+      group: windows-build-signing
+      labels: [self-hosted, Windows, X64, build, windows-ci-01]
+    timeout-minutes: 3
+    steps:
+      - name: Verify identity
+        shell: powershell
+        run: |
+          Write-Output "$env:GITHUB_SHA $env:RUNNER_NAME $env:RUNNER_OS $env:RUNNER_ARCH"
+          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/Windows/X64') { throw 'Unexpected runner' }
+      - name: Check build tools
+        shell: powershell
+        run: |
+          foreach ($tool in 'python','cmake','ninja','node','pwsh','bash') {
+            $cmd = Get-Command "$tool.exe" -ErrorAction SilentlyContinue
+            if ($cmd) { Write-Output "$tool $($cmd.Version)" } else { Write-Output "$tool missing" }
+          }
+          Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (!(Test-Path $vswhere)) { throw 'vswhere missing' }
+          $cl = & $vswhere -products '*' -prerelease -find 'VC\Tools\MSVC\14.51.*\bin\Hostx64\x64\cl.exe'
+          if (!$cl) { throw 'MSVC 14.51 x64 missing' }
+          Write-Output 'MSVC 14.51 x64 present'
