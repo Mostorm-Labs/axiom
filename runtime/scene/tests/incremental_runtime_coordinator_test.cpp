@@ -6,6 +6,7 @@
 #include "incremental_runtime_full_oracle_adapter.hpp"
 #include "object_store_mutator.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -103,8 +104,16 @@ class Compiler final : public canvas::ISemanticSceneCompiler {
         if (!delta) return delta;
         for (const auto& row : affected) {
             const auto* previous = published.find(row.objectId);
-            if (!previous) return canvas::foundation::Result<canvas::CompiledSceneDelta>::failure(
-                {canvas::foundation::ErrorCode::kMissingObject, "Missing update target"});
+            if (!previous) {
+                const auto full = canvas::FullSceneCompiler::compile(view);
+                if (!full) return canvas::foundation::Result<canvas::CompiledSceneDelta>::failure(full.error());
+                const auto it = std::find_if(full.value().records.begin(), full.value().records.end(),
+                    [&](const auto& candidate) { return candidate.objectId == row.objectId; });
+                if (it == full.value().records.end()) return canvas::foundation::Result<canvas::CompiledSceneDelta>::failure(
+                    {canvas::foundation::ErrorCode::kMissingObject, "Missing insertion target"});
+                delta.value().mutations.push_back({canvas::SceneMutationKind::kInsert, row.objectId, std::nullopt, record(*it)});
+                continue;
+            }
             auto next = *previous;
             next.worldBounds = row.worldBounds;
             next.localTransform = row.transform;
@@ -138,6 +147,64 @@ class Compiler final : public canvas::ISemanticSceneCompiler {
 } // namespace
 
 int main() {
+    // A new root vector path in a routed scene must have the same geometry,
+    // ordering and dependent connector route as the authoritative full build.
+    for (const auto routing : {canvas::semantic::ConnectorRouting::kStraight,
+                               canvas::semantic::ConnectorRouting::kOrthogonal,
+                               canvas::semantic::ConnectorRouting::kCurved}) {
+      for (const bool nested : {false, true}) {
+       for (const std::uint64_t pathId : {8, 11}) {
+        using namespace canvas;
+        semantic::ReferenceObjectStore store;
+        auto target = semanticRecord(semantic::ObjectKind::kShape, 1, 0);
+        auto wire = semanticRecord(semantic::ObjectKind::kConnector, 7, 0);
+        std::get<semantic::ConnectorContent>(wire.content).routing = routing;
+        wire.kind_version = semantic::connectorKindVersion(routing);
+        if (!semantic::internal::ObjectStoreMutator::insertFresh(store, target) ||
+            !semantic::internal::ObjectStoreMutator::insertFresh(store, wire)) return EXIT_FAILURE;
+        const auto group = semanticRecord(semantic::ObjectKind::kGroup, 9, 0);
+        auto child = semanticRecord(semantic::ObjectKind::kShape, 10, 0);
+        child.placement.parent_id = group.id;
+        if (!semantic::internal::ObjectStoreMutator::insertFresh(store, group) ||
+            !semantic::internal::ObjectStoreMutator::insertFresh(store, child)) return EXIT_FAILURE;
+        auto before = semantic::SemanticReadView(store, semantic::SemanticGeneration(1));
+        Scene scene(std::make_unique<testing::FakeRenderScene>(), std::make_unique<testing::FakeSpatialIndex>());
+        SceneBinding binding(scene); IncrementalRuntimeCoordinator runtime(binding);
+        if (!runtime.recover(Compiler{}, SceneCommitInput(semantic::SemanticGeneration(1), before))) return EXIT_FAILURE;
+        auto path = semanticRecord(semantic::ObjectKind::kVectorPath, pathId, 0);
+        if (nested) path.placement.parent_id = group.id;
+        std::get<semantic::VectorPathContent>(path.content).geometry.commands = {
+            semantic::MoveTo{.point={2, 2}}, semantic::LineTo{.end={15, 15}}};
+        if (!semantic::internal::ObjectStoreMutator::insertFresh(store, path)) return EXIT_FAILURE;
+        auto after = semantic::SemanticReadView(store, semantic::SemanticGeneration(2));
+        auto changes = semantic::ChangeSet::fromChanges(semantic::SemanticGeneration(1), semantic::SemanticGeneration(2),
+            {{path.id, semantic::SemanticChangeFlags::kCreated, {}}});
+        auto applied = runtime.apply(Compiler{}, SceneCommitInput(semantic::SemanticGeneration(1),
+                                      semantic::SemanticGeneration(2), after, &changes));
+        const auto expectedDisposition = nested ? SceneSyncDisposition::kRebuiltFull : SceneSyncDisposition::kAppliedIncremental;
+        if (!applied || applied.value().disposition != expectedDisposition) {
+            std::cerr << "vector path insertion used an unexpected projection path\n"; return EXIT_FAILURE;
+        }
+        const auto full = FullSceneCompiler::compile(after);
+        if (!full || full.value().records.size() != runtime.runtimeScene().records().size()) return EXIT_FAILURE;
+        for (const auto& expected : full.value().records) {
+            const auto* actual = runtime.runtimeScene().find(expected.objectId);
+            if (!actual || actual->geometryBounds != expected.geometryBounds ||
+                actual->visualBounds != expected.visualBounds || actual->worldBounds != expected.worldBounds ||
+                actual->derivedGeometry != expected.derivedGeometry || actual->directDependencies != expected.directDependencies ||
+                actual->hierarchyOrder != expected.hierarchyOrder) {
+                std::cerr << "vector path insertion diverged from full projection routing=" << static_cast<int>(routing)
+                          << " nested=" << nested << " path=" << pathId
+                          << " object=" << static_cast<unsigned>(expected.objectId.bytes[0])
+                          << " order=" << (actual ? actual->hierarchyOrder : 0) << "/" << expected.hierarchyOrder
+                          << " geometry=" << (actual && actual->derivedGeometry == expected.derivedGeometry)
+                          << " bounds=" << (actual && actual->worldBounds == expected.worldBounds) << "\n";
+                return EXIT_FAILURE;
+            }
+        }
+       }
+      }
+    }
     for (std::uint64_t seed = 11; seed <= 13; ++seed) {
         canvas::semantic::ReferenceObjectStore store;
         for (std::uint64_t id = 1; id <= 9; ++id) {

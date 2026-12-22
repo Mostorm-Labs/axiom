@@ -543,7 +543,11 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 }
             };
             if(drawSketchAppearance(canvas,record,mode)){drawLabel();return;}
-            const auto fill = propertyColor(record, 0x00000100U, {1.0F, 0.0F, 0.0F, 1.0F});
+            // Canonical normalization omits NoFill, whose semantic default is transparent.
+            // Preserve the historical headless golden only in its dedicated legacy path.
+            const auto fallback = legacyHeadlessGolden ? semantic::ColorValue{1, 0, 0, 1}
+                                                      : semantic::ColorValue{0, 0, 0, 0};
+            const auto fill = propertyColor(record, 0x00000100U, fallback);
             const auto drawShape = [&](semantic::ColorValue fillColor, const auto& drawGeometry) {
                 // Fill and outline use SrcOver. Only group opacity requires an
                 // intermediate target for these primitives.

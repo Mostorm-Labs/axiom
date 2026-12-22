@@ -50,7 +50,9 @@ public:
             AndroidInkFeedback* feedback=nullptr);
  bool hover(const std::string&,std::uint64_t,float x,float y,std::uint32_t* cursor=nullptr);
  bool navigate(const std::string&,std::uint64_t,const interaction::ViewportNavigationSample&);
- std::string call(const std::string&,std::string_view,std::span<const std::uint8_t>);
+ std::string call(const std::string&,std::string_view,std::span<const std::uint8_t>,
+                  std::string* binaryOutput=nullptr);
+ std::string importLegacy(const std::string&,std::string_view,std::span<const std::uint8_t>,std::string_view);
  bool close(const std::string&);
 private:
  class Entry;

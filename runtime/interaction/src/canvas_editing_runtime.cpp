@@ -1,3 +1,4 @@
+#include "canvas/scene/paint_order.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 namespace g5 = canvas::foundation::internal::g5;
@@ -264,16 +265,10 @@ bool isInkKind(semantic::ObjectKind kind) noexcept {
 
 bool runtimeTraversalLess(const canvas::RuntimeSceneRecord& left,
                           const canvas::RuntimeSceneRecord& right) noexcept {
-  const bool leftInk = isInkKind(left.kind);
-  const bool rightInk = isInkKind(right.kind);
-  if(left.hierarchyOrder&&right.hierarchyOrder) {if(leftInk!=rightInk)return !leftInk;return left.hierarchyOrder<right.hierarchyOrder;}
-  if (left.kind == semantic::ObjectKind::kSticky && right.kind == semantic::ObjectKind::kRichText) return true;
-  if (left.kind == semantic::ObjectKind::kRichText && right.kind == semantic::ObjectKind::kSticky) return false;
-  if (leftInk != rightInk) return !leftInk;
-  if (left.placement.order_key != right.placement.order_key) {
-    return left.placement.order_key < right.placement.order_key;
-  }
-  return left.objectId < right.objectId;
+  return scene::detail::paintOrderLess(isInkKind(left.kind), left.hierarchyOrder,
+                                       left.placement.order_key, left.objectId,
+                                       isInkKind(right.kind), right.hierarchyOrder,
+                                       right.placement.order_key, right.objectId);
 }
 
 int fontCollectionIndex(const std::vector<std::uint8_t>& metadata) noexcept {
@@ -1421,6 +1416,11 @@ runtime::ConnectorToolDefaults CanvasEditingRuntime::resolvedConnectorDefaults(b
   return defaults;
 }
 
+void CanvasEditingRuntime::materializeCreationAppearance(semantic::ObjectRecord& record, bool fill) {
+  record.properties = appearanceProperties(futureAppearance_, fill);
+  materializeAppearance(record, fill);
+}
+
 semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPreset preset,bool linked) {
   semantic::ObjectRecord record;record.id=allocateTextIdentity();if(record.id.isZero())return {};
   record.placement.order_key=semantic::OrderKey{{0xFE,1}};
@@ -1445,8 +1445,7 @@ semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPrese
     record.content = semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},
         {semantic::FreePointEndpoint{{120,0}}}, defaults.routing, defaults.bend};
   } else return {};
-  record.properties=appearanceProperties(futureAppearance_,filled);
-  materializeAppearance(record,filled);
+  materializeCreationAppearance(record,filled);
   if (record.kind==semantic::ObjectKind::kConnector) {
     const auto defaults = preset == CreationPreset::kLine ? lineDefaults_ : resolvedConnectorDefaults(true);
     if (defaults.startMarker != runtime::ConnectorMarker::kNone)

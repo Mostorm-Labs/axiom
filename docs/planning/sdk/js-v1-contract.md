@@ -22,6 +22,9 @@ and sample `_sdk_*` exports are not dependencies of the public module.
 - Commands serialize on the JS owner thread and inspect the existing Runtime
   receipts. Admission is not application or presentation. A resolved mutation
   does not acknowledge storage or network durability.
+  When animation frames stop, waiting terminal receipts also drive the existing
+  owner pump by timer. This does not promise progress while a browser freezes
+  all execution, or imply presentation or durability.
 - DOM pointer/composition facts reuse the existing collectors. Composition is
   committed only on native result facts. Timeout leaves a rejected/pending
   completion; no synthetic commit is created. Runtime owns geometry, layout,

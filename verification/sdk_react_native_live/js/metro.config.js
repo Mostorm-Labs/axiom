@@ -1,0 +1,9 @@
+const fs=require('node:fs');
+const path=require('node:path');
+const {getDefaultConfig}=require('@react-native/metro-config');
+const config=getDefaultConfig(__dirname);
+const modules=fs.realpathSync(path.join(__dirname,'node_modules'));
+const peerModules=path.dirname(fs.realpathSync(path.join(modules,'react-native')));
+config.watchFolders=[modules,peerModules];
+config.resolver.nodeModulesPaths=[modules,peerModules];
+module.exports=config;

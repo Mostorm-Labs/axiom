@@ -24,8 +24,9 @@ class ProviderWorkflowTest(unittest.TestCase):
         job = workflow.split('  sdk-infrastructure:', 1)[1]
         self.assertIn('tools.semantic.tests.test_provider_v2', job)
         self.assertIn('verification.tests.test_build_environment_v2', job)
-        self.assertEqual(workflow.count('      - "tools/semantic/provider.py"'), 2)
-        self.assertEqual(workflow.count('      - "semantic-sdk.lock.json"'), 2)
+        from tools.ci.classify import classify
+        self.assertIn('infrastructure', classify(['tools/semantic/provider.py']))
+        self.assertIn('infrastructure', classify(['semantic-sdk.lock.json']))
 
 
 if __name__ == '__main__':

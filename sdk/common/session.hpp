@@ -52,6 +52,11 @@ class Session final {
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
     std::string call(std::string_view, std::span<const std::uint8_t> = {});
+    // Private adapter entry for the named platform import APIs. The generic
+    // command transport never admits the importer qualification protocol.
+    std::string importLegacyAction(std::string_view action, std::span<const std::uint8_t> = {},
+                                   std::string_view font = {}, std::string_view temporaryRoot = {});
+    bool importInProgress() const noexcept;
     std::span<const std::uint8_t> bytes() const noexcept;
     runtime::RuntimeComposition* composition() noexcept;
     SessionPlatform& platform() noexcept;

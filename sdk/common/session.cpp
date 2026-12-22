@@ -5,6 +5,10 @@
 namespace g5 = canvas::foundation::internal::g5;
 #include "session.hpp"
 #include "managed_fonts.hpp"
+#include "importers/nearhub/nearhub_legacy.hpp"
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT) && !defined(__EMSCRIPTEN__)
+#include "importers/nearhub/async_single.hpp"
+#endif
 
 #include "data_port.hpp"
 
@@ -14,6 +18,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <canvas/text/section_title.hpp>
 #include <canvas/semantic/codec.hpp>
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
 #include <cstdio>
@@ -50,6 +55,7 @@ struct Lifecycle {
 struct TextInstance {
     Lifecycle lifecycle;
     std::uint64_t request = 0, lastTextIntent = 0;
+    bool importBlocked = false;
 };
 thread_local TextInstance* activeText = nullptr;
 std::atomic<std::uint64_t> nextDataBinding{1};
@@ -135,6 +141,10 @@ class Session::Impl {
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> contactTimes;
     std::uint64_t sequence = 0;
     bool lost = false;
+    bool openedFromSnapshot = false;
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+    bool nearHubApiAccess = false;
+#endif
     std::vector<std::uint8_t> outputBytes;
     TextInstance textInstance;
     SessionCallbacks callbacks;
@@ -153,6 +163,11 @@ class Session::Impl {
                                const semantic::Operation& op,
                                const semantic::CanonicalCommitRecord& record) noexcept {
         auto& self = *static_cast<Impl*>(context);
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+        // A staging document is not a stream of published edits. Its final
+        // result is consumed through a validated snapshot after import.
+        if (self.nearHubImport) { self.dataPort.prepared.clear(); return; }
+#endif
         if (self.dataPort.attached) {
             const auto* packet = self.dataPort.commit(op, record);
             if (!packet) {
@@ -183,6 +198,9 @@ class Session::Impl {
     }
     static bool prepareEncodedPublication(void* context,const semantic::Operation& op,std::span<const std::uint8_t> bytes)noexcept{
         auto& self = *static_cast<Impl*>(context);
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+        if (self.nearHubImport) return !self.dataPort.attached;
+#endif
         if (!self.dataPort.attached && op.kind() == semantic::OperationKind::kAddStroke) {
             // A detached legacy subscriber has no pre-commit custody requirement.
             // If the optional packet copy cannot be kept, localOperation encodes on delivery.
@@ -582,6 +600,9 @@ class Session::Impl {
               {"width", m ? m->logicalWidth : 0},
               {"height", m ? m->logicalHeight : 0}}}};
     }
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+#include "importers/nearhub/nearhub_import.inl"
+#endif
     J dispatch(const std::string& command, const J& j, std::vector<std::uint8_t> bytes) {
         using K = runtime::CanvasControlPayloadKind;
         if (command == "version") {
@@ -620,6 +641,11 @@ class Session::Impl {
             result["features"]["programmaticOrder"] = 1;
             result["features"]["programmaticCell"] = 1;
             result["features"]["programmaticImage"] = 1;
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+            result["features"]["nearhubLegacyImport"] = 1;
+#else
+            result["features"]["nearhubLegacyImport"] = 0;
+#endif
             return result;
         }
         if (command == "open") {
@@ -655,6 +681,7 @@ class Session::Impl {
                 owner.reset();
                 return error("DIAGNOSTIC_CACHE_REJECTED");
             }
+            openedFromSnapshot = j.contains("restore");
             textInstance.lifecycle.owner = owner.get();
             auto bound = adapter->open(*owner, j);
             if (!bound.value("ok", false))
@@ -693,6 +720,17 @@ class Session::Impl {
         }
         if (!owner)
             return error("CLOSED");
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+        if (command == "legacyImport") {
+            if (!nearHubApiAccess) return error("UNSUPPORTED");
+            if (dataPort.closing) return error("DOCUMENT_CLOSING");
+            return nearHubCommand(j, std::move(bytes));
+        }
+        if (nearHubImport && !nearHubExecuting && command != "state" && command != "frame" &&
+            command != "cpuPending" && command != "cpuWorkerGrant" && command != "pendingReceipt" &&
+            command != "resize" && command != "lose" && command != "close")
+            return error("IMPORT_IN_PROGRESS");
+#endif
         if (command == "diagnostics") {
             const auto action = j.value("action", std::string{});
             if (action == "readInkPreviewHoldMs" || action == "setInkPreviewHoldMs") {
@@ -814,6 +852,11 @@ class Session::Impl {
         }
         if (command == "close") {
             if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending)return error("BUSY");
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+            if (nearHubImport && facade().readTextEditor().phase != runtime::TextPhase::kClosed) {
+                if (!nearHubTextIntent(2, J::object()).value("ok", false)) return error("BUSY");
+            }
+#endif
             if ((!contacts.empty() || adapter->activeContacts() != 0) ||
                 facade().readTextEditor().phase != runtime::TextPhase::kClosed)
                 return error("BUSY");
@@ -828,6 +871,13 @@ class Session::Impl {
                 return error("CLOSE_FAILED");
             adapter->release();
             owner.reset();
+            openedFromSnapshot = false;
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+            nearHubImport.reset();
+            nearHubCompleted = false;
+            nearHubTerminal = nullptr;
+            textInstance.importBlocked = false;
+#endif
             fonts = {};
             textInstance.lifecycle.owner = nullptr;
             return {{"ok", true}};
@@ -2559,6 +2609,10 @@ std::string Session::call(std::string_view input, std::span<const std::uint8_t> 
             throw std::invalid_argument("request length");
         auto j = Json::parse(input);
         validateTransportEnums(j);
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+        if (j.value("command", std::string{}) == "legacyImport" && data.size() > 134217728)
+            return Impl::error("INVALID_INPUT_SIZE").dump();
+#endif
         std::vector<std::uint8_t> bytes(data.begin(), data.end());
         impl_->outputBytes.clear();
         return impl_->dispatch(j.at("command"), j, std::move(bytes)).dump();
@@ -2567,5 +2621,35 @@ std::string Session::call(std::string_view input, std::span<const std::uint8_t> 
     } catch (...) {
         return "{\"ok\":false,\"code\":\"INTERNAL_FAILURE\"}";
     }
+}
+std::string Session::importLegacyAction(std::string_view action, std::span<const std::uint8_t> data,
+                                        std::string_view font, std::string_view temporaryRoot) {
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+    if (std::this_thread::get_id() != impl_->thread) return Impl::error("WRONG_THREAD").dump();
+    if (impl_->nearHubApiAccess || action.empty() || action.size() > 32 || font.size() > 32 ||
+        temporaryRoot.size() > 4096)
+        return Impl::error("INVALID_ARGUMENT").dump();
+    struct Access final {
+        bool& value;
+        explicit Access(bool& flag) : value(flag) { value = true; }
+        ~Access() { value = false; }
+    } access(impl_->nearHubApiAccess);
+    Json request{{"command", "legacyImport"}, {"action", action}};
+    if (!font.empty()) request["font"] = font;
+    if (!temporaryRoot.empty()) request["temporaryRoot"] = temporaryRoot;
+    auto result = call(request.dump(), data);
+    impl_->textInstance.importBlocked = impl_->nearHubImport.has_value();
+    return result;
+#else
+    (void)action; (void)data; (void)font; (void)temporaryRoot;
+    return Impl::error("UNSUPPORTED").dump();
+#endif
+}
+bool Session::importInProgress() const noexcept {
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+    return impl_->nearHubImport.has_value();
+#else
+    return false;
+#endif
 }
 } // namespace canvas::sdk

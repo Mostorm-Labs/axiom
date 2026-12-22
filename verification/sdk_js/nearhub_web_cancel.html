@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>NearHub cancellation verification</title>
+<div id="mount" style="width:400px;height:200px"></div>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const check=(value,message)=>{if(!value)throw Error(message);},pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+window.nearHubProbe={run:async()=>{
+ const prefix='axiom-nearhub-stage-v1-',mount=document.querySelector('#mount');
+ const open=id=>createRuntime({mount,documentId:id,permission:'localSingleUser'});
+ let runtime=await open('22222222222222222222222222222222');
+ const importer=await runtime.beginLegacyImport();
+ const rows=Array.from({length:6000},(_,i)=>({status:1,data:{id:`row-${i}`,name:'displayGraphics',x:i,y:0,width:10,height:10,item:{id:0},bgColor:'{"placeIndex":11}',lineColor:'{"placeIndex":0}',fontColor:'{"placeIndex":0}',text:'x'.repeat(2000)}}));
+ const source=JSON.stringify({version:1,rows});let rejected=false;
+ const append=importer.append(source).catch(error=>{rejected=error.code==='CANCELLED';});
+ let database='';
+ for(let i=0;i<2000;i++){database=(await indexedDB.databases()).find(item=>item.name?.startsWith(prefix))?.name||'';if(database)break;await pause(5);}
+ check(database,'spill was not observed before cancellation');
+ await importer.cancel();await append;check(rejected,'inflight append not cancelled');
+ check(!(await indexedDB.databases()).some(item=>item.name===database),'cancel retained private storage');
+ let denied=false;try{await runtime.captureSnapshot({generation:'0',documentRevision:'1',recoveryFrontier:[8,1,16,1,24,1]});}catch{denied=true;}
+ check(denied,'cancelled staging snapshot admitted');await runtime.close();
+ runtime=await open('33333333333333333333333333333333');
+ const report=await runtime.importLegacyJson(JSON.stringify({version:1,rows:[{status:1,data:{id:'retry',name:'displayGraphics',x:0,y:0,width:10,height:10,item:{id:0},bgColor:'{"placeIndex":11}',lineColor:'{"placeIndex":0}'}}]}));
+ check(report.converted===1&&runtime.readState().objects===1,'retry failed or duplicated');await runtime.close();
+ return {spilled:true,cancelled:true,cleanup:true,stagingRejected:true,retryObjects:1,sourceBytes:source.length};
+}};
+</script>

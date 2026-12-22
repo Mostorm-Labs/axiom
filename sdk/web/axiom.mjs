@@ -330,7 +330,8 @@ export async function createRuntime({mount, documentId, restore, initialResource
   retained.style.pointerEvents = 'none'; retained.style.visibility = 'hidden'; retained.style.zIndex = '2';
   mount.append(canonical, preview);
   let module, closed = false, closing = false, scheduled = 0, observer, disposeInput, text, lastPresented = '0', tail = Promise.resolve();
-  let boundWidth=0,boundHeight=0,boundDpr=0,pendingResize=false,resizeTimer=0;
+  let legacyStaging = false, legacyPumpTimer = 0, legacyWorker = null;
+  let boundWidth=0,boundHeight=0,boundDpr=0,pendingResize=false,resizeTimer=0,pendingReceiptTimer=0;
   let retainedActive=false;
   // A restored camera can be set as soon as createRuntime resolves. Starting
   // the frame loop during async input/worker setup would paint the default view.
@@ -393,6 +394,42 @@ export async function createRuntime({mount, documentId, restore, initialResource
       return result;
     } finally { if (input) module._free(input); if (data) module._free(data); }
   };
+  const legacyBytes = (value, limit = 134217728) => {
+    if (typeof value === 'string') {
+      if (value.length > limit) throw new AxiomError('INVALID_ARGUMENT', 'Import input exceeds the byte limit');
+      const encoded = new TextEncoder().encode(value);
+      if (encoded.length > limit) throw new AxiomError('INVALID_ARGUMENT', 'Import input exceeds the byte limit');
+      return encoded;
+    }
+    if (Object.prototype.toString.call(value) !== '[object Uint8Array]' || value.length > limit)
+      throw new AxiomError('INVALID_ARGUMENT', 'Import input exceeds the byte limit');
+    return value.slice();
+  };
+  const legacyCall = (action, bytes, font) => {
+    if (closed) throw new AxiomError('CLOSED');
+    if (typeof module._axiom_js_import_legacy !== 'function') throw new AxiomError('INCOMPATIBLE_ENGINE');
+    if (font !== undefined && (typeof font !== 'string' || !/^[0-9a-f]{32}$/.test(font)))
+      throw new AxiomError('INVALID_ARGUMENT', 'Expected a font Id128');
+    let data=0, fontPtr=0;
+    try {
+      if (bytes?.length) {data=module._malloc(bytes.length);if(!data)throw new AxiomError('OUT_OF_MEMORY');module.HEAPU8.set(bytes,data);}
+      if (font) {fontPtr=module.stringToNewUTF8(font);if(!fontPtr)throw new AxiomError('OUT_OF_MEMORY');}
+      const result=JSON.parse(module.UTF8ToString(module._axiom_js_import_legacy(action,data,bytes?.length||0,fontPtr,font?.length||0)));
+      if(!result.ok)throw new AxiomError(result.code||'REJECTED',result.message||result.code,result);
+      return result;
+    } finally {if(data)module._free(data);if(fontPtr)module._free(fontPtr);}
+  };
+  const plannedCall = (action, value) => {
+    if (typeof module._axiom_js_nearhub_planned !== 'function') throw new AxiomError('INCOMPATIBLE_ENGINE');
+    const bytes=value===undefined?undefined:new TextEncoder().encode(JSON.stringify(value));
+    let data=0;
+    try {
+      if(bytes?.length){data=module._malloc(bytes.length);if(!data)throw new AxiomError('OUT_OF_MEMORY');module.HEAPU8.set(bytes,data);}
+      const reply=JSON.parse(module.UTF8ToString(module._axiom_js_nearhub_planned(action,data,bytes?.length||0)));
+      if(!reply.ok)throw new AxiomError(reply.code||'REJECTED',reply.message||reply.code,reply);
+      return reply;
+    } finally {if(data)module._free(data);}
+  };
   const changed=()=>schedule();
   const packetValue=value=>value?{...value,owner:id}:null;
   const packetMetadata=packet=>{const {bytes,...metadata}=packet;return metadata;};
@@ -422,7 +459,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
   };
   let checkPointerEditor = false;
   const render = () => {
-    scheduled = 0; if (closed || closing) return;
+    scheduled = 0; clearTimeout(pendingReceiptTimer); pendingReceiptTimer=0; if (closed || closing) return;
     try {
       pumpPending();
       const frame = call('frame');
@@ -452,7 +489,17 @@ export async function createRuntime({mount, documentId, restore, initialResource
       if (moreWork) schedule();
     } catch(error) { emitError(error); }
   };
-  const schedule = () => { if(!openingRestore && !closed && !closing && !scheduled)scheduled=requestAnimationFrame(render); };
+  // A queued Runtime receipt must progress even when a host suspends animation
+  // frames. This pump is armed only while callers await terminal receipts.
+  const schedule = () => {
+    if(openingRestore || closed || closing)return;
+    if(!scheduled)scheduled=requestAnimationFrame(render);
+    if(terminalWaiters.size && !pendingReceiptTimer)pendingReceiptTimer=setTimeout(()=>{
+      pendingReceiptTimer=0;
+      if(scheduled){cancelAnimationFrame(scheduled);scheduled=0;}
+      render();
+    },50);
+  };
   const terminalWaiters=new Map();
   const resolveTerminals=()=>{
     for(const [key,entry] of terminalWaiters){
@@ -470,9 +517,10 @@ export async function createRuntime({mount, documentId, restore, initialResource
     });
   };
   const cleanup = () => {
+    clearTimeout(legacyPumpTimer); legacyPumpTimer=0;
     anchorLayer?.api.dispose();
     listeners.clear();
-    cancelAnimationFrame(scheduled); clearTimeout(resizeTimer); observer?.disconnect(); disposeInput?.(); text?.dispose();
+    cancelAnimationFrame(scheduled); clearTimeout(resizeTimer); clearTimeout(pendingReceiptTimer); observer?.disconnect(); disposeInput?.(); text?.dispose();
     for(const [name,fn,options] of events)canonical.removeEventListener(name,fn,options);
     canonical.remove();preview.remove();retained.remove();if(positioned&&mount.style.position==='relative')mount.style.position=oldPosition;
     if(mount.style.overflow==='hidden')mount.style.overflow=oldOverflow;
@@ -668,7 +716,134 @@ export async function createRuntime({mount, documentId, restore, initialResource
       isOpen: () => !closed && !closing && !closeBarrier,
       onObserverError: error => emitError(listenerError(error)),
     });
-    const api={fonts,
+    const legacyAction=(action,bytes,font)=>enqueue(()=>{
+      const result=legacyCall(action,bytes,font);
+      if(result.phase==='completed')legacyStaging=false;
+      return result;
+    },false,false);
+    const deleteLegacyStore=name=>new Promise((resolve,reject)=>{
+      if(!name||typeof indexedDB==='undefined'){resolve();return;}
+      const timer=setTimeout(()=>reject(new AxiomError('STORAGE_CLEANUP_FAILED')),5000);
+      try {const request=indexedDB.deleteDatabase(name);
+        request.onsuccess=()=>{clearTimeout(timer);resolve();};
+        request.onerror=()=>{clearTimeout(timer);reject(new AxiomError('STORAGE_CLEANUP_FAILED'));};
+      } catch(error){clearTimeout(timer);reject(new AxiomError('STORAGE_CLEANUP_FAILED',String(error)));}
+    });
+    const stopLegacyWorker=async state=>{
+      if(!state||state.stopped)return;
+      state.stopped=true;if(legacyWorker===state)legacyWorker=null;
+      state.worker.terminate();
+      for(const pending of state.pending.values())pending.reject(new AxiomError('CANCELLED'));
+      state.pending.clear();
+      await deleteLegacyStore(state.database);
+    };
+    const beginLegacyImport=async (options={})=>{
+      if (!options || typeof options!=='object' || Array.isArray(options) ||
+          (options.fontId!==undefined && (typeof options.fontId!=='string'||!/^[0-9a-f]{32}$/.test(options.fontId))) ||
+          (options.onProgress!==undefined && typeof options.onProgress!=='function')) throw new AxiomError('INVALID_ARGUMENT');
+      await enqueue(()=>plannedCall(0),false,false);legacyStaging=true;
+      let worker;
+      try {worker=new Worker(new URL('./internal/nearhub-worker.mjs',import.meta.url),{type:'module'});}
+      catch(error){await legacyAction(5);throw new AxiomError('IMPORT_WORKER_UNAVAILABLE',String(error));}
+      if(!globalThis.crypto?.randomUUID){worker.terminate();await legacyAction(5);throw new AxiomError('IMPORT_WORKER_UNAVAILABLE');}
+      const state={worker,pending:new Map(),next:0,database:`axiom-nearhub-stage-v1-${crypto.randomUUID()}`,stopped:false,
+                   inputPending:false,finishing:false,
+                   progress:{phase:'scanning',processed:0,total:null},listener:options.onProgress};
+      legacyWorker=state;
+      const update=value=>{state.progress=value;try{state.listener?.({...value});}catch(error){emitError(listenerError(error));}};
+      worker.onmessage=event=>{
+        const message=event.data;
+        if(message.event==='storage'){state.database=message.name;return;}
+        if(message.event==='progress'){update({phase:'scanning',processed:message.processed,total:null});return;}
+        const pending=state.pending.get(message.id);if(!pending)return;state.pending.delete(message.id);
+        if(message.error)pending.reject(new AxiomError(message.error.code||'IMPORT_FAILED_DISCARD_STAGING'));
+        else pending.resolve(message.result);
+      };
+      worker.onerror=()=>{for(const pending of state.pending.values())pending.reject(new AxiomError('IMPORT_WORKER_FAILED'));state.pending.clear();};
+      const rpc=(action,bytes)=>new Promise((resolve,reject)=>{
+        if(state.stopped){reject(new AxiomError('CANCELLED'));return;}
+        const id=++state.next;state.pending.set(id,{resolve,reject});
+        try {const message={id,action,...(action==='begin'?{font:options.fontId||'',storageName:state.database}:{}),...(bytes?{bytes:bytes.buffer}:{})};
+          worker.postMessage(message,bytes?[bytes.buffer]:[]);
+        } catch(error){state.pending.delete(id);reject(new AxiomError('IMPORT_WORKER_FAILED',String(error)));}
+      });
+      const cancel=async()=>{
+        if(state.stopped)return {phase:'cancelled'};
+        update({phase:'cancelled'});
+        let cleanupError;try{await stopLegacyWorker(state);}catch(error){cleanupError=error;}
+        const result=await legacyAction(5);
+        if(cleanupError)throw cleanupError;return result;
+      };
+      try {await rpc('begin');}
+      catch(error){await cancel().catch(()=>{});throw error;}
+      return Object.freeze({
+        append:async value=>{
+          if(state.inputPending||state.finishing)throw new AxiomError('IMPORT_BACKPRESSURE');
+          const bytes=legacyBytes(value);
+          state.inputPending=true;
+          try {const result=await rpc('append',bytes);update(result);return result;}
+          catch(error){if(!state.stopped)await cancel().catch(()=>{});throw error;}
+          finally {state.inputPending=false;}
+        },
+        finish:async()=>{
+          if(state.inputPending||state.finishing)throw new AxiomError('IMPORT_BACKPRESSURE');
+          state.finishing=true;
+          try {
+            update({phase:'planning',processed:state.progress.processed,total:null});
+            const prepared=await rpc('prepare');
+            const skipped=prepared.report.skipped.length;
+            await enqueue(()=>plannedCall(1,{report:prepared.report,targets:prepared.targets}),false,false);
+            for(;;){
+              const next=await rpc('next');
+              if(next.done)break;
+              await enqueue(()=>plannedCall(2,next.steps),false,false);
+              for(;;){
+                const result=await enqueue(()=>{
+                  const reply=JSON.parse(module.UTF8ToString(module._axiom_js_import_legacy_advance()));
+                  if(!reply.ok)throw new AxiomError(reply.code||'IMPORT_FAILED_DISCARD_STAGING',reply.message||reply.code,reply);
+                  return reply;
+                },false,false);
+                update({...result,skipped});
+                if(result.phase==='readyForChunk')break;
+                await new Promise(resolve=>setTimeout(resolve,0));
+              }
+            }
+            await rpc('close');await stopLegacyWorker(state);
+            await enqueue(()=>plannedCall(3),false,false);
+            const result=await enqueue(()=>{
+              const reply=JSON.parse(module.UTF8ToString(module._axiom_js_import_legacy_advance()));
+              if(!reply.ok)throw new AxiomError(reply.code||'IMPORT_FAILED_DISCARD_STAGING');return reply;
+            },false,false);
+            if(result.phase!=='completed')throw new AxiomError('IMPORT_FAILED_DISCARD_STAGING');
+            legacyStaging=false;update(result);changed();schedule();return result.report;
+          } catch(error){if(!state.stopped)await cancel().catch(()=>{});
+            else if(legacyStaging&&!closing&&!closed)await legacyAction(5).catch(()=>{});throw error;}
+        },
+        progress:async()=>({...state.progress}),cancel,
+      });
+    };
+    const importLegacyJson=async (value,options={})=>{
+      if (!options || typeof options!=='object' || Array.isArray(options) ||
+          (options.onProgress!==undefined && typeof options.onProgress!=='function') ||
+          (options.signal!==undefined && (!options.signal || typeof options.signal.addEventListener!=='function' ||
+                                         typeof options.signal.removeEventListener!=='function')))
+        throw new AxiomError('INVALID_ARGUMENT');
+      const signal=options.signal;
+      if(signal?.aborted)throw new AxiomError('CANCELLED');
+      let importer, abortTask;
+      const abort=()=>{if(importer)abortTask=importer.cancel().catch(()=>{});};
+      signal?.addEventListener('abort',abort,{once:true});
+      try {
+        importer=await beginLegacyImport({fontId:options.fontId,onProgress:options.onProgress});
+        if(signal?.aborted)abort();
+        await importer.append(value);return await importer.finish();
+      } catch(error) {
+        if(signal?.aborted)await abortTask;
+        else if(importer)try{await importer.cancel();}catch{}
+        throw error;
+      } finally {signal?.removeEventListener('abort',abort);}
+    };
+    const api={fonts,importLegacyJson,beginLegacyImport,
       version:SDK_VERSION, canvas:canonical,
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,
@@ -859,7 +1034,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       applyReplayOperations:packets=>enqueue(()=>call('replayBatch',{packets:packets.map(p=>({operationId:p.operationId,bytes:Array.from(p.bytes)}))}).value),
       applyRemoteOperations:packets=>enqueue(()=>call('remoteBatch',{packets:packets.map(p=>({operationId:p.operationId,bytes:Array.from(p.bytes)}))}).value),
       async close(){if(closed)return;if(closing||pendingRestart||pendingReplacement)throw new AxiomError('BUSY');call('cpuPending',{action:'closePreflight'});closing=true;
-        try{await tail;await text.finish();for(const worker of [...cpuWorkers])await worker.close();call('close');unbindCpuWorkerOwner(api);disposeInput?.();disposeInput=undefined;closed=true;cleanup();module.disposeAxiomThreadPool?.();text=undefined;module=null;}
+        try{await tail;if(legacyWorker)await stopLegacyWorker(legacyWorker);if(!legacyStaging)await text.finish();for(const worker of [...cpuWorkers])await worker.close();call('close');unbindCpuWorkerOwner(api);disposeInput?.();disposeInput=undefined;closed=true;cleanup();module.disposeAxiomThreadPool?.();text=undefined;module=null;}
         catch(error){if(['PUBLICATION_PENDING','SHUTDOWN_FAILED','CLOSE_FAILED'].includes(error.code)){closeBarrier=true;disposeInput?.();disposeInput=undefined;text.dispose();}closing=false;schedule();throw error;}}
     };
     listen('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||text.snapshot().phase!==0)return;const t=api.table.read();if(!t.available||!t.editable)return;

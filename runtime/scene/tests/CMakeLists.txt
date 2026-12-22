@@ -335,6 +335,7 @@ add_test(NAME SceneGroupedShapeAppend COMMAND axiom_ur2c_mask_scene_tests --shap
 add_test(NAME SceneGroupedShapeFallback COMMAND axiom_ur2c_mask_scene_tests --shape-fallback)
 add_test(NAME SceneNestedGroupEdit COMMAND axiom_ur2c_mask_scene_tests --group-child)
 add_test(NAME SceneShapeLabelEdit COMMAND axiom_ur2c_mask_scene_tests --shape-label)
+add_test(NAME SceneRootRichTextCreate COMMAND axiom_ur2c_mask_scene_tests --root-text-create)
 add_test(NAME SceneConnectorDependencies COMMAND axiom_ur2c_mask_scene_tests --connector-closure)
 add_test(NAME SceneGroupedLabelWithLinks COMMAND axiom_ur2c_mask_scene_tests --group-label-links)
 add_test(NAME G5UR2CAtomicRecovery COMMAND axiom_ur2c_mask_scene_tests --atomic)

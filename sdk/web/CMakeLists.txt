@@ -5,11 +5,35 @@ target_compile_options(axiom_js_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror
 target_include_directories(axiom_js_runtime PRIVATE
   "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include"
   "${PROJECT_SOURCE_DIR}/sdk/common")
-set(_axiom_web_exports "'_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free'")
+set(_axiom_web_exports "'_axiom_js_call','_axiom_js_import_legacy','_axiom_js_import_legacy_advance','_axiom_js_nearhub_planned','_axiom_js_bytes','_axiom_js_size','_malloc','_free'")
 if(AXIOM_G5_UR0_DIAGNOSTICS)
   string(APPEND _axiom_web_exports ",'_axiom_g5_trace_control','_axiom_g5_trace_bytes','_axiom_g5_trace_size'")
 endif()
 set(_axiom_engine_directory "${CMAKE_CURRENT_BINARY_DIR}/internal")
+if(AXIOM_ENABLE_NEARHUB_IMPORT)
+  add_executable(axiom_nearhub_planner_worker
+    internal/nearhub_planner_bridge.cpp
+    "${PROJECT_SOURCE_DIR}/sdk/common/importers/nearhub/nearhub_legacy.cpp"
+    "${PROJECT_SOURCE_DIR}/runtime/semantic/src/sha256_internal.cpp")
+  target_compile_features(axiom_nearhub_planner_worker PRIVATE cxx_std_20)
+  target_compile_definitions(axiom_nearhub_planner_worker PRIVATE AXIOM_NEARHUB_WEB_WORKER=1)
+  target_include_directories(axiom_nearhub_planner_worker PRIVATE
+    "${PROJECT_SOURCE_DIR}/sdk/common" "${PROJECT_SOURCE_DIR}/runtime/semantic/include"
+    "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
+  target_compile_options(axiom_nearhub_planner_worker PRIVATE -Wall -Wextra -Wpedantic -Werror -fexceptions)
+  target_link_options(axiom_nearhub_planner_worker PRIVATE -fexceptions --no-entry
+    -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNearHubPlanner -sENVIRONMENT=worker
+    -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144 -sALLOW_MEMORY_GROWTH=1
+    "-sEXPORTED_FUNCTIONS=['_axiom_nearhub_worker_begin','_axiom_nearhub_worker_source_begin','_axiom_nearhub_worker_source_append','_axiom_nearhub_worker_source_end','_axiom_nearhub_worker_prepare','_axiom_nearhub_worker_next','_axiom_nearhub_worker_close','_malloc','_free']"
+    "-sEXPORTED_RUNTIME_METHODS=['ccall','HEAPU8']")
+  set_target_properties(axiom_nearhub_planner_worker PROPERTIES OUTPUT_NAME nearhub-planner SUFFIX .mjs
+    RUNTIME_OUTPUT_DIRECTORY "${_axiom_engine_directory}")
+  configure_file(internal/nearhub-worker.mjs "${_axiom_engine_directory}/nearhub-worker.mjs" COPYONLY)
+  add_dependencies(axiom_js_runtime axiom_nearhub_planner_worker)
+  install(FILES "$<TARGET_FILE:axiom_nearhub_planner_worker>"
+    "${_axiom_engine_directory}/nearhub-planner.wasm"
+    "${_axiom_engine_directory}/nearhub-worker.mjs" DESTINATION js/internal)
+endif()
 set(_axiom_web_environment web)
 if(AXIOM_WEB_PTHREADS)
   set(_axiom_web_environment web,worker)
@@ -60,6 +84,11 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/release/version_identity.py"
   --repo "${PROJECT_SOURCE_DIR}" --output "${CMAKE_CURRENT_BINARY_DIR}" --build-number "${AXIOM_BUILD_NUMBER}"
   COMMAND_ERROR_IS_FATAL ANY OUTPUT_QUIET)
+if(NOT AXIOM_ENABLE_NEARHUB_IMPORT)
+  file(READ "${CMAKE_CURRENT_BINARY_DIR}/package.json" _web_package)
+  string(JSON _web_package SET "${_web_package}" axiomFeatures nearhubLegacyImport false)
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/package.json" "${_web_package}\n")
+endif()
 configure_file("${PROJECT_SOURCE_DIR}/sdk/web/pointer_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/pointer_input.mjs" COPYONLY)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/text_input.mjs" "${CMAKE_CURRENT_BINARY_DIR}/text_input.mjs" COPYONLY)
 get_filename_component(_js_semantic_root "${Protobuf_DIR}/../../.." ABSOLUTE)

@@ -680,7 +680,7 @@ if(CANVAS_RENDER_BUILD_TESTS AND BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEA
 
     add_executable(axiom_render_headless_skia_tests
         tests/skia_headless_backend_test.cpp)
-    target_link_libraries(axiom_render_headless_skia_tests PRIVATE canvas_runtime_render)
+    target_link_libraries(axiom_render_headless_skia_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_compile_features(axiom_render_headless_skia_tests PRIVATE cxx_std_20)
     if(MSVC)
         target_compile_options(axiom_render_headless_skia_tests

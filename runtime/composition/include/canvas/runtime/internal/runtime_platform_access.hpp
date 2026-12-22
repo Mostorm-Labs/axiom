@@ -12,6 +12,7 @@
 #include "canvas/foundation/object_id.hpp"
 #include "canvas/foundation/board_color_mode.hpp"
 #include "canvas/runtime/canvas_control_types.hpp"
+#include "canvas/runtime/connector_sticky_input.hpp"
 
 namespace canvas::input { struct PlatformPointerBatch; }
 namespace canvas::semantic { struct Operation; }
@@ -47,11 +48,21 @@ struct FontImportResult final {
   foundation::ObjectId fontId{};
   std::string family{};
 };
+// Private import-only batch receipt. The identities are in request order.
+struct NearHubShapeBatchReceipt final {
+  ConnectorCommandState state = ConnectorCommandState::kRejected;
+  ConnectorFailureReason reason = ConnectorFailureReason::kObjectRejected;
+  std::uint64_t pendingSerial = 0;
+  std::vector<foundation::ObjectId> objectIds;
+};
 
 // Transitional internal bridge for platform migration. It never owns a core.
 class RuntimePlatformAccess final {
  public:
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
+  [[nodiscard]] static ShapeCommandReceipt createShape(RuntimeComposition&, const ShapeCreateRequest&);
+  [[nodiscard]] static NearHubShapeBatchReceipt createNearHubShapeBatch(
+      RuntimeComposition&, std::span<const ShapeCreateRequest>);
   [[nodiscard]] static std::uint32_t selectionCursor(RuntimeComposition&, float x, float y) noexcept;
   [[nodiscard]] static FontImportResult importFont(
       RuntimeComposition&, std::vector<std::uint8_t>, std::optional<foundation::ObjectId> fallback);

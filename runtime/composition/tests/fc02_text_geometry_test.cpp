@@ -765,6 +765,8 @@ TEST(FC02ShapeLabel, CompositionPreeditChangesRenderedShapePixelsBeforeCommit) {
 TEST(FC02ShapeLabel, PreeditOverflowGrowsThePresentationWithoutCommittingTheShape) {
     Host h(true);
     auto record = labelShape(2);
+    // This pixel test measures a red fill; canonical missing fill is transparent.
+    record.properties.entries = {{0x100U, semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}}};
     auto& shape = std::get<semantic::ShapeContent>(record.content);
     shape.width = 80; shape.height = 40;
     seedShape(h, record);
@@ -802,7 +804,10 @@ TEST(FC02ShapeLabel, PreeditOverflowGrowsThePresentationWithoutCommittingTheShap
 }
 TEST(FC02ShapeLabel, UnselectedOverflowHasNoExpandPixelsOrExpandHit) {
     Host h(true);
-    auto record=labelShape();auto& shape=std::get<semantic::ShapeContent>(record.content);
+    auto record=labelShape();
+    // White affordance pixels must be measured over a known non-white fill.
+    record.properties.entries = {{0x100U, semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}}};
+    auto& shape=std::get<semantic::ShapeContent>(record.content);
     shape.width=80;shape.height=40;record.kind_version=3;
     semantic::TextStyle style{semantic::ResourceId{foundation::ObjectId::fromUint64(0xFC0202)},
         16,400,false,false,{0,0,0,1}};

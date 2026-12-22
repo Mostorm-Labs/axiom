@@ -1327,6 +1327,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   runtime::AppearanceValues appearanceDefaults() const;
   double creationCornerRadius(bool orthogonal) const noexcept;
   void materializeAppearance(semantic::ObjectRecord&,bool fill);
+  void materializeCreationAppearance(semantic::ObjectRecord&,bool fill);
   void materializeStructuralAppearance(semantic::ObjectRecord&);
   runtime::AppearanceValues appearanceValuesFor(const semantic::ObjectRecord&) const;
   runtime::AppearanceSnapshot appearanceSnapshot(const runtime::MultiSelectionProjection&,bool) const;

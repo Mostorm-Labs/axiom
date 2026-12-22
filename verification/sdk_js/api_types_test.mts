@@ -44,6 +44,9 @@ const invalidUnknown: WasmTransferProgress = {source: 'unknown', loadedBytes: 0,
 void [networkPartial, networkComplete, cacheHit, unknownTransfer, invalidCache, invalidUnknown];
 void createRuntime({mount:document.createElement('div'),onStartupProgress});
 const sdk=await createRuntime({mount:document.createElement('div'),permission:'localSingleUser',onOperation:bytes=>{bytes.slice();}});
+const legacyImportFeature:0|1=sdk.readBuildInfo().features.nearhubLegacyImport;
+const programmaticInkFeature:1=sdk.readBuildInfo().features.programmaticInk;
+void [legacyImportFeature,programmaticInkFeature,sdk.importLegacyJson,sdk.beginLegacyImport];
 void sdk.submitStroke({brush:{size:4,color:[0,0,1,1],pressureSource:2},samples:[{x:1,y:2,tMs:0,pressure:.5}]});
 void sdk.erasePath({points:[[1,2],[3,4]],diameter:6});
 // @ts-expect-error pressure source has only simulated and device variants

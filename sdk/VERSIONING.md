@@ -45,6 +45,10 @@ RN 发布工作流通过 `AXIOM_BUILD_NUMBER` 共享该值；RN 不独立分配�
 版本不可覆盖；不允许靠重建旧 run 或修改 buildNumber 冒充相同产物。
 未发布候选可按 AGENTS.md 的取消旧任务、保留证据、核对未发布状态和精确 lease 规则修复。
 
+PR 临时验证不分配发布 Build：它固定为 0，只编译并记录对应提交和尝试的检查证据，
+不生成原生发布打包所需的 provenance，也不能作为发布产物。此验证可在同一 PR run 中
+重试失败作业；正式构建和发布仍遵守以上新 run 与产物复用规则。
+
 本地开发默认 Build=0，明确不属于正式流水线产物。可用
 `AXIOM_BUILD_NUMBER=<number>` / CMake `-DAXIOM_BUILD_NUMBER=<number>` 验证构建身份；
 正式流水线不修改源码中的 0，而是在构建/安装目录生成匹配的 API 常量、声明和元数据。

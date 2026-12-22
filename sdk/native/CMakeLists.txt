@@ -55,6 +55,20 @@ target_compile_definitions(axiom_native PRIVATE AXIOM_NATIVE_BUILD)
 target_include_directories(axiom_native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(axiom_native PRIVATE axiom_sdk_native_transport)
 set_target_properties(axiom_native PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND BUILD_TESTING AND AXIOM_ENABLE_NEARHUB_IMPORT)
+ add_executable(axiom_nearhub_apple_qualification tests/nearhub_apple_qualification.mm)
+ target_compile_features(axiom_nearhub_apple_qualification PRIVATE cxx_std_20)
+ target_compile_options(axiom_nearhub_apple_qualification PRIVATE -fobjc-arc)
+ target_link_libraries(axiom_nearhub_apple_qualification PRIVATE axiom_native
+  "-framework Foundation" "-framework QuartzCore" "-framework Metal")
+ add_test(NAME NearHubAppleQualification COMMAND axiom_nearhub_apple_qualification)
+ set_tests_properties(NearHubAppleQualification PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
+ add_executable(axiom_nearhub_apple_stress tests/nearhub_apple_stress.mm)
+ target_compile_features(axiom_nearhub_apple_stress PRIVATE cxx_std_20)
+ target_compile_options(axiom_nearhub_apple_stress PRIVATE -fobjc-arc)
+ target_link_libraries(axiom_nearhub_apple_stress PRIVATE axiom_native
+  "-framework Foundation" "-framework QuartzCore" "-framework Metal")
+endif()
 install(TARGETS axiom_native
  RUNTIME DESTINATION bin COMPONENT AxiomNative
  LIBRARY DESTINATION lib COMPONENT AxiomNative

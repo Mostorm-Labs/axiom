@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>NearHub worker storage verification</title>
+<script type="module">
+const check=(condition,message)=>{if(!condition)throw Error(message);};
+const prefix='axiom-nearhub-stage-v1-';
+window.nearHubProbe={run:async()=>{
+ const worker=new Worker('./internal/nearhub-worker.mjs',{type:'module'}),pending=new Map();let id=0,spilled=false;
+ worker.onmessage=event=>{const m=event.data;if(m.event==='storage'){spilled=true;return;}if(m.event)return;
+   const p=pending.get(m.id);if(!p)return;pending.delete(m.id);m.error?p.reject(Error(m.error.code)):p.resolve(m.result);};
+ worker.onerror=event=>{for(const p of pending.values())p.reject(Error(event.message));pending.clear();};
+ const call=(action,extra={},transfer=[])=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});worker.postMessage({id:n,action,...extra},transfer);});
+ const database=prefix+crypto.randomUUID();
+ try {
+  await call('begin',{font:'',storageName:database});
+  const rows=Array.from({length:1200},(_,i)=>({status:1,data:{id:`shape-${i}`,name:'displayGraphics',x:i,y:0,width:10,height:10,item:{id:0},bgColor:'{"placeIndex":11}',lineColor:'{"placeIndex":0}',fontColor:'{"placeIndex":0}',text:'x'.repeat(4000)}}));
+  const input=new TextEncoder().encode(JSON.stringify({version:1,rows}));
+  let beats=0;const timer=setInterval(()=>beats++,10),start=performance.now();
+  await call('append',{bytes:input.buffer},[input.buffer]);
+  const report=(await call('prepare')).report;
+  let shapes=0,texts=0,maximum=0;
+  for(;;){const result=await call('next');if(result.done)break;maximum=Math.max(maximum,result.steps.length);
+    for(const step of result.steps){if(step.method==='shape')shapes++;if(step.method==='text.replace')texts++;}}
+  await call('close');clearInterval(timer);
+  check(spilled,'worker never spilled');check(report.converted===1200&&shapes===1200&&texts===1200,'worker lost rows');
+  check(maximum<=160,'worker exceeded output chunk count');check(beats>2,'worker blocked main thread');
+  const leftover=(await indexedDB.databases()).some(item=>item.name===database);check(!leftover,'temporary database remained');
+  return {spilled,converted:report.converted,shapes,texts,maximum,heartbeat:beats,elapsedMs:Math.round(performance.now()-start),cleanup:true};
+ } finally {worker.terminate();}
+}};
+</script>

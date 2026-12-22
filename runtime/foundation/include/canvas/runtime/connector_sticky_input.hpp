@@ -89,6 +89,12 @@ struct StickyCreateRequest final {
   semantic::Transform2D transform{};
   bool preserveSelection = false;
 };
+struct ShapeCreateRequest final {
+  semantic::ObjectId objectId{};
+  semantic::ShapeContent content{};
+  semantic::Placement placement{};
+  semantic::Transform2D transform{};
+};
 struct StickyCommandReceipt final {
   ConnectorCommandState state = ConnectorCommandState::kRejected;
   ConnectorFailureReason reason = ConnectorFailureReason::kInvalidRequest;
@@ -97,6 +103,7 @@ struct StickyCommandReceipt final {
   bool historyChanged = false;
   std::uint64_t pendingSerial = 0;
 };
+using ShapeCommandReceipt = StickyCommandReceipt;
 struct ConnectorSnapshot final {
   bool available = false;
   semantic::ObjectId objectId{};
