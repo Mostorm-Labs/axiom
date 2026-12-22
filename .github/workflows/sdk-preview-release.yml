@@ -75,7 +75,8 @@ jobs:
           import json, pathlib, subprocess
           from tools.semantic.cmake_consumer import consumer_cmake_arguments
           f=json.load(open('out/protocol-facts.json'))['environment']
-          subprocess.run(['cmake','-S','.','-B','out/protocol-native','-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DBUILD_TESTING=OFF','-DCANVAS_BUILD_SEMANTIC=ON','-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON','-DAXIOM_BUILD_PROTOCOL_FIXTURES=ON',*consumer_cmake_arguments(pathlib.Path(f['AXIOM_SEMANTIC_RUNTIME_ROOT']),pathlib.Path(f['AXIOM_PROTOC']))],check=True)
+          # Match the established Linux Semantic consumer profile; Release hits GCC 13 diagnostics in unchanged runtime sources.
+          subprocess.run(['cmake','-S','.','-B','out/protocol-native','-G','Ninja','-DCMAKE_BUILD_TYPE=Debug','-DBUILD_TESTING=OFF','-DCANVAS_BUILD_SEMANTIC=ON','-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON','-DAXIOM_BUILD_PROTOCOL_FIXTURES=ON',*consumer_cmake_arguments(pathlib.Path(f['AXIOM_SEMANTIC_RUNTIME_ROOT']),pathlib.Path(f['AXIOM_PROTOC']))],check=True)
           PYCODE
           cmake --build out/protocol-native --target axiom_parser_kinds_fixture --parallel 4
           out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture out/protocol-fixtures
