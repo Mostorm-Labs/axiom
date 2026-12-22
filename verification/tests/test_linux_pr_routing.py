@@ -56,8 +56,8 @@ class LinuxPrRoutingTest(unittest.TestCase):
                     branch = {**main, 'ref': 'refs/heads/attacker'}
                     self.assertNotIn('linux-amd64-ci-01', evaluate(expr, branch))
                     if 'matrix.os' in expr:
-                        windows = evaluate(expr, github, {'os': 'windows-2025'})
-                        mac = evaluate(expr, github, {'os': 'macos-15'})
+                        windows = evaluate(expr, github, {'os': 'windows-2025', 'key': 'windows-x64-msvc-static'})
+                        mac = evaluate(expr, github, {'os': 'macos-15', 'key': 'macos-arm64'})
                         if 'windows-ci-02' in expr:
                             self.assertIn('windows-ci-02', windows['labels'])
                             self.assertIn('macOS', mac['labels'])
@@ -70,6 +70,32 @@ class LinuxPrRoutingTest(unittest.TestCase):
                     if 'inputs.checkout_ref' in expr:
                         self.assertNotIn('linux-amd64-ci-01', evaluate(expr, github, inputs={'checkout_ref': 'attacker'}))
         self.assertGreaterEqual(count, 20)
+
+    def test_consumer_preserves_real_macos_architecture(self):
+        text = (ROOT / 'semantic-sdk-consumer-validation.yml').read_text()
+        github = {'repository': 'Mostorm-Labs/axiom', 'event_name': 'pull_request',
+                  'ref': 'refs/pull/192/merge', 'base_ref': 'main', 'sha': 'merge',
+                  'actor': 'luckievan', 'triggering_actor': 'luckievan',
+                  'event': {'repository': {'private': True}, 'pull_request': {
+                      'head': {'repo': {'full_name': 'Mostorm-Labs/axiom'}, 'sha': 'head'},
+                      'user': {'login': 'luckievan'}}}}
+        for job, next_job in [('native', 'cross'), ('cross', 'result')]:
+            block = text.split('  ' + job + ':\n', 1)[1].split('  ' + next_job + ':\n', 1)[0]
+            expr = re.search(r'runs-on:\s*\$\{\{\s*(.*?)\s*\}\}', block).group(1)
+            self.assertEqual('macos-15-intel', evaluate(expr, github, {'os': 'macos-15-intel', 'key': 'macos-x64'}))
+            keys = ['macos-arm64'] if job == 'native' else ['ios-arm64', 'ios-simulator-arm64']
+            for key in keys:
+                self.assertIn('ARM64', evaluate(expr, github, {'os': 'macos-15', 'key': key})['labels'])
+                self.assertEqual('macos-15', evaluate(expr, {**github, 'actor': 'other'}, {'os': 'macos-15', 'key': key}))
+
+    def test_consumer_windows_worker_extracts_verified_llvm_without_system_install(self):
+        text = (ROOT / 'semantic-sdk-consumer-validation.yml').read_text()
+        step = text.split('      - name: Install pinned Windows LLVM\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('python tools/bootstrap_deps.py --windows-llvm', step)
+        local = step.split("if ($env:RUNNER_NAME -eq 'windows-ci-02') {", 1)[1].split('} else {', 1)[0]
+        self.assertIn('7z.exe', local)
+        self.assertIn('clang version 22\\.1\\.8', local)
+        self.assertNotIn('Start-Process', local)
 
     def test_tag_jobs_verify_main_before_checkout(self):
         text = (ROOT / 'sdk-preview-release.yml').read_text()

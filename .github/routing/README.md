@@ -18,6 +18,8 @@ On private, same-repository PRs into main, only a matching trusted operator as a
 
 These jobs verify the GitHub PR merge SHA with read-only permissions. linux-amd64-ci-01 runs SDK identity and Linux checks; mac-ci-arm64-02 runs boundary, Web/WASM checks and the trusted PR infrastructure and producer-discovery matrix with an isolated Python environment. windows-ci-02 runs the SDK suite, limited desktop worker and those two matrix checks with the existing isolated Windows tools. No PR jobs use the signing runner or control other workflows. Unlike release selection, a direct PR job waits in the GitHub queue if its machine is unavailable. The main push boundary check uses the same Mac for the trusted operator.
 
+The Semantic SDK consumer matrix also uses windows-ci-02 for Windows x64 and mac-ci-arm64-02 for macOS arm64 and the two iOS arm64 cross builds. The Mac jobs require the selected Xcode to provide both iPhoneOS and iPhoneSimulator SDKs. The Windows job requires 7-Zip to extract the checksum-verified locked LLVM installer into the job workspace without running its system installer; it checks the extracted clang-cl version before building. macOS x64 remains on `macos-15-intel`: an ARM64 host is not a native x64 validation worker. These jobs still upload their original evidence and require sufficient GitHub Actions artifact storage.
+
 Local PRs build and exercise both ZIPs, validate their revision and version, and record SHA256 digests in the job summary. The temporary packages are removed without uploading to Actions storage. Release workflows still require artifact quota for grants, evidence and packages.
 
 ## Failure rules for release selection
