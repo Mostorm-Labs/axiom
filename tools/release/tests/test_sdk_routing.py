@@ -69,3 +69,38 @@ class TestRouting(TestCase):
             for change in [dict(AXIOM_BUILD_NUMBER='151'), dict(GITHUB_SHA='b'*40)]:
                 with patch.dict(os.environ, **change), self.assertRaises(ValueError):
                     summary.record('windows')
+
+    def test_public_prs_never_select_persistent_workers(self):
+        import subprocess
+        code = """
+const assert = require('node:assert/strict')
+const expression = process.argv[1]
+const run = new Function('github','vars','inputs','startsWith','return !!('+expression+')')
+const base = {repository:'Mostorm-Labs/axiom',actor:'luckievan',triggering_actor:'luckievan',sha:'abc',
+              event:{repository:{private:false},pull_request:{user:{login:'luckievan'},
+                     head:{repo:{full_name:'Mostorm-Labs/axiom'}}}},base_ref:'main',
+              ref:'refs/heads/ci/reviewed',event_name:'pull_request'}
+function check(changes, inputs, expected) {
+  assert.equal(run({...base,...changes},{},inputs,(s,p)=>s.startsWith(p)),expected)
+}
+if(process.argv[2]==='runner') {
+  check({}, {}, false)
+  check({actor:'external',triggering_actor:'external'}, {}, false)
+  check({event:{...base.event,repository:{private:true}}}, {}, true)
+} else {
+  const manual={event_name:'workflow_dispatch',ref:'refs/heads/feature'}
+  check(manual, {}, false)
+  check(manual, {reviewed_sha:'abc'}, true)
+  check(manual, {reviewed_sha:'def'}, false)
+  check({...manual,triggering_actor:'external'}, {reviewed_sha:'abc'}, false)
+  check({...manual,ref:'refs/heads/main'}, {}, true)
+  check({...manual,ref:'refs/heads/main',actor:'external',triggering_actor:'external'}, {}, false)
+  check({event_name:'push',ref:'refs/tags/v2.3.0'}, {}, true)
+}
+"""
+        for workflow in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
+            text = (ROOT/'.github/workflows'/workflow).read_text()
+            condition = text.split('runs-on: >-',1)[1].split('fromJSON(',1)[1].split("&&\n      '{",1)[0]
+            subprocess.run(['node','-e',code,' '.join(condition.split()),'runner'],check=True)
+        guard = text.split('  identity:',1)[1].split('    if: >-',1)[1].split('    runs-on:',1)[0]
+        subprocess.run(['node','-e',code,' '.join(guard.split()),'event'],check=True)

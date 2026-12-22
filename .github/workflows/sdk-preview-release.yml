@@ -3,6 +3,10 @@ name: Axiom SDK and demo release
 on:
   workflow_dispatch:
     inputs:
+      reviewed_sha:
+        description: 'Full reviewed commit SHA for a manual build outside main'
+        type: string
+        required: false
       web_preview:
         description: 'Web only: validate a local npm tarball, or also publish it from main'
         type: choice
@@ -50,15 +54,20 @@ jobs:
   identity:
     if: >-
       github.event_name == 'pull_request' ||
-      (github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
+      (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
+       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
+        (!github.event.repository.private && github.actor == 'luckievan')) &&
+       ((github.event_name == 'workflow_dispatch' &&
+         (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha))) ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) &&
        (!inputs.browser_probe_only || inputs.web_preview != 'off'))
     runs-on: >-
-      ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
-      (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.base_ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.actor))) &&
+      ${{ fromJSON((github.event_name != 'pull_request' ||
+      (github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
+       github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
+       github.event_name == 'pull_request' && github.base_ref == 'main' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == github.actor)) &&
       '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     outputs:
@@ -98,8 +107,10 @@ jobs:
         if: runner.environment == 'self-hosted'
         shell: bash
         run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
+      - id: checkout_source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &identity-source
           ref: ${{ github.sha }}
           persist-credentials: false
           path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
@@ -107,6 +118,15 @@ jobs:
             .github
             tools
             sdk
+      - id: retry_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *identity-source
+      - name: Require a successful checkout
+        if: steps.retry_source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *identity-source
       - name: Use the runner's Node runtime for identity unit tests
         if: runner.environment == 'self-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -146,8 +166,9 @@ jobs:
   browser-probe:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.browser_probe_only && !inputs.publish_release &&
-      inputs.web_preview == 'off' && github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor
+      inputs.web_preview == 'off' && github.repository == 'Mostorm-Labs/axiom' &&
+      (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha)) &&
+      github.actor == 'luckievan' && github.triggering_actor == github.actor
     runs-on: &mac
       group: Default
       labels: [self-hosted, macOS, ARM64]
@@ -414,7 +435,7 @@ jobs:
               for key in ('version','sha256'):
                   print(key+'='+info[key],file=output)
           if os.environ['KEEP']=='true':
-              folder = pathlib.Path(os.environ['GITHUB_WORKSPACE'])/('preview-'+os.environ['GITHUB_RUN_ID'])
+              folder = pathlib.Path(os.environ['RUNNER_TEMP']).parent/('axiom-preview-'+os.environ['GITHUB_RUN_ID'])
               folder.mkdir(mode=0o700)
               shutil.copyfile(pathlib.Path('out/web-preview')/info['filename'],folder/info['filename'])
           PYTHON
@@ -443,6 +464,7 @@ jobs:
     uses: ./.github/workflows/rn-sdk-release.yml
     with:
       release_build_number: ${{ needs.identity.outputs.build_number }}
+      reviewed_sha: ${{ github.sha }}
 
   handoff:
     name: Local delivery ${{ matrix.role }}
@@ -467,12 +489,23 @@ jobs:
             const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, ROLE} = process.env
             if ([RUNNER_NAME,RUNNER_OS,RUNNER_ARCH].join('/') !== machines[ROLE]) throw Error('Unexpected host')
             core.addPath(require('node:path').dirname(process.execPath))
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
+      - id: checkout_source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &handoff-source
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/routing
           path: transfer-${{ github.run_id }}
+      - id: retry_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *handoff-source
+      - name: Require a successful checkout
+        if: steps.retry_source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *handoff-source
       - name: Transfer only the expected Windows files over temporary mutual TLS
         working-directory: transfer-${{ github.run_id }}
         env:
@@ -497,14 +530,25 @@ jobs:
     steps:
       - name: Verify Mac identity
         run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
+      - id: checkout_source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &verify-release-source
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             tools
             sdk
           path: w${{ github.run_id }}
+      - id: retry_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *verify-release-source
+      - name: Require a successful checkout
+        if: steps.retry_source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *verify-release-source
       - id: collect
         name: Verify release identity, SDK and demo pairs, shared fonts and native receipts
         working-directory: w${{ github.run_id }}
@@ -551,7 +595,7 @@ jobs:
           script: |
             const machines = {web:'mac-ci-arm64-02',windows:'windows-ci-02',winrn:'windows-ci-01'}
             if (process.env.RUNNER_NAME !== machines[process.env.ROLE]) throw Error('Unexpected cleanup host')
-            const dest = 'delivery-' + context.runId
+            const dest = require('node:path').join(process.env.RUNNER_TEMP, '..', 'axiom-delivery-' + context.runId)
             const fs = require('node:fs')
             const opts = {recursive:true,force:true,maxRetries:3}
             if (process.env.KEEP === 'true') fs.rmSync(dest+'/tls',opts)
@@ -608,7 +652,7 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-web\.$GITHUB_RUN_ID\.$GITHUB_RUN_ATTEMPT$ ]]
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
-          archive="../preview-$GITHUB_RUN_ID/mostorm-axiom-$VERSION.tgz"
+          archive="$RUNNER_TEMP/../axiom-preview-$GITHUB_RUN_ID/mostorm-axiom-$VERSION.tgz"
           printf '%s  %s\n' "$SHA256" "$archive" | /usr/bin/shasum -a 256 --check
           identity=$(python3 -m tools.release.wecom_release preview-identity "$archive")
           printf 'archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"

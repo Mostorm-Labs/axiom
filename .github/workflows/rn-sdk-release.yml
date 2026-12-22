@@ -3,6 +3,9 @@ name: Axiom React Native SDK release
 on:
   workflow_call:
     inputs:
+      reviewed_sha:
+        required: true
+        type: string
       release_build_number:
         required: true
         type: string
@@ -28,9 +31,14 @@ concurrency:
 jobs:
   native:
     if: >-
-      github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-      github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
-      github.event_name != 'pull_request' && github.run_attempt == 1
+      github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
+      ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
+       (!github.event.repository.private && github.actor == 'luckievan')) &&
+      github.event_name != 'pull_request' && github.run_attempt == 1 &&
+      ((inputs.release_build_number == '' && github.event_name == 'workflow_dispatch' &&
+        (inputs.tag == github.sha || (github.ref == 'refs/heads/main' && inputs.tag == 'main'))) ||
+       (inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
+        (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))))
     strategy:
       fail-fast: false
       matrix:

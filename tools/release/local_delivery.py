@@ -62,7 +62,9 @@ def stage_path():
     run = os.environ['GITHUB_RUN_ID']
     if not re.fullmatch('[1-9][0-9]*', run):
         raise ValueError('Unexpected run')
-    folder = Path(os.environ['GITHUB_WORKSPACE']) / ('delivery-' + run)
+    # The runner clears _temp between jobs. Other checkouts may clean all of
+    # GITHUB_WORKSPACE. Keep this run's files in their own sibling of _temp.
+    folder = Path(os.environ['RUNNER_TEMP']).parent / ('axiom-delivery-' + run)
     folder.mkdir(mode=0o700, exist_ok=True)
     if folder.is_symlink() or folder.is_junction():
         raise ValueError('Unexpected release handoff')

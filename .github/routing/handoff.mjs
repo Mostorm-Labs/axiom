@@ -2,14 +2,14 @@
 import https from 'node:https'
 import net from 'node:net'
 import {X509Certificate, createHash} from 'node:crypto'
-import {createReadStream, createWriteStream, readFileSync, statSync, renameSync, rmSync} from 'node:fs'
+import {createReadStream, createWriteStream, readFileSync, statSync, lstatSync, renameSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {setTimeout as sleep} from 'node:timers/promises'
 
-const {GITHUB_RUN_ID: run, GITHUB_SHA: sha, GITHUB_WORKSPACE: workspace, ROLE: role} = process.env
-const root = join(workspace, 'delivery-' + run)
-if (!/^[1-9][0-9]*$/.test(run) || statSync(root, {throwIfNoEntry: false})?.isDirectory() !== true) throw Error('No delivery directory')
+const {GITHUB_RUN_ID: run, GITHUB_SHA: sha, RUNNER_TEMP: temp, ROLE: role} = process.env
+const root = join(temp, '..', 'axiom-delivery-' + run)
+if (!/^[1-9][0-9]*$/.test(run) || lstatSync(root, {throwIfNoEntry: false})?.isDirectory() !== true) throw Error('No delivery directory')
 const credentials = {
   key: readFileSync(join(root, 'tls/key.pem')),
   cert: readFileSync(join(root, 'tls/cert.pem')),

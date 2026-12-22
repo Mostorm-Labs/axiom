@@ -12,7 +12,7 @@ from tools.release.preview_package import sha256
 @patch.dict(os.environ, GITHUB_RUN_ID='7373', GITHUB_SHA='a'*40, AXIOM_BUILD_NUMBER='18')
 class DeliveryTest(TestCase):
     def test_missing_duplicate_and_changed_handoffs_are_rejected(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, GITHUB_WORKSPACE=temp):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, RUNNER_TEMP=str(Path(temp)/'_temp')):
             root = Path(temp)
             path = root/'payload.zip'
             path.write_bytes(b'checked')
@@ -66,3 +66,49 @@ class DeliveryTest(TestCase):
             pkg.write_text(pkg.read_text()+' ')
             with self.assertRaises(ValueError):
                 pack()
+
+    def test_aggregate_after_checkout_and_runner_temp_cleanup(self):
+        from tools.release.tests.test_consumer_package import REVISION, rn_package_fixtures, web_windows_archives
+        from tools.release.consumer_package import package_native
+        from tempfile import TemporaryDirectory
+        import tarfile
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.dict(os.environ, RUNNER_TEMP=str(root/'_temp'), GITHUB_SHA=REVISION,
+                            GITHUB_WORKSPACE=str(root/'repo'/'repo')):
+                with TemporaryDirectory(dir=root) as work:
+                    # The checkout and runner temp trees disappear before the next job.
+                    checkout = Path(os.environ['GITHUB_WORKSPACE'])
+                    checkout.mkdir(parents=True)
+                    scratch = Path(os.environ['RUNNER_TEMP'])
+                    scratch.mkdir()
+                    build = delivery.read_identity(delivery.REPO)
+                    version = build['version']
+                    rn_package_fixtures(root/'packages', version, 18)
+                    release = root/'release'
+                    package_native(root/'packages', release, delivery.REPO, REVISION)
+                    web_windows_archives(root, release, version, 18)
+                    receipts = {}
+                    for role, archives in delivery.ROLES.items():
+                        digests = {}
+                        for name, package in delivery.rn_names(role, build).items():
+                            pkg = Path(work)/'package.json'
+                            pkg.write_text(json.dumps(dict(name=package, private=False, **build)))
+                            manifest = Path(work)/'manifest.json'
+                            manifest.write_text(json.dumps(dict(source_revision=REVISION,
+                                files={pkg.name:sha256(pkg)}, **delivery.manifest_identity(build))))
+                            with tarfile.open(release/name, 'w:gz') as tar:
+                                for f in (pkg, manifest):
+                                    tar.add(f, 'package/'+f.name)
+                        for name in archives | delivery.rn_names(role, build).keys():
+                            digests[name] = sha256(release/name)
+                            delivery.save(release/name, digests[name])
+                        receipts[role] = dict(delivery.identity(), role=role, digests=digests)
+                    checkout.rmdir()
+                    scratch.rmdir()
+                result = delivery.combine(receipts, root/'verified')
+                self.assertEqual(len(result), 16)
+                delivery.restore(result, root/'published-copy')
+                info = json.loads((root/'published-copy/release.json').read_text())
+                self.assertEqual(info['sdk_version'], version+'.18')
+                self.assertEqual(len(info['assets']), 9)
