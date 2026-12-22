@@ -216,7 +216,7 @@ jobs:
           name: full-decision-${{ inputs.cadence }}-${{ inputs.source_commit }}
           path: out/g0-15
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.cadence == 'RELEASE' && 30 || 1 }}
       - name: Enforce full regression results
         if: always()
         env:

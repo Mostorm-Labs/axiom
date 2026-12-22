@@ -31,6 +31,8 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         for name in ('semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml'):
             text = (WORKFLOWS / name).read_text()
             self.assertRegex(text, r'artifact_retention_days:[\s\S]*?default: 1')
+        conformance = (WORKFLOWS / 'g0-full-platform-conformance.yml').read_text()
+        self.assertIn("inputs.cadence == 'RELEASE' && 30 || 1", conformance)
         preview = (WORKFLOWS / 'sdk-preview-release.yml').read_text()
         self.assertIn("(github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 90 || 1", preview)
         rn = (WORKFLOWS / 'rn-sdk-release.yml').read_text()
