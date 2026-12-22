@@ -1,7 +1,7 @@
 name: Read desktop verifier interface
 on:
   push:
-    branches: [ci/foreground-02-contract]
+    branches: [ci/foreground-02-rx-ipc]
 permissions: {}
 jobs:
   inspect:
@@ -25,9 +25,14 @@ jobs:
             $ast=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
             $params=@($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
             Write-Output "::notice::script=$($_.Name) parameterNames=$($params -join ',')"
-            $commands=$ast.FindAll({param($a) $a -is [Management.Automation.Language.CommandAst]},$true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match 'ScheduledTask|schtasks|ctest|Start-Process|Start-Job|Invoke-Command|Start-Sleep|Get-FileHash' } | Sort-Object -Unique
+            $commands=$ast.FindAll({param($a) $a -is [Management.Automation.Language.CommandAst]},$true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z0-9_.-]+$' -and $_ -notmatch 'key|token|cred|pass|sign' } | Sort-Object -Unique
             Write-Output "::notice::commands=$($commands -join ',')"
-            $flags=@('windows-ci-01','NearCast\NearCast','nearcast.exe','CTestTestfile','NearCastRxUi','GITHUB_WORKSPACE','GITHUB_REPOSITORY','GITHUB_SHA','GITHUB_RUN_ID','Axiom','SHA256','Start-ScheduledTask','request.json','result.json')
-            $refs=@($flags | Where-Object { $ast.Extent.Text.IndexOf($_,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
-            Write-Output "::notice::references=$($refs -join ',')"
+            $values=$ast.FindAll({param($a) $a -is [Management.Automation.Language.StringConstantExpressionAst]},$true) | ForEach-Object { $_.Value } | Where-Object { $_ -match '^(?:(?:[A-Za-z][A-Za-z0-9_-]{0,38}\.(?:json|xml|ps1|cmd|txt|exe))|(?:run|worker|server|start|submit|agent|request|result|wait|watch|client|desktop|dispatch|service|test|broker|execute|queue|listener|executor))$' } | Sort-Object -Unique
+            Write-Output "::notice::interfaceNames=$($values -join ',')"
+            $types=$ast.FindAll({param($a) $a -is [Management.Automation.Language.TypeExpressionAst]},$true) | ForEach-Object { $_.TypeName.Name } | Where-Object { $_ -match 'Process|Pipe|Message|Directory|IO\.|Mutex|Stream|File|Event|Queue|WTS|Session|Task' } | Sort-Object -Unique
+            Write-Output "::notice::interfaceTypes=$($types -join ',')"
+            $refs=$ast.FindAll({param($a) $a -is [Management.Automation.Language.VariableExpressionAst]},$true) | ForEach-Object { $_.VariablePath.UserPath } | Where-Object { $_ -match '^(?:request|result|queue|server|client|worker|task|desktop|session|interactive|pipe|job|repository|runner|test|work|inbox|outbox|mode|ipc|socket|status|response|signal|command|ctest)\w*$' -and $_ -notmatch 'key|token|cred|pass|sign' } | Sort-Object -Unique
+            Write-Output "::notice::fields=$($refs -join ',')"
+            $guards=$ast.FindAll({param($a) $a -is [Management.Automation.Language.IfStatementAst]},$true) | ForEach-Object { $_.Clauses[0].Item1.Extent.Text } | Where-Object { $_ -match 'runner_name|github_workspace|github_repository|\$Mode |\.SessionId' -and $_ -notmatch 'key|token|cred|pass|sign' }
+            foreach ($guard in $guards) { Write-Output "::notice::guard=$($guard -replace '\s+',' ')" }
           }
