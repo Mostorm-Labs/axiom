@@ -21,7 +21,7 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                 block = '\n'.join(lines[i:end])
                 with self.subTest(workflow=path.name, line=i+1):
                     self.assertEqual(1, len(re.findall(r'^          retention-days:', block, re.M)))
-                    if path.name not in {'sdk-local.yml', 'sdk-preview-release.yml', 'semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml', 'semantic-sdk-release.yml', 'skia-sdk-r1-full-producer.yml', 'rn-sdk-release.yml'}:
+                    if path.name not in {'sdk-local.yml', 'sdk-preview-release.yml', 'semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml', 'semantic-sdk-release.yml', 'semantic-toolchain-producer.yml', 'skia-sdk-r1-full-producer.yml', 'rn-sdk-release.yml'}:
                         self.assertIn('retention-days: 1', block)
         self.assertGreater(count, 50)
 
@@ -37,3 +37,4 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         rn = (WORKFLOWS / 'rn-sdk-release.yml').read_text()
         self.assertIn("inputs.release_build_number != '' && 30 || 1", rn)
         self.assertIn('retention-days: 90', (WORKFLOWS / 'sdk-local.yml').read_text())
+        self.assertIn('inputs.publish && 14 || 1', (WORKFLOWS / 'semantic-toolchain-producer.yml').read_text())

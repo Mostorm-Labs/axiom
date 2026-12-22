@@ -131,7 +131,7 @@ jobs:
           name: semantic-toolchain-linux-x86_64-${{ steps.package.outputs.sdk_id }}
           path: out/semantic-sdk
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ inputs.publish && 14 || 1 }}
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish == true
