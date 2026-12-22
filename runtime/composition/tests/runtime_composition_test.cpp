@@ -376,7 +376,7 @@ void logicalInputMatchesCanonicalAndPreviewPixels() {
   canvas::runtime::RuntimeFrameOpportunity selected{};
   assert(composition.serviceFrameOpportunity(false, selected));
   assert(composition.readCanonicalRgba(pixels));
-  // White corner grip and violet edge in the same logical space as the object.
+  // White corner grip and selection-blue edge in the same logical space as the object.
   // Start at the 20px logical rectangle corner, include 1px of stroke and the
   // 3px selection gap, then double for the physical raster at DPR 2.
   constexpr auto gripCenter = (20U - 1U - 3U) * 2U;
@@ -385,9 +385,8 @@ void logicalInputMatchesCanonicalAndPreviewPixels() {
   assert(pixels[corner] > 245U && pixels[corner + 1U] > 245U &&
          pixels[corner + 2U] > 245U && pixels[corner + 3U] == 255U);
   const auto edge = (gripCenter * 256U + gripLeft) * 4U;
-  assert(pixels[edge] >= 90U && pixels[edge] <= 120U &&
-         pixels[edge + 1U] >= 85U && pixels[edge + 1U] <= 115U &&
-         pixels[edge + 2U] >= 245U && pixels[edge + 3U] == 255U);
+  assert(pixels[edge] == 0x5EU && pixels[edge + 1U] == 0x6AU &&
+         pixels[edge + 2U] == 0xD2U && pixels[edge + 3U] == 255U);
   assert(facade.readTextEditor().phase == canvas::runtime::TextPhase::kClosed);
   const auto before = composition.qualificationRuntime().selectedObjectRecord();
   down.samples.front().x = 40.0F; down.samples.front().y = 40.0F;
