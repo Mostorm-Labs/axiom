@@ -7,6 +7,12 @@ stream. `scene-json.schema.json` defines its structure; the SDK performs
 additional checks for UTF-8 size, uint64 range, unique IDs, references, hint
 bounds and routing. Structural schema validation alone is insufficient.
 
+The Web SDK root exports `validateSceneJson(value)`, a synchronous, DOM-free
+check that returns true or throws `AxiomError` with a validation code and
+details. It does not mutate the value or establish that a particular Runtime
+can import it: resource availability, supported translation, target basis,
+commit and durability are checked separately by the existing import path.
+
 IDs are nonzero 128-bit values encoded as 32 lowercase hex digits. Positions
 are document-space units; `[a,b,c,d,tx,ty]` maps `(x,y)` to
 `(a*x+c*y+tx,b*x+d*y+ty)`. Shape dimensions are local units, and colors are

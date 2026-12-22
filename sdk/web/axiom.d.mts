@@ -2,6 +2,8 @@ import type {RuntimeFonts,ProgrammaticStrokeInput,ProgrammaticShapeInput,Program
 export type {ControllerFonts, DynamicFont, FontLoadOptions, FontLoadProgress, FontRestoreResult, LoadedFont, RuntimeFonts} from '../api/axiom.mjs';
 import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,BoardColorMode,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
 export * from '../api/axiom.mjs';
+/** Checks the Scene JSON v1 interchange subset; does not verify target Runtime resources or importability. */
+export function validateSceneJson(scene: unknown): true;
 export type AnchorRect = readonly [number, number, number, number];
 export interface Anchor {
   readonly id: Id128;

@@ -301,3 +301,10 @@ basis lifetime, resource, ordering and partial-result rules are in
 values, and a basis is tied to its SDK owner, document, target and generation.
 Calls use the existing Runtime/Operation owner; a commit is not a durability or
 presentation acknowledgement. No internal document or Scene object is exposed.
+
+The Web root also exports synchronous `validateSceneJson(value): true`. It
+checks the same bounded interchange validation used by the coordinator and
+throws `AxiomError` with its validation code and details. The call does not
+mutate the input, allocate an SDK handle, consult a Runtime, resolve fonts, or
+guarantee that a target can import the scene; import retains its own complete
+validation, basis, resource, receipt, and partial-failure rules.
