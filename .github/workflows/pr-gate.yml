@@ -125,7 +125,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')

@@ -53,12 +53,13 @@ full release decisions retain 30 days. Branch protection needs coordination: the
 repository administrator must replace legacy required checks with `pr-gate`
 after rollout; this change does not modify protection.
 
-Native SDK compilation requires a fresh workflow run: its version-identity
-guard rejects `GITHUB_RUN_ATTEMPT` greater than one, including PR checks.
-When an infrastructure failure requires another native build, start a new PR
-workflow run (for example, by pushing a new commit) instead of rerunning failed
-jobs in the existing run. Do not override the guard; release publication retries
-must reuse the original verified artifacts.
+PR native verification compiles the same locked SDK inputs with unqualified
+Build 0, but writes only attempt-specific check evidence and no native package
+provenance; it cannot be packaged for release. A failed or cancelled PR job can
+therefore be retried in the same workflow run, retaining successful jobs only
+for that exact run and revision. Main, manual, and release builds retain the
+fresh-run guard. Release publication retries must reuse the original verified
+artifacts and never recompile them under an existing Build.
 
 ## Local estimates and existing checks
 
