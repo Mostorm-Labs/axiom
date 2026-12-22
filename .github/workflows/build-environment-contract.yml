@@ -1,71 +1,7 @@
 name: Build Environment Contract
 
 on:
-  pull_request:
-    paths:
-      - "runtime/semantic/CMakeLists.txt"
-      - "verification/tests/test_semantic_cmake_contract.py"
-      - "tools/sdk/**"
-      - "semantic-sdk.lock.json"
-      - "tools/semantic/provider.py"
-      - "tools/semantic/package_host.py"
-      - "tools/semantic/package_runtime.py"
-      - "tools/semantic/package_common.py"
-      - "tools/semantic/tests/provider_fixtures.py"
-      - "tools/semantic/tests/test_provider_v2.py"
-      - "verification/tests/test_build_environment_v2.py"
-      - "verification/tests/test_semantic_provider_workflows.py"
-      - "tools/semantic/contract.py"
-      - "tools/semantic/profile-v2.json"
-      - "tools/semantic/tests/test_contract_v2.py"
-      - "verification/tests/test_sdk_infrastructure_workflow.py"
-      - "deps.lock.json"
-      - "semantic-toolchain.lock.json"
-      - "r1-full-skia-sdk.lock.json"
-      - "tools/setup_build_environment.py"
-      - "tools/semantic_fetch.py"
-      - "tools/semantic_sdk.py"
-      - "tools/skia/fetch.py"
-      - "tools/skia/consumer.py"
-      - "verification/tests/test_build_environment.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - ".github/workflows/build-environment-contract.yml"
-      - ".github/workflows/g1-semantic-codec.yml"
-      - ".github/workflows/semantic-sdk-consumer-validation.yml"
-  push:
-    branches: [main]
-    paths:
-      - "runtime/semantic/CMakeLists.txt"
-      - "verification/tests/test_semantic_cmake_contract.py"
-      - "tools/sdk/**"
-      - "semantic-sdk.lock.json"
-      - "tools/semantic/provider.py"
-      - "tools/semantic/package_host.py"
-      - "tools/semantic/package_runtime.py"
-      - "tools/semantic/package_common.py"
-      - "tools/semantic/tests/provider_fixtures.py"
-      - "tools/semantic/tests/test_provider_v2.py"
-      - "verification/tests/test_build_environment_v2.py"
-      - "verification/tests/test_semantic_provider_workflows.py"
-      - "tools/semantic/contract.py"
-      - "tools/semantic/profile-v2.json"
-      - "tools/semantic/tests/test_contract_v2.py"
-      - "verification/tests/test_sdk_infrastructure_workflow.py"
-      - "deps.lock.json"
-      - "semantic-toolchain.lock.json"
-      - "r1-full-skia-sdk.lock.json"
-      - "tools/setup_build_environment.py"
-      - "tools/semantic_fetch.py"
-      - "tools/semantic_sdk.py"
-      - "tools/skia/fetch.py"
-      - "tools/skia/consumer.py"
-      - "verification/tests/test_build_environment.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - ".github/workflows/build-environment-contract.yml"
-      - ".github/workflows/g1-semantic-codec.yml"
-      - ".github/workflows/semantic-sdk-consumer-validation.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -157,9 +93,7 @@ jobs:
       - name: Check whitespace
         run: git diff --check
 
-  # The direct consumer workflow owns the full matrix for pull requests.
   semantic-v2-detect:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
       locked: ${{ steps.lock.outputs.locked }}
@@ -180,9 +114,21 @@ jobs:
 
   semantic-v2-validation:
     needs: semantic-v2-detect
-    if: github.event_name != 'pull_request' && needs.semantic-v2-detect.outputs.locked == 'true'
+    if: needs.semantic-v2-detect.outputs.locked == 'true'
     uses: ./.github/workflows/semantic-sdk-consumer-validation.yml
     with:
       checkout_ref: ${{ github.sha }}
     permissions:
       contents: read
+  semantic-v2-result:
+    if: ${{ always() }}
+    needs: [semantic-v2-detect, semantic-v2-validation]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          DETECT: ${{ needs.semantic-v2-detect.result }}
+          LOCKED: ${{ needs.semantic-v2-detect.outputs.locked }}
+          VALIDATE: ${{ needs.semantic-v2-validation.result }}
+        run: |
+          test "$DETECT" = success
+          if [ "$LOCKED" = true ]; then test "$VALIDATE" = success; elif [ "$LOCKED" = false ]; then test "$VALIDATE" = skipped; else exit 1; fi

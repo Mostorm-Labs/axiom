@@ -11,29 +11,6 @@ on:
         required: false
         type: boolean
         default: false
-  pull_request:
-    paths:
-      - "semantic-sdk.lock.json"
-      - "tools/sdk/**"
-      - "tools/semantic/provider.py"
-      - "tools/setup_build_environment.py"
-      - "runtime/semantic/CMakeLists.txt"
-      - "deps.lock.json"
-      - "semantic-toolchain.lock.json"
-      - "tools/semantic_fetch.py"
-      - "tools/semantic_sdk.py"
-      - "tools/semantic/contract.py"
-      - "tools/semantic/profile-v2.json"
-      - "tools/semantic/package_*.py"
-      - "tools/semantic/tests/provider_fixtures.py"
-      - "tools/semantic/tests/test_provider_v2.py"
-      - "tools/semantic/tests/test_contract_v2.py"
-      - "verification/tests/test_semantic_provider_workflows.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_sdk.py"
-      - "verification/tests/test_build_environment*.py"
-      - "verification/tests/test_semantic_cmake_contract.py"
-      - ".github/workflows/semantic-sdk-consumer-validation.yml"
   workflow_dispatch:
     inputs:
       checkout_ref:

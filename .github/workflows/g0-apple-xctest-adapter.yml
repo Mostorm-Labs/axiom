@@ -1,15 +1,7 @@
 name: G0 Apple XCTest-style Adapter
 
 on:
-  pull_request:
-    paths:
-      - "verification/native/platform/apple/**"
-      - "verification/packages/platform-harness-apple/**"
-      - "verification/packages/platform-conformance-cli/**"
-      - "verification/tools/generate_apple_adapter_evidence.mjs"
-      - "verification/platform/v1/**"
-      - "verification/tests/apple_evidence.test.mjs"
-      - ".github/workflows/g0-apple-xctest-adapter.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -64,4 +56,4 @@ jobs:
           name: gt-g0-13-apple-xctest-${{ github.sha }}
           path: verification/evidence/g0/gt-g0-13
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7

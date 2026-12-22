@@ -16,6 +16,9 @@ const TASK_ANCHOR = "34c8db4f247849c5850e16226b0e556f57497053";
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const GENERATOR = fileURLToPath(new URL("../../../tools/generate_g1_04_c8_evidence.mjs", import.meta.url));
 const INHERITED_OBSERVATION_REF = "9b73be589ae070bc602b8989f83d89745a54774e";
+// The C8 generator deliberately accepts only its frozen, four-file source
+// scope. Current main contains later work and cannot be a valid C8 source.
+const C8_SOURCE_REF = "e95ab0cc92888f3a61b75ad0d02fc80256aa07fe";
 const INHERITED_OBSERVATION_PATH = "verification/evidence/gates/G1/492d2f914f078a6e4ac8b567e07f7ec813c10107/GT-G1-04-C/C-PLAN-PROJECTION.json";
 const SOURCE_REF = "a".repeat(40);
 const BRANCH_REF = "refs/heads/codex/gt-g1-04-c8-exact-source-ci";
@@ -121,7 +124,7 @@ test("C8 permits only evidence paths directly under the source-bound materializa
 });
 
 test("C8 generator consumes the native observation envelope and emits exactly eight artifacts", () => {
-  const sourceRef = execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPOSITORY_ROOT, encoding: "utf8" }).trim();
+  const sourceRef = C8_SOURCE_REF;
   const temp = mkdtempSync(join(tmpdir(), "g1-04-c8-e2e-"));
   const observation = join(temp, "observation.json");
   const output = join(temp, "evidence");

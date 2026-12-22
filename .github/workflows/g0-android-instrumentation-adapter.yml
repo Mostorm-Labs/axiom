@@ -1,18 +1,7 @@
 name: G0 Android Instrumentation Adapter
 
 on:
-  pull_request:
-    paths:
-      - "verification/native/platform/android/**"
-      - "verification/packages/platform-harness-android/**"
-      - "verification/packages/platform-conformance-cli/**"
-      - "verification/tools/run_android_instrumentation.py"
-      - "verification/tools/check_android_16kb_elf.py"
-      - "verification/tools/generate_android_adapter_evidence.mjs"
-      - "verification/platform/v1/**"
-      - "verification/tests/android_16kb.test.mjs"
-      - "verification/tests/android_evidence.test.mjs"
-      - ".github/workflows/g0-android-instrumentation-adapter.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -121,4 +110,4 @@ jobs:
             out/g0-12-android-instrumentation
             out/g0-12-android-alignment
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7

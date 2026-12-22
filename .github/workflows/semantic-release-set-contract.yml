@@ -1,15 +1,7 @@
 name: Semantic Release Set Contract
 
 on:
-  pull_request:
-    paths:
-      - "tools/sdk/**"
-      - "tools/semantic/**"
-      - "tools/update_semantic_lock.py"
-      - "verification/tests/test_semantic_lock.py"
-      - "verification/tests/test_semantic_release_workflows.py"
-      - ".github/workflows/semantic-release-set-contract.yml"
-
+  workflow_call:
 permissions:
   contents: read
 

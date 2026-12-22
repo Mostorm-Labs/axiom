@@ -547,9 +547,13 @@ class SdkMetadataTest(unittest.TestCase):
         full_trigger = (workflows / "r1-full-producer-contract.yml").read_text(
             encoding="utf-8"
         ).split("permissions:", maxsplit=1)[0]
-        self.assertIn("pull_request:", full_trigger)
-        self.assertIn('"tools/skia/**"', full_trigger)
-        self.assertIn("r1-full-consumer-validation.yml", full_trigger)
+        self.assertIn("workflow_call:", full_trigger)
+        self.assertNotIn("pull_request:", full_trigger)
+        qualification = (workflows / "skia-producer-qualification.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", qualification)
+        self.assertIn("uses: ./.github/workflows/skia-sdk-r1-full-producer.yml", qualification)
+        from tools.ci.classify import classify as classify_ci
+        self.assertIn("skia_producer", classify_ci(["tools/skia/build.py"]))
         for consumer in ("poc02.yml", "poc03.yml"):
             trigger = (workflows / consumer).read_text(encoding="utf-8").split(
                 "concurrency:", maxsplit=1

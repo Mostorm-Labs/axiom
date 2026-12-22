@@ -19,23 +19,6 @@ on:
         description: 'Run browser environment diagnostic only (no product qualification or release)'
         type: boolean
         default: false
-  pull_request:
-    paths:
-      - '.github/workflows/sdk-preview-release.yml'
-      - '.github/workflows/sdk-route.yml'
-      - '.github/workflows/sdk-local.yml'
-      - '.github/desktop/**'
-      - '.github/routing/**'
-      - 'tools/release/**'
-      - 'runtime/**'
-      - 'verification/minimal_runtime_host/**'
-      - 'CMakeLists.txt'
-      - 'cmake/AxiomRuntime*'
-      - 'sdk/**'
-      - 'demos/**'
-      - 'verification/sdk_windows_dll/**'
-      - 'verification/sdk_js/**'
-      - '*sdk.lock.json'
   push:
     tags:
       - 'v[0-9]*'
@@ -48,6 +31,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  regression-proof:
+    if: >-
+      ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Require passing main regression for exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow main-regression.yml --branch main --event push --commit "$GITHUB_SHA" --limit 100 --json databaseId,headSha,headBranch,event,status,conclusion | python3 tools/ci/check_regression.py
+  release-conformance:
+    if: >-
+      ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
+    uses: ./.github/workflows/g0-full-platform-conformance.yml
+    with:
+      cadence: RELEASE
+      source_commit: ${{ github.sha }}
+      repeat_count: 1
+  release-semantic:
+    if: >-
+      ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
+    uses: ./.github/workflows/g1-semantic-codec.yml
   identity:
     if: github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only || inputs.web_preview != 'off'
     runs-on: >-
@@ -464,7 +478,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
       !inputs.publish_release && !inputs.browser_probe_only &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, regression-proof, release-conformance, release-semantic]
     runs-on: macos-15
     timeout-minutes: 15
     outputs:
@@ -540,7 +554,7 @@ jobs:
 
   publish:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: [identity, build, react-native]
+    needs: [identity, build, react-native, regression-proof, release-conformance, release-semantic]
     env:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
     runs-on: ubuntu-24.04

@@ -1,14 +1,7 @@
 name: R1 Full Skia Producer Contract
 
 on:
-  pull_request:
-    paths:
-      - "deps.lock.json"
-      - "tools/skia/**"
-      - ".github/workflows/r1-full-producer-contract.yml"
-      - ".github/workflows/skia-sdk-r1-full-producer.yml"
-      - ".github/workflows/r1-full-consumer-validation.yml"
-
+  workflow_call:
 permissions:
   contents: read
   actions: read
@@ -28,28 +21,36 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git show "$BASE_SHA:deps.lock.json" > /tmp/canvas-lock-base.json 2>/dev/null || true
-          git show "$HEAD_SHA:deps.lock.json" > /tmp/canvas-lock-head.json 2>/dev/null || true
-          lock_args=()
-          if [[ -s /tmp/canvas-lock-base.json && -s /tmp/canvas-lock-head.json ]]; then
-            lock_args+=(--lock-base /tmp/canvas-lock-base.json --lock-head /tmp/canvas-lock-head.json)
-          fi
-          map=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | python3 tools/skia/classify_r1_changes.py "${lock_args[@]}")
+          set -euo pipefail
+          map=$(python3 -m tools.ci.skia_selection)
           echo "classification=$map" >> "$GITHUB_STEP_SUMMARY"
           echo "mode=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])' <<< "$map")" >> "$GITHUB_OUTPUT"
           echo "targets=$(python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["targets"], separators=(",",":")))' <<< "$map")" >> "$GITHUB_OUTPUT"
 
-  producer:
+  producer-check:
     needs: classify
     if: needs.classify.outputs.mode == 'full' || needs.classify.outputs.mode == 'platform'
-    uses: ./.github/workflows/skia-sdk-r1-full-producer.yml
-    with:
-      targets: ${{ needs.classify.outputs.targets }}
-      aggregate: false
-    secrets: inherit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: python3 -m unittest discover -s tools/skia/tests -v
 
   consumer:
     needs: classify
     if: needs.classify.outputs.mode == 'consumer'
     uses: ./.github/workflows/r1-full-consumer-validation.yml
-    secrets: inherit
+
+  result:
+    if: ${{ always() }}
+    needs: [classify, producer-check, consumer]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - env:
+          MODE: ${{ needs.classify.outputs.mode }}
+          CLASSIFY: ${{ needs.classify.result }}
+          PRODUCER: ${{ needs.producer-check.result }}
+          CONSUMER: ${{ needs.consumer.result }}
+        run: python3 tools/ci/check_skia_result.py

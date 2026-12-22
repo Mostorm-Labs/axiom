@@ -208,3 +208,11 @@ jobs:
           path: out/g0-15
           if-no-files-found: error
           retention-days: 30
+      - name: Enforce full regression results
+        if: always()
+        env:
+          ROOT_RESULT: ${{ needs.trusted-roots.result }}
+          PLATFORM_RESULT: ${{ needs.platform.result }}
+          REPEATS: ${{ inputs.repeat_count }}
+          SOURCE: ${{ inputs.source_commit }}
+        run: python3 tools/ci/check_full_decisions.py

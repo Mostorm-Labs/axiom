@@ -1,0 +1,62 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.ci.classify import CORE, LANES, changed_paths, classify, gate
+
+
+class ClassificationTests(unittest.TestCase):
+    def test_matrix_and_union(self):
+        for path, expected in [("docs/readme.md", {"docs"}),
+                               ("skills/example/SKILL.md", {"skill"}),
+                               ("plugins/example/a", {"plugin"}),
+                               ("packages/axiom-mcp/src/a", {"mcp"}),
+                               ("sdk/protocol/index.mjs", {"protocol_package"}),
+                               ("sdk/web/a", {"web"}),
+                               ("runtime/interaction/a.cpp", CORE),
+                               (".github/workflows/a.yml", CORE | {"ci", "infrastructure"}),
+                               ("sdk/windows/include/axiom/api.h", CORE),
+                               ("schema/axiom/v1/a.proto", CORE | {"protocol_package"})]:
+            with self.subTest(path=path):
+                self.assertEqual(classify([path]), expected)
+        self.assertEqual(classify(["docs/a", "sdk/web/a"]), {"docs", "web"})
+
+    def test_conservative_fallback(self):
+        for paths in ([], ["new/unknown"], ["docs/a", "new/unknown"], ["../x"], [""]):
+            self.assertEqual(classify(paths), LANES)
+
+    def test_gate_fails_closed(self):
+        self.assertTrue(gate({"web"}, {"web": "success"}))
+        for result in ("failure", "cancelled", "skipped", "", None):
+            self.assertFalse(gate({"web"}, {"web": result}))
+        self.assertFalse(gate(set(), {}))
+        self.assertFalse(gate({"web", "windows"}, {"web": "success"}))
+        self.assertFalse(gate({"unknown"}, {"unknown": "success"}))
+
+    def test_rename_and_delete_include_old_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args]).decode().strip()
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            (Path(directory) / "docs").mkdir()
+            (Path(directory) / "docs" / "old").write_text("content")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (Path(directory) / "sdk" / "web").mkdir(parents=True)
+            git("mv", "docs/old", "sdk/web/new")
+            git("commit", "-qm", "rename")
+            original = subprocess.check_output
+            with patch("tools.ci.classify.subprocess.check_output", side_effect=lambda args: original(["git", "-C", directory, *args[1:]])):
+                self.assertEqual(classify(changed_paths(base, "HEAD")), {"docs", "web"})
+                self.assertEqual(classify(changed_paths(base, "HEAD", 1)), {"docs", "web"})
+                with self.assertRaises(ValueError):
+                    changed_paths(base, "HEAD", 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
