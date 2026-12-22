@@ -73,13 +73,33 @@ permissions:
 
 jobs:
   semantic-consumer:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: { python-version: "3.12" }
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        shell: bash
+        run: |
+          if [[ "$RUNNER_NAME" == linux-amd64-ci-01 ]]; then
+            python -m pip install ninja==1.11.1.4
+          else
+            sudo apt-get update && sudo apt-get install -y ninja-build
+          fi
       - name: Run build-environment contracts
         run: >-
           python3 -m unittest
@@ -105,13 +125,31 @@ jobs:
           path: ${{ runner.temp }}/build-environment.json
           if-no-files-found: error
           retention-days: 14
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
 
   skia-historical-consumer:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with: { python-version: "3.12" }
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - name: Validate locked historical R1 Full consumer
         run: |
           python3 -m unittest tools.skia.tests.test_consumer -v
@@ -130,6 +168,10 @@ jobs:
             --variant release \
             --summary-file "$GITHUB_STEP_SUMMARY"
           test ! -d .deps/skia
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
 
   sdk-infrastructure:
     name: sdk-infrastructure / ${{ matrix.os }}
@@ -137,12 +179,48 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && (matrix.os == 'ubuntu-24.04' && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || github.event_name == 'pull_request' && matrix.os == 'windows-2025' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || github.event_name == 'pull_request' && matrix.os == 'macos-15' && '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || toJSON(matrix.os)) || toJSON(matrix.os)) }}
     timeout-minutes: 10
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
+      - name: Verify trusted Windows worker
+        if: runner.name == 'windows-ci-02'
+        shell: pwsh
+        run: if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
+      - name: Verify trusted Mac worker
+        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+        shell: bash
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - uses: actions/checkout@v4
+      - name: Set up isolated Windows tools
+        if: runner.name == 'windows-ci-02'
+        shell: pwsh
+        run: ./.github/desktop/windows-tools.ps1
+      - name: Set up isolated Mac Python
+        if: runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$root/home" "$root/tmp"
+          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv "$root/v"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\n' "$root" "$root" >> "$GITHUB_ENV"
+          printf '%s/v/bin\n' "$root" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with: { python-version: "3.12" }
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - name: Test generic SDK infrastructure without dependency builds
         run: python -m unittest discover -s tools/sdk/tests -v
       - name: Test Semantic SDK v2 authority and Skia isolation
@@ -158,12 +236,38 @@ jobs:
         run: git diff --check
 
   # The direct consumer workflow owns the full matrix for pull requests.
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+      - name: Remove isolated Mac test tools
+        if: always() && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+      - name: Remove isolated Windows test tools
+        if: always() && runner.name == 'windows-ci-02'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+
+
   semantic-v2-detect:
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     outputs:
       locked: ${{ steps.lock.outputs.locked }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -177,6 +281,10 @@ jobs:
             echo "SEMANTIC_V2_NOT_LOCKED"
             echo "locked=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
 
   semantic-v2-validation:
     needs: semantic-v2-detect

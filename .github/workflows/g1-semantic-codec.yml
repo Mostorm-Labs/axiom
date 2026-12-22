@@ -78,22 +78,40 @@ permissions:
 jobs:
   semantic-codec:
     name: semantic-codec / hosted-linux
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor && ((github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.actor) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main'))) && '["self-hosted","Linux","X64","linux-amd64-ci-01"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 45
     env:
       SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
     steps:
+      - name: Isolate trusted Linux job environment
+        if: runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = linux-amd64-ci-01/Linux/X64
+          sandbox="$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/home/.local/bin"
+          printf 'HOME=%s/home\nTMPDIR=%s/tmp\nPIP_USER=true\nPATH=/usr/local/bin:/usr/bin:/bin\n' "$sandbox" "$sandbox" >> "$GITHUB_ENV"
+          printf '%s/home/.local/bin\n' "$sandbox" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           # The descriptor review reads the explicitly pinned authority-baseline tree.
           fetch-depth: 0
       - uses: actions/setup-python@v5
+        if: runner.name != 'linux-amd64-ci-01'
         with:
           python-version: "3.12"
+      - name: Set up isolated Linux Python
+        if: runner.name == 'linux-amd64-ci-01'
+        run: bash .github/routing/linux-python.sh
       - name: Install build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build
+          if [[ "$RUNNER_NAME" == linux-amd64-ci-01 ]]; then
+            python -m pip install ninja==1.11.1.4
+          else
+            sudo apt-get update
+            sudo apt-get install -y ninja-build
+          fi
           cmake --version
           ninja --version
           g++ --version
@@ -238,3 +256,7 @@ jobs:
           retention-days: 14
       - name: Check whitespace
         run: git diff --check
+      - name: Remove trusted Linux job environment
+        if: always() && runner.name == 'linux-amd64-ci-01'
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/axiom-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
