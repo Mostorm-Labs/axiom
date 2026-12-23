@@ -4,6 +4,14 @@ test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 root=$(mktemp -d "$RUNNER_TEMP/axiom.XXXXXXXX")
 mkdir "$root/home" "$root/tmp"
+# Stage only the archive named by the lock. bootstrap_deps verifies its SHA256
+# before extraction and replaces a missing or corrupt seed from upstream.
+node_archive=$(python3 -c 'import json; n=json.load(open("deps.lock.json"))["dependencies"]["node"]; print("node-v"+n["version"]+"-darwin-arm64."+n["archives"]["darwin-arm64"]["extension"])')
+seed="$HOME/Library/Caches/axiom-ci-public-v1/$node_archive"
+if [[ -f "$seed" && ! -L "$seed" ]]; then
+  mkdir -p .deps/downloads
+  cp "$seed" ".deps/downloads/$node_archive"
+fi
 export HOME="$root/home" TMPDIR="$root/tmp" SSL_CERT_FILE=/etc/ssl/cert.pem
 export PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0

@@ -84,7 +84,7 @@ jobs:
           sparse-checkout: |
             ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/docs/
-            !/.aegis/
+            !/.aegis/results/
             !/verification/corpus/
             !/verification/evidence/
             !/verification/pocs/

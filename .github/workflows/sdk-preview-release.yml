@@ -104,7 +104,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
-            !/.aegis/
+            !/.aegis/results/
             ${{ github.job == 'protocol-candidate' && '!/docs/' || '' }}
             ${{ github.job == 'protocol-candidate' && '!/verification/corpus/' || '' }}
             ${{ github.job == 'protocol-candidate' && '!/verification/evidence/' || '' }}
@@ -466,7 +466,7 @@ jobs:
           sparse-checkout: |
             ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/docs/
-            !/.aegis/
+            !/.aegis/results/
             !/verification/corpus/
             !/verification/evidence/
             !/verification/pocs/
