@@ -16,6 +16,22 @@ on:
         value: ${{ jobs.native.outputs.winrn }}
   workflow_dispatch:
     inputs:
+      role:
+        type: string
+      lane:
+        type: string
+      parent:
+        type: string
+      build:
+        type: string
+      cadence:
+        type: string
+      preview:
+        type: string
+      probe:
+        description: 'Test normal and deliberately unmatched queues without delivery'
+        type: boolean
+        default: false
       tag:
         description: 'Current selected ref or its exact SHA, without publishing'
         required: true
@@ -25,26 +41,54 @@ permissions:
   contents: read
 
 concurrency:
-  group: axiom-rn-sdk-release-${{ github.ref }}
+  group: axiom-rn-sdk-release-${{ inputs.role && github.run_id || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  native:
+  standalone:
     if: >-
       github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
        (!github.event.repository.private && github.actor == 'luckievan')) &&
       github.event_name != 'pull_request' && github.run_attempt == 1 &&
-      ((inputs.release_build_number == '' && github.event_name == 'workflow_dispatch' &&
-        (inputs.tag == github.sha || (github.ref == 'refs/heads/main' && inputs.tag == 'main'))) ||
-       (inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
-        (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))))
+      !inputs.role && !inputs.release_build_number && github.event_name == 'workflow_dispatch' &&
+      (inputs.tag == github.sha || (github.ref == 'refs/heads/main' && inputs.tag == 'main'))
     strategy:
       fail-fast: false
       matrix:
-        platform: [apple, winrn]
+        role: ${{ fromJSON(inputs.probe && '["local-test","queue-test"]' || '["apple","winrn"]') }}
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/sdk-route.yml
+    with:
+      role: ${{ matrix.role }}
+      build: '0'
+  native:
+    name: ${{ inputs.role && format('{0} {1}', inputs.lane, inputs.role) || format('native ({0})', matrix.platform) }}
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.run_attempt == 1 && github.actor == github.triggering_actor &&
+      (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
+      inputs.tag == github.sha && inputs.parent && inputs.build &&
+      (inputs.lane == 'hosted' || inputs.lane == 'local' || (inputs.lane == 'blocked' && inputs.role == 'queue-test')) &&
+       (inputs.role == 'apple' || inputs.role == 'winrn')) ||
+      (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
+      ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
+       (!github.event.repository.private && github.actor == 'luckievan')) &&
+      github.event_name != 'pull_request' && github.run_attempt == 1 &&
+       inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
+       (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))))
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.role == 'apple' && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
     runs-on: >-
-      ${{ fromJSON(matrix.platform == 'winrn' &&
+      ${{ fromJSON(inputs.lane == 'hosted' && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
+      matrix.platform == 'winrn' &&
       '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
       '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
     timeout-minutes: 210
@@ -60,14 +104,43 @@ jobs:
       SOURCE_REF: ${{ inputs.tag }}
       DELIVER: ${{ inputs.release_build_number != '' }}
     steps:
+      - &parent
+        name: Verify parent and runner before checkout
+        if: inputs.role != ''
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          TRUSTED: ${{ github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan' }}
+          ENVIRONMENT: ${{ runner.environment }}
+        with:
+          script: |
+            const i = context.payload.inputs
+            if (!/^[1-9][0-9]*$/.test(i.parent)) throw Error('Invalid parent')
+            const {data:p} = await github.rest.actions.getWorkflowRun({...context.repo, run_id:Number(i.parent)})
+            const rn = ['apple','winrn','local-test','queue-test'].includes(i.role)
+            if (p.path !== '.github/workflows/' + (rn ? 'rn-sdk-release.yml' : 'sdk-preview-release.yml') ||
+                p.status !== 'in_progress' || p.head_sha !== context.sha || p.run_attempt !== 1 ||
+                p.actor.login !== process.env.TRUSTED || p.triggering_actor.login !== p.actor.login ||
+                !['push','workflow_dispatch'].includes(p.event) ||
+                String(rn ? 0 : p.run_number) !== i.build) throw Error('Parent mismatch')
+            const win = i.role === 'winrn'
+            if (i.lane === 'blocked' || (i.lane === 'hosted') !== (process.env.ENVIRONMENT === 'github-hosted') ||
+                process.env.RUNNER_OS !== (win ? 'Windows' : 'macOS') ||
+                process.env.RUNNER_ARCH !== (win ? 'X64' : 'ARM64') ||
+                (i.lane === 'local' && process.env.RUNNER_NAME !== (win ? 'windows-ci-01' : 'mac-ci-arm64-02')))
+              throw Error('Unexpected execution host')
+      - &python
+        if: runner.environment == 'github-hosted' && runner.os == 'macOS'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
       - name: Check Windows identity and source
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
         shell: powershell
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/Windows/X64') { throw 'Wrong runner' }
           if ($env:SOURCE_REF -and $env:SOURCE_REF -cnotin $env:GITHUB_REF_NAME,$env:GITHUB_SHA,$env:GITHUB_REF) { throw 'Select the requested workflow ref' }
       - name: Check Mac identity and source
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         shell: bash
         run: |
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
@@ -82,7 +155,7 @@ jobs:
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
+            ${{ runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/docs/
             !/.aegis/results/
             !/verification/corpus/
@@ -101,7 +174,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
       - name: Expand trusted Mac checkout
-        if: runner.os == 'macOS' && !github.event.repository.private
+        if: runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private
         working-directory: w${{ github.run_id }}
         run: bash .github/routing/mac-checkout.sh
       - name: Verify and restore the reviewed public font blobs
@@ -140,7 +213,7 @@ jobs:
           READ_TOKEN: ${{ github.token }}
           SSL_CERT_FILE: /etc/ssl/cert.pem
         run: >-
-          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py
+          ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} tools/release/stage_locked_assets.py
           --native macos-arm64 ios-arm64 ios-simulator-arm64 android-arm64-v8a android-x86_64
       - name: Build and verify Apple and Android SDKs and RN tarballs
         id: apple
@@ -156,6 +229,127 @@ jobs:
         run: |
           $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
           if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
+  validation:
+    name: ${{ inputs.lane }} ${{ inputs.role }}
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.run_attempt == 1 && github.actor == github.triggering_actor &&
+      (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
+      inputs.tag == github.sha && inputs.parent && inputs.build &&
+      (inputs.lane == 'hosted' || inputs.lane == 'local' || (inputs.lane == 'blocked' && inputs.role == 'queue-test')) &&
+      contains(fromJSON('["g0","g1","protocol","web","local-test","queue-test"]'), inputs.role)
+    permissions:
+      actions: read
+      contents: read
+    runs-on: >-
+      ${{ fromJSON(inputs.lane == 'hosted' && '"macos-15"' ||
+        inputs.lane == 'blocked' && '["self-hosted","axiom-unassigned-queue-test"]' ||
+        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    timeout-minutes: 120
+    env:
+      ROLE: ${{ inputs.role }}
+      AXIOM_BUILD_NUMBER: ${{ inputs.build }}
+      AXIOM_PROTOCOL_BUILD_NUMBER: ${{ inputs.build }}
+      PARENT_RUN: ${{ inputs.parent }}
+      PROTOCOL_WEB_PREVIEW: ${{ inputs.preview }}
+      WEB_PREVIEW: ${{ inputs.preview }}
+      FULL_CI: 'false'
+      DELIVER: 'false'
+      CADENCE: ${{ inputs.cadence }}
+      SOURCE_SHA: ${{ github.sha }}
+    steps:
+      - *parent
+      - *python
+      - id: source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &validation-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            ${{ runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
+            !/.aegis/results/
+            ${{ inputs.role == 'protocol' && '!/docs/' || '' }}
+            ${{ inputs.role == 'protocol' && '!/verification/corpus/' || '' }}
+            ${{ inputs.role == 'protocol' && '!/verification/evidence/' || '' }}
+            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
+            ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
+            ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
+      - id: retry
+        if: steps.source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *validation-source
+      - name: Last checkout attempt
+        if: steps.retry.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *validation-source
+      - name: Prepare isolated release checks
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          if [[ '${{ runner.environment }}' == self-hosted && '${{ github.event.repository.private }}' == false ]]; then
+            bash .github/routing/mac-checkout.sh
+          fi
+          if [[ "$ROLE" == web ]]; then exit 0; fi
+          source .github/routing/mac-tools.sh
+          for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
+          echo "$root/v/bin" >> "$GITHUB_PATH"
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+      - name: Verify and restore the reviewed public font blobs
+        if: inputs.role == 'web' && github.event.repository.private == false
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
+            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+
+      - name: Stage pinned consumer inputs
+        if: inputs.role == 'g1' || inputs.role == 'protocol' || inputs.role == 'web'
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$ROLE" == web ]]; then
+            "${pythonLocation:-/Library/Frameworks/Python.framework/Versions/3.12}/bin/python3" tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
+          else
+            python tools/release/stage_locked_assets.py --semantic-only macos-arm64
+          fi
+      - name: Resolve locked Mac consumer
+        if: inputs.role == 'g1'
+        working-directory: w${{ github.run_id }}
+        run: python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
+      - name: Run requested validation without retaining a candidate
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          case "$ROLE" in
+            g0|local-test|queue-test) bash .github/routing/release-conformance.sh ;;
+            g1) bash .github/routing/semantic-check.sh ;;
+            protocol) GITHUB_RUN_ID="$PARENT_RUN" python tools/ci/protocol_package.py ;;
+            web)
+              GITHUB_RUN_ID="$PARENT_RUN" bash .github/routing/web-pr.sh
+              python3 -c 'import json,pathlib; data=json.loads(pathlib.Path("out/preview-build-web/evidence/npm-preview.json").read_text()); print(data["version"], data["sha256"])'
+              ;;
+            *) exit 1 ;;
+          esac
       - name: Remove isolated Mac checkout
         if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
         shell: bash

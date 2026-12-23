@@ -10,13 +10,14 @@ SHA = 'a' * 40
 
 @patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID='1234', AXIOM_BUILD_NUMBER='150')
 class TestRouting(TestCase):
-    def test_manual_run_has_no_publication_or_hosted_selector(self):
+    def test_manual_run_has_no_publication_or_product_transfer(self):
         workflow = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
         for job in ('identity', 'regression-proof'):
             block = workflow.split('  '+job+':\n', 1)[1].split('    steps:', 1)[0]
             self.assertIn('runs-on: ubuntu-24.04', block)
             self.assertNotIn('self-hosted', block)
-        self.assertNotIn('actions: write', workflow)
+        self.assertEqual(workflow.count('actions: write'), 1)
+        self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
         self.assertEqual(workflow.count('actions/upload-artifact'), 0)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
