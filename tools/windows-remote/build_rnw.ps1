@@ -147,8 +147,9 @@ try {
     $relativeOutput = 'demos\react-native\hosts\windows\windows\x64\Release'
     $hostOutput = Join-Path $repo $relativeOutput
     $hostStamp = Join-Path $hostDirectory 'node_modules\.axiom-rnw-install'
-    $coldBuild = !(Test-Path -LiteralPath $hostStamp)
-    Assert-FreeSpace $repo $(if ($coldBuild) { 3300MB } else { 512MB })
+    $coldBuild = !(Test-Path -LiteralPath $hostStamp) -or
+        !(Test-Path -LiteralPath (Join-Path $hostOutput 'AxiomRNPhysical.exe'))
+    Assert-FreeSpace $repo $(if ($coldBuild) { 5GB } else { 1GB })
 
     $runId = ([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')) + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $logs = New-TaskDirectory $Root @('logs', $project, $Task, $runId)
@@ -173,26 +174,33 @@ try {
         Invoke-BuildStep python.exe $arguments
         $null = Invoke-FoundationJson $lock @{ Action = 'Heartbeat'; Scope = 'Workspace'; Project = $project;
             Task = $Task; LeaseId = $lease.id }
-        Assert-FreeSpace $repo $(if ($coldBuild) { 2GB } else { 512MB })
+        Assert-FreeSpace $repo $(if ($coldBuild) { 4608MB } else { 1GB })
         $arguments = @('demos/react-native/prepare.py', 'windows', '--native-install', $install, '--reuse-npm')
         if ($Offline) { $arguments += '--offline' }
         Invoke-BuildStep python.exe $arguments
+        Assert-FreeSpace $repo $(if ($coldBuild) { 3584MB } else { 512MB })
         Invoke-BuildStep powershell.exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
             (Join-Path $hostDirectory 'build.ps1'))
-        $package = $null
-        if ($PackageVersion) {
-            Assert-FreeSpace $Root 512MB
-            $output = Join-Path $work 'package'
-            $package = & python.exe tools/windows-remote/package_rnw.py --source $hostOutput --native-install $install `
-                --output $output --version $PackageVersion --revision $actual
-            if ($LASTEXITCODE -ne 0) { throw "Could not package $hostOutput. See $buildLog" }
-            $package = $package | ConvertFrom-Json
-        }
         $report = [ordered]@{ project = $project; task = $Task; revision = $actual; workspace = $repo;
-            nativeBuild = $native.build.path; rnwOutput = $hostOutput; toolchain = $toolchain;
-            package = $package; log = $buildLog; freeBytes = ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root))).AvailableFreeSpace }
-        $json = $report | ConvertTo-Json -Depth 5
-        $json | Set-Content -LiteralPath (Join-Path $logs 'rnw-build.json') -Encoding UTF8
+            nativeBuild = $native.build.path; nativeInstall = $install; rnwOutput = $hostOutput;
+            toolchain = $toolchain; package = $null; log = $buildLog; freeBytes = $null }
+        $receipt = Join-Path $logs 'rnw-build.json'
+        try {
+            if ($PackageVersion) {
+                Assert-FreeSpace $Root 512MB
+                $output = Join-Path $work 'package'
+                $package = & python.exe tools/windows-remote/package_rnw.py --source $hostOutput --native-install $install `
+                    --output $output --version $PackageVersion --revision $actual
+                if ($LASTEXITCODE -ne 0) { throw "Could not package $hostOutput." }
+                $report.package = $package | ConvertFrom-Json
+            }
+        } catch {
+            throw "The RNW build succeeded and packaging stopped. Build receipt $receipt. $($_.Exception.Message)"
+        } finally {
+            $report.freeBytes = ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root))).AvailableFreeSpace
+            $json = $report | ConvertTo-Json -Depth 5
+            $json | Set-Content -LiteralPath $receipt -Encoding UTF8
+        }
         $json
     } finally { Pop-Location }
 } finally {

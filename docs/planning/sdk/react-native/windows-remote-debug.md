@@ -93,14 +93,23 @@ $version = "rnw-$($revision.Substring(0,12))-01"
 
 - Native SDK 的 Ninja 构建登记在 `build\axiom\<task>`。Semantic SDK 从共享 Store 按锁文件解析，可以用 `-SemanticStore` 指定已登记的 Store。Skia 缓存按锁定 ZIP 哈希分目录，或用 `-SkiaInstallRoot` 核验和复用已有的 `skia-sdk` 安装目录。两个 SDK 都使用已发布的预编译包。
 - RNW 通过仓库的 `prepare.py` 和 `build.ps1` 构建。`npm ci` 遵守项目锁文件，`node_modules` 和 NuGet 生成的锁文件保留在各自工作区，通过 npm 和 NuGet 下载缓存复用已取得的依赖。脚本记录就地输出 `demos\react-native\hosts\windows\windows\x64\Release`。
-- 准备轻量依赖并填充共享缓存后，可用 `-Offline` 让 Semantic、Skia 和 npm 走已验证的缓存。MSBuild 仍按 RNW 的 `NuGet.config` 执行 NuGet restore。构建日志和 JSON 收据位于 `logs\axiom\<task>`，独立包准备在 `temp\axiom\<task>`。
+- 准备轻量依赖并填充共享缓存后，可用 `-Offline` 让 Semantic、Skia 和 npm 走已验证的缓存。MSBuild 仍按 RNW 的 `NuGet.config` 执行 NuGet restore。入口在编译原生 SDK、准备 npm 和启动 MSBuild 前分别检查剩余空间。首次完整构建按约 5 GiB 的增量空间加设备的预留量评估。构建日志和 JSON 收据位于 `logs\axiom\<task>`，独立包准备在 `temp\axiom\<task>`。
 
 ## 部署、回退和清理
 
-用构建收据中的 `packagePath` 和 `manifestSha256` 登记完整的 Release 包。分开的版本目录能够携带自包含的 RNW 运行库、JavaScript bundle 和 Axiom 资源。
+用构建收据中的 `packagePath` 和 `manifestSha256` 登记完整的 Release 包。分开的版本目录能够携带自包含的 RNW 运行库、JavaScript bundle 和 Axiom 资源。如果构建成功而打包中止，`rnw-build.json` 仍会记录 `rnwOutput` 和 `nativeInstall`。空间足够且持有该工作区写锁时，可用这两个目录单独重试打包。
 
 ```powershell
-$package = (Get-Content -LiteralPath (Read-Host 'Path to rnw-build.json') -Raw | ConvertFrom-Json).package
+$build = Get-Content -LiteralPath (Read-Host 'Path to rnw-build.json') -Raw | ConvertFrom-Json
+$destination = Join-Path (Split-Path -Parent $build.nativeInstall) 'package'
+$package = python (Join-Path $build.workspace 'tools\windows-remote\package_rnw.py') `
+  --source $build.rnwOutput --native-install $build.nativeInstall --output $destination `
+  --version $version --revision $build.revision | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'RNW packaging failed' }
+```
+
+```powershell
+if (!$package) { $package = (Get-Content -LiteralPath (Read-Host 'Path to rnw-build.json') -Raw | ConvertFrom-Json).package }
 $stage = @{ Root = $root; Project = 'axiom'; Task = $task; Version = $package.version;
   PackagePath = $package.packagePath; ManifestSha256 = $package.manifestSha256 }
 & "$tools\deploy.ps1" @stage -Json
