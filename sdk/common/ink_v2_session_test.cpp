@@ -239,6 +239,7 @@ void atomicShapeSession() {
     require(send({{"command","open"},{"documentId",std::string(32,'a')},{"builtinFonts",false}}).value("ok",false),"atomic open");
     require(send({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"atomic permission");
     require(send({{"command","version"}}).at("features").at("scenePatchAtomic")==1,"atomic capability");
+    require(send({{"command","data"},{"action","attach"},{"capacity",1}}).value("ok",false),"atomic data attach");
     const auto before=send({{"command","state"}}).at("value");
     const sdk::Json basis={{"documentId",before.at("documentId")},{"target",before.at("target")},{"generation",before.at("generation")}};
     const sdk::Json shape={{"id",std::string(31,'0')+"1"},{"kind","shape"},{"transform",{1,0,0,1,10,20}},
@@ -255,9 +256,21 @@ void atomicShapeSession() {
     require(receipt.value("ok",false) && receipt.value("changed",false) && receipt.contains("commit") && decoded.ok() &&
       std::get<semantic::InsertObjectsOp>(decoded.operation.payload).objects.size()==2,"atomic session insert");
     require(send(request).value("code",std::string{})=="STALE","atomic stale fence");
+    const auto fullState=send({{"command","state"}}).at("value");
+    const auto fullData=send({{"command","data"},{"action","status"}}).at("value");
+    auto next=request;next["basis"]["generation"]=fullState.at("generation");
+    next["objects"][0]["id"]=std::string(31,'0')+"3";
+    next["objects"][1]["id"]=std::string(31,'0')+"4";
+    require(!send(next).value("ok",true) && send({{"command","state"}}).at("value").at("generation")==fullState.at("generation") &&
+      send({{"command","state"}}).at("value").at("objects")==2 &&
+      send({{"command","data"},{"action","status"}}).at("value")==fullData,"full DataPort must reject before write");
+    const auto packet=send({{"command","data"},{"action","next"}}).at("value");
+    require(send({{"command","data"},{"action","release"},{"packet",packet}}).value("ok",false),"release atomic packet");
     require(send({{"command","control"},{"kind","undo"}}).value("ok",false) &&
-      send({{"command","state"}}).at("value").at("objects")==0 &&
-      send({{"command","control"},{"kind","redo"}}).value("ok",false) &&
+      send({{"command","state"}}).at("value").at("objects")==0,"atomic session undo");
+    const auto undoPacket=send({{"command","data"},{"action","next"}}).at("value");
+    require(send({{"command","data"},{"action","release"},{"packet",undoPacket}}).value("ok",false),"release undo packet");
+    require(send({{"command","control"},{"kind","redo"}}).value("ok",false) &&
       send({{"command","state"}}).at("value").at("objects")==2,"atomic session history");
 }
 }
