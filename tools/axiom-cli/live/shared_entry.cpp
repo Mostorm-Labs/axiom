@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -86,7 +87,9 @@ bool shared_entry(int argc,char** argv,int& status) {
   }
   if(options.size()!=5)invalid();int control=integer(get("--shared-control-fd"),std::numeric_limits<int>::max()),output=integer(get("--shared-status-fd"),std::numeric_limits<int>::max());
   if(control<3||output<3||control==output)invalid();
-  Registry registry(read_only);Loopback listener(registry,static_cast<std::uint16_t>(parsed_port),origin,token);
-  status=run_owner(directory,std::move(parsed_grants),flags.count("--shared-fenced"),control,output,shared_dispatch(registry),listener.port());return true;
+  Registry registry(read_only);std::unique_ptr<Loopback> listener;
+  auto start=[&] { listener=std::make_unique<Loopback>(registry,static_cast<std::uint16_t>(parsed_port),origin,token);return int(listener->port()); };
+  auto stop=[&] { listener.reset(); };
+  status=run_owner(directory,std::move(parsed_grants),flags.count("--shared-fenced"),control,output,shared_dispatch(registry),start,stop);return true;
 }
 }
