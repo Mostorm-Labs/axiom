@@ -22,6 +22,6 @@
 
 ## 对照
 
-[PR 205 的检查](https://github.com/Mostorm-Labs/axiom/actions/runs/51309210963) 实测最终成功 20 项，含第二次尝试总计 35 分 05 秒。第一次 Windows SDK 排队 12 秒，执行 22 分 14 秒。按相同文件清单离线重放，新规则预计 6 项，包括分类、RN、Web SDK、Windows SDK、Windows 适配器和汇总。减少 14 个任务并不等于墙钟时间缩短 70%。Windows 编译仍可能超过 5–10 分钟目标，新规则在该历史提交上的实际排队和执行时间未知。
+[PR 205 的检查](https://github.com/Mostorm-Labs/axiom/actions/runs/51309210963) 实测最终成功 20 项，含第二次尝试总计 35 分 05 秒。第一次 Windows SDK 排队 12 秒，执行 22 分 14 秒。按相同文件清单离线重放，新规则预计 7 项，包括分类、RN、Live、Web SDK、Windows SDK、Windows 适配器和汇总。减少 13 个任务并不等于墙钟时间缩短 65%。Windows 编译仍可能超过 5–10 分钟目标，新规则在该历史提交上的实际排队和执行时间未知。
 
 计时按单次 attempt 的 job started_at 减 created_at 和 completed_at 减 started_at 计算。总时长按 run 创建到完成计算，包含依赖等待和重试，不累加并行任务。路由自身改动需要全量验证，不能当作普通 PR 的耗时样本。
