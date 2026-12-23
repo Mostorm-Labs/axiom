@@ -49,6 +49,8 @@ node dist/server.js --live-port 4187 --live-origin http://localhost:5173
 
 多会话场景可用 `live_sessions` 列出当前已连接会话及画板，再用 `live_select` 验证选中的完整目标；后续每个工具仍须显式传入返回的目标，不设置全局当前画板。会话随最后一个画板断开而从列表消失，重连后必须重新选择新的 connectionId 并读取 basis。Agent 可在注册中提供 `sessionName` 和 `canvasName` 作为不可信的展示标签，允许重名；身份和授权只使用完整目标，声明的 capabilities 也不能替代宿主授权或服务端只读策略。此列表只包含已明确授权并注册的目标，不发现其他画板。
 
+嵌入式多客户端宿主可从包根入口导入 `LiveRpcServer` 和 `registerLiveRpcTools(server, rpc, {allow(target, permission)})`，为每个 MCP server 单独提供同步策略。`permission` 为 `read`、`write` 或 `revoke`，只有严格返回 `true` 才允许；缺失或抛错均拒绝。列表按读权限过滤，未知、失效与无权目标统一报告 `LIVE_TARGET_UNAVAILABLE`。该策略不替代底层连接或画板授权；标准单客户端 stdio 显式使用兼容策略，仍受原有只读和 Agent 授权约束。
+
 `live_revoke` 立即阻止新派发、关闭连接，并在该进程生命周期内禁止该目标重新注册。撤权目标、未知目标与旧连接统一返回 `LIVE_TARGET_UNAVAILABLE`，以隐藏目标状态；已派发的写无法撤回，可能完成。`live_patch_atomic` 仅可在 Agent 宣告对应能力时调用；常规 patch 和 import 仍可能部分成功。已派发写入断线、超时或 Agent 报错返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，绝不自动重放；超时请求占用在途槽位直到迟到响应或连接关闭。重新读取 basis 和实际内容后，再由调用者决定是否重试；读取本身不能证明旧操作已停止，SDK 仍须校验 basis。Agent 的连接 ID 每次变化，旧 ID 不可复用。
 
 握手须符合仓库 `packages/axiom-live-protocol/contract.md`；消息上限 12 MiB、PNG 解码后上限 8 MiB，每秒最多 100 次调用或入站消息、每目标最多一个在途请求、最多 16 个连接。协议及安全措施为本机集成候选，令牌持有者可注册目标，务必只授予用户明确选择的可信 Agent 和精确的可信页面来源。Runtime 提交不代表展示或 Axis 持久化。
