@@ -125,8 +125,10 @@ global.fetch = async (url, options) => {
     'Content-Range':'bytes ' + start + '-' + end + '/' + blob.length}})
 }
 async function test() {
-  await assert.rejects(restore(cwd, '0'.repeat(40)), /Unexpected revision/)
-  await restore(cwd, sha)
+  // Explicit null disables the real runner cache for transport and integrity probes.
+  const uncached = (revision, api) => restore(cwd, revision, api, null)
+  await assert.rejects(uncached('0'.repeat(40)), /Unexpected revision/)
+  await uncached(sha)
   assert.equal(attempts, 5)
   const fs = require('node:fs')
   const cache = cwd + '/.git/font-cache'
@@ -144,10 +146,10 @@ async function test() {
     assert.match(args.file_sha, /^[a-f0-9]{40}$/)
     return {data: blob}
   }}
-  await restore(cwd, sha, api)
+  await uncached(sha, api)
   blob[0] = 0
-  await assert.rejects(restore(cwd, sha, api), /Unexpected font/)
-  await assert.rejects(restore(cwd, sha), /Unexpected font/)
+  await assert.rejects(uncached(sha, api), /Unexpected font/)
+  await assert.rejects(uncached(sha), /Unexpected font/)
 }
 test().catch(err => {console.error(err); process.exitCode = 1})
 """
