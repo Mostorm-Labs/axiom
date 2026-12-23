@@ -27,6 +27,13 @@ export type {NativeController as DemoController} from '../../../sdk/react-native
 export const isWebDemo = false;
 export const DemoVideo: React.ComponentType<{left:number;top:number;width:number}> | null = null;
 
+interface DemoLiveSecurity extends TurboModule {
+  inspectClientCertificate(fingerprint:string):Promise<boolean>;
+  probeLoopbackTls(clientFingerprint:string,serverFingerprint:string,host:string,port:number):Promise<boolean>;
+}
+export const demoLiveSecurity = Platform.OS === 'windows'
+  ? TurboModuleRegistry.get<DemoLiveSecurity>('AxiomDemoLiveSecurity') : null;
+
 // Apple hosts provide Settings. Windows and Android keep a single Demo-only
 // preference record and expose its initial value before the first board starts.
 interface DemoPreferencesModule extends TurboModule {

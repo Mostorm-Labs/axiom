@@ -8,6 +8,16 @@ and stop state machine is tested with a simulated adapter. Windows TLS transport
 non-exportable or protected TLS keys, and platform verification remain required
 before connecting a real adapter or enabling the controls.
 
+The Windows Demo can explicitly inspect an already provisioned current-user
+client certificate by its SHA-256 fingerprint. The native preflight requires a
+valid client-auth certificate and a matching CNG key with no export permissions;
+it neither creates credentials nor exposes the private key. A separate optional
+probe uses WinHTTP to open and close a TLS WebSocket on loopback after Windows
+certificate/name verification and an exact server certificate fingerprint check.
+Both native paths are uncompiled and untested on Windows in this workspace; they
+are not the persistent message transport, pairing implementation, or SDK bridge.
+The Demo remains unavailable for connection regardless of preflight results.
+
 The host supplies `createLiveAgent` from the matching P0 Agent, the attached
 public RN Controller, the RN WebSocket implementation and a platform CSPRNG
 `newId()` returning a fresh opaque string on every call. No controller internals
@@ -29,9 +39,22 @@ The independent in-memory pairing policy and its limitations are described in
 [PAIRING-CONTRACT.md](PAIRING-CONTRACT.md). It is not installed as a security
 gate on the P0 server. `tls-host.mjs` separately provides an opt-in Node mTLS
 listener bound only to `127.0.0.1` and calls the 49 trusted adapter interface.
-An isolated test uses 49 commit `b246432eaf8dfcf106bb3dedba319afaf197c20d`
-with real mTLS and a simulated Controller and store. The test-only store
-persists across host recreation in memory.
+An isolated test uses 49 commit `eba5c706fbf581e5f8393e9c0650c60415bf83cd`
+with its registration wire handler, real mTLS and a simulated Controller and
+store. The test-only store persists across host recreation in memory.
+The standalone `demo-live-trusted.mjs` Agent forwards requests to its supplied
+public Controller only after the current socket receives the matching trusted
+registration confirmation. It has no native socket factory in the Demo yet.
+With the committed 49 `live-rpc.ts` and `ws` placed in an isolated directory,
+run the wire test with:
+
+```sh
+AXIOM_P1_WIRE49_DIR=<directory> node --experimental-transform-types --test demos/react-native/live-windows/test/demo-live-wire49.test.mjs
+```
+
+The native preflight's standalone Windows build entry is
+`test/build-native-identity.ps1` from an x64 Visual Studio developer environment;
+it does not provision or install certificates.
 The Demo's Windows Credential Manager module stores only a bounded grant
 snapshot; it has not been compiled or tested on Windows, does not hold TLS
 private keys, and is not wired into the Node host or Demo UI. Multiple processes

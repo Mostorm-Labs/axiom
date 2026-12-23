@@ -151,7 +151,7 @@ import {demoIconMasks} from './src/demo-icon-masks';
 import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
 import {prepareDemoProject, readDemoProject} from './src/demo-project-file.mjs';
 import {
-  createDemoController, defaultFiles, demoInkPreview, demoControllerKey, DemoCanvas, DemoVideo, demoSettings, isWebDemo,
+  createDemoController, defaultFiles, demoInkPreview, demoControllerKey, demoLiveSecurity, DemoCanvas, DemoVideo, demoSettings, isWebDemo,
   NativeDemoGlass, useDemoObjectKeys, useDemoSelectionEscape, useDemoTouchControls, canvasResolution,
   type DemoController, type CanvasResolution,
 } from './src/demo-platform';
@@ -953,6 +953,14 @@ function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClos
   const styles = useDemoStyles();
   const active = useRef(true);
   const [state,setState] = useState<DemoLiveState>({phase:'unavailable',busy:false});
+  const [clientFingerprint,setClientFingerprint] = useState('');
+  const [checkingCertificate,setCheckingCertificate] = useState(false);
+  const [certificateStatus,setCertificateStatus] = useState('');
+  const [serverFingerprint,setServerFingerprint] = useState('');
+  const [port,setPort] = useState('');
+  const [checkingTls,setCheckingTls] = useState(false);
+  const [tlsStatus,setTlsStatus] = useState('');
+  const nativeSecurity = demoLiveSecurity;
   // No native adapter is supplied until verified TLS and protected key storage
   // are implemented on this host. The panel remains fail-closed in the meantime.
   const control = React.useMemo(() => createDemoLiveControl(null,controller,value => {
@@ -963,6 +971,24 @@ function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClos
     return () => {active.current = false; void control.stop().catch(() => {});};
   },[control]);
   const invoke = (action:()=>Promise<void>) => {void action().catch(() => {});};
+  const inspectCertificate = () => {
+    if (!nativeSecurity || checkingCertificate || !/^[a-f0-9]{64}$/.test(clientFingerprint)) return;
+    setCheckingCertificate(true); setCertificateStatus('');
+    void nativeSecurity.inspectClientCertificate(clientFingerprint).then(value => {
+      if (active.current) setCertificateStatus(value ? '本机证书通过私钥预检；连接仍不可用。' : '本机证书或私钥不满足要求。');
+    },() => {if (active.current) setCertificateStatus('无法检查本机证书。');})
+      .finally(() => {if (active.current) setCheckingCertificate(false);});
+  };
+  const checkTls = () => {
+    const number = Number(port);
+    if (!nativeSecurity || checkingTls || !/^[a-f0-9]{64}$/.test(clientFingerprint) ||
+        !/^[a-f0-9]{64}$/.test(serverFingerprint) || !Number.isInteger(number) || number < 1 || number > 65535) return;
+    setCheckingTls(true); setTlsStatus('');
+    void nativeSecurity.probeLoopbackTls(clientFingerprint,serverFingerprint,'127.0.0.1',number).then(value => {
+      if (active.current) setTlsStatus(value ? '本机 TLS 预检通过；画板连接仍不可用。' : '本机 TLS 预检失败。');
+    },() => {if (active.current) setTlsStatus('无法完成本机 TLS 预检。');})
+      .finally(() => {if (active.current) setCheckingTls(false);});
+  };
   const unavailable = state.phase === 'unavailable';
   const text:Record<DemoLiveState['phase'],string> = {
     unavailable:'连接不可用：此 Windows 宿主尚未提供安全配对。',
@@ -975,6 +1001,21 @@ function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClos
   };
   return <DemoDialog title="设备连接" onClose={onClose}>
     <Text accessibilityLiveRegion="polite" style={styles.text}>{text[state.phase]}</Text>
+    <TextInput accessibilityLabel="本机证书 SHA-256 指纹" style={styles.nameInput}
+      autoCapitalize="none" autoCorrect={false} maxLength={64} value={clientFingerprint} editable={!checkingTls && !checkingCertificate}
+      onChangeText={value => {setClientFingerprint(value.toLowerCase()); setCertificateStatus(''); setTlsStatus('');}} />
+    <DemoButton label="检查本机证书" disabled={!nativeSecurity || checkingTls || checkingCertificate || !/^[a-f0-9]{64}$/.test(clientFingerprint)}
+      onPress={inspectCertificate} />
+    {!!certificateStatus && <Text accessibilityLiveRegion="polite" style={styles.text}>{certificateStatus}</Text>}
+    <TextInput accessibilityLabel="服务器证书 SHA-256 指纹" style={styles.nameInput}
+      autoCapitalize="none" autoCorrect={false} maxLength={64} value={serverFingerprint} editable={!checkingTls && !checkingCertificate}
+      onChangeText={value => {setServerFingerprint(value.toLowerCase()); setTlsStatus('');}} />
+    <TextInput accessibilityLabel="本机端口" style={styles.nameInput} keyboardType="numeric" maxLength={5} editable={!checkingTls && !checkingCertificate}
+      value={port} onChangeText={value => {setPort(value); setTlsStatus('');}} />
+    <DemoButton label="检查本机 TLS" disabled={!nativeSecurity || checkingTls || checkingCertificate ||
+      !/^[a-f0-9]{64}$/.test(clientFingerprint) || !/^[a-f0-9]{64}$/.test(serverFingerprint) ||
+      !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535} onPress={checkTls} />
+    {!!tlsStatus && <Text accessibilityLiveRegion="polite" style={styles.text}>{tlsStatus}</Text>}
     {state.fingerprint && <Text selectable style={styles.text}>{state.fingerprint}</Text>}
     <DemoButton label="配对设备" disabled={state.busy || state.phase !== 'off'} onPress={() => invoke(control.begin)} />
     {state.phase === 'confirm' && <DemoButton label="确认设备指纹" disabled={state.busy} onPress={() => invoke(control.confirm)} />}

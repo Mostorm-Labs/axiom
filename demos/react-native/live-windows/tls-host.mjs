@@ -9,11 +9,13 @@ const validId = value => typeof value === 'string' && value.length > 0 && value.
 const validBoard = board => board && validId(board.sessionId) && validId(board.canvasId);
 const unavailable = () => { throw new Error('PEER_UNAVAILABLE'); };
 
-export async function createLoopbackTlsHost({credentials, store, WebSocketServer, rpc, onPeer}) {
+export async function createLoopbackTlsHost({credentials, store, WebSocketServer, rpc, onPeer,
+  onRegistered = () => {}, wireRegistration = false}) {
   if (!credentials?.key || !credentials?.cert || !credentials?.ca ||
       typeof store?.load !== 'function' || typeof store?.save !== 'function' ||
       typeof WebSocketServer !== 'function' || typeof rpc?.enableTrustedTransport !== 'function' ||
-      typeof onPeer !== 'function') throw new Error('INVALID_TLS_HOST_OPTIONS');
+      typeof onPeer !== 'function' || typeof onRegistered !== 'function' ||
+      typeof wireRegistration !== 'boolean') throw new Error('INVALID_TLS_HOST_OPTIONS');
   const readSnapshot = input => {
     if (!input || input.version !== 1 || !Array.isArray(input.devices)) throw new Error('INVALID_PAIRING_STORE');
     const output = new Map();
@@ -50,6 +52,7 @@ export async function createLoopbackTlsHost({credentials, store, WebSocketServer
   const adapter = rpc.enableTrustedTransport(policy);
   if (!adapter || ['register','disconnect','revokeDevice','revokeBoard','close'].some(name => typeof adapter[name] !== 'function'))
     throw new Error('INVALID_TRUSTED_ADAPTER');
+  if (wireRegistration && typeof adapter.beginRegistration !== 'function') throw new Error('INVALID_TRUSTED_ADAPTER');
   server.on('upgrade',(request,tls,head) => {
     if (closed || request.url !== '/axiom' || !tls.authorized || records.size >= 16) {tls.destroy();return;}
     const cert = tls.getPeerCertificate();
@@ -60,7 +63,12 @@ export async function createLoopbackTlsHost({credentials, store, WebSocketServer
       handles.set(handle,record); records.add(record);
       socket.on('error',() => {});
       socket.on('close',() => {record.live=false;records.delete(record);try {adapter.disconnect(handle);} catch {}});
-      try {onPeer(Object.freeze({handle,peerId}));} catch {socket.terminate();}
+      try {
+        if (wireRegistration) adapter.beginRegistration(handle,{onRegistered:target => {
+          record.target = target; onRegistered(Object.freeze({...target}));
+        }});
+        onPeer(Object.freeze({handle,peerId}));
+      } catch {socket.terminate();}
     });
   });
   const update = async (change, afterFence) => {
@@ -95,6 +103,7 @@ export async function createLoopbackTlsHost({credentials, store, WebSocketServer
     });};
   const revokeDevice = handle => revokePeer(get(handle).peerId);
   const register = (handle,registration) => {
+    if (wireRegistration) throw new Error('WIRE_REGISTRATION_REQUIRED');
     if (!policy.authorize(handle,registration,'register')) unavailable();
     const record = get(handle), target = adapter.register(handle,registration);
     record.target = target;
