@@ -50,6 +50,80 @@ claim. A 4096-distinct-object file draft is checked, followed by a 4097-change
 rejection and state comparison. Concurrency uses two writes with the same
 revision and expects exactly one to commit.
 
+## RPC v1 model and candidate
+
+Install the one isolated, locked test dependency and run the protocol model:
+
+```sh
+npm ci --prefix verification/mcp-p0-e2e/rpc
+node --test verification/mcp-p0-e2e/rpc/protocol.test.mjs
+```
+
+The model is a test-only loopback WebSocket server and simulated Agent. Tests
+exercise exact origin and random out-of-band token, target isolation, connection
+supersession, revoked access, and a dispatched write interrupted by disconnect
+or revocation. They check the unknown outcome and require an explicit new read
+on reconnect. A model passing its own tests is not production qualification.
+The shared contract update `235ada69a59931f23b9bd32491a48687e0f4ee79`
+clarifies that revocation cannot prevent a request already sent to the Agent
+from entering the SDK before it observes socket closure; local Agent grant
+revocation is also required. It also specifies that request IDs are not
+idempotency keys, so the sender must not replay writes or reuse outstanding IDs.
+
+To run the same checks on A's isolated built candidate, set
+`AXIOM_P0_RPC_ADAPTER` to the absolute path of `rpc/server-adapter.mjs` and
+`AXIOM_P0_LIVE_RPC_MODULE` to that candidate's absolute `dist/live-rpc.js`, then
+run the same `node --test` command. The adapter translates A's private error
+strings to candidate RPC codes; it does not test an actual JSON-RPC error frame.
+An adapter for another implementation must export `createHarness({token,origin})`
+and return the interface used in `rpc/mock-server.mjs`.
+
+For a separate **real MCP stdio** server plus simulated WebSocket Agent smoke,
+set `AXIOM_P0_MCP_PACKAGE_DIR` to the absolute candidate package directory and
+run `node --test verification/mcp-p0-e2e/rpc/stdio-candidate.test.mjs`. The
+candidate must be built and have its dependencies installed. Neither test is a
+real browser or Runtime test. Use a disposable snapshot of the exact commit;
+do not import uncommitted files or combine other lines in the D delivery commit.
+
+On A commit `5e2dfca4c701649acbbc3c691a049efa8d482f0a`, the stdio smoke passed.
+The adapter suite failed both tests at the post-revocation assertion: A returns
+`LIVE_TARGET_UNAVAILABLE`, mapped by this adapter to `-32002`, whereas the
+candidate contract assigns denied/revoked `-32001`. Access was still denied;
+this finding concerns the documented distinction, and is not a captured wire
+error code. The candidate snapshot used offline npm packages and a source-only
+SDK fallback, not a release-qualified SDK package.
+
+## Real Web SDK baseline
+
+Provide an assembled SDK directory containing matching JS, WASM and resources,
+and the local private fixture as absolute paths:
+
+```sh
+AXIOM_P0_WEB_SDK=/absolute/path/to/sdk \
+AXIOM_P0_LOCAL_FIXTURE=/absolute/path/to/local-file.axiom.json \
+node verification/mcp-p0-e2e/web-baseline.mjs
+```
+
+This launches headless Chrome against a short-lived loopback HTTP server. The
+fixture is served from memory, never written to an artifact; only counts,
+timings, SDK/browser identity, WASM SHA-256 and aggregate difference statistics
+are printed. It imports all 325 objects through the public Web SDK, checks every
+receipt and exported identity, decodes the SDK PNG in the browser, checks its
+dimensions and non-white pixels, and compares exported object values. A
+different Chrome path can be supplied with `AXIOM_P0_CHROME`.
+
+The local run used Chrome 159.0.8154.113 and SDK 2.6.0.0, source revision
+`60f1b2c311ce744970ffd7c4b4d7f58cfc23a1f5`, WASM SHA-256
+`029f4f4c3b902c35dfc94ebee35d41225ef1e1c5eb57c376fbe22a499c44affb`.
+All 325 objects applied and the 1212 × 1230 PNG decoded with non-white pixels.
+Exact JSON round-trip was false: fill and opacity changes were below 3e-8;
+disabled-stroke colors and widths also changed (maximum absolute differences
+0.9 and 1). The test records these known differences and rejects other object
+differences; it does not establish that changing disabled stroke values is safe
+if stroke is later enabled. Compare against the matching candidate SDK before
+attributing this historical baseline observation to a current line. Single-run
+timings are observations, not performance budgets or interactive latency.
+
 ## Cross-line acceptance still required
 
 The coordination contract in `/tmp/axiom-p0-43f92/contract.md` is a local
