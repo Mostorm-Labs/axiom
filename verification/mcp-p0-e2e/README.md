@@ -216,11 +216,9 @@ is held only in memory, and its source bytes are checked unchanged.
 
 ## Cross-line acceptance still required
 
-The coordination contract in `/tmp/axiom-p0-43f92/contract.md` is a local
-integration candidate, not an SDK ABI. Once A/B/C supply compatible commits,
-assemble them only in a disposable isolated checkout and run with the matching
-Web JS, WASM and resources. The existing tests above do not qualify RPC v1.
-Record all commit IDs and the exact SDK build and browser used. Exercise:
+The [RPC v1 contract](../../packages/axiom-live-protocol/contract.md) is an
+integration candidate, not an SDK ABI. Record the exact component revisions,
+SDK build and browser when extending verification. Remaining work includes:
 
 1. Exercise the real Demo consent flow and additional representative scenes
    on the eventual release-qualified SDK.
