@@ -1,0 +1,24 @@
+name: Reviewed Apple controller
+run-name: Apple request ${{ github.event.workflow_run.id }}
+on:
+  workflow_run:
+    workflows: [PR checks]
+    types: [requested]
+
+# Registration only. No switch, checkout, dispatch or local execution.
+# Enabling routing requires a separately reviewed change on protected main.
+permissions: {}
+jobs:
+  disabled:
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/pr-gate.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login == 'luckievan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Report disabled state
+        run: echo 'Local Apple routing is disabled. Existing hosted PR checks remain required.'
