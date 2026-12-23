@@ -1,4 +1,4 @@
-"""Cache only verified universal2 wheels in Axiom's own runner directory."""
+"""Cache only verified platform wheels in Axiom's own runner directory."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import os
@@ -50,13 +50,14 @@ def resolve(cache, url, digest, size):
 
 
 if __name__ == '__main__':
-    cache = Path(os.environ['RUNNER_TEMP']).parent / 'axiom-mac-wheels'
+    platform = {'darwin': 'mac', 'win32': 'windows'}[sys.platform]
+    cache = Path(os.environ['RUNNER_TEMP']).parent / f'axiom-{platform}-wheels'
     cache.mkdir(mode=0o700, exist_ok=True)
-    if cache.is_symlink():
+    if cache.is_symlink() or (sys.platform == 'win32' and cache.is_junction()):
         raise ValueError('Unexpected wheel cache symlink')
-    requirements = Path(os.environ['TMPDIR']) / 'requirements.txt'
+    requirements = Path(sys.prefix) / "axiom-locked-wheels.txt"
     with requirements.open('w') as output:
-        for spec in Path(__file__).with_suffix('.txt').read_text().splitlines():
+        for spec in Path(__file__).with_name(f'{platform}-wheels.txt').read_text().splitlines():
             size, spec = spec.split()
             url, digest = spec.split('#sha256=')
             wheel = resolve(cache, url, digest, int(size))
