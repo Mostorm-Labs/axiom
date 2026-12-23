@@ -68,7 +68,7 @@ $action.WorkingDirectory = $dir
 $action.Arguments = '/d /c .\Run.cmd'
 if ($Preflight) {
     $action.Path = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $action.Arguments = '-NoProfile -NonInteractive -File ".\preflight.ps1"'
+    $action.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File ".\preflight.ps1"'
     $definition.Settings.ExecutionTimeLimit = 'PT3M'
 }
 # TASK_CREATE only, no triggers, password, persistent agent or elevation.
@@ -89,8 +89,13 @@ try {
         $stage = 'launcher'
         $replyFile = Get-Item -LiteralPath "$dir\response.json"
         if ($replyFile.Length -gt 0 -and $replyFile.Length -le 8192 -and !($replyFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            $failure = (Get-Content -LiteralPath "$dir\response.json" -Raw | ConvertFrom-Json).failedStep
-            if ($failure -cin 'desktop-test','installed','package','unpacked') { $stage = $failure }
+            if ($Preflight) {
+                $phase = [IO.File]::ReadAllText($replyFile.FullName)
+                if ($phase -cin 'session','d3d12','chrome','browser','webgl2','cleanup') { $stage = $phase }
+            } else {
+                $failure = (Get-Content -LiteralPath "$dir\response.json" -Raw | ConvertFrom-Json).failedStep
+                if ($failure -cin 'desktop-test','installed','package','unpacked') { $stage = $failure }
+            }
         }
         Write-Output "::error::Desktop Worker failed at $stage with exit $($current.LastTaskResult)"
         throw "Desktop Worker failed at $stage with exit $($current.LastTaskResult)"

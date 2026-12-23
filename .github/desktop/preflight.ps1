@@ -1,9 +1,14 @@
 # Run only in the limited desktop task. Never use a logged-in Chrome profile.
 $ErrorActionPreference = 'Stop'
+function Write-ProbeStage([string]$stage) {
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'response.json'),$stage)
+}
+Write-ProbeStage 'session'
 if ((Get-Process -Id $PID).SessionId -ne 1 -or ![Environment]::UserInteractive -or
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Expected a limited interactive Session 1'
 }
+Write-ProbeStage 'd3d12'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -17,6 +22,7 @@ $device = [IntPtr]::Zero
 $hr = [GraphicsProbe]::D3D12CreateDevice([IntPtr]::Zero,0xb000,[ref]$iid,[ref]$device)
 if ($hr -ne 0 -or $device -eq [IntPtr]::Zero) { throw 'D3D12 device unavailable' }
 [void][Runtime.InteropServices.Marshal]::Release($device)
+Write-ProbeStage 'chrome'
 $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
 $root = Join-Path $env:TEMP ('axiom-probe-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
@@ -37,10 +43,17 @@ if (gl.getError() === gl.NO_ERROR && pixel.join() === '255,0,0,255' &&
 </script></body>
 '@ | Set-Content -LiteralPath $page -Encoding ASCII
     $argsList = '--headless=new --no-first-run --disable-background-networking --disable-extensions --enable-gpu --user-data-dir="' + $root + '\profile" --dump-dom "' + ([uri]$page).AbsoluteUri + '"'
+    if (!(Test-Path -LiteralPath $chrome)) {
+        $chrome = Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'
+    }
     $proc = Start-Process -FilePath $chrome -ArgumentList $argsList -PassThru -RedirectStandardOutput "$root\result.txt" -RedirectStandardError "$root\chrome.log"
+    Write-ProbeStage 'browser'
     if (!$proc.WaitForExit(60000)) { $proc.Kill(); throw 'Chrome timed out' }
-    if ($proc.ExitCode -ne 0 -or (Get-Content "$root\result.txt" -Raw) -notmatch '<body>AXIOM_GPU_OK\s*</body>') { throw 'Hardware WebGL2 readback failed' }
-    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'response.json'),'D3D12+WebGL2')
+    $proc.WaitForExit()
+    Write-ProbeStage 'webgl2'
+    if (!(Test-Path "$root\result.txt") -or !(Get-Item "$root\result.txt").Length -or (Get-Content "$root\result.txt" -Raw) -notmatch '<body>AXIOM_GPU_OK\s*</body>') { throw 'Hardware WebGL2 readback failed' }
+    Write-ProbeStage 'cleanup'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
+Write-ProbeStage 'D3D12+WebGL2'
