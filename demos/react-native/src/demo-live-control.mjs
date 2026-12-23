@@ -9,6 +9,9 @@ export function createDemoLiveControl(adapter, board, onChange = () => {}) {
   let phase = available ? 'off' : 'unavailable', fingerprint, candidate, busy = false, epoch = 0;
   const snapshot = () => Object.freeze({phase,fingerprint,busy});
   const report = () => {try {onChange(snapshot());} catch {}};
+  if (available && typeof adapter.subscribe === 'function') adapter.subscribe(next => {
+    if (next === 'disconnected' && phase === 'authorized') {phase='disconnected';report();}
+  });
   const invalid = () => {throw new Error('LIVE_UNAVAILABLE');};
   const run = async (allowed, action) => {
     if (!available || busy || !allowed.includes(phase)) invalid();
@@ -40,9 +43,9 @@ export function createDemoLiveControl(adapter, board, onChange = () => {}) {
     return {candidate:next.token,fingerprint:next.fingerprint,phase:'confirm'};
   });
   const confirm = () => run(['confirm'], async () => {await adapter.confirmPairing(candidate);return {candidate:undefined,phase:'paired'};});
-  const grant = () => run(['paired'], async () => {await adapter.grantBoard(board);return {phase:'authorized'};});
-  const revokeBoard = () => run(['authorized'], async () => {await adapter.revokeBoard(board);return {phase:'paired'};});
-  const revokeDevice = () => run(['paired','authorized'], async () => {
+  const grant = () => run(['paired','disconnected'], async () => {await adapter.grantBoard(board);return {phase:'authorized'};});
+  const revokeBoard = () => run(['authorized','disconnected'], async () => {await adapter.revokeBoard(board);return {phase:'paired'};});
+  const revokeDevice = () => run(['paired','authorized','disconnected'], async () => {
     await adapter.revokeDevice(); await adapter.stop(); return {fingerprint:undefined,phase:'off'};
   });
   const stop = async () => {

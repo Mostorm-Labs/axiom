@@ -2,6 +2,7 @@
 #include <NativeModules.h>
 #include <windows.h>
 #include <wincred.h>
+#include <mutex>
 #include <string>
 
 // Demo-only pairing policy snapshot. No TLS private key is accepted here.
@@ -9,9 +10,33 @@
 REACT_MODULE(AxiomDemoPairingStore)
 struct AxiomDemoPairingStore {
   static constexpr wchar_t target[] = L"Mostorm.AxiomDemo.LivePairing.v1";
+  std::mutex mutex;
+  HANDLE lease{};
+  ~AxiomDemoPairingStore() {if (lease) CloseHandle(lease);}
+
+  REACT_METHOD(acquire)
+  void acquire(winrt::Microsoft::ReactNative::ReactPromise<void> promise) noexcept {
+    try {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (lease) {promise.Resolve();return;}
+      SetLastError(ERROR_SUCCESS);
+      HANDLE candidate = CreateMutexW(nullptr,FALSE,L"Global\\Mostorm.AxiomDemo.LivePairing.v1");
+      if (!candidate) {promise.Reject("PAIRING_STORE_LOCK_FAILED");return;}
+      if (GetLastError() == ERROR_ALREADY_EXISTS) {CloseHandle(candidate);promise.Reject("PAIRING_STORE_BUSY");return;}
+      lease=candidate;promise.Resolve();
+    } catch (...) {promise.Reject("PAIRING_STORE_LOCK_FAILED");}
+  }
+
+  REACT_METHOD(release)
+  void release(winrt::Microsoft::ReactNative::ReactPromise<void> promise) noexcept {
+    try {std::lock_guard<std::mutex> lock(mutex);if (lease) {CloseHandle(lease);lease=nullptr;}promise.Resolve();}
+    catch (...) {promise.Reject("PAIRING_STORE_LOCK_FAILED");}
+  }
 
   REACT_METHOD(load)
   void load(winrt::Microsoft::ReactNative::ReactPromise<std::string> promise) noexcept {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!lease) {promise.Reject("PAIRING_STORE_LOCK_REQUIRED");return;}
     PCREDENTIALW credential = nullptr;
     if (!CredReadW(target, CRED_TYPE_GENERIC, 0, &credential)) {
       if (GetLastError() == ERROR_NOT_FOUND) promise.Resolve(R"({"version":1,"devices":[]})");
@@ -37,6 +62,8 @@ struct AxiomDemoPairingStore {
 
   REACT_METHOD(save)
   void save(std::string const& value, winrt::Microsoft::ReactNative::ReactPromise<void> promise) noexcept {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!lease) {promise.Reject("PAIRING_STORE_LOCK_REQUIRED");return;}
     if (value.empty() || value.size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {
       promise.Reject("PAIRING_STORE_INVALID"); return;
     }

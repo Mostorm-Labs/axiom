@@ -106,6 +106,12 @@ struct AxiomDemoLiveTransport {
   void newId(Promise promise) noexcept {
     try {promise.Resolve(AxiomDemoLive::randomId());} catch (...) {promise.Reject("LIVE_RANDOM_UNAVAILABLE");}
   }
+  // Until proxy/redirect behavior is qualified on Windows, the Demo must not
+  // claim that this transport is restricted to loopback.
+  REACT_METHOD(capabilities)
+  void capabilities(Promise promise) noexcept {
+    promise.Resolve(R"({"verifiedTls":true,"protectedPrivateKey":true,"loopbackOnly":false})");
+  }
   static winrt::fire_and_forget connect(std::shared_ptr<Session> session, std::string client,
       std::string server, unsigned short port, Promise promise) {
     try {

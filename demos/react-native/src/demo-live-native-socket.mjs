@@ -4,9 +4,14 @@ export function createNativeSocketFactory(native, {clientFingerprint,serverFinge
   if (!native || ['newId','open','receive','send','close'].some(name=>typeof native[name] !== 'function') ||
       !/^[a-f0-9]{64}$/.test(clientFingerprint) || !/^[a-f0-9]{64}$/.test(serverFingerprint) ||
       !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('LIVE_NATIVE_UNAVAILABLE');
-  let generation = 0, token, activeSocket, opening = false;
-  const closeNative = value => {if (value) void native.close(value).catch(()=>{});};
+  let generation = 0, token, activeSocket, opening = false, closing = Promise.resolve(), failedClose;
+  const closeNative = value => {if (value) {
+    failedClose=undefined;
+    closing=Promise.resolve().then(()=>native.close(value)).catch(error=>{failedClose=value;throw error;});
+    void closing.catch(()=>{});
+  }};
   const cancel = () => {generation++;const old=token;token=undefined;if (activeSocket) activeSocket.close();else closeNative(old);};
+  const shutdown = async () => {cancel();if (failedClose) closeNative(failedClose);await closing;};
   const open = async () => {
     if (token || opening) throw new Error('LIVE_BUSY');
     opening = true;
@@ -48,5 +53,5 @@ export function createNativeSocketFactory(native, {clientFingerprint,serverFinge
     return socket;
     } finally {opening=false;}
   };
-  return Object.freeze({open,cancel});
+  return Object.freeze({open,cancel,shutdown});
 }

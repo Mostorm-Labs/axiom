@@ -7,4 +7,4 @@ export interface NativeLiveTransport {
   close(token:string):Promise<void>;
 }
 export function createNativeSocketFactory(native:NativeLiveTransport,options:{clientFingerprint:string;
-  serverFingerprint:string;port:number}):{open():Promise<VerifiedLiveSocket>;cancel():void};
+  serverFingerprint:string;port:number}):{open():Promise<VerifiedLiveSocket>;cancel():void;shutdown():Promise<void>};

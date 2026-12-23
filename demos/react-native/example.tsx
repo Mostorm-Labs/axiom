@@ -48,6 +48,7 @@ import {colorWheel} from './src/pen-art';
 import {EditorSettings, editorColors, type InkScheme, useEditorPreferences} from './src/editor-appearance';
 import {inkPreviewBadge} from './src/ink-preview-badge';
 import {createDemoLiveControl, type DemoLiveState} from './src/demo-live-control.mjs';
+import {createMountedLiveAdapter} from './src/demo-live-native-adapter.mjs';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {
   compactLayout, demoChromeMode, landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
@@ -151,7 +152,8 @@ import {demoIconMasks} from './src/demo-icon-masks';
 import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
 import {prepareDemoProject, readDemoProject} from './src/demo-project-file.mjs';
 import {
-  createDemoController, defaultFiles, demoInkPreview, demoControllerKey, demoLiveSecurity, DemoCanvas, DemoVideo, demoSettings, isWebDemo,
+  createDemoController, defaultFiles, demoInkPreview, demoControllerKey, demoLiveSecurity, demoLiveTransport, demoPairingStore,
+  DemoCanvas, DemoVideo, demoSettings, isWebDemo,
   NativeDemoGlass, useDemoObjectKeys, useDemoSelectionEscape, useDemoTouchControls, canvasResolution,
   type DemoController, type CanvasResolution,
 } from './src/demo-platform';
@@ -960,16 +962,33 @@ function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClos
   const [port,setPort] = useState('');
   const [checkingTls,setCheckingTls] = useState(false);
   const [tlsStatus,setTlsStatus] = useState('');
+  const [transportAvailable,setTransportAvailable] = useState(false);
   const nativeSecurity = demoLiveSecurity;
-  // No native adapter is supplied until verified TLS and protected key storage
-  // are implemented on this host. The panel remains fail-closed in the meantime.
-  const control = React.useMemo(() => createDemoLiveControl(null,controller,value => {
-    if (active.current) setState(value);
-  }),[controller]);
   useEffect(() => {
-    active.current = true; setState(control.state);
-    return () => {active.current = false; void control.stop().catch(() => {});};
-  },[control]);
+    let live = true;
+    if (!demoLiveTransport) {setTransportAvailable(false);return () => {live=false;};}
+    void demoLiveTransport.capabilities().then(raw => {
+      const value = JSON.parse(raw);
+      if (live) setTransportAvailable(value?.verifiedTls === true && value?.protectedPrivateKey === true && value?.loopbackOnly === true);
+    }).catch(() => {if (live) setTransportAvailable(false);});
+    return () => {live=false;};
+  },[]);
+  const adapter = React.useMemo(() => {
+    if (!transportAvailable || !nativeSecurity || !demoLiveTransport || !demoPairingStore || !/^[a-f0-9]{64}$/.test(clientFingerprint) ||
+        !/^[a-f0-9]{64}$/.test(serverFingerprint) || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null;
+    try {return createMountedLiveAdapter({native:demoLiveTransport,security:nativeSecurity,store:demoPairingStore,
+      controller,clientFingerprint,serverFingerprint,port:Number(port)});} catch {return null;}
+  },[nativeSecurity,controller,clientFingerprint,serverFingerprint,port,transportAvailable]);
+  const binding = React.useMemo(() => {
+    const lifetime = {live:false};
+    const control = createDemoLiveControl(adapter,controller,value => {if (lifetime.live) setState(value);});
+    return {control,lifetime};
+  },[adapter,controller]);
+  const control = binding.control;
+  useEffect(() => {
+    active.current = true; binding.lifetime.live = true; setState(control.state);
+    return () => {active.current = false; binding.lifetime.live = false; void control.stop().catch(() => {});};
+  },[binding,control]);
   const invoke = (action:()=>Promise<void>) => {void action().catch(() => {});};
   const inspectCertificate = () => {
     if (!nativeSecurity || checkingCertificate || !/^[a-f0-9]{64}$/.test(clientFingerprint)) return;
@@ -990,38 +1009,41 @@ function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClos
       .finally(() => {if (active.current) setCheckingTls(false);});
   };
   const unavailable = state.phase === 'unavailable';
+  const inputsLocked = checkingTls || checkingCertificate || state.busy ||
+    !['unavailable','off','error'].includes(state.phase);
   const text:Record<DemoLiveState['phase'],string> = {
     unavailable:'连接不可用：此 Windows 宿主尚未提供安全配对。',
     off:'已停止。选择配对后，需分别确认设备和当前画板。',
     confirm:'请通过可信渠道核对完整设备指纹，再确认配对。',
     paired:'设备已配对，当前画板尚未授权。',
     authorized:'当前画板已授权。',
+    disconnected:'连接已断开；重新连接后需重新读取画板。',
     stopping:'正在停止连接…',
     error:'连接或安全检查失败，请停止后重试。',
   };
   return <DemoDialog title="设备连接" onClose={onClose}>
     <Text accessibilityLiveRegion="polite" style={styles.text}>{text[state.phase]}</Text>
     <TextInput accessibilityLabel="本机证书 SHA-256 指纹" style={styles.nameInput}
-      autoCapitalize="none" autoCorrect={false} maxLength={64} value={clientFingerprint} editable={!checkingTls && !checkingCertificate}
+      autoCapitalize="none" autoCorrect={false} maxLength={64} value={clientFingerprint} editable={!inputsLocked}
       onChangeText={value => {setClientFingerprint(value.toLowerCase()); setCertificateStatus(''); setTlsStatus('');}} />
-    <DemoButton label="检查本机证书" disabled={!nativeSecurity || checkingTls || checkingCertificate || !/^[a-f0-9]{64}$/.test(clientFingerprint)}
+    <DemoButton label="检查本机证书" disabled={!nativeSecurity || inputsLocked || !/^[a-f0-9]{64}$/.test(clientFingerprint)}
       onPress={inspectCertificate} />
     {!!certificateStatus && <Text accessibilityLiveRegion="polite" style={styles.text}>{certificateStatus}</Text>}
     <TextInput accessibilityLabel="服务器证书 SHA-256 指纹" style={styles.nameInput}
-      autoCapitalize="none" autoCorrect={false} maxLength={64} value={serverFingerprint} editable={!checkingTls && !checkingCertificate}
+      autoCapitalize="none" autoCorrect={false} maxLength={64} value={serverFingerprint} editable={!inputsLocked}
       onChangeText={value => {setServerFingerprint(value.toLowerCase()); setTlsStatus('');}} />
-    <TextInput accessibilityLabel="本机端口" style={styles.nameInput} keyboardType="numeric" maxLength={5} editable={!checkingTls && !checkingCertificate}
+    <TextInput accessibilityLabel="本机端口" style={styles.nameInput} keyboardType="numeric" maxLength={5} editable={!inputsLocked}
       value={port} onChangeText={value => {setPort(value); setTlsStatus('');}} />
-    <DemoButton label="检查本机 TLS" disabled={!nativeSecurity || checkingTls || checkingCertificate ||
+    <DemoButton label="检查本机 TLS" disabled={!nativeSecurity || inputsLocked ||
       !/^[a-f0-9]{64}$/.test(clientFingerprint) || !/^[a-f0-9]{64}$/.test(serverFingerprint) ||
       !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535} onPress={checkTls} />
     {!!tlsStatus && <Text accessibilityLiveRegion="polite" style={styles.text}>{tlsStatus}</Text>}
     {state.fingerprint && <Text selectable style={styles.text}>{state.fingerprint}</Text>}
     <DemoButton label="配对设备" disabled={state.busy || state.phase !== 'off'} onPress={() => invoke(control.begin)} />
     {state.phase === 'confirm' && <DemoButton label="确认设备指纹" disabled={state.busy} onPress={() => invoke(control.confirm)} />}
-    <DemoButton label="授权当前画板" disabled={state.busy || state.phase !== 'paired'} onPress={() => invoke(control.grant)} />
-    <DemoButton label="撤销画板授权" disabled={state.busy || state.phase !== 'authorized'} onPress={() => invoke(control.revokeBoard)} />
-    <DemoButton label="撤销设备配对" disabled={state.busy || !['paired','authorized'].includes(state.phase)} onPress={() => invoke(control.revokeDevice)} />
+    <DemoButton label="授权当前画板" disabled={state.busy || !['paired','disconnected'].includes(state.phase)} onPress={() => invoke(control.grant)} />
+    <DemoButton label="撤销画板授权" disabled={state.busy || !['authorized','disconnected'].includes(state.phase)} onPress={() => invoke(control.revokeBoard)} />
+    <DemoButton label="撤销设备配对" disabled={state.busy || !['paired','authorized','disconnected'].includes(state.phase)} onPress={() => invoke(control.revokeDevice)} />
     <DemoButton label="停止连接" disabled={unavailable || state.phase === 'off' || state.phase === 'stopping'} onPress={() => invoke(control.stop)} />
     <DemoButton label="关闭" onPress={onClose} />
   </DemoDialog>;

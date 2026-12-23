@@ -1,4 +1,4 @@
-export type DemoLivePhase = 'unavailable'|'off'|'confirm'|'paired'|'authorized'|'stopping'|'error';
+export type DemoLivePhase = 'unavailable'|'off'|'confirm'|'paired'|'authorized'|'disconnected'|'stopping'|'error';
 export type DemoLiveState = Readonly<{phase:DemoLivePhase;fingerprint?:string;busy:boolean}>;
 export interface DemoLiveAdapter {
   checkSecurity():Promise<{verifiedTls:boolean;protectedPrivateKey:boolean;durableGrants:boolean;
@@ -9,6 +9,7 @@ export interface DemoLiveAdapter {
   revokeBoard(board:unknown):Promise<void>;
   revokeDevice():Promise<void>;
   stop():Promise<void>;
+  subscribe?(listener:(state:string)=>void):()=>void;
 }
 export interface DemoLiveControl {
   readonly state:DemoLiveState;
