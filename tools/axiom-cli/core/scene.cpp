@@ -4,6 +4,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <thread>
 #include <utility>
 #include <vector>
 #ifdef AXIOM_CLI_NATIVE
@@ -113,7 +114,8 @@ class Runtime {
     if(!b) return {}; size_t n=0; int rc=axiom_native_buffer_copy(b,nullptr,0,&n);
     if(rc!=AXIOM_NATIVE_OK && rc!=AXIOM_NATIVE_BUFFER_TOO_SMALL) {axiom_native_buffer_release(b); fail(8,"SDK_BUFFER_ERROR");}
     if(n>LIMIT) {axiom_native_buffer_release(b); fail(8,"SDK_OUTPUT_TOO_LARGE");}
-    std::string s(n,'\0'); rc=axiom_native_buffer_copy(b,s.data(),s.size(),&n); axiom_native_buffer_release(b);
+    struct Release { axiom_native_buffer value; ~Release() { axiom_native_buffer_release(value); } } release{b};
+    std::string s(n,'\0'); rc=axiom_native_buffer_copy(b,s.data(),s.size(),&n);
     if(rc!=AXIOM_NATIVE_OK || n!=s.size()) fail(8,"SDK_BUFFER_ERROR"); return s;
   }
 public:
@@ -131,7 +133,10 @@ public:
     if(rc!=AXIOM_NATIVE_OK) {if(a) axiom_native_buffer_release(a); if(b) axiom_native_buffer_release(b);
       auto command=req.value("command",std::string()); bool mutation=command=="createShape" || command=="insertRoundStroke" || command=="createTextObject" || command=="deleteObjects" || command=="transformObjects" || command=="updateTextObject" || command=="styleObjects" || (command=="connector" && req.value("action",std::string())!="read");
       fail(mutation?7:8,mutation?"UNKNOWN_COMMIT":"SDK_TRANSPORT_ERROR",{{"status",rc}});}
-    auto output=buffer(a); auto bytes=buffer(b); J response;
+    // Release both outputs even when copying either buffer throws.
+    struct OwnedBuffer { axiom_native_buffer value; ~OwnedBuffer() { if(value) axiom_native_buffer_release(value); } } first{a}, second{b};
+    auto take=[](OwnedBuffer& owned) { auto value=owned.value; owned.value=0; return buffer(value); };
+    auto output=take(first); auto bytes=take(second); J response;
     try {response=J::parse(output);} catch(...) {fail(8,"SDK_INVALID_RESPONSE");}
     if(!response.is_object() || !response.value("ok",false)) fail(6,response.value("code",std::string("SDK_REJECTED")),{{"response",response}});
     return {response,bytes};
@@ -244,6 +249,55 @@ static std::string render(const J& scene,const J& bounds,double scale,const std:
 static void verify_patch_runtime(const J&,const J&,const J&) {}
 static std::string render(const J&,const J&,double,const std::string&) {fail(8,"NATIVE_SDK_UNAVAILABLE");}
 #endif
+
+
+struct RenderSession::Impl {
+  std::thread::id owner = std::this_thread::get_id();
+#ifdef AXIOM_CLI_NATIVE
+  std::unique_ptr<Runtime> runtime;
+  Json scene;
+  std::string assets;
+#endif
+  void check_thread() const {
+    if (owner != std::this_thread::get_id()) fail(8,"WRONG_THREAD");
+  }
+};
+RenderSession::RenderSession() : impl_(std::make_unique<Impl>()) {}
+RenderSession::~RenderSession() = default;
+void RenderSession::reset() {
+  impl_->check_thread();
+#ifdef AXIOM_CLI_NATIVE
+  impl_->runtime.reset(); impl_->scene = nullptr; impl_->assets.clear();
+#endif
+}
+RenderResult RenderSession::render(const Json& scene, const Json& bounds, double scale, const std::string& assets) {
+  impl_->check_thread();
+  validate(scene);
+  if(!bounds.is_array() || bounds.size()!=4 || !std::all_of(bounds.begin(),bounds.end(),[](const Json& x){return x.is_number() && std::isfinite(x.get<double>());}) || bounds[2].get<double>()<=bounds[0].get<double>() || bounds[3].get<double>()<=bounds[1].get<double>()) fail(2,"INVALID_BOUNDS");
+  if(!std::isfinite(scale) || scale<=0) fail(2,"INVALID_SCALE");
+  const double width=std::ceil((bounds[2].get<double>()-bounds[0].get<double>())*scale);
+  const double height=std::ceil((bounds[3].get<double>()-bounds[1].get<double>())*scale);
+  if(!std::isfinite(width) || !std::isfinite(height) || width>4096 || height>4096 || width*height>16777216) fail(2,"RENDER_TOO_LARGE");
+#ifdef AXIOM_CLI_NATIVE
+  try {
+    if(!impl_->runtime || impl_->scene!=scene || impl_->assets!=assets) {
+      reset();
+      auto candidate=std::make_unique<Runtime>(assets);
+      candidate->import(scene);
+      candidate->verify(scene);
+      impl_->scene=scene; impl_->assets=assets; impl_->runtime=std::move(candidate);
+    }
+    auto generation=impl_->runtime->generation();
+    auto [response,bytes]=impl_->runtime->call({{"command","exportImage"},{"options",{{"format","png"},{"bounds",bounds},{"scale",scale},{"padding",0},{"generation",generation}}}});
+    static const std::string signature("\x89PNG\r\n\x1a\n",8);
+    if(!response.contains("value") || response["value"].value("mimeType",std::string())!="image/png" || bytes.size()<8 || bytes.compare(0,8,signature)!=0) fail(8,"SDK_INVALID_PNG");
+    return {std::move(bytes),std::move(generation)};
+  } catch (...) { reset(); throw; }
+#else
+  (void)assets;
+  fail(8,"NATIVE_SDK_UNAVAILABLE");
+#endif
+}
 
 
 Json new_scene() { return {{"version",1},{"objects",Json::array()}}; }
