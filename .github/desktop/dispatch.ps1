@@ -91,7 +91,7 @@ try {
         if ($replyFile.Length -gt 0 -and $replyFile.Length -le 8192 -and !($replyFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             if ($Preflight) {
                 $phase = [IO.File]::ReadAllText($replyFile.FullName)
-                if ($phase -cin 'session','d3d12','chrome','browser','webgl2','cleanup') { $stage = $phase }
+                if ($phase -cin 'session','d3d12','chrome','no-browser','launch','browser','webgl2','cleanup') { $stage = $phase }
             } else {
                 $failure = (Get-Content -LiteralPath "$dir\response.json" -Raw | ConvertFrom-Json).failedStep
                 if ($failure -cin 'desktop-test','installed','package','unpacked') { $stage = $failure }
@@ -103,8 +103,9 @@ try {
     if ($Preflight) {
         $file = Get-Item -LiteralPath "$dir\response.json"
         if ($file.Length -gt 64 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            [IO.File]::ReadAllText($file.FullName) -cne 'D3D12+WebGL2') { throw 'Missing GPU receipt' }
-        Write-Output "::notice::Session 1 D3D12 device and hardware WebGL2 pixel readback passed at $env:GITHUB_SHA (preflight only)"
+            [IO.File]::ReadAllText($file.FullName) -cnotin 'D3D12+WebGL2+Chrome','D3D12+WebGL2+Edge') { throw 'Missing GPU receipt' }
+        $browser = [IO.File]::ReadAllText($file.FullName).Split('+')[-1]
+        Write-Output "::notice::Session 1 $browser D3D12 device and hardware WebGL2 pixel readback passed at $env:GITHUB_SHA (preflight only)"
     } else {
         & "$PSScriptRoot\receive.ps1"
     }

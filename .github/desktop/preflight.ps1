@@ -43,9 +43,19 @@ if (gl.getError() === gl.NO_ERROR && pixel.join() === '255,0,0,255' &&
 </script></body>
 '@ | Set-Content -LiteralPath $page -Encoding ASCII
     $argsList = '--headless=new --no-first-run --disable-background-networking --disable-extensions --enable-gpu --user-data-dir="' + $root + '\profile" --dump-dom "' + ([uri]$page).AbsoluteUri + '"'
+    $browser = 'Chrome'
     if (!(Test-Path -LiteralPath $chrome)) {
         $chrome = Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'
     }
+    if (!(Test-Path -LiteralPath $chrome)) {
+        $browser = 'Edge'
+        $chrome = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+    }
+    if (!(Test-Path -LiteralPath $chrome)) {
+        Write-ProbeStage 'no-browser'
+        throw 'No system browser'
+    }
+    Write-ProbeStage 'launch'
     $proc = Start-Process -FilePath $chrome -ArgumentList $argsList -PassThru -RedirectStandardOutput "$root\result.txt" -RedirectStandardError "$root\chrome.log"
     Write-ProbeStage 'browser'
     if (!$proc.WaitForExit(60000)) { $proc.Kill(); throw 'Chrome timed out' }
@@ -56,4 +66,4 @@ if (gl.getError() === gl.NO_ERROR && pixel.join() === '255,0,0,255' &&
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
-Write-ProbeStage 'D3D12+WebGL2'
+Write-ProbeStage "D3D12+WebGL2+$browser"
