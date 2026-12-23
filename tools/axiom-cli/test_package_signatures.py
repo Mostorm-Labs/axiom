@@ -114,6 +114,22 @@ class Signatures(unittest.TestCase):
             self.assertIn("SDK manifest missing CLI dependency license", result.stderr)
             self.assertFalse(archive.exists())
 
+    def test_extraction_rejects_missing_json_license(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            root = Path(directory)
+            extracted = root / "unpacked"
+            extracted.mkdir()
+            result = run("/usr/bin/unzip", "-q", self.good_zip, "-d", extracted)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            package = extracted / "axiom-cli-macos-arm64"
+            (package / "licenses/nlohmann-json/LICENSE.MIT").unlink()
+            archive = root / "missing-license.zip"
+            result = subprocess.run(["/usr/bin/zip", "-q", "-r", "-y", "-X", str(archive), package.name],
+                                    cwd=extracted, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = run(sys.executable, SCRIPT_DIR / "verify_macos_package.py", archive)
+            self.assertNotEqual(result.returncode, 0)
+
     def assert_extraction_rejects_tamper(self, path, label):
         with tempfile.TemporaryDirectory(dir=self.root) as directory:
             root = Path(directory)
