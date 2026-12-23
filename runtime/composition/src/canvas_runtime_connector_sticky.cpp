@@ -379,6 +379,26 @@ std::optional<std::string> CanvasRuntimeFacade::readProgrammaticText(foundation:
   if (!ownerThread() || !composition_ || !composition_->canMutate() || id.isZero()) return std::nullopt;
   return runtime_.readProgrammaticText(id);
 }
+ProgrammaticShapeResult CanvasRuntimeFacade::insertProgrammaticShapesAtomic(
+    const std::vector<ProgrammaticShapeRequest>& requests, std::uint64_t generation) {
+  ProgrammaticShapeResult result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.canonicalWriteAdmission() ||
+      !runtime_.textReady() || runtime_.explicitIntentActive_ || runtime_.appearanceSession_ ||
+      runtime_.creationActive() || runtime_.selectionTransformActive() || runtime_.dispatchRuntime_.activeCount() != 0) {
+    result.error = ProgrammaticInkError::kBusy; return result;
+  }
+  if (!runtime_.multiSelectionPermissionAllowed_) { result.error = ProgrammaticInkError::kPermission; return result; }
+  if (generation != runtime_.semanticGeneration().value()) { result.error = ProgrammaticInkError::kStale; return result; }
+  if (requests.empty() || requests.size() > 4096) { result.error = ProgrammaticInkError::kInvalid; return result; }
+  if (!runtime_.insertProgrammaticShapesAtomic(requests, generation)) return result;
+  const auto outcome = runtime_.operationOutcome();
+  if (!outcome.applied) return result;
+  result.error = ProgrammaticInkError::kNone;
+  result.operationId = outcome.applied->operation_id.value();
+  result.runtimeEpoch = outcome.applied->commit_stamp.runtime_epoch.value();
+  result.ordinal = outcome.applied->commit_stamp.ordinal.value();
+  return result;
+}
 ProgrammaticShapeResult CanvasRuntimeFacade::createProgrammaticShape(const ProgrammaticShapeRequest& request) {
   ProgrammaticShapeResult result;
   if (!ownerThread() || !composition_ || !composition_->canMutate()) { result.error=ProgrammaticInkError::kBusy; return result; }

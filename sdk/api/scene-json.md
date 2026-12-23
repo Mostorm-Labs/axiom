@@ -58,3 +58,19 @@ item and the next item index. The returned basis reflects only the last known
 successful item. An `unknown` failed outcome requires inspecting
 the target at a fresh generation before retrying; reported commits establish
 Runtime application, not presentation or Axis durability.
+
+`readBuildInfo().features.scenePatchAtomic === 1` advertises the separate
+`importSceneJsonAtomic(scene, {basis})` and `applyScenePatchAtomic(changes,
+{basis})` methods. This first version accepts only additions of root shapes
+with translation transforms, at most 4096 input objects. Other object kinds,
+updates, removals and unsupported transforms reject with `UNSUPPORTED_ATOMIC`;
+there is no fallback to the incremental APIs. Existing equivalent shapes are
+reported as `alreadyApplied`, and conflicting IDs reject. An empty or entirely
+equivalent batch returns `noChange` after checking the full basis. New shapes
+are appended in input order in one canonical InsertObjects Operation, with one
+History action; the returned commit contains the actual operation ID and stamp.
+Resource, operation-size, ordering-key and DataPort limits may reject a batch
+below 4096. Inputs are copied at invocation. A rejected native command has not
+committed; a lost response or transport failure after dispatch has unknown
+outcome, and requires a fresh read before any deliberate retry. Runtime commit
+does not imply presentation, local durability or cloud acknowledgement.

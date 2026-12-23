@@ -632,6 +632,7 @@ class Session::Impl {
                 result["features"]["windowsInkPreviewEvents"] = 1;
             result["features"]["nativeTextInput"] = 1;
             result["features"]["programmaticShapes"] = 1;
+            result["features"]["scenePatchAtomic"] = 1;
             result["features"]["programmaticText"] = 1;
             result["features"]["programmaticTransform"] = 1;
             result["features"]["programmaticDelete"] = 1;
@@ -1643,6 +1644,48 @@ class Session::Impl {
                 {"transform",result.transform},{"shape",names.at(result.kind)},{"width",result.width},{"height",result.height},
                 {"style",{{"fill",{a.fill.r,a.fill.g,a.fill.b,a.fill.a}},{"stroke",{a.stroke.r,a.stroke.g,a.stroke.b,a.stroke.a}},
                     {"fillEnabled",a.fillEnabled},{"strokeEnabled",a.strokeEnabled},{"strokeWidth",a.strokeWidth},{"opacity",a.opacity}}}}}};
+        }
+        if (command == "insertSceneShapesAtomic") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            std::vector<runtime::ProgrammaticShapeRequest> requests;
+            std::uint64_t generation;
+            try {
+                if (j.size()!=3 || !j.contains("basis") || !j.contains("objects")) throw std::invalid_argument("fields");
+                const auto& basis=j.at("basis");
+                if (!basis.is_object() || basis.size()!=3 || rawId(basis.at("documentId"))!=*owner->documentId()) return error("STALE");
+                const auto& t=basis.at("target");
+                if (!t.is_object() || t.size()!=4 || t!=jsonTarget(target())) return error("STALE");
+                generation=decimal(basis.at("generation"));
+                if (generation!=facade().readCanvasControlSnapshot(target()).semanticGeneration) return error("STALE");
+                const auto& objects=j.at("objects");
+                if (!objects.is_array() || objects.size()>4096) throw std::invalid_argument("objects");
+                requests.reserve(objects.size());
+                for (const auto& o:objects) {
+                    if (!o.is_object() || o.size()!=7 || o.at("kind")!="shape") throw std::invalid_argument("shape");
+                    runtime::ProgrammaticShapeRequest r;
+                    r.objectId=rawId(o.at("id"));
+                    const auto shape=o.at("shape").get<std::string>();
+                    if(shape=="rectangle")r.kind=1;else if(shape=="ellipse")r.kind=2;else if(shape=="triangle")r.kind=3;
+                    else if(shape=="diamond")r.kind=4;else if(shape=="parallelogram")r.kind=5;else throw std::invalid_argument("kind");
+                    const auto& transform=o.at("transform");
+                    if(!transform.is_array() || transform.size()!=6 || transform.at(0)!=1 || transform.at(1)!=0 || transform.at(2)!=0 || transform.at(3)!=1) throw std::invalid_argument("transform");
+                    r.x=transform.at(4).get<double>();r.y=transform.at(5).get<double>();
+                    r.width=o.at("width").get<double>();r.height=o.at("height").get<double>();
+                    const auto& style=o.at("style");
+                    if(!style.is_object() || style.size()!=6)throw std::invalid_argument("style");
+                    const auto rgba=[](const J& v){if(!v.is_array() || v.size()!=4)throw std::invalid_argument("color");const auto c=v.get<std::array<float,4>>();return runtime::RgbaColor{c[0],c[1],c[2],c[3]};};
+                    r.appearance.fill=rgba(style.at("fill"));r.appearance.stroke=rgba(style.at("stroke"));
+                    r.appearance.fillEnabled=style.at("fillEnabled").get<bool>();r.appearance.strokeEnabled=style.at("strokeEnabled").get<bool>();
+                    r.appearance.strokeWidth=style.at("strokeWidth").get<float>();r.appearance.opacity=style.at("opacity").get<float>();
+                    requests.push_back(std::move(r));
+                }
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            if (requests.empty()) return {{"ok",true},{"generation",std::to_string(generation)},{"changed",false}};
+            const auto result=facade().insertProgrammaticShapesAtomic(requests,generation);
+            if (result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kStale?"STALE":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":"REJECTED");
+            return {{"ok",true},{"changed",true},{"generation",std::to_string(facade().readCanvasControlSnapshot(target()).semanticGeneration)},
+                    {"commit",{{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}}}};
         }
         if (command == "createShape") {
             if (!bytes.empty()) return error("INVALID_ARGUMENT");

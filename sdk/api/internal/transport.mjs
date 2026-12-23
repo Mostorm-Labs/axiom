@@ -1,7 +1,7 @@
 import {AxiomError} from '../axiom.mjs';
 import {copyValue, fontImportArgs} from './values.mjs';
 import {createManagedFonts, fontAssetSource} from './managed-fonts.mjs';
-import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch} from './scene-json.mjs';
+import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from './scene-json.mjs';
 
 // Private native transport adapter. No raw transport is returned by the factory.
 export function createTransportController(port) {
@@ -125,6 +125,8 @@ export function createTransportController(port) {
     exportSceneJson:()=>exportSceneJson(api,port.owner),
     importSceneJson:(scene,options)=>importSceneJson(api,port.owner,scene,options),
     applyScenePatch:(changes,options)=>applyScenePatch(api,port.owner,changes,options),
+    importSceneJsonAtomic:(scene,options)=>importSceneJsonAtomic(api,port.owner,args=>enqueue('insertSceneShapesAtomic',args),scene,options),
+    applyScenePatchAtomic:(changes,options)=>applyScenePatchAtomic(api,port.owner,args=>enqueue('insertSceneShapesAtomic',args),changes,options),
     groupObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('groupObjects',input);},
     deleteObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('deleteObjects',input);},
     transformObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','matrix','generation'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('transformObjects',input);},
