@@ -82,8 +82,10 @@ Main and SDK package verification always build both slices.
 The default reviewed SDK verification also calls `g0-physical.yml`. For a
 standalone check select that workflow on main and supply the exact reviewed
 SHA. It uses windows-ci-02 with an ordinary user logged in to Session 1.
-The temporary limited task creates a D3D12 device and checks Chrome WebGL2
-pixel readback with a hardware renderer and a disposable profile. No PR calls
+The temporary limited task creates a D3D12 device and checks WebGL2 pixel
+readback with a hardware renderer and a disposable profile. It tries system
+Chrome first, then system Edge if Chrome is absent. The result names the
+browser. Edge cannot qualify Chrome Stable for release. No PR calls
 this workflow. Inspect the job notice and task cleanup before accepting the run.
 This preflight cannot supply PHYSICAL records. Sustained performance, image
 comparison, package binding and mobile device evidence remain separate.
