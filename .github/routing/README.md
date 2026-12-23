@@ -12,6 +12,8 @@ Keep the ordinary desktop user logged into Session 1 on 02. Each verification us
 
 ## Scope and trust
 
+All Linux checks, including reusable, manual and release workflows, use GitHub-hosted Ubuntu runners.
+
 Only luckievan can request local release builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. Only tag push or explicit publication on that tag can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
 
 All public-repository PRs stay on hosted machines. In a private repository, PRs from the same trusted operator into main use 490 and 463 for the Web and Windows checks. Other PRs use GitHub-hosted workers. PRs never use 464 or release handoff. Local jobs queue when machines are unavailable. There is no hosted selector, Actions write permission, hosted build fallback, or Actions artifact/cache dependency for the release path. GitHub Actions orchestration, private checkout, existing locked SDK releases, tool downloads and the configured registries still require connectivity.

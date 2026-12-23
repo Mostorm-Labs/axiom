@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Test MCP against the same-run, verified public Web SDK package."""
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from tools.release.web_package import validate_js_features
+from tools.release.version_identity import read_identity, validate_manifest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def extract_verified(archive, revision, destination):
+    expected = read_identity(ROOT)
+    with zipfile.ZipFile(archive) as z:
+        entries = z.namelist()
+        if len(entries) != len(set(entries)):
+            raise ValueError('duplicate SDK archive entry')
+        if any(PurePosixPath(n).is_absolute() or '..' in PurePosixPath(n).parts or '\\' in n for n in entries):
+            raise ValueError('unsafe SDK archive path')
+        manifest = json.loads(z.read('manifest.json'))
+        if (manifest.get('source_revision') != revision or manifest.get('kind') != 'js-sdk'
+                or validate_manifest(manifest) != expected):
+            raise ValueError('SDK artifact revision, kind or version mismatch')
+        files = manifest['files']
+        if set(files) != set(entries) - {'manifest.json'}:
+            raise ValueError('SDK artifact file list mismatch')
+        for name, digest in files.items():
+            if hashlib.sha256(z.read(name)).hexdigest() != digest:
+                raise ValueError('SDK artifact digest mismatch: ' + name)
+        metadata = json.loads(z.read('package.json'))
+        if (metadata.get('name') != '@mostorm/axiom' or metadata.get('version') != expected['version']
+                or metadata.get('buildNumber') != expected['buildNumber']):
+            raise ValueError('SDK npm identity mismatch')
+        validate_js_features(metadata, entries)
+        z.extractall(destination)
+    return metadata
+
+
+def main(archive, revision):
+    if not re.fullmatch(r'[0-9a-f]{40}', revision):
+        raise ValueError('expected full revision')
+    source = ROOT / 'packages/axiom-mcp'
+    with tempfile.TemporaryDirectory(prefix='axiom-mcp-ci-') as temporary:
+        temp = Path(temporary)
+        sdk = temp / 'sdk'
+        sdk.mkdir()
+        metadata = extract_verified(archive, revision, sdk)
+        spec = json.loads((source / 'package.json').read_text())['dependencies']['@mostorm/axiom']
+        if spec != '^' + metadata['version']:
+            raise ValueError('MCP dependency must match the checked SDK version')
+        consumer = temp / 'mcp'
+        shutil.copytree(source, consumer, ignore=shutil.ignore_patterns('node_modules', 'dist', '.npmrc'))
+        env = os.environ.copy()
+        for key in tuple(env):
+            if key.upper() in ('NODE_AUTH_TOKEN', 'NPM_TOKEN') or key.upper().startswith('NPM_CONFIG_'):
+                del env[key]
+        env.update({'npm_config_userconfig': str(temp / 'user.npmrc'), 'npm_config_globalconfig': str(temp / 'global.npmrc'),
+                    'npm_config_registry': 'https://registry.npmjs.org/'})
+        subprocess.run(['npm', 'pack', '--ignore-scripts', '--pack-destination', str(temp)], cwd=sdk, env=env, check=True)
+        tarballs = list(temp.glob('*.tgz'))
+        if len(tarballs) != 1:
+            raise ValueError('expected one SDK tarball')
+        package_path = consumer / 'package.json'
+        package = json.loads(package_path.read_text())
+        package['dependencies']['@mostorm/axiom'] = 'file:' + str(tarballs[0])
+        package_path.write_text(json.dumps(package, indent=2) + '\n')
+        subprocess.run(['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=consumer, env=env, check=True)
+        subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=consumer, env=env, check=True)
+        installed = json.loads((consumer / 'node_modules/@mostorm/axiom/package.json').read_text())
+        if installed['name'] != metadata['name'] or installed['version'] != metadata['version']:
+            raise ValueError('installed SDK identity mismatch')
+        subprocess.run(['npm', 'test'], cwd=consumer, env=env, check=True)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3:
+        raise SystemExit('usage: python -m tools.ci.test_mcp_sdk SDK.zip REVISION')
+    main(Path(sys.argv[1]), sys.argv[2])

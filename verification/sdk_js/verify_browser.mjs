@@ -19,6 +19,7 @@ try {
   const framesOnly = mode === 'frames', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
   const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
   const pointerOnly = mode === 'pointer-capture', managedOnly = mode === 'managed-fonts';
+  const programmaticOnly = mode === 'programmatic-ink';
   const startupFixture = startupOnly ? createStartupProgressFixture(await fs.readFile(path.join(files, 'axiom.wasm'))) : null;
   const fontFixture = managedOnly ? createManagedFontFixture(
     await fs.readFile(path.join(files,'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf')),
@@ -33,8 +34,13 @@ try {
     controller: '../sdk_controller/browser.html',
     frames: './frame_handoff.html',
     'pointer-capture': './pointer_capture.html',
+    'programmatic-ink': './programmatic_ink.html',
   }[mode] ?? './browser.html';
   await fs.copyFile(new URL(entry, import.meta.url), path.join(files, 'index.html'));
+  if(programmaticOnly && process.env.AXIOM_193_AXIS_BUNDLE)
+    await fs.copyFile(process.env.AXIOM_193_AXIS_BUNDLE,path.join(files,'axis-probe.mjs'));
+  if(programmaticOnly)
+    await fs.copyFile(new URL('../../docs/planning/sdk/examples/scene-json-194-flow.json',import.meta.url),path.join(files,'scene-example.json'));
   await fs.copyFile(new URL('./frame_handoff.html',import.meta.url),path.join(files,'frame_handoff.html'));
   await fs.copyFile(new URL('./shell_axis.html',import.meta.url),path.join(files,'shell_axis.html'));
   await fs.copyFile(new URL('./pointer_capture.html',import.meta.url),path.join(files,'pointer_capture.html'));
@@ -62,18 +68,20 @@ try {
   });
   const browserVersion=await send('Browser.getVersion');
   observation={consumer:files,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics()};
-  await send('Runtime.enable');await send('Page.enable');await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});
+  await send('Runtime.enable');await send('Page.enable');
+  if(programmaticOnly)await send('Emulation.setDeviceMetricsOverride',{width:900,height:700,deviceScaleFactor:1,mobile:false});
+  await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/${programmaticOnly&&process.env.AXIOM_193_AXIS_BUNDLE?'?axis=1':''}`});
   let result;
   if(pointerOnly) result=await verifyPointerCapture(send);
   else for(let i=0;i<900;i++) {const r=await send('Runtime.evaluate',{expression:`document.getElementById('result')?.textContent`,returnByValue:true});
     if(r.result.value && r.result.value!=='PENDING'){result=JSON.parse(r.result.value);break;}await delay(100);}
   const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
-  observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:'headless Chrome/WebGL2; CDP and synthetic DOM input',files:hashes};
+  observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:programmaticOnly?'headless Chrome/WebGL2; SDK programmatic commands':'headless Chrome/WebGL2; CDP and synthetic DOM input',files:hashes};
   if(startupFixture)observation.wasmRequests=startupFixture.requests;
   if (fontFixture) observation.fontRequests = fontFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  const minimumChecks = startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
+  const minimumChecks = programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
   const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!fontsOnly&&!managedOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
@@ -93,7 +101,17 @@ try {
       ['retry/'+noto]:3, ['batch/'+noto]:2, ['controller/'+xiaolai]:1,
     }, 'Managed loads only request the needed files and reuse verified bytes');
     await closeBrowser();
-  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly){await closeBrowser();}
+  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly){
+    if(programmaticOnly && process.env.AXIOM_193_SCREENSHOT){
+      const shot=await send('Page.captureScreenshot',{format:'png',clip:{x:8,y:8,width:400,height:300,scale:1}});
+      await fs.writeFile(process.env.AXIOM_193_SCREENSHOT,Buffer.from(shot.data,'base64'));
+    }
+    if(programmaticOnly && process.env.AXIOM_193_FLOW_SCREENSHOT){
+      const shot=await send('Page.captureScreenshot',{format:'png',clip:{x:420,y:8,width:400,height:200,scale:1}});
+      await fs.writeFile(process.env.AXIOM_193_FLOW_SCREENSHOT,Buffer.from(shot.data,'base64'));
+    }
+    await closeBrowser();
+  }
   else {
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/frame_handoff.html`});
   let handoff;

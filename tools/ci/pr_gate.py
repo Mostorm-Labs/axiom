@@ -7,7 +7,7 @@ from tools.ci.classify import LANES
 
 JOBS = {
     "docs": ("docs",), "skill": ("skill",), "plugin": ("plugin",),
-    "mcp": ("mcp",), "protocol_package": ("protocol_package",),
+    "mcp": ("sdk", "mcp"), "protocol_package": ("protocol_package",),
     "core": ("core", "semantic"), "web": ("sdk",), "windows": ("sdk", "windows_adapter"),
     "android": ("android", "android_adapter"),
     "apple": ("apple", "apple_adapter"), "ci": ("ci",),

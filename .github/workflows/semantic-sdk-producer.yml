@@ -54,7 +54,6 @@ jobs:
           path: out/producer-plan/authority
           retention-days: 14
           if-no-files-found: error
-
   host-tools:
     needs: prepare
     if: needs.prepare.outputs.has_hosts == 'true'
@@ -120,7 +119,6 @@ jobs:
             out/semantic-sdk/host/probe.json
           retention-days: 14
           if-no-files-found: error
-
   runtimes:
     needs: [prepare, host-tools]
     if: >-
@@ -250,7 +248,6 @@ jobs:
             out/semantic-sdk/runtime/reproducibility.json
           retention-days: 14
           if-no-files-found: error
-
   release-set:
     needs: [prepare, host-tools, runtimes]
     if: needs.prepare.outputs.aggregate == 'true'
@@ -305,7 +302,6 @@ jobs:
         run: |
           echo "release_set_artifact=$PREFIX-release-set" >> "$GITHUB_OUTPUT"
           echo "candidate_lock_artifact=$PREFIX-candidate-lock" >> "$GITHUB_OUTPUT"
-
   provider-consumer:
     needs: release-set
     name: provider-consumer / ${{ matrix.os }}
@@ -335,7 +331,6 @@ jobs:
           path: out/provider-qualification.json
           retention-days: 14
           if-no-files-found: error
-
   axiom-cmake-consumer:
     needs: release-set
     name: axiom-cmake-consumer / linux-v2
@@ -424,7 +419,6 @@ jobs:
           path: out/cmake-evidence
           if-no-files-found: error
           retention-days: 14
-
   result:
     needs: [prepare, host-tools, runtimes, release-set, provider-consumer, axiom-cmake-consumer]
     if: ${{ !cancelled() }}

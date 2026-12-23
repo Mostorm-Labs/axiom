@@ -2,6 +2,43 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 const module=await import('../../sdk/api/internal/transport.mjs').catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND')return {};throw e;});
 
+test('Programmatic stroke captures inputs before dispatch and rejects command injection',async()=>{
+  const requests=[];let release;const barrier=new Promise(resolve=>release=resolve);
+  const c=module.createTransportController({owner:'stroke',version:'test',
+    async request(command,args){await barrier;requests.push({command,args});return {ok:true,objectId:'a',commit:{runtimeEpoch:'1',ordinal:'2',operationId:'b'}};},
+    subscribe(){return()=>{};},async close(){}});
+  const input={brush:{size:4,color:[0,0,1,1]},samples:[{x:10,y:20,tMs:0}]};
+  const pending=c.submitStroke(input);input.samples[0].x=999;input.brush.color[2]=0;
+  await assert.rejects(c.submitStroke({...input,command:'close'}),{code:'INVALID_ARGUMENT'});
+  release();const result=await pending;
+  assert.equal(result.commit.ordinal,'2');
+  assert.equal(requests[0].command,'submitStroke');
+  assert.equal(requests[0].args.samples[0].x,10);
+  assert.equal(requests[0].args.brush.color[2],1);
+  const erase={points:[[10,20],[30,40]],diameter:4};
+  const erased=c.erasePath(erase);erase.points[0][0]=500;
+  await erased;
+  assert.deepEqual(requests[1],{command:'erasePath',args:{points:[[10,20],[30,40]],diameter:4}});
+  await assert.rejects(c.erasePath({...erase,command:'close'}),{code:'INVALID_ARGUMENT'});
+});
+
+test('Programmatic object mutations capture inputs and reject extra command fields',async()=>{
+  const requests=[];let release;const barrier=new Promise(resolve=>release=resolve);
+  const c=module.createTransportController({owner:'object',version:'test',
+    async request(command,args,bytes){await barrier;requests.push({command,args,bytes});return {ok:true,changed:true};},
+    subscribe(){return()=>{};},async close(){}});
+  const ids=['a','b'],patch={opacity:.5},target={objectId:'a',generation:'9'},bytes=new Uint8Array([1,2]);
+  const styled=c.styleObjects({objectIds:ids,generation:'9',patch});
+  const image=c.replaceImageById(bytes,'image/png',target);
+  ids[0]='changed';patch.opacity=1;bytes[0]=9;target.generation='10';
+  await assert.rejects(c.orderObjects({objectIds:[],generation:'9',placement:'front',command:'close'}),{code:'INVALID_ARGUMENT'});
+  await assert.rejects(c.replaceImageById(bytes,'image/png',{...target,command:'close'}),{code:'INVALID_ARGUMENT'});
+  release();await Promise.all([styled,image]);
+  assert.deepEqual(requests[0].args,{objectIds:['a','b'],generation:'9',patch:{opacity:.5}});
+  assert.deepEqual(requests[1].args,{objectId:'a',generation:'9',mime:'image/png'});
+  assert.deepEqual(Array.from(requests[1].bytes),[1,2]);
+});
+
 test('Native controller delegates controls and history through the existing wire vocabulary',async()=>{
   assert.equal(typeof module.createTransportController,'function');
   const requests=[];

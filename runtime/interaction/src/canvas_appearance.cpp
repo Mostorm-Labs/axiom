@@ -432,6 +432,37 @@ CanvasEditingRuntime::appearanceSnapshot(const runtime::MultiSelectionProjection
         out.values.seed = 0;
     return out;
 }
+std::optional<bool> CanvasEditingRuntime::styleProgrammaticObjects(const std::vector<foundation::ObjectId>& ids,
+                                                                   const runtime::AppearancePatch& patch) noexcept {
+    using namespace semantic;
+    if(!textReady() || explicitIntentActive_ || appearanceSession_ || ids.empty() || !patchValid(patch))return std::nullopt;
+    try {
+        PatchPropertiesOp forward,inverse;
+        for(const auto id:ids) {
+            const auto* original=semanticObjects_.find(id);
+            if(!original || !eligible(original->kind) || !textWritable(id))return std::nullopt;
+            const bool fill=patch.fillKind||patch.fill||patch.angle||patch.gap||patch.hatchWidth;
+            const bool stroke=patch.strokeEnabled||patch.stroke||patch.strokeWidth||patch.strokeCap||patch.dash||patch.dashOffset;
+            if((fill&&(original->kind==ObjectKind::kConnector||original->kind==ObjectKind::kTable)) ||
+               (stroke&&original->kind==ObjectKind::kTable) || (patch.cornerRadius&&!radiusEligible(*original)))return std::nullopt;
+            auto after=*original;
+            if(!patched(after,patch,allocateSketchSeed()))return std::nullopt;
+            std::set<std::uint32_t> fields;
+            for(const auto& e:original->properties.entries)fields.insert(e.field_id);
+            for(const auto& e:after.properties.entries)fields.insert(e.field_id);
+            for(const auto field:fields) {
+                const auto* a=property(*original,field);const auto* b=property(after,field);
+                if((!a&&!b)||(a&&b&&*a==*b))continue;
+                forward.patches.push_back({id,field,b?PropertyPatchAction::kSet:PropertyPatchAction::kClear,b?std::variant<std::monostate,PropertyValue>{*b}:std::variant<std::monostate,PropertyValue>{}});
+                inverse.patches.push_back({id,field,a?PropertyPatchAction::kSet:PropertyPatchAction::kClear,a?std::variant<std::monostate,PropertyValue>{*a}:std::variant<std::monostate,PropertyValue>{}});
+            }
+        }
+        if(forward.patches.empty())return false;
+        const auto f=allocateOperationId(),u=allocateOperationId();
+        if(f.isZero()||u.isZero()||!applyLocalHistoryOperation({f,documentId_,1,1,std::move(forward)},{u,documentId_,1,1,std::move(inverse)}))return std::nullopt;
+        return true;
+    } catch (...) {return std::nullopt;}
+}
 bool CanvasEditingRuntime::appearanceSessionCurrent() const {
     if (!appearanceSession_)
         return false;

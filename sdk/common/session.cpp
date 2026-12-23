@@ -609,7 +609,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"clearInk",1}, {"boardColorMode",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"programmaticInk",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"clearInk",1}, {"boardColorMode",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -631,6 +631,16 @@ class Session::Impl {
             if (adapter->windowsBoardInkPreview() || adapter->annotationInkPresenter())
                 result["features"]["windowsInkPreviewEvents"] = 1;
             result["features"]["nativeTextInput"] = 1;
+            result["features"]["programmaticShapes"] = 1;
+            result["features"]["programmaticText"] = 1;
+            result["features"]["programmaticTransform"] = 1;
+            result["features"]["programmaticDelete"] = 1;
+            result["features"]["programmaticQuery"] = 1;
+            result["features"]["programmaticGroup"] = 1;
+            result["features"]["programmaticStyle"] = 1;
+            result["features"]["programmaticOrder"] = 1;
+            result["features"]["programmaticCell"] = 1;
+            result["features"]["programmaticImage"] = 1;
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
             result["features"]["nearhubLegacyImport"] = 1;
 #else
@@ -901,7 +911,11 @@ class Session::Impl {
         if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending){
             const bool readCommand=command=="state"||command=="frame"||command=="selection"||command=="presets"||command=="hover"||command=="cpuPending"||command=="cpuWorkerGrant"||(command=="table"&&j.value("action",std::string{})=="create")||(command=="sticky"&&j.value("action",std::string{})=="create")||(command=="image"&&j.value("action",std::string{})=="import")||command=="pendingReceipt"||command=="resize"||command=="lose";
             const auto action=j.value("action",std::string{});
-            const bool readOnlyAction=(command=="fonts" && (action=="list" || action=="plan"))||command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
+            // These owner-thread resource reads inspect committed immutable
+            // manifest/bytes; Axis needs them while an unrelated local intent
+            // is pending in order to make earlier commits durable.
+            const bool resourceRead=command=="resource" && (action=="list" || action=="bytes" || action=="token" || action=="receipt");
+            const bool readOnlyAction=resourceRead||(command=="fonts" && (action=="list" || action=="plan"))||command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
             if(!readCommand&&command!="control"&&command!="pointer"&&!readOnlyAction)return error("BUSY");
         }
         if (command == "fonts") {
@@ -1274,6 +1288,18 @@ class Session::Impl {
                         s.content.boundary.height}},
                       {"generation", std::to_string(s.semanticGeneration)}}}};
         }
+        if (command == "readSimpleConnector") {
+            if(!bytes.empty() || j.size()!=2 || !j.contains("objectId")) return error("INVALID_ARGUMENT");
+            foundation::ObjectId id;try{id=rawId(j.at("objectId"));}catch(...){return error("INVALID_ARGUMENT");}
+            if(id.isZero())return error("INVALID_ARGUMENT");
+            const auto value=facade().readProgrammaticConnector(id);if(!value.available)return error(value.reason==runtime::ConnectorFailureReason::kStale?"STALE":value.reason==runtime::ConnectorFailureReason::kNotReady?"BUSY":value.reason==runtime::ConnectorFailureReason::kInvalidRequest?"INVALID_ARGUMENT":"UNSUPPORTED");
+            const auto& t=value.transform;J stroke=nullptr;
+            if(value.style.stroke) {const auto& s=*value.style.stroke;stroke={{"color",{s.color.r,s.color.g,s.color.b,s.color.a}},{"width",s.width}};}
+            return {{"ok",true},{"value",{{"id",hexId(value.objectId)},{"kind","connector"},{"generation",std::to_string(value.generation)},
+                {"transform",{t.a,t.b,t.c,t.d,t.tx,t.ty}},{"start",endpointJson(value.content.start)},{"end",endpointJson(value.content.end)},
+                {"routing",value.content.routing},{"bend",value.content.bend},{"startMarker",value.startMarker},{"endMarker",value.endMarker},
+                {"style",{{"stroke",stroke},{"opacity",value.style.opacity}}}}}};
+        }
         if (command == "connector") {
             const auto action = j.at("action").get<std::string>();
             auto& f = facade();
@@ -1347,9 +1373,27 @@ class Session::Impl {
                     r.expectedSemanticGeneration = decimal(j.at("generation"));
                 result = f.setConnectorRouting(r);
             } else if (action == "create") {
+                const std::set<std::string> fields{"command","action","objectId","generation","transform","style","start","end","routing","bend","startArrow","endArrow","startMarker","endMarker"};
+                if(!bytes.empty())throw std::invalid_argument("connector bytes");
+                for(const auto& field:j.items())if(!fields.contains(field.key()))throw std::invalid_argument("connector create field");
                 runtime::ConnectorCreateRequest r;
                 r.objectId = j.contains("objectId") ? rawId(j.at("objectId")) : foundation::ObjectId{};
                 if(j.contains("objectId") && r.objectId.isZero())throw std::invalid_argument("zero object id");
+                if(j.contains("generation")) r.expectedSemanticGeneration=decimal(j.at("generation"));
+                if(j.contains("transform")) {
+                    const auto& v=j.at("transform");if(!v.is_array()||v.size()!=6||!std::all_of(v.begin(),v.end(),[](const J& n){return n.is_number();}))throw std::invalid_argument("connector transform");
+                    const auto m=v.get<std::array<double,6>>();r.transform={m[0],m[1],m[2],m[3],m[4],m[5]};
+                }
+                if(j.contains("style")) {
+                    const auto& s=j.at("style");if(!s.is_object()||s.size()!=2||!s.contains("stroke")||!s.contains("opacity"))throw std::invalid_argument("connector style");
+                    runtime::ConnectorCreateRequest::SimpleStyle style;style.opacity=s.at("opacity").get<float>();
+                    if(!s.at("stroke").is_null()) {
+                        const auto& line=s.at("stroke");if(!line.is_object()||line.size()!=2||!line.contains("color")||!line.contains("width")||!line.at("color").is_array()||line.at("color").size()!=4)throw std::invalid_argument("connector stroke");
+                        const auto color=line.at("color").get<std::array<float,4>>();
+                        style.stroke=semantic::SolidStroke{{color[0],color[1],color[2],color[3]},line.at("width").get<double>(),semantic::StrokeCap::kButt,semantic::MiterJoin{4},semantic::SolidDash{}};
+                    }
+                    r.simpleStyle=style;
+                }
                 r.content.start = endpoint(j.at("start"));
                 r.content.end = endpoint(j.at("end"));
                 const auto defaults = f.readConnectorDefaults(true);
@@ -1365,10 +1409,404 @@ class Session::Impl {
                 result = f.createConnector(r);
             } else
                 return error("UNSUPPORTED");
-            return {{"ok", result.state == runtime::ConnectorCommandState::kApplied},
+            J reply={{"ok", result.state == runtime::ConnectorCommandState::kApplied},
                     {"code", result.reason==runtime::ConnectorFailureReason::kStale?"STALE":result.reason==runtime::ConnectorFailureReason::kLocked?"LOCKED":"CONNECTOR_REJECTED"},
                     {"reason", result.reason},{"changed",result.historyChanged},{"generation",std::to_string(result.semanticGeneration)},
                     {"objectId", hexId(result.objectId)}};
+            if(!result.operationId.isZero())reply["commit"]={{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.commitEpoch)},{"ordinal",std::to_string(result.commitOrdinal)}};
+            return reply;
+        }
+        if (command == "readSceneIndex") {
+            if (!bytes.empty() || j.size()!=1) return error("INVALID_ARGUMENT");
+            static const std::array<const char*,12> names{"","shape","image","vectorPath","text","vectorStroke","dabStroke","connector","sticky","group","section","table"};
+            const auto result=facade().readProgrammaticSceneIndex();
+            if(result.error!=runtime::ProgrammaticInkError::kNone) return error(result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":"UNSUPPORTED");
+            J objects=J::array();for(const auto& [id,kind]:result.objects) objects.push_back({{"objectId",hexId(id)},{"kind",names.at(kind)}});
+            return {{"ok",true},{"value",{{"generation",std::to_string(result.generation)},{"objects",std::move(objects)}}}};
+        }
+        if (command == "queryObjects") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            static const std::array<const char*,12> names{"","shape","image","vectorPath","text","vectorStroke","dabStroke","connector","sticky","group","section","table"};
+            runtime::ProgrammaticObjectQuery request;
+            try {
+                const std::set<std::string> fields{"command","bounds","kinds"};
+                for(const auto& field:j.items()) if(!fields.contains(field.key())) throw std::invalid_argument("query field");
+                if (j.contains("bounds")) {
+                    const auto& b=j.at("bounds");
+                    if(!b.is_array() || b.size()!=4 || !std::all_of(b.begin(),b.end(),[](const J& n){return n.is_number();})) throw std::invalid_argument("query bounds");
+                    request.bounds=b.get<std::array<double,4>>();
+                }
+                if (j.contains("kinds")) {
+                    const auto& kinds=j.at("kinds");if(!kinds.is_array()||kinds.size()>11) throw std::invalid_argument("query kinds");
+                    for(const auto& kind:kinds) {
+                        const auto s=kind.get<std::string>();auto it=std::find(names.begin()+1,names.end(),s);
+                        if(it==names.end())throw std::invalid_argument("query kind");
+                        request.kinds.push_back(static_cast<std::uint32_t>(it-names.begin()));
+                    }
+                }
+            } catch (...) {return error("INVALID_ARGUMENT");}
+            const auto result=facade().queryProgrammaticObjects(request);
+            if(result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":"REJECTED");
+            J objects=J::array();for(const auto& object:result.objects)
+                objects.push_back({{"objectId",hexId(object.objectId)},{"kind",names.at(object.kind)},{"bounds",object.bounds},{"transform",object.transform}});
+            return {{"ok",true},{"value",{{"generation",std::to_string(result.generation)},{"objects",objects}}}};
+        }
+        if (command == "groupObjects") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticGroupRequest request;
+            try {
+                const std::set<std::string> fields{"command","objectIds","generation"};
+                for (const auto& field:j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("group field");
+                const auto& values=j.at("objectIds");
+                if (!values.is_array() || values.size()<2 || values.size()>65535) throw std::invalid_argument("group ids");
+                request.objectIds=parseIds(values);request.generation=decimal(j.at("generation"));
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().groupProgrammaticObjects(request);
+            if (result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            return {{"ok",true},{"objectId",hexId(result.objectId)},{"commit",{{"operationId",hexId(result.operationId)},
+                {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}}}};
+        }
+        if (command == "replaceImageById") {
+            runtime::ImageReplaceRequest request;
+            std::uint64_t generation;
+            try {
+                const std::set<std::string> fields{"command","objectId","generation","mime"};
+                if (j.size()!=fields.size()) throw std::invalid_argument("image fields");
+                for (const auto& field:j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("image field");
+                request.objectId=rawId(j.at("objectId"));request.mimeType=j.at("mime").get<std::string>();
+                generation=decimal(j.at("generation"));request.bytes.assign(bytes.begin(),bytes.end());
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().replaceProgrammaticImage(request,generation);
+            if (result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            J reply={{"ok",true},{"changed",result.changed}};
+            if(result.changed)reply["commit"]={{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}};
+            return reply;
+        }
+        if (command == "updateTableCell") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticCellUpdate request;
+            try {
+                const std::set<std::string> fields{"command","objectId","rowId","columnId","content","generation"};
+                if(j.size()!=fields.size())throw std::invalid_argument("cell fields");
+                for(const auto& field:j.items())if(!fields.contains(field.key()))throw std::invalid_argument("cell field");
+                request.objectId=rawId(j.at("objectId"));request.rowId=rawId(j.at("rowId"));request.columnId=rawId(j.at("columnId"));
+                request.content=j.at("content").get<std::string>();request.generation=decimal(j.at("generation"));
+            } catch (...) {return error("INVALID_ARGUMENT");}
+            const auto result=facade().updateProgrammaticCell(request);
+            if(result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            J reply={{"ok",true},{"changed",result.changed}};
+            if(result.changed)reply["commit"]={{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}};
+            return reply;
+        }
+        if (command == "orderObjects") {
+            if(!bytes.empty())return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticOrderRequest request;
+            try {
+                const std::set<std::string> fields{"command","objectIds","generation","placement"};
+                if(j.size()!=fields.size())throw std::invalid_argument("order fields");
+                for(const auto& field:j.items())if(!fields.contains(field.key()))throw std::invalid_argument("order field");
+                request.objectIds=parseIds(j.at("objectIds"));request.generation=decimal(j.at("generation"));
+                const auto placement=j.at("placement").get<std::string>();
+                if(placement!="front"&&placement!="back")throw std::invalid_argument("order placement");
+                request.front=placement=="front";
+            } catch (...) {return error("INVALID_ARGUMENT");}
+            const auto result=facade().orderProgrammaticObjects(request);
+            if(result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            J reply={{"ok",true},{"changed",result.changed}};
+            if(result.changed)reply["commit"]={{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}};
+            return reply;
+        }
+        if (command == "styleObjects") {
+            if(!bytes.empty())return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticAppearanceRequest request;
+            try {
+                const std::set<std::string> fields{"command","objectIds","generation","patch"};
+                if(j.size()!=fields.size())throw std::invalid_argument("style fields");
+                for(const auto& field:j.items())if(!fields.contains(field.key()))throw std::invalid_argument("style field");
+                request.objectIds=parseIds(j.at("objectIds"));request.generation=decimal(j.at("generation"));request.patch=appearancePatch(j.at("patch"));
+            } catch (...) {return error("INVALID_ARGUMENT");}
+            const auto result=facade().styleProgrammaticObjects(request);
+            if(result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            J reply={{"ok",true},{"changed",result.changed}};
+            if(result.changed)reply["commit"]={{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}};
+            return reply;
+        }
+        if (command == "deleteObjects") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticDeleteRequest request;
+            try {
+                const std::set<std::string> fields{"command","objectIds","generation"};
+                for (const auto& field:j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("delete field");
+                const auto& values=j.at("objectIds");
+                if (!values.is_array() || values.empty() || values.size()>65535) throw std::invalid_argument("delete ids");
+                request.objectIds=parseIds(values);request.generation=decimal(j.at("generation"));
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().deleteProgrammaticObjects(request);
+            if (result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            return {{"ok",true},{"changed",result.changed},{"commit",{{"operationId",hexId(result.operationId)},
+                {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}}}};
+        }
+        if (command == "transformObjects") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticTransformRequest request;
+            try {
+                const std::set<std::string> fields{"command","objectIds","matrix","generation"};
+                for (const auto& field:j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("transform field");
+                const auto& idsValue=j.at("objectIds");
+                if (!idsValue.is_array() || idsValue.empty() || idsValue.size()>65535) throw std::invalid_argument("transform ids");
+                request.objectIds=parseIds(idsValue);
+                const auto& matrix=j.at("matrix");
+                if (!matrix.is_array() || matrix.size()!=6 || !std::all_of(matrix.begin(),matrix.end(),[](const J& n){return n.is_number();}))
+                    throw std::invalid_argument("transform matrix");
+                request.matrix=matrix.get<std::array<double,6>>();
+                request.generation=decimal(j.at("generation"));
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().transformProgrammaticObjects(request);
+            if (result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            J reply={{"ok",true},{"changed",result.changed}};
+            if (result.changed) reply["commit"]={{"operationId",hexId(result.operationId)},
+                {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}};
+            return reply;
+        }
+        if (command == "readPlainText") {
+            if (!bytes.empty() || j.size()!=2 || !j.contains("objectId")) return error("INVALID_ARGUMENT");
+            foundation::ObjectId id;
+            try {id=rawId(j.at("objectId"));} catch (...) {return error("INVALID_ARGUMENT");}
+            const auto value=facade().readProgrammaticPlainText(id);
+            if(value.error!=runtime::ProgrammaticInkError::kNone)
+                return error(value.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":value.error==runtime::ProgrammaticInkError::kBusy?"BUSY":value.error==runtime::ProgrammaticInkError::kStale?"STALE":"UNSUPPORTED");
+            return {{"ok",true},{"value",{{"id",hexId(value.objectId)},{"kind","text"},{"generation",std::to_string(value.generation)},
+                {"fontId",hexId(value.fontId)},{"content",value.content},{"width",value.width},{"transform",value.transform}}}};
+        }
+        if (command == "createTextObject" || command == "updateTextObject" || command == "updateStickyText" || command == "readTextObject") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticTextRequest create;
+            runtime::ProgrammaticTextUpdate update;
+            try {
+                const std::set<std::string> fields=command=="createTextObject" ?
+                    std::set<std::string>{"command","x","y","width","content","objectId","generation","expectedFont"} :
+                    (command=="updateTextObject" || command=="updateStickyText") ? std::set<std::string>{"command","objectId","content","generation"} :
+                    std::set<std::string>{"command","objectId"};
+                for (const auto& field:j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("text field");
+                if (command=="createTextObject") {
+                    create.x=j.at("x").get<double>();create.y=j.at("y").get<double>();
+                    create.width=j.at("width").get<double>();create.content=j.at("content").get<std::string>();
+                    if(j.contains("objectId")) create.objectId=rawId(j.at("objectId"));
+                    if(j.contains("generation")) create.generation=decimal(j.at("generation"));
+                    if(j.contains("expectedFont")) create.expectedFont=rawId(j.at("expectedFont"));
+                } else {
+                    update.objectId=rawId(j.at("objectId"));
+                    if (update.objectId.isZero()) throw std::invalid_argument("text id");
+                    if (command=="updateTextObject" || command=="updateStickyText") { update.content=j.at("content").get<std::string>();update.generation=decimal(j.at("generation")); }
+                }
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            if (command=="readTextObject") {
+                const auto value=facade().readProgrammaticText(update.objectId);
+                if (!value) return error("STALE");
+                return {{"ok",true},{"value",{{"objectId",hexId(update.objectId)},{"content",*value},
+                    {"generation",std::to_string(facade().readRuntimeState().control.semanticGeneration)}}}};
+            }
+            const auto result=command=="createTextObject" ? facade().createProgrammaticText(create) : runtime::ProgrammaticStrokeResult{};
+            if (command=="createTextObject") {
+                if (result.error!=runtime::ProgrammaticInkError::kNone)
+                    return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+                return {{"ok",true},{"objectId",hexId(result.objectId)},{"commit",{{"operationId",hexId(result.operationId)},
+                    {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}}}};
+            }
+            const auto edited=command=="updateStickyText"?facade().updateProgrammaticStickyText(update):facade().updateProgrammaticText(update);
+            if (edited.error!=runtime::ProgrammaticInkError::kNone)
+                return error(edited.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":edited.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":edited.error==runtime::ProgrammaticInkError::kBusy?"BUSY":edited.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            J reply={{"ok",true},{"changed",edited.changed}};
+            if(command=="updateStickyText")reply["childId"]=edited.objectId.isZero()?J(nullptr):J(hexId(edited.objectId));
+            if (edited.changed) reply["commit"]={{"operationId",hexId(edited.operationId)},
+                {"runtimeEpoch",std::to_string(edited.runtimeEpoch)},{"ordinal",std::to_string(edited.ordinal)}};
+            return reply;
+        }
+        if (command == "readShape") {
+            if (!bytes.empty() || j.size()!=2 || !j.contains("objectId")) return error("INVALID_ARGUMENT");
+            foundation::ObjectId id;
+            try { id=rawId(j.at("objectId")); } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().readProgrammaticShape(id);
+            if(result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"UNSUPPORTED");
+            static const std::array<const char*,6> names{"","rectangle","ellipse","triangle","diamond","parallelogram"};
+            const auto& a=result.appearance;
+            return {{"ok",true},{"value",{{"id",hexId(result.objectId)},{"kind","shape"},{"generation",std::to_string(result.generation)},
+                {"transform",result.transform},{"shape",names.at(result.kind)},{"width",result.width},{"height",result.height},
+                {"style",{{"fill",{a.fill.r,a.fill.g,a.fill.b,a.fill.a}},{"stroke",{a.stroke.r,a.stroke.g,a.stroke.b,a.stroke.a}},
+                    {"fillEnabled",a.fillEnabled},{"strokeEnabled",a.strokeEnabled},{"strokeWidth",a.strokeWidth},{"opacity",a.opacity}}}}}};
+        }
+        if (command == "createShape") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticShapeRequest request;
+            try {
+                const std::set<std::string> fields{"command", "kind", "bounds", "style", "objectId", "generation"};
+                for (const auto& field : j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("shape field");
+                if (j.contains("objectId")) request.objectId=rawId(j.at("objectId"));
+                if (j.contains("generation")) request.generation=decimal(j.at("generation"));
+                const auto kind=j.at("kind").get<std::string>();
+                if (kind=="rectangle") request.kind=1; else if (kind=="ellipse") request.kind=2;
+                else if (kind=="triangle") request.kind=3; else if (kind=="diamond") request.kind=4;
+                else if (kind=="parallelogram") request.kind=5; else throw std::invalid_argument("shape kind");
+                const auto& bounds=j.at("bounds");
+                if (!bounds.is_object() || bounds.size()!=4 || !bounds.contains("x") || !bounds.contains("y") ||
+                    !bounds.contains("width") || !bounds.contains("height")) throw std::invalid_argument("shape bounds");
+                request.x=bounds.at("x").get<double>();request.y=bounds.at("y").get<double>();
+                request.width=bounds.at("width").get<double>();request.height=bounds.at("height").get<double>();
+                if (j.contains("style")) {
+                    const auto& style=j.at("style");
+                    const std::set<std::string> allowed{"fill", "stroke", "fillEnabled", "strokeEnabled", "strokeWidth", "opacity"};
+                    if (!style.is_object()) throw std::invalid_argument("shape style");
+                    for (const auto& field : style.items()) if (!allowed.contains(field.key())) throw std::invalid_argument("shape style field");
+                    const auto rgba=[](const J& v){
+                        if (!v.is_array() || v.size()!=4 || !std::all_of(v.begin(),v.end(),[](const J& n){return n.is_number();}))
+                            throw std::invalid_argument("shape color");
+                        const auto c=v.get<std::array<float,4>>();return runtime::RgbaColor{c[0],c[1],c[2],c[3]};
+                    };
+                    if (style.contains("fill")) request.appearance.fill=rgba(style.at("fill"));
+                    if (style.contains("stroke")) request.appearance.stroke=rgba(style.at("stroke"));
+                    if (style.contains("fillEnabled")) request.appearance.fillEnabled=style.at("fillEnabled").get<bool>();
+                    if (style.contains("strokeEnabled")) request.appearance.strokeEnabled=style.at("strokeEnabled").get<bool>();
+                    if (style.contains("strokeWidth")) request.appearance.strokeWidth=style.at("strokeWidth").get<float>();
+                    if (style.contains("opacity")) request.appearance.opacity=style.at("opacity").get<float>();
+                }
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().createProgrammaticShape(request);
+            if (result.error != runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid ? "INVALID_ARGUMENT" :
+                             result.error==runtime::ProgrammaticInkError::kPermission ? "PERMISSION_DENIED" :
+                             result.error==runtime::ProgrammaticInkError::kBusy ? "BUSY" :
+                             result.error==runtime::ProgrammaticInkError::kStale ? "STALE" : "REJECTED");
+            return {{"ok",true},{"objectId",hexId(result.objectId)},
+                    {"commit",{{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},
+                               {"ordinal",std::to_string(result.ordinal)}}}};
+        }
+        if (command == "erasePath") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticEraseRequest request;
+            try {
+                const std::set<std::string> fields{"command", "points", "diameter"};
+                for (const auto& field : j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("erase field");
+                request.diameter=j.at("diameter").get<double>();
+                const auto& points=j.at("points");
+                if (!points.is_array() || points.empty() || points.size()>8192) throw std::invalid_argument("erase points");
+                for (const auto& value : points) {
+                    if (!value.is_array() || value.size()!=2) throw std::invalid_argument("erase point");
+                    request.points.push_back({value.at(0).get<double>(),value.at(1).get<double>()});
+                }
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().applyProgrammaticErase(request);
+            if (result.error != runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid ? "INVALID_ARGUMENT" :
+                             result.error==runtime::ProgrammaticInkError::kPermission ? "PERMISSION_DENIED" :
+                             result.error==runtime::ProgrammaticInkError::kBusy ? "BUSY" : "REJECTED");
+            J reply={{"ok",true},{"changed",!result.affected.empty()},{"affectedObjectIds",ids(result.affected)}};
+            if (!result.affected.empty()) reply["commit"]={{"operationId",hexId(result.operationId)},
+                {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}};
+            return reply;
+        }
+        if (command == "insertRoundStroke") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticRoundStrokeInsert request;
+            try {
+                const std::set<std::string> fields{"command","objectId","generation","transform","brush","seed","knots"};
+                if(j.size()!=fields.size()) throw std::invalid_argument("stroke fields");
+                for(const auto& field:j.items()) if(!fields.contains(field.key())) throw std::invalid_argument("stroke field");
+                request.objectId=rawId(j.at("objectId")); request.generation=decimal(j.at("generation"));
+                request.seed=decimal(j.at("seed"));
+                const auto& matrix=j.at("transform");
+                if(!matrix.is_array() || matrix.size()!=6 || !std::all_of(matrix.begin(),matrix.end(),[](const J& x){return x.is_number();})) throw std::invalid_argument("stroke matrix");
+                request.transform=matrix.get<std::array<double,6>>();
+                const auto& brush=j.at("brush");
+                const std::set<std::string> brushFields{"size","color","opacity","roundMode","pressureSource"};
+                if(!brush.is_object() || brush.size()!=brushFields.size()) throw std::invalid_argument("stroke brush");
+                for(const auto& field:brush.items()) if(!brushFields.contains(field.key())) throw std::invalid_argument("stroke brush field");
+                request.brush.size=brush.at("size").get<double>(); request.brush.opacity=brush.at("opacity").get<double>();
+                if(!brush.at("color").is_array() || brush.at("color").size()!=4 || !std::all_of(brush.at("color").begin(),brush.at("color").end(),[](const J& x){return x.is_number();})) throw std::invalid_argument("stroke color");
+                request.brush.color=brush.at("color").get<std::array<double,4>>();
+                request.brush.roundMode=static_cast<foundation::InkRoundMode>(unsignedValue(brush.at("roundMode"),2));
+                request.brush.pressureSource=static_cast<foundation::InkPressureSource>(unsignedValue(brush.at("pressureSource"),2));
+                const auto& knots=j.at("knots"); if(!knots.is_array() || knots.empty() || knots.size()>262144) throw std::invalid_argument("stroke knots");
+                request.knots.reserve(knots.size());
+                for(const auto& knot:knots) {
+                    if(!knot.is_array() || knot.size()!=3 || !knot[0].is_number() || !knot[1].is_number()) throw std::invalid_argument("stroke knot");
+                    request.knots.push_back({knot[0].get<double>(),knot[1].get<double>(),static_cast<std::uint16_t>(unsignedValue(knot[2],65535))});
+                }
+            } catch (...) {return error("INVALID_ARGUMENT");}
+            const auto result=facade().insertProgrammaticRoundStroke(request);
+            if(result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":"REJECTED");
+            return {{"ok",true},{"objectId",hexId(result.objectId)},{"commit",{{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}}}};
+        }
+        if (command == "readRoundStroke") {
+            if (!bytes.empty() || j.size()!=2 || !j.contains("objectId")) return error("INVALID_ARGUMENT");
+            foundation::ObjectId id;
+            try { id=rawId(j.at("objectId")); } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result=facade().readProgrammaticRoundStroke(id);
+            if(result.error!=runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"UNSUPPORTED");
+            J knots=J::array(); for(const auto& knot:result.knots) knots.push_back({knot.x,knot.y,knot.pressure});
+            const auto& brush=result.brush;
+            return {{"ok",true},{"value",{{"id",hexId(result.objectId)},{"kind","roundStroke"},
+                {"generation",std::to_string(result.generation)},{"transform",result.transform},
+                {"brush",{{"size",brush.size},{"color",brush.color},{"opacity",brush.opacity},
+                    {"roundMode",static_cast<unsigned>(brush.roundMode)},{"pressureSource",static_cast<unsigned>(brush.pressureSource)}}},
+                {"seed",std::to_string(result.seed)},{"knots",std::move(knots)}}}};
+        }
+        if (command == "submitStroke") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            runtime::ProgrammaticStrokeRequest request;
+            try {
+            const std::set<std::string> fields{"command", "brush", "samples", "objectId", "generation"};
+            for (const auto& field : j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("stroke field");
+            if (j.contains("objectId")) request.objectId=rawId(j.at("objectId"));
+            if (j.contains("generation")) request.generation=decimal(j.at("generation"));
+            const auto& brush = j.at("brush");
+            const std::set<std::string> brushFields{"size", "color", "opacity", "roundMode", "pressureSource"};
+            if (!brush.is_object()) throw std::invalid_argument("brush");
+            for (const auto& field : brush.items()) if (!brushFields.contains(field.key())) throw std::invalid_argument("brush field");
+            request.brush.size = brush.at("size").get<double>();
+            if (!brush.at("color").is_array() || brush.at("color").size()!=4 ||
+                !std::all_of(brush.at("color").begin(),brush.at("color").end(),[](const J& v){return v.is_number();}))
+                throw std::invalid_argument("brush color");
+            request.brush.color = brush.at("color").get<std::array<double,4>>();
+            request.brush.opacity = brush.value("opacity", 1.0);
+            if (brush.contains("roundMode")) request.brush.roundMode = static_cast<foundation::InkRoundMode>(unsignedValue(brush.at("roundMode"), 2));
+            if (brush.contains("pressureSource")) request.brush.pressureSource = static_cast<foundation::InkPressureSource>(unsignedValue(brush.at("pressureSource"), 2));
+            const auto& input = j.at("samples");
+            if (!input.is_array() || input.empty() || input.size() > 262144) throw std::invalid_argument("stroke samples");
+            request.samples.reserve(input.size());
+            for (const auto& sample : input) {
+                const std::set<std::string> sampleFields{"x", "y", "tMs", "pressure"};
+                if (!sample.is_object()) throw std::invalid_argument("stroke sample");
+                for (const auto& field : sample.items()) if (!sampleFields.contains(field.key())) throw std::invalid_argument("stroke sample field");
+                const auto& time = sample.at("tMs");
+                if (!time.is_number_integer() || (time.is_number_unsigned() ? time.get<std::uint64_t>() > 18446744073709ULL :
+                    time.get<std::int64_t>() < 0 || time.get<std::int64_t>() > 18446744073709LL)) throw std::invalid_argument("stroke time");
+                runtime::ProgrammaticInkSample point;
+                point.x=sample.at("x").get<double>(); point.y=sample.at("y").get<double>();
+                point.timestampNs=time.get<std::uint64_t>() * 1000000ULL;
+                if (sample.contains("pressure")) point.pressure=sample.at("pressure").get<double>();
+                request.samples.push_back(point);
+            }
+            } catch (...) { return error("INVALID_ARGUMENT"); }
+            const auto result = facade().submitProgrammaticStroke(request);
+            if (result.error != runtime::ProgrammaticInkError::kNone)
+                return error(result.error==runtime::ProgrammaticInkError::kInvalid ? "INVALID_ARGUMENT" :
+                             result.error==runtime::ProgrammaticInkError::kPermission ? "PERMISSION_DENIED" :
+                             result.error==runtime::ProgrammaticInkError::kBusy ? "BUSY" :
+                             result.error==runtime::ProgrammaticInkError::kStale ? "STALE" : "REJECTED");
+            return {{"ok",true},{"objectId",hexId(result.objectId)},
+                    {"commit",{{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.runtimeEpoch)},
+                               {"ordinal",std::to_string(result.ordinal)}}}};
         }
         if(command=="vectorPath") {
             const auto action=j.at("action").get<std::string>();const std::set<std::string> allowed=action=="create"?std::set<std::string>{"command","action","objectId","commands","fillRule","x","y"}:std::set<std::string>{"command","action","objectId"};
@@ -1469,6 +1907,7 @@ class Session::Impl {
             r.content = {j.at("size"), j.at("size")};
             r.transform.tx = j.value("x", 0.0);
             r.transform.ty = j.value("y", 0.0);
+            r.preserveSelection = j.value("preserveSelection",false);
             const auto result = facade().createSticky(r);
             if(result.state==runtime::ConnectorCommandState::kPending)return {{"ok",true},{"pendingToken",pendingTicket(result.pendingSerial)},{"objectId",hexId(result.objectId)}};
             return {{"ok", result.state == runtime::ConnectorCommandState::kApplied},

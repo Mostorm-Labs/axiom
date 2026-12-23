@@ -44,6 +44,13 @@ const invalidUnknown: WasmTransferProgress = {source: 'unknown', loadedBytes: 0,
 void [networkPartial, networkComplete, cacheHit, unknownTransfer, invalidCache, invalidUnknown];
 void createRuntime({mount:document.createElement('div'),onStartupProgress});
 const sdk=await createRuntime({mount:document.createElement('div'),permission:'localSingleUser',onOperation:bytes=>{bytes.slice();}});
+const legacyImportFeature:0|1=sdk.readBuildInfo().features.nearhubLegacyImport;
+const programmaticInkFeature:1=sdk.readBuildInfo().features.programmaticInk;
+void [legacyImportFeature,programmaticInkFeature,sdk.importLegacyJson,sdk.beginLegacyImport];
+void sdk.submitStroke({brush:{size:4,color:[0,0,1,1],pressureSource:2},samples:[{x:1,y:2,tMs:0,pressure:.5}]});
+void sdk.erasePath({points:[[1,2],[3,4]],diameter:6});
+// @ts-expect-error pressure source has only simulated and device variants
+void sdk.submitStroke({brush:{size:4,color:[0,0,1,1],pressureSource:3},samples:[]});
 const cache=await createRuntime({mount:document.createElement('div'),diagnostics:{cacheProfile:'ultra'}});
 const optionalCacheBytes:number|null=cache.diagnostics.readCacheProfile().limits.optionalBytes;
 const canonicalCacheBytes:string=cache.diagnostics.readCacheUsage().canonicalBytes;
@@ -188,6 +195,9 @@ const tableCreated=await sdk.table.create({rows:3,columns:3});
 const table=sdk.table.read(tableCreated.objectId);
 if(table.available){
  const cell={objectId:table.objectId,rowId:table.rows[0].id,columnId:table.columns[0].id,generation:table.generation};
+ await sdk.updateTableCell({...cell,content:'cell'});
+ await sdk.styleObjects({objectIds:[table.objectId],generation:table.generation,patch:{opacity:.5}});
+ await sdk.orderObjects({objectIds:[table.objectId],generation:table.generation,placement:'front'});
  await sdk.table.edit(cell);await sdk.text.replace('cell');await sdk.text.finish();
  await sdk.table.setCellStyle({...cell,fill:[1,1,1,1],format:{bold:true,alignment:2}});
  await sdk.table.setColumnWidth({objectId:table.objectId,columnId:cell.columnId,size:160});
@@ -197,7 +207,21 @@ if(table.available){
  await sdk.table.clearContent({objectId:table.objectId});
 }
 const selectedImage=sdk.readSelectedImage();
+const sceneExport=await sdk.exportSceneJson();
+const sceneImport=await sdk.importSceneJson(sceneExport.scene,{basis:sceneExport.basis});
+await sdk.applyScenePatch([],{basis:sceneImport.basis});
+// @ts-expect-error scene mutation requires an explicit generation
+await sdk.importSceneJson(sceneExport.scene,{});
+// @ts-expect-error scene patch actions have a closed vocabulary
+await sdk.applyScenePatch([{action:'replace'}],{basis:sceneExport.basis});
 const {generation,selectionRevision}=sdk.readSelection();
+const stickyResult=await sdk.updateStickyText({objectId:selectedImage.objectId,content:'note',generation});
+if(stickyResult.childId)sdk.readTextObject(stickyResult.childId);
+await sdk.replaceImageById(new Uint8Array(),'image/png',{objectId:selectedImage.objectId,generation});
+// @ts-expect-error a direct update needs a generation
+await sdk.replaceImageById(new Uint8Array(),'image/png',{objectId:selectedImage.objectId});
+// @ts-expect-error the placement is a closed enumeration
+await sdk.orderObjects({objectIds:[selectedImage.objectId],generation,placement:'middle'});
 await sdk.replaceImage(new Uint8Array(),'image/png',{objectId:selectedImage.objectId,generation,selectionRevision});
 // @ts-expect-error a chooser target includes the selection revision as well as the generation
 await sdk.replaceImage(new Uint8Array(),'image/png',{objectId:selectedImage.objectId,generation});

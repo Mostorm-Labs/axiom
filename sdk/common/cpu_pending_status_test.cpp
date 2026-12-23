@@ -17,7 +17,7 @@ class InkPlaygroundHistoryTestAccess {public:
 };}
 int main(int argc,char**argv){try{
  require(argc==2,"status output");namespace m=foundation::internal::worker_status_metrics;
- sdk::Session session(std::make_unique<RasterHost>());const auto call=[&](sdk::Json j){const auto raw=session.call(j.dump());auto v=sdk::Json::parse(raw);require(v.value("ok",false)||v.value("code","")=="PENDING_RECEIPT_EXPIRED",raw.c_str());return v;};
+ sdk::Session session(std::make_unique<RasterHost>());const auto call=[&](sdk::Json j){const auto raw=session.call(j.dump());auto v=sdk::Json::parse(raw);if(!v.value("ok",false)&&v.value("code","")!="PENDING_RECEIPT_EXPIRED")throw std::runtime_error(j.dump()+" -> "+raw);return v;};
  call({{"command","open"},{"documentId",std::string(32,'9')},{"builtinFonts",false}});
  const auto grant=runtime::RuntimePlatformAccess::reserveCpuWorkerGrant(*session.composition(),1,64U*1024U*1024U);require(grant,"status floor");call({{"command","cpuPending"},{"action","bind"},{"executor","1"}});
  auto& core=runtime::RuntimePlatformAccess::core(*session.composition());auto& editor=core.qualificationRuntime();const auto owner=runtime::RuntimePlatformAccess::pendingLocalValue(*session.composition()).owner;
@@ -71,6 +71,10 @@ int main(int argc,char**argv){try{
  std::vector<sdk::Json> controls;
  for(unsigned i=0;i<8;++i){const auto receipt=call({{"command","control"},{"kind","transform"},{"matrix",sdk::Json::array({1,0,0,1,40.+i,40.})}});require(receipt.contains("pendingToken"),"deferred transform ticket");controls.push_back(receipt.at("pendingToken"));}
  require(editor.cpuPendingStatus().pending==8,"eight control slots not reserved");
+ const auto resources=call({{"command","resource"},{"action","list"}});
+ require(resources.at("value").at("entries").is_array(),"committed resource reads must remain available during pending work");
+ const auto blockedResourceWrite=sdk::Json::parse(session.call(sdk::Json{{"command","resource"},{"action","publish"}}.dump()));
+ require(!blockedResourceWrite.at("ok").get<bool>()&&blockedResourceWrite.at("code")=="BUSY","resource writes must remain blocked during pending work");
  auto foreign=controls.front();foreign["command"]="pendingReceipt";foreign["serial"]="999999";
  auto denied=sdk::Json::parse(session.call(foreign.dump()));require(!denied.at("ok").get<bool>()&&denied.at("code")=="FOREIGN_CONTROL_RECEIPT","foreign control serial accepted");
  foreign=controls.front();foreign["command"]="pendingReceipt";foreign["control"]["requestId"]="999999";denied=sdk::Json::parse(session.call(foreign.dump()));require(!denied.at("ok").get<bool>()&&denied.at("code")=="CONTROL_RECEIPT_EXPIRED","expired control accepted");
@@ -79,6 +83,9 @@ int main(int argc,char**argv){try{
  m::counts={};call({{"command","frame"}});require(m::counts.terminalCopies==8&&m::counts.terminalQueries==8&&m::counts.facts==0,"facade copied unrelated terminal ledger");
  for(auto receipt:controls){receipt["command"]="pendingReceipt";require(call(receipt).at("done").get<bool>(),"deferred control not completed by its owner");}
  m::counts={};call({{"command","frame"}});require(m::counts.terminalQueries==0,"empty controls queried terminals");
- runtime::RuntimePlatformAccess::releaseCpuWorkerGrant(*session.composition(),1,grant);call({{"command","close"}});
+ runtime::RuntimePlatformAccess::releaseCpuWorkerGrant(*session.composition(),1,grant);
+ const auto text=call({{"command","text"},{"action","snapshot"}}).at("value");
+ if(text.at("phase")!=0)call({{"command","text"},{"action","intent"},{"intent",{{"kind",2},{"clientId","17"},{"requestId","1"},{"target",text.at("target")},{"token",text.at("token")}}}});
+ call({{"command","close"}});
  sdk::Json result{{"rows",rows},{"zero_detail_hotpath",zero},{"actual_Session_owner",true},{"timing_qualification","Session call plus test requestdump/JSONparse/responsedump; not pure ownerCPU"}};std::ofstream(argv[1])<<result.dump(2)<<'\n';require(zero,"ORDINARY_STATUS_COPIES_RETAINED_HISTORY");return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

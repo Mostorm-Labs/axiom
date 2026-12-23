@@ -63,7 +63,7 @@ add_custom_command(TARGET axiom_js_runtime POST_BUILD
 set(_api_source "${PROJECT_SOURCE_DIR}/sdk/api")
 file(GLOB _api_internal RELATIVE "${_api_source}" CONFIGURE_DEPENDS
   "${_api_source}/internal/*.mjs" "${_api_source}/internal/*.mts")
-foreach(file axiom.mjs axiom.d.mts ${_api_internal})
+foreach(file axiom.mjs axiom.d.mts scene-json.md scene-json.schema.json ${_api_internal})
   configure_file("${_api_source}/${file}" "${CMAKE_CURRENT_BINARY_DIR}/api/${file}" COPYONLY)
   get_filename_component(_api_subdir "${file}" DIRECTORY)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/api/${file}" DESTINATION "js/api/${_api_subdir}")

@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "10000000000000000000000000000001",
+      "kind": "shape",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        20,
+        80
+      ],
+      "shape": "rectangle",
+      "width": 180,
+      "height": 64,
+      "style": {
+        "fill": [
+          0.9,
+          0.95,
+          1,
+          1
+        ],
+        "stroke": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fillEnabled": true,
+        "strokeEnabled": true,
+        "strokeWidth": 2,
+        "opacity": 1
+      }
+    },
+    {
+      "id": "10000000000000000000000000000002",
+      "kind": "shape",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        270,
+        80
+      ],
+      "shape": "diamond",
+      "width": 180,
+      "height": 64,
+      "style": {
+        "fill": [
+          1,
+          0.95,
+          0.8,
+          1
+        ],
+        "stroke": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fillEnabled": true,
+        "strokeEnabled": true,
+        "strokeWidth": 2,
+        "opacity": 1
+      }
+    },
+    {
+      "id": "10000000000000000000000000000003",
+      "kind": "shape",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        520,
+        80
+      ],
+      "shape": "rectangle",
+      "width": 180,
+      "height": 64,
+      "style": {
+        "fill": [
+          0.9,
+          1,
+          0.9,
+          1
+        ],
+        "stroke": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fillEnabled": true,
+        "strokeEnabled": true,
+        "strokeWidth": 2,
+        "opacity": 1
+      }
+    },
+    {
+      "id": "20000000000000000000000000000001",
+      "kind": "text",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        30,
+        102
+      ],
+      "content": "Enter credentials",
+      "width": 160,
+      "fontId": "bd33d3f01e91dea357eb3d95bbcfd0f5"
+    },
+    {
+      "id": "20000000000000000000000000000002",
+      "kind": "text",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        280,
+        102
+      ],
+      "content": "Verify identity",
+      "width": 160,
+      "fontId": "bd33d3f01e91dea357eb3d95bbcfd0f5"
+    },
+    {
+      "id": "20000000000000000000000000000003",
+      "kind": "text",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        530,
+        102
+      ],
+      "content": "Login successful",
+      "width": 160,
+      "fontId": "bd33d3f01e91dea357eb3d95bbcfd0f5"
+    },
+    {
+      "id": "30000000000000000000000000000001",
+      "kind": "connector",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "start": {
+        "objectId": "10000000000000000000000000000001",
+        "port": 2
+      },
+      "end": {
+        "objectId": "10000000000000000000000000000002",
+        "port": 4
+      },
+      "routing": 1,
+      "bend": 0,
+      "startMarker": 1,
+      "endMarker": 2,
+      "style": {
+        "stroke": null,
+        "opacity": 1
+      }
+    },
+    {
+      "id": "30000000000000000000000000000002",
+      "kind": "connector",
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "start": {
+        "objectId": "10000000000000000000000000000002",
+        "port": 2
+      },
+      "end": {
+        "objectId": "10000000000000000000000000000003",
+        "port": 4
+      },
+      "routing": 1,
+      "bend": 0,
+      "startMarker": 1,
+      "endMarker": 2,
+      "style": {
+        "stroke": null,
+        "opacity": 1
+      }
+    }
+  ]
+}

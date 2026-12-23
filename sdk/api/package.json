@@ -1,6 +1,6 @@
 {
   "name": "@mostorm/axiom-api",
-  "version": "2.3.0",
+  "version": "2.6.0",
   "type": "module",
   "private": true,
   "exports": {
@@ -12,7 +12,9 @@
   "files": [
     "axiom.mjs",
     "axiom.d.mts",
-    "README.md"
+    "README.md",
+    "scene-json.md",
+    "scene-json.schema.json"
   ],
   "engines": {
     "node": ">=22"
