@@ -1,23 +1,29 @@
 # Shared local Live owner
 
-This separate, opt-in entry requires the `registerLiveRpcTools(server, rpc, policy)` integration from the P1 session-routing change and a matching built `dist` directory. It does not alter the ordinary file or Live stdio entry points. The owner holds one `LiveRpcServer`; each stdio process connects to it over a Unix-domain socket. The routing module still owns target identity, capabilities, basis, in-flight fencing, and write receipts. This candidate is not yet included in the npm package's `files` or `bin` list.
+This opt-in, separate package depends on the `@mostorm/axiom-mcp` 0.3.0 route containing `registerLiveRpcTools`; the ordinary file and Live stdio modes are unchanged. One supervised owner holds one `LiveRpcServer`, and every authenticated stdio client gets its own routing policy. The existing route owns target identity, capabilities, basis, in-flight fencing, and write receipts.
 
-Use a private, existing, absolute, canonical directory owned by the current user with mode `0700` (on macOS resolve `/tmp` or `/var` symlinks). Node 22.14+ and Python 3 with `fcntl.flock` are required. Only POSIX was implemented; Windows named pipes and ACLs are not implemented. The IPC socket is mode `0600`, and a kernel lock serializes owners and allows a new owner to remove the old socket after a crash. The directory and lock must remain private and must not be replaced while in use. This is a same-account boundary: another process with the same OS identity may be able to inspect process memory or environment and is not isolated by these permissions.
+The implementation requires Node 22.14+, Python 3 with `fcntl.flock`, and a canonical absolute directory owned by the current user and inaccessible to other users, normally mode `0700`. On macOS resolve `/tmp` or `/var` symlinks before starting. This candidate supports POSIX Unix sockets only; it does not support Windows named pipes or ACLs. The socket is mode `0600`; a kernel lock serializes owners and permits a replacement to remove the old socket. Keep the directory and lock private and unchanged while in use. This protects against other OS users, not hostile processes running under the same account, which may inspect process memory or environment.
 
-Provide `AXIOM_LIVE_TOKEN` and `AXIOM_SHARED_GRANTS` through a trusted process environment. The latter is a JSON array of grants, each with a unique secret `token` of at least 32 bytes and a `targets` array of `{sessionId, canvasId, permissions}`. Permissions are explicit `read`, `write`, and `revoke`; absent grants deny access. The grant identifies the permitted board; every call still supplies and validates the full current `{sessionId,canvasId,connectionId}`. Supply a separate secret to each client through `AXIOM_IPC_TOKEN`; do not put secrets in arguments, logs, or the shared directory. Start the owner with:
+Install this package together with the matching, built 0.3.0 MCP route. Supply `AXIOM_LIVE_TOKEN` and `AXIOM_SHARED_GRANTS` to the trusted supervisor through its environment. The latter is a JSON array of grants: each has a unique secret `token` of at least 32 bytes and a `targets` array of `{sessionId,canvasId,permissions}`. Permissions are explicitly `read`, `write`, and `revoke`; everything else is denied. The grant identifies a board; every operation still needs the complete current `{sessionId,canvasId,connectionId}`. Each client receives only its own secret through `AXIOM_IPC_TOKEN`. Generate secrets securely and do not place them in arguments, logs, or the shared directory.
 
-```sh
-node multi-client/owner-cli.mjs /canonical/private/directory 4187 http://localhost:5173
-```
-
-Start each MCP client's stdio command with `node multi-client/stdio.mjs /canonical/private/directory` and that client's `AXIOM_IPC_TOKEN`. The owner prints its loopback port to stderr. The origin must be exact, and Agents still require their own explicit grant and the out-of-band Live token. No remote listener, discovery or persistent grants are introduced. IPC clients cannot add their own grants. The registration function must filter listings and check the policy again for each operation; the owner fails to start if that function is unavailable.
-
-On owner exit the clients terminate their IPC sessions; an unresolved write returns `LIVE_WRITE_OUTCOME_UNKNOWN` and is never automatically replayed. Start a new owner with fresh credentials and explicitly reauthorize/reconnect the Agent. Clients must reconnect, select the new target triple and read a fresh basis before deciding whether to issue another write. An unknown write may already have applied. Neither a read nor a Runtime result implies presentation or persistence. Takeover is explicitly started; this entry does not supervise or automatically restart an owner.
-
-Run the isolated tests from `packages/axiom-mcp` after installing the package's test dependencies:
+Start the trusted supervisor as a foreground child with its stdin kept open:
 
 ```sh
-node --test multi-client/*.test.mjs
+axiom-mcp-shared-owner /canonical/private/directory 4187 http://localhost:5173
 ```
 
-The tests use a simulated route by default. To test a committed session-routing candidate in an isolated temporary copy, set `AXIOM_P1_RPC_SOURCE` and `AXIOM_P1_TOOLS_SOURCE` to its `live-rpc.ts` and `live-stdio.ts` files and set `AXIOM_P1_EXPECT_SESSIONS=1`. The integration test launches the actual owner CLI, two MCP stdio clients and loopback simulated Agents. It does not exercise a physical canvas, another OS user, Windows, packaging, or a remote network.
+Its stdout emits newline-delimited JSON status, including `{"type":"ready","pid":...,"port":...,"restarted":...}`. The exact origin and loopback-only Agent token retain their existing checks. Port `0` chooses a new port on each owner start, which the Agent host must obtain from the next `ready` event. An explicitly authorized Agent must reconnect and obtain a new connection ID after owner loss; this package does not grant or automatically reconnect Agents.
+
+Run each MCP client's stdio command as `axiom-mcp-shared-stdio /canonical/private/directory` with that client's `AXIOM_IPC_TOKEN`. On owner failure the stdio processes keep the client connections open, fail outstanding requests, reconnect, and repeat only MCP initialization. They never replay a tool request. An in-flight write returns `LIVE_WRITE_OUTCOME_UNKNOWN`; a request received while disconnected returns `LIVE_TARGET_UNAVAILABLE` without dispatch. The outcome of the earlier write may already have applied.
+
+After an unexpected owner exit the supervisor starts a replacement with **all target access fenced**, even if the original grants allowed it. Once the trusted operator has reauthorized the board and reconnected its Agent, the process that owns supervisor stdin explicitly sends one JSON line:
+
+```json
+{"type":"authorize","requestId":"operator-chosen-id","sessionId":"the-granted-session","canvasId":"the-granted-canvas"}
+```
+
+The supervisor replies with `authorized`, `authorization-denied`, or `authorization-unavailable`, carrying the request ID. Authorization can only restore permissions already present in the original grants; it cannot add a client, board, or permission. Each writing client must then select the fresh target and complete its own successful `live_read` after authorization before each write. A read from before authorization or from another client is insufficient. Do not retry an unknown write until the actual state has been inspected and the caller makes a new decision.
+
+The supervisor retries unexpected owner exits at most five times over its lifetime, after delays of 100, 200, 400, 800, and 1600 ms. The stdio proxy retries a lost socket at most twelve times with a 100 ms exponential delay capped at 1 s; exhaustion closes the client transport. A clean owner exit is not restarted. Send `{"type":"shutdown"}` on the supervisor's stdin, close that stdin, or terminate the supervisor normally to stop its owner; if the supervisor dies, its owner closes on the lost control channel. No detached daemon is started. A replacement does not restore a revoked board's old connection, local grant, or basis.
+
+The package can be built locally with `npm pack`. `supervised.test.mjs` uses `AXIOM_SHARED_TEST_PACKAGE` to point to a temporary installed copy and exercises the installed bin commands with two actual MCP stdio clients and loopback simulated Agents. `ipc.test.mjs` and `real-route.test.mjs` also cover the manual owner and isolated route. These tests do not exercise a real canvas, another OS user's adversarial process, Windows, a remote network, or the release SDK artifact.

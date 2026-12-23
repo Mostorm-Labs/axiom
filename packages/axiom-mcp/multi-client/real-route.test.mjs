@@ -57,6 +57,10 @@ test('real P0 or 49 owner with two stdio clients and a loopback Agent, including
     await writeFile(path.join(build,'dist/live-rpc.js'),emitted);
     const toolsSource=await readFile(process.env.AXIOM_P1_TOOLS_SOURCE,'utf8');
     await writeFile(path.join(build,'dist/live-stdio.js'),ts.transpileModule(toolsSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText);
+    const routePackage=path.join(build,'node_modules/@mostorm/axiom-mcp');
+    await mkdir(routePackage,{recursive:true});
+    await writeFile(path.join(routePackage,'package.json'),JSON.stringify({name:'@mostorm/axiom-mcp',type:'module',exports:'./index.js'}));
+    await writeFile(path.join(routePackage,'index.js'),"export {LiveRpcServer} from '../../../dist/live-rpc.js'; export {registerLiveRpcTools} from '../../../dist/live-stdio.js';\n");
   }
   let first,second,a,b,c,one,two,other,writeCount=0,notifyWrite;
   const basis={owner:'isolated-test',generation:'42'};
