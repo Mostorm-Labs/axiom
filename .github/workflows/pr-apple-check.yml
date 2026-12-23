@@ -1,0 +1,76 @@
+name: PR Apple check
+on:
+  workflow_call:
+    inputs:
+      role:
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  decision:
+    name: Apple request ${{ inputs.role }} ${{ github.sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 270
+    outputs:
+      route: ${{ steps.eligible.outcome == 'skipped' && 'hosted' || steps.observe.outputs.result }}
+    steps:
+      - name: Check reviewed pair
+        id: eligible
+        if: >-
+          github.repository == 'Mostorm-Labs/axiom' && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
+          github.triggering_actor == github.actor && github.base_ref == 'main' &&
+          vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - if: steps.eligible.outcome == 'success'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/routing
+      - if: steps.eligible.outcome == 'success'
+        id: observe
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          ROLE: ${{ inputs.role }}
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            return await require('./.github/routing/apple-result.cjs')({
+              github, context, core, role:process.env.ROLE, base:context.payload.pull_request.base.sha
+            })
+  native:
+    needs: decision
+    if: needs.decision.outputs.route == 'hosted' && inputs.role != 'adapter'
+    uses: ./.github/workflows/ci-native.yml
+    with:
+      targets: ${{ format('["{0}"]', inputs.role) }}
+  adapter:
+    needs: decision
+    if: needs.decision.outputs.route == 'hosted' && inputs.role == 'adapter'
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: apple
+  required:
+    if: always()
+    needs: [decision, native, adapter]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          ROLE: ${{ inputs.role }}
+          DECISION: ${{ needs.decision.result }}
+          ROUTE: ${{ needs.decision.outputs.route }}
+          NATIVE: ${{ needs.native.result }}
+          ADAPTER: ${{ needs.adapter.result }}
+        run: |
+          test "$DECISION" = success
+          case "$ROUTE/$ROLE" in
+            local/*) test "$NATIVE/$ADAPTER" = skipped/skipped ;;
+            hosted/adapter) test "$NATIVE/$ADAPTER" = skipped/success ;;
+            hosted/*) test "$NATIVE/$ADAPTER" = success/skipped ;;
+            *) exit 1 ;;
+          esac

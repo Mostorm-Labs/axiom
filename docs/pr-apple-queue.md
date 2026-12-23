@@ -1,0 +1,15 @@
+# Reviewed PR Apple validation
+
+The default is GitHub-hosted macos-15. Forks, other authors, other operators and unreviewed revisions stay there. No PR job has Actions write access. The existing classifier decides whether to request iOS ARM64, its ARM64 simulator and GT-G0-13. Preserve the macos-arm64 call and required macos gate entry when integrating the separate scoped classifier. The desktop lane is dormant until that classifier selects it.
+
+## Activation and trust
+
+The controller and local worker must be installed on protected main. A branch copy cannot receive workflow_run requests. Before enabling local execution, the organization administrator must restrict access to runner 490 to trusted workflow refs including Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main, preserve existing trusted jobs, and restrict workflow edits, variable administration and Actions write access. Repository code alone cannot prevent another workflow from naming an unrestricted runner. Leave the opt-in unset until those controls are verified.
+
+After reviewing all code, scripts and dependencies, a trusted administrator records the two full lowercase commit IDs as repository Actions variable AXIOM_APPLE_REVIEW in the form BASE_SHA:HEAD_SHA. This is a public approval, never a secret. Open the reviewed same-repository PR as luckievan or generate a fresh PR event as that operator. Do not rerun a reviewed attempt. Clear the approval after completion. Changes to either revision invalidate approval. The controller validates the PR path, author, triggering actor, repository, base, head, current synthetic merge and both ordered parents. The worker checks them again before fetching reviewed code. Only trusted main code receives a controller token. No PR artifacts or caches are loaded by the controller.
+
+Each role has a separate Ubuntu controller and isolated read-only child run. The 300 seconds begin at local job creation. Assignment or execution evidence permanently prevents fallback. After a confirmed unassigned cancellation the read-only PR observer calls the existing hosted workflow for the same merge. Any ambiguity, timeout, real failure or missing result blocks the required check. Initial GET visibility failures retry at most six times. Dispatch and cancellation are never retried. Only one route may succeed. Local evidence is checked on disk and removed, with no SDK delivery, signing or artifact transfer. Existing hosted evidence rules remain unchanged.
+
+## Validation
+
+Run Python unittest discovery under tools/ci and Node tests in .github/routing. For a trusted drill record the parent run, merge, controller job, child creation, assignment or cancellation, runner ID, execution time and pr-gate outcome. Verify an idle 490 accepts work and a naturally busy 490 leaves another role queued for at least 300 seconds. Do not occupy or interrupt the machine. For a negative drill use a reviewed failing assertion and confirm no hosted substitute runs. A successful hosted-only PR does not establish a local hit or timed handoff.

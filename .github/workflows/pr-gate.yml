@@ -137,15 +137,31 @@ jobs:
   apple:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
-    uses: ./.github/workflows/ci-native.yml
+    permissions: &apple-read
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        role: ${{ fromJSON(needs.classify.outputs.simulator == 'false' && '["ios-arm64"]' || '["ios-arm64","ios-simulator-arm64"]') }}
+    uses: ./.github/workflows/pr-apple-check.yml
     with:
-      targets: ${{ needs.classify.outputs.simulator == 'false' && '["ios-arm64"]' || '["ios-arm64","ios-simulator-arm64"]' }}
+      role: ${{ matrix.role }}
   apple_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
-    uses: ./.github/workflows/g0-platform-adapters.yml
+    permissions: *apple-read
+    uses: ./.github/workflows/pr-apple-check.yml
     with:
-      platform: apple
+      role: adapter
+  # Dormant until the path classifier selects the desktop macOS lane.
+  macos:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'macos')
+    permissions: *apple-read
+    uses: ./.github/workflows/pr-apple-check.yml
+    with:
+      role: macos-arm64
   ci:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'ci')
@@ -153,8 +169,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: node --test .github/routing/main-route.test.cjs
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
+      - run: node --test .github/routing/main-route.test.cjs .github/routing/apple-result.test.cjs
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_native_verification tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
@@ -179,7 +195,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, macos, ci, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Reject cancelled workflow
