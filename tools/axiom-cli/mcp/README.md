@@ -1,0 +1,57 @@
+# Native MCP stdio C0
+
+This private CLI protocol adapter uses the existing locked nlohmann-json 3.12.0
+and the synchronous tool owner. It does not expose an SDK API or create a
+second document owner. The caller supplies `Tools` callbacks and calls
+`axiom::mcp::serve_stdio(input, output, tools)` on the SDK owner thread. The
+tool list callback returns an MCP Tool array; the call callback returns an MCP
+CallToolResult. Tool-level failures belong in a result with `isError`; thrown
+exceptions become JSON-RPC internal errors. Callbacks must not write to stdout.
+
+The wire is UTF-8 newline-delimited JSON-RPC 2.0. It supports initialization,
+version negotiation (2024-11-05, 2025-03-26 and 2025-06-18, with 2025-06-18
+offered for unknown versions), initialized notification, ping, tools/list and
+tools/call. No batch, resources, prompts, or server-initiated requests are
+implemented. Initialization must complete before tool requests. Input frames
+are limited to 8 MiB, JSON nesting to 64, and serialized responses to 16 MiB;
+an oversized input is drained through its newline before processing continues.
+The response cap is checked after serialization and does not bound memory used
+inside a tool callback. Duplicate keys and malformed JSON are rejected. An
+unterminated final JSON value at EOF is accepted. Each response is flushed.
+
+The server serializes input and execution on one thread, preserving the native
+SDK's thread ownership. It accepts cancellation notifications without a reply,
+but cannot read them while a tool callback is running and cannot preempt a
+native operation or promise a time limit. Cancellation arriving after completion
+has no effect; it is not a rollback guarantee. A client that needs a hard time
+limit must manage the server process and treat an interrupted mutation outcome
+as unknown. No child process or network is started by this adapter.
+
+## Dependency decision
+
+The community [jesspig C++ SDK](https://github.com/jesspig/modelcontextprotocol-cpp-sdk)
+offers a broader transport/protocol stack, with static components and
+[additional dependencies](https://jesspig.github.io/modelcontextprotocol-cpp-sdk/en/start/installation.html)
+including re2 and rapidyaml. [cpp-mcp](https://github.com/hkr04/cpp-mcp)
+offers a lightweight C++ implementation but also targets broader transports.
+Neither is a repository-locked dependency. For this bounded stdio-only C0,
+the small adapter reuses the existing JSON dependency and keeps SDK threading
+explicit; it requires ongoing protocol and interoperability verification as
+MCP evolves. Framing and lifecycle follow the
+[2025-06-18 transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
+and [lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)
+specifications, with the stated subset and limits.
+
+## Standalone mock verification
+
+With `JSON_INCLUDE` set to the locked nlohmann-json single_include directory:
+
+```sh
+c++ -std=c++20 -Wall -Wextra -pedantic -I"$JSON_INCLUDE" \
+  tools/axiom-cli/mcp/stdio.cpp tools/axiom-cli/mcp/test_stdio.cpp \
+  -o /tmp/axiom-mcp-protocol-test
+/tmp/axiom-mcp-protocol-test
+```
+
+These are in-process mock transcripts, not a substitute for actual client or
+native SDK integration tests.
