@@ -1,0 +1,38 @@
+# RN Windows Live host lifecycle candidate
+
+This standalone integration seam is off by default and accepts only a P0
+loopback `ws:` URL. It does not implement pairing, TLS, device identity, remote
+transport, a user interface, or package registration. It is not connected to
+the RN Windows Demo yet. Do not use it to claim remote access or device
+authentication. Those require the separately owned P1 transport and protocol,
+an explicit user-facing pairing flow, and platform verification.
+
+The host supplies `createLiveAgent` from the matching P0 Agent, the attached
+public RN Controller, the RN WebSocket implementation and a platform CSPRNG
+`newId()` returning a fresh opaque string on every call. No controller internals
+or native Session token cross this seam. Configure the local P0 server's exact
+Origin and authentication separately; the host must ensure the RN socket sends
+that Origin. Do not put the token in a URL, log, test fixture, or persistent
+settings. Call `grantLoopback` only after the user explicitly authorizes this
+particular board; it grants the Agent read and write access. Call `boardChanged`
+before switching or replacing that board, and `revoke` or `close` on consent
+withdrawal or teardown. The next grant requires new IDs and consent.
+
+P0 Agent still owns registration, target checks, SDK calls, re-read before
+each write, disconnect recovery and no replay of unknown writes. Revocation
+closes its connection and fences queued calls, but an already admitted SDK call
+can complete. Runtime commit does not mean presentation or durable storage.
+File mode is independent and unchanged.
+
+The mock tests run with `node --test demos/react-native/live-windows/test/*.test.mjs`.
+They exercise the actual P0 Agent and a simulated socket and controller. They
+do not test RN's WebSocket, random ID provider, native Controller, a real MCP
+server, TLS, pairing, Windows, a screen, or 49 integration. The RN bundle must
+also be staged with the matching Agent and required globals before this seam
+can be used by the Demo; no new public SDK API or package export is implied.
+
+Pending authorized physical verification: build a matching Windows RN SDK and
+Demo, obtain device and board consent, then test wrong device, revocation,
+disconnect during a write, reselect/read, edits/readback and PNG screenshot on
+the approved device. Do not run those tests against a real large screen without
+separate authorization.
