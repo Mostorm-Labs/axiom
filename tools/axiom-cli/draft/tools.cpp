@@ -107,7 +107,7 @@ Json Tools::invoke(const std::string& name, const Json& args) {
       return text_result(loaded);
     }
     const auto source_version = Files::version(bytes);
-    fresh_revision(); scene_ = std::move(loaded);
+    fresh_revision(); render_session_.reset(); scene_ = std::move(loaded);
     return text_result({{"scene", scene_}, {"revision", revision_}, {"sourceVersion", source_version}});
   }
   if (name == "new_board") {
