@@ -1,0 +1,7 @@
+{
+  "register": {"jsonrpc":"2.0","id":"r1","method":"session.register","params":{"protocol":"axiom-live/1","token":"EXAMPLE_ONLY_REPLACE_OUT_OF_BAND","sessionId":"session-1","canvasId":"canvas-1","generation":"connection-generation-1","capabilities":["scene.read","scene.import","scene.patch","scene.screenshot"]}},
+  "registered": {"jsonrpc":"2.0","id":"r1","result":{"connectionId":"server-connection-1"}},
+  "read": {"jsonrpc":"2.0","id":"1","method":"scene.read","params":{"target":{"sessionId":"session-1","canvasId":"canvas-1","connectionId":"server-connection-1"}}},
+  "patch": {"jsonrpc":"2.0","id":"2","method":"scene.patch","params":{"target":{"sessionId":"session-1","canvasId":"canvas-1","connectionId":"server-connection-1"},"basis":{"opaque":"complete SDK basis"},"changes":[]}},
+  "unknownWrite": {"jsonrpc":"2.0","id":"2","error":{"code":-32006,"message":"WRITE_OUTCOME_UNKNOWN"}}
+}
