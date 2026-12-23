@@ -12,10 +12,15 @@ namespace axiom::mcp::shared {
 int run_supervisor(const std::string& executable, const std::vector<std::string>& owner_arguments,
                    int control_input_fd, int status_output_fd);
 
-// The host starts the Registry and loopback listener first, then enters this
-// function with its actual bound port. It constructs and stops the IPC owner;
-// it emits ready only after the IPC listener is active. EOF/shutdown stops and
-// joins IPC callbacks before returning, so the host can destroy its Registry.
+// The host constructs the Registry first. start_loopback is called only after
+// the IPC owner has acquired the exclusive kernel lock, so contenders cannot
+// open another TCP listener. It starts the host-owned listener and returns its
+// actual bound port. stop_loopback closes that listener while the lock is
+// still held; it must tolerate a failed or partial start and must not throw.
+// EOF/shutdown joins IPC callbacks before returning, so the host can then
+// destroy its Registry.
 int run_owner(const std::string& directory, std::vector<Grant> grants, bool fenced,
-              int control_fd, int status_fd, Owner::Dispatch dispatch, int actual_port);
+              int control_fd, int status_fd, Owner::Dispatch dispatch,
+              std::function<int()> start_loopback,
+              std::function<void()> stop_loopback);
 }

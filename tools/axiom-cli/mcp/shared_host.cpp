@@ -73,13 +73,19 @@ int run_supervisor(const std::string& executable,const std::vector<std::string>&
   if (executable.empty() || executable.front()!='/' || control_input_fd<0 || status_output_fd<0) return 1;
   return supervise([&](bool fenced){return spawn_owner(executable,owner_arguments,fenced);},control_input_fd,status_output_fd);
 }
-int run_owner(const std::string& directory,std::vector<Grant> grants,bool fenced,int control_fd,int status_fd,Owner::Dispatch dispatch,int actual_port) {
-  if(control_fd<0 || status_fd<0 || actual_port<0 || actual_port>65535) return 1;
+int run_owner(const std::string& directory,std::vector<Grant> grants,bool fenced,int control_fd,int status_fd,Owner::Dispatch dispatch,std::function<int()> start_loopback,std::function<void()> stop_loopback) {
+  if(control_fd<0 || status_fd<0 || !start_loopback || !stop_loopback) return 1;
 #ifdef SO_NOSIGPIPE
   int yes=1; setsockopt(status_fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes));
 #endif
   try {
     Owner owner(directory,std::move(grants),fenced,std::move(dispatch));
+    struct StopListener {
+      const std::function<void()>& stop;
+      ~StopListener() { stop(); }
+    } stop_listener{stop_loopback};
+    int actual_port=start_loopback();
+    if(actual_port<=0 || actual_port>65535) return 1;
     if(!send_status(status_fd,{{"type","ready"},{"port",actual_port}})) return 1;
     std::string buffer;
     for (;;) {

@@ -49,9 +49,12 @@ inherits the environment. The factory receives `fenced=false` for
 the first child and `true` for every replacement. A replacement must construct
 its owner fenced, reconnect Agents under fresh target identities, and only
 restore originally granted boards on an explicit trusted `authorize` control
-message. `run_owner` constructs the IPC owner, emits readiness with the actual
-loopback port, processes authorization and returns on control EOF or shutdown;
-it stops and joins IPC callbacks before returning to the host. The supervisor forwards validated
+message. `run_owner` constructs the IPC owner and calls the host's loopback
+startup callback only after acquiring the exclusive owner lock. It emits
+readiness with the actual loopback port, processes authorization and closes
+the loopback listener through the host's stop callback while the lock is still
+held. It then stops and joins IPC callbacks before returning to the host on
+control EOF or shutdown. The supervisor forwards validated
 control messages, restarts at most five times with 100/200/400/800/1600 ms
 delays, and waits up to two seconds for shutdown before killing and reaping the
 child. The supervisor must start before application threads, and the host must
