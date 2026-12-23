@@ -1,11 +1,14 @@
 #include "stdio.hpp"
 
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #expr); std::abort(); } } while (false)
 
 using axiom::mcp::Json;
 
@@ -21,7 +24,7 @@ static std::vector<Json> run(const std::string& requests) {
       }};
   std::istringstream in(requests);
   std::ostringstream out;
-  assert(axiom::mcp::serve_stdio(in, out, tools) == 0);
+  CHECK(axiom::mcp::serve_stdio(in, out, tools) == 0);
   std::istringstream frames(out.str());
   std::string line;
   std::vector<Json> responses;
@@ -66,11 +69,11 @@ static void output_and_cancellation_boundaries() {
   const auto owner = std::this_thread::get_id();
   axiom::mcp::Tools tools{[] { return Json::array(); },
       [&](const std::string& name, const Json&) -> Json {
-        assert(std::this_thread::get_id() == owner);
+        CHECK(std::this_thread::get_id() == owner);
         if (name == "boundary") return result(std::string(count, '\x01') + std::string(remainder, 'a'));
         if (name == "mutate") {
           // The cancellation is already queued in the input but has not been read.
-          assert(input.tellg() == std::streampos(cancellation_position));
+          CHECK(input.tellg() == std::streampos(cancellation_position));
           ++mutations;
           return result(std::string(count + 1, '\x01') + std::string(remainder, 'a'));
         }
@@ -80,33 +83,33 @@ static void output_and_cancellation_boundaries() {
         if (name == "invalid_result") { ++mutations; return Json::object(); }
         return result("quote \" slash \\ newline \n tab \t \xe4\xb8\xad");
       }};
-  assert(axiom::mcp::serve_stdio(input, output, tools) == 0);
-  assert(mutations == 4);
+  CHECK(axiom::mcp::serve_stdio(input, output, tools) == 0);
+  CHECK(mutations == 4);
   std::istringstream frames(output.str());
   std::string line;
-  auto next = [&] { assert(static_cast<bool>(std::getline(frames, line))); return Json::parse(line); };
-  assert(next()["id"] == "i");
+  auto next = [&] { CHECK(static_cast<bool>(std::getline(frames, line))); return Json::parse(line); };
+  CHECK(next()["id"] == "i");
   const auto oversized_input = next();
-  assert(oversized_input["id"].is_null() && oversized_input["error"]["message"].get<std::string>().find("not executed") != std::string::npos);
+  CHECK(oversized_input["id"].is_null() && oversized_input["error"]["message"].get<std::string>().find("not executed") != std::string::npos);
   auto boundary = next();
-  assert(line.size() == limit);
-  assert(boundary["id"] == 10 && boundary["result"]["content"][0]["text"].get<std::string>().size() == count + remainder);
+  CHECK(line.size() == limit);
+  CHECK(boundary["id"] == 10 && boundary["result"]["content"][0]["text"].get<std::string>().size() == count + remainder);
   boundary = nullptr;
   const auto oversized_output = next();
-  assert(oversized_output["id"] == 11 && oversized_output["error"]["code"] == -32603);
-  assert(oversized_output["error"]["message"].get<std::string>().find("exceeds size limit") != std::string::npos);
-  assert(oversized_output["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
-  assert(next()["result"]["content"][0]["text"] == "1");
+  CHECK(oversized_output["id"] == 11 && oversized_output["error"]["code"] == -32603);
+  CHECK(oversized_output["error"]["message"].get<std::string>().find("exceeds size limit") != std::string::npos);
+  CHECK(oversized_output["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  CHECK(next()["result"]["content"][0]["text"] == "1");
   const auto invalid = next();
-  assert(invalid["id"] == 13 && invalid["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  CHECK(invalid["id"] == 13 && invalid["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
   const auto thrown = next();
-  assert(thrown["id"] == 14 && thrown["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
-  assert(next()["result"]["content"][0]["text"] == "3");
-  assert(next()["result"]["content"][0]["text"] == "quote \" slash \\ newline \n tab \t \xe4\xb8\xad");
+  CHECK(thrown["id"] == 14 && thrown["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  CHECK(next()["result"]["content"][0]["text"] == "3");
+  CHECK(next()["result"]["content"][0]["text"] == "quote \" slash \\ newline \n tab \t \xe4\xb8\xad");
   const auto invalid_result = next();
-  assert(invalid_result["id"] == 17 && invalid_result["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
-  assert(next()["result"]["content"][0]["text"] == "4");
-  assert(!std::getline(frames, line));
+  CHECK(invalid_result["id"] == 17 && invalid_result["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  CHECK(next()["result"]["content"][0]["text"] == "4");
+  CHECK(!std::getline(frames, line));
 }
 
 int main() {
@@ -115,14 +118,14 @@ int main() {
   auto a = run(init("2024-11-05", "init") + ready +
       "{\"jsonrpc\":\"2.0\",\"id\":\"list\",\"method\":\"tools/list\"}\n"
       "{\"jsonrpc\":\"2.0\",\"id\":\"call\",\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{\"x\":1}}}\n");
-  assert(a.size() == 3 && a[0]["result"]["protocolVersion"] == "2024-11-05");
-  assert(a[1]["result"]["tools"][0]["name"] == "echo");
-  assert(a[2]["result"]["content"][0]["text"] == "{\"x\":1}");
+  CHECK(a.size() == 3 && a[0]["result"]["protocolVersion"] == "2024-11-05");
+  CHECK(a[1]["result"]["tools"][0]["name"] == "echo");
+  CHECK(a[2]["result"]["content"][0]["text"] == "{\"x\":1}");
   auto b = run(init("2025-11-25", "init") + ready +
       "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"ping\"}\r\n"
       "{\"jsonrpc\":\"2.0\",\"id\":43,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\"}}\r\n");
-  assert(b.size() == 3 && b[0]["result"]["protocolVersion"] == "2025-06-18");
-  assert(b[1]["id"] == 42 && b[2]["result"]["content"][0]["text"] == "{}");
+  CHECK(b.size() == 3 && b[0]["result"]["protocolVersion"] == "2025-06-18");
+  CHECK(b[1]["id"] == 42 && b[2]["result"]["content"][0]["text"] == "{}");
 
   auto bad = run("not json\n{\"a\":1,\"a\":2}\n[]\n" +
       std::string("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n") +
@@ -133,22 +136,22 @@ int main() {
       "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"unknown\"}\n"
       "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}\n"
       "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\"}\n");
-  assert(bad.size() == 10);
-  assert(bad[0]["error"]["code"] == -32700 && bad[1]["error"]["code"] == -32700);
-  assert(bad[2]["error"]["code"] == -32600 && bad[3]["error"]["code"] == -32002);
-  assert(bad[5]["error"]["code"] == -32603 && bad[6]["error"]["code"] == -32602);
-  assert(bad[7]["error"]["code"] == -32601 && bad[8]["error"]["code"] == -32600 && bad[9]["id"] == 5);
+  CHECK(bad.size() == 10);
+  CHECK(bad[0]["error"]["code"] == -32700 && bad[1]["error"]["code"] == -32700);
+  CHECK(bad[2]["error"]["code"] == -32600 && bad[3]["error"]["code"] == -32002);
+  CHECK(bad[5]["error"]["code"] == -32603 && bad[6]["error"]["code"] == -32602);
+  CHECK(bad[7]["error"]["code"] == -32601 && bad[8]["error"]["code"] == -32600 && bad[9]["id"] == 5);
 
   auto limits = run(std::string(8u*1024u*1024u+1, 'x') + "\n" + init("2025-03-26", "i") + ready +
       "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"huge\"}}\n"
       "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}\n");
-  assert(limits.size() == 4 && limits[0]["error"]["code"] == -32700);
-  assert(limits[2]["error"]["code"] == -32603 && limits[3]["id"] == 8);
+  CHECK(limits.size() == 4 && limits[0]["error"]["code"] == -32700);
+  CHECK(limits[2]["error"]["code"] == -32603 && limits[3]["id"] == 8);
   auto depth = run(std::string(70, '[') + "0" + std::string(70, ']') + "\n");
-  assert(depth.size() == 1 && depth[0]["error"]["code"] == -32700);
+  CHECK(depth.size() == 1 && depth[0]["error"]["code"] == -32700);
   std::istringstream input("not json\n");
   std::ostringstream failed_output;
   failed_output.setstate(std::ios::badbit);
-  assert(axiom::mcp::serve_stdio(input, failed_output, {}) == 1);
+  CHECK(axiom::mcp::serve_stdio(input, failed_output, {}) == 1);
   output_and_cancellation_boundaries();
 }
