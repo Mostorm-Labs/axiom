@@ -72,7 +72,7 @@ inline Json observed(const google::protobuf::Message& message){
  return value;
 }
 inline Json records(const ObjectStore& store){Json a=Json::array();for(const auto& record:store.allObjects()){p::ObjectRecord dto;if(!canvas::semantic::internal::toProtobufObjectRecord(record,dto))throw std::invalid_argument("observation");a.push_back(observed(dto));}return a;}
-inline const Json& manifest(){static const auto v=read(root/".aegis/materialized/FC-08/attempts/v0.3-control-remediation-02/corpus-manifest.json");return v;}
+inline const Json& manifest(){static const auto v=read(root/"tests/fc08/fixtures/corpus-manifest.json");return v;}
 inline std::vector<Json> cases(bool wire){std::vector<Json> v;for(const auto& row:manifest()["variants"]){const auto c=row["case_id"].get<std::string>();if(wire?(c=="FC08-W03"||c=="FC08-W04"||c=="FC08-W05"||c=="FC08-W06"):(c>="FC08-T01"&&c<="FC08-T06"))v.push_back(row);}return v;}
 inline std::vector<std::uint8_t> carrier(const Json& model){p::Operation dto;literal(model,dto);const auto s=dto.SerializeAsString();return {s.begin(),s.end()};}
 inline std::vector<std::uint8_t> wireFor(const Json& row,const std::string& label){for(const auto& w:row["wire"])if(w["label"]==label)return bytes(root/w["path"].get<std::string>());return {};}
