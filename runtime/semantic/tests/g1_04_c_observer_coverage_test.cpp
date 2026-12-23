@@ -7,9 +7,16 @@
 
 namespace canvas::verification::g1_04_c {
 
-TEST(G1CObserverCoverage, NonFiniteCasesReachProductionLane) {
-    const auto report = runAcceptedCorpus(
+// A grouped GoogleTest run shares immutable observations. Running an individual
+// CTest registration still constructs a fresh report in its own process.
+static const auto& acceptedReport() {
+    static const auto report = runAcceptedCorpus(
         std::string(G1_C_SOURCE_DIR) + "/verification/corpus/semantic/v1/g1-04-c/generated/manifest.json");
+    return report;
+}
+
+TEST(G1CObserverCoverage, NonFiniteCasesReachProductionLane) {
+    const auto& report = acceptedReport();
     ASSERT_TRUE(report.ok) << report.error;
     EXPECT_TRUE(report.caseObserved("C1-TRANSFORM-NAN-INF"));
     EXPECT_TRUE(report.caseObserved("C1-SIZE-NONFINITE"));
@@ -26,8 +33,7 @@ TEST(G1CObserverCoverage, NonFiniteCasesReachProductionLane) {
 }
 
 TEST(G1CObserverCoverage, IdempotencyTerminalPhaseComesFromCurrentAuthority) {
-    const auto report = runAcceptedCorpus(
-        std::string(G1_C_SOURCE_DIR) + "/verification/corpus/semantic/v1/g1-04-c/generated/manifest.json");
+    const auto& report = acceptedReport();
     ASSERT_TRUE(report.ok) << report.error;
 
     const auto equivalent = std::find_if(report.observationFacts.begin(), report.observationFacts.end(), [](const auto& fact) {
@@ -46,8 +52,7 @@ TEST(G1CObserverCoverage, IdempotencyTerminalPhaseComesFromCurrentAuthority) {
 }
 
 TEST(G1CObserverCoverage, AcceptedNegativeZeroPreservesItsDecoderBoundaryBits) {
-    const auto report = runAcceptedCorpus(
-        std::string(G1_C_SOURCE_DIR) + "/verification/corpus/semantic/v1/g1-04-c/generated/manifest.json");
+    const auto& report = acceptedReport();
     ASSERT_TRUE(report.ok) << report.error;
     const auto negativeZero = std::find_if(report.observationFacts.begin(), report.observationFacts.end(), [](const auto& fact) {
         return fact.caseId == "C1-TRANSFORM-NEGATIVE-ZERO" && fact.provider == "reference";
@@ -58,8 +63,7 @@ TEST(G1CObserverCoverage, AcceptedNegativeZeroPreservesItsDecoderBoundaryBits) {
 }
 
 TEST(G1CObserverCoverage, GeometryLimitObservationUsesStableAuthorityCategory) {
-    const auto report = runAcceptedCorpus(
-        std::string(G1_C_SOURCE_DIR) + "/verification/corpus/semantic/v1/g1-04-c/generated/manifest.json");
+    const auto& report = acceptedReport();
     ASSERT_TRUE(report.ok) << report.error;
     const auto limit = std::find_if(report.observationFacts.begin(), report.observationFacts.end(), [](const auto& fact) {
         return fact.caseId == "C1-GEOMETRY-LIMIT" && fact.provider == "reference";
