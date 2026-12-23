@@ -144,12 +144,11 @@ try {
     }
     if ($LASTEXITCODE -ne 0 -or $actual -cne $Revision) { throw "Checkout SHA must match $Revision." }
     $hostDirectory = Join-Path $repo 'demos\react-native\hosts\windows'
-    $relativeOutput = 'demos\react-native\hosts\windows\windows\x64\Release\AxiomRNPhysical'
+    $relativeOutput = 'demos\react-native\hosts\windows\windows\x64\Release'
     $hostOutput = Join-Path $repo $relativeOutput
     $hostStamp = Join-Path $hostDirectory 'node_modules\.axiom-rnw-install'
     $coldBuild = !(Test-Path -LiteralPath $hostStamp)
-    Assert-FreeSpace $repo $(if ($coldBuild) { 3500MB } else { 1GB })
-    Assert-FreeSpace $Root 1GB
+    Assert-FreeSpace $repo $(if ($coldBuild) { 3300MB } else { 512MB })
 
     $runId = ([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')) + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $logs = New-TaskDirectory $Root @('logs', $project, $Task, $runId)
@@ -174,7 +173,7 @@ try {
         Invoke-BuildStep python.exe $arguments
         $null = Invoke-FoundationJson $lock @{ Action = 'Heartbeat'; Scope = 'Workspace'; Project = $project;
             Task = $Task; LeaseId = $lease.id }
-        Assert-FreeSpace $repo $(if ($coldBuild) { 2500MB } else { 1GB })
+        Assert-FreeSpace $repo $(if ($coldBuild) { 2GB } else { 512MB })
         $arguments = @('demos/react-native/prepare.py', 'windows', '--native-install', $install, '--reuse-npm')
         if ($Offline) { $arguments += '--offline' }
         Invoke-BuildStep python.exe $arguments

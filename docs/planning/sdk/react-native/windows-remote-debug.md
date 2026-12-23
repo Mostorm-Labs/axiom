@@ -92,7 +92,7 @@ $version = "rnw-$($revision.Substring(0,12))-01"
 在同一工作区再次运行构建即可增量复用。重建已经核实的 SHA 时可省略 `-OriginBranch`。同一任务更新到新提交时，直接给构建入口传新 SHA 和 `-OriginBranch`，由入口在工作区写锁内校验远端分支并快进。省略 `-PackageVersion` 可以只构建。入口使用 x64 MSVC 14.51、Windows SDK 10.0.26100.0、Python 3.12、CMake、Ninja、MSBuild 和符合 Demo `engines` 的 Node。RNW autolink 还需要可发现的 PowerShell 7。需要时用 `-NodeDirectory` 和 `-PowerShellDirectory` 选择已经准备好的工具目录。
 
 - Native SDK 的 Ninja 构建登记在 `build\axiom\<task>`。Semantic SDK 从共享 Store 按锁文件解析，可以用 `-SemanticStore` 指定已登记的 Store。Skia 缓存按锁定 ZIP 哈希分目录，或用 `-SkiaInstallRoot` 核验和复用已有的 `skia-sdk` 安装目录。两个 SDK 都使用已发布的预编译包。
-- RNW 通过仓库的 `prepare.py` 和 `build.ps1` 构建。`npm ci` 遵守项目锁文件，`node_modules` 保留在各自工作区，通过 npm 和 NuGet 下载缓存复用已取得的依赖。脚本记录就地输出 `demos\react-native\hosts\windows\windows\x64\Release\AxiomRNPhysical`。
+- RNW 通过仓库的 `prepare.py` 和 `build.ps1` 构建。`npm ci` 遵守项目锁文件，`node_modules` 和 NuGet 生成的锁文件保留在各自工作区，通过 npm 和 NuGet 下载缓存复用已取得的依赖。脚本记录就地输出 `demos\react-native\hosts\windows\windows\x64\Release`。
 - 准备轻量依赖并填充共享缓存后，可用 `-Offline` 让 Semantic、Skia 和 npm 走已验证的缓存。MSBuild 仍按 RNW 的 `NuGet.config` 执行 NuGet restore。构建日志和 JSON 收据位于 `logs\axiom\<task>`，独立包准备在 `temp\axiom\<task>`。
 
 ## 部署、回退和清理
