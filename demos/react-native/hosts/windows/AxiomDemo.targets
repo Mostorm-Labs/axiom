@@ -21,4 +21,9 @@
     <Exec Command="node &quot;$(AxiomDemoCodegen)&quot; --file &quot;$(AxiomDemoSpec)&quot; --libraryName AxiomDemoSpec --namespace MostormAxiom --outputDirectory &quot;$(AxiomDemoGenerated).&quot; --componentsWindows" />
     <Error Condition="!Exists('$(AxiomDemoGenerated)react\components\AxiomDemoSpec\AxiomSelectionPopup.g.h')" Text="RNW did not generate the Demo popup component." />
   </Target>
+  <!-- Skia's ICU loader also searches next to the Demo executable. -->
+  <Target Name="CopyAxiomDemoIcu" AfterTargets="Build" Condition="'$(MSBuildProjectName)' == 'AxiomRNPhysical'">
+    <Error Condition="!Exists('$(OutDir)AxiomAssets\icudtl.dat')" Text="The matching Axiom ICU asset is missing." />
+    <Copy SourceFiles="$(OutDir)AxiomAssets\icudtl.dat" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

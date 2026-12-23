@@ -148,6 +148,7 @@ import {
 } from '../shared/demo-board-file.mjs';
 import {demoIconMasks} from './src/demo-icon-masks';
 import {encodeImageBytes, type DemoFileHost} from './src/demo-file-host';
+import {prepareDemoProject, readDemoProject} from './src/demo-project-file.mjs';
 import {
   createDemoController, defaultFiles, demoInkPreview, demoControllerKey, DemoCanvas, DemoVideo, demoSettings, isWebDemo,
   NativeDemoGlass, useDemoObjectKeys, useDemoSelectionEscape, useDemoTouchControls, canvasResolution,
@@ -1498,6 +1499,21 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
 
   const replace: ReplaceDemoBoard = (open, prepare) => stage(open, undefined, prepare, true);
   const diagnosticFiles = files ?? defaultFiles;
+  const openProject = diagnosticFiles.pickProject ? async () => {
+    const bytes = await diagnosticFiles.pickProject!();
+    if (bytes === null) return;
+    const project = readDemoProject(bytes);
+    let missingFonts = 0;
+    await stage(async () => createDemoController({
+      permission: 'localSingleUser', documentId: project.manifest.documentId,
+      restore: {bytes: project.snapshot, metadata: {
+        documentRevision: project.manifest.documentRevision,
+        recoveryFrontier: project.manifest.recoveryFrontier,
+        checkpointDigest: project.manifest.checkpointDigest, resourceBinding: '1',
+      }},
+    }), undefined, async controller => { missingFonts = await prepareDemoProject(controller, project); });
+    if (missingFonts) setError(`已打开工程，但 ${missingFonts} 个字体不可用，文字可能使用回退字体。`);
+  } : undefined;
   const showDiagnostics = async (controller: DemoController, inline = false) => {
     if (onOpenDiagnostics) return onOpenDiagnostics(controller, replace);
     try {
@@ -1547,6 +1563,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
           surfaceEnabled={surfaceEnabled} startup={entry.startup}
           onNameChange={name => {entry.name = name;}}
           onCreateBoard={preset => stage(openBoard, preset)}
+          onOpenProject={openProject}
           switchBoards={() => boards.map(board => ({
             key: demoControllerKey(board.controller), name: board.name, current: board === current,
             select: () => switchTo(board),
@@ -2125,7 +2142,7 @@ function CanvasResolutionControls({controller, ready, width, height, displayScal
 }
 
 export function AxiomDemo({controller, files = defaultFiles, error, setError, onOpenDiagnostics, comments = [],
-  surfaceEnabled = true, startup, onCreateBoard, onNameChange, switchBoards}: {
+  surfaceEnabled = true, startup, onCreateBoard, onOpenProject, onNameChange, switchBoards}: {
   controller: DemoController;
   files?: DemoFileHost;
   error: string;
@@ -2135,6 +2152,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   surfaceEnabled?: boolean;
   startup?: BoardStartup;
   onCreateBoard?: (preset: DemoDrawingPreset) => Promise<void>;
+  onOpenProject?: () => Promise<void>;
   onNameChange?: (name: string) => void;
   switchBoards?: () => BoardChoice[];
 }) {
@@ -3328,6 +3346,11 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <View style={styles.boardMenu}>
           {onCreateBoard && <DemoButton {...menuAction} icon="circledPlus" label={DEMO_BOARD_CHROME.create} disabled={!ready}
             onPress={() => choose(() => setCreatingBoard(true))} />}
+          {onOpenProject && <DemoButton {...menuAction} icon="insertFile" label="打开 .axiom 工程" disabled={!ready}
+            onPress={() => choose(() => {
+              setError('');
+              void onOpenProject().catch(cause => setError(errorMessage(cause)));
+            })} />}
           {switchBoards && !showBoardHome && <DemoButton {...menuAction} icon="home" label={DEMO_BOARD_CHROME.switchBoard} disabled={!ready} onPress={openBoardList} />}
           <DemoButton {...menuAction} icon="table" label={board.background} disabled={!ready} onPress={() => run(async () => {
             const view=await paperView.refresh();
