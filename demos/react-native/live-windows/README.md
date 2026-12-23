@@ -1,12 +1,11 @@
 # RN Windows Live host lifecycle candidate
 
-The RN integration seam is off by default and accepts only a P0 loopback `ws:`
-URL. The Windows Demo board menu has a device connection panel, but it supplies
-no native adapter and explicitly reports that secure pairing is unavailable;
-it cannot enable a connection. The panel's pairing, per-board grant, revocation
-and stop state machine is tested with a simulated adapter. Windows TLS transport,
-non-exportable or protected TLS keys, and platform verification remain required
-before connecting a real adapter or enabling the controls.
+The Windows Demo has a candidate native transport, Controller adapter and
+device connection panel. It stays disabled because the native module reports
+`loopbackOnly:false` until Windows compilation and isolated transport
+qualification succeed; do not change that flag merely to bypass the gate. The
+pairing, per-board grant, revocation and stop state machine has been tested with
+a simulated native adapter and store.
 
 The Windows Demo can explicitly inspect an already provisioned current-user
 client certificate by its SHA-256 fingerprint. The native preflight requires a
@@ -14,9 +13,10 @@ valid client-auth certificate and a matching CNG key with no export permissions;
 it neither creates credentials nor exposes the private key. A separate optional
 probe uses WinHTTP to open and close a TLS WebSocket on loopback after Windows
 certificate/name verification and an exact server certificate fingerprint check.
-Both native paths are uncompiled and untested on Windows in this workspace; they
-are not the persistent message transport, pairing implementation, or SDK bridge.
-The Demo remains unavailable for connection regardless of preflight results.
+The persistent candidate uses asynchronous WinHTTP with no proxy, redirects
+disabled, system TLS validation and exact server certificate pinning. Native
+paths are uncompiled and untested on Windows in this workspace. The Demo remains
+unavailable for connection regardless of preflight results.
 
 The host supplies `createLiveAgent` from the matching P0 Agent, the attached
 public RN Controller, the RN WebSocket implementation and a platform CSPRNG
@@ -44,7 +44,8 @@ with its registration wire handler, real mTLS and a simulated Controller and
 store. The test-only store persists across host recreation in memory.
 The standalone `demo-live-trusted.mjs` Agent forwards requests to its supplied
 public Controller only after the current socket receives the matching trusted
-registration confirmation. It has no native socket factory in the Demo yet.
+registration confirmation. Its native socket factory is behind the disabled
+Windows qualification gate described above.
 With the committed 49 `live-rpc.ts` and `ws` placed in an isolated directory,
 run the wire test with:
 
@@ -55,11 +56,31 @@ AXIOM_P1_WIRE49_DIR=<directory> node --experimental-transform-types --test demos
 The native preflight's standalone Windows build entry is
 `test/build-native-identity.ps1` from an x64 Visual Studio developer environment;
 it does not provision or install certificates.
+
+For isolated Windows qualification, use the same Visual Studio toolset and
+Windows SDK as the Demo, a matching SDK install and RNW dependencies. Run
+`test/build-channel-state.ps1` and `test/build-native-winhttp.ps1` from that
+developer environment. The latter runs a no-network fail-closed test by default.
+For its optional loopback cases, start `test/winhttp-fixtures.mjs` with
+`AXIOM_TEST_CERT`, `AXIOM_TEST_KEY`, `AXIOM_TEST_CA` and `AXIOM_TEST_MODULES`
+pointing to test-only fixture material and the locked `ws` package. Supply its
+ports and pre-provisioned client/server fingerprints to:
+
+```powershell
+test/build-native-winhttp.ps1 -ClientFingerprint <sha256> -ServerFingerprint <sha256> -EchoPort <port> -RejectPorts @{Redirect=<port>;Handshake=<port>} -DisconnectPort <port> -CancelPort <port>
+```
+
+An optional alternate server certificate provides a wrong-peer fixture. The
+fixture binds only `127.0.0.1`; neither script installs certificates or changes
+system trust. A separately qualified Windows test environment must already trust
+the test server chain and contain the selected client certificate/key. Running
+these scripts does not build or launch the RNW Demo; use its existing `build.ps1`
+after staging matching SDK packages for that separate build check.
+
 The Demo's Windows Credential Manager module stores only a bounded grant
-snapshot; it has not been compiled or tested on Windows, does not hold TLS
-private keys, and is not wired into the Node host or Demo UI. Multiple processes
-using the same credential target are not coordinated. The caller must provide
-system-protected TLS credentials and a trustworthy storage implementation.
+snapshot and uses an exclusive named lease. It has not been compiled or tested
+on Windows and does not hold TLS private keys. The caller must provide
+pre-provisioned certificates with an accessible non-exportable CNG key.
 
 The mock tests run with `node --test demos/react-native/live-windows/test/*.test.mjs`.
 They exercise the actual P0 Agent and a simulated socket and controller. An

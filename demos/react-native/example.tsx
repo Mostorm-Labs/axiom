@@ -963,7 +963,13 @@ function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClos
   const [checkingTls,setCheckingTls] = useState(false);
   const [tlsStatus,setTlsStatus] = useState('');
   const [transportAvailable,setTransportAvailable] = useState(false);
+  const [liveBoardId,setLiveBoardId] = useState('');
   const nativeSecurity = demoLiveSecurity;
+  useEffect(() => {
+    let live = true;
+    void controller.readState().then(value => {if (live) setLiveBoardId(value.documentId);},() => {if (live) setLiveBoardId('');});
+    return () => {live=false;};
+  },[controller]);
   useEffect(() => {
     let live = true;
     if (!demoLiveTransport) {setTransportAvailable(false);return () => {live=false;};}
@@ -1038,6 +1044,7 @@ function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClos
       !/^[a-f0-9]{64}$/.test(clientFingerprint) || !/^[a-f0-9]{64}$/.test(serverFingerprint) ||
       !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535} onPress={checkTls} />
     {!!tlsStatus && <Text accessibilityLiveRegion="polite" style={styles.text}>{tlsStatus}</Text>}
+    {!!liveBoardId && <Text selectable style={styles.text}>{`当前画板标识：${liveBoardId}`}</Text>}
     {state.fingerprint && <Text selectable style={styles.text}>{state.fingerprint}</Text>}
     <DemoButton label="配对设备" disabled={state.busy || state.phase !== 'off'} onPress={() => invoke(control.begin)} />
     {state.phase === 'confirm' && <DemoButton label="确认设备指纹" disabled={state.busy} onPress={() => invoke(control.confirm)} />}

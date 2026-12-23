@@ -44,3 +44,10 @@ test('two unanswered idle intervals close the transport', async () => {
   await tick();deliver(token,'i');await tick();assert.equal(socket.readyState,1);
   deliver(token,'i');await tick();assert.equal(socket.readyState,3);
 });
+test('failed native close remains an error until a later close succeeds', async () => {
+  const {native}=fakeNative();let attempts=0;
+  native.close=async()=>{if(++attempts===1)throw Error('close failed');};
+  const factory=createNativeSocketFactory(native,options),socket=await factory.open();
+  socket.close();await assert.rejects(factory.shutdown(),/close failed/);
+  await factory.shutdown();assert.equal(attempts,2);
+});

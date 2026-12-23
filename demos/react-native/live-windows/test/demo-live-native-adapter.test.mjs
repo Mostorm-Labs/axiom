@@ -23,7 +23,7 @@ function setup() {
     importSceneJson:async()=>{writes++;return {status:'applied'};},applyScenePatch:async()=>{writes++;return {status:'applied'};}};
   const make=()=>createMountedLiveAdapter({native,security:{inspectClientCertificate:async()=>true},store,controller,
     clientFingerprint:client,serverFingerprint:server,port:1234});
-  return {native,make,controller,opens,responses,deliver,setBoard:value=>{documentId=value;},
+  return {native,store,make,controller,opens,responses,deliver,setBoard:value=>{documentId=value;},
     records:()=>JSON.parse(contents),writes:()=>writes,isHeld:()=>held};
 }
 
@@ -31,6 +31,14 @@ test('native capability refusal occurs before store or socket access', async () 
   const s=setup();s.native.capabilities=async()=>JSON.stringify({verifiedTls:true,protectedPrivateKey:true,loopbackOnly:false});
   const control=createDemoLiveControl(s.make(),s.controller);await assert.rejects(control.begin(),/LIVE_UNAVAILABLE/);
   assert.equal(s.opens.length,0);assert.equal(s.isHeld(),false);
+});
+
+test('failed durable pairing write closes the connection and releases the store', async () => {
+  const s=setup();s.store.save=async()=>{throw Error('storage failed');};
+  const control=createDemoLiveControl(s.make(),s.controller);
+  await control.begin();await assert.rejects(control.confirm(),/storage failed/);
+  assert.equal(control.state.phase,'error');assert.equal(s.isHeld(),false);
+  assert.equal(s.records().devices.length,0);
 });
 
 test('explicit pair and board grant attach the mounted Controller, stop and revoke persist', async () => {

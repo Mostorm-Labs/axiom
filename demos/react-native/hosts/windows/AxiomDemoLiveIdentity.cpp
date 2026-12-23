@@ -93,6 +93,18 @@ bool hasNonExportableClientCertificate(const std::string& fingerprint) noexcept 
   catch (...) { return false; }
 }
 
+PCCERT_CONTEXT acquireNonExportableClientCertificate(const std::string& fingerprint) noexcept {
+  if (!validFingerprint(fingerprint)) return nullptr;
+  try {Store store; Certificate cert; Key key;
+    if (!selectIdentity(fingerprint,store,cert,key)) return nullptr;
+    return CertDuplicateCertificateContext(cert.handle);
+  } catch (...) {return nullptr;}
+}
+
+bool certificateMatches(PCCERT_CONTEXT certificate, const std::string& fingerprint) noexcept {
+  return certificate && validFingerprint(fingerprint) && matches(certificate,fingerprint);
+}
+
 bool probeLoopbackTls(const std::string& clientFingerprint, const std::string& serverFingerprint,
                       const std::wstring& host, unsigned short port) noexcept {
   if (!validFingerprint(clientFingerprint) || !validFingerprint(serverFingerprint) ||
