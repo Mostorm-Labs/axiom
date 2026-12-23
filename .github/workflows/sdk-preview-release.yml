@@ -75,6 +75,14 @@ jobs:
               r.head_branch === 'main' && r.event === 'push').sort((a,b) => b.id-a.id)[0]
             if (latest?.status !== 'completed' || latest.conclusion !== 'success')
               core.setFailed('No successful latest main regression for this exact revision')
+  desktop-preflight:
+    needs: identity
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.browser_probe_only &&
+      !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'
+    uses: ./.github/workflows/g0-physical.yml
+    with:
+      reviewed_sha: ${{ github.sha }}
   release-conformance:
     needs: identity
     if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}

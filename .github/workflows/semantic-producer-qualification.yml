@@ -1,4 +1,4 @@
-name: Semantic producer qualification
+name: Supply / Qualification / Semantic producer qualification
 on:
   workflow_dispatch:
     inputs:

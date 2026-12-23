@@ -52,11 +52,9 @@ jobs:
             const {data} = await github.rest.actions.getWorkflowRun({...context.repo, run_id:context.runId})
             return require('./.github/routing/main-route.cjs')({github, context, core, platform:'win', createdAt:data.created_at})
   conformance:
-    uses: ./.github/workflows/g0-full-platform-conformance.yml
+    uses: ./.github/workflows/g0-conformance.yml
     with:
       cadence: NIGHTLY
-      source_commit: ${{ github.sha }}
-      repeat_count: 1
       logical_apple_on_linux: true
   semantic:
     uses: ./.github/workflows/g1-semantic-codec.yml
@@ -89,13 +87,19 @@ jobs:
   release_contract:
     uses: ./.github/workflows/semantic-release-set-contract.yml
   windows_adapter:
-    uses: ./.github/workflows/g0-windows-native-adapter.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: windows
   android_adapter:
-    uses: ./.github/workflows/g0-android-instrumentation-adapter.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: android
   apple_adapter:
     needs: route_mac
     if: *mac-hosted
-    uses: ./.github/workflows/g0-apple-xctest-adapter.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: apple
   gate:
     name: main-regression
     if: ${{ always() }}

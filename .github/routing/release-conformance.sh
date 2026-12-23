@@ -5,7 +5,8 @@ SOURCE_COMMIT=$GITHUB_SHA
 CADENCE=${CADENCE:?}
 REPEAT_COUNT=1
 cli=packages/platform-conformance-cli/dist/main.js
-(cd verification && npm ci --ignore-scripts && npm run build && node "$cli" validate)
+bash .github/routing/verification-install.sh
+(cd verification && node "$cli" validate)
 test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
 mkdir -p out/g0-15/roots/records
 schema_sha=$(find verification/schemas verification/platform -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)

@@ -1,4 +1,4 @@
-name: Semantic SDK Producer Contract
+name: Supply / Contract / Semantic SDK Producer Contract
 
 on:
   workflow_call:

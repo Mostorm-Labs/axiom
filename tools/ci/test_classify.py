@@ -34,6 +34,16 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
                          CORE | {"ci", "infrastructure", "protocol_package", "mcp"})
 
+    def test_simulator_scope(self):
+        from tools.ci.classify import needs_simulator
+        shared = ["runtime/semantic/value.cpp", "docs/guide.md"]
+        self.assertFalse(needs_simulator(shared))
+        self.assertTrue(needs_simulator([]))
+        for path in ("runtime/platform/apple/a.cpp", "runtime/render/metal.cpp",
+                     "runtime/semantic/CMakeLists.txt", "semantic-sdk.lock.json",
+                     "tools/release/native_package.py", "unexpected"):
+            self.assertTrue(needs_simulator(shared + [path]))
+
     def test_conservative_fallback(self):
         for paths in ([], ["new/unknown"], ["docs/a", "new/unknown"], ["../x"], [""]):
             self.assertEqual(classify(paths), LANES)

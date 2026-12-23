@@ -1,0 +1,502 @@
+name: G0 conformance
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_call:
+    inputs:
+      cadence:
+        type: string
+        required: true
+      logical_apple_on_linux:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      cadence:
+        type: choice
+        options: [PR, PROTOCOL, NIGHTLY, RELEASE]
+        required: true
+      source_commit:
+        description: Full main commit SHA required for RELEASE
+        type: string
+      failure_layer:
+        type: choice
+        default: none
+        options: [none, schema, protocol, semantic, platform]
+permissions:
+  contents: read
+jobs:
+  schema-validate:
+    if: inputs.cadence == 'PR' || inputs.cadence == 'PROTOCOL'
+    name: verification/schema-validate
+    runs-on: ubuntu-24.04
+    outputs:
+      platforms: ${{ steps.run-set.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The PR base SHA is not guaranteed to be one of the two commits
+          # in a shallow checkout. The run-set classifier compares against the
+          # exact base, so keep the complete history available.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: verification/package-lock.json
+      - name: Install verification workspace
+        working-directory: verification
+        run: npm ci --ignore-scripts
+      - name: Build tooling
+        working-directory: verification
+        run: npm run build
+      - name: Classify changed paths
+        id: run-set
+        shell: bash
+        run: |
+          mkdir -p out/g0-14/schema
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD > out/g0-14/schema/changed-paths.txt
+          else
+            git diff --name-only HEAD^ HEAD > out/g0-14/schema/changed-paths.txt
+          fi
+          cd verification
+          node packages/platform-conformance-cli/dist/main.js classify \
+            --changed-paths ../out/g0-14/schema/changed-paths.txt \
+            --output ../out/g0-14/schema/run-set.json
+          platforms=$(jq -c '[.selectedPlatforms[] as $p | if $p == "web" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-web"} elif $p == "windows" then {platform:$p, os:"windows-2025", workspace:"native-windows"} elif $p == "android" then {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-android"} else {platform:$p, os:"ubuntu-24.04", workspace:"@axiom/platform-harness-apple"} end]' ../out/g0-14/schema/run-set.json)
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+      - name: Validate schemas and corpus
+        id: schema
+        continue-on-error: true
+        working-directory: verification
+        run: |
+          {
+            python3 tools/validate_workspace.py
+            node packages/platform-conformance-cli/dist/main.js validate
+          } > ../out/g0-14/schema/validation.log 2>&1
+          if [ "${{ inputs.failure_layer || 'none' }}" = schema ]; then exit 42; fi
+      - name: Write schema layer record
+        shell: bash
+        run: |
+          status=PASS
+          if [ "${{ steps.schema.outcome }}" != "success" ]; then status=INVALID_EVIDENCE; fi
+          python3 verification/tools/write_pr_layer_record.py --layer schema --subject schema --status "$status" --evidence out/g0-14/schema --output out/g0-14/records/schema.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-layer-schema-${{ github.sha }}
+          path: |
+            out/g0-14/schema
+            out/g0-14/records/schema.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Enforce schema result
+        if: steps.schema.outcome != 'success'
+        run: exit 1
+
+  protocol-seed:
+    name: platform/protocol-seed
+    needs: schema-validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: verification/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: verification
+      - run: npm run build
+        working-directory: verification
+      - name: Execute 56-vector protocol seed on both boundaries
+        id: protocol
+        continue-on-error: true
+        working-directory: verification
+        run: |
+          mkdir -p ../out/g0-14/protocol
+          node packages/platform-conformance-cli/dist/main.js protocol --suite protocol-seed-v0.1 --boundary in-process --boundary serialized-loopback --output ../out/g0-14/protocol > ../out/g0-14/protocol/execution.log 2>&1
+          git diff --exit-code -- platform/protocol/v1
+          git diff --check
+          if [ "${{ inputs.failure_layer || 'none' }}" = protocol ]; then exit 42; fi
+      - name: Write protocol layer record
+        shell: bash
+        run: |
+          status=PASS
+          if [ "${{ steps.protocol.outcome }}" != "success" ]; then status=FAIL; fi
+          python3 verification/tools/write_pr_layer_record.py --layer protocol --subject protocol-seed-v0.1 --status "$status" --evidence out/g0-14/protocol --output out/g0-14/records/protocol.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-layer-protocol-${{ github.sha }}
+          path: |
+            out/g0-14/protocol
+            out/g0-14/records/protocol.json
+          if-no-files-found: error
+          retention-days: 1
+      - if: steps.protocol.outcome != 'success'
+        run: exit 1
+
+  semantic-seed:
+    if: inputs.cadence == 'PR'
+    name: conformance/pr-seed
+    needs: schema-validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bootstrap locked host-core dependencies
+        run: python3 tools/bootstrap_deps.py --core
+      - name: Configure and build semantic bootstrap
+        run: |
+          cmake --preset host-debug
+          cmake --build --preset host-debug --parallel
+      - name: Execute operation/replay/digest/projection bootstrap
+        id: semantic
+        continue-on-error: true
+        run: |
+          mkdir -p out/g0-14
+          ctest --preset host-debug --output-on-failure --output-junit "$GITHUB_WORKSPACE/out/g0-14/semantic-ctest.xml"
+          if [ "${{ inputs.failure_layer || 'none' }}" = semantic ]; then exit 42; fi
+      - name: Generate semantic bootstrap summary
+        id: summary
+        continue-on-error: true
+        run: python3 verification/tools/generate_semantic_bootstrap.py --junit out/g0-14/semantic-ctest.xml --output out/g0-14/semantic/summary.json --source-commit "${{ github.sha }}"
+      - name: Write semantic layer record
+        shell: bash
+        run: |
+          status=PASS
+          if [ "${{ steps.semantic.outcome }}" != "success" ] || [ "${{ steps.summary.outcome }}" != "success" ]; then status=FAIL; fi
+          python3 verification/tools/write_pr_layer_record.py --layer semantic --subject g0-bootstrap --status "$status" --evidence out/g0-14/semantic --output out/g0-14/records/semantic.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-layer-semantic-${{ github.sha }}
+          path: |
+            out/g0-14/semantic*
+            out/g0-14/records/semantic.json
+          if-no-files-found: error
+          retention-days: 1
+      - if: steps.semantic.outcome != 'success' || steps.summary.outcome != 'success'
+        run: exit 1
+
+  platform-contract:
+    name: platform/pr-contract (${{ matrix.platform }})
+    needs: [schema-validate, protocol-seed, semantic-seed]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.schema-validate.outputs.platforms) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: verification/package-lock.json
+      - name: Install verification workspace
+        working-directory: verification
+        run: npm ci --ignore-scripts
+      - name: Install Web contract browser
+        if: matrix.platform == 'web'
+        working-directory: verification
+        run: npx playwright install --with-deps chromium
+      - name: Execute logical adapter contract
+        if: matrix.platform != 'windows'
+        id: logical
+        continue-on-error: true
+        working-directory: verification
+        run: |
+          npm run test --workspace "${{ matrix.workspace }}"
+          if [ "${{ inputs.failure_layer || 'none' }}" = platform ] && [ "${{ matrix.platform }}" = web ]; then exit 42; fi
+      - name: Execute Shared Platform Comparator contract
+        id: comparator
+        continue-on-error: true
+        working-directory: verification
+        run: npm run test --workspace @axiom/platform-harness-runner
+      - name: Configure Windows native contract
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: cmake -S . -B out/g0-14/windows -G Ninja -DAXIOM_BUILD_VERIFICATION=ON -DBUILD_TESTING=ON -DCANVAS_BUILD_POC01=OFF -DCANVAS_BUILD_RF01=OFF
+      - name: Execute Windows native contract
+        if: matrix.platform == 'windows'
+        id: native
+        continue-on-error: true
+        run: cmake --build out/g0-14/windows --parallel && ctest --test-dir out/g0-14/windows --output-on-failure
+      - name: Capture platform log
+        shell: bash
+        run: |
+          mkdir -p "out/g0-14/platform/${{ matrix.platform }}"
+          printf '%s\n' "comparator=${{ steps.comparator.outcome }}" "logical=${{ steps.logical.outcome }}" "native=${{ steps.native.outcome }}" > "out/g0-14/platform/${{ matrix.platform }}/outcome.txt"
+      - name: Write platform layer record
+        shell: bash
+        run: |
+          status=PASS
+          if [ "${{ matrix.platform }}" = windows ]; then outcome="${{ steps.native.outcome }}"; else outcome="${{ steps.logical.outcome }}"; fi
+          if [ "${{ steps.comparator.outcome }}" != success ] || [ "$outcome" != success ]; then status=FAIL; fi
+          python3 verification/tools/write_pr_layer_record.py --layer platform --subject "${{ matrix.platform }}" --status "$status" --evidence "out/g0-14/platform/${{ matrix.platform }}" --output "out/g0-14/records/platform-${{ matrix.platform }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-layer-platform-${{ matrix.platform }}-${{ github.sha }}
+          path: |
+            out/g0-14/platform/${{ matrix.platform }}
+            out/g0-14/records/platform-${{ matrix.platform }}.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Enforce platform result
+        shell: bash
+        run: |
+          test "${{ steps.comparator.outcome }}" = success
+          if [ "${{ matrix.platform }}" = windows ]; then test "${{ steps.native.outcome }}" = success; else test "${{ steps.logical.outcome }}" = success; fi
+
+  platform-gate:
+    name: platform/pr-decision
+    if: ${{ always() && inputs.cadence == 'PR' }}
+    needs: [schema-validate, protocol-seed, semantic-seed, platform-contract]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+      - run: npm ci --ignore-scripts
+        working-directory: verification
+      - run: npm run build
+        working-directory: verification
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pr-layer-*-${{ github.sha }}
+          path: out/g0-14/downloaded
+          merge-multiple: true
+      - name: Collect layer records
+        run: |
+          mkdir -p out/g0-14/aggregate-records
+          find out/g0-14/downloaded -name '*.json' -path '*/records/*' -exec cp {} out/g0-14/aggregate-records/ \;
+      - name: Aggregate provider-neutral PR decision
+        working-directory: verification
+        run: node packages/platform-conformance-cli/dist/main.js aggregate --records ../out/g0-14/aggregate-records --output ../out/g0-14/pr-decision.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-gate-decision-${{ github.sha }}
+          path: out/g0-14/pr-decision.json
+          if-no-files-found: error
+          retention-days: 1
+
+  validate-source:
+    if: inputs.cadence == 'RELEASE'
+    runs-on: ubuntu-24.04
+    outputs:
+      source_commit: ${{ steps.source.outputs.source_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Validate source_commit is an exact main revision
+        id: source
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          printf '%s\n' "$SOURCE_COMMIT" | grep -Eq '^[A-Fa-f0-9]{40}$'
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor "$SOURCE_COMMIT" origin/main
+          echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+  trusted-roots:
+    needs: validate-source
+    if: >-
+      !cancelled() && (github.event_name == 'schedule' || inputs.cadence == 'NIGHTLY' ||
+      (inputs.cadence == 'RELEASE' && needs.validate-source.result == 'success'))
+    name: full/trusted-roots
+    runs-on: ubuntu-24.04
+    outputs:
+      source_commit: ${{ steps.identity.outputs.source_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: verification/package-lock.json
+      - name: Install and build verification workspace
+        working-directory: verification
+        run: npm ci --ignore-scripts && npm run build
+      - name: Validate trusted roots
+        working-directory: verification
+        run: node packages/platform-conformance-cli/dist/main.js validate
+      - name: Create fixed full run-set
+        id: identity
+        shell: bash
+        env:
+          CADENCE: ${{ inputs.cadence || 'NIGHTLY' }}
+          SOURCE_COMMIT: ${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+          REPEAT_COUNT: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) && 2 || 1 }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          mkdir -p out/g0-15/roots/records
+          schema_sha=$(find verification/schemas verification/platform -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          corpus_sha=$(find verification/platform/v1 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          node verification/packages/platform-conformance-cli/dist/main.js full-run-set \
+            --cadence "$CADENCE" --source-commit "$SOURCE_COMMIT" --schema-sha256 "$schema_sha" --corpus-sha256 "$corpus_sha" \
+            --runner-version "0.1.0" --runtime-version "0.1.0" --repeat "$REPEAT_COUNT" --seed 17 --output out/g0-15/roots/run-set.json
+          python3 verification/tools/write_full_evidence_record.py --subject schema --category PREREQUISITE --reality NOT_APPLICABLE --source-commit "$SOURCE_COMMIT" --corpus-sha256 "$corpus_sha" --runner-version 0.1.0 --runtime-version 0.1.0 --evidence verification/schemas --output out/g0-15/roots/records/schema.json
+          python3 verification/tools/write_full_evidence_record.py --subject protocol --category PREREQUISITE --reality NOT_APPLICABLE --source-commit "$SOURCE_COMMIT" --corpus-sha256 "$corpus_sha" --runner-version 0.1.0 --runtime-version 0.1.0 --evidence verification/platform/protocol --output out/g0-15/roots/records/protocol.json
+          python3 verification/tools/write_full_evidence_record.py --subject semantic --category PREREQUISITE --reality NOT_APPLICABLE --source-commit "$SOURCE_COMMIT" --corpus-sha256 "$corpus_sha" --runner-version 0.1.0 --runtime-version 0.1.0 --evidence verification --output out/g0-15/roots/records/semantic.json
+          echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-roots-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+          path: out/g0-15/roots
+          if-no-files-found: error
+          retention-days: ${{ inputs.cadence == 'RELEASE' && 14 || 1 }}
+
+  platform:
+    name: full/platform-${{ matrix.profile }}
+    needs: trusted-roots
+    if: ${{ always() && needs.trusted-roots.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { profile: web, adapter: web, os: ubuntu-24.04 }
+          - { profile: windows, adapter: windows, os: windows-2025 }
+          - { profile: android, adapter: android, os: ubuntu-24.04 }
+          - { profile: ios, adapter: ios, os: macos-15 }
+          - { profile: ipados, adapter: ipados, os: macos-15 }
+    runs-on: ${{ inputs.logical_apple_on_linux && matrix.os == 'macos-15' && 'ubuntu-24.04' || matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: verification/package-lock.json
+      - name: Install and build verification workspace
+        working-directory: verification
+        run: npm ci --ignore-scripts && npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-roots-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+          path: out/g0-15/roots
+      - name: Execute facts-only platform adapter
+        id: adapter
+        continue-on-error: true
+        shell: bash
+        run: |
+          for repeat in $(seq 1 "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) && 2 || 1 }}"); do
+            mkdir -p "out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat"
+            if [ "${{ matrix.adapter }}" = windows ]; then
+              cd verification
+              node packages/platform-conformance-cli/dist/main.js profile --adapter windows > "../out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat/profile.json"
+              cd ..
+            else
+              cd verification
+              node packages/platform-conformance-cli/dist/main.js run --suite platform-seed-v0.1 --adapter "${{ matrix.adapter }}" --output "../out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat"
+              cd ..
+            fi
+          done
+      - name: Write provider-neutral profile record
+        if: always()
+        shell: bash
+        run: |
+          source_commit="${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}"
+          corpus_sha=$(python3 -c 'import json; print(json.load(open("out/g0-15/roots/run-set.json"))["corpusSha256"])')
+          for repeat in $(seq 1 "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) && 2 || 1 }}"); do
+            profile_id=$(python3 -c 'import json; print(json.load(open("out/g0-15/platform/${{ matrix.profile }}/repeat-'"$repeat"'/profile.json"))["profileId"])')
+            platform_family=$(python3 -c 'import json; print(json.load(open("out/g0-15/platform/${{ matrix.profile }}/repeat-'"$repeat"'/profile.json"))["platformFamily"])')
+            status=PASS
+            if [ "${{ steps.adapter.outcome }}" != success ]; then status=FAIL; fi
+            python3 verification/tools/write_full_evidence_record.py --subject "${{ matrix.profile }}" --category PROFILE --reality HOSTED --platform-family "$platform_family" --profile-id "$profile_id" --status "$status" --source-commit "$source_commit" --corpus-sha256 "$corpus_sha" --runner-version 0.1.0 --runtime-version 0.1.0 --evidence "out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat" --output "out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat/record.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-profile-${{ matrix.profile }}-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+          path: out/g0-15/platform/${{ matrix.profile }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.cadence == 'RELEASE' && 14 || 1 }}
+      - name: Enforce adapter result
+        if: steps.adapter.outcome != 'success'
+        run: exit 1
+
+  aggregate:
+    name: full/aggregate
+    if: ${{ always() && needs.trusted-roots.result == 'success' }}
+    needs: [trusted-roots, platform]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: verification/package-lock.json
+      - name: Install and build verification workspace
+        working-directory: verification
+        run: npm ci --ignore-scripts && npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: full-*
+          path: out/g0-15/downloaded
+          merge-multiple: false
+      - name: Collect provider-neutral records
+        shell: bash
+        run: |
+          mkdir -p out/g0-15/records
+          run_set=$(find out/g0-15/downloaded -path "*/full-roots-*/run-set.json" -print -quit)
+          test -n "$run_set"
+          cp "$run_set" out/g0-15/run-set.json
+          for repeat in $(seq 1 "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) && 2 || 1 }}"); do
+            mkdir -p "out/g0-15/records/repeat-$repeat"
+            find out/g0-15/downloaded -path "*/full-roots-*/records/*.json" -exec cp {} "out/g0-15/records/repeat-$repeat/" \;
+            while IFS= read -r profile_record; do
+              artifact_name=$(basename "$(dirname "$(dirname "$profile_record")")")
+              cp "$profile_record" "out/g0-15/records/repeat-$repeat/${artifact_name}.json"
+            done < <(find out/g0-15/downloaded -path "*/full-profile-*/repeat-$repeat/record.json" -print)
+            node -e 'const fs=require("fs"); const p=process.argv[1]; const a=fs.readdirSync(p).filter(x=>x.endsWith(".json")); if(a.length<8) process.exit(20);' "out/g0-15/records/repeat-$repeat"
+          done
+      - name: Aggregate Platform Release Decision
+        id: aggregate
+        continue-on-error: true
+        working-directory: verification
+        run: |
+          for repeat in $(seq 1 "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) && 2 || 1 }}"); do
+            node packages/platform-conformance-cli/dist/main.js aggregate-full --run-set ../out/g0-15/run-set.json --records "../out/g0-15/records/repeat-$repeat" --output "../out/g0-15/platform-release-decision-$repeat.json" || true
+          done
+      - name: Compare repeated runs when requested
+        if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) }}
+        continue-on-error: true
+        run: node verification/packages/platform-conformance-cli/dist/main.js compare-full --left out/g0-15/platform-release-decision-1.json --right out/g0-15/platform-release-decision-2.json --output out/g0-15/reproducibility-comparison.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-decision-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+          path: out/g0-15
+          if-no-files-found: error
+          retention-days: ${{ inputs.cadence == 'RELEASE' && 30 || 1 }}
+      - name: Enforce full regression results
+        if: always()
+        env:
+          ROOT_RESULT: ${{ needs.trusted-roots.result }}
+          PLATFORM_RESULT: ${{ needs.platform.result }}
+          REPEATS: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) && 2 || 1 }}
+          SOURCE: ${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
+        run: python3 tools/ci/check_full_decisions.py

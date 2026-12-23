@@ -67,6 +67,44 @@ always run hosted. G1 provides the Debug Semantic build when selected alongside
 the environment contracts. Standalone environment validation retains its build.
 The release-set source snapshot runs on failure or explicit dispatch.
 
+## Platform checks
+
+Use `g0-conformance.yml` for the PR graph, standalone PROTOCOL diagnostics,
+NIGHTLY and RELEASE. The scheduled run starts at 02:17 UTC and compares two
+runs. Main push runs one logical pass. Manual RELEASE requires a full main
+ancestor SHA and still blocks when physical evidence is missing. G1 remains
+independent. `g0-platform-adapters.yml` selects android, apple or windows.
+PRs changing only ordinary shared implementation files in the classifier
+allowlist can omit the iOS simulator. Apple, build, packaging, dependency and
+unknown changes retain both iOS targets when Apple checks are selected.
+Main and SDK package verification always build both slices.
+
+The default reviewed SDK verification also calls `g0-physical.yml`. For a
+standalone check select that workflow on main and supply the exact reviewed
+SHA. It uses windows-ci-02 with an ordinary user logged in to Session 1.
+The temporary limited task creates a D3D12 device and checks Chrome WebGL2
+pixel readback with a hardware renderer and a disposable profile. No PR calls
+this workflow. Inspect the job notice and task cleanup before accepting the run.
+This preflight cannot supply PHYSICAL records. Sustained performance, image
+comparison, package binding and mobile device evidence remain separate.
+The formal G0 decision still requires Windows, Web, Android, iPhone and iPad.
+
+## Supply chain entry points
+
+| Purpose | Semantic | Skia |
+| --- | --- | --- |
+| Locked consumer | `semantic-sdk-consumer-validation.yml` | `r1-full-consumer-validation.yml` |
+| PR recipe contracts | `semantic-sdk-producer-contract.yml` | `r1-full-producer-contract.yml` |
+| Manual production rehearsal | `semantic-producer-qualification.yml` | `skia-producer-qualification.yml` |
+| Manual release from main | `semantic-sdk-release.yml` | `r1-full-release.yml` |
+
+Use the **Supply** groups in Actions. Qualification calls the corresponding
+reusable producer with aggregation disabled. The separate Semantic toolchain
+producer can publish a prerelease only when explicitly requested. Keep the
+release-set contract separate from publication. Normal SDK CI consumes
+`semantic-sdk.lock.json` and `r1-full-skia-sdk.lock.json`. A resolution
+failure needs investigation of the locks, asset transport or Store.
+
 ## Local estimates and existing checks
 
 At main `e58cc5f12d9ce84a4e7479cebc88588f1f174924`, direct classification of

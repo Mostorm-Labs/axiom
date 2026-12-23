@@ -1,4 +1,4 @@
-name: Semantic Release Set Contract
+name: Supply / Contract / Semantic Release Set Contract
 
 on:
   workflow_call:

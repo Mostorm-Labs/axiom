@@ -1,4 +1,4 @@
-name: R1 Full Skia Producer Contract
+name: Supply / Contract / R1 Full Skia Producer Contract
 
 on:
   workflow_call:

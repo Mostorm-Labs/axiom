@@ -121,11 +121,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertNotIn("semantic-sdk-consumer-validation", skia)
 
     def test_pr_dag_owns_protocol_verification_except_for_standalone_workflow_edits(self):
-        standalone = trigger_block("g0-platform-protocol-seed.yml")
+        standalone = trigger_block("g0-conformance.yml")
         self.assertNotIn('  pull_request:', standalone)
         self.assertNotIn('  push:', standalone)
         self.assertIn("workflow_dispatch:", standalone)
-        dag = (WORKFLOWS / "g0-pr-ci-dag.yml").read_text(encoding="utf-8")
+        dag = (WORKFLOWS / "g0-conformance.yml").read_text(encoding="utf-8")
         for check in ('workflow_call:', 'tools/validate_workspace.py',
                       '--boundary in-process --boundary serialized-loopback',
                       'git diff --exit-code -- platform/protocol/v1', 'name: platform/pr-decision'):

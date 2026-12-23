@@ -104,7 +104,7 @@ await writeJson(join(output, "summary.json"), {
   status: sourceCommit === "WORKTREE"
     ? "WORKTREE_VALIDATED"
     : hostedRuns ? "COMMIT_BOUND_HOSTED_VALIDATED" : "COMMIT_BOUND_VALIDATED",
-  workflow: ".github/workflows/g0-pr-ci-dag.yml",
+  workflow: ".github/workflows/g0-conformance.yml",
   hostedValidation: hostedRuns ? "PASS" : "PENDING",
   hostedRunCount: hostedRuns ? 1 + hostedRuns.deliberateFailureRuns.length : 0,
   selectedPlatforms: runSet.selectedPlatforms,

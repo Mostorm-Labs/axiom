@@ -83,7 +83,7 @@ jobs:
           source .github/routing/mac-tools.sh
           python tools/ci/verify_native_sdk.py ios-arm64
           python tools/ci/verify_native_sdk.py ios-simulator-arm64
-          (cd verification && npm ci --ignore-scripts && npm run build)
+          bash .github/routing/verification-install.sh
           bash .github/routing/apple-adapter.sh
       - name: Remove isolated Mac checkout
         if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'

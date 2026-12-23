@@ -1,4 +1,4 @@
-param([switch]$CleanupOnly)
+param([switch]$CleanupOnly, [switch]$Preflight)
 $ErrorActionPreference = 'Stop'
 if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64' -or
     $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') {
@@ -33,7 +33,7 @@ if ($CleanupOnly) {
     Remove-AxiomTask
     if (Test-Path -LiteralPath $dir) {
         if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected path' }
-        foreach ($file in 'Run.cmd','request.zip','response.json','installed.json','unpacked.json','ui.xml') {
+        foreach ($file in 'preflight.ps1','Run.cmd','request.zip','response.json','installed.json','unpacked.json','ui.xml') {
             [IO.File]::Delete((Join-Path $dir $file))
         }
         [IO.Directory]::Delete($dir,$false)
@@ -49,7 +49,9 @@ $rules = (Get-Acl -LiteralPath $dir).GetAccessRules($true,$false,[Security.Princ
 if (!($rules | Where-Object { $_.IdentityReference.Value -eq $ui.Value })) {
     throw 'Desktop identity changed since submission'
 }
-if ((Get-FileHash -LiteralPath "$dir\request.zip").Hash -cne $env:PACKET_SHA -or
+if ($Preflight) {
+    if ((Get-FileHash -LiteralPath "$dir\preflight.ps1").Hash -cne $env:LAUNCHER_SHA) { throw 'Probe changed' }
+} elseif ((Get-FileHash -LiteralPath "$dir\request.zip").Hash -cne $env:PACKET_SHA -or
     (Get-FileHash -LiteralPath "$dir\Run.cmd").Hash -cne $env:LAUNCHER_SHA) { throw 'Desktop input digest mismatch' }
 $definition = $scheduler.NewTask(0)
 $definition.RegistrationInfo.Description = $owner
@@ -64,6 +66,11 @@ $action = $definition.Actions.Create(0)
 $action.Path = "$env:SystemRoot\System32\cmd.exe"
 $action.WorkingDirectory = $dir
 $action.Arguments = '/d /c .\Run.cmd'
+if ($Preflight) {
+    $action.Path = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $action.Arguments = '-NoProfile -NonInteractive -File ".\preflight.ps1"'
+    $definition.Settings.ExecutionTimeLimit = 'PT3M'
+}
 # TASK_CREATE only, no triggers, password, persistent agent or elevation.
 $task = $folder.RegisterTaskDefinition($name,$definition,2,$ui.Value,$null,3)
 try {
@@ -88,7 +95,14 @@ try {
         Write-Output "::error::Desktop Worker failed at $stage with exit $($current.LastTaskResult)"
         throw "Desktop Worker failed at $stage with exit $($current.LastTaskResult)"
     }
-    & "$PSScriptRoot\receive.ps1"
+    if ($Preflight) {
+        $file = Get-Item -LiteralPath "$dir\response.json"
+        if ($file.Length -gt 64 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            [IO.File]::ReadAllText($file.FullName) -cne 'D3D12+WebGL2') { throw 'Missing GPU receipt' }
+        Write-Output "::notice::Session 1 D3D12 device and hardware WebGL2 pixel readback passed at $env:GITHUB_SHA (preflight only)"
+    } else {
+        & "$PSScriptRoot\receive.ps1"
+    }
 } finally {
     Remove-AxiomTask
     Write-Output '::notice::Removed temporary desktop scheduled task'

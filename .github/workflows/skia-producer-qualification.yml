@@ -1,4 +1,4 @@
-name: Skia producer qualification
+name: Supply / Qualification / Skia producer qualification
 on:
   workflow_dispatch:
     inputs:
