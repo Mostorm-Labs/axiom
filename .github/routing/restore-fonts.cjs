@@ -69,15 +69,47 @@ async function windowsBlob(cwd, oid, github) {
   throw Error('Cannot retrieve reviewed Git blob ' + oid)
 }
 
-module.exports = async function restore(cwd, sha, windowsApi) {
+function macFontCache() {
+  if (process.platform !== 'darwin' || process.env.RUNNER_NAME !== 'mac-ci-arm64-02' ||
+      process.env.GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' ||
+      !['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) return
+  return require('node:path').join(require('node:os').homedir(), 'Library/Caches/axiom-ci-public-v1/fonts')
+}
+
+module.exports = async function restore(cwd, sha, windowsApi, cache = macFontCache()) {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  if (cache) {
+    fs.mkdirSync(cache, {recursive:true, mode:0o700})
+    if (!fs.lstatSync(cache).isDirectory()) throw Error('Unsafe public font cache')
+  }
   const git = (args, input) => execFileSync('git', args, {cwd, input, encoding:'utf8'}).trim()
   if (!/^[0-9a-f]{40}$/.test(sha) || git(['rev-parse', 'HEAD']) !== sha) throw Error('Unexpected revision')
   for (const file of fonts) {
     const expected = git(['rev-parse', sha + ':' + file])
     if (!/^[0-9a-f]{40}$/.test(expected)) throw Error('Unexpected Git object')
+    const seed = cache && path.join(cache, expected)
+    const info = seed && fs.lstatSync(seed, {throwIfNoEntry:false})
+    if (info?.isFile() && info.size <= 64 * 1024 * 1024) {
+      const local = fs.readFileSync(seed)
+      if (git(['hash-object', '--stdin'], local) === expected) {
+        git(['hash-object', '-w', '--stdin'], local)
+        console.log('Verified cached font ' + file)
+        continue
+      }
+    }
     const bytes = windowsApi ? await windowsBlob(cwd, expected, windowsApi)
       : await download('https://raw.githubusercontent.com/Mostorm-Labs/axiom/' + sha + '/' + file)
     if (git(['hash-object', '-w', '--stdin'], bytes) !== expected) throw Error('Unexpected font ' + file)
+    if (seed) {
+      const temporary = seed + '.' + require('node:crypto').randomUUID()
+      try {
+        fs.writeFileSync(temporary, bytes, {flag:'wx', mode:0o600})
+        fs.renameSync(temporary, seed)
+      } finally {
+        fs.rmSync(temporary, {force:true})
+      }
+    }
     console.log('Verified ' + file + ' at ' + expected)
   }
   git(['sparse-checkout', 'add', ...fonts.map(file => '/' + file)])

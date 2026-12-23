@@ -128,6 +128,15 @@ async function test() {
   await assert.rejects(restore(cwd, '0'.repeat(40)), /Unexpected revision/)
   await restore(cwd, sha)
   assert.equal(attempts, 5)
+  const fs = require('node:fs')
+  const cache = cwd + '/.git/font-cache'
+  await restore(cwd, sha, undefined, cache)
+  assert.equal(attempts, 7) // both synthetic fonts have the same Git identity
+  await restore(cwd, sha, undefined, cache)
+  assert.equal(attempts, 7)
+  fs.writeFileSync(cache + '/' + fs.readdirSync(cache)[0], 'damaged')
+  await restore(cwd, sha, undefined, cache)
+  assert.equal(attempts, 9)
   const api = {request: async (endpoint, args) => {
     assert.equal(endpoint, 'GET /repos/{owner}/{repo}/git/blobs/{file_sha}')
     assert.equal(args.request.redirect, 'error')
