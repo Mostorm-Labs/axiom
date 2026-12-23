@@ -11,6 +11,7 @@ set(AXIOM_NATIVE_SDK "" CACHE PATH "Installed Native SDK prefix (optional until 
 if(NOT EXISTS "${AXIOM_JSON_INCLUDE_DIR}/nlohmann/json.hpp")
   message(FATAL_ERROR "Set AXIOM_JSON_INCLUDE_DIR to the locked nlohmann-json 3.12.0 single_include directory")
 endif()
+include(mcp/trusted_optional.cmake)
 add_library(axiom_cli_core STATIC core/scene.cpp)
 target_compile_features(axiom_cli_core PUBLIC cxx_std_20)
 target_include_directories(axiom_cli_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${AXIOM_JSON_INCLUDE_DIR}")
