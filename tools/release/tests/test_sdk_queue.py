@@ -3,6 +3,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 from pathlib import Path
 from unittest import TestCase
+from urllib.error import HTTPError
 
 spec = spec_from_file_location('route', Path(__file__).resolve().parents[3]/'.github/routing/sdk_route.py')
 route = module_from_spec(spec)
@@ -21,7 +22,10 @@ class QueueTests(TestCase):
                 self.assertEqual(path, 'runs/12/cancel')
                 self.cancels.append(clock[0])
                 return {}
-            return {'jobs': [{**base, **states.pop(0)}]}
+            state = states.pop(0)
+            if isinstance(state, int):
+                raise HTTPError(path, state, 'API error', {}, None)
+            return {'jobs': [{**base, **state}]}
         with redirect_stdout(StringIO()):
             return route.watch(12, role, lane, 'abc', request, lambda: clock[0],
                                lambda delay: clock.__setitem__(0, clock[0] + delay))
@@ -61,3 +65,22 @@ class QueueTests(TestCase):
     def test_no_second_fallback(self):
         self.assertTrue(self.watch([{}, {}, {}, dict(runner_id=9) | self.success], 'hosted'))
         self.assertFalse(self.cancels)
+
+    def test_initial_visibility_only(self):
+        self.assertTrue(self.watch([404, 404, self.mac | self.success]))
+        for states in [[404] * 7, [403], [self.mac, 404], [{}, {}, 404]]:
+            with self.assertRaises(HTTPError):
+                self.watch(states)
+        with self.assertRaisesRegex(RuntimeError, 'Candidate failed'):
+            self.watch([404, self.mac | dict(status='completed', conclusion='failure')])
+
+    def test_dispatch_source(self):
+        env = dict(GITHUB_SHA='abc', GITHUB_REF_NAME='main')
+        data = dict(id=12, run_attempt=1, event='workflow_dispatch',
+                    path='.github/workflows/rn-sdk-release.yml', head_sha='abc',
+                    head_repository=dict(full_name=route.REPO), head_branch='main',
+                    actor=dict(login='github-actions[bot]'))
+        route.verify_source(data, 12, env)
+        for key in data:
+            with self.subTest(field=key), self.assertRaises(RuntimeError):
+                route.verify_source(data | {key: dict(full_name='fork', login='other')}, 12, env)

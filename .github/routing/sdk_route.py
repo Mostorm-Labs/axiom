@@ -3,6 +3,7 @@ from datetime import datetime
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 
 REPO = 'Mostorm-Labs/axiom'
@@ -22,14 +23,40 @@ def api(path, body=None):
         return json.loads(response.read() or b'{}')
 
 
+def first_read(request, path, sleep):
+    # Dispatch can acknowledge a run before its attempt index is visible.
+    # Only retry the initial GET. Never retry either state-changing request.
+    for attempt in range(7):
+        try:
+            return request(path)
+        except urllib.error.HTTPError as error:
+            if error.code != 404 or attempt == 6:
+                raise
+            delay = min(2 ** attempt, 10)
+            print(f'Waiting {delay}s for {path} visibility', flush=True)
+            sleep(delay)
+
+
+def verify_source(data, run, env):
+    if (data['id'] != run or data['run_attempt'] != 1 or data['event'] != 'workflow_dispatch'
+            or data['path'] != '.github/workflows/' + WORKFLOW
+            or data['head_repository']['full_name'] != REPO or data['head_sha'] != env['GITHUB_SHA']
+            or data['head_branch'] != env['GITHUB_REF_NAME']
+            or data['actor']['login'] != 'github-actions[bot]'):
+        raise RuntimeError('Unexpected dispatched workflow')
+
+
 def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
     path = f'runs/{run}'
     assigned = False
     cancelling = None
     start = now()
     last = None
+    url = path + '/attempts/1/jobs?per_page=100'
+    first = True
     while True:
-        jobs = request(path + '/attempts/1/jobs?per_page=100')['jobs']
+        jobs = (first_read(request, url, sleep) if first else request(url))['jobs']
+        first = False
         active = [j for j in jobs if j['conclusion'] != 'skipped']
         if not active:
             if now() - start > 120:
@@ -81,6 +108,7 @@ def route(env):
                        {'ref': env['GITHUB_REF_NAME'], 'inputs': inputs})
         run = int(response['workflow_run_id'])
         print(f'{role} {lane} https://github.com/{REPO}/actions/runs/{run}', flush=True)
+        verify_source(first_read(api, f'runs/{run}', time.sleep), run, env)
         if watch(run, role, lane, sha):
             return
     raise RuntimeError('No successful candidate')
