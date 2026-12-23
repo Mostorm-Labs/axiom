@@ -35,7 +35,7 @@ npm install --prefix /tmp/axiom-p0-d-deps --no-save --no-package-lock --offline 
 mkdir -p /tmp/axiom-p0-d-deps/node_modules/@mostorm/axiom
 ln -s "$PWD/sdk/web" /tmp/axiom-p0-d-deps/node_modules/@mostorm/axiom/web
 ln -s "$PWD/sdk/api" /tmp/axiom-p0-d-deps/node_modules/@mostorm/axiom/api
-printf '%s\n' '{"name":"@mostorm/axiom","version":"2.6.0","type":"module","exports":{".":{"types":"./web/axiom.d.mts","import":"./web/axiom.mjs"}}}' > /tmp/axiom-p0-d-deps/node_modules/@mostorm/axiom/package.json
+printf '%s\n' '{"name":"@mostorm/axiom","version":"2.7.0","type":"module","exports":{".":{"types":"./web/axiom.d.mts","import":"./web/axiom.mjs"}}}' > /tmp/axiom-p0-d-deps/node_modules/@mostorm/axiom/package.json
 ln -s /tmp/axiom-p0-d-deps/node_modules packages/axiom-mcp/node_modules
 npm run build --prefix packages/axiom-mcp
 node --test verification/mcp-p0-e2e/p0.test.mjs
