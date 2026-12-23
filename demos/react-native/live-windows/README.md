@@ -1,7 +1,7 @@
 # RN Windows Live host lifecycle candidate
 
 This standalone integration seam is off by default and accepts only a P0
-loopback `ws:` URL. It does not implement pairing, TLS, device identity, remote
+loopback `ws:` URL. It does not implement TLS, device authentication, remote
 transport, a user interface, or package registration. It is not connected to
 the RN Windows Demo yet. Do not use it to claim remote access or device
 authentication. Those require the separately owned P1 transport and protocol,
@@ -24,10 +24,18 @@ closes its connection and fences queued calls, but an already admitted SDK call
 can complete. Runtime commit does not mean presentation or durable storage.
 File mode is independent and unchanged.
 
+The independent in-memory pairing policy and its limitations are described in
+[PAIRING-CONTRACT.md](PAIRING-CONTRACT.md). Its authentication is simulated in
+all tests and it is not installed as a security gate on the P0 server.
+
 The mock tests run with `node --test demos/react-native/live-windows/test/*.test.mjs`.
-They exercise the actual P0 Agent and a simulated socket and controller. They
-do not test RN's WebSocket, random ID provider, native Controller, a real MCP
-server, TLS, pairing, Windows, a screen, or 49 integration. The RN bundle must
+They exercise the actual P0 Agent and a simulated socket and controller. An
+optional test uses 49's committed local route with real loopback WebSockets and
+simulated device authentication and Controller. It needs a separate directory
+containing 49's committed `live-rpc.ts` and its `ws` dependency, then runs with
+`AXIOM_P1_49_DIR=<directory> node --experimental-transform-types --test demos/react-native/live-windows/test/route49.test.mjs`.
+These tests do not verify RN's WebSocket, random ID provider, native Controller,
+TLS, real device identity, Windows, or a screen. The RN bundle must
 also be staged with the matching Agent and required globals before this seam
 can be used by the Demo; no new public SDK API or package export is implied.
 
