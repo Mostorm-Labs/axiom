@@ -19,10 +19,17 @@ Provide a token out of band; do not put it in the URL, persist it or log it.
 The listener must enforce its own loopback binding, exact Origin, token and
 resource limits. The grant includes both reading and writing. Stop closes the
 connection and denies queued work, but an SDK operation already admitted can
-finish. Reconnect uses a fresh generation and registration and requires a read
+finish. A remote-only revocation cannot fence work until this browser observes
+the socket closing; apply the local stop at user revocation or board switch.
+Reconnect uses a fresh generation and registration and requires a read
 before accepting writes. An unknown result or thrown write also requires a new
 read; writes are never replayed. Forward complete SDK basis and item results
 unchanged. A Runtime commit is not a presentation or durability acknowledgement.
+Any structured `STALE` failure also requires a read, even when earlier items
+committed. Each connection retains up to 4096 request IDs; a duplicate or a
+further ID at that limit closes it rather than replaying or forgetting a write.
+IDs are limited to 128 characters. A reconnect starts a new ID namespace and
+still requires a fresh read.
 
 The agent advertises ordinary patch, import and read. It advertises screenshots
 only if `exportImage` exists. `atomicPatch:true` is an explicit host assertion
@@ -36,5 +43,19 @@ released after stop.
 The staged Web Demo exposes a Live Agent button for each board. Supply the
 server's loopback URL and token and click authorize; switch boards or click stop
 to revoke. The server's configured allowed Origin must exactly match the Demo
-origin. The dialog shows the selected target while connected. P0 has only mock-agent tests; real Server/SDK integration and browser
-secure-context/mixed-content behavior require separate verification.
+origin. The dialog shows the selected target while connected.
+
+`npm test` runs the mock Agent and board tests. `test/browser-real.mjs` is an
+opt-in isolated Chrome test of a separately staged Demo and matching SDK/WASM.
+It uses a temporary loopback WebSocket peer, exercises keyboard consent and
+revocation, actual edits and stale/conflict readback, decoded PNG, board switch,
+and a separate public Controller. Install `playwright-core` and `ws` in a
+temporary directory and pass its `node_modules` as `AXIOM_LIVE_TEST_MODULES`.
+Set `AXIOM_WEB_DEMO_DIR`, `AXIOM_LAN_ADDRESS`, `AXIOM_DEMO_TLS_CERT`,
+`AXIOM_DEMO_TLS_KEY`, and `CHROME_EXECUTABLE` to the assembled Demo, LAN host,
+test certificate and its private key outside the served directory, and browser.
+The certificate must cover the LAN host. The test starts its own HTTPS server
+and a fresh headless browser profile; if the certificate is untrusted it uses
+the browser's site-specific warning confirmation, not disabled security checks.
+Run `node packages/axiom-live/test/browser-real.mjs`. It stops its own services
+when complete. A real MCP Server and production deployment are separate tests.

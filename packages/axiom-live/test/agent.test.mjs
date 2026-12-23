@@ -4,10 +4,10 @@ import {createLiveAgent} from '../index.mjs';
 
 class Socket {
   static all = [];
-  constructor(url) { this.url = url; this.sent = []; Socket.all.push(this); }
+  constructor(url) { this.url = url; this.sent = []; this.readyState = 0; Socket.all.push(this); }
   send(value) { this.sent.push(JSON.parse(value)); }
-  close() { this.closed = true; this.onclose?.(); }
-  open() { this.onopen(); }
+  close() { this.closed = true; this.readyState = 3; this.onclose?.(); }
+  open() { this.readyState = 1; this.onopen(); }
   receive(value) { this.onmessage({data: JSON.stringify(value)}); }
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -111,4 +111,49 @@ test('a write interrupted by disconnect is never replayed and requires a read', 
   request(second,3,'scene.patch',{basis:{complete:'basis'},changes:[]},{sessionId:'s',canvasId:'c',connectionId:'new'});
   finish({status:'applied'}); await tick();
   assert.equal(writes,1); assert.equal(response(first,2),undefined); assert.equal(response(second,3).error.code,-32006); agent.stop();
+});
+
+test('a duplicate in-flight request closes the connection without a second SDK call', async () => {
+  let finish, writes = 0;
+  const {agent} = setup({applyScenePatch: () => { writes++; return new Promise(resolve => { finish = resolve; }); }}, {reconnectDelay:10000});
+  const socket = register(agent); request(socket,'r','scene.read'); await tick();
+  request(socket,1,'scene.patch',{basis:{},changes:[]}); await tick();
+  request(socket,1,'scene.patch',{basis:{},changes:[]});
+  assert.equal(socket.closed,true); finish({status:'applied'}); await tick();
+  assert.equal(writes,1); assert.equal(response(socket,1),undefined); agent.stop();
+});
+
+test('a duplicate settled ID, including a rate-limited ID, closes without replay', async () => {
+  let writes=0; const {agent} = setup({applyScenePatch:async()=>{ writes++; return {status:'applied'}; }}, {reconnectDelay:10000});
+  const socket=register(agent); request(socket,'read','scene.read'); request(socket,1,'scene.patch',{basis:{},changes:[]}); await tick();
+  request(socket,1,'scene.patch',{basis:{},changes:[]}); await tick();
+  assert.equal(writes,1); assert.equal(socket.closed,true); agent.stop();
+  const next=setup({}, {reconnectDelay:10000});const s=register(next.agent);
+  for(let i=0;i<121;i++) request(s,i,'scene.read');
+  assert.equal(response(s,120).error.code,-32004);
+  request(s,120,'scene.patch',{basis:{},changes:[]});assert.equal(s.closed,true);next.agent.stop();
+});
+
+test('bounded request IDs close the connection rather than forgetting an old ID', async () => {
+  const {agent} = setup({}, {reconnectDelay:10000}); const socket = register(agent);
+  for(let i=0;i<4096;i++) request(socket,i,'scene.read');
+  assert.equal(socket.closed,undefined);
+  request(socket,4096,'scene.read'); assert.equal(socket.closed,true); agent.stop(); await tick();
+});
+
+test('structured stale partial result is retained and requires fresh read before write', async () => {
+  const partial={status:'failed',results:[{status:'applied'}],failed:{index:1,code:'STALE',outcome:'rejected'},remainingFrom:2};
+  let writes=0; const {agent}=setup({applyScenePatch:async()=>{writes++;return partial;}});const socket=register(agent);
+  request(socket,1,'scene.read'); request(socket,2,'scene.patch',{basis:{},changes:[]});
+  request(socket,3,'scene.patch',{basis:{},changes:[]}); await tick();
+  assert.deepEqual(response(socket,2).result,partial); assert.equal(response(socket,3).error.code,-32006); assert.equal(writes,1);
+  request(socket,4,'scene.read');request(socket,5,'scene.patch',{basis:{},changes:[]});await tick();assert.equal(writes,2);agent.stop();
+});
+
+test('a socket in closing state fences queued work before its close event', async () => {
+  let finish, writes=0;
+  const {agent}=setup({exportSceneJson:()=>new Promise(resolve=>{finish=resolve;}),applyScenePatch:async()=>{writes++;}});
+  const socket=register(agent);request(socket,1,'scene.read');await tick();request(socket,2,'scene.patch',{basis:{},changes:[]});
+  socket.readyState=2;finish({basis:{}});await tick();assert.equal(writes,0);assert.equal(response(socket,2),undefined);
+  socket.close();agent.stop();
 });

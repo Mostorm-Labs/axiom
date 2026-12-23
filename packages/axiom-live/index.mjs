@@ -1,7 +1,7 @@
 // The host supplies the public SDK controller and explicitly starts this agent.
 // The agent owns only connection and authorization state, never document state.
 const METHODS = ['scene.read', 'scene.import', 'scene.patch', 'scene.screenshot'];
-const MAX_FRAME = 12 * 1024 * 1024, MAX_IMAGE = 8 * 1024 * 1024, MAX_PENDING = 32;
+const MAX_FRAME = 12 * 1024 * 1024, MAX_IMAGE = 8 * 1024 * 1024, MAX_PENDING = 32, MAX_IDS = 4096, MAX_ID_LENGTH = 128;
 const fail = (code, message) => Object.assign(new Error(message), {rpcCode: code});
 const fresh = () => globalThis.crypto.randomUUID();
 
@@ -31,30 +31,40 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
       let ws;
       try { ws = new Socket(address.href); } catch { report('reconnecting'); timer = setTimeout(connect, reconnectDelay); return; }
       socket = ws; connectionId = undefined; report('connecting');
-      const live = () => granted && epoch === thisEpoch && socket === ws;
-      let registrationTimer = setTimeout(() => { if (live() && !connectionId) ws.close(); }, 5000);
+      const current = () => granted && epoch === thisEpoch && socket === ws;
+      const live = () => current() && ws.readyState === 1;
+      const disconnect = () => {
+        if (!current()) return;
+        clearTimeout(registrationTimer); socket = undefined; connectionId = undefined; basisRequired = true;
+        ws.close(); report('reconnecting'); timer = setTimeout(connect, reconnectDelay);
+      };
+      let registrationTimer = setTimeout(() => { if (current() && !connectionId) disconnect(); }, 5000);
       let rateWindow = Date.now(), requests = 0;
+      const seenIds = new Set();
       ws.onopen = () => {
         if (live()) ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
           params:{protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities}}));
       };
       ws.onclose = () => {
         clearTimeout(registrationTimer);
-        if (!live()) return;
+        if (!current()) return;
         socket = undefined; connectionId = undefined; basisRequired = true;
         report('reconnecting'); timer = setTimeout(connect, reconnectDelay);
       };
-      ws.onerror = () => { if (live()) ws.close(); };
+      ws.onerror = () => { if (current()) disconnect(); };
       ws.onmessage = event => {
         if (!live()) return;
-        if (typeof event.data !== 'string' || event.data.length > MAX_FRAME || new TextEncoder().encode(event.data).byteLength > MAX_FRAME) { ws.close(); return; }
-        let message; try { message = JSON.parse(event.data); } catch { ws.close(); return; }
+        if (typeof event.data !== 'string' || event.data.length > MAX_FRAME || new TextEncoder().encode(event.data).byteLength > MAX_FRAME) { disconnect(); return; }
+        let message; try { message = JSON.parse(event.data); } catch { disconnect(); return; }
         if (!connectionId) {
-          if (message?.jsonrpc !== '2.0' || message.id !== 'register' || typeof message.result?.connectionId !== 'string' || !message.result.connectionId) { ws.close(); return; }
+          if (message?.jsonrpc !== '2.0' || message.id !== 'register' || typeof message.result?.connectionId !== 'string' || !message.result.connectionId) { disconnect(); return; }
           connectionId = message.result.connectionId; clearTimeout(registrationTimer); report('connected'); return;
         }
         const id = message?.id;
-        if (message?.jsonrpc !== '2.0' || !(typeof id === 'string' || Number.isSafeInteger(id)) || typeof message.method !== 'string') { ws.close(); return; }
+        if (message?.jsonrpc !== '2.0' || !(typeof id === 'string' && id.length <= MAX_ID_LENGTH || Number.isSafeInteger(id)) || typeof message.method !== 'string') { disconnect(); return; }
+        // Keep every ID until disconnect. Eviction would permit an old write to run twice.
+        if (seenIds.has(id) || seenIds.size >= MAX_IDS) { disconnect(); return; }
+        seenIds.add(id);
         if (Date.now() - rateWindow >= 10000) { rateWindow = Date.now(); requests = 0; }
         if (++requests > 120) { ws.send(JSON.stringify({jsonrpc:'2.0', id, error:{code:-32004,message:'LIMIT_EXCEEDED'}})); return; }
         if (++outstanding > MAX_PENDING) { outstanding--; ws.send(JSON.stringify({jsonrpc:'2.0', id, error:{code:-32004,message:'LIMIT_EXCEEDED'}})); return; }
@@ -84,7 +94,7 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
             try { result = await (message.method === 'scene.patchAtomic' ? controller.applyScenePatchAtomic(p.changes, {basis:p.basis}) : controller.applyScenePatch(p.changes, {basis:p.basis})); }
             catch (error) { basisRequired = true; throw error; }
           }
-          if (result?.failed?.outcome === 'unknown') basisRequired = true;
+          if (result?.failed?.outcome === 'unknown' || result?.failed?.code === 'STALE') basisRequired = true;
           return result;
         };
         const work = pending.then(invoke);
