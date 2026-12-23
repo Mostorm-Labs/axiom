@@ -60,7 +60,8 @@ bool read_lines(int fd, std::string& buffer, const std::function<bool(const std:
 }
 int supervise(const std::function<Child(bool)>& spawn, int input, int output, SupervisorOptions options) {
   if (!spawn || input < 0 || output < 0 || !options.initial_delay_ms || !options.max_delay_ms) return 1;
-  Child child; unsigned restarts = 0; bool stopping = false, ready = false;
+  Child child; unsigned restarts = 0; bool stopping = false, ready = false, broken_status = false;
+  auto channel_deadline = std::chrono::steady_clock::now();
   std::string controls, events;
   auto emit = [&](const Json& event) { return write_bytes(output,event.dump()+"\n",false); };
   auto launch = [&]() -> bool {
@@ -69,7 +70,7 @@ int supervise(const std::function<Child(bool)>& spawn, int input, int output, Su
 #ifdef SO_NOSIGPIPE
     int yes = 1; setsockopt(child.control,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes));
 #endif
-    ready = false; events.clear(); return true;
+    ready = false; broken_status = false; events.clear(); return true;
   };
   if (!launch()) return 1;
   while (!stopping) {
@@ -87,14 +88,22 @@ int supervise(const std::function<Child(bool)>& spawn, int input, int output, Su
         return true;
       })) stopping = true;
     }
-    if (!stopping && fds[1].revents & POLLIN) {
+    if (!stopping && (fds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
       if (!read_lines(child.status,events,[&](const std::string& line) {
         Json msg = Json::parse(line,nullptr,false);
         if (!msg.is_object() || !msg.contains("type") || !msg["type"].is_string()) return false;
         if (msg["type"] == "ready") { ready = true; msg["restarted"] = restarts != 0; msg["pid"] = child.pid; }
         return emit(msg);
-      })) { if (child.control >= 0) shutdown(child.control,SHUT_RDWR); }
+      })) {
+        // Give a cleanly exiting child time to finish, then fence one that
+        // remains alive without a usable status channel.
+        close(child.status); child.status = -1;
+        if (child.control >= 0) shutdown(child.control,SHUT_RDWR);
+        ready = false; broken_status = true;
+        channel_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(options.shutdown_ms);
+      }
     }
+    if (broken_status && std::chrono::steady_clock::now() >= channel_deadline) kill(child.pid,SIGKILL);
     int status = 0; pid_t exited = waitpid(child.pid,&status,WNOHANG);
     if (exited == child.pid) {
       close_child(child); child.pid = -1; ready = false;

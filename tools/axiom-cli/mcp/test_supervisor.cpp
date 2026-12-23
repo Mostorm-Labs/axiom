@@ -55,7 +55,14 @@ int main() {
       if(!pid) {
         close(control[0]);close(status_pipe[0]);const std::string ready="{\"type\":\"ready\"}\n";
         assert(write(status_pipe[1],ready.data(),ready.size())==static_cast<ssize_t>(ready.size()));
-        char c;while(read(control[1],&c,1)>0){} _exit(0);
+        char c;std::string line;
+        while(read(control[1],&c,1)>0) {
+          if(c!='\n'){line+=c;continue;}
+          auto command=Json::parse(line);line.clear();assert(command["type"]=="authorize" && command["requestId"]=="r");
+          const std::string reply="{\"type\":\"authorized\",\"requestId\":\"r\"}\n";
+          assert(write(status_pipe[1],reply.data(),reply.size())==static_cast<ssize_t>(reply.size()));
+        }
+        _exit(0);
       }
       close(control[1]);close(status_pipe[1]);return Child{pid,control[0],status_pipe[0]};
     };
@@ -63,7 +70,12 @@ int main() {
   }
   close(input[0]);close(output[1]);buffer.clear();pid_t child=-1;
   while(read(output[0],&c,1)==1) {if(c!='\n'){buffer+=c;continue;}auto event=Json::parse(buffer);buffer.clear();if(event["type"]=="ready"){child=event["pid"].get<pid_t>();break;}}
-  assert(child>0);close(input[1]);
+  assert(child>0);
+  auto control=Json({{"type","authorize"},{"requestId","r"},{"sessionId","s"},{"canvasId","c"}}).dump()+"\n";
+  assert(write(input[1],control.data(),control.size())==static_cast<ssize_t>(control.size()));
+  bool authorized=false;
+  while(read(output[0],&c,1)==1) {if(c!='\n'){buffer+=c;continue;}auto event=Json::parse(buffer);buffer.clear();if(event["type"]=="authorized"){authorized=event["requestId"]=="r";break;}}
+  assert(authorized);close(input[1]);
   while(read(output[0],&c,1)==1){if(c!='\n'){buffer+=c;continue;}auto event=Json::parse(buffer);buffer.clear();if(event["type"]=="stopped")break;}
   close(output[0]);assert(waitpid(supervisor,&status,0)==supervisor);assert(WIFEXITED(status)&&WEXITSTATUS(status)==0);
   assert(kill(child,0)==-1 && errno==ESRCH);
