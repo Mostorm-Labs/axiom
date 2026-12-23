@@ -25,7 +25,7 @@ test('mutual TLS binds verified certificate identities and persists explicit rev
   })};
   const start = async () => {
     const peer = new Promise(resolve=>{peerResolve=resolve;});
-    host = await createLoopbackTlsHost({credentials,store,WebSocketServer,rpc,onPeer:peerResolve});
+    host = await createLoopbackTlsHost({credentials,store,WebSocketServer,rpc,onPeer:value=>peerResolve(value)});
     return {port:await host.listen(0),peer};
   };
   const open = async (port,name='a',options={}) => {
@@ -52,6 +52,8 @@ test('mutual TLS binds verified certificate identities and persists explicit rev
     assert.throws(()=>host.register(peer.handle,registration),/PEER_UNAVAILABLE/);
     await assert.rejects(failedRevoke,/STORE_FAILED/); failSave = false;
     assert.throws(()=>host.register(peer.handle,registration),/PEER_UNAVAILABLE/);
+    const resumed = new Promise(resolve=>{peerResolve=resolve;});
+    socket = await open(started.port); peer = await resumed;
     await host.grantBoard(peer.handle,registration); host.register(peer.handle,registration);
     const peerId = peer.peerId, disconnected = once(socket,'close'); socket.close(); await disconnected;
     await host.revokePeer(peerId);

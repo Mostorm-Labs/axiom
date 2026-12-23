@@ -47,6 +47,7 @@ import {CompactChrome, compactMenu, WidthSample, type CompactMenu} from './src/c
 import {colorWheel} from './src/pen-art';
 import {EditorSettings, editorColors, type InkScheme, useEditorPreferences} from './src/editor-appearance';
 import {inkPreviewBadge} from './src/ink-preview-badge';
+import {createDemoLiveControl, type DemoLiveState} from './src/demo-live-control.mjs';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {
   compactLayout, demoChromeMode, landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
@@ -946,6 +947,43 @@ function DemoDialog({title, onClose, children}: {title: string; onClose: () => v
       )}
     </Modal>
   );
+}
+
+function DemoLiveDialog({controller, onClose}: {controller:DemoController;onClose:()=>void}) {
+  const styles = useDemoStyles();
+  const active = useRef(true);
+  const [state,setState] = useState<DemoLiveState>({phase:'unavailable',busy:false});
+  // No native adapter is supplied until verified TLS and protected key storage
+  // are implemented on this host. The panel remains fail-closed in the meantime.
+  const control = React.useMemo(() => createDemoLiveControl(null,controller,value => {
+    if (active.current) setState(value);
+  }),[controller]);
+  useEffect(() => {
+    active.current = true; setState(control.state);
+    return () => {active.current = false; void control.stop().catch(() => {});};
+  },[control]);
+  const invoke = (action:()=>Promise<void>) => {void action().catch(() => {});};
+  const unavailable = state.phase === 'unavailable';
+  const text:Record<DemoLiveState['phase'],string> = {
+    unavailable:'连接不可用：此 Windows 宿主尚未提供安全配对。',
+    off:'已停止。选择配对后，需分别确认设备和当前画板。',
+    confirm:'请通过可信渠道核对完整设备指纹，再确认配对。',
+    paired:'设备已配对，当前画板尚未授权。',
+    authorized:'当前画板已授权。',
+    stopping:'正在停止连接…',
+    error:'连接或安全检查失败，请停止后重试。',
+  };
+  return <DemoDialog title="设备连接" onClose={onClose}>
+    <Text accessibilityLiveRegion="polite" style={styles.text}>{text[state.phase]}</Text>
+    {state.fingerprint && <Text selectable style={styles.text}>{state.fingerprint}</Text>}
+    <DemoButton label="配对设备" disabled={state.busy || state.phase !== 'off'} onPress={() => invoke(control.begin)} />
+    {state.phase === 'confirm' && <DemoButton label="确认设备指纹" disabled={state.busy} onPress={() => invoke(control.confirm)} />}
+    <DemoButton label="授权当前画板" disabled={state.busy || state.phase !== 'paired'} onPress={() => invoke(control.grant)} />
+    <DemoButton label="撤销画板授权" disabled={state.busy || state.phase !== 'authorized'} onPress={() => invoke(control.revokeBoard)} />
+    <DemoButton label="撤销设备配对" disabled={state.busy || !['paired','authorized'].includes(state.phase)} onPress={() => invoke(control.revokeDevice)} />
+    <DemoButton label="停止连接" disabled={unavailable || state.phase === 'off' || state.phase === 'stopping'} onPress={() => invoke(control.stop)} />
+    <DemoButton label="关闭" onPress={onClose} />
+  </DemoDialog>;
 }
 
 function NumberField({label, value, onCommit, integerMax}: {
@@ -2193,6 +2231,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const {preferences} = chromeTheme;
   const {pill} = preferences;
   const [settingsOpen,setSettingsOpen] = useState(false);
+  const [liveOpen,setLiveOpen] = useState(false);
+  useEffect(() => {if (!surfaceEnabled) setLiveOpen(false);},[surfaceEnabled]);
   const [build,setBuild] = useState<DemoBuildDetails>();
   const diagnosticsHost = React.useContext(InlineDiagnostics);
   const inlineDiagnostic = diagnosticsHost?.current?.controller === controller ? diagnosticsHost.current : undefined;
@@ -3358,6 +3398,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             setBackground(view.displayed);
           })} />
           <DemoButton {...menuAction} icon="image" label={board.export} disabled={!ready || !shareImage} onPress={() => setExporting(true)} />
+          {isWindows && <DemoButton {...menuAction} label="设备连接" disabled={!ready}
+            onPress={() => choose(() => setLiveOpen(true))} />}
           {onOpenDiagnostics && !hasInlineDiagnostics &&
             <DemoButton {...menuAction} icon="parameters" label="诊断" debug={landscape} disabled={!ready} onPress={() => choose(onOpenDiagnostics)} />}
           <DemoButton {...menuAction} icon="redo" label={viewMounted ? board.detach : '重新挂载'} onPress={() => choose(() => setViewMounted(current => !current))} />
@@ -3976,6 +4018,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           demoSettings.set({'axiom.demo.theme':view.appearance});
         })} setGlass={chromeTheme.setGlassEnabled}
         icon={(icon,color)=><ChromeIcon icon={icon} size={16} color={color} />} />}
+      {liveOpen && surfaceEnabled && <DemoLiveDialog controller={controller} onClose={() => setLiveOpen(false)} />}
       {creatingBoard && onCreateBoard && <DrawingPresetDialog initial={preferences.preset}
         onClose={() => setCreatingBoard(false)} apply={onCreateBoard} />}
       {switchDialog && <DemoDialog title={DEMO_BOARD_CHROME.switchBoard} onClose={() => setSwitchDialog(undefined)}>

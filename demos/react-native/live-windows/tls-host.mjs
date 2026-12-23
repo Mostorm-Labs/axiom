@@ -81,13 +81,18 @@ export async function createLoopbackTlsHost({credentials, store, WebSocketServer
     return update(next => {const boards = next.get(peerId); if (!boards) unavailable(); boards.add(boardKey(board));});};
   const revokeBoardForDevice = (peerId,board) => {if (!/^[a-f0-9]{64}$/.test(peerId) || !validBoard(board)) throw new Error('INVALID_BOARD');
     return update(next => {const boards = next.get(peerId); if (!boards) unavailable(); boards.delete(boardKey(board));},
-      () => {for (const record of records) {
-        if (record.peerId === peerId && record.target && boardKey(record.target) === boardKey(board))
-          adapter.revokeBoard(record.handle,record.target);
-      }});};
+      () => {let failure; for (const record of records) {
+        if (record.peerId !== peerId || !record.target || boardKey(record.target) !== boardKey(board)) continue;
+        try {adapter.revokeBoard(record.handle,record.target);} catch (error) {failure = error;}
+        finally {record.live = false; record.socket.terminate();}
+      } if (failure) throw failure;});};
   const revokeBoard = (handle,board) => revokeBoardForDevice(get(handle).peerId,board);
   const revokePeer = peerId => {if (!/^[a-f0-9]{64}$/.test(peerId)) unavailable();
-    return update(next => {if (!next.delete(peerId)) unavailable();},() => adapter.revokeDevice(peerId));};
+    return update(next => {if (!next.delete(peerId)) unavailable();},() => {
+      try {adapter.revokeDevice(peerId);} finally {
+        for (const record of records) if (record.peerId === peerId) {record.live = false; record.socket.terminate();}
+      }
+    });};
   const revokeDevice = handle => revokePeer(get(handle).peerId);
   const register = (handle,registration) => {
     if (!policy.authorize(handle,registration,'register')) unavailable();

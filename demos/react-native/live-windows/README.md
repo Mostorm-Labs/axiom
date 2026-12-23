@@ -1,11 +1,12 @@
 # RN Windows Live host lifecycle candidate
 
 The RN integration seam is off by default and accepts only a P0 loopback `ws:`
-URL. It does not implement a Windows TLS transport, a user interface, or
-package registration. It is not connected to
-the RN Windows Demo yet. Do not use it to claim remote access or device
-authentication. Those require the separately owned P1 transport and protocol,
-an explicit user-facing pairing flow, and platform verification.
+URL. The Windows Demo board menu has a device connection panel, but it supplies
+no native adapter and explicitly reports that secure pairing is unavailable;
+it cannot enable a connection. The panel's pairing, per-board grant, revocation
+and stop state machine is tested with a simulated adapter. Windows TLS transport,
+non-exportable or protected TLS keys, and platform verification remain required
+before connecting a real adapter or enabling the controls.
 
 The host supplies `createLiveAgent` from the matching P0 Agent, the attached
 public RN Controller, the RN WebSocket implementation and a platform CSPRNG
@@ -27,9 +28,10 @@ File mode is independent and unchanged.
 The independent in-memory pairing policy and its limitations are described in
 [PAIRING-CONTRACT.md](PAIRING-CONTRACT.md). It is not installed as a security
 gate on the P0 server. `tls-host.mjs` separately provides an opt-in Node mTLS
-listener bound only to `127.0.0.1` and calls the 49 trusted adapter interface;
-the adapter is substituted in its TLS test until its implementation is available
-for integration. A test-only store persists across host recreation in memory.
+listener bound only to `127.0.0.1` and calls the 49 trusted adapter interface.
+An isolated test uses 49 commit `b246432eaf8dfcf106bb3dedba319afaf197c20d`
+with real mTLS and a simulated Controller and store. The test-only store
+persists across host recreation in memory.
 The Demo's Windows Credential Manager module stores only a bounded grant
 snapshot; it has not been compiled or tested on Windows, does not hold TLS
 private keys, and is not wired into the Node host or Demo UI. Multiple processes
