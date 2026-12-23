@@ -54,6 +54,12 @@ def main():
     version = json.loads((sdk / "share/axiom-native/version.json").read_text())
     if manifest["target"] != "macos-arm64" or manifest["sdk_version"] != version["displayVersion"]:
         raise ValueError("SDK target/version mismatch")
+    # The CLI compiles the locked header-only JSON library into its binary.
+    # Requiring its notice in the SDK manifest ensures it survives staging and
+    # participates in both the SDK and CLI package hash checks.
+    notice = "licenses/nlohmann-json/LICENSE.MIT"
+    if notice not in manifest["files"]:
+        raise ValueError("SDK manifest missing CLI dependency license: " + notice)
     for name, expected in manifest["files"].items():
         path = sdk / name
         if not path.resolve().is_relative_to(sdk) or digest(path) != expected:

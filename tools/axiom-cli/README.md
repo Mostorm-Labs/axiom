@@ -36,7 +36,8 @@ ctest --test-dir /tmp/axiom-cli-build --output-on-failure
 ```
 
 For a local macOS arm64 candidate, `package_macos.py` validates the installed
-SDK's manifest and copies only the SDK install, CLI, licenses, documentation,
+SDK's manifest, including the nlohmann-json license used by the CLI, and copies
+only the SDK install, CLI, licenses, documentation,
 and synthetic examples. It requires strict code signature verification of both
 the SDK framework and CLI before copying, after copying, and after extracting
 the staged ZIP. It compares framework files, permissions and symlink targets
@@ -45,7 +46,9 @@ does not sign the SDK. `verify_macos_package.py` strictly verifies both
 signatures again after a fresh extraction, then tests with network access and
 child process execution denied by the macOS sandbox. These scripts require
 Python only for packaging and verification; the CLI itself does not. Passing
-signature checks does not establish notarization or release qualification.
+signature checks does not establish notarization or release qualification. The
+offline verification also round-trips Chinese text and a Chinese filename; it
+does not establish CJK font availability or glyph rendering.
 
 ```sh
 python3 tools/axiom-cli/package_macos.py --sdk /path/to/native-sdk-install \

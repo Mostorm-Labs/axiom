@@ -99,6 +99,21 @@ class Signatures(unittest.TestCase):
             self.assertIn("strict codesign failed for CLI", result.stderr)
             self.assertFalse(archive.exists())
 
+    def test_packaging_rejects_missing_json_license_manifest_entry(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            root = Path(directory)
+            sdk = root / "sdk"
+            shutil.copytree(self.sdk, sdk, symlinks=True)
+            path = sdk / "native-manifest.json"
+            manifest = json.loads(path.read_text())
+            del manifest["files"]["licenses/nlohmann-json/LICENSE.MIT"]
+            path.write_text(json.dumps(manifest))
+            archive = root / "should-not-exist.zip"
+            result = self.package(sdk, CLI, archive)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SDK manifest missing CLI dependency license", result.stderr)
+            self.assertFalse(archive.exists())
+
     def assert_extraction_rejects_tamper(self, path, label):
         with tempfile.TemporaryDirectory(dir=self.root) as directory:
             root = Path(directory)

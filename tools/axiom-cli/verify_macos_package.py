@@ -69,6 +69,10 @@ def main(archive, mixed_path=None):
         subprocess.run(["/usr/bin/unzip", "-q", str(archive), "-d", str(tmp)], check=True)
         root = tmp / "axiom-cli-macos-arm64"
         metadata = json.loads((root / "CLI-MANIFEST.json").read_text())
+        notice = "licenses/nlohmann-json/LICENSE.MIT"
+        sdk_manifest = json.loads((root / "native-manifest.json").read_text())
+        assert notice in metadata["files"] and notice in sdk_manifest["files"], "missing CLI dependency license"
+        assert metadata["files"][notice] == sdk_manifest["files"][notice], "license manifest mismatch"
         for name, expected in metadata["files"].items():
             path = root / name
             assert path.resolve().is_relative_to(root)
@@ -110,6 +114,15 @@ def main(archive, mixed_path=None):
         run("new", "--output", empty)
         assert json.loads(empty.read_text()) == {"version": 1, "objects": []}
         run("validate", "-", "--json", input_data=source_bytes)
+        # Exercise UTF-8 contents and paths without relying on CJK fonts being
+        # installed or claiming that the included font can render those glyphs.
+        chinese = json.loads(source_bytes)
+        chinese["objects"][1]["content"] = "画布中文测试 🖌️"
+        chinese_path = tmp / "中文画布.json"
+        chinese_path.write_text(json.dumps(chinese, ensure_ascii=False), encoding="utf-8")
+        run("validate", chinese_path, "--json")
+        chinese_readback = json.loads(run("query", chinese_path, "--kind", "text", "--json").stdout)
+        assert chinese_readback["objects"][0]["content"] == chinese["objects"][1]["content"]
         for kind in ("shape", "text", "roundStroke", "connector"):
             result = run("query", "-", "--kind", kind, input_data=source_bytes)
             assert len(json.loads(result.stdout)["objects"]) == 1
