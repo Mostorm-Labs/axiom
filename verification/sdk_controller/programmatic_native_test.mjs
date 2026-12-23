@@ -17,6 +17,17 @@ try {
   const sdk=createTransportController({owner:'programmatic-native',version:SDK_VERSION,request:raw,subscribe(){return()=>{};},close:()=>raw('close')});
   assert.equal((await sdk.readBuildInfo()).sdkVersion,SDK_VERSION);
   await sdk.multi.setPermission('localSingleUser');
+  const atomicShape={id:'19400000000000000000000000000020',kind:'shape',shape:'rectangle',
+    transform:[1,0,0,1,5,5],width:10,height:10,
+    style:{fill:[1,1,1,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:1,opacity:1}};
+  const atomicBasis=await sdk.readSceneBasis();
+  const atomic=await sdk.applyScenePatchAtomic([{action:'add',after:atomicShape}],{basis:atomicBasis});
+  assert.equal(atomic.status,'applied');assert.equal(atomic.commit.operationId.length,32);
+  assert.equal((await sdk.importSceneJsonAtomic({version:1,objects:[atomicShape]},{basis:atomic.basis})).status,'noChange');
+  await assert.rejects(sdk.importSceneJsonAtomic({version:1,objects:[atomicShape]},{basis:atomicBasis}),e=>e.code==='STALE');
+  await sdk.undo();assert.equal((await sdk.readSceneIndex()).objects.length,0);
+  await sdk.redo();assert.equal((await sdk.readSceneIndex()).objects.length,1);
+  await sdk.undo();
   const before=await sdk.readState();
   const stroke=await sdk.submitStroke({brush:{size:4,color:[0,0,1,1]},samples:[{x:10,y:20,tMs:0},{x:40,y:50,tMs:16}]});
   assert.equal(stroke.objectId.length,32);assert.equal(stroke.commit.operationId.length,32);

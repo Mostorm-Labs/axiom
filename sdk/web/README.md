@@ -61,6 +61,11 @@ stale generation; it does not implement a scene-level retry or merge protocol.
 `readSceneBasis()` obtains the target document and Runtime identity fence.
 `importSceneJson(scene, {basis})` performs an additive import;
 `applyScenePatch(changes, {basis})` applies explicit before/after changes.
+`importSceneJsonAtomic` and `applyScenePatchAtomic` provide a separately
+advertised, single-Operation path for supported root shape additions. Check
+`readBuildInfo().features.scenePatchAtomic`; unsupported changes reject rather
+than falling back to the incremental methods. See `api/scene-json.md` for the
+exact subset and commit semantics.
 The versioned format, supported subset, resource rules, ordering, failure
 receipts and recovery procedure are specified in
 `api/scene-json.md` and `api/scene-json.schema.json`. These calls reject unsupported

@@ -11,6 +11,10 @@ import path from 'node:path';
 import { validateSceneJson } from '@mostorm/axiom';
 
 const args = process.argv.slice(2);
+if (args[0] === '--live-port') {
+  const { startLiveStdio } = await import('./live-stdio.js');
+  await startLiveStdio(args);
+} else {
 const validName = (name: string) => /^[A-Za-z0-9_-]+\.axiom\.json$/.test(name);
 if ((args.length !== 4 && args.length !== 6) || args[0] !== '--directory' || args[2] !== '--target' ||
     !path.isAbsolute(args[1]) || !validName(args[3]) || (args.length === 6 &&
@@ -52,7 +56,7 @@ const requireRevision = (expected:string) => {
   if (!scene) throw new Error('NO_OPEN_BOARD');
   if (expected !== revision) throw new Error('STALE');
 };
-const server = new McpServer({name:'@mostorm/axiom-mcp',version:'0.1.0'});
+const server = new McpServer({name:'@mostorm/axiom-mcp',version:'0.2.0'});
 server.registerTool('create_board',{description:'Create the explicitly granted target as an empty file; never replace.',inputSchema:{}},async()=>serial(async()=>{
   await fileOp('create',args[3],'{"version":1,"objects":[]}\n');
   return textResult({status:'saved'});
@@ -103,3 +107,4 @@ server.registerTool('save_as',{description:'Write the draft to the separately au
   return textResult(await fileOp('create',args[5],JSON.stringify(scene,null,2)+'\n'));
 }));
 await server.connect(new StdioServerTransport());
+}

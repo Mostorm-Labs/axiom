@@ -11,8 +11,8 @@ from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, copy_file, stag
 
 
 SHARED = ('demo-controls.mjs', 'demo-controls.d.mts', 'demo-board-file.mjs', 'demo-board-file.d.mts')
-WEB_FILES = ('example.html', 'pen-rack.mjs', 'pen-rack.css', 'demo-boards.mjs', 'demo-diagnostics.mjs', 'serve.py')
-WEB_DEMO_REQUIRED = (*WEB_FILES, 'demo-icon.svg', 'index.html',
+WEB_FILES = ('example.html', 'pen-rack.mjs', 'pen-rack.css', 'demo-boards.mjs', 'demo-diagnostics.mjs', 'demo-live.mjs', 'serve.py')
+WEB_DEMO_REQUIRED = (*WEB_FILES, 'axiom-live.mjs', 'demo-icon.svg', 'index.html',
                      *('api/' + name for name in SHARED),
                      *EXTERNAL_FONT_PAYLOAD)
 WINDOWS_EXAMPLE = ('CMakeLists.txt', 'example.cmake', 'main.cpp',
@@ -48,6 +48,7 @@ def stage_web_demo(repo, sdk, output):
     _stage_shared(repo, output / 'api')
     for name in WEB_FILES:
         copy_file(repo / 'demos/web' / name, output / name)
+    copy_file(repo / 'packages/axiom-live/index.mjs', output / 'axiom-live.mjs')
     copy_file(repo / 'demos/assets/icon.svg', output / 'demo-icon.svg')
     stage_external_fonts(repo, output)
     copy_file(output / 'example.html', output / 'index.html')

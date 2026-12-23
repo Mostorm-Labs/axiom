@@ -28,6 +28,7 @@ class RuntimeFacade {
   [[nodiscard]] virtual ProgrammaticStrokeResult insertProgrammaticRoundStroke(const ProgrammaticRoundStrokeInsert&) { return {}; }
   [[nodiscard]] virtual ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticShapeResult insertProgrammaticShapesAtomic(const std::vector<ProgrammaticShapeRequest>&, std::uint64_t) { return {}; }
   [[nodiscard]] virtual ProgrammaticShapeSnapshot readProgrammaticShape(foundation::ObjectId) const { return {}; }
   [[nodiscard]] virtual ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) { return {}; }

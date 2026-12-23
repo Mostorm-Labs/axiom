@@ -1,0 +1,203 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createLiveAgent} from '../index.mjs';
+
+class Socket {
+  static all = [];
+  constructor(url) { this.url = url; this.sent = []; this.readyState = 0; Socket.all.push(this); }
+  send(value) { this.sent.push(JSON.parse(value)); }
+  close() { this.closed = true; this.readyState = 3; this.onclose?.(); }
+  open() { this.readyState = 1; this.onopen(); }
+  receive(value) { this.onmessage({data: JSON.stringify(value)}); }
+}
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+function setup(overrides = {}, options = {}) {
+  Socket.all = [];
+  const calls = [];
+  const controller = {
+    exportSceneJson: async () => { calls.push('read'); return {basis:{complete:'basis'},scene:{}}; },
+    importSceneJson: async (scene, options) => { calls.push(['import', scene, options]); return {status:'failed', results:[{status:'applied'}], failed:{outcome:'unknown'}, remainingFrom:1}; },
+    applyScenePatch: async (changes, options) => { calls.push(['patch', changes, options]); return {status:'applied'}; },
+    exportImage: async () => ({bytes:new Uint8Array([1, 2, 3]), mimeType:'image/png', width:2, height:3, generation:'9'}),
+    ...overrides,
+  };
+  let generation = 0;
+  const agent = createLiveAgent({controller, sessionId:'s', canvasId:'c', WebSocket:Socket, reconnectDelay:1, newGeneration:() => `g${++generation}`, ...options});
+  return {agent,calls};
+}
+function register(agent) {
+  agent.start({url:'ws://127.0.0.1:8765',token:'secret'});
+  const socket = Socket.all.at(-1); socket.open();
+  const {capabilities, ...registration} = socket.sent[0].params;
+  assert.deepEqual(registration, {protocol:'axiom-live/1',token:'secret',sessionId:'s',canvasId:'c',generation:'g1'});
+  assert.deepEqual(capabilities.slice(0,4), ['scene.read','scene.import','scene.patch','scene.screenshot']);
+  socket.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'conn'}});
+  return socket;
+}
+const request = (socket, id, method, extra = {}, target = {sessionId:'s',canvasId:'c',connectionId:'conn'}) => socket.receive({jsonrpc:'2.0',id,method,params:{target,...extra}});
+const response = (socket, id) => socket.sent.find(item => item.id === id);
+
+test('explicit grant, target isolation, screenshot, partial results and fresh basis after unknown', async () => {
+  const {agent,calls} = setup();
+  assert.equal(agent.state, 'stopped'); assert.equal(Socket.all.length, 0);
+  assert.throws(() => agent.start({url:'ws://example.com',token:'secret'}), /LOOPBACK/);
+  const socket = register(agent); assert.equal(agent.state, 'connected');
+  request(socket, 1, 'scene.read', {}, {sessionId:'s',canvasId:'other',connectionId:'conn'});
+  request(socket, 2, 'scene.patch', {basis:{},changes:[]});
+  request(socket, 3, 'scene.read');
+  request(socket, 4, 'scene.import', {basis:{complete:'basis'},scene:{objects:[]}});
+  request(socket, 5, 'scene.patch', {basis:{complete:'basis'},changes:[]});
+  request(socket, 6, 'scene.screenshot');
+  await tick();
+  assert.equal(response(socket,1).error.code,-32002);
+  assert.equal(response(socket,2).error.code,-32006);
+  assert.equal(response(socket,4).result.failed.outcome,'unknown');
+  assert.equal(response(socket,5).error.code,-32006);
+  assert.deepEqual(response(socket,6).result,{mimeType:'image/png',data:'AQID',width:2,height:3,generation:'9'});
+  assert.deepEqual(calls,['read',['import',{objects:[]},{basis:{complete:'basis'}}]]);
+  agent.stop(); assert.equal(agent.state,'stopped'); assert.ok(socket.closed);
+});
+
+test('reconnect changes generation and rejects old connection, never replays writes', async () => {
+  const {agent,calls} = setup(); const first = register(agent);
+  request(first,1,'scene.read'); await tick();
+  first.close(); await new Promise(resolve => setTimeout(resolve,10));
+  const second = Socket.all.at(-1); assert.notEqual(second,first); second.open();
+  assert.equal(second.sent[0].params.generation,'g2');
+  second.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'new'}});
+  request(second,2,'scene.read'); await tick(); assert.equal(response(second,2).error.code,-32002);
+  request(second,3,'scene.patch',{basis:{},changes:[]},{sessionId:'s',canvasId:'c',connectionId:'new'}); await tick();
+  assert.equal(response(second,3).error.code,-32006); assert.deepEqual(calls,['read']); agent.stop();
+});
+
+test('revocation prevents queued calls while admitted operation may finish', async () => {
+  let finish;
+  const {agent,calls} = setup({exportSceneJson:() => new Promise(resolve => { finish = resolve; })});
+  const socket = register(agent); request(socket,1,'scene.read'); await tick();
+  request(socket,2,'scene.patch',{basis:{},changes:[]}); agent.stop(); finish({basis:{}}); await tick();
+  assert.equal(response(socket,1),undefined); assert.equal(response(socket,2),undefined); assert.deepEqual(calls,[]);
+});
+
+test('atomic is advertised only when provided and partial conflict passes through', async () => {
+  const partial = {status:'failed',results:[{status:'applied'}],failed:{code:'CONFLICT',outcome:'rejected'},remainingFrom:1};
+  const {agent} = setup({readBuildInfo: () => ({features:{scenePatchAtomic:1}}), applyScenePatchAtomic: async () => partial}); const socket = register(agent);
+  assert.ok(socket.sent[0].params.capabilities.includes('scene.patchAtomic'));
+  request(socket,1,'scene.read'); request(socket,2,'scene.patchAtomic',{basis:{complete:'basis'},changes:[]}); await tick();
+  assert.deepEqual(response(socket,2).result,partial); agent.stop();
+});
+
+test('atomic feature and method are both required, regardless of host option', async () => {
+  for (const overrides of [
+    {applyScenePatchAtomic:async()=>({status:'applied'})},
+    {readBuildInfo:()=>({features:{scenePatchAtomic:0}}), applyScenePatchAtomic:async()=>({status:'applied'})},
+    {readBuildInfo:()=>({features:{scenePatchAtomic:1}})},
+    {readBuildInfo:()=>{throw Error('unavailable');},applyScenePatchAtomic:async()=>({status:'applied'})},
+  ]) {
+    const {agent}=setup(overrides, {atomicPatch:true});const socket=register(agent);
+    assert.equal(socket.sent[0].params.capabilities.includes('scene.patchAtomic'),false);
+    request(socket,1,'scene.patchAtomic',{basis:{},changes:[]});await tick();assert.equal(response(socket,1).error.code,-32003);agent.stop();
+  }
+});
+
+test('async Controller capability discovery waits for authorization and honors stop', async () => {
+  let resolve,reads=0;
+  const {agent}=setup({readBuildInfo:()=>{reads++;return new Promise(r=>{resolve=r;});},applyScenePatchAtomic:async()=>({status:'noChange'})});
+  assert.equal(reads,0);agent.start({url:'ws://127.0.0.1:8765',token:'secret'});
+  const socket=Socket.all.at(-1);socket.open();assert.equal(reads,1);assert.equal(socket.sent.length,0);
+  agent.stop();resolve({features:{scenePatchAtomic:1}});await tick();assert.equal(socket.sent.length,0);
+});
+
+test('async Controller advertises atomic and an interrupted write is not replayed', async () => {
+  let finish, writes=0;
+  const {agent}=setup({readBuildInfo:async()=>({features:{scenePatchAtomic:1}}),applyScenePatchAtomic:()=>{writes++;return new Promise(r=>{finish=r;});}});
+  agent.start({url:'ws://127.0.0.1:8765',token:'secret'});const first=Socket.all.at(-1);first.open();await tick();
+  assert.ok(first.sent[0].params.capabilities.includes('scene.patchAtomic'));
+  first.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'conn'}});request(first,1,'scene.read');await tick();
+  request(first,2,'scene.patchAtomic',{basis:{full:'basis'},changes:[]});await tick();first.close();await new Promise(r=>setTimeout(r,10));
+  const second=Socket.all.at(-1);second.open();await tick();second.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'new'}});
+  request(second,3,'scene.patchAtomic',{basis:{full:'basis'},changes:[]},{sessionId:'s',canvasId:'c',connectionId:'new'});
+  finish({status:'applied'});await tick();assert.equal(writes,1);assert.equal(response(first,2),undefined);assert.equal(response(second,3).error.code,-32006);agent.stop();
+});
+
+test('atomic noChange and rejection preserve the basis and consume the read', async () => {
+  const basis={owner:'opaque',documentId:'0123456789abcdef0123456789abcdef',target:{viewId:'1',runtimeEpoch:'2',viewEpoch:'3',attachmentEpoch:'4'},generation:'42'};
+  const value={status:'noChange',basis,generation:'42',results:[]};let calls=0,received;
+  const {agent}=setup({readBuildInfo:()=>({features:{scenePatchAtomic:1}}),applyScenePatchAtomic:async(changes,options)=>{calls++;received={changes,options};if(calls===2)throw Object.assign(new Error('unsupported'),{code:'UNSUPPORTED_ATOMIC'});return value;}});
+  const socket=register(agent);request(socket,1,'scene.read');request(socket,2,'scene.patchAtomic',{basis,changes:[]});await tick();
+  assert.deepEqual(response(socket,2).result,value);assert.deepEqual(received,{changes:[],options:{basis}});
+  request(socket,3,'scene.patchAtomic',{basis,changes:[]});await tick();assert.equal(response(socket,3).error.code,-32006);assert.equal(calls,1);
+  request(socket,4,'scene.read');request(socket,5,'scene.patchAtomic',{basis,changes:[]});await tick();assert.equal(response(socket,5).error.data.sdkCode,'UNSUPPORTED_ATOMIC');
+  request(socket,6,'scene.patchAtomic',{basis,changes:[]});await tick();assert.equal(response(socket,6).error.code,-32006);assert.equal(calls,2);agent.stop();
+});
+
+test('SDK errors preserve safe conflict codes and require a new read', async () => {
+  const {agent} = setup({applyScenePatch: async () => { throw Object.assign(new Error('private details'), {code:'SCENE_CONFLICT'}); }});
+  const socket = register(agent);
+  request(socket,1,'scene.read'); request(socket,2,'scene.patch',{basis:{},changes:[]});
+  request(socket,3,'scene.patch',{basis:{},changes:[]}); await tick();
+  assert.deepEqual(response(socket,2).error,{code:-32603,message:'SDK_ERROR',data:{sdkCode:'SCENE_CONFLICT'}});
+  assert.equal(response(socket,3).error.code,-32006); agent.stop();
+});
+
+test('oversized screenshots are rejected', async () => {
+  const {agent} = setup({exportImage: async () => ({bytes:new Uint8Array(8 * 1024 * 1024 + 1),mimeType:'image/png'})});
+  const socket = register(agent); request(socket,1,'scene.screenshot'); await tick();
+  assert.equal(response(socket,1).error.code,-32004); agent.stop();
+});
+
+test('a write interrupted by disconnect is never replayed and requires a read', async () => {
+  let finish, writes = 0;
+  const {agent} = setup({applyScenePatch: () => { writes++; return new Promise(resolve => { finish = resolve; }); }});
+  const first = register(agent); request(first,1,'scene.read'); await tick();
+  request(first,2,'scene.patch',{basis:{complete:'basis'},changes:[]}); await tick();
+  first.close(); await new Promise(resolve => setTimeout(resolve,10));
+  const second = Socket.all.at(-1); second.open(); second.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'new'}});
+  request(second,3,'scene.patch',{basis:{complete:'basis'},changes:[]},{sessionId:'s',canvasId:'c',connectionId:'new'});
+  finish({status:'applied'}); await tick();
+  assert.equal(writes,1); assert.equal(response(first,2),undefined); assert.equal(response(second,3).error.code,-32006); agent.stop();
+});
+
+test('a duplicate in-flight request closes the connection without a second SDK call', async () => {
+  let finish, writes = 0;
+  const {agent} = setup({applyScenePatch: () => { writes++; return new Promise(resolve => { finish = resolve; }); }}, {reconnectDelay:10000});
+  const socket = register(agent); request(socket,'r','scene.read'); await tick();
+  request(socket,1,'scene.patch',{basis:{},changes:[]}); await tick();
+  request(socket,1,'scene.patch',{basis:{},changes:[]});
+  assert.equal(socket.closed,true); finish({status:'applied'}); await tick();
+  assert.equal(writes,1); assert.equal(response(socket,1),undefined); agent.stop();
+});
+
+test('a duplicate settled ID, including a rate-limited ID, closes without replay', async () => {
+  let writes=0; const {agent} = setup({applyScenePatch:async()=>{ writes++; return {status:'applied'}; }}, {reconnectDelay:10000});
+  const socket=register(agent); request(socket,'read','scene.read'); request(socket,1,'scene.patch',{basis:{},changes:[]}); await tick();
+  request(socket,1,'scene.patch',{basis:{},changes:[]}); await tick();
+  assert.equal(writes,1); assert.equal(socket.closed,true); agent.stop();
+  const next=setup({}, {reconnectDelay:10000});const s=register(next.agent);
+  for(let i=0;i<121;i++) request(s,i,'scene.read');
+  assert.equal(response(s,120).error.code,-32004);
+  request(s,120,'scene.patch',{basis:{},changes:[]});assert.equal(s.closed,true);next.agent.stop();
+});
+
+test('bounded request IDs close the connection rather than forgetting an old ID', async () => {
+  const {agent} = setup({}, {reconnectDelay:10000}); const socket = register(agent);
+  for(let i=0;i<4096;i++) request(socket,i,'scene.read');
+  assert.equal(socket.closed,undefined);
+  request(socket,4096,'scene.read'); assert.equal(socket.closed,true); agent.stop(); await tick();
+});
+
+test('structured stale partial result is retained and requires fresh read before write', async () => {
+  const partial={status:'failed',results:[{status:'applied'}],failed:{index:1,code:'STALE',outcome:'rejected'},remainingFrom:2};
+  let writes=0; const {agent}=setup({applyScenePatch:async()=>{writes++;return partial;}});const socket=register(agent);
+  request(socket,1,'scene.read'); request(socket,2,'scene.patch',{basis:{},changes:[]});
+  request(socket,3,'scene.patch',{basis:{},changes:[]}); await tick();
+  assert.deepEqual(response(socket,2).result,partial); assert.equal(response(socket,3).error.code,-32006); assert.equal(writes,1);
+  request(socket,4,'scene.read');request(socket,5,'scene.patch',{basis:{},changes:[]});await tick();assert.equal(writes,2);agent.stop();
+});
+
+test('a socket in closing state fences queued work before its close event', async () => {
+  let finish, writes=0;
+  const {agent}=setup({exportSceneJson:()=>new Promise(resolve=>{finish=resolve;}),applyScenePatch:async()=>{writes++;}});
+  const socket=register(agent);request(socket,1,'scene.read');await tick();request(socket,2,'scene.patch',{basis:{},changes:[]});
+  socket.readyState=2;finish({basis:{}});await tick();assert.equal(writes,0);assert.equal(response(socket,2),undefined);
+  socket.close();agent.stop();
+});

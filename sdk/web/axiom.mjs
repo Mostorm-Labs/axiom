@@ -4,7 +4,7 @@ import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal
 import {adaptController} from '../api/internal/controller.mjs';
 import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
-import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch} from '../api/internal/scene-json.mjs';
+import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from '../api/internal/scene-json.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
 export {validateSceneJson} from '../api/internal/scene-json.mjs';
 // Indexed by the private hover reply. Only the Runtime classifies hit zones.
@@ -1006,6 +1006,8 @@ export async function createRuntime({mount, documentId, restore, initialResource
       exportSceneJson:()=>exportSceneJson(api,id),
       importSceneJson:(scene,options)=>importSceneJson(api,id,scene,options),
       applyScenePatch:(changes,options)=>applyScenePatch(api,id,changes,options),
+      importSceneJsonAtomic:(scene,options)=>importSceneJsonAtomic(api,id,args=>enqueue(()=>call('insertSceneShapesAtomic',args),false),scene,options),
+      applyScenePatchAtomic:(changes,options)=>applyScenePatchAtomic(api,id,args=>enqueue(()=>call('insertSceneShapesAtomic',args),false),changes,options),
       groupObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('groupObjects',args),false);},
       deleteObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('deleteObjects',args),false);},
       transformObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','matrix','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('transformObjects',args),false);},

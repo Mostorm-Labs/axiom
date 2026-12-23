@@ -133,6 +133,55 @@ const sameObject = (a,b) => {
   return equal(project(a),project(b));
 };
 
+// Only root shapes with translation transforms can currently be represented
+// without changing their semantics in one InsertObjects operation.
+export async function importSceneJsonAtomic(source, owner, submit, input, options) {
+  const fail=(code,details={})=>{throw new AxiomError(code,code,details);};
+  const scene=copyValue(input); options=copyValue(options);
+  validateSceneJson(scene);
+  if(!keys(options,['basis']) || !isObject(options.basis)) fail('INVALID_ARGUMENT');
+  if(options.basis.owner!==owner) fail('WRONG_RUNTIME');
+  if(!((await source.readBuildInfo()).features?.scenePatchAtomic===1)) fail('UNSUPPORTED_ATOMIC');
+  for(const [index,object] of scene.objects.entries()) {
+    if(object.kind!=='shape' || object.transform.slice(0,4).some((v,i)=>v!==[1,0,0,1][i]))
+      fail('UNSUPPORTED_ATOMIC',{index,id:object.id});
+  }
+  const basis=await readSceneBasis(source,owner);
+  if(!sameBasis(options.basis,basis)) fail('STALE');
+  const index=await source.readSceneIndex();
+  if(index.generation!==basis.generation) fail('STALE');
+  const existing=new Map(index.objects.map(o=>[o.objectId,o.kind]));
+  const objects=[], results=[];
+  for(const [i,object] of scene.objects.entries()) {
+    if(!existing.has(object.id)) { objects.push(object);results.push({id:object.id,status:'applied'});continue; }
+    if(existing.get(object.id)!=='shape') fail('CONFLICT',{index:i,id:object.id});
+    let current;
+    try {current=await source.readShape(object.id);} catch(error) {
+      if(error.code==='UNSUPPORTED') fail('CONFLICT',{index:i,id:object.id}); throw error;
+    }
+    if(current.generation!==basis.generation) fail('STALE');
+    const {generation,...value}=current;
+    if(!sameObject(value,object)) fail('CONFLICT',{index:i,id:object.id});
+    results.push({id:object.id,status:'alreadyApplied'});
+  }
+  const {owner:ignored,...nativeBasis}=basis;
+  const receipt=await submit({basis:nativeBasis,objects});
+  const finalBasis={...basis,generation:receipt.generation};
+  return {status:receipt.changed?'applied':'noChange',basis:finalBasis,generation:receipt.generation,
+    ...(receipt.changed?{commit:receipt.commit}:{}),results};
+}
+
+export async function applyScenePatchAtomic(source, owner, submit, input, options) {
+  const changes=copyValue(input);options=copyValue(options);
+  if(!Array.isArray(changes) || changes.length>4096) throw new AxiomError('INVALID_ARGUMENT');
+  const objects=changes.map((change,index)=>{
+    if(!keys(change,['action','after']) || change.action!=='add')
+      throw new AxiomError('UNSUPPORTED_ATOMIC','UNSUPPORTED_ATOMIC',{index});
+    return change.after;
+  });
+  return importSceneJsonAtomic(source,owner,submit,{version:1,objects},options);
+}
+
 // Initial additive import. The preflight rejects unsupported objects before
 // writing; each item then commits independently with a generation fence.
 export async function importSceneJson(source, owner, input, options) {
