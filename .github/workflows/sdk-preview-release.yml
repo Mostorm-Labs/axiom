@@ -139,8 +139,12 @@ jobs:
       - name: Check five logical platform profiles and enforce the decision
         working-directory: w${{ github.run_id }}
         env:
-          CADENCE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
+          CADENCE: RELEASE
         run: bash .github/routing/release-conformance.sh
+      - name: Archive per-subject decisions in the job log and summary
+        if: always()
+        working-directory: w${{ github.run_id }}
+        run: python3 .github/routing/report-conformance.py
       - name: Remove isolated Mac checkout
         if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
         shell: bash
