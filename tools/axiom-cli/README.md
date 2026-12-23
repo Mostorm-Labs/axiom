@@ -37,14 +37,15 @@ ctest --test-dir /tmp/axiom-cli-build --output-on-failure
 
 For a local macOS arm64 candidate, `package_macos.py` validates the installed
 SDK's manifest and copies only the SDK install, CLI, licenses, documentation,
-and synthetic examples. It writes a ZIP, SHA-256 file and package manifest.
-`verify_macos_package.py` unpacks it into a fresh directory and tests it with
-network access and child process execution denied by the macOS sandbox. These
-scripts require Python only for packaging and verification; the CLI itself does
-not. The candidate is ad hoc signed, not notarized or release qualified.
-The supplied 2.8.0.0 framework executes locally but `codesign --verify`
-fails because the framework's signature expects a resource seal that is not
-present; the SDK owner must fix and requalify it before distribution.
+and synthetic examples. It requires strict code signature verification of both
+the SDK framework and CLI before copying, after copying, and after extracting
+the staged ZIP. It compares framework files, permissions and symlink targets
+throughout, and publishes a ZIP and SHA-256 only after those checks pass; it
+does not sign the SDK. `verify_macos_package.py` strictly verifies both
+signatures again after a fresh extraction, then tests with network access and
+child process execution denied by the macOS sandbox. These scripts require
+Python only for packaging and verification; the CLI itself does not. Passing
+signature checks does not establish notarization or release qualification.
 
 ```sh
 python3 tools/axiom-cli/package_macos.py --sdk /path/to/native-sdk-install \
@@ -52,6 +53,11 @@ python3 tools/axiom-cli/package_macos.py --sdk /path/to/native-sdk-install \
   --output /tmp/axiom-cli-macos-arm64.zip
 python3 tools/axiom-cli/verify_macos_package.py /tmp/axiom-cli-macos-arm64.zip
 ```
+
+`test_package_signatures.py <sdk-install> <cli-binary>` tests preservation and
+rejection of damaged framework and CLI signatures at packaging and extraction.
+It creates and ad hoc signs a disposable SDK copy solely as a test fixture;
+it never modifies, replaces, or qualifies the supplied SDK installation.
 
 An SDK-less build permits file commands, but its `patch` only transforms the
 Scene JSON value; it performs no Runtime verification. `render` fails with

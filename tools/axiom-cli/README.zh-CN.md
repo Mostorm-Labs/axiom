@@ -1,6 +1,6 @@
 # Axiom Scene CLI：macOS Apple 芯片本地候选包
 
-需要 macOS 15 或更高版本及 arm64 Apple 芯片。此包为本地开发候选，SDK 尚未完成发布资格验证；程序使用临时签名，尚未经 Apple 公证。所用 SDK framework 的 `codesign --verify` 当前因资源封装缺失而失败，虽然已在本机通过执行验证；分发前需要 SDK 方修复并重新验证。无需安装 Node 或浏览器，也无需联网。请先在终端 `cd` 到解压后的目录。
+需要 macOS 15 或更高版本及 arm64 Apple 芯片。此包为本地开发候选，尚未经 Apple 公证或发布资格验证。打包时和解压后的离线验收均严格校验 framework 与 CLI 签名，但签名验证通过不代表已取得公证或发布资格。无需安装 Node 或浏览器，也无需联网。请先在终端 `cd` 到解压后的目录。
 
 ```sh
 ./bin/axiom scene new --output empty.scene.json

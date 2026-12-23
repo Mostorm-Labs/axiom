@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from package_macos import verify_signatures
 
 
 def check_png(data, width=320, height=180):
@@ -77,11 +78,8 @@ def main(archive, mixed_path=None):
             assert path.is_symlink() and str(path.readlink()) == expected
             assert path.resolve().is_relative_to(root)
         exe = (root / "bin/axiom").resolve()
-        signature = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(root / "lib/axiom.framework")], capture_output=True, text=True)
-        if signature.returncode:
-            print("SDK FRAMEWORK SIGNATURE NOT QUALIFIED: " + signature.stderr.strip())
-        else:
-            print("SDK framework code signature verified")
+        verify_signatures(root / "lib/axiom.framework", exe)
+        print("SDK framework and CLI strict code signature verification passed")
         # Assert the sandbox really denies both network and arbitrary subprocesses.
         network = "(version 1)(allow default)(deny network*)"
         with socket.socket() as listener:
