@@ -39,8 +39,16 @@ for an unknown write outcome. Error details MUST NOT include credentials.
 On disconnect or timeout after a write has been dispatched, the result is
 unknown even if it may have committed. Never replay it automatically; reconnect,
 select the new connectionId and read a fresh basis before any deliberate retry.
-On revocation deny new calls and close the connection; already admitted SDK
-operations may complete. A Runtime commit is not presentation or durability.
+On server revocation deny new calls and close the connection; requests already
+sent to the Agent may still enter the SDK until the Agent observes closure,
+and already admitted SDK operations may complete. The host must revoke its
+local Agent grant as well when the user revokes access or changes the board.
+A Runtime commit is not presentation or durability.
+
+The server generates a fresh request ID per call. IDs correlate responses;
+they are not idempotency keys, and v1 does not guarantee deduplication if a
+sender repeats an ID. A sender MUST NOT replay a write or reuse an outstanding
+ID. A late or duplicate response to an already settled request is ignored.
 
 The listener binds only 127.0.0.1. Limit frame/message size, request rate,
 connections, outstanding requests and screenshot size; do not log payloads or

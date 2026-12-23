@@ -53,6 +53,8 @@ node dist/server.js --live-port 4187 --live-origin http://localhost:5173
 
 `npm test` 构建后测试真实 MCP stdio 客户端、文件安全检查及模拟实时宿主；它不证明真实 UI、Axis 保存重开或远程行为。包外安装验证使用 SDK 候选 tarball 和 MCP 的 `npm pack` 产物，调用安装后的 CLI 创建、保存、重开场景并导入实时入口。此前原生 Runtime 验证见本工作区既有记录；该验证与本次隔离安装测试不同。
 
+`npm run test:contract` 使用真实本机 Server、B 的 `00e7fb2992026dabf82c762d71b3bf692dabc597` Agent 和模拟 Controller 验证撤权、断线、重复 ID、basis 及未知写入。默认从本地 Git 对象读取该 Agent 到临时目录；若对象不可用，可设置 `AXIOM_LIVE_AGENT_PATH` 指向待验证的 Agent 文件。该测试不使用真实 Runtime 或浏览器。Server 对 Agent 的所有写入错误保守返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，包括 Agent 报告的已知拒绝；必须先读回再决定是否重试。调用 ID 是响应关联标识而非幂等键，发送方不得重复发送写请求。
+
 流程图演示使用真实 MCP 客户端调用本服务，之后用单独的无头 Chrome 和匹配 Web SDK/WASM 渲染：
 
 ```sh
