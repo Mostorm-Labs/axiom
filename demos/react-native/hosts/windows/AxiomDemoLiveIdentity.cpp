@@ -66,7 +66,10 @@ bool selectIdentity(const std::string& fingerprint, Store& store, Certificate& c
     if (!store.handle) return false;
     PCCERT_CONTEXT cursor = nullptr;
     while ((cursor = CertEnumCertificatesInStore(store.handle, cursor)) != nullptr) {
-      if (matches(cursor, fingerprint)) { cert.handle = cursor; break; }
+      if (!matches(cursor, fingerprint)) continue;
+      if (cert.handle) {CertFreeCertificateContext(cursor);return false;}
+      cert.handle = CertDuplicateCertificateContext(cursor);
+      if (!cert.handle) {CertFreeCertificateContext(cursor);return false;}
     }
     if (!cert.handle || CertVerifyTimeValidity(nullptr, cert.handle->pCertInfo) != 0 || !clientUsage(cert.handle)) return false;
     HCRYPTPROV_OR_NCRYPT_KEY_HANDLE acquired = 0;

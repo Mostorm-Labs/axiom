@@ -37,14 +37,19 @@ export function createTrustedDemoAgent({controller,sessionId,canvasId,newId,open
       try {ws.close();} catch {} report('disconnected');};
     let capabilities = [], seen = new Set([registrationId]), requests = 0, windowStart = Date.now(), registrationSent = false;
     timer = setTimeout(() => {if (current() && !connectionId) disconnect();},registrationTimeoutMs);
-    const send = value => {if (!live()) return; try {ws.send(JSON.stringify(value));} catch {disconnect();}};
+    const send = value => {if (!live()) return; try {
+      const frame = JSON.stringify(value);
+      if (typeof frame !== 'string' || typeof TextEncoder !== 'function' || frame.length > MAX_FRAME ||
+          new TextEncoder().encode(frame).byteLength > MAX_FRAME) {disconnect();return;}
+      ws.send(frame);
+    } catch {disconnect();}};
     ws.onopen = () => {
       if (registrationSent) return;
       void (async () => {
         let info; try {info = await controller.readBuildInfo?.();} catch {}
         if (!live() || registrationSent) return;
         capabilities = METHODS.filter(name => name !== 'scene.screenshot' ||
-          info?.features?.imageExport === 1 && typeof controller.exportImage === 'function');
+          info?.features?.imageExport === 1 && typeof controller.exportImage === 'function' && typeof btoa === 'function');
         if (info?.features?.scenePatchAtomic === 1 && typeof controller.applyScenePatchAtomic === 'function') capabilities.push('scene.patchAtomic');
         registrationSent = true;
         send({jsonrpc:'2.0',id:registrationId,method:'session.register',params:{protocol:PROTOCOL,

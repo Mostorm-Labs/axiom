@@ -85,3 +85,9 @@ test('duplicate requests disconnect and absent screenshot capability is not adve
   request(ws,1,'scene.read',target);await tick();request(ws,1,'scene.read',target);
   assert.equal(agent.state,'disconnected');assert.equal(ws.readyState,3);
 });
+
+test('oversized Controller response closes before writing to the socket', async () => {
+  const {agent,socket} = setup({exportSceneJson:async()=>({basis:{},scene:'x'.repeat(12*1024*1024)})});
+  const ws=await connect(agent,socket);request(ws,1,'scene.read',agent.target);await tick();
+  assert.equal(agent.state,'disconnected');assert.equal(response(ws,1),undefined);
+});
