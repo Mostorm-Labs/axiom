@@ -3,6 +3,9 @@ name: Build Environment Contract
 on:
   workflow_call:
     inputs:
+      semantic_checked:
+        type: boolean
+        default: false
       include_macos:
         required: false
         type: boolean
@@ -46,6 +49,7 @@ jobs:
         run: |
           python3 tools/setup_build_environment.py --core --semantic --target linux-x86_64 --github-env "$GITHUB_ENV" --facts-output "$RUNNER_TEMP/build-environment.json"
       - name: Configure, build, and test Axiom semantic consumer
+        if: ${{ !inputs.semantic_checked }}
         run: |
           cmake -S . -B out/build-environment-contract -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \

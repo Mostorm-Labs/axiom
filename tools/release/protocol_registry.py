@@ -19,16 +19,16 @@ def get_json(*args):
   raise RuntimeError('npm registry query failed; publication state is unknown')
  try:return json.loads(result.stdout)
  except ValueError as e:raise RuntimeError('invalid npm registry response') from e
-def publish_exact(archive,version,tag):
+def publish_exact(archive,version,tag,*,name=NAME):
  if not os.environ.get('NODE_AUTH_TOKEN'):raise RuntimeError('npm credentials are unavailable')
  auth=npm('whoami')
  if auth.returncode:raise RuntimeError('npm authentication failed')
- expected=integrity(archive);spec=NAME+'@'+version
+ expected=integrity(archive);spec=name+'@'+version
  def verify():
   item=get_json('view',spec,'name','version','dist.integrity')
   if item is None:return False
-  if not isinstance(item,dict) or item.get('name')!=NAME or item.get('version')!=version or item.get('dist.integrity')!=expected:raise RuntimeError('published version differs from candidate; refusing overwrite')
-  tags=get_json('view',NAME,'dist-tags')
+  if not isinstance(item,dict) or item.get('name')!=name or item.get('version')!=version or item.get('dist.integrity')!=expected:raise RuntimeError('published version differs from candidate; refusing overwrite')
+  tags=get_json('view',name,'dist-tags')
   if not isinstance(tags,dict) or tags.get(tag)!=version:raise RuntimeError('published version matches but tag differs; refusing to change tag')
   return True
  if verify():return 'already-published-identical'

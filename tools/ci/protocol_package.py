@@ -15,6 +15,8 @@ def run(*args):
 
 def main():
     if not Path('sdk/protocol/package.json').exists():
+        if 'AXIOM_PROTOCOL_BUILD_NUMBER' in os.environ:
+            raise ValueError('Missing release protocol package')
         print('Protocol package absent in this revision')
         return
     run('npm', 'ci', '--ignore-scripts', '--prefix', 'sdk/protocol')
@@ -37,7 +39,11 @@ def main():
     for name in ('simulated-future.bin', 'simulated-future-oneof.bin'):
         run(fixture, 'reject_unknown', 'out/protocol-fixtures/' + name)
     output = Path(os.environ.get('AXIOM_PROTOCOL_CI_OUTPUT', 'out/protocol-candidate'))
-    run(sys.executable, 'tools/release/protocol_package.py', 'pack', '--output', output)
+    args = ['--build-number', os.environ.get('AXIOM_PROTOCOL_BUILD_NUMBER', '0')]
+    if os.environ.get('PROTOCOL_WEB_PREVIEW') == 'true':
+        version = json.loads(Path('sdk/version.json').read_text())['version']
+        args.extend(['--npm-version', f"{version}-web.{os.environ['GITHUB_RUN_ID']}.1", '--tag', 'web-preview'])
+    run(sys.executable, 'tools/release/protocol_package.py', 'pack', '--output', output, *args)
     archives = list(output.glob('*.tgz'))
     if len(archives) != 1:
         raise ValueError('Expected one protocol package')

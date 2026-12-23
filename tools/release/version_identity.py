@@ -33,6 +33,13 @@ def ci_build_number(env):
     return identity('0.0.0', int(value))['buildNumber']
 
 
+def unqualified_check(env):
+    return (env.get('GITHUB_ACTIONS') == 'true' and env.get('AXIOM_BUILD_NUMBER') == '0'
+            and (env.get('GITHUB_EVENT_NAME') == 'pull_request' or
+                 (env.get('GITHUB_EVENT_NAME') == 'push' and env.get('GITHUB_REF') == 'refs/heads/main'
+                  and env.get('GITHUB_REPOSITORY') == 'Mostorm-Labs/axiom')))
+
+
 def require_fresh_build(env):
     if int(env.get('GITHUB_RUN_ATTEMPT', '1')) != 1:
         raise ValueError('Recompilation requires a new workflow run; retry publication using existing artifacts only')

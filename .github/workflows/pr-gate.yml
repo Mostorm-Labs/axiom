@@ -85,7 +85,7 @@ jobs:
           name: ci-sdk-web-mcp
           path: out/mcp-sdk
       - name: Verify SDK artifact and test isolated MCP consumer
-        run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}"
+        run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}" out/mcp-candidate
   protocol_package:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'protocol_package')
@@ -143,11 +143,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
+      - run: node --test .github/routing/main-route.test.cjs
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
     uses: ./.github/workflows/build-environment-contract.yml
+    with:
+      semantic_checked: ${{ contains(fromJSON(needs.classify.outputs.selected), 'core') }}
   release_contract:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')

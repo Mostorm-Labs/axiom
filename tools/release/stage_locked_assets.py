@@ -16,25 +16,45 @@ API = 'https://api.github.com/repos/Mostorm-Labs/axiom/releases/'
 
 
 def transfer(url, path=None, size=None):
-    for attempt in range(5):
+    """Resume only a verified byte range of the same immutable asset ID.
+
+    The locked SDK resolvers still verify the resulting archive hashes.
+    Never log signed redirects or forward the API token to the asset host.
+    """
+    partial = path.with_name(path.name + '.partial') if path else None
+    for attempt in range(12):
+        offset = partial.stat().st_size if partial and partial.exists() else 0
         try:
             req = urllib.request.Request(url)
-            req.add_unredirected_header('Authorization','Bearer '+os.environ['READ_TOKEN'])
-            req.add_header('Accept','application/octet-stream' if path else 'application/vnd.github+json')
-            with urllib.request.urlopen(req,timeout=120) as source:
+            req.add_unredirected_header('Authorization', 'Bearer ' + os.environ['READ_TOKEN'])
+            req.add_header('Accept', 'application/octet-stream' if path else 'application/vnd.github+json')
+            if offset:
+                req.add_header('Range', f'bytes={offset}-')
+            with urllib.request.urlopen(req, timeout=60) as source:
                 if not path:
                     return json.load(source)
-                with path.open('wb') as dest:
-                    shutil.copyfileobj(source,dest)
-                if path.stat().st_size != size:
+                if source.status == 206:
+                    if source.headers.get('Content-Range') != f'bytes {offset}-{size-1}/{size}':
+                        raise RuntimeError('Unexpected release asset range')
+                elif source.status == 200:
+                    offset = 0  # Server ignored Range. Do not append a second full archive.
+                else:
+                    raise RuntimeError('Unexpected release asset response')
+                with partial.open('ab' if offset else 'wb') as dest:
+                    shutil.copyfileobj(source, dest, length=64 * 1024)
+                if partial.stat().st_size > size:
+                    raise RuntimeError('Oversized release asset')
+                if partial.stat().st_size != size:
                     raise OSError('Incomplete download')
+                partial.replace(path)
                 return
         except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
             if isinstance(exc, urllib.error.HTTPError) and exc.code not in (408,429,500,502,503,504):
                 raise RuntimeError(f'Release API HTTP {exc.code}') from None
-            if attempt == 4:
+            if attempt == 11:
                 raise RuntimeError('Release API retry limit reached') from None
-            time.sleep(2**(attempt+1))
+            print(f'Transfer interrupted ({type(exc).__name__}), retry {attempt + 1}/11', flush=True)
+            time.sleep(min(30, 2 ** (attempt + 1)))
 
 
 def stage(semantic, skia):
@@ -44,7 +64,7 @@ def stage(semantic, skia):
     mirror = Path(os.environ['RUNNER_TEMP'])/('mirror-'+os.environ['GITHUB_RUN_ID'])
     for tag, prefixes in [
         (sem['releaseTag'],[sem['indexAsset'],f'axiom-semantic-protoc-{host}-',f'axiom-semantic-runtime-{semantic}-']),
-        (gpu['tag'],[gpu['targets'][skia]['variants']['release']['asset']]),
+        *([(gpu['tag'],[gpu['targets'][skia]['variants']['release']['asset']])] if skia else []),
     ]:
         folder = mirror/tag
         folder.mkdir(parents=True,exist_ok=True)
@@ -64,7 +84,9 @@ def stage(semantic, skia):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == '--native':
+    if sys.argv[1] == '--semantic-only':
+        stage(sys.argv[2], None)
+    elif sys.argv[1] == '--native':
         from build_native_sdk import TARGETS
         for target in sys.argv[2:]:
             stage(*TARGETS[target])

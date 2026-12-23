@@ -42,9 +42,9 @@ background and image-export APIs plus Demo downloads.
 
 Publication requires a new `v<SDK version>` tag. After the Web, Windows, and
 native jobs pass, CI creates a draft, uploads all verified assets, and publishes
-it as the latest Release. Pull requests and default manual runs build Web and
-Windows for verification. A manual run of `rn-sdk-release.yml` stages the
-existing RN npm tarballs as Actions artifacts.
+it as the latest Release. PR checks select platforms by change. Default manual runs
+verify the full SDK, RN and MCP packages without publishing. A standalone
+RN run verifies its packages locally.
 
 After GitHub publication, `publish-npm` extracts that run's verified Web asset using
 `tools/release/npm_publish.py`, checks exact provenance, hashes, paths, required
@@ -52,7 +52,9 @@ assets, stable version, namespace and registry policy, then publishes the unchan
 payload as `@mostorm/axiom` to `http://npm.nearhub.cc/` with the `latest` tag. The npm
 whitelist retains provenance, loader, WASM, types, Demo and licenses.
 In parallel, `publish-rn-npm` uploads the same run's five React Native tarballs
-to the same registry with the `latest` tag.
+to the same registry with the `latest` tag. The protocol candidate publishes
+separately. Stable release notifications require Web, RN, protocol and MCP
+publication to succeed.
 
 The repository Secret `AXIOM_NPM_TOKEN` supplies `NODE_AUTH_TOKEN` only to the
 publication step. setup-node supplies temporary npm configuration. Credentials must
@@ -130,32 +132,12 @@ rerunning the notification.
 
 ## CI routing
 
-`Axiom SDK and demo release` owns product PR verification and immutable tag
-publication. Its Windows regression set, Section codec, real DLL/LoadLibrary
-consumers, Chrome/WASM consumers, npm packing and archive checks remain mandatory.
-The lightweight `CI Boundary Contract` checks this routing on workflow changes.
+Public PRs use hosted PR checks. The historical POC-02/03, RF-01, G3 reference
+and G4.5–4.7 qualification workflows are retired. Historical evidence and
+local verification sources remain available. G0 and G1 checks remain active.
 
-G4.5 Programmable Brush, GT-G4.6-C and GT-G4.7 are task-specific qualification
-workflows. They retain their build/test/evidence steps but run only through
-`workflow_dispatch`; shared Runtime, CMake, SDK or release changes do not schedule
-those matrices automatically. This routing change neither passes nor cancels any
-Gate obligation. A qualification owner requests a fresh run at the intended source
-ref when that separate evidence is needed, for example:
-
-```sh
-gh workflow run g4-7-qualification.yml --ref <qualification-source-ref>
-```
-
-No qualification workflow is a `needs` dependency of SDK publication. Other
-semantic, dependency and platform CI retain their own scoped triggers; their
-failures must be classified independently rather than being treated as SDK
-publication results.
-
-## 0.2.0 routing and RN boundary
-
-The 0.2.0 release continues to publish the stable Windows/Web consumer assets
-through the tag-only workflow. The React Native package and its four-platform
-physical smoke evidence remain private development materialization until a
-separate RN publication contract is accepted. POC-02, POC-03, RF-01 and G3
-reference-host workflows are manual-only historical/reference lanes; they do not
-run for ordinary pull requests or `main` pushes and are not release dependencies.
+Full SDK builds test and pack @mostorm/axiom-mcp against the verified Web ZIP.
+Only a stable release publishes the checked MCP tarball, after Web npm success.
+The package has its own version. Bump it when the payload changes. An identical
+published version with matching integrity and latest tag is safe to retry.
+Preview, validation and standalone RN or protocol runs never publish MCP.

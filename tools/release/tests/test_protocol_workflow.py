@@ -32,12 +32,12 @@ class WorkflowPublicationTests(unittest.TestCase):
   self.run_case(True,inputs={'web_preview':'publish'},needs={'protocol-candidate':'success','publish-web-preview':'success'})
   self.run_case(True,github={'event_name':'push','ref':'refs/tags/v2.3.0'},needs={'protocol-candidate':'success','publish-npm':'success'})
  def test_candidate_only_for_required_routes(self):
-  cases=[({'event_name':'pull_request'}, {}, True),
+  cases=[({'event_name':'pull_request'}, {}, False),
          ({}, {'protocol_validate':True}, True),
          ({}, {'web_preview':'validate'}, True),
          ({}, {'web_preview':'publish'}, True),
          ({'event_name':'push','ref':'refs/tags/v2.3.0'}, {}, True),
-         ({}, {}, False),
+         ({}, {}, True),
          ({}, {'protocol_publish':True}, False),
          ({}, {'browser_probe_only':True}, False)]
   for gh,inputs,expected in cases:

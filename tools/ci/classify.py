@@ -18,12 +18,23 @@ def classify(paths):
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
             return set(LANES)
-        if path.startswith((".github/", "tools/ci/")):
+        if path == ".github/routing/README.md":
+            result.add("docs")
+        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
+                      "tools/ci/test_native_verification.py", "tools/ci/test_mcp_artifact.py"):
+            result.add("ci")
+        elif path.startswith((".github/", "tools/ci/")):
+            if path in (".github/workflows/sdk-preview-release.yml", "tools/ci/protocol_package.py"):
+                result.add("protocol_package")
             result |= CORE | {"ci", "infrastructure"}
             if path in (".github/workflows/semantic-sdk-producer.yml", ".github/workflows/semantic-sdk-producer-contract.yml"):
                 result.add("semantic_producer")
             if path in (".github/workflows/skia-sdk-r1-full-producer.yml", ".github/workflows/r1-full-producer-contract.yml", ".github/workflows/r1-full-consumer-validation.yml"):
                 result.add("skia_producer")
+            if path in (".github/workflows/sdk-preview-release.yml", ".github/routing/web-pr.sh", "tools/ci/test_mcp_sdk.py"):
+                result.add("mcp")
+        elif path.startswith(("tools/release/mcp_package.py", "tools/release/tests/test_mcp_package.py")):
+            result |= {"mcp", "ci"}
         elif path.startswith("sdk/protocol/"):
             result.add("protocol_package")
         elif path.startswith(("tools/release/protocol_", "tools/release/tests/test_protocol_")):

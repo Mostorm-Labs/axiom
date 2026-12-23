@@ -554,12 +554,6 @@ class SdkMetadataTest(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/skia-sdk-r1-full-producer.yml", qualification)
         from tools.ci.classify import classify as classify_ci
         self.assertIn("skia_producer", classify_ci(["tools/skia/build.py"]))
-        for consumer in ("poc02.yml", "poc03.yml"):
-            trigger = (workflows / consumer).read_text(encoding="utf-8").split(
-                "concurrency:", maxsplit=1
-            )[0]
-            self.assertNotIn('"tools/skia/**"', trigger)
-            self.assertNotIn('"tools/**"', trigger)
 
     def test_full_producer_is_target_variant_matrix(self) -> None:
         workflow = (
@@ -636,27 +630,10 @@ class SdkMetadataTest(unittest.TestCase):
             "42", "a" * 40, trusted
         ))
 
-    def test_active_poc_workflows_are_limited_to_unfinished_gates(self) -> None:
+    def test_historical_workflows_are_retired(self) -> None:
         workflows = SKIA_TOOLS.parents[1] / ".github/workflows"
-        for retired in ("poc01.yml", "poc04.yml", "poc05.yml", "arc.yml"):
-            self.assertFalse((workflows / retired).exists())
-        for name in ("poc02.yml", "poc03.yml", "rf01.yml"):
-            trigger = (workflows / name).read_text(encoding="utf-8").split(
-                "concurrency:", maxsplit=1
-            )[0]
-            self.assertIn("  workflow_dispatch:", trigger)
-            self.assertNotIn('"CMakeLists.txt"', trigger)
-            self.assertNotIn('"tools/skia/**"', trigger)
-            self.assertNotIn(f'".github/workflows/{name}"', trigger)
-
-    def test_active_poc_skia_consumers_use_r1_full_release(self) -> None:
-        workflows = SKIA_TOOLS.parents[1] / ".github/workflows"
-        for name in ("poc02.yml", "poc03.yml"):
-            text = (workflows / name).read_text(encoding="utf-8")
-            self.assertIn("tools/skia/profiles/r1-full-v1.json", text)
-            self.assertIn("r1-full-skia-sdk.lock.json", text)
-            self.assertIn("--variant release", text)
-            self.assertNotIn('"skia-sdk.lock.json"', text)
+        for retired in ("poc01", "poc02", "poc03", "poc04", "poc05", "arc", "rf01"):
+            self.assertFalse((workflows / (retired + ".yml")).exists())
 
     def test_r1_full_profile_requires_bundled_dependencies(self) -> None:
         profile = load_profile(SKIA_TOOLS / "profiles/r1-full-v1.json")

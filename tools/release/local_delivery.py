@@ -16,12 +16,13 @@ from tools.release.consumer_package import (
     package_fonts, verify_release,
 )
 from tools.release.preview_package import sha256
+from tools.release.mcp_package import ARCHIVE as MCP_ARCHIVE
 from tools.release.version_identity import manifest_identity, read_identity, validate_manifest
 
 REPO = Path(__file__).resolve().parents[2]
 ROLES = {
     'windows': {'axiom-sdk-windows.zip', 'axiom-demo-windows.zip'},
-    'web': {'axiom-sdk-js.zip', 'axiom-demo-web.zip', 'axiom-font-assets.zip'},
+    'web': {MCP_ARCHIVE, 'axiom-sdk-js.zip', 'axiom-demo-web.zip', 'axiom-font-assets.zip'},
     'apple': {'axiom-sdk-ios.zip', 'axiom-sdk-macos.zip', 'axiom-sdk-android-arm64-v8a.zip',
               'axiom-sdk-android-x86_64.zip'},
     'winrn': set(),
@@ -123,6 +124,8 @@ def record(role):
     else:
         directory = Path('out/native-release-assets')
     files = {path.name: path for path in directory.glob('*.zip')}
+    if role == 'web':
+        files[MCP_ARCHIVE] = directory/MCP_ARCHIVE
     if set(files) != ROLES[role]:
         raise ValueError(f'Unexpected {role} file set')
     digests = {name: sha256(path) for name, path in files.items()}
@@ -188,7 +191,7 @@ if __name__ == '__main__':
     if sys.argv[1] == 'collect':
         result = combine({role: json.loads(os.environ[role.upper()+'_RECEIPT']) for role in ROLES},
                          Path('out/verified'))
-        print(f"::notice::Verified 9 release ZIPs and 5 RN packages for {identity()}")
+        print(f"::notice::Verified 9 release ZIPs, 5 RN packages and MCP for {identity()}")
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('files='+json.dumps(result, separators=(',', ':')), file=f)
     elif sys.argv[1] == 'restore':

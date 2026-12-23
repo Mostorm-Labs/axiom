@@ -85,6 +85,7 @@ try {
             $failure = (Get-Content -LiteralPath "$dir\response.json" -Raw | ConvertFrom-Json).failedStep
             if ($failure -cin 'desktop-test','installed','package','unpacked') { $stage = $failure }
         }
+        Write-Output "::error::Desktop Worker failed at $stage with exit $($current.LastTaskResult)"
         throw "Desktop Worker failed at $stage with exit $($current.LastTaskResult)"
     }
     & "$PSScriptRoot\receive.ps1"

@@ -7,6 +7,50 @@ permissions:
   contents: read
   actions: read
 jobs:
+  route_mac:
+    if: github.event_name == 'push' && github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    outputs:
+      target: ${{ steps.route.outputs.result }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/routing
+      - id: route
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            const {data} = await github.rest.actions.getWorkflowRun({...context.repo, run_id:context.runId})
+            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'mac', createdAt:data.created_at})
+  route_win:
+    if: github.event_name == 'push' && github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    outputs:
+      target: ${{ steps.route.outputs.result }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/routing
+      - id: route
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            const {data} = await github.rest.actions.getWorkflowRun({...context.repo, run_id:context.runId})
+            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'win', createdAt:data.created_at})
   conformance:
     uses: ./.github/workflows/g0-full-platform-conformance.yml
     with:
@@ -16,16 +60,32 @@ jobs:
       logical_apple_on_linux: true
   semantic:
     uses: ./.github/workflows/g1-semantic-codec.yml
-  sdk:
+  web:
+    needs: route_mac
+    if: &mac-hosted ${{ !cancelled() && (needs.route_mac.result == 'skipped' || needs.route_mac.outputs.target == 'hosted') }}
     uses: ./.github/workflows/ci-sdk.yml
     with:
-      platforms: '["web","windows"]'
+      platforms: '["web"]'
+  windows:
+    needs: route_win
+    if: ${{ !cancelled() && (needs.route_win.result == 'skipped' || needs.route_win.outputs.target == 'hosted') }}
+    uses: ./.github/workflows/ci-sdk.yml
+    with:
+      platforms: '["windows"]'
+  apple:
+    needs: route_mac
+    if: *mac-hosted
+    uses: ./.github/workflows/ci-native.yml
+    with:
+      targets: '["ios-arm64","ios-simulator-arm64"]'
   native:
     uses: ./.github/workflows/ci-native.yml
     with:
-      targets: '["android-arm64-v8a","android-x86_64","ios-arm64","ios-simulator-arm64"]'
+      targets: '["android-arm64-v8a","android-x86_64"]'
   infrastructure:
     uses: ./.github/workflows/build-environment-contract.yml
+    with:
+      semantic_checked: true
   release_contract:
     uses: ./.github/workflows/semantic-release-set-contract.yml
   windows_adapter:
@@ -33,13 +93,29 @@ jobs:
   android_adapter:
     uses: ./.github/workflows/g0-android-instrumentation-adapter.yml
   apple_adapter:
+    needs: route_mac
+    if: *mac-hosted
     uses: ./.github/workflows/g0-apple-xctest-adapter.yml
   gate:
     name: main-regression
     if: ${{ always() }}
-    needs: [conformance, semantic, sdk, native, infrastructure, release_contract, windows_adapter, android_adapter, apple_adapter]
+    needs: [conformance, semantic, route_mac, route_win, web, windows, apple, native, infrastructure, release_contract, windows_adapter, android_adapter, apple_adapter]
     runs-on: ubuntu-24.04
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
-        run: python3 -c 'import json,os,sys; r=json.loads(os.environ["RESULTS"]); sys.exit(not r or any(v["result"] != "success" for v in r.values()))'
+        run: |
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ['RESULTS'])
+          expected = {name: 'success' for name in jobs}
+          for route, covered in [('route_mac', ['web', 'apple', 'apple_adapter']), ('route_win', ['windows'])]:
+              if jobs[route]['result'] == 'skipped':
+                  expected[route] = 'skipped'
+              elif jobs[route]['outputs'].get('target') == 'local':
+                  expected.update(dict.fromkeys(covered, 'skipped'))
+              elif jobs[route]['outputs'].get('target') != 'hosted':
+                  raise SystemExit('Missing route decision')
+          if not jobs or any(jobs[k]['result'] != v for k,v in expected.items()):
+              raise SystemExit('Missing or failed regression checks')
+          PY
