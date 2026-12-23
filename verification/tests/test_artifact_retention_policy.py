@@ -21,7 +21,7 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                 block = '\n'.join(lines[i:end])
                 with self.subTest(workflow=path.name, line=i+1):
                     self.assertEqual(1, len(re.findall(r'^          retention-days:', block, re.M)))
-                    if path.name not in {'sdk-local.yml', 'sdk-preview-release.yml', 'semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml', 'semantic-sdk-release.yml', 'semantic-toolchain-producer.yml', 'skia-sdk-r1-full-producer.yml', 'rn-sdk-release.yml', 'g0-full-platform-conformance.yml'}:
+                    if path.name not in {'sdk-local.yml', 'sdk-preview-release.yml', 'semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml', 'semantic-sdk-release.yml', 'semantic-toolchain-producer.yml', 'skia-sdk-r1-full-producer.yml', 'rn-sdk-release.yml', 'g0-conformance.yml'}:
                         self.assertIn('retention-days: 1', block)
         # Require coverage of every live upload even as workflows are retired.
         uploads = {(path.name, i) for path in WORKFLOWS.glob('*.yml')
@@ -36,7 +36,7 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         for name in ('semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml'):
             text = (WORKFLOWS / name).read_text()
             self.assertRegex(text, r'artifact_retention_days:[\s\S]*?default: 1')
-        conformance = (WORKFLOWS / 'g0-full-platform-conformance.yml').read_text()
+        conformance = (WORKFLOWS / 'g0-conformance.yml').read_text()
         self.assertIn("inputs.cadence == 'RELEASE' && 30 || 1", conformance)
         preview = (WORKFLOWS / 'sdk-preview-release.yml').read_text()
         self.assertNotIn('actions/upload-artifact', preview)

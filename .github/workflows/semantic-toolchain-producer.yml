@@ -1,4 +1,4 @@
-name: Semantic Toolchain Producer
+name: Supply / Release / Semantic Toolchain Producer
 
 on:
   workflow_dispatch:

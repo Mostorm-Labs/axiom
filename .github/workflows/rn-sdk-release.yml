@@ -82,7 +82,7 @@ jobs:
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /*
+            ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/docs/
             !/.aegis/results/
             !/verification/corpus/
@@ -100,6 +100,10 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - name: Expand trusted Mac checkout
+        if: runner.os == 'macOS' && !github.event.repository.private
+        working-directory: w${{ github.run_id }}
+        run: bash .github/routing/mac-checkout.sh
       - name: Verify and restore the reviewed public font blobs
         if: github.event.repository.private == false
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd

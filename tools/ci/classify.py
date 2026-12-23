@@ -113,15 +113,29 @@ def gate(selection, results):
             all(results.get(lane) == "success" for lane in selection))
 
 
+def needs_simulator(paths):
+    # Only ordinary shared implementation changes qualify for device-only checks.
+    shared = ("runtime/semantic/", "runtime/scene/", "runtime/render/", "runtime/control/",
+              "runtime/input/", "runtime/ink/", "runtime/interaction/", "runtime/text/",
+              "runtime/composition/", "runtime/foundation/", "sdk/common/")
+    return not paths or not all(
+        path.startswith("docs/") or
+        (path.startswith(shared) and path.endswith((".cpp", ".cc", ".hpp", ".h"))
+         and not any(part in path.lower() for part in ("apple", "ios", "metal", "simulator", "..")))
+        for path in paths)
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         raise SystemExit("usage: classify.py BASE HEAD [CHANGED_FILE_COUNT]")
     try:
         count = int(sys.argv[3]) if len(sys.argv) == 4 else None
-        selected = classify(changed_paths(sys.argv[1], sys.argv[2], count))
+        paths = changed_paths(sys.argv[1], sys.argv[2], count)
+        selected = classify(paths)
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError):
+        paths = []
         selected = set(LANES)
-    print(json.dumps({"selected": sorted(selected)}))
+    print(json.dumps({"selected": sorted(selected), "simulator": needs_simulator(paths)}))
 
 
 if __name__ == "__main__":

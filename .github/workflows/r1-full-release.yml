@@ -1,4 +1,4 @@
-name: R1 Full Skia Release
+name: Supply / Release / R1 Full Skia Release
 
 on:
   workflow_dispatch:

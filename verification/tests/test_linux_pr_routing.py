@@ -6,7 +6,7 @@ import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2] / '.github/workflows'
-FILES = ('build-environment-contract.yml', 'g0-pr-ci-dag.yml', 'g1-semantic-codec.yml',
+FILES = ('build-environment-contract.yml', 'g0-conformance.yml', 'g1-semantic-codec.yml',
          'semantic-sdk-consumer-validation.yml', 'semantic-sdk-producer-contract.yml',
          'semantic-sdk-producer.yml', 'sdk-preview-release.yml')
 

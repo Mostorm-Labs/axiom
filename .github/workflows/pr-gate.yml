@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       selected: ${{ steps.select.outputs.selected }}
+      simulator: ${{ steps.select.outputs.simulator }}
       sdk_platforms: ${{ steps.select.outputs.sdk_platforms }}
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +29,7 @@ jobs:
           set -euo pipefail
           python3 tools/ci/classify.py "$BASE" "$HEAD" "$COUNT" > selection.json
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f); print("sdk_platforms="+json.dumps([p for p in ("web","windows") if p in x or (p == "web" and "mcp" in x)],separators=(",",":")),file=f)'
+          python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
           cat selection.json >> "$GITHUB_STEP_SUMMARY"
   docs:
     needs: classify
@@ -100,7 +102,9 @@ jobs:
   core:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
-    uses: ./.github/workflows/g0-pr-ci-dag.yml
+    uses: ./.github/workflows/g0-conformance.yml
+    with:
+      cadence: PR
   semantic:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
@@ -115,7 +119,9 @@ jobs:
   windows_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'windows')
-    uses: ./.github/workflows/g0-windows-native-adapter.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: windows
   android:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'android')
@@ -125,17 +131,21 @@ jobs:
   android_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'android')
-    uses: ./.github/workflows/g0-android-instrumentation-adapter.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: android
   apple:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
     uses: ./.github/workflows/ci-native.yml
     with:
-      targets: '["ios-arm64","ios-simulator-arm64"]'
+      targets: ${{ needs.classify.outputs.simulator == 'false' && '["ios-arm64"]' || '["ios-arm64","ios-simulator-arm64"]' }}
   apple_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
-    uses: ./.github/workflows/g0-apple-xctest-adapter.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: apple
   ci:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'ci')

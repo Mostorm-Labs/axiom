@@ -75,11 +75,19 @@ jobs:
               r.head_branch === 'main' && r.event === 'push').sort((a,b) => b.id-a.id)[0]
             if (latest?.status !== 'completed' || latest.conclusion !== 'success')
               core.setFailed('No successful latest main regression for this exact revision')
+  desktop-preflight:
+    needs: identity
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.browser_probe_only &&
+      !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'
+    uses: ./.github/workflows/g0-physical.yml
+    with:
+      reviewed_sha: ${{ github.sha }}
   release-conformance:
     needs: identity
     if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
     runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - &validation0
         name: Verify Mac before checkout
@@ -95,8 +103,11 @@ jobs:
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /*
+            ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/.aegis/results/
+            ${{ github.job == 'protocol-candidate' && '!/docs/' || '' }}
+            ${{ github.job == 'protocol-candidate' && '!/verification/corpus/' || '' }}
+            ${{ github.job == 'protocol-candidate' && '!/verification/evidence/' || '' }}
             !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
@@ -116,6 +127,9 @@ jobs:
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
+          if [[ '${{ github.event.repository.private }}' == false ]]; then
+            bash .github/routing/mac-checkout.sh
+          fi
           source .github/routing/mac-tools.sh
           for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
             echo "$key=${!key}" >> "$GITHUB_ENV"
@@ -142,7 +156,7 @@ jobs:
     needs: identity
     if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
     runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - *validation0
       - *validation1
@@ -179,7 +193,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_publish)
     needs: identity
     runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - *validation0
       - *validation1
@@ -450,7 +464,7 @@ jobs:
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /*
+            ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/docs/
             !/.aegis/results/
             !/verification/corpus/
@@ -468,6 +482,10 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - name: Expand trusted Mac checkout
+        if: runner.os == 'macOS' && !github.event.repository.private && env.DIRECT == 'true'
+        working-directory: w${{ github.run_id }}
+        run: bash .github/routing/mac-checkout.sh
       - name: Verify and restore the reviewed public font blobs
         if: env.DIRECT == 'true' && !github.event.repository.private
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -674,7 +692,15 @@ jobs:
 
   handoff:
     name: Local delivery ${{ matrix.role }}
-    needs: [identity, build, react-native]
+    # Free the shared Mac and desktop before starting either sender's deadline.
+    needs: [identity, build, react-native, release-conformance, release-semantic, protocol-candidate, desktop-preflight]
+    if: >-
+      !cancelled() && needs.identity.result == 'success' &&
+      needs.build.result == 'success' && needs.react-native.result == 'success' &&
+      needs.release-conformance.result == 'success' && needs.release-semantic.result == 'success' &&
+      needs.protocol-candidate.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.desktop-preflight.result == 'success') ||
+       ((github.event_name == 'push' || inputs.publish_release) && needs.desktop-preflight.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:

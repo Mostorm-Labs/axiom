@@ -121,11 +121,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertNotIn("semantic-sdk-consumer-validation", skia)
 
     def test_pr_dag_owns_protocol_verification_except_for_standalone_workflow_edits(self):
-        standalone = trigger_block("g0-platform-protocol-seed.yml")
+        standalone = trigger_block("g0-conformance.yml")
         self.assertNotIn('  pull_request:', standalone)
         self.assertNotIn('  push:', standalone)
         self.assertIn("workflow_dispatch:", standalone)
-        dag = (WORKFLOWS / "g0-pr-ci-dag.yml").read_text(encoding="utf-8")
+        dag = (WORKFLOWS / "g0-conformance.yml").read_text(encoding="utf-8")
         for check in ('workflow_call:', 'tools/validate_workspace.py',
                       '--boundary in-process --boundary serialized-loopback',
                       'git diff --exit-code -- platform/protocol/v1', 'name: platform/pr-decision'):
@@ -186,6 +186,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
         self.assertIn("needs: [identity, build, react-native, handoff]", collector)
+        handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
+        for job in ("build", "react-native", "release-conformance", "release-semantic",
+                    "protocol-candidate", "desktop-preflight"):
+            self.assertIn(job, handoff.split("    needs: ")[1].splitlines()[0])
+            self.assertIn(f"needs.{job}.result == 'success'", handoff)
         self.assertIn("local_delivery collect", collector)
         self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
         self.assertIn("--verify-release release-assets", github_job)

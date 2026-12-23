@@ -1,6 +1,7 @@
 @echo off
 setlocal
 cd /d "%GITHUB_WORKSPACE%\w%GITHUB_RUN_ID%" || exit /b 1
+if not exist ".aegis\materialized\FC-08\attempts\v0.3-control-remediation-02\corpus-manifest.json" (echo Missing FC-08 corpus manifest in checkout & exit /b 1)
 call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
 set "PATH=%ROOT%\v\Scripts;%PATH%"
 python -B -m unittest discover .github\desktop || exit /b 1

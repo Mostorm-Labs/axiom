@@ -1,4 +1,4 @@
-name: Semantic SDK Consumer Validation
+name: Supply / Consumer / Semantic SDK Consumer Validation
 
 on:
   workflow_call:
