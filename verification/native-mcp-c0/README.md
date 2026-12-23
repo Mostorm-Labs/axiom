@@ -63,3 +63,40 @@ own disjoint files except that the A follow-up applies on top of A. B's CMake
 instructions use the locked nlohmann-json 3.12.0 include directory and the
 signed SDK installation above. D's own commit contains only this verification
 directory and is not required to build the server.
+
+## C1 regression drivers
+
+`file_cycles.py` starts a new sandboxed server per round because `save_as`
+is exclusive. With a synthetic fixture containing a visible shape, it opens a
+Chinese-named authorized file, checks the source version, edits and reads the
+draft, renders, saves under a distinct Chinese name, and checks the saved JSON
+through the existing CLI. It also checks stale revisions, a changed source,
+failed open preserving the old draft, overwrite refusal, source immutability,
+and the network and child-execution sandbox. It reports per-operation P95,
+first image since each launch and the largest individual process peak RSS.
+
+`resident_cycles.py` uses one server for all rounds. It times every single-object
+patch, full read, render after the edit, and immediately repeated unchanged
+render; compares images and revisions; and then switches to an empty board and
+back to the original. The switch checks decoded pixel hashes and revision
+staleness, not just PNG container bytes. It records runtime generation pairs if
+the server supplies them. Initial import and first image include cold process
+startup; later timings are resident round trips. RSS is one process high-water
+mark, not a leak test. The two drivers measure different workflows, and these
+end-to-end numbers are not SLAs or proof of a specific cache implementation.
+
+```sh
+python3 verification/native-mcp-c0/file_cycles.py --binary "$PKG/bin/axiom" \
+  --fixture tools/axiom-cli/examples/scene.json --iterations 100
+python3 verification/native-mcp-c0/resident_cycles.py --fixture "$FIXTURE" \
+  --cwd /tmp/axiom-c1-tests --iterations 100 -- \
+  /usr/bin/sandbox-exec -p "$PROFILE" "$PKG/bin/axiom" mcp
+```
+
+The resident fixture must render with visible, nonuniform pixels at the chosen
+bounds and change after translating its first object. Pass `--bounds L T R B`
+before `--` to select integral dimensions; the default is 1300 by 1300. Its
+server command is supplied by the caller, so use the verified offline sandbox
+profile above for offline evidence. Neither driver packages fixtures or reports
+their contents. Running a driver against the C0 server is driver validation,
+not C1 integration evidence.
