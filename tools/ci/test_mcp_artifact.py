@@ -13,6 +13,15 @@ REVISION = 'a' * 40
 
 
 class McpSdkArtifactTest(unittest.TestCase):
+    def test_mcp_dependency_matches_sdk_identity_and_lock(self):
+        root = Path(__file__).resolve().parents[2]
+        version = json.loads((root / 'sdk/version.json').read_text())['version']
+        package = json.loads((root / 'packages/axiom-mcp/package.json').read_text())
+        lock = json.loads((root / 'packages/axiom-mcp/package-lock.json').read_text())
+        self.assertEqual(package['dependencies']['@mostorm/axiom'], '^' + version)
+        self.assertEqual(lock['packages']['']['dependencies']['@mostorm/axiom'], '^' + version)
+        self.assertEqual(lock['packages']['node_modules/@mostorm/axiom']['version'], version)
+
     def archive(self, root, *, revision=REVISION, content=b'ok', digest=None, extra=None):
         archive = root / 'sdk.zip'
         package = json.dumps({'name': '@mostorm/axiom', 'version': '2.6.0', 'buildNumber': 0}).encode()
