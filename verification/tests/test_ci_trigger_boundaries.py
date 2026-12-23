@@ -186,6 +186,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
         self.assertIn("needs: [identity, build, react-native, handoff]", collector)
+        handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
+        for job in ("build", "react-native", "release-conformance", "release-semantic",
+                    "protocol-candidate", "desktop-preflight"):
+            self.assertIn(job, handoff.split("    needs: ")[1].splitlines()[0])
+            self.assertIn(f"needs.{job}.result == 'success'", handoff)
         self.assertIn("local_delivery collect", collector)
         self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
         self.assertIn("--verify-release release-assets", github_job)

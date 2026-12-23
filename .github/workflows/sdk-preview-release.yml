@@ -682,7 +682,15 @@ jobs:
 
   handoff:
     name: Local delivery ${{ matrix.role }}
-    needs: [identity, build, react-native]
+    # Free the shared Mac and desktop before starting either sender's deadline.
+    needs: [identity, build, react-native, release-conformance, release-semantic, protocol-candidate, desktop-preflight]
+    if: >-
+      !cancelled() && needs.identity.result == 'success' &&
+      needs.build.result == 'success' && needs.react-native.result == 'success' &&
+      needs.release-conformance.result == 'success' && needs.release-semantic.result == 'success' &&
+      needs.protocol-candidate.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.desktop-preflight.result == 'success') ||
+       ((github.event_name == 'push' || inputs.publish_release) && needs.desktop-preflight.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
