@@ -68,11 +68,13 @@ directory and is not required to build the server.
 
 `file_cycles.py` starts a new sandboxed server per round because `save_as`
 is exclusive. With a synthetic fixture containing a visible shape, it opens a
-Chinese-named authorized file, checks the source version, edits and reads the
-draft, renders, saves under a distinct Chinese name, and checks the saved JSON
+file in a Chinese-named authorized directory, checks the source version, edits
+and reads the draft, renders, saves under a distinct authorized name, and checks the saved JSON
 through the existing CLI. It also checks stale revisions, a changed source,
 failed open preserving the old draft, overwrite refusal, source immutability,
-and the network and child-execution sandbox. It reports per-operation P95,
+and the network and child-execution sandbox. MCP file basenames currently accept
+ASCII names ending in `.axiom.json`; the Chinese CLI filename test above is a
+separate path. It reports per-operation P95,
 first image since each launch and the largest individual process peak RSS.
 
 `resident_cycles.py` uses one server for all rounds. It times every single-object
@@ -100,3 +102,23 @@ server command is supplied by the caller, so use the verified offline sandbox
 profile above for offline evidence. Neither driver packages fixtures or reports
 their contents. Running a driver against the C0 server is driver validation,
 not C1 integration evidence.
+
+`sdk-file-client.mjs` uses the separately installed official MCP SDK to call all
+nine tools against the real packaged server, including creation, source query,
+Chinese text readback, source-version comparison, preview and exclusive save.
+`isolation_probe.py` starts two independent server processes, rejects a foreign
+revision, kills and reaps one process, and verifies the other still owns its
+draft. It queues cancellation and a patch behind a render, observes a local
+timeout without resending, then drains the original responses and reconciles
+state. The forced kill is immediate, so it does not establish that the render
+callback had begun before termination. The stdio unit test additionally checks
+that cancellation already queued during a synchronous callback is not read
+until that callback returns.
+
+```sh
+node verification/native-mcp-c0/sdk-file-client.mjs "$MCP_SDK" \
+  tools/axiom-cli/examples/scene.json "$PKG/bin/axiom"
+python3 verification/native-mcp-c0/isolation_probe.py \
+  --fixture tools/axiom-cli/examples/scene.json -- \
+  /usr/bin/sandbox-exec -p "$PROFILE" "$PKG/bin/axiom" mcp
+```

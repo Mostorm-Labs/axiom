@@ -50,6 +50,14 @@ signature checks does not establish notarization or release qualification. The
 offline verification also round-trips Chinese text and a Chinese filename; it
 does not establish CJK font availability or glyph rendering.
 
+The native MCP server runs as `axiom mcp` on stdio, with an independent draft
+per process. File access requires `--directory <absolute-directory> --target
+<name> [--output <different-name>]`; names use ASCII letters, digits, `_` or
+`-` followed by `.axiom.json`. `save_as` never replaces a file, and
+`check_source` is a point-in-time comparison rather than an atomic lease.
+Timeout or process exit leaves an in-flight outcome unknown: inspect state
+before retrying. Cancellation cannot interrupt a synchronous Runtime call.
+
 ```sh
 python3 tools/axiom-cli/package_macos.py --sdk /path/to/native-sdk-install \
   --cli /tmp/axiom-cli-build/axiom --cli-revision "$(git rev-parse HEAD)" \

@@ -28,9 +28,9 @@ def run(binary, fixture, iterations):
     expected = copy.deepcopy(scene)
     expected['objects'][0] = changed
     reads, writes, renders, first_images, memory = [], [], [], [], []
-    with tempfile.TemporaryDirectory(prefix='axiom-c1-files-') as directory:
+    with tempfile.TemporaryDirectory(prefix='画布-c1-') as directory:
         directory = Path(directory).resolve()
-        source = directory / '画布输入.json'
+        source = directory / 'input.axiom.json'
         source_bytes = json.dumps(scene, ensure_ascii=False).encode('utf-8')
         source.write_bytes(source_bytes)
         profile = f'(version 1)(allow default)(deny network*)(deny process-exec)(allow process-exec (literal "{binary}"))'
@@ -47,7 +47,7 @@ def run(binary, fixture, iterations):
             assert allowed.returncode == 0 and denied.returncode != 0, 'network sandbox probe failed'
         reference_png = None
         for iteration in range(iterations):
-            output = directory / f'画布输出-{iteration}.json'
+            output = directory / f'output-{iteration}.axiom.json'
             command = ['/usr/bin/sandbox-exec', '-p', profile, str(binary), 'mcp',
                        '--directory', str(directory), '--target', source.name, '--output', output.name]
             launched = time.perf_counter()
