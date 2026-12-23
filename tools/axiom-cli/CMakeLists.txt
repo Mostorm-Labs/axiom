@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
+# Match the Native SDK's documented macOS baseline instead of inheriting the
+# build machine's OS version. Cross-builds and explicit overrides are respected.
+if(CMAKE_HOST_APPLE AND (NOT DEFINED CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version")
+endif()
 project(axiom_cli LANGUAGES CXX)
 
 set(AXIOM_JSON_INCLUDE_DIR "" CACHE PATH "Locked nlohmann-json 3.12.0 single_include directory")
