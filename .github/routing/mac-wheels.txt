@@ -1,0 +1,2 @@
+45722822 https://files.pythonhosted.org/packages/db/00/78e25fac02b4134e4544c155309721f1f70b1a6c3a60d9682f0d95878a4c/cmake-3.30.5-py3-none-macosx_10_10_universal2.whl#sha256=c518d174cde8c5bda3dc9c906af2e1ad54448019d9a9061c5d85331c67bbaa60
+279071 https://files.pythonhosted.org/packages/4f/b1/3a61b348936b62a386465b1937cd778fa3a5748582e26d832dbab844ff27/ninja-1.11.1.4-py3-none-macosx_10_9_universal2.whl#sha256=b33923c8da88e8da20b6053e38deb433f53656441614207e01d283ad02c5e8e7
