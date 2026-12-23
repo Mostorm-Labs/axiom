@@ -123,7 +123,7 @@ export interface Runtime {
   readVectorPath(objectId?:Id128):VectorPathSnapshot;
   table:TableAPI;
   appearance:AppearanceAPI;
-  readonly version:'2.6.0.0'; readonly canvas:HTMLCanvasElement;
+  readonly version:'2.7.0.0'; readonly canvas:HTMLCanvasElement;
   readonly diagnostics:{
     readCacheProfile():CacheProfileState;
     readCacheUsage():CacheUsageState;
