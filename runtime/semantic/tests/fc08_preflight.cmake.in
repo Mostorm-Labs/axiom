@@ -1,0 +1,8 @@
+# CTest may be invoked without a rebuild after changing branches or restoring
+# a sparse checkout. Revalidate once before loading the discovered entries.
+execute_process(
+  COMMAND "@Python3_EXECUTABLE@" -B "@PROJECT_SOURCE_DIR@/tools/fc08/check_runtime_inputs.py"
+  RESULT_VARIABLE fc08_status)
+if(NOT fc08_status STREQUAL "0")
+  message(FATAL_ERROR "FC08 runtime input verification failed: ${fc08_status}")
+endif()

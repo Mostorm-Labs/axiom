@@ -3,6 +3,9 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(canvas_semantic_types_test semantic_types_test.cpp)
 
 if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
+  configure_file(fc08_preflight.cmake.in fc08_preflight.cmake @ONLY)
+  set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/fc08_preflight.cmake")
   add_custom_target(axiom_fc08_check_inputs
     COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/fc08/check_runtime_inputs.py"
     VERBATIM)
