@@ -18,11 +18,18 @@ authenticated connection, in that connection's request order. The host must
 provide a thread-safe MCP route. Discovery results must be filtered through
 `Session::allow(target, "read")`; reads must use `begin_read` and call
 `finish_read` only after a successful, still-authorized Registry response;
-writes and revocations require `allow(target, "write"/"revoke")` immediately
-before dispatch. A write consumes that client's successful read of the exact
+writes use `begin_write(target)` and revocations require
+`allow(target, "revoke")` immediately before dispatch. A write consumes that client's successful read of the exact
 session, canvas, and connection. A new authorization epoch invalidates prior
 reads, including reads that were in flight during authorization. Registry
 identity, basis, capability, and in-flight checks remain independently required.
+The task 80 `Tools` route checks write permission both before dispatch and when
+the response arrives. Its per-call policy callback should retain a local
+`WriteTicket`: use `begin_write` on the first write check and `validate_write`
+on the second. Discard the ticket when that call returns; never reuse it for
+another call. See `test_shared_tools.cpp` for the adapter. The simpler
+`allow(target, "write")` consumes a read and is suitable only for a single
+check, not for both checks in that route.
 Never use a global selected target. Dispatch callbacks must finish in bounded
 time; `stop()` shuts down client sockets and waits for callbacks. Calling
 `stop()` or destroying the owner inside a callback is unsupported.
@@ -60,9 +67,10 @@ c++ -std=c++20 -pthread -I"$JSON_INCLUDE" tools/axiom-cli/mcp/supervisor.cpp too
 /tmp/axiom-supervisor-test
 ```
 
-`test_shared_registry.cpp` and `test_shared_websocket.cpp` are isolated
-integration fixtures for task 80's Registry and WebSocket commits. The former
-tests staged registration and revocation with a simulated Agent; the latter
+`test_shared_registry.cpp`, `test_shared_tools.cpp` and
+`test_shared_websocket.cpp` are isolated integration fixtures for task 80's
+Registry, route and WebSocket commits. They test staged registration, route
+authorization and revocation with a simulated Agent; the WebSocket fixture
 uses an actual 127.0.0.1 HTTP upgrade and WebSocket frames. The proxy process
 failure test uses a simulated owner. These fixtures do not establish integrated
 CLI startup, browser interoperability, TLS transport, or release packaging.

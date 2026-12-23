@@ -27,6 +27,20 @@ class Session {
     std::weak_ptr<void> issuer_;
     friend class Session;
   };
+  struct WriteTicket {
+    bool valid() const { return valid_; }
+   private:
+    Target target_;
+    std::uint64_t epoch_ = 0;
+    bool valid_ = false;
+    std::weak_ptr<void> issuer_;
+    friend class Session;
+  };
+  // begin_write consumes one read; validate_write checks the same in-flight
+  // authorization again without consuming another read. A host must keep the
+  // ticket local to that one tool call and never use it for a later request.
+  WriteTicket begin_write(const Target&);
+  bool validate_write(const WriteTicket&) const;
   bool allow(const Target&, const std::string& action);
   ReadTicket begin_read(const Target&);
   void finish_read(const ReadTicket&, bool succeeded);

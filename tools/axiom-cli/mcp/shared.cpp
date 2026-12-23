@@ -88,6 +88,7 @@ struct Session::State {
 Session::Session(std::shared_ptr<State> state) : state_(std::move(state)) {}
 bool Session::allow(const Target& t, const std::string& action) {
   if (!valid(t) || (action != "read" && action != "write" && action != "revoke")) return false;
+  if (action == "write") return begin_write(t).valid();
   std::lock_guard lock(state_->gate->mutex);
   auto& g = *state_->gate;
   auto b = board(t);
@@ -97,13 +98,29 @@ bool Session::allow(const Target& t, const std::string& action) {
     if (x.session == t.session && x.canvas == t.canvas &&
         ((action == "read" && x.read) || (action == "write" && x.write) || (action == "revoke" && x.revoke))) permitted = true;
   if (!permitted) return false;
-  if (action == "write") {
-    auto it = state_->reads.find(key(t));
-    if (it == state_->reads.end()) return false;
-    auto epoch = it->second; state_->reads.erase(it);
-    return epoch == g.epochs[b];
-  }
   return true;
+}
+Session::WriteTicket Session::begin_write(const Target& t) {
+  if (!valid(t)) return {};
+  std::lock_guard lock(state_->gate->mutex);
+  auto& g = *state_->gate; auto b = board(t);
+  if (g.fenced && !g.authorized[b]) return {};
+  bool permitted = false;
+  for (const auto& x : state_->grant.targets)
+    if (x.session == t.session && x.canvas == t.canvas && x.write) permitted = true;
+  if (!permitted) return {};
+  auto it = state_->reads.find(key(t));
+  if (it == state_->reads.end()) return {};
+  auto epoch = it->second; state_->reads.erase(it);
+  if (epoch != g.epochs[b]) return {};
+  WriteTicket ticket; ticket.target_ = t; ticket.epoch_ = epoch; ticket.valid_ = true; ticket.issuer_ = state_;
+  return ticket;
+}
+bool Session::validate_write(const WriteTicket& ticket) const {
+  if (!ticket.valid_ || ticket.issuer_.lock().get() != state_.get() || !valid(ticket.target_)) return false;
+  std::lock_guard lock(state_->gate->mutex);
+  auto& g = *state_->gate; auto b = board(ticket.target_);
+  return (!g.fenced || g.authorized[b]) && g.epochs[b] == ticket.epoch_;
 }
 Session::ReadTicket Session::begin_read(const Target& t) {
   if (!valid(t)) return {};
