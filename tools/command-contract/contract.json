@@ -1,0 +1,65 @@
+{
+  "contractVersion": "0.1.0",
+  "status": "W0 candidate; not an SDK ABI or semantic schema",
+  "sceneSchema": "sdk/api/scene-json.schema.json",
+  "limits": {"changes": 4096, "screenshotDecodedBytes": 8388608},
+  "errors": {
+    "draft": ["INVALID_ARGUMENTS", "INVALID_PATCH", "INVALID_BOUNDS", "INVALID_SCALE", "NO_OPEN_BOARD", "FILE_ACCESS_NOT_AUTHORIZED", "OUTPUT_NOT_AUTHORIZED", "STALE", "CONFLICT", "UNKNOWN_TOOL", "NATIVE_SDK_UNAVAILABLE"],
+    "liveBeforeDispatch": ["LIVE_ACCESS_DENIED", "LIVE_TARGET_UNAVAILABLE", "LIVE_CAPABILITY_UNSUPPORTED", "LIVE_BUSY_NOT_DISPATCHED", "LIVE_READ_REQUIRED_NOT_DISPATCHED", "LIVE_BASIS_MISMATCH_NOT_DISPATCHED", "LIVE_LIMIT_EXCEEDED"],
+    "liveAfterDispatch": ["LIVE_WRITE_OUTCOME_UNKNOWN", "LIVE_TIMEOUT", "LIVE_TARGET_UNAVAILABLE", "LIVE_AGENT_ERROR"],
+    "otherErrors": "Owner and platform errors can pass through; this list is not exhaustive. An unknown write must be reread and reconciled, never blindly replayed."
+  },
+  "capabilities": {"negotiation":"Agent registration advertises exact scene.* methods per connection; atomic patch requires scene.patchAtomic. SDK-less native render is unavailable.","methods":["scene.read","scene.import","scene.patch","scene.patchAtomic","scene.screenshot"]},
+  "cli": [
+    {"action":"new","syntax":"axiom scene new --output <path> [--json]"},
+    {"action":"validate","syntax":"axiom scene validate <input> [--json]"},
+    {"action":"query","syntax":"axiom scene query <input> [--kind <kind>] [--id <id>] [--json]"},
+    {"action":"patch","syntax":"axiom scene patch <input> --changes <path> --output <path> [--json]"},
+    {"action":"render","syntax":"axiom scene render <input> --bounds <left,top,right,bottom> --output <path> [--scale <number>] [--assets <path>] [--json]"},
+    {"action":"mcp","syntax":"axiom mcp [--directory <absolute-directory> --target <name> [--output <name>]]"}
+  ],
+  "outputs": {
+    "create_board":"FileResult", "query_board":"Scene", "new_board":"DraftState", "open_board":"DraftState", "check_source":"SourceCheck", "query_draft":"DraftState", "patch_board":"DraftPatchResult", "save_as":"FileResult", "render_draft":"DraftRenderResult",
+    "live_targets":"LiveTargets", "live_revoke":"RevokeResult", "live_read":"LiveReadResult", "live_import":"LiveIncrementalResult", "live_patch":"LiveIncrementalResult", "live_patch_atomic":"LiveAtomicResult", "live_screenshot":"LiveScreenshot"
+  },
+  "types": {
+    "DraftRevision": {"type": "string", "description": "Opaque, connection-owned draft token; never a Live basis."},
+    "LiveBasis": {"type":"object", "required":["owner","documentId","target","generation"], "properties":{"owner":{"type":"string"},"documentId":{"type":"string","pattern":"^[0-9a-f]{32}$"},"target":{"type":"object","required":["runtimeEpoch","viewId","viewEpoch","attachmentEpoch"],"properties":{"runtimeEpoch":{"type":"string"},"viewId":{"type":"string"},"viewEpoch":{"type":"string"},"attachmentEpoch":{"type":"string"}}},"generation":{"type":"string"}}, "description":"Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."},
+    "LiveTarget": {"type": "object", "required": ["sessionId", "canvasId", "connectionId"], "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 256}, "canvasId": {"type": "string", "minLength": 1, "maxLength": 256}, "connectionId": {"type": "string", "minLength": 1, "maxLength": 256}}, "additionalProperties": false},
+    "Scene": {"type": "object", "description": "Scene JSON v1; validate with the matching SDK as well as its schema."},
+    "Changes": {"type": "array", "maxItems": 4096, "items": {"type": "object"}, "description": "Ordered Scene changes; complete before/after values as required by action."},
+    "Bounds": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}, "description": "Finite left, top, right, bottom; positive extent."},
+    "SourceVersion": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of source bytes, not a lease."},
+    "FileResult":{"type":"object","required":["status"],"properties":{"status":{"const":"saved"}}},
+    "DraftState":{"type":"object","required":["scene","revision"],"properties":{"scene":{"$ref":"#/$defs/Scene"},"revision":{"$ref":"#/$defs/DraftRevision"},"sourceVersion":{"$ref":"#/$defs/SourceVersion"}}},
+    "SourceCheck":{"type":"object","required":["matches","sourceVersion"],"properties":{"matches":{"type":"boolean"},"sourceVersion":{"$ref":"#/$defs/SourceVersion"}}},
+    "DraftRenderResult":{"type":"object","required":["revision","runtimeGeneration","width","height","mimeType"],"properties":{"revision":{"$ref":"#/$defs/DraftRevision"},"runtimeGeneration":{"type":"string"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"mimeType":{"const":"image/png"}},"description":"Metadata in MCP text block; PNG in separate image block."},
+    "LiveTargets":{"type":"array","items":{"$ref":"#/$defs/LiveTarget"}},
+    "RevokeResult":{"type":"object","required":["revoked"],"properties":{"revoked":{"const":true}}},
+    "LiveReadResult":{"type":"object","required":["basis","scene","generation"],"properties":{"basis":{"$ref":"#/$defs/LiveBasis"},"scene":{"$ref":"#/$defs/Scene"},"generation":{"type":"string"}}},
+    "LiveScreenshot":{"type":"object","required":["mimeType","data","width","height","generation"],"properties":{"mimeType":{"const":"image/png"},"data":{"type":"string"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"generation":{"type":"string"}},"description":"Agent wire result; MCP projects data as an image block."},
+    "LiveAtomicResult":{"type":"object","required":["status","basis","generation","results"],"properties":{"status":{"enum":["applied","noChange"]},"basis":{"$ref":"#/$defs/LiveBasis"},"generation":{"type":"string"},"results":{"type":"array"},"commit":{"type":"object"}},"description":"Atomic SDK result; rejection is an error, transport loss after dispatch is unknown."},
+    "DraftItemResult": {"type":"object", "required":["id","status"], "properties":{"id":{"type":"string"},"status":{"enum":["applied","alreadyApplied","alreadyAbsent"]}}},
+    "DraftPatchResult": {"type":"object", "required":["revision","results"], "properties":{"revision":{"$ref":"#/$defs/DraftRevision"},"results":{"type":"array","items":{"$ref":"#/$defs/DraftItemResult"}}}},
+    "LiveItemResult": {"type":"object", "required":["id","status"], "properties":{"id":{"type":"string"},"status":{"enum":["applied","alreadyApplied","alreadyAbsent"]},"commit":{"type":"object"}}},
+    "LiveIncrementalResult": {"type":"object", "required":["status","basis","generation","results"], "properties":{"status":{"enum":["applied","failed"]},"basis":{"$ref":"#/$defs/LiveBasis"},"generation":{"type":"string"},"results":{"type":"array","items":{"$ref":"#/$defs/LiveItemResult"}},"failed":{"type":"object","required":["index","id","code","outcome"],"properties":{"index":{"type":"integer","minimum":0},"id":{"type":"string"},"code":{"type":"string"},"outcome":{"enum":["rejected","unknown"]}}},"remainingFrom":{"type":"integer","minimum":0}},"allOf":[{"if":{"properties":{"status":{"const":"failed"}}},"then":{"required":["failed","remainingFrom"]}}],"description":"Prefix and failed item for incremental Runtime commits; not draft atomicity."}
+  },
+  "commands": [
+    {"name":"create_board","domain":"draft","permission":"file-create","description":"Create the explicitly granted target as an empty file; never replace.","params":{}},
+    {"name":"query_board","domain":"draft","permission":"file-read","description":"Read and validate the explicitly granted target file.","params":{"id":{"type":"string","optional":true}}},
+    {"name":"new_board","domain":"draft","permission":"draft","description":"Start a new in-memory Scene JSON draft.","params":{}},
+    {"name":"open_board","domain":"draft","permission":"file-read","description":"Read the authorized target into a new in-memory draft.","params":{}},
+    {"name":"check_source","domain":"draft","permission":"file-read","description":"Compare the authorized source file bytes with the version returned by open_board; this is not an atomic replacement lease.","params":{"sourceVersion":{"ref":"SourceVersion"}}},
+    {"name":"query_draft","domain":"draft","permission":"draft","description":"Read the in-memory draft, optionally filtered by object ID.","params":{"id":{"type":"string","optional":true}}},
+    {"name":"patch_board","domain":"draft","permission":"draft","description":"Atomically edit the draft using its current revision and complete before values.","params":{"revision":{"ref":"DraftRevision"},"changes":{"ref":"Changes"}}},
+    {"name":"save_as","domain":"draft","permission":"file-create","description":"Write the draft to the separately authorized output name, only if it does not exist.","params":{"revision":{"ref":"DraftRevision"}}},
+    {"name":"render_draft","domain":"draft","permission":"draft","description":"Render an isolated draft snapshot as PNG without modifying the draft.","params":{"bounds":{"ref":"Bounds"},"scale":{"type":"number","exclusiveMinimum":0,"optional":true}}},
+    {"name":"live_targets","domain":"live","permission":"discover-granted","description":"List explicitly registered local targets and their current connection IDs.","params":{}},
+    {"name":"live_revoke","domain":"live","permission":"revoke","description":"Revoke this target until the server is restarted. In-flight writes can have unknown outcomes.","params":{"target":{"ref":"LiveTarget"}}},
+    {"name":"live_read","domain":"live","permission":"read","method":"scene.read","description":"Read the selected live canvas and its complete SDK basis.","params":{"target":{"ref":"LiveTarget"}}},
+    {"name":"live_import","domain":"live","permission":"write","method":"scene.import","description":"Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.","params":{"target":{"ref":"LiveTarget"},"basis":{"ref":"LiveBasis"},"scene":{"ref":"Scene"}}},
+    {"name":"live_patch","domain":"live","permission":"write","method":"scene.patch","description":"Patch with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.","params":{"target":{"ref":"LiveTarget"},"basis":{"ref":"LiveBasis"},"changes":{"ref":"Changes"}}},
+    {"name":"live_patch_atomic","domain":"live","permission":"write","method":"scene.patchAtomic","description":"Request atomic patch only if the selected Agent advertises scene.patchAtomic.","params":{"target":{"ref":"LiveTarget"},"basis":{"ref":"LiveBasis"},"changes":{"ref":"Changes"}}},
+    {"name":"live_screenshot","domain":"live","permission":"read","method":"scene.screenshot","description":"Read a PNG; this is not a durability or presentation acknowledgement.","params":{"target":{"ref":"LiveTarget"}}}
+  ]
+}

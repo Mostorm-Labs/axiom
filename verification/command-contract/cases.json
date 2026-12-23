@@ -1,0 +1,26 @@
+{
+  "contractVersion": "0.1.0",
+  "draft": [
+    {"id":"new", "tool":"new_board", "arguments":{}, "expect":"ok", "capture":"revision"},
+    {"id":"invalid", "tool":"patch_board", "arguments":{"revision":"$revision","changes":"bad"}, "expect":"INVALID_ARGUMENTS"},
+    {"id":"file-denied", "tool":"query_board", "arguments":{}, "expect":"FILE_ACCESS_NOT_AUTHORIZED"},
+    {"id":"stale", "tool":"patch_board", "arguments":{"revision":"foreign-revision","changes":[]}, "expect":"STALE"},
+    {"id":"add", "tool":"patch_board", "arguments":{"revision":"$revision","changes":[{"action":"add","after":"$object"}]}, "expect":"ok", "capture":"revision", "statuses":["applied"]},
+    {"id":"same", "tool":"patch_board", "arguments":{"revision":"$revision","changes":[{"action":"add","after":"$object"}]}, "expect":"ok", "statuses":["alreadyApplied"]},
+    {"id":"conflict", "tool":"patch_board", "arguments":{"revision":"$revision","changes":[{"action":"remove","before":"$conflictingObject"}]}, "expect":"CONFLICT"},
+    {"id":"read", "tool":"query_draft", "arguments":{}, "expect":"ok", "objects":1}
+  ],
+  "liveVector": {
+    "basis": {"owner":"opaque", "documentId":"11111111111111111111111111111111", "target":{"runtimeEpoch":"1","viewId":"2","viewEpoch":"3","attachmentEpoch":"4"},"generation":"1"},
+    "partial": {"status":"failed", "basis":{"owner":"opaque", "documentId":"11111111111111111111111111111111", "target":{"runtimeEpoch":"1","viewId":"2","viewEpoch":"3","attachmentEpoch":"4"},"generation":"2"},"generation":"2","results":[{"id":"11111111111111111111111111111111","status":"applied","commit":{"operationId":"22222222222222222222222222222222"}}],"failed":{"index":1,"id":"33333333333333333333333333333333","code":"STALE","outcome":"unknown"},"remainingFrom":2}
+  },
+  "liveExpectations": [
+    {"id":"success", "class":"simulated", "test":"packages/axiom-mcp/test/live-rpc.test.ts"},
+    {"id":"invalid-parameters", "class":"simulated", "test":"verification/mcp-p0-e2e/rpc/protocol.test.mjs"},
+    {"id":"permission-denied", "class":"simulated", "test":"packages/axiom-mcp/test/live-rpc.test.ts"},
+    {"id":"conflict", "class":"simulated", "test":"packages/axiom-mcp/test/live-ab-contract.mjs"},
+    {"id":"partial-commit", "class":"simulated", "test":"packages/axiom-mcp/test/live-ab-contract.mjs"},
+    {"id":"capability-absent", "class":"real-web-injected-capability", "test":"verification/mcp-p0-e2e/atomic-real-e2e.test.mjs"},
+    {"id":"unknown-read-before-retry", "class":"simulated", "test":"packages/axiom-mcp/test/live-rpc.test.ts"}
+  ]
+}
