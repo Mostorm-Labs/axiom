@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tests/fc08/reference'))
 from fixtures import record,key,operation,topology
 from wire import Writer
-OVERLAY=ROOT/'.aegis/packages/FC-08-SECTION-C-H03-v0.1/input-overlay.json'
+OVERLAY=ROOT/'tests/fc08/fixtures/input-overlay.json'
 OUTPUT=ROOT/'out/fc08-section-c/h03-input-overlay-v0.1'
 def sha(data):return hashlib.sha256(data).hexdigest()
 def root_key(ordinal):

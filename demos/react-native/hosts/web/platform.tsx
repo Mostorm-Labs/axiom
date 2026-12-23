@@ -7,6 +7,17 @@ import {DEMO_SAMPLE_VIDEO_ID, demoBrushCursor, demoToolCursor, type DemoPenCurso
 
 export type DemoController = Controller;
 export const isWebDemo = true;
+export const demoLiveSecurity: {
+  inspectClientCertificate(fingerprint:string):Promise<boolean>;
+  probeLoopbackTls(clientFingerprint:string,serverFingerprint:string,host:string,port:number):Promise<boolean>;
+} | null = null;
+export const demoLiveTransport: {
+  capabilities():Promise<string>;newId():Promise<string>;open(token:string,client:string,server:string,port:number):Promise<string>;
+  receive(token:string):Promise<string>;send(token:string,value:string):Promise<void>;close(token:string):Promise<void>;
+} | null = null;
+export const demoPairingStore: {
+  acquire():Promise<void>;release():Promise<void>;load():Promise<string>;save(value:string):Promise<void>;
+} | null = null;
 // Use the browser compositor for the same non-interactive backing as the iPad glass view.
 export const NativeDemoGlass = CSS.supports('backdrop-filter','blur(1px)') ||
   CSS.supports('-webkit-backdrop-filter','blur(1px)') ? function WebGlass({darkAppearance,glassCornerRadius,glassTintColor}: {
