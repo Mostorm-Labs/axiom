@@ -5,6 +5,7 @@
 
 // Minimal fake core lets the draft contract be tested independently of the SDK.
 namespace axiom::cli::core {
+Json parse(const std::string& data) { return Json::parse(data); }
 Json new_scene() { return {{"version", 1}, {"objects", Json::array()}}; }
 void validate_scene(const Json& scene) {
   for (const auto& o : scene.at("objects")) if (!o.contains("kind")) throw std::runtime_error("INVALID_OBJECT");
