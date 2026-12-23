@@ -95,3 +95,48 @@ The listener binds only 127.0.0.1. Limit frame/message size, request rate,
 connections, outstanding requests and screenshot size; do not log payloads or
 credentials. No remote/LAN access or TLS is claimed. Consumers supply the token
 out of band, e.g. a private environment variable, never a URL query string.
+
+## Opt-in trusted transport adapter
+
+An embedding host may call `rpc.enableTrustedTransport(policy)` exactly once;
+the default server has no such registration entry and no additional listener.
+This is a host-code trust boundary, not an RPC method or a TLS implementation.
+The trusted host owns authentication, pairing, socket limits, grant storage and
+notification of changes. `resolve(handle)` must derive `{peerId,socket}` solely
+from a verified connection handle issued by that host, never from RPC data. The
+socket is an open Node `ws` WebSocket uniquely bound to that handle; one handle
+and socket are used for one board. `isLive(handle)` and
+`authorize(handle,{sessionId,canvasId},action)` are synchronous, return a
+strict boolean, and fail closed. Actions are `register`, `read`, and `write`.
+Callbacks must be bounded, non-reentrant, and reflect current device and board
+grants. The host must prevent the handle from being remapped to another socket
+or peer and must supply frame-size limits before socket message allocation.
+
+After authenticating and receiving a registration, the host invokes
+`adapter.register(handle,{sessionId,canvasId,generation,capabilities,
+sessionName?,canvasName?})` and returns its fresh `connectionId` to that Agent.
+Unknown registration properties, including self-reported identity, are rejected;
+the host must not silently copy identity out of a registration into the handle.
+The host should reject unexpected registration fields before invoking the
+adapter and must not pass credentials to the registration DTO. The adapter
+re-resolves the handle and checks its identity, socket, liveness, and register
+grant before selection and every dispatch; it additionally checks the action
+grant on dispatch and on response. Listing and selection check the device's
+read grant as well; client-specific read filtering is supplied by
+`registerLiveRpcTools`.
+
+A session/canvas pair binds to the first verified peer for the life of the
+server, including after disconnect; a different peer and the loopback listener
+cannot replace it. A trusted peer cannot replace a live loopback registration.
+The same peer may reconnect through a newly verified handle and receives a new
+connectionId; the old connection is fenced, its in-flight writes are unknown,
+and a new read is required. Pair ownership is not persisted across server
+restarts; the host must enforce its durable device/board grants before any
+registration. Update the authoritative grants first, then synchronously call
+`revokeBoard(handle,target)`, `revokeDevice(peerId)`, `disconnect(handle)`, or
+`close()` as appropriate; these close matching sockets and reject pending writes
+as unknown. The peerId argument to `revokeDevice` is trusted host administration,
+not an Agent-supplied RPC parameter. A grant change cannot undo admitted SDK
+work, and no request is replayed. Failure to notify an in-flight disconnection
+or revocation promptly can delay its rejection; a late response is checked
+against current policy before it can be delivered.

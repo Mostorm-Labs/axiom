@@ -4,4 +4,4 @@ export { registerLiveTools } from './live-mcp.js';
 export { registerLiveRpcTools } from './live-stdio.js';
 export type { LiveRpcPermission, LiveRpcToolPolicy } from './live-stdio.js';
 export { LiveRpcServer } from './live-rpc.js';
-export type { Target as LiveRpcTarget } from './live-rpc.js';
+export type { Target as LiveRpcTarget, TrustedAction, TrustedRegistration, TrustedTransportPolicy } from './live-rpc.js';
