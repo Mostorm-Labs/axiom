@@ -3347,7 +3347,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {onCreateBoard && <DemoButton {...menuAction} icon="circledPlus" label={DEMO_BOARD_CHROME.create} disabled={!ready}
             onPress={() => choose(() => setCreatingBoard(true))} />}
           {onOpenProject && <DemoButton {...menuAction} icon="insertFile" label="打开 .axiom 工程" disabled={!ready}
-            onPress={() => choose(() => run(onOpenProject))} />}
+            onPress={() => choose(() => {
+              setError('');
+              void onOpenProject().catch(cause => setError(errorMessage(cause)));
+            })} />}
           {switchBoards && !showBoardHome && <DemoButton {...menuAction} icon="home" label={DEMO_BOARD_CHROME.switchBoard} disabled={!ready} onPress={openBoardList} />}
           <DemoButton {...menuAction} icon="table" label={board.background} disabled={!ready} onPress={() => run(async () => {
             const view=await paperView.refresh();
