@@ -12,6 +12,10 @@ SHA = 'a' * 40
 class TestRouting(TestCase):
     def test_manual_run_has_no_publication_or_hosted_selector(self):
         workflow = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        for job in ('identity', 'regression-proof'):
+            block = workflow.split('  '+job+':\n', 1)[1].split('    steps:', 1)[0]
+            self.assertIn('runs-on: ubuntu-24.04', block)
+            self.assertNotIn('self-hosted', block)
         self.assertNotIn('actions: write', workflow)
         self.assertEqual(workflow.count('actions/upload-artifact'), 0)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
@@ -27,7 +31,12 @@ class TestRouting(TestCase):
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):
-        for name in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
+        release = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        self.assertNotIn('  pull_request:', release)
+        self.assertNotIn('pull_request_target:', release)
+        self.assertIn("direct=${{ github.event_name != 'pull_request' }}", release)
+        self.assertIn('persist-credentials: false', release)
+        for name in ['ci-boundary-contract.yml']:
             text = (ROOT/'.github/workflows'/name).read_text()
             condition = text.split('runs-on: >-',1)[1].split('}}',1)[0]
             for term in ['github.event.repository.private', "github.base_ref == 'main'",
@@ -89,6 +98,7 @@ if(process.argv[2]==='runner') {
   check({actor:'external',triggering_actor:'external'}, {}, false)
   check({event:{...base.event,repository:{private:true}}}, {}, true)
 } else {
+  check({}, {}, true) // hosted identity only
   const manual={event_name:'workflow_dispatch',ref:'refs/heads/feature'}
   check(manual, {}, false)
   check(manual, {reviewed_sha:'abc'}, true)
@@ -99,10 +109,11 @@ if(process.argv[2]==='runner') {
   check({event_name:'push',ref:'refs/tags/v2.3.0'}, {}, true)
 }
 """
-        for workflow in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
+        for workflow in ['ci-boundary-contract.yml']:
             text = (ROOT/'.github/workflows'/workflow).read_text()
             condition = text.split('runs-on: >-',1)[1].split('fromJSON(',1)[1].split("&&\n      '{",1)[0]
             subprocess.run(['node','-e',code,' '.join(condition.split()),'runner'],check=True)
+        text = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
         guard = text.split('  identity:',1)[1].split('    if: >-',1)[1].split('    runs-on:',1)[0]
         subprocess.run(['node','-e',code,' '.join(guard.split()),'event'],check=True)
 
