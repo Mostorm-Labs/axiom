@@ -64,7 +64,7 @@ exercise exact origin and random out-of-band token, target isolation, connection
 supersession, revoked access, and a dispatched write interrupted by disconnect
 or revocation. They check the unknown outcome and require an explicit new read
 on reconnect. A model passing its own tests is not production qualification.
-The shared contract update `235ada69a59931f23b9bd32491a48687e0f4ee79`
+The shared contract update `1adca64573ac093e961ccc3eef4710f880b220e7`
 clarifies that revocation cannot prevent a request already sent to the Agent
 from entering the SDK before it observes socket closure; local Agent grant
 revocation is also required. It also specifies that request IDs are not
@@ -85,13 +85,12 @@ candidate must be built and have its dependencies installed. Neither test is a
 real browser or Runtime test. Use a disposable snapshot of the exact commit;
 do not import uncommitted files or combine other lines in the D delivery commit.
 
-On A commit `5e2dfca4c701649acbbc3c691a049efa8d482f0a`, the stdio smoke passed.
-The adapter suite failed both tests at the post-revocation assertion: A returns
-`LIVE_TARGET_UNAVAILABLE`, mapped by this adapter to `-32002`, whereas the
-candidate contract assigns denied/revoked `-32001`. Access was still denied;
-this finding concerns the documented distinction, and is not a captured wire
-error code. The candidate snapshot used offline npm packages and a source-only
-SDK fallback, not a release-qualified SDK package.
+On A commit `1adca64573ac093e961ccc3eef4710f880b220e7`, the stdio smoke passed.
+The server's confirmed policy returns `LIVE_TARGET_UNAVAILABLE` for revoked,
+unknown or stale targets to avoid disclosing target state. The model's `-32002`
+and adapter mapping test that policy but are not captured numeric wire errors.
+The candidate snapshot used offline npm packages and a source-only SDK fallback,
+not a release-qualified SDK package.
 
 ## Real Web SDK baseline
 
@@ -120,9 +119,100 @@ Exact JSON round-trip was false: fill and opacity changes were below 3e-8;
 disabled-stroke colors and widths also changed (maximum absolute differences
 0.9 and 1). The test records these known differences and rejects other object
 differences; it does not establish that changing disabled stroke values is safe
-if stroke is later enabled. Compare against the matching candidate SDK before
-attributing this historical baseline observation to a current line. Single-run
+if stroke is later enabled. The separate disabled-stroke test below reproduces
+the same behavior on the integrated SDK. Single-run
 timings are observations, not performance budgets or interactive latency.
+
+## Real stdio to browser and disabled-stroke reproduction
+
+Set the following to absolute paths: `AXIOM_P0_WEB_SDK` to the assembled Web
+SDK, `AXIOM_P0_AGENT_PATH` to B's committed `packages/axiom-live/index.mjs`, and
+`AXIOM_P0_MCP_PACKAGE_DIR` to an isolated, built A candidate package with its
+dependencies installed. For example, extract the exact B commit with `git show`
+into a temporary file rather than using an uncommitted checkout. Then run:
+
+```sh
+node --test verification/mcp-p0-e2e/real-web-e2e.test.mjs
+node --test verification/mcp-p0-e2e/disabled-stroke.test.mjs
+```
+
+Both use ephemeral loopback-only HTTP servers and isolated headless Chrome
+profiles, terminate the browser and server on completion, and write no token or
+personal scene to disk. The first starts the real A stdio server, loads the
+real B Agent into the browser, and passes it a public Web Runtime controller.
+It imports a synthetic shape and submits concurrent patches on one basis: one
+commits, the other is rejected as `LIVE_BUSY_NOT_DISPATCHED` without reaching
+the SDK. A separate direct Runtime edit makes the saved basis stale, allowing
+the test to observe the SDK's `STALE` failure and A's conservative
+`LIVE_WRITE_OUTCOME_UNKNOWN`, followed by a fresh read. It also decodes and
+inspects a PNG returned through MCP. A test-only gate delays calls after B
+dispatches them to the controller: one held write times out and retains the
+in-flight slot until its late reply, after which a fresh read observes its
+commit; a second held write is interrupted by stopping the Agent and returns
+unknown, then completes after the gate opens. The fresh connection reads that
+one committed change, with a counter checking neither write was replayed.
+Revoked and stale-target calls must return
+`LIVE_TARGET_UNAVAILABLE` and must not invoke the Runtime. The gate is fault
+injection and does not simulate a network failure inside an SDK call.
+
+Local evidence: A implementation `1adca64573ac093e961ccc3eef4710f880b220e7`,
+B Agent `1b5452e6a001b5dfb3c306d304c042d11ab13bcd`, C Runtime/SDK
+`c5ed4b2cdba35a11836f222d03c15f0db7a54971`, and an isolated clean integration
+revision `3d73e5648fe1782618bbd74fbba8350755cc3248` passed in Chrome 159.
+The later C verification-only commit `371e6b51effaadf275e8ff2b35c93dba110a234c`
+was then cherry-picked into that isolated copy, producing clean integration
+revision `3a011b29b4c0fcbb20487c305e2d7bd74d002d9b`; its six changed files are
+tests and verification evidence only. The unchanged SDK and Demo built from
+`3d73e5648fe1782618bbd74fbba8350755cc3248` were retained for this verification.
+Its SDK reports 2.6.0.0 and `dirty=false`; WASM SHA-256 is
+`16ee2873d3e1bc9f0b67a6f195498205f79033618ee19b8226e5a72001168f58`
+and staged Agent SHA-256 is
+`0aa2022856390671ae83e9b9bb8a252dd783076820ebdf46abc86242f12df43c`.
+This is a
+synthetic localhost HTTP test with programmatic authorization, not the Demo UI,
+HTTPS mixed-content, physical input, persistence or presentation verification.
+The Demo was assembled from this matching SDK and B Agent, but its UI was not
+exercised by these tests.
+
+The second test imports the same synthetic disabled red 8-unit stroke into two
+independent real Web Runtimes. Export reads back the default disabled stroke
+`[0.1,0.2,0.3,1]` and width 2. Enabling the exported values renders the
+default dark stroke (480 dark pixels in the observed PNG); explicitly restoring
+the original red and width before enabling renders a thick red stroke (1920 red
+pixels). It asserts these outcomes rather than claiming exact JSON round-trip.
+For the tested SDK source revision, `createProgrammaticShape` calls
+`appearanceProperties` in `runtime/interaction/src/canvas_editing_runtime.cpp`,
+which stores `NoStroke` when disabled; `readProgrammaticShape` in
+`runtime/composition/src/canvas_runtime_connector_sticky.cpp` leaves the
+`CanvasAppearance` defaults for `NoStroke`. The scene adapter also ignores
+disabled stroke values in its equality projection at
+`sdk/api/internal/scene-json.mjs`. This explains the observed loss in the
+pre-existing SDK path. It reproduces on both the older 60f1b2c build and the
+clean integrated build above; whether preserving latent disabled paint is part
+of the intended public contract is a separate product/Runtime decision.
+
+For the atomic acceptance, set the same three candidate paths and also set the
+absolute `AXIOM_P0_LOCAL_FIXTURE`, then run:
+
+```sh
+node --test verification/mcp-p0-e2e/atomic-real-e2e.test.mjs
+```
+
+The harness advertises atomic support only when the host supplies it and the
+SDK reports `scenePatchAtomic=1`. Through real MCP stdio and browser Agent it
+adds 325 synthetic shapes in one operation, checks one undo removes all and
+one redo restores all, verifies a 4096-shape batch and its single undo, then
+checks duplicate IDs and the 4097 limit leave the
+scene and generation unchanged. The complete real 325-object fixture has 309
+shapes and 16 round-stroke objects: atomic submission must reject the whole
+batch without a write or incremental fallback. The 309-shape subset must
+succeed atomically and undo in one step. The full mixed fixture is then loaded
+explicitly through the old incremental import and its MCP PNG decoded. A
+separate Agent grant whose controller reports no atomic capability must reject
+the atomic tool without calling either atomic or incremental SDK methods. On
+the clean integrated SDK and Agent above this complete test passed; the actual
+mixed-scene PNG decoded to 1212 × 1230 with visible pixels. The personal fixture
+is held only in memory, and its source bytes are checked unchanged.
 
 ## Cross-line acceptance still required
 
@@ -132,16 +222,15 @@ assemble them only in a disposable isolated checkout and run with the matching
 Web JS, WASM and resources. The existing tests above do not qualify RPC v1.
 Record all commit IDs and the exact SDK build and browser used. Exercise:
 
-1. Real MCP stdio → server → authenticated loopback WebSocket → browser Agent
-   → public Web SDK, including `scene.read`, import, patch and a decoded PNG
-   screenshot whose content and generation correspond to the observed scene.
+1. Exercise the real Demo consent flow and additional representative scenes
+   on the eventual release-qualified SDK.
 2. Exact origin/token registration; session, canvas and connection isolation;
    stale/superseded connection and foreign target rejection; complete opaque
    basis including lossless integer stamps, stale basis and concurrent writes.
 3. Revocation before and during an admitted operation, unauthorized and
    unsupported capabilities, malformed and oversized messages, timeout, and
-   disconnect after dispatch. Verify unknown write result `-32006`, no replay,
-   reconnect with a new connection ID, fresh read and deliberate retry.
+   disconnect after dispatch. Verify MCP reports `LIVE_WRITE_OUTCOME_UNKNOWN`,
+   no replay, reconnect with a new connection ID, fresh read and deliberate retry.
 4. 325-object local file import/edit/export/reopen without writing the personal
    source, 4096 and 4097 boundaries, per-item partial outcomes and atomic patch
    only when advertised. Verify undo through the real Runtime, including the

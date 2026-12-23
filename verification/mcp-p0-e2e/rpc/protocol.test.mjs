@@ -23,6 +23,14 @@ async function register(socket, options = {}) {
 }
 function assertCode(code) { return err => err?.code === code; }
 const target = connectionId => ({sessionId: 's1', canvasId: 'c1', connectionId});
+async function prime(server,socket,selected,basis) {
+  const incoming=event(socket,'message');
+  const pending=server.call(selected,'scene.read');
+  const request=JSON.parse((await incoming).toString());
+  assert.equal(request.method,'scene.read');
+  socket.send(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{basis}}));
+  assert.deepEqual(await pending,{basis});
+}
 
 test('authentication, isolation, replacement, revocation and no replay after unknown write', {timeout: 10000}, async () => {
   const server = await createHarness({token, origin});
@@ -50,8 +58,9 @@ test('authentication, isolation, replacement, revocation and no replay after unk
     await closed;
     assert.notEqual(secondId, firstId);
     assert.throws(() => server.call(target(firstId), 'scene.read'), assertCode(-32002));
-    const received = event(second, 'message');
     const basis = {owner: 'opaque', stamp: '18446744073709551615'};
+    await prime(server,second,target(secondId),basis);
+    const received = event(second, 'message');
     const pending = server.call(target(secondId), 'scene.patch', {basis, changes: []});
     const rejected = assert.rejects(pending, assertCode(-32006));
     const request = JSON.parse((await received).toString());
@@ -70,7 +79,7 @@ test('authentication, isolation, replacement, revocation and no replay after unk
     assert.deepEqual(await server.call(target(thirdId), 'scene.read'), {basis});
     assert.equal(count, 1, 'only the deliberately issued fresh read reached the new connection');
     server.revoke(target(thirdId));
-    assert.throws(() => server.call(target(thirdId), 'scene.read'), assertCode(-32001));
+    assert.throws(() => server.call(target(thirdId), 'scene.read'), assertCode(-32002));
     const denied = await connect(server.url); sockets.push(denied);
     const deniedClosed = event(denied, 'close');
     denied.send(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'session.register', params: {protocol: 'axiom-live/1', token, sessionId: 's1', canvasId: 'c1', generation: 'g2', capabilities}}));
@@ -83,12 +92,13 @@ test('revocation during an admitted write gives an unknown outcome and denies la
   const socket = await connect(server.url);
   try {
     const connectionId = await register(socket);
+    await prime(server,socket,target(connectionId),{complete:true});
     const received = event(socket, 'message');
     const pending = server.call(target(connectionId), 'scene.patch', {basis: {complete: true}, changes: []});
     const rejected = assert.rejects(pending, assertCode(-32006));
     assert.equal(JSON.parse((await received).toString()).method, 'scene.patch');
     server.revoke(target(connectionId));
     await rejected;
-    assert.throws(() => server.call(target(connectionId), 'scene.read'), assertCode(-32001));
+    assert.throws(() => server.call(target(connectionId), 'scene.read'), assertCode(-32002));
   } finally { socket.terminate(); await server.close(); }
 });

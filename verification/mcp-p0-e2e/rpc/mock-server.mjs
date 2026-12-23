@@ -1,6 +1,7 @@
 // Test-only protocol model. It is intentionally not shipped with the product.
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {WebSocketServer, WebSocket} from 'ws';
 
 const error = (code, message) => Object.assign(new Error(message), {code});
@@ -45,12 +46,11 @@ export async function createHarness({token, origin}) {
       if (!pending) return;
       peer.pending.delete(message.id);
       if (message.error) pending.reject(error(message.error.code, message.error.message));
-      else pending.resolve(message.result);
+      else { if(pending.method==='scene.read') peer.basis=structuredClone(message.result?.basis); pending.resolve(message.result); }
     });
   });
   await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
   function get(target) {
-    if (revoked.has(key(target))) throw error(-32001, 'ACCESS_DENIED');
     const peer = peers.get(key(target));
     if (!peer || peer.target.connectionId !== target.connectionId || peer.ws.readyState !== WebSocket.OPEN) throw error(-32002, 'TARGET_UNAVAILABLE');
     return peer;
@@ -61,9 +61,13 @@ export async function createHarness({token, origin}) {
     call(target, method, args = {}) {
       const peer = get(target);
       if (!peer.capabilities.has(method)) throw error(-32003, 'UNSUPPORTED');
+      if (peer.pending.size) throw error(-32007, 'LIVE_BUSY_NOT_DISPATCHED');
+      if (writes.has(method) && !peer.basis) throw error(-32007, 'LIVE_READ_REQUIRED_NOT_DISPATCHED');
+      if (writes.has(method) && !isDeepStrictEqual(peer.basis,args.basis)) throw error(-32007, 'LIVE_BASIS_MISMATCH_NOT_DISPATCHED');
       const id = randomUUID();
       return new Promise((resolve, reject) => {
-        peer.pending.set(id, {resolve, reject, write: writes.has(method)});
+        if(writes.has(method)||method==='scene.read') peer.basis=undefined;
+        peer.pending.set(id, {resolve, reject, write: writes.has(method), method});
         peer.ws.send(JSON.stringify({jsonrpc: '2.0', id, method, params: {...args, target}}));
       });
     },
