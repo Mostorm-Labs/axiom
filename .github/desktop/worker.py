@@ -60,6 +60,7 @@ def run():
                       AXIOM_DEMO_PYTHON=sys.executable)
     sys.path.insert(0,str(ROOT))
     from gate import check_tests,verify_receipt
+    from verification.sdk_windows_dll.run_external import verify_exports
     (ROOT/'evidence').mkdir()
     result = dict(**REQUEST,session=sid,status='FAIL')
     step = 'desktop-test'
@@ -83,8 +84,9 @@ def run():
             r=json.loads(report.read_text(encoding='utf-8'))
             b=r['build_identity']
             require(r['status']=='PASS' and r['dll_sha256']==REQUEST['dll'] and b['sdkVersion']==REQUEST['build']
-                    and b['sourceRevision']==REQUEST['revision'] and not b['dirty'] and len(r['exports'])==18,
-                    'Consumer identity or exports mismatch')
+                    and b['sourceRevision']==REQUEST['revision'] and not b['dirty'],
+                    'Consumer identity mismatch')
+            verify_exports(r['exports'])
             result[label]=r['dll_sha256']
             print('PASS ',label,'DLL SHA256',r['dll_sha256'],'exports',len(r['exports']),flush=True)
         step = 'installed'

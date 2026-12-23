@@ -47,19 +47,25 @@ This change does not modify those controls.
 
 The workflow never uses `pull_request_target`, never forwards secrets into PR
 jobs and requests read-only repository permissions. Existing separate manual
-producer/release workflows remain available. Direct PR evidence expires after
-three to seven days; shared consumer and producer evidence retains 14 days and
+producer/release workflows remain available. Direct PR evidence expires after one day; shared consumer and producer evidence retains 14 days and
 full release decisions retain 30 days. Branch protection needs coordination: the
 repository administrator must replace legacy required checks with `pr-gate`
 after rollout; this change does not modify protection.
 
-PR native verification compiles the same locked SDK inputs with unqualified
+PR and main native verification compile the same locked SDK inputs with unqualified
 Build 0, but writes only attempt-specific check evidence and no native package
 provenance; it cannot be packaged for release. A failed or cancelled PR job can
 therefore be retried in the same workflow run, retaining successful jobs only
-for that exact run and revision. Main, manual, and release builds retain the
+for that exact run and revision. Manual and release builds retain the
 fresh-run guard. Release publication retries must reuse the original verified
 artifacts and never recompile them under an existing Build.
+
+For trusted main pushes, the [runner routing rules](../../../.github/routing/README.md)
+describe the isolated local builds and queue deadlines. The two hosted
+controllers alone can cancel their own unassigned sibling runs. Public PRs
+always run hosted. G1 provides the Debug Semantic build when selected alongside
+the environment contracts. Standalone environment validation retains its build.
+The release-set source snapshot runs on failure or explicit dispatch.
 
 ## Local estimates and existing checks
 

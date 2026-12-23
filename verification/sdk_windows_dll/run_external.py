@@ -14,6 +14,19 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 from tools.release.demo_package import stage_windows_example
 
+
+def verify_exports(exported):
+    expected = {
+        'axiom_abi_version', 'axiom_create', 'axiom_call', 'axiom_window', 'axiom_close',
+        'axiom_abandon', 'axiom_buffer_size', 'axiom_buffer_copy', 'axiom_buffer_release',
+        'axiom_input_source', 'axiom_input_begin', 'axiom_input_submit', 'axiom_input_cancel',
+        'axiom_subscribe', 'axiom_unsubscribe', 'axiom_dispatch_events',
+        'axiom_windows_ink_begin', 'axiom_windows_ink_end', 'axiom_import_legacy_json',
+    }
+    if len(exported) != len(expected) or set(exported) != expected:
+        raise RuntimeError(f'wrong v1 export surface: {exported}')
+
+
 def run(command, cwd, records):
     try:
         result = subprocess.run([str(v) for v in command], cwd=cwd, text=True, capture_output=True, encoding='utf-8', errors='replace',timeout=120)
@@ -61,12 +74,7 @@ def verify(prefix, output, export=None, font_assets=None):
                 raise RuntimeError('DLL unexpectedly depends on a component/CRT DLL')
             run(['dumpbin','/exports',prefix/'bin/axiom.dll'],root,records)
             exported=re.findall(r'^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)\s*$',records[-1]['stdout'],re.MULTILINE)
-            expected={'axiom_abi_version','axiom_create','axiom_call','axiom_window','axiom_close','axiom_abandon','axiom_buffer_size','axiom_buffer_copy','axiom_buffer_release','axiom_input_source','axiom_input_begin','axiom_input_submit','axiom_input_cancel'}
-            expected.update({'axiom_subscribe','axiom_unsubscribe','axiom_dispatch_events'})
-            expected.update({'axiom_windows_ink_begin','axiom_windows_ink_end'})
-            expected.add('axiom_import_legacy_json')
-            if set(exported)!=expected:
-                raise RuntimeError(f'wrong v1 export surface: {exported}')
+            verify_exports(exported)
             if export:
                 # Deploy the demo with /MT, while retaining the independent
                 # /MD qualification above. Users need no VC redistributable.

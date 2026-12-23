@@ -43,6 +43,17 @@ class NativeVerificationTest(unittest.TestCase):
                     native_package.validate_install(output, 'ios-arm64', version, SHA)
                 self.assertEqual(json.loads((repo / 'out/ci-native-evidence-ios-arm64.json').read_text()), evidence)
 
+    def test_windows_exports_match_public_declarations(self):
+        import re
+        from verification.sdk_windows_dll.run_external import verify_exports
+        header = (verify_native_sdk.REPO / 'sdk/windows/include/axiom/api.h').read_text()
+        exports = re.findall(r'^AXIOM_API\s+\w+\s+(axiom_\w+)\s*\(', header, re.MULTILINE)
+        verify_exports(exports)
+        for bad in (exports + [exports[0]], exports + ['unexpected'],
+                    [name for name in exports if name != 'axiom_import_legacy_json']):
+            with self.assertRaises(RuntimeError):
+                verify_exports(bad)
+
     def test_main_build_zero_only(self):
         env = dict(ENV, GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/main',
                    GITHUB_REPOSITORY='Mostorm-Labs/axiom')
