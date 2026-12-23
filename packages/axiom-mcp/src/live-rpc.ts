@@ -7,10 +7,12 @@ const methods = new Set(['scene.read', 'scene.import', 'scene.patch', 'scene.scr
 const writes = new Set(['scene.import', 'scene.patch', 'scene.patchAtomic']);
 const MAX_MESSAGE = 12 * 1024 * 1024;
 const REQUEST_TIMEOUT = 15000;
-type Target = { sessionId: string; canvasId: string; connectionId: string };
+export type Target = { sessionId: string; canvasId: string; connectionId: string };
+type Canvas = { target: Target; capabilities: string[]; sessionName?: string; canvasName?: string };
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout; write: boolean; method: string; timedOut: boolean };
-type Peer = { ws: WebSocket; target: Target; capabilities: Set<string>; pending: Map<string, Pending>; revoked: boolean; basis?: unknown };
+type Peer = { ws: WebSocket; target: Target; capabilities: Set<string>; sessionName?: string; canvasName?: string; pending: Map<string, Pending>; revoked: boolean; basis?: unknown };
 const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
+const validName = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string' && value.length <= 256;
 const key = (target: Pick<Target, 'sessionId'|'canvasId'>) => JSON.stringify([target.sessionId, target.canvasId]);
 const failure = (code: string) => new Error(code);
 
@@ -65,7 +67,7 @@ export class LiveRpcServer {
         const expected = Buffer.from(this.token);
         if (message.method !== 'session.register' || !(typeof message.id === 'string' || Number.isSafeInteger(message.id)) ||
             p?.protocol !== 'axiom-live/1' || supplied.length !== expected.length || !timingSafeEqual(supplied, expected) ||
-            !validId(p.sessionId) || !validId(p.canvasId) || !validId(p.generation) ||
+            !validId(p.sessionId) || !validId(p.canvasId) || !validId(p.generation) || !validName(p.sessionName) || !validName(p.canvasName) ||
             !Array.isArray(p.capabilities) || p.capabilities.length > methods.size ||
             !p.capabilities.every((m: unknown) => typeof m === 'string' && methods.has(m))) { ws.terminate(); return; }
         clearTimeout(deadline);
@@ -73,7 +75,7 @@ export class LiveRpcServer {
         if (this.revoked.has(key(target))) { ws.terminate(); return; }
         const previous = this.peers.get(key(target));
         if (previous) { previous.revoked = true; this.rejectPending(previous); previous.ws.terminate(); }
-        peer = { ws, target, capabilities: new Set(p.capabilities), pending: new Map(), revoked: false };
+        peer = { ws, target, capabilities: new Set(p.capabilities), sessionName: p.sessionName, canvasName: p.canvasName, pending: new Map(), revoked: false };
         this.peers.set(key(target), peer);
         ws.send(JSON.stringify({jsonrpc:'2.0',id:message.id,result:{connectionId:target.connectionId}}));
         return;
@@ -101,6 +103,19 @@ export class LiveRpcServer {
     peer.pending.clear();
   }
   targets(): Target[] { return [...this.peers.values()].filter(p => !p.revoked).map(p => ({...p.target})); }
+  sessions(): {sessionId: string; canvases: Canvas[]}[] {
+    const sessions = new Map<string, Canvas[]>();
+    for (const peer of this.peers.values()) {
+      if (peer.revoked || peer.ws.readyState !== WebSocket.OPEN) continue;
+      let canvases = sessions.get(peer.target.sessionId);
+      if (!canvases) { canvases = []; sessions.set(peer.target.sessionId, canvases); }
+      canvases.push({target:{...peer.target}, capabilities:[...peer.capabilities],
+        ...(peer.sessionName === undefined ? {} : {sessionName:peer.sessionName}),
+        ...(peer.canvasName === undefined ? {} : {canvasName:peer.canvasName})});
+    }
+    return [...sessions].map(([sessionId, canvases]) => ({sessionId, canvases}));
+  }
+  select(target: Target): Target { return {...this.getPeer(target).target}; }
   revoke(target: Target): void {
     const peer = this.getPeer(target);
     peer.revoked = true; this.revoked.add(key(target)); this.peers.delete(key(target)); this.rejectPending(peer); peer.ws.terminate();

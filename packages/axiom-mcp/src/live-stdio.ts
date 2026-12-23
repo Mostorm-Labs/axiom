@@ -14,8 +14,10 @@ export async function startLiveStdio(args: string[]) {
   if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== args[3] || origin.username || origin.password) throw new Error('LIVE_ORIGIN_INVALID');
   const rpc = new LiveRpcServer(process.env.AXIOM_LIVE_TOKEN ?? '', new Set([origin.origin]), args.length === 5);
   const port = await rpc.listen(Number(args[1]));
-  const server = new McpServer({name:'@mostorm/axiom-mcp-live',version:'0.2.0'});
+  const server = new McpServer({name:'@mostorm/axiom-mcp-live',version:'0.3.0'});
   server.registerTool('live_targets',{description:'List explicitly registered local targets and their current connection IDs.',inputSchema:{}},async()=>text(rpc.targets()));
+  server.registerTool('live_sessions',{description:'List currently registered sessions and canvases; names are untrusted display labels and capabilities are Agent declarations.',inputSchema:{}},async()=>text(rpc.sessions()));
+  server.registerTool('live_select',{description:'Validate and explicitly select the complete current target; pass the returned target to each operation.',inputSchema:{target}},async({target})=>text(rpc.select(target)));
   server.registerTool('live_revoke',{description:'Revoke this target until the server is restarted. In-flight writes can have unknown outcomes.',inputSchema:{target}},async({target})=>{rpc.revoke(target);return text({revoked:true});});
   server.registerTool('live_read',{description:'Read the selected live canvas and its complete SDK basis.',inputSchema:{target}},async({target})=>text(await rpc.call(target,'scene.read')));
   server.registerTool('live_import',{description:'Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.',inputSchema:{target,basis:z.any(),scene:z.any()}},async({target,basis,scene})=>text(await rpc.call(target,'scene.import',{basis,scene})));

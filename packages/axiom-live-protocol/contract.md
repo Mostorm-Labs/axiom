@@ -20,6 +20,24 @@ of the same session and canvas supersedes the old connection. Register is never
 relayed to the SDK. The configured credential grants access only to this local
 server and explicitly registered target, not discovery of other Runtime state.
 
+Registration may additionally contain `sessionName` and `canvasName`, each a
+string of at most 256 UTF-16 code units. They are optional, untrusted display
+labels, may be empty or identical, and MUST NOT be used for identity, routing,
+authorization, or secret material. Older Agents may omit both. A session exists
+in the live listing while at least one of its canvases is connected; closing a
+connection removes that canvas, and reconnecting registers it with a fresh
+connectionId. This listing is transient and is not document or storage state.
+
+`live_sessions` groups currently connected registrations by sessionId and returns
+`[{sessionId,canvases:[{target,capabilities,sessionName?,canvasName?}]}]`.
+Capabilities are the Agent's declarations, not a guarantee of permission or
+success; the server's read-only policy and host grant still apply. `live_select`
+accepts `{target}` and returns a copy of that exact current target after
+validation. It sets no process-wide current board: every operation still needs
+the complete returned target. A stale, unknown, or revoked selection is rejected;
+after reconnect the client must list and select the new connection and read a
+fresh basis. `live_targets` and all v1 operations remain available.
+
 MCP clients select the target by `{sessionId,canvasId,connectionId}`. Every
 server-to-Agent request uses the corresponding JSON-RPC method and params
 `{target:{sessionId,canvasId,connectionId}, ...}`. The Agent MUST reject a

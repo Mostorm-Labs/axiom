@@ -13,7 +13,7 @@
   "mcpServers": {
     "axiom": {
       "command": "npx",
-      "args": ["-y", "--package=@mostorm/axiom-mcp@0.2.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
+      "args": ["-y", "--package=@mostorm/axiom-mcp@0.3.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
     }
   }
 }
@@ -46,6 +46,8 @@ node dist/server.js --live-port 4187 --live-origin http://localhost:5173
 令牌通过安全的进程外途径交给获得用户授权的 Agent，不放在 URL、共享文件、日志或命令行中。`--live-origin` 必须与 Agent 页面 Origin 精确匹配，HTTP 和 HTTPS 彼此不同；监听器只绑定 `127.0.0.1`。`--live-port 0` 可分配临时端口并在 stderr 打印；`--live-read-only` 禁止所有写工具。选择文件模式仍使用原有 `--directory` 和 `--target` 参数，不会启动 Live 监听器。
 
 客户端使用 `live_targets` 获取 `{sessionId,canvasId,connectionId}` 并传给 `live_read`、`live_import`、`live_patch`、`live_patch_atomic` 或 `live_screenshot`。同一目标只允许一个在途调用，不排队：额外调用返回确定未派发的 `LIVE_BUSY_NOT_DISPATCHED`。每次写之前都须先成功 `live_read`，并原样传入完整 basis；写一经派发即消耗该 basis。未读或 basis 不匹配分别返回 `LIVE_READ_REQUIRED_NOT_DISPATCHED`、`LIVE_BASIS_MISMATCH_NOT_DISPATCHED`。
+
+多会话场景可用 `live_sessions` 列出当前已连接会话及画板，再用 `live_select` 验证选中的完整目标；后续每个工具仍须显式传入返回的目标，不设置全局当前画板。会话随最后一个画板断开而从列表消失，重连后必须重新选择新的 connectionId 并读取 basis。Agent 可在注册中提供 `sessionName` 和 `canvasName` 作为不可信的展示标签，允许重名；身份和授权只使用完整目标，声明的 capabilities 也不能替代宿主授权或服务端只读策略。此列表只包含已明确授权并注册的目标，不发现其他画板。
 
 `live_revoke` 立即阻止新派发、关闭连接，并在该进程生命周期内禁止该目标重新注册。撤权目标、未知目标与旧连接统一返回 `LIVE_TARGET_UNAVAILABLE`，以隐藏目标状态；已派发的写无法撤回，可能完成。`live_patch_atomic` 仅可在 Agent 宣告对应能力时调用；常规 patch 和 import 仍可能部分成功。已派发写入断线、超时或 Agent 报错返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，绝不自动重放；超时请求占用在途槽位直到迟到响应或连接关闭。重新读取 basis 和实际内容后，再由调用者决定是否重试；读取本身不能证明旧操作已停止，SDK 仍须校验 basis。Agent 的连接 ID 每次变化，旧 ID 不可复用。
 
