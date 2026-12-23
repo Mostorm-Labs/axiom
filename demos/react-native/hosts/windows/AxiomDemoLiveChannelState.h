@@ -20,7 +20,7 @@ class ChannelState final {
 
   std::optional<uint64_t> begin() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (phase_ != Phase::stopped || epoch_ == std::numeric_limits<uint64_t>::max()) return std::nullopt;
+    if (phase_ != Phase::stopped || epoch_ == (std::numeric_limits<uint64_t>::max)()) return std::nullopt;
     ++epoch_; phase_ = Phase::connecting; return epoch_;
   }
   bool connected(uint64_t epoch) {
