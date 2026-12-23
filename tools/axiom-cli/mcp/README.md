@@ -1,4 +1,4 @@
-# Native MCP stdio C0
+# Native MCP stdio
 
 This private CLI protocol adapter uses the existing locked nlohmann-json 3.12.0
 and the synchronous tool owner. It does not expose an SDK API or create a
@@ -68,3 +68,21 @@ c++ -std=c++20 -Wall -Wextra -pedantic -I"$JSON_INCLUDE" \
 
 These are in-process mock transcripts, not a substitute for actual client or
 native SDK integration tests.
+
+## Client and Runtime ownership
+
+Each stdio process is one client connection. It owns its draft and revision;
+revision tokens from another process are rejected. Requests and Native ABI
+calls run serially on the process owner thread. There is no remote access or
+shared registry of client sessions. A connection retains at most one headless
+render Runtime, only while its scene and asset root still match. A new board,
+changed scene or Runtime error discards it. Output dimensions are limited to
+4096 by 4096 pixels and 16,777,216 pixels in total for MCP draft rendering.
+
+A render result's `revision` is the draft's opaque revision. Its
+`runtimeGeneration` is a decimal string read from the current transient
+headless Runtime; it is scoped to that Runtime and is neither a draft revision
+nor a persistence or commit receipt. It can change when that Runtime is
+recreated and must not be used to access another connection. The SDK owns
+Runtime mutation and generation; the draft remains the owner of Scene JSON.
+Closing a connection releases its Runtime on the owner thread.

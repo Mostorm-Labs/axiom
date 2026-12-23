@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <string>
 #include <sys/stat.h>
@@ -53,11 +54,30 @@ static J parse_bounds(const std::string& input) {
 int main(int argc,char** argv) {
   try {
 #ifdef AXIOM_CLI_MCP
-    if(argc==2 && std::string(argv[1])=="mcp") {
-      axiom::cli::draft::Tools draft;
+    if(argc>=2 && std::string(argv[1])=="mcp") {
+      std::string directory, target, output;
+      std::set<std::string> seen;
+      for (int i=2;i<argc;++i) {
+        std::string flag=argv[i];
+        if ((flag!="--directory" && flag!="--target" && flag!="--output") ||
+            !seen.insert(flag).second || i+1>=argc) fail(2,"USAGE");
+        std::string value=argv[++i];
+        if(value.empty()) fail(2,"USAGE");
+        if(flag=="--directory") directory=value;
+        else if(flag=="--target") target=value;
+        else output=value;
+      }
+      if (!seen.empty() && (!seen.count("--directory") || !seen.count("--target"))) fail(2,"USAGE");
+#ifdef AXIOM_CLI_MCP_FILES
+      auto draft = seen.empty() ? std::make_unique<axiom::cli::draft::Tools>() :
+                                  std::make_unique<axiom::cli::draft::Tools>(directory,target,output);
+#else
+      if (!seen.empty()) fail(2,"USAGE");
+      auto draft = std::make_unique<axiom::cli::draft::Tools>();
+#endif
       axiom::mcp::Tools tools{
-        [&draft] { return draft.list_tools(); },
-        [&draft](const std::string& name, const J& arguments) { return draft.call_tool(name, arguments); }
+        [&draft] { return draft->list_tools(); },
+        [&draft](const std::string& name, const J& arguments) { return draft->call_tool(name, arguments); }
       };
       return axiom::mcp::serve_stdio(std::cin, std::cout, tools);
     }

@@ -71,7 +71,7 @@ Json Tools::invoke(const std::string& name, const Json& args) {
   object_args(args);
   if (name == "new_board") {
     Json candidate = core::new_scene();
-    fresh_revision(); scene_ = std::move(candidate);
+    fresh_revision(); render_session_.reset(); scene_ = std::move(candidate);
     return text_result({{"scene", scene_}, {"revision", revision_}});
   }
   if (name != "query_draft" && name != "patch_board" && name != "render_draft") reject("UNKNOWN_TOOL");
@@ -130,9 +130,10 @@ Json Tools::invoke(const std::string& name, const Json& args) {
   if (args.contains("scale") && !args["scale"].is_number()) reject("INVALID_SCALE");
   double scale = args.value("scale", 1.0);
   if (!std::isfinite(scale) || scale <= 0) reject("INVALID_SCALE");
-  const auto png = core::render_scene(scene_, args["bounds"], scale);
-  if (png.size() < 24 || png.compare(0, 8, std::string("\x89PNG\r\n\x1a\n", 8)) != 0 || png.compare(12, 4, "IHDR") != 0 || be32(png, 8) != 13 || !be32(png, 16) || !be32(png, 20)) reject("SDK_INVALID_PNG");
-  Json result = text_result({{"revision", revision_}, {"width", be32(png, 16)}, {"height", be32(png, 20)}, {"mimeType", "image/png"}});
+  auto rendered = render_session_.render(scene_, args["bounds"], scale);
+  const auto& png = rendered.png;
+  if (png.size() < 24 || png.compare(0, 8, std::string("\x89PNG\r\n\x1a\n", 8)) != 0 || png.compare(12, 4, "IHDR") != 0 || be32(png, 8) != 13 || !be32(png, 16) || !be32(png, 20)) { render_session_.reset(); reject("SDK_INVALID_PNG"); }
+  Json result = text_result({{"revision", revision_}, {"runtimeGeneration", rendered.runtime_generation}, {"width", be32(png, 16)}, {"height", be32(png, 20)}, {"mimeType", "image/png"}});
   result["content"].push_back({{"type", "image"}, {"mimeType", "image/png"}, {"data", base64(png)}});
   return result;
 }

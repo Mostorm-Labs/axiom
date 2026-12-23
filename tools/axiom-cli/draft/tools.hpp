@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include "core/scene.hpp"
 #include <cstdint>
 #include <string>
 
@@ -13,6 +14,7 @@ class Tools {
   nlohmann::json list_tools() const;
   nlohmann::json call_tool(const std::string& name, const nlohmann::json& arguments);
  private:
+  core::RenderSession render_session_;
   nlohmann::json scene_;
   std::string revision_;
   std::string nonce_;
