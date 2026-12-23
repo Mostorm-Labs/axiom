@@ -1290,6 +1290,7 @@
 import {BRUSH_META, RACK_ORDER, physicalToolSVG, bindPenRack} from './pen-rack.mjs';
 import {createAnchorLayer} from './axiom.mjs';
 import {createDemoBoardHost} from './demo-boards.mjs';
+import {installDemoLive} from './demo-live.mjs';
 import {installDemoDiagnostics, openDemoRuntime} from './demo-diagnostics.mjs';
 import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
@@ -2032,6 +2033,7 @@ try {
     }
   };
   const boardSessions = group(board, 'board-session-actions');
+  installDemoLive({controller:sdk, board:boardSlot, container:boardSessions, signal:boardSignal});
   button(boardSessions, DEMO_BOARD_CHROME.create, openPreset, 'new-board');
   const switchPanel = $('switch-board-panel');
   function openBoardList() {
@@ -5339,6 +5341,7 @@ try {
     cancelAnimationFrame(videoToolbarFrame); video = undefined;
   };
   boardSlot.close = async () => {
+    boardSlot.stopLive?.();
     await sdk.close();
     disposeBoard();
   };
