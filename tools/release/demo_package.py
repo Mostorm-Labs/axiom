@@ -66,7 +66,7 @@ def stage_react_native_sources(repo, output):
                 raise ValueError(f'Demo module shadows SDK file: {module.name}')
             copy_file(module, destination)
     for path in (output / 'src').rglob('*'):
-        if path.suffix not in ('.ts', '.tsx'):
+        if path.suffix not in ('.ts', '.tsx', '.mts'):
             continue
         source = path.read_text(encoding='utf-8')
         for prefix in ('../../api', '../../../demos/shared', '../../shared', '../../../sdk/api'):
