@@ -19,6 +19,7 @@ function setup() {
   let next = 0, scene = {version:1,objects:[]}, writes = 0;
   const basis = {documentId:'board', generation:'1', target:{viewEpoch:'42'}};
   const controller = {
+    readBuildInfo: async () => ({features:{imageExport:1}}),
     exportSceneJson: async () => ({basis, scene}),
     importSceneJson: async input => { writes++; scene = input; return {status:'applied'}; },
     applyScenePatch: async () => { writes++; return {status:'applied'}; },
@@ -29,9 +30,10 @@ function setup() {
     newId:() => `id-${++next}`, WebSocket:Socket, onState:s => states.push(s)});
   return {host,controller,basis,states,writes:() => writes};
 }
-function connect(host, controller) {
-  host.grantLoopback({controller,url:'ws://127.0.0.1:1234',token:'test-only'});
+async function connect(host, controller) {
+  await host.grantLoopback({controller,url:'ws://127.0.0.1:1234',token:'test-only'});
   const socket = Socket.all.at(-1); socket.open();
+  await tick();
   const {sessionId, canvasId} = socket.sent[0].params;
   socket.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'first'}});
   return {socket,target:{sessionId,canvasId,connectionId:'first'}};
@@ -40,9 +42,9 @@ function connect(host, controller) {
 test('default off, explicit grant, target isolation, write readback and screenshot', async () => {
   const {host,controller,basis,writes} = setup();
   assert.equal(host.state,'stopped'); assert.equal(Socket.all.length,0);
-  assert.throws(() => host.grantLoopback({controller,url:'wss://example.test',token:'x'}),/LOOPBACK/);
-  const {socket,target} = connect(host,controller);
-  assert.throws(() => host.grantLoopback({controller,url:'ws://localhost:1',token:'x'}),/ALREADY_GRANTED/);
+  await assert.rejects(host.grantLoopback({controller,url:'wss://example.test',token:'x'}),/LOOPBACK/);
+  const {socket,target} = await connect(host,controller);
+  await assert.rejects(host.grantLoopback({controller,url:'ws://localhost:1',token:'x'}),/ALREADY_GRANTED/);
   request(socket,1,'scene.read',{...target,canvasId:'wrong'});
   request(socket,2,'scene.import',target,{basis,scene:{version:1,objects:[{id:'item'}]}});
   request(socket,3,'scene.read',target);
@@ -57,7 +59,7 @@ test('default off, explicit grant, target isolation, write readback and screensh
   assert.equal(response(socket,6).result.data,'AQID'); assert.equal(writes(),1);
   host.boardChanged(); assert.equal(host.target,null); assert.equal(socket.readyState,3);
   assert.equal(host.state,'stopped');
-  const second = connect(host,controller);
+  const second = await connect(host,controller);
   assert.notDeepEqual(second.target,target);
   request(second.socket,7,'scene.read',target); await tick();
   assert.equal(response(second.socket,7).error.message,'TARGET_UNAVAILABLE');
@@ -68,12 +70,12 @@ test('disconnect creates a fresh connection and never replays an unknown write',
   const {host,controller,basis} = setup();
   let finish, writes = 0;
   controller.importSceneJson = () => { writes++; return new Promise(resolve => { finish = resolve; }); };
-  const {socket,target} = connect(host,controller);
+  const {socket,target} = await connect(host,controller);
   request(socket,1,'scene.read',target); await tick();
   request(socket,2,'scene.import',target,{basis,scene:{version:1,objects:[]}}); await tick();
   socket.close(); await new Promise(resolve => setTimeout(resolve,10));
   const next = Socket.all.at(-1); assert.notEqual(next,socket); next.open();
-  next.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'second'}});
+  await tick(); next.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'second'}});
   const target2 = {...target,connectionId:'second'};
   request(next,3,'scene.import',target2,{basis,scene:{version:1,objects:[]}});
   finish({status:'applied'}); await tick();
@@ -83,14 +85,32 @@ test('disconnect creates a fresh connection and never replays an unknown write',
 
 test('failed grants leave host stopped and revoke fences queued work', async () => {
   const {host,controller} = setup();
-  assert.throws(() => host.grantLoopback({controller,url:'ws://127.0.0.1:1',token:''}),/TOKEN_REQUIRED/);
+  await assert.rejects(host.grantLoopback({controller,url:'ws://127.0.0.1:1',token:''}),/TOKEN_REQUIRED/);
   assert.equal(Socket.all.length,0); assert.equal(host.state,'stopped');
   let finish;
   controller.exportSceneJson = () => new Promise(resolve => { finish = resolve; });
-  const {socket,target} = connect(host,controller);
+  const {socket,target} = await connect(host,controller);
   request(socket,1,'scene.read',target); await tick();
   request(socket,2,'scene.patch',target,{basis:{},changes:[]});
   host.revoke(); finish({basis:{}}); await tick();
   assert.equal(response(socket,1),undefined); assert.equal(response(socket,2),undefined);
   assert.equal(host.state,'stopped');
+});
+
+test('screenshot is advertised only when the controller reports support', async () => {
+  for (const readBuildInfo of [async () => ({features:{imageExport:0}}), async () => {throw Error('unavailable');}]) {
+    const {host,controller} = setup(); controller.readBuildInfo = readBuildInfo;
+    const {socket} = await connect(host,controller);
+    assert.equal(socket.sent[0].params.capabilities.includes('scene.screenshot'),false);
+    host.close();
+  }
+});
+
+test('revocation while discovering capabilities prevents connection', async () => {
+  const {host,controller} = setup(); let finish;
+  controller.readBuildInfo = () => new Promise(resolve => {finish=resolve;});
+  const pending = host.grantLoopback({controller,url:'ws://127.0.0.1:1',token:'test-only'});
+  host.revoke(); finish({features:{imageExport:1}});
+  await assert.rejects(pending,/GRANT_CANCELLED/);
+  assert.equal(Socket.all.length,0); assert.equal(host.state,'stopped');
 });

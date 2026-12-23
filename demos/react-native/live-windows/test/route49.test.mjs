@@ -27,6 +27,7 @@ test('49 loopback routing with simulated authenticated board grants', {skip:!roo
   const writeStarted = new Promise(resolve => {settleWrite=resolve;});
   const basis = {owner:'a',documentId:'board-a',generation:'1',target:{viewEpoch:'42'}};
   const controller = {
+    readBuildInfo:async () => ({features:{imageExport:1}}),
     exportSceneJson:async () => ({basis,scene}),
     importSceneJson:async () => {writes++; settleWrite(); return new Promise(resolve => {finishWrite=resolve;});},
     applyScenePatch:async changes => {scene = {version:1,objects:changes}; return {status:'applied'};},
@@ -39,7 +40,7 @@ test('49 loopback routing with simulated authenticated board grants', {skip:!roo
   const boardKey = target => JSON.stringify([target.sessionId,target.canvasId]);
   const select = (connectionLease,target) => {policy.authorize(connectionLease,boardKey(target)); return rpc.select(target);};
   try {
-    host.grantLoopback({controller,url:`ws://127.0.0.1:${port}`,token}); await connected;
+    await host.grantLoopback({controller,url:`ws://127.0.0.1:${port}`,token}); await connected;
     const target = host.target;
     assert.equal(rpc.sessions()[0].canvases.length,1);
     assert.throws(() => select(lease,target),/PEER_UNAVAILABLE/);

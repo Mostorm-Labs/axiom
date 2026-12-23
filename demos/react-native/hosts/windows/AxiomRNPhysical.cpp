@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "AutolinkedNativeModules.g.h"
 #include <NativeModules.h>
+#include "AxiomDemoPairingStore.h"
 #pragma comment(lib, "advapi32.lib")
 
 #include <algorithm>
