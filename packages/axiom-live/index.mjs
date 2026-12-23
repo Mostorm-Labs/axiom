@@ -6,14 +6,11 @@ const fail = (code, message) => Object.assign(new Error(message), {rpcCode: code
 const fresh = () => globalThis.crypto.randomUUID();
 
 export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Socket = globalThis.WebSocket,
-  onState = () => {}, reconnectDelay = 1000, newGeneration = fresh, atomicPatch = false}) {
+  onState = () => {}, reconnectDelay = 1000, newGeneration = fresh, atomicPatch = true}) {
   if (!controller || !sessionId || !canvasId || !Socket) throw new Error('INVALID_AGENT_OPTIONS');
   let socket, timer, epoch = 0, granted = false, connectionId, pending = Promise.resolve();
   let outstanding = 0, basisRequired = true, state = 'stopped';
   const report = next => { state = next; try { onState(next); } catch {} };
-  const capabilities = METHODS.filter(name => name !== 'scene.screenshot' || typeof controller.exportImage === 'function');
-  if (atomicPatch && typeof controller.applyScenePatchAtomic !== 'function') throw new Error('ATOMIC_PATCH_UNAVAILABLE');
-  if (atomicPatch) capabilities.push('scene.patchAtomic');
   const stop = () => {
     granted = false; epoch++; clearTimeout(timer); timer = undefined; connectionId = undefined;
     const old = socket; socket = undefined; if (old) old.close(); report('stopped');
@@ -41,9 +38,20 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
       let registrationTimer = setTimeout(() => { if (current() && !connectionId) disconnect(); }, 5000);
       let rateWindow = Date.now(), requests = 0;
       const seenIds = new Set();
+      let capabilities = [];
       ws.onopen = () => {
-        if (live()) ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
-          params:{protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities}}));
+        const register = info => {
+          if (!live()) return;
+          capabilities = METHODS.filter(name => name !== 'scene.screenshot' || typeof controller.exportImage === 'function');
+          if (atomicPatch && info?.features?.scenePatchAtomic === 1 && typeof controller.applyScenePatchAtomic === 'function') capabilities.push('scene.patchAtomic');
+          ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
+            params:{protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities}}));
+        };
+        try {
+          const info = controller.readBuildInfo?.();
+          if (info && typeof info.then === 'function') Promise.resolve(info).then(register, () => register(undefined));
+          else register(info);
+        } catch { register(undefined); }
       };
       ws.onclose = () => {
         clearTimeout(registrationTimer);
@@ -87,10 +95,12 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           let result;
           if (message.method === 'scene.import') {
             if (!Object.hasOwn(p, 'scene')) throw fail(-32602, 'SCENE_REQUIRED');
+            basisRequired = true;
             try { result = await controller.importSceneJson(p.scene, {basis:p.basis}); }
             catch (error) { basisRequired = true; throw error; }
           } else {
             if (!Array.isArray(p.changes) || p.changes.length > 4096) throw fail(-32602, 'INVALID_CHANGES');
+            basisRequired = true;
             try { result = await (message.method === 'scene.patchAtomic' ? controller.applyScenePatchAtomic(p.changes, {basis:p.basis}) : controller.applyScenePatch(p.changes, {basis:p.basis})); }
             catch (error) { basisRequired = true; throw error; }
           }

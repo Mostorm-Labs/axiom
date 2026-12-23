@@ -18,12 +18,12 @@ const server=https.createServer({key:await fs.readFile(required('AXIOM_DEMO_TLS_
 await new Promise(resolve=>server.listen(0,'0.0.0.0',resolve));
 const port=server.address().port, origin=`https://${address}:${port}`;
 const wss=new WebSocketServer({port:0,host:'127.0.0.1'}); await new Promise(resolve=>wss.once('listening',resolve));
-let peer, target, serial=0, registers=0, closures=0; const pending=new Map();
+let peer, target, capabilities, serial=0, registers=0, closures=0; const pending=new Map();
 wss.on('connection',(ws,request)=>{assert.equal(request.headers.origin,origin); peer=ws; ws.on('close',()=>closures++); ws.on('message',data=>{
   const m=JSON.parse(data);
   if(m.method==='session.register') {
     assert.equal(m.params.token,token);assert.equal(m.params.protocol,'axiom-live/1');registers++;
-    target={sessionId:m.params.sessionId,canvasId:m.params.canvasId,connectionId:`conn-${registers}`};
+    capabilities=m.params.capabilities;target={sessionId:m.params.sessionId,canvasId:m.params.canvasId,connectionId:`conn-${registers}`};
     ws.send(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{connectionId:target.connectionId}}));
   } else {const waiter=pending.get(m.id); if(waiter) {pending.delete(m.id);waiter(m);}}
 });});
@@ -50,6 +50,7 @@ try {
   await page.keyboard.press('Enter');await page.getByText('已连接并授权').waitFor();
   assert.equal(await page.locator('input[name=token]').inputValue(),'');
   assert.deepEqual(JSON.parse(await page.locator('[data-target]').textContent()),target);
+  assert.equal(capabilities.includes('scene.patchAtomic'),process.env.AXIOM_EXPECT_ATOMIC==='1');
   const firstTarget={...target};
   console.log('AUTHORIZED');
   const initial=(await request('scene.read')).result;assert.equal(initial.scene.objects.length,0);
@@ -58,6 +59,7 @@ try {
   const scene=(await request('scene.read')).result;assert.equal(scene.scene.objects.length,1);
   const before=scene.scene.objects[0],after={...before,transform:[1,0,0,1,before.transform[4]+20,before.transform[5]+10]};
   const patch=await request('scene.patch',{basis:scene.basis,changes:[{action:'update',before,after}]});assert.equal(patch.result?.status,'applied');
+  await request('scene.read');
   const stale=await request('scene.patch',{basis:scene.basis,changes:[{action:'update',before,after}]});assert.equal(stale.error?.data?.sdkCode,'STALE');
   const blocked=await request('scene.patch',{basis:scene.basis,changes:[{action:'update',before,after}]});assert.equal(blocked.error?.code,-32006);
   const refreshed=(await request('scene.read')).result;assert.equal(refreshed.scene.objects[0].transform[4],after.transform[4]);
@@ -73,6 +75,17 @@ try {
   await waitUntil(async()=>await page.locator('#status').getAttribute('data-objects')==='2','local user shape');
   const raced=await request('scene.patch',{basis:reread.basis,changes:[{action:'update',before:after,after:{...after,transform:[1,0,0,1,170,120]}}]});
   assert.equal(raced.error?.data?.sdkCode,'STALE');const localRead=(await request('scene.read')).result;assert.equal(localRead.scene.objects.length,2);console.log('USER_EDIT_STALE_READ',localRead.scene.objects.length);
+  if(process.env.AXIOM_EXPECT_ATOMIC==='1') {
+    const atomicShape={...shape,id:'10000000000000000000000000000002',transform:[1,0,0,1,260,100]};
+    const added=await request('scene.patchAtomic',{basis:localRead.basis,changes:[{action:'add',after:atomicShape}]});
+    assert.equal(added.result?.status,'applied');assert.ok(added.result.commit?.operationId);
+    const fresh=(await request('scene.read')).result;assert.equal(fresh.scene.objects.length,3);
+    const noChange=await request('scene.patchAtomic',{basis:fresh.basis,changes:[{action:'add',after:atomicShape}]});assert.equal(noChange.result?.status,'noChange');
+    const latest=(await request('scene.read')).result;
+    const rejected=await request('scene.patchAtomic',{basis:latest.basis,changes:[{action:'remove',before:atomicShape}]});assert.equal(rejected.error?.data?.sdkCode,'UNSUPPORTED_ATOMIC');
+    const blockedAgain=await request('scene.patchAtomic',{basis:latest.basis,changes:[]});assert.equal(blockedAgain.error?.code,-32006);
+    const final=(await request('scene.read')).result;assert.equal(final.scene.objects.length,3);console.log('ATOMIC applied noChange rejected reread');
+  }
   // Create another board and verify the old socket closes.
   if(!await page.locator('#new-board').isVisible()) await keyButton(page.locator('#board-toggle'));await keyButton(page.locator('#new-board'));
   await page.locator('#drawing-preset-confirm').waitFor({state:'visible'});await keyButton(page.locator('#drawing-preset-confirm'));
@@ -95,8 +108,13 @@ try {
     window.agent.start({url:`ws://127.0.0.1:${port}`,token});return await window.controller.readBuildInfo();
   },{port:wss.address().port,token});
   await waitUntil(()=>registers===3,'public Controller registration');
+  assert.equal(capabilities.includes('scene.patchAtomic'),process.env.AXIOM_EXPECT_ATOMIC==='1');
   const controllerRead=(await request('scene.read')).result;assert.equal(controllerRead.scene.objects.length,0);
   const controllerWrite=await request('scene.import',{basis:controllerRead.basis,scene:{version:1,objects:[shape]}});assert.equal(controllerWrite.result?.status,'applied');
+  if(process.env.AXIOM_EXPECT_ATOMIC==='1') {
+    const current=(await request('scene.read')).result;
+    const atomic=await request('scene.patchAtomic',{basis:current.basis,changes:[{action:'add',after:shape}]});assert.equal(atomic.result?.status,'noChange');
+  }
   const controllerImage=(await request('scene.screenshot')).result;assert.deepEqual([...Buffer.from(controllerImage.data,'base64').subarray(0,8)],[137,80,78,71,13,10,26,10]);
   await fixture.evaluate(async()=>{window.agent.stop();await window.controller.close();});await fixture.close();console.log('PUBLIC_CONTROLLER',JSON.stringify(build));
   assert.deepEqual(errors,[]);console.log('PASS HTTPS loopback, keyboard, SDK scene and board isolation');

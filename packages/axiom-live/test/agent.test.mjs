@@ -80,10 +80,54 @@ test('revocation prevents queued calls while admitted operation may finish', asy
 
 test('atomic is advertised only when provided and partial conflict passes through', async () => {
   const partial = {status:'failed',results:[{status:'applied'}],failed:{code:'CONFLICT',outcome:'rejected'},remainingFrom:1};
-  const {agent} = setup({applyScenePatchAtomic: async () => partial}, {atomicPatch:true}); const socket = register(agent);
+  const {agent} = setup({readBuildInfo: () => ({features:{scenePatchAtomic:1}}), applyScenePatchAtomic: async () => partial}); const socket = register(agent);
   assert.ok(socket.sent[0].params.capabilities.includes('scene.patchAtomic'));
   request(socket,1,'scene.read'); request(socket,2,'scene.patchAtomic',{basis:{complete:'basis'},changes:[]}); await tick();
   assert.deepEqual(response(socket,2).result,partial); agent.stop();
+});
+
+test('atomic feature and method are both required, regardless of host option', async () => {
+  for (const overrides of [
+    {applyScenePatchAtomic:async()=>({status:'applied'})},
+    {readBuildInfo:()=>({features:{scenePatchAtomic:0}}), applyScenePatchAtomic:async()=>({status:'applied'})},
+    {readBuildInfo:()=>({features:{scenePatchAtomic:1}})},
+    {readBuildInfo:()=>{throw Error('unavailable');},applyScenePatchAtomic:async()=>({status:'applied'})},
+  ]) {
+    const {agent}=setup(overrides, {atomicPatch:true});const socket=register(agent);
+    assert.equal(socket.sent[0].params.capabilities.includes('scene.patchAtomic'),false);
+    request(socket,1,'scene.patchAtomic',{basis:{},changes:[]});await tick();assert.equal(response(socket,1).error.code,-32003);agent.stop();
+  }
+});
+
+test('async Controller capability discovery waits for authorization and honors stop', async () => {
+  let resolve,reads=0;
+  const {agent}=setup({readBuildInfo:()=>{reads++;return new Promise(r=>{resolve=r;});},applyScenePatchAtomic:async()=>({status:'noChange'})});
+  assert.equal(reads,0);agent.start({url:'ws://127.0.0.1:8765',token:'secret'});
+  const socket=Socket.all.at(-1);socket.open();assert.equal(reads,1);assert.equal(socket.sent.length,0);
+  agent.stop();resolve({features:{scenePatchAtomic:1}});await tick();assert.equal(socket.sent.length,0);
+});
+
+test('async Controller advertises atomic and an interrupted write is not replayed', async () => {
+  let finish, writes=0;
+  const {agent}=setup({readBuildInfo:async()=>({features:{scenePatchAtomic:1}}),applyScenePatchAtomic:()=>{writes++;return new Promise(r=>{finish=r;});}});
+  agent.start({url:'ws://127.0.0.1:8765',token:'secret'});const first=Socket.all.at(-1);first.open();await tick();
+  assert.ok(first.sent[0].params.capabilities.includes('scene.patchAtomic'));
+  first.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'conn'}});request(first,1,'scene.read');await tick();
+  request(first,2,'scene.patchAtomic',{basis:{full:'basis'},changes:[]});await tick();first.close();await new Promise(r=>setTimeout(r,10));
+  const second=Socket.all.at(-1);second.open();await tick();second.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'new'}});
+  request(second,3,'scene.patchAtomic',{basis:{full:'basis'},changes:[]},{sessionId:'s',canvasId:'c',connectionId:'new'});
+  finish({status:'applied'});await tick();assert.equal(writes,1);assert.equal(response(first,2),undefined);assert.equal(response(second,3).error.code,-32006);agent.stop();
+});
+
+test('atomic noChange and rejection preserve the basis and consume the read', async () => {
+  const basis={owner:'opaque',documentId:'0123456789abcdef0123456789abcdef',target:{viewId:'1',runtimeEpoch:'2',viewEpoch:'3',attachmentEpoch:'4'},generation:'42'};
+  const value={status:'noChange',basis,generation:'42',results:[]};let calls=0,received;
+  const {agent}=setup({readBuildInfo:()=>({features:{scenePatchAtomic:1}}),applyScenePatchAtomic:async(changes,options)=>{calls++;received={changes,options};if(calls===2)throw Object.assign(new Error('unsupported'),{code:'UNSUPPORTED_ATOMIC'});return value;}});
+  const socket=register(agent);request(socket,1,'scene.read');request(socket,2,'scene.patchAtomic',{basis,changes:[]});await tick();
+  assert.deepEqual(response(socket,2).result,value);assert.deepEqual(received,{changes:[],options:{basis}});
+  request(socket,3,'scene.patchAtomic',{basis,changes:[]});await tick();assert.equal(response(socket,3).error.code,-32006);assert.equal(calls,1);
+  request(socket,4,'scene.read');request(socket,5,'scene.patchAtomic',{basis,changes:[]});await tick();assert.equal(response(socket,5).error.data.sdkCode,'UNSUPPORTED_ATOMIC');
+  request(socket,6,'scene.patchAtomic',{basis,changes:[]});await tick();assert.equal(response(socket,6).error.code,-32006);assert.equal(calls,2);agent.stop();
 });
 
 test('SDK errors preserve safe conflict codes and require a new read', async () => {

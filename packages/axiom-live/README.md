@@ -21,9 +21,9 @@ resource limits. The grant includes both reading and writing. Stop closes the
 connection and denies queued work, but an SDK operation already admitted can
 finish. A remote-only revocation cannot fence work until this browser observes
 the socket closing; apply the local stop at user revocation or board switch.
-Reconnect uses a fresh generation and registration and requires a read
-before accepting writes. An unknown result or thrown write also requires a new
-read; writes are never replayed. Forward complete SDK basis and item results
+Reconnect uses a fresh generation and registration and requires a read before
+each dispatched write, including after `noChange`, rejection or an unknown
+result; writes are never replayed. Forward complete SDK basis and item results
 unchanged. A Runtime commit is not a presentation or durability acknowledgement.
 Any structured `STALE` failure also requires a read, even when earlier items
 committed. Each connection retains up to 4096 request IDs; a duplicate or a
@@ -32,9 +32,12 @@ IDs are limited to 128 characters. A reconnect starts a new ID namespace and
 still requires a fresh read.
 
 The agent advertises ordinary patch, import and read. It advertises screenshots
-only if `exportImage` exists. `atomicPatch:true` is an explicit host assertion
-that `controller.applyScenePatchAtomic` exists and guarantees atomicity; leave
-it off otherwise. It is disabled in the Demo. The agent serializes calls through
+only if `exportImage` exists. After explicit authorization, the agent reads the
+mounted SDK build info and advertises atomic patch only when
+`features.scenePatchAtomic` equals 1 and `applyScenePatchAtomic` exists.
+Missing or failed capability discovery leaves atomic unavailable, including on
+older SDKs; `atomicPatch:false` opts out. It never falls back to ordinary patch.
+The agent serializes calls through
 its own queue; user input remains coordinated by the SDK. A hung admitted SDK
 call can block later calls until it finishes. Credentials are retained in memory
 for reconnect while authorized and discarded when the connection closure is
@@ -58,4 +61,6 @@ The certificate must cover the LAN host. The test starts its own HTTPS server
 and a fresh headless browser profile; if the certificate is untrusted it uses
 the browser's site-specific warning confirmation, not disabled security checks.
 Run `node packages/axiom-live/test/browser-real.mjs`. It stops its own services
-when complete. A real MCP Server and production deployment are separate tests.
+when complete. Set `AXIOM_EXPECT_ATOMIC=1` with an atomic-capable SDK to also
+verify atomic insert, noChange, rejection and reread. A real MCP Server and
+production deployment are separate tests.
