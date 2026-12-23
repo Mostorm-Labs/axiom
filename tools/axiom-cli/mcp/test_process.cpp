@@ -48,5 +48,14 @@ int main(int argc,char** argv) {
   send_json(client,read);CHECK(receive(client)["allowed"]==true);close(client);
   send_json(input[1],{{"type","shutdown"}});CHECK(receive(output[0])["type"]=="stopped");close(input[1]);close(output[0]);int status=0;CHECK(waitpid(supervisor,&status,0)==supervisor && WIFEXITED(status) && WEXITSTATUS(status)==0);
   CHECK(kill(first,0)==-1 && errno==ESRCH);CHECK(kill(second,0)==-1 && errno==ESRCH);
-  CHECK(access((dir+"/broker.sock").c_str(),F_OK)!=0);CHECK(unlink((dir+"/owner.lock").c_str())==0);CHECK(rmdir(dir.c_str())==0);
+  CHECK(access((dir+"/broker.sock").c_str(),F_OK)!=0);
+  // If the supervisor itself dies, the exec child's control channel reaches
+  // EOF and the owner exits without a detached process.
+  CHECK(pipe(input)==0 && pipe(output)==0);supervisor=fork();CHECK(supervisor>=0);
+  if(!supervisor){close(input[1]);close(output[0]);_exit(run_supervisor(path,{"--child",dir},input[0],output[1]));}
+  close(input[0]);close(output[1]);ready=receive(output[0]);pid_t orphan_candidate=ready["pid"];
+  CHECK(kill(supervisor,SIGKILL)==0);CHECK(waitpid(supervisor,&status,0)==supervisor);close(input[1]);close(output[0]);
+  bool gone=false;for(int i=0;i<100;++i){if(kill(orphan_candidate,0)<0 && errno==ESRCH){gone=true;break;}poll(nullptr,0,50);}
+  CHECK(gone);CHECK(access((dir+"/broker.sock").c_str(),F_OK)!=0);
+  CHECK(unlink((dir+"/owner.lock").c_str())==0);CHECK(rmdir(dir.c_str())==0);
 }
