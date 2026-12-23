@@ -24,6 +24,10 @@ def classify(paths):
                 result.add("semantic_producer")
             if path in (".github/workflows/skia-sdk-r1-full-producer.yml", ".github/workflows/r1-full-producer-contract.yml", ".github/workflows/r1-full-consumer-validation.yml"):
                 result.add("skia_producer")
+            if path in (".github/workflows/sdk-preview-release.yml", ".github/routing/web-pr.sh", "tools/ci/test_mcp_sdk.py"):
+                result.add("mcp")
+        elif path.startswith(("tools/release/mcp_package.py", "tools/release/tests/test_mcp_package.py")):
+            result |= {"mcp", "ci"}
         elif path.startswith("sdk/protocol/"):
             result.add("protocol_package")
         elif path.startswith(("tools/release/protocol_", "tools/release/tests/test_protocol_")):

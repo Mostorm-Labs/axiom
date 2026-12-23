@@ -877,7 +877,7 @@ jobs:
 
           SDKs start with an empty font catalog. Load your application's TTF or OTF files and import their bytes before enabling text editing. See the SDK README for the import API. The optional `axiom-font-assets.zip` contains the Demo fonts.
 
-          `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web package `@mostorm/axiom` and the React Native SDK packages use the private registry at `http://npm.nearhub.cc/`.
+          `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web, React Native, MCP and Protocol packages use the private registry at `http://npm.nearhub.cc/`.
           EOF
           printf '\nSee the [release workflow](%s/%s/actions/runs/%s) for npm publication status.\n' \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-notes.txt
@@ -975,7 +975,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require the release Mac and isolate tools
+      - &npm-home
+        name: Require the release Mac and isolate tools
         shell: bash
         run: |
           test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
@@ -986,7 +987,8 @@ jobs:
           echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
           echo /opt/homebrew/bin >> "$GITHUB_PATH"
           echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - &npm-checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
           path: w${{ github.run_id }}
@@ -994,12 +996,15 @@ jobs:
           sparse-checkout: |
             tools
             sdk
-      - name: Restore exactly the approved bytes from the private handoff
+            packages/axiom-mcp
+      - &npm-restore
+        name: Restore exactly the approved bytes from the private handoff
         env:
           DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.local_delivery restore release-assets
-      - name: Load locked Node and isolate npm credentials
+      - &npm-tools
+        name: Load locked Node and isolate npm credentials
         working-directory: w${{ github.run_id }}
         run: |
           python3 tools/bootstrap_deps.py --node
@@ -1021,7 +1026,8 @@ jobs:
               --ignore-scripts --access restricted --tag latest --registry=http://npm.nearhub.cc/ \
               --fetch-retries=0 --fetch-timeout=210000
           done
-      - name: Remove isolated Mac checkout
+      - &npm-clean
+        name: Remove isolated Mac checkout
         if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
         shell: bash
         run: |
@@ -1031,6 +1037,25 @@ jobs:
             sleep 1
           done
           exit 1
+
+  publish-mcp:
+    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-npm, verify-release]
+    runs-on: *mac
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - *npm-home
+      - *npm-checkout
+      - *npm-restore
+      - *npm-tools
+      - name: Publish the exact tested MCP tarball after Web npm
+        working-directory: w${{ github.run_id }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python3 -m tools.release.mcp_package
+      - *npm-clean
 
   publish-protocol:
     if: >-
@@ -1117,11 +1142,11 @@ jobs:
          (github.event_name == 'workflow_dispatch' && inputs.publish_release &&
           !inputs.browser_probe_only && inputs.web_preview == 'off')) &&
         startsWith(github.ref, 'refs/tags/v') &&
-        needs.publish.result == 'success' && needs.publish-npm.result == 'success' && needs.publish-rn-npm.result == 'success' && needs.publish-protocol.result == 'success') ||
+        needs.publish.result == 'success' && needs.publish-npm.result == 'success' && needs.publish-rn-npm.result == 'success' && needs.publish-mcp.result == 'success' && needs.publish-protocol.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
         !inputs.publish_release && !inputs.browser_probe_only && github.ref == 'refs/heads/main' &&
         needs.publish-web-preview.result == 'success' && needs.publish-protocol.result == 'success'))
-    needs: [publish, publish-npm, publish-rn-npm, publish-web-preview, publish-protocol]
+    needs: [publish, publish-npm, publish-rn-npm, publish-mcp, publish-web-preview, publish-protocol]
     runs-on: *mac
     timeout-minutes: 10
     permissions:

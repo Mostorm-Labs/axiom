@@ -44,7 +44,7 @@ def extract_verified(archive, revision, destination):
     return metadata
 
 
-def main(archive, revision):
+def main(archive, revision, output=None):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('expected full revision')
     source = ROOT / 'packages/axiom-mcp'
@@ -75,12 +75,15 @@ def main(archive, revision):
         subprocess.run(['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=consumer, env=env, check=True)
         subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=consumer, env=env, check=True)
         installed = json.loads((consumer / 'node_modules/@mostorm/axiom/package.json').read_text())
-        if installed['name'] != metadata['name'] or installed['version'] != metadata['version']:
+        if installed['name'] != metadata['name'] or installed['version'] != metadata['version'] or installed.get('buildNumber') != metadata['buildNumber']:
             raise ValueError('installed SDK identity mismatch')
         subprocess.run(['npm', 'test'], cwd=consumer, env=env, check=True)
+        if output is not None:
+            from tools.release.mcp_package import pack
+            pack(source, consumer, output, env)
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
-        raise SystemExit('usage: python -m tools.ci.test_mcp_sdk SDK.zip REVISION')
-    main(Path(sys.argv[1]), sys.argv[2])
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit('usage: python -m tools.ci.test_mcp_sdk SDK.zip REVISION [OUTPUT]')
+    main(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else None)

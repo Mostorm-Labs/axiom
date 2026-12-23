@@ -41,22 +41,12 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         bootstrap = runpy.run_path(str(ROOT / 'verification/tools/generate_semantic_bootstrap.py'))
         self.assertEqual(bootstrap['source_digest'](ROOT), expected.hexdigest())
 
-    def test_manual_host_workflows_reference_checked_in_sources(self):
-        for name in ('poc02.yml', 'poc03.yml'):
-            workflow = (WORKFLOWS / name).read_text(encoding='utf-8')
-            inputs = re.findall(r'(?:working-directory: |cache-dependency-path: |python3 |--fixture=)'
-                                r'((?:verification/)?pocs/[^\s]+)', workflow)
-            self.assertTrue(inputs, name)
-            for relative in inputs:
-                self.assertTrue((ROOT / relative).exists(), f'{name} references {relative}')
-
-    def test_historical_hosts_are_available_only_on_request(self):
-        for name in ('poc02.yml', 'poc03.yml', 'rf01.yml',
-                     'g3-web-reference-host.yml', 'g3-windows-reference-host.yml'):
-            events = trigger_block(name).split('on:\n', 1)[1].split('\njobs:', 1)[0]
-            self.assertIn('  workflow_dispatch:', events)
-            for automatic in ('  pull_request:', '  push:', '  schedule:'):
-                self.assertNotIn(automatic, events, name)
+    def test_retired_workflows_have_no_live_callers(self):
+        for name in ('poc02', 'poc03', 'rf01', 'g3-web-reference-host', 'g3-windows-reference-host',
+                     'g4-5-programmable-brush', 'g4-6-c-qualification', 'g4-7-qualification'):
+            self.assertFalse((WORKFLOWS / (name + '.yml')).exists())
+            for workflow in WORKFLOWS.glob('*.yml'):
+                self.assertNotIn(name + '.yml', workflow.read_text(), workflow.name)
 
     def test_g1_semantic_lane_owns_semantic_inputs_without_poc03_dependency(self):
         trigger = trigger_block("g1-semantic-codec.yml")
@@ -176,36 +166,8 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertNotIn("android", workflow.lower())
         self.assertNotIn("windows", workflow.lower())
 
-    def test_g45_manual_workflow_preserves_consumer_only_qualification(self):
-        workflow = (WORKFLOWS / "g4-5-programmable-brush.yml").read_text(
-            encoding="utf-8"
-        )
-        trigger = trigger_block("g4-5-programmable-brush.yml")
-        self.assertIn("workflow_dispatch:", trigger)
-        self.assertIn("windows-2025", workflow)
-        self.assertIn("ubuntu-24.04", workflow)
-        self.assertIn("macos-15", workflow)
-        self.assertIn("AXIOM_BUILD_BRUSH_LAB=ON", workflow)
-        web_job = workflow.split("  web:", 1)[1].split("\n  android:", 1)[0]
-        self.assertIn("BUILD_TESTING=OFF", web_job)
-        self.assertIn("tools/setup_build_environment.py --core", workflow)
-        self.assertIn('"ndk;27.2.12479018"', workflow)
-        self.assertNotIn("bootstrap_deps.py --semantic-codec", workflow)
-        self.assertNotIn("tools/skia/build.py", workflow)
-        self.assertIn("actions/upload-artifact@v4", workflow)
-
-    def test_task_qualification_is_explicit_and_not_a_product_release_dependency(self):
-        for name in ('g4-5-programmable-brush.yml', 'g4-6-c-qualification.yml',
-                     'g4-7-qualification.yml'):
-            workflow = (WORKFLOWS / name).read_text(encoding="utf-8")
-            events = workflow.split("on:\n", 1)[1].split("\npermissions:", 1)[0].split("\nconcurrency:", 1)[0]
-            self.assertIn("  workflow_dispatch:", events)
-            for automatic in ("  pull_request:", "  push:", "  schedule:", "  workflow_run:"):
-                self.assertNotIn(automatic, events, name)
-            self.assertIn("actions/upload-artifact@v4", workflow)
+    def test_product_release_preserves_consumer_checks(self):
         release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
-        for name in ('g4-5-programmable-brush.yml', 'g4-6-c-qualification.yml', 'g4-7-qualification.yml'):
-            self.assertNotIn(name, release)
         self.assertNotIn("  pull_request:", release)
         self.assertIn("  push:", release)
         self.assertIn("tools/release/build_preview.py", release)

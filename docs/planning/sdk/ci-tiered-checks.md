@@ -93,7 +93,6 @@ The historical C8 exact-source test now uses its frozen C8 revision instead of
 current HEAD. The source-scope and identity assertions remain in force, so
 later unrelated main commits do not invalidate that historical fixture.
 
-#199 currently documents an unpublished `@mostorm/axiom` dependency and an
-incomplete package lock. The MCP job uses its declared lock without repository
-credentials and will fail closed until that consumer dependency is available;
-resolving the package lock belongs to the separate MCP integration work.
+The MCP check consumes the same run's verified Web ZIP, tests in isolation
+and verifies a local MCP tarball without registry credentials. The stable
+SDK workflow independently verifies its own MCP tarball before publication.

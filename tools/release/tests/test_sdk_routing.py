@@ -16,7 +16,7 @@ class TestRouting(TestCase):
         self.assertEqual(workflow.count('actions/upload-artifact'), 1)
         self.assertEqual(workflow.count('actions/download-artifact'), 2)
         self.assertIn('name: axiom-protocol-candidate', workflow)
-        for job in ['publish', 'publish-npm', 'publish-rn-npm']:
+        for job in ['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp']:
             condition = workflow.split('  '+job+':\n', 1)[1].split('    needs:', 1)[0]
             self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
             self.assertIn("github.event_name == 'push' || inputs.publish_release", condition)

@@ -19,4 +19,7 @@ preview=()
 if [[ "$WEB_PREVIEW" == true ]]; then preview=(--npm-preview-dir out/web-preview); fi
 python tools/release/build_preview.py --platform web --facts out/preview-facts.json --skia .deps/skia-sdk/web-wasm-webgl2/release --build out/preview-build-web --output out/preview-assets --revision "$GITHUB_SHA" --emsdk .deps/emsdk --chrome "$chrome" ${preview[@]+"${preview[@]}"}
 python .github/routing/pr_summary.py web
-if [[ "$FULL_CI" == true ]]; then python -m tools.release.local_delivery web; fi
+if [[ "$FULL_CI" == true ]]; then
+  python -m tools.ci.test_mcp_sdk out/preview-assets/axiom-sdk-js.zip "$GITHUB_SHA" out/preview-assets
+  python -m tools.release.local_delivery web
+fi

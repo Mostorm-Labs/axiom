@@ -37,7 +37,7 @@ class DeliveryTest(TestCase):
         expected = {role: dict(delivery.identity(), role=role, digests={
             name:'f'*64 for name in files | delivery.rn_names(role, build).keys()
         }) for role, files in delivery.ROLES.items()}
-        self.assertEqual(sum(len(entry['digests']) for entry in expected.values()), 14)
+        self.assertEqual(sum(len(entry['digests']) for entry in expected.values()), 15)
         with tempfile.TemporaryDirectory() as temp, patch('tools.release.local_delivery.restore') as restore:
             for bad in [dict(run='7374'),dict(buildNumber=19),dict(revision='b'*40),
                         dict(role='web'),dict(digests={})]:
@@ -88,6 +88,7 @@ class DeliveryTest(TestCase):
                     release = root/'release'
                     package_native(root/'packages', release, delivery.REPO, REVISION)
                     web_windows_archives(root, release, version, 18)
+                    (release/delivery.MCP_ARCHIVE).write_bytes(b'tested MCP')
                     receipts = {}
                     for role, archives in delivery.ROLES.items():
                         digests = {}
@@ -107,7 +108,7 @@ class DeliveryTest(TestCase):
                     checkout.rmdir()
                     scratch.rmdir()
                 result = delivery.combine(receipts, root/'verified')
-                self.assertEqual(len(result), 16)
+                self.assertEqual(len(result), 17)
                 delivery.restore(result, root/'published-copy')
                 info = json.loads((root/'published-copy/release.json').read_text())
                 self.assertEqual(info['sdk_version'], version+'.18')

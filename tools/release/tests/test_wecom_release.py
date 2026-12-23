@@ -280,7 +280,7 @@ class WeComWorkflowTest(unittest.TestCase):
         job = WORKFLOW.read_text(encoding="utf-8").split("\n  notify-wecom:\n", 1)[1]
         expression = " ".join(job.split("if: >-\n", 1)[1].split("\n    needs:", 1)[0].split())
         expression = re.sub(r"needs\.([a-z-]+)\.result", r'needs["\1"].result', expression)
-        full = {"publish": "success", "publish-npm": "success", "publish-rn-npm": "success", "publish-protocol": "success"}
+        full = {"publish": "success", "publish-npm": "success", "publish-rn-npm": "success", "publish-mcp": "success", "publish-protocol": "success"}
         web = {"publish-web-preview": "success", "publish-protocol": "success"}
         cases = [
             ("push", "refs/tags/v2.3.0", {}, full, False, True),
@@ -297,6 +297,7 @@ class WeComWorkflowTest(unittest.TestCase):
             ("workflow_dispatch", "refs/heads/main", {}, {}, False, False),
             ("workflow_dispatch", "refs/heads/main", {"web_preview": "publish"},
              {"publish-web-preview": "failure"}, False, False),
+            ("push", "refs/tags/v2.3.0", {}, full | {"publish-mcp": "failure"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"publish-rn-npm": "failure"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"publish-npm": "failure"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"publish": "failure"}, False, False),
@@ -310,7 +311,7 @@ const contexts = JSON.parse(process.argv[2]);
 const run = new Function('github', 'inputs', 'needs', 'cancelled', 'startsWith', 'return !!(' + expression + ')');
 for (const [event_name, ref, inputs, results, cancelled, expected] of contexts) {
     const github = {repository: 'Mostorm-Labs/axiom', event_name, ref};
-    const needs = Object.fromEntries(['publish', 'publish-npm', 'publish-rn-npm', 'publish-web-preview', 'publish-protocol']
+    const needs = Object.fromEntries(['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp', 'publish-web-preview', 'publish-protocol']
         .map(job => [job, {result: results[job] || 'skipped'}]));
     if (run(github, inputs, needs, () => cancelled, (value, prefix) => value.startsWith(prefix)) !== expected) {
         throw new Error(JSON.stringify({github, inputs, results, cancelled, expected}));
