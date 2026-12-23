@@ -3,22 +3,26 @@
 #include <algorithm>
 #include <stdexcept>
 #include <iostream>
+#include <fstream>
+#include <cstdlib>
 using namespace canvas;
 class Inspect final:public interaction::CanvasEditingRuntime {
 public: auto objects() const{return semanticObjects_.allObjects();}
+  void setReadOnly(foundation::ObjectId id) { readOnlyObjects_.insert(id); }
 };
 class CompactPublication final : public interaction::LocalOperationSink {
 public:
     unsigned verified = 0;
     unsigned committed = 0;
     bool matches = true;
+    bool allow = true;
 
     bool prepareEncodedPublication(const semantic::Operation& operation,
                                    std::span<const std::uint8_t> bytes) noexcept override {
         const auto reference = semantic::SemanticCodec::encodeProtobufOperation(operation);
         matches = reference.ok() && std::ranges::equal(reference.bytes, bytes);
         ++verified;
-        return matches;
+        return matches && allow;
     }
     void applied(const semantic::Operation& operation, const semantic::CanonicalCommitRecord& record) noexcept override {
         matches = matches && operation.id == record.operation_id;
@@ -29,6 +33,160 @@ public:
         return {};
     }
 };
+void programmaticStroke() {
+    Inspect runtime;
+    CompactPublication publication;
+    runtime.setLocalOperationSink(&publication);
+    if (!runtime.bindSurface(256, 256) || !runtime.selectTool(Inspect::ToolMode::kPartialEraser) ||
+        !runtime.setInkOptions(9, .7F, .1F, .2F, 1, .8F))
+        throw std::runtime_error("programmatic setup");
+    const auto tool = runtime.toolMode();
+    const auto oldSize = runtime.inkSize();
+    const auto oldColor = runtime.inkColor();
+    const auto profile = runtime.selectedBrushProfile();
+    foundation::InkBrushConfig brush;
+    brush.size = 4;
+    brush.color = {.1, .2, .8, 1};
+    brush.pressureSource = foundation::InkPressureSource::kDevice;
+    const std::vector<ink::BrushSample> samples{
+        {30, 30, .4, true, 1, 1'000'000, true, false},
+        {70, 70, .6, true, 2, 17'000'000, true, false},
+        {100, 40, .5, true, 3, 33'000'000, true, true}};
+    const auto id = runtime.submitProgrammaticStroke(brush, samples);
+    const auto objects = runtime.objects();
+    if (!id || objects.size() != 1 || objects[0].id != *id ||
+        !std::holds_alternative<semantic::CompactStrokeContent>(objects[0].content) ||
+        std::get<semantic::CompactStrokeContent>(objects[0].content).stroke.config != brush ||
+        publication.committed != 1 || publication.verified != 1 || !publication.matches ||
+        runtime.previewActive() || runtime.toolMode() != tool ||
+        runtime.inkSize() != oldSize || runtime.inkColor() != oldColor ||
+        runtime.selectedBrushProfile() != profile)
+        throw std::runtime_error("programmatic stroke must commit explicit brush without affecting input state");
+    const auto& knots = std::get<semantic::CompactStrokeContent>(objects[0].content).stroke.knots;
+    if (knots.empty() || knots.front().pressure != std::lround(.4 * 65535))
+        throw std::runtime_error("device pressure was not captured in native stroke");
+    std::vector<std::uint8_t> pixels(256 * 256 * 4);
+    if (!runtime.presentCanonicalFrame(runtime.nextCanonicalFrameId(), 0) ||
+        runtime.activeSurfaceProvider()->readbackRgba(pixels).code != render::BackendSubmissionCode::kAccepted ||
+        pixels[4 * (256 * 50 + 50) + 2] <= pixels[4 * (256 * 50 + 50)])
+        throw std::runtime_error("programmatic stroke was not presented in its authored blue");
+    auto invalid = samples;
+    invalid[1].x = std::numeric_limits<double>::quiet_NaN();
+    if (runtime.submitProgrammaticStroke(brush, invalid) || runtime.submitProgrammaticStroke(brush, {}) ||
+        runtime.objects() != objects || publication.committed != 1)
+        throw std::runtime_error("invalid stroke changed document");
+    invalid = samples;
+    invalid[1].timestampNs = 0;
+    auto invalidBrush = brush;
+    invalidBrush.size = 0;
+    if (runtime.submitProgrammaticStroke(brush, invalid) ||
+        runtime.submitProgrammaticStroke(invalidBrush, samples) || runtime.objects() != objects ||
+        publication.committed != 1)
+        throw std::runtime_error("invalid timing or brush changed document");
+    publication.allow = false;
+    if (runtime.submitProgrammaticStroke(brush, samples) || runtime.objects() != objects ||
+        publication.committed != 1)
+        throw std::runtime_error("refused publication changed document");
+    publication.allow = true;
+    if (!runtime.setSelectionMode(true) || !runtime.selectAtViewPoint(50, 50) ||
+        runtime.selectedObjectCount() != 1 || !runtime.selectedObjectRecord() ||
+        runtime.selectedObjectRecord()->id != *id)
+        throw std::runtime_error("programmatic selection setup");
+    auto second = samples;
+    for (auto& point : second) point.y += 100;
+    const auto secondId = runtime.submitProgrammaticStroke(brush, second);
+    if (!secondId || *secondId == *id || runtime.selectedObjectCount() != 1 ||
+        !runtime.selectedObjectRecord() || runtime.selectedObjectRecord()->id != *id ||
+        !runtime.selectionMode() || runtime.previewActive())
+        throw std::runtime_error("programmatic stroke disturbed selection");
+    if (!runtime.undo() || runtime.objects() != objects || runtime.selectedObjectCount() != 1)
+        throw std::runtime_error("second stroke undo disturbed first object or selection");
+    if (!runtime.undo() || !runtime.objects().empty() || !runtime.redo() || runtime.objects() != objects)
+        throw std::runtime_error("programmatic stroke history failed");
+}
+void programmaticErase() {
+    Inspect runtime;
+    if (!runtime.bindSurface(256, 256)) throw std::runtime_error("erase setup");
+    foundation::InkBrushConfig brush;
+    brush.size = 12;
+    const std::vector<ink::BrushSample> samples{
+        {30, 100, 0, false, 1, 1'000'000, false, false},
+        {150, 100, 0, false, 2, 17'000'000, false, true}};
+    const auto id = runtime.submitProgrammaticStroke(brush, samples);
+    if (!id) throw std::runtime_error("erase stroke setup");
+    if (!runtime.setSelectionMode(true) || !runtime.selectAtViewPoint(60, 100) ||
+        !runtime.selectedObjectRecord() || runtime.selectedObjectRecord()->id != *id)
+        throw std::runtime_error("erase selection setup");
+    const auto before = runtime.objects();
+    const std::vector<foundation::WorldPoint> path{{90, 70}, {90, 130}};
+    const auto erased = runtime.applyProgrammaticErasePath(path, 12);
+    const auto after = runtime.objects();
+    if (!erased || erased->size() != 1 || erased->front() != *id || after == before ||
+        runtime.previewActive() || runtime.toolMode() != Inspect::ToolMode::kBrush ||
+        !runtime.selectionMode() || !runtime.selectedObjectRecord() || runtime.selectedObjectRecord()->id != *id)
+        throw std::runtime_error("programmatic erase did not edit native stroke");
+    if (!runtime.undo() || runtime.objects() != before || !runtime.redo() || runtime.objects() != after)
+        throw std::runtime_error("programmatic erase history failed");
+    const auto generation = runtime.semanticGeneration();
+    const std::vector<foundation::WorldPoint> miss{{5, 5}, {10, 5}};
+    const auto noop = runtime.applyProgrammaticErasePath(miss, 2);
+    if (!noop || !noop->empty() || runtime.semanticGeneration() != generation ||
+        runtime.applyProgrammaticErasePath(path, -1) || runtime.objects() != after)
+        throw std::runtime_error("erase miss or invalid input changed document");
+    auto other = samples;
+    for (auto& point : other) point.y += 20;
+    const auto locked=runtime.submitProgrammaticStroke(brush,other);
+    if (!locked) throw std::runtime_error("locked erase setup");
+    runtime.setReadOnly(*locked);
+    const auto prior=runtime.objects();
+    const auto priorGeneration=runtime.semanticGeneration();
+    const std::vector<foundation::WorldPoint> mixed{{110,70},{110,140}};
+    bool lockedHit=false;
+    if (runtime.applyProgrammaticErasePath(mixed,12,&lockedHit) || !lockedHit || runtime.objects()!=prior ||
+        runtime.semanticGeneration()!=priorGeneration)
+        throw std::runtime_error("locked erase must reject without partial mutation");
+}
+void programmaticRabbit() {
+    Inspect runtime;
+    if (!runtime.bindSurface(256, 256)) throw std::runtime_error("rabbit surface");
+    foundation::InkBrushConfig brush;
+    brush.size = 4;
+    brush.color = {.08, .24, .74, 1};
+    const std::vector<std::vector<std::pair<double, double>>> strokes{
+        {{65, 120}, {67, 98}, {80, 83}, {103, 76}, {127, 78}, {148, 90}, {155, 110},
+         {153, 133}, {140, 150}, {120, 158}, {96, 157}, {77, 147}, {65, 120}},
+        {{84, 84}, {75, 55}, {77, 26}, {88, 20}, {98, 35}, {102, 76}},
+        {{119, 77}, {126, 35}, {138, 20}, {148, 29}, {147, 57}, {138, 86}},
+        {{91, 110}, {93, 115}}, {{130, 110}, {128, 115}},
+        {{107, 125}, {113, 129}, {119, 125}},
+        {{113, 129}, {113, 138}, {105, 142}}, {{113, 138}, {121, 142}},
+        {{78, 127}, {48, 121}}, {{78, 135}, {48, 139}},
+        {{147, 127}, {178, 121}}, {{147, 135}, {178, 139}}};
+    for (const auto& points : strokes) {
+        std::vector<ink::BrushSample> samples;
+        for (std::size_t i = 0; i < points.size(); ++i)
+            samples.push_back({points[i].first, points[i].second, 0, false, i + 1,
+                               (i + 1) * 16'000'000, false, i + 1 == points.size()});
+        if (!runtime.submitProgrammaticStroke(brush, samples)) throw std::runtime_error("rabbit stroke");
+    }
+    if (runtime.objects().size() != strokes.size()) throw std::runtime_error("rabbit stroke count");
+    const auto before = runtime.objects();
+    const std::vector<foundation::WorldPoint> path{{48, 118}, {48, 125}};
+    const auto erased = runtime.applyProgrammaticErasePath(path, 6);
+    if (!erased || erased->empty() || runtime.objects() == before || !runtime.undo() ||
+        runtime.objects() != before || !runtime.redo()) throw std::runtime_error("rabbit erase history");
+    std::vector<std::uint8_t> rgba(256 * 256 * 4);
+    if (!runtime.presentCanonicalFrame(runtime.nextCanonicalFrameId(), 0) ||
+        runtime.activeSurfaceProvider()->readbackRgba(rgba).code != render::BackendSubmissionCode::kAccepted)
+        throw std::runtime_error("rabbit presentation");
+    if (const char* path = std::getenv("AXIOM_193_RABBIT_PPM")) {
+        std::ofstream out(path, std::ios::binary);
+        out << "P6\n256 256\n255\n";
+        for (std::size_t i = 0; i < rgba.size(); i += 4)
+            out.write(reinterpret_cast<const char*>(rgba.data() + i), 3);
+        if (!out) throw std::runtime_error("rabbit screenshot write");
+    }
+}
 void boardColors() {
     using foundation::BoardColorMode;
     CompactPublication publication;
@@ -210,6 +368,9 @@ void run(const char* profile){
 }
 
 int main(){
+    programmaticStroke();
+    programmaticErase();
+    programmaticRabbit();
     boardColors();
     for(const char* profile:{"round-regular","round-handdrawn","marker-compact-v1","chalk-compact-v1","crayon-wax-v1","watercolor-lite-v1"}){
         previewTint(profile);

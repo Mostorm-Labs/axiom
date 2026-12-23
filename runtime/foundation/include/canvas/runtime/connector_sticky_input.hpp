@@ -42,11 +42,28 @@ struct ConnectorDecorationRequest final {
 };
 struct ConnectorCreateRequest final {
   semantic::ObjectId objectId{};
+  std::optional<std::uint64_t> expectedSemanticGeneration{};
   semantic::ConnectorContent content{};
   semantic::Placement placement{};
   semantic::Transform2D transform{};
   std::optional<bool> startArrow = std::nullopt, endArrow = std::nullopt;
   std::optional<ConnectorMarker> startMarker{}, endMarker{};
+  // Exact simple connector appearance; null keeps the interactive defaults.
+  struct SimpleStyle final {
+    std::optional<semantic::SolidStroke> stroke;
+    float opacity=1;
+  };
+  std::optional<SimpleStyle> simpleStyle;
+};
+struct ProgrammaticConnectorSnapshot final {
+  bool available=false;
+  ConnectorFailureReason reason=ConnectorFailureReason::kInvalidTarget;
+  semantic::ObjectId objectId{};
+  std::uint64_t generation=0;
+  semantic::ConnectorContent content{};
+  semantic::Transform2D transform{};
+  ConnectorMarker startMarker=ConnectorMarker::kNone,endMarker=ConnectorMarker::kNone;
+  ConnectorCreateRequest::SimpleStyle style;
 };
 struct ConnectorRoutingRequest final {
   // Zero object id changes only the preset for subsequent canvas connectors.
@@ -62,12 +79,15 @@ struct ConnectorCommandReceipt final {
   std::uint64_t semanticGeneration = 0;
   bool historyChanged = false;
   std::uint64_t pendingSerial = 0;
+  semantic::ObjectId operationId{};
+  std::uint64_t commitEpoch=0, commitOrdinal=0;
 };
 struct StickyCreateRequest final {
   semantic::ObjectId objectId{};
   semantic::StickyContent content{200.0, 200.0};
   semantic::Placement placement{};
   semantic::Transform2D transform{};
+  bool preserveSelection = false;
 };
 struct ShapeCreateRequest final {
   semantic::ObjectId objectId{};

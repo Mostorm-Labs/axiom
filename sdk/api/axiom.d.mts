@@ -1,6 +1,6 @@
-export const SDK_SEMVER: '2.3.0';
+export const SDK_SEMVER: '2.6.0';
 export const SDK_BUILD_NUMBER: 0;
-export const SDK_VERSION: '2.3.0.0';
+export const SDK_VERSION: '2.6.0.0';
 export class AxiomError extends Error {code: string; details: Record<string,unknown>; constructor(code:string,message?:string,details?:Record<string,unknown>);}
 export type Id128 = string;
 export type Revision = string;
@@ -20,6 +20,48 @@ export interface ImageExportResult {
   bounds:[number,number,number,number]; generation:Revision;
 }
 export interface CommitStamp {runtimeEpoch:Revision;ordinal:Revision;}
+export interface ProgrammaticStrokeInput {
+  objectId?:Id128; generation?:Revision;
+  brush:{size:number;color:Color;opacity?:number;roundMode?:1|2;pressureSource?:1|2};
+  samples:{x:number;y:number;tMs:number;pressure?:number}[];
+}
+export interface ProgrammaticShapeInput {
+  objectId?:Id128; generation?:Revision;
+  kind:'rectangle'|'ellipse'|'triangle'|'diamond'|'parallelogram';
+  bounds:{x:number;y:number;width:number;height:number};
+  style?:{fill?:Color;stroke?:Color;fillEnabled?:boolean;strokeEnabled?:boolean;strokeWidth?:number;opacity?:number};
+}
+export interface RoundStrokeSnapshot {
+  id:Id128; kind:'roundStroke'; generation:Revision;
+  transform:[number,number,number,number,number,number];
+  brush:{size:number;color:Color;opacity:number;roundMode:1|2;pressureSource:1|2};
+  seed:string; knots:[number,number,number][];
+}
+export interface ShapeSnapshot {
+  id:Id128;kind:'shape';generation:Revision;transform:[number,number,number,number,number,number];
+  shape:ProgrammaticShapeInput['kind'];width:number;height:number;
+  style:Required<NonNullable<ProgrammaticShapeInput['style']>>;
+}
+export interface PlainTextSnapshot {
+  id:Id128;kind:'text';generation:Revision;fontId:Id128;content:string;width:number;
+  transform:[number,number,number,number,number,number];
+}
+export interface SimpleConnectorSnapshot {
+  id:Id128;kind:'connector';generation:Revision;transform:[number,number,number,number,number,number];
+  start:Endpoint;end:Endpoint;routing:ConnectorRoute;bend:number;startMarker:ConnectorMarker;endMarker:ConnectorMarker;
+  style:{stroke:{color:Color;width:number}|null;opacity:number};
+}
+export type SceneObject = Omit<ShapeSnapshot,'generation'> | Omit<PlainTextSnapshot,'generation'> | Omit<RoundStrokeSnapshot,'generation'> | Omit<SimpleConnectorSnapshot,'generation'>;
+export interface SceneJson {version:1;objects:SceneObject[];}
+export interface SceneBasis {readonly owner:string;documentId:Id128;target:{runtimeEpoch:Revision;viewId:Revision;viewEpoch:Revision;attachmentEpoch:Revision};generation:Revision;}
+export type SceneImportResult = {status:'applied';basis:SceneBasis;generation:Revision;results:SceneImportItem[]} |
+  {status:'failed';basis:SceneBasis;generation:Revision;results:SceneImportItem[];failed:{index:number;id:Id128;code:string;outcome:'rejected'|'unknown'};remainingFrom:number};
+export type SceneImportItem = {id:Id128;status:'alreadyApplied'|'alreadyAbsent'}|{id:Id128;status:'applied';commit:CommitStamp&{operationId:Id128}};
+export type ScenePatch = {action:'add';after:SceneObject}|{action:'remove';before:SceneObject}|{action:'update';before:SceneObject;after:SceneObject};
+export type RoundStrokeInsert = Omit<RoundStrokeSnapshot,'id'|'kind'> & {objectId:Id128};
+export type ProgrammaticObjectKind='shape'|'image'|'vectorPath'|'text'|'vectorStroke'|'dabStroke'|'connector'|'sticky'|'group'|'section'|'table';
+export interface ProgrammaticObjectQueryResult {generation:Revision;objects:{objectId:Id128;kind:ProgrammaticObjectKind;bounds:[number,number,number,number];transform:[number,number,number,number,number,number]}[];}
+export interface SceneIndex {generation:Revision;objects:{objectId:Id128;kind:ProgrammaticObjectKind}[];}
 export type DataProgress = 0|1|2|3;
 export interface OperationMetadata {version:1;owner:string;binding:Revision;operationId:Id128;documentId:Id128;kind:number;source:0|1|2|3;beforeGeneration:Revision;afterGeneration:Revision;commit:CommitStamp;localDurable:DataProgress;cloudSynced:DataProgress;}
 export interface OperationPacket extends OperationMetadata {bytes:Uint8Array;}
@@ -129,11 +171,34 @@ export type VectorPathCommand = {op:'move'|'line';point:[number,number]}|{op:'qu
 export interface VectorPathOptions {objectId?:Id128;commands:VectorPathCommand[];fillRule?:'nonzero'|'evenodd';x?:number;y?:number;}
 export interface VectorPathSnapshot {available:boolean;objectId:Id128;commands:VectorPathCommand[];fillRule:'nonzero'|'evenodd';transform:[number,number,number,number,number,number];appearance:AppearanceValues;generation:Revision;}
 interface ControlMethods {
+  groupObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  orderObjects(input:{objectIds:Id128[];generation:Revision;placement:'front'|'back'}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  styleObjects(input:{objectIds:Id128[];generation:Revision;patch:AppearancePatch}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  updateTableCell(input:{objectId:Id128;rowId:Id128;columnId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  queryObjects(input?:{bounds?:[number,number,number,number];kinds?:ProgrammaticObjectKind[]}):ProgrammaticObjectQueryResult;
+  readSceneIndex():Promise<SceneIndex>;
+  readSceneBasis():Promise<SceneBasis>;
+  exportSceneJson():Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
+  importSceneJson(scene:SceneJson,options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  applyScenePatch(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  deleteObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{changed:true;commit:CommitStamp&{operationId:Id128}}>;
+  transformObjects(input:{objectIds:Id128[];matrix:[number,number,number,number,number,number];generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  createTextObject(input:{x:number;y:number;width:number;content:string;objectId?:Id128;generation?:Revision;expectedFont?:Id128}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  updateTextObject(input:{objectId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  updateStickyText(input:{objectId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;childId:Id128|null;commit?:CommitStamp&{operationId:Id128}}>;
+  readTextObject(objectId:Id128):{objectId:Id128;content:string;generation:Revision};
+  readPlainText(objectId:Id128):Promise<PlainTextSnapshot>;
+  createShape(input:ProgrammaticShapeInput):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  readShape(objectId:Id128):Promise<ShapeSnapshot>;
+  submitStroke(input:ProgrammaticStrokeInput):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  readRoundStroke(objectId:Id128):Promise<RoundStrokeSnapshot>;
+  insertRoundStroke(input:RoundStrokeInsert):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  erasePath(input:{points:[number,number][];diameter:number}):Promise<{changed:boolean;affectedObjectIds:Id128[];commit?:CommitStamp&{operationId:Id128}}>;
   createVectorPath(options:VectorPathOptions):Promise<{objectId:Id128;generation:Revision}>;
   readVectorPath(objectId?:Id128):VectorPathSnapshot;
   table:TableAPI;
   appearance:AppearanceAPI;
-  readonly version:'2.3.0.0';
+  readonly version:'2.6.0.0';
   readonly diagnostics:{
     readCacheProfile():CacheProfileState;
     readCacheUsage():CacheUsageState;
@@ -146,7 +211,7 @@ interface ControlMethods {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -200,17 +265,19 @@ interface ControlMethods {
   resources:{list():ResourceCatalog;readBytes(token:ResourceToken):Uint8Array;token(id:Id128):ResourceToken|null;receipt(id:Id128):{token:ResourceToken;state:number;byteLength:number;changed:boolean}|null;publish(token:ResourceToken,bytes:Uint8Array):Promise<CommandResult>};
   importImage(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp'):Promise<{objectId:Id128}>;
   replaceImage(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp',target?:ImageReplaceTarget):Promise<{objectId:Id128}>;
+  replaceImageById(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp',target:{objectId:Id128;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   readSelectedImage():{available:boolean;editable:boolean;objectId:Id128;content:ImageContent};readCrop():{active:boolean;token:Revision;objectId:Id128;scale:number;content:ImageContent};
   resizeImage(id:Id128,width:number,height:number,freeStretch?:boolean):Promise<CommandResult>;
   beginCrop(id:Id128):Promise<{cropToken:Revision}>;updateCrop(options:{token:Revision;sourceRect:[number,number,number,number];width:number;height:number;scale?:number}):Promise<CommandResult>;
   commitCrop(token:Revision):Promise<CommandResult>;cancelCrop(token:Revision):Promise<CommandResult>;
-  createConnector(options:{objectId?:Id128;start:Endpoint;end:Endpoint;routing?:ConnectorRoute;bend?:number;startArrow?:boolean;endArrow?:boolean;startMarker?:ConnectorMarker;endMarker?:ConnectorMarker}):Promise<{objectId:Id128}>;
+  createConnector(options:{objectId?:Id128;generation?:Revision;transform?:[number,number,number,number,number,number];style?:SimpleConnectorSnapshot['style'];start:Endpoint;end:Endpoint;routing?:ConnectorRoute;bend?:number;startArrow?:boolean;endArrow?:boolean;startMarker?:ConnectorMarker;endMarker?:ConnectorMarker}):Promise<{objectId:Id128;commit?:CommitStamp&{operationId:Id128}}>;
+  readSimpleConnector(objectId:Id128):Promise<SimpleConnectorSnapshot>;
   readConnectorDefaults():ConnectorDefaults;
   setConnectorEndpoint(options:{objectId:Id128;side:'start'|'end';endpoint:Endpoint;generation:Revision}):Promise<CommandResult&{changed:boolean;generation:Revision}>;
   setConnectorDecoration(options:ConnectorDecoration):Promise<CommandResult&{changed:boolean;generation:Revision}>;
   setConnectorRouting(options:{objectId?:Id128;routing:ConnectorRoute;bend?:number;generation?:Revision}):Promise<CommandResult>;
   readConnector(id?:Id128):{available:boolean;objectId:Id128;start:Endpoint;end:Endpoint;routing:ConnectorRoute;bend:number;startMarker:ConnectorMarker;endMarker:ConnectorMarker;routeStatus:number;route:[number,number][];worldTransform:[number,number,number,number,number,number]|null;sceneRevision:Revision;displayRoute:[number,number][];endpointEdit:{state:'editing'|'applied'|'unchanged'|'cancelled'|'stale'|'rejected';reason:number}|null;startArrow:boolean;endArrow:boolean;generation:Revision};
-  createSticky(options:{objectId?:Id128;size:number;x?:number;y?:number}):Promise<{objectId:Id128}>;readSelectedSticky():{available:boolean;objectId:Id128;width:number;height:number};
+  createSticky(options:{objectId?:Id128;size:number;x?:number;y?:number;preserveSelection?:boolean}):Promise<{objectId:Id128}>;readSelectedSticky():{available:boolean;objectId:Id128;width:number;height:number};
   captureSnapshot(metadata:{generation:Revision;documentRevision:Revision;recoveryFrontier:number[]}):Promise<{bytes:Uint8Array;generation:Revision;checkpointDigest:number[];throughCommit:CommitStamp}>;
   applyRemoteOperations(packets:{operationId:Id128;bytes:Uint8Array}[]):Promise<{ok:boolean;code?:string;disposition?:number;operationId?:Id128;commit?:CommitStamp}[]>;
   applyReplayOperation(bytes:Uint8Array):Promise<CommandResult>;

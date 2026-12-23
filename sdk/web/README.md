@@ -1,5 +1,125 @@
 # Axiom JavaScript SDK
 
+## Programmatic round ink
+
+On an initialized Runtime with `permission: 'localSingleUser'`,
+`submitStroke({brush, samples})` submits one round native stroke. `brush` is
+`{size, color, opacity?, roundMode?, pressureSource?}`: size is positive and
+at most 4096 document units, color is RGBA in 0–1, opacity defaults to 1,
+roundMode is 1 (regular) or 2 (handdrawn, the default), and pressureSource is
+1 (simulated, default) or 2 (device). Samples contain finite document-space
+`x`, `y` with absolute value at most 1e7, integer `tMs` in nondecreasing order and optional pressure in 0–1;
+device pressure requires pressure on every sample. `tMs` is bounded by
+18446744073709. The whole JSON request must fit the transport's 1 MiB limit;
+the Runtime additionally caps a stroke at 262144 samples. Other presets are
+not accepted by this interface yet.
+
+`erasePath({points, diameter})` accepts 1–8192 document-space `[x,y]` points
+with finite coordinates of absolute value at most 1e7 and a positive diameter
+at most 4096. It returns `changed`, affected object IDs, and a commit only when
+the document changed. A locked hit rejects the command as a whole. For
+textured strokes hit testing may conservatively reject a locked candidate.
+
+Calls copy arguments before queuing; they do not change the current tool,
+brush, selection or text session. Active competing work can reject with
+`BUSY`; unknown permission rejects with `PERMISSION_DENIED`; malformed inputs
+reject with `INVALID_ARGUMENT` or the transport-level `INVALID_REQUEST`.
+Publication admission or other failures reject. The returned operation ID and
+runtime-local commit stamp confirm Runtime application only; presentation and
+Axis local or cloud durability must be tracked separately. Calls run on the
+SDK owner thread and cannot be reentered from a native callback.
+
+`createShape({kind, bounds, style?})` creates a root rectangle, ellipse,
+triangle, diamond or parallelogram using document coordinates. Bounds are
+`{x, y, width, height}` with finite coordinates of absolute value at most 1e7
+and positive dimensions at most 1e7. Style accepts optional `fill`, `stroke`,
+`fillEnabled`, `strokeEnabled`, `strokeWidth` and `opacity`. Omitted style
+uses fixed SDK defaults, independent of the selected tool and appearance.
+The result contains the new object ID and the same Runtime-only commit receipt.
+This creates a native shape without changing selection or text editing state;
+use `createConnector` with object IDs to bind endpoints.
+
+For `createShape`, `createTextObject`, and `submitStroke`, callers may provide
+`objectId` and `generation` together. The Runtime rejects a stale generation and
+rejects an ID already present; it does not treat a repeated creation as success.
+Without either field, the Runtime allocates an ID as before. Connector creation
+also accepts a generation with an explicit ID. This is a Runtime commit fence,
+not a durable retry receipt; after an uncertain result, inspect the document
+and reconcile the requested ID before retrying.
+
+`readShape(id)` reads the supported root shape subset from canonical state and
+returns its generation, local transform, kind, dimensions and simple appearance.
+`readRoundStroke(id)` returns the canonical compact stroke seed, brush and
+effective-pressure knots and local transform. These reads reject unsupported
+properties, hierarchy or erase masks instead of discarding them. The returned
+values are owned copies. `insertRoundStroke` accepts those round-stroke values,
+an explicit `objectId` and current `generation`, and commits a native stroke
+through the existing Operation and History path. It rejects an existing ID or
+stale generation; it does not implement a scene-level retry or merge protocol.
+
+`exportSceneJson()` returns `{basis, generation, scene}` from canonical root objects;
+`readSceneBasis()` obtains the target document and Runtime identity fence.
+`importSceneJson(scene, {basis})` performs an additive import;
+`applyScenePatch(changes, {basis})` applies explicit before/after changes.
+The versioned format, supported subset, resource rules, ordering, failure
+receipts and recovery procedure are specified in
+`api/scene-json.md` and `api/scene-json.schema.json`. These calls reject unsupported
+content rather than omit it. Export is fenced by one Runtime generation, and
+each imported or patched item is a separate Runtime Operation. They do not
+replace `.axiom` or make an Axis durability claim.
+
+`createTextObject({x, y, width, content})` creates root rich text using the
+available default font at 16 document units. Content is UTF-8, at most 65536
+bytes and nonempty at creation. `readTextObject(id)` returns its content and
+generation; `updateTextObject({objectId, content, generation})` replaces the
+whole text, preserving its first run's style and paragraph alignment. An empty
+replacement is allowed. Editing the same object in an active text session is
+rejected; an unrelated text session is left alone.
+
+`queryObjects({bounds?, kinds?})` returns up to 4096 visible scene records,
+their IDs, kinds, document-space bounds and world transforms, together with a
+decimal generation. Bounds use `[left, top, right, bottom]`. The query rejects
+instead of silently truncating if its result exceeds the limit. Use that
+generation with `transformObjects({objectIds, matrix, generation})`,
+`groupObjects({objectIds, generation})`, and
+`deleteObjects({objectIds, generation})`. The six affine matrix components
+are `[a,b,c,d,tx,ty]`, applied in world coordinates. Requests are atomic;
+duplicate IDs, stale generations, locked objects, and unsupported hierarchy
+combinations are rejected. A transform that changes nothing reports
+`changed: false` without a commit. Deletion rejects if it would remove a
+selected object or require cascading beyond the explicit IDs. Grouping leaves
+the existing selection intact and rejects overlapping selected objects. These
+operations do not synthesize input or alter the current tool.
+
+`styleObjects({objectIds, generation, patch})` uses the same appearance patch
+fields and validation as `appearance.patch`. Every requested object must be
+eligible for every requested field, or the entire batch is rejected. Likewise,
+`orderObjects({objectIds, generation, placement: 'front' | 'back'})` preserves
+the relative order of its same-parent targets and rejects mixed parents. Both
+report an unchanged result without a commit when no property or order changes.
+
+`replaceImageById(bytes, mime, {objectId, generation})` replaces an existing
+image while retaining its geometry and crop. It uses the normal resource
+registration and decoding path and does not select the target. The content
+resource must be retained by the host alongside document operations.
+`updateTableCell({objectId, rowId, columnId, content, generation})` replaces a
+cell's text and uses the regular font layout and automatic row-height rules.
+Obtain row and column IDs with `table.read(objectId)`. An active editor on
+the target rejects the call. Supply the font resources needed for the text;
+missing or unavailable glyph layout can cause rejection without a commit.
+For a sticky note that must not change the user's selection or open an editor,
+pass `preserveSelection: true` to `createSticky`; this mode uses immediate
+canonical admission and can reject while competing work is active.
+`updateStickyText({objectId, content, generation})` edits its existing rich
+text child, creating one lazily for nonempty content. The returned `childId`
+can be passed to `readTextObject`; it is null for an empty, childless sticky.
+This operation rejects a conflicting active sticky editor and preserves the
+unrelated selection and editing sessions.
+
+Versioning follows [the SDK version policy](../VERSIONING.md): `X.Y.Z` tracks
+SemVer compatibility and the fourth display component identifies the build.
+API/ABI and data-format compatibility are declared separately.
+
 ## NearHub legacy page import
 
 When `runtime.readBuildInfo().features.nearhubLegacyImport` is 1, an empty,
@@ -23,10 +143,6 @@ private IndexedDB storage, which requires a secure context, IndexedDB and Web
 Locks. Inspect `report.skipped` and `report.degradations` before the host saves
 and verifies a snapshot. See the source integration guide for limits and status.
 
-Versioning uses `x.y.z`: `z` for small improvements and fixes; `y` for small feature
-iterations (reset `z`); `x` for large feature iterations (reset `y` and `z`). A
-release with multiple change levels uses the highest one. API/ABI and data-format
-compatibility are declared separately in the contracts and release notes.
 
 
 Import `createRuntime` from `axiom.mjs`. The SDK loads its matching modular WASM

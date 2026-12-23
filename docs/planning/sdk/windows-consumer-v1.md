@@ -303,3 +303,10 @@ from `fonts/` under its configured asset root. The caller-side wrapper
 provides `listFonts`, `loadFont` and `loadFonts`. These are owner-thread
 calls with caller-owned results and progress values. See the shared
 [native font transport](../../../sdk/native/host_contract.md#managed-fonts).
+
+Scene JSON adds JSON commands on the existing Session transport; it adds no C
+ABI symbols, C++ Runtime pointers or cross-CRT ownership. The caller-side JS
+controller composes the bounded import/export/patch behavior in
+`sdk/api/scene-json.md`. Native Session calls remain owner-thread, non-reentrant,
+and use the existing response-buffer ownership rules. Windows DLL packaging
+and HWND execution need independent platform verification.

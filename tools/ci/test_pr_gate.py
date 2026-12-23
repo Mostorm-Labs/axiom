@@ -55,6 +55,26 @@ class GateTests(unittest.TestCase):
         self.assertNotIn('path: out/ci-build-${{ matrix.platform }}\n', workflow)
         self.assertIn('retention-days: 1', workflow)
 
+    def test_plugin_uses_verified_official_orca_test_host(self):
+        workflow = (ROOT / '.github/workflows/pr-gate.yml').read_text()
+        plugin = workflow.split('  plugin:\n', 1)[1].split('  mcp:\n', 1)[0]
+        self.assertIn('orca-ide_1.4.319_amd64.deb', plugin)
+        self.assertIn('0b55cd3bb0f9f0844647f453c71f4dbbb05c80fb808c5e8b47986685e4ea5a51', plugin)
+        self.assertIn('sha256sum --check', plugin)
+        self.assertIn('plugin test plugins/axiom-orca', plugin)
+        self.assertIn('validate_special.py plugin', plugin)
+
+    def test_mcp_depends_on_same_run_verified_web_sdk(self):
+        workflow = (ROOT / '.github/workflows/pr-gate.yml').read_text()
+        mcp = workflow.split('  mcp:\n', 1)[1].split('  protocol_package:\n', 1)[0]
+        self.assertIn('needs: [classify, sdk]', mcp)
+        self.assertIn('name: ci-sdk-web-mcp', mcp)
+        self.assertIn('tools.ci.test_mcp_sdk', mcp)
+        self.assertEqual(JOBS['mcp'], ('sdk', 'mcp'))
+        sdk = (ROOT / '.github/workflows/ci-sdk.yml').read_text()
+        self.assertIn('out/ci-assets/axiom-sdk-js.zip', sdk)
+        self.assertIn("matrix.platform == \'web\' && inputs.mcp_artifact", sdk)
+
     def test_default_paths_keep_ios_without_macos_desktop(self):
         pr = (ROOT / '.github/workflows/pr-gate.yml').read_text()
         apple = pr.split('  apple:\n', 1)[1].split('  apple_adapter:', 1)[0]

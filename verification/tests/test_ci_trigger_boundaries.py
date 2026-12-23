@@ -17,6 +17,14 @@ def trigger_block(name: str) -> str:
 
 
 class CiTriggerBoundaryTest(unittest.TestCase):
+    def test_linux_probe_is_removed_and_identity_keeps_public_pr_hosted(self):
+        workflow = (WORKFLOWS / 'sdk-preview-release.yml').read_text(encoding='utf-8')
+        self.assertNotIn('linux-runner-probe:', workflow)
+        identity = workflow.split('  identity:\n', 1)[1].split('  browser-probe:\n', 1)[0]
+        self.assertIn('ubuntu-24.04', identity)
+        self.assertIn("github.event_name == 'pull_request'", identity)
+        self.assertIn('github.event.repository.private', identity)
+
     def test_g0_bootstrap_keeps_original_source_identity(self):
         presets = json.loads((ROOT / 'CMakePresets.json').read_text(encoding='utf-8'))
         host = next(p for p in presets['configurePresets'] if p['name'] == 'host-debug')

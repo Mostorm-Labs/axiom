@@ -35,4 +35,17 @@ inline bool nextSiblingOrderKey(std::vector<std::uint8_t>& key) {
     if (key.back() == 0) key.back() = 1;
     return true;
 }
+inline bool previousSiblingOrderKey(std::vector<std::uint8_t>& key) {
+    std::vector<std::uint8_t> previous;
+    for (const auto byte:key) {
+        if (byte>0) {
+            previous.push_back(static_cast<std::uint8_t>(byte/2));
+            if (previous.back()==0) previous.push_back(128);
+            if (previous.size()>semantic::OrderKey::kMaxSize) return false;
+            key=std::move(previous);return true;
+        }
+        previous.push_back(0);
+    }
+    return false;
+}
 } // namespace canvas::interaction

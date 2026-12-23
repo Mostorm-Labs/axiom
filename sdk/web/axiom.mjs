@@ -4,7 +4,9 @@ import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal
 import {adaptController} from '../api/internal/controller.mjs';
 import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
+import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch} from '../api/internal/scene-json.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
+export {validateSceneJson} from '../api/internal/scene-json.mjs';
 // Indexed by the private hover reply. Only the Runtime classifies hit zones.
 const cornerCursors = ['', 'ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
 // Upper-right corner: a quarter circle with straight, tangent arrow shafts.
@@ -981,6 +983,10 @@ export async function createRuntime({mount, documentId, restore, initialResource
         publish:(token,bytes)=>enqueue(()=>call('resource',{action:'publish',token:owned(token)},bytes),false)},
       importImage:(bytes,mime)=>enqueue(()=>call('image',{action:'import',mime},bytes)),
       readSelectedImage:()=>call('image',{action:'read'}).value,readCrop:()=>call('image',{action:'readCrop'}).value,
+      replaceImageById:(bytes,mime,target)=>{let captured,expected;try{if(Object.prototype.toString.call(bytes)!=='[object Uint8Array]'||bytes.byteLength>134217728||!target||typeof target!=='object'||Array.isArray(target)||Object.keys(target).some(k=>k!=='objectId'&&k!=='generation'))throw new AxiomError('INVALID_ARGUMENT');captured=new Uint8Array(bytes);expected=structuredClone(target);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('replaceImageById',{...expected,mime},captured),false);},
+      updateTableCell:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectId','rowId','columnId','content','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('updateTableCell',args),false);},
+      orderObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','generation','placement'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('orderObjects',args),false);},
+      styleObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','generation','patch'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('styleObjects',args),false);},
       replaceImage:(bytes,mime,target)=>{
         if(target===undefined)return enqueue(()=>call('image',{action:'replace',mime},bytes));
         if(Object.prototype.toString.call(bytes)!=='[object Uint8Array]'||bytes.byteLength>134217728)
@@ -994,15 +1000,36 @@ export async function createRuntime({mount, documentId, restore, initialResource
       beginCrop:objectId=>enqueue(()=>call('image',{action:'crop',objectId})),
       updateCrop:options=>enqueue(()=>call('image',{action:'update',...options})),
       commitCrop:token=>enqueue(()=>call('image',{action:'done',token})),cancelCrop:token=>enqueue(()=>call('image',{action:'cancel',token})),
+      queryObjects:(input={})=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='bounds'&&k!=='kinds'))throw new AxiomError('INVALID_ARGUMENT');return call('queryObjects',input).value;},
+      readSceneIndex:()=>call('readSceneIndex').value,
+      readSceneBasis:()=>readSceneBasis(api,id),
+      exportSceneJson:()=>exportSceneJson(api,id),
+      importSceneJson:(scene,options)=>importSceneJson(api,id,scene,options),
+      applyScenePatch:(changes,options)=>applyScenePatch(api,id,changes,options),
+      groupObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('groupObjects',args),false);},
+      deleteObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('deleteObjects',args),false);},
+      transformObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','matrix','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('transformObjects',args),false);},
+      createTextObject:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['x','y','width','content','objectId','generation','expectedFont'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('createTextObject',args),false);},
+      updateTextObject:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectId','content','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('updateTextObject',args),false);},
+      updateStickyText:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectId','content','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('updateStickyText',args),false);},
+      readTextObject:objectId=>call('readTextObject',{objectId}).value,
+      readPlainText:objectId=>call('readPlainText',{objectId}).value,
+      createShape:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['kind','bounds','style','objectId','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('createShape',args),false);},
+      readShape:objectId=>call('readShape',{objectId}).value,
+      submitStroke:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['brush','samples','objectId','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('submitStroke',args),false);},
+      readRoundStroke:objectId=>call('readRoundStroke',{objectId}).value,
+      insertRoundStroke:input=>{let args;try{args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('insertRoundStroke',args),false);},
+      erasePath:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='points'&&k!=='diameter'))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('erasePath',args),false);},
       createVectorPath:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('vectorPath',{action:'create',...args}));},
       readVectorPath:objectId=>call('vectorPath',{action:'read',...(objectId?{objectId}:{})}).value,
       readConnectorDefaults:()=>call('connector',{action:'readDefaults'}).value,
-      setConnectorEndpoint:options=>enqueue(()=>call('connector',{...options,action:'endpoint'})),
-      setConnectorDecoration:options=>enqueue(()=>call('connector',{...options,action:'decoration'})),
-      createConnector:options=>enqueue(()=>call('connector',{action:'create',...options,objectId:options?.objectId??newId()})),
-      setConnectorRouting:options=>enqueue(()=>call('connector',{action:'routing',...options})),
+      setConnectorEndpoint:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'endpoint'}),false);},
+      setConnectorDecoration:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'decoration'}),false);},
+      createConnector:options=>{let args;try{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['objectId','generation','transform','style','start','end','routing','bend','startArrow','endArrow','startMarker','endMarker'].includes(k))||(options.generation!==undefined&&!options.objectId))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'create',objectId:args?.objectId??newId()}),false);},
+      readSimpleConnector:objectId=>call('readSimpleConnector',{objectId}).value,
+      setConnectorRouting:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'routing'}),false);},
       readConnector:objectId=>call('connector',{action:'read',...(objectId?{objectId}:{})}).value,
-      createSticky:options=>enqueue(()=>call('sticky',{action:'create',...options,objectId:options?.objectId??newId()})),readSelectedSticky:()=>call('sticky',{action:'read'}).value,
+      createSticky:options=>{let args;try{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['objectId','size','x','y','preserveSelection'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('sticky',{...args,action:'create',objectId:args.objectId??newId()}),!args.preserveSelection);},readSelectedSticky:()=>call('sticky',{action:'read'}).value,
       captureSnapshot:metadata=>enqueue(()=>{const result=call('snapshot',metadata);return {...result,bytes:module.HEAPU8.slice(module._axiom_js_bytes(),module._axiom_js_bytes()+module._axiom_js_size())};}),
       applyRemoteOperation:bytes=>enqueue(()=>call('remote',{},bytes)),
       applyReplayOperation:bytes=>enqueue(()=>call('replay',{},bytes)),

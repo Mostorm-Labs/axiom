@@ -11,7 +11,7 @@ namespace g5 = canvas::foundation::internal::g5;
 
 namespace canvas::interaction {
 std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::partialEraseTargets(
-    std::span<const foundation::WorldPoint> trace, double radius, bool exactHit) const {
+    std::span<const foundation::WorldPoint> trace, double radius, bool exactHit, bool rejectReadOnly, bool* locked) const {
     std::vector<semantic::EraseMaskAddItem> result;
     if (trace.empty() || !sceneCoordinator_) return result;
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::exact_prepare,true,semanticGeneration_.current().value(),sceneCoordinator_->runtimeScene().generation().value(),sceneRevision(),cameraGeneration(),surface_.generation,surface_.metricsGeneration,trace.size(),exactHit);
@@ -25,7 +25,8 @@ std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::par
         const auto* found=sceneCoordinator_->runtimeScene().find(id);if(!found)return std::nullopt;
         const auto& record=*found;
         if(record.kind!=semantic::ObjectKind::kVectorStroke && record.kind!=semantic::ObjectKind::kDabStroke)continue;
-        if(!textWritable(record.objectId))continue;
+        const bool writable=textWritable(record.objectId);
+        if(!writable && !rejectReadOnly)continue;
         const auto& b=record.worldBounds;
         if(b.right<left-radius||b.left>right+radius||b.bottom<top-radius||b.top>bottom+radius)continue;
         G5_SCOPE(g5MaskConstruct,g5::Tag::wa_mask_construct,g5::Purpose::none);
@@ -46,6 +47,7 @@ std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::par
             }
             if(hit==render::SelectionGeometryHit::kMiss)continue;
         }
+        if (!writable) { if (locked) *locked = true; return std::nullopt; }
         // Textured materials have no exact opaque-coverage hit oracle. Their
         // bounded broad-phase is conservative; Skia clips the identical mask
         // against actual pigment coverage, never against other object kinds.

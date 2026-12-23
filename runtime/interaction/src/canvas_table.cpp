@@ -12,6 +12,47 @@ std::optional<std::pair<double,double>> localPoint(const semantic::Transform2D& 
 }
 void widths(semantic::TableContent& t){for(std::size_t i=0;i<t.cells.size();++i)t.cells[i].text.layout=semantic::RichTextLayout{t.columns[i%t.columns.size()].size-12};}
 }
+std::optional<bool> CanvasEditingRuntime::updateProgrammaticCell(semantic::ObjectId id,semantic::ObjectId row,semantic::ObjectId column,std::string_view text) noexcept {
+  using namespace semantic;
+  if (!textReady() || explicitIntentActive_ || appearanceSession_ || !textWritable(id) || text.size()>65536) return std::nullopt;
+  if (const auto* active=interaction_->textSession();active && active->editingObject(id)) return std::nullopt;
+  try {
+    const auto* object=semanticObjects_.find(id);
+    if (!object || object->kind!=ObjectKind::kTable) return std::nullopt;
+    const auto& before=std::get<TableContent>(object->content);
+    const auto index=tableCellIndex(before,row,column);if(!index)return std::nullopt;
+    const auto& old=before.cells[*index].text;
+    std::string existing;
+    for(std::size_t i=0;i<old.document.paragraphs.size();++i) {
+      if(i)existing.push_back('\n');for(const auto& run:old.document.paragraphs[i].runs)existing+=run.text;
+    }
+    if(existing==text)return false;
+    TextStyle style;ParagraphStyle paragraphStyle{ParagraphAlignment::kLeft,1,0,0};bool found=false;
+    for(const auto& paragraph:old.document.paragraphs) {
+      if(!found)paragraphStyle=paragraph.style;
+      if(!paragraph.runs.empty()){style=paragraph.runs.front().style;found=true;break;}
+    }
+    if(!found){
+      const auto configured=interaction_->textSession()->creationDefaults().font;
+      const auto font=configured?std::optional<ResourceId>{ResourceId{*configured}}:initialTextFont();
+      if(!font)return std::nullopt;style={*font,16,400,false,false,{0,0,0,1}};
+    }
+    RichTextContent replacement;replacement.layout=old.layout;
+    std::size_t start=0;
+    do {
+      const auto end=text.find('\n',start);const auto part=text.substr(start,end==std::string_view::npos?end:end-start);
+      Paragraph paragraph{allocateTextIdentity(),paragraphStyle,{}};if(paragraph.id.isZero())return std::nullopt;
+      if(!part.empty())paragraph.runs.push_back({std::string(part),style});replacement.document.paragraphs.push_back(std::move(paragraph));
+      if(end==std::string_view::npos)break;start=end+1;
+    } while(start<=text.size());
+    TableContent next;
+    if(!prepareTableTextDelta(before,row,column,{3,{RestoreRichTextStateStep{{3,std::move(replacement)}}},{}},next))return std::nullopt;
+    const auto f=allocateOperationId(),i=allocateOperationId();if(f.isZero()||i.isZero())return std::nullopt;
+    if(!applyTextOperation({f,documentId_,1,1,EditTableOp{id,TableEditKind::kText,before,next}},
+                           {i,documentId_,1,1,EditTableOp{id,TableEditKind::kText,next,before}}))return std::nullopt;
+    return true;
+  } catch (...) {return std::nullopt;}
+}
 bool CanvasEditingRuntime::growTableTextRow(semantic::ObjectId id,
     const semantic::TableContent& before, semantic::TableContent& after) {
   if (!textLayoutService_ || before.cells.size()!=after.cells.size()) return false;

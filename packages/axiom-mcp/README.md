@@ -1,0 +1,49 @@
+# Axiom MCP 本地开发原型
+
+`@mostorm/axiom-mcp` 是独立 npm 包，提供 stdio MCP Scene JSON 草稿服务和供宿主明确接入的实时工具。它依赖 SDK 正式包 `@mostorm/axiom` 的根导出，而不依赖 MCP 自身或仓库源码。文件草稿是交换格式，不是 `.axiom` 项目、Axis 持久化或 Runtime 的替代；提交到实时画板必须经过 SDK Runtime。
+
+**发布前置条件：** 此工作区尚未发布 MCP 包。它要求 `@mostorm/axiom` 兼容版本 `^2.6.0` 的根导出提供 `validateSceneJson`；目前私有注册表返回认证失败，无法确认该版本已经发布。应先通过正常 SDK 发布流程生成、验证并发布包含该接口的版本，然后使用可访问的注册表重新生成含真实 tarball URL 和完整性校验值的锁文件，最后再验证和发布 MCP。当前锁文件中 SDK 条目只有预期版本，没有已验证的分发地址或完整性值，不能作为发布锁定证据。
+
+## 文件草稿
+
+使用 Node.js 22.14+ 和 Python 3；两个包发布并配置可访问的 npm registry 后，可运行 `npm install @mostorm/axiom-mcp`。以下为发布后的客户端配置示例，替换授权目录，按需自行配置：
+
+```json
+{
+  "mcpServers": {
+    "axiom": {
+      "command": "npx",
+      "args": ["-y", "--package=@mostorm/axiom-mcp@0.1.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
+    }
+  }
+}
+```
+
+目录必须存在；源和输出必须是不同的简单文件名。`--output` 可省略，省略时 `save_as` 明确拒绝。启动时固定目录设备号和 inode；每次文件访问用 Python `dir_fd`、`O_NOFOLLOW` 和核验的目录句柄，避免通过相对路径、目标符号链接或替换目录重定向。平台需支持这些 POSIX 操作；没有测试 Windows。请仅在明确授权且不被恶意进程写入的目录和目标上运行：有目录写权限的对手可以替换临时项或自行修改输出，源文件被同时写入时也不保证读到原子快照。
+
+- `new_board` 创建内存空草稿；`open_board` 加载并校验源文件，返回草稿、会话 revision 及源文件内容 SHA-256。`query_draft` 可按 ID 查询；`query_board` 读取源文件。
+- `patch_board` 接受当前 revision 和有序的 `add`、`update`、`remove` 数组，值采用 SDK Scene JSON 对象。更新和删除需要完整 `before`，更新需相同 ID；旧 revision 和内容冲突拒绝。完整草稿经过 Web SDK 根入口的校验后一次性替换内存状态，失败不修改草稿；同值增加/修改和已不存在删除返回逐项幂等状态。校验不保证 Runtime 字体、导入或渲染成功。
+- `save_as` 只创建启动时授权的新输出：先在目录句柄下写临时文件并同步，再以排他硬链接发布，现有目标、包括符号链接，一律拒绝覆盖。不会自动覆盖已存在文件；如写入或系统调用中途失败，检查输出和临时文件后再决定如何恢复。未同步目录的情况下成功不保证断电耐久。
+- `check_source` 对比 `open_board` 返回的版本与当前源文件字节，便于发现外部变更；它不是原子替换租约。此原型不提供覆盖保存，因而不会用先检查后覆盖冒充并发安全。`create_board` 只排他创建授权的空源文件。
+
+草稿 revision 是进程内令牌；重启、重新打开、新建后旧值失效。外部编辑源文件不会自动合并到草稿；调用者应检查版本并重新打开、解决冲突，再另存新文件。`new_board` 和 `open_board` 替换当前草稿，调用者须先保存需要保留的内容。
+
+## 实时宿主
+
+宿主从 `@mostorm/axiom-mcp` 导入 `createLiveBridge` 和 `registerLiveTools`，显式传入 SDK controller 和每次检查的授权函数，注册 `live_read`、`live_import`、`live_patch` 和 `live_screenshot`；宿主负责绑定操作者、画板身份和生命周期。截图调用公开的 SDK PNG 导出并返回图像和 generation，最大 8 MiB。它不发现 Runtime，不启动远程服务，也不自动连接现有桌面画板。SDK basis 含完整目标与 generation；SDK 检查陈旧、冲突，原样返回逐项结果及部分失败，未知结果必须先重新读取而非自动重试。适配器只串行化经过自己的调用；用户输入仍由 Runtime 协调。撤权阻止后续调用，不取消已开始的操作。成功是 Runtime 提交，既不表示已展示也不表示已持久化。
+
+实时内容可以包含尚未保存的用户修改；文件模式只看到已写入的文件。远程连接还需要独立设计身份认证、加密、目标授权、生命周期、撤权、限额和重连冲突协议。
+
+## 复现和证据
+
+`npm test` 构建后测试真实 MCP stdio 客户端、文件安全检查及模拟实时宿主；它不证明真实 UI、Axis 保存重开或远程行为。包外安装验证使用 SDK 候选 tarball 和 MCP 的 `npm pack` 产物，调用安装后的 CLI 创建、保存、重开场景并导入实时入口。此前原生 Runtime 验证见本工作区既有记录；该验证与本次隔离安装测试不同。
+
+流程图演示使用真实 MCP 客户端调用本服务，之后用单独的无头 Chrome 和匹配 Web SDK/WASM 渲染：
+
+```sh
+node test/demo-create.mjs <新的空输出目录>
+node test/demo-adjust.mjs <相同输出目录>
+node test/demo-render.mjs <相同输出目录> <匹配的Web-SDK目录> login-final
+```
+
+脚本不会覆盖输出文件。`mcp-calls.json` 和 `mcp-adjust-calls.json` 记录真实调用及重开结果；`login-final.axiom.json` 是 MCP 保存的可编辑 Scene 文件；`login-final.png` 是 SDK `exportImage` 的渲染，`login-final-canvas.png` 是无头浏览器画布截图，`login-final-render-evidence.json` 记录 build 和导入数量。这些并非 MCP 截图工具或真实桌面用户交互的证明。当前示例使用 Noto Sans Latin，标签为英文。

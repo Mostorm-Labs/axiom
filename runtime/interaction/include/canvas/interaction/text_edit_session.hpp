@@ -40,6 +40,14 @@ class TextEditSession final {
     [[nodiscard]] runtime::TextReceipt intent(const runtime::TextIntent&);
     [[nodiscard]] runtime::TextReceipt input(const runtime::TextInputEvent&);
     [[nodiscard]] runtime::TextEditorSnapshot read();
+    [[nodiscard]] bool editingObject(semantic::ObjectId id) const noexcept {
+        return state_.phase != runtime::TextPhase::kClosed && state_.token.object == id;
+    }
+    [[nodiscard]] bool editingObjectOrParent(semantic::ObjectId id) const noexcept {
+        return state_.phase != runtime::TextPhase::kClosed &&
+            (state_.token.object == id || (base_ ? base_->placement.parent_id : draft_.placement.parent_id) == id);
+    }
+    [[nodiscard]] bool active() const noexcept { return state_.phase != runtime::TextPhase::kClosed; }
     [[nodiscard]] runtime::TextCreationDefaults creationDefaults() const noexcept { return defaults_; }
     [[nodiscard]] runtime::TextStatus setCreationDefaults(const runtime::TextCreationDefaults&);
     [[nodiscard]] std::optional<runtime::TextReceipt> receipt(const runtime::TextSessionToken&,

@@ -1,7 +1,9 @@
-import type {RuntimeFonts} from '../api/axiom.mjs';
+import type {RuntimeFonts,ProgrammaticStrokeInput,ProgrammaticShapeInput,ProgrammaticObjectKind,ProgrammaticObjectQueryResult,RoundStrokeSnapshot,RoundStrokeInsert,ShapeSnapshot,PlainTextSnapshot,SceneIndex,SceneJson,SceneImportResult,ScenePatch,SimpleConnectorSnapshot,SceneBasis} from '../api/axiom.mjs';
 export type {ControllerFonts, DynamicFont, FontLoadOptions, FontLoadProgress, FontRestoreResult, LoadedFont, RuntimeFonts} from '../api/axiom.mjs';
 import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,BoardColorMode,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
 export * from '../api/axiom.mjs';
+/** Checks the Scene JSON v1 interchange subset; does not verify target Runtime resources or importability. */
+export function validateSceneJson(scene: unknown): true;
 export type AnchorRect = readonly [number, number, number, number];
 export interface Anchor {
   readonly id: Id128;
@@ -89,6 +91,29 @@ export interface RuntimeOptions {
   restore?: {bytes:Uint8Array;metadata:{documentRevision:Revision;recoveryFrontier:number[];checkpointDigest:number[];resourceBinding:Revision}};
 }
 export interface Runtime {
+  groupObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  orderObjects(input:{objectIds:Id128[];generation:Revision;placement:'front'|'back'}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  styleObjects(input:{objectIds:Id128[];generation:Revision;patch:AppearancePatch}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  updateTableCell(input:{objectId:Id128;rowId:Id128;columnId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  queryObjects(input?:{bounds?:[number,number,number,number];kinds?:ProgrammaticObjectKind[]}):ProgrammaticObjectQueryResult;
+  readSceneIndex():SceneIndex;
+  readSceneBasis():Promise<SceneBasis>;
+  exportSceneJson():Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
+  importSceneJson(scene:SceneJson,options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  applyScenePatch(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  deleteObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{changed:true;commit:CommitStamp&{operationId:Id128}}>;
+  transformObjects(input:{objectIds:Id128[];matrix:[number,number,number,number,number,number];generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  createTextObject(input:{x:number;y:number;width:number;content:string;objectId?:Id128;generation?:Revision;expectedFont?:Id128}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  updateTextObject(input:{objectId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  updateStickyText(input:{objectId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;childId:Id128|null;commit?:CommitStamp&{operationId:Id128}}>;
+  readTextObject(objectId:Id128):{objectId:Id128;content:string;generation:Revision};
+  readPlainText(objectId:Id128):PlainTextSnapshot;
+  createShape(input:ProgrammaticShapeInput):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  readShape(objectId:Id128):ShapeSnapshot;
+  submitStroke(input:ProgrammaticStrokeInput):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  readRoundStroke(objectId:Id128):RoundStrokeSnapshot;
+  insertRoundStroke(input:RoundStrokeInsert):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
+  erasePath(input:{points:[number,number][];diameter:number}):Promise<{changed:boolean;affectedObjectIds:Id128[];commit?:CommitStamp&{operationId:Id128}}>;
   importLegacyJson(json:LegacyJson,options?:{fontId?:Id128;signal?:AbortSignal;
     onProgress?:(progress:LegacyImportProgress)=>void}):Promise<LegacyImportReport>;
   beginLegacyImport(options?:{fontId?:Id128;onProgress?:(progress:LegacyImportProgress)=>void}):Promise<LegacyImportSession>;
@@ -96,7 +121,7 @@ export interface Runtime {
   readVectorPath(objectId?:Id128):VectorPathSnapshot;
   table:TableAPI;
   appearance:AppearanceAPI;
-  readonly version:'2.3.0.0'; readonly canvas:HTMLCanvasElement;
+  readonly version:'2.6.0.0'; readonly canvas:HTMLCanvasElement;
   readonly diagnostics:{
     readCacheProfile():CacheProfileState;
     readCacheUsage():CacheUsageState;
@@ -109,7 +134,7 @@ export interface Runtime {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -163,17 +188,19 @@ export interface Runtime {
   resources:{list():ResourceCatalog;readBytes(token:ResourceToken):Uint8Array;token(id:Id128):ResourceToken|null;receipt(id:Id128):{token:ResourceToken;state:number;byteLength:number;changed:boolean}|null;publish(token:ResourceToken,bytes:Uint8Array):Promise<CommandResult>};
   importImage(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp'):Promise<{objectId:Id128}>;
   replaceImage(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp',target?:ImageReplaceTarget):Promise<{objectId:Id128}>;
+  replaceImageById(bytes:Uint8Array,mime:'image/png'|'image/jpeg'|'image/webp',target:{objectId:Id128;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   readSelectedImage():{available:boolean;editable:boolean;objectId:Id128;content:ImageContent};readCrop():{active:boolean;token:Revision;objectId:Id128;scale:number;content:ImageContent};
   resizeImage(id:Id128,width:number,height:number,freeStretch?:boolean):Promise<CommandResult>;
   beginCrop(id:Id128):Promise<{cropToken:Revision}>;updateCrop(options:{token:Revision;sourceRect:[number,number,number,number];width:number;height:number;scale?:number}):Promise<CommandResult>;
   commitCrop(token:Revision):Promise<CommandResult>;cancelCrop(token:Revision):Promise<CommandResult>;
-  createConnector(options:{objectId?:Id128;start:Endpoint;end:Endpoint;routing?:ConnectorRoute;bend?:number;startArrow?:boolean;endArrow?:boolean;startMarker?:ConnectorMarker;endMarker?:ConnectorMarker}):Promise<{objectId:Id128}>;
+  createConnector(options:{objectId?:Id128;generation?:Revision;transform?:[number,number,number,number,number,number];style?:SimpleConnectorSnapshot['style'];start:Endpoint;end:Endpoint;routing?:ConnectorRoute;bend?:number;startArrow?:boolean;endArrow?:boolean;startMarker?:ConnectorMarker;endMarker?:ConnectorMarker}):Promise<{objectId:Id128;commit?:CommitStamp&{operationId:Id128}}>;
+  readSimpleConnector(objectId:Id128):SimpleConnectorSnapshot;
   readConnectorDefaults():ConnectorDefaults;
   setConnectorEndpoint(options:{objectId:Id128;side:'start'|'end';endpoint:Endpoint;generation:Revision}):Promise<CommandResult&{changed:boolean;generation:Revision}>;
   setConnectorDecoration(options:ConnectorDecoration):Promise<CommandResult&{changed:boolean;generation:Revision}>;
   setConnectorRouting(options:{objectId?:Id128;routing:ConnectorRoute;bend?:number;generation?:Revision}):Promise<CommandResult>;
   readConnector(id?:Id128):{available:boolean;objectId:Id128;start:Endpoint;end:Endpoint;routing:ConnectorRoute;bend:number;startMarker:ConnectorMarker;endMarker:ConnectorMarker;routeStatus:number;route:[number,number][];worldTransform:[number,number,number,number,number,number]|null;sceneRevision:Revision;displayRoute:[number,number][];endpointEdit:{state:'editing'|'applied'|'unchanged'|'cancelled'|'stale'|'rejected';reason:number}|null;startArrow:boolean;endArrow:boolean;generation:Revision};
-  createSticky(options:{objectId?:Id128;size:number;x?:number;y?:number}):Promise<{objectId:Id128}>;readSelectedSticky():{available:boolean;objectId:Id128;width:number;height:number};
+  createSticky(options:{objectId?:Id128;size:number;x?:number;y?:number;preserveSelection?:boolean}):Promise<{objectId:Id128}>;readSelectedSticky():{available:boolean;objectId:Id128;width:number;height:number};
   captureSnapshot(metadata:{generation:Revision;documentRevision:Revision;recoveryFrontier:number[]}):Promise<{bytes:Uint8Array;generation:Revision;checkpointDigest:number[];throughCommit:CommitStamp}>;
   applyRemoteOperations(packets:{operationId:Id128;bytes:Uint8Array}[]):Promise<{ok:boolean;code?:string;disposition?:number;operationId?:Id128;commit?:CommitStamp}[]>;
   applyReplayOperation(bytes:Uint8Array):Promise<CommandResult>;

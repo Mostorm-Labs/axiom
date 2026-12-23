@@ -117,3 +117,9 @@ The additive registry is `schema/axiom/v1/registry/flowchart_v1.yaml`.
 Snapshots containing Shape/4, curved Connector/2, or extended markers declare
 `flowchart-v1`. A reader without that capability rejects the snapshot.
 Legacy shape/connector values keep their existing encodings and routing codes.
+
+Scene JSON is an SDK interchange view, not an Axis checkpoint or storage
+format. Its generated local Operations use the existing custody and Axis path;
+the host still owns resource bytes and must establish local or cloud durability
+separately. See `sdk/api/scene-json.md` for explicit supported content and
+partial batch recovery.
