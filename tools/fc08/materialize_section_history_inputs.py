@@ -10,7 +10,7 @@ from fixtures import budget_recipe, key, operation, record
 from wire import Writer
 
 
-CORPUS = ROOT / '.aegis/materialized/FC-08/attempts/v0.3-control-remediation-02/corpus-manifest.json'
+CORPUS = ROOT / 'tests/fc08/fixtures/corpus-manifest.json'
 # These seed identities come from the FC-08 Section C budget-input receipts at
 # 7570a816b. Reconstruct and verify them instead of consuming the old output.
 HISTORICAL_H03_SEEDS = {

@@ -353,7 +353,7 @@ TEST_P(SectionHistoryBudget,ActualBidirectionalAdmission) {
     const bool amended=row["case_id"]=="FC08-H03";
     const auto path=std::filesystem::path(AXIOM_FC08_HISTORY_FIXTURE_DIR)/(amended?"h03-input-overlay-v0.1":"frozen-budgets");
     if(amended) {
-        const auto overlay=read(root/".aegis/packages/FC-08-SECTION-C-H03-v0.1/input-overlay.json");
+        const auto overlay=read(root/"tests/fc08/fixtures/input-overlay.json");
         ASSERT_EQ(overlay["status"],"ACCEPTED_BY_USER_FOR_C_VERIFICATION");
         std::printf("C H03 active input=H03-v0.1 expected=%s original-input-preserved=%s\n",
             row["expected"]["sha256"].get<std::string>().c_str(),row["input"]["sha256"].get<std::string>().c_str());

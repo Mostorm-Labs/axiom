@@ -5,7 +5,7 @@ import json
 import struct
 
 ROOT = Path(__file__).resolve().parents[3]
-MAT = ROOT / '.aegis/materialized/FC-08'
+MAT = ROOT / 'tests/fc08/fixtures'
 
 
 def varint(n):
@@ -23,7 +23,7 @@ def field(n,wt,value):
 
 class Writer:
     def __init__(self):
-        table = json.loads((MAT/'proposed-descriptor/field-table.json').read_text())
+        table = json.loads((MAT/'field-table.json').read_text())
         self.messages = {m['name']:m['fields'] for f in table.values() for m in f['messages']}
 
     def encode(self,name,value):

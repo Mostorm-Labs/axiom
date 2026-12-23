@@ -348,7 +348,7 @@ jobs:
         run: /usr/bin/python3 -c 'import os,shutil; shutil.rmtree("probe"+os.environ["GITHUB_RUN_ID"],ignore_errors=True)'
 
   build:
-    needs: identity
+    needs: [identity, desktop-preflight]
     permissions:
       contents: read
     outputs:
@@ -358,6 +358,10 @@ jobs:
       npm_preview_sha256: ${{ steps.preview.outputs.sha256 }}
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && inputs.web_preview == 'off' &&
+        needs.desktop-preflight.result == 'success') ||
+       ((github.event_name == 'push' || inputs.publish_release ||
+         inputs.web_preview == 'publish') && needs.desktop-preflight.result == 'skipped')) &&
       (github.event_name != 'workflow_dispatch' || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate'))
     name: Build and verify ${{ matrix.platform }}
     runs-on: >-
@@ -443,12 +447,16 @@ jobs:
         if: env.DIRECT != 'true'
         with:
           python-version: '3.12'
-      - name: Ensure locked MSVC toolset is installed
+      - name: Probe registered MSVC 14.51 x64 installations
+        id: msvc
         if: env.DIRECT != 'true' && matrix.platform == 'windows'
+        run: python -I tools/release/reuse_msvc.py
+      - name: Ensure locked MSVC toolset is installed
+        if: env.DIRECT != 'true' && matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: env.DIRECT != 'true' && matrix.platform == 'windows'
+        if: env.DIRECT != 'true' && matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
         with:
           arch: x64
           toolset: '14.51'

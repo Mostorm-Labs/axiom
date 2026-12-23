@@ -41,7 +41,8 @@ echo "::endgroup::"
 echo "::group::Build semantic runtime and generated C++ code"
 cmake -S . -B out/g1-hosted -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCANVAS_BUILD_POC01=OFF -DCANVAS_BUILD_SEMANTIC=ON -DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON -DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT" -DAXIOM_PROTOC="$AXIOM_PROTOC"
 cmake --build out/g1-hosted --parallel
-ctest --test-dir out/g1-hosted --output-on-failure
+python3 -m unittest tools.ci.test_g1_tests tools.fc08.test_runtime_inputs
+python3 -m tools.ci.g1_tests out/g1-hosted evidence-ci/g1-semantic-codec
 find out/g1-hosted/runtime/semantic/generated -type f -print 2>/dev/null | sort > evidence-ci/g1-semantic-codec/generated-files.txt || true
 echo "::endgroup::"
 
