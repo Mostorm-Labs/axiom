@@ -143,7 +143,7 @@ function decodedWasmLength(response, artifact) {
 function observeWasmStartup(wasmURL, artifact, notify) {
   let activeAttempt = 0, finished = false, stopped = false;
   let reportedBytes = -1, reportedTotal = null, reportedTransfer = null, nextNotification = 0;
-  let pendingCompletion = null, cancelPendingTimer = null;
+  let pendingCompletion = null, cancelPendingTimer = null, completionPromise = null, completeWait = null;
   const activeObservers = new Set();
   const publishLoading = (loadedBytes, totalBytes, transfer, flush = false) => {
     if (stopped) return;
@@ -239,6 +239,7 @@ function observeWasmStartup(wasmURL, artifact, notify) {
                   disconnectObserver();
                   publishLoading(finalBytes, finalTotal, transfer, true);
                   if (!stopped) notify({phase: 'initializing'});
+                  completeWait?.();
                 };
                 const resolveNow = () => resolveTransferFromEntries(
                   url, priorEntries, observedEntries, attemptStart, loadedBytes, responseStatus, responseType);
@@ -247,6 +248,7 @@ function observeWasmStartup(wasmURL, artifact, notify) {
                   finishWith(immediate ?? UNKNOWN_TRANSFER);
                   return;
                 }
+                completionPromise = new Promise(resolve => { completeWait = resolve; });
                 pendingCompletion = () => finishWith(resolveNow() ?? UNKNOWN_TRANSFER);
                 onObserved = () => {
                   const resolved = resolveNow();
@@ -288,7 +290,7 @@ function observeWasmStartup(wasmURL, artifact, notify) {
         throw error;
       });
     },
-    flush() { pendingCompletion?.(); },
+    flush() { return completionPromise ?? Promise.resolve(); },
     stop() {
       stopped = true;
       finished = true;
@@ -583,7 +585,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
         onPreview:visible=>{preview.style.visibility=visible?'visible':'hidden';},
         onLocalOperation:onOperation ? bytes=>queueMicrotask(()=>{if(!closed)try{const result=onOperation(bytes);if(result?.catch)result.catch(error=>emitError(listenerError(error)));}catch(error){emitError(listenerError(error));}}) : undefined,
         onDeliveryError:()=>emitError(new AxiomError('OPERATION_DELIVERY_FAILED'))});
-    } finally {startup?.flush(); startup?.stop();}
+    } finally {await startup?.flush(); startup?.stop();}
     if(['_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free','UTF8ToString','stringToNewUTF8'].some(key=>typeof module[key]!=='function'))throw new AxiomError('INCOMPATIBLE_ENGINE');
     const buildInfo = call('version');
     if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1||buildInfo.features?.managedFonts!==1)

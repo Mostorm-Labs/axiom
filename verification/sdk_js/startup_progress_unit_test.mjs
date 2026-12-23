@@ -18,7 +18,7 @@ async function stageTestSdk(dir) {
   await fs.mkdir(path.join(dir, 'internal'), {recursive: true});
   await fs.mkdir(path.join(dir, 'api/internal'), {recursive: true});
 
-  const copyApiFiles = ['axiom.mjs', 'internal/values.mjs', 'internal/controller.mjs', 'internal/managed-fonts.mjs'];
+  const copyApiFiles = ['axiom.mjs', 'internal/values.mjs', 'internal/controller.mjs', 'internal/managed-fonts.mjs', 'internal/scene-json.mjs'];
   for (const rel of copyApiFiles) {
     await fs.copyFile(path.join(repoRoot, 'sdk/api', rel), path.join(dir, 'api', rel));
   }
@@ -468,7 +468,7 @@ try {
   {
     const {events} = await runScenario({
       name: 'delayed-performance-observer',
-      compileDelayMs: 30,
+      compileDelayMs: 0,
       fetchHandler: (url, harness) => Promise.resolve(makeFakeResponse({
         type: 'basic',
         headers: {

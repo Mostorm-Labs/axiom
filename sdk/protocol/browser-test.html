@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Protocol browser test</title>
+<script src="./node_modules/long/umd/index.js"></script>
+<script src="./node_modules/protobufjs/dist/protobuf.js"></script>
+<script type="importmap">{"imports":{"protobufjs":"./protobuf-wrapper.mjs"}}</script>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import {Operation} from './node_modules/@mostorm/axiom-protocol/index.mjs';
+try {
+ for(let i=1;i<=20;i++){const input=new Uint8Array(await(await fetch(`./fixtures/kind_${i}.bin`)).arrayBuffer());const op=Operation.decode(input),out=Operation.encode(op);if(input.length!==out.length||input.some((v,k)=>v!==out[k]))throw Error(`kind ${i}`);}
+ let b=new Uint8Array(await(await fetch('./fixtures/kind_10.bin')).arrayBuffer()),op=Operation.decode(b);op.payload.addStroke.object.content.vectorStroke.stroke.deterministicSeed=Long.fromString('18446744073709551615',true);if(Operation.decode(Operation.encode(op)).payload.addStroke.object.content.vectorStroke.stroke.deterministicSeed.toString()!=='18446744073709551615')throw Error('uint64 precision');
+ let input=new Uint8Array([...new Uint8Array(await(await fetch('./fixtures/kind_7.bin')).arrayBuffer()),0xa2,0x06,0x02,0,255]);op=Operation.decode(input);op.payload.setObjectSize.items[0].width=22;const output=Operation.encode(op);if(output[output.length-1]!==255 || protobuf.Reader.discardUnknown!==true)throw Error('unknown retention or global state');
+ document.querySelector('#result').textContent='PASS: 20 kinds, uint64, unknown retention, per-reader policy';
+}catch(e){document.querySelector('#result').textContent='FAIL: '+(e.stack||e);}
+</script>

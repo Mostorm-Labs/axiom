@@ -1,0 +1,40 @@
+import json,os,tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
+from tools.release import protocol_registry as r
+class RegistryTests(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.p=Path(self.tmp.name)/'a.tgz';self.p.write_bytes(b'candidate');self.value={'name':r.NAME,'version':'2.3.0','dist.integrity':r.integrity(self.p)}
+ def result(self,body=None,code=0):return SimpleNamespace(returncode=code,stdout=json.dumps(body),stderr='')
+ def test_registry_reads_do_not_reuse_npm_cache(self):
+  with patch.object(r.subprocess,'run',return_value=self.result({})) as invoke:
+   r.npm('view','name');r.npm('view','name')
+  first,second=[call.args[0] for call in invoke.call_args_list]
+  caches=[[a for a in args if a.startswith('--cache=')][0] for args in (first,second)]
+  self.assertNotEqual(caches[0],caches[1]);self.assertIn('--fetch-retries=0',first)
+ @patch.dict(os.environ,{},clear=True)
+ def test_missing_credentials_never_contacts_registry(self):
+  with patch.object(r,'npm') as npm,self.assertRaises(RuntimeError):r.publish_exact(self.p,'2.3.0','latest')
+  npm.assert_not_called()
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_absent_publish_and_verify(self):
+  responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({}),self.result(self.value),self.result({'latest':'2.3.0'})])
+  with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'published-and-verified');self.assertEqual(calls.call_count,5)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_identical_never_republishes(self):
+  responses=iter([self.result('user'),self.result(self.value),self.result({'latest':'2.3.0'})])
+  with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'already-published-identical');self.assertEqual(calls.call_count,3)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_mismatch_and_tag_fail_closed(self):
+  for value,tags in [({**self.value,'dist.integrity':'bad'},None),(self.value,{'latest':'9.0.0'})]:
+   with self.subTest(value=value,tags=tags):
+    responses=iter([self.result('user'),self.result(value),self.result(tags)])
+    with patch.object(r,'npm',side_effect=lambda *args:next(responses)),self.assertRaises(RuntimeError):r.publish_exact(self.p,'2.3.0','latest')
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_network_failure_is_not_absence(self):
+  with patch.object(r,'npm',side_effect=[self.result('user'),self.result({'error':{'code':'E503'}},1)]),self.assertRaises(RuntimeError):r.publish_exact(self.p,'2.3.0','latest')
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_publish_race_verifies_exact_content(self):
+  responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({'error':{'code':'E409'}},1),self.result(self.value),self.result({'latest':'2.3.0'})])
+  with patch.object(r,'npm',side_effect=lambda *args:next(responses)):self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'already-published-identical-after-race')

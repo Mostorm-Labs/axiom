@@ -8,6 +8,7 @@ on:
       aggregate: {required: false, type: boolean, default: false}
       accepted_ref: {required: true, type: string}
       artifact_prefix: {required: false, type: string, default: semantic-sdk}
+      artifact_retention_days: {required: false, type: number, default: 1}
     outputs:
       release_set_artifact:
         value: ${{ jobs.release-set.outputs.release_set_artifact }}
@@ -52,7 +53,7 @@ jobs:
         with:
           name: ${{ inputs.artifact_prefix }}-producer-authority
           path: out/producer-plan/authority
-          retention-days: 14
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
   host-tools:
     needs: prepare
@@ -117,7 +118,7 @@ jobs:
             out/semantic-sdk/host/reuse.json
             out/semantic-sdk/host/comparison.json
             out/semantic-sdk/host/probe.json
-          retention-days: 14
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
   runtimes:
     needs: [prepare, host-tools]
@@ -246,7 +247,7 @@ jobs:
             out/semantic-sdk/runtime/smoke.json
             out/semantic-sdk/runtime/toolchain.json
             out/semantic-sdk/runtime/reproducibility.json
-          retention-days: 14
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
   release-set:
     needs: [prepare, host-tools, runtimes]
@@ -288,13 +289,13 @@ jobs:
         with:
           name: ${{ inputs.artifact_prefix }}-release-set
           path: out/semantic-release-candidate
-          retention-days: 14
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_prefix }}-candidate-lock
           path: out/semantic-candidate-lock
-          retention-days: 14
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
       - id: names
         env:
@@ -329,7 +330,7 @@ jobs:
         with:
           name: ${{ inputs.artifact_prefix }}-provider-${{ matrix.os }}
           path: out/provider-qualification.json
-          retention-days: 14
+          retention-days: ${{ inputs.artifact_retention_days }}
           if-no-files-found: error
   axiom-cmake-consumer:
     needs: release-set
@@ -418,7 +419,7 @@ jobs:
           name: ${{ inputs.artifact_prefix }}-axiom-cmake-linux
           path: out/cmake-evidence
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.artifact_retention_days }}
   result:
     needs: [prepare, host-tools, runtimes, release-set, provider-consumer, axiom-cmake-consumer]
     if: ${{ !cancelled() }}

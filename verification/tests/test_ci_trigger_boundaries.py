@@ -222,14 +222,20 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
         self.assertIn("needs: [identity, build, react-native, handoff]", collector)
         self.assertIn("local_delivery collect", collector)
-        self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic]", github_job)
+        self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
         self.assertIn("--verify-release release-assets", github_job)
         self.assertIn("gh release create", github_job)
         for forbidden in ("gh release", "npm publish", "contents: write", "secrets."):
             self.assertNotIn(forbidden, rn)
+        # Protocol artifacts are the only Actions payloads; product releases still use LAN delivery.
         for workflow in (release, rn):
-            for forbidden in ("actions/upload-artifact", "actions/download-artifact", "actions/cache", "actions: write"):
+            for forbidden in ("actions/cache", "actions: write"):
                 self.assertNotIn(forbidden, workflow)
+        self.assertNotIn("actions/upload-artifact", rn)
+        self.assertNotIn("actions/download-artifact", rn)
+        self.assertEqual(release.count("actions/upload-artifact"), 1)
+        self.assertEqual(release.count("actions/download-artifact"), 2)
+        self.assertIn("name: axiom-protocol-candidate", release)
         npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]
         self.assertIn("needs: [publish, verify-release]", npm_job)
         self.assertIn("needs.verify-release.outputs.files", npm_job)

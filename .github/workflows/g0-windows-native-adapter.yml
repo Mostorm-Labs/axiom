@@ -71,6 +71,6 @@ jobs:
             verification/evidence/g0/gt-g0-11
             out/g0-11-windows/trace/windows-adapter-trace.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - name: Verify documentation whitespace
         run: git diff --check

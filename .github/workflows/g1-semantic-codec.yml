@@ -167,6 +167,6 @@ jobs:
           name: g1-semantic-codec-${{ github.sha }}
           path: evidence-ci/g1-semantic-codec
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - name: Check whitespace
         run: git diff --check

@@ -1,5 +1,6 @@
 """Verify the standalone protocol package if it exists in the checked-out tree."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,8 @@ def main():
         return
     run('npm', 'ci', '--ignore-scripts', '--prefix', 'sdk/protocol')
     run(sys.executable, '-m', 'unittest', 'tools.release.tests.test_protocol_package',
-        'tools.release.tests.test_protocol_registry', 'tools.release.tests.test_protocol_run', '-v')
+        'tools.release.tests.test_protocol_registry', 'tools.release.tests.test_protocol_run',
+        'tools.release.tests.test_protocol_workflow', '-v')
     run(sys.executable, 'tools/setup_build_environment.py', '--semantic', '--facts-output', 'out/protocol-facts.json', '--status')
     run(sys.executable, 'tools/setup_build_environment.py', '--semantic', '--offline', '--status')
     from tools.semantic.cmake_consumer import consumer_cmake_arguments
@@ -34,8 +36,9 @@ def main():
     run(fixture, 'verify_protocol', 'out/protocol-fixtures')
     for name in ('simulated-future.bin', 'simulated-future-oneof.bin'):
         run(fixture, 'reject_unknown', 'out/protocol-fixtures/' + name)
-    run(sys.executable, 'tools/release/protocol_package.py', 'pack', '--output', 'out/protocol-candidate')
-    archives = list(Path('out/protocol-candidate').glob('*.tgz'))
+    output = Path(os.environ.get('AXIOM_PROTOCOL_CI_OUTPUT', 'out/protocol-candidate'))
+    run(sys.executable, 'tools/release/protocol_package.py', 'pack', '--output', output)
+    archives = list(output.glob('*.tgz'))
     if len(archives) != 1:
         raise ValueError('Expected one protocol package')
     consumer = Path('out/protocol-consumer')

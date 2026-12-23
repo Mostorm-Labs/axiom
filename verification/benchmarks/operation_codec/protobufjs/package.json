@@ -1,0 +1,6 @@
+{
+  "name": "axiom-operation-protobufjs-benchmark",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {"protobufjs": "8.8.1"}
+}

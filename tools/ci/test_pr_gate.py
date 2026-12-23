@@ -53,7 +53,7 @@ class GateTests(unittest.TestCase):
         self.assertIn('out/ci-build-${{ matrix.platform }}/evidence', workflow)
         self.assertIn('out/ci-build-${{ matrix.platform }}/sdk-consumer-regressions.xml', workflow)
         self.assertNotIn('path: out/ci-build-${{ matrix.platform }}\n', workflow)
-        self.assertIn('retention-days: 3', workflow)
+        self.assertIn('retention-days: 1', workflow)
 
     def test_plugin_uses_verified_official_orca_test_host(self):
         workflow = (ROOT / '.github/workflows/pr-gate.yml').read_text()

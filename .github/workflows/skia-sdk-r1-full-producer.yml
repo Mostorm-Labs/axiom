@@ -194,7 +194,7 @@ jobs:
           name: r1-full-skia-${{ matrix.target }}-${{ matrix.variant }}
           path: out/skia-sdk/package-a/*.zip
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ github.event_name != 'pull_request' && inputs.aggregate && 7 || 1 }}
 
   aggregate:
     if: inputs.aggregate
@@ -222,4 +222,4 @@ jobs:
         with:
           name: r1-full-skia-release-set
           path: out/skia-sdk/release
-          retention-days: 7
+          retention-days: ${{ github.event_name != 'pull_request' && inputs.aggregate && 7 || 1 }}

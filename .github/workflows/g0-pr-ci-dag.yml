@@ -92,7 +92,7 @@ jobs:
             out/g0-14/schema
             out/g0-14/records/schema.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - name: Enforce schema result
         if: steps.schema.outcome != 'success'
         run: exit 1
@@ -136,7 +136,7 @@ jobs:
             out/g0-14/protocol
             out/g0-14/records/protocol.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - if: steps.protocol.outcome != 'success'
         run: exit 1
 
@@ -180,7 +180,7 @@ jobs:
             out/g0-14/semantic*
             out/g0-14/records/semantic.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - if: steps.semantic.outcome != 'success' || steps.summary.outcome != 'success'
         run: exit 1
 
@@ -251,7 +251,7 @@ jobs:
             out/g0-14/platform/${{ matrix.platform }}
             out/g0-14/records/platform-${{ matrix.platform }}.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - name: Enforce platform result
         shell: bash
         run: |
@@ -290,4 +290,4 @@ jobs:
           name: pr-gate-decision-${{ github.sha }}
           path: out/g0-14/pr-decision.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

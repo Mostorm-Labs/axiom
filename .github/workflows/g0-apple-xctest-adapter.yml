@@ -56,4 +56,4 @@ jobs:
           name: gt-g0-13-apple-xctest-${{ github.sha }}
           path: verification/evidence/g0/gt-g0-13
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

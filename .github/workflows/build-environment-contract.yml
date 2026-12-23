@@ -60,7 +60,7 @@ jobs:
           name: build-environment-${{ github.sha }}
           path: ${{ runner.temp }}/build-environment.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   skia-historical-consumer:
     runs-on: ubuntu-24.04

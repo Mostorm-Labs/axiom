@@ -7,6 +7,22 @@ on:
         description: 'Full reviewed commit SHA for a manual build outside main'
         type: string
         required: false
+      protocol_validate:
+        description: 'Validate and package the standalone protocol candidate only; never publish it'
+        type: boolean
+        default: false
+      protocol_publish:
+        description: 'Publish only a previously verified protocol artifact from an exact run'
+        type: boolean
+        default: false
+      protocol_source_run:
+        description: 'Original completed SDK workflow run ID for a protocol-only publication retry'
+        type: string
+        required: false
+      protocol_source_revision:
+        description: 'Exact commit SHA from that original run'
+        type: string
+        required: false
       web_preview:
         description: 'Web only: validate a local npm tarball, or also publish it from main'
         type: choice
@@ -66,6 +82,77 @@ jobs:
       ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
     uses: ./.github/workflows/g1-semantic-codec.yml
+  protocol-candidate:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_publish &&
+       (inputs.protocol_validate || inputs.publish_release || inputs.web_preview != 'off'))
+    needs: identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install protocol dependencies and resolve locked Semantic SDK
+        run: |
+          npm ci --prefix sdk/protocol --ignore-scripts
+          python -m unittest tools.release.tests.test_protocol_registry tools.release.tests.test_protocol_run tools.release.tests.test_protocol_package tools.release.tests.test_protocol_workflow verification.tests.test_linux_pr_routing
+          python tools/setup_build_environment.py --semantic --facts-output out/protocol-facts.json --status
+      - name: Build native verification fixtures
+        run: |
+          python - <<'PYCODE'
+          import json, pathlib, subprocess
+          from tools.semantic.cmake_consumer import consumer_cmake_arguments
+          f=json.load(open('out/protocol-facts.json'))['environment']
+          # Match the established Linux Semantic consumer profile; Release hits GCC 13 diagnostics in unchanged runtime sources.
+          subprocess.run(['cmake','-S','.','-B','out/protocol-native','-G','Ninja','-DCMAKE_BUILD_TYPE=Debug','-DBUILD_TESTING=OFF','-DCANVAS_BUILD_SEMANTIC=ON','-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON','-DAXIOM_BUILD_PROTOCOL_FIXTURES=ON',*consumer_cmake_arguments(pathlib.Path(f['AXIOM_SEMANTIC_RUNTIME_ROOT']),pathlib.Path(f['AXIOM_PROTOC']))],check=True)
+          PYCODE
+          cmake --build out/protocol-native --target axiom_parser_kinds_fixture --parallel 4
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture out/protocol-fixtures
+          node sdk/protocol/test.mjs out/protocol-fixtures sdk/protocol/descriptor.pb
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture verify_protocol out/protocol-fixtures
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture reject_unknown out/protocol-fixtures/simulated-future.bin
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture reject_unknown out/protocol-fixtures/simulated-future-oneof.bin
+      - name: Validate generated schema and rehearse npm publish
+        env:
+          AXIOM_PROTOCOL_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          PROTOCOL_WEB_PREVIEW: ${{ inputs.web_preview != 'off' && inputs.web_preview != '' }}
+        run: |
+          if [[ "$PROTOCOL_WEB_PREVIEW" == true ]]; then
+            version=$(python -c 'import json;print(json.load(open("sdk/version.json"))["version"])')
+            python tools/release/protocol_package.py dry-run --output out/protocol-candidate --build-number "$AXIOM_PROTOCOL_BUILD_NUMBER" --npm-version "$version-web.$GITHUB_RUN_ID.1" --tag web-preview
+          else
+            python tools/release/protocol_package.py dry-run --output out/protocol-candidate --build-number "$AXIOM_PROTOCOL_BUILD_NUMBER"
+          fi
+      - name: Verify packaged protocol in a clean consumer
+        run: |
+          mkdir -p "$RUNNER_TEMP/protocol-consumer"
+          archives=(out/protocol-candidate/*.tgz)
+          test "${#archives[@]}" -eq 1
+          npm install --prefix "$RUNNER_TEMP/protocol-consumer" --ignore-scripts --no-audit --no-fund "$PWD/${archives[0]}" typescript@5.9.3
+          cp sdk/protocol/test.mjs sdk/protocol/typecheck.mts "$RUNNER_TEMP/protocol-consumer/"
+          node "$RUNNER_TEMP/protocol-consumer/test.mjs" out/protocol-fixtures "$PWD/sdk/protocol/descriptor.pb"
+          "$RUNNER_TEMP/protocol-consumer/node_modules/.bin/tsc" --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 "$RUNNER_TEMP/protocol-consumer/typecheck.mts"
+          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture verify_protocol out/protocol-fixtures
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          retention-days: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 90 || 1 }}
+          name: axiom-protocol-candidate
+          path: out/protocol-candidate/*.tgz
+          if-no-files-found: error
   identity:
     if: >-
       github.event_name == 'pull_request' ||
@@ -97,12 +184,39 @@ jobs:
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref:'main'})
             if (!context.ref.startsWith('refs/tags/v') || main.sha !== context.sha)
               throw Error('Publication requires a main release tag')
+      - name: Validate protocol candidate dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.protocol_validate
+        env:
+          WEB_MODE: ${{ inputs.web_preview }}
+          OTHER_MODE: ${{ inputs.publish_release || inputs.browser_probe_only || inputs.protocol_publish }}
+        run: |
+          if [[ "$WEB_MODE" != off || "$OTHER_MODE" == true ]]; then
+            echo "Select protocol validation on its own." >&2
+            exit 1
+          fi
+      - name: Validate protocol-only publication dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.protocol_publish
+        env:
+          OTHER_MODE: ${{ inputs.publish_release || inputs.browser_probe_only || inputs.protocol_validate }}
+          WEB_MODE: ${{ inputs.web_preview }}
+          SOURCE_RUN: ${{ inputs.protocol_source_run }}
+          SOURCE_REVISION: ${{ inputs.protocol_source_revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != Mostorm-Labs/axiom || "$GITHUB_REF" != refs/heads/main || "$WEB_MODE" != off || "$OTHER_MODE" == true ]]; then
+            echo "Protocol-only publication requires a standalone main dispatch." >&2
+            exit 1
+          fi
+          if [[ ! "$SOURCE_RUN" =~ ^[1-9][0-9]*$ || ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Protocol-only publication requires an exact source run and commit." >&2
+            exit 1
+          fi
       - name: Validate Web preview dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.web_preview != 'off'
         shell: bash
         env:
           MODE: ${{ inputs.web_preview }}
-          OTHER_MODE: ${{ inputs.publish_release || inputs.browser_probe_only }}
+          OTHER_MODE: ${{ inputs.publish_release || inputs.browser_probe_only || inputs.protocol_validate || inputs.protocol_publish }}
         run: |
           if [[ "$OTHER_MODE" == true ]]; then
             echo "Select Web preview on its own." >&2
@@ -219,7 +333,7 @@ jobs:
       npm_preview_sha256: ${{ steps.preview.outputs.sha256 }}
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
-      (github.event_name != 'workflow_dispatch' || !inputs.browser_probe_only)
+      (github.event_name != 'workflow_dispatch' || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish))
     name: Build and verify ${{ matrix.platform }}
     runs-on: >-
       ${{ fromJSON(needs.identity.outputs.direct == 'true' &&
@@ -483,7 +597,7 @@ jobs:
           exit 1
 
   react-native:
-    if: github.event_name != 'pull_request' && !inputs.browser_probe_only && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
+    if: github.event_name != 'pull_request' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
     needs: identity
     permissions:
       contents: read
@@ -632,7 +746,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
       !inputs.publish_release && !inputs.browser_probe_only &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
-    needs: [build, regression-proof, release-conformance, release-semantic]
+    needs: [build, protocol-candidate, regression-proof, release-conformance, release-semantic]
     runs-on: *mac
     timeout-minutes: 15
     outputs:
@@ -716,7 +830,7 @@ jobs:
 
   publish:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
-    needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic]
+    needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]
     env:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
     runs-on: *mac
@@ -918,6 +1032,83 @@ jobs:
           done
           exit 1
 
+  publish-protocol:
+    if: >-
+      !cancelled() && github.repository == 'Mostorm-Labs/axiom' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.protocol_publish && github.ref == 'refs/heads/main' && needs.identity.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' && needs.protocol-candidate.result == 'success' && needs.publish-web-preview.result == 'success') ||
+       ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') && needs.protocol-candidate.result == 'success' && needs.publish-npm.result == 'success'))
+    needs: [identity, build, protocol-candidate, publish-web-preview, publish-npm]
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify source run for protocol-only retry
+        if: inputs.protocol_publish
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.protocol_source_run }}
+          SOURCE_REVISION: ${{ inputs.protocol_source_revision }}
+        shell: bash
+        run: |
+          git merge-base --is-ancestor "$SOURCE_REVISION" origin/main
+          number=$(python3 tools/release/protocol_run.py "$SOURCE_RUN" "$SOURCE_REVISION")
+          [[ "$number" =~ ^[1-9][0-9]*$ ]]
+          echo "build=$number" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: inputs.protocol_publish
+        with:
+          ref: ${{ inputs.protocol_source_revision }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'http://npm.nearhub.cc/'
+          scope: '@mostorm'
+          always-auth: true
+      - uses: actions/download-artifact@v4
+        if: inputs.protocol_publish
+        with:
+          name: axiom-protocol-candidate
+          run-id: ${{ inputs.protocol_source_run }}
+          github-token: ${{ github.token }}
+          path: protocol-artifact
+      - uses: actions/download-artifact@v4
+        if: ${{ !inputs.protocol_publish }}
+        with:
+          name: axiom-protocol-candidate
+          path: protocol-artifact
+      - name: Publish exact verified protocol artifact
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_PROTOCOL_PUBLISH: '1'
+          SOURCE_RUN: ${{ inputs.protocol_publish && inputs.protocol_source_run || github.run_id }}
+          SOURCE_BUILD: ${{ inputs.protocol_publish && steps.source.outputs.build || needs.identity.outputs.build_number }}
+          EXPECTED_PREVIEW: ${{ !inputs.protocol_publish && inputs.web_preview == 'publish' && needs.build.outputs.npm_preview_version || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NODE_AUTH_TOKEN"
+          npm ci --prefix sdk/protocol --ignore-scripts --no-audit --no-fund
+          shopt -s nullglob
+          archives=(protocol-artifact/*.tgz)
+          [[ "${#archives[@]}" -eq 1 ]]
+          args=(publish --tarball "${archives[0]}" --confirm-package @mostorm/axiom-protocol --expected-run "$SOURCE_RUN" --expected-build "$SOURCE_BUILD")
+          if [[ -n "$EXPECTED_PREVIEW" ]]; then args+=(--expected-version "$EXPECTED_PREVIEW"); fi
+          python3 tools/release/protocol_package.py "${args[@]}"
+
   notify-wecom:
     name: Notify WeCom of the SDK publication
     if: >-
@@ -926,11 +1117,11 @@ jobs:
          (github.event_name == 'workflow_dispatch' && inputs.publish_release &&
           !inputs.browser_probe_only && inputs.web_preview == 'off')) &&
         startsWith(github.ref, 'refs/tags/v') &&
-        needs.publish.result == 'success' && needs.publish-npm.result == 'success' && needs.publish-rn-npm.result == 'success') ||
+        needs.publish.result == 'success' && needs.publish-npm.result == 'success' && needs.publish-rn-npm.result == 'success' && needs.publish-protocol.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
         !inputs.publish_release && !inputs.browser_probe_only && github.ref == 'refs/heads/main' &&
-        needs.publish-web-preview.result == 'success'))
-    needs: [publish, publish-npm, publish-rn-npm, publish-web-preview]
+        needs.publish-web-preview.result == 'success' && needs.publish-protocol.result == 'success'))
+    needs: [publish, publish-npm, publish-rn-npm, publish-web-preview, publish-protocol]
     runs-on: *mac
     timeout-minutes: 10
     permissions:

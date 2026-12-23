@@ -95,4 +95,4 @@ jobs:
             out/ci-build-${{ matrix.platform }}/windows-zip-external.json
             out/chrome-probe.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 1
