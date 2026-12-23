@@ -1,5 +1,6 @@
 """Exercise isolated MCP connections through the actual executable and SDK."""
 import json
+import os
 import subprocess
 import sys
 
@@ -45,7 +46,7 @@ try:
     assert av["revision"] == patch["revision"] and av["scene"] == scene
     image = value(a.call("render_draft", {"bounds": [0, 0, 8, 8]}))
     assert image["revision"] == av["revision"] and isinstance(image["runtimeGeneration"], str)
-    for _ in range(30):
+    for _ in range(int(os.environ.get("AXIOM_MCP_RENDER_ITERATIONS", "30"))):
         current = value(a.call("render_draft", {"bounds": [0, 0, 8, 8]}))
         assert current["revision"] == image["revision"] and current["runtimeGeneration"] == image["runtimeGeneration"]
     a.notify("notifications/cancelled", {"requestId": 999})
