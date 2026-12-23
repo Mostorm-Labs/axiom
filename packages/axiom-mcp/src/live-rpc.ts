@@ -17,7 +17,7 @@ export type TrustedTransportPolicy = {
 };
 export type TrustedRegistration = {sessionId: string; canvasId: string; generation: string; capabilities: string[]; sessionName?: string; canvasName?: string};
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout; write: boolean; method: string; timedOut: boolean };
-type Peer = { ws: WebSocket; target: Target; capabilities: Set<string>; sessionName?: string; canvasName?: string; pending: Map<string, Pending>; revoked: boolean; basis?: unknown; trusted?: {handle: object; peerId: string; policy: TrustedTransportPolicy} };
+type Peer = { ws: WebSocket; target: Target; capabilities: Set<string>; sessionName?: string; canvasName?: string; pending: Map<string, Pending>; revoked: boolean; ready?: boolean; basis?: unknown; trusted?: {handle: object; peerId: string; policy: TrustedTransportPolicy} };
 const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const validName = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string' && value.length <= 256;
 const key = (target: Pick<Target, 'sessionId'|'canvasId'>) => JSON.stringify([target.sessionId, target.canvasId]);
@@ -32,6 +32,7 @@ export class LiveRpcServer {
   private readonly connections = new Set<WebSocket>();
   private readonly trustedOwners = new Map<string, string>();
   private readonly trustedHandles = new Map<object, Peer>();
+  private readonly trustedHandshakes = new Map<object, {abort: () => void; socket: WebSocket; peerId: string}>();
   private trustedEnabled = false;
   private stopped = false;
   private requestWindow = Date.now();
@@ -73,6 +74,7 @@ export class LiveRpcServer {
       let message: any;
       try { message = JSON.parse(bytes.toString()); } catch { ws.terminate(); return; }
       if (!message || Array.isArray(message) || message.jsonrpc !== '2.0') { ws.terminate(); return; }
+      if (peer && peer.ready === false) { this.dropTrusted(peer); return; }
       if (!peer) {
         const p = message.params;
         const supplied = typeof p?.token === 'string' ? Buffer.from(p.token) : Buffer.alloc(0);
@@ -135,11 +137,11 @@ export class LiveRpcServer {
     if (this.trustedHandles.get(peer.trusted.handle) === peer) this.trustedHandles.delete(peer.trusted.handle);
     this.rejectPending(peer); peer.ws.terminate();
   }
-  targets(): Target[] { return [...this.peers.values()].filter(p => !p.revoked && p.ws.readyState === WebSocket.OPEN && this.trustedAllowed(p, 'read')).map(p => ({...p.target})); }
+  targets(): Target[] { return [...this.peers.values()].filter(p => !p.revoked && p.ready !== false && p.ws.readyState === WebSocket.OPEN && this.trustedAllowed(p, 'read')).map(p => ({...p.target})); }
   sessions(): {sessionId: string; canvases: Canvas[]}[] {
     const sessions = new Map<string, Canvas[]>();
     for (const peer of this.peers.values()) {
-      if (peer.revoked || peer.ws.readyState !== WebSocket.OPEN || !this.trustedAllowed(peer, 'read')) continue;
+      if (peer.revoked || peer.ready === false || peer.ws.readyState !== WebSocket.OPEN || !this.trustedAllowed(peer, 'read')) continue;
       let canvases = sessions.get(peer.target.sessionId);
       if (!canvases) { canvases = []; sessions.set(peer.target.sessionId, canvases); }
       canvases.push({target:{...peer.target}, capabilities:[...peer.capabilities],
@@ -159,9 +161,11 @@ export class LiveRpcServer {
         typeof policy?.isLive !== 'function' || typeof policy?.authorize !== 'function') throw failure('LIVE_CONFIG_INVALID');
     this.trustedEnabled = true;
     let active = true;
-    const disconnect = (handle: object) => { const peer = this.trustedHandles.get(handle); if (peer) this.dropTrusted(peer); };
-    const register = (handle: object, registration: TrustedRegistration): Target => {
+    const handshakes = this.trustedHandshakes;
+    const disconnect = (handle: object) => { handshakes.get(handle)?.abort(); const peer = this.trustedHandles.get(handle); if (peer) this.dropTrusted(peer); };
+    const registerInternal = (handle: object, registration: TrustedRegistration, staged: boolean): Target => {
       if (!active || this.stopped) throw failure('LIVE_TARGET_UNAVAILABLE');
+      if (!staged && handshakes.has(handle)) throw failure('LIVE_TARGET_UNAVAILABLE');
       if (!handle || typeof handle !== 'object' || !registration || typeof registration !== 'object' || Array.isArray(registration) ||
           Object.keys(registration).some(k => !['sessionId','canvasId','generation','capabilities','sessionName','canvasName'].includes(k)) ||
           !validId(registration.sessionId) || !validId(registration.canvasId) || !validId(registration.generation) ||
@@ -183,20 +187,74 @@ export class LiveRpcServer {
           this.trustedHandles.has(handle) || this.connections.has(socket) || this.connections.size >= 16) throw failure('LIVE_TARGET_UNAVAILABLE');
       const target = {...board,connectionId:randomUUID()};
       const peer: Peer = {ws:socket,target,capabilities:new Set(registration.capabilities),sessionName:registration.sessionName,
-        canvasName:registration.canvasName,pending:new Map(),revoked:false,trusted:{handle,peerId,policy}};
+        canvasName:registration.canvasName,pending:new Map(),revoked:false,ready:!staged,trusted:{handle,peerId,policy}};
       if (previous) this.dropTrusted(previous);
       this.trustedOwners.set(boardKey, peerId);
       this.peers.set(boardKey, peer); this.trustedHandles.set(handle, peer); this.accept(socket, peer);
       return {...target};
     };
-    return Object.freeze({register, disconnect,
+    const register = (handle: object, registration: TrustedRegistration): Target => registerInternal(handle, registration, false);
+    const beginRegistration = (handle: object, options: {timeoutMs?: number; onRegistered?: (target: Target) => void} = {}): void => {
+      const timeout = options.timeoutMs ?? 5000;
+      if (!active || this.stopped || !handle || typeof handle !== 'object' || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30000 ||
+          options.onRegistered !== undefined && typeof options.onRegistered !== 'function' || handshakes.has(handle) || this.trustedHandles.has(handle)) throw failure('LIVE_TARGET_UNAVAILABLE');
+      let socket: WebSocket, peerId: string;
+      try {
+        const verified = policy.resolve(handle);
+        if (!verified || !validId(verified.peerId) || !verified.socket || typeof verified.socket.on !== 'function' || typeof verified.socket.off !== 'function' ||
+            typeof verified.socket.send !== 'function' || typeof verified.socket.terminate !== 'function' || verified.socket.readyState !== WebSocket.OPEN ||
+            policy.isLive(handle) !== true || this.connections.has(verified.socket) || [...handshakes.values()].some(h=>h.socket === verified.socket) ||
+            handshakes.size + this.connections.size >= 16) throw failure('LIVE_TARGET_UNAVAILABLE');
+        socket = verified.socket; peerId = verified.peerId;
+      } catch { throw failure('LIVE_TARGET_UNAVAILABLE'); }
+      let finished = false;
+      const clean = () => { clearTimeout(timer); socket.off('message', onMessage); socket.off('close', onClose); handshakes.delete(handle); };
+      const abort = () => { if (finished) return; finished = true; clean(); socket.terminate(); };
+      const onClose = () => { if (!finished) {finished = true; clean();} };
+      const onMessage = (bytes: import('ws').RawData, binary: boolean) => {
+        if (finished) return;
+        const size = Array.isArray(bytes) ? bytes.reduce((n, part) => n + part.byteLength, 0) : bytes.byteLength;
+        let frame: any;
+        try { if (binary || size > MAX_MESSAGE) throw 0; frame = JSON.parse(bytes.toString()); } catch { abort(); return; }
+        const id = frame?.id;
+        if (typeof id !== 'string' || id.length < 1 || id.length > 128) { abort(); return; }
+        const reject = () => {
+          if (finished) return;
+          finished = true; clean();
+          try { socket.send(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32002,message:'REGISTRATION_REJECTED'}}), () => socket.terminate()); }
+          catch { socket.terminate(); }
+          socket.close();
+        };
+        try {
+          if (!frame || Array.isArray(frame) || Object.keys(frame).some(k=>!['jsonrpc','id','method','params'].includes(k)) ||
+              frame.jsonrpc !== '2.0' || frame.method !== 'session.register' || !frame.params || typeof frame.params !== 'object' || Array.isArray(frame.params) ||
+              frame.params.protocol !== 'axiom-live-trusted/1') throw 0;
+          const verified = policy.resolve(handle);
+          if (verified?.peerId !== peerId || verified.socket !== socket || policy.isLive(handle) !== true) throw 0;
+          const {protocol: _protocol, ...registration} = frame.params;
+          socket.off('message', onMessage);
+          const target = registerInternal(handle, registration, true);
+          const peer = this.trustedHandles.get(handle)!;
+          socket.send(JSON.stringify({jsonrpc:'2.0',id,result:{protocol:'axiom-live-trusted/1',connectionId:target.connectionId}}), error => {
+            if (finished) return;
+            if (error || !active || this.stopped || this.trustedHandles.get(handle) !== peer || peer.revoked ||
+                socket.readyState !== WebSocket.OPEN || !this.trustedAllowed(peer, 'register')) { abort(); this.dropTrusted(peer); return; }
+            finished = true; clean(); peer.ready = true;
+            try { options.onRegistered?.({...target}); } catch { this.dropTrusted(peer); }
+          });
+        } catch { reject(); }
+      };
+      const timer = setTimeout(abort, timeout);
+      handshakes.set(handle, {abort,socket,peerId}); socket.on('error', () => {}); socket.on('close', onClose); socket.on('message', onMessage);
+    };
+    return Object.freeze({register, beginRegistration, disconnect,
       revokeBoard: (handle: object, target: Target) => {
         const peer = this.trustedHandles.get(handle);
         if (!peer || peer.target.sessionId !== target?.sessionId || peer.target.canvasId !== target?.canvasId || peer.target.connectionId !== target?.connectionId) throw failure('LIVE_TARGET_UNAVAILABLE');
         this.dropTrusted(peer);
       },
-      revokeDevice: (peerId: string) => { for (const peer of [...this.trustedHandles.values()]) if (peer.trusted?.peerId === peerId) this.dropTrusted(peer); },
-      close: () => { active = false; for (const peer of [...this.trustedHandles.values()]) this.dropTrusted(peer); },
+      revokeDevice: (peerId: string) => { for (const handshake of [...handshakes.values()]) if (handshake.peerId === peerId) handshake.abort(); for (const peer of [...this.trustedHandles.values()]) if (peer.trusted?.peerId === peerId) this.dropTrusted(peer); },
+      close: () => { active = false; for (const handshake of [...handshakes.values()]) handshake.abort(); for (const peer of [...this.trustedHandles.values()]) this.dropTrusted(peer); },
     });
   }
   revoke(target: Target): void {
@@ -206,7 +264,7 @@ export class LiveRpcServer {
   private getPeer(target: Target): Peer {
     if (!target || !validId(target.sessionId) || !validId(target.canvasId) || !validId(target.connectionId)) throw failure('LIVE_TARGET_INVALID');
     const peer = this.peers.get(key(target));
-    if (!peer || peer.revoked || peer.target.connectionId !== target.connectionId || peer.ws.readyState !== WebSocket.OPEN) throw failure('LIVE_TARGET_UNAVAILABLE');
+    if (!peer || peer.revoked || peer.ready === false || peer.target.connectionId !== target.connectionId || peer.ws.readyState !== WebSocket.OPEN) throw failure('LIVE_TARGET_UNAVAILABLE');
     if (!this.trustedAllowed(peer, 'register')) { this.dropTrusted(peer); throw failure('LIVE_TARGET_UNAVAILABLE'); }
     return peer;
   }
@@ -253,6 +311,7 @@ export class LiveRpcServer {
   }
   async close(): Promise<void> {
     this.stopped = true;
+    for (const handshake of [...this.trustedHandshakes.values()]) handshake.abort();
     for (const peer of this.peers.values()) { peer.revoked = true; this.rejectPending(peer); }
     this.peers.clear(); this.trustedHandles.clear(); for (const ws of this.connections) ws.terminate();
     await new Promise<void>(resolve => this.http.close(() => resolve()));

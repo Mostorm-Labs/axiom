@@ -137,3 +137,85 @@ test('loopback and trusted registrations cannot displace each other',async()=>{
     assert.deepEqual(x.rpc.select(target),target);l.terminate();
   } finally {await x.close();}
 });
+
+const frame=(board:string,extra:any={})=>({jsonrpc:'2.0',id:'r1',method:'session.register',params:{protocol:'axiom-live-trusted/1',...registration(board),...extra}});
+test('wire registration confirms on the same socket before publishing the target',async()=>{
+  const x=await setup();
+  try {
+    const a=await x.connect('device-a',['a']);let target:any,release:any;
+    const original=a.context.socket.send.bind(a.context.socket);
+    (a.context.socket as any).send=(data:any,callback:any)=>original(data,(error:any)=>{release=()=>callback(error);});
+    x.adapter.beginRegistration(a.handle,{onRegistered:t=>{target=t;}});
+    const ack=once(a.client,'message');a.client.send(JSON.stringify(frame('a')));
+    const [bytes]:any=await ack;const message=JSON.parse(bytes.toString());
+    assert.equal(message.result.protocol,'axiom-live-trusted/1');assert.deepEqual(x.rpc.targets(),[]);
+    assert.throws(()=>x.rpc.select({sessionId:'session',canvasId:'a',connectionId:message.result.connectionId}),/LIVE_TARGET_UNAVAILABLE/);
+    release();assert.equal(target.connectionId,message.result.connectionId);
+    assert.deepEqual(x.rpc.select(target),target);assert.equal((await read(x.rpc,target,a.client,'a')).basis.owner,'a');
+    const closed=once(a.client,'close');a.client.send(JSON.stringify(frame('a')));await closed;
+    assert.throws(()=>x.rpc.select(target),/LIVE_TARGET_UNAVAILABLE/);
+  } finally {await x.close();}
+});
+
+test('wire registration rejects ungranted, spoofed, invalid, duplicated and timed-out attempts',async()=>{
+  const x=await setup();
+  try {
+    for (const request of [frame('b'),frame('a',{peerId:'device-b'}),frame('a',{token:'credential'}),frame('a',{protocol:'axiom-live/1'})]) {
+      const a=await x.connect('device-a',['a']);x.adapter.beginRegistration(a.handle);
+      const response=once(a.client,'message'),closed=once(a.client,'close');a.client.send(JSON.stringify(request));
+      const [raw]:any=await response;assert.deepEqual(JSON.parse(raw.toString()).error,{code:-32002,message:'REGISTRATION_REJECTED'});
+      await closed;assert.deepEqual(x.rpc.targets(),[]);
+    }
+    const a=await x.connect('device-a',['a']);x.adapter.beginRegistration(a.handle,{timeoutMs:20});
+    assert.throws(()=>x.adapter.beginRegistration(a.handle),/LIVE_TARGET_UNAVAILABLE/);
+    const closed=once(a.client,'close');await closed;assert.deepEqual(x.rpc.targets(),[]);
+    const b=await x.connect('device-a',['a']);x.adapter.beginRegistration(b.handle);
+    const closedB=once(b.client,'close');b.client.send(Buffer.from('binary'));await closedB;
+    assert.deepEqual(x.rpc.targets(),[]);
+    const swapped=await x.connect('device-a',['a']);x.adapter.beginRegistration(swapped.handle);
+    swapped.context.peerId='device-b';const rejected=once(swapped.client,'message'), closedSwap=once(swapped.client,'close');
+    swapped.client.send(JSON.stringify(frame('a')));const [raw]:any=await rejected;
+    assert.equal(JSON.parse(raw.toString()).error.message,'REGISTRATION_REJECTED');await closedSwap;
+  } finally {await x.close();}
+});
+
+test('wire reconnect fences old connection and denies old frames and revoked grants',async()=>{
+  const x=await setup();
+  try {
+    const a=await x.connect('device-a',['a']);let old:any;x.adapter.beginRegistration(a.handle,{onRegistered:t=>old=t});
+    const ack=once(a.client,'message');a.client.send(JSON.stringify(frame('a')));await ack;
+    assert.ok(old);const basis=(await read(x.rpc,old,a.client,'old')).basis;
+    const sent=once(a.client,'message'),write=x.rpc.call(old,'scene.patch',{basis,changes:[]});
+    const unknown=assert.rejects(write,/LIVE_WRITE_OUTCOME_UNKNOWN/);const [oldBytes]:any=await sent;const oldId=JSON.parse(oldBytes.toString()).id;
+    x.adapter.disconnect(a.handle);await unknown;
+    const b=await x.connect('device-a',['a']);let current:any;x.adapter.beginRegistration(b.handle,{onRegistered:t=>current=t});
+    const ack2=once(b.client,'message');b.client.send(JSON.stringify(frame('a')));await ack2;
+    assert.notEqual(current.connectionId,old.connectionId);assert.throws(()=>x.rpc.select(old),/LIVE_TARGET_UNAVAILABLE/);
+    assert.throws(()=>x.rpc.call(current,'scene.patch',{basis,changes:[]}),/LIVE_READ_REQUIRED_NOT_DISPATCHED/);
+    const request=once(b.client,'message'),freshRead=x.rpc.call(current,'scene.read');
+    const [requestBytes]:any=await request;const requestId=JSON.parse(requestBytes.toString()).id;
+    b.client.send(JSON.stringify({jsonrpc:'2.0',id:oldId,result:{basis:{owner:'stale'}}}));
+    b.client.send(JSON.stringify({jsonrpc:'2.0',id:requestId,result:{basis:{owner:'fresh'}}}));
+    assert.equal((await freshRead).basis.owner,'fresh');
+    b.context.grants.delete('a:register');x.adapter.revokeBoard(b.handle,current);
+    assert.throws(()=>x.rpc.select(current),/LIVE_TARGET_UNAVAILABLE/);
+  } finally {await x.close();}
+});
+
+test('pending confirmations cannot survive duplicate frames or device revocation',async()=>{
+  const x=await setup();
+  try {
+    for (const action of ['duplicate','revoke']) {
+      const a=await x.connect('device-a',[action]);let release:any,registered=false;
+      const original=a.context.socket.send.bind(a.context.socket);
+      (a.context.socket as any).send=(data:any,callback:any)=>original(data,(error:any)=>{release=()=>callback(error);});
+      x.adapter.beginRegistration(a.handle,{onRegistered:()=>{registered=true;}});
+      const ack=once(a.client,'message');a.client.send(JSON.stringify(frame(action)));await ack;
+      const closed=once(a.client,'close');
+      if(action==='duplicate') a.client.send(JSON.stringify(frame(action))); else x.adapter.revokeDevice('device-a');
+      await closed;release();assert.equal(registered,false);assert.deepEqual(x.rpc.targets(),[]);
+    }
+    const b=await x.connect('device-b',['b']);x.adapter.beginRegistration(b.handle);
+    const closed=once(b.client,'close');await x.rpc.close();await closed;assert.deepEqual(x.rpc.targets(),[]);
+  } finally {await x.close();}
+});

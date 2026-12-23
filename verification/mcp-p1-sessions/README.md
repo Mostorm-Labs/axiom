@@ -52,3 +52,19 @@ reconnect, unknown writes, and the original loopback boundary. A locally
 packed MCP tarball also passed an external root-export smoke using cached
 dependencies and the source-only SDK fallback. These tests do not authenticate
 real devices or establish the correctness of a TLS/pairing implementation.
+
+For trusted wire registration, `npm test` passed 24 tests and the Agent contract
+suite passed six. `trusted-registration-tls.test.mjs` also passed against a
+disposable `git archive` of the 51 host at `65101abe2`, using its temporary test
+CA, client certificates and simulated pairing store. It checks mTLS, explicit
+pairing and board grant, the wire confirmation, a routed read and device
+revocation over loopback. The test supplies a host wrapper to access the new
+adapter; 51 must integrate `beginRegistration` and store the `onRegistered`
+target in its own board revocation bookkeeping. This is not a Windows/native
+credential, real device, durable store or production network qualification.
+
+```sh
+AXIOM_P1_51_HOST=/absolute/path/to/isolated/live-windows \
+AXIOM_P1_MCP_PACKAGE_DIR="$PWD/packages/axiom-mcp" \
+node --test verification/mcp-p1-sessions/trusted-registration-tls.test.mjs
+```

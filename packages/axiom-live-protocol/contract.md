@@ -140,3 +140,54 @@ not an Agent-supplied RPC parameter. A grant change cannot undo admitted SDK
 work, and no request is replayed. Failure to notify an in-flight disconnection
 or revocation promptly can delay its rejection; a late response is checked
 against current policy before it can be delivered.
+
+### Trusted registration wire v1
+
+For initial provisioning, client and server certificates come from a trusted
+platform or a trusted CA. The device retains its private key. The host derives
+identity exclusively from the verified mTLS connection; explicit pairing and a
+separate board grant are also required. RPC never issues credentials and JSON
+identity claims are never authentication. TLS, provisioning, pairing and durable
+grants remain host responsibilities.
+
+On an already verified WebSocket, the host immediately calls
+`adapter.beginRegistration(handle, {timeoutMs?, onRegistered?})`. The timeout
+defaults to five seconds and is bounded at 30 seconds; the callback receives a
+copy of the target after confirmation is sent and authorization rechecked. The
+host must arrange pairing and board grants by its own authorized mechanism and
+must call this method before any Agent frame can arrive.
+
+The first text frame is exactly a JSON-RPC object with a nonempty string ID of
+at most 128 characters, for example:
+
+```json
+{"jsonrpc":"2.0","id":"r1","method":"session.register","params":{"protocol":"axiom-live-trusted/1","sessionId":"s","canvasId":"c","generation":"g","capabilities":["scene.read","scene.patch"]}}
+```
+
+Optional `sessionName` and `canvasName` are untrusted display strings. No other
+fields are accepted; identity, credential, token and connectionId fields are
+forbidden. After successful registration, the host sends on the same socket:
+
+```json
+{"jsonrpc":"2.0","id":"r1","result":{"protocol":"axiom-live-trusted/1","connectionId":"fresh-opaque-id"}}
+```
+
+The target is unavailable for listing, selection or dispatch until the send
+callback succeeds and the verified identity, socket, liveness and board grant
+are rechecked. An invalid or denied request with a valid ID receives the uniform
+error below and is closed; binary frames, invalid IDs, malformed JSON, oversized
+frames and registration timeouts close without a response or a grant.
+
+```json
+{"jsonrpc":"2.0","id":"r1","error":{"code":-32002,"message":"REGISTRATION_REJECTED"}}
+```
+
+Only one registration is accepted per connection. Duplicate registration or
+another Agent request after registration terminates the connection; unknown
+response IDs are ignored. An unexpected frame while confirmation is pending
+closes the connection. Disconnect, revoke and shutdown fence pending registrations
+and in-flight operations; reconnect requires a fresh verified handle, registration,
+connectionId and read. An admitted write interrupted by disconnect remains
+unknown and is never automatically replayed. The older `adapter.register` is a
+trusted in-process seam and must not be exposed as a network registration path
+without equivalent wire and confirmation protections.
