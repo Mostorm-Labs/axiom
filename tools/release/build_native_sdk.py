@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 from tools.semantic.cmake_consumer import consumer_cmake_arguments
 from tools.release.version_identity import read_identity, manifest_identity, require_fresh_build
+from tools.sdk.store import SdkStore
 
 TARGETS = {
     'macos-arm64': ('macos-arm64', 'macos-arm64-metal'),
@@ -46,7 +47,31 @@ def strip_android_runtime(output, ndk):
     run([candidates[0], '--strip-unneeded', binary])
 
 
-def _compile_install(target, directory, output, ndk=None, offline=False, nearhub_import=True):
+def resolve_skia(target, offline, cache=None, installed_root=None):
+    lock = REPO / 'r1-full-skia-sdk.lock.json'
+    command = [sys.executable, 'tools/skia/fetch.py', '--profile', 'tools/skia/profiles/r1-full-v1.json',
+               '--lock', lock, '--target', target, '--variant', 'release']
+    if installed_root is not None:
+        run([*command, '--install-root', installed_root, '--offline'])
+        root = installed_root
+    elif cache is not None:
+        digest = json.loads(lock.read_text(encoding='utf-8'))['targets'][target]['variants']['release']['sha256']
+        store = SdkStore(cache)
+        # Different locked artifacts never have the same installation directory.
+        # Satisfy readers and concurrent initial downloads using the Store's process lock.
+        root = store.root / digest
+        with store.lock(f'skia-release-{digest}', timeout=300):
+            destination = root / target / 'release'
+            strict = ['--offline'] if offline or destination.exists() else []
+            run([*command, '--install-root', root, *strict])
+    else:
+        root = REPO / '.deps/skia-sdk'
+        run([*command, *(['--offline'] if offline else [])])
+    return (root / target / 'release').resolve(strict=True)
+
+
+def _compile_install(target, directory, output, ndk=None, offline=False, nearhub_import=True,
+                     *, skia_cache=None, skia_install_root=None):
     if output.exists():
         raise ValueError('refusing to overwrite native install: ' + str(output))
     semantic, skia_target = TARGETS[target]
@@ -56,12 +81,9 @@ def _compile_install(target, directory, output, ndk=None, offline=False, nearhub
          '--target', semantic, '--facts-output', facts_path, '--status', *(['--offline'] if offline else [])])
     run([sys.executable, 'tools/setup_build_environment.py', '--semantic', '--target', semantic,
          '--offline', '--status'])
-    # Verifies installed SDK identities/content and reuses accepted packages.
-    run([sys.executable, 'tools/skia/fetch.py', '--profile', 'tools/skia/profiles/r1-full-v1.json',
-         '--lock', 'r1-full-skia-sdk.lock.json', '--target', skia_target, '--variant', 'release'])
+    skia = resolve_skia(skia_target, offline, skia_cache, skia_install_root)
     facts = json.loads(facts_path.read_text())
     env = {**os.environ, **facts['environment']}
-    skia = (REPO / '.deps/skia-sdk' / skia_target / 'release').resolve(strict=True)
     configure = ['cmake', '-S', REPO, '-B', directory, '-G', 'Ninja',
                  '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF', '-DCANVAS_BUILD_POC01=OFF',
                  '-DCANVAS_BUILD_RENDER=ON', '-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON',
@@ -96,9 +118,11 @@ def _compile_install(target, directory, output, ndk=None, offline=False, nearhub
         strip_android_runtime(output, ndk)
 
 
-def build(target, directory, output, ndk=None, offline=False, nearhub_import=True):
+def build(target, directory, output, ndk=None, offline=False, nearhub_import=True,
+          *, skia_cache=None, skia_install_root=None):
     require_fresh_build(os.environ)
-    _compile_install(target, directory, output, ndk, offline, nearhub_import)
+    _compile_install(target, directory, output, ndk, offline, nearhub_import,
+                     skia_cache=skia_cache, skia_install_root=skia_install_root)
     metadata = {'format': 'axiom-native-development-v1', 'target': target, 'runtime_name': 'axiom',
                 **manifest_identity(read_identity(REPO)),
                 'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
@@ -118,9 +142,12 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--ndk', type=Path)
     parser.add_argument('--offline', action='store_true')
+    skia = parser.add_mutually_exclusive_group()
+    skia.add_argument('--skia-cache', type=Path, help='Share immutable Skia installations keyed by locked archive hash')
+    skia.add_argument('--skia-install-root', type=Path, help='Verify and reuse an existing Skia installation root')
     parser.add_argument('--nearhub-import', choices=('on', 'off'), default='on',
                         help='include the shared NearHub importer (default: on)')
     args = parser.parse_args()
     metadata = build(args.target, args.build.resolve(), args.output.resolve(), args.ndk, args.offline,
-                     args.nearhub_import == 'on')
+                     args.nearhub_import == 'on', skia_cache=args.skia_cache, skia_install_root=args.skia_install_root)
     print(json.dumps({k: v for k, v in metadata.items() if k != 'files'}))

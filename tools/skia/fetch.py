@@ -117,7 +117,7 @@ def verify_installed(
 def install(
     target_name: str, lock_path: Path = LOCK_PATH, *,
     install_root: Path = INSTALL_ROOT, base_url: str | None = None,
-    profile_path: Path = DEFAULT_PROFILE, variant: str = "release",
+    profile_path: Path = DEFAULT_PROFILE, variant: str = "release", offline: bool = False,
 ) -> dict:
     started = time.monotonic()
     lock = load_lock(lock_path)
@@ -132,7 +132,7 @@ def install(
     install_name = f"{target_name}/{variant}" if "variants" in target_entry else target_name
     destination = install_root / install_name
     previous = destination.parent / f".{destination.name}.previous"
-    if not destination.exists() and previous.exists():
+    if not offline and not destination.exists() and previous.exists():
         previous.replace(destination)
     try:
         manifest = verify_installed(destination, lock, target_name, profile_path, variant)
@@ -141,8 +141,9 @@ def install(
             "seconds": round(time.monotonic() - started, 3), "source": "installed",
             "path": str(destination),
         }
-    except (RuntimeError, OSError, KeyError, TypeError):
-        pass
+    except (RuntimeError, OSError, KeyError, TypeError) as error:
+        if offline:
+            raise RuntimeError(f"locked Skia SDK is unavailable offline at {destination}: {error}") from error
 
     install_root.mkdir(parents=True, exist_ok=True)
     # The destination is nested below the install root (target/variant).  Make
@@ -194,11 +195,12 @@ def main() -> int:
     parser.add_argument("--lock", type=Path, default=LOCK_PATH)
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
     parser.add_argument("--install-root", type=Path, default=INSTALL_ROOT)
+    parser.add_argument("--offline", action="store_true", help="Verify an installed SDK without downloading or modifying it")
     parser.add_argument("--summary-file", type=Path)
     args = parser.parse_args()
     result = install(
         args.target, args.lock.resolve(), install_root=args.install_root.resolve(),
-        profile_path=args.profile.resolve(), variant=args.variant,
+        profile_path=args.profile.resolve(), variant=args.variant, offline=args.offline,
     )
     if args.summary_file:
         with args.summary_file.open("a", encoding="utf-8") as summary:
