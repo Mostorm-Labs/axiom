@@ -17,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          sparse-checkout: tools/ci
           fetch-depth: 0
           persist-credentials: false
       - id: select
@@ -37,8 +38,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, persist-credentials: false}
-      - run: git diff --check "${{ github.event.pull_request.base.sha }}" HEAD
+        with: {fetch-depth: 2, persist-credentials: false}
+      - run: git diff --check HEAD^1 HEAD
   skill:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'skill')
@@ -48,7 +49,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - run: if test -f verification/scene_skill/login.test.mjs; then node --test verification/scene_skill/login.test.mjs; fi
+      - run: node --test verification/scene_skill/login.test.mjs
       - run: python3 tools/ci/validate_special.py skill
   plugin:
     needs: classify
@@ -82,12 +83,40 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
+      - run: python3 -m unittest tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package -v
       - uses: actions/download-artifact@v4
         with:
           name: ci-sdk-web-mcp
           path: out/mcp-sdk
       - name: Verify SDK artifact and test isolated MCP consumer
         run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}" out/mcp-candidate
+  rn:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'rn')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: node --test verification/sdk_web_diagnostic/demo-project.test.mjs
+      - run: python3 -m unittest tools.release.tests.test_native_package tools.release.tests.test_demo_hosts -v
+  live:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'live')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: node --test packages/axiom-live/test/*.test.mjs
+  macos:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'macos')
+    uses: ./.github/workflows/ci-native.yml
+    with:
+      targets: '["macos-arm64"]'
   protocol_package:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'protocol_package')
@@ -98,7 +127,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - name: Check generated package and packaging contracts
-        run: python3 tools/ci/protocol_package.py
+        run: test -f sdk/protocol/package.json && python3 tools/ci/protocol_package.py
   core:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
@@ -154,7 +183,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - run: node --test .github/routing/main-route.test.cjs
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
@@ -179,7 +208,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Reject cancelled workflow
@@ -187,7 +216,7 @@ jobs:
         run: exit 1
       - uses: actions/checkout@v4
         if: ${{ !cancelled() }}
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, sparse-checkout: tools/ci}
       - if: ${{ !cancelled() }}
         env:
           SELECTION: ${{ needs.classify.outputs.selected }}

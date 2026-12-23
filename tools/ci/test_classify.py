@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.ci.classify import CORE, LANES, changed_paths, classify, gate
+from tools.ci.classify import CORE, LANES, WEB, changed_paths, classify, gate
 
 
 class ClassificationTests(unittest.TestCase):
@@ -14,25 +14,47 @@ class ClassificationTests(unittest.TestCase):
                                ("plugins/example/a", {"plugin"}),
                                ("packages/axiom-mcp/src/a", {"mcp"}),
                                ("sdk/protocol/index.mjs", {"protocol_package"}),
-                               ("sdk/web/a", {"web"}),
-                               ("sdk/react-native-macos/package.json", {"docs"}),
-                               ("runtime/platform/macos/presenter.cpp", {"docs"}),
-                               ("sdk/react-native-ios/package.json", {"apple"}),
-                               ("runtime/platform/apple/surface.cpp", {"apple"}),
+                               ("sdk/web/a", {"web", "plugin", "mcp"}),
+                               ("sdk/react-native-macos/package.json", {"macos", "rn"}),
+                               ("runtime/platform/macos/presenter.cpp", {"macos", "rn"}),
+                               ("sdk/react-native-ios/package.json", {"apple", "rn"}),
+                               ("runtime/platform/apple/surface.cpp", {"apple", "macos", "rn"}),
                                ("runtime/interaction/a.cpp", CORE),
                                (".github/workflows/a.yml", CORE | {"ci", "infrastructure"}),
                                ("sdk/windows/include/axiom/api.h", CORE),
                                ("schema/axiom/v1/a.proto", CORE | {"protocol_package"})]:
             with self.subTest(path=path):
                 self.assertEqual(classify([path]), expected)
-        self.assertEqual(classify(["docs/a", "sdk/web/a"]), {"docs", "web"})
-        self.assertEqual(classify(["sdk/react-native-macos/a", "sdk/react-native-ios/b"]), {"docs", "apple"})
+        self.assertEqual(classify(["docs/a", "sdk/web/a"]), WEB | {"docs"})
+        self.assertEqual(classify(["sdk/react-native-macos/a", "sdk/react-native-ios/b"]), {"macos", "rn", "apple"})
 
     def test_scoped_ci_inputs(self):
         self.assertEqual(classify([".github/routing/README.md"]), {"docs"})
         self.assertEqual(classify(["tools/ci/test_native_verification.py"]), {"ci"})
         self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
                          CORE | {"ci", "infrastructure", "protocol_package", "mcp"})
+
+    def test_consumer_closure(self):
+        self.assertEqual(classify(["demos/windows-cpp/main.cpp"]), {"windows"})
+        self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows"})
+        self.assertEqual(classify(["sdk/react-native/src/controller.ts"]), {"rn"})
+        self.assertEqual(classify(["demos/web/index.html", "docs/a"]), {"live", "web", "docs"})
+        self.assertEqual(classify(["tools/ci/classify.py"]), LANES)
+        for path in ("runtime/scene/x.cpp", "schema/axiom/v1/x.proto", "CMakeLists.txt",
+                     "deps.lock.json", ".github/workflows/sdk-preview-release.yml"):
+            self.assertTrue({"mcp", "rn", "plugin", "protocol_package", "apple", "windows",
+                             "web", "android", "core"} <= classify([path]), path)
+
+    def test_inconsistent_diff_falls_back(self):
+        with patch("tools.ci.classify.subprocess.check_output",
+                   side_effect=[b"base", b"D\0sdk/web/x\0", b"docs/x\0"]):
+            with self.assertRaises(ValueError):
+                changed_paths("base", "head", 1)
+
+    def test_delete_preserves_owner(self):
+        with patch("tools.ci.classify.subprocess.check_output",
+                   side_effect=[b"base", b"D\0sdk/web/x\0", b"sdk/web/x\0"]):
+            self.assertEqual(classify(changed_paths("base", "head", 1)), WEB)
 
     def test_simulator_scope(self):
         from tools.ci.classify import needs_simulator
@@ -73,8 +95,8 @@ class ClassificationTests(unittest.TestCase):
             git("commit", "-qm", "rename")
             original = subprocess.check_output
             with patch("tools.ci.classify.subprocess.check_output", side_effect=lambda args: original(["git", "-C", directory, *args[1:]])):
-                self.assertEqual(classify(changed_paths(base, "HEAD")), {"docs", "web"})
-                self.assertEqual(classify(changed_paths(base, "HEAD", 1)), {"docs", "web"})
+                self.assertEqual(classify(changed_paths(base, "HEAD")), WEB | {"docs"})
+                self.assertEqual(classify(changed_paths(base, "HEAD", 1)), WEB | {"docs"})
                 with self.assertRaises(ValueError):
                     changed_paths(base, "HEAD", 2)
 

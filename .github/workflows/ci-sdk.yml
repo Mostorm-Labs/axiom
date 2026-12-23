@@ -65,7 +65,10 @@ jobs:
         run: >-
           python -m unittest tools.release.tests.test_preview_package
           tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish
-          tools.release.tests.test_native_package tools.release.tests.test_version_identity -v
+          tools.release.tests.test_version_identity -v
+      - name: Native package contracts outside scoped PRs
+        if: github.event_name != 'pull_request'
+        run: python -m unittest tools.release.tests.test_native_package -v
       - name: Check public JavaScript types
         if: matrix.platform == 'web'
         run: npx --yes --ignore-scripts --package typescript@5.9.3 -- tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext verification/sdk_js/api_types_test.mts
