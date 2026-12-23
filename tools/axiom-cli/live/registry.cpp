@@ -12,8 +12,24 @@
 namespace axiom::cli::live {
 namespace {
 [[noreturn]] void fail(const char* reason) { throw std::runtime_error(reason); }
-bool id(const Json& v) { return v.is_string() && !v.get_ref<const std::string&>().empty() && v.get_ref<const std::string&>().size() <= 256; }
-bool name(const Json& v) { return v.is_string() && v.get_ref<const std::string&>().size() <= 1024; }
+bool utf16_limit(const std::string& s, std::size_t max_units) {
+  std::size_t units = 0;
+  for (std::size_t i = 0; i < s.size();) {
+    auto c = static_cast<unsigned char>(s[i++]); unsigned code = 0; std::size_t extra = 0;
+    if (c < 0x80) code = c;
+    else if (c >= 0xc2 && c <= 0xdf) { code = c & 0x1f; extra = 1; }
+    else if (c >= 0xe0 && c <= 0xef) { code = c & 0x0f; extra = 2; }
+    else if (c >= 0xf0 && c <= 0xf4) { code = c & 7; extra = 3; }
+    else return false;
+    if (extra > s.size() - i) return false;
+    for (std::size_t n=0; n<extra; ++n) { auto next=static_cast<unsigned char>(s[i++]); if ((next & 0xc0) != 0x80) return false; code=(code<<6)|(next&0x3f); }
+    if ((extra == 2 && code < 0x800) || (extra == 3 && code < 0x10000) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return false;
+    units += code > 0xffff ? 2 : 1; if (units > max_units) return false;
+  }
+  return true;
+}
+bool id(const Json& v) { return v.is_string() && !v.get_ref<const std::string&>().empty() && utf16_limit(v.get_ref<const std::string&>(),256); }
+bool name(const Json& v) { return v.is_string() && utf16_limit(v.get_ref<const std::string&>(),256); }
 const std::set<std::string> methods = {"scene.read", "scene.import", "scene.patch", "scene.patchAtomic", "scene.screenshot"};
 bool write_method(const std::string& m) { return m == "scene.import" || m == "scene.patch" || m == "scene.patchAtomic"; }
 std::string random_id() {
@@ -91,7 +107,7 @@ Json Registry::register_connection(Connection c, const Json& r) {
   p->target = {{"sessionId",r["sessionId"]},{"canvasId",r["canvasId"]},{"connectionId",random_id()}};
   std::lock_guard lock(impl_->mutex);
   auto k = key(p->target); auto owner = impl_->owners.find(k); auto previous = impl_->peers.find(k);
-  if (impl_->handles.size() >= 16 || impl_->used_handles.count(p->connection.handle) || impl_->revoked.count(k) ||
+  if (impl_->handles.size() >= 16 || impl_->used_handles.size() >= 4096 || impl_->used_handles.count(p->connection.handle) || impl_->revoked.count(k) ||
       (owner != impl_->owners.end() && owner->second != p->connection.peer_id) ||
       (previous != impl_->peers.end() && previous->second->connection.peer_id != p->connection.peer_id) || !impl_->allowed(*p, "register")) fail("LIVE_TARGET_UNAVAILABLE");
   impl_->used_handles.insert(p->connection.handle); impl_->handles.emplace(p->connection.handle,p);

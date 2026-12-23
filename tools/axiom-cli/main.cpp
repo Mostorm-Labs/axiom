@@ -2,6 +2,10 @@
 #ifdef AXIOM_CLI_MCP
 #include "mcp/stdio.hpp"
 #include "draft/tools.hpp"
+#ifdef AXIOM_CLI_LIVE
+#include "live/loopback.hpp"
+#include "live/tools.hpp"
+#endif
 #endif
 #include <cerrno>
 #include <cmath>
@@ -56,9 +60,16 @@ int main(int argc,char** argv) {
 #ifdef AXIOM_CLI_MCP
     if(argc>=2 && std::string(argv[1])=="mcp") {
       std::string directory, target, output;
+#ifdef AXIOM_CLI_LIVE
+      std::string live_port, live_origin; bool live_read_only=false;
+#endif
       std::set<std::string> seen;
       for (int i=2;i<argc;++i) {
         std::string flag=argv[i];
+#ifdef AXIOM_CLI_LIVE
+        if (flag=="--live-read-only") {if (!seen.insert(flag).second) fail(2,"USAGE"); live_read_only=true; continue;}
+        if (flag=="--live-port" || flag=="--live-origin") {if(!seen.insert(flag).second || i+1>=argc) fail(2,"USAGE"); auto value=std::string(argv[++i]); if(value.empty()) fail(2,"USAGE"); if(flag=="--live-port") live_port=value; else live_origin=value; continue;}
+#endif
         if ((flag!="--directory" && flag!="--target" && flag!="--output") ||
             !seen.insert(flag).second || i+1>=argc) fail(2,"USAGE");
         std::string value=argv[++i];
@@ -67,17 +78,41 @@ int main(int argc,char** argv) {
         else if(flag=="--target") target=value;
         else output=value;
       }
-      if (!seen.empty() && (!seen.count("--directory") || !seen.count("--target"))) fail(2,"USAGE");
+      bool has_files = seen.count("--directory") || seen.count("--target") || seen.count("--output");
+      if (has_files && (!seen.count("--directory") || !seen.count("--target"))) fail(2,"USAGE");
 #ifdef AXIOM_CLI_MCP_FILES
-      auto draft = seen.empty() ? std::make_unique<axiom::cli::draft::Tools>() :
+      auto draft = !has_files ? std::make_unique<axiom::cli::draft::Tools>() :
                                   std::make_unique<axiom::cli::draft::Tools>(directory,target,output);
 #else
-      if (!seen.empty()) fail(2,"USAGE");
+      if (has_files) fail(2,"USAGE");
       auto draft = std::make_unique<axiom::cli::draft::Tools>();
 #endif
+#ifdef AXIOM_CLI_LIVE
+      bool live_enabled = seen.count("--live-port") || seen.count("--live-origin") || live_read_only;
+      std::unique_ptr<axiom::cli::live::Registry> live_registry;
+      std::unique_ptr<axiom::cli::live::Loopback> listener;
+      std::unique_ptr<axiom::cli::live::Tools> live_tools;
+      if (live_enabled) {
+        if (live_port.empty() || live_origin.empty() || live_port.size()>5 || live_port.find_first_not_of("0123456789")!=std::string::npos) fail(2,"USAGE");
+        unsigned long port=std::stoul(live_port); if(port>65535) fail(2,"USAGE");
+        const char* token=std::getenv("AXIOM_LIVE_TOKEN"); if(!token) fail(2,"LIVE_CONFIG_INVALID");
+        live_registry=std::make_unique<axiom::cli::live::Registry>(live_read_only);
+        listener=std::make_unique<axiom::cli::live::Loopback>(*live_registry,static_cast<std::uint16_t>(port),live_origin,token);
+        live_tools=std::make_unique<axiom::cli::live::Tools>(*live_registry,axiom::cli::live::ToolPolicy{[](const J&,const std::string&){return true;}});
+        std::cerr << "Axiom Live RPC listening on 127.0.0.1:" << listener->port() << std::endl;
+      }
+#endif
       axiom::mcp::Tools tools{
-        [&draft] { return draft->list_tools(); },
-        [&draft](const std::string& name, const J& arguments) { return draft->call_tool(name, arguments); }
+        [&] { auto list=draft->list_tools();
+#ifdef AXIOM_CLI_LIVE
+          if(live_tools) for(auto& item:live_tools->list_tools()) list.push_back(item);
+#endif
+          return list; },
+        [&](const std::string& name, const J& arguments) {
+#ifdef AXIOM_CLI_LIVE
+          if(live_tools && name.rfind("live_",0)==0) return live_tools->call_tool(name,arguments);
+#endif
+          return draft->call_tool(name, arguments); }
       };
       return axiom::mcp::serve_stdio(std::cin, std::cout, tools);
     }
