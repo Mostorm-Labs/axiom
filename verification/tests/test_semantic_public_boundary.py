@@ -73,6 +73,8 @@ class SemanticPublicBoundaryTest(unittest.TestCase):
 
     def test_g1_hosted_workflow_runs_reconciliation_regressions(self):
         workflow = (ROOT / ".github/workflows/g1-semantic-codec.yml").read_text(encoding="utf-8")
+        self.assertIn("bash .github/routing/semantic-check.sh", workflow)
+        workflow += (ROOT / ".github/routing/semantic-check.sh").read_text()
         self.assertIn("verification.tests.test_semantic_public_boundary", workflow)
         self.assertIn("verification.tests.test_g1_01r_evidence", workflow)
 

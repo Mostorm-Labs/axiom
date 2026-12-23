@@ -13,9 +13,9 @@ class TestRouting(TestCase):
     def test_manual_run_has_no_publication_or_hosted_selector(self):
         workflow = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
         self.assertNotIn('actions: write', workflow)
-        self.assertEqual(workflow.count('actions/upload-artifact'), 1)
-        self.assertEqual(workflow.count('actions/download-artifact'), 2)
-        self.assertIn('name: axiom-protocol-candidate', workflow)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 0)
+        self.assertEqual(workflow.count('actions/download-artifact'), 0)
+        self.assertIn('Verified protocol SHA256', workflow)
         for job in ['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp']:
             condition = workflow.split('  '+job+':\n', 1)[1].split('    needs:', 1)[0]
             self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)

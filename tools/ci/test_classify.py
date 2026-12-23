@@ -28,6 +28,12 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify(["docs/a", "sdk/web/a"]), {"docs", "web"})
         self.assertEqual(classify(["sdk/react-native-macos/a", "sdk/react-native-ios/b"]), {"docs", "apple"})
 
+    def test_scoped_ci_inputs(self):
+        self.assertEqual(classify([".github/routing/README.md"]), {"docs"})
+        self.assertEqual(classify(["tools/ci/test_native_verification.py"]), {"ci"})
+        self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
+                         CORE | {"ci", "infrastructure", "protocol_package", "mcp"})
+
     def test_conservative_fallback(self):
         for paths in ([], ["new/unknown"], ["docs/a", "new/unknown"], ["../x"], [""]):
             self.assertEqual(classify(paths), LANES)

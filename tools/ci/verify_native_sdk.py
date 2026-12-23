@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile an unpublishable native SDK check for this PR workflow attempt."""
+"""Compile an unpublishable native SDK check for this CI workflow attempt."""
 
 import hashlib
 import json
@@ -14,23 +14,25 @@ sys.path.insert(0, str(REPO))
 from tools.release.build_native_sdk import TARGETS, _compile_install
 
 
+from tools.release.version_identity import unqualified_check
+
+
 def verify(target, env, repo=REPO):
-    if (env.get('GITHUB_ACTIONS') != 'true' or env.get('GITHUB_EVENT_NAME') != 'pull_request'
-            or env.get('AXIOM_BUILD_NUMBER') != '0'):
-        raise ValueError('native verification is restricted to unqualified PR builds')
+    if not unqualified_check(env):
+        raise ValueError('native verification requires an unqualified PR or main build')
     run_id, attempt, revision = (env.get('GITHUB_RUN_ID', ''), env.get('GITHUB_RUN_ATTEMPT', ''),
                                  env.get('GITHUB_SHA', ''))
     if (not re.fullmatch(r'[1-9][0-9]*', run_id) or not re.fullmatch(r'[1-9][0-9]*', attempt)
             or not re.fullmatch(r'[0-9a-f]{40}', revision) or target not in TARGETS):
-        raise ValueError('missing PR verification identity')
+        raise ValueError('missing CI verification identity')
     actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
     if actual != revision:
-        raise ValueError('PR verification checkout does not match the workflow revision')
+        raise ValueError('CI verification checkout does not match the workflow revision')
     directory = repo / 'out' / ('ci-native-build-' + target)
     output = repo / 'out' / ('ci-native-install-' + target)
     _compile_install(target, directory, output, env.get('ANDROID_NDK_HOME'))
     if (output / 'native-manifest.json').exists():
-        raise ValueError('PR verification must not produce publishable provenance')
+        raise ValueError('CI verification must not produce publishable provenance')
     evidence = {'format': 'axiom-ci-native-verification-v1', 'target': target,
                 'source_revision': revision, 'run_id': run_id, 'run_attempt': attempt,
                 'qualification': 'NOT_QUALIFIED',

@@ -17,7 +17,7 @@ from tools.semantic.cmake_consumer import consumer_cmake_arguments
 from tools.release.preview_package import sha256, stage_external_fonts
 from tools.release.consumer_package import JS_REQUIRED, package as build_consumer_assets, require_sdk_only
 from tools.release.npm_publish import prepare_web_preview
-from tools.release.version_identity import ci_build_number, require_fresh_build
+from tools.release.version_identity import ci_build_number, require_fresh_build, unqualified_check
 
 
 def run(args, env=None):
@@ -145,7 +145,9 @@ def main(*, desktop_gate=None):
     args = p.parse_args()
     if args.npm_preview_dir is not None and args.platform != 'web':
         p.error('--npm-preview-dir requires --platform web')
-    require_fresh_build(os.environ)
+    if not (unqualified_check(os.environ) and args.npm_preview_dir is None
+            and args.revision == os.environ.get('GITHUB_SHA')):
+        require_fresh_build(os.environ)
     repo = Path(__file__).resolve().parents[2]
     actual_revision = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
     dirty = subprocess.check_output(['git', '-C', str(repo), 'status', '--porcelain'], text=True).strip()

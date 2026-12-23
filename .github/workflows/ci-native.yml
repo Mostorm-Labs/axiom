@@ -47,19 +47,19 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-35" "platform-tools"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - name: Verify locked native SDK for PR
-        if: github.event_name == 'pull_request'
+      - name: Verify locked native SDK for PR or main
+        if: (github.event_name == 'pull_request' || github.event_name == 'push')
         shell: bash
         run: python tools/ci/verify_native_sdk.py "$TARGET"
       - name: Build and verify locked native SDK
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
         shell: bash
         run: >-
           python tools/release/build_native_sdk.py --target "$TARGET"
           --build "out/native-$TARGET" --output "out/install-$TARGET"
           --ndk "${ANDROID_NDK_HOME:-}"
       - name: Pack and run macOS consumer
-        if: matrix.target == 'macos-arm64' && github.event_name != 'pull_request'
+        if: matrix.target == 'macos-arm64' && github.event_name != 'pull_request' && github.event_name != 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -73,14 +73,14 @@ jobs:
           clang verification/sdk_controller/native_c_test.c -I "$package/native/include" -F "$frameworks" -framework axiom "-Wl,-rpath,$frameworks" -o out/rn-consumer/test
           out/rn-consumer/test "$package/native/assets"
       - uses: actions/upload-artifact@v4
-        if: success() && github.event_name == 'pull_request'
+        if: success() && (github.event_name == 'pull_request' || github.event_name == 'push')
         with:
           name: ci-native-evidence-${{ matrix.target }}
           path: out/ci-native-evidence-${{ matrix.target }}.json
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.event_name != 'pull_request' && github.event_name != 'push'
         with:
           name: ci-native-evidence-${{ matrix.target }}
           path: out/install-${{ matrix.target }}/native-manifest.json

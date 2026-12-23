@@ -1,0 +1,122 @@
+name: Main local win
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    runs-on: {group: nearcast-tx-release-service, labels: [self-hosted, Windows, X64, build, windows-ci-02]}
+    timeout-minutes: 165
+    env:
+      DIRECT: 'true'
+      PARENT_RUN: ${{ github.run_id }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      FULL_CI: 'false'
+      DELIVER: 'false'
+      WEB_PREVIEW: 'false'
+    steps:
+      - name: Verify Windows desktop machine before checkout
+        shell: powershell
+        run: |
+          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
+      - id: source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &pr-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/.aegis/results/
+            !/verification/corpus/
+            !/verification/evidence/
+            !/verification/pocs/
+            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
+            ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
+            ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
+      - id: retry
+        if: steps.source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
+      - name: Last checkout attempt
+        if: steps.retry.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
+      - name: Verify and restore the reviewed public font blobs
+        if: env.DIRECT == 'true' && !github.event.repository.private
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
+            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+      - name: Prepare isolated Windows tools
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+      - name: Stage private Windows inputs
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python tools/release/stage_locked_assets.py windows-x64-msvc-static windows-x64-d3d12
+      - name: Windows packaging regression tests
+        shell: cmd
+        working-directory: w${{ github.run_id }}
+        run: |
+          python tools/bootstrap_deps.py --node || exit /b 1
+          set "PATH=%CD%\.deps\node;%PATH%"
+          python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_native_package tools.release.tests.test_version_identity -v || exit /b 1
+      - name: Locked SDK and Windows tests
+        timeout-minutes: 55
+        shell: cmd
+        run: |
+          call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
+      - name: Submit the immutable desktop test packet
+        shell: powershell
+        id: share
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\share.ps1"
+      - name: Launch and verify the limited Session 1 Worker
+        shell: powershell
+        timeout-minutes: 26
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+          PACKET_SHA: ${{ steps.share.outputs.sha }}
+          LAUNCHER_SHA: ${{ steps.share.outputs.launcher }}
+          DISPLAY_VERSION: ${{ steps.share.outputs.build }}
+          EVIDENCE: ${{ github.workspace }}/w${{ github.run_id }}/out/b
+          DLL_SHA: ${{ steps.share.outputs.dll }}
+          ADAPTER_SHA: ${{ steps.share.outputs.adapter }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1"
+      - name: Verify task removal and delete handoff
+        if: always() && runner.name == 'windows-ci-02' && steps.share.outputs.id != ''
+        shell: powershell
+        timeout-minutes: 3
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly
+      - id: windows
+        name: Record local Windows package identities
+        shell: cmd
+        working-directory: w${{ github.run_id }}
+        run: |
+          python .github/routing/pr_summary.py windows || exit /b 1
+      - name: Remove isolated Windows checkout
+        if: always() && env.DIRECT == 'true' && runner.name == 'windows-ci-02'
+        shell: powershell
+        run: |
+          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }

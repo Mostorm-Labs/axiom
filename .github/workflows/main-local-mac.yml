@@ -1,0 +1,97 @@
+name: Main local mac
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+    timeout-minutes: 165
+    env:
+      DIRECT: 'true'
+      PARENT_RUN: ${{ github.run_id }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      FULL_CI: 'false'
+      DELIVER: 'false'
+      WEB_PREVIEW: 'false'
+    steps:
+      - name: Verify Mac before checkout
+        shell: bash
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - id: source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &pr-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.aegis/results/
+            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
+            ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
+            ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
+      - id: retry
+        if: steps.source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
+      - name: Last checkout attempt
+        if: steps.retry.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *pr-source
+      - name: Verify and restore the reviewed public font blobs
+        if: env.DIRECT == 'true' && !github.event.repository.private
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
+            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+      - name: Stage private Web inputs
+        shell: bash
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+          SSL_CERT_FILE: /etc/ssl/cert.pem
+        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
+      - id: web
+        name: Web SDK, browser, package and consumer tests
+        shell: bash
+        working-directory: w${{ github.run_id }}
+        run: bash .github/routing/web-pr.sh
+      - name: Stage locked iOS inputs
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+          SSL_CERT_FILE: /etc/ssl/cert.pem
+        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py --native ios-arm64 ios-simulator-arm64
+      - name: Verify iOS devices, simulator and Apple adapter
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        env:
+          AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
+          AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
+        run: |
+          source .github/routing/mac-tools.sh
+          python tools/ci/verify_native_sdk.py ios-arm64
+          python tools/ci/verify_native_sdk.py ios-simulator-arm64
+          (cd verification && npm ci --ignore-scripts && npm run build)
+          bash .github/routing/apple-adapter.sh
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1

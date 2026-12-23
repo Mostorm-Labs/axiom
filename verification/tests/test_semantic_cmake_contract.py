@@ -33,6 +33,9 @@ class SemanticCmakeStaticTest(unittest.TestCase):
     def test_current_hosted_callers_pass_both_roots_explicitly(self):
         for name in ('g1-semantic-codec.yml', 'build-environment-contract.yml'):
             source = (ROOT / '.github/workflows' / name).read_text(encoding='utf-8')
+            if name == 'g1-semantic-codec.yml':
+                self.assertIn("bash .github/routing/semantic-check.sh", source)
+                source += (ROOT / ".github/routing/semantic-check.sh").read_text()
             with self.subTest(workflow=name):
                 self.assertIn('-DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT"', source)
                 self.assertIn('-DAXIOM_PROTOC="$AXIOM_PROTOC"', source)

@@ -47,6 +47,8 @@ def write_required_inputs(output: Path) -> None:
 class G102REvidenceTest(unittest.TestCase):
     def test_hosted_g1_lane_runs_old_bg_and_new_leaf_refreeze_oracles(self) -> None:
         workflow = (ROOT / ".github/workflows/g1-semantic-codec.yml").read_text(encoding="utf-8")
+        self.assertIn("bash .github/routing/semantic-check.sh", workflow)
+        workflow += (ROOT / ".github/routing/semantic-check.sh").read_text()
         for required in (
             "compile_g1_02r_leaf_golden.py",
             "run_g1_02r_semantic_differential.py",

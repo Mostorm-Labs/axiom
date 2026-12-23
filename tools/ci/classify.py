@@ -18,7 +18,14 @@ def classify(paths):
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
             return set(LANES)
-        if path.startswith((".github/", "tools/ci/")):
+        if path == ".github/routing/README.md":
+            result.add("docs")
+        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
+                      "tools/ci/test_native_verification.py", "tools/ci/test_mcp_artifact.py"):
+            result.add("ci")
+        elif path.startswith((".github/", "tools/ci/")):
+            if path in (".github/workflows/sdk-preview-release.yml", "tools/ci/protocol_package.py"):
+                result.add("protocol_package")
             result |= CORE | {"ci", "infrastructure"}
             if path in (".github/workflows/semantic-sdk-producer.yml", ".github/workflows/semantic-sdk-producer-contract.yml"):
                 result.add("semantic_producer")

@@ -57,6 +57,8 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertNotIn("poc03", trigger.lower())
         self.assertNotIn("needs:", trigger)
         workflow = (WORKFLOWS / "g1-semantic-codec.yml").read_text(encoding="utf-8")
+        self.assertIn("bash .github/routing/semantic-check.sh", workflow)
+        workflow += (ROOT / ".github/routing/semantic-check.sh").read_text()
         self.assertIn("tools/setup_build_environment.py --core --semantic", workflow)
         self.assertIn('-DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT"', workflow)
         self.assertNotIn("bootstrap_deps.py --semantic-codec", workflow)
@@ -143,6 +145,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
 
     def test_g1_v2_evidence_uses_store_manifests_and_retains_v1_transition_marker(self):
         workflow = (WORKFLOWS / "g1-semantic-codec.yml").read_text(encoding="utf-8")
+        workflow += (ROOT / ".github/routing/semantic-check.sh").read_text()
         self.assertIn("semantic-host-manifest.json", workflow)
         self.assertIn("semantic-runtime-manifest.json", workflow)
         self.assertIn("semantic-sdk.lock.json", workflow)
@@ -189,15 +192,15 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("gh release create", github_job)
         for forbidden in ("gh release", "npm publish", "contents: write", "secrets."):
             self.assertNotIn(forbidden, rn)
-        # Protocol artifacts are the only Actions payloads; product releases still use LAN delivery.
+        # Protocol handoff stays on the release Mac.
         for workflow in (release, rn):
             for forbidden in ("actions/cache", "actions: write"):
                 self.assertNotIn(forbidden, workflow)
         self.assertNotIn("actions/upload-artifact", rn)
         self.assertNotIn("actions/download-artifact", rn)
-        self.assertEqual(release.count("actions/upload-artifact"), 1)
-        self.assertEqual(release.count("actions/download-artifact"), 2)
-        self.assertIn("name: axiom-protocol-candidate", release)
+        self.assertEqual(release.count("actions/upload-artifact"), 0)
+        self.assertEqual(release.count("actions/download-artifact"), 0)
+        self.assertIn("Verified protocol SHA256", release)
         npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]
         self.assertIn("needs: [publish, verify-release]", npm_job)
         self.assertIn("needs.verify-release.outputs.files", npm_job)

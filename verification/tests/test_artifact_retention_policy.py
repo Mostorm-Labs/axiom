@@ -39,6 +39,6 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         conformance = (WORKFLOWS / 'g0-full-platform-conformance.yml').read_text()
         self.assertIn("inputs.cadence == 'RELEASE' && 30 || 1", conformance)
         preview = (WORKFLOWS / 'sdk-preview-release.yml').read_text()
-        self.assertIn("(github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 90 || 1", preview)
+        self.assertNotIn('actions/upload-artifact', preview)
         rn = (WORKFLOWS / 'rn-sdk-release.yml').read_text()
         self.assertIn('inputs.publish && 14 || 1', (WORKFLOWS / 'semantic-toolchain-producer.yml').read_text())

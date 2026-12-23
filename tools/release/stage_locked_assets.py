@@ -44,7 +44,7 @@ def stage(semantic, skia):
     mirror = Path(os.environ['RUNNER_TEMP'])/('mirror-'+os.environ['GITHUB_RUN_ID'])
     for tag, prefixes in [
         (sem['releaseTag'],[sem['indexAsset'],f'axiom-semantic-protoc-{host}-',f'axiom-semantic-runtime-{semantic}-']),
-        (gpu['tag'],[gpu['targets'][skia]['variants']['release']['asset']]),
+        *([(gpu['tag'],[gpu['targets'][skia]['variants']['release']['asset']])] if skia else []),
     ]:
         folder = mirror/tag
         folder.mkdir(parents=True,exist_ok=True)
@@ -64,7 +64,9 @@ def stage(semantic, skia):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == '--native':
+    if sys.argv[1] == '--semantic-only':
+        stage(sys.argv[2], None)
+    elif sys.argv[1] == '--native':
         from build_native_sdk import TARGETS
         for target in sys.argv[2:]:
             stage(*TARGETS[target])

@@ -55,104 +55,170 @@ jobs:
     if: >-
       ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
-    runs-on: ubuntu-24.04
+    needs: identity
+    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
     permissions:
-      contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false}
+      - name: Verify Mac before checkout
+        shell: bash
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - name: Require passing main regression for exact revision
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh run list --repo "$GITHUB_REPOSITORY" --workflow main-regression.yml --branch main --event push --commit "$GITHUB_SHA" --limit 100 --json databaseId,headSha,headBranch,event,status,conclusion | python3 tools/ci/check_regression.py
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const {data} = await github.rest.actions.listWorkflowRuns({
+              ...context.repo, workflow_id:'main-regression.yml', branch:'main', event:'push', head_sha:context.sha, per_page:100
+            })
+            const latest = data.workflow_runs.filter(r => r.head_sha === context.sha &&
+              r.head_branch === 'main' && r.event === 'push').sort((a,b) => b.id-a.id)[0]
+            if (latest?.status !== 'completed' || latest.conclusion !== 'success')
+              core.setFailed('No successful latest main regression for this exact revision')
   release-conformance:
-    if: >-
-      ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
-    uses: ./.github/workflows/g0-full-platform-conformance.yml
-    with:
-      cadence: RELEASE
-      source_commit: ${{ github.sha }}
-      repeat_count: 1
+    needs: identity
+    if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
+    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+    timeout-minutes: 60
+    steps:
+      - &validation0
+        name: Verify Mac before checkout
+        shell: bash
+        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - &validation1
+        id: source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &validation-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.aegis/results/
+            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
+            ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
+            ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
+      - &validation2
+        id: retry
+        if: steps.source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *validation-source
+      - &validation3
+        name: Last checkout attempt
+        if: steps.retry.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *validation-source
+      - &validation4
+        name: Prepare isolated release checks
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          source .github/routing/mac-tools.sh
+          for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
+          echo "$root/v/bin" >> "$GITHUB_PATH"
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+      - name: Check five logical platform profiles and enforce the decision
+        working-directory: w${{ github.run_id }}
+        env:
+          CADENCE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
+        run: bash .github/routing/release-conformance.sh
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
   release-semantic:
-    if: >-
-      ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
-    uses: ./.github/workflows/g1-semantic-codec.yml
+    needs: identity
+    if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
+    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+    timeout-minutes: 60
+    steps:
+      - *validation0
+      - *validation1
+      - *validation2
+      - *validation3
+      - *validation4
+      - name: Stage locked Semantic inputs
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python tools/release/stage_locked_assets.py --semantic-only macos-arm64
+      - name: Resolve the locked Mac consumer
+        working-directory: w${{ github.run_id }}
+        run: python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
+      - name: Check semantic codec
+        working-directory: w${{ github.run_id }}
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: bash .github/routing/semantic-check.sh
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
   protocol-candidate:
     if: >-
-      github.event_name == 'pull_request' ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_publish &&
-       (inputs.protocol_validate || inputs.publish_release || inputs.web_preview != 'off'))
+      (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_publish)
     needs: identity
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
+    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Install protocol dependencies and resolve locked Semantic SDK
-        run: |
-          npm ci --prefix sdk/protocol --ignore-scripts
-          python -m unittest tools.release.tests.test_protocol_registry tools.release.tests.test_protocol_run tools.release.tests.test_protocol_package tools.release.tests.test_protocol_workflow verification.tests.test_linux_pr_routing
-          python tools/setup_build_environment.py --semantic --facts-output out/protocol-facts.json --status
-      - name: Build native verification fixtures
-        run: |
-          python - <<'PYCODE'
-          import json, pathlib, subprocess
-          from tools.semantic.cmake_consumer import consumer_cmake_arguments
-          f=json.load(open('out/protocol-facts.json'))['environment']
-          # Match the established Linux Semantic consumer profile; Release hits GCC 13 diagnostics in unchanged runtime sources.
-          subprocess.run(['cmake','-S','.','-B','out/protocol-native','-G','Ninja','-DCMAKE_BUILD_TYPE=Debug','-DBUILD_TESTING=OFF','-DCANVAS_BUILD_SEMANTIC=ON','-DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON','-DAXIOM_BUILD_PROTOCOL_FIXTURES=ON',*consumer_cmake_arguments(pathlib.Path(f['AXIOM_SEMANTIC_RUNTIME_ROOT']),pathlib.Path(f['AXIOM_PROTOC']))],check=True)
-          PYCODE
-          cmake --build out/protocol-native --target axiom_parser_kinds_fixture --parallel 4
-          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture out/protocol-fixtures
-          node sdk/protocol/test.mjs out/protocol-fixtures sdk/protocol/descriptor.pb
-          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture verify_protocol out/protocol-fixtures
-          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture reject_unknown out/protocol-fixtures/simulated-future.bin
-          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture reject_unknown out/protocol-fixtures/simulated-future-oneof.bin
-      - name: Validate generated schema and rehearse npm publish
+      - *validation0
+      - *validation1
+      - *validation2
+      - *validation3
+      - *validation4
+      - name: Stage locked Semantic inputs
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python tools/release/stage_locked_assets.py --semantic-only macos-arm64
+      - name: Build fixtures and test the packed protocol in a clean consumer
+        working-directory: w${{ github.run_id }}
         env:
           AXIOM_PROTOCOL_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
-          PROTOCOL_WEB_PREVIEW: ${{ inputs.web_preview != 'off' && inputs.web_preview != '' }}
+          PROTOCOL_WEB_PREVIEW: ${{ inputs.web_preview == 'validate' || inputs.web_preview == 'publish' }}
+        run: python tools/ci/protocol_package.py
+      - name: Retain exact bytes only for a publishable candidate
+        if: github.event_name == 'push' || inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'
+        working-directory: w${{ github.run_id }}
+        shell: bash
         run: |
-          if [[ "$PROTOCOL_WEB_PREVIEW" == true ]]; then
-            version=$(python -c 'import json;print(json.load(open("sdk/version.json"))["version"])')
-            python tools/release/protocol_package.py dry-run --output out/protocol-candidate --build-number "$AXIOM_PROTOCOL_BUILD_NUMBER" --npm-version "$version-web.$GITHUB_RUN_ID.1" --tag web-preview
-          else
-            python tools/release/protocol_package.py dry-run --output out/protocol-candidate --build-number "$AXIOM_PROTOCOL_BUILD_NUMBER"
-          fi
-      - name: Verify packaged protocol in a clean consumer
+          set -euo pipefail
+          umask 077
+          dest="$RUNNER_TEMP/../axiom-protocol-$GITHUB_RUN_ID"
+          mkdir "$dest"
+          cp out/protocol-candidate/*.tgz "$dest/candidate.tgz"
+          echo "::notice::Verified protocol SHA256 $(shasum -a 256 "$dest/candidate.tgz" | cut -d' ' -f1)"
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/protocol-consumer"
-          archives=(out/protocol-candidate/*.tgz)
-          test "${#archives[@]}" -eq 1
-          npm install --prefix "$RUNNER_TEMP/protocol-consumer" --ignore-scripts --no-audit --no-fund "$PWD/${archives[0]}" typescript@5.9.3
-          cp sdk/protocol/test.mjs sdk/protocol/typecheck.mts "$RUNNER_TEMP/protocol-consumer/"
-          node "$RUNNER_TEMP/protocol-consumer/test.mjs" out/protocol-fixtures "$PWD/sdk/protocol/descriptor.pb"
-          "$RUNNER_TEMP/protocol-consumer/node_modules/.bin/tsc" --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 "$RUNNER_TEMP/protocol-consumer/typecheck.mts"
-          out/protocol-native/runtime/semantic/axiom_parser_kinds_fixture verify_protocol out/protocol-fixtures
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
-        with:
-          retention-days: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 90 || 1 }}
-          name: axiom-protocol-candidate
-          path: out/protocol-candidate/*.tgz
-          if-no-files-found: error
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
   identity:
     if: >-
       github.event_name == 'pull_request' ||
@@ -1064,16 +1130,41 @@ jobs:
        (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' && needs.protocol-candidate.result == 'success' && needs.publish-web-preview.result == 'success') ||
        ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') && needs.protocol-candidate.result == 'success' && needs.publish-npm.result == 'success'))
     needs: [identity, build, protocol-candidate, publish-web-preview, publish-npm]
-    runs-on: macos-15
+    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read
+      checks: read
     steps:
-      - uses: actions/checkout@v4
+      - name: Require the release Mac and isolate tools
+        shell: bash
+        run: |
+          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+          home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
+          echo "HOME=$home" >> "$GITHUB_ENV"
+          echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
+          path: w${{ github.run_id }}
           persist-credentials: false
-          fetch-depth: 0
+          sparse-checkout: |
+            tools
+            sdk
+      - name: Require main ancestry for protocol-only retry
+        if: inputs.protocol_publish
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          REV: ${{ inputs.protocol_source_revision }}
+        with:
+          script: |
+            const {data} = await github.rest.repos.compareCommits({ ...context.repo, base:process.env.REV, head:context.sha })
+            if (data.merge_base_commit.sha !== process.env.REV) core.setFailed('Not a main ancestor')
       - name: Verify source run for protocol-only retry
         if: inputs.protocol_publish
         id: source
@@ -1083,38 +1174,43 @@ jobs:
           SOURCE_REVISION: ${{ inputs.protocol_source_revision }}
         shell: bash
         run: |
-          git merge-base --is-ancestor "$SOURCE_REVISION" origin/main
+          cd "w$GITHUB_RUN_ID"
           number=$(python3 tools/release/protocol_run.py "$SOURCE_RUN" "$SOURCE_REVISION")
           [[ "$number" =~ ^[1-9][0-9]*$ ]]
           echo "build=$number" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: inputs.protocol_publish
         with:
           ref: ${{ inputs.protocol_source_revision }}
+          path: w${{ github.run_id }}
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          registry-url: 'http://npm.nearhub.cc/'
-          scope: '@mostorm'
-          always-auth: true
-      - uses: actions/download-artifact@v4
-        if: inputs.protocol_publish
-        with:
-          name: axiom-protocol-candidate
-          run-id: ${{ inputs.protocol_source_run }}
-          github-token: ${{ github.token }}
-          path: protocol-artifact
-      - uses: actions/download-artifact@v4
-        if: ${{ !inputs.protocol_publish }}
-        with:
-          name: axiom-protocol-candidate
-          path: protocol-artifact
+          sparse-checkout: |
+            tools
+            sdk
+      - name: Load locked Node and isolate npm credentials
+        working-directory: w${{ github.run_id }}
+        run: |
+          python3 tools/bootstrap_deps.py --node
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+          printf '%s\n' '@mostorm:registry=http://npm.nearhub.cc/' '//npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}' > "$HOME/.npmrc"
+          echo "NPM_CONFIG_USERCONFIG=$HOME/.npmrc" >> "$GITHUB_ENV"
+      - name: Verify retained protocol bytes against the original job
+        working-directory: w${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.protocol_publish && inputs.protocol_source_run || github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/attempts/1/jobs?per_page=100" --jq '.jobs[] | select(.name=="protocol-candidate" and .runner_id==490 and .conclusion=="success") | .id')
+          [[ "$job" =~ ^[1-9][0-9]*$ ]]
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" --jq '.[].message' | sed -n 's/^Verified protocol SHA256 //p')
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          mkdir protocol-artifact
+          cp "$RUNNER_TEMP/../axiom-protocol-$SOURCE_RUN/candidate.tgz" protocol-artifact/
+          echo "$digest  protocol-artifact/candidate.tgz" | shasum -a 256 -c -
       - name: Publish exact verified protocol artifact
+        working-directory: w${{ github.run_id }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
           GH_TOKEN: ${{ github.token }}
@@ -1133,6 +1229,17 @@ jobs:
           args=(publish --tarball "${archives[0]}" --confirm-package @mostorm/axiom-protocol --expected-run "$SOURCE_RUN" --expected-build "$SOURCE_BUILD")
           if [[ -n "$EXPECTED_PREVIEW" ]]; then args+=(--expected-version "$EXPECTED_PREVIEW"); fi
           python3 tools/release/protocol_package.py "${args[@]}"
+
+      - name: Remove isolated Mac checkout
+        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        shell: bash
+        run: |
+          # Finder can recreate .DS_Store between directory enumeration and removal.
+          for attempt in 1 2 3; do
+            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
 
   notify-wecom:
     name: Notify WeCom of the SDK publication
