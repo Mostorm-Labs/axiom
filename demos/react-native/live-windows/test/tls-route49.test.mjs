@@ -7,7 +7,7 @@ import {once} from 'node:events';
 import {createLoopbackTlsHost} from '../tls-host.mjs';
 import {createTestCertificates} from './test-certificates.mjs';
 
-const root = process.env.AXIOM_P1_TRUSTED_49_DIR;
+const root = (process.env.AXIOM_P1_TRUSTED_49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('49 trusted route uses verified TLS handles and fences revoked boards', {skip:!root}, async () => {
   const {LiveRpcServer} = await import(pathToFileURL(`${root}/live-rpc.ts`).href);
   const {WebSocket,WebSocketServer} = createRequire(`${root}/package.json`)('ws');

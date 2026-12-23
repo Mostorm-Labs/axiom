@@ -8,7 +8,7 @@ import {createTrustedDemoAgent} from '../../src/demo-live-trusted.mjs';
 import {createLoopbackTlsHost} from '../tls-host.mjs';
 import {createTestCertificates} from './test-certificates.mjs';
 
-const root = process.env.AXIOM_P1_WIRE49_DIR;
+const root = (process.env.AXIOM_P1_WIRE49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('49 wire registration fences a single board without replaying admitted writes', {skip:!root}, async () => {
   const {LiveRpcServer} = await import(pathToFileURL(`${root}/live-rpc.ts`).href);
   const {WebSocket,WebSocketServer} = createRequire(`${root}/package.json`)('ws');

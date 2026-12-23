@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {createLoopbackTlsHost} from '../tls-host.mjs';
 import {createTestCertificates} from './test-certificates.mjs';
 
-const root = process.env.AXIOM_P1_49_DIR;
+const root = (process.env.AXIOM_P1_49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('mutual TLS binds verified certificate identities and persists explicit revocation', {skip:!root}, async () => {
   const require = createRequire(`${root}/package.json`), {WebSocket,WebSocketServer} = require('ws');
   const {load,cleanup} = createTestCertificates();

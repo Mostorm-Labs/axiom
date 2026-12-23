@@ -11,7 +11,7 @@ import {createLoopbackTlsHost} from '../tls-host.mjs';
 import {createMountedLiveAdapter} from '../../src/demo-live-native-adapter.mjs';
 import {createDemoLiveControl} from '../../src/demo-live-control.mjs';
 
-const root=process.env.AXIOM_P1_WIRE49_DIR;
+const root=(process.env.AXIOM_P1_WIRE49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('mounted adapter with real mTLS and 49 wire fences switch, revoke and reconnect', {skip:!root}, async () => {
   const {LiveRpcServer}=await import(pathToFileURL(`${root}/live-rpc.ts`).href);
   const {WebSocket,WebSocketServer}=createRequire(`${root}/package.json`)('ws');

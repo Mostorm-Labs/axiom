@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {createTestCertificates} from './test-certificates.mjs';
 import {startFixtures} from './winhttp-fixtures.mjs';
 
-const root=process.env.AXIOM_P1_WIRE49_DIR;
+const root=(process.env.AXIOM_P1_WIRE49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('isolated WinHTTP fixtures provide echo, redirect and disconnect endpoints', {skip:!root}, async () => {
   const {WebSocket,WebSocketServer}=createRequire(`${root}/package.json`)('ws');
   const {load,cleanup}=createTestCertificates();let fixture;

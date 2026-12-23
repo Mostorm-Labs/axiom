@@ -9,7 +9,7 @@ import {createTrustedDemoAgent} from '../../src/demo-live-trusted.mjs';
 import {createLoopbackTlsHost} from '../tls-host.mjs';
 import {createTestCertificates} from './test-certificates.mjs';
 
-const root = process.env.AXIOM_P1_TRUSTED_49_DIR;
+const root = (process.env.AXIOM_P1_TRUSTED_49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('trusted Agent and 49 route use real mTLS with a simulated registration host', {skip:!root}, async () => {
   const {LiveRpcServer} = await import(pathToFileURL(`${root}/live-rpc.ts`).href);
   const {WebSocket,WebSocketServer} = createRequire(`${root}/package.json`)('ws');

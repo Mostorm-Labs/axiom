@@ -8,7 +8,7 @@ import {createLiveAgent} from '../../../../packages/axiom-live/index.mjs';
 import {createWindowsLiveHost} from '../host.mjs';
 import {createPairingPolicy} from '../pairing.mjs';
 
-const root = process.env.AXIOM_P1_49_DIR;
+const root = (process.env.AXIOM_P1_49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('49 loopback routing with simulated authenticated board grants', {skip:!root}, async () => {
   const {LiveRpcServer} = await import(pathToFileURL(`${root}/live-rpc.ts`).href);
   const require = createRequire(`${root}/package.json`), WS = require('ws');

@@ -8,7 +8,7 @@ import {once} from 'node:events';
 import {createTestCertificates} from './test-certificates.mjs';
 import {createLoopbackTlsHost} from '../tls-host.mjs';
 
-const root=process.env.AXIOM_P1_WIRE49_DIR;
+const root=(process.env.AXIOM_P1_WIRE49_DIR || process.cwd() + '/packages/axiom-mcp/src');
 test('process exit closes the simulated native adapter connection', {skip:!root,timeout:20000}, async () => {
   const {LiveRpcServer}=await import(pathToFileURL(`${root}/live-rpc.ts`).href);
   const {WebSocketServer}=createRequire(`${root}/package.json`)('ws');

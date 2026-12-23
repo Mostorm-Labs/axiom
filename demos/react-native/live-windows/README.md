@@ -46,11 +46,11 @@ The standalone `demo-live-trusted.mjs` Agent forwards requests to its supplied
 public Controller only after the current socket receives the matching trusted
 registration confirmation. Its native socket factory is behind the disabled
 Windows qualification gate described above.
-With the committed 49 `live-rpc.ts` and `ws` placed in an isolated directory,
-run the wire test with:
+From the repository root, after installing the MCP package dependencies, run
+the wire test against the integrated route with:
 
 ```sh
-AXIOM_P1_WIRE49_DIR=<directory> node --experimental-transform-types --test demos/react-native/live-windows/test/demo-live-wire49.test.mjs
+node --experimental-transform-types --test demos/react-native/live-windows/test/demo-live-wire49.test.mjs
 ```
 
 The native preflight's standalone Windows build entry is
@@ -84,10 +84,9 @@ pre-provisioned certificates with an accessible non-exportable CNG key.
 
 The mock tests run with `node --test demos/react-native/live-windows/test/*.test.mjs`.
 They exercise the actual P0 Agent and a simulated socket and controller. An
-optional test uses 49's committed local route with real loopback WebSockets and
-simulated device authentication and Controller. It needs a separate directory
-containing 49's committed `live-rpc.ts` and its `ws` dependency, then runs with
-`AXIOM_P1_49_DIR=<directory> node --experimental-transform-types --test demos/react-native/live-windows/test/route49.test.mjs`.
+test uses the integrated local route with real loopback WebSockets and
+simulated device authentication and Controller. From the repository root run
+`node --experimental-transform-types --test demos/react-native/live-windows/test/route49.test.mjs`.
 The TLS test uses temporary test certificates, verified on both endpoints, and
 does not modify system trust. These tests do not verify RN's WebSocket, random
 ID provider, native Controller, Windows credential APIs, a physical device, or
@@ -102,13 +101,11 @@ the approved device. Do not run those tests against a real large screen without
 separate authorization.
 
 To exercise the 49 wire handshake and this host against **real Web SDK/WASM
-Controllers** on one Mac, use a separately built matching Web SDK, the 49
-`eba5c706fbf581e5f8393e9c0650c60415bf83cd` `live-rpc.ts` and its `ws` package,
-plus an existing `playwright-core` installation and Chrome executable:
+Controllers** on one Mac, use a separately built matching Web SDK, the integrated
+route and its `ws` package, plus a `playwright-core` installation and Chrome executable:
 
 ```sh
 AXIOM_P1_WEB_SDK=<absolute-web-sdk-js-dir> \
-AXIOM_P1_WIRE49_DIR=<absolute-isolated-49-dir> \
 AXIOM_P1_BROWSER_MODULES=<absolute-node-modules-dir> \
 AXIOM_P1_CHROME=<absolute-chrome-executable> \
 node --experimental-transform-types --test demos/react-native/live-windows/test/real-web-mtls49.test.mjs

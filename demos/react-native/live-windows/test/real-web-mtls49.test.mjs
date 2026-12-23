@@ -15,7 +15,7 @@ import {createLoopbackTlsHost} from '../tls-host.mjs';
 import {createMountedLiveAdapter} from '../../src/demo-live-native-adapter.mjs';
 import {createDemoLiveControl} from '../../src/demo-live-control.mjs';
 
-const sdk=process.env.AXIOM_P1_WEB_SDK, root=process.env.AXIOM_P1_WIRE49_DIR, modules=process.env.AXIOM_P1_BROWSER_MODULES;
+const sdk=process.env.AXIOM_P1_WEB_SDK, root=(process.env.AXIOM_P1_WIRE49_DIR || process.cwd() + '/packages/axiom-mcp/src'), modules=process.env.AXIOM_P1_BROWSER_MODULES;
 const chrome=process.env.AXIOM_P1_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const shape=(id,x)=>({id,kind:'shape',shape:'rectangle',transform:[1,0,0,1,x,30],width:50,height:50,
   style:{fill:[0.9,0.8,0.2,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:4,opacity:1}});

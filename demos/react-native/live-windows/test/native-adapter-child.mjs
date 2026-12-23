@@ -4,7 +4,7 @@ import {createHash,randomBytes,X509Certificate} from 'node:crypto';
 import {createMountedLiveAdapter} from '../../src/demo-live-native-adapter.mjs';
 import {createDemoLiveControl} from '../../src/demo-live-control.mjs';
 
-const {WebSocket}=createRequire(`${process.env.AXIOM_P1_WIRE49_DIR}/package.json`)('ws');
+const {WebSocket}=createRequire(`${(process.env.AXIOM_P1_WIRE49_DIR || process.cwd() + '/packages/axiom-mcp/src')}/package.json`)('ws');
 const [config]=await once(process,'message'), sessions=new Map();
 const push=(s,value)=>{if(s.wait){const resolve=s.wait;s.wait=undefined;resolve(value);}else s.queue.push(value);};
 const native={capabilities:async()=>JSON.stringify({verifiedTls:true,protectedPrivateKey:true,loopbackOnly:true}),
