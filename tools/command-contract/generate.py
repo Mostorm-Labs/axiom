@@ -89,7 +89,10 @@ def generate(contract):
     lines += [f"- `{entry['syntax']}`" for entry in contract['cli']]
     lines += ['', 'Inputs and outputs may use `-` where supported. See tools/axiom-cli/README.md for errors, ownership and platform limits.', '']
     def encoded(value): return json.dumps(value, ensure_ascii=False, indent=2) + '\n'
-    return {'request.schema.json': encoded(schema), 'mcp-tools.json': encoded(descriptors),
+    web_names = ['LiveTarget', 'LiveBasis', 'Scene', 'Changes', 'live_read', 'live_import', 'live_patch', 'live_patch_atomic', 'live_screenshot']
+    web_schema = {name: schema['$defs'][name] for name in web_names}
+    return {'../../../sdk/api/internal/web-command-schema.mjs': '// Generated from W0 by tools/command-contract/generate.py.\nexport default ' + encoded(web_schema).rstrip() + ';\n',
+            'request.schema.json': encoded(schema), 'mcp-tools.json': encoded(descriptors),
             'command-types.d.ts': '\n'.join(ts) + '\n', 'command-types.hpp': '\n'.join(cpp) + '\n',
             'command-reference.md': '\n'.join(lines),
             '../../../skills/axiom-scene/references/command-reference.md': '\n'.join(lines)}

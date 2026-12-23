@@ -16,7 +16,8 @@ JS_BASE_REQUIRED = JS_REQUIRED + tuple('internal/cpu-worker-' + name for name in
 ))
 JS_IMPORT_REQUIRED = ('internal/nearhub-worker.mjs', 'internal/nearhub-planner.mjs',
                       'internal/nearhub-planner.wasm')
-JS_REQUIRED = JS_BASE_REQUIRED + JS_IMPORT_REQUIRED
+JS_COMMANDS_REQUIRED = ('api/internal/web-commands.mjs', 'api/internal/web-command-schema.mjs')
+JS_REQUIRED = JS_BASE_REQUIRED + JS_IMPORT_REQUIRED + JS_COMMANDS_REQUIRED
 
 
 def required_js(package):
@@ -26,14 +27,18 @@ def required_js(package):
     enabled = features.get('nearhubLegacyImport', True)
     if not isinstance(enabled, bool):
         raise ValueError('invalid NearHub feature metadata')
-    return JS_REQUIRED if enabled else JS_BASE_REQUIRED
+    commands = features.get('webCommands', False)
+    if not isinstance(commands, bool):
+        raise ValueError('invalid Web command feature metadata')
+    return JS_BASE_REQUIRED + (JS_IMPORT_REQUIRED if enabled else ()) + (JS_COMMANDS_REQUIRED if commands else ())
 
 
 def validate_js_features(package, names):
     required = required_js(package)
-    missing = set(required) - set(names)
+    names = set(names)
+    missing = set(required) - names
     if missing:
         raise ValueError('missing required Web SDK assets: ' + ', '.join(sorted(missing)))
-    if required == JS_BASE_REQUIRED and set(JS_IMPORT_REQUIRED) & set(names):
+    if not package.get('axiomFeatures', {}).get('nearhubLegacyImport', True) and set(JS_IMPORT_REQUIRED) & names:
         raise ValueError('disabled NearHub importer contains worker assets')
     return required
