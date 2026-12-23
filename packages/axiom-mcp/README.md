@@ -13,7 +13,7 @@
   "mcpServers": {
     "axiom": {
       "command": "npx",
-      "args": ["-y", "--package=@mostorm/axiom-mcp@0.1.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
+      "args": ["-y", "--package=@mostorm/axiom-mcp@0.2.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
     }
   }
 }
@@ -32,7 +32,22 @@
 
 宿主从 `@mostorm/axiom-mcp` 导入 `createLiveBridge` 和 `registerLiveTools`，显式传入 SDK controller 和每次检查的授权函数，注册 `live_read`、`live_import`、`live_patch` 和 `live_screenshot`；宿主负责绑定操作者、画板身份和生命周期。截图调用公开的 SDK PNG 导出并返回图像和 generation，最大 8 MiB。它不发现 Runtime，不启动远程服务，也不自动连接现有桌面画板。SDK basis 含完整目标与 generation；SDK 检查陈旧、冲突，原样返回逐项结果及部分失败，未知结果必须先重新读取而非自动重试。适配器只串行化经过自己的调用；用户输入仍由 Runtime 协调。撤权阻止后续调用，不取消已开始的操作。成功是 Runtime 提交，既不表示已展示也不表示已持久化。
 
-实时内容可以包含尚未保存的用户修改；文件模式只看到已写入的文件。远程连接还需要独立设计身份认证、加密、目标授权、生命周期、撤权、限额和重连冲突协议。
+实时内容可以包含尚未保存的用户修改；文件模式只看到已写入的文件。
+
+### 本机 Live RPC（P0）
+
+也可显式启动独立的 stdio Live 模式，由本机浏览器 Agent 连接该服务；不提供远程或 LAN 访问。需要先安装匹配 SDK 的 MCP 依赖并运行 `npm run build`：
+
+```sh
+export AXIOM_LIVE_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+node dist/server.js --live-port 4187 --live-origin http://localhost:5173
+```
+
+令牌通过安全的进程外途径交给获得用户授权的 Agent，不放在 URL、共享文件、日志或命令行中。`--live-origin` 必须与 Agent 页面 Origin 精确匹配，HTTP 和 HTTPS 彼此不同；监听器只绑定 `127.0.0.1`。`--live-port 0` 可分配临时端口并在 stderr 打印；`--live-read-only` 禁止所有写工具。选择文件模式仍使用原有 `--directory` 和 `--target` 参数，不会启动 Live 监听器。
+
+客户端使用 `live_targets` 获取 `{sessionId,canvasId,connectionId}` 并传给 `live_read`、`live_import`、`live_patch`、`live_patch_atomic` 或 `live_screenshot`。`live_revoke` 立即关闭目标连接并在该进程生命周期内禁止该目标重新注册；已提交到 Agent 的写操作可能完成。`live_patch_atomic` 仅可在 Agent 宣告对应能力时调用；常规 patch 和 import 仍可能部分成功。写调用断线或超时返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，绝不自动重放：重新连接、重新读取 basis 和实际内容，再由调用者决定是否重试。Agent 的连接 ID 每次变化，旧 ID 不可复用。
+
+握手须符合仓库 `packages/axiom-live-protocol/contract.md`；消息上限 12 MiB、PNG 解码后上限 8 MiB，每秒最多 100 次调用或入站消息、每目标最多 32 个待处理请求、最多 16 个连接。协议及安全措施为本机集成候选，令牌持有者可注册目标，务必只授予用户明确选择的可信 Agent 和精确的可信页面来源。Runtime 提交不代表展示或 Axis 持久化。
 
 ## 复现和证据
 
