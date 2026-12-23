@@ -28,3 +28,27 @@ matching SDK. MCP npm dependencies came from the local cache with a source-only
 SDK module fallback for Node file validation; this is not a package release test.
 No Windows/RNW, mobile host, real consent UI, persisted storage, or remote network
 verification is claimed.
+
+## Baseline-matched source build
+
+The two-board test also passed on Chrome 159.0.8154.113 against a fresh Web SDK
+built from `git archive b464755e4386770240291d64f805fb76406ee601`, using the
+locked Semantic SDK resolved offline, the existing prebuilt Web Skia SDK and
+Emscripten 6.0.6. The archive SHA-256 was
+`9b33ac8df9a201817dae348c8cf7cd1e208fee769d838a1f3d6f0fb165f9a82f`; the
+installed WASM SHA-256 was
+`3b7f38df0b4bc3ac03685be66492326668250484b3b652bcb5cdce0cb6dbce0e`.
+The source archive has no Git metadata, so this SDK correctly reports
+`sourceRevision: "unknown"` and `dirty: true`; those build fields do not
+independently attest to the archive revision. The matching JS, WASM and resources
+were taken from the same install. This is an isolated development build, not a
+release-qualified artifact.
+
+On the trusted-adapter candidate, `npm test` passed 20 tests and
+`npm run test:contract` passed six. The adapter tests use isolated loopback
+WebSockets and a simulated verified-handle policy; they cover cross-device
+ownership, per-board grants, revoked liveness, response and dispatch fencing,
+reconnect, unknown writes, and the original loopback boundary. A locally
+packed MCP tarball also passed an external root-export smoke using cached
+dependencies and the source-only SDK fallback. These tests do not authenticate
+real devices or establish the correctness of a TLS/pairing implementation.
