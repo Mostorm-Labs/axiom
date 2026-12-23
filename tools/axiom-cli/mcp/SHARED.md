@@ -42,19 +42,21 @@ disconnected receives `LIVE_TARGET_UNAVAILABLE`. Reconcile the actual state
 before choosing a new write. The caller supplies input/output descriptors and
 must arrange SIGPIPE handling; secrets must arrive out of band.
 
-`supervise` uses a host-supplied process factory, so the host owns the actual
-spawn and its executable/arguments. The factory receives `fenced=false` for
+`run_supervisor` in `shared_host.hpp` starts the executable with `posix_spawn`
+and the owner's private control, status and fenced options. The caller passes
+an absolute executable path and owner arguments, without secrets; the child
+inherits the environment. The factory receives `fenced=false` for
 the first child and `true` for every replacement. A replacement must construct
 its owner fenced, reconnect Agents under fresh target identities, and only
 restore originally granted boards on an explicit trusted `authorize` control
-message. The child must watch its control socket for EOF, validate the control
-message, call `Owner::authorize`, emit its readiness/authorization results, and
-shut down its listeners and owner on EOF. The supervisor forwards validated
+message. `run_owner` constructs the IPC owner, emits readiness with the actual
+loopback port, processes authorization and returns on control EOF or shutdown;
+it stops and joins IPC callbacks before returning to the host. The supervisor forwards validated
 control messages, restarts at most five times with 100/200/400/800/1600 ms
 delays, and waits up to two seconds for shutdown before killing and reaping the
-child. The factory must not fork a multithreaded process without exec, and must
-close unrelated inherited descriptors. These requirements are part of the
-integration boundary, not yet supplied by the existing CLI.
+child. The supervisor must start before application threads, and the host must
+set close-on-exec on unrelated descriptors. The existing CLI still needs to
+wire these internal entry points.
 
 Standalone tests use the locked nlohmann-json 3.12.0 include directory:
 

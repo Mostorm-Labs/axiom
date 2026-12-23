@@ -84,8 +84,10 @@ struct Session::State {
   std::shared_ptr<Gate> gate;
   Grant grant;
   std::map<Key, std::uint64_t> reads;
+  std::shared_ptr<void> attachment;
 };
 Session::Session(std::shared_ptr<State> state) : state_(std::move(state)) {}
+std::shared_ptr<void>& Session::attachment() { return state_->attachment; }
 bool Session::allow(const Target& t, const std::string& action) {
   if (!valid(t) || (action != "read" && action != "write" && action != "revoke")) return false;
   if (action == "write") return begin_write(t).valid();

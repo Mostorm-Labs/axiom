@@ -41,6 +41,9 @@ class Session {
   // ticket local to that one tool call and never use it for a later request.
   WriteTicket begin_write(const Target&);
   bool validate_write(const WriteTicket&) const;
+  // Connection-local protocol state. Access only from this session's dispatch
+  // thread; it is destroyed with the session after the connection closes.
+  std::shared_ptr<void>& attachment();
   bool allow(const Target&, const std::string& action);
   ReadTicket begin_read(const Target&);
   void finish_read(const ReadTicket&, bool succeeded);
