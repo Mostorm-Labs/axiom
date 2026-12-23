@@ -47,14 +47,15 @@ bool valid_origin(const std::string& s) {
 } // namespace
 struct Loopback::Impl {
   struct Client {
-    int fd; std::mutex send_mutex; std::atomic<bool> done{false}; std::thread thread;
+    int fd; std::mutex send_mutex, lifetime_mutex; std::atomic<bool> done{false}; std::thread thread;
     explicit Client(int socket):fd(socket) {}
     bool frame(unsigned char opcode,const std::string& data) {
       std::lock_guard lock(send_mutex);
       FrameIO io; io.write=[this](const void* data,size_t n){return send_all(fd,data,n);};
       return write_server_frame(io,opcode,data);
     }
-    void close() { shutdown(fd,SHUT_RDWR); }
+    void close() { std::lock_guard lock(lifetime_mutex); if(fd>=0) shutdown(fd,SHUT_RDWR); }
+    void finish() { std::lock_guard lock(lifetime_mutex); if(fd>=0) {::close(fd);fd=-1;} }
   };
   Registry& registry; std::string origin,token; int listener=-1; std::uint16_t bound=0; std::atomic<bool> stopping{false}; std::thread accept_thread; std::mutex mutex; std::vector<std::shared_ptr<Client>> clients;
   Impl(Registry& r,std::uint16_t port,std::string o,std::string t):registry(r),origin(std::move(o)),token(std::move(t)) {
@@ -112,7 +113,7 @@ struct Loopback::Impl {
         auto response=Json::parse(text); registry.response(handle,response);
       }
     } catch(...) {}
-    if(!handle.empty())registry.disconnect(handle); c->close();close(c->fd);c->done=true;
+    if(!handle.empty())registry.disconnect(handle); c->close();c->finish();c->done=true;
   }
 };
 Loopback::Loopback(Registry& r,std::uint16_t p,std::string o,std::string t):impl_(std::make_unique<Impl>(r,p,std::move(o),std::move(t))){}

@@ -196,6 +196,15 @@ class Server {
 };
 } // namespace
 
+struct ProtocolSession::Impl {
+  Tools tools;
+  Server server;
+  explicit Impl(Tools t) : tools(std::move(t)), server(tools) {}
+};
+ProtocolSession::ProtocolSession(Tools tools) : impl_(std::make_unique<Impl>(std::move(tools))) {}
+ProtocolSession::~ProtocolSession() = default;
+Json ProtocolSession::process(const Json& message) { bool invoked = false; return impl_->server.process(message, invoked); }
+
 int serve_stdio(std::istream& input, std::ostream& output, const Tools& tools) {
   Server server(tools);
   std::string line;

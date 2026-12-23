@@ -33,8 +33,39 @@ registration at five seconds, client messages at 12 MiB, and PNG payloads at
 8 MiB; it rejects fragmented WebSocket messages. It uses an exact Origin and
 out-of-band token, but provides no TLS and is not intended for LAN exposure.
 The C++ trusted transport and per-client policy interfaces are internal seams;
-the current CLI does not expose a trusted TLS listener, shared-process proxy,
-or a user-facing pairing flow. Non-macOS Live builds require explicit CMake
+the current CLI does not expose a trusted TLS listener or a user-facing pairing
+flow. Non-macOS Live builds require explicit CMake
 opt-in and OpenSSL Crypto for the WebSocket upgrade; ordinary offline builds do
 not add an OpenSSL dependency. The native executable itself has no Node or
 Python runtime dependency.
+
+## Shared owner and proxies
+
+For local multi-client use, an explicit supervisor starts the listener and
+private IPC owner. Supply a canonical directory owned by the current user with
+mode 0700, an `AXIOM_LIVE_TOKEN` for the browser Agent and an
+`AXIOM_SHARED_GRANTS` JSON array via the supervisor's private environment. Each
+element has `token` and `targets`; each target specifies `sessionId`,
+`canvasId`, and explicit boolean `read`, `write`, and `revoke`. Tokens must be
+independent, unpredictable strings of at least 32 bytes. A minimal example of
+the configuration shape (placeholders only) is:
+
+```json
+[{"token":"REPLACE_WITH_32_OR_MORE_RANDOM_BYTES","targets":[{"sessionId":"session","canvasId":"canvas","read":true,"write":true,"revoke":false}]}]
+```
+
+Start `axiom mcp --shared-supervisor --shared-directory <dir> --live-port <port>
+--live-origin <exact-origin>` with that environment. Its stdin/stdout carry
+supervisor control and status JSON lines, not MCP. On startup it emits a ready
+status containing the actual port and owner PID. For each MCP client start
+`axiom mcp --shared-proxy --shared-directory <dir>` with its own
+`AXIOM_SHARED_TOKEN`; the proxy uses stdin/stdout for MCP and reconnects to a
+replacement owner without replaying calls. IPC prevents access by other user
+accounts, not a hostile process running as the same account.
+
+After a crash, the supervisor starts a fenced owner. An operator must send
+`{"type":"authorize","requestId":"1","sessionId":"...","canvasId":"..."}` to its control
+stdin before the original granted board can be accessed again. The Agent must
+reconnect with a fresh target and each client must read a fresh basis. A write
+interrupted in flight has an unknown outcome. The supervisor stops its owner
+when the control channel closes; its role does not expose TLS or pair devices.

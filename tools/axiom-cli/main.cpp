@@ -5,6 +5,7 @@
 #ifdef AXIOM_CLI_LIVE
 #include "live/loopback.hpp"
 #include "live/tools.hpp"
+#include "live/shared_entry.hpp"
 #endif
 #endif
 #include <cerrno>
@@ -59,6 +60,9 @@ int main(int argc,char** argv) {
   try {
 #ifdef AXIOM_CLI_MCP
     if(argc>=2 && std::string(argv[1])=="mcp") {
+#ifdef AXIOM_CLI_LIVE
+      int shared_status=0; if(axiom::cli::live::shared_entry(argc,argv,shared_status)) return shared_status;
+#endif
       std::string directory, target, output;
 #ifdef AXIOM_CLI_LIVE
       std::string live_port, live_origin; bool live_read_only=false;
