@@ -32,23 +32,46 @@ The Agent advertises `scene.patchAtomic` only if its SDK actually guarantees
 atomicity. Ordinary scene.patch and import may return a partial result.
 
 JSON-RPC errors have `{code,message,data?}`. Codes -32700, -32600, -32601,
--32602 and -32603 have their standard meanings. Use -32001 for denied/revoked,
--32002 for target unavailable/stale connection, -32003 for unsupported
+-32602 and -32603 have their standard meanings. Use -32001 for access denied,
+-32002 for unavailable, revoked or stale target, -32003 for unsupported
 capability, -32004 for limit exceeded, -32005 for operation timeout and -32006
 for an unknown write outcome. Error details MUST NOT include credentials.
+The server dispatches at most one request per target at a time and does not
+queue. Additional calls return `LIVE_BUSY_NOT_DISPATCHED`; they are known not
+to have reached the Agent. Every write requires a successful `scene.read` on
+the current connection and the exact complete basis it returned. A dispatched
+write consumes that read, regardless of success, rejection, error or unknown
+outcome; a later write requires another read. Missing read and mismatched basis
+return `LIVE_READ_REQUIRED_NOT_DISPATCHED` and
+`LIVE_BASIS_MISMATCH_NOT_DISPATCHED`, respectively. These errors are known to
+occur before dispatch and do not imply a Runtime result.
+
 On disconnect or timeout after a write has been dispatched, the result is
-unknown even if it may have committed. Never replay it automatically; reconnect,
-select the new connectionId and read a fresh basis before any deliberate retry.
-On server revocation deny new calls and close the connection; requests already
-sent to the Agent may still enter the SDK until the Agent observes closure,
-and already admitted SDK operations may complete. The host must revoke its
-local Agent grant as well when the user revokes access or changes the board.
-A Runtime commit is not presentation or durability.
+unknown even if it may have committed; the MCP error is
+`LIVE_WRITE_OUTCOME_UNKNOWN`. Agent-side write errors are also conservatively
+reported as unknown. A timed-out request retains the target's in-flight slot
+until its late response or connection closure; a late response does not become
+a fresh read or change the caller's unknown result. Never replay a write
+automatically. Reconnect, select the new connectionId and read a fresh basis
+before any deliberate retry; a read alone does not prove that an old admitted
+operation has stopped, so the SDK must still enforce basis and commit checks.
+
+Server revocation immediately blocks new dispatch and closes the connection;
+there is no server queue. An already dispatched request cannot be recalled,
+may still enter the SDK until the Agent observes closure, and may complete
+afterwards. The host must revoke its local Agent grant as well when the user
+revokes access or changes the board. Revoked targets, unknown targets and old
+connection IDs all return `LIVE_TARGET_UNAVAILABLE` before dispatch, hiding
+whether a target exists or was revoked. A Runtime commit is not presentation
+or durability.
 
 The server generates a fresh request ID per call. IDs correlate responses;
 they are not idempotency keys, and v1 does not guarantee deduplication if a
 sender repeats an ID. A sender MUST NOT replay a write or reuse an outstanding
-ID. A late or duplicate response to an already settled request is ignored.
+ID. An Agent MUST reject or suppress duplicate request IDs without executing a
+write twice; it MUST require a new read after a structured `STALE` failure or
+other outcome requiring reconciliation. A late or duplicate response to an
+already settled request is ignored.
 
 The listener binds only 127.0.0.1. Limit frame/message size, request rate,
 connections, outstanding requests and screenshot size; do not log payloads or

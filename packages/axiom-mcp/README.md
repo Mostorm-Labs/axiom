@@ -45,15 +45,17 @@ node dist/server.js --live-port 4187 --live-origin http://localhost:5173
 
 令牌通过安全的进程外途径交给获得用户授权的 Agent，不放在 URL、共享文件、日志或命令行中。`--live-origin` 必须与 Agent 页面 Origin 精确匹配，HTTP 和 HTTPS 彼此不同；监听器只绑定 `127.0.0.1`。`--live-port 0` 可分配临时端口并在 stderr 打印；`--live-read-only` 禁止所有写工具。选择文件模式仍使用原有 `--directory` 和 `--target` 参数，不会启动 Live 监听器。
 
-客户端使用 `live_targets` 获取 `{sessionId,canvasId,connectionId}` 并传给 `live_read`、`live_import`、`live_patch`、`live_patch_atomic` 或 `live_screenshot`。`live_revoke` 立即关闭目标连接并在该进程生命周期内禁止该目标重新注册；已提交到 Agent 的写操作可能完成。`live_patch_atomic` 仅可在 Agent 宣告对应能力时调用；常规 patch 和 import 仍可能部分成功。写调用断线或超时返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，绝不自动重放：重新连接、重新读取 basis 和实际内容，再由调用者决定是否重试。Agent 的连接 ID 每次变化，旧 ID 不可复用。
+客户端使用 `live_targets` 获取 `{sessionId,canvasId,connectionId}` 并传给 `live_read`、`live_import`、`live_patch`、`live_patch_atomic` 或 `live_screenshot`。同一目标只允许一个在途调用，不排队：额外调用返回确定未派发的 `LIVE_BUSY_NOT_DISPATCHED`。每次写之前都须先成功 `live_read`，并原样传入完整 basis；写一经派发即消耗该 basis。未读或 basis 不匹配分别返回 `LIVE_READ_REQUIRED_NOT_DISPATCHED`、`LIVE_BASIS_MISMATCH_NOT_DISPATCHED`。
 
-握手须符合仓库 `packages/axiom-live-protocol/contract.md`；消息上限 12 MiB、PNG 解码后上限 8 MiB，每秒最多 100 次调用或入站消息、每目标最多 32 个待处理请求、最多 16 个连接。协议及安全措施为本机集成候选，令牌持有者可注册目标，务必只授予用户明确选择的可信 Agent 和精确的可信页面来源。Runtime 提交不代表展示或 Axis 持久化。
+`live_revoke` 立即阻止新派发、关闭连接，并在该进程生命周期内禁止该目标重新注册。撤权目标、未知目标与旧连接统一返回 `LIVE_TARGET_UNAVAILABLE`，以隐藏目标状态；已派发的写无法撤回，可能完成。`live_patch_atomic` 仅可在 Agent 宣告对应能力时调用；常规 patch 和 import 仍可能部分成功。已派发写入断线、超时或 Agent 报错返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，绝不自动重放；超时请求占用在途槽位直到迟到响应或连接关闭。重新读取 basis 和实际内容后，再由调用者决定是否重试；读取本身不能证明旧操作已停止，SDK 仍须校验 basis。Agent 的连接 ID 每次变化，旧 ID 不可复用。
+
+握手须符合仓库 `packages/axiom-live-protocol/contract.md`；消息上限 12 MiB、PNG 解码后上限 8 MiB，每秒最多 100 次调用或入站消息、每目标最多一个在途请求、最多 16 个连接。协议及安全措施为本机集成候选，令牌持有者可注册目标，务必只授予用户明确选择的可信 Agent 和精确的可信页面来源。Runtime 提交不代表展示或 Axis 持久化。
 
 ## 复现和证据
 
 `npm test` 构建后测试真实 MCP stdio 客户端、文件安全检查及模拟实时宿主；它不证明真实 UI、Axis 保存重开或远程行为。包外安装验证使用 SDK 候选 tarball 和 MCP 的 `npm pack` 产物，调用安装后的 CLI 创建、保存、重开场景并导入实时入口。此前原生 Runtime 验证见本工作区既有记录；该验证与本次隔离安装测试不同。
 
-`npm run test:contract` 使用真实本机 Server、B 的 `00e7fb2992026dabf82c762d71b3bf692dabc597` Agent 和模拟 Controller 验证撤权、断线、重复 ID、basis 及未知写入。默认从本地 Git 对象读取该 Agent 到临时目录；若对象不可用，可设置 `AXIOM_LIVE_AGENT_PATH` 指向待验证的 Agent 文件。该测试不使用真实 Runtime 或浏览器。Server 对 Agent 的所有写入错误保守返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，包括 Agent 报告的已知拒绝；必须先读回再决定是否重试。调用 ID 是响应关联标识而非幂等键，发送方不得重复发送写请求。
+`npm run test:contract` 使用真实本机 Server、当前集成的 `packages/axiom-live/index.mjs` 和模拟 Controller 验证撤权、断线、重复 ID、basis 及未知写入；也可设置 `AXIOM_LIVE_AGENT_PATH` 指向隔离目录中的候选 Agent。没有集成 Agent 时该测试明确失败。该测试不使用真实 Runtime 或浏览器。Server 对 Agent 的所有写入错误保守返回 `LIVE_WRITE_OUTCOME_UNKNOWN`，包括 Agent 报告的已知拒绝；必须先读回再决定是否重试。调用 ID 是响应关联标识而非幂等键，发送方不得重复发送写请求。
 
 流程图演示使用真实 MCP 客户端调用本服务，之后用单独的无头 Chrome 和匹配 Web SDK/WASM 渲染：
 
