@@ -100,3 +100,24 @@ Demo, obtain device and board consent, then test wrong device, revocation,
 disconnect during a write, reselect/read, edits/readback and PNG screenshot on
 the approved device. Do not run those tests against a real large screen without
 separate authorization.
+
+To exercise the 49 wire handshake and this host against **real Web SDK/WASM
+Controllers** on one Mac, use a separately built matching Web SDK, the 49
+`eba5c706fbf581e5f8393e9c0650c60415bf83cd` `live-rpc.ts` and its `ws` package,
+plus an existing `playwright-core` installation and Chrome executable:
+
+```sh
+AXIOM_P1_WEB_SDK=<absolute-web-sdk-js-dir> \
+AXIOM_P1_WIRE49_DIR=<absolute-isolated-49-dir> \
+AXIOM_P1_BROWSER_MODULES=<absolute-node-modules-dir> \
+AXIOM_P1_CHROME=<absolute-chrome-executable> \
+node --experimental-transform-types --test demos/react-native/live-windows/test/real-web-mtls49.test.mjs
+```
+
+The test listens only on loopback and creates temporary mTLS certificates. It
+uses a Node replacement for the Windows transport, certificate inspection and
+both authorization stores; the Controller calls execute in isolated Chrome
+against the supplied Web SDK. A write response is intentionally held after the
+real Controller commits so revocation can test the unknown-result/no-replay
+case. This does not qualify WinHTTP, CNG, Windows Credential Manager, the RNW
+native Controller or physical devices. The Demo qualification gate remains off.
