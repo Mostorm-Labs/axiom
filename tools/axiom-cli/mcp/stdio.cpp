@@ -4,6 +4,7 @@
 #include <istream>
 #include <ostream>
 #include <set>
+#include <streambuf>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -19,7 +20,11 @@ Json error(const Json& id, int code, const char* message) {
           {"error", {{"code", code}, {"message", message}}}};
 }
 Json success(const Json& id, Json result) {
-  return {{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}};
+  Json response = Json::object();
+  response["jsonrpc"] = "2.0";
+  response["id"] = id;
+  response["result"] = std::move(result);
+  return response;
 }
 bool valid_id(const Json& id) {
   return id.is_string() || id.is_number_integer();
@@ -58,17 +63,57 @@ Json parse_frame(const std::string& line) {
   });
 }
 
-bool send(std::ostream& out, const Json& message) {
-  std::string frame;
-  try { frame = message.dump(-1, ' ', false, Json::error_handler_t::strict); }
-  catch (const std::exception&) {
-    frame = error(message.value("id", Json()), -32603, "Invalid response encoding").dump();
+struct OutputLimit : std::exception {};
+
+// Serialize into a bounded staging buffer before writing any protocol bytes.
+// In particular, counting source string characters would miss JSON escaping.
+class LimitedBuffer final : public std::streambuf {
+ public:
+  const std::string& data() const { return data_; }
+ protected:
+  std::streamsize xsputn(const char* data, std::streamsize size) override {
+    if (size < 0 || static_cast<std::size_t>(size) > kMaxOutput - data_.size())
+      throw OutputLimit{};
+    data_.append(data, static_cast<std::size_t>(size));
+    return size;
   }
-  if (frame.size() > kMaxOutput) {
-    const auto id = message.value("id", Json());
-    frame = error(id, -32603, "Response exceeds size limit").dump();
+  int_type overflow(int_type ch) override {
+    if (traits_type::eq_int_type(ch, traits_type::eof())) return traits_type::not_eof(ch);
+    if (data_.size() == kMaxOutput) throw OutputLimit{};
+    data_.push_back(traits_type::to_char_type(ch));
+    return ch;
   }
-  out.write(frame.data(), static_cast<std::streamsize>(frame.size()));
+ private:
+  std::string data_;
+};
+
+void serialize(LimitedBuffer& buffer, const Json& message) {
+  std::ostream stream(&buffer);
+  stream.exceptions(std::ios::badbit | std::ios::failbit);
+  stream << message;
+}
+
+bool send(std::ostream& out, const Json& message, bool tool_invoked) {
+  LimitedBuffer frame;
+  const char* reason = nullptr;
+  try { serialize(frame, message); }
+  catch (const OutputLimit&) {
+    reason = tool_invoked
+        ? "Response exceeds size limit; tool may have changed state; inspect state before retrying"
+        : "Response exceeds size limit";
+  } catch (const std::exception&) {
+    reason = tool_invoked
+        ? "Invalid response encoding; tool may have changed state; inspect state before retrying"
+        : "Invalid response encoding";
+  }
+  if (reason) {
+    LimitedBuffer fallback;
+    try { serialize(fallback, error(message.value("id", Json()), -32603, reason)); }
+    catch (const std::exception&) { return false; }
+    out.write(fallback.data().data(), static_cast<std::streamsize>(fallback.data().size()));
+  } else {
+    out.write(frame.data().data(), static_cast<std::streamsize>(frame.data().size()));
+  }
   out.put('\n');
   out.flush();
   return bool(out);
@@ -79,7 +124,7 @@ class Server {
   explicit Server(const Tools& tools) : tools_(tools) {}
 
   // Null means no response, including notifications and peer responses.
-  Json process(const Json& msg) {
+  Json process(const Json& msg, bool& tool_invoked) {
     if (!msg.is_object()) return error(nullptr, -32600, "Invalid Request");
     const bool has_id = msg.contains("id");
     const Json id = has_id && valid_id(msg["id"]) ? msg["id"] : Json();
@@ -130,17 +175,18 @@ class Server {
             (params.contains("arguments") && !params["arguments"].is_object()))
           return error(id, -32602, "Invalid params");
         if (!tools_.call_tool) return error(id, -32603, "Internal error");
+        tool_invoked = true;
         auto result = tools_.call_tool(params["name"].get<std::string>(),
                                        params.value("arguments", Json::object()));
         if (!result.is_object() || !result.contains("content") || !result["content"].is_array())
-          return error(id, -32603, "Invalid tool result");
+          return error(id, -32603, "Invalid tool result; tool may have changed state; inspect state before retrying");
         return success(id, std::move(result));
       }
       return error(id, -32601, "Method not found");
     } catch (const std::exception&) {
-      return error(id, -32603, "Internal error");
+      return error(id, -32603, tool_invoked ? "Tool failed; it may have changed state; inspect state before retrying" : "Internal error");
     } catch (...) {
-      return error(id, -32603, "Internal error");
+      return error(id, -32603, tool_invoked ? "Tool failed; it may have changed state; inspect state before retrying" : "Internal error");
     }
   }
  private:
@@ -158,12 +204,21 @@ int serve_stdio(std::istream& input, std::ostream& output, const Tools& tools) {
     if (read == Read::eof) return 0;
     if (read == Read::io_error) return 1;
     Json response;
-    if (read == Read::oversized) response = error(nullptr, -32700, "Frame exceeds size limit");
+    bool tool_invoked = false;
+    if (read == Read::oversized) response = error(nullptr, -32700, "Frame exceeds size limit; request not executed");
     else {
-      try { response = server.process(parse_frame(line)); }
+      Json message;
+      try { message = parse_frame(line); }
       catch (const std::exception&) { response = error(nullptr, -32700, "Parse error"); }
+      if (response.is_null()) {
+        try { response = server.process(message, tool_invoked); }
+        catch (const std::exception&) {
+          response = error(message.is_object() ? message.value("id", Json()) : Json(), -32603,
+              tool_invoked ? "Tool failed; it may have changed state; inspect state before retrying" : "Internal error");
+        }
+      }
     }
-    if (!response.is_null() && !send(output, response)) return 1;
+    if (!response.is_null() && !send(output, response, tool_invoked)) return 1;
   }
 }
 } // namespace axiom::mcp

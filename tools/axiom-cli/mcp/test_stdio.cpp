@@ -4,6 +4,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using axiom::mcp::Json;
@@ -34,6 +35,79 @@ static std::string init(const std::string& version, const std::string& id) {
                          {"clientInfo",{{"name","test"},{"version","1"}}}}}}.dump() + "\n";
 }
 static const std::string ready = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+
+static void output_and_cancellation_boundaries() {
+  constexpr std::size_t limit = 16u * 1024u * 1024u;
+  auto result = [](std::string text) {
+    return Json{{"content", Json::array({{{"type", "text"}, {"text", std::move(text)}}})}};
+  };
+  const auto overhead = Json{{"jsonrpc", "2.0"}, {"id", 10}, {"result", result("")}}.dump().size();
+  const auto count = (limit - overhead) / 6; // Each U+0001 serializes as six bytes.
+  const auto remainder = (limit - overhead) % 6;
+  std::string requests = init("2025-06-18", "i") + ready;
+  // Oversized but syntactically valid request: no callback may run.
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"mutate\",\"arguments\":{\"padding\":\"";
+  requests += std::string(8u * 1024u * 1024u, 'a');
+  requests += "\"}}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"boundary\"}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"mutate\"}}\n";
+  const auto cancellation_position = requests.size();
+  requests += "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":11}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"state\"}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"invalid_utf8\"}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"throws\"}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"state\"}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"escapes\"}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"invalid_result\"}}\n";
+  requests += "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"tools/call\",\"params\":{\"name\":\"state\"}}\n";
+  std::istringstream input(requests);
+  std::ostringstream output;
+  int mutations = 0;
+  const auto owner = std::this_thread::get_id();
+  axiom::mcp::Tools tools{[] { return Json::array(); },
+      [&](const std::string& name, const Json&) -> Json {
+        assert(std::this_thread::get_id() == owner);
+        if (name == "boundary") return result(std::string(count, '\x01') + std::string(remainder, 'a'));
+        if (name == "mutate") {
+          // The cancellation is already queued in the input but has not been read.
+          assert(input.tellg() == std::streampos(cancellation_position));
+          ++mutations;
+          return result(std::string(count + 1, '\x01') + std::string(remainder, 'a'));
+        }
+        if (name == "state") return result(std::to_string(mutations));
+        if (name == "invalid_utf8") { ++mutations; return result(std::string(1, '\xff')); }
+        if (name == "throws") { ++mutations; throw std::runtime_error("private"); }
+        if (name == "invalid_result") { ++mutations; return Json::object(); }
+        return result("quote \" slash \\ newline \n tab \t \xe4\xb8\xad");
+      }};
+  assert(axiom::mcp::serve_stdio(input, output, tools) == 0);
+  assert(mutations == 4);
+  std::istringstream frames(output.str());
+  std::string line;
+  auto next = [&] { assert(static_cast<bool>(std::getline(frames, line))); return Json::parse(line); };
+  assert(next()["id"] == "i");
+  const auto oversized_input = next();
+  assert(oversized_input["id"].is_null() && oversized_input["error"]["message"].get<std::string>().find("not executed") != std::string::npos);
+  auto boundary = next();
+  assert(line.size() == limit);
+  assert(boundary["id"] == 10 && boundary["result"]["content"][0]["text"].get<std::string>().size() == count + remainder);
+  boundary = nullptr;
+  const auto oversized_output = next();
+  assert(oversized_output["id"] == 11 && oversized_output["error"]["code"] == -32603);
+  assert(oversized_output["error"]["message"].get<std::string>().find("exceeds size limit") != std::string::npos);
+  assert(oversized_output["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  assert(next()["result"]["content"][0]["text"] == "1");
+  const auto invalid = next();
+  assert(invalid["id"] == 13 && invalid["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  const auto thrown = next();
+  assert(thrown["id"] == 14 && thrown["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  assert(next()["result"]["content"][0]["text"] == "3");
+  assert(next()["result"]["content"][0]["text"] == "quote \" slash \\ newline \n tab \t \xe4\xb8\xad");
+  const auto invalid_result = next();
+  assert(invalid_result["id"] == 17 && invalid_result["error"]["message"].get<std::string>().find("inspect state before retrying") != std::string::npos);
+  assert(next()["result"]["content"][0]["text"] == "4");
+  assert(!std::getline(frames, line));
+}
 
 int main() {
   // Two client-shaped transcripts: legacy version with string IDs and a newer
@@ -76,4 +150,5 @@ int main() {
   std::ostringstream failed_output;
   failed_output.setstate(std::ios::badbit);
   assert(axiom::mcp::serve_stdio(input, failed_output, {}) == 1);
+  output_and_cancellation_boundaries();
 }

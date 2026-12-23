@@ -14,10 +14,23 @@ offered for unknown versions), initialized notification, ping, tools/list and
 tools/call. No batch, resources, prompts, or server-initiated requests are
 implemented. Initialization must complete before tool requests. Input frames
 are limited to 8 MiB, JSON nesting to 64, and serialized responses to 16 MiB;
-an oversized input is drained through its newline before processing continues.
-The response cap is checked after serialization and does not bound memory used
-inside a tool callback. Duplicate keys and malformed JSON are rejected. An
+an oversized input is drained through its newline before processing continues,
+and is rejected before any tool runs. Output is serialized into a bounded
+16 MiB staging buffer before any bytes of the frame are written; the limit
+counts escaped UTF-8 JSON bytes, excluding the terminating newline. Oversized
+output is discarded and replaced by a JSON-RPC error, then processing continues.
+The cap does not bound the JSON result already allocated by a callback, its
+temporary allocations, or total process memory; the buffer's allocator may
+reserve more than its logical contents. Duplicate keys and malformed JSON are rejected. An
 unterminated final JSON value at EOF is accepted. Each response is flushed.
+
+A tool may already have changed state when its response is oversized, invalid,
+or throws. Those errors explicitly say to inspect state before retrying; they do
+not assert rollback or commit. A client must re-query the draft/revision or
+otherwise reconcile the outcome before deciding whether to retry a mutation.
+If output itself fails or the process exits, no error response can be promised,
+and a pending tool's outcome is likewise unknown. The callback interface and
+native owner-thread execution are unchanged.
 
 The server serializes input and execution on one thread, preserving the native
 SDK's thread ownership. It accepts cancellation notifications without a reply,
