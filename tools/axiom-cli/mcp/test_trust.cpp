@@ -63,6 +63,12 @@ static void exchange(Pair& p, const std::string& expected) {
 }
 int main(int argc, char** argv) {
   std::signal(SIGPIPE, SIG_IGN);
+  assert(axiom::mcp::trust::valid_id(std::string(256, 'a')));
+  assert(!axiom::mcp::trust::valid_id(std::string(257, 'a')));
+  std::string chinese; for (int i = 0; i < 256; ++i) chinese += "板";
+  assert(axiom::mcp::trust::valid_id(chinese));
+  assert(!axiom::mcp::trust::valid_id(chinese + "板"));
+  assert(!axiom::mcp::trust::valid_id("\xC0\x80"));
   assert(argc == 2); const std::string dir = argv[1];
   Authority auth; Board a{"session", "a"}, b{"session", "b"};
   assert(!auth.pair("bad", "not a certificate"));

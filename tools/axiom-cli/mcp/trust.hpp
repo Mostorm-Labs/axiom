@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -10,6 +11,8 @@ namespace axiom::mcp::trust {
 
 enum class Action { Register, Read, Write };
 struct Board { std::string session; std::string canvas; };
+// Live protocol IDs are UTF-8 strings limited by UTF-16 code units.
+bool valid_id(const std::string& id, std::size_t max_units = 256);
 
 // Private host-owned policy. The host must independently verify device identity
 // and obtain explicit operator consent before calling pair or rotate. Nothing

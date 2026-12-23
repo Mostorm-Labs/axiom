@@ -20,7 +20,6 @@ using BoardKey = std::pair<std::string, std::string>;
 struct Grant { bool read; bool write; };
 struct Device { Cert cert; Fingerprint fingerprint; std::map<BoardKey, Grant> grants; };
 
-bool valid_id(const std::string& id) { return !id.empty() && id.size() <= 256; }
 bool valid_board(const Board& b) { return valid_id(b.session) && valid_id(b.canvas); }
 bool current(X509* cert) {
   return cert && X509_cmp_current_time(X509_get0_notBefore(cert)) < 0 &&
@@ -41,6 +40,25 @@ bool fingerprint(X509* cert, Fingerprint& out) {
   return X509_digest(cert, EVP_sha256(), out.data(), &n) == 1 && n == out.size();
 }
 } // namespace
+
+bool valid_id(const std::string& s, std::size_t max_units) {
+  if (s.empty()) return false;
+  std::size_t units = 0;
+  for (std::size_t i = 0; i < s.size();) {
+    auto c = static_cast<unsigned char>(s[i++]); unsigned code = 0; std::size_t extra = 0;
+    if (c < 0x80) code = c;
+    else if (c >= 0xc2 && c <= 0xdf) { code = c & 0x1f; extra = 1; }
+    else if (c >= 0xe0 && c <= 0xef) { code = c & 0x0f; extra = 2; }
+    else if (c >= 0xf0 && c <= 0xf4) { code = c & 7; extra = 3; }
+    else return false;
+    if (extra > s.size() - i) return false;
+    for (std::size_t n = 0; n < extra; ++n) { auto b = static_cast<unsigned char>(s[i++]); if ((b & 0xc0) != 0x80) return false; code = (code << 6) | (b & 0x3f); }
+    if ((extra == 2 && code < 0x800) || (extra == 3 && code < 0x10000) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return false;
+    units += code > 0xffff ? 2 : 1;
+    if (units > max_units) return false;
+  }
+  return true;
+}
 
 struct Authority::State {
   std::mutex mutex;
