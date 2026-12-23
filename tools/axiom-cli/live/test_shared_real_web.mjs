@@ -135,6 +135,7 @@ await withBrowser({sdk,agent,html},async({origin,evaluate,browserVersion})=>{
   ra=value(await b.call('live_read',{target:freshA}));assert.equal(ra.scene.objects[0].transform[4],38);
   assert.equal(value(await b.call('live_patch',{target:freshA,basis:ra.basis,changes:[change(ra.scene.objects[0],1)]})).status,'applied');
   send(supervisor,{type:'authorize',requestId:'restore-b',sessionId:'same-session',canvasId:'b'});auth=await next();assert.equal(auth.type,'authorized');assert.equal(auth.requestId,'restore-b');
+  error(await b.call('live_read',{target:oldB}),'LIVE_TARGET_UNAVAILABLE');
   error(await a.call('live_read',{target:freshB}),'LIVE_TARGET_UNAVAILABLE');rb=value(await b.call('live_read',{target:freshB}));assert.equal(rb.scene.objects[0].id,'10000000000000000000000000000002');
   assert.equal(value(await b.call('live_read',{target:freshA})).scene.objects[0].transform[4],39);
   await Promise.all(clients.map(c=>c.close()));clients.length=0;
