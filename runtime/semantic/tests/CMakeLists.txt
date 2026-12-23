@@ -3,6 +3,9 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(canvas_semantic_types_test semantic_types_test.cpp)
 
 if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
+  add_custom_target(axiom_fc08_check_inputs
+    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/fc08/check_runtime_inputs.py"
+    VERBATIM)
   set(fc08_history_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/fc08-section-history")
   add_custom_command(
     OUTPUT "${fc08_history_fixture_dir}/prepared"
@@ -27,11 +30,12 @@ if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
       "${PROJECT_SOURCE_DIR}/tests/fc08/reference/fixtures.py"
       "${PROJECT_SOURCE_DIR}/tests/fc08/reference/oracles.py"
       "${PROJECT_SOURCE_DIR}/tests/fc08/reference/wire.py"
-      "${PROJECT_SOURCE_DIR}/.aegis/materialized/FC-08/proposed-descriptor/field-table.json"
-      "${PROJECT_SOURCE_DIR}/.aegis/materialized/FC-08/attempts/v0.3-control-remediation-02/corpus-manifest.json"
-      "${PROJECT_SOURCE_DIR}/.aegis/packages/FC-08-SECTION-C-H03-v0.1/input-overlay.json"
+      "${PROJECT_SOURCE_DIR}/tests/fc08/fixtures/field-table.json"
+      "${PROJECT_SOURCE_DIR}/tests/fc08/fixtures/corpus-manifest.json"
+      "${PROJECT_SOURCE_DIR}/tests/fc08/fixtures/input-overlay.json"
     VERBATIM)
   add_custom_target(axiom_fc08_section_history_inputs DEPENDS "${fc08_history_fixture_dir}/prepared")
+  add_dependencies(axiom_fc08_section_history_inputs axiom_fc08_check_inputs)
 
   add_executable(axiom_fc08_section_history_tests fc08_section_history_test.cpp
     ../../interaction/src/editor_history.cpp ../../interaction/src/undoable_command.cpp)
@@ -53,6 +57,7 @@ if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
   gtest_discover_tests(axiom_fc08_section_history_tests TEST_PREFIX "fc08.section_c." NO_PRETTY_VALUES)
   add_executable(axiom_fc08_section_history_allocation_tests fc08_section_history_allocation_test.cpp
     ../../interaction/src/editor_history.cpp ../../interaction/src/undoable_command.cpp)
+  add_dependencies(axiom_fc08_section_history_allocation_tests axiom_fc08_check_inputs)
   target_link_libraries(axiom_fc08_section_history_allocation_tests PRIVATE canvas_runtime_semantic GTest::gtest_main protobuf::libprotobuf)
   target_include_directories(axiom_fc08_section_history_allocation_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include"
@@ -67,6 +72,7 @@ if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
   include(GoogleTest)
   gtest_discover_tests(axiom_fc08_section_history_allocation_tests TEST_PREFIX "fc08.section_c_allocation." NO_PRETTY_VALUES)
   add_executable(axiom_fc08_section_operation_tests fc08_section_operation_test.cpp fc08_section_safety_test.cpp)
+  add_dependencies(axiom_fc08_section_operation_tests axiom_fc08_check_inputs)
   target_link_libraries(axiom_fc08_section_operation_tests PRIVATE canvas_runtime_semantic GTest::gtest_main protobuf::libprotobuf)
   target_include_directories(axiom_fc08_section_operation_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include"
@@ -80,6 +86,7 @@ if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
   include(GoogleTest)
   gtest_discover_tests(axiom_fc08_section_operation_tests TEST_PREFIX "fc08.section_b." NO_PRETTY_VALUES)
   add_executable(axiom_fc08_section_allocation_tests fc08_section_allocation_test.cpp)
+  add_dependencies(axiom_fc08_section_allocation_tests axiom_fc08_check_inputs)
   target_link_libraries(axiom_fc08_section_allocation_tests PRIVATE canvas_runtime_semantic GTest::gtest_main)
   target_include_directories(axiom_fc08_section_allocation_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
   if(MSVC)
@@ -89,6 +96,7 @@ if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
   endif()
   gtest_discover_tests(axiom_fc08_section_allocation_tests TEST_PREFIX "fc08.section_b." PROPERTIES TIMEOUT 30)
   add_executable(axiom_fc08_section_codec_tests fc08_section_codec_test.cpp)
+  add_dependencies(axiom_fc08_section_codec_tests axiom_fc08_check_inputs)
   target_link_libraries(axiom_fc08_section_codec_tests PRIVATE canvas_runtime_semantic GTest::gtest_main protobuf::libprotobuf)
   target_include_directories(axiom_fc08_section_codec_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include"
