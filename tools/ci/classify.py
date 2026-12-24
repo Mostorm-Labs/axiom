@@ -4,13 +4,38 @@ import json
 import subprocess
 import sys
 
-LANES = frozenset({"rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
+LANES = frozenset({"mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci",
                    "infrastructure", "semantic_producer", "skia_producer"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
 CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live"}
 PLATFORMS = {"android": "android", "ios": "apple", "windows": "windows", "macos": "macos", "web": "web"}
+
+
+# Exact paths only. These configure the main runners, not SDK inputs.
+# mac-tools and mac-checkout also serve trusted release jobs, so keep
+# the CI boundary/queue tests alongside the hosted Darwin shell checks.
+MAC_HOST = frozenset({
+    ".github/workflows/main-local-mac.yml",
+    ".github/routing/mac-checkout.sh",
+    ".github/routing/mac-identity.sh",
+    ".github/routing/mac-tools.sh",
+    ".github/routing/main-mac-python.cjs",
+    ".github/routing/main-mac-python.test.cjs",
+})
+CI_ONLY = frozenset({
+    ".github/routing/main-route.cjs",  # main assignment, tested with both runner identities
+    ".github/routing/main-route.test.cjs",
+    "tools/release/tests/test_sdk_queue.py",
+    "tools/release/tests/test_sdk_routing.py",
+    "tools/release/tests/parent-read.test.cjs",
+    "tools/release/tests/test_stage_locked_assets.py",
+    "tools/release/tests/test_locked_build_tools.py",
+    "verification/tests/test_ci_trigger_boundaries.py",
+    "verification/tests/test_artifact_retention_policy.py",
+    "verification/tests/test_check_docs.py",
+})
 
 
 def classify(paths):
@@ -38,6 +63,14 @@ def classify(paths):
         elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
                       "tools/ci/test_native_verification.py"):
             result.add("ci")
+        elif path in MAC_HOST:
+            result |= {"ci", "mac_host"}
+        elif path in CI_ONLY:
+            result.add("ci")
+        elif path == ".github/workflows/main-local-win.yml":
+            result |= {"ci", "windows", "rn"}
+        elif path == ".github/routing/apple-adapter.sh":
+            result |= {"ci", "apple"}
         elif path.startswith((".github/", "tools/ci/")):
             # Edits to routing itself must exercise every optional branch.
             if path in ("tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml"):
