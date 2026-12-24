@@ -18,7 +18,7 @@ struct AxiomDemoLiveTransport {
   REACT_METHOD(capabilities)
   void capabilities(Promise promise) noexcept {promise.Resolve(R"({"verifiedTls":true,"protectedPrivateKey":true,"loopbackOnly":false})");}
   REACT_CONSTANT(localPort)
-  double localPort = AxiomDemoLive::loopbackConfig() ? AxiomDemoLive::loopbackConfig()->port : 0;
+  int localPort = AxiomDemoLive::loopbackConfig() ? AxiomDemoLive::loopbackConfig()->port : 0;
   REACT_METHOD(readLocalCredential)
   void readLocalCredential(Promise promise) noexcept {
     const auto& config = AxiomDemoLive::loopbackConfig();
