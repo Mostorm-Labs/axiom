@@ -1,0 +1,16 @@
+{
+  "name": "@mostorm/axiom-mcp-shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.14" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@mostorm/axiom-mcp": "0.3.0"
+  },
+  "bin": {
+    "axiom-mcp-shared-owner": "./supervisor.mjs",
+    "axiom-mcp-shared-stdio": "./supervised-stdio.mjs"
+  },
+  "files": ["ipc.mjs", "lock.py", "owner.mjs", "owner-cli.mjs", "supervisor.mjs", "supervised-stdio.mjs", "README.md"]
+}
