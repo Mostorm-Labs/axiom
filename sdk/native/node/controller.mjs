@@ -6,19 +6,19 @@ import {fileURLToPath} from 'node:url';
 import {createTransportController} from '../../api/internal/transport.mjs';
 import {SDK_VERSION} from '../../api/axiom.mjs';
 
-export async function createHeadlessController({library, options, snapshot = new Uint8Array(), python = 'python3'}) {
-  if (typeof library !== 'string' || !library.startsWith('/') || !options || typeof options !== 'object' ||
-      !(snapshot instanceof Uint8Array) || snapshot.byteLength > 128 * 1024 * 1024) throw Error('INVALID_OPTIONS');
+export async function createHeadlessHost({library, directory, python = 'python3', onFailure = () => {}}) {
+  if (typeof library !== 'string' || !library.startsWith('/') || (directory !== undefined && (typeof directory !== 'string' || !directory.startsWith('/')))) throw Error('INVALID_OPTIONS');
   const child = spawn(python, ['-u', fileURLToPath(new URL('./worker.py', import.meta.url)), library],
     {stdio:['pipe','pipe','ignore']});
   const lines = createInterface({input:child.stdout, crlfDelay:Infinity});
   const pending = new Map();
-  let nextId = 0, closed = false, failed = false;
+  let nextId = 0, closed = false, failed = false, sessionOpen = false;
+  const exited = new Promise(resolve => {child.once('exit', resolve); child.once('error', resolve);});
   const failAll = () => {
-    if (failed) return;
+    if (failed || closed) return;
     failed = true;
     for (const p of pending.values()) {clearTimeout(p.timer); p.reject(Error('NATIVE_OUTCOME_UNKNOWN'));}
-    pending.clear(); child.kill();
+    pending.clear(); child.kill(); try {onFailure();} catch {}
   };
   child.on('error', failAll); child.on('exit', failAll); child.stdin.on('error', failAll);
   lines.on('line', line => {
@@ -39,26 +39,42 @@ export async function createHeadlessController({library, options, snapshot = new
       child.stdin.write(JSON.stringify({id, action, ...fields}) + '\n');
     });
   };
+  try {if (directory !== undefined) await send('lock', {directory});} catch (error) {failAll(); throw error;}
+  return Object.freeze({
+    get available() {return !failed && !closed;},
+    async open(options, snapshot = new Uint8Array()) {
+      if (sessionOpen || !options || typeof options !== 'object' || !(snapshot instanceof Uint8Array) || snapshot.byteLength > 128 * 1024 * 1024) throw Error('INVALID_OPTIONS');
+      sessionOpen = true;
+      try {
+        const {owner} = await send('open', {options, bytes:Buffer.from(snapshot).toString('base64')});
+        if (!/^[0-9a-f]{32}$/.test(owner)) throw Error('INCOMPATIBLE_ENGINE');
+        const port = {
+          owner, version:SDK_VERSION,
+          async request(command, args = {}, bytes) {
+            if (bytes !== undefined && (!(bytes instanceof Uint8Array) || bytes.byteLength > 128 * 1024 * 1024)) throw Error('INVALID_BYTES');
+            const result = await send('call', {request:{command, ...args}, bytes:Buffer.from(bytes ?? []).toString('base64')});
+            if (!result?.reply || typeof result.bytes !== 'string') {failAll(); throw Error('INVALID_NATIVE_REPLY');}
+            return {...result.reply, bytes:Uint8Array.from(Buffer.from(result.bytes, 'base64'))};
+          },
+          subscribe() {throw Error('SUBSCRIPTIONS_UNSUPPORTED');},
+          async close() {await send('close'); sessionOpen = false;},
+        };
+        const controller = createTransportController(port);
+        const info = await controller.readBuildInfo();
+        if (info.sdkVersion !== SDK_VERSION || info.apiVersion !== 1) {await controller.close(); throw Error('INCOMPATIBLE_ENGINE');}
+        return controller;
+      } catch (error) {failAll(); throw error;}
+    },
+    async readStore() {if (directory === undefined) throw Error('STORE_UNAVAILABLE'); return (await send('store.read')).state;},
+    async writeStore(state) {if (directory === undefined) throw Error('STORE_UNAVAILABLE'); await send('store.write', {state});},
+    async close() {if (sessionOpen && !failed) throw Error('SESSION_ACTIVE'); closed = true; child.stdin.end(); await exited;},
+  });
+}
+
+export async function createHeadlessController({library, options, snapshot = new Uint8Array(), python}) {
+  const host = await createHeadlessHost({library, python});
   try {
-    const {owner} = await send('open', {options, bytes:Buffer.from(snapshot).toString('base64')});
-    if (!/^[0-9a-f]{32}$/.test(owner)) throw Error('INCOMPATIBLE_ENGINE');
-    const port = {
-      owner, version:SDK_VERSION,
-      async request(command, args = {}, bytes) {
-        if (bytes !== undefined && (!(bytes instanceof Uint8Array) || bytes.byteLength > 128 * 1024 * 1024)) throw Error('INVALID_BYTES');
-        const result = await send('call', {request:{command, ...args}, bytes:Buffer.from(bytes ?? []).toString('base64')});
-        if (!result?.reply || typeof result.bytes !== 'string') {failAll(); throw Error('INVALID_NATIVE_REPLY');}
-        return {...result.reply, bytes:Uint8Array.from(Buffer.from(result.bytes, 'base64'))};
-      },
-      subscribe() {throw Error('SUBSCRIPTIONS_UNSUPPORTED');},
-      async close() {await send('close'); closed = true; child.stdin.end();},
-    };
-    const controller = createTransportController(port);
-    const info = await controller.readBuildInfo();
-    if (info.sdkVersion !== SDK_VERSION || info.apiVersion !== 1) {
-      await controller.close();
-      throw Error('INCOMPATIBLE_ENGINE');
-    }
-    return controller;
-  } catch (error) {failAll(); throw error;}
+    const controller = await host.open(options, snapshot);
+    return Object.freeze({...controller, async close() {await controller.close(); await host.close();}});
+  } catch (error) {await host.close().catch(() => {}); throw error;}
 }

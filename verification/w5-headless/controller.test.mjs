@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {createHeadlessController} from '../../sdk/native/node/controller.mjs';
+import {mkdtemp, realpath, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {createHeadlessController, createHeadlessHost} from '../../sdk/native/node/controller.mjs';
+import {captureCheckpoint, restoreCheckpoint, validateCheckpoint} from '../../sdk/native/node/checkpoint.mjs';
 
 const sdk = process.env.AXIOM_W5_NATIVE_SDK;
 const library = sdk && path.join(sdk, 'lib/axiom.framework/axiom');
@@ -32,4 +35,43 @@ test('native Controller uses real owner and rejects a stale foreign basis', {ski
     assert.deepEqual(restored.scene, after.scene);
     await assert.rejects(second.applyScenePatch([], {basis:after.basis}));
   } finally {if (first) await first.close(); if (second) await second.close();}
+});
+
+test('checkpoint captures every resource and rejects corrupted bytes', {skip:!sdk && 'set AXIOM_W5_NATIVE_SDK'}, async () => {
+  const png = Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,248,207,192,240,31,0,5,0,1,255,137,153,61,29,0,0,0,0,73,69,78,68,174,66,96,130]);
+  const host = await createHeadlessHost({library}); let controller;
+  try {
+    controller = await host.open(options);
+    await controller.importImage(png, 'image/png');
+    const saved = await captureCheckpoint(controller, options.documentId, '1');
+    assert.equal(saved.resources.length, 1);
+    const corrupt=structuredClone(saved);corrupt.resources[0].bytes='AAAA';
+    await assert.rejects(validateCheckpoint(corrupt, options.documentId), /CHECKPOINT_INVALID/);
+    await controller.close(); controller=undefined;
+    controller = await restoreCheckpoint(host, saved, options);
+    assert.equal((await controller.readState()).objects,1);
+    assert.equal((await controller.resources.list()).entries.length,1);
+  } finally {if(controller) await controller.close(); await host.close();}
+});
+
+test('owner process holds the storage lock throughout the native Session', {skip:!sdk && 'set AXIOM_W5_NATIVE_SDK'}, async () => {
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'axiom-w5-owner-')));
+  let host, controller, replacement;
+  try {
+    host = await createHeadlessHost({library, directory});
+    await host.writeStore({version:1, value:'fixture'});
+    controller = await host.open(options);
+    await assert.rejects(createHeadlessHost({library, directory}));
+    await assert.rejects(host.close(), /SESSION_ACTIVE/);
+    assert.equal((await controller.readState()).documentId, options.documentId);
+    await controller.close(); controller = undefined;
+    await host.close(); host = undefined;
+    replacement = await createHeadlessHost({library, directory});
+    assert.deepEqual(await replacement.readStore(), {version:1, value:'fixture'});
+  } finally {
+    if (controller) await controller.close();
+    if (host) await host.close();
+    if (replacement) await replacement.close();
+    await rm(directory, {recursive:true,force:true});
+  }
 });

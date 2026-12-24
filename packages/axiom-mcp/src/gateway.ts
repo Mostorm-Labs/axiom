@@ -79,7 +79,7 @@ async function startGateway(options:GatewayOptions,secure?:SecureGatewayOptions)
   };
   const allowed=(s:Session,t:Target,p:LiveRpcPermission) => s.active && clients.includes(s.grant) && has(s.grant.targets,t,p);
   const createSession=async(grant:GatewayClientGrant) => {
-    const server=new McpServer({name:'@mostorm/axiom-mcp-gateway',version:'0.4.0'});
+    const server=new McpServer({name:'@mostorm/axiom-mcp-gateway',version:'0.5.0'});
     let s:Session;
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>randomUUID(),enableJsonResponse:true,
       onsessioninitialized:id=>{if(s.active) sessions.set(id,s);}});

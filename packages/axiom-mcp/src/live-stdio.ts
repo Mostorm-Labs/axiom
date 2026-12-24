@@ -43,7 +43,7 @@ export async function startLiveStdio(args: string[]) {
   if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== args[3] || origin.username || origin.password) throw new Error('LIVE_ORIGIN_INVALID');
   const rpc = new LiveRpcServer(process.env.AXIOM_LIVE_TOKEN ?? '', new Set([origin.origin]), args.length === 5);
   const port = await rpc.listen(Number(args[1]));
-  const server = new McpServer({name:'@mostorm/axiom-mcp-live',version:'0.4.0'});
+  const server = new McpServer({name:'@mostorm/axiom-mcp-live',version:'0.5.0'});
   registerLiveRpcTools(server, rpc, {allow: () => true});
   const transport = new StdioServerTransport();
   transport.onclose = () => { void rpc.close(); };

@@ -13,7 +13,7 @@
   "mcpServers": {
     "axiom": {
       "command": "npx",
-      "args": ["-y", "--package=@mostorm/axiom-mcp@0.4.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
+      "args": ["-y", "--package=@mostorm/axiom-mcp@0.5.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
     }
   }
 }
@@ -79,7 +79,7 @@ agent.stop();
 
 仓库及安装包中的 `dist/gateway-example.js` 是独立回环宿主，读取临时进程环境 `AXIOM_GATEWAY_ORIGIN`、`AXIOM_GATEWAY_SESSION_ID`、`AXIOM_GATEWAY_CANVAS_ID`、`AXIOM_GATEWAY_BROWSER_TOKEN`、`AXIOM_GATEWAY_CLIENT_TOKEN`；在已构建包内运行 `node dist/gateway-example.js`，它只输出端点而不输出凭据。通过可信渠道分别向浏览器和 MCP 客户端提供对应 secret；在客户端进程设置相同 session/canvas、客户端 secret 和 `AXIOM_GATEWAY_MCP_URL`，运行 `node dist/gateway-client-example.js` 可发现、精确选择并读取画板。两个示例不提供用户界面、持久授权或凭据分发。完成后停止服务并销毁临时凭据。
 
-约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.2.0，MCP 包候选 0.4.0；不改变 SDK ABI 或版本。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
+约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.2.0，MCP 包候选 0.5.0；对应 SDK 2.9.0 开发候选。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
 
 ## 复现和证据
 
