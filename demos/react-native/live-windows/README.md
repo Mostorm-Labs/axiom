@@ -2,6 +2,20 @@
 
 ## 同机 Codex
 
+### 从画板发送
+
+在 Windows Demo 构建输出的 `AxiomRNPhysical.exe` 旁准备本机 Live 运行文件。下面的 `$demoDir` 是包含该 exe 的构建输出目录，PATH 中应有 Node 22.14 或更新版本。可用 `--offline` 复用 npm 缓存。支持的 Windows Codex 来自 PATH 中的 `codex.exe` 或 Microsoft Store 已安装的桌面应用，同一 Windows 用户的现有登录态由 Codex 自己使用。
+
+```powershell
+python demos/react-native/live-windows/prepare-local-mcp.py "$demoDir\CodexLive" --bundle-node --offline
+```
+
+打开画板，输入描述后点按 **发送**，或按 Tab 移到发送按钮再按 Enter。文本框里的 Enter 交给输入法和文本编辑。发送为这次绘图授权当前已挂载的画板。绘图时可点按 **停止** 撤权，切换画板、Surface 解绑或关闭 Demo 也会结束该次授权。已提交的对象仍可编辑。工具、调试或对话框打开时会临时让出浮层位置。
+
+每次发送使用一次 `codex exec --json -`、一个新的 loopback MCP 监听端口和新的 Live 授权。只有当前授权目标可通过该次 MCP 调用读取和修改。Windows Job 管理本次 Codex 和 MCP 子进程。Windows Demo 不展示 Codex 的文本输出。
+
+### 从外部 Codex 连接
+
 从 [Windows Demo 的 Release 构建](../README.md#running-the-windows-demo)开始。在同一台 Windows 主机的交互式桌面中，用 Node 22.14 或更新版本准备 Live-only MCP，再给 Codex 单独创建一个 `CODEX_HOME` 并在该目录下登录。
 
 ```powershell

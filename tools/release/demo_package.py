@@ -77,7 +77,8 @@ def stage_react_native_sources(repo, output):
     live = output / 'src/live-windows'
     live.mkdir()
     copy_file(repo / 'packages/axiom-live/index.mjs', live / 'agent.mjs')
-    for name in ('host.mjs', 'controls.tsx', 'mounted-local.mjs', 'mounted-local.d.mts'):
+    for name in ('host.mjs', 'controls.tsx', 'mounted-local.mjs', 'mounted-local.d.mts',
+                 'codex-prompt.tsx', 'codex-drawing.mjs', 'codex-drawing.d.mts'):
         source = (demo / 'live-windows' / name).read_text(encoding='utf-8')
         source = source.replace("'../../../packages/axiom-live/index.mjs'", "'./agent.mjs'")
         source = source.replace("'../../../sdk/api/axiom.mjs'", "'../../api/axiom.mjs'")

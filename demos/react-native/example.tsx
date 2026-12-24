@@ -51,6 +51,7 @@ import {inkPreviewBadge} from './src/ink-preview-badge';
 import {createDemoLiveControl, type DemoLiveState} from './src/demo-live-control.mjs';
 import {createMountedLiveAdapter} from './src/demo-live-native-adapter.mjs';
 import {useWindowsLoopbackLive, WindowsLoopbackLiveControls} from './live-windows/controls';
+import {WindowsCodexPrompt} from './live-windows/codex-prompt';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {WindowsEditorOverlaySlot} from './src/demo-windows-overlay-slot';
 import {DockGrip} from './src/demo-windows-dock-grip';
@@ -4098,6 +4099,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const chrome = (
     <>
+      {isWindows && ready && state && <WindowsCodexPrompt
+        key={[state.documentId, state.target.runtimeEpoch, state.target.viewId, viewBasis].join(':')}
+        controller={controller} isCurrentBoard={isCurrentBoard} Button={DemoButton} colors={chromeColors}
+        width={Math.min(440, viewport.width - 2 * dockGutter)} bottom={bottomInset + 8}
+        visible={viewport.width >= 240 && viewport.height - panelTop - bottomInset >= 96 &&
+          !showDockPanel && !showParameters && !showSelectionToolbar && !placingComment &&
+          !crop && !textSession && !settingsOpen && !liveOpen && !exporting && !creatingBoard && !switchDialog && !renaming} />}
       {(hasNativePopup && landscape ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
         <SelectionToolbar selection={showSelectionToolbar ? selection : undefined} camera={state?.camera} viewport={viewport}
           topInset={panelTop} bottomInset={bottomInset} leftInset={dockLeftInset}

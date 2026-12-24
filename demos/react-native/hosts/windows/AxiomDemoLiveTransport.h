@@ -1,14 +1,21 @@
 #pragma once
 #include <NativeModules.h>
 #include <winrt/base.h>
+#include "AxiomDemoCodexProcess.h"
 #include "AxiomDemoLiveWinHttp.h"
 
 REACT_MODULE(AxiomDemoLiveTransport)
 struct AxiomDemoLiveTransport {
   using Session=AxiomDemoLive::LiveSession;
   using Promise=winrt::Microsoft::ReactNative::ReactPromise<std::string>;
+  using PromptRun=AxiomDemoCodex::Run;
+  using PortPromise=winrt::Microsoft::ReactNative::ReactPromise<double>;
   std::mutex mutex;std::shared_ptr<Session> current;
-  ~AxiomDemoLiveTransport() {if (current) current->stop();}
+  std::shared_ptr<PromptRun> promptRun;
+  ~AxiomDemoLiveTransport() {
+    if (promptRun) promptRun->stop();
+    if (current) current->stop();
+  }
   std::shared_ptr<Session> lookup(const std::string& token) {
     std::lock_guard<std::mutex> lock(mutex);return current && current->token == token ? current : nullptr;
   }
@@ -58,6 +65,70 @@ struct AxiomDemoLiveTransport {
       if (!config || !validToken(token)) throw std::runtime_error("argument");
       launch(std::make_shared<Session>(std::move(token), *config), promise);
     } catch (...) {promise.Reject("LIVE_CONNECT_FAILED");}
+  }
+  std::shared_ptr<PromptRun> findPrompt(const std::string& id) {
+    std::lock_guard lock(mutex);
+    return promptRun && promptRun->id == id ? promptRun : nullptr;
+  }
+  static winrt::fire_and_forget runPrompt(std::shared_ptr<PromptRun> run, std::string prompt, std::string liveToken) {
+    co_await winrt::resume_background();
+    run->execute(prompt, liveToken);
+  }
+  static winrt::fire_and_forget waitPromptReady(std::shared_ptr<PromptRun> run, PortPromise promise) {
+    try {
+      co_await winrt::resume_background();
+      promise.Resolve(run->waitReady());
+    } catch (const std::exception& error) { promise.Reject(error.what()); }
+  }
+  REACT_METHOD(startPrompt)
+  void startPrompt(std::string id, std::string prompt, PortPromise promise) noexcept {
+    try {
+      if (!validToken(id) || prompt.empty() || prompt.size() > 8192) {
+        promise.Reject("CODEX_REQUEST_FAILED");
+        return;
+      }
+      auto run = std::make_shared<PromptRun>(std::move(id));
+      auto liveToken = AxiomDemoLive::randomId() + AxiomDemoLive::randomId();
+      {
+        std::lock_guard lock(mutex);
+        if ((promptRun && !promptRun->finished()) || (current && !current->finished)) {
+          promise.Reject("CODEX_BUSY");
+          return;
+        }
+        promptRun = run;
+      }
+      runPrompt(run, std::move(prompt), std::move(liveToken));
+      waitPromptReady(run, promise);
+    } catch (...) { promise.Reject("CODEX_START_FAILED"); }
+  }
+  REACT_METHOD(readPromptCredential)
+  void readPromptCredential(std::string id, Promise promise) noexcept {
+    const auto run = findPrompt(id);
+    const auto config = run ? run->live() : std::nullopt;
+    if (config) promise.Resolve(config->credential);
+    else promise.Reject("LIVE_CONFIG_INVALID");
+  }
+  REACT_METHOD(openPrompt)
+  void openPrompt(std::string token, std::string id, Promise promise) noexcept {
+    try {
+      const auto run = findPrompt(id);
+      const auto config = run ? run->live() : std::nullopt;
+      if (!config || !validToken(token)) throw std::runtime_error("argument");
+      launch(std::make_shared<Session>(std::move(token), *config), promise);
+    } catch (...) { promise.Reject("LIVE_CONNECT_FAILED"); }
+  }
+  static winrt::fire_and_forget waitPromptResult(std::shared_ptr<PromptRun> run, Promise promise) {
+    co_await winrt::resume_background();
+    promise.Resolve(run->waitResult());
+  }
+  REACT_METHOD(waitPrompt)
+  void waitPrompt(std::string id, Promise promise) noexcept {
+    if (const auto run = findPrompt(id)) waitPromptResult(run, promise);
+    else promise.Reject("CODEX_STOPPED");
+  }
+  REACT_METHOD(stopPrompt)
+  void stopPrompt(std::string id) noexcept {
+    if (const auto run = findPrompt(id)) run->stop();
   }
   static winrt::fire_and_forget waitMessage(std::shared_ptr<Session> session,Promise promise) {
     try {co_await winrt::resume_background();if (session->reading.exchange(true)) throw std::runtime_error("busy");
