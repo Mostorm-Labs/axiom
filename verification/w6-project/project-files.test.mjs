@@ -4,6 +4,8 @@ import {mkdtemp,mkdir,readFile,rename,rm,symlink,writeFile} from 'node:fs/promis
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {authorizeProjectDirectory} from '../../sdk/native/node/project-files.mjs';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 
 test('authorized reads and no-replace save-as protect the source and competing targets',async()=>{
   const parent=await mkdtemp(path.join(tmpdir(),'axiom-w6-files-'));
@@ -25,4 +27,23 @@ test('authorized reads and no-replace save-as protect the source and competing t
     await rename(dir,path.join(actual,'old'));await mkdir(dir);
     await assert.rejects(files.create('other.axiom',Uint8Array.of(1)),/PROJECT_DIRECTORY_CHANGED/);
   } finally {await rm(actual,{recursive:true,force:true});}
+});
+
+test('a directory sync failure after publish reports unknown without replacing the source',async()=>{
+  const {realpath,stat}=await import('node:fs/promises');
+  const parent=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w6-fault-')));
+  try {
+    await writeFile(path.join(parent,'source.axiom'),'source');
+    const info=await stat(parent,{bigint:true}),helper=fileURLToPath(new URL('../../sdk/native/node/project-files.py',import.meta.url));
+    const injection=`import os,runpy,sys\nreal=os.fsync\ncount=0\ndef fault(fd):\n global count\n count+=1\n if count==2: raise OSError('injected directory sync failure')\n return real(fd)\nos.fsync=fault\nrunpy.run_path(sys.argv[1],run_name='__main__')`;
+    const child=spawn('python3',['-c',injection,helper],{stdio:['pipe','pipe','pipe']});let output='';
+    child.stdout.on('data',chunk=>output+=chunk);
+    const ended=new Promise(resolve=>child.on('close',resolve));
+    child.stdin.end(JSON.stringify({op:'create',directory:parent,identity:{dev:String(info.dev),ino:String(info.ino)},name:'copy.axiom',bytes:Buffer.from('copy').toString('base64')}));
+    assert.equal(await ended,1);assert.equal(JSON.parse(output).error,'PROJECT_PUBLISH_OUTCOME_UNKNOWN');
+    assert.equal((await readFile(path.join(parent,'source.axiom'))).toString(),'source');
+    assert.equal((await readFile(path.join(parent,'copy.axiom'))).toString(),'copy');
+    const files=await authorizeProjectDirectory(parent);
+    await assert.rejects(files.create('copy.axiom',Uint8Array.of(1)),/PROJECT_FILE_EXISTS/);
+  } finally {await rm(parent,{recursive:true,force:true});}
 });
