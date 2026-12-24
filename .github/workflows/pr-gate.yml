@@ -113,6 +113,10 @@ jobs:
         with:
           name: ci-sdk-web-mcp
           path: out/mcp-sdk
+      - name: Check same-run Web SDK archive before extraction
+        env:
+          WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
+        run: python3 -m tools.ci.web_receipt verify out/mcp-sdk/axiom-sdk-js.zip
       - name: Verify SDK artifact and test isolated MCP consumer
         run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}" out/mcp-candidate
   rn:

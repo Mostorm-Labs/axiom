@@ -1,6 +1,10 @@
 name: SDK consumer checks
 on:
   workflow_call:
+    outputs:
+      web_receipt:
+        description: Same-run Web SDK archive identity
+        value: ${{ jobs.sdk.outputs.web_receipt }}
     inputs:
       platforms:
         required: true
@@ -16,6 +20,8 @@ jobs:
     name: SDK ${{ matrix.platform }}
     runs-on: windows-2025
     timeout-minutes: 120
+    outputs:
+      web_receipt: ${{ steps.web.outputs.receipt }}
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +104,9 @@ jobs:
           if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - id: web
+        if: matrix.platform == 'web' && inputs.mcp_artifact
+        run: python -m tools.ci.web_receipt produce out/ci-assets/axiom-sdk-js.zip
       - name: Upload verified Web SDK for MCP consumer
         if: matrix.platform == 'web' && inputs.mcp_artifact
         uses: actions/upload-artifact@v4
