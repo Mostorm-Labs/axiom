@@ -191,3 +191,40 @@ connectionId and read. An admitted write interrupted by disconnect remains
 unknown and is never automatically replayed. The older `adapter.register` is a
 trusted in-process seam and must not be exposed as a network registration path
 without equivalent wire and confirmation protections.
+
+## Opt-in MCP gateway profile
+
+The separately enabled gateway uses the trusted registration above after an
+initial credential frame on the same WebSocket. Before registration the Agent
+sends exactly `{"jsonrpc":"2.0","id":"authenticate","method":"session.authenticate","params":{"token":"<browser-secret>"}}`.
+The gateway accepts only a configured, distinct browser credential and exact
+Origin, responds with `{jsonrpc:"2.0",id:"authenticate",result:{authenticated:true}}`,
+then invokes `beginRegistration`. The registration itself carries no credential
+or identity claim. Its session/canvas pair must match the explicit host grant
+bound to that credential and peer; duplicate configured board pairs reject.
+Neither a display name nor an Agent-provided peer ID can create a grant. A
+browser credential permits only its assigned board and permissions. A WebSocket
+must reconnect, authenticate, register, and obtain a new connectionId after
+disconnect; neither browser nor gateway replays a write.
+
+External clients use the MCP SDK Streamable HTTP transport at `/mcp`. Every
+HTTP request is authenticated, each generated MCP session is bound to its
+client credential, and a separate MCP Server/transport is used per session.
+Origin is validated on every request where present and Host is exact; clients
+without a valid credential cannot list or use targets. Each session and full
+target has its own one-use read basis in addition to the existing Live RPC and
+SDK checks. The MCP client grant and browser grant must both allow the action.
+Withdrawal of a browser grant fences its socket, while withdrawal of a client
+grant closes its sessions and HTTP streams. An interrupted dispatched write
+can still commit and is unknown to the caller. The host must also revoke the
+browser's local grant, and an already admitted write cannot be recalled.
+
+The implementation offers explicit loopback HTTP/WS and explicit TLS HTTPS/WSS
+listeners. Neither is enabled by default; no credential is put in a URL. Host
+identity proof, pairing, provisioned secrets, validity, secure distribution,
+authorization storage, and production operational controls remain external.
+The initial static credential mechanism is not MCP OAuth authorization and
+does not claim OAuth interoperability or a production deployment profile. A
+compromised secret or malicious script in an authorized browser origin can act
+within that credential's grants. Names and IDs are routing values, not proof of
+identity. See the MCP package README for limits, test commands and lifecycle.

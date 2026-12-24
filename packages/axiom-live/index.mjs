@@ -6,21 +6,27 @@ const fail = (code, message) => Object.assign(new Error(message), {rpcCode: code
 const fresh = () => globalThis.crypto.randomUUID();
 
 export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Socket = globalThis.WebSocket,
-  onState = () => {}, reconnectDelay = 1000, newGeneration = fresh, atomicPatch = true}) {
+  onState = () => {}, reconnectDelay = 1000, newGeneration = fresh, atomicPatch = true,
+  commands, authorize, sessionName, canvasName}) {
   if (!controller || !sessionId || !canvasId || !Socket) throw new Error('INVALID_AGENT_OPTIONS');
+  if ((sessionName !== undefined && (typeof sessionName !== 'string' || sessionName.length > 256)) || (canvasName !== undefined && (typeof canvasName !== 'string' || canvasName.length > 256))) throw new Error('INVALID_AGENT_OPTIONS');
   let socket, timer, epoch = 0, granted = false, connectionId, pending = Promise.resolve();
-  let outstanding = 0, basisRequired = true, state = 'stopped';
+  let outstanding = 0, basisRequired = true, state = 'stopped', unregister;
+  const clearRoute = () => { unregister?.(); unregister = undefined; };
   const report = next => { state = next; try { onState(next); } catch {} };
   const stop = () => {
-    granted = false; epoch++; clearTimeout(timer); timer = undefined; connectionId = undefined;
+    granted = false; epoch++; clearTimeout(timer); timer = undefined; connectionId = undefined; clearRoute();
     const old = socket; socket = undefined; if (old) old.close(); report('stopped');
   };
-  const start = ({url, token}) => {
+  const start = ({url, token, gateway = false}) => {
     if (granted) throw new Error('ALREADY_STARTED');
     let address; try { address = new URL(url); } catch { throw new Error('INVALID_URL'); }
-    if (address.protocol !== 'ws:' || !['127.0.0.1', 'localhost'].includes(address.hostname) || address.username || address.password || address.search || address.hash)
+    const loopback = address.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(address.hostname);
+    const secureGateway = gateway === true && address.protocol === 'wss:';
+    if ((!loopback && !secureGateway) || address.username || address.password || address.search || address.hash)
       throw new Error('LOOPBACK_WEBSOCKET_REQUIRED');
-    if (typeof token !== 'string' || !token) throw new Error('TOKEN_REQUIRED');
+    if (typeof token !== 'string' || !token || typeof gateway !== 'boolean') throw new Error('TOKEN_REQUIRED');
+    if (gateway && (!commands || typeof commands.register !== 'function' || typeof commands.execute !== 'function' || typeof authorize !== 'function')) throw new Error('GATEWAY_COMMANDS_REQUIRED');
     granted = true; basisRequired = true;
     const connect = () => {
       if (!granted) return;
@@ -32,31 +38,33 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
       const live = () => current() && ws.readyState === 1;
       const disconnect = () => {
         if (!current()) return;
-        clearTimeout(registrationTimer); socket = undefined; connectionId = undefined; basisRequired = true;
+        clearTimeout(registrationTimer); socket = undefined; connectionId = undefined; basisRequired = true; clearRoute();
         ws.close(); report('reconnecting'); timer = setTimeout(connect, reconnectDelay);
       };
       let registrationTimer = setTimeout(() => { if (current() && !connectionId) disconnect(); }, 5000);
       let rateWindow = Date.now(), requests = 0;
       const seenIds = new Set();
-      let capabilities = [];
-      ws.onopen = () => {
-        const register = info => {
+      let capabilities = [], authenticated = !gateway;
+      const register = () => {
+        const sendRegistration = info => {
           if (!live()) return;
           capabilities = METHODS.filter(name => name !== 'scene.screenshot' || typeof controller.exportImage === 'function');
           if (atomicPatch && info?.features?.scenePatchAtomic === 1 && typeof controller.applyScenePatchAtomic === 'function') capabilities.push('scene.patchAtomic');
           ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
-            params:{protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities}}));
+            params:gateway ? {protocol:'axiom-live-trusted/1', sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}
+              : {protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}}));
         };
         try {
           const info = controller.readBuildInfo?.();
-          if (info && typeof info.then === 'function') Promise.resolve(info).then(register, () => register(undefined));
-          else register(info);
-        } catch { register(undefined); }
+          if (info && typeof info.then === 'function') Promise.resolve(info).then(sendRegistration, () => sendRegistration(undefined));
+          else sendRegistration(info);
+        } catch { sendRegistration(undefined); }
       };
+      ws.onopen = () => { if (gateway) ws.send(JSON.stringify({jsonrpc:'2.0',id:'authenticate',method:'session.authenticate',params:{token}})); else register(); };
       ws.onclose = () => {
         clearTimeout(registrationTimer);
         if (!current()) return;
-        socket = undefined; connectionId = undefined; basisRequired = true;
+        socket = undefined; connectionId = undefined; basisRequired = true; clearRoute();
         report('reconnecting'); timer = setTimeout(connect, reconnectDelay);
       };
       ws.onerror = () => { if (current()) disconnect(); };
@@ -64,9 +72,19 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
         if (!live()) return;
         if (typeof event.data !== 'string' || event.data.length > MAX_FRAME || new TextEncoder().encode(event.data).byteLength > MAX_FRAME) { disconnect(); return; }
         let message; try { message = JSON.parse(event.data); } catch { disconnect(); return; }
+        if (!authenticated) {
+          if (message?.jsonrpc !== '2.0' || message.id !== 'authenticate' || message.result?.authenticated !== true) { disconnect(); return; }
+          authenticated = true; register(); return;
+        }
         if (!connectionId) {
           if (message?.jsonrpc !== '2.0' || message.id !== 'register' || typeof message.result?.connectionId !== 'string' || !message.result.connectionId) { disconnect(); return; }
-          connectionId = message.result.connectionId; clearTimeout(registrationTimer); report('connected'); return;
+          if (gateway && message.result.protocol !== 'axiom-live-trusted/1') { disconnect(); return; }
+          connectionId = message.result.connectionId;
+          if (gateway) {
+            try { unregister = commands.register({target:{sessionId,canvasId,connectionId},controller,authorize:(permission, target) => live() && authorize(permission,target) === true}); }
+            catch { disconnect(); return; }
+          }
+          clearTimeout(registrationTimer); report('connected'); return;
         }
         const id = message?.id;
         if (message?.jsonrpc !== '2.0' || !(typeof id === 'string' && id.length <= MAX_ID_LENGTH || Number.isSafeInteger(id)) || typeof message.method !== 'string') { disconnect(); return; }
@@ -83,6 +101,20 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           if (!p || typeof p !== 'object' || Array.isArray(p)) throw fail(-32602, 'INVALID_PARAMS');
           if (p.target?.sessionId !== sessionId || p.target?.canvasId !== canvasId || p.target?.connectionId !== targetConnection) throw fail(-32002, 'TARGET_UNAVAILABLE');
           if (!capabilities.includes(message.method)) throw fail(-32003, 'UNSUPPORTED_CAPABILITY');
+          if (gateway) {
+            const mapping = {'scene.read':'live_read','scene.screenshot':'live_screenshot','scene.import':'live_import','scene.patch':'live_patch','scene.patchAtomic':'live_patch_atomic'};
+            const command = mapping[message.method];
+            const request = {command, target:p.target};
+            if (message.method === 'scene.import') { request.basis=p.basis; request.scene=p.scene; }
+            if (message.method === 'scene.patch' || message.method === 'scene.patchAtomic') { request.basis=p.basis; request.changes=p.changes; }
+            const result = await commands.execute(request);
+            let stillAuthorized = false;
+            try { stillAuthorized = live() && authorize(['scene.import','scene.patch','scene.patchAtomic'].includes(message.method) ? 'write' : 'read', p.target) === true; } catch {}
+            if (!stillAuthorized) throw fail(-32001, 'ACCESS_DENIED');
+            if (message.method !== 'scene.screenshot') return result;
+            let binary = ''; for (let i = 0; i < result.bytes.length; i += 0x8000) binary += String.fromCharCode(...result.bytes.subarray(i, i + 0x8000));
+            return {mimeType:result.mimeType,data:btoa(binary),width:result.width,height:result.height,generation:result.generation};
+          }
           if (message.method === 'scene.read') { const value = await controller.exportSceneJson(); if (live()) basisRequired = false; return value; }
           if (message.method === 'scene.screenshot') {
             const image = await controller.exportImage({format:'png'});

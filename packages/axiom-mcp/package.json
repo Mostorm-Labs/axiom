@@ -1,6 +1,6 @@
 {
   "name": "@mostorm/axiom-mcp",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "type": "module",
   "engines": {
     "node": ">=22.14"
@@ -15,7 +15,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
     "zod": "4.6.7",
-    "@mostorm/axiom": "^2.8.0",
+    "@mostorm/axiom": "^2.9.0",
     "ws": "8.23.4"
   },
   "devDependencies": {

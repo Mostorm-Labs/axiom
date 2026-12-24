@@ -5,6 +5,16 @@ host supplies one public SDK controller, a session ID and a canvas ID. Runtime
 continues to own the document, basis validation, edits and receipts. The agent
 creates no listener and makes no connection until `start` is called.
 
+The optional MCP gateway mode also uses the existing root SDK command client:
+pass `commands:createWebCommandClient()` and a synchronous host `authorize`
+callback, then explicitly call `start({url,token,gateway:true})`. Gateway mode
+accepts `wss:` or loopback `ws:`; the original mode remains loopback only.
+The secret is sent in an initial WebSocket frame, and each reconnect registers a
+new route and needs a fresh read. Set `sessionName` and `canvasName` only as
+untrusted display labels. The host still must stop the Agent when the selected
+board or grant changes. The gateway's authentication and scope are documented
+in the MCP package; the browser Agent itself is not an identity provider.
+
 ```js
 import {createLiveAgent} from '@mostorm/axiom-live';
 const agent = createLiveAgent({controller, sessionId, canvasId,

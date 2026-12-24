@@ -5,10 +5,10 @@ import os from 'node:os';
 import {spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
-export async function launchChrome(executable,profile) {
+export async function launchChrome(executable,profile,extraArgs=[]) {
   executable=path.resolve(executable);profile=path.resolve(profile);
   await fs.access(executable);await fs.mkdir(profile,{recursive:true});
-  const args=['--headless=new','--no-first-run','--no-default-browser-check','--enable-unsafe-swiftshader','--use-angle=swiftshader','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'];
+  const args=['--headless=new','--no-first-run','--no-default-browser-check','--enable-unsafe-swiftshader','--use-angle=swiftshader','--remote-debugging-port=0',`--user-data-dir=${profile}`,...extraArgs,'about:blank'];
   const start=Date.now(),browser=spawn(executable,args,{windowsHide:true,stdio:['ignore','ignore','pipe']});
   let stderr='',spawnError;
   browser.stderr.on('data',data=>{stderr=(stderr+data.toString()).slice(-32768);});

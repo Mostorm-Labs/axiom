@@ -1,5 +1,7 @@
 _axiom_native_initialize
 _axiom_native_create
+_axiom_native_create_headless
+_axiom_native_headless_pump
 _axiom_native_attach
 _axiom_native_detach
 _axiom_native_resize

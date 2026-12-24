@@ -677,6 +677,20 @@ bool RuntimeCompositionCore::releaseCpuWorkerGrant(std::uint64_t e,std::uint64_t
  return std::this_thread::get_id()==ownerThread_&&runtime_&&runtime_->releaseCpuWorkerGrant(e,t);
 }
 std::size_t RuntimeCompositionCore::cpuWorkerGrantBytes()const noexcept{return runtime_?runtime_->cpuWorkerGrantBytes():0;}
+bool RuntimeCompositionCore::headlessOwnerPump() noexcept {
+  if (!ownerPump()) return false;
+  runtime_->serviceCpuPendingErases();
+  try {
+    if (auto image=runtime_->pendingHeadImage()) {
+      bool applied=false;
+      try {applied=controlFacade_->importImage(image->second).state==ImageCommandState::kApplied;} catch (...) {}
+      runtime_->completePendingImage(image->first,applied);
+    }
+  } catch (...) {runtime_->completePendingImage(runtime_->cpuPendingStatus().head,false);}
+  runtime_->serviceResourceRetirements();
+  return true;
+}
+
 bool RuntimeCompositionCore::serviceFrameOpportunity(
     bool forceCanonical, RuntimeFrameOpportunity& out, bool roundInkCovered) noexcept {
 

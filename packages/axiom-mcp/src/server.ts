@@ -56,7 +56,7 @@ const requireRevision = (expected:string) => {
   if (!scene) throw new Error('NO_OPEN_BOARD');
   if (expected !== revision) throw new Error('STALE');
 };
-const server = new McpServer({name:'@mostorm/axiom-mcp',version:'0.3.0'});
+const server = new McpServer({name:'@mostorm/axiom-mcp',version:'0.5.0'});
 server.registerTool('create_board',{description:'Create the explicitly granted target as an empty file; never replace.',inputSchema:{}},async()=>serial(async()=>{
   await fileOp('create',args[3],'{"version":1,"objects":[]}\n');
   return textResult({status:'saved'});

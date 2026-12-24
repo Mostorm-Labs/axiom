@@ -1,0 +1,135 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {randomBytes,createHash} from 'node:crypto';
+import {mkdtemp,readFile,realpath,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {launchChrome} from './chrome-probe.mjs';
+import {closeBrowser} from '../../../verification/web-test-cleanup.mjs';
+
+const web=process.env.AXIOM_W5_WEB_SDK, native=process.env.AXIOM_W5_NATIVE_SDK;
+const chrome=process.env.AXIOM_W5_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const documentId='1234567890abcdef1234567890abcdef';
+const board={sessionId:'w5-browser',canvasId:'w5-canvas',permissions:['read','write']};
+const token=()=>randomBytes(32).toString('hex');
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const result=r=>{if(r.isError) throw Error(r.content?.[0]?.text);return JSON.parse(r.content[0].text);};
+function service() {
+  const child=spawn(process.execPath,[fileURLToPath(new URL('../headless/service.mjs',import.meta.url))],{stdio:['pipe','pipe','pipe']});
+  const exited=new Promise(resolve=>child.once('exit',(code,signal)=>resolve({code,signal})));
+  const pending=new Map();let next=0,stderr='';child.stderr.on('data',chunk=>{stderr+=chunk.toString().slice(0,2048);});
+  createInterface({input:child.stdout}).on('line',line=>{const value=JSON.parse(line),p=pending.get(value.id);if(!p)return;pending.delete(value.id);clearTimeout(p.timer);value.error?p.reject(Error(value.error)):p.resolve(value.result);});
+  const send=(action,fields={})=>new Promise((resolve,reject)=>{const id=++next,timer=setTimeout(()=>{pending.delete(id);reject(Error('service timeout '+stderr));},15000);pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({id,action,...fields})+'\n');});
+  return {child,send,exited};
+}
+const shape={id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',kind:'shape',shape:'rectangle',transform:[1,0,0,1,30,30],width:100,height:70,
+  style:{fill:[0.9,0.8,0.2,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:4,opacity:1}};
+const html=`<!doctype html><div id="mount" style="width:600px;height:400px"></div><script type="module">
+import {createController,createWebCommandClient} from '/sdk/axiom.mjs';
+import {createLiveAgent} from '/agent.mjs';
+import {captureCheckpoint} from '/checkpoint.mjs';
+const documentId=${JSON.stringify(documentId)};let controller,agent,allowed=true,hold=false,committed=false,writes=0;
+const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+window.w5={
+ async open(checkpoint){
+   const restore=checkpoint?{bytes:decode(checkpoint.snapshot),metadata:checkpoint.restore}:undefined;
+   controller=await createController({mount:document.getElementById('mount'),documentId,permission:'localSingleUser',...(restore?{restore}:{})});
+   if(checkpoint){const catalog=await controller.resources.list();if(catalog.entries.length!==checkpoint.resources.length)throw Error('resource count');
+     for(const entry of catalog.entries){const item=checkpoint.resources.find(r=>r.id===entry.resourceId);if(!item||item.sha256!==entry.sha256||!entry.token)throw Error('resource mismatch');await controller.resources.publish(entry.token,decode(item.bytes));}}
+   return controller.readBuildInfo();
+ },
+ async importFont(){const r=await fetch('/font');if(!r.ok)throw Error('font');return controller.text.importFont(new Uint8Array(await r.arrayBuffer()));},
+ async start(url,token){const wrapped={readBuildInfo:()=>controller.readBuildInfo(),exportSceneJson:()=>controller.exportSceneJson(),exportImage:o=>controller.exportImage(o),importSceneJson:(...a)=>controller.importSceneJson(...a),applyScenePatchAtomic:(...a)=>controller.applyScenePatchAtomic(...a),async applyScenePatch(...a){writes++;const value=await controller.applyScenePatch(...a);if(hold){hold=false;committed=true;await new Promise(()=>{});}return value;}};
+   agent=createLiveAgent({controller:wrapped,commands:createWebCommandClient(),sessionId:${JSON.stringify(board.sessionId)},canvasId:${JSON.stringify(board.canvasId)},authorize:()=>allowed,reconnectDelay:100});agent.start({url,token,gateway:true});},
+ holdNext(){hold=true;committed=false}, committed(){return committed}, writes(){return writes},
+ state(){return agent?.state}, read(){return controller.exportSceneJson()},
+ async resources(){const catalog=await controller.resources.list(),out=[];for(const e of catalog.entries){if(!e.token)throw Error('missing token');const b=await controller.resources.readBytes(e.token);const hash=await crypto.subtle.digest('SHA-256',b);out.push({id:e.resourceId,sha256:'sha256:'+Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')});}return out;},
+ async closeAndCapture(revision){allowed=false;agent?.stop();document.getElementById('mount').inert=true;await controller.multi.setPermission('contextUnavailable');const checkpoint=await captureCheckpoint(controller,documentId,revision);await controller.close();return checkpoint;},
+ async oldRejected(){try{await controller.exportSceneJson();return false}catch{return true}},
+ async staleRejected(basis){try{await controller.applyScenePatch([],{basis});return false}catch{return true}},
+};
+</script>`;
+
+test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:(!web||!native)&&'set AXIOM_W5_WEB_SDK and AXIOM_W5_NATIVE_SDK',timeout:180000}, async()=>{
+  assert(path.isAbsolute(web)&&path.isAbsolute(native));
+  const root=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w5-browser-'))),directory=path.join(root,'store');
+  const {mkdir}=await import('node:fs/promises');await mkdir(directory,{mode:0o700});
+  const browserToken=token(),clientToken=token(),peerToken=token(),readToken=token();
+  let browser,socket,server,gateway,client,peer,readonly,daemon,origin;
+  const http=createServer(async(req,res)=>{try{
+    const p=new URL(req.url,'http://localhost').pathname;let data;
+    if(p==='/'){res.setHeader('content-type','text/html');data=html;}
+    else if(p==='/agent.mjs'){res.setHeader('content-type','text/javascript');data=await readFile(new URL('../../axiom-live/index.mjs',import.meta.url));}
+    else if(p==='/checkpoint.mjs'){res.setHeader('content-type','text/javascript');data=await readFile(new URL('../../../sdk/native/node/checkpoint.mjs',import.meta.url));}
+    else if(p==='/font'){data=await readFile(new URL('../../../assets/fonts/imported/Excalifont/Excalifont-Regular.ttf',import.meta.url));}
+    else if(p.startsWith('/sdk/')){const file=path.resolve(web,'.'+p.slice(4));if(!file.startsWith(path.resolve(web)+path.sep))throw Error();res.setHeader('content-type',file.endsWith('.wasm')?'application/wasm':'text/javascript');data=await readFile(file);}
+    else throw Error();res.end(data);
+  }catch{res.writeHead(404);res.end();}});
+  const call=(c,name,args={})=>c.callTool({name,arguments:args});
+  let send,evaluate,sequence=0,pending;
+  const launch=async()=>{
+    const launched=await launchChrome(chrome,path.join(root,'profile-'+randomBytes(4).toString('hex')),[]);browser=launched.browser;
+    const page=await fetch(`http://127.0.0.1:${launched.port}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());
+    socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
+    pending=new Map();socket.onmessage=e=>{const m=JSON.parse(e.data),p=pending.get(m.id);if(p){pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
+    send=(method,params={})=>new Promise((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout'));},90000);pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));});
+    evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
+    await send('Page.enable');await send('Runtime.enable');await send('Page.navigate',{url:origin});
+    for(let n=0;n<400&&!await evaluate('Boolean(window.w5)');n++)await delay(25);
+    assert(await evaluate('Boolean(window.w5)'));
+  };
+  const shutdownBrowser=async()=>{await closeBrowser(browser,socket);socket?.close();browser=socket=undefined;};
+  const connect=async credential=>{const c=new Client({name:'w5-real-browser',version:'1'});await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gateway.port}/mcp`),{requestInit:{headers:{Authorization:`Bearer ${credential}`}}}));return c;};
+  const stopGateway=async()=>{await client?.close();await peer?.close();await readonly?.close();client=peer=readonly=undefined;if(daemon){try{await daemon.send('stop');}catch{daemon.child.kill();}await daemon.exited;daemon=undefined;}gateway=undefined;};
+  const waitAgent=async()=>{for(let n=0;n<200;n++){const state=await daemon.send('status');if(state.agent==='connected')return state.target;await delay(25);}throw Error('Agent did not connect');};
+  try {
+    await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));server=http;origin=`http://127.0.0.1:${http.address().port}`;
+    const config={origin,board,browserToken,peerId:'device-a',documentId,directory,library:path.join(native,'lib/axiom.framework/axiom'),autoAuthorize:true,clients:[{token:clientToken,targets:[board]},{token:peerToken,targets:[board]},{token:readToken,targets:[{...board,permissions:['read']}]}]};
+    daemon=service();gateway=await daemon.send('start',{config});const browserGrant=await daemon.send('beginBrowser');
+    await launch();const webBuild=await evaluate('window.w5.open()');assert.equal(webBuild.sdkVersion,'2.9.0.0');
+    await evaluate('window.w5.importFont()');
+    await evaluate(`window.w5.start(${JSON.stringify(`ws://127.0.0.1:${gateway.port}/agent`)},${JSON.stringify(browserToken)})`);
+    for(let n=0;n<200&&await evaluate('window.w5.state()')!=='connected';n++)await delay(25);
+    assert.equal(await evaluate('window.w5.state()'),'connected');client=await connect(clientToken);
+    let target=result(await call(client,'live_targets'))[0],read=result(await call(client,'live_read',{target}));
+    assert.equal(result(await call(client,'live_import',{target,basis:read.basis,scene:{version:1,objects:[shape]}})).status,'applied');
+    const originalResources=await evaluate('window.w5.resources()');assert.equal(originalResources.length,1);
+    read=result(await call(client,'live_read',{target}));const original=read.scene.objects[0],preHandoff={...original,transform:[1,0,0,1,40,30]};
+    await evaluate('window.w5.holdNext()');const browserWrite=call(client,'live_patch',{target,basis:read.basis,changes:[{action:'update',before:original,after:preHandoff}]});
+    for(let n=0;n<200&&!await evaluate('window.w5.committed()');n++)await delay(25);assert(await evaluate('window.w5.committed()'));
+    assert.equal(await evaluate('window.w5.writes()'),1);const oldTarget=target;
+    const firstCheckpoint=await evaluate(`window.w5.closeAndCapture(${JSON.stringify(browserGrant.nextRevision)})`);assert(await evaluate('window.w5.oldRejected()'));
+    const unknownBrowserWrite=await browserWrite;assert(unknownBrowserWrite.isError);assert.match(unknownBrowserWrite.content[0].text,/LIVE_WRITE_OUTCOME_UNKNOWN/);
+    await shutdownBrowser();await daemon.send('takeFromBrowser',{checkpoint:firstCheckpoint,authorize:true});await waitAgent();
+    peer=await connect(peerToken);readonly=await connect(readToken);
+    target=result(await call(client,'live_targets'))[0];assert.notEqual(target.connectionId,oldTarget.connectionId);
+    assert((await call(client,'live_read',{target:oldTarget})).isError);
+    read=result(await call(client,'live_read',{target}));assert.equal(read.scene.objects.length,1);assert.equal(read.scene.objects[0].transform[4],40);
+    assert((await call(peer,'live_patch',{target,basis:read.basis,changes:[]})).isError);
+    const ro=result(await call(readonly,'live_read',{target}));assert((await call(readonly,'live_patch',{target,basis:ro.basis,changes:[]})).isError);
+    read=result(await call(client,'live_read',{target}));const before=read.scene.objects[0],after={...before,transform:[1,0,0,1,70,30]};
+    assert.equal(result(await call(client,'live_patch',{target,basis:read.basis,changes:[{action:'update',before,after}]})).status,'applied');
+    read=result(await call(client,'live_read',{target}));assert.equal(read.scene.objects[0].transform[4],70);
+    assert.equal((await call(client,'live_screenshot',{target})).content[0].mimeType,'image/png');
+    const oldHeadless=target, oldBasis=read.basis;
+    const firstPid=daemon.child.pid;await stopGateway();
+    daemon=service();assert.notEqual(daemon.child.pid,firstPid);gateway=await daemon.send('start',{config});await waitAgent();client=await connect(clientToken);target=result(await call(client,'live_targets'))[0];
+    assert.notEqual(target.connectionId,oldHeadless.connectionId);assert((await call(client,'live_read',{target:oldHeadless})).isError);
+    read=result(await call(client,'live_read',{target}));assert.equal(read.scene.objects[0].transform[4],70);
+    const {checkpoint}=await daemon.send('giveToBrowser');assert((await call(client,'live_read',{target})).isError);
+    await launch();const reopenedBuild=await evaluate(`window.w5.open(${JSON.stringify(checkpoint)})`);assert.equal(reopenedBuild.sdkVersion,'2.9.0.0');
+    assert.deepEqual((await evaluate('window.w5.read()')).scene,read.scene);
+    assert.deepEqual(await evaluate('window.w5.resources()'),originalResources);
+    assert(await evaluate(`window.w5.staleRejected(${JSON.stringify(oldBasis)})`));
+    console.log(JSON.stringify({sdk:webBuild.sdkVersion,webRevision:webBuild.sourceRevision,webDirty:webBuild.dirty,wasmSha256:createHash('sha256').update(await readFile(path.join(web,'axiom.wasm'))).digest('hex'),native:JSON.parse(await readFile(path.join(native,'native-manifest.json'),'utf8')).source_revision,resource:originalResources[0].sha256}));
+  } finally {
+    await stopGateway();if(browser)await shutdownBrowser();
+    if(server)await new Promise(resolve=>http.close(resolve));await rm(root,{recursive:true,force:true,maxRetries:30,retryDelay:250});
+  }
+});

@@ -58,6 +58,11 @@ def main(archive, revision, output=None):
             raise ValueError('MCP dependency must match the checked SDK version')
         consumer = temp / 'mcp'
         shutil.copytree(source, consumer, ignore=shutil.ignore_patterns('node_modules', 'dist', '.npmrc'))
+        # The gateway integration tests import the sibling Agent from the same
+        # revision. Stage only that test dependency, outside the MCP package.
+        agent = temp / 'axiom-live'
+        agent.mkdir()
+        shutil.copy2(ROOT / 'packages/axiom-live/index.mjs', agent / 'index.mjs')
         env = os.environ.copy()
         for key in tuple(env):
             if key.upper() in ('NODE_AUTH_TOKEN', 'NPM_TOKEN') or key.upper().startswith('NPM_CONFIG_'):
@@ -78,6 +83,7 @@ def main(archive, revision, output=None):
         if installed['name'] != metadata['name'] or installed['version'] != metadata['version'] or installed.get('buildNumber') != metadata['buildNumber']:
             raise ValueError('installed SDK identity mismatch')
         subprocess.run(['npm', 'test'], cwd=consumer, env=env, check=True)
+        subprocess.run(['npm', 'run', 'test:contract'], cwd=consumer, env=env, check=True)
         if output is not None:
             from tools.release.mcp_package import pack
             pack(source, consumer, output, env)

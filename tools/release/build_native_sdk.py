@@ -46,6 +46,19 @@ def strip_android_runtime(output, ndk):
     run([candidates[0], '--strip-unneeded', binary])
 
 
+def sign_macos_development_framework(output):
+    """Seal the completed installed bundle with a local ad hoc signature.
+
+    This opt-in is for local development; official signing remains independent.
+    Signing precedes manifest hashing so the identity covers the signed bytes.
+    """
+    framework = Path(output) / 'lib/axiom.framework'
+    if not framework.is_dir():
+        raise ValueError('macOS native framework is missing: ' + str(framework))
+    run(['codesign', '--force', '--sign', '-', str(framework)])
+    run(['codesign', '--verify', '--strict', '--verbose=2', str(framework)])
+
+
 def _compile_install(target, directory, output, ndk=None, offline=False, nearhub_import=True):
     if output.exists():
         raise ValueError('refusing to overwrite native install: ' + str(output))
@@ -96,14 +109,19 @@ def _compile_install(target, directory, output, ndk=None, offline=False, nearhub
         strip_android_runtime(output, ndk)
 
 
-def build(target, directory, output, ndk=None, offline=False, nearhub_import=True):
+def build(target, directory, output, ndk=None, offline=False, nearhub_import=True, macos_adhoc_sign=False):
     require_fresh_build(os.environ)
+    if macos_adhoc_sign and target != 'macos-arm64':
+        raise ValueError('macOS ad hoc signing requires the macos-arm64 target')
     _compile_install(target, directory, output, ndk, offline, nearhub_import)
+    if macos_adhoc_sign:
+        sign_macos_development_framework(output)
     metadata = {'format': 'axiom-native-development-v1', 'target': target, 'runtime_name': 'axiom',
                 **manifest_identity(read_identity(REPO)),
                 'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
                 'dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=REPO, text=True).strip()),
                 'nearhub_legacy_import': nearhub_import,
+                'macos_adhoc_signed': macos_adhoc_sign,
                 'qualification': 'NOT_QUALIFIED',
                 'files': {p.relative_to(output).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in output.rglob('*') if p.is_file()}}
@@ -120,7 +138,9 @@ if __name__ == '__main__':
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--nearhub-import', choices=('on', 'off'), default='on',
                         help='include the shared NearHub importer (default: on)')
+    parser.add_argument('--macos-adhoc-sign', action='store_true',
+                        help='ad hoc sign and strictly verify the installed macOS development framework')
     args = parser.parse_args()
     metadata = build(args.target, args.build.resolve(), args.output.resolve(), args.ndk, args.offline,
-                     args.nearhub_import == 'on')
+                     args.nearhub_import == 'on', args.macos_adhoc_sign)
     print(json.dumps({k: v for k, v in metadata.items() if k != 'files'}))
