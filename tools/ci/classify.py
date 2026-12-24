@@ -4,10 +4,13 @@ import json
 import subprocess
 import sys
 
-LANES = frozenset({"docs", "skill", "plugin", "mcp", "protocol_package",
+LANES = frozenset({"rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci",
                    "infrastructure", "semantic_producer", "skia_producer"})
-CORE = frozenset({"core", "web", "windows", "android", "apple"})
+WEB = frozenset({"web", "plugin", "mcp"})
+NATIVE = frozenset({"windows", "android", "apple", "rn"})
+CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live"}
+PLATFORMS = {"android": "android", "ios": "apple", "windows": "windows", "macos": "macos", "web": "web"}
 
 
 def classify(paths):
@@ -18,52 +21,79 @@ def classify(paths):
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
             return set(LANES)
-        if path == ".github/routing/README.md":
+        if path.startswith("docs/") or path in ("README.md", "AGENTS.md", ".github/routing/README.md"):
             result.add("docs")
-        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
-                      "tools/ci/test_native_verification.py", "tools/ci/test_mcp_artifact.py"):
-            result.add("ci")
-        elif path.startswith((".github/", "tools/ci/")):
-            if path in (".github/workflows/sdk-preview-release.yml", "tools/ci/protocol_package.py"):
-                result.add("protocol_package")
-            result |= CORE | {"ci", "infrastructure"}
-            if path in (".github/workflows/semantic-sdk-producer.yml", ".github/workflows/semantic-sdk-producer-contract.yml"):
-                result.add("semantic_producer")
-            if path in (".github/workflows/skia-sdk-r1-full-producer.yml", ".github/workflows/r1-full-producer-contract.yml", ".github/workflows/r1-full-consumer-validation.yml"):
-                result.add("skia_producer")
-            if path in (".github/workflows/sdk-preview-release.yml", ".github/routing/web-pr.sh", "tools/ci/test_mcp_sdk.py"):
-                result.add("mcp")
-        elif path.startswith(("tools/release/mcp_package.py", "tools/release/tests/test_mcp_package.py")):
-            result |= {"mcp", "ci"}
-        elif path.startswith("sdk/protocol/"):
-            result.add("protocol_package")
-        elif path.startswith(("tools/release/protocol_", "tools/release/tests/test_protocol_")):
-            result.add("protocol_package")
-        elif path.startswith("skills/"):
-            result.add("skill")
-        elif path.startswith("verification/scene_skill/"):
+        elif path.startswith(("tools/ci/test_mcp_", "tools/release/mcp_package.py",
+                              "tools/release/tests/test_mcp_package.py", "packages/axiom-mcp/",
+                              "verification/mcp-p0-e2e/")):
+            result.add("mcp")
+        elif path.startswith(("packages/axiom-live/", "packages/axiom-live-protocol/")):
+            result |= {"live", "mcp", "rn", "web"}
+        elif path.startswith(("skills/", "verification/scene_skill/")):
             result.add("skill")
         elif path.startswith("plugins/"):
             result.add("plugin")
-        elif path.startswith("packages/axiom-mcp/"):
-            result.add("mcp")
-        elif path.startswith("docs/") or path in ("README.md", "AGENTS.md"):
-            result.add("docs")
-        elif path.startswith(("sdk/web/", "verification/sdk_js/")):
+        elif path == "tools/ci/validate_special.py":
+            result |= {"skill", "plugin", "ci"}
+        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
+                      "tools/ci/test_native_verification.py"):
+            result.add("ci")
+        elif path.startswith((".github/", "tools/ci/")):
+            # Edits to routing itself must exercise every optional branch.
+            if path in ("tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml"):
+                return set(LANES)
+            result |= CORE | {"ci", "infrastructure"}
+            if "semantic" in path:
+                result.add("semantic_producer")
+            if "skia" in path or "r1-full" in path:
+                result.add("skia_producer")
+        elif path.startswith(("sdk/protocol/", "tools/release/protocol_", "tools/release/tests/test_protocol_")):
+            result.add("protocol_package")
+        elif path.startswith(("sdk/web/", "runtime/platform/web/")):
+            result |= WEB
+        elif path == "verification/sdk_web_diagnostic/demo-project.test.mjs":
+            result.add("rn")
+        elif path.startswith(("verification/sdk_js/", "verification/sdk_web_", "demos/web/")):
             result.add("web")
+            if path.startswith("demos/web/"):
+                result.add("live")
+        elif path.startswith(("sdk/react-native-", "demos/react-native/hosts/")):
+            platform = path.removeprefix("sdk/react-native-").removeprefix("demos/react-native/hosts/").split("/")[0]
+            if platform not in PLATFORMS:
+                return set(LANES)
+            result |= {"rn", PLATFORMS[platform]}
+        elif path.startswith(("sdk/react-native/android/", "sdk/react-native/windows/")):
+            result |= {"rn", path.split("/")[2]}
+        elif path.startswith(("sdk/react-native/apple/", "sdk/react-native/AxiomReactNative.podspec")):
+            result |= {"rn", "apple", "macos"}
+        elif path.startswith(("sdk/react-native/native/", "sdk/react-native/react-native.config.")):
+            result |= NATIVE | {"macos"}
+        elif path.startswith(("sdk/react-native/", "demos/react-native/", "verification/sdk_rn_",
+                              "verification/sdk_react_native_", "tools/release/tests/test_demo_hosts.py")):
+            result.add("rn")
+            if path.startswith("verification/sdk_react_native_android_module/"):
+                result.add("android")
         elif path.startswith("sdk/windows/include/"):
             result |= CORE
-        elif path.startswith(("sdk/windows/", "verification/sdk_windows_dll/", "verification/native/platform/windows/")):
+        elif path.startswith(("sdk/windows/", "runtime/platform/windows/")):
+            result |= {"windows", "rn"}
+        elif path.startswith(("verification/sdk_windows_dll/", "verification/native/platform/windows/",
+                              "verification/sdk_cpp_windows/", "demos/windows-cpp/", "apps/windows_annotation/")):
             result.add("windows")
-        elif path.startswith(("sdk/react-native-macos/", "sdk/macos/", "runtime/platform/macos/",
-                              "runtime/platform/apple/macos/", "verification/sdk_macos/")):
-            # Desktop macOS is not a required product target. Keep a cheap
-            # whitespace check while preserving shared Apple and iOS coverage.
-            result.add("docs")
-        elif path.startswith(("sdk/react-native-android/", "runtime/platform/android/", "verification/native/platform/android/")):
-            result.add("android")
-        elif path.startswith(("sdk/react-native-ios/", "runtime/platform/apple/", "verification/native/platform/apple/")):
-            result.add("apple")
+        elif path.startswith(("sdk/macos/", "runtime/platform/macos/", "runtime/platform/apple/macos/",
+                              "verification/sdk_macos/")):
+            result |= {"macos", "rn"}
+        elif path.startswith(("sdk/android/", "runtime/platform/android/", "verification/native/platform/android/")):
+            result |= {"android", "rn"}
+        elif path.startswith(("runtime/platform/apple/", "verification/native/platform/apple/")):
+            result |= {"apple", "macos", "rn"}
+        elif path.startswith("demos/shared/") or path == "tools/release/demo_package.py":
+            result |= {"web", "windows", "rn", "live"}
+        elif path.startswith(("sdk/native/", "tools/release/native_package.py",
+                              "tools/release/tests/test_native_package.py", "tools/release/build_native_sdk.py")):
+            result |= NATIVE | {"macos"}
+        elif path.startswith("sdk/api/"):
+            result |= WEB | {"rn", "skill"}
         elif path.startswith(("tools/semantic/", "tools/sdk/")):
             result |= CORE | {"infrastructure", "semantic_producer"}
         elif path.startswith("tools/skia/"):
@@ -94,17 +124,26 @@ def changed_paths(base, head, expected_count=None):
         # GitHub counts a rename once. Compare a rename-aware diff count to the
         # event total before using the rename-disabled list for routing.
         names = subprocess.check_output(["git", "diff", "--name-status", "-z", "-M", merge_base, head, "--"]).split(b"\0")
+        if not names or names[-1]:
+            raise ValueError("incomplete status diff")
+        expected_paths = set()
         i = count = 0
         while i < len(names) - 1:
             status = names[i].decode("ascii")
-            i += 3 if status.startswith(("R", "C")) else 2
+            width = 3 if status.startswith(("R", "C")) else 2
+            expected_paths.update(names[i+1:i+width])
+            i += width
             count += 1
         if i != len(names) - 1 or count != expected_count:
             raise ValueError("diff does not match PR changed-file count")
     data = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", merge_base, head, "--"])
     if data and not data.endswith(b"\0"):
         raise ValueError("incomplete git diff")
-    return [p.decode("utf-8", "strict") for p in data.split(b"\0") if p]
+    paths = [p.decode("utf-8", "strict") for p in data.split(b"\0") if p]
+    if expected_count is not None and (len(paths) < expected_count or
+            set(p.encode() for p in paths) != expected_paths):
+        raise ValueError("inconsistent diff paths")
+    return paths
 
 
 def gate(selection, results):
