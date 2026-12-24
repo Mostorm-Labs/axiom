@@ -18,6 +18,7 @@
 #include "AxiomDemoLiveChannelState.h"
 #include "AxiomDemoLiveCallbackFence.h"
 #include "AxiomDemoLiveIdentity.h"
+#include "AxiomDemoLoopback.h"
 
 namespace AxiomDemoLive {
 inline std::string randomId() {
@@ -28,6 +29,28 @@ inline std::string randomId() {
   return value;
 }
 
+inline bool matchesLoopbackProof(HINTERNET request, const std::string& token, const std::string& nonce) {
+  wchar_t proof[65]{};
+  DWORD size = sizeof(proof);
+  if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, L"X-Axiom-RNW-Proof", proof, &size, WINHTTP_NO_HEADER_INDEX) ||
+      std::wstring_view(proof).size() != 64) return false;
+  BCRYPT_ALG_HANDLE algorithm = nullptr;
+  if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) < 0) return false;
+  auto message = "axiom-rnw-live/1:" + nonce;
+  std::array<unsigned char, 32> digest{};
+  const NTSTATUS hashed = BCryptHash(algorithm, reinterpret_cast<PUCHAR>(const_cast<char*>(token.data())), static_cast<ULONG>(token.size()),
+    reinterpret_cast<PUCHAR>(message.data()), static_cast<ULONG>(message.size()), digest.data(), static_cast<ULONG>(digest.size()));
+  BCryptCloseAlgorithmProvider(algorithm, 0);
+  if (hashed < 0) return false;
+  constexpr wchar_t hex[] = L"0123456789abcdef";
+  unsigned mismatch = 0;
+  for (size_t i = 0; i < digest.size(); ++i) {
+    mismatch |= static_cast<unsigned>(proof[i * 2] ^ hex[digest[i] >> 4]);
+    mismatch |= static_cast<unsigned>(proof[i * 2 + 1] ^ hex[digest[i] & 15]);
+  }
+  return mismatch == 0;
+}
+
 struct LiveSession;
 // WinHTTP owns each context until HANDLE_CLOSING, including cancellation.
 struct CallbackContext {std::shared_ptr<LiveSession> session;bool websocket;};
@@ -36,7 +59,10 @@ struct Completion {DWORD status{};DWORD bytes{};WINHTTP_WEB_SOCKET_BUFFER_TYPE t
 struct LiveSession : std::enable_shared_from_this<LiveSession> {
   LiveSession(std::string value,std::string clientValue,std::string serverValue,unsigned short portValue)
       : token(std::move(value)),client(std::move(clientValue)),server(std::move(serverValue)),port(portValue),epoch(*state.begin()) {}
+  LiveSession(std::string value, const LoopbackConfig& config)
+      : token(std::move(value)),localCredential(config.credential),port(config.port),epoch(*state.begin()) {}
   const std::string token,client,server;
+  const std::string localCredential;
   const unsigned short port;
   ChannelState state;
   CallbackFence callbacks;
@@ -106,23 +132,37 @@ struct LiveSession : std::enable_shared_from_this<LiveSession> {
     HINTERNET session=nullptr,connection=nullptr,request=nullptr,socket=nullptr;
     PCCERT_CONTEXT clientCert=nullptr,serverCert=nullptr;
     try {
-      if (!validFingerprint(client) || !validFingerprint(server) || !port || stopping) throw std::runtime_error("argument");
-      clientCert=acquireNonExportableClientCertificate(client);if (!clientCert) throw std::runtime_error("certificate");
+      const bool local = !localCredential.empty();
+      if (!port || stopping) throw std::runtime_error("argument");
+      if (!local) {
+        if (!validFingerprint(client) || !validFingerprint(server)) throw std::runtime_error("argument");
+        clientCert=acquireNonExportableClientCertificate(client);if (!clientCert) throw std::runtime_error("certificate");
+      }
       session=WinHttpOpen(L"Axiom Demo Live",WINHTTP_ACCESS_TYPE_NO_PROXY,WINHTTP_NO_PROXY_NAME,
-        WINHTTP_NO_PROXY_BYPASS,WINHTTP_FLAG_SECURE_DEFAULTS);
+        WINHTTP_NO_PROXY_BYPASS,local ? WINHTTP_FLAG_ASYNC : WINHTTP_FLAG_SECURE_DEFAULTS);
       if (!session || !WinHttpSetTimeouts(session,5000,5000,5000,5000)) throw std::runtime_error("session");
       if (WinHttpSetStatusCallback(session,callback,WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS |
           WINHTTP_CALLBACK_FLAG_HANDLES | WINHTTP_CALLBACK_FLAG_SECURE_FAILURE,0) == WINHTTP_INVALID_STATUS_CALLBACK)
         throw std::runtime_error("callback");
       connection=WinHttpConnect(session,L"127.0.0.1",port,0);if (!connection) throw std::runtime_error("connection");
-      request=WinHttpOpenRequest(connection,L"GET",L"/axiom",nullptr,WINHTTP_NO_REFERER,
-        WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE);if (!request) throw std::runtime_error("request");
+      request=WinHttpOpenRequest(connection,L"GET",local ? L"/" : L"/axiom",nullptr,WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,local ? 0 : WINHTTP_FLAG_SECURE);if (!request) throw std::runtime_error("request");
       auto* requestContext=attach(request);if (!requestContext) throw std::runtime_error("request context");
       DWORD redirects=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
       if (!WinHttpSetOption(request,WINHTTP_OPTION_REDIRECT_POLICY,&redirects,sizeof(redirects)) ||
-          !WinHttpSetOption(request,WINHTTP_OPTION_CLIENT_CERT_CONTEXT,const_cast<PCERT_CONTEXT>(clientCert),sizeof(CERT_CONTEXT)) ||
           !WinHttpSetOption(request,WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0)) throw std::runtime_error("option");
-      if (stopping || !WinHttpSendRequest(request,WINHTTP_NO_ADDITIONAL_HEADERS,0,WINHTTP_NO_REQUEST_DATA,0,0,
+      std::wstring headers;
+      std::string nonce;
+      if (local) {
+        DWORD features = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+        if (!WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof(features))) throw std::runtime_error("option");
+        nonce = randomId();
+        headers = L"Origin: http://axiom-rnw.invalid\r\nX-Axiom-RNW-Nonce: " + std::wstring(nonce.begin(), nonce.end()) + L"\r\n";
+      } else if (!WinHttpSetOption(request,WINHTTP_OPTION_CLIENT_CERT_CONTEXT,const_cast<PCERT_CONTEXT>(clientCert),sizeof(CERT_CONTEXT))) {
+        throw std::runtime_error("certificate");
+      }
+      if (stopping || !WinHttpSendRequest(request,local ? headers.c_str() : WINHTTP_NO_ADDITIONAL_HEADERS,
+          static_cast<DWORD>(headers.size()),WINHTTP_NO_REQUEST_DATA,0,0,
           reinterpret_cast<DWORD_PTR>(requestContext))) throw std::runtime_error("send request");
       {std::lock_guard<std::mutex> lock(mutex);requestStarted=true;}changed.notify_all();
       if (!waitFor(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE) ||
@@ -130,9 +170,13 @@ struct LiveSession : std::enable_shared_from_this<LiveSession> {
       DWORD status=0,size=sizeof(status);
       if (!WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,
           &status,&size,WINHTTP_NO_HEADER_INDEX) || status != 101) throw std::runtime_error("status");
-      size=sizeof(serverCert);
-      if (!WinHttpQueryOption(request,WINHTTP_OPTION_SERVER_CERT_CONTEXT,&serverCert,&size) ||
-          !certificateMatches(serverCert,server)) throw std::runtime_error("peer");
+      if (local) {
+        if (!matchesLoopbackProof(request, localCredential, nonce)) throw std::runtime_error("peer");
+      } else {
+        size=sizeof(serverCert);
+        if (!WinHttpQueryOption(request,WINHTTP_OPTION_SERVER_CERT_CONTEXT,&serverCert,&size) ||
+            !certificateMatches(serverCert,server)) throw std::runtime_error("peer");
+      }
       auto socketContext=std::make_unique<CallbackContext>(CallbackContext{shared_from_this(),true});
       callbacks.add();
       socket=WinHttpWebSocketCompleteUpgrade(request,reinterpret_cast<DWORD_PTR>(socketContext.get()));

@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -7,6 +7,7 @@ const methods = new Set(['scene.read', 'scene.import', 'scene.patch', 'scene.scr
 const writes = new Set(['scene.import', 'scene.patch', 'scene.patchAtomic']);
 const MAX_MESSAGE = 12 * 1024 * 1024;
 const REQUEST_TIMEOUT = 15000;
+const rnwNonce = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 export type Target = { sessionId: string; canvasId: string; connectionId: string };
 type Canvas = { target: Target; capabilities: string[]; sessionName?: string; canvasName?: string };
 export type TrustedAction = 'register' | 'read' | 'write';
@@ -37,11 +38,22 @@ export class LiveRpcServer {
   private stopped = false;
   private requestWindow = Date.now();
   private requestCount = 0;
-  constructor(private readonly token: string, private readonly origins: Set<string>, private readonly readOnly = false, private readonly requestTimeout = REQUEST_TIMEOUT) {
+  constructor(private readonly token: string, private readonly origins: Set<string>, private readonly readOnly = false,
+              private readonly requestTimeout = REQUEST_TIMEOUT, requireRnwProof = false) {
     if (Buffer.byteLength(token) < 32 || origins.size === 0 || !Number.isSafeInteger(requestTimeout) || requestTimeout < 1) throw failure('LIVE_CONFIG_INVALID');
+    if (requireRnwProof) {
+      this.sockets.on('headers', (headers, request) => {
+        const nonce = request.headers['x-axiom-rnw-nonce'];
+        if (rnwNonce(nonce)) {
+          const proof = createHmac('sha256', token).update(`axiom-rnw-live/1:${nonce}`).digest('hex');
+          headers.push(`X-Axiom-RNW-Proof: ${proof}`);
+        }
+      });
+    }
     this.http = createServer((_req, res) => { res.writeHead(404); res.end(); });
     this.http.on('upgrade', (req, socket, head) => {
-      if (this.stopped || req.url !== '/' || !req.headers.origin || !this.origins.has(req.headers.origin) || this.connections.size >= 16) {
+      if (this.stopped || req.url !== '/' || !req.headers.origin || !this.origins.has(req.headers.origin) ||
+          (requireRnwProof && !rnwNonce(req.headers['x-axiom-rnw-nonce'])) || this.connections.size >= 16) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return;
       }
       this.sockets.handleUpgrade(req, socket, head, ws => this.accept(ws));

@@ -114,3 +114,42 @@ test('revocation while discovering capabilities prevents connection', async () =
   await assert.rejects(pending,/GRANT_CANCELLED/);
   assert.equal(Socket.all.length,0); assert.equal(host.state,'stopped');
 });
+
+test('a pending call cannot cross a board switch or a replacement surface', async () => {
+  const {host,controller} = setup();
+  let active = true;
+  const mount = {documentId:'board',surface:{available:true},
+    target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'}};
+  controller.readState = async () => mount;
+  await host.grantLoopback({controller,url:'ws://127.0.0.1:1234',token:'test-only',isCurrent:()=>active});
+  const socket = Socket.all.at(-1);
+  socket.open();
+  await tick();
+  const {sessionId,canvasId} = socket.sent[0].params;
+  const target = {sessionId,canvasId,connectionId:'first'};
+  socket.receive({jsonrpc:'2.0',id:'register',result:{connectionId:target.connectionId}});
+  let resolveState;
+  controller.readState = () => new Promise(resolve => { resolveState = resolve; });
+  request(socket,1,'scene.read',target);
+  await tick();
+  active = false;
+  resolveState(mount);
+  await tick();
+  assert.equal(response(socket,1),undefined);
+  assert.equal(socket.readyState,3);
+
+  active = true;
+  controller.readState = async () => mount;
+  await host.grantLoopback({controller,url:'ws://127.0.0.1:1234',token:'test-only',isCurrent:()=>active});
+  const replacement = Socket.all.at(-1);
+  replacement.open();
+  await tick();
+  const ids = replacement.sent[0].params;
+  replacement.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'second'}});
+  controller.readState = async () => ({...mount,target:{...mount.target,attachmentEpoch:'5'}});
+  request(replacement,2,'scene.read',{sessionId:ids.sessionId,canvasId:ids.canvasId,connectionId:'second'});
+  await tick();
+  assert.equal(response(replacement,2),undefined);
+  assert.equal(host.target,null);
+  assert.equal(replacement.readyState,3);
+});

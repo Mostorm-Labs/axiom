@@ -11,35 +11,58 @@ export function createWindowsLiveHost({createAgent, newId, WebSocket, onState = 
     ++epoch;
     try { previous?.stop(); } finally { report('stopped'); }
   };
-  const grantLoopback = async ({controller, url, token}) => {
+  const grantLoopback = async ({controller, url, token, isCurrent}) => {
     if (current || granting) throw new Error('ALREADY_GRANTED');
-    let address;
-    try { address = new URL(url); } catch { throw new Error('INVALID_URL'); }
-    if (address.protocol !== 'ws:' || !['127.0.0.1', 'localhost'].includes(address.hostname) ||
-        address.username || address.password || address.search || address.hash) throw new Error('LOOPBACK_WEBSOCKET_REQUIRED');
+    const address = typeof url === 'string' && /^ws:\/\/(?:127\.0\.0\.1|localhost):([1-9][0-9]{0,4})\/?$/.exec(url);
+    if (!address || address[0] !== url || Number(address[1]) > 65535) throw new Error('LOOPBACK_WEBSOCKET_REQUIRED');
     if (typeof token !== 'string' || !token) throw new Error('TOKEN_REQUIRED');
     if (!controller || typeof controller.exportSceneJson !== 'function' ||
         typeof controller.importSceneJson !== 'function' || typeof controller.applyScenePatch !== 'function')
       throw new Error('CONTROLLER_UNSUPPORTED');
     granting = true;
     try {
-      const startEpoch = epoch;
+      const generation = ++epoch;
+      const guard = () => {
+        if (epoch === generation && isCurrent && isCurrent() !== true) revoke();
+        if (epoch !== generation) throw new Error('GRANT_CANCELLED');
+      };
+      guard();
+      const mount = isCurrent ? await controller.readState() : undefined;
+      if (isCurrent && (!mount?.surface?.available || !mount.documentId || !mount.target)) throw new Error('LIVE_BOARD_UNAVAILABLE');
       let info;
       try { info = await controller.readBuildInfo?.(); } catch { /* Fail closed for optional capabilities. */ }
-      if (epoch !== startEpoch) throw new Error('GRANT_CANCELLED');
+      guard();
       const filtered = Object.create(controller);
-      Object.defineProperty(filtered,'exportImage',{value:info?.features?.imageExport === 1 &&
-        typeof controller.exportImage === 'function' ? (...args) => controller.exportImage(...args) : undefined});
-      const sessionId = newId(), canvasId = newId();
+      for (const method of ['exportSceneJson','importSceneJson','applyScenePatch','applyScenePatchAtomic','exportImage']) {
+        const supported = typeof controller[method] === 'function' && (method !== 'exportImage' || info?.features?.imageExport === 1);
+        Object.defineProperty(filtered,method,{value:supported ? async (...args) => {
+          guard();
+          if (mount) {
+            let state;
+            try { state = await controller.readState(); }
+            catch (error) { if (epoch === generation) revoke(); throw error; }
+            guard();
+            if (!state.surface.available || state.documentId !== mount.documentId ||
+                ['runtimeEpoch','viewId','viewEpoch','attachmentEpoch'].some(key => state.target[key] !== mount.target[key])) {
+              revoke();
+              throw new Error('LIVE_BOARD_UNAVAILABLE');
+            }
+          }
+          const result = await controller[method](...args);
+          guard();
+          return result;
+        } : undefined});
+      }
+      const sessionId = await newId(), canvasId = await newId();
+      guard();
       if (![sessionId, canvasId].every(value => typeof value === 'string' && value.length > 0 && value.length <= 128))
         throw new Error('INVALID_ID');
-      const generation = ++epoch;
       let agent;
       agent = createAgent({controller:filtered, sessionId, canvasId, WebSocket, newGeneration: newId,
         onState: next => { if (agent && current === agent && epoch === generation) report(next); }});
       if (!agent || typeof agent.start !== 'function' || typeof agent.stop !== 'function') throw new Error('INVALID_AGENT');
       current = agent;
-      try { agent.start({url, token}); }
+      try { agent.start({url: url.endsWith('/') ? url : `${url}/`, token}); }
       catch (error) { revoke(); throw error; }
     } finally {granting = false;}
   };

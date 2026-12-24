@@ -8,3 +8,10 @@ export interface NativeLiveTransport {
 }
 export function createNativeSocketFactory(native:NativeLiveTransport,options:{clientFingerprint:string;
   serverFingerprint:string;port:number}):{open():Promise<VerifiedLiveSocket>;cancel():void;shutdown():Promise<void>};
+export interface NativeLoopbackTransport extends Omit<NativeLiveTransport, 'open'> {
+  openLocal(token:string):Promise<string>;
+  readLocalCredential():Promise<string>;
+}
+export function createLoopbackSocketFactory(native:NativeLoopbackTransport): {
+  open():Promise<VerifiedLiveSocket>; cancel():void; shutdown():Promise<void>;
+};

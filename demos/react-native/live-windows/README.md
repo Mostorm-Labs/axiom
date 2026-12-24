@@ -1,4 +1,24 @@
-# RN Windows Live host lifecycle candidate
+# RN Windows Live
+
+## 同机 Codex
+
+从 [Windows Demo 的 Release 构建](../README.md#running-the-windows-demo)开始。在同一台 Windows 主机的交互式桌面中，用 Node 22.14 或更新版本准备 Live-only MCP，再给 Codex 单独创建一个 `CODEX_HOME` 并在该目录下登录。
+
+```powershell
+python demos/react-native/live-windows/prepare-local-mcp.py C:\Dev\build\axiom\rnw-live\mcp --offline
+
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File demos/react-native/live-windows/start-local.ps1 `
+  -DemoExe $rnwExe -NodeExe $nodeExe -McpEntry C:\Dev\build\axiom\rnw-live\mcp\dist\rnw-stdio.mjs `
+  -CodexExe $codexExe -ProfileDirectory $dedicatedCodexHome -Port 4187
+```
+
+首次缺少 npm 缓存时省略 `--offline`。启动前可在同一命令上加 `-Check`，检查隔离配置、登录和 MCP 工具名单。正常启动创建独立的交互式 Codex CLI 会话。在 Codex 中输入 `/mcp` 检查 Axiom 工具。在 RNW 的画板菜单选择 **Codex 本机连接**，点击 **授权当前画板读写**，等到已连接后关闭面板。画板切换、Surface 解绑和连接中断均要求重新授权。在原画板重新打开控制面板并点击 **撤销画板授权** 即可断开，已提交的图形继续保留。
+
+启动脚本为两个进程生成一次性的凭据。WinHTTP 直连 `127.0.0.1`，禁止代理和重定向，验证 MCP 监听器对本次随机挑战的 HMAC-SHA256 响应，再走 `axiom-live/1` 原有的 Origin、注册令牌、目标以及 basis 检查。凭据仅通过进程环境传递。Codex 预授权仅应用于隔离配置中的工具名单，RNW 启动时仍需要逐板授权。每次调用都绑定当前挂载的 Controller、文档和完整 Surface 身份。撤权停止后续派发，已受理的调用仍可能完成。
+
+录制前将 Codex 置于左侧，RNW 置于右侧，在空白测试板完成授权并关闭面板。录制画面仅选取这两个窗口。在镜头内提交一次提示词，通过画板上的实时变化观察各阶段。重演时通过画板菜单新建空白板，再授权新板。要保留作品时，原板可以留在本次 Demo 会话的画板列表中。
+
+## 设备配对候选
 
 The Windows Demo has a candidate native transport, Controller adapter and
 device connection panel. It stays disabled because the native module reports

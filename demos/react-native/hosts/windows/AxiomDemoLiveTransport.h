@@ -17,6 +17,14 @@ struct AxiomDemoLiveTransport {
   // Windows compilation and callback-lifetime verification are still required.
   REACT_METHOD(capabilities)
   void capabilities(Promise promise) noexcept {promise.Resolve(R"({"verifiedTls":true,"protectedPrivateKey":true,"loopbackOnly":false})");}
+  REACT_CONSTANT(localPort)
+  double localPort = AxiomDemoLive::loopbackConfig() ? AxiomDemoLive::loopbackConfig()->port : 0;
+  REACT_METHOD(readLocalCredential)
+  void readLocalCredential(Promise promise) noexcept {
+    const auto& config = AxiomDemoLive::loopbackConfig();
+    if (config) promise.Resolve(config->credential);
+    else promise.Reject("LIVE_CONFIG_INVALID");
+  }
   static winrt::fire_and_forget waitOpen(std::shared_ptr<Session> session, Promise promise) {
     try {co_await winrt::resume_background();bool connected=false;
       {std::unique_lock<std::mutex> lock(session->mutex);
@@ -25,19 +33,30 @@ struct AxiomDemoLiveTransport {
       if (!connected) throw std::runtime_error("closed");promise.Resolve(session->token);
     } catch (...) {session->stop();promise.Reject("LIVE_CONNECT_FAILED");}
   }
+  void launch(const std::shared_ptr<Session>& value, Promise promise) {
+    {std::lock_guard<std::mutex> lock(mutex);if (current && !current->finished) throw std::runtime_error("busy");current=value;}
+    std::thread worker;
+    try {worker=std::thread([value]{value->run();});worker.detach();}
+    catch (...) {value->stop();if (worker.joinable()) worker.join();
+      else {value->finished=true;value->changed.notify_all();}throw;}
+    waitOpen(value,promise);
+  }
+  static bool validToken(const std::string& token) {
+    return token.size() == 32 && token.find_first_not_of("0123456789abcdef") == std::string::npos;
+  }
   REACT_METHOD(open)
   void open(std::string token,std::string client,std::string server,double port,Promise promise) noexcept {
     try {
-      if (token.size()!=32 || !std::all_of(token.begin(),token.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}) ||
-          !std::isfinite(port) || port<1 || port>65535 || std::floor(port)!=port) throw std::runtime_error("argument");
-      std::shared_ptr<Session> value;
-      {std::lock_guard<std::mutex> lock(mutex);if (current && !current->finished) throw std::runtime_error("busy");
-       value=std::make_shared<Session>(std::move(token),std::move(client),std::move(server),static_cast<unsigned short>(port));current=value;}
-      std::thread worker;
-      try {worker=std::thread([value]{value->run();});worker.detach();}
-      catch (...) {value->stop();if (worker.joinable()) worker.join();
-        else {value->finished=true;value->changed.notify_all();}throw;}
-      waitOpen(value,promise);
+      if (!validToken(token) || !std::isfinite(port) || port<1 || port>65535 || std::floor(port)!=port) throw std::runtime_error("argument");
+      launch(std::make_shared<Session>(std::move(token),std::move(client),std::move(server),static_cast<unsigned short>(port)), promise);
+    } catch (...) {promise.Reject("LIVE_CONNECT_FAILED");}
+  }
+  REACT_METHOD(openLocal)
+  void openLocal(std::string token, Promise promise) noexcept {
+    try {
+      const auto& config = AxiomDemoLive::loopbackConfig();
+      if (!config || !validToken(token)) throw std::runtime_error("argument");
+      launch(std::make_shared<Session>(std::move(token), *config), promise);
     } catch (...) {promise.Reject("LIVE_CONNECT_FAILED");}
   }
   static winrt::fire_and_forget waitMessage(std::shared_ptr<Session> session,Promise promise) {
