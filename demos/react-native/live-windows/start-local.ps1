@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$ProfileDirectory,
     [ValidateRange(1,65534)][int]$Port = 4187,
     [ValidateRange(1,65535)][int]$McpPort = ($Port + 1),
+    [ValidateRange(200,1000)][int]$SlowDrawDelayMs,
     [switch]$Check
 )
 
@@ -29,6 +30,15 @@ if ((Test-Path -LiteralPath $configPath) -and (Get-Content -LiteralPath $configP
 }
 
 if ($McpPort -eq $Port) { throw 'The Live and MCP listeners require distinct loopback ports.' }
+$tools = @('live_targets', 'live_sessions', 'live_select', 'live_read', 'live_patch', 'live_patch_atomic', 'live_screenshot')
+$slowToolTimeout = ''
+$slowServerArgument = ''
+if ($PSBoundParameters.ContainsKey('SlowDrawDelayMs')) {
+    $tools += @('live_draw_slow', 'live_draw_progress', 'live_draw_cancel')
+    $slowToolTimeout = 'tool_timeout_sec = 720'
+    $slowServerArgument = ' {0}' -f $SlowDrawDelayMs
+}
+$toolArray = ($tools | ForEach-Object { '"{0}"' -f $_ }) -join ', '
 $config = @"
 $marker
 approval_policy = "on-request"
@@ -42,8 +52,9 @@ inherit = "none"
 url = "http://127.0.0.1:${McpPort}/mcp"
 bearer_token_env_var = "AXIOM_RNW_MCP_TOKEN"
 required = true
-enabled_tools = ["live_targets", "live_sessions", "live_select", "live_read", "live_patch", "live_patch_atomic", "live_screenshot"]
+enabled_tools = [$toolArray]
 default_tools_approval_mode = "approve"
+$slowToolTimeout
 "@
 [IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
 
@@ -72,7 +83,7 @@ try {
     $env:AXIOM_LIVE_TOKEN = New-LocalCredential
     $env:AXIOM_RNW_MCP_TOKEN = $mcpCredential
     $mcpLog = Join-Path $profilePath 'local-mcp.out.log'
-    $server = Start-Process -FilePath $node -ArgumentList ('"{0}" {1} {2}' -f $entry, $Port, $McpPort) -WorkingDirectory (Split-Path $entry) `
+    $server = Start-Process -FilePath $node -ArgumentList ('"{0}" {1} {2}{3}' -f $entry, $Port, $McpPort, $slowServerArgument) -WorkingDirectory (Split-Path $entry) `
         -RedirectStandardOutput $mcpLog -RedirectStandardError (Join-Path $profilePath 'local-mcp.err.log') -WindowStyle Hidden -PassThru
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ((Get-Content -LiteralPath $mcpLog -Raw -ErrorAction SilentlyContinue) -notlike '*Axiom RNW local Live ready.*') {

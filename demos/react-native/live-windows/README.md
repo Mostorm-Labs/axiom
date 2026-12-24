@@ -20,6 +20,16 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File demos/react-native
 
 录制前将 Codex 置于左侧，RNW 置于右侧，在空白测试板完成授权并关闭面板。录制画面仅选取这两个窗口。在镜头内提交一次提示词，通过画板上的实时变化观察各阶段。重演时通过画板菜单新建空白板，再授权新板。要保留作品时，原板可以留在本次 Demo 会话的画板列表中。
 
+### 逐形演示
+
+在重新准备 MCP 后，给上面的启动命令加 `-SlowDrawDelayMs 300`。这个可选参数接受 200 到 1000 毫秒，决定每个图形提交前的等待时间。下限为逐形读写保留现有 Live Agent 的请求额度。客户端也可以在单次 `live_draw_slow` 调用中用 `delayMs` 调整。`/mcp` 会额外列出 `live_draw_slow`、`live_draw_progress` 和 `live_draw_cancel`。`live_patch_atomic` 继续将一批形状作为同一次原子提交。
+
+> 请在已授权的空白画板上画一张圣诞夜贺卡，按夜空雪地、松树、彩灯、树顶星、礼物和细雪分层，用 Axiom Live 慢速演示每 300 毫秒按顺序贴一个可编辑图形，遇到中断就停下并说明已完成多少。
+
+每批最多传 512 个尚不存在的新增形状，使用 `live_read` 取得的完整 basis，并把每项 `{action:"add",after}` 编码成 `changes` 中的一个字符串。本机入口检查整批输入，随后逐一使用原 SDK 原子新增接口。每一步重新读回并核对完整 basis、当前授权目标与前一步回执。冲突、切板、断线、撤权或取消会停止后续派发。可在原生面板点击 **撤销画板授权**，也可从本机 MCP 调用 `live_draw_cancel`。请求中断也会停止后续派发。已完成的对象保留，未知的写入不会自动重试。返回 `stopped` 时 `applied` 只包含已有明确回执的对象。
+
+集成界面可用同一授权目标查询 `live_draw_progress`。`drawId` 区分各次调用，`next.at` 给出待提交图形的文档坐标，`lastCommitted` 给出最近一次有回执的序号、坐标、版本和时间。界面可将 `next.at` 映射到当前视口绘制移动光标，在 `lastCommitted.index` 前进后播放点按反馈。`lastCommitted` 只确认 SDK 提交，界面可以等挂载画板刷新后再显示点按。`next` 清空或目标失效时结束运动，停止状态不为待提交图形触发反馈。光标可以完全由显示层绘制，无需系统指针事件或文档编辑。
+
 ## 设备配对候选
 
 The Windows Demo has a candidate native transport, Controller adapter and

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the locked, Live-only MCP stdio entry for the RNW Demo."""
+"""Stage the locked, Live-only MCP entries for the RNW Demo."""
 import argparse
 import json
 from pathlib import Path
@@ -37,6 +37,8 @@ def main():
         "import {startLiveStdio} from './live-stdio.js';\n"
         'await startLiveStdio(process.argv.slice(2));\n', encoding='utf-8')
     shutil.copyfile(Path(__file__).with_name('local-mcp.mjs'), output / 'dist/rnw-http.mjs')
+    for name in ('slow-draw.mjs', 'draw-landing.mjs'):
+        shutil.copyfile(Path(__file__).with_name(name), output / 'dist' / name)
 
 
 if __name__ == '__main__':
