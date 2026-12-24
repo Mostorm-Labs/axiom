@@ -108,7 +108,7 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
         })
 
     def test_fc08_baseline_is_preserved_with_only_accepted_background_and_table_additions(self):
-        expected = descriptor.parse_descriptor((ROOT / ".aegis/materialized/FC-08/proposed-descriptor/descriptor.pb").read_bytes())
+        expected = descriptor.parse_descriptor((ROOT / "tests/fc08/fixtures/descriptor.pb").read_bytes())
         actual = descriptor.parse_descriptor((DIRECTORY / "descriptor.current.pb").read_bytes())
         self.assertEqual(set(actual) - set(expected), {
             "auditoryworks/axiom/v1/document_background.proto", "auditoryworks/axiom/v1/table.proto",

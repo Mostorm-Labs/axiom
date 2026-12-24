@@ -43,7 +43,7 @@ std::string hex(const std::string& bytes) {
 }
 std::vector<std::uint8_t> wire(const std::string& bytes) { return {bytes.begin(), bytes.end()}; }
 const Json& corpus() {
-    static const Json value = readJson(kRoot / ".aegis/materialized/FC-08/attempts/v0.3-control-remediation-02/corpus-manifest.json");
+    static const Json value = readJson(kRoot / "tests/fc08/fixtures/corpus-manifest.json");
     return value;
 }
 std::vector<Json> contentCases() {

@@ -30,15 +30,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.aegis/
+      - name: Require an evidence-free test checkout
+        shell: bash
+        run: test ! -e .aegis
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install locked MSVC toolset
+      - name: Probe registered MSVC 14.51 x64 installations
+        id: msvc
         if: matrix.platform == 'windows'
+        run: python -I tools/release/reuse_msvc.py
+      - name: Install locked MSVC toolset
+        if: matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
         with:
           arch: x64
           toolset: '14.51'

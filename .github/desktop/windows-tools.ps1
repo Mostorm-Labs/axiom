@@ -12,8 +12,20 @@ $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullNam
 "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
 $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
 mkdir $root | Out-Null
-curl.exe -q -fsSL --retry 4 --retry-all-errors https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o "$root\py.zip"
-if ((Get-FileHash "$root\py.zip").Hash -ne '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8') { throw 'Python SHA256 mismatch' }
+$digest = '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8'
+$seed = Join-Path (Split-Path $env:RUNNER_TEMP) "axiom-python-$digest.zip"
+if ((Test-Path -LiteralPath $seed -PathType Leaf) -and
+    !((Get-Item -LiteralPath $seed).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  Copy-Item -LiteralPath $seed -Destination "$root\py.zip"
+}
+if (!(Test-Path "$root\py.zip") -or (Get-FileHash "$root\py.zip").Hash -ne $digest) {
+  curl.exe -q -fsSL --retry 4 --retry-all-errors https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o "$root\py.zip"
+  if ($LASTEXITCODE -or (Get-FileHash "$root\py.zip").Hash -ne $digest) { throw 'Python SHA256 mismatch' }
+  if (!(Test-Path -LiteralPath $seed) -or !((Get-Item -LiteralPath $seed).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Copy-Item "$root\py.zip" -Destination "$root\verified.zip"
+    Move-Item "$root\verified.zip" -Destination $seed -Force
+  }
+}
 tar.exe -xf "$root\py.zip" -C "$root" tools
 if ($LASTEXITCODE) { throw 'Python archive failed' }
 & "$root\tools\python.exe" -I -m venv "$root\v"
@@ -21,11 +33,7 @@ if ($LASTEXITCODE) { throw 'venv failed' }
 $python = "$root\v\Scripts\python.exe"
 & $python -c "import sys; print(sys.version); assert sys.version_info[:2]==(3,12)"
 if ($LASTEXITCODE) { throw 'Python 3.12 required' }
-foreach ($attempt in 1..4) {
-  & $python -m pip --isolated --disable-pip-version-check install --retries 5 --timeout 60 --no-cache-dir --only-binary=:all: --no-deps cmake==3.30.5 ninja==1.11.1.4
-  if (!$LASTEXITCODE) { break }
-  Start-Sleep -Seconds (5 * $attempt)
-}
+& $python -I "$PSScriptRoot\..\routing\locked-wheels.py"
 if ($LASTEXITCODE) { throw 'tool setup failed' }
 "ROOT=$root" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
 "$root\v\Scripts" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_PATH

@@ -21,6 +21,6 @@ export PATH="$root/v/bin:$PWD/.deps/node/bin:$PATH"
 python tools/bootstrap_deps.py --node
 node --version
 if [[ "${GITHUB_JOB:-}" != release-conformance ]]; then
-  python .github/routing/mac-wheels.py
+  python .github/routing/locked-wheels.py
   python .github/routing/core.py
 fi

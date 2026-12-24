@@ -13,12 +13,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      G1_BASE: ${{ github.event.pull_request.base.sha }}
+      G1_HEAD: ${{ github.event.pull_request.head.sha }}
+      G1_COUNT: ${{ github.event.pull_request.changed_files }}
       SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           # The descriptor review reads the explicitly pinned authority-baseline tree.
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.aegis/
+      - name: Require an evidence-free test checkout
+        shell: bash
+        run: test ! -e .aegis
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
