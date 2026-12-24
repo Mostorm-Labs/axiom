@@ -79,7 +79,7 @@ python3 tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock
 python3 verification/w5-headless/build_web.py --facts out/w5-web-facts.json --emsdk .deps/emsdk --skia .deps/skia-sdk/web-wasm-webgl2/release --build out/w5-web-build
 python3 tools/release/build_native_sdk.py --target macos-arm64 --build out/w5-native-build --output out/w5-native-sdk --offline --macos-adhoc-sign
 cd packages/axiom-mcp && npm test && cd ../..
-AXIOM_W5_NATIVE_SDK="$PWD/out/w5-native-sdk" node --test verification/w5-headless/controller.test.mjs verification/w5-headless/owner.test.mjs packages/axiom-mcp/test/headless-gateway.test.mjs packages/axiom-mcp/test/headless-service.test.mjs
+AXIOM_W5_NATIVE_SDK="$PWD/out/w5-native-sdk" node --test verification/w5-headless/controller.test.mjs verification/w5-headless/owner.test.mjs packages/axiom-mcp/test/headless-gateway.test.mjs packages/axiom-mcp/test/headless-multiboard.test.mjs packages/axiom-mcp/test/headless-service.test.mjs
 AXIOM_W5_WEB_SDK="$PWD/out/w5-web-build/sdk/web" AXIOM_W5_NATIVE_SDK="$PWD/out/w5-native-sdk" node --test packages/axiom-mcp/test/headless-browser.test.mjs
 ```
 

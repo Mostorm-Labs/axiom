@@ -34,7 +34,7 @@ const html=`<!doctype html><div id="mount" style="width:600px;height:400px"></di
 import {createController,createWebCommandClient} from '/sdk/axiom.mjs';
 import {createLiveAgent} from '/agent.mjs';
 import {captureCheckpoint} from '/checkpoint.mjs';
-const documentId=${JSON.stringify(documentId)};let controller,agent,allowed=true;
+const documentId=${JSON.stringify(documentId)};let controller,agent,allowed=true,hold=false,committed=false,writes=0;
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 window.w5={
  async open(checkpoint){
@@ -45,7 +45,9 @@ window.w5={
    return controller.readBuildInfo();
  },
  async importFont(){const r=await fetch('/font');if(!r.ok)throw Error('font');return controller.text.importFont(new Uint8Array(await r.arrayBuffer()));},
- async start(url,token){agent=createLiveAgent({controller,commands:createWebCommandClient(),sessionId:${JSON.stringify(board.sessionId)},canvasId:${JSON.stringify(board.canvasId)},authorize:()=>allowed,reconnectDelay:100});agent.start({url,token,gateway:true});},
+ async start(url,token){const wrapped={readBuildInfo:()=>controller.readBuildInfo(),exportSceneJson:()=>controller.exportSceneJson(),exportImage:o=>controller.exportImage(o),importSceneJson:(...a)=>controller.importSceneJson(...a),applyScenePatchAtomic:(...a)=>controller.applyScenePatchAtomic(...a),async applyScenePatch(...a){writes++;const value=await controller.applyScenePatch(...a);if(hold){hold=false;committed=true;await new Promise(()=>{});}return value;}};
+   agent=createLiveAgent({controller:wrapped,commands:createWebCommandClient(),sessionId:${JSON.stringify(board.sessionId)},canvasId:${JSON.stringify(board.canvasId)},authorize:()=>allowed,reconnectDelay:100});agent.start({url,token,gateway:true});},
+ holdNext(){hold=true;committed=false}, committed(){return committed}, writes(){return writes},
  state(){return agent?.state}, read(){return controller.exportSceneJson()},
  async resources(){const catalog=await controller.resources.list(),out=[];for(const e of catalog.entries){if(!e.token)throw Error('missing token');const b=await controller.resources.readBytes(e.token);const hash=await crypto.subtle.digest('SHA-256',b);out.push({id:e.resourceId,sha256:'sha256:'+Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')});}return out;},
  async closeAndCapture(revision){allowed=false;agent?.stop();document.getElementById('mount').inert=true;await controller.multi.setPermission('contextUnavailable');const checkpoint=await captureCheckpoint(controller,documentId,revision);await controller.close();return checkpoint;},
@@ -98,13 +100,17 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
     let target=result(await call(client,'live_targets'))[0],read=result(await call(client,'live_read',{target}));
     assert.equal(result(await call(client,'live_import',{target,basis:read.basis,scene:{version:1,objects:[shape]}})).status,'applied');
     const originalResources=await evaluate('window.w5.resources()');assert.equal(originalResources.length,1);
-    const oldTarget=target;
+    read=result(await call(client,'live_read',{target}));const original=read.scene.objects[0],preHandoff={...original,transform:[1,0,0,1,40,30]};
+    await evaluate('window.w5.holdNext()');const browserWrite=call(client,'live_patch',{target,basis:read.basis,changes:[{action:'update',before:original,after:preHandoff}]});
+    for(let n=0;n<200&&!await evaluate('window.w5.committed()');n++)await delay(25);assert(await evaluate('window.w5.committed()'));
+    assert.equal(await evaluate('window.w5.writes()'),1);const oldTarget=target;
     const firstCheckpoint=await evaluate(`window.w5.closeAndCapture(${JSON.stringify(browserGrant.nextRevision)})`);assert(await evaluate('window.w5.oldRejected()'));
+    const unknownBrowserWrite=await browserWrite;assert(unknownBrowserWrite.isError);assert.match(unknownBrowserWrite.content[0].text,/LIVE_WRITE_OUTCOME_UNKNOWN/);
     await shutdownBrowser();await daemon.send('takeFromBrowser',{checkpoint:firstCheckpoint,authorize:true});await waitAgent();
     peer=await connect(peerToken);readonly=await connect(readToken);
     target=result(await call(client,'live_targets'))[0];assert.notEqual(target.connectionId,oldTarget.connectionId);
     assert((await call(client,'live_read',{target:oldTarget})).isError);
-    read=result(await call(client,'live_read',{target}));assert.equal(read.scene.objects.length,1);
+    read=result(await call(client,'live_read',{target}));assert.equal(read.scene.objects.length,1);assert.equal(read.scene.objects[0].transform[4],40);
     assert((await call(peer,'live_patch',{target,basis:read.basis,changes:[]})).isError);
     const ro=result(await call(readonly,'live_read',{target}));assert((await call(readonly,'live_patch',{target,basis:ro.basis,changes:[]})).isError);
     read=result(await call(client,'live_read',{target}));const before=read.scene.objects[0],after={...before,transform:[1,0,0,1,70,30]};
