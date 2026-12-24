@@ -18,6 +18,10 @@ An additional Python C ABI consumer imported an image, captured an SDK Snapshot,
 closed the first Session, restored another Session, and explicitly republished
 and compared its image bytes. This synthetic in-memory roundtrip uses a fixed
 test frontier and is not process-restart or storage durability evidence.
+The private native Node Controller adapter also passed a real SDK test for
+Scene import/read, PNG export, stale and foreign basis rejection, and Snapshot
+restore after closing its first owner process. Its subprocess transport has no
+subscriptions and is not yet an installed consumer API or an MCP host.
 
 ```sh
 python3 tools/release/build_native_sdk.py --target macos-arm64 \
@@ -28,6 +32,7 @@ clang -std=c11 -pthread -Iout/w5-native-sdk/include \
   -Wl,-rpath,"$PWD/out/w5-native-sdk/lib" -o out/w5-native-headless-test
 out/w5-native-headless-test out/w5-native-headless.png
 python3 verification/w5-headless/roundtrip.py out/w5-native-sdk
+AXIOM_W5_NATIVE_SDK="$PWD/out/w5-native-sdk" node --test verification/w5-headless/controller.test.mjs
 python3 -m unittest tools.release.tests.test_version_identity
 ```
 
