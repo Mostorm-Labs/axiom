@@ -1,5 +1,13 @@
 # Axiom Native SDK
 
+For a local macOS development install, `tools/release/build_native_sdk.py
+--target macos-arm64 --macos-adhoc-sign ...` signs the completed installed
+framework with an ad hoc signature and runs `codesign --verify --strict`
+before writing `native-manifest.json`. Its file hashes cover the signed
+framework and signature resources. This opt-in does not sign with a developer
+identity or replace the release signing policy; it does not notarize the SDK.
+Preserve framework symlinks and sealed resources when copying or archiving it.
+
 Use `include/axiom/native.h` to call the existing Axiom C ABI. Use the library
 and headers from the same SDK build. See `manifest.json`
 for the build number, source commit, and file hashes. Third-party notices
