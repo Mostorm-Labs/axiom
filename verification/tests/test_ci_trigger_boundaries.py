@@ -114,7 +114,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
     def test_build_environment_delegates_v2_matrix_without_rewriting_skia_consumer(self):
         workflow = (WORKFLOWS / "build-environment-contract.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/workflows/semantic-sdk-consumer-validation.yml", workflow)
-        self.assertIn("semantic-sdk.lock.json", workflow)
+        self.assertIn("semantic-sdk.lock.json", (WORKFLOWS / "semantic-sdk-consumer-validation.yml").read_text())
         skia = workflow.split("  skia-historical-consumer:", 1)[1].split("\n  sdk-infrastructure:", 1)[0]
         self.assertIn("tools/skia/fetch.py", skia)
         self.assertIn("android-x86_64-gles3", skia)
@@ -138,8 +138,22 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         for path in ('semantic-sdk.lock.json', 'tools/sdk/a.py', 'deps.lock.json', 'tools/setup_build_environment.py'):
             self.assertIn('infrastructure', classify([path]))
         environment = (WORKFLOWS / "build-environment-contract.yml").read_text(encoding="utf-8")
-        self.assertIn("semantic-v2-detect:", environment)
-        self.assertIn("if: needs.semantic-v2-detect.outputs.locked == 'true'", environment)
+        self.assertNotIn("semantic-v2-detect:", environment)
+        self.assertNotIn("semantic-v2-result:", environment)
+        self.assertIn("uses: ./.github/workflows/semantic-sdk-consumer-validation.yml", environment)
+        self.assertIn("needs: [preflight, native, cross]", consumer)
+        import subprocess
+        import textwrap
+        script = textwrap.dedent(consumer.split("  result:\n")[1].split("run: |\n")[1])
+        def passes(locked="true", native="success", cross="success", preflight="success"):
+            return subprocess.run(["bash", "-ec", script], env=dict(
+                LOCKED=locked, NATIVE=native, CROSS=cross, PREFLIGHT=preflight)).returncode == 0
+        self.assertTrue(passes())
+        self.assertTrue(passes("false", "skipped", "skipped"))
+        self.assertFalse(passes("", "skipped", "skipped"))
+        for result in ("failure", "cancelled", "skipped", ""):
+            for job in ("native", "cross", "preflight"):
+                self.assertFalse(passes(**{job: result}))
         for workflow in (environment, trigger_block("semantic-sdk-producer-contract.yml")):
             self.assertNotIn('- "verification/tests/test_ci_trigger_boundaries.py"', workflow)
 

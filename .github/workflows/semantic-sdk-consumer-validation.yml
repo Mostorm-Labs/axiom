@@ -326,10 +326,10 @@ jobs:
           NATIVE: ${{ needs.native.result }}
           CROSS: ${{ needs.cross.result }}
         run: |
-          [[ "$PREFLIGHT" == success ]]
-          if [[ "$LOCKED" != true ]]; then
+          [[ "$PREFLIGHT" == success ]] || exit 1
+          if [[ "$LOCKED" == false ]]; then
             echo "SEMANTIC_V2_NOT_LOCKED"
-            [[ "$NATIVE" == skipped && "$CROSS" == skipped ]]
+            [[ "$NATIVE" == skipped && "$CROSS" == skipped ]] || exit 1
             exit 0
           fi
-          [[ "$NATIVE" == success && "$CROSS" == success ]]
+          [[ "$LOCKED" == true && "$NATIVE" == success && "$CROSS" == success ]] || exit 1
