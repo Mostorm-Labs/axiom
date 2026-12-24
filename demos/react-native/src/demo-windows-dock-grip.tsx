@@ -39,8 +39,8 @@ export function DockGrip({label, hint, style, color, testID, onTap, onBegin, onM
     }} onResponderRelease={finish} onResponderTerminate={()=>{start.current=null;onCancel?.();}}
     onResponderTerminationRequest={()=>false}
     style={[{alignItems:'center',justifyContent:'center',borderRadius:8},(hover || active) && {backgroundColor:color+'20'},style]}>
-    {separator ? <View pointerEvents="none" style={{width:separator==='horizontal'?3:22,height:separator==='horizontal'?22:3,
-      borderRadius:2,backgroundColor:color}} /> : <View pointerEvents="none" style={{width:12,height:16,flexDirection:'row',flexWrap:'wrap',gap:2}}>
+    {separator ? <View pointerEvents="none" style={{width:separator==='horizontal'?5:30,height:separator==='horizontal'?30:5,
+      borderRadius:3,backgroundColor:color}} /> : <View pointerEvents="none" style={{width:12,height:16,flexDirection:'row',flexWrap:'wrap',gap:2}}>
       {Array.from({length:6},(_,i)=><View key={i} style={{width:4,height:4,borderRadius:2,backgroundColor:color}} />)}
     </View>}
   </View>;

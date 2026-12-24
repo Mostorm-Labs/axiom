@@ -13,9 +13,11 @@ export function windowsEditorDock(width: number, height?:number, edge?:WindowsDo
 };
 export function windowsDockFrame(layout: ReturnType<typeof windowsEditorDock>, width:number, height:number, gutter:number, bottom:number):
   {x:number;y:number;width:number;height:number};
-export function windowsEditorOverlayLayout(width: number, height: number, topInset: number, bottomInset: number,
-  suppressed: boolean, leftInset?:number, rightInset?:number):
-  {maxWidth: number; maxHeight: number; bottom: number; left:number; right:number} | undefined;
+export function windowsDockVisualFrame(frame:{x:number;y:number;width:number;height:number},edge:WindowsDockEdge):
+  {x:number;y:number;width:number;height:number};
+export function windowsEditorOverlayLayout(width:number,height:number,topInset:number,bottomInset:number,
+  suppressed:boolean,leftInset?:number,rightInset?:number):
+  {maxWidth:number;maxHeight:number;bottom:number;left:number;right:number} | undefined;
 
 export function tabletMenuFallback(selection: readonly [number, number, number, number], layout: {
   left: number; width: number; menuWidth: number; menuLeft: number; rightEdge: number;

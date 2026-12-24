@@ -3,6 +3,7 @@ import {Animated, Image, Platform, StyleSheet, View, type GestureResponderEvent}
 import type {DemoBrush} from '../../shared/demo-controls.mjs';
 import {materials, penArt, penOrder} from './pen-art';
 import type {WindowsDockEdge} from './demo-windows-layout.mjs';
+import {windowsPenDefaults, windowsPenMatrix, windowsPenUri} from './windows-pen-art.mjs';
 
 type Pen = DemoBrush['id'];
 type InstrumentId = Pen | 'eraser';
@@ -38,6 +39,32 @@ function Instrument({id, dark, color, active, held, edge='bottom'}: {
   </Animated.View>;
 }
 
+// The Windows tray uses the ED-001 source artwork and a 56×108 clipped cell.
+// Its 42 point overhang faces the canvas on every dock edge.
+function WindowsInstrument({id,dark,color,active,held,edge}: {
+  id:InstrumentId;dark:boolean;color?:string;active:boolean;held?:boolean;edge:WindowsDockEdge;
+}) {
+  const raise=useRef(new Animated.Value(active ? 35 : 0)).current;
+  useEffect(()=>{
+    const animation=Animated.timing(raise,{toValue:held ? 38 : active ? 35 : 0,duration:165,useNativeDriver:false});
+    animation.start();return ()=>animation.stop();
+  },[active,held,raise]);
+  const ink=color ?? windowsPenDefaults[id] ?? materials[id][dark?'darkInk':'lightInk'];
+  const uri=windowsPenUri(id,ink,dark,active,Platform.OS==='windows');
+  const vertical=edge==='left'||edge==='right';
+  // RNW applies transforms about the visual's top-left, while RN Web rotates
+  // around its centre. Translate the native matrices to the same cell bounds.
+  const nativeMatrix=windowsPenMatrix(edge);
+  const orientation=Platform.OS==='windows' && nativeMatrix ? {left:0,top:0,transform:[{matrix:nativeMatrix}]}
+    : vertical ? {left:26,top:-26,transform:[{rotate:edge==='left'?'90deg':'-90deg'}]}
+      : edge==='top' ? {left:0,top:0,transform:[{rotate:'180deg'}]} : {left:0,top:0};
+  return <View pointerEvents="none" style={[{position:'absolute',width:56,height:108},orientation]}>
+    <Animated.View style={{position:'absolute',left:1,top:Animated.subtract(36,raise),width:54,height:118}}>
+      <Image key={uri} source={{uri}} accessible={false} fadeDuration={0} resizeMode="stretch" style={{width:54,height:118}} />
+    </Animated.View>
+  </View>;
+}
+
 type Gesture = {
   start:number; y:number; offset:number; index:number; target:number; dx:number;
   mode:'tap'|'pan'|'sort'; timer?:ReturnType<typeof setTimeout>; frame?:number;
@@ -58,7 +85,7 @@ export function PenRack(props:Props) {
   const active = props.erasing?'eraser':props.active;
   const vertical=props.edge==='left'||props.edge==='right';
   const select=(p:RackItem)=>p.id==='eraser'?props.erase():props.select(p);
-  const slot=props.fixedSlotWidth ? 44 : Math.min(42,Math.max(1,props.width/4.5));
+  const slot=props.fixedSlotWidth ? 56 : Math.min(42,Math.max(1,props.width/4.5));
   const viewport=props.fixedSlotWidth ? Math.max(1,props.width) : slot*4.5;
   const limit=Math.max(0,slot*pens.length-viewport);
   const drag=useRef<Gesture|null>(null);
@@ -170,10 +197,14 @@ export function PenRack(props:Props) {
     if(d.mode==='sort') move(d.index,d.target);
     if(d.mode==='tap'){reveal(d.index);select(pens[d.index])}
   }
-  return <View style={[styles.rack,vertical && {width:68,height:viewport,flexDirection:'column'}]} testID="demo-brush-tools">
-    <View ref={rail} style={[styles.clip,vertical ? {width:67,height:viewport} : {width:viewport}]}>
-      <Animated.View style={[styles.row,vertical ? {width:68,height:slot*pens.length,flexDirection:'column',transform:[{translateY:scroll}]}
-        : {width:slot*pens.length,transform:[{translateX:scroll}]}]}>
+  const artEdge=props.edge ?? 'bottom';
+  const clipPlacement=props.fixedSlotWidth ? (vertical
+    ? {position:'absolute' as const,width:108,height:viewport,left:artEdge==='right'?-40:0}
+    : {position:'absolute' as const,width:viewport,height:108,top:artEdge==='bottom'?-40:0}) : undefined;
+  return <View style={[styles.rack,vertical ? {width:68,height:viewport,flexDirection:'column'} : {width:viewport}]} testID="demo-brush-tools">
+    <View ref={rail} style={[styles.clip,vertical ? {width:67,height:viewport} : {width:viewport},clipPlacement]}>
+      <Animated.View style={[styles.row,vertical ? {width:props.fixedSlotWidth?108:68,height:slot*pens.length,flexDirection:'column',transform:[{translateY:scroll}]}
+        : {width:slot*pens.length,height:props.fixedSlotWidth?108:68,transform:[{translateX:scroll}]}]}>
         {pens.map((p,i)=>{
           const meta=materials[p.id];
           const selected=p.id===active;
@@ -208,11 +239,12 @@ export function PenRack(props:Props) {
             onResponderGrant={e=>start(e,i)} onResponderMove={update}
             onResponderRelease={finish} onResponderTerminate={cancel}
             onResponderTerminationRequest={()=>false}
-            style={[styles.cell,props.desktopHover && (hovered===p.id || focused===p.id) && !held &&
+            style={[styles.cell,props.desktopHover && (hovered===p.id || focused===p.id) && !held && !selected &&
               {backgroundColor:props.dark?'#ffffff12':'#5e6ad214',borderRadius:10},
-              {width:vertical?68:slot,height:vertical?slot:68,zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
+              {width:vertical?(props.fixedSlotWidth?108:68):slot,height:vertical?slot:(props.fixedSlotWidth?108:68),zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
               transform:[vertical?{translateY:offsets[i]}:{translateX:offsets[i]}]}]}>
-            <Instrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id} edge={props.edge}/>
+            {props.fixedSlotWidth ? <WindowsInstrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id} edge={artEdge}/>
+              : <Instrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id} edge={props.edge}/>}
             {selected && p.id!=='eraser' && props.badge}
           </Animated.View>;
         })}

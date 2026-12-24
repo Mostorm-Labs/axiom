@@ -84,9 +84,9 @@ The Windows editor has an internal `WindowsEditorOverlaySlot` seam for an
 optional in-canvas input. Its call site is in `AxiomDemo`, inside the existing
 Windows chrome provider; an integration may pass its own child there without
 moving the canvas or the controller. With no child it mounts nothing. The slot
-is centered above the bottom controls, constrained by the available viewport
-and the current dock edge, and yields to dragging and open tool, selection,
-diagnostic, file and Live surfaces. Its
+is centered above the bottom controls and pen overhang. Its width follows the
+available space and current dock edge, and it yields to dragging and open tool,
+selection, diagnostic, file and Live surfaces. Its
 `ChromePanel` registers the eventual input area with the Windows canvas cutout.
 The child owns its focus and submission behavior; this seam does not add an SDK
 or public Demo API.
@@ -113,14 +113,18 @@ In wider landscape views the phone controls give way to the full toolbars.
 The lower-left zoom menu holds viewport actions that do not fit next to
 the brush tray. Page navigation is at the lower right.
 
-On Windows, drag the dotted handle to dock the tool tray at any edge. Tap
+On Windows, the tool tray starts at the left edge when there is no saved
+position. Drag the dotted handle to dock it at any edge. Tap
 that handle to edit shortcuts: remove a shortcut with its minus button, or
 open **更多** and tap or drag a tool into the tray. Dragging onto a shortcut
 replaces it. Up to eight shortcuts can be pinned. Drag the separator beside
 the pens to change how many are shown; tools that do not fit remain available
 under **更多**. A small window temporarily moves the tray to the bottom and
 restores the chosen edge when space returns. The handle also supports arrow
-keys and accessibility actions. Windows opens RN Windows dialogs.
+keys and accessibility actions. The Windows pen artwork follows the editable
+`02 · 编辑器` ED-001 tray: complete 56-point slots turn with the dock, selected
+pens rise toward the canvas, and the nib and ink mark follow each brush's saved
+color. Windows opens RN Windows dialogs.
 
 ### Mouse drawing
 

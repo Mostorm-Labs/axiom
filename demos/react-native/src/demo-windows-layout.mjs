@@ -6,7 +6,7 @@ export const landscapeChromeGap = 8;
 export const windowsDockTools = Object.freeze(['hand','select','sticky','shape','comment','table','section','text','image']);
 export function windowsDockPreferences(saved) {
   const edges = ['top','right','bottom','left'];
-  const edge = edges.includes(saved?.edge) ? saved.edge : 'bottom';
+  const edge = edges.includes(saved?.edge) ? saved.edge : 'left';
   const pinned = Array.isArray(saved?.pinned) ? [...new Set(saved.pinned)].filter(id=>windowsDockTools.includes(id)).slice(0,8) : ['select','shape'];
   const penSlots = Number.isInteger(saved?.penSlots) && saved.penSlots >= 1 && saved.penSlots <= 9 ? saved.penSlots : undefined;
   return {edge,pinned,penSlots};
@@ -27,31 +27,35 @@ export function windowsDockEdgeAt(x,y,width,height) {
   return distances.reduce((a,b)=>b[1]<a[1]?b:a)[0];
 }
 
-export function windowsEditorDock(width, height = Infinity, preferredEdge = 'bottom', pinned = ['select','shape'], penSlots, headerWidth=156) {
+export function windowsEditorDock(width, height = Infinity, preferredEdge = 'left', pinned = ['select','shape'], penSlots, headerWidth=156) {
   const preferredVertical=preferredEdge==='left'||preferredEdge==='right';
   const verticalAvailable=height-152-(width>1150?102:0);
   const compact = width <= 550 || height <= 550 || preferredVertical && verticalAvailable <= 550;
   const edge = compact ? 'bottom' : preferredEdge;
   const vertical = edge === 'left' || edge === 'right';
   const axis = vertical ? height : width;
-  const visiblePens = axis > 1260 ? 4.5 : axis > 1100 ? 3.5 : axis > 820 ? 2.5 : axis > 550 ? 1.5 : 1;
+  const visiblePens = 4;
   const phone = width <= 550;
   const showHandle = !compact && axis > 640;
   const historyTop = width <= 1150 || compact;
   const sideReserve = width > 1150 ? Math.max(290,headerWidth+120) : 190;
   const available = compact ? Math.max(121,width-16) : vertical ? Math.max(121,Math.min(960,verticalAvailable))
     : Math.max(121,width-2*sideReserve);
-  const dividers = compact ? 0 : 2;
-  const base = 28 + 46 + (showHandle ? 32 : 0) + dividers * 17 + (1 + dividers + Number(showHandle)) * 3;
-  const requestedPenWidth = 44 * (penSlots ?? visiblePens);
-  const penWidth = compact ? 44 : Math.max(44,Math.min(requestedPenWidth,Math.floor((available-base)/44)*44));
+  const base = 16 + 54 + (showHandle ? 32 : 0) + (compact ? 0 : 21 + 25);
+  const requestedPenWidth = 56 * (penSlots ?? visiblePens);
+  const penWidth = compact ? 56 : Math.max(56,Math.min(requestedPenWidth,Math.floor((available-base)/56)*56));
   const candidates = axis > 930 ? pinned : axis > 730 ? pinned.filter(id=>id==='select') : [];
-  const sidePinLimit=vertical && penWidth>4*44 ? 4 : 8;
-  const visiblePinned = compact ? [] : candidates.slice(0,Math.min(sidePinLimit,Math.max(0,Math.floor((available-base-penWidth)/49))));
-  const length = penWidth + base + visiblePinned.length * 49;
+  const sidePinLimit=vertical && penWidth>4*56 ? 4 : 8;
+  const pinLength=items=>items.reduce((sum,id)=>sum+54+(id==='select'?0:8),0);
+  const visiblePinned = [];
+  if(!compact) for(const id of candidates.slice(0,sidePinLimit)) {
+    if(base+penWidth+pinLength([...visiblePinned,id])>available)break;
+    visiblePinned.push(id);
+  }
+  const length = penWidth + base + pinLength(visiblePinned);
   return {edge,vertical,compact,phone,showHandle,penWidth,visiblePinned,
     showSelect:visiblePinned.includes('select'),showShape:visiblePinned.includes('shape'),historyTop,showPages:!compact,
-    canPin:!compact && visiblePinned.length===pinned.length && pinned.length<sidePinLimit && length+49<=available,
+    canPin:!compact && visiblePinned.length===pinned.length && pinned.length<sidePinLimit && length+62<=available,
     available,width:length,length};
 }
 
@@ -66,14 +70,27 @@ export function windowsDockFrame(layout, width, height, gutter, bottom) {
     y:layout.edge==='top'?(width<=1150?64:gutter):height-bottom-thickness,width:length,height:thickness};
 }
 
-// Optional editor overlay lives above the dock, between the header and bottom
-// controls. An open panel or dialog owns that area until it closes.
-export function windowsEditorOverlayLayout(width, height, topInset, bottomInset, suppressed, leftInset=0, rightInset=0) {
-  const left=Math.max(16,leftInset),right=Math.max(16,rightInset);
-  const maxWidth = Math.min(560, Math.max(0, width - left - right));
-  const maxHeight = Math.max(0, height - topInset - bottomInset - 12);
-  if (suppressed || maxWidth < 200 || maxHeight < 44) return undefined;
-  return {maxWidth, maxHeight, bottom: bottomInset, left, right};
+// Source pen cells are 108 points deep; the tray shell is 68 points deep.
+// This is the conservative visual bounds, not an HWND cutout or a hit region.
+export function windowsDockVisualFrame(frame, edge) {
+  const overhang=40;
+  if(edge==='top')return {...frame,height:frame.height+overhang};
+  if(edge==='bottom')return {...frame,y:frame.y-overhang,height:frame.height+overhang};
+  if(edge==='left')return {...frame,width:frame.width+overhang};
+  return {...frame,x:frame.x-overhang,width:frame.width+overhang};
+}
+
+// The optional input is centered above the bottom rail and the pen overhang.
+// An open panel or dialog owns that area until it closes.
+export function windowsEditorOverlayLayout(width,height,topInset,bottomInset,suppressed,leftInset=0,rightInset=0) {
+  const safeLeft=Math.max(16,leftInset),safeRight=Math.max(16,rightInset);
+  const centered=Math.max(0,2*Math.min(width/2-safeLeft,width/2-safeRight));
+  const canCenter=centered>=200;
+  const left=canCenter?0:safeLeft,right=canCenter?0:safeRight;
+  const maxWidth=Math.min(560,canCenter?centered:Math.max(0,width-left-right));
+  const maxHeight=Math.max(0,height-topInset-bottomInset-12);
+  if(suppressed || maxWidth<200 || maxHeight<44)return undefined;
+  return {maxWidth,maxHeight,bottom:bottomInset,left,right};
 }
 
 // When an outward-opening palette would be cramped, keep its trigger fixed and
