@@ -15,6 +15,18 @@ untrusted display labels. The host still must stop the Agent when the selected
 board or grant changes. The gateway's authentication and scope are documented
 in the MCP package; the browser Agent itself is not an identity provider.
 
+When the supplied Controller supports the existing basis, index, resource
+catalog, shape and transform calls, the Agent additionally advertises
+`document.basis`, `document.createShape`, and (when available)
+`document.transform`. They operate on the full Runtime even when Scene JSON
+cannot represent it. The summary contains IDs and content hashes, not bytes or
+resource tokens. Every write consumes a fresh project basis and is checked
+again by the Runtime; a project basis does not authorize Scene writes or vice
+versa. In Gateway mode the Agent checks the same host authorization callback
+before and after each project call; the Gateway separately checks its
+per-client grant and basis. See the [Live protocol contract](../axiom-live-protocol/contract.md)
+for grants, revocation and unknown-outcome handling.
+
 ```js
 import {createLiveAgent} from '@mostorm/axiom-live';
 const agent = createLiveAgent({controller, sessionId, canvasId,

@@ -1,7 +1,7 @@
 # Axiom native Scene CLI (local candidate)
 
-This standalone C++20 consumer reads and writes Scene JSON v1. It does not
-read or write AXMB or `.axiom` documents. `new`, `validate`, `query` and
+The standalone C++20 Scene consumer reads and writes Scene JSON v1. Its Scene
+commands do not read or write AXMB or `.axiom` documents. `new`, `validate`, `query` and
 `patch` write Scene JSON files; they do not edit an open board or persist
 Runtime operations. In a Native SDK build, `patch` imports the source into an
 isolated Runtime, applies the requested operations through the public C ABI,
@@ -10,6 +10,31 @@ and verifies the complete resulting root order and readback before publishing.
 every commit and reads each object back before requesting a CPU PNG. Operations commit
 independently; a later failure discards the isolated Runtime and publishes no
 file. This is not a Runtime batch-atomicity or Axis durability guarantee.
+
+An **opt-in local source-profile** `project` command uses the existing W5
+exclusive owner and public Native SDK through a trusted Node helper. It is not
+included in the standalone CLI release package and requires Node 22.14+, Python
+3, the matching Native SDK, and the repository source profile. The absolute
+helper path explicitly selects executable code; set it only to a trusted file.
+
+```sh
+export AXIOM_CLI_PROJECT_HELPER="$PWD/tools/axiom-cli/project.mjs"
+axiom project inspect --directory /absolute/projects --input source.axiom \
+  --library /absolute/sdk/lib/axiom.framework/axiom --resource /absolute/NotoSansCJKsc-Regular.otf
+axiom project add-shape --directory /absolute/projects --input source.axiom \
+  --library /absolute/sdk/lib/axiom.framework/axiom --resource /absolute/NotoSansCJKsc-Regular.otf \
+  --shape '{"objectId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab","kind":"rectangle","bounds":{"x":40,"y":40,"width":30,"height":20}}' --output copy.axiom
+```
+
+`transform` accepts `--transform '{"objectIds":["..."],"matrix":[1,0,0,1,12,0]}'`
+and an output name. Each `--resource` explicitly authorizes reading one local
+file and may be repeated; content hashes must match the Runtime manifest.
+Outputs never replace existing names, including the source. `inspect` returns
+owned summaries, not a reusable Runtime basis: its Session is closed before the
+process exits. A failed or interrupted write can report a private
+`recoveryDirectory`; retain it and reconcile before retrying. The source host
+currently does not provide in-place save or arbitrary full-document editing.
+Runtime receipts, local checkpoints and file publication are distinct.
 
 The file validator covers the Scene v1 shape, text, connector and roundStroke
 subset, including IDs, cross references and uint64 seed strings. Unknown

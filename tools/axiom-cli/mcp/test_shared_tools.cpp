@@ -28,20 +28,20 @@ Json request(int fd,const Json& msg){auto s=msg.dump()+"\n";assert(write(fd,s.da
 int main(){
   char temp[]="/tmp/axiom-tools-XXXXXX";assert(mkdtemp(temp));char* real=realpath(temp,nullptr);assert(real);std::string dir(real);free(real);
   Registry registry(false,2s);Wire wire;
-  auto target=registry.register_connection({"agent","",[&](const Json& msg){std::lock_guard lock(wire.mutex);wire.messages.push_back(msg);wire.cv.notify_all();return true;},[]{},{}},{{"sessionId","s"},{"canvasId","c"},{"generation","g"},{"capabilities",Json::array({"scene.read","scene.patch"})}});
+  auto target=registry.register_connection({"agent","",[&](const Json& msg){std::lock_guard lock(wire.mutex);wire.messages.push_back(msg);wire.cv.notify_all();return true;},[]{},{}},{{"sessionId","s"},{"canvasId","c"},{"generation","g"},{"capabilities",Json::array({"scene.read","scene.patch","document.basis","document.createShape"})}});
   registry.activate("agent");
   auto to_target=[](const Json& j)->Target{return {j.at("sessionId"),j.at("canvasId"),j.at("connectionId")};};
   auto dispatch=[&](Session& session,const Json& request)->Json {
     auto name=request.at("name").get<std::string>();auto args=request.at("arguments");
     Session::ReadTicket read;Session::WriteTicket write;bool checked_write=false;
-    if(name=="live_read")read=session.begin_read(to_target(args.at("target")));
+    if(name=="live_read" || name=="live_project_basis")read=session.begin_read(to_target(args.at("target")),name=="live_project_basis"?"project":"scene");
     Tools route(registry,{[&](const Json& target,const std::string& action){
       if(action!="write")return session.allow(to_target(target),action);
-      if(!checked_write){checked_write=true;write=session.begin_write(to_target(target));return write.valid();}
+      if(!checked_write){checked_write=true;write=session.begin_write(to_target(target),name=="live_project_create_shape"?"project":"scene");return write.valid();}
       return session.validate_write(write);
     }});
     auto result=route.call_tool(name,args);
-    if(name=="live_read")session.finish_read(read,!result.value("isError",false));
+    if(name=="live_read" || name=="live_project_basis")session.finish_read(read,!result.value("isError",false));
     return result;
   };
   {
@@ -54,9 +54,18 @@ int main(){
     pending=std::async(std::launch::async,[&]{return request(client,patch);});msg=wire.next(1);
     registry.response("agent",{{"jsonrpc","2.0"},{"id",msg["id"]},{"result",{{"ok",true}}}});assert(!pending.get().value("isError",false));
     auto denied=request(client,patch);assert(denied["isError"]==true);
-    pending=std::async(std::launch::async,[&]{return request(client,read);});msg=wire.next(2);
+    Json project_read={{"jsonrpc","2.0"},{"name","live_project_basis"},{"arguments",{{"target",target}}}};
+    Json project_write={{"jsonrpc","2.0"},{"name","live_project_create_shape"},{"arguments",{{"target",target},{"basis",basis},{"shape",Json::object()}}}};
+    pending=std::async(std::launch::async,[&]{return request(client,project_read);});msg=wire.next(2);
     registry.response("agent",{{"jsonrpc","2.0"},{"id",msg["id"]},{"result",{{"basis",basis}}}});assert(!pending.get().value("isError",false));
-    pending=std::async(std::launch::async,[&]{return request(client,patch);});msg=wire.next(3);
+    assert(request(client,patch)["isError"]==true);
+    pending=std::async(std::launch::async,[&]{return request(client,project_read);});msg=wire.next(3);
+    registry.response("agent",{{"jsonrpc","2.0"},{"id",msg["id"]},{"result",{{"basis",basis}}}});assert(!pending.get().value("isError",false));
+    pending=std::async(std::launch::async,[&]{return request(client,project_write);});msg=wire.next(4);
+    registry.response("agent",{{"jsonrpc","2.0"},{"id",msg["id"]},{"result",{{"ok",true}}}});assert(!pending.get().value("isError",false));
+    pending=std::async(std::launch::async,[&]{return request(client,read);});msg=wire.next(5);
+    registry.response("agent",{{"jsonrpc","2.0"},{"id",msg["id"]},{"result",{{"basis",basis}}}});assert(!pending.get().value("isError",false));
+    pending=std::async(std::launch::async,[&]{return request(client,patch);});msg=wire.next(6);
     assert(owner.authorize("s","c"));
     registry.response("agent",{{"jsonrpc","2.0"},{"id",msg["id"]},{"result",{{"ok",true}}}});
     auto unknown=pending.get();assert(unknown["isError"]==true && unknown["content"][0]["text"]=="LIVE_WRITE_OUTCOME_UNKNOWN");close(client);

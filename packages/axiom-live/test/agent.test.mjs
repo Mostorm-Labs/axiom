@@ -37,6 +37,36 @@ function register(agent) {
 const request = (socket, id, method, extra = {}, target = {sessionId:'s',canvasId:'c',connectionId:'conn'}) => socket.receive({jsonrpc:'2.0',id,method,params:{target,...extra}});
 const response = (socket, id) => socket.sent.find(item => item.id === id);
 
+test('project writes require a fresh complete basis and do not replay stale commands',async()=>{
+  const basis={owner:'1'.repeat(32),documentId:'2'.repeat(32),target:{runtimeEpoch:'1',viewId:'1',viewEpoch:'1',attachmentEpoch:'1'},generation:'7'};
+  let current=structuredClone(basis),calls=0;
+  const {agent}=setup({readSceneBasis:async()=>structuredClone(current),readSceneIndex:async()=>({generation:current.generation,objects:[]}),resources:{list:async()=>({revision:'0',binding:'1',entries:[]})},createShape:async input=>{calls++;return {objectId:input.objectId,commit:{ordinal:'1'}};}});
+  const socket=register(agent),shape={objectId:'3'.repeat(32),kind:'rectangle',bounds:{x:1,y:2,width:3,height:4}};
+  assert(socket.sent[0].params.capabilities.includes('document.createShape'));
+  request(socket,1,'document.createShape',{basis,shape});await tick();assert.equal(response(socket,1).error.code,-32006);
+  request(socket,2,'document.basis');await tick();assert.deepEqual(response(socket,2).result.basis,basis);
+  current.generation='8';request(socket,3,'document.createShape',{basis,shape});await tick();assert.equal(response(socket,3).error.code,-32006);assert.equal(calls,0);
+  request(socket,4,'document.createShape',{basis,shape});await tick();assert.equal(response(socket,4).error.code,-32006);
+  request(socket,5,'document.basis');await tick();request(socket,6,'document.createShape',{basis:current,shape});await tick();
+  assert.equal(response(socket,6).result.objectId,shape.objectId);assert.equal(calls,1);
+  request(socket,7,'document.createShape',{basis:current,shape});await tick();assert.equal(response(socket,7).error.code,-32006);assert.equal(calls,1);
+  agent.stop();
+});
+
+test('project writer rechecks the gateway grant after an admitted call',async()=>{
+  const basis={owner:'1'.repeat(32),documentId:'2'.repeat(32),target:{runtimeEpoch:'1',viewId:'1',viewEpoch:'1',attachmentEpoch:'1'},generation:'1'};
+  let allowed=true,finish,calls=0;
+  const commands={register:()=>()=>{},execute:async()=>({})};
+  const {agent}=setup({readSceneBasis:async()=>basis,readSceneIndex:async()=>({generation:basis.generation,objects:[]}),resources:{list:async()=>({revision:'0',binding:'1',entries:[]})},createShape:async()=>{calls++;return new Promise(r=>finish=r);}}, {commands,authorize:()=>allowed});
+  agent.start({url:'ws://127.0.0.1:8765',token:'secret',gateway:true});const socket=Socket.all.at(-1);socket.open();
+  socket.receive({jsonrpc:'2.0',id:'authenticate',result:{authenticated:true}});
+  socket.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'conn',protocol:'axiom-live-trusted/1'}});
+  request(socket,1,'document.basis');await tick();
+  request(socket,2,'document.createShape',{basis,shape:{objectId:'3'.repeat(32),kind:'rectangle',bounds:{x:1,y:2,width:3,height:4}}});await tick();
+  assert.equal(calls,1);allowed=false;finish({objectId:'3'.repeat(32),commit:{}});await tick();
+  assert.equal(response(socket,2).error.code,-32001);assert.equal(calls,1);agent.stop();
+});
+
 test('explicit grant, target isolation, screenshot, partial results and fresh basis after unknown', async () => {
   const {agent,calls} = setup();
   assert.equal(agent.state, 'stopped'); assert.equal(Socket.all.length, 0);

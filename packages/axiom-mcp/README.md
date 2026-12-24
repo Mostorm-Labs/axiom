@@ -32,6 +32,8 @@
 
 宿主从 `@mostorm/axiom-mcp` 导入 `createLiveBridge` 和 `registerLiveTools`，显式传入 SDK controller 和每次检查的授权函数，注册 `live_read`、`live_import`、`live_patch` 和 `live_screenshot`；宿主负责绑定操作者、画板身份和生命周期。截图调用公开的 SDK PNG 导出并返回图像和 generation，最大 8 MiB。它不发现 Runtime，不启动远程服务，也不自动连接现有桌面画板。SDK basis 含完整目标与 generation；SDK 检查陈旧、冲突，原样返回逐项结果及部分失败，未知结果必须先重新读取而非自动重试。适配器只串行化经过自己的调用；用户输入仍由 Runtime 协调。撤权阻止后续调用，不取消已开始的操作。成功是 Runtime 提交，既不表示已展示也不表示已持久化。
 
+`live_project_basis` 可读取完整文档的对象 ID、类型与资源摘要，避免将图片等内容压缩成 Scene JSON；`live_project_create_shape` 和 `live_project_transform` 使用该客户端刚读取的完整 basis，分别创建图形或变换已有对象。每次写入消费 basis；授权、重连、撤销和未知写处理继续遵循 Live 规则。W5 Headless owner 在响应前保存本地检查点，普通浏览器 Runtime 不自动承诺文件持久化。这些操作是有限的工程编辑能力，并非完整的任意对象编辑器。
+
 实时内容可以包含尚未保存的用户修改；文件模式只看到已写入的文件。
 
 ### 本机 Live RPC（P0）

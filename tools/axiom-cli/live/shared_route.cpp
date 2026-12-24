@@ -11,15 +11,15 @@ Json denied() {return {{"isError",true},{"content",Json::array({{{"type","text"}
 Json call(Session& session,Registry& registry,const std::string& name,const Json& args) {
   try {
     Session::ReadTicket read;
-    if(name=="live_read") {read=session.begin_read(target(args.at("target")));if(!read.valid())return denied();}
+    if(name=="live_read" || name=="live_project_basis") {read=session.begin_read(target(args.at("target")),name=="live_project_basis"?"project":"scene");if(!read.valid())return denied();}
     Session::WriteTicket write;bool write_checked=false;
     Tools route(registry,{[&](const Json& t,const std::string& action){
       if(action!="write")return session.allow(target(t),action);
-      if(!write_checked){write_checked=true;write=session.begin_write(target(t));return write.valid();}
+      if(!write_checked){write_checked=true;write=session.begin_write(target(t),(name=="live_project_create_shape"||name=="live_project_transform")?"project":"scene");return write.valid();}
       return session.validate_write(write);
     }});
     auto result=route.call_tool(name,args);
-    if(name=="live_read")session.finish_read(read,!result.value("isError",false));
+    if(name=="live_read" || name=="live_project_basis")session.finish_read(read,!result.value("isError",false));
     return result;
   } catch (...) {return denied();}
 }

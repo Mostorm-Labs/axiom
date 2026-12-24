@@ -45,6 +45,19 @@ struct LiveRevokeParams {
 struct LiveReadParams {
   LiveTarget target;
 };
+struct LiveProjectBasisParams {
+  LiveTarget target;
+};
+struct LiveProjectCreateShapeParams {
+  LiveTarget target;
+  LiveBasis basis;
+  Json shape;
+};
+struct LiveProjectTransformParams {
+  LiveTarget target;
+  LiveBasis basis;
+  Json transform;
+};
 struct LiveImportParams {
   LiveTarget target;
   LiveBasis basis;

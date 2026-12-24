@@ -56,7 +56,7 @@ int connect_owner(const std::string& dir) {
 }
 struct Pending { Json id; bool tool=false, write=false; };
 bool is_read(const Json& msg) {
-  static const std::set<std::string> names={"live_targets","live_sessions","live_select","live_read","live_screenshot"};
+  static const std::set<std::string> names={"live_targets","live_sessions","live_select","live_read","live_project_basis","live_screenshot"};
   if(!msg.contains("params") || !msg["params"].is_object() || !msg["params"].contains("name") || !msg["params"]["name"].is_string()) return false;
   return names.count(msg["params"]["name"].get<std::string>())!=0;
 }

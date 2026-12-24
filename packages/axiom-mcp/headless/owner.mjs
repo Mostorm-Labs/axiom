@@ -37,7 +37,7 @@ export async function createExclusiveOwner({host, documentId}) {
     if(!allowed()) return Promise.reject(Error('OWNER_UNAVAILABLE'));
     return queue(async()=>{
       if(!allowed()) return fail('OWNER_UNAVAILABLE');
-      if(!write) return controller[method](...args);
+      if(!write) return method==='resources.list' ? controller.resources.list() : controller[method](...args);
       try {
         await save('pending',record.checkpoint);
         const result=await controller[method](...args);
@@ -50,6 +50,11 @@ export async function createExclusiveOwner({host, documentId}) {
   };
   const facade=Object.freeze({
     readBuildInfo:()=>invoke('readBuildInfo',[],false),
+    readSceneBasis:()=>invoke('readSceneBasis',[],false),
+    readSceneIndex:()=>invoke('readSceneIndex',[],false),
+    resources:Object.freeze({list:()=>invoke('resources.list',[],false)}),
+    createShape:input=>invoke('createShape',[input],true),
+    transformObjects:input=>invoke('transformObjects',[input],true),
     exportSceneJson:()=>invoke('exportSceneJson',[],false),
     exportImage:options=>invoke('exportImage',[options],false),
     importSceneJson:(scene,options)=>invoke('importSceneJson',[scene,options],true),

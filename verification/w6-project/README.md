@@ -46,6 +46,26 @@ concurrent open, and fences on a failed persistence operation. The private
 messages are not MCP tools. As with W5, checkpoint resources have a 32 MiB
 combined limit and its private store has a 64 MiB serialized limit.
 
+An authorized Live MCP client can call `live_project_basis` to read the
+generation-fenced object index and resource metadata, including image and font
+hashes. `live_project_create_shape` and `live_project_transform` require that
+client's fresh complete project basis. For example, after selecting a target:
+
+```json
+{"name":"live_project_basis","arguments":{"target":{"sessionId":"s","canvasId":"c","connectionId":"current"}}}
+{"name":"live_project_create_shape","arguments":{"target":{"sessionId":"s","canvasId":"c","connectionId":"current"},"basis":"use the complete returned basis object","shape":{"objectId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab","kind":"rectangle","bounds":{"x":40,"y":40,"width":30,"height":20}}}}
+```
+
+The string in the example is a placeholder: pass the full returned basis as
+an object. Read again before each write; after an uncertain outcome reconcile
+instead of replaying. These two operations are a bounded subset of document
+editing, not a general command executor. The C++ CLI supports them through its
+existing Live MCP route. Its opt-in `project` source helper can also inspect,
+add a shape or transform an AXMB file and publish a non-overwriting copy; see
+`tools/axiom-cli/README.md` for the explicit helper and resource authorization.
+The Web Demo opens an AXMB as a separate board and downloads an AXMB copy; it
+does not modify the selected source file.
+
 For explicit POSIX file access, the trusted service config can supply an
 absolute, physical `projectDirectory`. `openProjectFile` takes a basename
 `name`, the same `resources` array and optional `authorize`; `saveProjectAs`
@@ -83,9 +103,10 @@ pixels with a one-level and 0.1% changed-channel tolerance for this fixture.
 Set `AXIOM_W6_CHROME` if Chrome is not in the standard macOS location. Missing
 SDK or sample environment variables cause the corresponding tests to skip.
 
-**Remaining work:** the existing native CLI and MCP Scene methods do not yet
-open or edit arbitrary full projects; the service is an administrative source
-example. Web and native CLI file UI, in-place save, external writers, actual
+**Remaining work:** the native CLI project host remains a source-profile opt-in,
+and MCP project editing is limited to shape creation and transforms; Scene
+methods still reject objects outside their documented subset. The service is an
+administrative source example. In-place save, external writers, actual
 power-loss testing, cross-version product readback, and a wider resource/font
 corpus still require implementation and verification. No hard guarantee is
 made about noncooperating file writers or a crash after publication. Do not use

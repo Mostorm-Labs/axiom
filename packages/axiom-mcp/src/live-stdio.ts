@@ -4,6 +4,9 @@ import { z } from 'zod';
 import { LiveRpcServer, type Target } from './live-rpc.js';
 
 const target = z.object({sessionId:z.string().min(1).max(256),canvasId:z.string().min(1).max(256),connectionId:z.string().min(1).max(256)}).strict();
+const shape = z.object({objectId:z.string().regex(/^[0-9a-f]{32}$/),kind:z.enum(['rectangle','ellipse','triangle','diamond','parallelogram']),
+  bounds:z.object({x:z.number(),y:z.number(),width:z.number().positive(),height:z.number().positive()}).strict(),style:z.any().optional()}).strict();
+const transform = z.object({objectIds:z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(4096),matrix:z.tuple([z.number(),z.number(),z.number(),z.number(),z.number(),z.number()])}).strict();
 const text = (value: unknown) => ({content:[{type:'text' as const,text:JSON.stringify(value)}]});
 
 export type LiveRpcPermission = 'read' | 'write' | 'revoke';
@@ -25,6 +28,9 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
   server.registerTool('live_select',{description:'Validate and explicitly select the complete current target; pass the returned target to each operation.',inputSchema:{target}},async({target})=>text(checked(target,'read')));
   server.registerTool('live_revoke',{description:'Revoke this target until the server is restarted. In-flight writes can have unknown outcomes.',inputSchema:{target}},async({target})=>{rpc.revoke(checked(target,'revoke'));return text({revoked:true});});
   server.registerTool('live_read',{description:'Read the selected live canvas and its complete SDK basis.',inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'scene.read')));
+  server.registerTool('live_project_basis',{description:'Read a complete basis without reducing the document to Scene JSON.',inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.basis')));
+  server.registerTool('live_project_create_shape',{description:'Create a shape in the complete document with a fresh project basis and explicit object ID.',inputSchema:{target,basis:z.any(),shape}},async({target,basis,shape})=>text(await rpc.call(checked(target,'write'),'document.createShape',{basis,shape})));
+  server.registerTool('live_project_transform',{description:'Transform existing objects in the complete document with a fresh project basis.',inputSchema:{target,basis:z.any(),transform}},async({target,basis,transform})=>text(await rpc.call(checked(target,'write'),'document.transform',{basis,transform})));
   server.registerTool('live_import',{description:'Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.',inputSchema:{target,basis:z.any(),scene:z.any()}},async({target,basis,scene})=>text(await rpc.call(checked(target,'write'),'scene.import',{basis,scene})));
   server.registerTool('live_patch',{description:'Patch with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.',inputSchema:{target,basis:z.any(),changes:z.array(z.any()).max(4096)}},async({target,basis,changes})=>text(await rpc.call(checked(target,'write'),'scene.patch',{basis,changes})));
   server.registerTool('live_patch_atomic',{description:'Request atomic patch only if the selected Agent advertises scene.patchAtomic.',inputSchema:{target,basis:z.any(),changes:z.array(z.any()).max(4096)}},async({target,basis,changes})=>text(await rpc.call(checked(target,'write'),'scene.patchAtomic',{basis,changes})));
