@@ -25,6 +25,7 @@ test('C++ CLI MCP edits a full project through the exclusive Headless owner', {s
     await owner.openProject(new Uint8Array(await readFile(sample)),async entry=>entry.resourceId==='0202fc00000000000000000000000000'
       ?new Uint8Array(await readFile(new URL('../../../assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf',import.meta.url))):undefined);
     owner.authorize();
+    const initial=await owner.importManaged();
     child=spawn(binary,['mcp','--live-port','0','--live-origin',origin],{env:{...process.env,AXIOM_LIVE_TOKEN:token},stdio:['pipe','pipe','pipe']});
     let stderr='';const portPromise=new Promise((resolve,reject)=>{child.stderr.on('data',b=>{stderr+=b.toString();const m=stderr.match(/listening on 127\.0\.0\.1:(\d+)/);if(m)resolve(+m[1]);});child.once('exit',()=>reject(Error('CLI exited before readiness')));});
     const pending=new Map();let sequence=0;createInterface({input:child.stdout}).on('line',line=>{const msg=JSON.parse(line),p=pending.get(msg.id);if(p){pending.delete(msg.id);clearTimeout(p.timer);msg.error?p.reject(Error(JSON.stringify(msg.error))):p.resolve(msg.result);}});
@@ -44,7 +45,11 @@ test('C++ CLI MCP edits a full project through the exclusive Headless owner', {s
     assert((await call('live_project_create_shape',{target,basis,shape})).isError);
     const next=value(await call('live_project_basis',{target})),imageId=next.index.objects.find(o=>o.kind==='image').objectId;
     assert.equal(value(await call('live_project_transform',{target,basis:next.basis,transform:{objectIds:[imageId],matrix:[1,0,0,1,12,0]}})).changed,true);
-    agent.stop();const saved=await owner.exportProject();await owner.close();owner=host=undefined;
+    const managed=value(await call('live_managed_info',{target}));assert(!Object.hasOwn(managed,'lease'));assert.equal(managed.managedId,initial.managedId);
+    const saveBasis=value(await call('live_project_basis',{target})).basis;
+    const savedInfo=value(await call('live_managed_save',{target,basis:saveBasis,managed}));assert.notEqual(savedInfo.sha256,initial.sha256);
+    assert((await call('live_managed_save',{target,basis:saveBasis,managed})).isError);
+    const saved=await owner.readManaged(owner.managedLease());agent.stop();await owner.close();owner=host=undefined;
     reviewHost=await createHeadlessHost({library});review=(await openProjectBundle(reviewHost,saved)).controller;
     assert.equal((await review.readState()).objects,3);assert.equal((await review.readShape(id)).id,id);
     assert.equal((await review.queryObjects()).objects.find(o=>o.objectId===imageId).transform[4],321);

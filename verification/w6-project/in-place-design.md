@@ -1,50 +1,35 @@
-# In-place project save: scope decision required
+# Managed in-place project save
 
-Axis owns file persistence; the Runtime owns canonical document mutations.
-The W5 Headless owner already serializes Runtime writes and records `pending`
-before dispatch. The current POSIX project-file adapter can create a new name
-atomically without replacing an existing file. It does not grant an exclusive
-lease over an arbitrary original file.
+Axis owns file persistence; Runtime owns canonical document mutations. An
+ordinary `.axiom` file is an external source, never a managed identity. The W5
+owner explicitly imports a complete project into its locked private directory,
+assigns a random managed ID and records its document ID, revision and content
+hash in the durable checkpoint store. The managed name is fixed inside that
+store. All participating writers must use the same W5 owner; merely having a
+path or taking an advisory `flock` does not create this identity.
 
-On the tested macOS host, `flock(2)` is advisory: a process which does not take
-the lock can still write. `renameatx_np` offers an atomic exchange and an
-exclusive create, but no operation that atomically replaces a name only if its
-current inode and bytes still match a supplied precondition. A hash/stat check
-followed by rename therefore has a race. Exchanging first and attempting a
-rollback also cannot guarantee that another external writer did not update the
-name during rollback. Calling either sequence conflict-safe for arbitrary
-writers would overstate its guarantee.
+A save requires the current owner's transient lease and exact managed ID,
+document ID, saved revision and hash. The lease rotates on authorization and is
+invalidated by revocation, handoff, process exit or host failure. W5 serializes
+writes, persists a pending marker before file publication, checks the source,
+fsyncs a same-directory candidate, replaces the managed file and fsyncs its
+directory before writing a clean checkpoint. Stale tokens and versions reject;
+a failed or uncertain publication leaves the store blocked for manual
+reconciliation and is never automatically replayed. No-replace save-as of an
+external source remains a separate operation. The explicit import never replaces
+an existing managed destination or the external original.
 
-## Concrete managed-only option
+The trusted stdin administrator can import, obtain and use a lease. MCP exposes
+only non-secret identity/version data and routes save through the active W5
+lease with per-client write authorization and fresh project basis. The opt-in
+CLI source host obtains a fresh W5 lease per process and requires the caller's
+expected managed stamp before editing. Web Demo currently opens external files
+as independent boards and saves copies; it does not have a managed-owner UI.
 
-The trusted host would explicitly opt a physical project directory and source
-name into a single-writer protocol. Every participating writer, including the
-Web/CLI/MCP adapter, would route through the same W5 owner and hold the same
-kernel-backed directory lease for the entire edit session. A project imported
-from outside that scope would remain read-only at its original path and could
-be saved as a new no-replace copy; there would be no implicit upgrade of its
-authorization to in-place replacement.
-
-The owner would retain the exact source name, directory identity and content
-hash from open. Save would fence input and drain accepted writes, capture the
-full Snapshot and resources, record a durable pending file-write marker,
-re-read and compare the source, fsync a same-directory temporary file, replace
-the source while holding the lease, fsync the directory, and only then record
-the new clean source fingerprint. A source changed before the comparison would
-return `PROJECT_FILE_CHANGED` without replacing it. A crash or lost response
-after the pending marker would block automatic recovery and replay until a
-human reconciles the source and retained checkpoint. The existing no-replace
-save-as path remains separate.
-
-Acceptance would cover two cooperating writers, a source changed by an
-external tool before the save comparison, a source replaced or symlinked
-before save, interrupted staging, interruption after replacement, stale basis,
-revocation and restart. These tests would establish the managed protocol and
-its explicitly bounded assumptions; they cannot establish safety against an
-uncooperative writer racing between the comparison and replacement. The host
-must be able to assert exclusive control of all writers for that guarantee.
-
-The alternative is to keep rejecting in-place replacement for arbitrary files
-and offer only no-replace save-as. That preserves originals but leaves the
-requested in-place workflow incomplete. A scope decision is required before
-implementing either policy as satisfying W6.
+On macOS `flock` is advisory and a hash/stat check followed by rename is not an
+atomic conditional replacement against uncooperative external writers. The
+in-place guarantee therefore depends on the trusted host controlling every
+writer; hostile processes under the same account and uncooperative writes racing
+between the check and replacement are outside the guarantee. Failure injection
+exercises interruption before and after publication; it is not a physical
+power-loss or filesystem durability qualification.

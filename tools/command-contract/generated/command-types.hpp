@@ -58,6 +58,14 @@ struct LiveProjectTransformParams {
   LiveBasis basis;
   Json transform;
 };
+struct LiveManagedInfoParams {
+  LiveTarget target;
+};
+struct LiveManagedSaveParams {
+  LiveTarget target;
+  LiveBasis basis;
+  Json managed;
+};
 struct LiveImportParams {
   LiveTarget target;
   LiveBasis basis;

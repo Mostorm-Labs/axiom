@@ -541,6 +541,164 @@
     "method": "document.transform"
   },
   {
+    "name": "live_managed_info",
+    "description": "Read the managed project identity and expected saved version; no lease is exposed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "domain": "live",
+    "permission": "read",
+    "method": "document.managedInfo"
+  },
+  {
+    "name": "live_managed_save",
+    "description": "Save an explicitly managed project with a fresh basis and expected managed version.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "managed": {
+          "type": "object",
+          "required": [
+            "managedId",
+            "documentId",
+            "version",
+            "sha256"
+          ],
+          "properties": {
+            "managedId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Managed project identity and saved version; not a lease."
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "managed"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "document.managedSave"
+  },
+  {
     "name": "live_import",
     "description": "Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.",
     "inputSchema": {

@@ -196,6 +196,39 @@
       },
       "description": "Runtime commit receipt; durability depends on the selected owner."
     },
+    "ManagedStamp": {
+      "type": "object",
+      "required": [
+        "managedId",
+        "documentId",
+        "version",
+        "sha256"
+      ],
+      "properties": {
+        "managedId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "documentId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Managed project identity and saved version; not a lease."
+    },
+    "ManagedResult": {
+      "type": "object",
+      "description": "ManagedStamp on success, or {status: saveAsRequired} or {status: conflict} when no file write was dispatched."
+    },
     "ProjectTransformResult": {
       "type": "object",
       "required": [
@@ -704,6 +737,36 @@
         "transform"
       ]
     },
+    "live_managed_info": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "live_managed_save": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "managed": {
+          "$ref": "#/$defs/ManagedStamp"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "managed"
+      ]
+    },
     "live_import": {
       "type": "object",
       "properties": {
@@ -789,6 +852,8 @@
     "live_project_basis": "ProjectBasisResult",
     "live_project_create_shape": "ProjectShapeResult",
     "live_project_transform": "ProjectTransformResult",
+    "live_managed_info": "ManagedResult",
+    "live_managed_save": "ManagedResult",
     "live_import": "LiveIncrementalResult",
     "live_patch": "LiveIncrementalResult",
     "live_patch_atomic": "LiveAtomicResult",
@@ -835,7 +900,9 @@
       "scene.screenshot",
       "document.basis",
       "document.createShape",
-      "document.transform"
+      "document.transform",
+      "document.managedInfo",
+      "document.managedSave"
     ]
   }
 }

@@ -57,6 +57,12 @@ async function command(message) {
     return {mode:owner.mode,...(source.sha256?{sourceSha256:source.sha256}:{})};
   }
   if(message.action==='exportProject') return {project:Buffer.from(await owner.exportProject()).toString('base64')};
+  // These actions are available only to the trusted stdin administrator. The
+  // lease is a bearer capability and is never sent to the Gateway clients.
+  if(message.action==='importManaged') return {managed:await owner.importManaged()};
+  if(message.action==='managedLease') return {managed:owner.managedLease()};
+  if(message.action==='readManaged') return {project:Buffer.from(await owner.readManaged(message.managed)).toString('base64')};
+  if(message.action==='saveManaged') return {managed:await owner.saveManaged(message.managed)};
   if(message.action==='saveProjectAs') {
     if(!projectDirectory)throw Error('PROJECT_DIRECTORY_UNAVAILABLE');
     const bytes=await owner.exportProject(), result=await projectDirectory.create(message.name,bytes);
@@ -89,7 +95,9 @@ lines.on('line',line=>{
         'PROJECT_INVALID','PROJECT_VERSION_UNSUPPORTED','PROJECT_SNAPSHOT_REJECTED','PROJECT_RESOURCE_CORRUPT','PROJECT_RESOURCE_MISSING','PROJECT_RESOURCE_MISMATCH',
         'PROJECT_TOO_LARGE','PROJECT_CHANGED','PROJECT_DIRECTORY_UNAVAILABLE','PROJECT_DIRECTORY_INVALID','PROJECT_DIRECTORY_CHANGED',
         'PROJECT_NAME_INVALID','PROJECT_FILE_INVALID','PROJECT_FILE_CHANGED','PROJECT_FILE_EXISTS','PROJECT_FILE_IO_FAILED','PROJECT_PUBLISH_OUTCOME_UNKNOWN',
-        'CHECKPOINT_DOCUMENT_MISMATCH','REVISION_EXHAUSTED'].includes(error?.message)?error.message:'HOST_FAILED';
+        'CHECKPOINT_DOCUMENT_MISMATCH','REVISION_EXHAUSTED','MANAGED_NOT_IMPORTED','MANAGED_ALREADY_IMPORTED','MANAGED_ALREADY_EXISTS',
+        'MANAGED_LEASE_STALE','MANAGED_VERSION_CONFLICT','MANAGED_SOURCE_CHANGED','MANAGED_FILE_MISSING','MANAGED_FILE_INVALID',
+        'MANAGED_OUTCOME_UNKNOWN'].includes(error?.message)?error.message:'HOST_FAILED';
       reply(message?.id??null,undefined,code);
       if(!owner||!gateway){await cleanup();lines.close();process.exitCode=1;}
     }

@@ -15,7 +15,7 @@ Json call(Session& session,Registry& registry,const std::string& name,const Json
     Session::WriteTicket write;bool write_checked=false;
     Tools route(registry,{[&](const Json& t,const std::string& action){
       if(action!="write")return session.allow(target(t),action);
-      if(!write_checked){write_checked=true;write=session.begin_write(target(t),(name=="live_project_create_shape"||name=="live_project_transform")?"project":"scene");return write.valid();}
+      if(!write_checked){write_checked=true;write=session.begin_write(target(t),(name=="live_project_create_shape"||name=="live_project_transform"||name=="live_managed_save")?"project":"scene");return write.valid();}
       return session.validate_write(write);
     }});
     auto result=route.call_tool(name,args);

@@ -21,6 +21,7 @@ const validShape = x => {
 const validTransform = x => exact(x,['objectIds','matrix']) && Array.isArray(x.objectIds) && x.objectIds.length>0 && x.objectIds.length<=4096 &&
   x.objectIds.every(id128) && new Set(x.objectIds).size===x.objectIds.length && Array.isArray(x.matrix) && x.matrix.length===6 &&
   x.matrix.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1e7);
+const validManaged = x => exact(x,['managedId','documentId','version','sha256']) && id128(x.managedId) && id128(x.documentId) && uint(x.version) && x.version!=='0' && /^sha256:[0-9a-f]{64}$/.test(x.sha256);
 const safeResources = catalog => {
   if(!catalog || !uint(catalog.revision) || !uint(catalog.binding) || !Array.isArray(catalog.entries) || catalog.entries.length>4096) throw fail(-32004,'INVALID_RESOURCES');
   return {revision:catalog.revision,binding:catalog.binding,entries:catalog.entries.map(e=>{
@@ -76,6 +77,7 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           if (atomicPatch && info?.features?.scenePatchAtomic === 1 && typeof controller.applyScenePatchAtomic === 'function') capabilities.push('scene.patchAtomic');
           if (typeof controller.readSceneBasis==='function' && typeof controller.readSceneIndex==='function' && typeof controller.resources?.list==='function' && typeof controller.createShape==='function') capabilities.push('document.basis','document.createShape');
           if (capabilities.includes('document.basis') && typeof controller.transformObjects==='function') capabilities.push('document.transform');
+          if (capabilities.includes('document.basis') && typeof controller.managedInfo==='function' && typeof controller.saveManagedVersion==='function') capabilities.push('document.managedInfo','document.managedSave');
           ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
             params:gateway ? {protocol:'axiom-live-trusted/1', sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}
               : {protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}}));
@@ -127,7 +129,17 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           if (!p || typeof p !== 'object' || Array.isArray(p)) throw fail(-32602, 'INVALID_PARAMS');
           if (p.target?.sessionId !== sessionId || p.target?.canvasId !== canvasId || p.target?.connectionId !== targetConnection) throw fail(-32002, 'TARGET_UNAVAILABLE');
           if (!capabilities.includes(message.method)) throw fail(-32003, 'UNSUPPORTED_CAPABILITY');
-          if (message.method==='document.basis' || message.method==='document.createShape' || message.method==='document.transform') {
+          if(message.method==='document.managedInfo') {
+            if(!exact(p,['target'])) throw fail(-32602,'INVALID_PARAMS');
+            const canRead=()=>{try{return live() && (!gateway || authorize('read',p.target)===true);}catch{return false;}};
+            if(!canRead())throw fail(-32001,'ACCESS_DENIED');
+            let value;
+            try {value=await controller.managedInfo();}
+            catch(error) {if(error?.message==='MANAGED_NOT_IMPORTED')value={status:'saveAsRequired'};else throw error;}
+            if(!validManaged(value) && !(exact(value,['status']) && value.status==='saveAsRequired'))throw fail(-32004,'INVALID_MANAGED_INFO');
+            if(!canRead())throw fail(-32001,'ACCESS_DENIED');return value;
+          }
+          if (message.method==='document.basis' || message.method==='document.createShape' || message.method==='document.transform' || message.method==='document.managedSave') {
             const writing=message.method!=='document.basis';
             const canAccess=()=>{try{return live() && (!gateway || authorize(writing?'write':'read',p.target)===true);}catch{return false;}};
             if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
@@ -143,13 +155,19 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
               if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
               projectBasis=structuredClone(basis);return {basis,index,resources};
             }
-            const shapeWrite=message.method==='document.createShape',inputKey=shapeWrite?'shape':'transform';
-            if(!exact(p,['target','basis',inputKey]) || !(shapeWrite?validShape(p.shape):validTransform(p.transform))) throw fail(-32602,'INVALID_PARAMS');
+            const shapeWrite=message.method==='document.createShape',managedWrite=message.method==='document.managedSave',inputKey=shapeWrite?'shape':managedWrite?'managed':'transform';
+            if(!exact(p,['target','basis',inputKey]) || !(shapeWrite?validShape(p.shape):managedWrite?validManaged(p.managed):validTransform(p.transform))) throw fail(-32602,'INVALID_PARAMS');
             if(!projectBasis || !sameBasis(projectBasis,p.basis)) throw fail(-32006,'READ_REQUIRED');
             const basis=projectBasis;projectBasis=undefined;basisRequired=true;
             if(!sameBasis(basis,await controller.readSceneBasis())) throw fail(-32006,'STALE');
             if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
-            const result=shapeWrite ? await controller.createShape({...p.shape,generation:basis.generation}) : await controller.transformObjects({...p.transform,generation:basis.generation});
+            let result;
+            try {result=shapeWrite ? await controller.createShape({...p.shape,generation:basis.generation}) : managedWrite ? await controller.saveManagedVersion(p.managed) : await controller.transformObjects({...p.transform,generation:basis.generation});}
+            catch(error) {
+              if(managedWrite && error?.message==='MANAGED_VERSION_CONFLICT')result={status:'conflict'};
+              else if(managedWrite && error?.message==='MANAGED_NOT_IMPORTED')result={status:'saveAsRequired'};
+              else throw error;
+            }
             if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
             return result;
           }

@@ -27,6 +27,11 @@ before and after each project call; the Gateway separately checks its
 per-client grant and basis. See the [Live protocol contract](../axiom-live-protocol/contract.md)
 for grants, revocation and unknown-outcome handling.
 
+An exclusive W5 managed owner can additionally expose managed info and save;
+the active lease stays inside the owner. Ordinary browser controllers do not
+advertise this capability. External files need save-as or explicit import into
+the owner's private store.
+
 ```js
 import {createLiveAgent} from '@mostorm/axiom-live';
 const agent = createLiveAgent({controller, sessionId, canvasId,

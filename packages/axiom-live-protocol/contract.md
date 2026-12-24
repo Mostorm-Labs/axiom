@@ -66,6 +66,16 @@ owner. `document.transform` accepts a bounded unique list of object IDs and a
 six-number affine matrix and delegates to the SDK `transformObjects` path.
 Project and Scene reads are distinct per-session write fences: a project
 write needs a fresh `document.basis`, while Scene writes still need `scene.read`.
+
+When a trusted exclusive owner supplies managed-project capabilities, it may
+advertise `document.managedInfo` and `document.managedSave`. The former returns
+the managed ID, document ID, saved revision and content hash, or
+`{status:"saveAsRequired"}` for an external document. The latter requires that
+stamp and the client's fresh project basis. A version mismatch detected before the file write
+returns `{status:"conflict"}`; a successful result is the next stamp. The
+owner keeps its active lease private and validates it at publication. Each
+Gateway session still needs its own read and write grant. A transport error
+after dispatch remains an unknown outcome and must not be replayed.
 Each attempted write consumes its matching read. This is not a general project
 object-editing API and does not itself open or save a file. A returned commit
 is not a cloud acknowledgement; the W5 Headless owner returns after its local

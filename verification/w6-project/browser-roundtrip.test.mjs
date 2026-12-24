@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {createHash} from 'node:crypto';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {launchChrome} from '../../packages/axiom-mcp/test/chrome-probe.mjs';
 import {closeBrowser} from '../web-test-cleanup.mjs';
 import {createHeadlessHost} from '../../sdk/native/node/controller.mjs';
 import {openProjectBundle} from '../../sdk/native/node/project-bundle.mjs';
+import {createExclusiveOwner} from '../../packages/axiom-mcp/headless/owner.mjs';
 
 const web=process.env.AXIOM_W6_WEB_SDK,native=process.env.AXIOM_W6_NATIVE_SDK,sample=process.env.AXIOM_W6_PROJECT_SAMPLE;
 const chrome=process.env.AXIOM_W6_CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -43,10 +44,18 @@ window.comparePixels=async()=>{
  const a=await load('/browser-png'),b=await load('/native-png');if(a.width!==b.width||a.height!==b.height)return {sameDimensions:false,a:[a.width,a.height],b:[b.width,b.height]};
  let changed=0,total=0,max=0;for(let i=0;i<a.pixels.length;i++){const d=Math.abs(a.pixels[i]-b.pixels[i]);if(d)changed++;total+=d;max=Math.max(max,d);}
  return {sameDimensions:true,width:a.width,height:a.height,changedChannels:changed,channels:a.pixels.length,meanAbsoluteDifference:total/a.pixels.length,maxDifference:max};
+};
+window.readManaged=async()=>{
+ const source=new Uint8Array(await (await fetch('/managed')).arrayBuffer());
+ const host={open:async(options,snapshot)=>createController({mount:document.querySelector('#mount'),documentId:options.documentId,permission:options.permission,restore:{bytes:snapshot,metadata:options.restore}})};
+ const {controller:c}=await openProjectBundle(host,source);
+ try {const objects=(await c.readState()).objects,resources=(await c.resources.list()).entries.map(({resourceId,sha256})=>({resourceId,sha256}));
+   const png=(await c.exportImage({format:'png'})).bytes;await fetch('/browser-png',{method:'POST',body:png});return {objects,resources};
+ } finally {await c.close();}
 };</script>`;
 
 test('Chrome opens and edits AXMB and Native reopens its full bundle', {skip:(!web||!native||!sample)&&'set W6 web, native and sample paths',timeout:180000}, async()=>{
-  let resultBytes,browserPng,nativePngBytes,browser,socket,host,controller;const root=await mkdtemp(path.join(tmpdir(),'axiom-w6-web-'));
+  let resultBytes,managedBytes,browserPng,nativePngBytes,browser,socket,host,controller,owner;const root=await mkdtemp(path.join(tmpdir(),'axiom-w6-web-'));
   const server=createServer(async(req,res)=>{try {
     const route=new URL(req.url,'http://localhost').pathname;let data;
     if(route==='/') {res.setHeader('content-type','text/html');data=html;}
@@ -55,6 +64,7 @@ test('Chrome opens and edits AXMB and Native reopens its full bundle', {skip:(!w
     else if(route==='/browser-png' && browserPng) {res.setHeader('content-type','image/png');data=browserPng;}
     else if(route==='/native-png' && nativePngBytes) {res.setHeader('content-type','image/png');data=nativePngBytes;}
     else if(route==='/sample') data=await readFile(sample);
+    else if(route==='/managed' && managedBytes) data=managedBytes;
     else if(route==='/font') data=await readFile(new URL('../../assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf',import.meta.url));
     else if(route==='/font-exc') data=await readFile(new URL('../../assets/fonts/imported/Excalifont/Excalifont-Regular.ttf',import.meta.url));
     else if(route==='/project-bundle.mjs'||route==='/checkpoint.mjs') {res.setHeader('content-type','text/javascript');data=await readFile(new URL('../../sdk/native/node'+route,import.meta.url));}
@@ -83,8 +93,19 @@ test('Chrome opens and edits AXMB and Native reopens its full bundle', {skip:(!w
     assert.equal(pixels.sameDimensions,true);
     assert(pixels.maxDifference<=1 && pixels.changedChannels<=Math.ceil(pixels.channels*0.001),'render exceeds one-level / 0.1% channel tolerance');
     console.log(JSON.stringify({browserPng:browserResult.png,nativePng,identical:browserResult.png===nativePng,pixels}));
+    await controller.close();controller=undefined;await host.close();host=undefined;
+    const store=path.join(root,'managed-store');await mkdir(store,{mode:0o700});const directory=await realpath(store);
+    host=await createHeadlessHost({library:path.join(native,'lib/axiom.framework/axiom'),directory});
+    owner=await createExclusiveOwner({host,documentId:'481914a27d4e4ea882028dd146bd0123'});
+    await owner.openProject(new Uint8Array(resultBytes));owner.authorize();const lease=await owner.importManaged();
+    const basis=await owner.controller.readSceneBasis();await owner.controller.transformObjects({generation:basis.generation,objectIds:[browserResult.shape.id],matrix:[1,0,0,1,12,0]});
+    managedBytes=Buffer.from(await owner.readManaged(await owner.saveManaged(lease)));
+    nativePngBytes=(await owner.controller.exportImage({format:'png'})).bytes;
+    const browserManaged=await evaluate('window.readManaged()');assert.equal(browserManaged.objects,3);assert.deepEqual(browserManaged.resources,browserResult.resources);
+    const managedPixels=await evaluate('window.comparePixels()');assert(managedPixels.sameDimensions && managedPixels.maxDifference<=1 && managedPixels.changedChannels<=Math.ceil(managedPixels.channels*0.001));
+    console.log(JSON.stringify({managedPixels,managedBytes:managedBytes.length}));
   } finally {
-    if(controller)await controller.close();if(host)await host.close().catch(()=>{});
+    if(controller)await controller.close();if(owner){await owner.close();host=undefined;}if(host)await host.close().catch(()=>{});
     if(browser)await closeBrowser(browser,socket);socket?.close();await new Promise(resolve=>server.close(resolve));
     await rm(root,{recursive:true,force:true});
   }

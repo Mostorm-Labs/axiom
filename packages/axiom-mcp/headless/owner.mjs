@@ -2,8 +2,14 @@
 // only writer admission and checkpoint custody for one authorized document.
 import {captureCheckpoint, restoreCheckpoint, validateCheckpoint} from '../../../sdk/native/node/checkpoint.mjs';
 import {captureProjectBundle, decodeProjectBundle, openProjectBundle} from '../../../sdk/native/node/project-bundle.mjs';
+import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 
 const fail = code => {throw Error(code);};
+const digest = bytes => 'sha256:'+createHash('sha256').update(bytes).digest('hex');
+const id = value => typeof value==='string' && /^[0-9a-f]{32}$/.test(value) && !/^0+$/.test(value);
+const revision = value => typeof value==='string' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value)<=(1n<<64n)-1n;
+const token = () => randomBytes(32).toString('hex');
+const sameToken = (a,b) => typeof a==='string' && typeof b==='string' && /^[0-9a-f]{64}$/.test(a) && /^[0-9a-f]{64}$/.test(b) && timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 const next = checkpoint => {
   const value=checkpoint ? BigInt(checkpoint.restore.documentRevision)+1n : 1n;
   if(value > (1n<<64n)-1n) return fail('REVISION_EXHAUSTED');
@@ -13,7 +19,7 @@ const next = checkpoint => {
 export async function createExclusiveOwner({host, documentId}) {
   if(!host || !/^[0-9a-f]{32}$/.test(documentId) || /^0+$/.test(documentId)) return fail('INVALID_OPTIONS');
   const options={documentId,permission:'localSingleUser'};
-  let record=await host.readStore(), controller, mode='empty', authorized=false, authorizationEpoch=0, revocationPending=false, tail=Promise.resolve();
+  let record=await host.readStore(), controller, mode='empty', authorized=false, authorizationEpoch=0, lease, revocationPending=false, tail=Promise.resolve();
   if(record!==null) {
     if(!record || record.version!==1 || record.documentId!==documentId || !['clean','pending','browser'].includes(record.status) ||
        (record.revoked!==undefined && typeof record.revoked!=='boolean') ||
@@ -24,15 +30,46 @@ export async function createExclusiveOwner({host, documentId}) {
       const project=await decodeProjectBundle(new Uint8Array(Buffer.from(record.projectSource,'base64')));
       if(project.manifest.documentId!==documentId) return fail('STORE_INVALID');
     }
+    if(record.managed!==undefined) {
+      const m=record.managed;
+      if(!m || m.version!==1 || !id(m.managedId) || m.documentId!==documentId || !revision(m.revision) ||
+         !/^sha256:[0-9a-f]{64}$/.test(m.sha256) || !record.checkpoint || BigInt(m.revision)>BigInt(record.checkpoint.restore.documentRevision)) return fail('STORE_INVALID');
+    }
     mode=record.status==='clean'?'stored':'blocked';
   }
-  const save = async(status, checkpoint, revoked=record?.revoked===true, projectSource=record?.projectSource) => {
-    const value={version:1,documentId,status,checkpoint,revoked,...(projectSource===undefined?{}:{projectSource})};
-    await host.writeStore(value); record=value;
+  const save = async(status, checkpoint, revoked=record?.revoked===true, projectSource=record?.projectSource, managed=record?.managed) => {
+    const value={version:1,documentId,status,checkpoint,revoked,...(projectSource===undefined?{}:{projectSource}),...(managed===undefined?{}:{managed})};
+    try {await host.writeStore(value);record=value;}
+    catch(error) {fence();mode='blocked';throw error;}
   };
   const queue = fn => {const work=tail.then(fn);tail=work.catch(()=>{});return work;};
-  const fence = () => {authorized=false;authorizationEpoch++;};
+  const fence = () => {authorized=false;lease=undefined;authorizationEpoch++;};
   const allowed = () => mode==='headless' && authorized && !!controller && host.available===true;
+  const issueLease = () => {lease=record?.managed ? token() : undefined;};
+  const leaseInfo = () => ({managedId:record.managed.managedId,documentId,version:record.managed.revision,sha256:record.managed.sha256,lease});
+  const checkLease = request => {
+    if(!allowed()) return fail('OWNER_UNAVAILABLE');
+    if(!record?.managed) return fail('MANAGED_NOT_IMPORTED');
+    if(!request || typeof request!=='object' || Array.isArray(request) || Object.keys(request).sort().join(',')!=='documentId,lease,managedId,sha256,version' ||
+       request.documentId!==documentId || request.managedId!==record.managed.managedId || !sameToken(request.lease,lease)) return fail('MANAGED_LEASE_STALE');
+    if(request.version!==record.managed.revision || request.sha256!==record.managed.sha256) return fail('MANAGED_VERSION_CONFLICT');
+  };
+  const validateManagedFile = async () => {
+    const bytes=await host.readManaged(), m=record.managed;
+    if(digest(bytes)!==m.sha256) return fail('MANAGED_SOURCE_CHANGED');
+    const project=await decodeProjectBundle(bytes);
+    if(project.manifest.documentId!==documentId || project.manifest.documentRevision!==m.revision) return fail('MANAGED_SOURCE_CHANGED');
+    return bytes;
+  };
+  const prepareProject = async () => {
+    const original=record.projectSource ? await decodeProjectBundle(new Uint8Array(Buffer.from(record.projectSource,'base64'))) : undefined;
+    const revision=next(record.checkpoint), before=await controller.readState();
+    const bytes=await captureProjectBundle(controller,documentId,revision,original);
+    const checkpoint=await captureCheckpoint(controller,documentId,revision);
+    const after=await controller.readState();
+    if(before.generation!==after.generation) return fail('PROJECT_CHANGED');
+    return {bytes,checkpoint,revision};
+  };
   const invoke = (method, args, write) => {
     if(!allowed()) return Promise.reject(Error('OWNER_UNAVAILABLE'));
     return queue(async()=>{
@@ -48,6 +85,8 @@ export async function createExclusiveOwner({host, documentId}) {
       } catch(error) {fence();mode='blocked';throw error;}
     });
   };
+  let publicOwner;
+  const publicStamp = ({managedId,documentId,version,sha256})=>({managedId,documentId,version,sha256});
   const facade=Object.freeze({
     readBuildInfo:()=>invoke('readBuildInfo',[],false),
     readSceneBasis:()=>invoke('readSceneBasis',[],false),
@@ -55,19 +94,26 @@ export async function createExclusiveOwner({host, documentId}) {
     resources:Object.freeze({list:()=>invoke('resources.list',[],false)}),
     createShape:input=>invoke('createShape',[input],true),
     transformObjects:input=>invoke('transformObjects',[input],true),
+    managedInfo:()=>publicStamp(publicOwner.managedLease()),
+    saveManagedVersion:async expected=>{
+      if(!expected || typeof expected!=='object' || Array.isArray(expected) || Object.keys(expected).sort().join(',')!=='documentId,managedId,sha256,version') return fail('MANAGED_VERSION_CONFLICT');
+      const lease=publicOwner.managedLease();
+      if(Object.keys(expected).some(key=>expected[key]!==lease[key])) return fail('MANAGED_VERSION_CONFLICT');
+      return publicStamp(await publicOwner.saveManaged(lease));
+    },
     exportSceneJson:()=>invoke('exportSceneJson',[],false),
     exportImage:options=>invoke('exportImage',[options],false),
     importSceneJson:(scene,options)=>invoke('importSceneJson',[scene,options],true),
     applyScenePatch:(changes,options)=>invoke('applyScenePatch',[changes,options],true),
     applyScenePatchAtomic:(changes,options)=>invoke('applyScenePatchAtomic',[changes,options],true),
   });
-  return Object.freeze({
+  publicOwner=Object.freeze({
     get mode() {return mode;},
     get nextRevision() {return next(record?.checkpoint);},
     get revoked() {return record?.revoked===true;},
     get controller() {return facade;},
     get authorized() {return allowed();},
-    authorize() {if(mode!=='headless'||record?.revoked||revocationPending) return fail('OWNER_UNAVAILABLE');authorizationEpoch++;authorized=true;},
+    authorize() {if(mode!=='headless'||record?.revoked||revocationPending) return fail('OWNER_UNAVAILABLE');authorizationEpoch++;authorized=true;issueLease();},
     revoke() {fence();},
     async revokeDurably() {
       fence();
@@ -80,12 +126,12 @@ export async function createExclusiveOwner({host, documentId}) {
     async grant() {
       if(mode!=='headless'||revocationPending) return fail('OWNER_UNAVAILABLE');
       const epoch=++authorizationEpoch;
-      return queue(async()=>{if(mode!=='headless'||record.status!=='clean'||epoch!==authorizationEpoch) return fail('OWNER_UNAVAILABLE');await save(record.status,record.checkpoint,false);if(mode!=='headless'||epoch!==authorizationEpoch) return fail('OWNER_UNAVAILABLE');authorized=true;});
+      return queue(async()=>{if(mode!=='headless'||record.status!=='clean'||epoch!==authorizationEpoch) return fail('OWNER_UNAVAILABLE');try {await save(record.status,record.checkpoint,false);} catch(error) {fence();mode='blocked';throw error;}if(mode!=='headless'||epoch!==authorizationEpoch) return fail('OWNER_UNAVAILABLE');authorized=true;issueLease();});
     },
     async resume() {
       if(mode!=='stored') return fail('OWNER_UNAVAILABLE');
       mode='transition';
-      try {controller=await restoreCheckpoint(host,record.checkpoint,options);mode='headless';}
+      try {if(record.managed)await validateManagedFile();controller=await restoreCheckpoint(host,record.checkpoint,options);mode='headless';}
       catch(error) {mode='blocked';throw error;}
     },
     // Administrative import: no existing writer or stored document may be
@@ -114,14 +160,73 @@ export async function createExclusiveOwner({host, documentId}) {
       return queue(async()=>{
         if(!allowed() || record.status!=='clean') return fail('OWNER_UNAVAILABLE');
         try {
-          const original=record.projectSource ? await decodeProjectBundle(new Uint8Array(Buffer.from(record.projectSource,'base64'))) : undefined;
-          const revision=next(record.checkpoint), before=await controller.readState();
-          const bytes=await captureProjectBundle(controller,documentId,revision,original);
-          const checkpoint=await captureCheckpoint(controller,documentId,revision);
-          const after=await controller.readState();
-          if(before.generation!==after.generation) return fail('PROJECT_CHANGED');
+          const {bytes,checkpoint}=await prepareProject();
           await save('clean',checkpoint);return bytes;
         } catch(error) {fence();mode='blocked';throw error;}
+      });
+    },
+    // Only an explicit import creates a managed identity in the locked private
+    // store. A path, existing file, or a flock alone is never that identity.
+    async importManaged() {
+      if(!allowed()) return fail('OWNER_UNAVAILABLE');
+      return queue(async()=>{
+        if(!allowed() || record.status!=='clean') return fail('OWNER_UNAVAILABLE');
+        if(record.managed) return fail('MANAGED_ALREADY_IMPORTED');
+        const epoch=authorizationEpoch;
+        try {
+          try {await host.readManaged();return fail('MANAGED_ALREADY_EXISTS');}
+          catch(error) {if(error?.message!=='MANAGED_FILE_MISSING') throw error;}
+          const {bytes,checkpoint,revision}=await prepareProject();
+          if(bytes.length>32*1024*1024) return fail('PROJECT_TOO_LARGE');
+          if(!allowed() || epoch!==authorizationEpoch) return fail('MANAGED_LEASE_STALE');
+          await save('pending',checkpoint);
+          if(!allowed() || epoch!==authorizationEpoch) {await save('clean',checkpoint);return fail('MANAGED_LEASE_STALE');}
+          const sha256=await host.createManaged(bytes);
+          if(sha256!==digest(bytes)) return fail('MANAGED_OUTCOME_UNKNOWN');
+          let managedId;do {managedId=randomBytes(16).toString('hex');} while(!id(managedId));
+          const managed={version:1,managedId,documentId,revision,sha256};
+          await save('clean',checkpoint,undefined,undefined,managed);
+          if(!allowed() || epoch!==authorizationEpoch) return fail('MANAGED_OUTCOME_UNKNOWN');
+          issueLease();return leaseInfo();
+        } catch(error) {
+          if(record?.status==='pending' || error?.message==='MANAGED_OUTCOME_UNKNOWN') {fence();mode='blocked';}
+          throw error;
+        }
+      });
+    },
+    managedLease() {
+      if(!allowed()) return fail('OWNER_UNAVAILABLE');
+      if(!record?.managed || !lease) return fail('MANAGED_NOT_IMPORTED');
+      return leaseInfo();
+    },
+    async readManaged(request) {
+      const copy=structuredClone(request);checkLease(copy);
+      return queue(async()=>{
+        checkLease(copy);
+        try {const bytes=await validateManagedFile();checkLease(copy);return bytes;}
+        catch(error) {if(['MANAGED_SOURCE_CHANGED','MANAGED_FILE_MISSING','MANAGED_FILE_INVALID'].includes(error?.message)){fence();mode='blocked';}throw error;}
+      });
+    },
+    async saveManaged(request) {
+      const copy=structuredClone(request);checkLease(copy);
+      return queue(async()=>{
+        checkLease(copy);const epoch=authorizationEpoch, previous=record.managed;
+        try {
+          const {bytes,checkpoint,revision}=await prepareProject();
+          if(bytes.length>32*1024*1024) return fail('PROJECT_TOO_LARGE');
+          checkLease(copy);
+          await save('pending',checkpoint);
+          if(!allowed() || epoch!==authorizationEpoch) {await save('clean',checkpoint);return fail('MANAGED_LEASE_STALE');}
+          const sha256=await host.replaceManaged(bytes,previous.sha256);
+          if(sha256!==digest(bytes)) return fail('MANAGED_OUTCOME_UNKNOWN');
+          const managed={...previous,revision,sha256};
+          await save('clean',checkpoint,undefined,undefined,managed);
+          if(!allowed() || epoch!==authorizationEpoch) return fail('MANAGED_OUTCOME_UNKNOWN');
+          return leaseInfo();
+        } catch(error) {
+          if(record?.status==='pending' || error?.message==='MANAGED_OUTCOME_UNKNOWN') {fence();mode='blocked';}
+          throw error;
+        }
       });
     },
     async beginBrowser() {
@@ -160,4 +265,5 @@ export async function createExclusiveOwner({host, documentId}) {
       mode='closed';await host.close();
     },
   });
+  return publicOwner;
 }

@@ -19,6 +19,8 @@ Contract 0.1.0; W0 candidate, not a new SDK ABI.
 | `live_project_basis` | read | Read a complete basis without reducing the document to Scene JSON. |
 | `live_project_create_shape` | write | Create a shape in the complete document with a fresh project basis and explicit object ID. |
 | `live_project_transform` | write | Transform existing objects in the complete document with a fresh project basis. |
+| `live_managed_info` | read | Read the managed project identity and expected saved version; no lease is exposed. |
+| `live_managed_save` | write | Save an explicitly managed project with a fresh basis and expected managed version. |
 | `live_import` | write | Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying. |
 | `live_patch` | write | Patch with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying. |
 | `live_patch_atomic` | write | Request atomic patch only if the selected Agent advertises scene.patchAtomic. |

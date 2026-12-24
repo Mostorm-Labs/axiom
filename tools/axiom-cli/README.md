@@ -32,9 +32,34 @@ file and may be repeated; content hashes must match the Runtime manifest.
 Outputs never replace existing names, including the source. `inspect` returns
 owned summaries, not a reusable Runtime basis: its Session is closed before the
 process exits. A failed or interrupted write can report a private
-`recoveryDirectory`; retain it and reconcile before retrying. The source host
-currently does not provide in-place save or arbitrary full-document editing.
+`recoveryDirectory`; retain it and reconcile before retrying. Arbitrary
+full-document editing is not provided.
 Runtime receipts, local checkpoints and file publication are distinct.
+
+Explicitly import an external document into an empty, private W5 store to own
+the managed copy. Every cooperating writer must use that same exclusive store;
+an ordinary path or advisory lock does not grant managed identity.
+
+```sh
+mkdir -m 700 /absolute/private-store
+axiom project managed-import --directory /absolute/projects --input source.axiom \
+  --library /absolute/sdk/lib/axiom.framework/axiom --store /absolute/private-store \
+  --resource /absolute/NotoSansCJKsc-Regular.otf
+axiom project managed-inspect --store /absolute/private-store \
+  --library /absolute/sdk/lib/axiom.framework/axiom --document DOCUMENT_ID
+axiom project managed-add-shape --store /absolute/private-store \
+  --library /absolute/sdk/lib/axiom.framework/axiom --document DOCUMENT_ID \
+  --expected '{"managedId":"...","documentId":"...","version":"...","sha256":"sha256:..."}' \
+  --shape '{"objectId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab","kind":"rectangle","bounds":{"x":40,"y":40,"width":30,"height":20}}'
+```
+
+Use the complete `managed` value returned by import or inspection for
+`--expected`. The command acquires a fresh in-process W5 lease, checks the
+expected identity and version before editing, saves the managed copy and
+returns the next stamp. `managed-transform` accepts the same stamp and a
+`--transform` payload. A stale stamp fails before editing. Preserve a blocked
+store and reconcile it manually after an interrupted or unknown write; never
+replay automatically. The imported external source is not replaced.
 
 The file validator covers the Scene v1 shape, text, connector and roundStroke
 subset, including IDs, cross references and uint64 seed strings. Unknown

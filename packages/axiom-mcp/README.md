@@ -34,6 +34,8 @@
 
 `live_project_basis` 可读取完整文档的对象 ID、类型与资源摘要，避免将图片等内容压缩成 Scene JSON；`live_project_create_shape` 和 `live_project_transform` 使用该客户端刚读取的完整 basis，分别创建图形或变换已有对象。每次写入消费 basis；授权、重连、撤销和未知写处理继续遵循 Live 规则。W5 Headless owner 在响应前保存本地检查点，普通浏览器 Runtime 不自动承诺文件持久化。这些操作是有限的工程编辑能力，并非完整的任意对象编辑器。
 
+W5 独占受管工程可调用 `live_managed_info` 读取工程身份和已保存版本，再凭该客户端新读取的 `live_project_basis` 及完整版本调用 `live_managed_save`。版本冲突返回 `{"status":"conflict"}`；外部工程返回 `{"status":"saveAsRequired"}`，需另存或经可信管理通道显式导入受管副本。租约不暴露给 MCP；断连后的未知结果必须回读核对，不得自动重放。
+
 实时内容可以包含尚未保存的用户修改；文件模式只看到已写入的文件。
 
 ### 本机 Live RPC（P0）

@@ -64,7 +64,17 @@ existing Live MCP route. Its opt-in `project` source helper can also inspect,
 add a shape or transform an AXMB file and publish a non-overwriting copy; see
 `tools/axiom-cli/README.md` for the explicit helper and resource authorization.
 The Web Demo opens an AXMB as a separate board and downloads an AXMB copy; it
-does not modify the selected source file.
+does not modify the selected source file. It has no managed-owner UI yet.
+
+For an explicitly imported W5 managed project, `live_managed_info` returns the
+managed ID, document ID, saved revision and hash, without exposing the lease.
+Call `live_project_basis`, then `live_managed_save` with that basis and the
+complete returned managed stamp. A stale stamp returns `status: conflict`; an
+external source returns `status: saveAsRequired`. Only the current authorized
+owner can publish. The trusted stdin service also provides `importManaged`,
+`managedLease`, `readManaged` and `saveManaged`; these are administrative
+actions and the returned lease is a secret. See `in-place-design.md` for the
+cooperating-writer boundary and recovery requirements.
 
 For explicit POSIX file access, the trusted service config can supply an
 absolute, physical `projectDirectory`. `openProjectFile` takes a basename
@@ -106,8 +116,9 @@ SDK or sample environment variables cause the corresponding tests to skip.
 **Remaining work:** the native CLI project host remains a source-profile opt-in,
 and MCP project editing is limited to shape creation and transforms; Scene
 methods still reject objects outside their documented subset. The service is an
-administrative source example. In-place save, external writers, actual
+administrative source example. Managed in-place save is limited to the W5
+exclusive store and has no Web Demo UI. Uncooperative external writers, actual
 power-loss testing, cross-version product readback, and a wider resource/font
-corpus still require implementation and verification. No hard guarantee is
+corpus remain unqualified. No hard guarantee is
 made about noncooperating file writers or a crash after publication. Do not use
 this work as evidence that item 93 is complete.

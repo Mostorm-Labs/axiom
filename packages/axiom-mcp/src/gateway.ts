@@ -21,7 +21,7 @@ const key = (target: Target) => JSON.stringify([target.sessionId,target.canvasId
 const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const matches = (a:string,b:string) => {const x=Buffer.from(a),y=Buffer.from(b);return x.length === y.length && timingSafeEqual(x,y);};
 const fail = (code:string): never => {throw new Error(code);};
-const write = (method:string) => ['scene.import','scene.patch','scene.patchAtomic','document.createShape','document.transform'].includes(method);
+const write = (method:string) => ['scene.import','scene.patch','scene.patchAtomic','document.createShape','document.transform','document.managedSave'].includes(method);
 const has = (grants:Grant[],target:Pick<Target,'sessionId'|'canvasId'>,permission:Permission) =>
   grants.some(g=>g.sessionId===target.sessionId && g.canvasId===target.canvasId && g.permissions.includes(permission));
 

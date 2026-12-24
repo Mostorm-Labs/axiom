@@ -67,6 +67,18 @@ export async function createHeadlessHost({library, directory, python = 'python3'
     },
     async readStore() {if (directory === undefined) throw Error('STORE_UNAVAILABLE'); return (await send('store.read')).state;},
     async writeStore(state) {if (directory === undefined) throw Error('STORE_UNAVAILABLE'); await send('store.write', {state});},
+    async readManaged() {
+      if (directory === undefined) throw Error('STORE_UNAVAILABLE');
+      const result=await send('managed.read');return new Uint8Array(Buffer.from(result.bytes,'base64'));
+    },
+    async createManaged(bytes) {
+      if(directory===undefined || !(bytes instanceof Uint8Array) || bytes.length>32*1024*1024) throw Error('INVALID_OPTIONS');
+      return (await send('managed.create',{bytes:Buffer.from(bytes).toString('base64')})).sha256;
+    },
+    async replaceManaged(bytes,expected) {
+      if(directory===undefined || !(bytes instanceof Uint8Array) || bytes.length>32*1024*1024 || !/^sha256:[0-9a-f]{64}$/.test(expected)) throw Error('INVALID_OPTIONS');
+      return (await send('managed.replace',{bytes:Buffer.from(bytes).toString('base64'),expected})).sha256;
+    },
     async close() {if (sessionOpen && !failed) throw Error('SESSION_ACTIVE'); closed = true; child.stdin.end(); await exited;},
   });
 }
