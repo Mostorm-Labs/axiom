@@ -5,6 +5,29 @@ const MAX_FRAME = 12 * 1024 * 1024, MAX_IMAGE = 8 * 1024 * 1024, MAX_PENDING = 3
 const fail = (code, message) => Object.assign(new Error(message), {rpcCode: code});
 const fresh = () => globalThis.crypto.randomUUID();
 
+function utf8Size(value) {
+  let size = 0;
+  for (const character of value) {
+    const code = character.codePointAt(0);
+    size += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return size;
+}
+
+function websocketAddress(url, gateway) {
+  // React Native's URL only implements HTTP(S) host access. Validate a plain
+  // loopback endpoint directly before using the full URL parser on other hosts.
+  const literal = typeof url === 'string' && /^ws:\/\/(?:127\.0\.0\.1|localhost):([1-9][0-9]{0,4})\/?$/.exec(url);
+  if (literal && literal[0] === url && Number(literal[1]) <= 65535) return url.endsWith('/') ? url : `${url}/`;
+  let address;
+  try { address = new URL(url); } catch { throw new Error('INVALID_URL'); }
+  const loopback = address.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(address.hostname);
+  const secureGateway = gateway === true && address.protocol === 'wss:';
+  if ((!loopback && !secureGateway) ||
+      address.username || address.password || address.search || address.hash) throw new Error('LOOPBACK_WEBSOCKET_REQUIRED');
+  return address.href;
+}
+
 export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Socket = globalThis.WebSocket,
   onState = () => {}, reconnectDelay = 1000, newGeneration = fresh, atomicPatch = true,
   commands, authorize, sessionName, canvasName}) {
@@ -20,26 +43,26 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
   };
   const start = ({url, token, gateway = false}) => {
     if (granted) throw new Error('ALREADY_STARTED');
-    let address; try { address = new URL(url); } catch { throw new Error('INVALID_URL'); }
-    const loopback = address.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(address.hostname);
-    const secureGateway = gateway === true && address.protocol === 'wss:';
-    if ((!loopback && !secureGateway) || address.username || address.password || address.search || address.hash)
-      throw new Error('LOOPBACK_WEBSOCKET_REQUIRED');
+    const address = websocketAddress(url, gateway);
     if (typeof token !== 'string' || !token || typeof gateway !== 'boolean') throw new Error('TOKEN_REQUIRED');
     if (gateway && (!commands || typeof commands.register !== 'function' || typeof commands.execute !== 'function' || typeof authorize !== 'function')) throw new Error('GATEWAY_COMMANDS_REQUIRED');
     granted = true; basisRequired = true;
+    const disconnected = () => {
+      if (reconnectDelay === null) { granted = false; report('disconnected'); }
+      else { timer = setTimeout(connect, reconnectDelay); report('reconnecting'); }
+    };
     const connect = () => {
       if (!granted) return;
       const thisEpoch = ++epoch, generation = newGeneration();
       let ws;
-      try { ws = new Socket(address.href); } catch { report('reconnecting'); timer = setTimeout(connect, reconnectDelay); return; }
+      try { ws = new Socket(address); } catch { disconnected(); return; }
       socket = ws; connectionId = undefined; report('connecting');
       const current = () => granted && epoch === thisEpoch && socket === ws;
       const live = () => current() && ws.readyState === 1;
       const disconnect = () => {
         if (!current()) return;
         clearTimeout(registrationTimer); socket = undefined; connectionId = undefined; basisRequired = true; clearRoute();
-        ws.close(); report('reconnecting'); timer = setTimeout(connect, reconnectDelay);
+        ws.close(); disconnected();
       };
       let registrationTimer = setTimeout(() => { if (current() && !connectionId) disconnect(); }, 5000);
       let rateWindow = Date.now(), requests = 0;
@@ -65,12 +88,12 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
         clearTimeout(registrationTimer);
         if (!current()) return;
         socket = undefined; connectionId = undefined; basisRequired = true; clearRoute();
-        report('reconnecting'); timer = setTimeout(connect, reconnectDelay);
+        disconnected();
       };
       ws.onerror = () => { if (current()) disconnect(); };
       ws.onmessage = event => {
         if (!live()) return;
-        if (typeof event.data !== 'string' || event.data.length > MAX_FRAME || new TextEncoder().encode(event.data).byteLength > MAX_FRAME) { disconnect(); return; }
+        if (typeof event.data !== 'string' || event.data.length > MAX_FRAME || utf8Size(event.data) > MAX_FRAME) { disconnect(); return; }
         let message; try { message = JSON.parse(event.data); } catch { disconnect(); return; }
         if (!authenticated) {
           if (message?.jsonrpc !== '2.0' || message.id !== 'authenticate' || message.result?.authenticated !== true) { disconnect(); return; }

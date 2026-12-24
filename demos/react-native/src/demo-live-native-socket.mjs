@@ -4,6 +4,14 @@ export function createNativeSocketFactory(native, {clientFingerprint,serverFinge
   if (!native || ['newId','open','receive','send','close'].some(name=>typeof native[name] !== 'function') ||
       !/^[a-f0-9]{64}$/.test(clientFingerprint) || !/^[a-f0-9]{64}$/.test(serverFingerprint) ||
       !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('LIVE_NATIVE_UNAVAILABLE');
+  return createSocketFactory(native, id => native.open(id,clientFingerprint,serverFingerprint,port), 2);
+}
+
+export function createLoopbackSocketFactory(native) {
+  return createSocketFactory(native, id => native.openLocal(id), Infinity);
+}
+
+function createSocketFactory(native, connect, idleLimit) {
   let generation = 0, token, activeSocket, opening = false, closing = Promise.resolve(), failedClose;
   const closeNative = value => {if (value) {
     failedClose=undefined;
@@ -21,7 +29,7 @@ export function createNativeSocketFactory(native, {clientFingerprint,serverFinge
     if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) throw new Error('LIVE_INVALID_ID');
     token = id;
     try {
-      const connected = await native.open(id,clientFingerprint,serverFingerprint,port);
+      const connected = await connect(id);
       if (connected !== id || revision !== generation || token !== id) throw new Error('LIVE_STOPPED');
     } catch (error) {if (token === id) token=undefined;closeNative(id);throw error;}
     let open = true, idle = 0;
@@ -43,7 +51,7 @@ export function createNativeSocketFactory(native, {clientFingerprint,serverFinge
         try {frame=await native.receive(id);} catch {socket.close();return;}
         if (!open || token !== id || revision !== generation) return;
         if (typeof frame !== 'string' || frame.length === 0) {socket.close();return;}
-        if (frame === 'i') {if (++idle >= 2) socket.close();continue;}
+        if (frame === 'i') {if (++idle >= idleLimit) socket.close();continue;}
         if (frame === 'c') {socket.close();return;}
         if (frame[0] !== 'm' || typeof socket.onmessage !== 'function') {socket.close();return;}
         idle = 0; socket.onmessage({data:frame.slice(1)});

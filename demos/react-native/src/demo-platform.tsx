@@ -10,7 +10,7 @@ import {createNativeController, type NativeController, type NativeControllerOpti
 import NativeAxiom from '../../../sdk/react-native/src/specs/NativeAxiom';
 import NativeCanvasView, {type NativeProps} from '../../../sdk/react-native/src/specs/AxiomCanvasViewNativeComponent';
 import {decodeImageBytes, encodeImageBytes, type DemoFileHost, type ImageMime} from './demo-file-host';
-import type {NativeLiveTransport} from './demo-live-native-socket.mjs';
+import type {NativeLiveTransport, NativeLoopbackTransport} from './demo-live-native-socket.mjs';
 
 export function createDemoController(options: NativeControllerOptions) {
   if (Platform.OS === 'android') {
@@ -34,7 +34,10 @@ interface DemoLiveSecurity extends TurboModule {
 }
 export const demoLiveSecurity = Platform.OS === 'windows'
   ? TurboModuleRegistry.get<DemoLiveSecurity>('AxiomDemoLiveSecurity') : null;
-interface DemoLiveTransport extends TurboModule, NativeLiveTransport {capabilities():Promise<string>;}
+interface DemoLiveTransport extends TurboModule, NativeLiveTransport, NativeLoopbackTransport {
+  capabilities():Promise<string>;
+  getConstants(): {localPort: number};
+}
 interface DemoPairingStore extends TurboModule {
   acquire():Promise<void>;release():Promise<void>;load():Promise<string>;save(value:string):Promise<void>;
 }

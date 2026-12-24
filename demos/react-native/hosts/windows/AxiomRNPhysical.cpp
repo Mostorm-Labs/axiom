@@ -165,6 +165,7 @@ struct AxiomDemoPreferences {
   static constexpr auto key = L"Software\\Mostorm\\AxiomDemo";
 
   static std::wstring load() {
+    if (AxiomDemoLive::loopbackConfig()) return L"{}";
     wchar_t buffer[2048]{};
     DWORD bytes = sizeof(buffer);
     if (RegGetValueW(HKEY_CURRENT_USER, key, L"EditorSettings", RRF_RT_REG_SZ, nullptr, buffer, &bytes) != ERROR_SUCCESS)
@@ -177,7 +178,7 @@ struct AxiomDemoPreferences {
 
   REACT_METHOD(save)
   void save(std::wstring const& value) noexcept {
-    if (value.size() >= 2048) return;
+    if (AxiomDemoLive::loopbackConfig() || value.size() >= 2048) return;
     RegSetKeyValueW(HKEY_CURRENT_USER, key, L"EditorSettings", REG_SZ, value.c_str(),
                     static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
   }

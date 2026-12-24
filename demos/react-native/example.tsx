@@ -50,6 +50,7 @@ import {EditorSettings, editorColors, type InkScheme, useEditorPreferences} from
 import {inkPreviewBadge} from './src/ink-preview-badge';
 import {createDemoLiveControl, type DemoLiveState} from './src/demo-live-control.mjs';
 import {createMountedLiveAdapter} from './src/demo-live-native-adapter.mjs';
+import {useWindowsLoopbackLive, WindowsLoopbackLiveControls} from './live-windows/controls';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {WindowsEditorOverlaySlot} from './src/demo-windows-overlay-slot';
 import {DockGrip} from './src/demo-windows-dock-grip';
@@ -1683,6 +1684,7 @@ export function AxiomDemoBoards({files, openBoard = openDefaultBoard, onOpenDiag
         style={[StyleSheet.absoluteFill, !visible && {opacity: 0}]}>
         <AxiomDemo controller={entry.controller} files={files} error={visible ? error : ''} setError={setError}
           surfaceEnabled={surfaceEnabled} startup={entry.startup}
+          isCurrentBoard={() => active.current === entry && !busy.current}
           onNameChange={name => {entry.name = name;}}
           onCreateBoard={preset => stage(openBoard, preset)}
           onOpenProject={openProject}
@@ -2264,7 +2266,7 @@ function CanvasResolutionControls({controller, ready, width, height, displayScal
 }
 
 export function AxiomDemo({controller, files = defaultFiles, error, setError, onOpenDiagnostics, comments = [],
-  surfaceEnabled = true, startup, onCreateBoard, onOpenProject, onNameChange, switchBoards}: {
+  surfaceEnabled = true, startup, isCurrentBoard, onCreateBoard, onOpenProject, onNameChange, switchBoards}: {
   controller: DemoController;
   files?: DemoFileHost;
   error: string;
@@ -2272,6 +2274,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   onOpenDiagnostics?: () => void;
   comments?: readonly DemoComment[];
   surfaceEnabled?: boolean;
+  isCurrentBoard?: () => boolean;
   startup?: BoardStartup;
   onCreateBoard?: (preset: DemoDrawingPreset) => Promise<void>;
   onOpenProject?: () => Promise<void>;
@@ -2338,6 +2341,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const {pill} = preferences;
   const [settingsOpen,setSettingsOpen] = useState(false);
   const [liveOpen,setLiveOpen] = useState(false);
+  const localLive = useWindowsLoopbackLive(controller, surfaceEnabled && viewMounted, isCurrentBoard);
   useEffect(() => {if (!surfaceEnabled) setLiveOpen(false);},[surfaceEnabled]);
   const [build,setBuild] = useState<DemoBuildDetails>();
   const diagnosticsHost = React.useContext(InlineDiagnostics);
@@ -3590,7 +3594,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             <DemoButton {...menuAction} icon="map" label="视口与缩放" disabled={!ready} onPress={() => toggleDock('zoom')} />
             <DemoButton {...menuAction} icon="pages" label="页面导航" disabled={!ready} onPress={openNavigator} />
           </>}
-          {isWindows && <DemoButton {...menuAction} label="设备连接" disabled={!ready}
+          {isWindows && <DemoButton {...menuAction} label={localLive ? 'Codex 本机连接' : '设备连接'} disabled={!ready}
             onPress={() => choose(() => setLiveOpen(true))} />}
           {onOpenDiagnostics && !hasInlineDiagnostics &&
             <DemoButton {...menuAction} icon="parameters" label="诊断" debug={landscape} disabled={!ready} onPress={() => choose(onOpenDiagnostics)} />}
@@ -4347,7 +4351,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           demoSettings.set({'axiom.demo.theme':view.appearance});
         })} setGlass={chromeTheme.setGlassEnabled}
         icon={(icon,color)=><ChromeIcon icon={icon} size={16} color={color} />} />}
-      {liveOpen && surfaceEnabled && <DemoLiveDialog controller={controller} onClose={() => setLiveOpen(false)} />}
+      {liveOpen && surfaceEnabled && (localLive ?
+        <DemoDialog title="Codex 本机连接" onClose={() => setLiveOpen(false)}>
+          <WindowsLoopbackLiveControls live={localLive} Button={DemoButton} textStyle={styles.text} onClose={() => setLiveOpen(false)} />
+        </DemoDialog> : <DemoLiveDialog controller={controller} onClose={() => setLiveOpen(false)} />)}
       {creatingBoard && onCreateBoard && <DrawingPresetDialog initial={preferences.preset}
         onClose={() => setCreatingBoard(false)} apply={onCreateBoard} />}
       {switchDialog && <DemoDialog title={DEMO_BOARD_CHROME.switchBoard} onClose={() => setSwitchDialog(undefined)}>
