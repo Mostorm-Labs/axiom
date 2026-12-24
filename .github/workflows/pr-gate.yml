@@ -175,6 +175,25 @@ jobs:
     uses: ./.github/workflows/g0-platform-adapters.yml
     with:
       platform: apple
+  mac_host:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'mac_host')
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            tools
+      - name: Check Darwin shell syntax and main assignment behavior with simulated identities
+        run: |
+          set -euo pipefail
+          for script in mac-checkout mac-identity mac-tools; do
+            /bin/bash -n ".github/routing/$script.sh"
+          done
+          node --test .github/routing/main-route.test.cjs
   ci:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'ci')
@@ -182,8 +201,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: node --test .github/routing/main-route.test.cjs
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+      - name: Lint main runner workflows and PR gate
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/lint.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/lint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/main-local-{mac,win}.yml .github/workflows/pr-gate.yml
+      - run: node --test .github/routing/main-route.test.cjs tools/release/tests/parent-read.test.cjs
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
@@ -208,7 +234,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Reject cancelled workflow

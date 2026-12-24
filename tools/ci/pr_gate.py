@@ -6,6 +6,7 @@ import sys
 from tools.ci.classify import LANES
 
 JOBS = {
+    "mac_host": ("mac_host",),
     "rn": ("rn",), "macos": ("macos",), "live": ("live",),
     "docs": ("docs",), "skill": ("skill",), "plugin": ("plugin",),
     "mcp": ("sdk", "mcp"), "protocol_package": ("protocol_package",),

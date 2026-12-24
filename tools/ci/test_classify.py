@@ -34,6 +34,22 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
                          CORE | {"ci", "infrastructure", "protocol_package", "mcp"})
 
+    def test_main_runner_scope(self):
+        common = [".github/routing/README.md", ".github/routing/mac-tools.sh",
+                  ".github/routing/main-route.test.cjs", ".github/workflows/main-local-mac.yml"]
+        for extras in (["mac-checkout.sh", "mac-identity.sh", "main-route.cjs"],
+                       ["main-mac-python.cjs", "main-mac-python.test.cjs"]):
+            self.assertEqual(classify(common + [".github/routing/" + f for f in extras]),
+                             {"ci", "docs", "mac_host"})
+        self.assertEqual(classify([".github/routing/main-route.test.cjs"]), {"ci"})
+        self.assertEqual(classify([".github/workflows/main-local-win.yml"]), {"ci", "windows", "rn"})
+        self.assertEqual(classify([".github/routing/apple-adapter.sh"]), {"ci", "apple"})
+        self.assertEqual(classify(common + ["sdk/android/a"]), {"ci", "docs", "mac_host", "android", "rn"})
+        self.assertEqual(classify(common + ["unrecognized"]), LANES)
+        for path in (".github/workflows/main-regression.yml", ".github/routing/core.py",
+                     ".github/routing/mac-new.sh", ".github/workflows/ci-sdk.yml"):
+            self.assertTrue(CORE <= classify(common + [path]))
+
     def test_consumer_closure(self):
         self.assertEqual(classify(["demos/windows-cpp/main.cpp"]), {"windows"})
         self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows"})
@@ -44,6 +60,13 @@ class ClassificationTests(unittest.TestCase):
                      "deps.lock.json", ".github/workflows/sdk-preview-release.yml"):
             self.assertTrue({"mcp", "rn", "plugin", "protocol_package", "apple", "windows",
                              "web", "android", "core"} <= classify([path]), path)
+
+    def test_main_script_rename_or_delete_keeps_previous_owner(self):
+        old = b".github/routing/mac-tools.sh"
+        for status, paths, extra in [(b"D\0" + old + b"\0", old + b"\0", set()),
+                                     (b"R100\0" + old + b"\0docs/a\0", old + b"\0docs/a\0", {"docs"})]:
+            with patch("tools.ci.classify.subprocess.check_output", side_effect=[b"base", status, paths]):
+                self.assertEqual(classify(changed_paths("base", "head", 1)), {"mac_host", "ci"} | extra)
 
     def test_inconsistent_diff_falls_back(self):
         with patch("tools.ci.classify.subprocess.check_output",
