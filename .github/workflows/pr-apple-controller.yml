@@ -4,21 +4,69 @@ on:
   workflow_run:
     workflows: [PR checks]
     types: [requested]
-
-# Registration only. No switch, checkout, dispatch or local execution.
-# Enabling routing requires a separately reviewed change on protected main.
-permissions: {}
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+env:
+  PARENT: ${{ github.event.workflow_run.id }}
+  REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
 jobs:
-  disabled:
+  plan:
     if: >-
+      vars.AXIOM_APPLE_POOL == 'isolated-v1' &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.path == '.github/workflows/pr-gate.yml' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.actor.login == 'luckievan'
+      github.event.workflow_run.actor.login == 'luckievan' &&
+      vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.sha, github.event.workflow_run.head_sha)
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 40
+    outputs:
+      roles: ${{ steps.plan.outputs.roles }}
+      merge: ${{ steps.plan.outputs.merge }}
     steps:
-      - name: Report disabled state
-        run: echo 'Local Apple routing is disabled. Existing hosted PR checks remain required.'
+      - &trusted
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/routing
+            tools/ci
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: prepare
+        run: python3 .github/routing/pr_apple.py
+  route:
+    needs: plan
+    if: needs.plan.outputs.roles != '[]'
+    name: Route ${{ matrix.role }} ${{ needs.plan.outputs.merge }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 220
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        role: ${{ fromJSON(needs.plan.outputs.roles) }}
+    steps:
+      - *trusted
+      - id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: dispatch
+          MERGE: ${{ needs.plan.outputs.merge }}
+          ROLE: ${{ matrix.role }}
+        run: python3 .github/routing/pr_apple.py
+      - name: Verified on isolated PR VM
+        if: steps.dispatch.outputs.route == 'local'
+        run: echo 'Local check passed'
+      - name: Confirmed unassigned cancellation
+        if: steps.dispatch.outputs.route == 'hosted'
+        run: echo 'Hosted execution required'

@@ -1,0 +1,83 @@
+name: Reviewed Apple worker
+on:
+  workflow_dispatch:
+    inputs:
+      parent:
+        required: true
+        type: string
+      base:
+        required: true
+        type: string
+      merge:
+        required: true
+        type: string
+      role:
+        required: true
+        type: choice
+        options: [ios-arm64, ios-simulator-arm64, macos-arm64, adapter]
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+jobs:
+  check:
+    name: local ${{ inputs.role }}
+    if: >-
+      vars.AXIOM_APPLE_POOL == 'isolated-v1' &&
+      github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && github.sha == inputs.base &&
+      startsWith(vars.AXIOM_APPLE_REVIEW, format('{0}:', github.sha)) &&
+      contains(fromJSON('["ios-arm64","ios-simulator-arm64","macos-arm64","adapter"]'), inputs.role)
+    runs-on: {group: axiom-pr-isolated, labels: [self-hosted, macOS, ARM64]}
+    timeout-minutes: 180
+    env:
+      MERGE: ${{ inputs.merge }}
+      ROLE: ${{ inputs.role }}
+      AXIOM_BUILD_NUMBER: '0'
+      AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
+      AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ inputs.merge }}
+    steps:
+      - run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = axiom-pr-vm-01/macOS/ARM64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: guard
+          sparse-checkout: .github/routing
+          persist-credentials: false
+      - name: Recheck authorization on main before fetching the reviewed tree
+        env:
+          PARENT: ${{ inputs.parent }}
+          REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
+          GH_TOKEN: ${{ github.token }}
+          MODE: verify
+        run: python3 -I guard/.github/routing/pr_apple.py
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.merge }}
+          path: w${{ github.run_id }}
+          persist-credentials: false
+      - name: Verify the same Build 0 tree as the PR
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MERGE"
+          export GITHUB_SHA="$MERGE"
+          export AXIOM_SDK_STORE="$RUNNER_TEMP/store"
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          if [[ "$ROLE" == adapter ]]; then
+            export PATH="/opt/axiom/node24/bin:$PATH"
+            test "$(node --version)" = v24.18.0
+            (cd verification && npm ci --ignore-scripts && npm run build)
+            bash .github/routing/apple-adapter.sh
+            test -n "$(find verification/evidence/g0/gt-g0-13 -type f -print -quit)"
+          else
+            export PATH="/opt/axiom/node22/bin:$PATH"
+            [[ "$(node --version)" == v22.* ]]
+            python -m pip install cmake==3.30.5 ninja==1.11.1.4
+            python tools/ci/verify_native_sdk.py "$ROLE"
+            test -s "out/ci-native-evidence-$ROLE.json"
+          fi
+      - if: always() && runner.name == 'axiom-pr-vm-01'
+        run: rm -rf -- "w$GITHUB_RUN_ID" guard
