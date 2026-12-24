@@ -36,6 +36,7 @@ def main():
     (output / 'dist/rnw-stdio.mjs').write_text(
         "import {startLiveStdio} from './live-stdio.js';\n"
         'await startLiveStdio(process.argv.slice(2));\n', encoding='utf-8')
+    shutil.copyfile(Path(__file__).with_name('local-mcp.mjs'), output / 'dist/rnw-http.mjs')
 
 
 if __name__ == '__main__':
