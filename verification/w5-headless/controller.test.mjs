@@ -48,6 +48,8 @@ test('checkpoint captures every resource and rejects corrupted bytes', {skip:!sd
     const corrupt=structuredClone(saved);corrupt.resources[0].bytes='AAAA';
     await assert.rejects(validateCheckpoint(corrupt, options.documentId), /CHECKPOINT_INVALID/);
     await controller.close(); controller=undefined;
+    const missing=structuredClone(saved);missing.resources=[];
+    await assert.rejects(restoreCheckpoint(host,missing,options), /RESOURCE_MISMATCH/);
     controller = await restoreCheckpoint(host, saved, options);
     assert.equal((await controller.readState()).objects,1);
     assert.equal((await controller.resources.list()).entries.length,1);

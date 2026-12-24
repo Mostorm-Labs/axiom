@@ -99,3 +99,21 @@ test('image resource survives store and owner process restart without Scene JSON
     if(owner) await owner.close();else if(host) await host.close();await rm(directory,{recursive:true,force:true});
   }
 });
+
+test('durable revocation fences a concurrent grant before it can become active', {skip:!sdk && 'set AXIOM_W5_NATIVE_SDK'}, async()=>{
+  const directory=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w5-grant-race-')));
+  let host,owner,browser,release,entered;const reached=new Promise(resolve=>entered=resolve);let hold=false;
+  try {
+    host=await createHeadlessHost({library,directory});
+    const delayed={...host,async writeStore(state){if(hold&&state.revoked===false){hold=false;entered();await new Promise(resolve=>release=resolve);}return host.writeStore(state);}};
+    owner=await createExclusiveOwner({host:delayed,documentId});await owner.beginBrowser();
+    browser=await createHeadlessController({library,options});
+    await owner.takeFromBrowser(async revision=>{const saved=await captureCheckpoint(browser,documentId,revision);await browser.close();browser=undefined;return saved;});
+    hold=true;const granting=owner.grant();await reached;const revoking=owner.revokeDurably();
+    assert.throws(()=>owner.authorize(),/OWNER_UNAVAILABLE/);assert.equal(owner.authorized,false);
+    release();await assert.rejects(granting,/OWNER_UNAVAILABLE/);await revoking;assert.equal(owner.authorized,false);assert.equal(owner.revoked,true);
+    await owner.close();owner=undefined;host=undefined;
+    host=await createHeadlessHost({library,directory});owner=await createExclusiveOwner({host,documentId});await owner.resume();
+    assert.equal(owner.revoked,true);assert.throws(()=>owner.authorize(),/OWNER_UNAVAILABLE/);
+  } finally {if(browser)await browser.close();if(owner)await owner.close();else if(host)await host.close();await rm(directory,{recursive:true,force:true});}
+});
