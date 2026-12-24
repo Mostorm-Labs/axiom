@@ -7,8 +7,9 @@ const fresh = () => globalThis.crypto.randomUUID();
 
 export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Socket = globalThis.WebSocket,
   onState = () => {}, reconnectDelay = 1000, newGeneration = fresh, atomicPatch = true,
-  commands, authorize = () => true}) {
+  commands, authorize, sessionName, canvasName}) {
   if (!controller || !sessionId || !canvasId || !Socket) throw new Error('INVALID_AGENT_OPTIONS');
+  if ((sessionName !== undefined && (typeof sessionName !== 'string' || sessionName.length > 256)) || (canvasName !== undefined && (typeof canvasName !== 'string' || canvasName.length > 256))) throw new Error('INVALID_AGENT_OPTIONS');
   let socket, timer, epoch = 0, granted = false, connectionId, pending = Promise.resolve();
   let outstanding = 0, basisRequired = true, state = 'stopped', unregister;
   const clearRoute = () => { unregister?.(); unregister = undefined; };
@@ -20,7 +21,9 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
   const start = ({url, token, gateway = false}) => {
     if (granted) throw new Error('ALREADY_STARTED');
     let address; try { address = new URL(url); } catch { throw new Error('INVALID_URL'); }
-    if (address.protocol !== 'ws:' || !['127.0.0.1', 'localhost'].includes(address.hostname) || address.username || address.password || address.search || address.hash)
+    const loopback = address.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(address.hostname);
+    const secureGateway = gateway === true && address.protocol === 'wss:';
+    if ((!loopback && !secureGateway) || address.username || address.password || address.search || address.hash)
       throw new Error('LOOPBACK_WEBSOCKET_REQUIRED');
     if (typeof token !== 'string' || !token || typeof gateway !== 'boolean') throw new Error('TOKEN_REQUIRED');
     if (gateway && (!commands || typeof commands.register !== 'function' || typeof commands.execute !== 'function' || typeof authorize !== 'function')) throw new Error('GATEWAY_COMMANDS_REQUIRED');
@@ -48,8 +51,8 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           capabilities = METHODS.filter(name => name !== 'scene.screenshot' || typeof controller.exportImage === 'function');
           if (atomicPatch && info?.features?.scenePatchAtomic === 1 && typeof controller.applyScenePatchAtomic === 'function') capabilities.push('scene.patchAtomic');
           ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
-            params:gateway ? {protocol:'axiom-live-trusted/1', sessionId, canvasId, generation, capabilities}
-              : {protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities}}));
+            params:gateway ? {protocol:'axiom-live-trusted/1', sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}
+              : {protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}}));
         };
         try {
           const info = controller.readBuildInfo?.();
@@ -105,6 +108,9 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
             if (message.method === 'scene.import') { request.basis=p.basis; request.scene=p.scene; }
             if (message.method === 'scene.patch' || message.method === 'scene.patchAtomic') { request.basis=p.basis; request.changes=p.changes; }
             const result = await commands.execute(request);
+            let stillAuthorized = false;
+            try { stillAuthorized = live() && authorize(['scene.import','scene.patch','scene.patchAtomic'].includes(message.method) ? 'write' : 'read', p.target) === true; } catch {}
+            if (!stillAuthorized) throw fail(-32001, 'ACCESS_DENIED');
             if (message.method !== 'scene.screenshot') return result;
             let binary = ''; for (let i = 0; i < result.bytes.length; i += 0x8000) binary += String.fromCharCode(...result.bytes.subarray(i, i + 0x8000));
             return {mimeType:result.mimeType,data:btoa(binary),width:result.width,height:result.height,generation:result.generation};
