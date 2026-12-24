@@ -1,6 +1,6 @@
 # Public trusted Mac jobs only. Start with /.github/ and preserve each job's exclusions.
 set -euo pipefail
-test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+bash .github/routing/mac-identity.sh
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # Optional blob-only seed from public ac35d6253 (excluding .aegis/results, fonts and WASM).

@@ -5,6 +5,7 @@ Dispatch **Axiom SDK and demo release** on main with all defaults for a full ver
 | Machine | Work |
 | --- | --- |
 | mac-ci-arm64-02 (490) | Web and Chrome, Apple device and simulator, Android arm64 and x86_64, RN packaging and release checks |
+| mac-ci-arm64-03-Gin (666) | Trusted main regression only. Web, Chrome, iOS device and simulator builds and Apple reference checks |
 | windows-ci-02 (463) | Windows SDK, Demo, 33 service tests, Session 1 test and both external consumers |
 | windows-ci-01 (464) | Noninteractive Windows x64 native build and RN Windows package |
 
@@ -16,7 +17,9 @@ All Linux checks, including reusable, manual and release workflows, use GitHub-h
 
 Only luckievan can request local release builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. Only tag push or explicit publication on that tag can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
 
-All public-repository PRs stay on hosted machines. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. On the first main push by luckievan, two read-only sibling workflows handle Web, iOS and the Apple adapter on Mac 490 and desktop SDK tests on Windows 463. Hosted controllers wait up to 180 seconds for assignment and allow 90 more seconds to confirm cancellation. Only a missing run or confirmed unassigned cancellation selects hosted checks. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. Other actors and manual main regressions use hosted jobs. Repeated PR and main checks use Build 0.
+All public-repository PRs stay on hosted machines. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. On the first main push by luckievan, two read-only sibling workflows handle Web, iOS and the Apple adapter on Mac 490 or 666 and desktop SDK tests on Windows 463. Hosted controllers wait up to 180 seconds for assignment and allow 90 more seconds to confirm cancellation. Only a missing run or confirmed unassigned cancellation selects hosted checks. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. Other actors and manual main regressions use hosted jobs. Repeated PR and main checks use Build 0.
+
+The main Mac job requests the Default group and all three labels (self-hosted, macOS, ARM64). Before checkout it uses Actions read access to check the assignment for its own run attempt. Both the job and the hosted controller require group 1 and the exact registered pair (490, mac-ci-arm64-02) or (666, mac-ci-arm64-03-Gin). A wrong assignment fails the gate. The shared checkout and tool scripts accept 666 only in the verified Build 0 main job. Release, RN, signing, delivery and persistent locked-asset caching remain restricted to their existing machines.
 
 Identity and the exact-main regression proof run on hosted Ubuntu. Separate Ubuntu controllers dispatch one read-only child per portable validation using the reviewed ref, commit, parent run and Build. G0 and G1 are portable on formal and verification runs. Protocol consumer checks on ordinary verification and Web preview validation, Web preview validation itself and standalone Build 0 RN Windows and Apple/Android checks are portable too. Each uses the same locked tools, packages, checks and release cadence on either lane.
 

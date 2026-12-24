@@ -1,7 +1,10 @@
 // Only the trusted main controller can cancel an unassigned sibling run.
 module.exports = async function route({github, context, core, platform, createdAt, now = Date.now,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
-  const [runnerId, runnerName] = {mac:[490,'mac-ci-arm64-02'], win:[463,'windows-ci-02']}[platform]
+  const runners = {
+    mac: new Map([[490,'mac-ci-arm64-02'], [666,'mac-ci-arm64-03-Gin']]),
+    win: new Map([[463,'windows-ci-02']])
+  }[platform]
   const api = github.rest.actions
   const repo = context.repo
   const filename = 'main-local-' + platform + '.yml'
@@ -19,20 +22,29 @@ module.exports = async function route({github, context, core, platform, createdA
     if (!run) await sleep(10000)
   }
   if (!run) return 'hosted'
+  if (platform === 'mac' && (run.head_repository.id !== 1306396623 ||
+      run.triggering_actor?.login !== run.actor.login)) throw Error('Unexpected main Mac source')
   core.info(run.html_url)
   const request = {...repo, run_id:run.id}
-  let assigned = false
+  let assigned = null
   let cancelling = false
   while (true) {
     const {data:{jobs}} = await api.listJobsForWorkflowRun(request)
     if (jobs.length > 1) throw Error('Unexpected local job count')
     const job = jobs[0]
     if (job?.runner_id) {
-      if (job.runner_id !== runnerId || job.runner_name !== runnerName) throw Error('Unexpected runner')
-      assigned = true
+      if (!runners.has(job.runner_id) || runners.get(job.runner_id) !== job.runner_name ||
+          (assigned && assigned !== job.runner_id)) throw Error('Unexpected runner')
+      if (platform === 'mac' && (job.runner_group_id !== 1 ||
+          job.runner_group_name?.toLowerCase() !== 'default' ||
+          job.run_id !== run.id || job.run_attempt !== 1 || job.name !== 'verify' ||
+          job.head_sha !== context.sha || job.head_branch !== 'main' ||
+          !['self-hosted','macOS','ARM64'].every(label => job.labels?.includes(label))))
+        throw Error('Unexpected main Mac job')
+      assigned = job.runner_id
     }
     if (job?.status === 'completed') {
-      if (assigned && job.conclusion === 'success') return 'local'
+      if (assigned && job.runner_id === assigned && job.conclusion === 'success') return 'local'
       if (cancelling && !assigned && job.conclusion === 'cancelled') return 'hosted'
       throw Error('Local check did not pass: '+job.conclusion)
     }
