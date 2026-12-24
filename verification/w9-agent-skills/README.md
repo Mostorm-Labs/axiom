@@ -1,6 +1,6 @@
 # W9 independent evidence and integration gate
 
-This is an interim W9 result, not final acceptance. The starting tree was clean
+The W9 independent starting tree was clean
 at `a2404742aac8c41001c6814a820cdb3196340298`. The examples call the existing
 W6 Native SDK-backed `axiom scene new`, `patch`, `query`, and `render`; they do
 not call a W7 layout interface or a W8 executor. The parameter generator emits
@@ -111,24 +111,87 @@ results, and never overwrites an output. For parameter invocation details see
 the template README. Automated tests clean up their temporary files. Inspect
 previews as well: the checks do not measure text bounds.
 
-## Required follow-up before W9 acceptance
+## W6 / W7 / W8 integration, 2026-12-24
 
-After both W7 and W8 are independently accepted, the coordinator must supply
-their exact accepted SHAs and redispatch W9. In an isolated verification
-environment, bind those actual interfaces and use representative styles with
-changed parameters, exercise their layout and execution, inspect actual PNGs,
-save and reopen the resulting editable project with resources, and document
-exact calls, commits, visual findings and repeatable steps. Do not merge W7 or
-W8 implementation into W9's independent delivery or substitute mocks. Preserve
-external save-as and W5 managed ownership rules; `visibleIndex` is only visible
-objects, not a full hierarchy. Until that work is done, W9 remains pending.
+The integration ran using W6 `a2404742aac8c41001c6814a820cdb3196340298`,
+W7 `03443fd8374dbd7d13f8338ef21f34727f5a3611`, W8
+`4ac2f08927f8a7575d2894530bd4493de70cc1d2`, and W9 on top of
+`46470436b52b1faaa5be007f8aa60598e269595f`. W7 and W8 were extracted to
+untracked isolated directories; the harness compares each imported module
+byte-for-byte with its exact Git commit before serving it. No W7/W8 source is
+included in W9's commit. A fresh local Web SDK was built from an isolated clean
+W6 checkout using locked Semantic SDK, prebuilt locked Skia and Emscripten
+6.0.6. Its actual `readBuildInfo()` reported `2.9.0.0`, the W6 revision above
+and `dirty:false`; the WASM SHA-256 was
+`4160c7829c06b3fb2764dbd05b70a1173a3fe94115c7bbad1743124d0165f93a`.
+The real test used headless Chrome 159.0.8154.113 on macOS arm64.
 
-Coordinator-provided planning information, not yet verified against accepted
-commits: W7 expects `tools/axiom-cli/layout/index.mjs` with `planFlow` and
-`planConstraints`, returning translations for explicitly supplied direct
-children in a common world coordinate system. W8 expects
-`packages/axiom-drawing-sandbox/index.mjs` with `runDrawingScript` and a trusted
-`layoutAdapter` that returns bounded ScenePatch JSON; the host must establish
-membership, full DTOs, authorization and basis. For the eventual integration,
-the two known flat nodes and their explicit layout region are suitable; these
-examples do not demonstrate nested Frame writes or a persistent layout rule.
+For each palette the host registered one explicitly authorized W1 target and
+passed the five W9 template changes as JSON parameters to W8's actual
+`runDrawingScript` with W8's `exampleScript`. W8 returned five applied
+receipts, a complete readback and preview; its `translationExample` then
+applied four shape/text updates and the program checked full object readback.
+Using that authorized read, the trusted host explicitly chose two root shapes
+in a **virtual** region `[40,5,500,250]`, with no inferred hierarchy. It passed
+their world rectangles to actual `planFlow` via W8's `createFlowAdapter`; each
+returned `[1,0,0,1,20,15]`. The W8 layout instruction applied two shape
+translations with fresh basis and returned applied receipts. The host then
+used a separate W8 batch to translate the two independent text roots by the
+same delta; this and the shape layout are separate, non-atomic commits. The
+test checks all other object properties and bound connector DTOs remain
+unchanged, and records the request, plan, grants and actual operation receipts.
+
+W8's actual screenshot and fixed-bounds Runtime exports were retained; both
+palettes and the before/after images were visually inspected, with readable
+labels and no visible clipping or overlap. The host captured each complete W6
+Snapshot into an AXMB bundle, published a no-replace file in an authorized
+temporary directory, reopened the on-disk file in a fresh Web Runtime, compared
+all five objects, resources and preview bytes, and successfully changed a text
+object afterwards. The style scenes use the Runtime's embedded Latin font and
+had no manifest resource blobs; nonempty image resources are independently
+verified in the Native AXMB section above. `out/w9-threeway-run2/evidence.json`
+contains the actual plan, operation IDs and artifact hashes; project hashes
+change with capture time and are not goldens. Fixed-bounds post-layout PNG
+SHA-256 values were `4a8d20e3916c53a6163f146d84def73e917b5f6e04dd574fb73a121a7ea8203d`
+for calm and `94f26238987192f8e3f4eea45947668350f226fc6bc430e9567a229555f1014f`
+for warm.
+
+The test uses the Scene JSON root subset and a trusted, explicitly supplied
+region and members; it neither reconstructs a hierarchy from `visibleIndex` nor
+tests nested Frame writes or persistent layout constraints. The W7 nested work
+was separately verified by its owner. The host adapter is trusted and is not
+an OS sandbox. A Runtime receipt, preview and a local copy are distinct from
+Axis durability or cloud acknowledgement; managed in-place saving still needs
+the exclusive W5 owner. Windows native hardware was not tested.
+
+### Reproduce three-way integration
+
+Starting in a clean W9 checkout, extract the exact accepted modules into fresh,
+untracked directories. Supply a matching W6 Web SDK build as shown below; if
+already built, skip the build steps and point `AXIOM_W9_WEB_SDK` at that build.
+Never reuse an SDK directory from a different revision or alter a shared SDK.
+
+```sh
+mkdir out/w9-w7-isolated out/w9-w8-isolated
+git archive 03443fd8374dbd7d13f8338ef21f34727f5a3611 tools/axiom-cli/layout | tar -x -C out/w9-w7-isolated
+git archive 4ac2f08927f8a7575d2894530bd4493de70cc1d2 packages/axiom-drawing-sandbox | tar -x -C out/w9-w8-isolated
+python3 tools/setup_build_environment.py --core --semantic --target web-wasm32 --facts-output out/w9-web-facts.json --status
+python3 tools/setup_build_environment.py --semantic --target web-wasm32 --offline --status
+python3 tools/bootstrap_deps.py --web
+python3 tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target web-wasm-webgl2 --variant release
+git clone --no-hardlinks --no-checkout . out/w9-w6-source
+git -C out/w9-w6-source checkout --detach a2404742aac8c41001c6814a820cdb3196340298
+ln -s ../../.deps out/w9-w6-source/.deps
+python3 out/w9-w6-source/plugins/axiom-orca/probe/build-web.py --facts out/w9-web-facts.json --skia .deps/skia-sdk/web-wasm-webgl2/release --emsdk .deps/emsdk --build out/w9-w6-web
+export AXIOM_W9_WEB_SDK="$PWD/out/w9-w6-web/sdk/web"
+export AXIOM_W9_W7_DIR="$PWD/out/w9-w7-isolated/tools/axiom-cli/layout"
+export AXIOM_W9_W8_DIR="$PWD/out/w9-w8-isolated/packages/axiom-drawing-sandbox"
+node verification/w9-agent-skills/web-sandbox.mjs out/w9-threeway-fresh
+```
+
+The output directory must not exist. The program serves its test page only on
+loopback and runs headless Chrome; it retains PNGs, AXMB copies and evidence for
+inspection. Set `AXIOM_W9_CHROME` if Chrome is elsewhere. Any partial or
+unknown write stops the run and is not replayed. This is the W9 representative
+integration result; the separately authorized item 107 integration Worker must
+still run unified verification before the formal PR and merge.
