@@ -30,7 +30,7 @@ class QueueTests(TestCase):
             return route.watch(12, role, lane, 'abc', request, lambda: clock[0],
                                lambda delay: clock.__setitem__(0, clock[0] + delay))
 
-    mac = dict(runner_id=490, runner_name='mac-ci-arm64-02', runner_group_name='Default')
+    mac = dict(runner_id=999, runner_name='axiom-pr-vm-01', runner_group_name='axiom-pr-isolated')
     win = dict(runner_id=464, runner_name='windows-ci-01', runner_group_name='windows-build-signing')
     success = dict(status='completed', conclusion='success')
     cancelled = dict(status='completed', conclusion='cancelled')
@@ -58,10 +58,28 @@ class QueueTests(TestCase):
             self.watch([self.cancelled])
 
     def test_wrong_assignment_and_revision(self):
-        for state in [self.win, dict(head_sha='bad'), dict(run_id=13), dict(run_attempt=2)]:
+        for state in [self.win, self.mac | dict(runner_id=490), self.mac | dict(runner_group_name='Default'),
+                      self.mac | dict(runner_name='mac-ci-arm64-02'), dict(head_sha='bad'), dict(run_id=13), dict(run_attempt=2)]:
             with self.assertRaises(RuntimeError):
                 self.watch([state])
             self.assertFalse(self.cancels)
+
+    def test_partial_assignment_or_identity_change_blocks_fallback(self):
+        with self.assertRaises(RuntimeError):
+            self.watch([dict(runner_name='axiom-pr-vm-01'), {}, self.cancelled])
+        self.assertFalse(self.cancels)
+        with self.assertRaisesRegex(RuntimeError, 'Wrong runner'):
+            self.watch([self.mac, self.mac | self.success | dict(runner_id=1000)])
+
+    def test_isolation_required(self):
+        workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        for name in ('check', 'controller', 'local'):
+            text = (workflows / f'pr-apple-{name}.yml').read_text()
+            self.assertIn("vars.AXIOM_APPLE_POOL == 'isolated-v1'", text)
+            self.assertIn('vars.AXIOM_APPLE_REVIEW', text)
+            self.assertNotIn('mac-ci-arm64-02', text)
+        self.assertIn('group: axiom-pr-isolated', text)
+        self.assertNotIn('group: Default', text)
 
     def test_initial_visibility_only(self):
         self.assertTrue(self.watch([404, 404, self.mac | self.success]))

@@ -22,7 +22,7 @@ def verify(target, env, repo=REPO):
                 and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
                 and env.get('GITHUB_WORKFLOW_REF') ==
                 'Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main'
-                and env.get('RUNNER_NAME') == 'mac-ci-arm64-02'
+                and env.get('RUNNER_NAME') == 'axiom-pr-vm-01'
                 and env.get('MERGE') == env.get('GITHUB_SHA')
                 and target in ('ios-arm64', 'ios-simulator-arm64', 'macos-arm64'))
     if not (unqualified_check(env) or reviewed):

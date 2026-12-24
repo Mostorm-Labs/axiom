@@ -19,6 +19,7 @@ jobs:
       - name: Check reviewed pair
         id: eligible
         if: >-
+          vars.AXIOM_APPLE_POOL == 'isolated-v1' &&
           github.repository == 'Mostorm-Labs/axiom' && github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&

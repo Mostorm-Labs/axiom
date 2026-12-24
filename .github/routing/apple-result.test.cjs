@@ -5,7 +5,7 @@ const run = {display_title:'Apple request 11', id:12, event:'workflow_run', head
   path:'.github/workflows/pr-apple-controller.yml', head_sha:'base', run_attempt:1,
   head_repository:{full_name:'Mostorm-Labs/axiom'}}
 const job = {run_id:12, run_attempt:1, name:'Route adapter merge', head_sha:'base', status:'completed',
-  conclusion:'success', steps:[{name:'Verified on 490',conclusion:'success'}]}
+  conclusion:'success', steps:[{name:'Verified on isolated PR VM',conclusion:'success'}]}
 function check(jobs, runs=[run]) {
   const actions = {
     listWorkflowRuns:async()=>({data:{workflow_runs:runs}}),

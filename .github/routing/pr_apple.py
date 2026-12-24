@@ -8,7 +8,7 @@ import urllib.request
 
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'pr-apple-local.yml'
-MAC = (490, 'mac-ci-arm64-02', 'default')
+MAC = ('axiom-pr-vm-01', 'axiom-pr-isolated')
 ROLES = ('ios-arm64', 'ios-simulator-arm64', 'adapter', 'macos-arm64')
 QUEUE_SECONDS = 300
 
@@ -49,6 +49,7 @@ def verify_source(data, run, env):
 def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
     path = f'runs/{run}'
     assigned = False
+    runner_id = None
     cancelling = None
     start = now()
     last = None
@@ -70,11 +71,13 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
         elapsed = now() - datetime.fromisoformat(job['created_at'].replace('Z', '+00:00')).timestamp()
         status = job['status']
         if job['runner_id']:
-            actual = job['runner_id'], job['runner_name'], str(job['runner_group_name']).lower()
-            if actual != MAC:
+            actual = job['runner_name'], str(job['runner_group_name']).lower()
+            if (actual != MAC or job['runner_id'] == 490 or
+                    runner_id not in (None, job['runner_id'])):
                 raise RuntimeError('Wrong runner')
+            runner_id = job['runner_id']
             assigned = True
-        elif status == 'in_progress' or job.get('steps'):
+        elif status == 'in_progress' or job.get('steps') or job.get('runner_name'):
             # A partial assignment record is never permission to switch machines.
             assigned = True
         state = status, assigned, tuple(s['name'] for s in job.get('steps', []) if s['status'] == 'in_progress')

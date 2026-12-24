@@ -14,6 +14,7 @@ env:
 jobs:
   plan:
     if: >-
+      vars.AXIOM_APPLE_POOL == 'isolated-v1' &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.event == 'pull_request' &&
@@ -63,7 +64,7 @@ jobs:
           MERGE: ${{ needs.plan.outputs.merge }}
           ROLE: ${{ matrix.role }}
         run: python3 .github/routing/pr_apple.py
-      - name: Verified on 490
+      - name: Verified on isolated PR VM
         if: steps.dispatch.outputs.route == 'local'
         run: echo 'Local check passed'
       - name: Confirmed unassigned cancellation
