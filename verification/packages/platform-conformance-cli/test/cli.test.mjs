@@ -177,10 +177,10 @@ test("full-run-set emits deterministic five-profile release identity", async () 
   const value = JSON.parse(await readFile(output, "utf8"));
   assert.equal(value.authority, "G0_WIRING_ONLY");
   assert.deepEqual(value.requiredProfiles.map(({ profileKey }) => profileKey), ["web", "windows", "android", "ios", "ipados"]);
-  assert.equal(value.requiredProfiles.every(({ requiredReality }) => requiredReality === "PHYSICAL"), true);
+  assert.equal(value.requiredProfiles.every(({ requiredReality }) => requiredReality === "HOSTED"), true);
 });
 
-test("aggregate-full returns blocked authority when release records are hosted", async () => {
+test("aggregate-full returns blocked authority when a physical manifest receives hosted records", async () => {
   const root = await mkdtemp(join(tmpdir(), "axiom-full-aggregate-"));
   const runSetPath = join(root, "run-set.json");
   const recordsPath = join(root, "records");

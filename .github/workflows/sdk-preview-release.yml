@@ -90,7 +90,7 @@ jobs:
     with:
       role: g0
       build: ${{ needs.identity.outputs.build_number }}
-      cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
+      cadence: RELEASE
       preview: ${{ inputs.web_preview == 'validate' }}
 
   release-semantic:

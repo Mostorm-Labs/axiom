@@ -376,6 +376,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         run: python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
       - name: Run requested validation without retaining a candidate
+        id: validation
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
@@ -389,6 +390,10 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+      - name: Archive per-subject decisions in the job log and summary
+        if: always() && inputs.role == 'g0' && (steps.validation.outcome == 'success' || steps.validation.outcome == 'failure')
+        working-directory: w${{ github.run_id }}
+        run: python3 .github/routing/report-conformance.py
       - name: Remove isolated Mac checkout
         if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
         shell: bash
