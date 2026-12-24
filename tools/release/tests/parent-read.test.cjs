@@ -1,12 +1,14 @@
 const assert = require('node:assert/strict')
+require('./release-mac.test.cjs')
 const test = require('node:test')
 const fs = require('node:fs')
 const path = require('node:path')
 const yaml = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/rn-sdk-release.yml'), 'utf8')
-const script = yaml.split('      - &parent\n')[1].split('          script: |\n')[1].split('      - &python')[0]
+const script = yaml.split('      - &parent\n')[1].split('          script: |\n')[1].split('      - name: Verify release Mac before checkout')[0]
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('github','context','process','core','AbortSignal','setTimeout','globalThis',script)
 const parent = {path:'.github/workflows/rn-sdk-release.yml',status:'in_progress',head_sha:'abc',
+  repository:{id:1306396623},head_repository:{id:1306396623},head_branch:'main',
   run_attempt:1,actor:{login:'trusted'},triggering_actor:{login:'trusted'},event:'workflow_dispatch',run_number:2}
 
 async function simulate(sequence, patch={}, env={}) {
@@ -34,7 +36,7 @@ async function simulate(sequence, patch={}, env={}) {
     }
   }}}
   const context = {sha:'abc',payload:{inputs:{parent:'42',role:'local-test',lane:'local',build:'0'}}}
-  const process = {env:{TRUSTED:'trusted',RUNNER_NAME:'mac-ci-arm64-02',RUNNER_OS:'macOS',
+  const process = {env:{TRUSTED:'trusted',GITHUB_REF_NAME:'main',RUNNER_NAME:'mac-ci-arm64-02',RUNNER_OS:'macOS',
     RUNNER_ARCH:'ARM64',ENVIRONMENT:'self-hosted',...env}}
   let failure
   try {
@@ -53,6 +55,11 @@ test('transport reset then success, preserving parent identity',async()=>{
   assert.deepEqual(r.delays,[500])
   assert.match(r.warnings[0],/attempt=1 type=client code=ECONNRESET retry=true/)
 })
+test('Gin may proceed from the parent check to the numeric assignment check',async()=>{
+  const r = await simulate([200],{}, {RUNNER_NAME:'mac-ci-arm64-03-Gin'})
+  assert.equal(r.failure,undefined)
+  assert.equal(r.calls,1)
+})
 test('bounded timeouts and transient failure exhaustion',async()=>{
   const r = await simulate(['deadline','EAI_AGAIN','ETIMEDOUT',200])
   assert.equal(r.calls,3)
@@ -69,7 +76,7 @@ test('real HTTP responses and unclassified failures never retry',async()=>{
   }
 })
 test('parent or host mismatch after recovery blocks without further reads',async()=>{
-  for (const patch of [{head_sha:'old'},{run_attempt:2},{path:'other'},{actor:{login:'other'}},{status:'completed'}]) {
+  for (const patch of [{head_sha:'old'},{head_branch:'fork'},{head_repository:{id:1}},{run_attempt:2},{path:'other'},{actor:{login:'other'}},{status:'completed'}]) {
     const r = await simulate(['EAI_AGAIN',200,200],patch)
     assert.equal(r.calls,2)
     assert.equal(r.failure,'Parent mismatch')

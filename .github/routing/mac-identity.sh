@@ -2,7 +2,7 @@
 set -euo pipefail
 test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
 if [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/main-local-mac.yml@refs/heads/main ]]; then
-  # Only this workflow verifies the numeric ID via the Jobs API before checkout.
+  # Main and release use separate assignment proofs.
   test "$RUNNER_ENVIRONMENT" = self-hosted
   test "$GITHUB_REPOSITORY" = Mostorm-Labs/axiom
   test "$GITHUB_REPOSITORY_ID" = 1306396623
@@ -14,7 +14,28 @@ if [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/main-lo
     mac-ci-arm64-02/490|mac-ci-arm64-03-Gin/666) ;;
     *) echo "Unexpected main Mac" >&2; exit 1 ;;
   esac
+elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@* ||
+        "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@* ]]; then
+  test "${GITHUB_WORKFLOW_REF#*@}" = "$GITHUB_REF"
+  test "$RUNNER_ENVIRONMENT" = self-hosted
+  test "$GITHUB_REPOSITORY/$GITHUB_REPOSITORY_ID" = Mostorm-Labs/axiom/1306396623
+  test "$GITHUB_ACTOR" = "$GITHUB_TRIGGERING_ACTOR"
+  case "$GITHUB_EVENT_NAME/$GITHUB_REF" in
+    push/refs/tags/v*|workflow_dispatch/refs/heads/*|workflow_dispatch/refs/tags/*) ;;
+    *) exit 1 ;;
+  esac
+  case "$RUNNER_NAME/${AXIOM_RELEASE_MAC_ID:-}" in
+    mac-ci-arm64-02/490) ;;
+    mac-ci-arm64-03-Gin/666)
+      # No access to retained packages via a validation job.
+      test "${GITHUB_WORKFLOW_REF%@*}" = Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml
+      test "$GITHUB_EVENT_NAME/$GITHUB_RUN_ATTEMPT" = workflow_dispatch/1
+      test "$DELIVER" = false
+      case "$GITHUB_JOB" in native|validation) ;; *) exit 1 ;; esac
+      ;;
+    *) echo "Unexpected release Mac" >&2; exit 1 ;;
+  esac
 else
-  # SDK and RN workflows retain their existing single-machine boundary.
-  test "$RUNNER_NAME" = mac-ci-arm64-02
+  echo "Unexpected Mac workflow" >&2
+  exit 1
 fi

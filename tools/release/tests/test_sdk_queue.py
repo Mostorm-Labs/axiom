@@ -30,7 +30,9 @@ class QueueTests(TestCase):
             return route.watch(12, role, lane, 'abc', request, lambda: clock[0],
                                lambda delay: clock.__setitem__(0, clock[0] + delay))
 
-    mac = dict(runner_id=490, runner_name='mac-ci-arm64-02', runner_group_name='Default')
+    mac = dict(runner_id=490, runner_name='mac-ci-arm64-02', runner_group_name='Default',
+               runner_group_id=1, labels=['self-hosted', 'macOS', 'ARM64'])
+    gin = mac | dict(runner_id=666, runner_name='mac-ci-arm64-03-Gin', runner_group_name='default')
     win = dict(runner_id=464, runner_name='windows-ci-01', runner_group_name='windows-build-signing')
     success = dict(status='completed', conclusion='success')
     cancelled = dict(status='completed', conclusion='cancelled')
@@ -45,6 +47,30 @@ class QueueTests(TestCase):
         for role, host in [('winrn', self.win), ('apple', self.mac)]:
             self.assertTrue(self.watch([{}, host, host | self.success], role=role))
             self.assertFalse(self.cancels)
+
+    def test_both_verified_macs_for_each_portable_role(self):
+        for role in ('apple', 'web', 'protocol', 'g0', 'g1', 'local-test'):
+            for machine in (self.mac, self.gin):
+                with self.subTest(role=role, runner=machine['runner_id']):
+                    self.assertTrue(self.watch([{}, machine, machine | self.success], role=role))
+                    self.assertFalse(self.cancels)
+
+    def test_mac_mismatches_fail_without_fallback(self):
+        for state in (self.gin | dict(runner_id=490), self.mac | dict(runner_id=666),
+                      self.mac | dict(runner_id=999), self.mac | dict(runner_name='other'),
+                      self.gin | dict(runner_group_id=2), self.gin | dict(runner_group_name='foreign'),
+                      self.gin | dict(labels=['self-hosted', 'macOS', 'X64'])):
+            with self.subTest(state=state), self.assertRaisesRegex(RuntimeError, 'Wrong runner'):
+                self.watch([state | self.success])
+            self.assertFalse(self.cancels)
+        with self.assertRaisesRegex(RuntimeError, 'Wrong runner'):
+            self.watch([self.mac, self.gin | self.success])
+        with self.assertRaisesRegex(RuntimeError, 'Candidate failed'):
+            self.watch([dict(runner_name=self.gin['runner_name']), {}, self.cancelled])
+        self.assertFalse(self.cancels)
+        with self.assertRaisesRegex(RuntimeError, 'Candidate failed'):
+            self.watch([self.gin | dict(runner_id=0) | self.success])
+        self.assertFalse(self.cancels)
 
     def test_assigned_failure_and_cancel_race(self):
         for result in ['failure', 'timed_out', 'cancelled']:
@@ -78,9 +104,10 @@ class QueueTests(TestCase):
         env = dict(GITHUB_SHA='abc', GITHUB_REF_NAME='main')
         data = dict(id=12, run_attempt=1, event='workflow_dispatch',
                     path='.github/workflows/rn-sdk-release.yml', head_sha='abc',
-                    head_repository=dict(full_name=route.REPO), head_branch='main',
+                    head_repository=dict(full_name=route.REPO, id=1306396623), head_branch='main',
+                    repository=dict(id=1306396623), triggering_actor=dict(login='github-actions[bot]'),
                     actor=dict(login='github-actions[bot]'))
         route.verify_source(data, 12, env)
         for key in data:
             with self.subTest(field=key), self.assertRaises(RuntimeError):
-                route.verify_source(data | {key: dict(full_name='fork', login='other')}, 12, env)
+                route.verify_source(data | {key: dict(full_name='fork', login='other', id=27)}, 12, env)
