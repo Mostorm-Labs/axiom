@@ -72,7 +72,7 @@ The release-set source snapshot runs on failure or explicit dispatch.
 Use `g0-conformance.yml` for the PR graph, standalone PROTOCOL diagnostics,
 NIGHTLY and RELEASE. The scheduled run starts at 02:17 UTC and compares two
 runs. Main push runs one logical pass. Manual RELEASE requires a full main
-ancestor SHA and still blocks when physical evidence is missing. G1 remains
+ancestor SHA. Both RELEASE and the SDK dry run require five fresh HOSTED profiles. G1 remains
 independent. `g0-platform-adapters.yml` selects android, apple or windows.
 PRs changing only ordinary shared implementation files in the classifier
 allowlist can omit the iOS simulator. Apple, build, packaging, dependency and
@@ -89,7 +89,14 @@ browser. Edge cannot qualify Chrome Stable for release. No PR calls
 this workflow. Inspect the job notice and task cleanup before accepting the run.
 This preflight cannot supply PHYSICAL records. Sustained performance, image
 comparison, package binding and mobile device evidence remain separate.
-The formal G0 decision still requires Windows, Web, Android, iPhone and iPad.
+The release gate checks current-commit G0 wiring for Windows, Web, Android,
+iPhone and iPad. Windows checks the native reference profile against the seed
+contract. The other adapters also produce in-process scenario observations.
+Native builds, unit tests, package consumers and integrity checks remain mandatory.
+External soak owns physical performance, stability and compatibility. No prior
+artifact or connected device fleet is required. A hosted pass never certifies a
+device. Inspect the SDK run summary and job log for per-subject results including
+missing records and the aggregate decision, even on failure.
 
 ## Supply chain entry points
 

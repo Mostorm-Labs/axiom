@@ -410,6 +410,7 @@ jobs:
               node packages/platform-conformance-cli/dist/main.js run --suite platform-seed-v0.1 --adapter "${{ matrix.adapter }}" --output "../out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat"
               cd ..
             fi
+            node verification/tools/check_hosted_profile.mjs "${{ matrix.adapter }}" "out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat"
           done
       - name: Write provider-neutral profile record
         if: always()
@@ -471,20 +472,19 @@ jobs:
               artifact_name=$(basename "$(dirname "$(dirname "$profile_record")")")
               cp "$profile_record" "out/g0-15/records/repeat-$repeat/${artifact_name}.json"
             done < <(find out/g0-15/downloaded -path "*/full-profile-*/repeat-$repeat/record.json" -print)
-            node -e 'const fs=require("fs"); const p=process.argv[1]; const a=fs.readdirSync(p).filter(x=>x.endsWith(".json")); if(a.length<8) process.exit(20);' "out/g0-15/records/repeat-$repeat"
           done
       - name: Aggregate Platform Release Decision
         id: aggregate
-        continue-on-error: true
         working-directory: verification
         run: |
+          rc=0
           for repeat in $(seq 1 "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) && 2 || 1 }}"); do
-            node packages/platform-conformance-cli/dist/main.js aggregate-full --run-set ../out/g0-15/run-set.json --records "../out/g0-15/records/repeat-$repeat" --output "../out/g0-15/platform-release-decision-$repeat.json" || true
+            node packages/platform-conformance-cli/dist/main.js aggregate-full --run-set ../out/g0-15/run-set.json --records "../out/g0-15/records/repeat-$repeat" --output "../out/g0-15/platform-release-decision-$repeat.json" || rc=$?
           done
+          exit "$rc"
       - name: Compare repeated runs when requested
         if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) }}
-        continue-on-error: true
-        run: node verification/packages/platform-conformance-cli/dist/main.js compare-full --left out/g0-15/platform-release-decision-1.json --right out/g0-15/platform-release-decision-2.json --output out/g0-15/reproducibility-comparison.json || true
+        run: node verification/packages/platform-conformance-cli/dist/main.js compare-full --left out/g0-15/platform-release-decision-1.json --right out/g0-15/platform-release-decision-2.json --output out/g0-15/reproducibility-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
