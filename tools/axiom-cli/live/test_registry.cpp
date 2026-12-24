@@ -38,6 +38,13 @@ int main() {
   auto sent = a.next(1); assert(patch.get() == "LIVE_WRITE_OUTCOME_UNKNOWN"); error([&]{registry.call(t,"scene.read");},"LIVE_BUSY_NOT_DISPATCHED");
   registry.response("a",{{"jsonrpc","2.0"},{"id",sent["id"]},{"result",Json::object()}});
   error([&]{registry.call(t,"scene.patch",{{"basis",basis},{"changes",Json::array()}});},"LIVE_READ_REQUIRED_NOT_DISPATCHED");
+  auto reread = std::async(std::launch::async,[&]{return registry.call(t,"scene.read");}); auto reread_msg = a.next(2);
+  registry.response("a",{{"jsonrpc","2.0"},{"id",reread_msg["id"]},{"result",{{"basis",basis},{"scene",Json::object()}}}}); assert(reread.get()["basis"] == basis);
+  auto partial = std::async(std::launch::async,[&]{return registry.call(t,"scene.patch",{{"basis",basis},{"changes",Json::array()}});}); auto partial_msg = a.next(3);
+  Json partial_result = {{"status","failed"},{"results",Json::array({{{"status","applied"}}})},{"failed",{{"index",1},{"outcome","unknown"}}},{"remainingFrom",2}};
+  registry.response("a",{{"jsonrpc","2.0"},{"id",partial_msg["id"]},{"result",partial_result}}); assert(partial.get() == partial_result);
+  error([&]{registry.call(t,"scene.patch",{{"basis",basis},{"changes",Json::array()}});},"LIVE_READ_REQUIRED_NOT_DISPATCHED");
+  { std::lock_guard l(a.m); assert(a.sent.size() == 4); }
   auto replacement = registry.register_connection(c.connection("c","device-a",policy),reg("one","canvas"));
   assert(registry.select(t) == t); registry.activate("c"); assert(a.closed && registry.select(replacement) == replacement);
   error([&]{registry.select(t);},"LIVE_TARGET_UNAVAILABLE");

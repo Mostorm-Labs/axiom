@@ -65,7 +65,10 @@ def main():
         live_source = (ROOT / 'packages/axiom-mcp/src/live-stdio.ts').read_text()
         live_tools = {name: description for name, description in re.findall(
             r"registerTool\('([^']+)',\{description:'([^']+)'", live_source)}
-        assert live_tools == {t['name']: t['description'] for t in generated if t['domain'] == 'live'}
+        expected_live = {t['name']: t['description'] for t in generated if t['domain'] == 'live'}
+        assert {name: live_tools[name] for name in expected_live} == expected_live
+        # P1 extends W0 discovery; these two routes are not W0 commands.
+        assert set(live_tools) - set(expected_live) == {'live_sessions', 'live_select'}
         for t in generated:
             if t.get('method'):
                 assert "'" + t['method'] + "'" in live_source, t['name']
@@ -74,7 +77,7 @@ def main():
             assert '"' + cli['action'] + '"' in cli_source, cli['action']
             for option in re.findall(r'--[a-z-]+', cli['syntax']):
                 assert '"' + option + '"' in cli_source, option
-        print('PASS C1 descriptors and P0 Live names/descriptions/methods')
+        print('PASS C1 descriptors and W0 Live names/descriptions/methods with P1 discovery')
         for case in corpus['draft']:
             result = request('tools/call', {'name': case['tool'], 'arguments': expand(case['arguments'], values)})
             if case['expect'] != 'ok':
