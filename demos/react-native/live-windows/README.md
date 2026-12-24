@@ -10,7 +10,7 @@
 python demos/react-native/live-windows/prepare-local-mcp.py "$demoDir\CodexLive" --bundle-node --offline
 ```
 
-打开画板，输入描述后点按 **发送**，或按 Tab 移到发送按钮再按 Enter。文本框里的 Enter 交给输入法和文本编辑。发送为这次绘图授权当前已挂载的画板。绘图时可点按 **停止** 撤权，切换画板、Surface 解绑或关闭 Demo 也会结束该次授权。已提交的对象仍可编辑。工具、调试或对话框打开时会临时让出浮层位置。
+打开画板，在底部居中的输入框描述要绘制的内容，点按 **发送**，或按 Tab 移到发送按钮再按 Enter。文本框里的 Enter 交给输入法和文本编辑。发送为这次绘图授权当前已挂载的画板。绘图时可点按 **停止** 撤权，切换画板、Surface 解绑或关闭 Demo 也会结束该次授权。已提交的对象仍可编辑。浮层位于底栏上方，Windows 停靠式触摸键盘遮住画板时，浮层上移至键盘上方。工具、调试或对话框打开时会临时让出浮层位置。
 
 每次发送使用一次 `codex exec --json -`、一个新的 loopback MCP 监听端口和新的 Live 授权。只有当前授权目标可通过该次 MCP 调用读取和修改。Windows Job 管理本次 Codex 和 MCP 子进程。Windows Demo 不展示 Codex 的文本输出。
 

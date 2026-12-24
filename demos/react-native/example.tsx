@@ -4097,13 +4097,14 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     </CompactChrome>
   ));
 
+  const codexMount = ready && state
+    ? [state.documentId, state.target.runtimeEpoch, state.target.viewId, viewBasis].join(':') : undefined;
   const chrome = (
     <>
-      {isWindows && ready && state && <WindowsCodexPrompt
-        key={[state.documentId, state.target.runtimeEpoch, state.target.viewId, viewBasis].join(':')}
+      {isWindows && <WindowsCodexPrompt mount={codexMount}
         controller={controller} isCurrentBoard={isCurrentBoard} Button={DemoButton} colors={chromeColors}
-        width={Math.min(440, viewport.width - 2 * dockGutter)} bottom={bottomInset + 8}
-        visible={viewport.width >= 240 && viewport.height - panelTop - bottomInset >= 96 &&
+        width={Math.min(520, viewport.width - 2 * dockGutter)} viewportHeight={viewport.height} bottom={bottomInset + 8}
+        visible={!!codexMount && viewport.width >= 240 && verticalRoom >= 96 && !importing &&
           !showDockPanel && !showParameters && !showSelectionToolbar && !placingComment &&
           !crop && !textSession && !settingsOpen && !liveOpen && !exporting && !creatingBoard && !switchDialog && !renaming} />}
       {(hasNativePopup && landscape ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (

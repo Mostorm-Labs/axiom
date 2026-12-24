@@ -14,7 +14,7 @@ function instructions(text, {camera, surface}) {
   return `Draw the request directly on the single authorized Axiom Live canvas. Use only the axiom_live MCP tools.
 Call live_targets, live_select, then live_read. Make several meaningful visual batches with live_patch or live_patch_atomic.
 Read again for the complete fresh basis before each write. Keep existing work unless the request asks to edit it.
-Inspect receipts. If a commit is unknown, stop and report it without replaying. Finish after the drawing is on the canvas.
+Inspect receipts. If a commit is unknown, stop and report it without replaying. Read the canvas again after the last write to verify the drawing.
 The visible bounds [left, top, right, bottom] in document units are ${JSON.stringify(view.map(Math.round))}.
 Use editable Scene JSON v1 objects. Each entry in the changes array is a JSON string encoding one ScenePatch object.
 For a shape addition encode {action:"add",after:{id,kind:"shape",shape,transform,width,height,style}} as JSON with quoted keys.
@@ -48,8 +48,7 @@ export function createCodexDrawing({controller, native, isCurrent, onState, moun
   const cancel = () => { if (active) finish(active, 'stopped'); };
 
   const send = async value => {
-    const text = value.trim();
-    if (active || !text || text.length > promptLimit || !isCurrent()) return;
+    if (active || !value.trim() || value.length > promptLimit || !isCurrent()) return;
     const turn = {commits: false, uncertain: false, disconnected: false};
     active = turn;
     onState('starting');
@@ -63,7 +62,7 @@ export function createCodexDrawing({controller, native, isCurrent, onState, moun
       const id = await native.newId();
       guard();
       turn.id = id;
-      const port = await native.startPrompt(id, instructions(text, mount));
+      const port = await native.startPrompt(id, instructions(value, mount));
       guard();
       const readState = async () => {
         guard();

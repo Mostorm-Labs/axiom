@@ -70,6 +70,18 @@ test('a text-only Codex exit cannot show drawing completion', async () => {
   assert.equal(f.states.at(-1), 'noChanges');
 });
 
+test('preserves long Chinese input and its surrounding whitespace in the child prompt', async () => {
+  const f = fixture();
+  const request = `\n  ${'添加可编辑的图形，并保留画板上的留白。'.repeat(20)}  \n`;
+  const sending = f.drawing.send(request);
+  await f.started.promise;
+  assert.ok(f.starts[0].text.endsWith(request));
+  f.port.resolve(49201);
+  await f.granted.promise;
+  f.result.resolve('done');
+  await sending;
+});
+
 test('a board switch during startup prevents registering the old board', async () => {
   const f = fixture();
   const sending = f.drawing.send('画三角形');

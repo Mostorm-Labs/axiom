@@ -7,18 +7,63 @@
 #pragma comment(lib, "advapi32.lib")
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <inputpaneinterop.h>
 #include <optional>
 #include <utility>
 #include <winrt/Microsoft.Windows.Storage.Pickers.h>
 #include <winrt/Windows.Security.Cryptography.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 namespace {
 
 using namespace winrt::Microsoft::ReactNative;
+
+std::atomic<double> inputPaneTop{};
+
+REACT_MODULE(AxiomDemoInputPane)
+struct AxiomDemoInputPane {
+  REACT_METHOD(readTop)
+  void readTop(ReactPromise<double> promise) noexcept {
+    promise.Resolve(inputPaneTop.load(std::memory_order_relaxed));
+  }
+};
+
+class DemoInputPaneObservation {
+  using InputPane = winrt::Windows::UI::ViewManagement::InputPane;
+  using IInputPane = winrt::Windows::UI::ViewManagement::IInputPane;
+
+ public:
+  explicit DemoInputPaneObservation(HWND hwnd) {
+    try {
+      const auto interop = winrt::get_activation_factory<InputPane, IInputPaneInterop>();
+      winrt::check_hresult(interop->GetForWindow(hwnd, winrt::guid_of<IInputPane>(), winrt::put_abi(pane_)));
+      showing_ = pane_.Showing(winrt::auto_revoke, [](const auto&, const auto& args) {
+        update(args.OccludedRect());
+      });
+      hiding_ = pane_.Hiding(winrt::auto_revoke, [](const auto&, const auto&) {
+        inputPaneTop.store(0, std::memory_order_relaxed);
+      });
+      update(pane_.OccludedRect());
+    } catch (const winrt::hresult_error&) {
+      // Some Windows sessions have no touch keyboard associated with the window.
+    }
+  }
+
+ private:
+  // InputPane reports client DIPs. A zero-size occlusion leaves the dock in place.
+  static void update(const winrt::Windows::Foundation::Rect& rect) noexcept {
+    inputPaneTop.store(rect.Height > 0 && rect.Y > 0 ? rect.Y : 0.0, std::memory_order_relaxed);
+  }
+
+  InputPane pane_{nullptr};
+  InputPane::Showing_revoker showing_;
+  InputPane::Hiding_revoker hiding_;
+};
 
 REACT_STRUCT(PickedImage)
 struct PickedImage {
@@ -274,6 +319,7 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE, HINSTANCE, PSTR, int) {
   const auto window = app.AppWindow();
   window.Title(L"Axiom SDK Demo");
   configureDemoWindow(window);
+  const DemoInputPaneObservation inputPane(winrt::Microsoft::UI::GetWindowFromWindowId(window.Id()));
   app.ReactViewOptions().ComponentName(L"AxiomRNPhysical");
   app.Start();
 }
