@@ -40,5 +40,7 @@ stamp. Resource bytes require explicit authorization. `visibleIndex` is not a
 complete hierarchy. Never interpret a Runtime receipt as a file-save receipt.
 
 For automated reproduction and the current limits, see
-`verification/w9-agent-skills/README.md`. W7 layout and W8 execution interfaces
-are not assumed here; final integration requires their actual accepted SHAs.
+`verification/w9-agent-skills/README.md`, including a W6 source-profile
+roundtrip of these actual scenes through AXMB and an image-resource variant.
+W7 layout and W8 execution interfaces are not assumed here; final integration
+requires their actual accepted SHAs.
