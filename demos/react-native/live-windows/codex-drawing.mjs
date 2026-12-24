@@ -16,9 +16,9 @@ function instructions(text, {camera, surface}, insets) {
   const view = fits ? [(left - x) / scale, (top - y) / scale, (surface.width - right - x) / scale, (surface.height - bottom - y) / scale]
     : [(-x) / scale, (-y) / scale, (surface.width - x) / scale, (surface.height - y) / scale];
   return `Draw the request directly on the single authorized Axiom Live canvas. Use only the axiom_live MCP tools.
-Call live_targets, live_select, then live_read. Start with one or two visible shapes immediately.
+Call live_targets, live_select, then live_read once. Immediately use that basis to draw one or two visible shapes before planning the details.
 Build the rest in small meaningful visual batches with live_patch or live_patch_atomic. Prefer 3–8 shapes per call.
-Read again for the complete fresh basis before each write. Keep existing work unless the request asks to edit it.
+Read once between writes for the next fresh basis. Do not repeat a successful read before writing. Keep existing work unless asked to edit it.
 Inspect receipts. If a commit is unknown, stop and report it without replaying. Read the canvas again after the last write to verify the drawing.
 Keep the whole new drawing within these usable [left, top, right, bottom] bounds in document units: ${JSON.stringify(view.map(Math.round))}.
 Use editable Scene JSON v1 objects. Each entry in the changes array is a JSON string encoding one ScenePatch object.

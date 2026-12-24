@@ -9,6 +9,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
+    node test-english.cjs
+    if ($LASTEXITCODE) { throw 'Windows Demo language check failed' }
     node node_modules/react-native/cli.js autolink-windows --no-telemetry
     if ($LASTEXITCODE) { throw 'RNW autolink failed' }
 

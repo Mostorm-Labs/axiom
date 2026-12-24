@@ -3421,7 +3421,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     ? {active:false,onPress:()=>choose(()=>importImage())} : dockItems[id];
   const dockGutter = isWindows ? (viewport.width < 640 ? 12 : 20) : responsiveLayout?.gutter ?? 8;
   const headerHeight = compactWindows ? 46 : 50;
-  const titleWidth = Math.min(responsiveLayout?.titleWidth ?? 210, Math.max(110,viewport.width-rightChromeWidth-2*dockGutter-12));
+  const titleWidth = Math.min(Math.max(188,responsiveLayout?.titleWidth ?? 210),
+    Math.max(110,viewport.width-rightChromeWidth-2*dockGutter-12));
   const flat = windowsFlatToolbar(viewport.width,titleWidth,rightChromeWidth,compactWindows,dockGutter);
   const toolbarTop = dockTop + (flat.stacked ? headerHeight + 10 : (headerHeight-flat.height)/2);
   const shownBrushes = brushes.slice(0,flat.pens);

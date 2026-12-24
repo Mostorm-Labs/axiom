@@ -18,11 +18,11 @@ const rpc = new LiveRpcServer(token, new Set(['http://axiom-rnw.invalid']), fals
 const turn = /^axiom-rnw-codex-([a-f0-9]{32})$/.exec(basename(process.cwd()));
 const log = turn && join(dirname(process.cwd()), 'axiom-rnw-turn-' + turn[1] + '.log');
 const tracing = log && existsSync(log);
-function trace(name, result, failed = false) {
+function trace(name, result, failed = false, timing) {
   if (!tracing) return;
   try {
     const objects = result?.scene?.objects;
-    const record = {time:Date.now(), name, failed, generation:result?.generation,
+    const record = {time:Date.now(), name, failed, ...timing, generation:result?.generation,
       applied:result?.results?.filter(row => row.status === 'applied').length, objects:objects?.length};
     if (objects) record.digest = createHash('sha256').update(JSON.stringify(objects)).digest('hex');
     appendFileSync(log + '.mcp', JSON.stringify(record) + '\n');
@@ -42,17 +42,27 @@ try {
     if (!target) await delay(50);
   }
   if (!target) throw new Error('LIVE_TARGET_UNAVAILABLE');
+  trace('board-registered');
 
   const server = new McpServer({name:'axiom-rnw-prompt-live', version:'0.1.0'});
   let canWrite = true;
   registerLiveRpcTools({registerTool(name, config, handler) {
     if (name !== 'live_patch' && name !== 'live_patch_atomic') {
-      if (!tracing || name !== 'live_read') return server.registerTool(name, config, handler);
+      if (!tracing || !['live_targets','live_select','live_read'].includes(name)) return server.registerTool(name, config, handler);
       return server.registerTool(name, config, async (args, extra) => {
-        const result = await handler(args, extra);
-        try { trace(name, JSON.parse(result.content[0].text)); }
-        catch { trace(name, null, true); }
-        return result;
+        const start = Date.now();
+        try {
+          const result = await handler(args, extra);
+          try {
+            const data = result.content[0].text;
+            trace(name, name === 'live_read' ? JSON.parse(data) : null, !!result.isError,
+              {elapsedMs:Date.now()-start, bytes:Buffer.byteLength(data)});
+          } catch { trace(name, null, true); }
+          return result;
+        } catch (error) {
+          trace(name, null, true, {elapsedMs:Date.now()-start});
+          throw error;
+        }
       });
     }
     // Give Codex a concrete array item type. Its tool transport encodes the

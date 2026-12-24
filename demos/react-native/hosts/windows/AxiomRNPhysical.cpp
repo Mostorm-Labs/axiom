@@ -81,7 +81,7 @@ winrt::fire_and_forget pickImageFile(ReactContext context, ReactPromise<std::opt
   try {
     const auto owner = ReactCoreInjection::GetTopLevelWindowId(context.Properties().Handle());
     if (owner == 0) {
-      promise.Reject(L"找不到图片选择器的窗口。");
+      promise.Reject(L"Could not open the image picker.");
       co_return;
     }
 
@@ -105,7 +105,7 @@ winrt::fire_and_forget pickImageFile(ReactContext context, ReactPromise<std::opt
     } else if (_wcsicmp(extension.c_str(), L".webp") == 0) {
       mime = "image/webp";
     } else {
-      promise.Reject(L"请选择 PNG、JPEG 或 WebP 图片。");
+      promise.Reject(L"Choose a PNG, JPEG or WebP image.");
       co_return;
     }
 
@@ -114,13 +114,13 @@ winrt::fire_and_forget pickImageFile(ReactContext context, ReactPromise<std::opt
     constexpr uint32_t maxImageBytes = 16 * 1024 * 1024;
     const auto size = stream.Size();
     if (size == 0 || size > maxImageBytes) {
-      promise.Reject(L"图片文件为空或超过 16 MiB。");
+      promise.Reject(L"The image is empty or larger than 16 MiB.");
       co_return;
     }
     const auto length = static_cast<uint32_t>(size);
     const auto bytes = co_await stream.ReadAsync(Streams::Buffer{length}, length, Streams::InputStreamOptions::None);
     if (bytes.Length() != length || stream.Size() != size) {
-      promise.Reject(L"读取图片时文件发生了变化。");
+      promise.Reject(L"The image changed while it was being read.");
       co_return;
     }
     promise.Resolve(PickedImage{winrt::to_string(CryptographicBuffer::EncodeToBase64String(bytes)), mime});
@@ -137,23 +137,23 @@ winrt::fire_and_forget pickProjectFile(ReactContext context, ReactPromise<std::o
   using winrt::Windows::Security::Cryptography::CryptographicBuffer;
   try {
     const auto owner = ReactCoreInjection::GetTopLevelWindowId(context.Properties().Handle());
-    if (!owner) { promise.Reject(L"找不到文件选择器的窗口。"); co_return; }
+    if (!owner) { promise.Reject(L"Could not open the file picker."); co_return; }
     const FileOpenPicker picker{winrt::Microsoft::UI::WindowId{owner}};
     picker.FileTypeFilter().Append(L".axiom");
     const auto result = co_await picker.PickSingleFileAsync();
     if (!result) { promise.Resolve(std::nullopt); co_return; }
     const auto file = co_await StorageFile::GetFileFromPathAsync(result.Path());
     if (_wcsicmp(file.FileType().c_str(), L".axiom") != 0) {
-      promise.Reject(L"请选择 .axiom 工程文件。"); co_return;
+      promise.Reject(L"Choose an .axiom project file."); co_return;
     }
     const auto stream = co_await file.OpenReadAsync();
     constexpr uint32_t maxProjectBytes = 128 * 1024 * 1024;
     const auto size = stream.Size();
-    if (!size || size > maxProjectBytes) { promise.Reject(L"工程文件为空或超过 128 MiB。"); co_return; }
+    if (!size || size > maxProjectBytes) { promise.Reject(L"The project is empty or larger than 128 MiB."); co_return; }
     const auto length = static_cast<uint32_t>(size);
     const auto bytes = co_await stream.ReadAsync(Streams::Buffer{length}, length, Streams::InputStreamOptions::None);
     if (bytes.Length() != length || stream.Size() != size) {
-      promise.Reject(L"读取工程时文件发生了变化。"); co_return;
+      promise.Reject(L"The project changed while it was being read."); co_return;
     }
     promise.Resolve(std::optional<std::string>{winrt::to_string(CryptographicBuffer::EncodeToBase64String(bytes))});
   } catch (const winrt::hresult_error& error) { promise.Reject(error.message().c_str()); }
@@ -166,25 +166,25 @@ winrt::fire_and_forget saveImageFile(ReactContext context, std::string filename,
   using winrt::Windows::Security::Cryptography::CryptographicBuffer;
   try {
     const auto owner = ReactCoreInjection::GetTopLevelWindowId(context.Properties().Handle());
-    if (!owner) { promise.Reject(L"找不到文件保存窗口。"); co_return; }
+    if (!owner) { promise.Reject(L"Could not open the Save dialog."); co_return; }
     const auto dot = filename.find_last_of('.');
     const auto extension = dot == std::string::npos ? std::string{} : filename.substr(dot);
     if (extension != ".png" && extension != ".jpg" && extension != ".jpeg") {
-      promise.Reject(L"不支持的图片格式。"); co_return;
+      promise.Reject(L"Unsupported image format."); co_return;
     }
     // Bound data crossing the demo bridge before decoding or opening a picker.
     if (base64.empty() || base64.size() > 128u * 1024u * 1024u) {
-      promise.Reject(L"图片为空或过大，无法保存。"); co_return;
+      promise.Reject(L"The image is empty or too large to save."); co_return;
     }
     const auto buffer = CryptographicBuffer::DecodeFromBase64String(winrt::to_hstring(base64));
     winrt::com_array<uint8_t> bytes;
     CryptographicBuffer::CopyToByteArray(buffer, bytes);
-    if (bytes.empty()) { promise.Reject(L"图片为空，无法保存。"); co_return; }
+    if (bytes.empty()) { promise.Reject(L"Cannot save an empty image."); co_return; }
     const auto ext = winrt::to_hstring(extension);
     const FileSavePicker picker{winrt::Microsoft::UI::WindowId{owner}};
     picker.SuggestedFileName(L"axiom-board");
     picker.DefaultFileExtension(ext);
-    picker.FileTypeChoices().Insert(extension == ".png" ? L"PNG 图片" : L"JPEG 图片",
+    picker.FileTypeChoices().Insert(extension == ".png" ? L"PNG image" : L"JPEG image",
       winrt::single_threaded_vector<winrt::hstring>({ext}));
     const auto result = co_await picker.PickSaveFileAsync();
     if (!result) { promise.Resolve(); co_return; }
@@ -192,13 +192,13 @@ winrt::fire_and_forget saveImageFile(ReactContext context, std::string filename,
     const auto chosenExtension = std::filesystem::path(path.c_str()).extension().wstring();
     const bool matches = extension == ".png" ? _wcsicmp(chosenExtension.c_str(), L".png") == 0
       : _wcsicmp(chosenExtension.c_str(), L".jpg") == 0 || _wcsicmp(chosenExtension.c_str(), L".jpeg") == 0;
-    if (!matches) { promise.Reject(L"文件扩展名与导出格式不一致。"); co_return; }
+    if (!matches) { promise.Reject(L"The file extension does not match the export format."); co_return; }
     co_await winrt::resume_background();
     std::ofstream output(path.c_str(), std::ios::binary | std::ios::trunc);
-    if (!output) { promise.Reject(L"无法打开所选文件。"); co_return; }
+    if (!output) { promise.Reject(L"Could not open the selected file."); co_return; }
     output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     output.close();
-    if (!output) { promise.Reject(L"保存图片失败。"); co_return; }
+    if (!output) { promise.Reject(L"Could not save the image."); co_return; }
     promise.Resolve();
   } catch (const winrt::hresult_error& error) { promise.Reject(error.message().c_str()); }
     catch (const std::exception& error) { promise.Reject(error.what()); }
