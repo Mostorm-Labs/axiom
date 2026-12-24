@@ -8,14 +8,16 @@ interface CanvasMode extends TurboModule {
 }
 const native = Platform.OS === 'windows' ? TurboModuleRegistry.get<CanvasMode>('AxiomCanvasMode') : null;
 
-// Presentation belongs to the board. Neither a request nor its completion
-// can change the user's choice to hide or reveal the controls.
+// Manual presentation belongs to the board. The embedded prompt may borrow
+// normal mode until the matching turn ends or the user restores the tools.
 export function useWindowsCanvasMode(enabled:boolean) {
   const [mode,setMode] = useState<'normal'|'canvas'|'input'>('normal');
   const revision = useRef(0);
+  const automatic = useRef<string | undefined>(undefined);
   const lease = useRef(0);
   const restore = useCallback(() => {
     ++revision.current;
+    automatic.current = undefined;
     if (lease.current) native?.cancel(lease.current);
     lease.current = 0;
     setMode('normal');
@@ -24,6 +26,7 @@ export function useWindowsCanvasMode(enabled:boolean) {
     if (!enabled) restore();
     return () => {
       ++revision.current;
+      automatic.current = undefined;
       if (lease.current) native?.cancel(lease.current);
       lease.current = 0;
     };
@@ -44,6 +47,15 @@ export function useWindowsCanvasMode(enabled:boolean) {
       if (revision.current === request) restore();
     }
   }, [enabled,restore]);
-  return {hidden:enabled && mode !== 'normal', canvasOnly:enabled && mode === 'canvas',
+  const onDisplay = useCallback((request:string,drawing:boolean) => {
+    if (!drawing) {
+      if (request === automatic.current) restore();
+      return;
+    }
+    if (!native || !enabled || lease.current || automatic.current) return;
+    automatic.current = request;
+    void hide('input');
+  }, [enabled,hide,restore]);
+  return {onDisplay, hidden:enabled && mode !== 'normal', canvasOnly:enabled && mode === 'canvas',
     inputOnly:enabled && mode === 'input', available:!!native, restore, hide};
 }

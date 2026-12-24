@@ -22,4 +22,5 @@ export function createCodexDrawing(options: {
   onState(status: DrawingStatus): void;
   onCommitted?: DrawingCommit;
   onPreparing?: DrawingPreparation;
+  onDisplay?(request:string, drawing:boolean):void;
 }): {send(prompt: string): Promise<void>; cancel(): void};

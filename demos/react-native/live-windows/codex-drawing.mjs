@@ -48,11 +48,17 @@ function errorStatus(error) {
   return 'failed';
 }
 
-export function createCodexDrawing({controller, native, isCurrent, onState, onPreparing, onCommitted, drawingInsets, mountLive = createMountedLocalLive}) {
+export function createCodexDrawing({controller, native, isCurrent, onState, onPreparing, onCommitted, onDisplay, drawingInsets, mountLive = createMountedLocalLive}) {
   let active;
+  const restoreDisplay = turn => {
+    if (!turn.presenting) return;
+    turn.presenting = false;
+    onDisplay?.(turn.id, false);
+  };
   const finish = (turn, status) => {
     if (active !== turn) return;
     active = undefined;
+    restoreDisplay(turn);
     turn.live?.revoke();
     if (turn.id && !turn.exited) native.stopPrompt(turn.id);
     onState(status);
@@ -128,6 +134,12 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onPr
             turn.partial ||= receipt.status === 'failed';
             turn.rejected ||= turn.partial;
             if (applied && allowed()) {
+              // Only an accepted embedded edit may request this transition.
+              // A manual restore must survive later batches in the same turn.
+              if (!turn.entered) {
+                turn.entered = turn.presenting = true;
+                onDisplay?.(id, true);
+              }
               onState('drawing');
               try { onCommitted?.(args[0], receipt); } catch { /* The SDK already committed. */ }
             }
@@ -147,6 +159,7 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onPr
         if (state === 'connected') onState('waiting');
         if (state === 'disconnected') {
           turn.disconnected = true;
+          restoreDisplay(turn);
           // Closing stdio fences the grant immediately, including any stale
           // callbacks. Native waitPrompt owns process exit and its deadline.
           // A second deadline here used to kill healthy CLI shutdowns.

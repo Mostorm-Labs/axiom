@@ -10,25 +10,25 @@ interface InputPane extends TurboModule {
 }
 const inputPane = TurboModuleRegistry.get<InputPane>('AxiomDemoInputPane');
 const statusText: Record<DrawingStatus, string> = {
-  starting:'Preparing the board…', connecting:'Connecting to Codex…', waiting:'Waiting for Codex to read the board…',
-  planning:'Waiting for the first edit…', drawing:'Codex is drawing…', finishing:'Checking the drawing…', stopped:'Drawing canceled.', done:'Drawing complete.',
+  starting:'Preparing the board…', connecting:'Connecting to NearHub AI…', waiting:'Waiting for NearHub AI to read the board…',
+  planning:'Waiting for the first edit…', drawing:'NearHub AI is drawing…', finishing:'Checking the drawing…', stopped:'Drawing canceled.', done:'Drawing complete.',
   noChanges:'No confirmed changes. Check the board.', partial:'Drawing was interrupted. Check the board for changes.',
-  codex:'Open Codex for Windows and sign in.', unavailable:'Could not connect Codex to this board.',
-  busy:'Release the other Codex connection first.', failed:'Could not finish drawing. Check the board.',
+  codex:'Open NearHub AI for Windows and sign in.', unavailable:'Could not connect NearHub AI to this board.',
+  busy:'Release the other NearHub AI connection first.', failed:'Could not finish drawing. Check the board.',
   missing:'Drawing tools are missing. Open the complete Windows Demo.',
-  timeout:'Codex timed out. Check the board before trying again.',
-  network:'Codex lost its connection. Check the network and try again.',
+  timeout:'NearHub AI timed out. Check the board before trying again.',
+  network:'NearHub AI lost its connection. Check the network and try again.',
   context:'The request is too large. Try a smaller drawing.',
-  limit:'Codex reached a usage limit. Try again later.',
-  launch:'Codex could not start. Check the Windows installation.',
-  request:'Codex could not finish the request. Try a smaller step.',
+  limit:'NearHub AI reached a usage limit. Try again later.',
+  launch:'NearHub AI could not start. Check the Windows installation.',
+  request:'NearHub AI could not finish the request. Try a smaller step.',
   unmounted:'The board changed. Send from the current board.',
   disconnected:'Board connection lost. Check the board before trying again.',
   rejected:'The board rejected the edit. Try a simpler shape.',
 };
 export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, viewportWidth, viewportHeight, bottomInset,
   topInset, leftInset, rightInset, railBottom, railHeight, railLeftInset, railRightInset, bottomDock,
-  externalState, externalStatus, onPreparing, onCommitted, onDrawingState, compact, colors, Button, liveOpen, canvasOnly}: {
+  externalState, externalStatus, onPreparing, onCommitted, onDrawingState, onDisplay, compact, colors, Button, liveOpen, canvasOnly}: {
   controller: DemoController;
   isCurrentBoard?: () => boolean;
   mount?: string;
@@ -51,9 +51,10 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   onCommitted: DrawingCommit;
   onPreparing: DrawingPreparation;
   onDrawingState: (status: DrawingStatus) => void;
+  onDisplay: (request:string, drawing:boolean) => void;
   compact: boolean;
   colors: {surface:string; edge:string; ink:string; muted:string; selection:string; mode?:string};
-  Button: ComponentType<{label: string; accessibilityLabel?: string; disabled?: boolean; onPress: () => void}>;
+  Button: ComponentType<{label: string; accessibilityLabel?: string; controlHeight?:number; disabled?: boolean; onPress: () => void}>;
 }) {
   const [prompt, setPrompt] = useState('');
   const [status, setStatus] = useState<DrawingStatus>();
@@ -69,7 +70,6 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
     const frame = requestAnimationFrame(() => input.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [liveOpen, visible, canvasOnly]);
-  const [inputKey, setInputKey] = useState(0);
   const sent = useRef('');
   const editing = useRef(false);
   const [keyboardTop, setKeyboardTop] = useState(0);
@@ -85,27 +85,25 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   const drawing = useMemo(() => mount && native && typeof native.startPrompt === 'function' ? createCodexDrawing({
     controller, native, isCurrent: () => lifetime.current && (current.current?.() ?? true),
     drawingInsets: () => insets.current,
-    onPreparing, onCommitted,
+    onPreparing, onCommitted, onDisplay,
     onState: next => {
       if (!lifetime.current) return;
       setStatus(next);
       onDrawingState(next);
       if (next === 'starting') {
-        // RNW RichEdit can keep its previous buffer when a controlled empty
-        // value and an editable change arrive in the same Fabric transaction.
-        // Start a fresh editor for the next draft. Never lock it during a turn.
+        // Clear the submitted text once. Keep this same editable RichEdit,
+        // selection owner and IME through all presentation transitions.
+        input.current?.clear();
         editing.current = false;
         setPrompt('');
-        setInputKey(key => key + 1);
       } else if (!['connecting','waiting','planning','drawing','finishing'].includes(next)) {
         if (next !== 'done' && !editing.current) {
           setPrompt(sent.current);
-          setInputKey(key => key + 1);
         }
         sent.current = '';
       }
     },
-  }) : undefined, [controller, mount, onPreparing, onCommitted, onDrawingState]);
+  }) : undefined, [controller, mount, onPreparing, onCommitted, onDrawingState, onDisplay]);
   useLayoutEffect(() => {
     lifetime.current = true;
     setStatus(undefined);
@@ -130,8 +128,9 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   const working = status === 'starting' || status === 'connecting' || status === 'waiting' || status === 'planning' ||
     status === 'drawing' || status === 'finishing';
   const externalBusy = externalState === 'connecting' || externalState === 'connected';
-  const message = externalStatus || (externalState === 'connecting' ? 'Connecting to external Codex…' :
-    externalBusy ? 'External Codex is connected. Revoke board access to send here.' :
+  const controlHeight = compact ? 36 : 40;
+  const message = externalStatus || (externalState === 'connecting' ? 'Connecting to external NearHub AI…' :
+    externalBusy ? 'External NearHub AI is connected. Revoke board access to send here.' :
     status === 'done' && prompt ? undefined : status && statusText[status]);
   const aboveKeyboard = keyboardTop > 0 && keyboardTop < viewportHeight ? viewportHeight - keyboardTop + 8 : 0;
   return <WindowsEditorOverlaySlot viewportWidth={viewportWidth} viewportHeight={viewportHeight} topInset={topInset}
@@ -141,16 +140,19 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
       surface={colors.surface} border={colors.edge} suppressed={false} compact={compact} outline={working || externalBusy ? 2 : focused ? 1 : 0}
       status={message && <Text accessibilityLiveRegion="polite" numberOfLines={2}
         style={[styles.status, {color:colors.ink}]}>{message}</Text>}>
-    <View testID="demo-codex-prompt" style={[styles.panel,compact && {padding:4}]}>
+    <View testID="demo-codex-prompt" style={styles.panel}>
       <View style={styles.row}>
-        <TextInput ref={input} key={inputKey} testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
+        <TextInput ref={input} testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
           multiline scrollEnabled submitBehavior="newline" placeholder="让 Codex 绘图…" placeholderTextColor={colors.muted}
-          value={prompt} onChangeText={text=>{editing.current=true;setPrompt(text);}}
+          value={prompt} onChangeText={text=>{if (text.length) editing.current=true;setPrompt(text);}}
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           autoCorrect={false} spellCheck={false} maxLength={promptLimit}
-          style={[styles.input,compact && {height:44,fontSize:15}, {color:colors.ink, borderColor:focused ? colors.selection : colors.edge}]} />
+          hitSlop={{top:4,bottom:4,left:0,right:0}}
+          style={[styles.input,{height:controlHeight,fontSize:compact ? 15 : 16,color:colors.ink,
+            borderColor:focused ? colors.selection : colors.edge}]} />
         <View style={{width:72}}>
-          <Button label={working ? 'Cancel' : '发送'} accessibilityLabel={working ? 'Cancel drawing and revoke Codex access' : '发送给 Codex 绘图'}
+          <Button controlHeight={controlHeight} label={working ? 'Stop' : '发送'}
+            accessibilityLabel={working ? 'Stop drawing and revoke Codex access' : '发送给 Codex 绘图'}
             disabled={!working && (externalBusy || !prompt.trim())} onPress={working ? drawing.cancel : () => {
               sent.current=prompt;
               void drawing.send(prompt);
@@ -162,10 +164,10 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
 }
 
 const styles = StyleSheet.create({
-  panel: {padding:6},
+  panel: {padding:4},
   row: {flexDirection:'row', alignItems:'center', gap:6},
   // RNW RichEdit's default face displayed missing glyphs for Chinese input on Windows.
-  input: {flex:1, minWidth:0, height:50, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingVertical:6,
+  input: {flex:1, minWidth:0, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingVertical:4,
     fontFamily:'Microsoft YaHei UI', fontSize:16},
   status: {fontSize:13, textAlign:'center', paddingHorizontal:10, paddingVertical:5},
 });

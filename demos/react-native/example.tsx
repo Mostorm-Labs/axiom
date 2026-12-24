@@ -375,7 +375,7 @@ function BrushGlyph({brush, accent}: {brush: DemoBrush['id']; accent?: string}) 
 }
 
 function DemoButton({label, accessibilityLabel = label, description, active, disabled, primary, truncate, icon, swatch,
-  variant, submenu, glyph, indicator, inkBadge, accent, tilted, debug, withLabel, expanded, visual, iconSize, toolSize, buttonRef, onPress}: {
+  variant, submenu, glyph, indicator, inkBadge, accent, tilted, debug, withLabel, expanded, visual, iconSize, toolSize, controlHeight, buttonRef, onPress}: {
   label: string;
   accessibilityLabel?: string;
   description?: string;
@@ -398,6 +398,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   visual?: ReactNode;
   iconSize?: number;
   toolSize?: number;
+  controlHeight?: number;
   buttonRef?: React.Ref<React.ElementRef<typeof Pressable>>;
   onPress?: () => void;
 }) {
@@ -449,6 +450,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   return (
     <Pressable
       ref={buttonRef}
+      hitSlop={controlHeight ? {top:4,bottom:4,left:0,right:0} : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={description}
@@ -487,6 +489,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         tabletFooterButton && styles.tabletFooterButton,
         tabletFooterButton && submenu && styles.tabletZoomButton,
         truncate && styles.truncateButton,
+        controlHeight && {height:controlHeight, minHeight:controlHeight, paddingVertical:0},
         disabled && styles.disabled,
       ]}>
       {({pressed}) => <>
@@ -4043,7 +4046,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         railLeftInset={windowsDock.compact ? dockGutter : dockGutter + windowsNavWidth + chromeGap}
         railRightInset={windowsDock.showPages ? dockGutter + (responsiveLayout?.pageWidth ?? 120) + chromeGap : dockGutter}
         externalState={localLive?.state} externalStatus={slowDraw.status}
-        onCommitted={promptDrawing.onCommitted} onDrawingState={promptDrawing.onDrawingState} onPreparing={promptDrawing.onPreparing} compact={compactWindows}
+        onCommitted={promptDrawing.onCommitted} onDrawingState={promptDrawing.onDrawingState} onPreparing={promptDrawing.onPreparing}
+        onDisplay={canvasMode.onDisplay} compact={compactWindows}
         liveOpen={liveOpen} canvasOnly={canvasMode.canvasOnly}
         visible={!!codexMount && surfaceEnabled && (canvasMode.inputOnly || (!dockMenu || dockMenu==='board') && !mapOpen && !propertyPanel &&
           !showSelectionToolbar && !placingComment && !crop && !textSession && !settingsOpen && !exporting &&

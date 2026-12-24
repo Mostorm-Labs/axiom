@@ -191,6 +191,49 @@ test('a text-only Codex exit cannot show drawing completion', async () => {
   assert.equal(f.states.at(-1), 'noChanges');
 });
 
+test('only an accepted prompt edit enters input-only mode once, and its own disconnect restores it', async () => {
+  const events = [];
+  const f = fixture(undefined, {onDisplay:(id, active) => events.push([id,active])});
+  const sending = f.drawing.send('画两个圆');
+  f.port.resolve(49201);
+  const live = await f.granted.promise;
+  await live.controller.exportSceneJson();
+  assert.deepEqual(events, []);
+  await live.controller.applyScenePatch([]);
+  await live.controller.exportSceneJson();
+  await live.controller.applyScenePatchAtomic([]);
+  await live.controller.exportSceneJson();
+  assert.deepEqual(events,[['run-a',true]]);
+  live.onState('disconnected');
+  assert.deepEqual(events,[['run-a',true],['run-a',false]]);
+  f.result.resolve('done');
+  await sending;
+  const second = f.drawing.send('再加一个圆');
+  const newer = await f.second.granted.promise;
+  await newer.controller.applyScenePatch([]);
+  live.onState('disconnected');
+  assert.deepEqual(events.at(-1), ['run-b',true]);
+  f.drawing.cancel();
+  assert.deepEqual(events.at(-1), ['run-b',false]);
+  f.second.result.resolve('CODEX_STOPPED');
+  await second;
+  assert.equal(events.length,4);
+});
+
+test('a failed request without an accepted edit never changes presentation', async () => {
+  const events = [];
+  const f = fixture(undefined, {onDisplay:(...event) => events.push(event)});
+  const sending = f.drawing.send('画一个圆');
+  f.port.resolve(49201);
+  const live = await f.granted.promise;
+  f.controller.applyScenePatch = async () => ({status:'failed',generation:'0',results:[],failed:{outcome:'rejected'}});
+  await live.controller.applyScenePatch([]);
+  f.result.resolve('CODEX_REQUEST_FAILED');
+  await sending;
+  assert.deepEqual(events, []);
+  assert.equal(f.states.at(-1),'rejected');
+});
+
 test('preserves long Chinese input and its surrounding whitespace in the child prompt', async () => {
   const f = fixture();
   const request = `\n  ${'添加可编辑的图形，并保留画板上的留白。'.repeat(20)}  \n`;

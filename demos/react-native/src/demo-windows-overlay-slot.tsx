@@ -12,7 +12,7 @@ export function WindowsEditorOverlaySlot({children,viewportWidth,viewportHeight,
   leftInset?:number;rightInset?:number;surface:string;border:string;suppressed:boolean;outline?:number;
   compact?:boolean;status?:ReactNode;
 }) {
-  const [inputHeight,setInputHeight]=useState(compact ? 54 : 64);
+  const [inputHeight,setInputHeight]=useState(compact ? 46 : 50);
   const layout = windowsEditorOverlayLayout(viewportWidth,viewportHeight,topInset,bottomInset,suppressed,leftInset,rightInset,
     {bottom:railBottom,height:railHeight,inputHeight,leftInset:railLeftInset,rightInset:railRightInset,bottomDock});
   if (children == null || !layout) return null;
