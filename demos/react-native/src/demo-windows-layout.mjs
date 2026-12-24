@@ -1,6 +1,17 @@
 export const landscapeChromeCells = Object.freeze([32, 36, 40, 44]);
 export const landscapeChromeGap = 8;
 
+// 02-editor responsive dock: retain the current pen and put secondary tools
+// in More without changing their saved order or the active Runtime tool.
+export function windowsEditorDock(width) {
+  const visiblePens = width > 1260 ? 4.5 : width > 1100 ? 3.5 : width > 820 ? 2.5 : width > 550 ? 1.5 : 1;
+  const foldSecondary = width <= 930;
+  const penWidth = 44 * visiblePens;
+  const toolCount = foldSecondary ? 3 : 5;
+  return {penWidth, foldSecondary, showPages: width > 550,
+    width: penWidth + toolCount * 46 + 2 * 17 + (toolCount + 2) * 3 + 2 * 14};
+}
+
 // When an outward-opening palette would be cramped, keep its trigger fixed and
 // use the taller side of the toolbar. Prefer the nearest clear side of the shape.
 export function tabletMenuFallback(selection, {left, width, menuWidth, menuLeft, rightEdge, roomAbove, roomBelow, above}) {

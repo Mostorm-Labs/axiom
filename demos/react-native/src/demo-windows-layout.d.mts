@@ -1,5 +1,8 @@
 export const landscapeChromeCells: readonly [32, 36, 40, 44];
 export const landscapeChromeGap: number;
+export function windowsEditorDock(width: number): {
+  penWidth: number; foldSecondary: boolean; showPages: boolean; width: number;
+};
 
 export function tabletMenuFallback(selection: readonly [number, number, number, number], layout: {
   left: number; width: number; menuWidth: number; menuLeft: number; rightEdge: number;

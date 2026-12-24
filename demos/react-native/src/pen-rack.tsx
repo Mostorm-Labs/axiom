@@ -40,6 +40,7 @@ type Props = {
   brushes:readonly DemoBrush[]; active?:Pen; erasing:boolean; dark:boolean; ready:boolean; width:number;
   color:(id:Pen)=>string|undefined; storage:Preferences;
   select:(preset:DemoBrush)=>void; erase:()=>void; badge?:React.ReactNode;
+  fixedSlotWidth?:boolean;
 };
 const clamp=(x:number,max:number)=>Math.max(0,Math.min(x,max));
 
@@ -48,8 +49,9 @@ export function PenRack(props:Props) {
   const pens=order.flatMap<RackItem>(id=>id==='eraser'?[{id}]:props.brushes.filter(p=>p.id===id));
   const active = props.erasing?'eraser':props.active;
   const select=(p:RackItem)=>p.id==='eraser'?props.erase():props.select(p);
-  const slot=Math.min(42,Math.max(1,props.width/4.5));
-  const viewport=slot*4.5, limit=Math.max(0,slot*pens.length-viewport);
+  const slot=props.fixedSlotWidth ? 44 : Math.min(42,Math.max(1,props.width/4.5));
+  const viewport=props.fixedSlotWidth ? Math.max(1,props.width) : slot*4.5;
+  const limit=Math.max(0,slot*pens.length-viewport);
   const drag=useRef<Gesture|null>(null);
   const scroll=useRef(new Animated.Value(0)).current;
   const offsets=useRef(penOrder.map(()=>new Animated.Value(0))).current;
@@ -69,7 +71,7 @@ export function PenRack(props:Props) {
   const reveal=(i:number)=>{
     if(i<0)return;
     if(i*slot<left.current-.5)settle(i*slot);
-    else if((i+1)*slot>left.current+viewport+.5)settle((i-3)*slot);
+    else if((i+1)*slot>left.current+viewport+.5)settle((i+1-Math.max(1,Math.floor(viewport/slot)))*slot);
   };
   useEffect(()=>{
     settle(left.current);

@@ -188,6 +188,20 @@ test('03-editor keeps the compact desktop rails and full touch targets independe
   }
 });
 
+test('Windows editor dock folds secondary tools and keeps fixed pen targets at the design breakpoints', async () => {
+  const {windowsEditorDock} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  for (const [width, pens, folded, pages] of [
+    [1920,4.5,false,true], [1260,3.5,false,true], [1100,2.5,false,true],
+    [930,2.5,true,true], [820,1.5,true,true], [550,1,true,false], [320,1,true,false],
+  ]) {
+    const dock = windowsEditorDock(width);
+    assert.equal(dock.penWidth, pens * 44);
+    assert.equal(dock.foldSecondary, folded);
+    assert.equal(dock.showPages, pages);
+    assert.ok(dock.width + 16 <= width);
+  }
+});
+
 test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {
   const {layoutDemoChrome} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   const full = layoutDemoChrome(1920, 1080, 10, 8);

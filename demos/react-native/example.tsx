@@ -51,7 +51,7 @@ import {createDemoLiveControl, type DemoLiveState} from './src/demo-live-control
 import {createMountedLiveAdapter} from './src/demo-live-native-adapter.mjs';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
 import {
-  compactLayout, demoChromeMode, landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
+  compactLayout, demoChromeMode, landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback, windowsEditorDock,
 } from './src/demo-windows-layout.mjs';
 import {focusSelectionTrigger, hasNativePopup, SelectionPopup, type SelectionPopupHandle} from './src/selection-popup';
 import {
@@ -164,7 +164,7 @@ const isIOS = Platform.OS === 'ios';
 const isAndroid = Platform.OS === 'android';
 const isWindows = Platform.OS === 'windows';
 const isIPad = Platform.OS === 'ios' && Platform.isPad;
-const editorChrome = isWebDemo || isIPad;
+const editorChrome = isWebDemo || isIPad || isWindows;
 const landscapeTheme = editorChrome ? editorColors : DEMO_LANDSCAPE_THEME;
 const glassPreferenceKey = 'axiom.demo.liquidGlass';
 const ui = Math.round;
@@ -3437,6 +3437,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </>}
       {landscape && dockMenu === 'tools' && (
         <View style={styles.commandList}>
+          {isWindows && viewport.width <= 930 && <>
+            <DemoButton label="便签" icon="sticky" variant="menu" withLabel disabled={!ready} {...dockItems.sticky} />
+            <DemoButton label="图形" icon="shape" variant="menu" withLabel disabled={!ready} {...dockItems.shape} />
+          </>}
           <DemoButton label={localComment?'Remove comment':'Comment'} icon="comment" variant="menu" withLabel disabled={!ready} {...dockItems.comment} />
           <DemoButton label="Table" icon="table" variant="menu" withLabel disabled={!ready} {...dockItems.table} />
           <DemoButton label="Section" icon="section" variant="menu" withLabel disabled={!ready} {...dockItems.section} />
@@ -3523,8 +3527,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const safeBottom = Math.max(0, windowHeight - (viewport.y + viewport.height));
   const dockGutter = responsiveLayout?.gutter ?? 8;
   const dockBottom = isIPad && tabletLandscape ? Math.max(0, dockGutter - safeBottom) : landscape ? dockGutter : dockTop;
-  const brushTrayWidth = 189;
-  const dockWidth = brushTrayWidth + 5 * 46 + 2 * 17 + 7 * 3 + 2 * 14;
+  const windowsDock = windowsEditorDock(viewport.width);
+  const brushTrayWidth = isWindows ? windowsDock.penWidth : 189;
+  const dockWidth = isWindows ? windowsDock.width : brushTrayWidth + 5 * 46 + 2 * 17 + 7 * 3 + 2 * 14;
   const showPageArrows = responsiveLayout?.pageArrowsFit ?? true;
   const railHeight = landscape ? chromeMetrics.railHeight : navigationHeight;
   const topStacked = responsiveLayout?.topStacked ?? false;
@@ -3851,7 +3856,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     else showCompact(dockMenu==='pens' ? undefined : 'pens');
   };
   const rack = <PenRack brushes={brushes} storage={demoSettings} erasing={erasing} dark={chromeTheme.mode==='dark'}
-    width={landscape ? brushTrayWidth : viewport.width-128} ready={ready && !crop}
+    width={landscape ? brushTrayWidth : viewport.width-128} fixedSlotWidth={isWindows} ready={ready && !crop}
     active={ink ? selectedBrushId : undefined} color={id=>{
       const value = id===selectedBrushId ? brush?.color : brushTray.readColor(id);
       return value ? hexColor(demoBoardColor(value,chromeTheme.paintMode)) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[id],chromeTheme.mode);
@@ -3958,7 +3963,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         <DemoChromeBar testID="demo-dock" style={{height:68,paddingHorizontal:14}}
           shellStyle={{height:68,top:0}}>
           <View style={{height:68,flexDirection:'row',alignItems:'center',gap:3}}>
-            {(['hand','select','ink','sticky','shape','insert'] as const).map(id=>{
+            {(['hand','select','ink','sticky','shape','insert'] as const).filter(id=>
+              !isWindows || !windowsDock.foldSecondary || (id!=='sticky' && id!=='shape')).map(id=>{
               if (id==='ink') return <React.Fragment key={id}>
                 <View style={[styles.chromeDivider,{marginHorizontal:8}]}/>
                 {rack}
@@ -3989,7 +3995,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {historyButton('undo')}{historyButton('redo')}
         </View>
       </DemoChromeBar>
-      {landscape && <DemoChromeBar alignBottom style={[styles.chromeDock, styles.pageNavigation, {
+      {landscape && (!isWindows || windowsDock.showPages) && <DemoChromeBar alignBottom style={[styles.chromeDock, styles.pageNavigation, {
         right:dockGutter,bottom:dockBottom,
       }, responsiveLayout && {width:responsiveLayout.pageWidth,height:railHeight}]} testID="demo-page-navigation">
         {showPageArrows && <DemoButton label="上一页" icon="chevronLeft" variant={navigationVariant} iconSize={navigationIconSize} disabled />}
