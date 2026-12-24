@@ -15,10 +15,9 @@ const statusText: Record<DrawingStatus, string> = {
   codex:'Open Codex for Windows and sign in.', unavailable:'Could not connect Codex to this board.',
   busy:'This board already has an active Codex connection.', failed:'Could not finish drawing.',
 };
-export const windowsPromptRowHeight = 72;
-
 export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, viewportWidth, viewportHeight, bottomInset,
-  topInset, leftInset, rightInset, externalState, externalStatus, colors, Button}: {
+  topInset, leftInset, rightInset, railBottom, railHeight, railLeftInset, railRightInset, bottomDock,
+  externalState, externalStatus, colors, Button}: {
   controller: DemoController;
   isCurrentBoard?: () => boolean;
   mount?: string;
@@ -29,6 +28,11 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   bottomInset: number;
   leftInset: number;
   rightInset: number;
+  railBottom: number;
+  railHeight: number;
+  railLeftInset: number;
+  railRightInset: number;
+  bottomDock: boolean;
   externalState?: string;
   externalStatus?: string;
   colors: {surface:string; edge:string; ink:string; muted:string; selection:string; mode?:string};
@@ -77,6 +81,8 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   const aboveKeyboard = keyboardTop > 0 && keyboardTop < viewportHeight ? viewportHeight - keyboardTop + 8 : 0;
   return <WindowsEditorOverlaySlot viewportWidth={viewportWidth} viewportHeight={viewportHeight} topInset={topInset}
       bottomInset={Math.max(bottomInset, aboveKeyboard)} leftInset={leftInset} rightInset={rightInset}
+      railBottom={railBottom} railHeight={railHeight} railLeftInset={railLeftInset} railRightInset={railRightInset}
+      bottomDock={bottomDock || aboveKeyboard > 0}
       surface={colors.surface} border={colors.edge} suppressed={false} outline={working || externalBusy ? 2 : focused ? 1 : 0}>
     <View testID="demo-codex-prompt" style={styles.panel}>
       {message && <Text accessibilityLiveRegion="polite" numberOfLines={2}
@@ -98,7 +104,7 @@ const styles = StyleSheet.create({
   panel: {padding:6},
   row: {flexDirection:'row', alignItems:'center', gap:6},
   // RNW RichEdit's default face displayed missing glyphs for Chinese input on Windows.
-  input: {flex:1, minWidth:0, height:58, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingVertical:6,
+  input: {flex:1, minWidth:0, height:50, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingVertical:6,
     fontFamily:'Microsoft YaHei UI', fontSize:16},
   status: {fontSize:12, paddingBottom:4, paddingHorizontal:2},
 });
