@@ -253,7 +253,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/main-local-{mac,win}.yml .github/workflows/pr-gate.yml
       - run: node --test .github/routing/main-route.test.cjs tools/release/tests/parent-read.test.cjs .github/routing/apple-result.test.cjs .github/routing/pr-capacity.test.cjs
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
