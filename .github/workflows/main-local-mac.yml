@@ -96,28 +96,43 @@ jobs:
             const root = require('node:path').resolve('w' + context.runId)
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+      - name: Verify main Mac Python 3.12
+        id: python
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const selectPython = require(root + '/.github/routing/main-mac-python.cjs')
+            const {source, executable, version} = selectPython()
+            core.info('Verified ' + source + ' CPython ' + version + ' (macOS arm64)')
+            core.setOutput('executable', executable)
       - name: Stage private Web inputs
         shell: bash
         working-directory: w${{ github.run_id }}
-        env:
+        env: &stage-inputs
+          AXIOM_MAIN_PYTHON: ${{ steps.python.outputs.executable }}
           READ_TOKEN: ${{ github.token }}
           SSL_CERT_FILE: /etc/ssl/cert.pem
-        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
+        run: |
+          "$AXIOM_MAIN_PYTHON" -E -s -B -S tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
       - id: web
         name: Web SDK, browser, package and consumer tests
         shell: bash
         working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_MAIN_PYTHON: ${{ steps.python.outputs.executable }}
         run: bash .github/routing/web-pr.sh
       - name: Stage locked iOS inputs
         working-directory: w${{ github.run_id }}
-        env:
-          READ_TOKEN: ${{ github.token }}
-          SSL_CERT_FILE: /etc/ssl/cert.pem
-        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py --native ios-arm64 ios-simulator-arm64
+        env: *stage-inputs
+        # Retain the trusted script directory for the sibling build_native_sdk import.
+        run: |
+          "$AXIOM_MAIN_PYTHON" -E -s -B -S tools/release/stage_locked_assets.py --native ios-arm64 ios-simulator-arm64
       - name: Verify iOS devices, simulator and Apple adapter
         working-directory: w${{ github.run_id }}
         shell: bash
         env:
+          AXIOM_MAIN_PYTHON: ${{ steps.python.outputs.executable }}
           AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
           AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
         run: |

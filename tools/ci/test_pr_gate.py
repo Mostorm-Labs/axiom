@@ -24,6 +24,7 @@ class GateTests(unittest.TestCase):
             good.update({job: {"result": "success"} for job in JOBS[lane]})
             self.assertTrue(check([lane], good), lane)
             for job in JOBS[lane]:
+                self.assertFalse(check([lane], {k: v for k, v in good.items() if k != job}))
                 for result in ("failure", "cancelled", "skipped", "", None):
                     bad = {key: dict(value) for key, value in good.items()}
                     bad[job]["result"] = result
