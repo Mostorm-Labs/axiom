@@ -90,7 +90,7 @@ test('main Mac preflight and controller require the same exact assignment', asyn
   let poll = 0
   await assert.rejects(simulate(()=>poll++ ? job : {...gin,status:'in_progress'}),/Unexpected/)
 })
-test('main Mac checkout and tools cannot admit Gin for PR, release or RN', () => {
+test('main Mac proof cannot be reused for PR, release or RN', () => {
   const workflowRef = name => 'Mostorm-Labs/axiom/.github/workflows/' + name + '.yml@refs/heads/main'
   function allowed(host, changes={}) {
     const env = {RUNNER_NAME:host.runner_name,RUNNER_OS:'macOS',RUNNER_ARCH:'ARM64',
@@ -114,7 +114,7 @@ test('main Mac checkout and tools cannot admit Gin for PR, release or RN', () =>
     assert.equal(allowed(gin,{GITHUB_WORKFLOW_REF:workflowRef(ref)}),false)
   }
   for (const ref of ['sdk-preview-release','rn-sdk-release'])
-    assert.ok(allowed(job,{GITHUB_WORKFLOW_REF:workflowRef(ref),AXIOM_MAIN_MAC_ID:undefined}))
+    assert.equal(allowed(job,{GITHUB_WORKFLOW_REF:workflowRef(ref),AXIOM_MAIN_MAC_ID:undefined}),false)
   for (const name of ['mac-checkout.sh','mac-tools.sh'])
     assert.match(fs.readFileSync(path.join(__dirname,name),'utf8'),/bash \.github\/routing\/mac-identity\.sh/)
   assert.match(workflow,/if: always\(\) && steps\.identity\.outcome == 'success' && runner\.environment == 'self-hosted'/)

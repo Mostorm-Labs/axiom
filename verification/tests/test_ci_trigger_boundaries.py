@@ -230,7 +230,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
 
     def test_react_native_android_and_web_probe_use_local_toolchains(self):
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
-        self.assertIn("mac-ci-arm64-02/macOS/ARM64", rn)
+        for text in (rn, (WORKFLOWS / "sdk-preview-release.yml").read_text()):
+            self.assertIn("['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]", text)
+            self.assertIn("job.runner_id !== ids.get(RUNNER_NAME)", text)
+            self.assertIn("RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64'", text)
+            self.assertIn("MAC_SCOPE === 'delivery' && job.runner_id !== 490", text)
         self.assertIn("windows-ci-01/Windows/X64", rn)
         self.assertIn("native-mac.sh", rn)
         ndk = (ROOT / ".github/routing/ndk.sh").read_text()

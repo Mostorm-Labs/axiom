@@ -1,6 +1,7 @@
 package dev.mostorm.axiom.verification.android;
 
 import android.content.Context;
+import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -14,9 +15,9 @@ public final class HarnessCanvasView extends SurfaceView implements SurfaceHolde
 
   public HarnessCanvasView(Context context) {
     super(context);
+    nativeScope = nativeCreate();
     getHolder().addCallback(this);
     setFocusable(true);
-    nativeScope = nativeCreate();
   }
 
   @Override public void surfaceCreated(SurfaceHolder holder) {
@@ -32,6 +33,7 @@ public final class HarnessCanvasView extends SurfaceView implements SurfaceHolde
   }
 
   @Override public boolean onTouchEvent(MotionEvent event) {
+    if (nativeScope == 0) return false;
     if (event.getActionMasked() == MotionEvent.ACTION_MOVE ||
         event.getActionMasked() == MotionEvent.ACTION_DOWN ||
         event.getActionMasked() == MotionEvent.ACTION_UP) {
@@ -61,6 +63,10 @@ public final class HarnessCanvasView extends SurfaceView implements SurfaceHolde
   }
 
   public String runProbe() {
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+      throw new IllegalStateException("Android harness probe requires the UI thread");
+    }
+    if (nativeScope == 0) throw new IllegalStateException("Android harness already closed");
     nativeCreateCanvas();
     nativeAttachHost();
     nativeSurfaceAvailable(getHolder().getSurface(), getWidth(), getHeight());
@@ -83,6 +89,7 @@ public final class HarnessCanvasView extends SurfaceView implements SurfaceHolde
 
   public void closeNative() {
     if (nativeScope != 0) {
+      getHolder().removeCallback(this);
       nativeDestroyCanvas();
       nativeDestroy();
       nativeScope = 0;

@@ -8,7 +8,7 @@ import urllib.request
 
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'rn-sdk-release.yml'
-MAC = (490, 'mac-ci-arm64-02', 'default')
+MACS = {490: 'mac-ci-arm64-02', 666: 'mac-ci-arm64-03-Gin'}
 WIN = (464, 'windows-ci-01', 'windows-build-signing')
 QUEUE_SECONDS = 300
 
@@ -40,6 +40,8 @@ def first_read(request, path, sleep):
 def verify_source(data, run, env):
     if (data['id'] != run or data['run_attempt'] != 1 or data['event'] != 'workflow_dispatch'
             or data['path'] != '.github/workflows/' + WORKFLOW
+            or data['head_repository']['id'] != 1306396623 or data['repository']['id'] != 1306396623
+            or data['triggering_actor']['login'] != data['actor']['login']
             or data['head_repository']['full_name'] != REPO or data['head_sha'] != env['GITHUB_SHA']
             or data['head_branch'] != env['GITHUB_REF_NAME']
             or data['actor']['login'] != 'github-actions[bot]'):
@@ -49,6 +51,7 @@ def verify_source(data, run, env):
 def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
     path = f'runs/{run}'
     assigned = False
+    runner = None
     cancelling = None
     start = now()
     last = None
@@ -72,10 +75,17 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
         if job['runner_id']:
             if lane != 'hosted':
                 actual = job['runner_id'], job['runner_name'], str(job['runner_group_name']).lower()
-                if actual != (WIN if role == 'winrn' else MAC):
+                if role == 'winrn':
+                    valid = actual == WIN
+                else:
+                    valid = (actual[0] in MACS and MACS[actual[0]] == actual[1]
+                             and job.get('runner_group_id') == 1 and actual[2] == 'default'
+                             and {'self-hosted', 'macOS', 'ARM64'} <= set(job.get('labels') or []))
+                if not valid or (runner is not None and runner != actual):
                     raise RuntimeError('Wrong runner')
+                runner = actual
             assigned = True
-        elif status == 'in_progress' or job.get('steps'):
+        elif status == 'in_progress' or job.get('steps') or job.get('runner_name'):
             # A partial assignment record is never permission to switch machines.
             assigned = True
         state = status, assigned, tuple(s['name'] for s in job.get('steps', []) if s['status'] == 'in_progress')
