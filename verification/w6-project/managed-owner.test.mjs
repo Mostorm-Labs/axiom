@@ -28,6 +28,7 @@ test('explicit managed import saves, reopens and rejects stale or competing writ
   const x=await setup();let reviewHost,review;
   try {
     assert.throws(()=>x.owner.managedLease(),/MANAGED_NOT_IMPORTED/);
+    await assert.rejects(createHeadlessHost({library:x.library,directory:x.directory}),/OWNER_BUSY/);
     const first=await x.owner.importManaged(), original=hash(x.source), before=await x.owner.readManaged(first);
     assert.notEqual(hash(before),original);assert.equal(hash(await readFile(sample)),original);
     await shape(x.owner);

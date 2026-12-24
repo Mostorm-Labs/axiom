@@ -75,7 +75,8 @@ def acquire(directory):
         info = os.fstat(opened_lock)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o077:
             raise ValueError('INVALID_LOCK')
-        fcntl.flock(opened_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try: fcntl.flock(opened_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: raise ValueError('OWNER_BUSY')
     except BaseException:
         if opened_lock is not None: os.close(opened_lock)
         os.close(opened_dir)
@@ -220,7 +221,7 @@ try:
             response = {'id':request_id, 'result':result}
         except Exception as error:
             response = {'id':message.get('id') if isinstance(message, dict) else None,
-                        'error':str(error) if str(error) in ('NATIVE_OUTCOME_UNKNOWN', 'OPEN_REJECTED', 'CLOSE_REJECTED', 'MANAGED_FILE_MISSING', 'MANAGED_FILE_INVALID', 'MANAGED_SOURCE_CHANGED', 'MANAGED_ALREADY_EXISTS', 'MANAGED_OUTCOME_UNKNOWN', 'PROJECT_TOO_LARGE') else 'HOST_REQUEST_FAILED'}
+                        'error':str(error) if str(error) in ('NATIVE_OUTCOME_UNKNOWN', 'OPEN_REJECTED', 'CLOSE_REJECTED', 'OWNER_BUSY', 'MANAGED_FILE_MISSING', 'MANAGED_FILE_INVALID', 'MANAGED_SOURCE_CHANGED', 'MANAGED_ALREADY_EXISTS', 'MANAGED_OUTCOME_UNKNOWN', 'PROJECT_TOO_LARGE') else 'HOST_REQUEST_FAILED'}
         sys.stdout.write(json.dumps(response, separators=(',', ':')) + '\n')
         sys.stdout.flush()
         if response.get('error') == 'NATIVE_OUTCOME_UNKNOWN':

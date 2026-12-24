@@ -7,6 +7,8 @@ assigns a random managed ID and records its document ID, revision and content
 hash in the durable checkpoint store. The managed name is fixed inside that
 store. All participating writers must use the same W5 owner; merely having a
 path or taking an advisory `flock` does not create this identity.
+An independently started cooperating owner reports `OWNER_BUSY` while the
+existing owner holds the store lease.
 
 A save requires the current owner's transient lease and exact managed ID,
 document ID, saved revision and hash. The lease rotates on authorization and is
@@ -18,6 +20,12 @@ a failed or uncertain publication leaves the store blocked for manual
 reconciliation and is never automatically replayed. No-replace save-as of an
 external source remains a separate operation. The explicit import never replaces
 an existing managed destination or the external original.
+
+Fencing blocks new dispatch immediately; a save already dispatched cannot be
+recalled. Durable revocation and handoff drain that admitted work before
+granting another writer. If its response is lost or the grant is withdrawn
+while it is in flight, the caller must treat the outcome as unknown and
+reconcile instead of replaying it.
 
 The trusted stdin administrator can import, obtain and use a lease. MCP exposes
 only non-secret identity/version data and routes save through the active W5

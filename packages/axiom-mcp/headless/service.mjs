@@ -1,5 +1,6 @@
-// Explicit local source-profile example. Trusted administration arrives only
-// on stdin; credentials are never passed on argv or written to stdout.
+// Explicit local source-profile example. Administration uses the trusted
+// stdin/stdout pipe; a managed lease returned there is a bearer secret. Gateway
+// credentials are supplied on stdin and are never passed on argv or echoed.
 import {createInterface} from 'node:readline';
 import {startLoopbackGateway} from '../dist/gateway.js';
 import {createHeadlessHost} from '../../../sdk/native/node/controller.mjs';
@@ -91,7 +92,7 @@ lines.on('line',line=>{
       const value=await command(message);reply(message.id,value);
       if(message.action==='stop')lines.close();
     } catch(error) {
-      const code=['RECOVERY_REQUIRED','INVALID_CONFIG','INVALID_REQUEST','REQUEST_TOO_LARGE','NOT_STARTED','ALREADY_STARTED','CHECKPOINT_INVALID','OWNER_UNAVAILABLE',
+      const code=['RECOVERY_REQUIRED','INVALID_CONFIG','INVALID_REQUEST','REQUEST_TOO_LARGE','NOT_STARTED','ALREADY_STARTED','CHECKPOINT_INVALID','OWNER_UNAVAILABLE','OWNER_BUSY',
         'PROJECT_INVALID','PROJECT_VERSION_UNSUPPORTED','PROJECT_SNAPSHOT_REJECTED','PROJECT_RESOURCE_CORRUPT','PROJECT_RESOURCE_MISSING','PROJECT_RESOURCE_MISMATCH',
         'PROJECT_TOO_LARGE','PROJECT_CHANGED','PROJECT_DIRECTORY_UNAVAILABLE','PROJECT_DIRECTORY_INVALID','PROJECT_DIRECTORY_CHANGED',
         'PROJECT_NAME_INVALID','PROJECT_FILE_INVALID','PROJECT_FILE_CHANGED','PROJECT_FILE_EXISTS','PROJECT_FILE_IO_FAILED','PROJECT_PUBLISH_OUTCOME_UNKNOWN',
