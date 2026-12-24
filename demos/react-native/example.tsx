@@ -3570,8 +3570,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {isWindows && <DemoButton {...menuAction} label={localLive ? 'Codex 本机连接' : '设备连接'} disabled={!ready}
             onPress={() => choose(() => setLiveOpen(true))} />}
           {isWindows && <>
-            <DemoButton {...menuAction} label="隐藏全部界面" disabled={!canvasMode.available} description="按 Esc 或轻点顶部中央恢复"
-              onPress={() => choose(() => {closeParameters(); setMapPinned(false); canvasMode.hide();})} />
+            {(['canvas','input'] as const).map(mode =>
+              <DemoButton key={mode} {...menuAction} label={mode === 'canvas' ? 'Hide all UI' : 'Show only input box'}
+                disabled={!canvasMode.available} description="Press Esc or tap the top center to restore"
+                onPress={() => choose(() => {closeParameters(); setMapPinned(false); void canvasMode.hide(mode);})} />)}
             <DemoButton {...menuAction} label={compactWindows ? '标准界面' : '紧凑界面'}
               onPress={() => choose(() => setDensePreference(!compactWindows))} />
             <DemoButton {...menuAction} label={showSlowCursor ? '隐藏绘图光标' : '显示绘图光标'}
@@ -4042,10 +4044,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         railRightInset={windowsDock.showPages ? dockGutter + (responsiveLayout?.pageWidth ?? 120) + chromeGap : dockGutter}
         externalState={localLive?.state} externalStatus={slowDraw.status}
         onCommitted={promptDrawing.onCommitted} onDrawingState={promptDrawing.onDrawingState} onPreparing={promptDrawing.onPreparing} compact={compactWindows}
-        liveOpen={liveOpen} canvasOnly={canvasMode.hidden}
-        visible={!!codexMount && surfaceEnabled && (!dockMenu || dockMenu==='board') && !mapOpen && !propertyPanel &&
+        liveOpen={liveOpen} canvasOnly={canvasMode.canvasOnly}
+        visible={!!codexMount && surfaceEnabled && (canvasMode.inputOnly || (!dockMenu || dockMenu==='board') && !mapOpen && !propertyPanel &&
           !showSelectionToolbar && !placingComment && !crop && !textSession && !settingsOpen && !exporting &&
-          !importing && !creatingBoard && !switchDialog && !renaming && !background} />}
+          !importing && !creatingBoard && !switchDialog && !renaming && !background)} />}
       {!canvasMode.hidden && <>
       {(hasNativePopup && landscape ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
         <SelectionToolbar selection={showSelectionToolbar ? selection : undefined} camera={state?.camera} viewport={viewport}
@@ -4304,11 +4306,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   return (
     <View ref={isWindows ? windowsChrome.root : undefined} collapsable={isWindows ? false : undefined}
       style={styles.root} onLayout={isWindows ? measureViewport : isIPad ? ({nativeEvent:{layout}}) => setWindowHeight(layout.height) : undefined}
-      {...(isWindows && (activeShapeMenu || dockMenu || mapOpen || showParameters || canvasMode.hidden) ? {onKeyDown: (event: {nativeEvent: {key: string}; stopPropagation:()=>void}) => {
+      {...(isWindows && !canvasMode.hidden && (activeShapeMenu || dockMenu || mapOpen || showParameters) ? {onKeyDown: (event: {nativeEvent: {key: string}; stopPropagation:()=>void}) => {
         if (event.nativeEvent.key !== 'Escape') return;
         event.stopPropagation();
         if (activeShapeMenu) { dismissSelectionMenu(true); return; }
-        if (canvasMode.hidden) { canvasMode.restore(); return; }
         const trigger = dockMenu === 'board' ? boardTrigger : dockMenu === 'zoom' ? (windowsDock.compact ? boardTrigger : zoomTrigger)
           : dockMenu === 'shape' ? shapeTrigger : dockMenu ? moreTrigger
             : mapOpen ? (viewport.width <= 1150 || windowsDock.compact ? (windowsDock.compact ? boardTrigger : zoomTrigger) : mapTrigger) : debugTrigger;
@@ -4325,8 +4326,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               onLayout={isIPad || isWindows ? undefined : measureViewport}>
               {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas} brushCursor={brushCursor}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
-                windowsChromeRegions={isWindows && !canvasMode.hidden ? windowsChrome.regions : undefined}
-                windowsPromptOutline={isWindows && !canvasMode.hidden ? windowsChrome.promptOutline : undefined}
+                windowsChromeRegions={isWindows && !canvasMode.canvasOnly ? windowsChrome.regions : undefined}
+                windowsPromptOutline={isWindows && !canvasMode.canvasOnly ? windowsChrome.promptOutline : undefined}
                 windowsLiveCursor={isWindows ? slowDraw.cursor ?? promptDrawing.cursor : undefined}
                 onWindowsDisplayScaleChange={isWindows ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
                 windowsSelectionMenuOpen={isWindows ? !!activeShapeMenu : undefined}

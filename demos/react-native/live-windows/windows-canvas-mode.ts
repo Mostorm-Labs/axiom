@@ -11,14 +11,14 @@ const native = Platform.OS === 'windows' ? TurboModuleRegistry.get<CanvasMode>('
 // Presentation belongs to the board. Neither a request nor its completion
 // can change the user's choice to hide or reveal the controls.
 export function useWindowsCanvasMode(enabled:boolean) {
-  const [hidden,setHidden] = useState(false);
+  const [mode,setMode] = useState<'normal'|'canvas'|'input'>('normal');
   const revision = useRef(0);
   const lease = useRef(0);
   const restore = useCallback(() => {
     ++revision.current;
     if (lease.current) native?.cancel(lease.current);
     lease.current = 0;
-    setHidden(false);
+    setMode('normal');
   }, []);
   useLayoutEffect(() => {
     if (!enabled) restore();
@@ -28,7 +28,7 @@ export function useWindowsCanvasMode(enabled:boolean) {
       lease.current = 0;
     };
   }, [enabled, restore]);
-  const hide = useCallback(async () => {
+  const hide = useCallback(async (display:'canvas'|'input') => {
     if (!enabled || !native || lease.current) return;
     const request = ++revision.current;
     try {
@@ -37,12 +37,13 @@ export function useWindowsCanvasMode(enabled:boolean) {
       if (revision.current !== request) { native.cancel(serial); return; }
       lease.current = serial;
       const restored = native.waitForRestore(serial);
-      setHidden(true);
+      setMode(display);
       await restored;
     } catch { /* Keep controls visible if Windows cannot arm recovery. */ }
     finally {
       if (revision.current === request) restore();
     }
   }, [enabled,restore]);
-  return {hidden:enabled && hidden, available:!!native, restore, hide};
+  return {hidden:enabled && mode !== 'normal', canvasOnly:enabled && mode === 'canvas',
+    inputOnly:enabled && mode === 'input', available:!!native, restore, hide};
 }

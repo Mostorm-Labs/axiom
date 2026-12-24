@@ -2,6 +2,8 @@
 
 #include <NativeModules.h>
 #include <optional>
+#include <imm.h>
+#pragma comment(lib, "imm32.lib")
 
 // The editor uses a WinUI focus scope and a separate ink HWND. During manual
 // canvas-only mode, intercept only restore gestures in this app's own UI queue
@@ -50,15 +52,25 @@ class CanvasMode {
   }
 
   static bool restore(const MSG& msg) noexcept {
-    if (!owner_ || GetForegroundWindow() != owner_) return false;
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) return true;
+    // InputSiteWindowClass can be the keyboard target even when the main
+    // window is not the foreground HWND. The hook belongs only to this
+    // window's thread. No input from another thread is eligible.
+    if (!owner_ || !msg.hwnd || GetWindowThreadProcessId(msg.hwnd, nullptr) != GetCurrentThreadId()) return false;
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+      if (msg.lParam & (1L << 30)) return false;
+      const auto ime = ImmGetContext(msg.hwnd);
+      if (!ime) return true;
+      const bool composing = ImmGetCompositionStringW(ime, GCS_COMPSTR, nullptr, 0) > 0;
+      ImmReleaseContext(msg.hwnd, ime);
+      return !composing;
+    }
     if (msg.message != WM_POINTERDOWN && msg.message != WM_LBUTTONDOWN) return false;
+    POINT at{static_cast<short>(LOWORD(msg.lParam)), static_cast<short>(HIWORD(msg.lParam))};
     if (msg.message == WM_POINTERDOWN) {
       POINTER_INPUT_TYPE type{};
       if (!GetPointerType(GET_POINTERID_WPARAM(msg.wParam), &type) || (type != PT_TOUCH && type != PT_MOUSE)) return false;
-    }
+    } else if (!ClientToScreen(msg.hwnd, &at)) return false;
     RECT client{};
-    POINT at = msg.pt;
     if (!GetClientRect(owner_, &client) || !ScreenToClient(owner_, &at)) return false;
     const auto dpi = static_cast<int>(GetDpiForWindow(owner_));
     return at.y >= 0 && at.y < MulDiv(20, dpi, 96) && std::abs(at.x - client.right / 2) < MulDiv(120, dpi, 96);

@@ -43,12 +43,18 @@ class AxiomDemoIconSource : public winrt::implements<AxiomDemoIconSource,
             winrt::com_ptr<IStream> stream;
             stream.attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(svg.data()), static_cast<UINT>(svg.size())));
             if (!stream) return nullptr;
-            auto brush = context.CreateDrawingSurfaceBrush(size, DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            // The custom brush receives DIPs. Give scalable SVGs a full pixel
+            // raster at 200% and stretch it back into the measured icon cell.
+            auto raster = size;
+            const bool scalable = svg.find("width=\"100%\"") != std::string::npos;
+            if (scalable) { raster.Width *= 2; raster.Height *= 2; }
+            auto brush = context.CreateDrawingSurfaceBrush(raster, DirectXPixelFormat::B8G8R8A8UIntNormalized,
                                                            DirectXAlphaMode::Premultiplied);
+            if (scalable) brush.Stretch(brushes::CompositionStretch::Uniform);
             POINT offset{};
             ::Microsoft::ReactNative::Composition::AutoDrawDrawingSurface draw(brush, 1.0f, &offset);
             auto* target = draw.GetRenderTarget();
-            if (!target || FAILED(drawDemoIcon(*target, *stream, {size.Width, size.Height}, offset))) return nullptr;
+            if (!target || FAILED(drawDemoIcon(*target, *stream, {raster.Width, raster.Height}, offset))) return nullptr;
             return brush;
           });
     } catch (const winrt::hresult_error& error) {
