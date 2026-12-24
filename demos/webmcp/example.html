@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Axiom optional WebMCP example</title>
+<h1>Optional WebMCP example</h1>
+<p>Two independent boards share the same display name. Choose one to grant browser tools access. Nothing is saved.</p>
+<button id="grantA">Grant board A</button> <button id="grantB">Grant board B</button>
+<label><input id="write" type="checkbox"> Allow edits on next grant</label>
+<button id="revoke">Revoke</button>
+<p id="status">Starting SDK…</p>
+<div id="a" style="width:600px;height:300px;border:1px solid"></div>
+<div id="b" style="width:600px;height:300px;border:1px solid"></div>
+<script type="module">
+import {createController,createWebCommandClient} from './sdk/axiom.mjs';
+import {createWebMcpAdapter} from './adapter.mjs';
+const status=document.querySelector('#status');
+try {
+  const a=await createController({mount:document.querySelector('#a'),permission:'localSingleUser'});
+  const b=await createController({mount:document.querySelector('#b'),permission:'localSingleUser'});
+  const adapter=createWebMcpAdapter({commands:createWebCommandClient()});
+  let grant=null;
+  async function select(controller) {
+    // A new opaque route and an explicit grant belong to this selection alone.
+    grant=null;adapter.revoke();
+    const thisGrant={write:document.querySelector('#write').checked};grant=thisGrant;
+    const target={sessionId:crypto.randomUUID(),canvasId:crypto.randomUUID(),connectionId:crypto.randomUUID()};
+    try {
+      const result=await adapter.select({target,controller,authorize:permission=>grant===thisGrant && (permission==='read'||thisGrant.write)});
+      status.textContent=result.supported ? `Granted: ${result.registered.join(', ')}` : 'WebMCP unavailable; the SDK remains usable.';
+    } catch(error) {status.textContent=`Grant failed: ${error.code||error.message}`;}
+  }
+  document.querySelector('#grantA').onclick=()=>select(a);
+  document.querySelector('#grantB').onclick=()=>select(b);
+  document.querySelector('#revoke').onclick=()=>{grant=null;adapter.revoke();status.textContent='Revoked.';};
+  document.querySelector('#write').onchange=()=>{grant=null;adapter.revoke();status.textContent='Grant revoked; select a board to apply the new permission.';};
+  addEventListener('pagehide',()=>{grant=null;adapter.dispose();},{once:true});
+  status.textContent=adapter.supported?'Choose a board to grant access.':'WebMCP unavailable; the SDK remains usable.';
+} catch(error) {status.textContent=`SDK startup failed: ${error.message}`;}
+</script>
