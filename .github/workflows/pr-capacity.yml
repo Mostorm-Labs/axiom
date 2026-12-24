@@ -1,0 +1,104 @@
+name: PR hosted capacity recovery
+on:
+  workflow_run:
+    workflows: [PR checks]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: pr-capacity-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: >-
+      github.repository_id == '1306396623' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.id == 1306396623 &&
+      vars.AXIOM_APPLE_POOL != 'isolated-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      pull-requests: read
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 0
+          script: |
+            const repo = context.repo
+            const source = context.payload.workflow_run
+            const {actions, pulls, checks} = github.rest
+            const id = 1306396623
+            const workflow = 464187055
+            const path = '.github/workflows/pr-gate.yml'
+            function valid(r) {
+              return r.id === source.id && r.workflow_id === workflow && r.path === path &&
+                r.repository?.id === id && r.head_repository?.id === id && r.event === 'pull_request' &&
+                r.run_attempt === 1 && r.status === 'completed' && r.conclusion === 'failure' &&
+                r.actor?.login === 'luckievan' && r.triggering_actor?.login === 'luckievan' &&
+                r.head_sha === source.head_sha && r.pull_requests.length === 1
+            }
+            if (!valid(source)) return
+            const link = source.pull_requests[0]
+            const run_id = source.id
+            async function current() {
+              const {data:r} = await actions.getWorkflowRun({...repo,run_id})
+              if (!valid(r) || r.pull_requests[0].id !== link.id) return false
+              const {data:p} = await pulls.get({...repo,pull_number:link.number})
+              if (p.state !== 'open' || p.id !== link.id || p.user.login !== 'luckievan' ||
+                  p.base.ref !== 'main' || p.base.repo.id !== id || p.head.repo?.id !== id ||
+                  p.head.sha !== r.head_sha || p.head.ref !== r.head_branch ||
+                  p.base.sha !== context.sha || p.base.sha !== link.base.sha || link.head.sha !== p.head.sha ||
+                  !p.merge_commit_sha || r.display_title !==
+                  `verify #${p.number} main ${p.base.sha} ${p.merge_commit_sha} ${p.changed_files} hosted`) return false
+              const {data:list} = await actions.listWorkflowRuns({...repo,workflow_id:workflow,
+                event:'pull_request',head_sha:p.head.sha,per_page:100})
+              return list.total_count === list.workflow_runs.length &&
+                list.workflow_runs.some(x=>x.id===run_id && x.run_attempt===1) &&
+                !list.workflow_runs.some(x=>x.id>run_id || x.status!=='completed')
+            }
+            if (!await current()) return
+            const {data} = await actions.listJobsForWorkflowRunAttempt({...repo,run_id,attempt_number:1,per_page:100})
+            if (data.total_count !== data.jobs.length) return
+            const eligible = new Set(['ios_bundle / Hosted iOS verification','mac_host',
+              'macos / native / Native macos-arm64',
+              'skia_producer / consumer / smoke-ios-arm64-metal',
+              'skia_producer / consumer / smoke-ios-simulator-arm64-metal'])
+            const failed = new Set()
+            const candidates = []
+            for (const j of data.jobs) {
+              if (j.run_id!==run_id || j.run_attempt!==1 || j.head_sha!==source.head_sha ||
+                  j.status!=='completed') return
+              if (['success','skipped'].includes(j.conclusion)) continue
+              if (j.conclusion==='failure') {
+                failed.add(j.name)
+                continue
+              }
+              if (j.conclusion!=='cancelled' || !eligible.has(j.name) || j.runner_id!==0 ||
+                  j.runner_name || j.runner_group_id || j.steps.length ||
+                  JSON.stringify(j.labels)!=='["macos-15"]') return
+              const {data:notes} = await checks.listAnnotations({...repo,check_run_id:j.id,per_page:100})
+              const missing = 'The job was not acquired by Runner of type hosted even after multiple attempts'
+              const capacity = 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.'
+              if (notes.length>=100 || !notes.some(n=>n.message===missing && n.annotation_level==='failure') ||
+                  !notes.some(n=>n.message===capacity && n.annotation_level==='notice') ||
+                  notes.some(n=>![missing,capacity].includes(n.message))) return
+              candidates.push(j)
+            }
+            if (!candidates.length || !failed.has('pr-gate')) return
+            failed.delete('pr-gate')
+            for (const j of candidates) {
+              if (j.name.startsWith('skia_producer /')) failed.delete('skia_producer / result')
+              if (j.name.startsWith('macos /')) failed.delete('macos / required')
+              if (j.name.startsWith('ios_bundle /')) {
+                failed.delete('apple (ios-arm64) / required')
+                failed.delete('apple (ios-simulator-arm64) / required')
+                failed.delete('apple_adapter / required')
+              }
+            }
+            if (failed.size || !await current()) return
+            core.info('Confirmed unassigned capacity jobs: '+candidates.map(j=>j.id).join(','))
+            if (candidates.length===1) await github.request('POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun',{...repo,job_id:candidates[0].id})
+            else await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs',{...repo,run_id})

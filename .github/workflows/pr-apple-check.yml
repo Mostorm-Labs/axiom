@@ -2,6 +2,12 @@ name: PR Apple check
 on:
   workflow_call:
     inputs:
+      bundled:
+        type: boolean
+        default: false
+      outcome:
+        type: string
+        default: ''
       role:
         required: true
         type: string
@@ -10,6 +16,7 @@ permissions:
   contents: read
 jobs:
   decision:
+    if: ${{ !inputs.bundled }}
     name: Apple request ${{ inputs.role }} ${{ github.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 270
@@ -63,11 +70,17 @@ jobs:
     steps:
       - env:
           ROLE: ${{ inputs.role }}
+          BUNDLED: ${{ inputs.bundled }}
+          OUTCOME: ${{ inputs.outcome }}
           DECISION: ${{ needs.decision.result }}
           ROUTE: ${{ needs.decision.outputs.route }}
           NATIVE: ${{ needs.native.result }}
           ADAPTER: ${{ needs.adapter.result }}
         run: |
+          if [[ "$BUNDLED" == true ]]; then
+            test "$DECISION/$NATIVE/$ADAPTER/$OUTCOME" = skipped/skipped/skipped/success
+            exit 0
+          fi
           test "$DECISION" = success
           case "$ROUTE/$ROLE" in
             local/*) test "$NATIVE/$ADAPTER" = skipped/skipped ;;
