@@ -27,6 +27,11 @@ before and after each project call; the Gateway separately checks its
 per-client grant and basis. See the [Live protocol contract](../axiom-live-protocol/contract.md)
 for grants, revocation and unknown-outcome handling.
 
+When the SDK cannot enumerate a hierarchy, the basis result explicitly has
+`index:null` and `indexStatus:"unsupported"`; when supported, `visibleIndex`
+separately reports visible scene IDs and kinds, not a complete canonical index.
+Visible or independently known object IDs can be used with that fresh basis.
+
 An exclusive W5 managed owner can additionally expose managed info and save;
 the active lease stays inside the owner. Ordinary browser controllers do not
 advertise this capability. External files need save-as or explicit import into

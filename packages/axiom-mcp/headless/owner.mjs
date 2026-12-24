@@ -91,6 +91,7 @@ export async function createExclusiveOwner({host, documentId}) {
     readBuildInfo:()=>invoke('readBuildInfo',[],false),
     readSceneBasis:()=>invoke('readSceneBasis',[],false),
     readSceneIndex:()=>invoke('readSceneIndex',[],false),
+    queryObjects:input=>invoke('queryObjects',[input],false),
     resources:Object.freeze({list:()=>invoke('resources.list',[],false)}),
     createShape:input=>invoke('createShape',[input],true),
     transformObjects:input=>invoke('transformObjects',[input],true),
@@ -205,6 +206,29 @@ export async function createExclusiveOwner({host, documentId}) {
         checkLease(copy);
         try {const bytes=await validateManagedFile();checkLease(copy);return bytes;}
         catch(error) {if(['MANAGED_SOURCE_CHANGED','MANAGED_FILE_MISSING','MANAGED_FILE_INVALID'].includes(error?.message)){fence();mode='blocked';}throw error;}
+      });
+    },
+    // Explicit read-only reconciliation after an interrupted browser handoff.
+    // This does not clear a pending/browser marker or grant a writer.
+    async readManagedForRecovery() {
+      const recoverable=()=>['browser','blocked','stored'].includes(mode) || (mode==='headless' && !authorized);
+      if(!record?.managed || !host.available || !recoverable()) return fail('OWNER_UNAVAILABLE');
+      return queue(async()=>{
+        if(!record?.managed || !host.available || !recoverable()) return fail('OWNER_UNAVAILABLE');
+        const bytes=await host.readManaged(),project=await decodeProjectBundle(bytes);
+        if(project.manifest.documentId!==documentId) return fail('MANAGED_SOURCE_CHANGED');
+        return {bytes,managed:{managedId:record.managed.managedId,documentId,version:project.manifest.documentRevision,sha256:digest(bytes)}};
+      });
+    },
+    // Inspect only the installed SDK identity in an unrelated temporary
+    // document; the interrupted managed document remains blocked.
+    async readBuildForRecovery() {
+      if(!['blocked','stored'].includes(mode) || !host.available) return fail('OWNER_UNAVAILABLE');
+      return queue(async()=>{
+        if(!['blocked','stored'].includes(mode) || !host.available) return fail('OWNER_UNAVAILABLE');
+        let tempId;do {tempId=randomBytes(16).toString('hex');} while(!id(tempId));
+        const temporary=await host.open({documentId:tempId,permission:'contextUnavailable'});
+        try {return await temporary.readBuildInfo();} finally {await temporary.close();}
       });
     },
     async saveManaged(request) {

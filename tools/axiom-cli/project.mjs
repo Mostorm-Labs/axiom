@@ -52,6 +52,15 @@ async function resourceFile(name) {
   } finally {await file.close();}
 }
 
+async function indexSummary(controller) {
+  try {return {index:await controller.readSceneIndex()};}
+  catch(error) {
+    if(error?.code!=='UNSUPPORTED')throw error;
+    const query=await controller.queryObjects();
+    return {index:null,indexStatus:'unsupported',visibleIndex:{generation:query.generation,objects:query.objects.map(({objectId,kind})=>({objectId,kind}))}};
+  }
+}
+
 async function main() {
   const args=parse(process.argv.slice(2));
   if(args.managed)return managedMain(args);
@@ -66,9 +75,9 @@ async function main() {
     host=await createHeadlessHost({library:values['--library'],directory});
     owner=await createExclusiveOwner({host,documentId:project.manifest.documentId});
     await owner.openProject(source.bytes,entry=>supplied.get(entry.sha256));owner.authorize();
-    const basis=await owner.controller.readSceneBasis(),index=await owner.controller.readSceneIndex();
+    const basis=await owner.controller.readSceneBasis();
     const catalog=await owner.controller.resources.list();
-    if(action==='inspect') return {ok:true,sourceSha256:source.sha256,index,resources:catalog.entries.map(({resourceId,kind,sha256,byteLength})=>({resourceId,kind,sha256,byteLength}))};
+    if(action==='inspect') return {ok:true,sourceSha256:source.sha256,...await indexSummary(owner.controller),resources:catalog.entries.map(({resourceId,kind,sha256,byteLength})=>({resourceId,kind,sha256,byteLength}))};
     const result=action==='add-shape' ? await owner.controller.createShape({...input,generation:basis.generation}) : await owner.controller.transformObjects({...input,generation:basis.generation});
     const bytes=await owner.exportProject(), saved=await files.create(values['--output'],bytes);
     published=true;
@@ -100,7 +109,7 @@ async function managedMain({values,resources,input,importing,inspect,add,expecte
     if(importing) {await owner.openProject(source.bytes,entry=>supplied.get(entry.sha256));owner.authorize();return {ok:true,managed:publicStamp(await owner.importManaged()),sourceSha256:source.sha256};}
     if(owner.mode==='blocked')fail('RECOVERY_REQUIRED');
     await owner.resume();owner.authorize();const lease=owner.managedLease(),managed=publicStamp(lease);
-    if(inspect) {await owner.readManaged(lease);return {ok:true,managed,index:await owner.controller.readSceneIndex(),resources:(await owner.controller.resources.list()).entries.map(({resourceId,kind,sha256,byteLength})=>({resourceId,kind,sha256,byteLength}))};}
+    if(inspect) {await owner.readManaged(lease);return {ok:true,managed,...await indexSummary(owner.controller),resources:(await owner.controller.resources.list()).entries.map(({resourceId,kind,sha256,byteLength})=>({resourceId,kind,sha256,byteLength}))};}
     if(JSON.stringify(expected)!==JSON.stringify(managed)) {
       if(!expected || Object.keys(managed).some(key=>expected[key]!==managed[key]))fail('MANAGED_VERSION_CONFLICT');
     }

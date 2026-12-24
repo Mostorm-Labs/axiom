@@ -56,7 +56,12 @@ content outside the Scene subset. `document.basis` takes only `{target}` and
 returns `{basis,index,resources}`. The index contains object IDs and kinds;
 the resource summary contains manifest IDs, kinds, lengths, revisions and
 hashes, never resource bytes or live tokens. The Agent reads twice and rejects
-if generation or resource manifest changes during the summary.
+if generation or resource manifest changes during the summary. For a hierarchy
+that the SDK's root-only index cannot enumerate, the result instead contains
+`index:null` and `indexStatus:"unsupported"`; the basis and resource summary
+remain available. When supported, `visibleIndex` separately reports the visible
+scene IDs and kinds at the same generation; it is not a complete canonical
+index. Callers may also use an independently known object ID.
 `document.createShape` takes `{target,basis,shape}` where
 `shape` has a nonzero caller-supplied 128-bit `objectId`, a supported shape
 kind, bounds and optional style. The Agent compares every basis identity and

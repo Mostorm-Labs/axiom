@@ -34,6 +34,10 @@ owned summaries, not a reusable Runtime basis: its Session is closed before the
 process exits. A failed or interrupted write can report a private
 `recoveryDirectory`; retain it and reconcile before retrying. Arbitrary
 full-document editing is not provided.
+If the SDK cannot enumerate a hierarchy, inspection reports `index:null` and
+`indexStatus:"unsupported"` and separately labels the visible scene IDs as
+`visibleIndex`, which is not a complete index. Creation and transform still use
+the complete Runtime basis and explicitly supplied IDs.
 Runtime receipts, local checkpoints and file publication are distinct.
 
 Explicitly import an external document into an empty, private W5 store to own

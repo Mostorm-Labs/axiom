@@ -48,8 +48,20 @@ export async function createHeadlessHost({library, directory, python = 'python3'
       try {
         const {owner} = await send('open', {options, bytes:Buffer.from(snapshot).toString('base64')});
         if (!/^[0-9a-f]{32}$/.test(owner)) throw Error('INCOMPATIBLE_ENGINE');
+        let controller;
         const port = {
           owner, version:SDK_VERSION,
+          // Font recovery may use only bytes already held by this document's
+          // resource owner. No filesystem path or ambient font source is read.
+          fontSource:asset=>({key:`native-custody:${owner}:${asset.sha256}`,async read(report){
+            const catalog=await controller.resources.list();
+            const entry=catalog.entries.find(item=>item.kind===2 && item.sha256===asset.sha256 && BigInt(item.byteLength)===BigInt(asset.byteLength));
+            if(!entry)throw Error('FONT_RESOURCE_UNAVAILABLE');
+            const token=await controller.resources.token(entry.resourceId);if(!token)throw Error('FONT_RESOURCE_UNAVAILABLE');
+            const bytes=new Uint8Array(await controller.resources.readBytes(token));
+            if(bytes.length!==asset.byteLength)throw Error('FONT_RESOURCE_UNAVAILABLE');
+            report(bytes.length,bytes.length);return bytes;
+          }}),
           async request(command, args = {}, bytes) {
             if (bytes !== undefined && (!(bytes instanceof Uint8Array) || bytes.byteLength > 128 * 1024 * 1024)) throw Error('INVALID_BYTES');
             const result = await send('call', {request:{command, ...args}, bytes:Buffer.from(bytes ?? []).toString('base64')});
@@ -59,7 +71,7 @@ export async function createHeadlessHost({library, directory, python = 'python3'
           subscribe() {throw Error('SUBSCRIPTIONS_UNSUPPORTED');},
           async close() {await send('close'); sessionOpen = false;},
         };
-        const controller = createTransportController(port);
+        controller = createTransportController(port);
         const info = await controller.readBuildInfo();
         if (info.sdkVersion !== SDK_VERSION || info.apiVersion !== 1) {await controller.close(); throw Error('INCOMPATIBLE_ENGINE');}
         return controller;

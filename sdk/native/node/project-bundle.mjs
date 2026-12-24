@@ -82,6 +82,9 @@ export async function openProjectBundle(host, bytes, {resolveResource} = {}) {
       const current=await controller.resources.token(entry.resourceId);
       if (!current || await hash(await controller.resources.readBytes(current))!==entry.sha256) fail('PROJECT_RESOURCE_MISMATCH');
     }
+    // Rebind referenced managed faces using only the host's authorized font
+    // source. Unknown faces stay in the document and remain explicit to render.
+    if(controller.fonts?.load)await controller.fonts.load();
     return {controller,project};
   } catch (error) {await controller.close().catch(()=>{}); throw error;}
 }

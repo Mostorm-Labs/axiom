@@ -171,8 +171,22 @@
           "$ref": "#/$defs/LiveBasis"
         },
         "index": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Generation-fenced root index, or null when the SDK cannot enumerate this hierarchy."
+        },
+        "indexStatus": {
+          "const": "unsupported"
+        },
+        "visibleIndex": {
           "type": "object",
-          "description": "Generation-fenced object identities and kinds."
+          "description": "Optional visible scene identities; not a complete canonical index."
         },
         "resources": {
           "type": "object",

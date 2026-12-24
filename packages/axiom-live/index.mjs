@@ -146,14 +146,23 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
             if(!writing) {
               if(!exact(p,['target'])) throw fail(-32602,'INVALID_PARAMS');
               projectBasis=undefined;basisRequired=true;
-              const basis=await controller.readSceneBasis(), index=await controller.readSceneIndex();
+              const readIndex=async()=>{try{return await controller.readSceneIndex();}catch(error){if(error?.code==='UNSUPPORTED')return null;throw error;}};
+              const basis=await controller.readSceneBasis(), index=await readIndex();
+              const readVisible=async()=>{
+                if(index!==null || typeof controller.queryObjects!=='function')return undefined;
+                const query=await controller.queryObjects();
+                if(!query || !Array.isArray(query.objects) || query.objects.length>4096 || query.objects.some(item=>!item || typeof item!=='object'))throw fail(-32006,'STALE');
+                return {generation:query.generation,objects:query.objects.map(({objectId,kind})=>({objectId,kind}))};
+              };
+              const visibleIndex=await readVisible();
               const resources=safeResources(await controller.resources.list());
-              const finalResources=safeResources(await controller.resources.list()), finalIndex=await controller.readSceneIndex(), after=await controller.readSceneBasis();
-              if(!basisValid(basis) || !sameBasis(basis,after) || !exact(index,['generation','objects']) || !Array.isArray(index.objects) || index.objects.length>4096 ||
-                 !index.objects.every(e=>exact(e,['objectId','kind']) && id128(e.objectId) && ['shape','image','vectorPath','text','vectorStroke','dabStroke','connector','sticky','group','section','table'].includes(e.kind)) ||
-                 index.generation!==basis.generation || JSON.stringify(index)!==JSON.stringify(finalIndex) || JSON.stringify(resources)!==JSON.stringify(finalResources)) throw fail(-32006,'STALE');
+              const finalResources=safeResources(await controller.resources.list()), finalIndex=await readIndex(), finalVisible=await readVisible(), after=await controller.readSceneBasis();
+              const validIndex=value=>exact(value,['generation','objects']) && Array.isArray(value.objects) && value.objects.length<=4096 &&
+                value.objects.every(e=>exact(e,['objectId','kind']) && id128(e.objectId) && ['shape','image','vectorPath','text','vectorStroke','dabStroke','connector','sticky','group','section','table'].includes(e.kind)) && value.generation===basis?.generation;
+              if(!basisValid(basis) || !sameBasis(basis,after) || (index!==null && !validIndex(index)) || (visibleIndex!==undefined && !validIndex(visibleIndex)) ||
+                 JSON.stringify(index)!==JSON.stringify(finalIndex) || JSON.stringify(visibleIndex)!==JSON.stringify(finalVisible) || JSON.stringify(resources)!==JSON.stringify(finalResources)) throw fail(-32006,'STALE');
               if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
-              projectBasis=structuredClone(basis);return {basis,index,resources};
+              projectBasis=structuredClone(basis);return {basis,index,resources,...(index===null?{indexStatus:'unsupported',...(visibleIndex===undefined?{}:{visibleIndex})}:{})};
             }
             const shapeWrite=message.method==='document.createShape',managedWrite=message.method==='document.managedSave',inputKey=shapeWrite?'shape':managedWrite?'managed':'transform';
             if(!exact(p,['target','basis',inputKey]) || !(shapeWrite?validShape(p.shape):managedWrite?validManaged(p.managed):validTransform(p.transform))) throw fail(-32602,'INVALID_PARAMS');

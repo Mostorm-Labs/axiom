@@ -31,8 +31,10 @@ The trusted stdin administrator can import, obtain and use a lease. MCP exposes
 only non-secret identity/version data and routes save through the active W5
 lease with per-client write authorization and fresh project basis. The opt-in
 CLI source host obtains a fresh W5 lease per process and requires the caller's
-expected managed stamp before editing. Web Demo currently opens external files
-as independent boards and saves copies; it does not have a managed-owner UI.
+expected managed stamp before editing. The independent Web Demo opens external
+files as independent boards and saves copies. An opt-in paired W5 page provides
+managed handoff, bounded editing and save without exposing its lease or paths;
+see `packages/axiom-mcp/headless/README.md` for pairing and recovery.
 
 On macOS `flock` is advisory and a hash/stat check followed by rename is not an
 atomic conditional replacement against uncooperative external writers. The

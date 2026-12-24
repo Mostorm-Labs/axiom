@@ -24,6 +24,11 @@ candidate contains all three resource blobs. A missing or mismatched resource
 rejects instead of publishing an incomplete candidate. Callers must obtain
 permission to use any external resource they supply.
 
+On Native restore, the private host rebinds known managed fonts from the
+document's already-authorized resource bytes by exact content hash; it does not
+fetch fonts or read ambient filesystem paths. Unknown faces remain in the
+document, and an unavailable render is reported rather than substituted.
+
 For a trusted source-profile host the internal functions are:
 
 ```js
@@ -49,7 +54,10 @@ combined limit and its private store has a 64 MiB serialized limit.
 An authorized Live MCP client can call `live_project_basis` to read the
 generation-fenced object index and resource metadata, including image and font
 hashes. `live_project_create_shape` and `live_project_transform` require that
-client's fresh complete project basis. For example, after selecting a target:
+client's fresh complete project basis. If the SDK cannot enumerate a hierarchy,
+the index is explicitly null/unsupported and `visibleIndex`, when available,
+separately identifies visible objects without claiming a complete index. A visible
+or independently known ID can still be used with the basis. For example:
 
 ```json
 {"name":"live_project_basis","arguments":{"target":{"sessionId":"s","canvasId":"c","connectionId":"current"}}}
@@ -64,7 +72,7 @@ existing Live MCP route. Its opt-in `project` source helper can also inspect,
 add a shape or transform an AXMB file and publish a non-overwriting copy; see
 `tools/axiom-cli/README.md` for the explicit helper and resource authorization.
 The Web Demo opens an AXMB as a separate board and downloads an AXMB copy; it
-does not modify the selected source file. It has no managed-owner UI yet.
+does not modify the selected source file. A separate opt-in W5 managed page provides paired managed editing and save; see `packages/axiom-mcp/headless/README.md`.
 
 For an explicitly imported W5 managed project, `live_managed_info` returns the
 managed ID, document ID, saved revision and hash, without exposing the lease.
@@ -117,7 +125,7 @@ SDK or sample environment variables cause the corresponding tests to skip.
 and MCP project editing is limited to shape creation and transforms; Scene
 methods still reject objects outside their documented subset. The service is an
 administrative source example. Managed in-place save is limited to the W5
-exclusive store and has no Web Demo UI. Uncooperative external writers, actual
+exclusive store. The independent Demo remains save-as only; a separate paired W5 page supports managed save with bounded editing controls. Uncooperative external writers, actual
 power-loss testing, cross-version product readback, and a wider resource/font
 corpus remain unqualified. No hard guarantee is
 made about noncooperating file writers or a crash after publication. Do not use

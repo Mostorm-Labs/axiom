@@ -53,6 +53,19 @@ test('project writes require a fresh complete basis and do not replay stale comm
   agent.stop();
 });
 
+test('hierarchical projects expose a fenced basis without pretending to enumerate the index',async()=>{
+  const basis={owner:'1'.repeat(32),documentId:'2'.repeat(32),target:{runtimeEpoch:'1',viewId:'1',viewEpoch:'1',attachmentEpoch:'1'},generation:'7'};
+  let calls=0;
+  const {agent}=setup({readSceneBasis:async()=>basis,readSceneIndex:async()=>{throw Object.assign(Error('UNSUPPORTED'),{code:'UNSUPPORTED'});},
+    queryObjects:async()=>({generation:'7',objects:[{objectId:'4'.repeat(32),kind:'image',bounds:[0,0,1,1]}]}),
+    resources:{list:async()=>({revision:'0',binding:'1',entries:[]})},createShape:async input=>{calls++;return {objectId:input.objectId,commit:{ordinal:'1'}};}});
+  const socket=register(agent),shape={objectId:'3'.repeat(32),kind:'rectangle',bounds:{x:1,y:2,width:3,height:4}};
+  request(socket,1,'document.basis');await tick();
+  assert.deepEqual(response(socket,1).result,{basis,index:null,indexStatus:'unsupported',visibleIndex:{generation:'7',objects:[{objectId:'4'.repeat(32),kind:'image'}]},resources:{revision:'0',binding:'1',entries:[]}});
+  request(socket,2,'document.createShape',{basis,shape});await tick();assert.equal(response(socket,2).result.objectId,shape.objectId);assert.equal(calls,1);
+  request(socket,3,'document.createShape',{basis,shape});await tick();assert.equal(response(socket,3).error.code,-32006);assert.equal(calls,1);agent.stop();
+});
+
 test('project writer rechecks the gateway grant after an admitted call',async()=>{
   const basis={owner:'1'.repeat(32),documentId:'2'.repeat(32),target:{runtimeEpoch:'1',viewId:'1',viewEpoch:'1',attachmentEpoch:'1'},generation:'1'};
   let allowed=true,finish,calls=0;

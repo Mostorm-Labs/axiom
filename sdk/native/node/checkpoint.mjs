@@ -91,6 +91,7 @@ export async function restoreCheckpoint(host, checkpoint, options) {
         if(!current || await digest(new Uint8Array(await controller.resources.readBytes(current)))!==r.sha256) return fail('RESOURCE_MISMATCH');
       }
     }
+    if(controller.fonts?.load)await controller.fonts.load();
     return controller;
   } catch(error) {await controller.close().catch(()=>{}); throw error;}
 }
