@@ -115,3 +115,32 @@ rerun-failed-jobs。检查不完整、人工取消、真实失败、新运行、
 后续先量 Windows 工具准备及编译分段，再按工具链、目标和锁摘要隔离 C++ 缓存。
 其次核对 Semantic 辅助任务的目标和失败粒度，再研究同一信任域同一构建的
 Web 产物复用。最后才评估 PR 与主线分层，要求有跨平台等价证据及回滚门禁。
+
+### Build reuse in hosted PRs
+
+* The Windows SDK lane probes registered 14.51 installations and rechecks the
+  activated x64 compiler and linker. On a miss, VS Installer runs alongside
+  pinned Python tools and locked Skia preparation. No VS tree is transferred.
+* Public same-repository PRs can restore up to a nominal 400 MB of ccache
+  data per Linux Debug lane (G1 and native Semantic consumer). Separate PR,
+  compiler, configuration, lock and lane prefixes allow reuse after an edit.
+  Preprocessed sources include generated headers. Every build still links
+  and runs its tests. Only successful builds save objects. Main and release
+  never consume these entries. Tool and cache setup are optional.
+  Run `python3 tools/ci/check_compiler_cache.py /path/to/ccache` with 4.14.4
+  for cold, incremental, invalidation and corruption probes.
+* Semantic consumer preflight and result own lock detection and matrix
+  enforcement. Native and cross targets still run in parallel.
+* Web and MCP select one Web producer. MCP verifies a run, revision, attempt
+  and archive digest receipt before package validation. A downstream retry
+  can use an earlier successful producer in the same run. The cross-target
+  Semantic probe has different inputs and remains independent.
+
+[Reference attempt](https://github.com/Mostorm-Labs/axiom/actions/runs/51515120210/attempts/1)
+had 83 jobs including 27 skips. Replaying that selection removes two jobs
+(81 total). Outer detection and result queued for 799 and 2 seconds and ran
+for 8 and 3 seconds. Queue savings depend on capacity. Windows installation
+took 265 seconds with up to 15 seconds of independent work to overlap.
+Linux consumer build and test took 855 seconds and Web verification took
+724 seconds. Neither duration is an estimate of savings. Compare restore,
+tool setup, build, cache save and end-to-end gate times on matching changes.

@@ -1,6 +1,10 @@
 name: SDK consumer checks
 on:
   workflow_call:
+    outputs:
+      web_receipt:
+        description: Same-run Web SDK archive identity
+        value: ${{ jobs.sdk.outputs.web_receipt }}
     inputs:
       platforms:
         required: true
@@ -16,6 +20,8 @@ jobs:
     name: SDK ${{ matrix.platform }}
     runs-on: windows-2025
     timeout-minutes: 120
+    outputs:
+      web_receipt: ${{ steps.web.outputs.receipt }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,8 +50,11 @@ jobs:
         id: msvc
         if: matrix.platform == 'windows'
         run: python -I tools/release/reuse_msvc.py
+      - name: Warm Windows PR inputs while acquiring the registered toolset
+        if: matrix.platform == 'windows' && github.event_name == 'pull_request'
+        run: python -m tools.ci.windows_warm ${{ steps.msvc.outputs.ready == 'true' && 'ready' || 'install' }}
       - name: Install locked MSVC toolset
-        if: matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
+        if: matrix.platform == 'windows' && github.event_name != 'pull_request' && steps.msvc.outputs.ready != 'true'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
@@ -53,11 +62,15 @@ jobs:
         with:
           arch: x64
           toolset: '14.51'
+      - name: Verify activated MSVC paths, compiler version and x64 link
+        if: matrix.platform == 'windows' && github.event_name == 'pull_request'
+        run: python -m tools.ci.windows_warm verify
       - name: Probe Chrome
         if: matrix.platform == 'web'
         shell: pwsh
         run: node tools/release/chrome_probe.mjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" out/chrome-probe.json
       - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
+        if: matrix.platform != 'windows' || github.event_name != 'pull_request'
       - name: Resolve locked Semantic SDK
         shell: pwsh
         run: |
@@ -69,6 +82,7 @@ jobs:
         if: matrix.platform == 'web'
         run: python tools/bootstrap_deps.py --web
       - name: Fetch locked Skia SDK
+        if: matrix.platform != 'windows' || github.event_name != 'pull_request'
         run: >-
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json
           --lock r1-full-skia-sdk.lock.json --target $env:SKIA_TARGET --variant release
@@ -90,6 +104,9 @@ jobs:
           if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - id: web
+        if: matrix.platform == 'web' && inputs.mcp_artifact
+        run: python -m tools.ci.web_receipt produce out/ci-assets/axiom-sdk-js.zip
       - name: Upload verified Web SDK for MCP consumer
         if: matrix.platform == 'web' && inputs.mcp_artifact
         uses: actions/upload-artifact@v4
