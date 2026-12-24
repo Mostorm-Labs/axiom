@@ -199,8 +199,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertNotIn(forbidden, rn)
         # Protocol handoff stays on the release Mac.
         for workflow in (release, rn):
-            for forbidden in ("actions/cache", "actions: write"):
-                self.assertNotIn(forbidden, workflow)
+            self.assertNotIn("actions/cache", workflow)
+            self.assertEqual(workflow.count("actions: write"), 1)
+            self.assertEqual(workflow.count("actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml"), 1)
+        self.assertNotIn("actions: write", rn.split("  native:\n", 1)[1])
+        self.assertNotIn("actions: write", release.split("  protocol-candidate:\n", 1)[1])
         self.assertNotIn("actions/upload-artifact", rn)
         self.assertNotIn("actions/download-artifact", rn)
         self.assertEqual(release.count("actions/upload-artifact"), 0)
