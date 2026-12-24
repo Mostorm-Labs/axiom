@@ -4,9 +4,13 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read  # Verify GitHub's job assignment before checkout.
 jobs:
   verify:
-    if: github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.ref == 'refs/heads/main' && github.actor == 'luckievan' &&
+      github.triggering_actor == github.actor && github.run_attempt == '1'
     runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
     timeout-minutes: 165
     env:
@@ -22,8 +26,37 @@ jobs:
       WEB_PREVIEW: 'false'
     steps:
       - name: Verify Mac before checkout
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+        id: identity
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        with:
+          retries: 2
+          script: |
+            // Runner names alone are not unique. Check the single job in this attempt
+            // against GitHub's assignment before checkout or any dependency access.
+            const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, RUNNER_ENVIRONMENT} = process.env
+            const expected = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
+            if (!expected.has(RUNNER_NAME) || RUNNER_ENVIRONMENT !== 'self-hosted' ||
+                RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64') throw Error('Unexpected Mac')
+            for (let poll = 0; poll < 6; poll++) {
+              const {data} = await github.request(
+                'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                {...context.repo, run_id: context.runId, attempt_number: 1, per_page: 2})
+              if (data.total_count > 1 || data.jobs.length > 1) throw Error('Ambiguous Mac assignment')
+              const [job] = data.jobs
+              if (job?.runner_id) {
+                if (data.total_count !== 1 || job.run_id !== context.runId || job.run_attempt !== 1 ||
+                    job.name !== 'verify' || job.head_sha !== context.sha || job.head_branch !== 'main' ||
+                    job.runner_group_id !== 1 || job.runner_group_name?.toLowerCase() !== 'default' ||
+                    job.runner_name !== RUNNER_NAME || job.runner_id !== expected.get(RUNNER_NAME))
+                  throw Error('Unexpected Mac assignment')
+                core.info('Verified main Mac ' + RUNNER_NAME + ' (' + job.runner_id + ')')
+                core.exportVariable('AXIOM_MAIN_MAC_ID', String(job.runner_id))
+                return
+              }
+              await new Promise(resolve => setTimeout(resolve, 3000))
+            }
+            throw Error('Missing Mac assignment')
       - id: source
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -94,7 +127,7 @@ jobs:
           bash .github/routing/verification-install.sh
           bash .github/routing/apple-adapter.sh
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.identity.outcome == 'success' && runner.environment == 'self-hosted'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.

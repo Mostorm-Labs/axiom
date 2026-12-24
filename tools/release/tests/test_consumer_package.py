@@ -13,7 +13,7 @@ from tools.release.consumer_package import (
 )
 from tools.release.demo_package import WEB_DEMO_REQUIRED, WINDOWS_EXAMPLE
 from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, package_tree
-from tools.release.web_package import JS_BASE_REQUIRED, JS_IMPORT_REQUIRED, validate_js_features
+from tools.release.web_package import JS_BASE_REQUIRED, JS_IMPORT_REQUIRED, JS_COMMANDS_REQUIRED, validate_js_features
 
 REPO = Path(__file__).resolve().parents[3]
 REVISION = 'd' * 40
@@ -22,7 +22,11 @@ REVISION = 'd' * 40
 class WebImportPackageFeatures(unittest.TestCase):
     def test_worker_assets_match_feature_metadata(self):
         disabled = {'axiomFeatures': {'nearhubLegacyImport': False}}
-        enabled = {'axiomFeatures': {'nearhubLegacyImport': True}}
+        enabled = {'axiomFeatures': {'nearhubLegacyImport': True, 'webCommands': True}}
+        previous = {'axiomFeatures': {'nearhubLegacyImport': True}}
+        self.assertEqual(validate_js_features(previous, (*JS_BASE_REQUIRED, *JS_IMPORT_REQUIRED)), (*JS_BASE_REQUIRED, *JS_IMPORT_REQUIRED))
+        with self.assertRaises(ValueError):
+            validate_js_features(enabled, (*JS_BASE_REQUIRED, *JS_IMPORT_REQUIRED))
         self.assertEqual(validate_js_features(disabled, JS_BASE_REQUIRED), JS_BASE_REQUIRED)
         self.assertEqual(validate_js_features(enabled, JS_REQUIRED), JS_REQUIRED)
         with self.assertRaises(ValueError):

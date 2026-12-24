@@ -1,0 +1,654 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axiom.invalid/command-contract/0.1.0",
+  "title": "Axiom command requests 0.1.0 (W0 candidate)",
+  "$defs": {
+    "DraftRevision": {
+      "type": "string",
+      "description": "Opaque, connection-owned draft token; never a Live basis."
+    },
+    "LiveBasis": {
+      "type": "object",
+      "required": [
+        "owner",
+        "documentId",
+        "target",
+        "generation"
+      ],
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "documentId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "target": {
+          "type": "object",
+          "required": [
+            "runtimeEpoch",
+            "viewId",
+            "viewEpoch",
+            "attachmentEpoch"
+          ],
+          "properties": {
+            "runtimeEpoch": {
+              "type": "string"
+            },
+            "viewId": {
+              "type": "string"
+            },
+            "viewEpoch": {
+              "type": "string"
+            },
+            "attachmentEpoch": {
+              "type": "string"
+            }
+          }
+        },
+        "generation": {
+          "type": "string"
+        }
+      },
+      "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+    },
+    "LiveTarget": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "canvasId",
+        "connectionId"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "canvasId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "connectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false
+    },
+    "Scene": {
+      "type": "object",
+      "description": "Scene JSON v1; validate with the matching SDK as well as its schema."
+    },
+    "Changes": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object"
+      },
+      "description": "Ordered Scene changes; complete before/after values as required by action."
+    },
+    "Bounds": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "number"
+      },
+      "description": "Finite left, top, right, bottom; positive extent."
+    },
+    "SourceVersion": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of source bytes, not a lease."
+    },
+    "FileResult": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "const": "saved"
+        }
+      }
+    },
+    "DraftState": {
+      "type": "object",
+      "required": [
+        "scene",
+        "revision"
+      ],
+      "properties": {
+        "scene": {
+          "$ref": "#/$defs/Scene"
+        },
+        "revision": {
+          "$ref": "#/$defs/DraftRevision"
+        },
+        "sourceVersion": {
+          "$ref": "#/$defs/SourceVersion"
+        }
+      }
+    },
+    "SourceCheck": {
+      "type": "object",
+      "required": [
+        "matches",
+        "sourceVersion"
+      ],
+      "properties": {
+        "matches": {
+          "type": "boolean"
+        },
+        "sourceVersion": {
+          "$ref": "#/$defs/SourceVersion"
+        }
+      }
+    },
+    "DraftRenderResult": {
+      "type": "object",
+      "required": [
+        "revision",
+        "runtimeGeneration",
+        "width",
+        "height",
+        "mimeType"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/DraftRevision"
+        },
+        "runtimeGeneration": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mimeType": {
+          "const": "image/png"
+        }
+      },
+      "description": "Metadata in MCP text block; PNG in separate image block."
+    },
+    "LiveTargets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LiveTarget"
+      }
+    },
+    "RevokeResult": {
+      "type": "object",
+      "required": [
+        "revoked"
+      ],
+      "properties": {
+        "revoked": {
+          "const": true
+        }
+      }
+    },
+    "LiveReadResult": {
+      "type": "object",
+      "required": [
+        "basis",
+        "scene",
+        "generation"
+      ],
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "scene": {
+          "$ref": "#/$defs/Scene"
+        },
+        "generation": {
+          "type": "string"
+        }
+      }
+    },
+    "LiveScreenshot": {
+      "type": "object",
+      "required": [
+        "mimeType",
+        "data",
+        "width",
+        "height",
+        "generation"
+      ],
+      "properties": {
+        "mimeType": {
+          "const": "image/png"
+        },
+        "data": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "generation": {
+          "type": "string"
+        }
+      },
+      "description": "Agent wire result; MCP projects data as an image block."
+    },
+    "LiveAtomicResult": {
+      "type": "object",
+      "required": [
+        "status",
+        "basis",
+        "generation",
+        "results"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "applied",
+            "noChange"
+          ]
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "results": {
+          "type": "array"
+        },
+        "commit": {
+          "type": "object"
+        }
+      },
+      "description": "Atomic SDK result; rejection is an error, transport loss after dispatch is unknown."
+    },
+    "DraftItemResult": {
+      "type": "object",
+      "required": [
+        "id",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "alreadyApplied",
+            "alreadyAbsent"
+          ]
+        }
+      }
+    },
+    "DraftPatchResult": {
+      "type": "object",
+      "required": [
+        "revision",
+        "results"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/DraftRevision"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DraftItemResult"
+          }
+        }
+      }
+    },
+    "LiveItemResult": {
+      "type": "object",
+      "required": [
+        "id",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "alreadyApplied",
+            "alreadyAbsent"
+          ]
+        },
+        "commit": {
+          "type": "object"
+        }
+      }
+    },
+    "LiveIncrementalResult": {
+      "type": "object",
+      "required": [
+        "status",
+        "basis",
+        "generation",
+        "results"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "applied",
+            "failed"
+          ]
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LiveItemResult"
+          }
+        },
+        "failed": {
+          "type": "object",
+          "required": [
+            "index",
+            "id",
+            "code",
+            "outcome"
+          ],
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "id": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "outcome": {
+              "enum": [
+                "rejected",
+                "unknown"
+              ]
+            }
+          }
+        },
+        "remainingFrom": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "failed",
+              "remainingFrom"
+            ]
+          }
+        }
+      ],
+      "description": "Prefix and failed item for incremental Runtime commits; not draft atomicity."
+    },
+    "create_board": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "query_board": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "new_board": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "open_board": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "check_source": {
+      "type": "object",
+      "properties": {
+        "sourceVersion": {
+          "$ref": "#/$defs/SourceVersion"
+        }
+      },
+      "required": [
+        "sourceVersion"
+      ]
+    },
+    "query_draft": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "patch_board": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/DraftRevision"
+        },
+        "changes": {
+          "$ref": "#/$defs/Changes"
+        }
+      },
+      "required": [
+        "revision",
+        "changes"
+      ]
+    },
+    "save_as": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/DraftRevision"
+        }
+      },
+      "required": [
+        "revision"
+      ]
+    },
+    "render_draft": {
+      "type": "object",
+      "properties": {
+        "bounds": {
+          "$ref": "#/$defs/Bounds"
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "bounds"
+      ]
+    },
+    "live_targets": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "live_revoke": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "live_read": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "live_import": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "scene": {
+          "$ref": "#/$defs/Scene"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "scene"
+      ]
+    },
+    "live_patch": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "changes": {
+          "$ref": "#/$defs/Changes"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "changes"
+      ]
+    },
+    "live_patch_atomic": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "changes": {
+          "$ref": "#/$defs/Changes"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "changes"
+      ]
+    },
+    "live_screenshot": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  "x-command-results": {
+    "create_board": "FileResult",
+    "query_board": "Scene",
+    "new_board": "DraftState",
+    "open_board": "DraftState",
+    "check_source": "SourceCheck",
+    "query_draft": "DraftState",
+    "patch_board": "DraftPatchResult",
+    "save_as": "FileResult",
+    "render_draft": "DraftRenderResult",
+    "live_targets": "LiveTargets",
+    "live_revoke": "RevokeResult",
+    "live_read": "LiveReadResult",
+    "live_import": "LiveIncrementalResult",
+    "live_patch": "LiveIncrementalResult",
+    "live_patch_atomic": "LiveAtomicResult",
+    "live_screenshot": "LiveScreenshot"
+  },
+  "x-errors": {
+    "draft": [
+      "INVALID_ARGUMENTS",
+      "INVALID_PATCH",
+      "INVALID_BOUNDS",
+      "INVALID_SCALE",
+      "NO_OPEN_BOARD",
+      "FILE_ACCESS_NOT_AUTHORIZED",
+      "OUTPUT_NOT_AUTHORIZED",
+      "STALE",
+      "CONFLICT",
+      "UNKNOWN_TOOL",
+      "NATIVE_SDK_UNAVAILABLE"
+    ],
+    "liveBeforeDispatch": [
+      "LIVE_ACCESS_DENIED",
+      "LIVE_TARGET_UNAVAILABLE",
+      "LIVE_CAPABILITY_UNSUPPORTED",
+      "LIVE_BUSY_NOT_DISPATCHED",
+      "LIVE_READ_REQUIRED_NOT_DISPATCHED",
+      "LIVE_BASIS_MISMATCH_NOT_DISPATCHED",
+      "LIVE_LIMIT_EXCEEDED"
+    ],
+    "liveAfterDispatch": [
+      "LIVE_WRITE_OUTCOME_UNKNOWN",
+      "LIVE_TIMEOUT",
+      "LIVE_TARGET_UNAVAILABLE",
+      "LIVE_AGENT_ERROR"
+    ],
+    "otherErrors": "Owner and platform errors can pass through; this list is not exhaustive. An unknown write must be reread and reconciled, never blindly replayed."
+  },
+  "x-capabilities": {
+    "negotiation": "Agent registration advertises exact scene.* methods per connection; atomic patch requires scene.patchAtomic. SDK-less native render is unavailable.",
+    "methods": [
+      "scene.read",
+      "scene.import",
+      "scene.patch",
+      "scene.patchAtomic",
+      "scene.screenshot"
+    ]
+  }
+}

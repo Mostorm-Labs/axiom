@@ -7,6 +7,8 @@ description: Create or carefully edit Axiom Scene JSON v1 flowcharts from natura
 
 Create or edit the supported Scene JSON v1 interchange view. It is not an `.axiom` project, a complete document backup, or an Axis persistence format. The bundled [schema](references/scene-json.schema.json) is the #194 draft v1 structural schema; use the matching SDK's Scene JSON validation/import too, because schema validation alone does not enforce all constraints. The [login flow](assets/login.axiom.json) is a minimal example. Its input prompt is: “Draw a left-to-right login flow: enter credentials, verify identity, login successful.”
 
+For the W0 candidate command inventory and adapter differences, see the [generated command reference](references/command-reference.md). The reference does not grant access or replace SDK validation.
+
 ## Create
 
 - Emit `{ "version": 1, "objects": [...] }`, at most 4096 roots. Only root shapes, constrained plain text, simple connectors and compact round strokes are supported. Preserve the schema's exact fields, including styles and transforms; reject unsupported features instead of silently dropping them. No arbitrary image, group, nested content, rich text, brush or erase masks. Consult the matching SDK Scene JSON contract for full limits and compatibility.
