@@ -1,0 +1,570 @@
+[
+  {
+    "name": "create_board",
+    "description": "Create the explicitly granted target as an empty file; never replace.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "domain": "draft",
+    "permission": "file-create"
+  },
+  {
+    "name": "query_board",
+    "description": "Read and validate the explicitly granted target file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "domain": "draft",
+    "permission": "file-read"
+  },
+  {
+    "name": "new_board",
+    "description": "Start a new in-memory Scene JSON draft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "domain": "draft",
+    "permission": "draft"
+  },
+  {
+    "name": "open_board",
+    "description": "Read the authorized target into a new in-memory draft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "domain": "draft",
+    "permission": "file-read"
+  },
+  {
+    "name": "check_source",
+    "description": "Compare the authorized source file bytes with the version returned by open_board; this is not an atomic replacement lease.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sourceVersion": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of source bytes, not a lease."
+        }
+      },
+      "required": [
+        "sourceVersion"
+      ]
+    },
+    "domain": "draft",
+    "permission": "file-read"
+  },
+  {
+    "name": "query_draft",
+    "description": "Read the in-memory draft, optionally filtered by object ID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "domain": "draft",
+    "permission": "draft"
+  },
+  {
+    "name": "patch_board",
+    "description": "Atomically edit the draft using its current revision and complete before values.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "description": "Opaque, connection-owned draft token; never a Live basis."
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {}
+        }
+      },
+      "required": [
+        "revision",
+        "changes"
+      ]
+    },
+    "domain": "draft",
+    "permission": "draft"
+  },
+  {
+    "name": "save_as",
+    "description": "Write the draft to the separately authorized output name, only if it does not exist.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "description": "Opaque, connection-owned draft token; never a Live basis."
+        }
+      },
+      "required": [
+        "revision"
+      ]
+    },
+    "domain": "draft",
+    "permission": "file-create"
+  },
+  {
+    "name": "render_draft",
+    "description": "Render an isolated draft snapshot as PNG without modifying the draft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "bounds": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "number"
+          },
+          "description": "Finite left, top, right, bottom; positive extent."
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "bounds"
+      ]
+    },
+    "domain": "draft",
+    "permission": "draft"
+  },
+  {
+    "name": "live_targets",
+    "description": "List explicitly registered local targets and their current connection IDs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "domain": "live",
+    "permission": "discover-granted"
+  },
+  {
+    "name": "live_revoke",
+    "description": "Revoke this target until the server is restarted. In-flight writes can have unknown outcomes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "domain": "live",
+    "permission": "revoke"
+  },
+  {
+    "name": "live_read",
+    "description": "Read the selected live canvas and its complete SDK basis.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "domain": "live",
+    "permission": "read",
+    "method": "scene.read"
+  },
+  {
+    "name": "live_import",
+    "description": "Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "scene": {
+          "type": "object",
+          "description": "Scene JSON v1; validate with the matching SDK as well as its schema."
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "scene"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "scene.import"
+  },
+  {
+    "name": "live_patch",
+    "description": "Patch with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object"
+          },
+          "description": "Ordered Scene changes; complete before/after values as required by action."
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "changes"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "scene.patch"
+  },
+  {
+    "name": "live_patch_atomic",
+    "description": "Request atomic patch only if the selected Agent advertises scene.patchAtomic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object"
+          },
+          "description": "Ordered Scene changes; complete before/after values as required by action."
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "changes"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "scene.patchAtomic"
+  },
+  {
+    "name": "live_screenshot",
+    "description": "Read a PNG; this is not a durability or presentation acknowledgement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "domain": "live",
+    "permission": "read",
+    "method": "scene.screenshot"
+  }
+]

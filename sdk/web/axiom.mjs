@@ -7,6 +7,7 @@ import {attachAnchorLayer} from './internal/anchor-layer.mjs';
 import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from '../api/internal/scene-json.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
 export {validateSceneJson} from '../api/internal/scene-json.mjs';
+export {createWebCommandClient} from '../api/internal/web-commands.mjs';
 // Indexed by the private hover reply. Only the Runtime classifies hit zones.
 const cornerCursors = ['', 'ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
 // Upper-right corner: a quarter circle with straight, tangent arrow shafts.

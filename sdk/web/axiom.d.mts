@@ -123,7 +123,7 @@ export interface Runtime {
   readVectorPath(objectId?:Id128):VectorPathSnapshot;
   table:TableAPI;
   appearance:AppearanceAPI;
-  readonly version:'2.7.0.0'; readonly canvas:HTMLCanvasElement;
+  readonly version:'2.8.0.0'; readonly canvas:HTMLCanvasElement;
   readonly diagnostics:{
     readCacheProfile():CacheProfileState;
     readCacheUsage():CacheUsageState;
@@ -212,3 +212,28 @@ export interface Runtime {
 export function createRuntime(options:RuntimeOptions):Promise<Runtime>;
 export type WebController = Controller & Pick<Runtime,'importLegacyJson'|'beginLegacyImport'>;
 export function createController(options:RuntimeOptions):Promise<WebController>;
+
+/** Explicit host-owned route to a live board. Names do not grant access. */
+export interface WebCommandTarget {sessionId:string;canvasId:string;connectionId:string;}
+export type WebCommandPermission = 'read'|'write';
+export type WebCommandMethod = 'scene.read'|'scene.import'|'scene.patch'|'scene.patchAtomic'|'scene.screenshot';
+export interface WebCommandController {
+  readBuildInfo?(): {features?:{scenePatchAtomic?:number}} | Promise<{features?:{scenePatchAtomic?:number}}>;
+  exportSceneJson?(): Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
+  importSceneJson?(scene:SceneJson,options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  applyScenePatch?(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  applyScenePatchAtomic?(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<AtomicSceneResult>;
+  exportImage?(options:{format:'png'}):Promise<ImageExportResult>;
+}
+export interface WebCommandClient {
+  register(options:{target:WebCommandTarget;controller:WebCommandController;authorize:(permission:WebCommandPermission,target:WebCommandTarget)=>boolean}):()=>void;
+  capabilities(target:WebCommandTarget):Promise<{contractVersion:'0.1.0';target:WebCommandTarget;methods:WebCommandMethod[];permissions:{read:boolean;write:boolean}}>;
+  execute(request:{command:'live_read';target:WebCommandTarget}):Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
+  execute(request:{command:'live_import';target:WebCommandTarget;basis:SceneBasis;scene:SceneJson}):Promise<SceneImportResult>;
+  execute(request:{command:'live_patch';target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[]}):Promise<SceneImportResult>;
+  execute(request:{command:'live_patch_atomic';target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[]}):Promise<AtomicSceneResult>;
+  execute(request:{command:'live_screenshot';target:WebCommandTarget}):Promise<ImageExportResult>;
+  batch(request:{target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[];atomic?:false}):Promise<SceneImportResult>;
+  batch(request:{target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[];atomic:true}):Promise<AtomicSceneResult>;
+}
+export function createWebCommandClient():WebCommandClient;
