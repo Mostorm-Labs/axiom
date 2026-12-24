@@ -1,6 +1,98 @@
 export const landscapeChromeCells = Object.freeze([32, 36, 40, 44]);
 export const landscapeChromeGap = 8;
 
+// 02-editor responsive dock: retain the current pen and put secondary tools
+// in More without changing their saved order or the active Runtime tool.
+export const windowsDockTools = Object.freeze(['hand','select','sticky','shape','comment','table','section','text','image']);
+export function windowsDockPreferences(saved) {
+  const edges = ['top','right','bottom','left'];
+  const edge = edges.includes(saved?.edge) ? saved.edge : 'left';
+  const pinned = Array.isArray(saved?.pinned) ? [...new Set(saved.pinned)].filter(id=>windowsDockTools.includes(id)).slice(0,8) : ['select','shape'];
+  const penSlots = Number.isInteger(saved?.penSlots) && saved.penSlots >= 1 && saved.penSlots <= 9 ? saved.penSlots : undefined;
+  return {edge,pinned,penSlots};
+}
+export function windowsDockPin(pinned, id, replace) {
+  if (!windowsDockTools.includes(id)) return pinned;
+  if (pinned.includes(id) && !replace) return pinned;
+  const next = pinned.filter(value=>value!==id);
+  const index = replace ? next.indexOf(replace) : -1;
+  if (index >= 0) next.splice(index,1,id);
+  else if (next.length < 8) next.push(id);
+  else return pinned;
+  return next;
+}
+export function windowsDockEdgeAt(x,y,width,height) {
+  const distances = [['top',Math.max(0,y)],['right',Math.max(0,width-x)],
+    ['bottom',Math.max(0,height-y)],['left',Math.max(0,x)]];
+  return distances.reduce((a,b)=>b[1]<a[1]?b:a)[0];
+}
+
+export function windowsEditorDock(width, height = Infinity, preferredEdge = 'left', pinned = ['select','shape'], penSlots, headerWidth=156) {
+  const preferredVertical=preferredEdge==='left'||preferredEdge==='right';
+  const verticalAvailable=height-152-(width>1150?102:0);
+  const compact = width <= 550 || height <= 550 || preferredVertical && verticalAvailable <= 550;
+  const edge = compact ? 'bottom' : preferredEdge;
+  const vertical = edge === 'left' || edge === 'right';
+  const axis = vertical ? height : width;
+  const visiblePens = 4;
+  const phone = width <= 550;
+  const showHandle = !compact && axis > 640;
+  const historyTop = width <= 1150 || compact;
+  const sideReserve = width > 1150 ? Math.max(290,headerWidth+120) : 190;
+  const available = compact ? Math.max(121,width-16) : vertical ? Math.max(121,Math.min(960,verticalAvailable))
+    : Math.max(121,width-2*sideReserve);
+  const base = 16 + 54 + (showHandle ? 32 : 0) + (compact ? 0 : 21 + 25);
+  const requestedPenWidth = 56 * (penSlots ?? visiblePens);
+  const penWidth = compact ? 56 : Math.max(56,Math.min(requestedPenWidth,Math.floor((available-base)/56)*56));
+  const candidates = axis > 930 ? pinned : axis > 730 ? pinned.filter(id=>id==='select') : [];
+  const sidePinLimit=vertical && penWidth>4*56 ? 4 : 8;
+  const pinLength=items=>items.reduce((sum,id)=>sum+54+(id==='select'?0:8),0);
+  const visiblePinned = [];
+  if(!compact) for(const id of candidates.slice(0,sidePinLimit)) {
+    if(base+penWidth+pinLength([...visiblePinned,id])>available)break;
+    visiblePinned.push(id);
+  }
+  const length = penWidth + base + pinLength(visiblePinned);
+  return {edge,vertical,compact,phone,showHandle,penWidth,visiblePinned,
+    showSelect:visiblePinned.includes('select'),showShape:visiblePinned.includes('shape'),historyTop,showPages:!compact,
+    canPin:!compact && visiblePinned.length===pinned.length && pinned.length<sidePinLimit && length+62<=available,
+    available,width:length,length};
+}
+
+export function windowsDockFrame(layout, width, height, gutter, bottom) {
+  const length=layout.length, thickness=68;
+  if (layout.vertical) {
+    const top=64, lower=bottom+52+(layout.historyTop?0:102);
+    return {x:layout.edge==='left'?gutter:width-gutter-thickness,
+      y:top+Math.max(0,(height-top-lower-length)/2),width:thickness,height:length};
+  }
+  return {x:layout.compact?width-gutter-length:(width-length)/2,
+    y:layout.edge==='top'?(width<=1150?64:gutter):height-bottom-thickness,width:length,height:thickness};
+}
+
+// Source pen cells are 108 points deep; the tray shell is 68 points deep.
+// This is the conservative visual bounds, not an HWND cutout or a hit region.
+export function windowsDockVisualFrame(frame, edge) {
+  const overhang=40;
+  if(edge==='top')return {...frame,height:frame.height+overhang};
+  if(edge==='bottom')return {...frame,y:frame.y-overhang,height:frame.height+overhang};
+  if(edge==='left')return {...frame,width:frame.width+overhang};
+  return {...frame,x:frame.x-overhang,width:frame.width+overhang};
+}
+
+// The optional input is centered above the bottom rail and the pen overhang.
+// An open panel or dialog owns that area until it closes.
+export function windowsEditorOverlayLayout(width,height,topInset,bottomInset,suppressed,leftInset=0,rightInset=0) {
+  const safeLeft=Math.max(16,leftInset),safeRight=Math.max(16,rightInset);
+  const centered=Math.max(0,2*Math.min(width/2-safeLeft,width/2-safeRight));
+  const canCenter=centered>=200;
+  const left=canCenter?0:safeLeft,right=canCenter?0:safeRight;
+  const maxWidth=Math.min(560,canCenter?centered:Math.max(0,width-left-right));
+  const maxHeight=Math.max(0,height-topInset-bottomInset-12);
+  if(suppressed || maxWidth<200 || maxHeight<44)return undefined;
+  return {maxWidth,maxHeight,bottom:bottomInset,left,right};
+}
+
 // When an outward-opening palette would be cramped, keep its trigger fixed and
 // use the taller side of the toolbar. Prefer the nearest clear side of the shape.
 export function tabletMenuFallback(selection, {left, width, menuWidth, menuLeft, rightEdge, roomAbove, roomBelow, above}) {

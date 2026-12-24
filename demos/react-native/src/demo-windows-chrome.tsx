@@ -71,12 +71,13 @@ export function useWindowsChromeLayout(enabled: boolean, displayScale: number) {
   return {root, layout, regions, refresh};
 }
 
-export function ChromePanel({radius: requestedRadius = 12, visible = true, onLayout, style, ...props}: ViewProps & {
+export function ChromePanel({radius: requestedRadius = 12, visible = true, fullRadius = false, onLayout, style, ...props}: ViewProps & {
   radius?: number;
   visible?: boolean;
+  fullRadius?: boolean;
 }) {
   const layout = React.useContext(WindowsChromeLayout);
-  const radius = layout ? Math.min(requestedRadius, layout.maxRadius) : requestedRadius;
+  const radius = layout && !fullRadius ? Math.min(requestedRadius, layout.maxRadius) : requestedRadius;
   const view = useRef<View>(null);
   const appearance = layout ? StyleSheet.flatten(style) : undefined;
   const fill = rgb(appearance?.backgroundColor, 0xffffff);

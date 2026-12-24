@@ -139,6 +139,7 @@ export const NativeDemoGlass = Platform.OS === 'ios' && Platform.isPad &&
 interface DemoImagePicker extends TurboModule {
   pickImage(): Promise<{base64: string; mime: ImageMime} | null>;
   pickProject?(): Promise<string | null>;
+  saveImage?(filename: string, base64: string): Promise<void>;
 }
 
 interface NativeDemoFiles extends DemoImagePicker {
@@ -166,7 +167,8 @@ export const defaultFiles: DemoFileHost = {
     const file = await nativePicker.pickProject!();
     return file === null ? null : decodeImageBytes(file);
   } : undefined,
-  shareImage: nativeFiles ? (filename, bytes) => nativeFiles.shareImage(filename, encodeImageBytes(bytes)) : undefined,
+  shareImage: nativeFiles ? (filename, bytes) => nativeFiles.shareImage(filename, encodeImageBytes(bytes))
+    : nativePicker?.saveImage ? (filename, bytes) => nativePicker.saveImage!(filename, encodeImageBytes(bytes)) : undefined,
   pickDiagnostic: nativeFiles?.pickDiagnostic ? async () => {
     const file = await nativeFiles.pickDiagnostic!();
     return file === null ? null : decodeImageBytes(file);

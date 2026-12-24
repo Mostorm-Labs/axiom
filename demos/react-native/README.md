@@ -76,8 +76,20 @@ The Demo accepts optional `files` callbacks. `pickImage()` returns image bytes
 and the PNG, JPEG, or WebP MIME type, or `null` on cancellation.
 `shareImage(filename, bytes)` saves or shares an image with the platform's
 file UI. The iOS Demo module supplies both callbacks. The Windows sample
-supplies the image picker. Other RN hosts can provide their own callbacks.
+supplies an image picker and a save-file dialog for exported PNG or JPEG bytes.
+Other RN hosts can provide their own callbacks.
 The relevant buttons are enabled when the host provides the capability.
+
+The Windows editor has an internal `WindowsEditorOverlaySlot` seam for an
+optional in-canvas input. Its call site is in `AxiomDemo`, inside the existing
+Windows chrome provider; an integration may pass its own child there without
+moving the canvas or the controller. With no child it mounts nothing. The slot
+is centered above the bottom controls and pen overhang. Its width follows the
+available space and current dock edge, and it yields to dragging and open tool,
+selection, diagnostic, file and Live surfaces. Its
+`ChromePanel` registers the eventual input area with the Windows canvas cutout.
+The child owns its focus and submission behavior; this seam does not add an SDK
+or public Demo API.
 
 ### Choosing tools in a narrow window
 
@@ -99,8 +111,20 @@ orientations. The open panel scrolls independently of the canvas.
 
 In wider landscape views the phone controls give way to the full toolbars.
 The lower-left zoom menu holds viewport actions that do not fit next to
-the brush tray. Page navigation is at the lower right. Windows keeps fixed
-bands around its native canvas window and opens RN Windows dialogs.
+the brush tray. Page navigation is at the lower right.
+
+On Windows, the tool tray starts at the left edge when there is no saved
+position. Drag the dotted handle to dock it at any edge. Tap
+that handle to edit shortcuts: remove a shortcut with its minus button, or
+open **更多** and tap or drag a tool into the tray. Dragging onto a shortcut
+replaces it. Up to eight shortcuts can be pinned. Drag the separator beside
+the pens to change how many are shown; tools that do not fit remain available
+under **更多**. A small window temporarily moves the tray to the bottom and
+restores the chosen edge when space returns. The handle also supports arrow
+keys and accessibility actions. The Windows pen artwork follows the editable
+`02 · 编辑器` ED-001 tray: complete 56-point slots turn with the dock, selected
+pens rise toward the canvas, and the nib and ink mark follow each brush's saved
+color. Windows opens RN Windows dialogs.
 
 ### Mouse drawing
 
