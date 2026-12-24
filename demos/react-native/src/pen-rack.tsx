@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Image, Platform, StyleSheet, View, type GestureResponderEvent} from 'react-native';
 import type {DemoBrush} from '../../shared/demo-controls.mjs';
 import {materials, penArt, penOrder} from './pen-art';
+import type {WindowsDockEdge} from './demo-windows-layout.mjs';
 
 type Pen = DemoBrush['id'];
 type InstrumentId = Pen | 'eraser';
@@ -16,8 +17,8 @@ function loadOrder(storage:Preferences): InstrumentId[] {
     saved.every(id => penOrder.includes(id)) ? saved : [...penOrder];
 }
 
-function Instrument({id, dark, color, active, held}: {
-  id:InstrumentId;dark:boolean;color?:string;active:boolean;held?:boolean;
+function Instrument({id, dark, color, active, held, edge='bottom'}: {
+  id:InstrumentId;dark:boolean;color?:string;active:boolean;held?:boolean;edge?:WindowsDockEdge;
 }) {
   const lift = useRef(new Animated.Value(active ? -14 : 0)).current;
   useEffect(()=>{
@@ -26,7 +27,12 @@ function Instrument({id, dark, color, active, held}: {
     return ()=>animation.stop();
   },[active,held,lift]);
   const tintColor=color ?? materials[id][dark?'darkInk':'lightInk'];
-  return <Animated.View pointerEvents="none" style={[styles.art,{transform:[{translateY:lift}]}]}>
+  const vertical=edge==='left'||edge==='right';
+  const reverse=Animated.multiply<number>(lift,-1);
+  return <Animated.View pointerEvents="none" style={[styles.art,
+    edge==='top' && {top:-41},vertical && {top:-26,left:edge==='left'?-20:40},
+    edge==='bottom' && {transform:[{translateY:lift}]},edge==='top' && {transform:[{translateY:reverse},{rotate:'180deg'}]},
+    edge==='left' && {transform:[{translateX:reverse},{rotate:'90deg'}]},edge==='right' && {transform:[{translateX:lift},{rotate:'-90deg'}]}]}>
     {penArt[dark?'dark':'light'][id].map(({uri,ink},i)=>
       <Image key={i} fadeDuration={0} source={{uri}} style={[styles.layer,ink && {tintColor}]} />)}
   </Animated.View>;
@@ -42,6 +48,7 @@ type Props = {
   select:(preset:DemoBrush)=>void; erase:()=>void; badge?:React.ReactNode;
   fixedSlotWidth?:boolean;
   desktopHover?:boolean;
+  edge?:WindowsDockEdge;
 };
 const clamp=(x:number,max:number)=>Math.max(0,Math.min(x,max));
 
@@ -49,6 +56,7 @@ export function PenRack(props:Props) {
   const [order,setOrder]=useState(()=>loadOrder(props.storage));
   const pens=order.flatMap<RackItem>(id=>id==='eraser'?[{id}]:props.brushes.filter(p=>p.id===id));
   const active = props.erasing?'eraser':props.active;
+  const vertical=props.edge==='left'||props.edge==='right';
   const select=(p:RackItem)=>p.id==='eraser'?props.erase():props.select(p);
   const slot=props.fixedSlotWidth ? 44 : Math.min(42,Math.max(1,props.width/4.5));
   const viewport=props.fixedSlotWidth ? Math.max(1,props.width) : slot*4.5;
@@ -77,9 +85,10 @@ export function PenRack(props:Props) {
     else if((i+1)*slot>left.current+viewport+.5)settle((i+1-Math.max(1,Math.floor(viewport/slot)))*slot);
   };
   useEffect(()=>{
+    if(drag.current)cancel();
     settle(left.current);
     reveal(pens.findIndex(p=>p.id===active));
-  },[slot,limit,active]);
+  },[slot,limit,active,vertical]);
   function stop() {
     const d=drag.current;
     if(!d)return;
@@ -115,7 +124,7 @@ export function PenRack(props:Props) {
       window.removeEventListener('keydown',escape);
       window.removeEventListener('blur',cancel);
     };
-  },[slot,limit]);
+  },[slot,limit,vertical]);
   function move(from:number,to:number) {
     if(from===to || !pens[to])return;
     const next=order.slice(), index=order.indexOf(pens[to].id);
@@ -136,7 +145,7 @@ export function PenRack(props:Props) {
   function start(event:GestureResponderEvent,index:number) {
     const {pageX,pageY}=event.nativeEvent;
     stop();
-    const d:Gesture={start:pageX,y:pageY,offset:left.current,index,target:index,dx:0,mode:'tap'};
+    const d:Gesture={start:vertical?pageY:pageX,y:vertical?pageX:pageY,offset:left.current,index,target:index,dx:0,mode:'tap'};
     drag.current=d;
     d.timer=setTimeout(()=>{
       d.mode='sort';setHeld(pens[index].id);
@@ -146,8 +155,9 @@ export function PenRack(props:Props) {
   function update(event:GestureResponderEvent) {
     const d=drag.current;
     if(!d)return;
-    d.dx=event.nativeEvent.pageX-d.start;
-    if(d.mode==='tap' && Math.hypot(d.dx,event.nativeEvent.pageY-d.y)>=6){
+    const {pageX,pageY}=event.nativeEvent;
+    d.dx=(vertical?pageY:pageX)-d.start;
+    if(d.mode==='tap' && Math.hypot(d.dx,(vertical?pageX:pageY)-d.y)>=6){
       clearTimeout(d.timer);d.mode='pan';
     }
     if(d.mode==='pan')position(d.offset-d.dx);
@@ -160,9 +170,10 @@ export function PenRack(props:Props) {
     if(d.mode==='sort') move(d.index,d.target);
     if(d.mode==='tap'){reveal(d.index);select(pens[d.index])}
   }
-  return <View style={styles.rack} testID="demo-brush-tools">
-    <View ref={rail} style={[styles.clip,{width:viewport}]}>
-      <Animated.View style={[styles.row,{width:slot*pens.length,transform:[{translateX:scroll}]}]}>
+  return <View style={[styles.rack,vertical && {width:68,height:viewport,flexDirection:'column'}]} testID="demo-brush-tools">
+    <View ref={rail} style={[styles.clip,vertical ? {width:67,height:viewport} : {width:viewport}]}>
+      <Animated.View style={[styles.row,vertical ? {width:68,height:slot*pens.length,flexDirection:'column',transform:[{translateY:scroll}]}
+        : {width:slot*pens.length,transform:[{translateX:scroll}]}]}>
         {pens.map((p,i)=>{
           const meta=materials[p.id];
           const selected=p.id===active;
@@ -173,20 +184,21 @@ export function PenRack(props:Props) {
             {...(Platform.OS==='web' ? {'aria-pressed':selected,tabIndex:props.ready?0:-1,
               onKeyDown:(event:KeyboardEvent)=>{
                 if(!props.ready)return;
-                if(event.altKey && ['ArrowLeft','ArrowRight'].includes(event.key)){
-                  event.preventDefault();move(i,i+(event.key==='ArrowRight'?1:-1));
+                if(event.altKey && (vertical ? ['ArrowUp','ArrowDown'] : ['ArrowLeft','ArrowRight']).includes(event.key)){
+                  event.preventDefault();move(i,i+(['ArrowRight','ArrowDown'].includes(event.key)?1:-1));
                 } else if(event.key==='Enter'||event.key===' '){event.preventDefault();reveal(i);select(p)}
               }} : {})}
             {...(Platform.OS==='windows' ? {onKeyDown:(event:{nativeEvent:{key:string;altKey?:boolean};preventDefault:()=>void})=>{
               if(!props.ready)return;
               const {key,altKey}=event.nativeEvent;
-              if(altKey && (key==='ArrowLeft' || key==='ArrowRight')){
-                event.preventDefault();move(i,i+(key==='ArrowRight'?1:-1));
+              if(altKey && (vertical ? key==='ArrowUp'||key==='ArrowDown' : key==='ArrowLeft'||key==='ArrowRight')){
+                event.preventDefault();move(i,i+(key==='ArrowRight'||key==='ArrowDown'?1:-1));
               } else if(key==='Enter' || key===' '){event.preventDefault();reveal(i);select(p)}
             }} : {})}
             {...(props.desktopHover ? {onPointerEnter:()=>setHovered(p.id),onPointerLeave:()=>setHovered(undefined),
               onFocus:()=>setFocused(p.id),onBlur:()=>setFocused(undefined)} : {})}
-            accessibilityActions={[{name:'activate'},{name:'decrement',label:'向左移'},{name:'increment',label:'向右移'}]}
+            accessibilityActions={[{name:'activate'},{name:'decrement',label:vertical?'向上移':'向左移'},
+              {name:'increment',label:vertical?'向下移':'向右移'}]}
             onAccessibilityAction={({nativeEvent:{actionName}})=>{
               if(!props.ready)return;
               if(actionName==='activate')select(p);
@@ -198,9 +210,9 @@ export function PenRack(props:Props) {
             onResponderTerminationRequest={()=>false}
             style={[styles.cell,props.desktopHover && (hovered===p.id || focused===p.id) && !held &&
               {backgroundColor:props.dark?'#ffffff12':'#5e6ad214',borderRadius:10},
-              {width:slot,zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
-              transform:[{translateX:offsets[i]}]}]}>
-            <Instrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id}/>
+              {width:vertical?68:slot,height:vertical?slot:68,zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
+              transform:[vertical?{translateY:offsets[i]}:{translateX:offsets[i]}]}]}>
+            <Instrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id} edge={props.edge}/>
             {selected && p.id!=='eraser' && props.badge}
           </Animated.View>;
         })}

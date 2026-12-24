@@ -209,11 +209,50 @@ test('Windows editor dock folds secondary tools and keeps fixed pen targets at t
 test('Windows editor overlay yields to panels and fits the remaining canvas', async () => {
   const {windowsEditorOverlayLayout} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   assert.deepEqual(windowsEditorOverlayLayout(1024,720,64,120,false),
-    {maxWidth:560,maxHeight:524,bottom:120,side:16});
+    {maxWidth:560,maxHeight:524,bottom:120,left:16,right:16});
   assert.deepEqual(windowsEditorOverlayLayout(320,700,64,120,false),
-    {maxWidth:288,maxHeight:504,bottom:120,side:16});
+    {maxWidth:288,maxHeight:504,bottom:120,left:16,right:16});
+  assert.deepEqual(windowsEditorOverlayLayout(600,700,64,120,false,96,16),
+    {maxWidth:488,maxHeight:504,bottom:120,left:96,right:16});
   assert.equal(windowsEditorOverlayLayout(1024,720,64,120,true),undefined);
   assert.equal(windowsEditorOverlayLayout(320,220,64,120,false),undefined);
+});
+
+test('Windows dock preserves its preferred edge and pins across compact layouts', async () => {
+  const {windowsDockPreferences,windowsDockPin,windowsDockEdgeAt,windowsEditorDock,windowsDockFrame} =
+    await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  const prefs=windowsDockPreferences({edge:'left',pinned:['select','shape','select','invalid'],penSlots:7});
+  assert.deepEqual(prefs,{edge:'left',pinned:['select','shape'],penSlots:7});
+  const pinned=windowsDockPin(prefs.pinned,'text');
+  assert.deepEqual(pinned,['select','shape','text']);
+  assert.deepEqual(windowsDockPin(pinned,'table','shape'),['select','table','text']);
+  assert.equal(windowsDockEdgeAt(2,350,1000,700),'left');
+  assert.equal(windowsDockEdgeAt(998,350,1000,700),'right');
+  assert.equal(windowsDockEdgeAt(500,2,1000,700),'top');
+  assert.equal(windowsDockEdgeAt(500,698,1000,700),'bottom');
+  for(const edge of ['top','right','bottom','left']) {
+    const full=windowsEditorDock(1536,960,edge,pinned,7);
+    const frame=windowsDockFrame(full,1536,960,20,20);
+    assert.equal(full.edge,edge);
+    assert.equal(full.vertical,edge==='left'||edge==='right');
+    assert(frame.x>=20 && frame.y>=20 && frame.x+frame.width<=1516 && frame.y+frame.height<=940);
+    assert(full.length<=full.available);
+    const compact=windowsEditorDock(500,960,edge,pinned,7);
+    assert.equal(compact.edge,'bottom');assert.equal(compact.compact,true);
+    assert.deepEqual(pinned,['select','shape','text']);
+    assert.equal(windowsEditorDock(1536,960,edge,pinned,7).edge,edge);
+  }
+  assert.equal(windowsEditorDock(1024,702,'left',pinned).compact,true);
+  assert.equal(windowsEditorDock(1024,703,'left',pinned).edge,'left');
+  assert.equal(windowsEditorDock(1536,500,'left',pinned).historyTop,true);
+  const eight=['hand','select','sticky','shape','comment','table','section','text'];
+  assert.strictEqual(windowsDockPin(eight,'text'),eight);
+  assert.strictEqual(windowsDockPin(eight,'image'),eight);
+  assert.deepEqual(windowsDockPin(eight,'image','shape'),['hand','select','sticky','image','comment','table','section','text']);
+  assert.deepEqual(windowsDockPin(eight,'text','shape'),['hand','select','sticky','text','comment','table','section']);
+  assert.equal(windowsEditorDock(1920,1200,'bottom',eight,9).visiblePinned.length,8);
+  assert.equal(windowsEditorDock(1920,1800,'left',eight,9).visiblePinned.length,4);
+  assert.equal(windowsEditorDock(1920,1800,'left',eight,4).visiblePinned.length,8);
 });
 
 test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {
