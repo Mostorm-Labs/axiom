@@ -53,20 +53,20 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onCo
   const finish = (turn, status) => {
     if (active !== turn) return;
     active = undefined;
-    clearTimeout(turn.disconnect);
     turn.live?.revoke();
-    if (turn.id) native.stopPrompt(turn.id);
+    if (turn.id && !turn.exited) native.stopPrompt(turn.id);
     onState(status);
   };
   const cancel = () => { if (active) finish(active, 'stopped'); };
 
   const send = async value => {
     if (active || !value.trim() || value.length > promptLimit || !isCurrent()) return;
-    const turn = {commits: false, uncertain: false, disconnected: false, read: false, rejected: false};
+    const turn = {commits:false, uncertain:false, disconnected:false, read:false, rejected:false,
+      confirmed:false, generation:undefined, writesInFlight:0};
     active = turn;
     onState('starting');
     const current = () => active === turn && isCurrent();
-    const allowed = () => current() && !turn.disconnected;
+    const allowed = () => current() && !turn.disconnected && !turn.exited;
     const guard = () => { if (!allowed()) throw new Error('LIVE_BOARD_UNAVAILABLE'); };
     try {
       const mount = await controller.readState();
@@ -90,7 +90,12 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onCo
       Object.defineProperty(scoped, 'exportSceneJson', {value: async () => {
         guard();
         const scene = await controller.exportSceneJson();
-        if (allowed() && !turn.read) {
+        if (allowed() && turn.commits && !turn.writesInFlight && typeof turn.generation === 'string' &&
+            scene?.generation === turn.generation && scene?.basis?.generation === turn.generation &&
+            scene.basis.documentId === mount.documentId && mountKeys.every(key => scene.basis.target?.[key] === mount.target[key])) {
+          turn.confirmed = true;
+        }
+        if (allowed() && !turn.read && !turn.commits) {
           turn.read = true;
           onState('planning');
         }
@@ -101,13 +106,21 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onCo
         Object.defineProperty(scoped, method, {value: async (...args) => {
           guard();
           let receipt;
+          ++turn.writesInFlight;
+          turn.confirmed = false;
           try { receipt = await controller[method](...args); }
-          catch (error) { turn.rejected = true; throw error; }
+          catch (error) {
+            turn.rejected = true;
+            turn.uncertain ||= error?.outcome === 'unknown' || error?.message === 'LIVE_WRITE_OUTCOME_UNKNOWN';
+            throw error;
+          }
+          finally { --turn.writesInFlight; }
           if (active === turn) {
             const applied = receipt.results.some(item => item.status === 'applied');
             turn.commits ||= applied;
+            turn.generation = receipt.generation;
             turn.uncertain ||= receipt.failed?.outcome === 'unknown';
-            turn.partial = receipt.status === 'failed';
+            turn.partial ||= receipt.status === 'failed';
             turn.rejected ||= turn.partial;
             if (applied && allowed()) {
               onState('drawing');
@@ -125,25 +138,29 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onCo
         send: (token, frame) => native.send(token, frame),
         close: token => native.close(token),
       }, onState: state => {
-        if (!current()) return;
+        if (!allowed()) return;
         if (state === 'connected') onState('waiting');
         if (state === 'disconnected') {
           turn.disconnected = true;
-          // The MCP stream also closes as Codex exits normally. The Live grant
-          // is already fenced; briefly allow the process exit to report itself.
-          turn.disconnect = setTimeout(() => finish(turn, turn.commits || turn.uncertain ? 'partial' : 'disconnected'), 5000);
+          // Closing stdio fences the grant immediately, including any stale
+          // callbacks. Native waitPrompt owns process exit and its deadline.
+          // A second deadline here used to kill healthy CLI shutdowns.
+          onState('finishing');
         }
       }});
       await turn.live.grant();
+      if (!current()) return;
       const result = await native.waitPrompt(id);
+      turn.exited = true;
       if (current()) {
-        if (turn.uncertain || turn.partial || (turn.commits && result !== 'done')) finish(turn, 'partial');
+        if (turn.uncertain || turn.writesInFlight || turn.commits && (turn.partial || !turn.confirmed || result !== 'done')) finish(turn, 'partial');
         else if (!turn.commits && turn.rejected) finish(turn, 'rejected');
         else if (result !== 'done') finish(turn, errorStatus(result));
+        else if (!turn.read && turn.disconnected) finish(turn, 'disconnected');
         else finish(turn, turn.commits ? 'done' : 'noChanges');
       }
     } catch (error) {
-      if (current()) finish(turn, turn.commits || turn.uncertain ? 'partial' : errorStatus(error));
+      if (current()) finish(turn, turn.commits || turn.uncertain || turn.writesInFlight ? 'partial' : errorStatus(error));
     } finally {
       if (active === turn) finish(turn, 'stopped');
     }

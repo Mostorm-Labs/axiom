@@ -9,7 +9,7 @@ export interface NativeCodexDrawing extends Pick<NativeLoopbackTransport, 'newId
   openPrompt(token: string, id: string): Promise<string>;
 }
 
-export type DrawingStatus = 'starting'|'connecting'|'waiting'|'planning'|'drawing'|'stopped'|'done'|'noChanges'|'partial'|
+export type DrawingStatus = 'starting'|'connecting'|'waiting'|'planning'|'drawing'|'finishing'|'stopped'|'done'|'noChanges'|'partial'|
   'codex'|'unavailable'|'busy'|'failed'|'missing'|'network'|'timeout'|'limit'|'context'|'launch'|'request'|'unmounted'|'disconnected'|'rejected';
 export type DrawingCommit = (changes:ScenePatch[], receipt:SceneImportResult|AtomicSceneResult)=>void;
 export const promptLimit: number;

@@ -181,6 +181,7 @@ class Run {
 
   void stop() {
     std::lock_guard lock(mutex_);
+    if (!result_.empty()) return;
     stopped_ = true;
     live_.reset();
     job_.close();
@@ -328,7 +329,7 @@ class Run {
 
     const auto started = steady_clock::now();
     bool ready = false, loginRequired = false, network = false, limited = false, contextExceeded = false;
-    bool firstRead = false, firstPatch = false, requestFailed = false;
+    bool firstRead = false, firstPatch = false, requestFailed = false, completed = false;
     std::string tail;
     for (;;) {
       // Match bounded fragments across pipe reads. Discard all text.
@@ -345,6 +346,7 @@ class Run {
           if (!firstRead && contains("\"tool\":\"live_read\"")) { trace("read-request"); firstRead = true; }
           if (!firstPatch && contains("\"tool\":\"live_patch")) { trace("patch-request"); firstPatch = true; }
           if (!requestFailed && contains("\"type\":\"turn.failed\"")) { trace("turn-failed"); requestFailed = true; }
+          if (!completed && contains("\"type\":\"turn.completed\"")) { trace("turn-completed"); completed = true; }
           if (!network && (contains("stream disconnected") || contains("error sending request") ||
               contains("connection reset") || contains("connection was closed") || contains("Reconnecting...") ||
               contains("failed to connect") || contains("timed out"))) {
@@ -374,10 +376,12 @@ class Run {
       }
       const DWORD wait = WaitForSingleObject(process.get(), available ? 0 : 40);
       if (wait == WAIT_OBJECT_0 && !available) {
+        // A final turn event can arrive between the previous peek and process exit.
+        if (PeekNamedPipe(outputReader.get(), nullptr, 0, nullptr, &available, nullptr) && available) continue;
         DWORD exitCode = 0;
         if (!GetExitCodeProcess(process.get(), &exitCode)) return "CODEX_START_FAILED";
         trace("exited", exitCode);
-        if (exitCode == 0 && ready && !requestFailed) return "done";
+        if (exitCode == 0 && ready && completed && !requestFailed) return "done";
         if (loginRequired) return "CODEX_SIGN_IN_REQUIRED";
         if (limited) return "CODEX_LIMIT";
         if (contextExceeded) return "CODEX_CONTEXT";

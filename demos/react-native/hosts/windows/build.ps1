@@ -14,7 +14,7 @@ try {
 
     $targets = if ($WithAnnotation) { 'AxiomDesktopAnnotation.targets' } else { 'AxiomDemo.targets' }
     $demoTargets = (Resolve-Path $targets).Path
-    $physicalHost = (node -p "require('fs').realpathSync(process.cwd())")
+    $physicalHost = (node -p "require('fs').realpathSync.native(process.cwd())")
     if ($LASTEXITCODE) { throw 'Could not resolve the Windows Demo directory' }
     $options = @(
         '/restore', '/t:AxiomRNPhysical', "/p:Configuration=$Configuration", '/p:Platform=x64',

@@ -10,27 +10,34 @@ const defer = () => {
 
 function fixture(drawingInsets) {
   const port = defer(), result = defer(), started = defer(), granted = defer();
+  const second = {result:defer(), granted:defer()};
   const starts = [], stops = [], states = [];
-  let revoked = 0, boardCurrent = true;
+  let revoked = 0, boardCurrent = true, generation = 0;
   let snapshot = {documentId:'board-a', target:{runtimeEpoch:'1', viewId:'2', viewEpoch:'3', attachmentEpoch:'4'},
     surface:{available:true, width:800, height:600}, camera:{x:10, y:20, scale:1}};
   const controller = {
     readState: async () => snapshot,
-    exportSceneJson: async () => ({scene:{objects:[]}}),
-    applyScenePatch: async () => ({status:'applied', results:[{status:'applied'}]}),
+    exportSceneJson: async () => ({generation:String(generation), scene:{objects:[]},
+      basis:{documentId:snapshot.documentId, target:snapshot.target, generation:String(generation)}}),
+    applyScenePatch: async () => ({status:'applied', generation:String(++generation), results:[{status:'applied'}]}),
+    applyScenePatchAtomic: async () => controller.applyScenePatch(),
   };
   const native = {
-    newId: async () => 'run-a',
+    newId: async () => starts.length ? 'run-b' : 'run-a',
     startPrompt: (id, text) => { starts.push({id,text}); started.resolve(); return port.promise; },
     stopPrompt: id => stops.push(id),
-    waitPrompt: () => result.promise,
+    waitPrompt: id => id === 'run-a' ? result.promise : second.result.promise,
   };
   const drawing = createCodexDrawing({controller, native, isCurrent: () => boardCurrent, drawingInsets,
     onState: status => states.push(status), mountLive: options => ({
-      grant: async () => { await options.controller.readState(); options.onState('connected'); granted.resolve(options); },
+      grant: async () => {
+        await options.controller.readState();
+        options.onState('connected');
+        (starts.length > 1 ? second.granted : granted).resolve(options);
+      },
       revoke: () => { revoked++; },
     })});
-  return {drawing, port, result, started, granted, starts, stops, states,
+  return {drawing, controller, port, result, started, granted, starts, stops, states, second,
     disableBoard: () => { boardCurrent = false; },
     reattach: () => { snapshot = {...snapshot, target:{...snapshot.target, attachmentEpoch:'5'}}; },
     get revoked() { return revoked; },
@@ -48,7 +55,8 @@ test('asks Codex to keep new content inside the visible chrome without editing t
   await sending;
 });
 
-test('sends Chinese and punctuation once, waits for a Live commit, then revokes the grant', async () => {
+test('a verified drawing survives delayed CLI shutdown and late disconnect callbacks', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
   const f = fixture();
   const request = '画一棵带金色星星的圣诞树，写上 "你好" 和 `$()`';
   const sending = f.drawing.send(request);
@@ -64,15 +72,81 @@ test('sends Chinese and punctuation once, waits for a Live commit, then revokes 
   await live.controller.exportSceneJson();
   assert.equal(f.states.at(-1),'planning');
   await live.controller.applyScenePatch([]);
+  await live.controller.exportSceneJson();
   live.onState('disconnected');
+  live.onState('connected');
+  t.mock.timers.tick(10000);
+  assert.equal(f.states.at(-1), 'finishing');
+  assert.deepEqual(f.stops, []);
   assert.equal(live.isCurrent(), false);
   await assert.rejects(live.controller.applyScenePatch([]), /LIVE_BOARD_UNAVAILABLE/);
   f.result.resolve('done');
   await sending;
-  assert.deepEqual(f.states, ['starting', 'connecting', 'waiting', 'planning', 'drawing', 'done']);
-  assert.deepEqual(f.stops, ['run-a']);
+  live.onState('disconnected');
+  t.mock.timers.tick(10000);
+  assert.deepEqual(f.states, ['starting', 'connecting', 'waiting', 'planning', 'drawing', 'finishing', 'done']);
+  assert.deepEqual(f.stops, []);
   assert.equal(f.revoked, 1);
   assert.equal(live.isCurrent(), false);
+});
+
+test('old channel and wait callbacks cannot stop or complete a subsequent turn', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f = fixture();
+  const first = f.drawing.send('画一个红圆');
+  f.port.resolve(49201);
+  const old = await f.granted.promise;
+  old.onState('disconnected');
+  f.drawing.cancel();
+  const next = f.drawing.send('在右边加一个蓝色方块');
+  const live = await f.second.granted.promise;
+  f.result.resolve('CODEX_STOPPED');
+  await first;
+  old.onState('connected');
+  old.onState('disconnected');
+  await assert.rejects(old.controller.exportSceneJson(), /LIVE_BOARD_UNAVAILABLE/);
+  t.mock.timers.tick(10000);
+  assert.equal(live.isCurrent(), true);
+  assert.equal(f.states.at(-1), 'waiting');
+  await live.controller.exportSceneJson();
+  await live.controller.applyScenePatchAtomic([]);
+  await live.controller.exportSceneJson();
+  f.second.result.resolve('done');
+  await next;
+  assert.deepEqual(f.stops, ['run-a']);
+  assert.equal(f.states.at(-1), 'done');
+  assert.equal(f.revoked, 2);
+});
+
+test('an exit cannot confirm an interrupted, unknown, incomplete or stale edit', async () => {
+  for (const scenario of ['exit','interrupted','in-flight','unknown','partial','old-read','reattached','stale']) {
+    const f = fixture();
+    const sending = f.drawing.send('画一棵树');
+    f.port.resolve(49201);
+    const live = await f.granted.promise;
+    const pending = defer();
+    const before = await live.controller.exportSceneJson();
+    if (scenario === 'unknown' || scenario === 'partial') {
+      f.controller.applyScenePatch = async () => ({status:'failed', generation:'0',
+        failed:{outcome:scenario === 'unknown' ? 'unknown' : 'rejected'},
+        results:scenario === 'partial' ? [{status:'applied'}] : []});
+    }
+    if (scenario === 'in-flight') f.controller.applyScenePatch = () => pending.promise;
+    const writing = live.controller.applyScenePatch([]);
+    if (scenario !== 'in-flight') await writing;
+    if (scenario === 'reattached') f.reattach();
+    if (scenario === 'stale') f.controller.exportSceneJson = async () => before;
+    if (scenario !== 'exit') await live.controller.exportSceneJson();
+    if (scenario === 'old-read') await live.controller.applyScenePatchAtomic([]);
+    live.onState('disconnected');
+    f.result.resolve(scenario === 'interrupted' ? 'CODEX_NETWORK' : 'done');
+    await sending;
+    pending.resolve({status:'applied',generation:'1',results:[{status:'applied'}]});
+    await writing;
+    assert.equal(f.states.at(-1), 'partial', scenario);
+    assert.equal(f.revoked, 1);
+    assert.equal(f.starts.length, 1);
+  }
 });
 
 test('a text-only Codex exit cannot show drawing completion', async () => {

@@ -1,4 +1,7 @@
+import {appendFileSync, existsSync} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
+import {basename, dirname, join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -10,6 +13,21 @@ const token = process.env.AXIOM_LIVE_TOKEN;
 if (!/^[a-f0-9]{64}$/.test(token ?? '')) throw new Error('LIVE_CONFIG_INVALID');
 delete process.env.AXIOM_LIVE_TOKEN;
 const rpc = new LiveRpcServer(token, new Set(['http://axiom-rnw.invalid']), false, undefined, true);
+// The opt-in native diagnostic file is created before this scoped MCP starts.
+// Keep only counts, revisions and a digest for comparing consecutive readbacks.
+const turn = /^axiom-rnw-codex-([a-f0-9]{32})$/.exec(basename(process.cwd()));
+const log = turn && join(dirname(process.cwd()), 'axiom-rnw-turn-' + turn[1] + '.log');
+const tracing = log && existsSync(log);
+function trace(name, result, failed = false) {
+  if (!tracing) return;
+  try {
+    const objects = result?.scene?.objects;
+    const record = {time:Date.now(), name, failed, generation:result?.generation,
+      applied:result?.results?.filter(row => row.status === 'applied').length, objects:objects?.length};
+    if (objects) record.digest = createHash('sha256').update(JSON.stringify(objects)).digest('hex');
+    appendFileSync(log + '.mcp', JSON.stringify(record) + '\n');
+  } catch { /* A diagnostic failure must never change the tool result. */ }
+}
 try {
   const port = await rpc.listen(0);
   await writeFile('axiom-live.port', String(port), {flag:'wx', mode:0o600});
@@ -28,7 +46,15 @@ try {
   const server = new McpServer({name:'axiom-rnw-prompt-live', version:'0.1.0'});
   let canWrite = true;
   registerLiveRpcTools({registerTool(name, config, handler) {
-    if (name !== 'live_patch' && name !== 'live_patch_atomic') return server.registerTool(name, config, handler);
+    if (name !== 'live_patch' && name !== 'live_patch_atomic') {
+      if (!tracing || name !== 'live_read') return server.registerTool(name, config, handler);
+      return server.registerTool(name, config, async (args, extra) => {
+        const result = await handler(args, extra);
+        try { trace(name, JSON.parse(result.content[0].text)); }
+        catch { trace(name, null, true); }
+        return result;
+      });
+    }
     // Give Codex a concrete array item type. Its tool transport encodes the
     // existing Live schema's unconstrained array items as strings.
     return server.registerTool(name, {...config, inputSchema:{...config.inputSchema,
@@ -38,12 +64,15 @@ try {
       try {
         patches = changes.map(value => JSON.parse(value));
         if (patches.some(patch => !patch || Array.isArray(patch) || typeof patch !== 'object')) throw new Error();
-      } catch { throw new Error('LIVE_ARGUMENTS_INVALID'); }
+      } catch { trace('invalid-patch', null, true); throw new Error('LIVE_ARGUMENTS_INVALID'); }
       try {
         const result = await handler({...args, changes:patches}, extra);
-        if (JSON.parse(result.content[0].text).failed?.outcome === 'unknown') canWrite = false;
+        const receipt = JSON.parse(result.content[0].text);
+        trace(name, receipt, receipt.status === 'failed');
+        if (receipt.failed?.outcome === 'unknown') canWrite = false;
         return result;
       } catch (error) {
+        trace(name, null, true);
         if (error?.message === 'LIVE_WRITE_OUTCOME_UNKNOWN') canWrite = false;
         throw error;
       }

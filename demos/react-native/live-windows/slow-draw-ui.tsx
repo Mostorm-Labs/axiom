@@ -142,5 +142,5 @@ export function useCommittedCursor(state:RuntimeState|undefined, enabled:boolean
   const cursor = presented && camera && step && step.batch === batch
     ? [camera.x + step.point.x * camera.scale, camera.y + step.point.y * camera.scale,step.phase] : undefined;
   return {cursor, onCommitted, onDrawingState, working:status==='starting'||status==='connecting'||status==='waiting'||
-    status==='planning'||status==='drawing'};
+    status==='planning'||status==='drawing'||status==='finishing'};
 }

@@ -11,7 +11,7 @@ interface InputPane extends TurboModule {
 const inputPane = TurboModuleRegistry.get<InputPane>('AxiomDemoInputPane');
 const statusText: Record<DrawingStatus, string> = {
   starting:'Preparing the board…', connecting:'Connecting to Codex…', waiting:'Waiting for Codex to read the board…',
-  planning:'Waiting for the first edit…', drawing:'Codex is drawing…', stopped:'Drawing canceled.', done:'Drawing complete.',
+  planning:'Waiting for the first edit…', drawing:'Codex is drawing…', finishing:'Checking the drawing…', stopped:'Drawing canceled.', done:'Drawing complete.',
   noChanges:'No confirmed changes. Check the board.', partial:'Drawing was interrupted. Check the board for changes.',
   codex:'Open Codex for Windows and sign in.', unavailable:'Could not connect Codex to this board.',
   busy:'Release the other Codex connection first.', failed:'Could not finish drawing. Check the board.',
@@ -83,7 +83,7 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
         editing.current = false;
         setPrompt('');
         setInputKey(key => key + 1);
-      } else if (!['connecting','waiting','planning','drawing'].includes(next)) {
+      } else if (!['connecting','waiting','planning','drawing','finishing'].includes(next)) {
         if (next !== 'done' && !editing.current) {
           setPrompt(sent.current);
           setInputKey(key => key + 1);
@@ -113,7 +113,8 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   }, [watchKeyboard]);
   if (!drawing || !visible) return null;
 
-  const working = status === 'starting' || status === 'connecting' || status === 'waiting' || status === 'planning' || status === 'drawing';
+  const working = status === 'starting' || status === 'connecting' || status === 'waiting' || status === 'planning' ||
+    status === 'drawing' || status === 'finishing';
   const externalBusy = externalState === 'connecting' || externalState === 'connected';
   const message = externalStatus || (externalState === 'connecting' ? 'Connecting to external Codex…' :
     externalBusy ? 'External Codex is connected.' : status && statusText[status]);
