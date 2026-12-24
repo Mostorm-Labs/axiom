@@ -190,16 +190,30 @@ test('03-editor keeps the compact desktop rails and full touch targets independe
 
 test('Windows editor dock folds secondary tools and keeps fixed pen targets at the design breakpoints', async () => {
   const {windowsEditorDock} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
-  for (const [width, pens, folded, pages] of [
-    [1920,4.5,false,true], [1260,3.5,false,true], [1100,2.5,false,true],
-    [930,2.5,true,true], [820,1.5,true,true], [550,1,true,false], [320,1,true,false],
+  for (const [width, pens, select, shape, historyTop, pages] of [
+    [1920,4.5,true,true,false,true], [1260,3.5,true,true,false,true],
+    [1150,3.5,true,true,true,true], [1100,2.5,true,true,true,true],
+    [930,2.5,true,false,true,true], [820,1.5,true,false,true,true],
+    [730,1.5,false,false,true,true], [550,1,false,false,true,false], [320,1,false,false,true,false],
   ]) {
     const dock = windowsEditorDock(width);
     assert.equal(dock.penWidth, pens * 44);
-    assert.equal(dock.foldSecondary, folded);
+    assert.equal(dock.showSelect, select);
+    assert.equal(dock.showShape, shape);
+    assert.equal(dock.historyTop, historyTop);
     assert.equal(dock.showPages, pages);
     assert.ok(dock.width + 16 <= width);
   }
+});
+
+test('Windows editor overlay yields to panels and fits the remaining canvas', async () => {
+  const {windowsEditorOverlayLayout} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  assert.deepEqual(windowsEditorOverlayLayout(1024,720,64,120,false),
+    {maxWidth:560,maxHeight:524,bottom:120,side:16});
+  assert.deepEqual(windowsEditorOverlayLayout(320,700,64,120,false),
+    {maxWidth:288,maxHeight:504,bottom:120,side:16});
+  assert.equal(windowsEditorOverlayLayout(1024,720,64,120,true),undefined);
+  assert.equal(windowsEditorOverlayLayout(320,220,64,120,false),undefined);
 });
 
 test('Windows keeps the landscape rail proportions while sizing to resolution and display scaling', async () => {

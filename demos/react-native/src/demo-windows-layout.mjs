@@ -5,11 +5,24 @@ export const landscapeChromeGap = 8;
 // in More without changing their saved order or the active Runtime tool.
 export function windowsEditorDock(width) {
   const visiblePens = width > 1260 ? 4.5 : width > 1100 ? 3.5 : width > 820 ? 2.5 : width > 550 ? 1.5 : 1;
-  const foldSecondary = width <= 930;
+  const phone = width <= 550;
+  const showSelect = width > 730;
+  const showShape = width > 930;
+  const historyTop = width <= 1150;
   const penWidth = 44 * visiblePens;
-  const toolCount = foldSecondary ? 3 : 5;
-  return {penWidth, foldSecondary, showPages: width > 550,
-    width: penWidth + toolCount * 46 + 2 * 17 + (toolCount + 2) * 3 + 2 * 14};
+  const toolCount = 1 + Number(showSelect) + Number(showShape);
+  const dividers = phone ? 0 : 2;
+  return {penWidth, phone, showSelect, showShape, historyTop, showPages: !phone,
+    width: penWidth + toolCount * 46 + dividers * 17 + (toolCount + dividers) * 3 + 2 * 14};
+}
+
+// Optional editor overlay lives above the dock, between the header and bottom
+// controls. An open panel or dialog owns that area until it closes.
+export function windowsEditorOverlayLayout(width, height, topInset, bottomInset, suppressed) {
+  const maxWidth = Math.min(560, Math.max(0, width - 32));
+  const maxHeight = Math.max(0, height - topInset - bottomInset - 12);
+  if (suppressed || maxWidth < 200 || maxHeight < 44) return undefined;
+  return {maxWidth, maxHeight, bottom: bottomInset, side:16};
 }
 
 // When an outward-opening palette would be cramped, keep its trigger fixed and

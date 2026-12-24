@@ -76,8 +76,19 @@ The Demo accepts optional `files` callbacks. `pickImage()` returns image bytes
 and the PNG, JPEG, or WebP MIME type, or `null` on cancellation.
 `shareImage(filename, bytes)` saves or shares an image with the platform's
 file UI. The iOS Demo module supplies both callbacks. The Windows sample
-supplies the image picker. Other RN hosts can provide their own callbacks.
+supplies an image picker and a save-file dialog for exported PNG or JPEG bytes.
+Other RN hosts can provide their own callbacks.
 The relevant buttons are enabled when the host provides the capability.
+
+The Windows editor has an internal `WindowsEditorOverlaySlot` seam for an
+optional in-canvas input. Its call site is in `AxiomDemo`, inside the existing
+Windows chrome provider; an integration may pass its own child there without
+moving the canvas or the controller. With no child it mounts nothing. The slot
+is centered above the bottom controls, constrained by the available viewport,
+and yields to open tool, selection, diagnostic, file and Live surfaces. Its
+`ChromePanel` registers the eventual input area with the Windows canvas cutout.
+The child owns its focus and submission behavior; this seam does not add an SDK
+or public Demo API.
 
 ### Choosing tools in a narrow window
 

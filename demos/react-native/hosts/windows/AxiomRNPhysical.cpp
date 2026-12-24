@@ -7,7 +7,10 @@
 #pragma comment(lib, "advapi32.lib")
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <optional>
+#include <utility>
 #include <winrt/Microsoft.Windows.Storage.Pickers.h>
 #include <winrt/Windows.Security.Cryptography.h>
 #include <winrt/Windows.Storage.h>
@@ -112,6 +115,50 @@ winrt::fire_and_forget pickProjectFile(ReactContext context, ReactPromise<std::o
     catch (const std::exception& error) { promise.Reject(error.what()); }
 }
 
+winrt::fire_and_forget saveImageFile(ReactContext context, std::string filename, std::string base64,
+                                    ReactPromise<void> promise) {
+  using winrt::Microsoft::Windows::Storage::Pickers::FileSavePicker;
+  using winrt::Windows::Security::Cryptography::CryptographicBuffer;
+  try {
+    const auto owner = ReactCoreInjection::GetTopLevelWindowId(context.Properties().Handle());
+    if (!owner) { promise.Reject(L"找不到文件保存窗口。"); co_return; }
+    const auto dot = filename.find_last_of('.');
+    const auto extension = dot == std::string::npos ? std::string{} : filename.substr(dot);
+    if (extension != ".png" && extension != ".jpg" && extension != ".jpeg") {
+      promise.Reject(L"不支持的图片格式。"); co_return;
+    }
+    // Bound data crossing the demo bridge before decoding or opening a picker.
+    if (base64.empty() || base64.size() > 128u * 1024u * 1024u) {
+      promise.Reject(L"图片为空或过大，无法保存。"); co_return;
+    }
+    const auto buffer = CryptographicBuffer::DecodeFromBase64String(winrt::to_hstring(base64));
+    winrt::com_array<uint8_t> bytes;
+    CryptographicBuffer::CopyToByteArray(buffer, bytes);
+    if (bytes.empty()) { promise.Reject(L"图片为空，无法保存。"); co_return; }
+    const auto ext = winrt::to_hstring(extension);
+    const FileSavePicker picker{winrt::Microsoft::UI::WindowId{owner}};
+    picker.SuggestedFileName(L"axiom-board");
+    picker.DefaultFileExtension(ext);
+    picker.FileTypeChoices().Insert(extension == ".png" ? L"PNG 图片" : L"JPEG 图片",
+      winrt::single_threaded_vector<winrt::hstring>({ext}));
+    const auto result = co_await picker.PickSaveFileAsync();
+    if (!result) { promise.Resolve(); co_return; }
+    const auto path = result.Path();
+    const auto chosenExtension = std::filesystem::path(path.c_str()).extension().wstring();
+    const bool matches = extension == ".png" ? _wcsicmp(chosenExtension.c_str(), L".png") == 0
+      : _wcsicmp(chosenExtension.c_str(), L".jpg") == 0 || _wcsicmp(chosenExtension.c_str(), L".jpeg") == 0;
+    if (!matches) { promise.Reject(L"文件扩展名与导出格式不一致。"); co_return; }
+    co_await winrt::resume_background();
+    std::ofstream output(path.c_str(), std::ios::binary | std::ios::trunc);
+    if (!output) { promise.Reject(L"无法打开所选文件。"); co_return; }
+    output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    output.close();
+    if (!output) { promise.Reject(L"保存图片失败。"); co_return; }
+    promise.Resolve();
+  } catch (const winrt::hresult_error& error) { promise.Reject(error.message().c_str()); }
+    catch (const std::exception& error) { promise.Reject(error.what()); }
+}
+
 // Host preferences are independent of the SDK and of any open board.
 REACT_MODULE(AxiomDemoPreferences)
 struct AxiomDemoPreferences {
@@ -149,6 +196,13 @@ struct AxiomDemoImagePicker {
   REACT_METHOD(pickProject)
   void pickProject(ReactPromise<std::optional<std::string>> promise) noexcept {
     context.UIDispatcher().Post([context = context, promise] { pickProjectFile(context, promise); });
+  }
+
+  REACT_METHOD(saveImage)
+  void saveImage(std::string filename, std::string base64, ReactPromise<void> promise) noexcept {
+    context.UIDispatcher().Post([context = context, filename = std::move(filename), base64 = std::move(base64), promise]() mutable {
+      saveImageFile(context, std::move(filename), std::move(base64), promise);
+    });
   }
 
   ReactContext context;

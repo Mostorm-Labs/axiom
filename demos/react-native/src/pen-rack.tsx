@@ -41,6 +41,7 @@ type Props = {
   color:(id:Pen)=>string|undefined; storage:Preferences;
   select:(preset:DemoBrush)=>void; erase:()=>void; badge?:React.ReactNode;
   fixedSlotWidth?:boolean;
+  desktopHover?:boolean;
 };
 const clamp=(x:number,max:number)=>Math.max(0,Math.min(x,max));
 
@@ -56,6 +57,8 @@ export function PenRack(props:Props) {
   const scroll=useRef(new Animated.Value(0)).current;
   const offsets=useRef(penOrder.map(()=>new Animated.Value(0))).current;
   const [held,setHeld]=useState<InstrumentId>();
+  const [hovered,setHovered]=useState<InstrumentId>();
+  const [focused,setFocused]=useState<InstrumentId>();
   const left=useRef(0);
   const rail=useRef<View>(null);
   const [edge,setEdge]=useState(0);
@@ -174,6 +177,15 @@ export function PenRack(props:Props) {
                   event.preventDefault();move(i,i+(event.key==='ArrowRight'?1:-1));
                 } else if(event.key==='Enter'||event.key===' '){event.preventDefault();reveal(i);select(p)}
               }} : {})}
+            {...(Platform.OS==='windows' ? {onKeyDown:(event:{nativeEvent:{key:string;altKey?:boolean};preventDefault:()=>void})=>{
+              if(!props.ready)return;
+              const {key,altKey}=event.nativeEvent;
+              if(altKey && (key==='ArrowLeft' || key==='ArrowRight')){
+                event.preventDefault();move(i,i+(key==='ArrowRight'?1:-1));
+              } else if(key==='Enter' || key===' '){event.preventDefault();reveal(i);select(p)}
+            }} : {})}
+            {...(props.desktopHover ? {onPointerEnter:()=>setHovered(p.id),onPointerLeave:()=>setHovered(undefined),
+              onFocus:()=>setFocused(p.id),onBlur:()=>setFocused(undefined)} : {})}
             accessibilityActions={[{name:'activate'},{name:'decrement',label:'向左移'},{name:'increment',label:'向右移'}]}
             onAccessibilityAction={({nativeEvent:{actionName}})=>{
               if(!props.ready)return;
@@ -184,7 +196,9 @@ export function PenRack(props:Props) {
             onResponderGrant={e=>start(e,i)} onResponderMove={update}
             onResponderRelease={finish} onResponderTerminate={cancel}
             onResponderTerminationRequest={()=>false}
-            style={[styles.cell,{width:slot,zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
+            style={[styles.cell,props.desktopHover && (hovered===p.id || focused===p.id) && !held &&
+              {backgroundColor:props.dark?'#ffffff12':'#5e6ad214',borderRadius:10},
+              {width:slot,zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
               transform:[{translateX:offsets[i]}]}]}>
             <Instrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id}/>
             {selected && p.id!=='eraser' && props.badge}
