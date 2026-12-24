@@ -5,8 +5,15 @@ import {startLoopbackGateway} from '../dist/gateway.js';
 import {createHeadlessHost} from '../../../sdk/native/node/controller.mjs';
 import {createExclusiveOwner} from './owner.mjs';
 import {createHeadlessGatewayAgent} from './agent.mjs';
+import {authorizeProjectDirectory} from '../../../sdk/native/node/project-files.mjs';
 
-let host, owner, gateway, agent, config, finished=false;
+let host, owner, gateway, agent, config, projectDirectory, finished=false;
+const decodeProjectBytes=value=>{
+  if(typeof value!=='string' || value.length>44*1024*1024 || value.length%4!==0) throw Error('INVALID_REQUEST');
+  const bytes=Buffer.from(value,'base64');
+  if(bytes.toString('base64')!==value) throw Error('INVALID_REQUEST');
+  return new Uint8Array(bytes);
+};
 const reply=(id,result,error)=>process.stdout.write(JSON.stringify(error?{id,error}:{id,result})+'\n');
 const stopAgent=()=>{agent?.stop();agent=undefined;};
 async function cleanup() {
@@ -23,6 +30,7 @@ async function command(message) {
   if(message.action==='start'&&!host) {
     config=message.config;
     if(!config || typeof config!=='object')throw Error('INVALID_CONFIG');
+    if(config.projectDirectory!==undefined) projectDirectory=await authorizeProjectDirectory(config.projectDirectory);
     host=await createHeadlessHost({library:config.library,directory:config.directory,onFailure:()=>{owner?.revoke();stopAgent();}});
     owner=await createExclusiveOwner({host,documentId:config.documentId});
     if(owner.mode==='blocked')throw Error('RECOVERY_REQUIRED');
@@ -31,6 +39,29 @@ async function command(message) {
     return {port:gateway.port,mode:owner.mode,nextRevision:owner.nextRevision};
   }
   if(!owner||!gateway)throw Error('NOT_STARTED');
+  if(message.action==='openProject' || message.action==='openProjectFile') {
+    if(!Array.isArray(message.resources) || message.resources.length>4096) throw Error('INVALID_REQUEST');
+    const resources=new Map();let total=0;
+    for(const item of message.resources) {
+      if(!item || !/^sha256:[0-9a-f]{64}$/.test(item.sha256) || typeof item.bytes!=='string' || resources.has(item.sha256)) throw Error('INVALID_REQUEST');
+      const bytes=decodeProjectBytes(item.bytes);total+=bytes.length;if(total>32*1024*1024)throw Error('REQUEST_TOO_LARGE');
+      resources.set(item.sha256,bytes);
+    }
+    let source;
+    if(message.action==='openProjectFile') {
+      if(!projectDirectory)throw Error('PROJECT_DIRECTORY_UNAVAILABLE');
+      source=await projectDirectory.read(message.name);
+    } else source={bytes:decodeProjectBytes(message.project)};
+    await owner.openProject(source.bytes,entry=>resources.get(entry.sha256));
+    if(message.authorize===true)await startAgent(true);
+    return {mode:owner.mode,...(source.sha256?{sourceSha256:source.sha256}:{})};
+  }
+  if(message.action==='exportProject') return {project:Buffer.from(await owner.exportProject()).toString('base64')};
+  if(message.action==='saveProjectAs') {
+    if(!projectDirectory)throw Error('PROJECT_DIRECTORY_UNAVAILABLE');
+    const bytes=await owner.exportProject(), result=await projectDirectory.create(message.name,bytes);
+    return {status:'saved',sha256:result.sha256};
+  }
   if(message.action==='beginBrowser') {await owner.beginBrowser();return {nextRevision:owner.nextRevision};}
   if(message.action==='takeFromBrowser') {
     await owner.takeFromBrowser(async revision=>{if(message.checkpoint?.restore?.documentRevision!==revision)throw Error('CHECKPOINT_INVALID');return message.checkpoint;});
@@ -54,7 +85,11 @@ lines.on('line',line=>{
       const value=await command(message);reply(message.id,value);
       if(message.action==='stop')lines.close();
     } catch(error) {
-      const code=['RECOVERY_REQUIRED','INVALID_CONFIG','INVALID_REQUEST','REQUEST_TOO_LARGE','NOT_STARTED','ALREADY_STARTED','CHECKPOINT_INVALID','OWNER_UNAVAILABLE'].includes(error?.message)?error.message:'HOST_FAILED';
+      const code=['RECOVERY_REQUIRED','INVALID_CONFIG','INVALID_REQUEST','REQUEST_TOO_LARGE','NOT_STARTED','ALREADY_STARTED','CHECKPOINT_INVALID','OWNER_UNAVAILABLE',
+        'PROJECT_INVALID','PROJECT_VERSION_UNSUPPORTED','PROJECT_SNAPSHOT_REJECTED','PROJECT_RESOURCE_CORRUPT','PROJECT_RESOURCE_MISSING','PROJECT_RESOURCE_MISMATCH',
+        'PROJECT_TOO_LARGE','PROJECT_CHANGED','PROJECT_DIRECTORY_UNAVAILABLE','PROJECT_DIRECTORY_INVALID','PROJECT_DIRECTORY_CHANGED',
+        'PROJECT_NAME_INVALID','PROJECT_FILE_INVALID','PROJECT_FILE_CHANGED','PROJECT_FILE_EXISTS','PROJECT_FILE_IO_FAILED','PROJECT_PUBLISH_OUTCOME_UNKNOWN',
+        'CHECKPOINT_DOCUMENT_MISMATCH','REVISION_EXHAUSTED'].includes(error?.message)?error.message:'HOST_FAILED';
       reply(message?.id??null,undefined,code);
       if(!owner||!gateway){await cleanup();lines.close();process.exitCode=1;}
     }

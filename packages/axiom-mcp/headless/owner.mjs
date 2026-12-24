@@ -1,6 +1,7 @@
 // Private opt-in host: the SDK Runtime owns the document. This module owns
 // only writer admission and checkpoint custody for one authorized document.
 import {captureCheckpoint, restoreCheckpoint, validateCheckpoint} from '../../../sdk/native/node/checkpoint.mjs';
+import {captureProjectBundle, decodeProjectBundle, openProjectBundle} from '../../../sdk/native/node/project-bundle.mjs';
 
 const fail = code => {throw Error(code);};
 const next = checkpoint => {
@@ -18,10 +19,15 @@ export async function createExclusiveOwner({host, documentId}) {
        (record.revoked!==undefined && typeof record.revoked!=='boolean') ||
        (!record.checkpoint && record.status!=='browser')) return fail('STORE_INVALID');
     if(record.checkpoint) await validateCheckpoint(record.checkpoint,documentId);
+    if(record.projectSource!==undefined) {
+      if(typeof record.projectSource!=='string' || record.projectSource.length>44*1024*1024) return fail('STORE_INVALID');
+      const project=await decodeProjectBundle(new Uint8Array(Buffer.from(record.projectSource,'base64')));
+      if(project.manifest.documentId!==documentId) return fail('STORE_INVALID');
+    }
     mode=record.status==='clean'?'stored':'blocked';
   }
-  const save = async(status, checkpoint, revoked=record?.revoked===true) => {
-    const value={version:1,documentId,status,checkpoint,revoked};
+  const save = async(status, checkpoint, revoked=record?.revoked===true, projectSource=record?.projectSource) => {
+    const value={version:1,documentId,status,checkpoint,revoked,...(projectSource===undefined?{}:{projectSource})};
     await host.writeStore(value); record=value;
   };
   const queue = fn => {const work=tail.then(fn);tail=work.catch(()=>{});return work;};
@@ -76,6 +82,42 @@ export async function createExclusiveOwner({host, documentId}) {
       mode='transition';
       try {controller=await restoreCheckpoint(host,record.checkpoint,options);mode='headless';}
       catch(error) {mode='blocked';throw error;}
+    },
+    // Administrative import: no existing writer or stored document may be
+    // replaced. The original container is kept with the durable checkpoint.
+    async openProject(bytes, resolveResource) {
+      if(mode!=='empty' || !(bytes instanceof Uint8Array) || bytes.length>32*1024*1024) return fail('OWNER_UNAVAILABLE');
+      bytes=bytes.slice();
+      mode='transition';
+      let project,revision;
+      try {
+        project=await decodeProjectBundle(bytes);
+        if(project.manifest.documentId!==documentId) return fail('CHECKPOINT_DOCUMENT_MISMATCH');
+        revision=BigInt(project.manifest.documentRevision)+1n;
+        if(revision>(1n<<64n)-1n) return fail('REVISION_EXHAUSTED');
+      } catch(error) {mode='empty';throw error;}
+      try {
+        controller=(await openProjectBundle(host,bytes,{resolveResource})).controller;
+        const checkpoint=await captureCheckpoint(controller,documentId,revision.toString());
+        await save('clean',checkpoint,false,Buffer.from(bytes).toString('base64'));mode='headless';
+      } catch(error) {if(controller) await controller.close().catch(()=>{});controller=undefined;mode='blocked';throw error;}
+    },
+    // A returned bundle is a copy, never a path or a replacement of the input.
+    // The caller must publish it under its own authorized file policy.
+    async exportProject() {
+      if(!allowed()) return fail('OWNER_UNAVAILABLE');
+      return queue(async()=>{
+        if(!allowed() || record.status!=='clean') return fail('OWNER_UNAVAILABLE');
+        try {
+          const original=record.projectSource ? await decodeProjectBundle(new Uint8Array(Buffer.from(record.projectSource,'base64'))) : undefined;
+          const revision=next(record.checkpoint), before=await controller.readState();
+          const bytes=await captureProjectBundle(controller,documentId,revision,original);
+          const checkpoint=await captureCheckpoint(controller,documentId,revision);
+          const after=await controller.readState();
+          if(before.generation!==after.generation) return fail('PROJECT_CHANGED');
+          await save('clean',checkpoint);return bytes;
+        } catch(error) {fence();mode='blocked';throw error;}
+      });
     },
     async beginBrowser() {
       if(mode!=='empty') return fail('OWNER_UNAVAILABLE');
