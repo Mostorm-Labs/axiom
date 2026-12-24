@@ -117,28 +117,7 @@ jobs:
       - name: Check whitespace
         run: git diff --check
 
-  semantic-v2-detect:
-    runs-on: ubuntu-24.04
-    outputs:
-      locked: ${{ steps.lock.outputs.locked }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - id: lock
-        shell: bash
-        run: |
-          if [[ -f semantic-sdk.lock.json ]]; then
-            echo "locked=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "SEMANTIC_V2_NOT_LOCKED"
-            echo "locked=false" >> "$GITHUB_OUTPUT"
-          fi
-
   semantic-v2-validation:
-    needs: semantic-v2-detect
-    if: needs.semantic-v2-detect.outputs.locked == 'true'
     uses: ./.github/workflows/semantic-sdk-consumer-validation.yml
     with:
       checkout_ref: ${{ github.sha }}
@@ -148,15 +127,3 @@ jobs:
       include_ios: ${{ inputs.include_ios }}
     permissions:
       contents: read
-  semantic-v2-result:
-    if: ${{ always() }}
-    needs: [semantic-v2-detect, semantic-v2-validation]
-    runs-on: ubuntu-24.04
-    steps:
-      - env:
-          DETECT: ${{ needs.semantic-v2-detect.result }}
-          LOCKED: ${{ needs.semantic-v2-detect.outputs.locked }}
-          VALIDATE: ${{ needs.semantic-v2-validation.result }}
-        run: |
-          test "$DETECT" = success
-          if [ "$LOCKED" = true ]; then test "$VALIDATE" = success; elif [ "$LOCKED" = false ]; then test "$VALIDATE" = skipped; else exit 1; fi
