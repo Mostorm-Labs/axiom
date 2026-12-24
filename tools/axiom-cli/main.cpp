@@ -17,6 +17,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
 using J = axiom::cli::core::Json;
@@ -58,6 +59,17 @@ static J parse_bounds(const std::string& input) {
 }
 int main(int argc,char** argv) {
   try {
+    // Optional source-profile project host. Its path is explicitly selected by
+    // the caller; the ordinary standalone Scene CLI remains unchanged.
+    if(argc>=2 && std::string(argv[1])=="project") {
+      const char* helper=std::getenv("AXIOM_CLI_PROJECT_HELPER");
+      if(!helper || helper[0]!='/') fail(2,"PROJECT_HELPER_NOT_CONFIGURED");
+      std::vector<char*> arguments{const_cast<char*>("node"),const_cast<char*>(helper)};
+      for(int i=2;i<argc;++i) arguments.push_back(argv[i]);
+      arguments.push_back(nullptr);
+      execvp("node",arguments.data());
+      fail(5,"PROJECT_HELPER_UNAVAILABLE");
+    }
 #ifdef AXIOM_CLI_MCP
     if(argc>=2 && std::string(argv[1])=="mcp") {
 #ifdef AXIOM_CLI_LIVE

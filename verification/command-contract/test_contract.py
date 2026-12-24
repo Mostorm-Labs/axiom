@@ -73,10 +73,12 @@ def main():
             if t.get('method'):
                 assert "'" + t['method'] + "'" in live_source, t['name']
         cli_source = (ROOT / 'tools/axiom-cli/main.cpp').read_text()
+        project_source = (ROOT / 'tools/axiom-cli/project.mjs').read_text()
         for cli in contract['cli']:
             assert '"' + cli['action'] + '"' in cli_source, cli['action']
             for option in re.findall(r'--[a-z-]+', cli['syntax']):
-                assert '"' + option + '"' in cli_source, option
+                source = project_source if cli['action'] == 'project' else cli_source
+                assert ('"' + option + '"' in source or "'" + option + "'" in source), option
         print('PASS C1 descriptors and W0 Live names/descriptions/methods with P1 discovery')
         for case in corpus['draft']:
             result = request('tools/call', {'name': case['tool'], 'arguments': expand(case['arguments'], values)})

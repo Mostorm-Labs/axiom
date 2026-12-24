@@ -49,6 +49,43 @@ Basis is an opaque complete SDK value, never reconstructed or narrowed by RPC.
 The Agent advertises `scene.patchAtomic` only if its SDK actually guarantees
 atomicity. Ordinary scene.patch and import may return a partial result.
 
+The additive `document.basis`, `document.createShape` and `document.transform` capabilities operate
+on the existing SDK Controller without exporting Scene JSON. This permits a
+bounded shape creation even when a full project contains images or other
+content outside the Scene subset. `document.basis` takes only `{target}` and
+returns `{basis,index,resources}`. The index contains object IDs and kinds;
+the resource summary contains manifest IDs, kinds, lengths, revisions and
+hashes, never resource bytes or live tokens. The Agent reads twice and rejects
+if generation or resource manifest changes during the summary. For a hierarchy
+that the SDK's root-only index cannot enumerate, the result instead contains
+`index:null` and `indexStatus:"unsupported"`; the basis and resource summary
+remain available. When supported, `visibleIndex` separately reports the visible
+scene IDs and kinds at the same generation; it is not a complete canonical
+index. Callers may also use an independently known object ID.
+`document.createShape` takes `{target,basis,shape}` where
+`shape` has a nonzero caller-supplied 128-bit `objectId`, a supported shape
+kind, bounds and optional style. The Agent compares every basis identity and
+generation field against a fresh Controller read, then supplies the generation
+and object ID to `createShape`; the Runtime is the final admission and commit
+owner. `document.transform` accepts a bounded unique list of object IDs and a
+six-number affine matrix and delegates to the SDK `transformObjects` path.
+Project and Scene reads are distinct per-session write fences: a project
+write needs a fresh `document.basis`, while Scene writes still need `scene.read`.
+
+When a trusted exclusive owner supplies managed-project capabilities, it may
+advertise `document.managedInfo` and `document.managedSave`. The former returns
+the managed ID, document ID, saved revision and content hash, or
+`{status:"saveAsRequired"}` for an external document. The latter requires that
+stamp and the client's fresh project basis. A version mismatch detected before the file write
+returns `{status:"conflict"}`; a successful result is the next stamp. The
+owner keeps its active lease private and validates it at publication. Each
+Gateway session still needs its own read and write grant. A transport error
+after dispatch remains an unknown outcome and must not be replayed.
+Each attempted write consumes its matching read. This is not a general project
+object-editing API and does not itself open or save a file. A returned commit
+is not a cloud acknowledgement; the W5 Headless owner returns after its local
+checkpoint, whereas a browser Controller has no implied durable save.
+
 JSON-RPC errors have `{code,message,data?}`. Codes -32700, -32600, -32601,
 -32602 and -32603 have their standard meanings. Use -32001 for access denied,
 -32002 for unavailable, revoked or stale target, -32003 for unsupported
@@ -56,8 +93,9 @@ capability, -32004 for limit exceeded, -32005 for operation timeout and -32006
 for an unknown write outcome. Error details MUST NOT include credentials.
 The server dispatches at most one request per target at a time and does not
 queue. Additional calls return `LIVE_BUSY_NOT_DISPATCHED`; they are known not
-to have reached the Agent. Every write requires a successful `scene.read` on
-the current connection and the exact complete basis it returned. A dispatched
+to have reached the Agent. Scene writes require a successful `scene.read` and
+document writes require a successful `document.basis` on the current
+connection, with the exact complete basis it returned. A dispatched
 write consumes that read, regardless of success, rejection, error or unknown
 outcome; a later write requires another read. Missing read and mismatched basis
 return `LIVE_READ_REQUIRED_NOT_DISPATCHED` and

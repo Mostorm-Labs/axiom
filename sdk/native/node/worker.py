@@ -2,6 +2,7 @@
 import base64
 import ctypes
 import fcntl
+import hashlib
 import json
 import os
 import secrets
@@ -11,6 +12,7 @@ import time
 
 MAX_FRAME = 192 * 1024 * 1024
 MAX_BYTES = 128 * 1024 * 1024
+MAX_PROJECT = 32 * 1024 * 1024
 lib = ctypes.CDLL(sys.argv[1])
 buf = ctypes.c_uint64
 lib.axiom_native_initialize.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
@@ -73,7 +75,8 @@ def acquire(directory):
         info = os.fstat(opened_lock)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o077:
             raise ValueError('INVALID_LOCK')
-        fcntl.flock(opened_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try: fcntl.flock(opened_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: raise ValueError('OWNER_BUSY')
     except BaseException:
         if opened_lock is not None: os.close(opened_lock)
         os.close(opened_dir)
@@ -106,6 +109,58 @@ def write_store(value):
         try: os.unlink(name, dir_fd=directory_fd)
         except FileNotFoundError: pass
 
+def read_managed():
+    try: fd = os.open('project.axiom', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    except FileNotFoundError: raise ValueError('MANAGED_FILE_MISSING')
+    except OSError: raise ValueError('MANAGED_FILE_INVALID')
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1 or before.st_mode & 0o077 or before.st_size > MAX_PROJECT:
+            raise ValueError('MANAGED_FILE_INVALID')
+        with os.fdopen(fd, 'rb', closefd=False) as stream: data = stream.read(MAX_PROJECT + 1)
+        after = os.fstat(fd)
+        if len(data) > MAX_PROJECT or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError('MANAGED_SOURCE_CHANGED')
+        return data, before
+    finally: os.close(fd)
+
+def write_managed(data, expected):
+    if not data or len(data) > MAX_PROJECT: raise ValueError('PROJECT_TOO_LARGE')
+    before = None
+    if expected is not None:
+        if not isinstance(expected, str) or len(expected) != 71 or not expected.startswith('sha256:') or any(c not in '0123456789abcdef' for c in expected[7:]):
+            raise ValueError('MANAGED_SOURCE_CHANGED')
+        current, before = read_managed()
+        if 'sha256:' + hashlib.sha256(current).hexdigest() != expected: raise ValueError('MANAGED_SOURCE_CHANGED')
+    name = '.project-' + secrets.token_hex(16)
+    fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
+    published = False
+    try:
+        with os.fdopen(fd, 'wb', closefd=False) as stream: stream.write(data); stream.flush(); os.fsync(fd)
+        if before is None:
+            try: os.link(name, 'project.axiom', src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+            except FileExistsError: raise ValueError('MANAGED_ALREADY_EXISTS')
+        else:
+            try: current = os.stat('project.axiom', dir_fd=directory_fd, follow_symlinks=False)
+            except FileNotFoundError: raise ValueError('MANAGED_SOURCE_CHANGED')
+            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns):
+                raise ValueError('MANAGED_SOURCE_CHANGED')
+            os.replace(name, 'project.axiom', src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        published = True
+        try: os.fsync(directory_fd)
+        except OSError: raise ValueError('MANAGED_OUTCOME_UNKNOWN')
+        return 'sha256:' + hashlib.sha256(data).hexdigest()
+    finally:
+        try: os.close(fd)
+        except OSError:
+            if published: raise ValueError('MANAGED_OUTCOME_UNKNOWN')
+            raise
+        try: os.unlink(name, dir_fd=directory_fd)
+        except FileNotFoundError: pass
+        except OSError:
+            if published: raise ValueError('MANAGED_OUTCOME_UNKNOWN')
+            raise
+
 if lib.axiom_native_initialize(None, 0) != 0:
     sys.exit(1)
 try:
@@ -127,6 +182,13 @@ try:
                 result = {'state':read_store()}
             elif action == 'store.write' and directory_fd is not None:
                 write_store(message['state']); result = {}
+            elif action == 'managed.read' and directory_fd is not None:
+                data, _ = read_managed(); result = {'bytes':base64.b64encode(data).decode()}
+            elif action == 'managed.create' and directory_fd is not None:
+                result = {'sha256':write_managed(unpack(message['bytes']), None)}
+            elif action == 'managed.replace' and directory_fd is not None:
+                if not isinstance(message.get('expected'), str): raise ValueError('MANAGED_SOURCE_CHANGED')
+                result = {'sha256':write_managed(unpack(message['bytes']), message['expected'])}
             elif action == 'open' and session is None:
                 options = json.dumps(message['options'], separators=(',', ':')).encode()
                 payload = unpack(message.get('bytes', ''))
@@ -159,7 +221,7 @@ try:
             response = {'id':request_id, 'result':result}
         except Exception as error:
             response = {'id':message.get('id') if isinstance(message, dict) else None,
-                        'error':str(error) if str(error) in ('NATIVE_OUTCOME_UNKNOWN', 'OPEN_REJECTED', 'CLOSE_REJECTED') else 'HOST_REQUEST_FAILED'}
+                        'error':str(error) if str(error) in ('NATIVE_OUTCOME_UNKNOWN', 'OPEN_REJECTED', 'CLOSE_REJECTED', 'OWNER_BUSY', 'MANAGED_FILE_MISSING', 'MANAGED_FILE_INVALID', 'MANAGED_SOURCE_CHANGED', 'MANAGED_ALREADY_EXISTS', 'MANAGED_OUTCOME_UNKNOWN', 'PROJECT_TOO_LARGE') else 'HOST_REQUEST_FAILED'}
         sys.stdout.write(json.dumps(response, separators=(',', ':')) + '\n')
         sys.stdout.flush()
         if response.get('error') == 'NATIVE_OUTCOME_UNKNOWN':

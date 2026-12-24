@@ -30,8 +30,8 @@ bool utf16_limit(const std::string& s, std::size_t max_units) {
 }
 bool id(const Json& v) { return v.is_string() && !v.get_ref<const std::string&>().empty() && utf16_limit(v.get_ref<const std::string&>(),256); }
 bool name(const Json& v) { return v.is_string() && utf16_limit(v.get_ref<const std::string&>(),256); }
-const std::set<std::string> methods = {"scene.read", "scene.import", "scene.patch", "scene.patchAtomic", "scene.screenshot"};
-bool write_method(const std::string& m) { return m == "scene.import" || m == "scene.patch" || m == "scene.patchAtomic"; }
+const std::set<std::string> methods = {"scene.read", "scene.import", "scene.patch", "scene.patchAtomic", "scene.screenshot", "document.basis", "document.createShape", "document.transform", "document.managedInfo", "document.managedSave"};
+bool write_method(const std::string& m) { return m == "scene.import" || m == "scene.patch" || m == "scene.patchAtomic" || m == "document.createShape" || m == "document.transform" || m == "document.managedSave"; }
 std::string random_id() {
   unsigned char bytes[16];
   if (getentropy(bytes, sizeof(bytes)) != 0) fail("LIVE_RANDOM_FAILED");
@@ -48,7 +48,7 @@ bool valid_target(const Json& j) {
 } // namespace
 struct Registry::Impl {
   struct Pending { std::string id, method; bool write = false, done = false, timed_out = false; Json result; std::string error; std::condition_variable cv; };
-  struct Peer { Connection connection; Json registration, target; bool ready = false; bool revoked = false; Json basis; bool has_basis = false; std::shared_ptr<Pending> pending; };
+  struct Peer { Connection connection; Json registration, target; bool ready = false; bool revoked = false; Json basis; bool has_basis = false; std::string basis_method; std::shared_ptr<Pending> pending; };
   mutable std::mutex mutex;
   std::map<Handle, std::shared_ptr<Peer>> handles;
   std::map<Key, std::shared_ptr<Peer>> peers;
@@ -158,7 +158,7 @@ void Registry::response(const Handle& h, const Json& m) {
   else if (m.contains("error")) q->error = q->write ? "LIVE_WRITE_OUTCOME_UNKNOWN" : "LIVE_AGENT_ERROR";
   else {
     q->result = m["result"];
-    if (q->method == "scene.read" && q->result.is_object() && q->result.contains("basis") && q->result["basis"].is_object()) { p->basis = q->result["basis"]; p->has_basis = true; }
+    if ((q->method == "scene.read" || q->method == "document.basis") && q->result.is_object() && q->result.contains("basis") && q->result["basis"].is_object()) { p->basis = q->result["basis"]; p->has_basis = true; p->basis_method=q->method; }
   }
   q->done = true; q->cv.notify_all();
 }
@@ -168,13 +168,13 @@ Json Registry::call(const Json& target, const std::string& method, const Json& a
   if (write && impl_->read_only) fail("LIVE_ACCESS_DENIED");
   if (p->pending) fail("LIVE_BUSY_NOT_DISPATCHED");
   if (!arguments.is_object() || arguments.contains("target")) fail("LIVE_TARGET_INVALID");
-  if (write && !p->has_basis) fail("LIVE_READ_REQUIRED_NOT_DISPATCHED");
+  if (write && (!p->has_basis || p->basis_method != (method.rfind("document.",0)==0?"document.basis":"scene.read"))) fail("LIVE_READ_REQUIRED_NOT_DISPATCHED");
   if (write && (!arguments.contains("basis") || arguments["basis"] != p->basis)) fail("LIVE_BASIS_MISMATCH_NOT_DISPATCHED");
   auto q = std::make_shared<Impl::Pending>(); q->id = random_id(); q->method = method; q->write = write;
   Json params = arguments; params["target"] = p->target;
   Json message = {{"jsonrpc","2.0"},{"id",q->id},{"method",method},{"params",params}};
   if (message.dump().size() > 12u*1024u*1024u) fail("LIVE_LIMIT_EXCEEDED");
-  if (write || method == "scene.read") p->has_basis = false;
+  if (write || method == "scene.read" || method == "document.basis") p->has_basis = false;
   p->pending = q;
   bool sent = false; try { sent = p->connection.send(message); } catch (...) {}
   if (!sent) { impl_->drop(p); }
