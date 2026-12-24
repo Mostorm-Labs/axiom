@@ -164,34 +164,20 @@ an OS sandbox. A Runtime receipt, preview and a local copy are distinct from
 Axis durability or cloud acknowledgement; managed in-place saving still needs
 the exclusive W5 owner. Windows native hardware was not tested.
 
-### Reproduce three-way integration
+### Reproduce three-way integration from the integrated tree
 
-Starting in a clean W9 checkout, extract the exact accepted modules into fresh,
-untracked directories. Supply a matching W6 Web SDK build as shown below; if
-already built, skip the build steps and point `AXIOM_W9_WEB_SDK` at that build.
-Never reuse an SDK directory from a different revision or alter a shared SDK.
+Build a clean Web SDK from this checkout using the locked dependencies and the
+W5 build instructions. Point `AXIOM_W9_WEB_SDK` at that build and run:
 
 ```sh
-mkdir out/w9-w7-isolated out/w9-w8-isolated
-git archive 03443fd8374dbd7d13f8338ef21f34727f5a3611 tools/axiom-cli/layout | tar -x -C out/w9-w7-isolated
-git archive 4ac2f08927f8a7575d2894530bd4493de70cc1d2 packages/axiom-drawing-sandbox | tar -x -C out/w9-w8-isolated
-python3 tools/setup_build_environment.py --core --semantic --target web-wasm32 --facts-output out/w9-web-facts.json --status
-python3 tools/setup_build_environment.py --semantic --target web-wasm32 --offline --status
-python3 tools/bootstrap_deps.py --web
-python3 tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target web-wasm-webgl2 --variant release
-git clone --no-hardlinks --no-checkout . out/w9-w6-source
-git -C out/w9-w6-source checkout --detach a2404742aac8c41001c6814a820cdb3196340298
-ln -s ../../.deps out/w9-w6-source/.deps
-python3 out/w9-w6-source/plugins/axiom-orca/probe/build-web.py --facts out/w9-web-facts.json --skia .deps/skia-sdk/web-wasm-webgl2/release --emsdk .deps/emsdk --build out/w9-w6-web
-export AXIOM_W9_WEB_SDK="$PWD/out/w9-w6-web/sdk/web"
-export AXIOM_W9_W7_DIR="$PWD/out/w9-w7-isolated/tools/axiom-cli/layout"
-export AXIOM_W9_W8_DIR="$PWD/out/w9-w8-isolated/packages/axiom-drawing-sandbox"
+export AXIOM_W9_WEB_SDK="$PWD/out/integration-web-build/sdk/web"
 node verification/w9-agent-skills/web-sandbox.mjs out/w9-threeway-fresh
 ```
 
-The output directory must not exist. The program serves its test page only on
-loopback and runs headless Chrome; it retains PNGs, AXMB copies and evidence for
-inspection. Set `AXIOM_W9_CHROME` if Chrome is elsewhere. Any partial or
-unknown write stops the run and is not replayed. This is the W9 representative
-integration result; the separately authorized item 107 integration Worker must
-still run unified verification before the formal PR and merge.
+The output directory must not exist. The harness serves W7 and W8 directly from
+this checkout, verifies their bytes against HEAD, and requires the Web SDK to
+report that same clean revision. It uses headless Chrome on loopback and retains
+PNGs, AXMB copies and evidence for inspection. Set `AXIOM_W9_CHROME` if Chrome
+is elsewhere. Any partial or unknown write stops the run and is not replayed.
+The earlier W6-baseline result above is historical evidence, not a substitute
+for a run against the integrated revision.

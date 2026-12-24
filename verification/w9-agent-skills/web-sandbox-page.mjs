@@ -11,7 +11,7 @@ const known=(value)=>value.results[2].value.scene;
 const manifest=(catalog)=>catalog.entries.map(({resourceId,sha256})=>({resourceId,sha256}));
 const receipts=run=>run.results[1].value.results.map(({id,status,commit})=>({id,status,commit}));
 
-window.run=async()=>{
+window.run=async expectedRevision=>{
   const summary=[];
   for(const [style,doc] of [['calm','20000000000000000000000000000001'],['warm','20000000000000000000000000000002']]) {
     const mount=document.querySelector('#a'), reopenMount=document.querySelector('#b');
@@ -21,7 +21,7 @@ window.run=async()=>{
     try {
       client.register({target,controller:c,authorize:permission=>{grants.push(permission);return permission==='read'||permission==='write';}});
       const build=await c.readBuildInfo();
-      assert(build.sourceRevision==='a2404742aac8c41001c6814a820cdb3196340298' && build.dirty===false,'W6 matching Web SDK');
+      assert(build.sourceRevision===expectedRevision && build.dirty===false,'matching clean Web SDK');
       await c.fonts.load('noto-sans-latin');
       const changes=await (await fetch('/case/'+style)).json();
       // Reuse W8's parameterized example verbatim with W9's five-object template.

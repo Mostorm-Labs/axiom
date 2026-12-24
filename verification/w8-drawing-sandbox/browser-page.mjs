@@ -5,14 +5,14 @@ import {captureProjectBundle,openProjectBundle} from '/project-bundle.mjs';
 const doc='11111111111111111111111111111111', target={sessionId:'w8',canvasId:'a',connectionId:'a'}, targetB={sessionId:'w8',canvasId:'b',connectionId:'b'};
 const script=steps=>JSON.stringify({version:1,steps});
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
-window.run=async()=>{
+window.run=async expectedRevision=>{
   const a=await createController({mount:document.querySelector('#a'),documentId:doc,permission:'localSingleUser'});
   const b=await createController({mount:document.querySelector('#b'),documentId:'22222222222222222222222222222222',permission:'localSingleUser'});
   let reopened;const client=createWebCommandClient();let allowA=true,allowB=false;
   client.register({target,controller:a,authorize:p=>allowA});client.register({target:targetB,controller:b,authorize:p=>allowB});
   try {
     const build=await a.readBuildInfo();
-    assert(build.sourceRevision==='a2404742aac8c41001c6814a820cdb3196340298'&&build.dirty===false,'matching W6 Runtime');
+    assert(build.sourceRevision===expectedRevision&&build.dirty===false,'matching clean Runtime');
     const denied=await runDrawingScript({client,target:targetB,script:script([{op:'read'}])});assert(denied.error==='LIVE_ACCESS_DENIED','board B isolation');
     const first=await runExample(client,target);assert(first.status==='complete','example: '+JSON.stringify(first));
     const scene=first.results[2].value.scene,png=first.results[3].value;assert(scene.objects.length===2,'two generated');assert(png.bytes.length>100&&png.mimeType==='image/png','preview');

@@ -17,6 +17,10 @@ const dir=path.resolve(process.argv[2]);
 await mkdir(dir); // Refuse an existing directory, including a symlink.
 const directory=await realpath(dir), files=await authorizeProjectDirectory(directory);
 const library=path.join(sdk,'lib/axiom.framework/axiom');
+const sdkManifest=JSON.parse(await readFile(path.join(sdk,'native-manifest.json'),'utf8'));
+const revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+assert.equal(sdkManifest.source_revision,revision,'matching Native SDK revision');
+assert.equal(sdkManifest.dirty,false,'clean Native SDK');
 const generator=fileURLToPath(new URL('../../skills/axiom-scene/templates/two-step.mjs',import.meta.url));
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const file=n=>path.join(directory,n);
@@ -153,5 +157,5 @@ for (const [style,first,second,changed,documentId] of [
     if(host) await host.close();
   }
 }
-await writeFile(file('evidence.json'),JSON.stringify({sdkSource:'a2404742aac8c41001c6814a820cdb3196340298',cases:summary},null,2)+'\n',{flag:'wx'});
+await writeFile(file('evidence.json'),JSON.stringify({sdkSource:revision,cases:summary},null,2)+'\n',{flag:'wx'});
 console.log(JSON.stringify(summary,null,2));

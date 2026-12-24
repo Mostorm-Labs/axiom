@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {launchChrome} from '../../packages/axiom-mcp/test/chrome-probe.mjs';
@@ -38,7 +39,8 @@ test('bounded scripts on actual Web Runtime and AXMB reopen',{skip:!sdk&&'set AX
     const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
     await send('Runtime.enable');await send('Page.enable');await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});
     for(let i=0;i<400&&!await evaluate('Boolean(window.run)');i++)await new Promise(r=>setTimeout(r,25));
-    assert(await evaluate('Boolean(window.run)'));const result=await evaluate('window.run()');assert.equal(result.objects,4);
+    const revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+    assert(await evaluate('Boolean(window.run)'));const result=await evaluate(`window.run(${JSON.stringify(revision)})`);assert.equal(result.objects,4);
     console.log(JSON.stringify({browser:version.Browser,wasm:createHash('sha256').update(await readFile(path.join(sdk,'axiom.wasm'))).digest('hex'),...result}));
   } finally {if(browser)await closeBrowser(browser,socket);socket?.close();await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});}
 });

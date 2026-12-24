@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {launchChrome} from '../../packages/axiom-mcp/test/chrome-probe.mjs';
 import {closeBrowser} from '../web-test-cleanup.mjs';
+import {execFileSync} from 'node:child_process';
 
 const web=process.env.AXIOM_W7_WEB_SDK;
 test('real nested Sections, layout and project round trip', {skip:!web&&'set AXIOM_W7_WEB_SDK to matching build',timeout:180000},async()=>{
@@ -35,6 +36,8 @@ test('real nested Sections, layout and project round trip', {skip:!web&&'set AXI
     await send('Page.enable');await send('Runtime.enable');await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});
     for(let i=0;i<400&&!await evaluate('Boolean(window.run)');i++)await new Promise(r=>setTimeout(r,25));
     assert(await evaluate('Boolean(window.run)'),'browser fixture failed to load');
-    const result=await evaluate('window.run()');assert(result.png && result.projectHash);console.log(JSON.stringify(result));
+    const result=await evaluate('window.run()');assert(result.png && result.projectHash);
+    assert.equal(result.build.sourceRevision,execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim());
+    assert.equal(result.build.dirty,false);console.log(JSON.stringify(result));
   } finally {if(browser)await closeBrowser(browser,socket);socket?.close();await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});}
 });

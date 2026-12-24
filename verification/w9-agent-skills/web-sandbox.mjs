@@ -1,4 +1,4 @@
-// Reproduction host. W8 is loaded only from a verified, untracked archive.
+// Reproduction host. W7 and W8 are loaded directly from this checkout.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -11,19 +11,20 @@ import {authorizeProjectDirectory} from '../../sdk/native/node/project-files.mjs
 import {launchChrome} from '../../packages/axiom-mcp/test/chrome-probe.mjs';
 import {closeBrowser} from '../web-test-cleanup.mjs';
 
-const web=process.env.AXIOM_W9_WEB_SDK, w8=process.env.AXIOM_W9_W8_DIR, w7=process.env.AXIOM_W9_W7_DIR;
-if (!web||!w8||!w7||process.argv.length!==3) throw Error('Set AXIOM_W9_WEB_SDK, AXIOM_W9_W8_DIR and AXIOM_W9_W7_DIR; pass one fresh output directory');
+const web=process.env.AXIOM_W9_WEB_SDK;
+if (!web||process.argv.length!==3) throw Error('Set AXIOM_W9_WEB_SDK and pass one fresh output directory');
+const w8=fileURLToPath(new URL('../../packages/axiom-drawing-sandbox/',import.meta.url));
+const w7=fileURLToPath(new URL('../../tools/axiom-cli/layout/',import.meta.url));
 const root=path.resolve(process.argv[2]);await mkdir(root);
 const directory=await realpath(root), files=await authorizeProjectDirectory(directory), sdk=await realpath(web), sandbox=await realpath(w8), layout=await realpath(w7);
-const revision='4ac2f08927f8a7575d2894530bd4493de70cc1d2';
-const layoutRevision='03443fd8374dbd7d13f8338ef21f34727f5a3611';
+const revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 const sha=b=>createHash('sha256').update(b).digest('hex');
 for(const name of ['index.mjs','example.mjs']) {
   const expected=execFileSync('git',['show',`${revision}:packages/axiom-drawing-sandbox/${name}`]);
-  assert.deepEqual(await readFile(path.join(sandbox,name)),expected,'isolated W8 file identity '+name);
+  assert.deepEqual(await readFile(path.join(sandbox,name)),expected,'checkout W8 file identity '+name);
 }
 assert.deepEqual(await readFile(path.join(layout,'index.mjs')),
-  execFileSync('git',['show',`${layoutRevision}:tools/axiom-cli/layout/index.mjs`]),'isolated W7 file identity');
+  execFileSync('git',['show',`${revision}:tools/axiom-cli/layout/index.mjs`]),'checkout W7 file identity');
 const cases={calm:twoStep({style:'calm',first:'Discover',second:'Deliver'}),warm:twoStep({style:'warm',first:'Sketch',second:'Review'})};
 const outputs=new Set(['calm.axiom','warm.axiom','calm-sandbox.png','warm-sandbox.png','calm-preview.png','warm-preview.png','calm-before-layout.png','warm-before-layout.png']);
 const page=fileURLToPath(new URL('./web-sandbox-page.mjs',import.meta.url));
@@ -65,8 +66,8 @@ try {
   await send('Runtime.enable');await send('Page.enable');await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});
   for(let i=0;i<400&&!await evaluate('Boolean(window.run)');i++)await new Promise(r=>setTimeout(r,25));
   assert(await evaluate('Boolean(window.run)'),'page ready');
-  const result=await evaluate('window.run()');assert.equal(result.length,2);
-  const evidence={w7:layoutRevision,w8:revision,wasmSha256:sha(await readFile(path.join(sdk,'axiom.wasm'))),browser:version.Browser,cases:result,
+  const result=await evaluate(`window.run(${JSON.stringify(revision)})`);assert.equal(result.length,2);
+  const evidence={revision,wasmSha256:sha(await readFile(path.join(sdk,'axiom.wasm'))),browser:version.Browser,cases:result,
     artifacts:Object.fromEntries(await Promise.all([...outputs].map(async name=>[name,sha(await readFile(path.join(directory,name)))])))};
   await writeFile(path.join(directory,'evidence.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'});
   console.log(JSON.stringify(evidence,null,2));
