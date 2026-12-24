@@ -4,8 +4,9 @@ Base: PR 217 merge `9b3e5fff0348b38e3424bd9877542be1e0bcbf1d`.
 W0 candidate contract: `95caf0ad6f006af6800c8af7c4d6f33025e17d88`.
 W1 implementation used for the SDK: `e177b58213f4a13fd523e1527ef10d97a5f80f1c`;
 its evidence-only follow-up is `b7ac3de2e0ca3f3cd65f21253f876561eb857aad`.
-W0/W1 are not ancestors of the PR 217 base; W2 adds only its independent
-consumer and verification files, and requires the separate W1 build at runtime.
+The original W0/W1 candidate commits are not ancestors of the PR 217 base;
+the baseline includes the W1 client via `5bee788e8`. W2 adds only its independent
+consumer and verification files and needs a matching built SDK at runtime.
 
 ## macOS evidence
 

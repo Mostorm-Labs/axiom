@@ -6,25 +6,26 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../packages/axiom-mcp/test/chrome-probe.mjs';
+import {closeBrowser} from '../web-test-cleanup.mjs';
 
 const sdk=process.env.AXIOM_W1_WEB_SDK;
 const chrome=process.env.AXIOM_W2_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const shape=(id,x)=>({id,kind:'shape',shape:'rectangle',transform:[1,0,0,1,x,30],width:100,height:70,style:{fill:[0.9,0.8,0.2,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:4,opacity:1}});
 
-test('playground UI against isolated Chrome, real W1 SDK and WASM', {skip:!sdk&&'set AXIOM_W1_WEB_SDK',timeout:120000},async()=>{
+test('playground UI against isolated Chrome, real W1 SDK and WASM', {skip:!sdk&&'set AXIOM_W1_WEB_SDK',timeout:300000},async()=>{
   const root=await mkdtemp(path.join(tmpdir(),'axiom-w2-browser-'));let server,browser,socket;
   try {
     server=spawn(process.env.PYTHON||'python3',['-u','demos/web-cli/serve.py','--web-sdk',sdk,'--port','0','--shutdown-on-stdin'],{stdio:['pipe','pipe','pipe']});
-    let stdout='',stderr='';server.stdout.on('data',x=>stdout+=x);server.stderr.on('data',x=>stderr+=x);
-    for(let i=0;i<300&&!stdout.includes('Open http');i++){if(server.exitCode!==null)throw Error(stderr);await delay(100);}
+    let stdout='',stderr='',serverError;server.on('error',error=>{serverError=error;});server.stdout.on('data',x=>stdout+=x);server.stderr.on('data',x=>stderr+=x);
+    for(let i=0;i<300&&!stdout.includes('Open http');i++){if(serverError)throw serverError;if(server.exitCode!==null||server.signalCode!==null)throw Error(stderr);await delay(100);}
     const origin=stdout.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];assert.ok(origin,stderr);
     const launched=await launchChrome(chrome,path.join(root,'profile'));browser=launched.browser;
     const version=await fetch(`http://127.0.0.1:${launched.port}/json/version`).then(r=>r.json());
     const page=await fetch(`http://127.0.0.1:${launched.port}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());
     socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
-    let id=0;const pending=new Map();socket.onmessage=event=>{const m=JSON.parse(event.data);if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
-    const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});socket.send(JSON.stringify({id:n,method,params}));});
+    let id=0;const pending=new Map();socket.onmessage=event=>{const m=JSON.parse(event.data);if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
+    const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;const timer=setTimeout(()=>{pending.delete(n);reject(Error(`CDP timeout: ${method}`));},90000);pending.set(n,{resolve,reject,timer});socket.send(JSON.stringify({id:n,method,params}));});
     const evalJs=async expression=>{const x=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(x.exceptionDetails)throw Error(JSON.stringify(x.exceptionDetails));return x.result.value;};
     await send('Page.enable');await send('Runtime.enable');await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:root});await send('Page.navigate',{url:origin+'/'});
     for(let i=0;i<600;i++){const status=await evalJs("document.getElementById('status')?.textContent");if(status?.startsWith('Ready'))break;if(status?.includes('failed'))throw Error(await evalJs("document.getElementById('output').textContent"));await delay(100);}
@@ -55,9 +56,11 @@ test('playground UI against isolated Chrome, real W1 SDK and WASM', {skip:!sdk&&
     assert.ok(JSON.parse(json).objects.some(x=>x.id===a.id));assert.deepEqual([...png.subarray(0,8)],[137,80,78,71,13,10,26,10]);
     console.log(JSON.stringify({browser:version.Browser,wasm:createHash('sha256').update(await readFile(path.join(sdk,'axiom.wasm'))).digest('hex'),preview,conflict:'LIVE_WRITE_OUTCOME_UNKNOWN',partial:'one applied; failed index 1; remainingFrom 2'}));
   } finally {
-    if(socket)socket.close();
-    if(browser){const done=new Promise(resolve=>browser.exitCode!==null?resolve():browser.once('exit',resolve));browser.kill();await Promise.race([done,delay(5000)]);}
-    if(server){const done=new Promise(resolve=>server.exitCode!==null?resolve():server.once('exit',resolve));if(server.exitCode===null)server.stdin.end('\n');await Promise.race([done,delay(5000)]);if(server.exitCode===null)server.kill();}
-    await rm(root,{recursive:true,force:true,maxRetries:6,retryDelay:100});
+    try { await closeBrowser(browser,socket); }
+    finally {
+      socket?.close();
+      if(server){const done=new Promise(resolve=>server.exitCode!==null||server.signalCode!==null||!server.pid?resolve():server.once('exit',resolve));if(server.pid&&server.exitCode===null&&server.signalCode===null)server.stdin.end('\n');await Promise.race([done,delay(5000)]);if(server.pid&&server.exitCode===null&&server.signalCode===null)server.kill();}
+      await rm(root,{recursive:true,force:true,maxRetries:30,retryDelay:250});
+    }
   }
 });

@@ -8,8 +8,8 @@ are local UI labels, not credentials. These controls grant access to this comman
 client only; they do not implement authenticated remote policy, pairing, or
 persistent authorization. The board surface is the local user's SDK surface.
 
-W1 is an independent prerequisite, not included in the PR 217 baseline. Use a
-complete matching SDK built from W1 implementation commit
+W1 is a prerequisite. The PR 217 baseline includes its Web command client via
+commit `5bee788e8`. Use a complete matching SDK built from W1 implementation commit
 `e177b58213f4a13fd523e1527ef10d97a5f80f1c` (evidence commit `b7ac3de2e0ca3f3cd65f21253f876561eb857aad`),
 or a subsequently integrated compatible SDK. The build must include
 `createWebCommandClient`, its matching JS, WASM, Worker modules, declarations
