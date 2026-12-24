@@ -12,7 +12,7 @@
       <AdditionalIncludeDirectories>$(AxiomDemoHeaders);$(AxiomDemoGenerated)react\components\AxiomDemoSpec;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>shlwapi.lib;d2d1.lib;d3d11.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <Target Name="GenerateAxiomDemoPopup" BeforeTargets="ClCompile"

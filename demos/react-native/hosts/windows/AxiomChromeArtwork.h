@@ -10,6 +10,7 @@ namespace MostormAxiom::chrome {
 struct Panel {
   float x, y, width, height, radius;
   std::uint32_t fill, border;
+  bool operator==(const Panel&) const = default;
 };
 
 // The input region ends inside the opaque edge. The artwork covers its seam.

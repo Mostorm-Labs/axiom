@@ -11,6 +11,7 @@ import NativeAxiom from '../../../sdk/react-native/src/specs/NativeAxiom';
 import NativeCanvasView, {type NativeProps} from '../../../sdk/react-native/src/specs/AxiomCanvasViewNativeComponent';
 import {decodeImageBytes, encodeImageBytes, type DemoFileHost, type ImageMime} from './demo-file-host';
 import type {NativeLiveTransport, NativeLoopbackTransport} from './demo-live-native-socket.mjs';
+import {useWindowsPenOverlay} from './demo-windows-chrome';
 
 export function createDemoController(options: NativeControllerOptions) {
   if (Platform.OS === 'android') {
@@ -126,7 +127,8 @@ type DemoCanvasProps = Omit<NativeProps, 'sessionToken' | 'mouseCursorPixels'> &
 export const DemoCanvas = React.forwardRef<React.ComponentRef<typeof NativeCanvasView>, DemoCanvasProps>(
   function DemoCanvas({controller, brushCursor, onCanvasPress: _onCanvasPress, ...props}, ref) {
     const cursor = React.useMemo(() => brushCursor && cursorPixels(brushCursor), [brushCursor]);
-    return <NativeCanvasView {...props} mouseCursorPixels={cursor} ref={ref} sessionToken={controller.sessionToken} />;
+    const pens = useWindowsPenOverlay();
+    return <NativeCanvasView {...props} mouseCursorPixels={cursor} windowsPenOverlay={pens} ref={ref} sessionToken={controller.sessionToken} />;
   });
 
 const demoGlassViewName = 'AxiomDemoGlass';

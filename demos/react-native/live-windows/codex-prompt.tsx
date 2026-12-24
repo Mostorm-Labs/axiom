@@ -1,7 +1,7 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType} from 'react';
 import {StyleSheet, Text, TextInput, TurboModuleRegistry, View, type TurboModule} from 'react-native';
 import {demoLiveTransport, type DemoController} from '../src/demo-platform';
-import {ChromePanel} from '../src/demo-windows-chrome';
+import {WindowsEditorOverlaySlot} from '../src/demo-windows-overlay-slot';
 import {createCodexDrawing, promptLimit, type DrawingStatus, type NativeCodexDrawing} from './codex-drawing.mjs';
 
 const native = demoLiveTransport as (NonNullable<typeof demoLiveTransport> & NativeCodexDrawing) | null;
@@ -10,21 +10,28 @@ interface InputPane extends TurboModule {
 }
 const inputPane = TurboModuleRegistry.get<InputPane>('AxiomDemoInputPane');
 const statusText: Record<DrawingStatus, string> = {
-  starting:'正在连接本机 Codex…', drawing:'Codex 正在绘图…', stopped:'已停止绘图。', done:'绘图完成。',
-  noChanges:'未确认 Codex 提交，请查看画板。', partial:'绘图中断或提交结果待确认，请查看画板。',
-  codex:'请打开 Windows Codex，确认已安装并登录。', unavailable:'本机 Codex 画板连接未就绪。',
-  busy:'本机 Live 正忙，请稍后再试。', failed:'Codex 绘图失败。',
+  starting:'Preparing Codex…', drawing:'Codex is drawing…', stopped:'Drawing canceled.', done:'Drawing complete.',
+  noChanges:'No confirmed changes. Check the board.', partial:'Drawing was interrupted. Check the board for changes.',
+  codex:'Open Codex for Windows and sign in.', unavailable:'Could not connect Codex to this board.',
+  busy:'This board already has an active Codex connection.', failed:'Could not finish drawing.',
 };
+export const windowsPromptRowHeight = 72;
 
-export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, width, viewportHeight, bottom, colors, Button}: {
+export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, viewportWidth, viewportHeight, bottomInset,
+  topInset, leftInset, rightInset, externalState, externalStatus, colors, Button}: {
   controller: DemoController;
   isCurrentBoard?: () => boolean;
   mount?: string;
   visible: boolean;
-  width: number;
+  viewportWidth: number;
   viewportHeight: number;
-  bottom: number;
-  colors: {surface:string; edge:string; ink:string; muted:string; selection:string};
+  topInset: number;
+  bottomInset: number;
+  leftInset: number;
+  rightInset: number;
+  externalState?: string;
+  externalStatus?: string;
+  colors: {surface:string; edge:string; ink:string; muted:string; selection:string; mode?:string};
   Button: ComponentType<{label: string; accessibilityLabel?: string; disabled?: boolean; onPress: () => void}>;
 }) {
   const [prompt, setPrompt] = useState('');
@@ -65,30 +72,33 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   if (!drawing || !visible) return null;
 
   const working = status === 'starting' || status === 'drawing';
+  const externalBusy = externalState === 'connecting' || externalState === 'connected';
+  const message = externalStatus || (externalBusy ? 'External Codex is connected.' : status && statusText[status]);
   const aboveKeyboard = keyboardTop > 0 && keyboardTop < viewportHeight ? viewportHeight - keyboardTop + 8 : 0;
-  return <View pointerEvents="box-none" style={[styles.position, {bottom:Math.max(bottom, aboveKeyboard)}]}>
-    <ChromePanel testID="demo-codex-prompt" style={[styles.panel, {width, backgroundColor:colors.surface, borderColor:colors.edge}]}>
+  return <WindowsEditorOverlaySlot viewportWidth={viewportWidth} viewportHeight={viewportHeight} topInset={topInset}
+      bottomInset={Math.max(bottomInset, aboveKeyboard)} leftInset={leftInset} rightInset={rightInset}
+      surface={colors.surface} border={colors.edge} suppressed={false} outline={working || externalBusy ? 2 : focused ? 1 : 0}>
+    <View testID="demo-codex-prompt" style={styles.panel}>
+      {message && <Text accessibilityLiveRegion="polite" numberOfLines={2}
+        style={[styles.status, {color:colors.muted}]}>{message}</Text>}
       <View style={styles.row}>
         <TextInput testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
           multiline scrollEnabled submitBehavior="newline" placeholder="让 Codex 绘图…" placeholderTextColor={colors.muted}
           value={prompt} onChangeText={setPrompt} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           autoCorrect={false} spellCheck={false} maxLength={promptLimit} editable={!working}
           style={[styles.input, {color:colors.ink, borderColor:focused ? colors.selection : colors.edge}]} />
-        <Button label={working ? '停止' : '发送'} accessibilityLabel={working ? '停止 Codex 并撤销本次授权' : '发送给 Codex 绘图'}
-          disabled={!working && !prompt.trim()} onPress={working ? drawing.cancel : () => { void drawing.send(prompt); }} />
+        <Button label={working ? 'Cancel' : '发送'} accessibilityLabel={working ? 'Cancel drawing and revoke Codex access' : '发送给 Codex 绘图'}
+          disabled={!working && (externalBusy || !prompt.trim())} onPress={working ? drawing.cancel : () => { void drawing.send(prompt); }} />
       </View>
-      {status && <Text accessibilityLiveRegion="polite" numberOfLines={2}
-        style={[styles.status, {color:colors.muted}]}>{statusText[status]}</Text>}
-    </ChromePanel>
-  </View>;
+    </View>
+  </WindowsEditorOverlaySlot>;
 }
 
 const styles = StyleSheet.create({
-  position: {position:'absolute', left:0, right:0, alignItems:'center'},
-  panel: {borderWidth:1, padding:6},
+  panel: {padding:6},
   row: {flexDirection:'row', alignItems:'center', gap:6},
   // RNW RichEdit's default face displayed missing glyphs for Chinese input on Windows.
   input: {flex:1, minWidth:0, height:58, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingVertical:6,
     fontFamily:'Microsoft YaHei UI', fontSize:16},
-  status: {fontSize:12, paddingTop:4, paddingHorizontal:2},
+  status: {fontSize:12, paddingBottom:4, paddingHorizontal:2},
 });

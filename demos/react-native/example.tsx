@@ -51,9 +51,8 @@ import {inkPreviewBadge} from './src/ink-preview-badge';
 import {createDemoLiveControl, type DemoLiveState} from './src/demo-live-control.mjs';
 import {createMountedLiveAdapter} from './src/demo-live-native-adapter.mjs';
 import {useWindowsLoopbackLive, WindowsLoopbackLiveControls} from './live-windows/controls';
-import {WindowsCodexPrompt} from './live-windows/codex-prompt';
+import {WindowsCodexPrompt, windowsPromptRowHeight} from './live-windows/codex-prompt';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
-import {WindowsEditorOverlaySlot} from './src/demo-windows-overlay-slot';
 import {DockGrip} from './src/demo-windows-dock-grip';
 import {
   compactLayout, demoChromeMode, landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
@@ -4099,14 +4098,19 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
   const codexMount = ready && state
     ? [state.documentId, state.target.runtimeEpoch, state.target.viewId, viewBasis].join(':') : undefined;
+  const promptBottom = Math.max(dockBottom + (railHeight - windowsPromptRowHeight) / 2,
+    windowsDock.edge === 'bottom' ? viewport.height - dockVisualFrame.y + chromeGap : 0);
   const chrome = (
     <>
       {isWindows && <WindowsCodexPrompt mount={codexMount}
         controller={controller} isCurrentBoard={isCurrentBoard} Button={DemoButton} colors={chromeColors}
-        width={Math.min(520, viewport.width - 2 * dockGutter)} viewportHeight={viewport.height} bottom={bottomInset + 8}
-        visible={!!codexMount && viewport.width >= 240 && verticalRoom >= 96 && !importing &&
-          !showDockPanel && !showParameters && !showSelectionToolbar && !placingComment &&
-          !crop && !textSession && !settingsOpen && !liveOpen && !exporting && !creatingBoard && !switchDialog && !renaming} />}
+        viewportWidth={viewport.width} viewportHeight={viewport.height} topInset={panelTop} bottomInset={promptBottom}
+        leftInset={Math.max(dockLeftInset, windowsDock.compact ? dockGutter : dockGutter + windowsNavWidth + chromeGap)}
+        rightInset={Math.max(dockRightInset, dockGutter + (windowsDock.showPages ? responsiveLayout?.pageWidth ?? 0 : 0) + chromeGap)}
+        externalState={localLive?.state}
+        visible={!!codexMount && surfaceEnabled && !dockDragging && !pinDragging && !dockMenu && !mapOpen && !propertyPanel &&
+          !showSelectionToolbar && !placingComment && !crop && !textSession && !settingsOpen && !liveOpen && !exporting &&
+          !importing && !creatingBoard && !switchDialog && !renaming && !background} />}
       {(hasNativePopup && landscape ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
         <SelectionToolbar selection={showSelectionToolbar ? selection : undefined} camera={state?.camera} viewport={viewport}
           topInset={panelTop} bottomInset={bottomInset} leftInset={dockLeftInset}
@@ -4377,11 +4381,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {propertyPanel}
         </KeyboardAvoidingView>
       )}
-      {isWindows && <WindowsEditorOverlaySlot viewportWidth={viewport.width} viewportHeight={viewport.height}
-        topInset={panelTop} bottomInset={bottomInset} leftInset={dockLeftInset} rightInset={dockRightInset}
-        surface={chromeColors.surface} border={chromeColors.edge}
-        suppressed={!surfaceEnabled || dockDragging || !!pinDragging || !!dockMenu || mapOpen || !!propertyPanel || !!showSelectionToolbar ||
-          exporting || importing || settingsOpen || liveOpen || creatingBoard || !!switchDialog || renaming || !!background || !!textSession} />}
       {editor?.token.session === textSession && editor && (
         <TextEditDialog key={textSession} snapshot={editor} fonts={fonts}
           onFormat={patch => editText(async () => {
@@ -4432,6 +4431,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas} brushCursor={brushCursor}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
                 windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
+                windowsPromptOutline={isWindows ? windowsChrome.promptOutline : undefined}
                 onWindowsDisplayScaleChange={isWindows ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
                 windowsSelectionMenuOpen={isWindows ? !!activeShapeMenu : undefined}
                 onWindowsSelectionMenuDismiss={isWindows ? ({nativeEvent: {restoreFocus}}) => dismissSelectionMenu(restoreFocus) : undefined} />}

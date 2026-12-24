@@ -1,9 +1,10 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Animated, Image, Platform, StyleSheet, View, type GestureResponderEvent} from 'react-native';
 import type {DemoBrush} from '../../shared/demo-controls.mjs';
 import {materials, penArt, penOrder} from './pen-art';
 import type {WindowsDockEdge} from './demo-windows-layout.mjs';
-import {windowsPenDefaults, windowsPenMatrix, windowsPenUri} from './windows-pen-art.mjs';
+import {windowsPenDefaults, windowsPenMatrix, windowsPenOverlayFrame, windowsPenSvg, windowsPenUri} from './windows-pen-art.mjs';
+import {WindowsChromeLayout} from './demo-windows-chrome';
 
 type Pen = DemoBrush['id'];
 type InstrumentId = Pen | 'eraser';
@@ -41,10 +42,18 @@ function Instrument({id, dark, color, active, held, edge='bottom'}: {
 
 // The Windows tray uses the ED-001 source artwork and a 56×108 clipped cell.
 // Its 42 point overhang faces the canvas on every dock edge.
-function WindowsInstrument({id,dark,color,active,held,edge}: {
+function WindowsInstrument({id,dark,color,active,held,edge,onRaise}: {
   id:InstrumentId;dark:boolean;color?:string;active:boolean;held?:boolean;edge:WindowsDockEdge;
+  onRaise?: (id: InstrumentId, value: number) => void;
 }) {
-  const raise=useRef(new Animated.Value(active ? 35 : 0)).current;
+  const initialRaise=useRef(active ? 35 : 0).current;
+  const raise=useRef(new Animated.Value(initialRaise)).current;
+  useLayoutEffect(() => {
+    if (!onRaise) return;
+    onRaise(id, initialRaise);
+    const subscription = raise.addListener(({value}) => onRaise(id, value));
+    return () => raise.removeListener(subscription);
+  }, [id, initialRaise, onRaise, raise]);
   useEffect(()=>{
     const animation=Animated.timing(raise,{toValue:held ? 38 : active ? 35 : 0,duration:165,useNativeDriver:false});
     animation.start();return ()=>animation.stop();
@@ -97,9 +106,40 @@ export function PenRack(props:Props) {
   const left=useRef(0);
   const rail=useRef<View>(null);
   const [edge,setEdge]=useState(0);
+  const chrome=useContext(WindowsChromeLayout);
+  const overlay=Platform.OS==='windows' && props.fixedSlotWidth ? chrome : null;
+  const paint=useRef(overlay?.refreshPens);
+  const raises=useRef<Partial<Record<InstrumentId,number>>>({});
+  const translations=useRef(penOrder.map(()=>0));
+  const onRaise=useCallback((id:InstrumentId,value:number)=>{
+    raises.current[id]=value;
+    paint.current?.();
+  },[]);
+  const artEdge=props.edge ?? 'bottom';
+  const renderOverlay=useRef<(bounds:[number,number,number,number])=>string | undefined>(()=>undefined);
+  useLayoutEffect(()=>{
+    paint.current=overlay?.refreshPens;
+    if (!overlay) return;
+    const artwork=pens.map(({id})=>{
+      const ink=(id==='eraser' ? undefined : props.color(id)) ?? windowsPenDefaults[id] ?? materials[id][props.dark?'darkInk':'lightInk'];
+      return windowsPenSvg(id,ink,props.dark,id===active);
+    });
+    renderOverlay.current=bounds=>{
+      const items=pens.map(({id},i)=>({offset:i*slot-left.current+translations.current[i],
+        raise:raises.current[id] ?? (id===active ? 35 : 0),svg:artwork[i]}));
+      const heldIndex=held ? pens.findIndex(({id})=>id===held) : -1;
+      if (heldIndex>=0) items.push(...items.splice(heldIndex,1));
+      return windowsPenOverlayFrame(artEdge,bounds,items);
+    };
+    overlay.refreshPens();
+  });
+  useLayoutEffect(()=>{
+    if (overlay && rail.current) return overlay.addPenRail(rail.current,bounds=>renderOverlay.current(bounds));
+  },[overlay,artEdge]);
   const position=(value:number)=>{
     left.current=clamp(value,limit);
     scroll.setValue(-left.current);
+    paint.current?.();
   };
   const settle=(value:number)=>{
     const snap=value>=limit-slot/4 ? limit : Math.round(value/slot)*slot;
@@ -122,6 +162,8 @@ export function PenRack(props:Props) {
     clearTimeout(d.timer);
     if(d.frame!==undefined)cancelAnimationFrame(d.frame);
     offsets.forEach(v=>v.setValue(0));
+    translations.current.fill(0);
+    paint.current?.();
     drag.current=null;
   }
   useEffect(()=>()=>stop(),[]);
@@ -165,8 +207,12 @@ export function PenRack(props:Props) {
       position(left.current+(center<slot/2?-4:4));
     const x=clamp(d.index*slot+d.dx+left.current-d.offset,slot*(pens.length-1));
     d.target=Math.round(x/slot);
-    offsets.forEach((offset,i)=>offset.setValue(i===d.index?x-i*slot:
-      i>d.index && i<=d.target ? -slot : i<d.index && i>=d.target ? slot : 0));
+    offsets.forEach((offset,i)=>{
+      const shift=i===d.index?x-i*slot:i>d.index && i<=d.target ? -slot : i<d.index && i>=d.target ? slot : 0;
+      translations.current[i]=shift;
+      offset.setValue(shift);
+    });
+    paint.current?.();
     d.frame=requestAnimationFrame(()=>arrange(d));
   }
   function start(event:GestureResponderEvent,index:number) {
@@ -197,12 +243,12 @@ export function PenRack(props:Props) {
     if(d.mode==='sort') move(d.index,d.target);
     if(d.mode==='tap'){reveal(d.index);select(pens[d.index])}
   }
-  const artEdge=props.edge ?? 'bottom';
   const clipPlacement=props.fixedSlotWidth ? (vertical
     ? {position:'absolute' as const,width:108,height:viewport,left:artEdge==='right'?-40:0}
     : {position:'absolute' as const,width:viewport,height:108,top:artEdge==='bottom'?-40:0}) : undefined;
   return <View style={[styles.rack,vertical ? {width:68,height:viewport,flexDirection:'column'} : {width:viewport}]} testID="demo-brush-tools">
-    <View ref={rail} style={[styles.clip,vertical ? {width:67,height:viewport} : {width:viewport},clipPlacement]}>
+    <View ref={rail} collapsable={overlay ? false : undefined} onLayout={overlay?.refresh}
+      style={[styles.clip,vertical ? {width:67,height:viewport} : {width:viewport},clipPlacement]}>
       <Animated.View style={[styles.row,vertical ? {width:props.fixedSlotWidth?108:68,height:slot*pens.length,flexDirection:'column',transform:[{translateY:scroll}]}
         : {width:slot*pens.length,height:props.fixedSlotWidth?108:68,transform:[{translateX:scroll}]}]}>
         {pens.map((p,i)=>{
@@ -243,7 +289,7 @@ export function PenRack(props:Props) {
               {backgroundColor:props.dark?'#ffffff12':'#5e6ad214',borderRadius:10},
               {width:vertical?(props.fixedSlotWidth?108:68):slot,height:vertical?slot:(props.fixedSlotWidth?108:68),zIndex:held===p.id?1:0,opacity:partial&&!held ? .65 : 1,
               transform:[vertical?{translateY:offsets[i]}:{translateX:offsets[i]}]}]}>
-            {props.fixedSlotWidth ? <WindowsInstrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id} edge={artEdge}/>
+            {props.fixedSlotWidth ? <WindowsInstrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id} edge={artEdge} onRaise={overlay ? onRaise : undefined}/>
               : <Instrument id={p.id} dark={props.dark} color={p.id==='eraser'?undefined:props.color(p.id)} active={selected} held={held===p.id} edge={props.edge}/>}
             {selected && p.id!=='eraser' && props.badge}
           </Animated.View>;

@@ -66,12 +66,7 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
  void applyWindowRegions() noexcept {
   if (!window_ || width_<=0 || height_<=0) return;
   const auto& props=Props();
-  if (!props || !props->windowsChromeRegions || props->windowsChromeRegions->empty()) {
-   windowHost_.reset();
-   if (regionApplied_ && SetWindowRgn(window_,nullptr,TRUE)) regionApplied_=false;
-   return;
-  }
-  const auto& regions=*props->windowsChromeRegions;
+  const auto regions=props && props->windowsChromeRegions ? std::span<const float>(*props->windowsChromeRegions) : std::span<const float>{};
   constexpr std::size_t stride=7;
   if (regions.size()%stride || regions.size()>32*stride ||
       std::any_of(regions.begin(),regions.end(),[](float value){return !std::isfinite(value);})) return;
@@ -89,6 +84,12 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
   const auto round=[](float pixels){return static_cast<int>(std::lround(pixels));};
   const int width=round(width_*dpr_),height=round(height_*dpr_);
   const float inset=windowHost_.update(window_,width,height,dpr_,{panels.data(),panelCount});
+  const auto penCutout=windowHost_.updatePens(window_,width,height,dpr_,
+      props && props->windowsPenOverlay ? std::string_view(*props->windowsPenOverlay) : std::string_view{});
+  if (!panelCount && !penCutout) {
+   if (regionApplied_ && SetWindowRgn(window_,nullptr,TRUE)) regionApplied_=false;
+   return;
+  }
   HRGN clip=CreateRectRgn(0,0,width,height);
   if (!clip) { windowHost_.reset(); return; }
   for (std::size_t i=0;i<panelCount;++i) {
@@ -97,8 +98,23 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
    if (panel) DeleteObject(panel);
    if (result==ERROR) { DeleteObject(clip); windowHost_.reset(); return; }
   }
+  if (penCutout && CombineRgn(clip,clip,penCutout,RGN_DIFF)==ERROR) {
+   DeleteObject(clip); return;
+  }
   if (SetWindowRgn(window_,clip,TRUE)) regionApplied_=true;
   else { DeleteObject(clip); windowHost_.reset(); }
+ }
+ void updateLiveCursor() noexcept {
+  if (!window_) return;
+  const auto& props=Props();
+  windowHost_.updateCursor(window_,int(std::lround(width_*dpr_)),int(std::lround(height_*dpr_)),dpr_,
+      props && props->windowsLiveCursor ? std::span<const float>(*props->windowsLiveCursor) : std::span<const float>{});
+ }
+ void updatePromptOutline() noexcept {
+  if (!window_) return;
+  const auto& props=Props();
+  windowHost_.updatePrompt(window_,int(std::lround(width_*dpr_)),int(std::lround(height_*dpr_)),dpr_,
+      props && props->windowsPromptOutline ? std::span<const float>(*props->windowsPromptOutline) : std::span<const float>{});
  }
  void hover(float x,float y) noexcept {
   if(brushCursor_ && x>=0 && y>=0){SetCursor(brushCursor_);return;}
@@ -228,7 +244,7 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
   auto* self=reinterpret_cast<AxiomCanvasView*>(GetWindowLongPtrW(window,GWLP_USERDATA));
   if(message==WM_NCCREATE){self=static_cast<AxiomCanvasView*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}
   if(self){try{
-   if(message==WM_TIMER){if(self->generation_)axiom_native_frame(self->token_.c_str(),self->generation_);return 0;}
+   if(message==WM_TIMER){if(self->generation_)axiom_native_frame(self->token_.c_str(),self->generation_);self->windowHost_.frame();return 0;}
    if(message==WM_ERASEBKGND)return 1;
    if(message==WM_SETCURSOR && LOWORD(l)==HTCLIENT && self->brushCursor_){
     SetCursor(self->brushCursor_);
@@ -298,7 +314,10 @@ public:
  void UpdateProps(const winrt::Microsoft::ReactNative::ComponentView& view,const winrt::com_ptr<AxiomCanvasViewProps>& props,const winrt::com_ptr<AxiomCanvasViewProps>& previous)noexcept{
   BaseAxiomCanvasView<AxiomCanvasView>::UpdateProps(view,props,previous);
   if (!previous || previous->mouseCursorPixels!=props->mouseCursorPixels) setBrushCursor(props);
-  if (!previous || previous->windowsChromeRegions!=props->windowsChromeRegions) applyWindowRegions();
+  if (!previous || previous->windowsChromeRegions!=props->windowsChromeRegions ||
+      previous->windowsPenOverlay!=props->windowsPenOverlay) applyWindowRegions();
+  if (!previous || previous->windowsLiveCursor!=props->windowsLiveCursor) updateLiveCursor();
+  if (!previous || previous->windowsPromptOutline!=props->windowsPromptOutline) updatePromptOutline();
   const auto& token=props->sessionToken;if(token!=token_){detach();token_=token;attach();}
  }
  void FinalizeUpdate(const winrt::Microsoft::ReactNative::ComponentView&,winrt::Microsoft::ReactNative::ComponentViewUpdateMask)noexcept override{
@@ -316,7 +335,7 @@ public:
    if(!window_){window_=CreateWindowExW(0,L"AxiomRNCanvasV1",L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,0,0,1,1,parent_,nullptr,GetModuleHandleW(nullptr),this);if(window_)SetTimer(window_,1,16,nullptr);}
    // The child keeps native pen input. RNW controls are exposed through its window region.
    if(!window_)return;SetWindowPos(window_,HWND_TOP,int(std::lround(x*dpr_)),int(std::lround(y*dpr_)),int(std::lround(width_*dpr_)),int(std::lround(height_*dpr_)),SWP_NOACTIVATE|SWP_SHOWWINDOW);
-   if (creatingWindow || updateSurface) applyWindowRegions();
+   if (creatingWindow || updateSurface) { applyWindowRegions(); updateLiveCursor(); updatePromptOutline(); }
    else windowHost_.reposition();
    if (!generation_) attach();
    else if (updateSurface) {

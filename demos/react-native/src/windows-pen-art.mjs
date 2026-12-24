@@ -65,9 +65,29 @@ function windowsPenMatrix(edge) {
 function windowsPenUri(kind, color, dark, active, windows) {
   return (windows ? "axiom-demo-icon:" : "data:image/svg+xml;base64,") + base64(windowsPenSvg(kind, color, dark, active));
 }
+
+function windowsPenOverlayFrame(edge, [x, y, width, height], pens) {
+  // The native layer overlaps the 66-point shell by two points to cover the
+  // outside edge. Its pixels and hit region come from the vector artwork.
+  const left = edge === 'left' ? 64 : 0;
+  const top = edge === 'top' ? 64 : 0;
+  const w = edge === 'right' ? Math.min(width, 44) : width - left;
+  const h = edge === 'bottom' ? Math.min(height, 44) : height - top;
+  const vertical = edge === 'left' || edge === 'right';
+  const extent = vertical ? height : width;
+  const matrix = windowsPenMatrix(edge);
+  const [a, b, c, d, tx, ty] = matrix ? [matrix[0], matrix[1], matrix[4], matrix[5], matrix[12], matrix[13]] : [1, 0, 0, 1, 0, 0];
+  const items = pens.filter(({offset}) => offset + 56 > 0 && offset < extent).map(({offset, raise, svg}) => {
+    const lift = 36 - raise;
+    return [a, b, c, d, tx + a + c * lift + (vertical ? 0 : offset) - left,
+      ty + b + d * lift + (vertical ? offset : 0) - top, svg];
+  });
+  return w > 0 && h > 0 && items.length ? JSON.stringify([x + left, y + top, w, h, items]) : undefined;
+}
 export {
   windowsPenDefaults,
   windowsPenMatrix,
   windowsPenSvg,
-  windowsPenUri
+  windowsPenUri,
+  windowsPenOverlayFrame
 };
