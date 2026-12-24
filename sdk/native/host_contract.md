@@ -200,6 +200,27 @@ Apply the same transform to convert a displayed picker color to authored RGB.
 Raster images keep their pixels. Document reads, exports, Operations and History keep
 authored colors, including strokes drawn while dark mode is active.
 
+## CPU offscreen sessions
+
+`axiom_native_create_headless` creates a logical viewport and opens the same
+Session and Runtime used by the native view binding, without a platform view.
+Call `axiom_native_initialize` first, and use its owner thread for creation,
+requests, pump, and close. Calls are non-reentrant. Width and height must be
+1..16384 logical pixels at DPR 1; exported image bounds and scale are separate.
+The caller supplies ordinary creation JSON, including `permission` and optional
+restore metadata, and optional snapshot bytes. Inputs are borrowed during the
+call. On failure no session is returned; on success close the returned token.
+
+Use the existing `axiom_native_call_binary` commands and buffer ownership rules.
+`axiom_native_headless_pump(session, steps)` performs 1..1024 owner frame
+opportunities; one step is not preemptible. It does not guarantee a deadline,
+completion, presentation, or durability. Inspect command receipts and pending
+status; a caller timeout after dispatch can leave an unknown outcome. This
+mode has no view attachment or platform input. Its image export uses the normal
+CPU raster PNG/JPEG path and validates font and image resources; see the
+`fonts` and `resource` commands below. Runtime commit is distinct from storage.
+No Scene JSON coordinator or AXMB storage is provided by these exports.
+
 ## Managed fonts
 
 The attached Session advertises `version.features.managedFonts = 1` and

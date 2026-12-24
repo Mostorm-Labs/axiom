@@ -1,4 +1,4 @@
-# @mostorm/axiom-react-native (2.8.0 package)
+# @mostorm/axiom-react-native (2.9.0 package)
 
 ### NearHub legacy page import
 

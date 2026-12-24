@@ -41,6 +41,8 @@ public:
  explicit NativeSessions(PlatformFactory);
  ~NativeSessions();
  std::string create(std::string_view,std::span<const std::uint8_t>);
+ std::string createHeadless(std::string_view,std::span<const std::uint8_t>,std::uint32_t,std::uint32_t);
+ bool pumpHeadless(const std::string&,std::uint32_t);
  std::uint64_t attach(const std::string&,const NativeView&);
  bool detach(const std::string&,std::uint64_t);
  bool resize(const std::string&,std::uint64_t,float,float,float);
