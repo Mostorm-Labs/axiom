@@ -8,7 +8,7 @@ const defer = () => {
   return {promise, resolve, reject};
 };
 
-function fixture(drawingInsets) {
+function fixture(drawingInsets, presentation = {}) {
   const port = defer(), result = defer(), started = defer(), granted = defer();
   const second = {result:defer(), granted:defer()};
   const starts = [], stops = [], states = [];
@@ -28,7 +28,7 @@ function fixture(drawingInsets) {
     stopPrompt: id => stops.push(id),
     waitPrompt: id => id === 'run-a' ? result.promise : second.result.promise,
   };
-  const drawing = createCodexDrawing({controller, native, isCurrent: () => boardCurrent, drawingInsets,
+  const drawing = createCodexDrawing({controller, native, isCurrent: () => boardCurrent, drawingInsets, ...presentation,
     onState: status => states.push(status), mountLive: options => ({
       grant: async () => {
         await options.controller.readState();
@@ -146,6 +146,38 @@ test('an exit cannot confirm an interrupted, unknown, incomplete or stale edit',
     assert.equal(f.states.at(-1), 'partial', scenario);
     assert.equal(f.revoked, 1);
     assert.equal(f.starts.length, 1);
+  }
+});
+
+test('a proposed cursor move precedes one atomic dispatch, with no click on cancellation', async () => {
+  for (const cancel of [true,false]) {
+    const ready = defer(), moving = defer();
+    const path = [];
+    const f = fixture(undefined, {
+      onPreparing: async () => { path.push('move'); moving.resolve(); await ready.promise; },
+      onCommitted: () => path.push('click'),
+    });
+    const send = f.drawing.send('画一个绿色圆');
+    f.port.resolve(49201);
+    const live = await f.granted.promise;
+    const apply = f.controller.applyScenePatchAtomic;
+    f.controller.applyScenePatchAtomic = async (...args) => { path.push('apply'); return apply(...args); };
+    const write = live.controller.applyScenePatchAtomic([{action:'add'},{action:'add'}]);
+    await moving.promise;
+    assert.deepEqual(path,['move']);
+    if (cancel) f.drawing.cancel();
+    ready.resolve();
+    if (cancel) {
+      await assert.rejects(write,/LIVE_BOARD_UNAVAILABLE/);
+      assert.deepEqual(path,['move']);
+    } else {
+      await write;
+      await live.controller.exportSceneJson();
+      assert.deepEqual(path,['move','apply','click']);
+    }
+    f.result.resolve(cancel?'CODEX_STOPPED':'done');
+    await send;
+    assert.equal(f.states.at(-1),cancel?'stopped':'done');
   }
 });
 

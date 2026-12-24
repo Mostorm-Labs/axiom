@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "AutolinkedNativeModules.g.h"
 #include <NativeModules.h>
+#include "AxiomDemoCanvasMode.h"
 #include "AxiomDemoPairingStore.h"
 #include "AxiomDemoLiveSecurity.h"
 #include "AxiomDemoLiveTransport.h"
@@ -319,6 +320,7 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE, HINSTANCE, PSTR, int) {
   const auto window = app.AppWindow();
   window.Title(L"Axiom SDK Demo");
   configureDemoWindow(window);
+  const AxiomDemo::CanvasMode canvasMode(winrt::Microsoft::UI::GetWindowFromWindowId(window.Id()));
   const DemoInputPaneObservation inputPane(winrt::Microsoft::UI::GetWindowFromWindowId(window.Id()));
   app.ReactViewOptions().ComponentName(L"AxiomRNPhysical");
   app.Start();

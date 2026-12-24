@@ -25,6 +25,8 @@ function trace(name, result, failed = false, timing) {
     const record = {time:Date.now(), name, failed, ...timing, generation:result?.generation,
       applied:result?.results?.filter(row => row.status === 'applied').length, objects:objects?.length};
     if (objects) record.digest = createHash('sha256').update(JSON.stringify(objects)).digest('hex');
+    if (result?.basis?.target) record.board = createHash('sha256')
+      .update(JSON.stringify([result.basis.documentId,result.basis.target])).digest('hex').slice(0,16);
     appendFileSync(log + '.mcp', JSON.stringify(record) + '\n');
   } catch { /* A diagnostic failure must never change the tool result. */ }
 }

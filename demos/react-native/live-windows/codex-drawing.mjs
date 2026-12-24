@@ -48,7 +48,7 @@ function errorStatus(error) {
   return 'failed';
 }
 
-export function createCodexDrawing({controller, native, isCurrent, onState, onCommitted, drawingInsets, mountLive = createMountedLocalLive}) {
+export function createCodexDrawing({controller, native, isCurrent, onState, onPreparing, onCommitted, drawingInsets, mountLive = createMountedLocalLive}) {
   let active;
   const finish = (turn, status) => {
     if (active !== turn) return;
@@ -76,7 +76,7 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onCo
       guard();
       turn.id = id;
       onState('connecting');
-      const insets = mount.canUndo === false ? {top:16, bottom:16, left:16, right:16} : drawingInsets?.();
+      const insets = drawingInsets?.();
       const port = await native.startPrompt(id, instructions(value, mount, insets));
       guard();
       const readState = async () => {
@@ -107,6 +107,10 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onCo
         Object.defineProperty(scoped, method, {value: async (...args) => {
           guard();
           let receipt;
+          if (onPreparing) {
+            try { await onPreparing(args[0]); } catch { /* Optional presentation. */ }
+            guard();
+          }
           ++turn.writesInFlight;
           turn.confirmed = false;
           try { receipt = await controller[method](...args); }

@@ -12,6 +12,7 @@ export interface NativeCodexDrawing extends Pick<NativeLoopbackTransport, 'newId
 export type DrawingStatus = 'starting'|'connecting'|'waiting'|'planning'|'drawing'|'finishing'|'stopped'|'done'|'noChanges'|'partial'|
   'codex'|'unavailable'|'busy'|'failed'|'missing'|'network'|'timeout'|'limit'|'context'|'launch'|'request'|'unmounted'|'disconnected'|'rejected';
 export type DrawingCommit = (changes:ScenePatch[], receipt:SceneImportResult|AtomicSceneResult)=>void;
+export type DrawingPreparation = (changes:ScenePatch[])=>Promise<void>;
 export const promptLimit: number;
 export function createCodexDrawing(options: {
   native: NativeCodexDrawing;
@@ -20,4 +21,5 @@ export function createCodexDrawing(options: {
   drawingInsets?(): {left:number; top:number; right:number; bottom:number};
   onState(status: DrawingStatus): void;
   onCommitted?: DrawingCommit;
+  onPreparing?: DrawingPreparation;
 }): {send(prompt: string): Promise<void>; cancel(): void};

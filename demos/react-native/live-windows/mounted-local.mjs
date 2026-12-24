@@ -2,7 +2,7 @@ import {createLiveAgent} from '../../../packages/axiom-live/index.mjs';
 import {createLoopbackSocketFactory} from '../src/demo-live-native-socket.mjs';
 import {createWindowsLiveHost} from './host.mjs';
 
-export function createMountedLocalLive({native, port, controller, isCurrent, onState, onWrite}) {
+export function createMountedLocalLive({native, port, controller, isCurrent, onState}) {
   const url = `ws://127.0.0.1:${port}/`;
   const factory = createLoopbackSocketFactory(native);
   let epoch = 0;
@@ -51,7 +51,7 @@ export function createMountedLocalLive({native, port, controller, isCurrent, onS
           this.onclose?.();
         }
       }
-      host = createWindowsLiveHost({onWrite, createAgent: options => createLiveAgent({...options,
+      host = createWindowsLiveHost({createAgent: options => createLiveAgent({...options,
         reconnectDelay:null, newGeneration: () => generation}), newId: () => native.newId(), WebSocket:Socket,
         onState: state => {
           if (epoch !== revision || !host || state === 'connecting') return;

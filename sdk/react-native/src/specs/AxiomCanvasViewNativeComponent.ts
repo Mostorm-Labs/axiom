@@ -8,8 +8,6 @@ export interface NativeProps extends ViewProps {
   // Private HWND exclusions in canvas DIPs followed by two opaque host values.
   windowsChromeRegions?: ReadonlyArray<Float>;
   // Private artwork for the Windows Demo host. The SDK does not render it into the board.
-  windowsCanvasOnly?: boolean;
-  onWindowsRestoreChrome?: DirectEventHandler<Readonly<{restore: boolean}>>;
   windowsPenOverlay?: string;
   windowsLiveCursor?: ReadonlyArray<Float>;
   windowsPromptOutline?: ReadonlyArray<Float>;

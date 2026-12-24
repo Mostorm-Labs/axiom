@@ -6,12 +6,11 @@ export function shapeLanding({shape, width, height, transform:[a, b, c, d, tx, t
   return {x: a * x + c * y + tx, y: b * x + d * y + ty};
 }
 
-// Only visit objects that the Controller actually accepted in this batch.
-export function committedLandings(changes, receipt) {
-  const applied = new Set(receipt.results.filter(row => row.status === 'applied').map(row => row.id));
+// A proposed location only moves the pointer. The click needs a receipt.
+function landings(changes, applied) {
   const points = [];
   for (const {after} of changes) {
-    if (!after || !applied.has(after.id) || after.transform?.length !== 6) continue;
+    if (!after || (applied && !applied.has(after.id)) || after.transform?.length !== 6) continue;
     let point;
     if (after.kind === 'shape') point = shapeLanding(after);
     if (after.kind === 'roundStroke' && after.knots?.length) {
@@ -22,4 +21,12 @@ export function committedLandings(changes, receipt) {
     if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) points.push(point);
   }
   return points;
+}
+
+export function proposedLanding(changes) {
+  return landings(changes)[0];
+}
+
+export function committedLandings(changes, receipt) {
+  return landings(changes,new Set(receipt.results.filter(row => row.status === 'applied').map(row => row.id)));
 }

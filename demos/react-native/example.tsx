@@ -541,7 +541,7 @@ function DemoChromeBar({testID, style, shellStyle, alignBottom, children}: {
   const landscape = React.useContext(LandscapeChrome) !== null;
   const glass = React.useContext(GlassChrome);
   const pill = React.useContext(PillChrome);
-  const radius = isWindows ? (testID === 'demo-dock' ? 18 : 14) : testID === 'demo-dock' ? (pill ? 34 : isWindows ? 18 : 21) : pill ? 999 : isWindows ? 16 : alignBottom ? 11 : 10;
+  const radius = isWindows ? (testID === 'demo-dock' ? 18 : 14) : testID === 'demo-dock' ? (pill ? 34 : 21) : pill ? 999 : alignBottom ? 11 : 10;
   return <View testID={testID} style={[landscape ? styles.tabletChromeBar : styles.panel, style]}>
     {landscape && <ChromePanel radius={radius} fullRadius={isWindows} pointerEvents="none" testID={`${testID}-shell`}
       style={[styles.panel, styles.tabletChromeShell, shellStyle, alignBottom && styles.tabletFooterShell, {borderRadius:radius}, glass && styles.glassSurface]}>
@@ -2375,13 +2375,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [state, setState] = useState<RuntimeState>();
   const [showSlowCursor, setShowSlowCursor] = useState(true);
   const promptDrawing = useCommittedCursor(state, showSlowCursor);
-  const canvasMode = useWindowsCanvasMode(isWindows && surfaceEnabled && viewMounted, promptDrawing.onDrawingState);
-  const localLive = useWindowsLoopbackLive(controller, surfaceEnabled && viewMounted, isCurrentBoard, canvasMode.onWrite);
+  const canvasMode = useWindowsCanvasMode(isWindows && surfaceEnabled && viewMounted);
+  const localLive = useWindowsLoopbackLive(controller, surfaceEnabled && viewMounted, isCurrentBoard);
   const slowDraw = useSlowDrawPresentation(surfaceEnabled && localLive?.state === 'connected' ? localLive.target?.connectionId : undefined,
     state, showSlowCursor);
-  React.useLayoutEffect(() => {
-    canvasMode.onProgress(slowDraw.drawId, slowDraw.phase);
-  }, [canvasMode.onProgress, slowDraw.drawId, slowDraw.phase, localLive?.state]);
   const [clearedInk, setClearedInk] = useState<string>();
   const inkPreview = surfaceEnabled && viewMounted ? demoInkPreview(controller) : undefined;
   const [importing, setImporting] = useState(false);
@@ -3426,8 +3423,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const flat = windowsFlatToolbar(viewport.width,titleWidth,rightChromeWidth,compactWindows,dockGutter);
   const toolbarTop = dockTop + (flat.stacked ? headerHeight + 10 : (headerHeight-flat.height)/2);
   const shownBrushes = brushes.slice(0,flat.pens);
-  const selected = brushes.find(pen=>pen.id===selectedBrushId);
-  if (selected && !shownBrushes.includes(selected)) shownBrushes[shownBrushes.length-1]=selected;
+  const extraPenActive = ink && !shownBrushes.some(pen=>pen.id===selectedBrushId);
   const brushButton = (pen:DemoBrush, menu:boolean) => {
     const active = ink && selectedBrushId === pen.id;
     const value = pen.id === selectedBrushId ? brush?.color : brushTray.readColor(pen.id);
@@ -3574,7 +3570,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {isWindows && <DemoButton {...menuAction} label={localLive ? 'Codex 本机连接' : '设备连接'} disabled={!ready}
             onPress={() => choose(() => setLiveOpen(true))} />}
           {isWindows && <>
-            <DemoButton {...menuAction} label="隐藏全部界面" description="按 Esc 或轻点顶部中央恢复"
+            <DemoButton {...menuAction} label="隐藏全部界面" disabled={!canvasMode.available} description="按 Esc 或轻点顶部中央恢复"
               onPress={() => choose(() => {closeParameters(); setMapPinned(false); canvasMode.hide();})} />
             <DemoButton {...menuAction} label={compactWindows ? '标准界面' : '紧凑界面'}
               onPress={() => choose(() => setDensePreference(!compactWindows))} />
@@ -4045,7 +4041,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         railLeftInset={windowsDock.compact ? dockGutter : dockGutter + windowsNavWidth + chromeGap}
         railRightInset={windowsDock.showPages ? dockGutter + (responsiveLayout?.pageWidth ?? 120) + chromeGap : dockGutter}
         externalState={localLive?.state} externalStatus={slowDraw.status}
-        onCommitted={promptDrawing.onCommitted} onDrawingState={canvasMode.onPrompt} compact={compactWindows}
+        onCommitted={promptDrawing.onCommitted} onDrawingState={promptDrawing.onDrawingState} onPreparing={promptDrawing.onPreparing} compact={compactWindows}
         liveOpen={liveOpen} canvasOnly={canvasMode.hidden}
         visible={!!codexMount && surfaceEnabled && (!dockMenu || dockMenu==='board') && !mapOpen && !propertyPanel &&
           !showSelectionToolbar && !placingComment && !crop && !textSession && !settingsOpen && !exporting &&
@@ -4068,7 +4064,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       <View style={[styles.chromeLeft, styles.documentTools, {top:dockTop,left:dockGutter,
         maxWidth: isWindows ? titleWidth : responsiveLayout?.titleWidth}, editorChrome && {alignItems:'flex-start'}]}>
         <DemoChromeBar shellStyle={[styles.headerShell,isWindows && {height:headerHeight}]} style={[styles.chromeDock, styles.identity,
-          isWindows && {height:headerHeight,paddingHorizontal:8}, {maxWidth:isWindows ? titleWidth : responsiveLayout?.titleWidth ?? (landscape ? 215 : '100%')}]}
+          isWindows && {height:headerHeight,width:Math.min(titleWidth,showBoardHome ? 184 : 142),justifyContent:'center',paddingHorizontal:8}, {maxWidth:isWindows ? titleWidth : responsiveLayout?.titleWidth ?? (landscape ? 215 : '100%')}]}
           testID="demo-board-identity">
           {landscape && showBoardHome && switchBoards && <DemoButton label="返回画板列表" icon="home" variant="header"
             disabled={!ready} onPress={openBoardList} />}
@@ -4106,10 +4102,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             {shownBrushes.map(pen=>brushButton(pen,false))}
             {flat.eraser && <DemoButton label="橡皮擦" icon="eraser" variant="tool" toolSize={flat.cell} iconSize={22}
               active={erasing} disabled={!ready || !!crop} onPress={openEraser} />}
-            <DemoButton label="图形" icon="shape" variant="tool" toolSize={flat.cell} iconSize={24} buttonRef={shapeTrigger}
+            <DemoButton label="图形" icon="shape" variant="tool" toolSize={flat.cell} iconSize={28} buttonRef={shapeTrigger}
               expanded={dockMenu==='shape'} {...dockItems.shape} disabled={!ready || !!crop} />
             <DemoButton label="更多工具" icon={moreOpen?'close':'more'} variant="tool" toolSize={flat.cell} iconSize={22}
-              buttonRef={moreTrigger} expanded={moreOpen} disabled={!ready || !!crop} onPress={dockItems.insert.onPress} active={moreOpen} />
+              buttonRef={moreTrigger} expanded={moreOpen} disabled={!ready || !!crop} onPress={dockItems.insert.onPress} active={moreOpen || extraPenActive} />
             {flat.history && <>
               <View style={[styles.chromeDivider,{height:22,marginHorizontal:3}]} />
               <View testID="demo-history" style={{flexDirection:'row'}}>{historyButton('undo','dock')}{historyButton('redo','dock')}</View>
@@ -4190,7 +4186,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           landscape && navigator && {bottom:bottomInset,right:dockRightInset || dockGutter},
           landscape && dockMenu === 'zoom' && [styles.leftPanel,{left:dockGutter + 8 + chromeMetrics.cell * (foldZoom ? 1 : 2)}],
           windowsPanelPosition]}>
-          <ChromePanel key={dockMenu} radius={moreOpen ? 17 : dockMenu === 'map' ? 7 : 9} style={[styles.panel, styles.dockPanel, {
+          <ChromePanel key={dockMenu} fullRadius={isWindows} radius={isWindows ? 14 : moreOpen ? 17 : dockMenu === 'map' ? 7 : 9} style={[styles.panel, styles.dockPanel, {
             maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 2 * dockGutter)),
             maxHeight: windowsToolPanel ? windowsPanelHeight : dockPanelMaxHeight,
           }, landscape && navigator && {width:parameterWidth,flex:1}, isWindows && dockMenu === 'zoom' && {width:124},
@@ -4329,8 +4325,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               onLayout={isIPad || isWindows ? undefined : measureViewport}>
               {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas} brushCursor={brushCursor}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
-                windowsCanvasOnly={canvasMode.hidden}
-                onWindowsRestoreChrome={isWindows ? canvasMode.restore : undefined}
                 windowsChromeRegions={isWindows && !canvasMode.hidden ? windowsChrome.regions : undefined}
                 windowsPromptOutline={isWindows && !canvasMode.hidden ? windowsChrome.promptOutline : undefined}
                 windowsLiveCursor={isWindows ? slowDraw.cursor ?? promptDrawing.cursor : undefined}
@@ -4580,7 +4574,7 @@ function createDemoStyles(colors: DemoChromeColors, chrome?: ReturnType<typeof l
     optionActive: {backgroundColor:editor ? colors.tint : colors.control,borderColor:colors.selection},
     buttonPrimary: {backgroundColor: colors.active, borderColor: colors.active},
     buttonFocus: {borderColor: colors.selection},
-    truncateButton: {flexShrink: 1, minWidth: isWindows ? 68 : 0, ...(isWindows ? {paddingHorizontal:6} : {})},
+    truncateButton: {flexShrink: 1, minWidth: isWindows ? 84 : 0, ...(isWindows ? {width:84,paddingHorizontal:6} : {})},
     disabled: {opacity: .65},
     disabledText: {color: landscape && isWindows ? colors.disabled : undefined},
     text: {fontSize: ui(13), color: colors.ink},

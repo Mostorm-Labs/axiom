@@ -1,8 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {RuntimeState} from '../../../sdk/api/axiom.mjs';
 import {demoLiveTransport} from '../src/demo-platform';
-import {committedLandings} from './draw-landing.mjs';
-import type {DrawingCommit, DrawingStatus} from './codex-drawing.mjs';
+import {committedLandings, proposedLanding} from './draw-landing.mjs';
+import type {DrawingCommit, DrawingPreparation, DrawingStatus} from './codex-drawing.mjs';
 
 const mountKeys = ['runtimeEpoch', 'viewId', 'viewEpoch', 'attachmentEpoch'] as const;
 type Landing = {index:number; at:{x:number; y:number}};
@@ -51,7 +51,7 @@ export function useSlowDrawPresentation(connectionId: string | undefined, state:
         const result = decode(raw);
         setSample(result?.connectionId === connectionId ? result : undefined);
       }
-      timer = setTimeout(poll, 58);
+      timer = setTimeout(poll, 32);
     };
     void poll();
     return () => { listening = false; clearTimeout(timer); };
@@ -76,7 +76,7 @@ export function useSlowDrawPresentation(connectionId: string | undefined, state:
     if (!(active || celebrating) || !drawId || !shownIndex) { setClick(undefined); return; }
     const marker = {drawId, index:shownIndex};
     setClick(marker);
-    const timer = setTimeout(() => setClick(current => current === marker ? undefined : current), 120);
+    const timer = setTimeout(() => setClick(current => current === marker ? undefined : current), 68);
     return () => clearTimeout(timer);
   }, [active, celebrating, drawId, shownIndex]);
 
@@ -91,56 +91,52 @@ export function useSlowDrawPresentation(connectionId: string | undefined, state:
   if (progress?.phase === 'complete') status = `Drawing complete. ${progress.total} shapes.`;
   if (progress?.phase === 'stopped') status = progress.reason === 'LIVE_DRAW_CANCELLED'
     ? `Drawing canceled. ${progress.applied} shapes added.` : `Drawing stopped. ${progress.applied} shapes confirmed.`;
-  return {available, cursor, status, drawId:progress?.drawId, phase:progress?.phase};
+  return {available, cursor, status};
 }
 
 type Point = {x:number; y:number};
-type Batch = {points:Point[]; generation:string; mount:string};
+type LandingPreview = {point:Point; generation?:string; mount:string; fading?:boolean};
 
 export function useCommittedCursor(state:RuntimeState|undefined, enabled:boolean) {
-  const [batch, setBatch] = useState<Batch>();
-  const [step, setStep] = useState<{batch:Batch;point:Point;phase:number}>();
-  const [status, setStatus] = useState<DrawingStatus>();
+  const [preview,setPreview] = useState<LandingPreview>();
+  const [status,setStatus] = useState<DrawingStatus>();
   const activeMount = state?.surface.available ? [state.documentId,...mountKeys.map(key => state.target[key])].join(':') : '';
-  const currentMount = useRef(activeMount);
-  currentMount.current = activeMount;
+  const current = useRef({mount:activeMount,enabled});
+  current.current = {mount:activeMount,enabled};
+  // Only the real target of the next SDK request is previewed. Preparing does
+  // not manufacture a receipt, split an atomic batch or advance the counter.
+  const onPreparing = useCallback<DrawingPreparation>(async changes => {
+    const {enabled,mount} = current.current;
+    if (!enabled || !mount) return;
+    const point = proposedLanding(changes);
+    if (!point) return;
+    setPreview({point,mount});
+    // Leave enough time for one native animation. No per-object delay.
+    await new Promise<void>(ready => setTimeout(ready,135));
+  }, []);
   const onCommitted = useCallback<DrawingCommit>((changes, receipt) => {
-    const points = committedLandings(changes,receipt);
-    if (points.length) setBatch({points,generation:receipt.generation,mount:currentMount.current});
+    const point = committedLandings(changes,receipt)[0];
+    setPreview(point && current.current.enabled ? {point,generation:receipt.generation,mount:current.current.mount} : undefined);
   }, []);
   const onDrawingState = useCallback((next:DrawingStatus) => {
     setStatus(next);
-    if (next !== 'drawing' && next !== 'done') setBatch(undefined);
+    if (next !== 'drawing' && next !== 'done') setPreview(undefined);
   }, []);
-  const presented = !!batch && enabled && !!state && !!activeMount && batch.mount === activeMount &&
-    BigInt(state.lastCommit.presentedGeneration) >= BigInt(batch.generation);
+  const valid = enabled && !!preview && !!activeMount && preview.mount === activeMount;
+  const presented = valid && !!state && !!preview?.generation &&
+    BigInt(state.lastCommit.presentedGeneration) >= BigInt(preview.generation);
   useEffect(() => {
-    if (!presented || !batch) {setStep(undefined);return;}
-    const {points} = batch;
-    // Bound the visual tail of a large atomic commit. Each landing is a real
-    // applied object and no extra edits or delays are inserted into that call.
-    const count = Math.min(points.length, 7);
-    let index = 0;
-    let timer:ReturnType<typeof setTimeout>;
-    const visit = () => {
-      const point = points[Math.round(index * (points.length - 1) / Math.max(1,count - 1))];
-      setStep({batch,point,phase:0});
-      timer = setTimeout(() => {
-        setStep({batch,point,phase:1});
-        ++index;
-        if (index < count) timer = setTimeout(visit,125);
-        else timer = setTimeout(() => {
-          setStep({batch,point,phase:2});
-          timer = setTimeout(() => setStep(undefined), 450);
-        }, 300);
-      }, 155);
-    };
-    visit();
+    if (!valid || !preview) return;
+    if (preview.generation && !presented) return;
+    const timer = setTimeout(() => {
+      setPreview(value => value !== preview ? value : !presented || preview.fading ? undefined : {...preview,fading:true});
+    }, preview.fading ? 400 : presented ? 220 : 1400);
     return () => clearTimeout(timer);
-  }, [presented,batch]);
+  }, [valid,presented,preview]);
   const camera = state?.camera;
-  const cursor = presented && camera && step && step.batch === batch
-    ? [camera.x + step.point.x * camera.scale, camera.y + step.point.y * camera.scale,step.phase] : undefined;
-  return {cursor, onCommitted, onDrawingState, working:status==='starting'||status==='connecting'||status==='waiting'||
+  const cursor = valid && camera && preview
+    ? [camera.x + preview.point.x * camera.scale, camera.y + preview.point.y * camera.scale,preview.fading ? 2 : presented ? 1 : 0]
+    : undefined;
+  return {cursor, onPreparing, onCommitted, onDrawingState, working:status==='starting'||status==='connecting'||status==='waiting'||
     status==='planning'||status==='drawing'||status==='finishing'};
 }

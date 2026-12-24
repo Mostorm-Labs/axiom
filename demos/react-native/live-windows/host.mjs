@@ -1,6 +1,6 @@
 // Host-side lifecycle only. The injected P0 agent owns protocol and SDK calls.
 // This module does not enable networking until the host calls grantLoopback.
-export function createWindowsLiveHost({createAgent, newId, WebSocket, onState = () => {}, onWrite}) {
+export function createWindowsLiveHost({createAgent, newId, WebSocket, onState = () => {}}) {
   if (typeof createAgent !== 'function' || typeof newId !== 'function' ||
       typeof WebSocket !== 'function' || typeof onState !== 'function') throw new Error('INVALID_HOST_OPTIONS');
   let current, granting = false, epoch = 0, state = 'stopped';
@@ -48,15 +48,9 @@ export function createWindowsLiveHost({createAgent, newId, WebSocket, onState = 
               throw new Error('LIVE_BOARD_UNAVAILABLE');
             }
           }
-          const write = method === 'applyScenePatch' || method === 'applyScenePatchAtomic' || method === 'importSceneJson';
-          const finish = write ? onWrite?.() : undefined;
-          let success = false;
-          try {
-            const result = await controller[method](...args);
-            guard();
-            success = result?.status === 'applied';
-            return result;
-          } finally { finish?.(success); }
+          const result = await controller[method](...args);
+          guard();
+          return result;
         } : undefined});
       }
       const sessionId = await newId(), canvasId = await newId();

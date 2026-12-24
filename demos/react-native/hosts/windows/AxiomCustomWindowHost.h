@@ -76,7 +76,7 @@ struct AxiomWindowHost {
   void paintCursor() noexcept {
     if (!cursorCanvas) return;
     const auto elapsed = static_cast<float>(GetTickCount64() - cursorTime);
-    const float blend = std::min(1.0f, elapsed / 145.0f);
+    const float blend = std::min(1.0f, elapsed / 85.0f);
     const float eased = blend * blend * (3 - 2 * blend);
     const float opacity = cursorPhase == 2 ? std::max(0.0f, 1 - elapsed / 360.0f) : 1;
     cursorPosition = {cursorStart.x + (cursorTarget.x - cursorStart.x) * eased,

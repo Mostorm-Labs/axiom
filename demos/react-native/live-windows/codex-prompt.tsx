@@ -2,7 +2,7 @@ import React, {useEffect, useLayoutEffect, useMemo, useRef, useState, type Compo
 import {StyleSheet, Text, TextInput, TurboModuleRegistry, View, type TurboModule} from 'react-native';
 import {demoLiveTransport, type DemoController} from '../src/demo-platform';
 import {WindowsEditorOverlaySlot} from '../src/demo-windows-overlay-slot';
-import {createCodexDrawing, promptLimit, type DrawingCommit, type DrawingStatus, type NativeCodexDrawing} from './codex-drawing.mjs';
+import {createCodexDrawing, promptLimit, type DrawingCommit, type DrawingPreparation, type DrawingStatus, type NativeCodexDrawing} from './codex-drawing.mjs';
 
 const native = demoLiveTransport as (NonNullable<typeof demoLiveTransport> & NativeCodexDrawing) | null;
 interface InputPane extends TurboModule {
@@ -28,7 +28,7 @@ const statusText: Record<DrawingStatus, string> = {
 };
 export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, viewportWidth, viewportHeight, bottomInset,
   topInset, leftInset, rightInset, railBottom, railHeight, railLeftInset, railRightInset, bottomDock,
-  externalState, externalStatus, onCommitted, onDrawingState, compact, colors, Button, liveOpen, canvasOnly}: {
+  externalState, externalStatus, onPreparing, onCommitted, onDrawingState, compact, colors, Button, liveOpen, canvasOnly}: {
   controller: DemoController;
   isCurrentBoard?: () => boolean;
   mount?: string;
@@ -49,6 +49,7 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   externalState?: string;
   externalStatus?: string;
   onCommitted: DrawingCommit;
+  onPreparing: DrawingPreparation;
   onDrawingState: (status: DrawingStatus) => void;
   compact: boolean;
   colors: {surface:string; edge:string; ink:string; muted:string; selection:string; mode?:string};
@@ -84,7 +85,7 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   const drawing = useMemo(() => mount && native && typeof native.startPrompt === 'function' ? createCodexDrawing({
     controller, native, isCurrent: () => lifetime.current && (current.current?.() ?? true),
     drawingInsets: () => insets.current,
-    onCommitted,
+    onPreparing, onCommitted,
     onState: next => {
       if (!lifetime.current) return;
       setStatus(next);
@@ -104,7 +105,7 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
         sent.current = '';
       }
     },
-  }) : undefined, [controller, mount, onCommitted, onDrawingState]);
+  }) : undefined, [controller, mount, onPreparing, onCommitted, onDrawingState]);
   useLayoutEffect(() => {
     lifetime.current = true;
     setStatus(undefined);

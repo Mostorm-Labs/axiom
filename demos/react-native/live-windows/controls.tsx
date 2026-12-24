@@ -6,16 +6,15 @@ import {createMountedLocalLive, type LocalLiveState} from './mounted-local.mjs';
 const native = demoLiveTransport;
 const port = native?.getConstants?.().localPort ?? 0;
 
-export function useWindowsLoopbackLive(controller: DemoController, mounted: boolean, isCurrentBoard?: () => boolean,
-  onWrite?: () => ((success:boolean) => void) | undefined) {
+export function useWindowsLoopbackLive(controller: DemoController, mounted: boolean, isCurrentBoard?: () => boolean) {
   const [state, setState] = useState<LocalLiveState>('stopped');
   const current = useRef({mounted, isCurrentBoard});
   useLayoutEffect(() => { current.current = {mounted, isCurrentBoard}; }, [mounted, isCurrentBoard]);
   const live = useMemo(() => {
     if (!native || !port) return undefined;
-    return createMountedLocalLive({native, port, controller, onState:setState, onWrite,
+    return createMountedLocalLive({native, port, controller, onState:setState,
       isCurrent: () => current.current.mounted && (current.current.isCurrentBoard?.() ?? true)});
-  }, [controller, onWrite]);
+  }, [controller]);
   useLayoutEffect(() => {
     if (mounted && live) return live.revoke;
   }, [mounted, live]);

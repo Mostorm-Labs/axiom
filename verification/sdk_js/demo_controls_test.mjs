@@ -1,24 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {canvasMode,initialCanvasMode,windowsFlatToolbar} from '../../demos/react-native/src/windows-canvas-mode.mjs';
-
-test('turns hide chrome once, respect manual visibility and ignore a previous completion timer', () => {
-  const begin = {type:'begin',request:'first'};
-  const end = {type:'end',request:'first',success:true};
-  const hidden = canvasMode(initialCanvasMode,begin);
-  assert.equal(hidden.mode,'auto');
-  const restored = canvasMode(hidden,{type:'restore'});
-  assert.equal(canvasMode(restored,begin).mode,'visible');
-  assert.equal(canvasMode(hidden,{...end,success:false}).mode,'visible');
-  const hold = canvasMode(hidden,end);
-  assert.equal(hold.holding,true);
-  const second = canvasMode(hold,{...begin,request:'second'});
-  assert.equal(canvasMode(second,{type:'expire',request:'first'}),second);
-  assert.equal(canvasMode(hold,{type:'expire',request:'first'}).mode,'visible');
-  const manual = canvasMode(initialCanvasMode,{type:'hide'});
-  assert.equal(canvasMode(canvasMode(manual,begin),end).mode,'manual');
-});
+import {windowsFlatToolbar} from '../../demos/react-native/src/windows-canvas-mode.mjs';
 
 test('the Windows flat toolbar stays centred clear of both header groups', () => {
   for (const width of [320,480,640,768,1024,1280,1920]) {
@@ -26,7 +9,7 @@ test('the Windows flat toolbar stays centred clear of both header groups', () =>
     const count=3+bar.pens+Number(bar.eraser)+Number(bar.hand)+2*Number(bar.history);
     assert.ok(count*bar.cell+32<=bar.available);
     if (!bar.stacked) assert.ok((width-bar.available)/2 >= 196);
-    if (width>=1280) assert.ok(bar.pens===8 && bar.hand && bar.eraser && bar.history);
+    if (width>=640) assert.ok(bar.pens===4 && bar.hand && bar.eraser && bar.history);
   }
 });
 
@@ -263,6 +246,7 @@ test('Windows tray artwork follows the editable source and uses each actual ink 
 test('Windows shape entry uses all four editable fMvN9 paths and their stroke widths', async () => {
   const {windowsShapeSvg,windowsShapeUri}=await import('../../demos/react-native/src/windows-shape-icon.mjs');
   const svg=windowsShapeSvg('#212535');
+  assert.match(svg,/width="100%" height="100%" viewBox="0 0 24 24"/);
   for(const value of ['M4.8 3.8h4.25','M17 3.25l3.8 6.75','M6.9 13.25l3.8 3.75','M20.4 17a3.4',
     'stroke-width="1.0725"','stroke-width="1.1625"','stroke-width="1.14"','stroke-width="1.125"'])assert.ok(svg.includes(value));
   assert.equal(Buffer.from(windowsShapeUri('#212535',true).slice('axiom-demo-icon:'.length),'base64').toString(),svg);
