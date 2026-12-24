@@ -23,7 +23,7 @@ export async function launchChrome(executable,profile,extraArgs=[]) {
     }
     throw Error('Chrome debugging endpoint startup timeout');
   }catch(error){
-    const facts=diagnostics();browser.kill();throw Error(`${error.message}: ${JSON.stringify(facts)}`);
+    const facts=diagnostics();browser.kill();browser.stderr.destroy();throw Error(`${error.message}: ${JSON.stringify(facts)}`);
   }
 }
 async function probe(executable,output) {
