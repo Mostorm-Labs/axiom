@@ -5,7 +5,7 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_WORKFLOW_REF:-}" =
   test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
   python_bin="${pythonLocation:?}/bin"
 else
-  test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+  bash .github/routing/mac-identity.sh
 fi
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 root=$(mktemp -d "$RUNNER_TEMP/axiom.XXXXXXXX")
