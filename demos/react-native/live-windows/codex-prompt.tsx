@@ -70,7 +70,7 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
     <ChromePanel testID="demo-codex-prompt" style={[styles.panel, {width, backgroundColor:colors.surface, borderColor:colors.edge}]}>
       <View style={styles.row}>
         <TextInput testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
-          multiline scrollEnabled submitBehavior="newline" placeholder="让 NearHub AI Agent 绘图…" placeholderTextColor={colors.muted}
+          multiline scrollEnabled submitBehavior="newline" placeholder="让 Codex 绘图…" placeholderTextColor={colors.muted}
           value={prompt} onChangeText={setPrompt} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           autoCorrect={false} spellCheck={false} maxLength={promptLimit} editable={!working}
           style={[styles.input, {color:colors.ink, borderColor:focused ? colors.selection : colors.edge}]} />
