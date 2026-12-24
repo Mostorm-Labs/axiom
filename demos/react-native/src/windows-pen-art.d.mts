@@ -4,5 +4,5 @@ export function windowsPenSvg(kind:WindowsPenKind,color:string,dark:boolean,acti
 export function windowsPenUri(kind:WindowsPenKind,color:string,dark:boolean,active:boolean,windows:boolean):string;
 export function windowsPenMatrix(edge:'top'|'right'|'bottom'|'left'):number[] | undefined;
 export function windowsPenOverlayFrame(edge:'top'|'right'|'bottom'|'left',bounds:readonly [number,number,number,number],
-  pens:readonly {offset:number;raise:number;svg:string}[]):string | undefined;
+  pens:readonly {offset:number;raise:number;svg:string}[],slot?:number):string | undefined;
 export function windowsVectorUri(svg:string,windows:boolean):string;

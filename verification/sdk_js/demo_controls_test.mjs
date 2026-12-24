@@ -263,6 +263,26 @@ test('Windows editor input aligns with bottom rails or clears a bottom dock', as
   assert.equal(windowsEditorOverlayLayout(320,220,64,120,false),undefined);
 });
 
+test('Windows 200% compact dock fits four brushes, select, shape and side history', async () => {
+  const {windowsEditorDock,windowsDockFrame} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
+  const {windowsPenOverlayFrame,windowsPenSvg} = await import('../../demos/react-native/src/windows-pen-art.mjs');
+  const dock=windowsEditorDock(1280,672,'left',undefined,undefined,80,true);
+  assert.deepEqual(dock.visiblePinned,['select','shape']);
+  assert.equal(dock.penWidth,4*48);
+  const frame=windowsDockFrame(dock,1280,672,14,20);
+  assert(frame.y+frame.height+8+82<=672-20-38);
+  const svg=windowsPenSvg('fountain','#A17AF5',false,true);
+  for(const side of ['top','right','bottom','left']) {
+    const bounds=side==='top'||side==='bottom'?[12,12,224,108]:[12,12,108,224];
+    const [x,y,w,h,items]=JSON.parse(windowsPenOverlayFrame(side,bounds,[{offset:0,raise:35,svg}]));
+    assert.equal(items[0][6],svg);
+    const [a,b,c,d,tx,ty]=items[0];
+    const tip=[x+27*a+tx,y+27*b+ty];
+    assert.deepEqual(tip,{top:[40,119],left:[119,40],right:[13,40],bottom:[40,13]}[side]);
+    assert.equal(Math.min(w,h),44);
+  }
+});
+
 test('Windows dock preserves its preferred edge and pins across compact layouts', async () => {
   const {windowsDockPreferences,windowsDockPin,windowsDockEdgeAt,windowsEditorDock,windowsDockFrame,windowsDockVisualFrame} =
     await import('../../demos/react-native/src/demo-windows-layout.mjs');

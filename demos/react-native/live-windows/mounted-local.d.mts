@@ -8,4 +8,4 @@ export function createMountedLocalLive(options: {
   controller: Controller;
   isCurrent(): boolean;
   onState(state: LocalLiveState): void;
-}): {grant(): Promise<void>; revoke(): void};
+}): {grant(): Promise<void>; revoke(): void; readonly target: {sessionId:string; canvasId:string; connectionId:string} | null};

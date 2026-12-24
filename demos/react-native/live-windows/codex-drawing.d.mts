@@ -1,4 +1,4 @@
-import type {Controller} from '../../../sdk/api/axiom.mjs';
+import type {Controller, ScenePatch, SceneImportResult, AtomicSceneResult} from '../../../sdk/api/axiom.mjs';
 import type {NativeLoopbackTransport} from '../src/demo-live-native-socket.mjs';
 
 export interface NativeCodexDrawing extends Pick<NativeLoopbackTransport, 'newId'|'send'|'receive'|'close'> {
@@ -9,11 +9,15 @@ export interface NativeCodexDrawing extends Pick<NativeLoopbackTransport, 'newId
   openPrompt(token: string, id: string): Promise<string>;
 }
 
-export type DrawingStatus = 'starting'|'drawing'|'stopped'|'done'|'noChanges'|'partial'|'codex'|'unavailable'|'busy'|'failed';
+export type DrawingStatus = 'starting'|'connecting'|'waiting'|'planning'|'drawing'|'stopped'|'done'|'noChanges'|'partial'|
+  'codex'|'unavailable'|'busy'|'failed'|'missing'|'network'|'timeout'|'limit'|'context'|'launch'|'request'|'unmounted'|'disconnected'|'rejected';
+export type DrawingCommit = (changes:ScenePatch[], receipt:SceneImportResult|AtomicSceneResult)=>void;
 export const promptLimit: number;
 export function createCodexDrawing(options: {
   native: NativeCodexDrawing;
   controller: Controller;
   isCurrent(): boolean;
+  drawingInsets?(): {left:number; top:number; right:number; bottom:number};
   onState(status: DrawingStatus): void;
+  onCommitted?: DrawingCommit;
 }): {send(prompt: string): Promise<void>; cancel(): void};

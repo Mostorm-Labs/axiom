@@ -2,7 +2,7 @@ import React, {useEffect, useLayoutEffect, useMemo, useRef, useState, type Compo
 import {StyleSheet, Text, TextInput, TurboModuleRegistry, View, type TurboModule} from 'react-native';
 import {demoLiveTransport, type DemoController} from '../src/demo-platform';
 import {WindowsEditorOverlaySlot} from '../src/demo-windows-overlay-slot';
-import {createCodexDrawing, promptLimit, type DrawingStatus, type NativeCodexDrawing} from './codex-drawing.mjs';
+import {createCodexDrawing, promptLimit, type DrawingCommit, type DrawingStatus, type NativeCodexDrawing} from './codex-drawing.mjs';
 
 const native = demoLiveTransport as (NonNullable<typeof demoLiveTransport> & NativeCodexDrawing) | null;
 interface InputPane extends TurboModule {
@@ -10,14 +10,25 @@ interface InputPane extends TurboModule {
 }
 const inputPane = TurboModuleRegistry.get<InputPane>('AxiomDemoInputPane');
 const statusText: Record<DrawingStatus, string> = {
-  starting:'Preparing Codex…', drawing:'Codex is drawing…', stopped:'Drawing canceled.', done:'Drawing complete.',
+  starting:'Preparing the board…', connecting:'Connecting to Codex…', waiting:'Waiting for Codex to read the board…',
+  planning:'Waiting for the first edit…', drawing:'Codex is drawing…', stopped:'Drawing canceled.', done:'Drawing complete.',
   noChanges:'No confirmed changes. Check the board.', partial:'Drawing was interrupted. Check the board for changes.',
   codex:'Open Codex for Windows and sign in.', unavailable:'Could not connect Codex to this board.',
-  busy:'This board already has an active Codex connection.', failed:'Could not finish drawing.',
+  busy:'Release the other Codex connection first.', failed:'Could not finish drawing. Check the board.',
+  missing:'Drawing tools are missing. Open the complete Windows Demo.',
+  timeout:'Codex timed out. Check the board before trying again.',
+  network:'Codex lost its connection. Check the network and try again.',
+  context:'The request is too large. Try a smaller drawing.',
+  limit:'Codex reached a usage limit. Try again later.',
+  launch:'Codex could not start. Check the Windows installation.',
+  request:'Codex could not finish the request. Try a smaller step.',
+  unmounted:'The board changed. Send from the current board.',
+  disconnected:'Board connection lost. Check the board before trying again.',
+  rejected:'The board rejected the edit. Try a simpler shape.',
 };
 export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, viewportWidth, viewportHeight, bottomInset,
   topInset, leftInset, rightInset, railBottom, railHeight, railLeftInset, railRightInset, bottomDock,
-  externalState, externalStatus, colors, Button}: {
+  externalState, externalStatus, onCommitted, onDrawingState, compact, colors, Button}: {
   controller: DemoController;
   isCurrentBoard?: () => boolean;
   mount?: string;
@@ -35,25 +46,52 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   bottomDock: boolean;
   externalState?: string;
   externalStatus?: string;
+  onCommitted: DrawingCommit;
+  onDrawingState: (status: DrawingStatus) => void;
+  compact: boolean;
   colors: {surface:string; edge:string; ink:string; muted:string; selection:string; mode?:string};
   Button: ComponentType<{label: string; accessibilityLabel?: string; disabled?: boolean; onPress: () => void}>;
 }) {
   const [prompt, setPrompt] = useState('');
   const [status, setStatus] = useState<DrawingStatus>();
   const [focused, setFocused] = useState(false);
+  const [inputKey, setInputKey] = useState(0);
+  const sent = useRef('');
+  const editing = useRef(false);
   const [keyboardTop, setKeyboardTop] = useState(0);
   const lifetime = useRef(false);
   const current = useRef(isCurrentBoard);
+  const insets = useRef({top:0,bottom:0,left:0,right:0});
+  useLayoutEffect(() => {
+    insets.current = {top:topInset + 12, bottom:Math.max(bottomInset + (bottomDock ? 130 : 0), railBottom + railHeight + 80),
+      left:Math.max(leftInset, 20), right:Math.max(rightInset, 20)};
+  }, [topInset, bottomInset, leftInset, rightInset, railBottom, railHeight, bottomDock]);
   useLayoutEffect(() => { current.current = isCurrentBoard; }, [isCurrentBoard]);
   // A surface reattachment invalidates the grant while the unsent draft stays with the board.
   const drawing = useMemo(() => mount && native && typeof native.startPrompt === 'function' ? createCodexDrawing({
     controller, native, isCurrent: () => lifetime.current && (current.current?.() ?? true),
+    drawingInsets: () => insets.current,
+    onCommitted,
     onState: next => {
       if (!lifetime.current) return;
       setStatus(next);
-      if (next === 'done') setPrompt('');
+      onDrawingState(next);
+      if (next === 'starting') {
+        // RNW RichEdit can keep its previous buffer when a controlled empty
+        // value and an editable change arrive in the same Fabric transaction.
+        // Start a fresh editor for the next draft. Never lock it during a turn.
+        editing.current = false;
+        setPrompt('');
+        setInputKey(key => key + 1);
+      } else if (!['connecting','waiting','planning','drawing'].includes(next)) {
+        if (next !== 'done' && !editing.current) {
+          setPrompt(sent.current);
+          setInputKey(key => key + 1);
+        }
+        sent.current = '';
+      }
     },
-  }) : undefined, [controller, mount]);
+  }) : undefined, [controller, mount, onCommitted, onDrawingState]);
   useLayoutEffect(() => {
     lifetime.current = true;
     setStatus(undefined);
@@ -75,26 +113,33 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   }, [watchKeyboard]);
   if (!drawing || !visible) return null;
 
-  const working = status === 'starting' || status === 'drawing';
+  const working = status === 'starting' || status === 'connecting' || status === 'waiting' || status === 'planning' || status === 'drawing';
   const externalBusy = externalState === 'connecting' || externalState === 'connected';
-  const message = externalStatus || (externalBusy ? 'External Codex is connected.' : status && statusText[status]);
+  const message = externalStatus || (externalState === 'connecting' ? 'Connecting to external Codex…' :
+    externalBusy ? 'External Codex is connected.' : status && statusText[status]);
   const aboveKeyboard = keyboardTop > 0 && keyboardTop < viewportHeight ? viewportHeight - keyboardTop + 8 : 0;
   return <WindowsEditorOverlaySlot viewportWidth={viewportWidth} viewportHeight={viewportHeight} topInset={topInset}
       bottomInset={Math.max(bottomInset, aboveKeyboard)} leftInset={leftInset} rightInset={rightInset}
       railBottom={railBottom} railHeight={railHeight} railLeftInset={railLeftInset} railRightInset={railRightInset}
       bottomDock={bottomDock || aboveKeyboard > 0}
-      surface={colors.surface} border={colors.edge} suppressed={false} outline={working || externalBusy ? 2 : focused ? 1 : 0}>
-    <View testID="demo-codex-prompt" style={styles.panel}>
-      {message && <Text accessibilityLiveRegion="polite" numberOfLines={2}
-        style={[styles.status, {color:colors.muted}]}>{message}</Text>}
+      surface={colors.surface} border={colors.edge} suppressed={false} compact={compact} outline={working || externalBusy ? 2 : focused ? 1 : 0}
+      status={message && <Text accessibilityLiveRegion="polite" numberOfLines={2}
+        style={[styles.status, {color:colors.ink}]}>{message}</Text>}>
+    <View testID="demo-codex-prompt" style={[styles.panel,compact && {padding:4}]}>
       <View style={styles.row}>
-        <TextInput testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
+        <TextInput key={inputKey} testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
           multiline scrollEnabled submitBehavior="newline" placeholder="让 Codex 绘图…" placeholderTextColor={colors.muted}
-          value={prompt} onChangeText={setPrompt} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-          autoCorrect={false} spellCheck={false} maxLength={promptLimit} editable={!working}
-          style={[styles.input, {color:colors.ink, borderColor:focused ? colors.selection : colors.edge}]} />
-        <Button label={working ? 'Cancel' : '发送'} accessibilityLabel={working ? 'Cancel drawing and revoke Codex access' : '发送给 Codex 绘图'}
-          disabled={!working && (externalBusy || !prompt.trim())} onPress={working ? drawing.cancel : () => { void drawing.send(prompt); }} />
+          value={prompt} onChangeText={text=>{editing.current=true;setPrompt(text);}}
+          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+          autoCorrect={false} spellCheck={false} maxLength={promptLimit}
+          style={[styles.input,compact && {height:44,fontSize:15}, {color:colors.ink, borderColor:focused ? colors.selection : colors.edge}]} />
+        <View style={{width:72}}>
+          <Button label={working ? 'Cancel' : '发送'} accessibilityLabel={working ? 'Cancel drawing and revoke Codex access' : '发送给 Codex 绘图'}
+            disabled={!working && (externalBusy || !prompt.trim())} onPress={working ? drawing.cancel : () => {
+              sent.current=prompt;
+              void drawing.send(prompt);
+            }} />
+        </View>
       </View>
     </View>
   </WindowsEditorOverlaySlot>;
@@ -106,5 +151,5 @@ const styles = StyleSheet.create({
   // RNW RichEdit's default face displayed missing glyphs for Chinese input on Windows.
   input: {flex:1, minWidth:0, height:50, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingVertical:6,
     fontFamily:'Microsoft YaHei UI', fontSize:16},
-  status: {fontSize:12, paddingBottom:4, paddingHorizontal:2},
+  status: {fontSize:13, textAlign:'center', paddingHorizontal:10, paddingVertical:5},
 });

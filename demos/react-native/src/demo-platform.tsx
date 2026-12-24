@@ -37,7 +37,8 @@ export const demoLiveSecurity = Platform.OS === 'windows'
   ? TurboModuleRegistry.get<DemoLiveSecurity>('AxiomDemoLiveSecurity') : null;
 interface DemoLiveTransport extends TurboModule, NativeLiveTransport, NativeLoopbackTransport {
   capabilities():Promise<string>;
-  getConstants(): {localPort: number};
+  getConstants(): {localPort: number; drawProgress?: boolean};
+  readDrawProgress(): Promise<string>;
 }
 interface DemoPairingStore extends TurboModule {
   acquire():Promise<void>;release():Promise<void>;load():Promise<string>;save(value:string):Promise<void>;

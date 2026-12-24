@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
+import {renameSync, writeFileSync} from 'node:fs';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
@@ -21,7 +22,14 @@ if (!validPort(livePort) || !validPort(mcpPort) || livePort === mcpPort || args.
     !tokenPattern.test(liveToken) || !tokenPattern.test(mcpToken) || liveToken === mcpToken) throw new Error('LIVE_CONFIG_INVALID');
 
 const route = new LiveRpcServer(liveToken, new Set(['http://axiom-rnw.invalid']), false, undefined, true);
-const slowDraw = slowDelay === undefined ? undefined : createSlowDraw(route);
+const progressFile = process.env.AXIOM_RNW_DRAW_PROGRESS;
+const slowDraw = slowDelay === undefined ? undefined : createSlowDraw(route, (progress, basis, target) => {
+  if (!progressFile || !basis?.documentId || !basis?.target) return;
+  // The launcher shares this per-run presentation file with its RNW window only.
+  const temporary = `${progressFile}.tmp`;
+  writeFileSync(temporary, JSON.stringify({progress, connectionId:target.connectionId, documentId:basis.documentId, mount:basis.target, at:Date.now()}), 'utf8');
+  renameSync(temporary, progressFile);
+});
 const host = `127.0.0.1:${mcpPort}`;
 const authorization = Buffer.from(`Bearer ${mcpToken}`);
 const maxBody = 12 * 1024 * 1024;

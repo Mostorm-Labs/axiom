@@ -68,7 +68,7 @@ function receiptBasis(reply, basis, id) {
   return reply.basis;
 }
 
-export function createSlowDraw(rpc) {
+export function createSlowDraw(rpc, report = () => {}) {
   const active = new Map();
   let last;
 
@@ -88,6 +88,7 @@ export function createSlowDraw(rpc) {
     let expected = basis;
     const publish = (phase, next = null, reason = null) => {
       running.progress = {drawId, phase, total, applied, delayMs, next, lastCommitted: lastCommitted ?? null, reason};
+      try { report(running.progress, expected, target); } catch { /* Presentation never controls a commit. */ }
     };
     const read = async () => {
       signal.throwIfAborted();

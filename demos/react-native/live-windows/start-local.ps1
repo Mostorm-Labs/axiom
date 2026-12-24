@@ -59,7 +59,7 @@ $slowToolTimeout
 [IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
 
 $oldEnvironment = @{}
-foreach ($name in @('CODEX_HOME', 'AXIOM_LIVE_TOKEN', 'AXIOM_RNW_LIVE_PORT', 'AXIOM_RNW_MCP_TOKEN')) {
+foreach ($name in @('CODEX_HOME', 'AXIOM_LIVE_TOKEN', 'AXIOM_RNW_LIVE_PORT', 'AXIOM_RNW_MCP_TOKEN', 'AXIOM_RNW_DRAW_PROGRESS')) {
     $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 function New-LocalCredential {
@@ -82,6 +82,8 @@ try {
     $mcpCredential = New-LocalCredential
     $env:AXIOM_LIVE_TOKEN = New-LocalCredential
     $env:AXIOM_RNW_MCP_TOKEN = $mcpCredential
+    $env:AXIOM_RNW_DRAW_PROGRESS = if ($slowServerArgument) { Join-Path $profilePath ('draw-progress-{0}.json' -f [Guid]::NewGuid().ToString('N')) } else { $null }
+    $progressFile = $env:AXIOM_RNW_DRAW_PROGRESS
     $mcpLog = Join-Path $profilePath 'local-mcp.out.log'
     $server = Start-Process -FilePath $node -ArgumentList ('"{0}" {1} {2}{3}' -f $entry, $Port, $McpPort, $slowServerArgument) -WorkingDirectory (Split-Path $entry) `
         -RedirectStandardOutput $mcpLog -RedirectStandardError (Join-Path $profilePath 'local-mcp.err.log') -WindowStyle Hidden -PassThru
@@ -99,6 +101,7 @@ try {
         $demoProcess = Start-Process -FilePath $demo -WorkingDirectory (Split-Path $demo) -PassThru
         $env:AXIOM_LIVE_TOKEN = $null
         $env:AXIOM_RNW_LIVE_PORT = $null
+        $env:AXIOM_RNW_DRAW_PROGRESS = $null
         $env:AXIOM_RNW_MCP_TOKEN = $mcpCredential
         $clientProcess = Start-Process -FilePath $codex -WorkingDirectory $workspace -ArgumentList '--no-daemon' -PassThru
     } catch {
@@ -106,7 +109,7 @@ try {
         if ($demoProcess -and !$demoProcess.HasExited) { $demoProcess.CloseMainWindow() | Out-Null }
         throw
     }
-    [pscustomobject]@{DemoPid=$demoProcess.Id; CodexPid=$clientProcess.Id; McpPid=$server.Id; Port=$Port; McpPort=$McpPort}
+    [pscustomobject]@{DemoPid=$demoProcess.Id; CodexPid=$clientProcess.Id; McpPid=$server.Id; Port=$Port; McpPort=$McpPort; ProgressFile=$progressFile}
 } finally {
     foreach ($name in $oldEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $oldEnvironment[$name], 'Process') }
 }

@@ -27,9 +27,9 @@ export function windowsDockEdgeAt(x,y,width,height) {
   return distances.reduce((a,b)=>b[1]<a[1]?b:a)[0];
 }
 
-export function windowsEditorDock(width, height = Infinity, preferredEdge = 'left', pinned = ['select','shape'], penSlots, headerWidth=156) {
+export function windowsEditorDock(width, height = Infinity, preferredEdge = 'left', pinned = ['select','shape'], penSlots, headerWidth=156, dense=false) {
   const preferredVertical=preferredEdge==='left'||preferredEdge==='right';
-  const verticalAvailable=height-254;
+  const verticalAvailable=height-(dense ? 238 : 254);
   const compact = width <= 550 || height <= 550 || preferredVertical && verticalAvailable < 216;
   const edge = compact ? 'bottom' : preferredEdge;
   const vertical = edge === 'left' || edge === 'right';
@@ -41,26 +41,29 @@ export function windowsEditorDock(width, height = Infinity, preferredEdge = 'lef
   const sideReserve = width > 1150 ? Math.max(290,headerWidth+120) : 190;
   const available = compact ? Math.max(121,width-16) : vertical ? Math.max(121,Math.min(960,verticalAvailable))
     : Math.max(121,width-2*sideReserve);
-  const base = 16 + 54 + (showHandle ? (vertical ? 44 : 32) : 0) + (compact ? 0 : 21 + 25);
-  const requestedPenWidth = 56 * (penSlots ?? visiblePens);
-  const penWidth = compact ? 56 : Math.max(56,Math.min(requestedPenWidth,Math.floor((available-base)/56)*56));
-  const candidates = axis > 930 ? pinned : axis > 730 ? pinned.filter(id=>id==='select') : [];
-  const sidePinLimit=vertical && penWidth>4*56 ? 4 : 8;
-  const pinLength=items=>items.reduce((sum,id)=>sum+54+(id==='select'?0:8),0);
+  const cell = dense ? 46 : 54;
+  const penSlot = dense ? 48 : 56;
+  const base = 16 + cell + (showHandle ? (vertical ? 44 : 32) : 0) + (compact ? 0 : (dense ? 12 : 21) + 25);
+  const requestedPenWidth = penSlot * (penSlots ?? visiblePens);
+  const penWidth = compact ? penSlot : Math.max(penSlot,Math.min(requestedPenWidth,Math.floor((available-base)/penSlot)*penSlot));
+  const candidates = vertical || axis > 930 ? pinned : axis > 730 ? pinned.filter(id=>id==='select') : [];
+  const sidePinLimit=vertical && penWidth>4*penSlot ? 4 : 8;
+  const gap = dense ? 6 : 8;
+  const pinLength=items=>items.reduce((sum,id)=>sum+cell+(id==='select'?0:gap),0);
   const visiblePinned = [];
   if(!compact) for(const id of candidates.slice(0,sidePinLimit)) {
     if(base+penWidth+pinLength([...visiblePinned,id])>available)break;
     visiblePinned.push(id);
   }
   const length = penWidth + base + pinLength(visiblePinned);
-  return {edge,vertical,compact,phone,showHandle,penWidth,visiblePinned,
+  return {edge,vertical,compact,phone,showHandle,penWidth,visiblePinned,cell,penSlot,gap,thickness:dense?58:68,
     showSelect:visiblePinned.includes('select'),showShape:visiblePinned.includes('shape'),historyTop,showPages:!compact,
-    canPin:!compact && visiblePinned.length===pinned.length && pinned.length<sidePinLimit && length+62<=available,
+    canPin:!compact && visiblePinned.length===pinned.length && pinned.length<sidePinLimit && length+cell+gap<=available,
     available,width:length,length};
 }
 
 export function windowsDockFrame(layout, width, height, gutter, bottom) {
-  const length=layout.length, thickness=68;
+  const {length,thickness}=layout;
   if (layout.vertical) {
     const top=64, lower=bottom+52+(layout.historyTop?0:102);
     return {x:layout.edge==='left'?gutter:width-gutter-thickness,
@@ -73,7 +76,7 @@ export function windowsDockFrame(layout, width, height, gutter, bottom) {
 // Source pen cells are 108 points deep; the tray shell is 68 points deep.
 // This is the conservative visual bounds, not an HWND cutout or a hit region.
 export function windowsDockVisualFrame(frame, edge) {
-  const overhang=40;
+  const overhang=(edge==='top'||edge==='bottom'?frame.height:frame.width)===58?35:40;
   if(edge==='top')return {...frame,height:frame.height+overhang};
   if(edge==='bottom')return {...frame,y:frame.y-overhang,height:frame.height+overhang};
   if(edge==='left')return {...frame,width:frame.width+overhang};

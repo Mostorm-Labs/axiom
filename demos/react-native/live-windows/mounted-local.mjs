@@ -67,5 +67,5 @@ export function createMountedLocalLive({native, port, controller, isCurrent, onS
       onState('disconnected');
     }
   };
-  return Object.freeze({grant,revoke});
+  return Object.freeze({grant,revoke,get target() { return host?.target ?? null; }});
 }

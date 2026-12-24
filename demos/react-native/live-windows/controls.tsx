@@ -18,28 +18,32 @@ export function useWindowsLoopbackLive(controller: DemoController, mounted: bool
   useLayoutEffect(() => {
     if (mounted && live) return live.revoke;
   }, [mounted, live]);
-  return live && {state, grant: live.grant, revoke: live.revoke};
+  return live && {state, target: live.target, grant: live.grant, revoke: live.revoke};
 }
 
 const text: Record<LocalLiveState, string> = {
   stopped:'当前画板未授权。授权后，同机 Codex 可以读取和编辑此画板。',
-  connecting:'正在验证本机 Codex 连接并注册画板…',
-  connected:'已连接。同机 Codex 可以读取和编辑当前画板。',
-  disconnected:'本机连接已断开。检查 Codex 的 Axiom MCP 状态后，重新授权当前画板。',
+  connecting:'Connecting to external Codex…',
+  connected:'External Codex is connected to this board.',
+  disconnected:'Connection lost. Check Axiom MCP in Codex, then grant access again.',
 };
 
-export function WindowsLoopbackLiveControls({live, Button, textStyle, onClose}: {
+export function WindowsLoopbackLiveControls({live, Button, textStyle, onClose, cursorEnabled, onToggleCursor, busy}: {
   live: NonNullable<ReturnType<typeof useWindowsLoopbackLive>>;
   Button: ComponentType<{label:string; onPress:()=>void; disabled?:boolean}>;
   textStyle?: StyleProp<TextStyle>;
   onClose: () => void;
+  cursorEnabled?: boolean;
+  onToggleCursor?: () => void;
+  busy?: boolean;
 }) {
   const pending = live.state === 'connecting';
   const active = live.state === 'connected';
   return <>
-    <Text accessibilityLiveRegion="polite" style={textStyle}>{text[live.state]}</Text>
-    <Button label="授权当前画板读写" disabled={pending || active} onPress={() => {void live.grant();}} />
+    <Text accessibilityLiveRegion="polite" style={textStyle}>{busy ? 'Finish or cancel the current drawing first.' : text[live.state]}</Text>
+    <Button label="授权当前画板读写" disabled={pending || active || busy} onPress={() => {void live.grant();}} />
     <Button label="撤销画板授权" disabled={!active && !pending} onPress={live.revoke} />
+    {onToggleCursor && <Button label={cursorEnabled ? 'Hide drawing cursor' : 'Show drawing cursor'} onPress={onToggleCursor} />}
     <Button label="关闭" onPress={onClose} />
   </>;
 }

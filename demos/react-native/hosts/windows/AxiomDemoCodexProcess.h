@@ -116,6 +116,7 @@ inline std::wstring codexCommand(const fs::path& exe, const fs::path& node, cons
       L"\"live_patch\",\"live_patch_atomic\"]}}";
   return windowsArgument(exe.native()) +
       L" --no-daemon -a never exec --json --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check"
+      L" -c model_reasoning_effort=\"low\""
       L" --no-read-memories --no-subagents --sandbox read-only --web-search disabled"
       L" --disable shell_tool --disable hooks --disable plugins --disable apps --disable code_mode --disable mcp_connection_sharing"
       L" --disable mcp_lazy_stdio_startup -c " + windowsArgument(mcpConfig) + L" -";
@@ -212,7 +213,13 @@ class Run {
   void execute(const std::string& prompt, const std::string& liveToken) noexcept {
     std::optional<Workspace> workspace;
     std::string result;
-    try { result = launch(prompt, liveToken, workspace); }
+    try {
+      if (environment(L"AXIOM_RNW_CODEX_DIAGNOSTICS") == L"1") {
+        diagnostics_.open(fs::temp_directory_path() / ("axiom-rnw-turn-" + id + ".log"), std::ios::app);
+      }
+      trace("starting");
+      result = launch(prompt, liveToken, workspace);
+    }
     catch (const std::exception& error) {
       const std::string_view code = error.what();
       result = code == "CODEX_NOT_FOUND" || code == "CODEX_LIVE_UNAVAILABLE" ? code : "CODEX_START_FAILED";
@@ -222,10 +229,18 @@ class Run {
     live_.reset();
     workspace.reset();
     result_ = stopped_ ? "CODEX_STOPPED" : std::move(result);
+    trace(result_);
     changed_.notify_all();
   }
 
  private:
+  // Only fixed labels, elapsed milliseconds, process IDs and exit codes.
+  void trace(std::string_view phase, DWORD value = 0) noexcept {
+    if (diagnostics_.is_open()) {
+      diagnostics_ << GetTickCount64() - startTime_ << ' ' << GetCurrentProcessId() << ' ' << phase << ' ' << value << std::endl;
+    }
+  }
+
   struct Workspace {
     fs::path folder;
     fs::path ready;
@@ -259,7 +274,10 @@ class Run {
     const auto entry = tools / L"dist/rnw-prompt-stdio.mjs";
     auto node = tools / L"node.exe";
     if (!fs::is_regular_file(node)) node = findExecutable(L"node.exe");
-    if (node.empty() || !fs::is_regular_file(entry)) return "CODEX_LIVE_UNAVAILABLE";
+    if (node.empty() || !fs::is_regular_file(entry) || !fs::is_regular_file(tools / L"dist/live-rpc.js") ||
+        !fs::is_regular_file(tools / L"dist/live-stdio.js") ||
+        !fs::is_regular_file(tools / L"node_modules/@modelcontextprotocol/sdk/package.json") ||
+        !fs::is_regular_file(tools / L"node_modules/zod/package.json")) return "CODEX_MISSING_RUNTIME";
     workspace.emplace(id);
     auto command = codexCommand(codex, node, entry, workspace->folder);
     auto environmentBlock = childEnvironment(liveToken);
@@ -273,7 +291,8 @@ class Run {
     LaunchAttributes attributes(inherited);
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    startup.StartupInfo.wShowWindow = SW_HIDE;
     startup.StartupInfo.hStdInput = inputReader.get();
     startup.StartupInfo.hStdOutput = startup.StartupInfo.hStdError = outputWriter.get();
     startup.lpAttributeList = attributes.get();
@@ -292,6 +311,7 @@ class Run {
                          environmentBlock.data(), workspace->folder.c_str(), &startup.StartupInfo, &child))
         return "CODEX_START_FAILED";
       process.attach(child.hProcess);
+      trace("started", child.dwProcessId);
       winrt::handle thread{child.hThread};
       if (!AssignProcessToJobObject(job_.get(), process.get())) {
         TerminateProcess(process.get(), 1);
@@ -307,11 +327,11 @@ class Run {
     inputWriter.close();
 
     const auto started = steady_clock::now();
-    bool ready = false, loginRequired = false;
+    bool ready = false, loginRequired = false, network = false, limited = false, contextExceeded = false;
+    bool firstRead = false, firstPatch = false, requestFailed = false;
     std::string tail;
     for (;;) {
-      // Drain and discard output. Retain only a small transient window for
-      // recognizable authentication failures. No prompt or tool output is logged.
+      // Match bounded fragments across pipe reads. Discard all text.
       DWORD available = 0;
       if (PeekNamedPipe(outputReader.get(), nullptr, 0, nullptr, &available, nullptr) && available) {
         char buffer[4096];
@@ -321,6 +341,24 @@ class Run {
           loginRequired = loginRequired || tail.find("Not logged in") != std::string::npos ||
               tail.find("not logged in") != std::string::npos || tail.find("401 Unauthorized") != std::string::npos ||
               tail.find("refresh token") != std::string::npos;
+          const auto contains = [&](std::string_view key) {return tail.find(key) != std::string::npos;};
+          if (!firstRead && contains("\"tool\":\"live_read\"")) { trace("read-request"); firstRead = true; }
+          if (!firstPatch && contains("\"tool\":\"live_patch")) { trace("patch-request"); firstPatch = true; }
+          if (!requestFailed && contains("\"type\":\"turn.failed\"")) { trace("turn-failed"); requestFailed = true; }
+          if (!network && (contains("stream disconnected") || contains("error sending request") ||
+              contains("connection reset") || contains("connection was closed") || contains("Reconnecting...") ||
+              contains("failed to connect") || contains("timed out"))) {
+            network = true;
+            trace("network-error");
+          }
+          if (!limited && (contains("usage limit") || contains("rate limit") || contains("429 Too Many Requests"))) {
+            limited = true;
+            trace("usage-limit");
+          }
+          if (!contextExceeded && (contains("context_length_exceeded") || contains("context window"))) {
+            contextExceeded = true;
+            trace("context-limit");
+          }
           if (tail.size() > 128) tail.erase(0, tail.size() - 128);
         }
       }
@@ -329,6 +367,7 @@ class Run {
           std::lock_guard lock(mutex_);
           if (stopped_) return "CODEX_STOPPED";
           live_ = LoopbackConfig{port, liveToken};
+          trace("mcp-ready", port);
           ready = true;
           changed_.notify_all();
         }
@@ -337,17 +376,24 @@ class Run {
       if (wait == WAIT_OBJECT_0 && !available) {
         DWORD exitCode = 0;
         if (!GetExitCodeProcess(process.get(), &exitCode)) return "CODEX_START_FAILED";
-        if (exitCode == 0 && ready) return "done";
-        return loginRequired ? "CODEX_SIGN_IN_REQUIRED" : ready ? "CODEX_REQUEST_FAILED" : "CODEX_LIVE_UNAVAILABLE";
+        trace("exited", exitCode);
+        if (exitCode == 0 && ready && !requestFailed) return "done";
+        if (loginRequired) return "CODEX_SIGN_IN_REQUIRED";
+        if (limited) return "CODEX_LIMIT";
+        if (contextExceeded) return "CODEX_CONTEXT";
+        if (network) return "CODEX_NETWORK";
+        return ready ? "CODEX_REQUEST_FAILED" : "CODEX_LIVE_UNAVAILABLE";
       }
       if (wait == WAIT_FAILED) return "CODEX_START_FAILED";
       const auto elapsed = steady_clock::now() - started;
       if ((!ready && elapsed > seconds(40)) || elapsed > minutes(5))
-        return loginRequired ? "CODEX_SIGN_IN_REQUIRED" : ready ? "CODEX_TIMEOUT" : "CODEX_LIVE_UNAVAILABLE";
+        return loginRequired ? "CODEX_SIGN_IN_REQUIRED" : "CODEX_TIMEOUT";
     }
   }
 
   mutable std::mutex mutex_;
+  const ULONGLONG startTime_ = GetTickCount64();
+  std::ofstream diagnostics_;
   std::condition_variable changed_;
   winrt::handle job_;
   std::optional<LoopbackConfig> live_;

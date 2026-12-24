@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {shapeLanding} from '../draw-landing.mjs';
+import {committedLandings,shapeLanding} from '../draw-landing.mjs';
 import {createSlowDraw} from '../slow-draw.mjs';
 
 const target = {sessionId: 'session', canvasId: 'board', connectionId: 'mount'};
@@ -11,7 +11,14 @@ const newShape = number => ({id: String(number).padStart(32, '0'), kind: 'shape'
   width: 20, height: 40, transform: [1, 0, 0, 1, 30, 50], style});
 const patch = n => JSON.stringify({action: 'add', after: newShape(n)});
 
-function mounted({afterWrite, beforeRead} = {}) {
+test('the prompt cursor follows confirmed edits, skipping failed and duplicate IDs', () => {
+  const changes = [patch(1),patch(2),patch(3)].map(value => JSON.parse(value));
+  changes.push({action:'add',after:{id:'stroke',kind:'roundStroke',knots:[[1,3,40000]],transform:[1,0,0,1,25,45]}});
+  assert.deepEqual(committedLandings(changes,{results:[{id:newShape(1).id,status:'alreadyApplied'},
+    {id:newShape(2).id,status:'applied'},{id:'stroke',status:'applied'}]}), [{x:40,y:70},{x:26,y:48}]);
+});
+
+function mounted({afterWrite, beforeRead, progress} = {}) {
   let generation = 0;
   const board = [];
   const writes = [];
@@ -43,7 +50,7 @@ function mounted({afterWrite, beforeRead} = {}) {
       return receipt;
     },
   };
-  const draw = createSlowDraw(rpc);
+  const draw = createSlowDraw(rpc, progress);
   const run = (args = {}, signal) => draw.run({target, changes: [patch(3), patch(1), patch(2)], delayMs: 200,
     basis: basis(), ...args}, signal);
   return {host, draw, run};
@@ -65,6 +72,20 @@ test('slow drawing presents one ordered edit per step and confirms the final sce
   assert.ok(host.writes.slice(1).every((write, i) => write.writeAt - host.writes[i].writeAt >= 190));
   assert.equal(draw.progress(target).lastCommitted.generation, '3');
   assert.equal(draw.progress(target).phase, 'complete');
+});
+
+test('presentation sees the authorized mount and can fail without changing commits', async () => {
+  const observed = [];
+  const {run, draw} = mounted({progress: (value, basis, connection) => {
+    observed.push({value, basis, connection});
+    if (value.phase === 'moving') throw new Error('overlay unavailable');
+  }});
+  assert.equal((await run({changes:[patch(1)]})).applied, 1);
+  assert.deepEqual(observed.map(({value}) => value.phase), ['checking','moving','committed','complete']);
+  assert.deepEqual(observed[1].value.next.at, {x:40,y:70});
+  assert.deepEqual(observed[2].connection, target);
+  assert.equal(observed[2].basis.target.attachmentEpoch, '5');
+  assert.deepEqual(observed.at(-1).value, draw.progress(target));
 });
 
 test('every change is preflighted, including late malformed shapes and repeated IDs', async () => {

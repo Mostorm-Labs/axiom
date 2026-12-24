@@ -57,9 +57,33 @@ struct AxiomWindowHost {
     if (state.size() != 3 || !std::isfinite(state[0]) || !std::isfinite(state[1]) ||
         state[0] < 0 || state[1] < 0 || state[0] >= width / dpr || state[1] >= height / dpr) {
       liveCursor.hide();
+      cursorCanvas = nullptr;
       return;
     }
-    const auto x = std::lround(state[0] * dpr), y = std::lround(state[1] * dpr);
+    const bool initial = cursorCanvas != canvas || cursorDpr != dpr || width != cursorWidth || height != cursorHeight;
+    if (!initial && cursorTarget.x == state[0] && cursorTarget.y == state[1] && cursorPhase == state[2]) return;
+    cursorCanvas = canvas;
+    cursorWidth = width;
+    cursorHeight = height;
+    cursorDpr = dpr;
+    cursorStart = initial || state[2] == 1 ? D2D1_POINT_2F{state[0],state[1]} : cursorPosition;
+    cursorTarget = {state[0],state[1]};
+    cursorPhase = state[2];
+    cursorTime = GetTickCount64();
+    paintCursor();
+  }
+
+  void paintCursor() noexcept {
+    if (!cursorCanvas) return;
+    const auto elapsed = static_cast<float>(GetTickCount64() - cursorTime);
+    const float blend = std::min(1.0f, elapsed / 145.0f);
+    const float eased = blend * blend * (3 - 2 * blend);
+    const float opacity = cursorPhase == 2 ? std::max(0.0f, 1 - elapsed / 360.0f) : 1;
+    cursorPosition = {cursorStart.x + (cursorTarget.x - cursorStart.x) * eased,
+                      cursorStart.y + (cursorTarget.y - cursorStart.y) * eased};
+    const auto dpr = cursorDpr;
+    const auto width = cursorWidth, height = cursorHeight;
+    const auto x = std::lround(cursorPosition.x * dpr), y = std::lround(cursorPosition.y * dpr);
     const auto pad = std::lround(11 * dpr), extent = std::lround(23 * dpr);
     const RECT bounds{std::max(0L, x - pad), std::max(0L, y - pad),
         std::min(static_cast<LONG>(width), x + extent), std::min(static_cast<LONG>(height), y + extent)};
@@ -72,25 +96,28 @@ struct AxiomWindowHost {
         const float dy = (bounds.top + row + 0.5f - y) / dpr;
         auto& pixel = pixels[row * w + col];
         const float ring = std::abs(std::hypot(dx,dy) - 8.0f);
-        if (state[2] > 0 && ring < 2) chrome::blendPixel(pixel, 0x6C79E8, 0.75f * (1 - ring / 2));
+        if (cursorPhase == 1 && ring < 2) chrome::blendPixel(pixel, 0x6C79E8, 0.95f * (1 - ring / 2));
         const float arrow = std::min({dx, (dy - dx * 0.67f) * 0.83f, (16 - dy - dx * 0.27f) * 0.96f});
         const float stroke = std::clamp(arrow * dpr + 0.5f, 0.0f, 1.0f);
         const float fill = std::clamp((arrow - 1.3f) * dpr + 0.5f, 0.0f, stroke);
-        if (stroke > 0) chrome::blendPixel(pixel, 0x6C79E8, fill, 0xFFFFFF, stroke - fill);
+        if (stroke > 0) chrome::blendPixel(pixel, 0x554CD8, fill * opacity, 0xFFFFFF, (stroke - fill) * opacity);
       }
     }
-    liveCursor.show(canvas, bounds, {pixels.data(), static_cast<std::size_t>(w * h)});
+    liveCursor.show(cursorCanvas, bounds, {pixels.data(), static_cast<std::size_t>(w * h)});
+    cursorAnimating = blend < 1 || (cursorPhase == 2 && opacity > 0);
   }
 
   void updatePrompt(HWND canvas, int width, int height, float dpr, std::span<const float> state) noexcept {
     promptOutline.update(canvas, width, height, dpr, state);
   }
-  void frame() noexcept { promptOutline.frame(); }
+  void frame() noexcept { promptOutline.frame(); if (cursorAnimating) paintCursor(); }
   void reposition() noexcept { appearance.reposition(); pens.reposition(); liveCursor.reposition(); promptOutline.reposition(); }
   void reset() noexcept {
     appearance.reset();
     pens.reset();
     liveCursor.reset();
+    cursorCanvas = nullptr;
+    cursorAnimating = false;
     promptOutline.reset();
     lastWidth = lastHeight = 0;
     panelInset = 0;
@@ -101,6 +128,12 @@ struct AxiomWindowHost {
   AxiomPenOverlay pens;
   AxiomChromeOverlay liveCursor;
   AxiomPromptOutline promptOutline;
+  HWND cursorCanvas = nullptr;
+  int cursorWidth = 0, cursorHeight = 0;
+  float cursorDpr = 1, cursorPhase = 0;
+  ULONGLONG cursorTime = 0;
+  D2D1_POINT_2F cursorStart{}, cursorTarget{}, cursorPosition{};
+  bool cursorAnimating = false;
   std::array<chrome::Panel, 32> lastPanels{};
   std::size_t lastCount = 0;
   int lastWidth = 0, lastHeight = 0;

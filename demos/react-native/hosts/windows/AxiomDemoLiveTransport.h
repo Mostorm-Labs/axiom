@@ -26,6 +26,26 @@ struct AxiomDemoLiveTransport {
   void capabilities(Promise promise) noexcept {promise.Resolve(R"({"verifiedTls":true,"protectedPrivateKey":true,"loopbackOnly":false})");}
   REACT_CONSTANT(localPort)
   int localPort = AxiomDemoLive::loopbackConfig() ? AxiomDemoLive::loopbackConfig()->port : 0;
+  REACT_CONSTANT(drawProgress)
+  bool drawProgress = AxiomDemoLive::loopbackConfig() && !AxiomDemoCodex::environment(L"AXIOM_RNW_DRAW_PROGRESS").empty();
+  REACT_METHOD(readDrawProgress)
+  void readDrawProgress(Promise promise) noexcept {
+    try {
+      if (!drawProgress) {promise.Resolve(""); return;}
+      const auto path = AxiomDemoCodex::environment(L"AXIOM_RNW_DRAW_PROGRESS");
+      const auto handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (handle == INVALID_HANDLE_VALUE) {promise.Resolve(""); return;}
+      winrt::handle file{handle};
+      std::array<char, 4096> bytes{};
+      DWORD read = 0;
+      if (!ReadFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read == bytes.size()) {
+        promise.Resolve("");
+        return;
+      }
+      promise.Resolve(std::string(bytes.data(), read));
+    } catch (...) {promise.Resolve("");}
+  }
   REACT_METHOD(readLocalCredential)
   void readLocalCredential(Promise promise) noexcept {
     const auto& config = AxiomDemoLive::loopbackConfig();
@@ -40,8 +60,13 @@ struct AxiomDemoLiveTransport {
       if (!connected) throw std::runtime_error("closed");promise.Resolve(session->token);
     } catch (...) {session->stop();promise.Reject("LIVE_CONNECT_FAILED");}
   }
-  void launch(const std::shared_ptr<Session>& value, Promise promise) {
-    {std::lock_guard<std::mutex> lock(mutex);if (current && !current->finished) throw std::runtime_error("busy");current=value;}
+  void launch(const std::shared_ptr<Session>& value, Promise promise, const std::shared_ptr<PromptRun>& prompt = {}) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if ((current && !current->finished) || (prompt && prompt != promptRun) ||
+          (!prompt && promptRun && !promptRun->finished())) throw std::runtime_error("busy");
+      current=value;
+    }
     std::thread worker;
     try {worker=std::thread([value]{value->run();});worker.detach();}
     catch (...) {value->stop();if (worker.joinable()) worker.join();
@@ -114,7 +139,7 @@ struct AxiomDemoLiveTransport {
       const auto run = findPrompt(id);
       const auto config = run ? run->live() : std::nullopt;
       if (!config || !validToken(token)) throw std::runtime_error("argument");
-      launch(std::make_shared<Session>(std::move(token), *config), promise);
+      launch(std::make_shared<Session>(std::move(token), *config), promise, run);
     } catch (...) { promise.Reject("LIVE_CONNECT_FAILED"); }
   }
   static winrt::fire_and_forget waitPromptResult(std::shared_ptr<PromptRun> run, Promise promise) {

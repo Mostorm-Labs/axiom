@@ -4,7 +4,10 @@ import {hasNativePopup} from './selection-popup';
 
 function rgb(value: ColorValue | undefined, fallback: number) {
   const argb = processColor(value);
-  return typeof argb === 'number' ? argb & 0xffffff : fallback;
+  if (typeof argb !== 'number') return fallback;
+  const alpha = (argb >>> 24) / 255;
+  const blend = (shift:number) => Math.round(((argb >>> shift) & 255) * alpha + ((fallback >>> shift) & 255) * (1-alpha));
+  return (blend(16) << 16) | (blend(8) << 8) | blend(0);
 }
 
 type Appearance = {radius: number; fill: number; border: number; outline?: number};
