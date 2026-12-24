@@ -1215,7 +1215,7 @@ unregister();
 `execute` also accepts `live_import`, `live_patch`, and `live_patch_atomic`;
 `batch` is the typed convenience form of a patch, with optional `atomic:true`.
 Scene export is `live_read`. The SDK's Scene JSON subset and incremental versus
-atomic semantics are defined in [scene-json.md](api/scene-json.md). Atomic mode
+atomic semantics are defined in `api/scene-json.md`. Atomic mode
 never falls back to incremental. Capabilities report exact methods supported by
 the supplied controller and its build, and current host read/write permission;
 queries and dispatches recheck the synchronous, non-reentrant `authorize`
