@@ -5,6 +5,8 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.Bundle;
 
+import java.util.concurrent.FutureTask;
+
 public final class HarnessInstrumentation extends Instrumentation {
   @Override
   public void onCreate(Bundle arguments) {
@@ -23,7 +25,11 @@ public final class HarnessInstrumentation extends Instrumentation {
       if (!(activity instanceof HarnessActivity)) {
         throw new IllegalStateException("unexpected Activity type");
       }
-      String snapshot = ((HarnessActivity) activity).runDeterministicProbe();
+      // The SurfaceHolder callbacks and native scope teardown run on the UI thread.
+      // FutureTask propagates probe exceptions back to this instrumentation result.
+      FutureTask<String> probe = new FutureTask<>(((HarnessActivity) activity)::runDeterministicProbe);
+      runOnMainSync(probe);
+      String snapshot = probe.get();
       if (!snapshot.contains("\"surfaceGeneration\":") ||
           snapshot.contains("\"surfaceGeneration\":1,") ||
           !snapshot.contains("\"deviceGeneration\":2") ||
@@ -33,7 +39,7 @@ public final class HarnessInstrumentation extends Instrumentation {
       }
       result.putString("status", "HARNESS_STARTED");
       result.putString("snapshot", snapshot);
-      activity.finish();
+      runOnMainSync(activity::finish);
       finish(Activity.RESULT_OK, result);
     } catch (Throwable failure) {
       result.putString("status", "HARNESS_FAILED");
