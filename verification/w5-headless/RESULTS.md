@@ -13,7 +13,11 @@ below passed against the installed framework, exercising a real Runtime, CPU
 PNG output, shape readback, resource import, bounds, owner-thread and handle
 rejection. The existing Live Agent's 17 simulated-controller tests and the
 five release-version identity tests passed. This is not browser, MCP, restart,
-resource recovery, cross-platform or production qualification evidence.
+durable recovery, cross-platform or production qualification evidence.
+An additional Python C ABI consumer imported an image, captured an SDK Snapshot,
+closed the first Session, restored another Session, and explicitly republished
+and compared its image bytes. This synthetic in-memory roundtrip uses a fixed
+test frontier and is not process-restart or storage durability evidence.
 
 ```sh
 python3 tools/release/build_native_sdk.py --target macos-arm64 \
@@ -23,6 +27,7 @@ clang -std=c11 -pthread -Iout/w5-native-sdk/include \
   -Fout/w5-native-sdk/lib -framework axiom \
   -Wl,-rpath,"$PWD/out/w5-native-sdk/lib" -o out/w5-native-headless-test
 out/w5-native-headless-test out/w5-native-headless.png
+python3 verification/w5-headless/roundtrip.py out/w5-native-sdk
 python3 -m unittest tools.release.tests.test_version_identity
 ```
 
