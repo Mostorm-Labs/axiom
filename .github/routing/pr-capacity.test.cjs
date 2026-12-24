@@ -21,3 +21,55 @@ test('metadata only reuses the same successful original gate', async () => {
   assert.equal(await run({}, {action:'synchronize'}),'')
   assert.equal(await run({}, {},'Verify equivalent metadata event'),'')
 })
+
+const fs = require('node:fs')
+const yaml = fs.readFileSync(require.resolve('../workflows/pr-capacity.yml'),'utf8')
+const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor
+const recover = new AsyncFunction('context','github','core',yaml.split('          script: |\n')[1])
+const notes = [
+  {annotation_level:'failure',message:'The job was not acquired by Runner of type hosted even after multiple attempts'},
+  {annotation_level:'notice',message:'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.'}
+]
+async function simulate({change={},job={},pr={},annotations=notes,newer=false,race=false,extra=[]}={}) {
+  const actor={login:'luckievan'}, repo={id:1306396623}
+  const link={id:9,number:2,head:{repo,sha:'a',ref:'topic'},base:{repo,sha:'b',ref:'main'}}
+  const source={id:1,workflow_id:464187055,path:'.github/workflows/pr-gate.yml',repository:repo,head_repository:repo,
+    actor,triggering_actor:actor,event:'pull_request',run_attempt:1,status:'completed',conclusion:'failure',
+    head_sha:'a',head_branch:'topic',pull_requests:[link],display_title:'verify #2 main b m 4 hosted',...change}
+  const context={payload:{workflow_run:source},sha:'b'}
+  const candidate={id:3,run_attempt:1,run_id:1,head_sha:'a',status:'completed',conclusion:'cancelled',
+    runner_id:0,runner_name:'',steps:[],labels:['macos-15'],name:'ios_bundle / Hosted iOS verification'}
+  const jobs=[{...candidate,...job},{...candidate,id:4,name:'pr-gate',conclusion:'failure'},...extra.map(x=>({...candidate,...x}))]
+  const writes=[]
+  let reads=0
+  const actions={
+    getWorkflowRun:async()=>({data:race && ++reads===2 ? {...source,run_attempt:2} : source}),
+    listWorkflowRuns:async()=>({data:{total_count:1,workflow_runs:[newer?{...source,id:2}:source]}}),
+    listJobsForWorkflowRunAttempt:async()=>({data:{total_count:jobs.length,jobs}})
+  }
+  const pulls={get:async()=>({data:{...link,user:actor,state:'open',merge_commit_sha:'m',changed_files:4,...pr}})}
+  const checks={listAnnotations:async()=>({data:annotations})}
+  await recover(context,{rest:{actions,pulls,checks},request:async(url,args)=>writes.push([url,args])},{info(){}})
+  return writes
+}
+test('trusted controller has no PR checkout or input interpolation; one write only',async()=>{
+  assert.doesNotMatch(yaml,/checkout|workflow_dispatch|contents: write/)
+  assert.doesNotMatch(yaml.split('script: |')[1],/\$\{\{/)
+  assert.match(yaml,/retries: 0/)
+  const writes=await simulate()
+  assert.equal(writes.length,1)
+  assert.equal(writes[0][1].job_id,3)
+  const multi=await simulate({extra:[{name:'mac_host',id:7}]})
+  assert.equal(multi.length,1)
+  assert.match(multi[0][0],/rerun-failed-jobs$/)
+})
+test('no action on manual, stale, assigned, failed, unknown or raced cases',async()=>{
+  for(const options of [{annotations:[]},{annotations:notes.slice(1)},{race:true},{newer:true},
+    {annotations:[...notes,{message:'Cancelled by user'}]},{pr:{state:'closed'}},{pr:{merge_commit_sha:'other'}},
+    {extra:[{name:'sdk',conclusion:'failure'}]},
+    ...[{workflow_id:3},{path:'other'},{event:'push'},{run_attempt:2},{head_repository:{id:5}},
+      {triggering_actor:{login:'other'}},{conclusion:'cancelled'},{pull_requests:[]}].map(change=>({change})),
+    ...[{runner_id:7},{steps:[{}]},{conclusion:'failure'},{labels:['self-hosted']},{run_id:2},
+      {head_sha:'x'},{run_attempt:2},{name:'unrecognized'}].map(job=>({job}))])
+    assert.deepEqual(await simulate(options),[])
+})
