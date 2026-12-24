@@ -115,7 +115,46 @@ jobs:
           script: |
             const i = context.payload.inputs
             if (!/^[1-9][0-9]*$/.test(i.parent)) throw Error('Invalid parent')
-            const {data:p} = await github.rest.actions.getWorkflowRun({...context.repo, run_id:Number(i.parent)})
+            // Octokit wraps fetch rejections as 500 without retaining cause.
+            // Observe only allowlisted transport codes before that conversion.
+            const temporary = new Set(['EAI_AGAIN','ECONNRESET','ETIMEDOUT','EPIPE',
+              'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_SOCKET'])
+            const transport = github.request.endpoint.DEFAULTS.request?.fetch ?? globalThis.fetch
+            async function readParent() {
+              // At most three 6s requests and 1.5s backoff, including body reads.
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                const signal = AbortSignal.timeout(6000)
+                let code = 'unknown'
+                let received = false
+                const fetch = async (url, options) => {
+                  try {
+                    const response = await transport(url, options)
+                    received = true
+                    return response
+                  } catch (error) {
+                    const value = error?.cause?.code ?? error?.code
+                    if (temporary.has(value)) code = value
+                    throw error
+                  }
+                }
+                try {
+                  return await github.rest.actions.getWorkflowRun({
+                    ...context.repo, run_id:Number(i.parent), request:{signal, fetch}
+                  })
+                } catch (error) {
+                  const status = error?.response?.status
+                  const http = Number.isInteger(status) && status >= 100 && status <= 599
+                  if (signal.aborted && !received) code = 'deadline'
+                  const retry = !received && !error?.response && code !== 'unknown' && attempt < 3
+                  const kind = http ? 'http-' + status : received ? 'response' : 'client'
+                  core.warning('Parent GET attempt=' + attempt + ' type=' + kind +
+                    ' code=' + code + ' retry=' + retry)
+                  if (!retry) throw Error('Parent GET failed')
+                  await new Promise(resolve => setTimeout(resolve, attempt * 500))
+                }
+              }
+            }
+            const {data:p} = await readParent()
             const rn = ['apple','winrn','local-test','queue-test'].includes(i.role)
             if (p.path !== '.github/workflows/' + (rn ? 'rn-sdk-release.yml' : 'sdk-preview-release.yml') ||
                 p.status !== 'in_progress' || p.head_sha !== context.sha || p.run_attempt !== 1 ||
