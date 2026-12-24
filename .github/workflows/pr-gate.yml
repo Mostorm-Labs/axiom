@@ -1,33 +1,58 @@
 name: PR checks
+run-name: >-
+  ${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}
+  #${{ github.event.number }} ${{ github.base_ref }} ${{ github.event.pull_request.base.sha }}
+  ${{ github.sha }} ${{ github.event.pull_request.changed_files }}
+  ${{ vars.AXIOM_APPLE_POOL == 'isolated-v1' && 'review' || 'hosted' }}
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: >-
+    pr-checks-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'isolated-v1' }}-${{ github.run_attempt }}
+  cancel-in-progress: false
 jobs:
   classify:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     outputs:
+      prior: ${{ steps.prior.outputs.result }}
       selected: ${{ steps.select.outputs.selected }}
       simulator: ${{ steps.select.outputs.simulator }}
       sdk_platforms: ${{ steps.select.outputs.sdk_platforms }}
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/ci
+          sparse-checkout: |
+            tools/ci
+            .github/routing
           fetch-depth: 0
           persist-credentials: false
+      - id: prior
+        if: github.event.action == 'edited' && !github.event.changes.base && github.run_attempt == 1 && vars.AXIOM_APPLE_POOL != 'isolated-v1'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          result-encoding: string
+          script: |
+            return await require('./.github/routing/pr-equivalent.cjs')({github, context})
       - id: select
         env:
+          PRIOR: ${{ steps.prior.outputs.result }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           COUNT: ${{ github.event.pull_request.changed_files }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$PRIOR" =~ ^[1-9][0-9]+$ ]]; then
+            echo 'selected=[]' >> "$GITHUB_OUTPUT"
+            echo "Verified original PR gate in run $PRIOR" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           python3 tools/ci/classify.py "$BASE" "$HEAD" "$COUNT" > selection.json
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f); print("sdk_platforms="+json.dumps([p for p in ("web","windows") if p in x or (p == "web" and "mcp" in x)],separators=(",",":")),file=f)'
           python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
@@ -227,7 +252,7 @@ jobs:
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/lint.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/main-local-{mac,win}.yml .github/workflows/pr-gate.yml
-      - run: node --test .github/routing/main-route.test.cjs tools/release/tests/parent-read.test.cjs .github/routing/apple-result.test.cjs
+      - run: node --test .github/routing/main-route.test.cjs tools/release/tests/parent-read.test.cjs .github/routing/apple-result.test.cjs .github/routing/pr-capacity.test.cjs
       - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   infrastructure:
     needs: classify
@@ -267,7 +292,17 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !cancelled() }}
         with: {persist-credentials: false, sparse-checkout: tools/ci}
-      - if: ${{ !cancelled() }}
+      - name: Verify equivalent metadata event
+        if: always() && needs.classify.outputs.prior != ''
+        env:
+          PRIOR: ${{ needs.classify.outputs.prior }}
+          RESULT: ${{ needs.classify.result }}
+          SELECTED: ${{ needs.classify.outputs.selected }}
+        run: |
+          [[ "$PRIOR" =~ ^[1-9][0-9]+$ && "$RESULT" == success && "$SELECTED" == '[]' ]]
+          echo "Original gate: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PRIOR"
+      - name: Validate selected jobs
+        if: ${{ !cancelled() && needs.classify.outputs.prior == '' }}
         env:
           SELECTION: ${{ needs.classify.outputs.selected }}
           NEEDS: ${{ toJSON(needs) }}
