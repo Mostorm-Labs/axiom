@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const {spawnSync} = require('node:child_process')
 const route = require('./main-route.cjs')
+require('./main-mac-python.test.cjs')
 const createdAt = '2026-01-01T00:00:00Z'
 const run = {id:12, created_at:createdAt, head_sha:'a', head_branch:'main', event:'push',
   path:'.github/workflows/main-local-mac.yml', head_repository:{id:1306396623,full_name:'Mostorm-Labs/axiom'},
