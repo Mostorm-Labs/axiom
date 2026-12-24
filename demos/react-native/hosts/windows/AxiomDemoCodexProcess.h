@@ -116,7 +116,7 @@ inline std::wstring codexCommand(const fs::path& exe, const fs::path& node, cons
       L"\"live_patch\",\"live_patch_atomic\"]}}";
   return windowsArgument(exe.native()) +
       L" --no-daemon -a never exec --json --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check"
-      L" -c model_reasoning_effort=\"low\""
+      L" --model gpt-6.3-astra -c model_reasoning_effort=medium"
       L" --no-read-memories --no-subagents --sandbox read-only --web-search disabled"
       L" --disable shell_tool --disable hooks --disable plugins --disable apps --disable code_mode --disable mcp_connection_sharing"
       L" --disable mcp_lazy_stdio_startup -c " + windowsArgument(mcpConfig) + L" -";

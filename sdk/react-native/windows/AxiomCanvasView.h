@@ -223,6 +223,26 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
    std::fprintf(stderr, "RNW mouse hwnd=%p id=1 phase=%s x=%d y=%d\n", window,
         message == WM_LBUTTONDOWN ? "down" : message == WM_LBUTTONUP ? "up" : "move", GET_X_LPARAM(l), GET_Y_LPARAM(l));
   }
+  if (self.Props() && self.Props()->windowsCanvasOnly.value_or(false)) {
+   bool restore = message == WM_KEYDOWN && w == VK_ESCAPE;
+   if (message == WM_POINTERDOWN || (mouse && message == WM_LBUTTONDOWN)) {
+    POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    POINTER_INPUT_TYPE type = PT_MOUSE;
+    if (message == WM_POINTERDOWN) {
+     ScreenToClient(window, &at);
+     if (!GetPointerType(GET_POINTERID_WPARAM(w), &type)) type = PT_POINTER;
+    }
+    RECT client{};
+    // A tap at top centre restores the tools without painting a mark.
+    // There is no overlay, excluded region, or interception of pen input.
+    restore = (type == PT_MOUSE || type == PT_TOUCH) && GetClientRect(window, &client) &&
+        at.y >= 0 && at.y < 18 * self.dpr_ && std::abs(at.x - client.right / 2) < 120 * self.dpr_;
+   }
+   if (restore) {
+    if (const auto emitter = self.EventEmitter()) emitter->onWindowsRestoreChrome({true});
+    return 0;
+   }
+  }
   if (self.Props() && self.Props()->windowsSelectionMenuOpen.value_or(false)) {
    if (message == WM_KEYDOWN && w == VK_ESCAPE) { self.dismissSelectionMenu(true); return 0; }
    if (message == WM_POINTERDOWN || (mouse && message == WM_LBUTTONDOWN)) {

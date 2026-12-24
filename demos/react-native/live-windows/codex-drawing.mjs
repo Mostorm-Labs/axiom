@@ -76,7 +76,8 @@ export function createCodexDrawing({controller, native, isCurrent, onState, onCo
       guard();
       turn.id = id;
       onState('connecting');
-      const port = await native.startPrompt(id, instructions(value, mount, drawingInsets?.()));
+      const insets = mount.canUndo === false ? {top:16, bottom:16, left:16, right:16} : drawingInsets?.();
+      const port = await native.startPrompt(id, instructions(value, mount, insets));
       guard();
       const readState = async () => {
         guard();

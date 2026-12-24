@@ -103,7 +103,8 @@ try {
         $env:AXIOM_RNW_LIVE_PORT = $null
         $env:AXIOM_RNW_DRAW_PROGRESS = $null
         $env:AXIOM_RNW_MCP_TOKEN = $mcpCredential
-        $clientProcess = Start-Process -FilePath $codex -WorkingDirectory $workspace -ArgumentList '--no-daemon' -PassThru
+        $clientProcess = Start-Process -FilePath $codex -WorkingDirectory $workspace `
+            -ArgumentList '--no-daemon --model gpt-6.3-astra -c model_reasoning_effort=medium' -PassThru
     } catch {
         if (!$server.HasExited) { $server.Kill() }
         if ($demoProcess -and !$demoProcess.HasExited) { $demoProcess.CloseMainWindow() | Out-Null }

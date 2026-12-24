@@ -91,7 +91,7 @@ export function useSlowDrawPresentation(connectionId: string | undefined, state:
   if (progress?.phase === 'complete') status = `Drawing complete. ${progress.total} shapes.`;
   if (progress?.phase === 'stopped') status = progress.reason === 'LIVE_DRAW_CANCELLED'
     ? `Drawing canceled. ${progress.applied} shapes added.` : `Drawing stopped. ${progress.applied} shapes confirmed.`;
-  return {available, cursor, status};
+  return {available, cursor, status, drawId:progress?.drawId, phase:progress?.phase};
 }
 
 type Point = {x:number; y:number};

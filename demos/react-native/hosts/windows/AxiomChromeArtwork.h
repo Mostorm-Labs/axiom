@@ -66,7 +66,7 @@ inline void paintPanel(std::span<std::uint32_t> pixels, int width, int height,
       if (cover < 1) {
         const float fromShadow = roundedDistance(panel, radius, sampleX, sampleY - drop);
         const float weight = std::clamp(1 - fromShadow / spread, 0.0f, 1.0f);
-        blendPixel(pixel, 0x182031, 0.18f * weight * weight * weight);
+        blendPixel(pixel, 0x182031, 0.12f * weight * weight * weight);
       }
       if (cover > 0) {
         const float band = std::clamp(distance + cutoutInset + 2, 0.0f, 1.0f);

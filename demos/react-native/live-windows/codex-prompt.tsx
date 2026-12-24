@@ -28,11 +28,13 @@ const statusText: Record<DrawingStatus, string> = {
 };
 export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, viewportWidth, viewportHeight, bottomInset,
   topInset, leftInset, rightInset, railBottom, railHeight, railLeftInset, railRightInset, bottomDock,
-  externalState, externalStatus, onCommitted, onDrawingState, compact, colors, Button}: {
+  externalState, externalStatus, onCommitted, onDrawingState, compact, colors, Button, liveOpen, canvasOnly}: {
   controller: DemoController;
   isCurrentBoard?: () => boolean;
   mount?: string;
   visible: boolean;
+  liveOpen: boolean;
+  canvasOnly: boolean;
   viewportWidth: number;
   viewportHeight: number;
   topInset: number;
@@ -55,6 +57,17 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   const [prompt, setPrompt] = useState('');
   const [status, setStatus] = useState<DrawingStatus>();
   const [focused, setFocused] = useState(false);
+  const input = useRef<TextInput>(null);
+  const panelWasOpen = useRef(false);
+  useLayoutEffect(() => {
+    const restore = panelWasOpen.current && !liveOpen && visible && !canvasOnly;
+    panelWasOpen.current = liveOpen;
+    if (!restore) return;
+    // Wait for the modal's native focus scope to be removed. Keep the same
+    // RichEdit instance and selection across a board grant or revocation.
+    const frame = requestAnimationFrame(() => input.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [liveOpen, visible, canvasOnly]);
   const [inputKey, setInputKey] = useState(0);
   const sent = useRef('');
   const editing = useRef(false);
@@ -97,7 +110,7 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
     setStatus(undefined);
     return () => { lifetime.current = false; drawing?.cancel(); };
   }, [drawing]);
-  const watchKeyboard = visible && (focused || keyboardTop > 0);
+  const watchKeyboard = visible && !canvasOnly && (focused || keyboardTop > 0);
   useEffect(() => {
     if (!watchKeyboard || !inputPane) { setKeyboardTop(0); return; }
     let active = true;
@@ -111,13 +124,14 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
     void read();
     return () => { active = false; clearTimeout(timer); };
   }, [watchKeyboard]);
-  if (!drawing || !visible) return null;
+  if (!drawing || !visible || canvasOnly) return null;
 
   const working = status === 'starting' || status === 'connecting' || status === 'waiting' || status === 'planning' ||
     status === 'drawing' || status === 'finishing';
   const externalBusy = externalState === 'connecting' || externalState === 'connected';
   const message = externalStatus || (externalState === 'connecting' ? 'Connecting to external Codex…' :
-    externalBusy ? 'External Codex is connected.' : status && statusText[status]);
+    externalBusy ? 'External Codex is connected. Revoke board access to send here.' :
+    status === 'done' && prompt ? undefined : status && statusText[status]);
   const aboveKeyboard = keyboardTop > 0 && keyboardTop < viewportHeight ? viewportHeight - keyboardTop + 8 : 0;
   return <WindowsEditorOverlaySlot viewportWidth={viewportWidth} viewportHeight={viewportHeight} topInset={topInset}
       bottomInset={Math.max(bottomInset, aboveKeyboard)} leftInset={leftInset} rightInset={rightInset}
@@ -128,7 +142,7 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
         style={[styles.status, {color:colors.ink}]}>{message}</Text>}>
     <View testID="demo-codex-prompt" style={[styles.panel,compact && {padding:4}]}>
       <View style={styles.row}>
-        <TextInput key={inputKey} testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
+        <TextInput ref={input} key={inputKey} testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
           multiline scrollEnabled submitBehavior="newline" placeholder="让 Codex 绘图…" placeholderTextColor={colors.muted}
           value={prompt} onChangeText={text=>{editing.current=true;setPrompt(text);}}
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}

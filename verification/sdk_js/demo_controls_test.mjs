@@ -1,6 +1,34 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {canvasMode,initialCanvasMode,windowsFlatToolbar} from '../../demos/react-native/src/windows-canvas-mode.mjs';
+
+test('turns hide chrome once, respect manual visibility and ignore a previous completion timer', () => {
+  const begin = {type:'begin',request:'first'};
+  const end = {type:'end',request:'first',success:true};
+  const hidden = canvasMode(initialCanvasMode,begin);
+  assert.equal(hidden.mode,'auto');
+  const restored = canvasMode(hidden,{type:'restore'});
+  assert.equal(canvasMode(restored,begin).mode,'visible');
+  assert.equal(canvasMode(hidden,{...end,success:false}).mode,'visible');
+  const hold = canvasMode(hidden,end);
+  assert.equal(hold.holding,true);
+  const second = canvasMode(hold,{...begin,request:'second'});
+  assert.equal(canvasMode(second,{type:'expire',request:'first'}),second);
+  assert.equal(canvasMode(hold,{type:'expire',request:'first'}).mode,'visible');
+  const manual = canvasMode(initialCanvasMode,{type:'hide'});
+  assert.equal(canvasMode(canvasMode(manual,begin),end).mode,'manual');
+});
+
+test('the Windows flat toolbar stays centred clear of both header groups', () => {
+  for (const width of [320,480,640,768,1024,1280,1920]) {
+    const bar=windowsFlatToolbar(width,176,98,true,width<640?12:20);
+    const count=3+bar.pens+Number(bar.eraser)+Number(bar.hand)+2*Number(bar.history);
+    assert.ok(count*bar.cell+32<=bar.available);
+    if (!bar.stacked) assert.ok((width-bar.available)/2 >= 196);
+    if (width>=1280) assert.ok(bar.pens===8 && bar.hand && bar.eraser && bar.history);
+  }
+});
 
 import {
   demoEditorPreferences, demoBuildRows, demoFirstPen,

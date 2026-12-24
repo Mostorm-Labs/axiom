@@ -55,11 +55,11 @@ import {useWindowsLoopbackLive, WindowsLoopbackLiveControls} from './live-window
 import {WindowsCodexPrompt} from './live-windows/codex-prompt';
 import {useCommittedCursor, useSlowDrawPresentation} from './live-windows/slow-draw-ui';
 import {ChromePanel, useWindowsChromeLayout, WindowsChromeLayout} from './src/demo-windows-chrome';
-import {DockGrip} from './src/demo-windows-dock-grip';
+import {windowsFlatToolbar} from './src/windows-canvas-mode.mjs';
+import {useWindowsCanvasMode} from './live-windows/windows-canvas-mode';
 import {
   compactLayout, demoChromeMode, landscapeChromeCells, landscapeChromeGap, landscapeChromeMetrics, layoutDemoChrome, tabletMenuFallback,
-  windowsEditorDock, windowsDockFrame, windowsDockVisualFrame, windowsDockPreferences, windowsDockPin, windowsDockEdgeAt,
-  type WindowsDockEdge, type WindowsDockTool,
+  type WindowsDockTool,
 } from './src/demo-windows-layout.mjs';
 import {focusSelectionTrigger, hasNativePopup, SelectionPopup, type SelectionPopupHandle} from './src/selection-popup';
 import {
@@ -199,7 +199,7 @@ type SelectionMenu = ShapeMenu | 'alignment';
 type DockMenu = Exclude<DemoDockItem, 'hand' | 'select' | 'ink' | 'text' | 'properties'> |
   CompactMenu | 'brush' | 'eraserTray' | 'inkWidth';
 type ExportFormat = NonNullable<ImageExportOptions['format']>;
-const dockTop = 12;
+const dockTop = Platform.OS === 'windows' ? 18 : 12;
 const dockHeight = ui(56);
 const navigationHeight = ui(48);
 const brushDockHeight = ui(72);
@@ -541,9 +541,9 @@ function DemoChromeBar({testID, style, shellStyle, alignBottom, children}: {
   const landscape = React.useContext(LandscapeChrome) !== null;
   const glass = React.useContext(GlassChrome);
   const pill = React.useContext(PillChrome);
-  const radius = testID === 'demo-dock' ? (pill ? 34 : isWindows ? 18 : 21) : pill ? 999 : isWindows ? 16 : alignBottom ? 11 : 10;
+  const radius = isWindows ? (testID === 'demo-dock' ? 18 : 14) : testID === 'demo-dock' ? (pill ? 34 : isWindows ? 18 : 21) : pill ? 999 : isWindows ? 16 : alignBottom ? 11 : 10;
   return <View testID={testID} style={[landscape ? styles.tabletChromeBar : styles.panel, style]}>
-    {landscape && <ChromePanel radius={radius} fullRadius={isWindows && testID==='demo-dock'} pointerEvents="none" testID={`${testID}-shell`}
+    {landscape && <ChromePanel radius={radius} fullRadius={isWindows} pointerEvents="none" testID={`${testID}-shell`}
       style={[styles.panel, styles.tabletChromeShell, shellStyle, alignBottom && styles.tabletFooterShell, {borderRadius:radius}, glass && styles.glassSurface]}>
       {glass && <DemoGlassBackdrop auxiliary={alignBottom} cornerRadius={radius} />}
     </ChromePanel>}
@@ -2303,7 +2303,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [viewMounted, setViewMounted] = useState(true);
   const [windowsCanvasScale, setWindowsCanvasScale] = useState(0);
   const [densePreference, setDensePreference] = useState<boolean>();
-  const [dockHidden, setDockHidden] = useState(false);
   const compactWindows = isWindows && (densePreference ?? windowsCanvasScale >= 1.75);
   const windowsChrome = useWindowsChromeLayout(isWindows && surfaceEnabled && viewMounted, windowsCanvasScale);
   const refreshWindowsChrome = isWindows ? windowsChrome.refresh : undefined;
@@ -2311,28 +2310,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [brushes, setBrushes] = useState<readonly DemoBrush[]>([]);
   const [rightChromeWidth, setRightChromeWidth] = useState(ui(156));
   const touch = useDemoTouchControls();
-  const dockPreferenceKey='axiom.demo.windows-dock.v1';
-  const [dockPreferences,setDockPreferences]=useState(()=>windowsDockPreferences(demoSettings.get(dockPreferenceKey)));
-  const [pinEditing,setPinEditing]=useState(false);
-  const [dockPositionMenu,setDockPositionMenu]=useState(false);
-  const [dockDragging,setDockDragging]=useState(false);
-  const [dockDragPoint,setDockDragPoint]=useState<{x:number;y:number}>();
-  const dockDragStart=useRef({x:0,y:0});
-  const [pinDragging,setPinDragging]=useState<{id:WindowsDockTool;x:number;y:number}>();
-  const pinDragStart=useRef({x:0,y:0});
-  const [resizePreview,setResizePreview]=useState<number>();
-  const resizeStart=useRef(1),resizeCurrent=useRef(1),resizeLimit=useRef(9);
-  const dockInner=useRef<View>(null);
-  const dockHandle=useRef<View>(null);
-  const pinViews=useRef<Partial<Record<WindowsDockTool,View|null>>>({});
-  const windowsDock = windowsEditorDock(viewport.width,viewport.height,dockPreferences.edge,dockPreferences.pinned,
-    resizePreview ?? dockPreferences.penSlots,rightChromeWidth,compactWindows);
-  useEffect(()=>{
-    if(!windowsDock.showHandle){setDockDragging(false);setDockDragPoint(undefined);setPinEditing(false);setResizePreview(undefined);}
-  },[windowsDock.showHandle]);
-  const saveDockPreferences=(patch:Partial<typeof dockPreferences>)=>{
-    const next={...dockPreferences,...patch};setDockPreferences(next);demoSettings.set({[dockPreferenceKey]:next});
-  };
+  const windowsDock = {compact:viewport.width <= 550, phone:viewport.width <= 550, showPages:viewport.width > 550};
   // Measure the app viewport in layout points, including on high-density Android displays.
   const chromeMode = demoChromeMode(Platform.OS, viewport.width, viewport.height, touch);
   const tabletLandscape = chromeMode === 'tablet';
@@ -2352,7 +2330,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const {pill} = preferences;
   const [settingsOpen,setSettingsOpen] = useState(false);
   const [liveOpen,setLiveOpen] = useState(false);
-  const localLive = useWindowsLoopbackLive(controller, surfaceEnabled && viewMounted, isCurrentBoard);
   useEffect(() => {if (!surfaceEnabled) setLiveOpen(false);},[surfaceEnabled]);
   const [build,setBuild] = useState<DemoBuildDetails>();
   const diagnosticsHost = React.useContext(InlineDiagnostics);
@@ -2365,7 +2342,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const hasInlineDiagnostics = Boolean(diagnosticsHost);
   const diagnosticsAvailable = hasInlineDiagnostics && cacheDiagnosticsAvailable;
   const [dockMenu, setDockMenu] = useState<DockMenu>();
-  useEffect(()=>{if(dockMenu!=='tools')setPinDragging(undefined);},[dockMenu]);
   const [mapPinned, setMapPinned] = useState(false);
   const [parametersOpen, setParametersOpen] = useState(false);
   const [parameterSection, setParameterSection] = useState<{name: ShapeMenu}>();
@@ -2399,8 +2375,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const [state, setState] = useState<RuntimeState>();
   const [showSlowCursor, setShowSlowCursor] = useState(true);
   const promptDrawing = useCommittedCursor(state, showSlowCursor);
+  const canvasMode = useWindowsCanvasMode(isWindows && surfaceEnabled && viewMounted, promptDrawing.onDrawingState);
+  const localLive = useWindowsLoopbackLive(controller, surfaceEnabled && viewMounted, isCurrentBoard, canvasMode.onWrite);
   const slowDraw = useSlowDrawPresentation(surfaceEnabled && localLive?.state === 'connected' ? localLive.target?.connectionId : undefined,
     state, showSlowCursor);
+  React.useLayoutEffect(() => {
+    canvasMode.onProgress(slowDraw.drawId, slowDraw.phase);
+  }, [canvasMode.onProgress, slowDraw.drawId, slowDraw.phase, localLive?.state]);
   const [clearedInk, setClearedInk] = useState<string>();
   const inkPreview = surfaceEnabled && viewMounted ? demoInkPreview(controller) : undefined;
   const [importing, setImporting] = useState(false);
@@ -3355,7 +3336,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const navigationDivider = [styles.chromeDivider, landscape && styles.tabletFooterContent];
   const historyButton = (id: 'undo' | 'redo', placement?: 'dock' | 'header') => <DemoButton label={board[id]} icon={id}
     variant={placement === 'dock' ? 'tool' : placement === 'header' ? 'header' : navigationVariant}
-    toolSize={placement === 'dock' && compactWindows ? 40 : undefined}
+    toolSize={placement === 'dock' ? flat.cell : undefined}
     iconSize={placement === 'dock' ? compactWindows ? 22 : 26 : placement === 'header' ? 20 : navigationIconSize}
     disabled={!ready || !(id === 'undo' ? state?.canUndo : state?.canRedo)}
     onPress={() => run(() => controller[id]())} />;
@@ -3438,29 +3419,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   ];
   const pinItemAction=(id:WindowsDockTool)=>id==='image'
     ? {active:false,onPress:()=>choose(()=>importImage())} : dockItems[id];
-  const setDockEdge=(edge:WindowsDockEdge)=>{
-    saveDockPreferences({edge});setDockMenu(undefined);setPinEditing(false);setDockPositionMenu(false);
-    setDockDragging(false);setDockDragPoint(undefined);setPinDragging(undefined);
-  };
-  const togglePinned=(id:WindowsDockTool)=>{
-    if(dockPreferences.pinned.includes(id))saveDockPreferences({pinned:dockPreferences.pinned.filter(value=>value!==id)});
-    else if(windowsDock.canPin)saveDockPreferences({pinned:[...dockPreferences.pinned,id]});
-  };
-  const dropPinned=(id:WindowsDockTool,x:number,y:number)=>{
-    dockInner.current?.measure((_x,_y,width,height,pageX,pageY)=>{
-      const localX=x-pageX,localY=y-pageY;
-      if(localX<0 || localY<0 || localX>width || localY>height)return;
-      void Promise.all(windowsDock.visiblePinned.map(value=>new Promise<WindowsDockTool | undefined>(resolve=>{
-        const view=pinViews.current[value];
-        if(!view){resolve(undefined);return;}
-        view.measure((_left,_top,w,h,px,py)=>resolve(x>=px && x<=px+w && y>=py && y<=py+h ? value : undefined));
-      }))).then(hits=>{
-        const replace=hits.find(value=>value!==undefined);
-        if(!replace && !windowsDock.canPin && !dockPreferences.pinned.includes(id))return;
-        const next=windowsDockPin(dockPreferences.pinned,id,replace);
-        saveDockPreferences({pinned:[...next]});
-      });
-    });
+  const dockGutter = isWindows ? (viewport.width < 640 ? 12 : 20) : responsiveLayout?.gutter ?? 8;
+  const headerHeight = compactWindows ? 46 : 50;
+  const titleWidth = Math.min(responsiveLayout?.titleWidth ?? 210, Math.max(110,viewport.width-rightChromeWidth-2*dockGutter-12));
+  const flat = windowsFlatToolbar(viewport.width,titleWidth,rightChromeWidth,compactWindows,dockGutter);
+  const toolbarTop = dockTop + (flat.stacked ? headerHeight + 10 : (headerHeight-flat.height)/2);
+  const shownBrushes = brushes.slice(0,flat.pens);
+  const selected = brushes.find(pen=>pen.id===selectedBrushId);
+  if (selected && !shownBrushes.includes(selected)) shownBrushes[shownBrushes.length-1]=selected;
+  const brushButton = (pen:DemoBrush, menu:boolean) => {
+    const active = ink && selectedBrushId === pen.id;
+    const value = pen.id === selectedBrushId ? brush?.color : brushTray.readColor(pen.id);
+    const accent = value ? hexColor(demoBoardColor(value,chromeTheme.paintMode)) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[pen.id],chromeTheme.mode);
+    return <DemoButton key={pen.id} label={pen.label} icon={pen.id} active={active} accent={accent}
+      indicator={active && !menu ? accent : undefined} variant={menu ? 'menu' : 'tool'} withLabel={menu}
+      toolSize={flat.cell} iconSize={menu?18:23} disabled={!ready || !!crop}
+      onPress={()=>active ? toggleDock('inkWidth') : choose(()=>selectBrush(pen))} />;
   };
   const eraserPanel = (
     <View testID="eraser-parameters" style={{padding:landscape ? 7 : 5, gap:9}}>
@@ -3547,35 +3521,21 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </>}
       {landscape && dockMenu === 'tools' && (
         <View style={styles.commandList}>
-          {isWindows ? pinOptions.filter(item=>!windowsDock.visiblePinned.includes(item.id)).map(item=>{
-            const pinned=dockPreferences.pinned.includes(item.id);
-            return <View key={item.id} style={{flexDirection:'row',alignItems:'center'}}>
-              <View style={{flex:1}}><DemoButton label={item.label} icon={item.icon} variant="menu" withLabel
-                disabled={!ready || item.id==='image' && (!files.pickImage || importing)} {...pinItemAction(item.id)} /></View>
-              <DockGrip testID={'pin-'+item.id} active={pinned} label={(pinned?'取消固定':'固定')+item.label}
-                hint={pinned?'点击取消固定；也可拖到工具栏调整位置':'点击固定，或拖到工具栏添加或替换'}
-                color={chromeColors.icon} style={{width:44,height:40}} onTap={()=>togglePinned(item.id)}
-                onBegin={(x,y)=>{pinDragStart.current={x:x-viewport.x,y:y-viewport.y};}}
-                onMove={(dx,dy)=>setPinDragging({id:item.id,x:pinDragStart.current.x+dx,y:pinDragStart.current.y+dy})}
-                onCancel={()=>setPinDragging(undefined)} onDrop={(x,y)=>{setPinDragging(undefined);dropPinned(item.id,x,y);}} />
-            </View>;
-          }) : <>
+          {isWindows ? <>
+            {brushes.filter(pen=>!shownBrushes.includes(pen)).map(pen=>brushButton(pen,true))}
+            {!flat.eraser && <DemoButton label="橡皮擦" icon="eraser" variant="menu" withLabel active={erasing}
+              disabled={!ready || !!crop} onPress={()=>erasing ? toggleDock('eraserTray') : choose(()=>selectTool(eraser))} />}
+            {!flat.history && <View style={styles.wrappingGroup}>{historyButton('undo','header')}{historyButton('redo','header')}</View>}
+            {pinOptions.filter(item=>item.id!=='select' && item.id!=='shape' && (item.id!=='hand' || !flat.hand)).map(item=>
+              <DemoButton key={item.id} label={item.label} icon={item.icon} variant="menu" withLabel
+                disabled={!ready || item.id==='image' && (!files.pickImage || importing)} {...pinItemAction(item.id)} />)}
+          </> : <>
             <DemoButton label={localComment?'Remove comment':'Comment'} icon="comment" variant="menu" withLabel disabled={!ready} {...dockItems.comment} />
             <DemoButton label="Table" icon="table" variant="menu" withLabel disabled={!ready} {...dockItems.table} />
             <DemoButton label="Section" icon="section" variant="menu" withLabel disabled={!ready} {...dockItems.section} />
             <DemoButton label="Text" icon="text" variant="menu" withLabel disabled={!ready} {...dockItems.text} />
           </>}
-          {isWindows && !windowsDock.canPin && <Text style={[styles.hint,{paddingHorizontal:8}]}>空间不足时可拖到已有快捷位替换。</Text>}
-          {(!isWindows || !windowsDock.visiblePinned.includes('image')) && <DemoButton label={isWindows?'插入文件':'Insert'} icon="insertFile" variant="menu" withLabel disabled={!ready} onPress={()=>setDockMenu('insert')} />}
-          {isWindows && <>
-            <DemoButton label="工具栏位置" icon="more" variant="menu" withLabel expanded={dockPositionMenu}
-              onPress={()=>setDockPositionMenu(open=>!open)} />
-            {dockPositionMenu && <View style={{paddingLeft:12}}>
-              {([['top','上方'],['right','右侧'],['bottom','下方'],['left','左侧']] as const).map(([edge,label])=>
-                <DemoButton key={edge} label={'停靠到'+label} variant="menu" active={dockPreferences.edge===edge} onPress={()=>setDockEdge(edge)} />)}
-              {windowsDock.compact && <Text style={styles.hint}>窗口放大后恢复所选位置</Text>}
-            </View>}
-          </>}
+          <DemoButton label={isWindows?'插入文件':'Insert'} icon="insertFile" variant="menu" withLabel disabled={!ready} onPress={()=>setDockMenu('insert')} />
         </View>
       )}
       {dockMenu === 'insert' && (
@@ -3613,8 +3573,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           {isWindows && <DemoButton {...menuAction} label={localLive ? 'Codex 本机连接' : '设备连接'} disabled={!ready}
             onPress={() => choose(() => setLiveOpen(true))} />}
           {isWindows && <>
-            <DemoButton {...menuAction} label={dockHidden ? '显示笔盘' : '隐藏笔盘'}
-              onPress={() => choose(() => {setPinEditing(false); setDockHidden(value=>!value);})} />
+            <DemoButton {...menuAction} label="隐藏全部界面" description="按 Esc 或轻点顶部中央恢复"
+              onPress={() => choose(() => {closeParameters(); setMapPinned(false); canvasMode.hide();})} />
             <DemoButton {...menuAction} label={compactWindows ? '标准界面' : '紧凑界面'}
               onPress={() => choose(() => setDensePreference(!compactWindows))} />
             <DemoButton {...menuAction} label={showSlowCursor ? '隐藏绘图光标' : '显示绘图光标'}
@@ -3673,29 +3633,22 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   };
   // The measured iPad viewport is inside the safe area. Count the bottom inset toward the margin.
   const safeBottom = Math.max(0, windowHeight - (viewport.y + viewport.height));
-  const dockGutter = compactWindows ? 14 : responsiveLayout?.gutter ?? 8;
   const dockBottom = isIPad && tabletLandscape ? Math.max(0, dockGutter - safeBottom) : isWindows ? (viewport.height < 400 ? 8 : 20) : landscape ? dockGutter : dockTop;
-  const brushTrayWidth = isWindows ? windowsDock.penWidth : 189;
-  const dockWidth = isWindows ? windowsDock.width : brushTrayWidth + 5 * 46 + 2 * 17 + 7 * 3 + 2 * 14;
+  const brushTrayWidth = 189;
+  const dockWidth = isWindows ? flat.available : brushTrayWidth + 5 * 46 + 2 * 17 + 7 * 3 + 2 * 14;
   const showPageArrows = responsiveLayout?.pageArrowsFit ?? true;
-  const railHeight = compactWindows ? 38 : landscape ? chromeMetrics.railHeight : navigationHeight;
+  const railHeight = isWindows ? headerHeight : landscape ? chromeMetrics.railHeight : navigationHeight;
   const topStacked = responsiveLayout?.topStacked ?? false;
-  const windowsNavWidth = viewport.width > 1150 ? 144 : 76;
+  const windowsNavWidth = viewport.width > 1150 ? 158 : 84;
   const bottomStacked = isWindows ? false : !!responsiveLayout && (responsiveLayout.bottomStacked ||
     (viewport.width - dockWidth)/2 < Math.max(responsiveLayout.navigationWidth,responsiveLayout.pageWidth) + dockGutter + chromeGap);
-  const dockFrame=windowsDockFrame(windowsDock,viewport.width,viewport.height,dockGutter,dockBottom);
-  const pinOverDock=!!pinDragging && pinDragging.x>=dockFrame.x && pinDragging.x<=dockFrame.x+dockFrame.width &&
-    pinDragging.y>=dockFrame.y && pinDragging.y<=dockFrame.y+dockFrame.height;
-  const toolBottom = isWindows ? viewport.height-dockFrame.y-dockFrame.height : dockBottom + (bottomStacked ? railHeight + chromeGap : 0);
+  const toolBottom = dockBottom + (bottomStacked ? railHeight + chromeGap : 0);
   const basePanelTop = landscape ? dockTop + railHeight + chromeGap : narrow.top;
-  const dockVisualFrame=windowsDockVisualFrame(dockFrame,windowsDock.edge);
-  const penOverhang=windowsDock.vertical ? dockVisualFrame.width-dockFrame.width : dockVisualFrame.height-dockFrame.height;
-  const panelTop = isWindows && !dockHidden && windowsDock.edge==='top' ? Math.max(basePanelTop,dockFrame.y+dockFrame.height+penOverhang+chromeGap) : basePanelTop;
-  const dockLeftInset=isWindows && !dockHidden && windowsDock.edge==='left' ? dockGutter+dockVisualFrame.width+chromeGap : 0;
-  const dockRightInset=isWindows && !dockHidden && windowsDock.edge==='right' ? dockGutter+dockVisualFrame.width+chromeGap : 0;
+  const panelTop = isWindows ? Math.max(basePanelTop,toolbarTop+flat.height+chromeGap) : basePanelTop;
+  const dockLeftInset=0, dockRightInset=0;
   const toolbarMenu = dockMenu==='shape' || moreOpen;
   const widthMenu = dockMenu==='inkWidth' || dockMenu==='brush';
-  const actionBottom = isWindows ? (!dockHidden && windowsDock.edge==='bottom' ? viewport.height-dockFrame.y+penOverhang+chromeGap : dockBottom+railHeight+chromeGap)
+  const actionBottom = isWindows ? dockBottom+railHeight+chromeGap
     : toolBottom + 68 + chromeGap;
   const bottomInset = landscape ? actionBottom + (footerVisible ? footerHeight + chromeGap : 0) : narrow.bottom;
   const bottomPanel = toolbarMenu || penOptions(dockMenu) || dockMenu === 'map' || dockMenu === 'zoom';
@@ -3717,19 +3670,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   const verticalRoom = viewport.height-panelTop-bottomInset;
   const dockPanelMaxHeight = Math.max(0, verticalRoom);
   const windowsToolPanel=isWindows && (toolbarMenu || widthMenu || dockMenu==='eraserTray' || dockMenu==='eraser');
-  const sidePanelTop=Math.max(basePanelTop,Math.min(dockFrame.y,Math.max(basePanelTop,viewport.height-dockBottom-220)));
-  const windowsPanelPosition:StyleProp<ViewStyle> = !windowsToolPanel ? undefined : windowsDock.vertical ? {
-    top:sidePanelTop,bottom:undefined,left:windowsDock.edge==='left'?dockFrame.x+dockFrame.width+penOverhang+chromeGap:dockGutter,
-    right:windowsDock.edge==='right'?viewport.width-dockFrame.x+penOverhang+chromeGap:dockGutter,
-    alignItems:windowsDock.edge==='left'?'flex-start':'flex-end',paddingRight:0,
-  } : {
-    top:windowsDock.edge==='top'?dockFrame.y+dockFrame.height+penOverhang+chromeGap:undefined,
-    bottom:windowsDock.edge==='bottom'?viewport.height-dockFrame.y+penOverhang+chromeGap:undefined,
-    left:dockGutter,right:Math.max(dockGutter,viewport.width-dockFrame.x-dockFrame.width),alignItems:'flex-end',paddingRight:0,
+  const windowsPanelPosition:StyleProp<ViewStyle> = !windowsToolPanel ? undefined : {
+    top:panelTop,bottom:undefined,left:dockGutter,right:dockGutter,alignItems:'center',paddingRight:0,
   };
-  const windowsPanelHeight=Math.max(0,windowsDock.vertical ? viewport.height-sidePanelTop-dockBottom
-    : windowsDock.edge==='top' ? viewport.height-dockFrame.y-dockFrame.height-penOverhang-chromeGap-dockBottom-railHeight
-      : dockFrame.y-basePanelTop-penOverhang-chromeGap);
+  const windowsPanelHeight=Math.max(0,viewport.height-panelTop-dockBottom-railHeight);
   const compactParameters = landscape && !isWindows && showParameters && floatingKind && selection?.bounds && !activeContacts && !textSession &&
     viewport.width-parameterWidth-8 < ui(281) && verticalRoom >= 210
     ? {maxQuickHeight:Math.max(0,verticalRoom-footerHeight-ui(156))} : undefined;
@@ -4026,9 +3970,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     else if (landscape) toggleDock('eraserTray');
     else showCompact(dockMenu==='pens' ? undefined : 'pens');
   };
-  const rack = <PenRack brushes={brushes} storage={demoSettings} erasing={erasing} dark={chromeTheme.mode==='dark'}
-    width={landscape ? brushTrayWidth : viewport.width-128} fixedSlotWidth={isWindows} penSlot={windowsDock.penSlot} desktopHover={isWindows}
-    edge={isWindows ? windowsDock.edge : undefined} ready={ready && !crop}
+  const rack = !isWindows && <PenRack brushes={brushes} storage={demoSettings} erasing={erasing} dark={chromeTheme.mode==='dark'}
+    width={landscape ? brushTrayWidth : viewport.width-128} ready={ready && !crop}
     active={ink ? selectedBrushId : undefined} color={id=>{
       const value = id===selectedBrushId ? brush?.color : brushTray.readColor(id);
       return value ? hexColor(demoBoardColor(value,chromeTheme.paintMode)) : demoBoardSwatch(DEMO_BRUSH_NIB_COLORS[id],chromeTheme.mode);
@@ -4041,37 +3984,6 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         else showCompact(dockMenu==='pens'?undefined:'pens');
       } else choose(()=>selectBrush(pen));
     }} erase={openEraser} />;
-  const dockEdgeKey=(key:string)=>{
-    const edges:Record<string,WindowsDockEdge>={ArrowUp:'top',ArrowRight:'right',ArrowDown:'bottom',ArrowLeft:'left',
-      top:'top',right:'right',bottom:'bottom',left:'left'};
-    if(edges[key])setDockEdge(edges[key]);
-  };
-  const setPenCapacity=(value:number,commit:boolean)=>{
-    const next=Math.max(1,Math.min(9,resizeLimit.current,Math.round(value)));
-    resizeCurrent.current=next;setResizePreview(commit ? undefined : next);
-    if(commit)saveDockPreferences({penSlots:next});
-  };
-  const startPenResize=()=>{
-    resizeStart.current=Math.max(1,Math.floor(windowsDock.penWidth/windowsDock.penSlot));
-    resizeCurrent.current=resizeStart.current;
-    resizeLimit.current=Math.max(resizeStart.current,Math.min(windowsDock.vertical && windowsDock.visiblePinned.length>4 ? 4 : 9,
-      Math.floor((windowsDock.available-(windowsDock.length-windowsDock.penWidth))/windowsDock.penSlot)));
-  };
-  const pinButton=(id:WindowsDockTool)=>{
-    const item=pinOptions.find(value=>value.id===id)!;
-    return <View key={id} ref={view=>{pinViews.current[id]=view;}} collapsable={false}
-      style={{width:windowsDock.cell,height:windowsDock.cell,alignItems:'center',justifyContent:'center',
-        ...(id==='select' ? {} : windowsDock.vertical ? {marginBottom:windowsDock.gap} : {marginRight:windowsDock.gap})}}>
-      <DemoButton label={item.label} icon={item.icon} variant="tool" toolSize={windowsDock.cell} iconSize={id==='shape'?(compactWindows?28:32):id==='select'?25:24}
-        buttonRef={id==='shape'?shapeTrigger:undefined} expanded={id==='shape'?dockMenu==='shape':undefined}
-        {...pinItemAction(id)} disabled={!ready || !!crop || id==='image' && (!files.pickImage || importing)} />
-      {pinEditing && <Pressable testID={'unpin-'+id} accessibilityRole="button" accessibilityLabel={'取消固定'+item.label}
-        onPress={()=>togglePinned(id)} style={{position:'absolute',right:0,top:0,width:23,height:23,borderRadius:12,
-          backgroundColor:chromeColors.surface,borderWidth:1,borderColor:chromeColors.edge,alignItems:'center',justifyContent:'center'}}>
-        <ChromeIcon icon="minus" color={chromeColors.ink} size={13} />
-      </Pressable>}
-    </View>;
-  };
   const objectName = {
     shape:'图形', sticky:'便签', text:'文字', ink:'笔迹', connector:'连线', image:'图片', table:'表格', selection:'对象',
   }[floatingKind ?? 'selection'];
@@ -4128,14 +4040,16 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
         controller={controller} isCurrentBoard={isCurrentBoard} Button={DemoButton} colors={chromeColors}
         viewportWidth={viewport.width} viewportHeight={viewport.height} topInset={panelTop} bottomInset={bottomInset}
         leftInset={dockLeftInset} rightInset={dockRightInset}
-        railBottom={dockBottom} railHeight={railHeight} bottomDock={!dockHidden && windowsDock.edge==='bottom'}
+        railBottom={dockBottom} railHeight={railHeight} bottomDock={false}
         railLeftInset={windowsDock.compact ? dockGutter : dockGutter + windowsNavWidth + chromeGap}
         railRightInset={windowsDock.showPages ? dockGutter + (responsiveLayout?.pageWidth ?? 120) + chromeGap : dockGutter}
         externalState={localLive?.state} externalStatus={slowDraw.status}
-        onCommitted={promptDrawing.onCommitted} onDrawingState={promptDrawing.onDrawingState} compact={compactWindows}
-        visible={!!codexMount && surfaceEnabled && !dockDragging && !pinDragging && !dockMenu && !mapOpen && !propertyPanel &&
-          !showSelectionToolbar && !placingComment && !crop && !textSession && !settingsOpen && !liveOpen && !exporting &&
+        onCommitted={promptDrawing.onCommitted} onDrawingState={canvasMode.onPrompt} compact={compactWindows}
+        liveOpen={liveOpen} canvasOnly={canvasMode.hidden}
+        visible={!!codexMount && surfaceEnabled && (!dockMenu || dockMenu==='board') && !mapOpen && !propertyPanel &&
+          !showSelectionToolbar && !placingComment && !crop && !textSession && !settingsOpen && !exporting &&
           !importing && !creatingBoard && !switchDialog && !renaming && !background} />}
+      {!canvasMode.hidden && <>
       {(hasNativePopup && landscape ? surfaceEnabled && viewMounted && state : showSelectionToolbar) ? (
         <SelectionToolbar selection={showSelectionToolbar ? selection : undefined} camera={state?.camera} viewport={viewport}
           topInset={panelTop} bottomInset={bottomInset} leftInset={dockLeftInset}
@@ -4151,9 +4065,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
 
       {landscape ? <>
       <View style={[styles.chromeLeft, styles.documentTools, {top:dockTop,left:dockGutter,
-        maxWidth: responsiveLayout?.titleWidth}, editorChrome && {alignItems:'flex-start'}]}>
-        <DemoChromeBar shellStyle={[styles.headerShell,compactWindows && {height:40}]} style={[styles.chromeDock, styles.identity,
-          compactWindows && {height:40}, {maxWidth:responsiveLayout?.titleWidth ?? (landscape ? 215 : '100%')}]}
+        maxWidth: isWindows ? titleWidth : responsiveLayout?.titleWidth}, editorChrome && {alignItems:'flex-start'}]}>
+        <DemoChromeBar shellStyle={[styles.headerShell,isWindows && {height:headerHeight}]} style={[styles.chromeDock, styles.identity,
+          isWindows && {height:headerHeight,paddingHorizontal:8}, {maxWidth:isWindows ? titleWidth : responsiveLayout?.titleWidth ?? (landscape ? 215 : '100%')}]}
           testID="demo-board-identity">
           {landscape && showBoardHome && switchBoards && <DemoButton label="返回画板列表" icon="home" variant="header"
             disabled={!ready} onPress={openBoardList} />}
@@ -4168,12 +4082,8 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </View>
       <View style={[styles.chromeRight, {top:dockTop,right:dockGutter}]}
         onLayout={({nativeEvent:{layout}})=>{setRightChromeWidth(value=>value===layout.width?value:layout.width);refreshWindowsChrome?.();}}>
-        {isWindows && !dockHidden && windowsDock.historyTop && <ChromePanel radius={16} testID="demo-history"
-          style={[styles.panel, {marginHorizontal:0,height:46,paddingHorizontal:4,flexDirection:'row',alignItems:'center'}]}>
-          {historyButton('undo','header')}{viewport.width > 390 && historyButton('redo','header')}
-        </ChromePanel>}
-        <DemoChromeBar shellStyle={[styles.headerShell,compactWindows && {height:40}]} style={[styles.chromeDock, styles.headerGroup,compactWindows && {height:40},
-          isWindows && {width:80}]}
+        <DemoChromeBar shellStyle={[styles.headerShell,isWindows && {height:headerHeight}]} style={[styles.chromeDock, styles.headerGroup,
+          isWindows && {width:98,height:headerHeight,paddingHorizontal:8,gap:6}]}
           testID="demo-parameters-entry">
           <DemoButton label={DEMO_BOARD_CHROME.parameters} icon="parameters" buttonRef={isWindows ? debugTrigger : undefined} variant="header" debug={!isWindows && !editorChrome} expanded={showParameters} disabled={!ready || !!crop}
             onPress={() => parametersOpen ? closeParameters() : openDebug('parameters')} />
@@ -4182,53 +4092,34 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             <DemoButton label={DEMO_BOARD_CHROME.share} icon="share" variant="header" disabled description="当前宿主未接入画板分享" />}
         </DemoChromeBar>
       </View>
-      {isWindows ? !dockHidden && <View pointerEvents="box-none" testID="windows-dock-frame" onLayout={refreshWindowsChrome}
-        style={{position:'absolute',zIndex:6,left:dockFrame.x,top:dockFrame.y,width:dockFrame.width,height:dockFrame.height}}>
-        <DemoChromeBar testID="demo-dock" style={windowsDock.vertical
-          ? {width:windowsDock.thickness,height:windowsDock.length,paddingHorizontal:0,paddingTop:4,paddingBottom:12}
-          : {width:windowsDock.length,height:windowsDock.thickness,paddingLeft:4,paddingRight:12}}
-          shellStyle={{...(windowsDock.vertical
-            ? {height:'100%',top:0,left:windowsDock.edge==='right'?2:0,right:windowsDock.edge==='left'?2:0}
-            : {height:windowsDock.thickness-2,top:windowsDock.edge==='bottom'?2:0}),opacity:dockDragging ? .65 : 1,
-            ...(pinOverDock ? {borderWidth:2,borderColor:chromeColors.selection} : {})}}>
-          <View ref={dockInner} collapsable={false} style={[windowsDock.vertical
-            ? {width:windowsDock.thickness,flexDirection:'column',alignItems:'center'}
-            : {height:windowsDock.thickness,flexDirection:'row',alignItems:'center'},dockDragging && {opacity:.2}]}>
-            {windowsDock.showHandle && <DockGrip gripRef={dockHandle} active={pinEditing} testID="dock-move-handle" label="移动工具栏"
-              hint="拖动到画板边缘停靠；点击编辑固定工具，也可用方向键移动" color="#828897"
-              horizontalDots={windowsDock.vertical} style={windowsDock.vertical?{width:54,height:44}:{width:32,height:46}}
-              actions={[{name:'top',label:'停靠上方'},{name:'right',label:'停靠右侧'},
-                {name:'bottom',label:'停靠下方'},{name:'left',label:'停靠左侧'}]}
-              onKey={dockEdgeKey} onTap={()=>setPinEditing(value=>!value)}
-              onBegin={(x,y)=>{dockDragStart.current={x:x-viewport.x,y:y-viewport.y};}}
-              onMove={(dx,dy)=>{setDockDragging(true);setDockDragPoint({x:dockDragStart.current.x+dx,y:dockDragStart.current.y+dy});}}
-              onCancel={()=>{setDockDragging(false);setDockDragPoint(undefined);}}
-              onDrop={(x,y)=>setDockEdge(windowsDockEdgeAt(x-viewport.x,y-viewport.y,viewport.width,viewport.height))} />}
-            {windowsDock.visiblePinned.filter(id=>id==='select').map(pinButton)}
-            {!windowsDock.compact && <View style={[styles.chromeDivider,windowsDock.vertical
-              ? {width:30,height:1,marginTop:5,marginBottom:compactWindows?6:15} : {height:30,marginLeft:5,marginRight:compactWindows?6:15}]} />}
-            {rack}
-            {!windowsDock.compact && <DockGrip testID="dock-resize-handle" label="调整显示画笔数量"
-              hint="沿笔盘拖动，或使用方向键增减显示的画笔" color={chromeColors.muted}
-              style={windowsDock.vertical?{width:54,height:25}:{width:25,height:54}}
-              separator={windowsDock.vertical?'vertical':'horizontal'} onBegin={startPenResize}
-              onMove={(dx,dy)=>setPenCapacity(resizeStart.current+(windowsDock.vertical?dy:dx)/windowsDock.penSlot,false)}
-              onDrop={()=>setPenCapacity(resizeCurrent.current,true)} onCancel={()=>setResizePreview(undefined)}
-              actions={[{name:'increment',label:'增加画笔'},{name:'decrement',label:'减少画笔'}]}
-              onKey={key=>{startPenResize();setPenCapacity(resizeStart.current+(['ArrowRight','ArrowDown','increment'].includes(key)?1:-1),true);}} />}
-            {windowsDock.visiblePinned.filter(id=>id!=='select').map(pinButton)}
-            <View style={{width:windowsDock.cell,height:windowsDock.cell,alignItems:'center',justifyContent:'center'}}>
-              <DemoButton label="插入" icon={moreOpen?'close':'insert'} buttonRef={moreTrigger} variant="tool" toolSize={windowsDock.cell} iconSize={compactWindows ? 25 : 29}
-                expanded={moreOpen} {...dockItems.insert} active={dockItems.insert.active} disabled={!ready || !!crop} />
-            </View>
+      {isWindows ? <View pointerEvents="box-none" testID="windows-toolbar" onLayout={refreshWindowsChrome}
+        style={{position:'absolute',zIndex:6,top:toolbarTop,left:0,right:0,alignItems:'center'}}>
+        <DemoChromeBar testID="demo-dock" style={{height:flat.height,maxWidth:flat.available,paddingHorizontal:9}}
+          shellStyle={{height:flat.height,top:0}}>
+          <View style={{height:flat.height,flexDirection:'row',alignItems:'center'}}>
+            <DemoButton label="点选" icon="select" variant="tool" toolSize={flat.cell} iconSize={23}
+              {...dockItems.select} disabled={!ready || !!crop} />
+            {flat.hand && <DemoButton label="平移" icon="hand" variant="tool" toolSize={flat.cell} iconSize={22}
+              {...dockItems.hand} disabled={!ready || !!crop} />}
+            <View style={[styles.chromeDivider,{height:22,marginHorizontal:3}]} />
+            {shownBrushes.map(pen=>brushButton(pen,false))}
+            {flat.eraser && <DemoButton label="橡皮擦" icon="eraser" variant="tool" toolSize={flat.cell} iconSize={22}
+              active={erasing} disabled={!ready || !!crop} onPress={openEraser} />}
+            <DemoButton label="图形" icon="shape" variant="tool" toolSize={flat.cell} iconSize={24} buttonRef={shapeTrigger}
+              expanded={dockMenu==='shape'} {...dockItems.shape} disabled={!ready || !!crop} />
+            <DemoButton label="更多工具" icon={moreOpen?'close':'more'} variant="tool" toolSize={flat.cell} iconSize={22}
+              buttonRef={moreTrigger} expanded={moreOpen} disabled={!ready || !!crop} onPress={dockItems.insert.onPress} active={moreOpen} />
+            {flat.history && <>
+              <View style={[styles.chromeDivider,{height:22,marginHorizontal:3}]} />
+              <View testID="demo-history" style={{flexDirection:'row'}}>{historyButton('undo','dock')}{historyButton('redo','dock')}</View>
+            </>}
           </View>
         </DemoChromeBar>
       </View> : <View pointerEvents="box-none" style={[styles.dockFrame, styles.chromeFrame, {bottom: toolBottom,flexDirection:'row',justifyContent:'center',gap:chromeGap}]} onLayout={refreshWindowsChrome}>
         <DemoChromeBar testID="demo-dock" style={{height:68,paddingHorizontal:14}}
           shellStyle={{height:68,top:0}}>
           <View style={{height:68,flexDirection:'row',alignItems:'center',gap:3}}>
-            {(['hand','select','ink','sticky','shape','insert'] as const).filter(id=>!isWindows ||
-              (id==='ink' || id==='insert' || id==='select' && windowsDock.showSelect || id==='shape' && windowsDock.showShape)).map(id=>{
+            {(['hand','select','ink','sticky','shape','insert'] as const).map(id=>{
               if (id==='ink') return <React.Fragment key={id}>
                 {(!isWindows || !windowsDock.phone) && <View style={[styles.chromeDivider,{marginHorizontal:8}]}/>}
                 {rack}
@@ -4246,32 +4137,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           </View>
         </DemoChromeBar>
       </View>}
-      {isWindows && dockDragging && dockDragPoint && <ChromePanel testID="dock-drag-preview" pointerEvents="none" radius={14}
-        style={[styles.panel,{position:'absolute',zIndex:9,marginHorizontal:0,width:54,height:54,
-          left:Math.max(0,Math.min(viewport.width-54,dockDragPoint.x-27)),top:Math.max(0,Math.min(viewport.height-54,dockDragPoint.y-27)),
-          alignItems:'center',justifyContent:'center'}]}>
-        <ChromeIcon icon={erasing?'eraser':selectedBrushId ?? 'round'} color={chromeColors.icon} size={28} />
-      </ChromePanel>}
-      {isWindows && pinDragging && <ChromePanel testID="pin-drag-preview" pointerEvents="none" radius={14}
-        style={[styles.panel,{position:'absolute',zIndex:9,marginHorizontal:0,width:120,height:46,
-          left:Math.max(0,Math.min(viewport.width-120,pinDragging.x-60)),top:Math.max(0,Math.min(viewport.height-46,pinDragging.y-23)),
-          flexDirection:'row',gap:8,alignItems:'center',justifyContent:'center',borderColor:chromeColors.selection}]}>
-        <ChromeIcon icon={pinOptions.find(item=>item.id===pinDragging.id)?.icon ?? 'shape'} color={chromeColors.icon} size={20} />
-        <Text style={styles.text}>{pinOptions.find(item=>item.id===pinDragging.id)?.label}</Text>
-      </ChromePanel>}
-      {isWindows && !dockHidden && !windowsDock.historyTop && <ChromePanel radius={16} testID="demo-history"
-        style={[styles.panel,{position:'absolute',zIndex:6,
-          left:windowsDock.vertical ? dockFrame.x+(compactWindows ? 8 : 10) : dockFrame.x+dockFrame.width+8,
-          top:windowsDock.vertical ? dockFrame.y+dockFrame.height+8 : dockFrame.y+11,
-          marginHorizontal:0,flexDirection:windowsDock.vertical?'column':'row',alignItems:'center',
-          ...(windowsDock.vertical?{width:compactWindows ? 42 : 48,height:compactWindows ? 82 : 94}:{}),
-          backgroundColor:chromeColors.workspace,borderColor:chromeColors.workspace,boxShadow:'none'}]}>
-        {historyButton('undo','dock')}{historyButton('redo','dock')}
-      </ChromePanel>}
       {(!isWindows || !windowsDock.compact) &&
-      <DemoChromeBar alignBottom shellStyle={compactWindows ? {height:railHeight} : undefined} style={[styles.chromeDock, styles.chromeLeft, styles.navigationRow, {
+      <DemoChromeBar alignBottom shellStyle={isWindows ? {height:railHeight} : undefined} style={[styles.chromeDock, styles.chromeLeft, styles.navigationRow, {
         bottom:dockBottom,left:dockGutter,height:railHeight,
-      }, isWindows ? {width:windowsNavWidth} : responsiveLayout && {width:responsiveLayout.navigationWidth}]} testID="demo-board-navigation">
+      }, isWindows ? {width:windowsNavWidth,paddingHorizontal:7} : responsiveLayout && {width:responsiveLayout.navigationWidth}]} testID="demo-board-navigation">
         {(!isWindows || viewport.width > 1150) && <>{mapButton}<View style={navigationDivider} /></>}
         {!foldZoom && zoomButton(DEMO_BOARD_ZOOM[0])}
         <DemoButton label={zoomText} accessibilityLabel={`缩放比例 ${zoomText}`} variant={navigationVariant} submenu
@@ -4283,7 +4152,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             {historyButton('undo')}{historyButton('redo')}
           </View></>}
       </DemoChromeBar>}
-      {landscape && (!isWindows || windowsDock.showPages) && <DemoChromeBar alignBottom shellStyle={compactWindows ? {height:railHeight} : undefined} style={[styles.chromeDock, styles.pageNavigation, {
+      {landscape && (!isWindows || windowsDock.showPages) && <DemoChromeBar alignBottom shellStyle={isWindows ? {height:railHeight} : undefined} style={[styles.chromeDock, styles.pageNavigation, {
         right:dockGutter,bottom:dockBottom,
       }, responsiveLayout && {width:responsiveLayout.pageWidth,height:railHeight}]} testID="demo-page-navigation">
         {showPageArrows && <DemoButton label="上一页" icon="chevronLeft" variant={navigationVariant} iconSize={navigationIconSize} disabled />}
@@ -4321,7 +4190,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           landscape && dockMenu === 'zoom' && [styles.leftPanel,{left:dockGutter + 8 + chromeMetrics.cell * (foldZoom ? 1 : 2)}],
           windowsPanelPosition]}>
           <ChromePanel key={dockMenu} radius={moreOpen ? 17 : dockMenu === 'map' ? 7 : 9} style={[styles.panel, styles.dockPanel, {
-            maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 2 * dockGutter - (windowsToolPanel && windowsDock.vertical ? 76 : 0))),
+            maxWidth: Math.min(ui(520), Math.max(1, viewport.width - 2 * dockGutter)),
             maxHeight: windowsToolPanel ? windowsPanelHeight : dockPanelMaxHeight,
           }, landscape && navigator && {width:parameterWidth,flex:1}, isWindows && dockMenu === 'zoom' && {width:124},
           dockMenu === 'map' && styles.mapDockPanel,
@@ -4417,6 +4286,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
           })}
           onApply={finishText} onCancel={() => editText(() => controller.text.escape())} />
       )}
+      </>}
     </>
   );
 
@@ -4437,13 +4307,13 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
   return (
     <View ref={isWindows ? windowsChrome.root : undefined} collapsable={isWindows ? false : undefined}
       style={styles.root} onLayout={isWindows ? measureViewport : isIPad ? ({nativeEvent:{layout}}) => setWindowHeight(layout.height) : undefined}
-      {...(isWindows && (activeShapeMenu || dockMenu || mapOpen || showParameters || pinEditing) ? {onKeyDown: (event: {nativeEvent: {key: string}; stopPropagation:()=>void}) => {
+      {...(isWindows && (activeShapeMenu || dockMenu || mapOpen || showParameters || canvasMode.hidden) ? {onKeyDown: (event: {nativeEvent: {key: string}; stopPropagation:()=>void}) => {
         if (event.nativeEvent.key !== 'Escape') return;
         event.stopPropagation();
         if (activeShapeMenu) { dismissSelectionMenu(true); return; }
-        if (!dockMenu && pinEditing) {setPinEditing(false);requestAnimationFrame(()=>dockHandle.current?.focus());return;}
+        if (canvasMode.hidden) { canvasMode.restore(); return; }
         const trigger = dockMenu === 'board' ? boardTrigger : dockMenu === 'zoom' ? (windowsDock.compact ? boardTrigger : zoomTrigger)
-          : dockMenu === 'shape' && windowsDock.showShape ? shapeTrigger : dockMenu ? moreTrigger
+          : dockMenu === 'shape' ? shapeTrigger : dockMenu ? moreTrigger
             : mapOpen ? (viewport.width <= 1150 || windowsDock.compact ? (windowsDock.compact ? boardTrigger : zoomTrigger) : mapTrigger) : debugTrigger;
         if (dockMenu) setDockMenu(undefined);
         else if (mapOpen) setMapPinned(false);
@@ -4458,8 +4328,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               onLayout={isIPad || isWindows ? undefined : measureViewport}>
               {surfaceEnabled && viewMounted && <DemoCanvas style={styles.canvas} brushCursor={brushCursor}
                 controller={controller} onCanvasPress={isWebDemo ? onCanvasPress : undefined}
-                windowsChromeRegions={isWindows ? windowsChrome.regions : undefined}
-                windowsPromptOutline={isWindows ? windowsChrome.promptOutline : undefined}
+                windowsCanvasOnly={canvasMode.hidden}
+                onWindowsRestoreChrome={isWindows ? canvasMode.restore : undefined}
+                windowsChromeRegions={isWindows && !canvasMode.hidden ? windowsChrome.regions : undefined}
+                windowsPromptOutline={isWindows && !canvasMode.hidden ? windowsChrome.promptOutline : undefined}
                 windowsLiveCursor={isWindows ? slowDraw.cursor ?? promptDrawing.cursor : undefined}
                 onWindowsDisplayScaleChange={isWindows ? ({nativeEvent}) => setWindowsCanvasScale(nativeEvent.scale) : undefined}
                 windowsSelectionMenuOpen={isWindows ? !!activeShapeMenu : undefined}
