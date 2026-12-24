@@ -63,11 +63,15 @@ function windowsPenMatrix(edge) {
   return undefined;
 }
 function windowsPenUri(kind, color, dark, active, windows) {
-  return (windows ? "axiom-demo-icon:" : "data:image/svg+xml;base64,") + base64(windowsPenSvg(kind, color, dark, active));
+  return windowsVectorUri(windowsPenSvg(kind, color, dark, active),windows);
+}
+function windowsVectorUri(svg,windows) {
+  return (windows ? "axiom-demo-icon:" : "data:image/svg+xml;base64,") + base64(svg);
 }
 export {
   windowsPenDefaults,
   windowsPenMatrix,
   windowsPenSvg,
-  windowsPenUri
+  windowsPenUri,
+  windowsVectorUri
 };

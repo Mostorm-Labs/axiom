@@ -29,19 +29,19 @@ export function windowsDockEdgeAt(x,y,width,height) {
 
 export function windowsEditorDock(width, height = Infinity, preferredEdge = 'left', pinned = ['select','shape'], penSlots, headerWidth=156) {
   const preferredVertical=preferredEdge==='left'||preferredEdge==='right';
-  const verticalAvailable=height-152-(width>1150?102:0);
-  const compact = width <= 550 || height <= 550 || preferredVertical && verticalAvailable <= 550;
+  const verticalAvailable=height-254;
+  const compact = width <= 550 || height <= 550 || preferredVertical && verticalAvailable < 216;
   const edge = compact ? 'bottom' : preferredEdge;
   const vertical = edge === 'left' || edge === 'right';
   const axis = vertical ? height : width;
   const visiblePens = 4;
   const phone = width <= 550;
-  const showHandle = !compact && axis > 640;
-  const historyTop = width <= 1150 || compact;
+  const showHandle = !compact && (vertical || axis > 640);
+  const historyTop = compact || !vertical && width <= 1150;
   const sideReserve = width > 1150 ? Math.max(290,headerWidth+120) : 190;
   const available = compact ? Math.max(121,width-16) : vertical ? Math.max(121,Math.min(960,verticalAvailable))
     : Math.max(121,width-2*sideReserve);
-  const base = 16 + 54 + (showHandle ? 32 : 0) + (compact ? 0 : 21 + 25);
+  const base = 16 + 54 + (showHandle ? (vertical ? 44 : 32) : 0) + (compact ? 0 : 21 + 25);
   const requestedPenWidth = 56 * (penSlots ?? visiblePens);
   const penWidth = compact ? 56 : Math.max(56,Math.min(requestedPenWidth,Math.floor((available-base)/56)*56));
   const candidates = axis > 930 ? pinned : axis > 730 ? pinned.filter(id=>id==='select') : [];
@@ -80,17 +80,27 @@ export function windowsDockVisualFrame(frame, edge) {
   return {...frame,x:frame.x-overhang,width:frame.width+overhang};
 }
 
-// The optional input is centered above the bottom rail and the pen overhang.
-// An open panel or dialog owns that area until it closes.
-export function windowsEditorOverlayLayout(width,height,topInset,bottomInset,suppressed,leftInset=0,rightInset=0) {
+// Center with the bottom rails when their horizontal gaps allow it. A bottom
+// dock, insufficient horizontal room or a tall input moves it above the rail.
+export function windowsEditorOverlayLayout(width,height,topInset,bottomInset,suppressed,leftInset=0,rightInset=0,rail) {
   const safeLeft=Math.max(16,leftInset),safeRight=Math.max(16,rightInset);
+  const center=width/2;
+  const rowLeft=Math.max(safeLeft,rail?.leftInset ?? 0),rowRight=Math.max(safeRight,rail?.rightInset ?? 0);
+  const rowWidth=Math.min(560,Math.max(0,2*Math.min(center-rowLeft,center-rowRight)));
+  const rowBottom=rail ? rail.bottom+(rail.height-rail.inputHeight)/2 : 0;
+  const sameRow=!!rail && !rail.bottomDock && rowWidth>=200 && rowBottom>=8;
+  if(sameRow) {
+    const maxHeight=Math.max(0,height-topInset-rowBottom-12);
+    if(suppressed || maxHeight<44)return undefined;
+    return {maxWidth:rowWidth,maxHeight,bottom:rowBottom,left:0,right:0,sameRow:true};
+  }
   const centered=Math.max(0,2*Math.min(width/2-safeLeft,width/2-safeRight));
   const canCenter=centered>=200;
   const left=canCenter?0:safeLeft,right=canCenter?0:safeRight;
   const maxWidth=Math.min(560,canCenter?centered:Math.max(0,width-left-right));
   const maxHeight=Math.max(0,height-topInset-bottomInset-12);
   if(suppressed || maxWidth<200 || maxHeight<44)return undefined;
-  return {maxWidth,maxHeight,bottom:bottomInset,left,right};
+  return {maxWidth,maxHeight,bottom:bottomInset,left,right,sameRow:false};
 }
 
 // When an outward-opening palette would be cramped, keep its trigger fixed and

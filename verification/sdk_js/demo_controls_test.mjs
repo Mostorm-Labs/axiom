@@ -232,16 +232,33 @@ test('Windows tray artwork follows the editable source and uses each actual ink 
   assert.equal(windowsPenMatrix('bottom'),undefined);
 });
 
-test('Windows editor input fits above the bottom controls and pen overhang', async () => {
+test('Windows shape entry uses all four editable fMvN9 paths and their stroke widths', async () => {
+  const {windowsShapeSvg,windowsShapeUri}=await import('../../demos/react-native/src/windows-shape-icon.mjs');
+  const svg=windowsShapeSvg('#212535');
+  for(const value of ['M4.8 3.8h4.25','M17 3.25l3.8 6.75','M6.9 13.25l3.8 3.75','M20.4 17a3.4',
+    'stroke-width="1.0725"','stroke-width="1.1625"','stroke-width="1.14"','stroke-width="1.125"'])assert.ok(svg.includes(value));
+  assert.equal(Buffer.from(windowsShapeUri('#212535',true).slice('axiom-demo-icon:'.length),'base64').toString(),svg);
+  assert.ok(windowsShapeSvg('#ffffff').includes('stroke="#ffffff"'));
+});
+
+test('Windows editor input aligns with bottom rails or clears a bottom dock', async () => {
   const {windowsEditorOverlayLayout} = await import('../../demos/react-native/src/demo-windows-layout.mjs');
   assert.deepEqual(windowsEditorOverlayLayout(1536,960,64,136,false),
-    {maxWidth:560,maxHeight:748,bottom:136,left:0,right:0});
+    {maxWidth:560,maxHeight:748,bottom:136,left:0,right:0,sameRow:false});
   assert.deepEqual(windowsEditorOverlayLayout(320,700,64,136,false),
-    {maxWidth:288,maxHeight:488,bottom:136,left:0,right:0});
+    {maxWidth:288,maxHeight:488,bottom:136,left:0,right:0,sameRow:false});
   assert.deepEqual(windowsEditorOverlayLayout(600,700,64,120,false,136,16),
-    {maxWidth:328,maxHeight:504,bottom:120,left:0,right:0});
+    {maxWidth:328,maxHeight:504,bottom:120,left:0,right:0,sameRow:false});
   assert.deepEqual(windowsEditorOverlayLayout(320,700,64,120,false,70,16),
-    {maxWidth:234,maxHeight:504,bottom:120,left:70,right:16});
+    {maxWidth:234,maxHeight:504,bottom:120,left:70,right:16,sameRow:false});
+  const rail={bottom:20,height:44,inputHeight:54,leftInset:172,rightInset:189,bottomDock:false};
+  assert.deepEqual(windowsEditorOverlayLayout(1536,960,64,136,false,136,0,rail),
+    {maxWidth:560,maxHeight:869,bottom:15,left:0,right:0,sameRow:true});
+  assert.deepEqual(windowsEditorOverlayLayout(1024,720,64,136,false,136,0,rail),
+    {maxWidth:560,maxHeight:629,bottom:15,left:0,right:0,sameRow:true});
+  assert.equal(windowsEditorOverlayLayout(1536,960,64,136,false,0,0,{...rail,bottomDock:true}).bottom,136);
+  assert.equal(windowsEditorOverlayLayout(320,700,64,136,false,0,0,rail).sameRow,false);
+  assert.equal(windowsEditorOverlayLayout(1536,960,64,136,false,0,0,{...rail,inputHeight:90}).sameRow,false);
   assert.equal(windowsEditorOverlayLayout(1024,720,64,120,true),undefined);
   assert.equal(windowsEditorOverlayLayout(320,220,64,120,false),undefined);
 });
@@ -280,8 +297,16 @@ test('Windows dock preserves its preferred edge and pins across compact layouts'
     assert.deepEqual(pinned,['select','shape','text']);
     assert.equal(windowsEditorDock(1536,960,edge,pinned,7).edge,edge);
   }
-  assert.equal(windowsEditorDock(1024,702,'left',pinned).compact,true);
-  assert.equal(windowsEditorDock(1024,703,'left',pinned).edge,'left');
+  assert.equal(windowsEditorDock(1024,550,'left',pinned).compact,true);
+  assert.equal(windowsEditorDock(1024,551,'left',pinned).edge,'left');
+  assert.equal(windowsEditorDock(1024,551,'left',pinned).showHandle,true);
+  assert.equal(windowsEditorDock(1024,720,'left',pinned).historyTop,false);
+  for(const width of [551,600,731,1024,1536]) for(const height of [551,600,720,960]) {
+    const side=windowsEditorDock(width,height,'left');
+    const frame=windowsDockFrame(side,width,height,20,20);
+    assert.equal(side.historyTop,false);
+    assert(frame.y+frame.height+8+94<=height-20-44);
+  }
   assert.equal(windowsEditorDock(1536,500,'left',pinned).historyTop,true);
   const eight=['hand','select','sticky','shape','comment','table','section','text'];
   assert.strictEqual(windowsDockPin(eight,'text'),eight);

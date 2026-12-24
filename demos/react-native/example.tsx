@@ -46,6 +46,7 @@ import {PenRack} from './src/pen-rack';
 import {CompactChrome, compactMenu, WidthSample, type CompactMenu} from './src/compact-chrome';
 import {colorWheel} from './src/pen-art';
 import {windowsPenDefaults, type WindowsPenKind} from './src/windows-pen-art.mjs';
+import {windowsShapeUri} from './src/windows-shape-icon.mjs';
 import {EditorSettings, editorColors, type InkScheme, useEditorPreferences} from './src/editor-appearance';
 import {inkPreviewBadge} from './src/ink-preview-badge';
 import {createDemoLiveControl, type DemoLiveState} from './src/demo-live-control.mjs';
@@ -308,6 +309,10 @@ const ChromeIcon = React.memo(function ChromeIcon({icon, color, accent, size: no
 }) {
   const chrome = React.useContext(LandscapeChrome);
   const size = editorChrome ? nominalSize : Math.round(nominalSize * (chrome?.cell ?? tabletChrome.cell) / tabletChrome.cell);
+  if(isWindows && icon==='shape') {
+    const uri=windowsShapeUri(color,Platform.OS==='windows');
+    return <Image key={uri} source={{uri}} accessible={false} fadeDuration={0} resizeMode="contain" style={{width:size,height:size}} />;
+  }
   const maskName = brushTray ? `tray_${icon}` : icon;
   const mask = demoIconMasks[maskName as keyof typeof demoIconMasks];
   if (mask) {
@@ -368,7 +373,7 @@ function BrushGlyph({brush, accent}: {brush: DemoBrush['id']; accent?: string}) 
 }
 
 function DemoButton({label, accessibilityLabel = label, description, active, disabled, primary, truncate, icon, swatch,
-  variant, submenu, glyph, indicator, inkBadge, accent, tilted, debug, withLabel, expanded, visual, iconSize, buttonRef, onPress}: {
+  variant, submenu, glyph, indicator, inkBadge, accent, tilted, debug, withLabel, expanded, visual, iconSize, toolSize, buttonRef, onPress}: {
   label: string;
   accessibilityLabel?: string;
   description?: string;
@@ -390,6 +395,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
   expanded?: boolean;
   visual?: ReactNode;
   iconSize?: number;
+  toolSize?: number;
   buttonRef?: React.Ref<React.ElementRef<typeof Pressable>>;
   onPress?: () => void;
 }) {
@@ -426,7 +432,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
     (!hasIcon || debug || withLabel || submenu) && styles.tabletChromeLabelHighlight,
     variant === 'header' && styles.headerHighlight,
     {borderRadius:radius},
-    variant === 'tool' && {left:0,right:0,top:0,height:46,borderRadius:isWindows && !pill ? 12 : 23},
+    variant === 'tool' && {left:0,right:0,top:0,height:toolSize ?? 46,borderRadius:isWindows && !pill ? (toolSize ? 14 : 12) : 23},
   ];
   const feedback = (pressed: boolean) => [
     !disabled && (hovered || pressed) && !(tabletBrush && active) && styles.buttonHover,
@@ -436,7 +442,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
     tintedSelection && styles.glassTint,
     highlighted && styles.buttonPrimary,
     focused && styles.buttonFocus,
-    activeTool && {backgroundColor:'#5e6ad2',borderWidth:0,borderColor:'transparent'},
+    activeTool && {backgroundColor:isWindows?'#5E56C8':'#5e6ad2',borderWidth:0,borderColor:'transparent'},
   ];
   return (
     <Pressable
@@ -459,6 +465,7 @@ function DemoButton({label, accessibilityLabel = label, description, active, dis
         chrome && styles.chromeButton,
         (withLabel || debug && icon) && styles.iconLabelButton,
         variant === 'tool' && styles.toolButton,
+        variant === 'tool' && toolSize && {width:toolSize,height:toolSize},
         submenu && styles.toolMenuButton,
         landscape && submenu && swatch && styles.inkMenuButton,
         variant === 'object' && styles.objectButton,
@@ -4034,7 +4041,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
     return <View key={id} ref={view=>{pinViews.current[id]=view;}} collapsable={false}
       style={{width:54,height:54,alignItems:'center',justifyContent:'center',
         ...(id==='select' ? {} : windowsDock.vertical ? {marginBottom:8} : {marginRight:8})}}>
-      <DemoButton label={item.label} icon={item.icon} variant="tool" iconSize={id==='shape'?32:id==='select'?25:24}
+      <DemoButton label={item.label} icon={item.icon} variant="tool" toolSize={54} iconSize={id==='shape'?32:id==='select'?25:24}
         buttonRef={id==='shape'?shapeTrigger:undefined} expanded={id==='shape'?dockMenu==='shape':undefined}
         {...pinItemAction(id)} disabled={!ready || !!crop || id==='image' && (!files.pickImage || importing)} />
       {pinEditing && <Pressable testID={'unpin-'+id} accessibilityRole="button" accessibilityLabel={'取消固定'+item.label}
@@ -4153,7 +4160,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
             : {height:68,flexDirection:'row',alignItems:'center'},dockDragging && {opacity:.2}]}>
             {windowsDock.showHandle && <DockGrip gripRef={dockHandle} active={pinEditing} testID="dock-move-handle" label="移动工具栏"
               hint="拖动到画板边缘停靠；点击编辑固定工具，也可用方向键移动" color="#828897"
-              style={windowsDock.vertical?{width:46,height:32}:{width:32,height:46}}
+              horizontalDots={windowsDock.vertical} style={windowsDock.vertical?{width:54,height:44}:{width:32,height:46}}
               actions={[{name:'top',label:'停靠上方'},{name:'right',label:'停靠右侧'},
                 {name:'bottom',label:'停靠下方'},{name:'left',label:'停靠左侧'}]}
               onKey={dockEdgeKey} onTap={()=>setPinEditing(value=>!value)}
@@ -4175,7 +4182,7 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
               onKey={key=>{startPenResize();setPenCapacity(resizeStart.current+(['ArrowRight','ArrowDown','increment'].includes(key)?1:-1),true);}} />}
             {windowsDock.visiblePinned.filter(id=>id!=='select').map(pinButton)}
             <View style={{width:54,height:54,alignItems:'center',justifyContent:'center'}}>
-              <DemoButton label="插入" icon={moreOpen?'close':'insert'} buttonRef={moreTrigger} variant="tool" iconSize={29}
+              <DemoButton label="插入" icon={moreOpen?'close':'insert'} buttonRef={moreTrigger} variant="tool" toolSize={54} iconSize={29}
                 expanded={moreOpen} {...dockItems.insert} active={dockItems.insert.active} disabled={!ready || !!crop} />
             </View>
           </View>
@@ -4218,9 +4225,10 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       </ChromePanel>}
       {isWindows && !windowsDock.historyTop && <ChromePanel radius={16} testID="demo-history"
         style={[styles.panel,{position:'absolute',zIndex:6,
-          left:windowsDock.vertical ? (windowsDock.edge==='left'?dockFrame.x:viewport.width-dockGutter-94) : dockFrame.x+dockFrame.width+8,
+          left:windowsDock.vertical ? dockFrame.x+10 : dockFrame.x+dockFrame.width+8,
           top:windowsDock.vertical ? dockFrame.y+dockFrame.height+8 : dockFrame.y+11,
-          marginHorizontal:0,flexDirection:'row',alignItems:'center',
+          marginHorizontal:0,flexDirection:windowsDock.vertical?'column':'row',alignItems:'center',
+          ...(windowsDock.vertical?{width:48,height:94}:{}),
           backgroundColor:chromeColors.workspace,borderColor:chromeColors.workspace,boxShadow:'none'}]}>
         {historyButton('undo','dock')}{historyButton('redo','dock')}
       </ChromePanel>}
@@ -4363,6 +4371,9 @@ export function AxiomDemo({controller, files = defaultFiles, error, setError, on
       )}
       {isWindows && <WindowsEditorOverlaySlot viewportWidth={viewport.width} viewportHeight={viewport.height}
         topInset={panelTop} bottomInset={bottomInset} leftInset={dockLeftInset} rightInset={dockRightInset}
+        railBottom={dockBottom} railHeight={railHeight} bottomDock={windowsDock.edge==='bottom'}
+        railLeftInset={windowsDock.compact?dockGutter:dockGutter+windowsNavWidth+chromeGap}
+        railRightInset={windowsDock.showPages?dockGutter+(responsiveLayout?.pageWidth ?? 120)+chromeGap:dockGutter}
         surface={chromeColors.surface} border={chromeColors.edge}
         suppressed={!surfaceEnabled || dockDragging || !!pinDragging || !!dockMenu || mapOpen || !!propertyPanel || !!showSelectionToolbar ||
           exporting || importing || settingsOpen || liveOpen || creatingBoard || !!switchDialog || renaming || !!background || !!textSession} />}
