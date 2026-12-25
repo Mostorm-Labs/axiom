@@ -31,6 +31,13 @@ and write its own independent document is outside this lock's authority.
 its browser and per-MCP-session grants independently. `revoke` fences new
 dispatch but cannot undo an admitted operation. A durable revocation waits for
 admitted work, persists the withdrawal, and requires an explicit later grant.
+Each queued facade call, project export and managed import remains bound to
+the grant under which it was submitted; a later grant cannot revive it. A
+write revoked before Runtime dispatch is rejected after restoring the clean
+marker. If revocation occurs after dispatch, the owner checkpoints any
+completed result, reports `WRITE_OUTCOME_UNKNOWN`, and fences itself. The host
+must establish that the previous writer has stopped and inspect the checkpoint
+before deciding on a new write; it must not replay the original request.
 For the reverse handoff, stop
 the Headless Agent through `giveToBrowser`; it drains admitted calls, records
 browser ownership, closes the native Runtime, and returns a checkpoint for the
