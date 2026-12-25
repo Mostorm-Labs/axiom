@@ -10,6 +10,7 @@ param(
     [string]$SemanticStore,
     [string]$SkiaInstallRoot,
     [switch]$Offline,
+    [switch]$WithCodex,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$')][string]$PackageVersion
 )
 
@@ -179,8 +180,11 @@ try {
         if ($Offline) { $arguments += '--offline' }
         Invoke-BuildStep python.exe $arguments
         Assert-FreeSpace $repo $(if ($coldBuild) { 3584MB } else { 512MB })
-        Invoke-BuildStep powershell.exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+        $hostArguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
             (Join-Path $hostDirectory 'build.ps1'))
+        if ($WithCodex) { $hostArguments += '-WithCodex' }
+        if ($Offline) { $hostArguments += '-Offline' }
+        Invoke-BuildStep powershell.exe $hostArguments
         $report = [ordered]@{ project = $project; task = $Task; revision = $actual; workspace = $repo;
             nativeBuild = $native.build.path; nativeInstall = $install; rnwOutput = $hostOutput;
             toolchain = $toolchain; package = $null; log = $buildLog; freeBytes = $null }
