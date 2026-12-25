@@ -11,6 +11,13 @@ import tempfile
 import threading
 
 
+class PlaygroundServer(http.server.ThreadingHTTPServer):
+    # A cold SDK load opens many module connections at once.  Keep the accept
+    # queue bounded but large enough for that burst even on Python versions
+    # whose TCPServer default is five.
+    request_queue_size = max(128, http.server.ThreadingHTTPServer.request_queue_size)
+
+
 def main():
     def stop(_signum, _frame):
         raise KeyboardInterrupt
@@ -35,7 +42,7 @@ def main():
             shutil.copy2(source / name, root / name)
         shutil.copytree(sdk, root / 'sdk')
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root))
-        with http.server.ThreadingHTTPServer(('127.0.0.1', args.port), handler) as server:
+        with PlaygroundServer(('127.0.0.1', args.port), handler) as server:
             if args.shutdown_on_stdin:
                 def wait_for_shutdown():
                     sys.stdin.readline()
