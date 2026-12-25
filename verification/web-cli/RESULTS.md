@@ -75,3 +75,25 @@ Windows, physical pointer/IME, actual remote credentials, durable storage,
 cloud acknowledgement, a genuine network loss and release packaging are not
 verified by these results. The Web UI grants are local sample policy and do not
 qualify a remote security boundary.
+
+## Failure diagnostics
+
+The browser test runs the same loopback playground through a verification-only
+server wrapper. On failure it prints `AXIOM_WEB_CLI_DIAGNOSTICS` after cleanup:
+bounded, timestamped request/response metadata, client failures, server and
+browser lifecycle events, and dropped-event counts. Paths are restricted to
+playground routes and exclude query strings; request and response bodies are
+not recorded. The CDP listener is attached to the page target only, so requests
+in worker targets may be absent. Server peer ports and paths help correlate
+events, but are not a CDP connection ID mapping. A successful test retains its
+normal concise output. A server `response` event records the handler's status
+selection before transmission; it does not prove that the browser received it.
+
+`node --test verification/web-cli/diagnostics.test.mjs` exercises bounded and
+redacted recording, a synthetic missing SDK module and a synthetic early server
+exit with an isolated real Chrome. The two browser fixtures require Chrome;
+the process-exit fixture uses a POSIX executable. They assert that the default
+browser test fails, the main Chrome and server processes exit, and their owned
+temporary directory is removed; this does not enumerate Chrome helper PIDs.
+These simulations do not reproduce or explain the observed natural connection
+reset. The original browser assertions and their deadlines remain in effect.
