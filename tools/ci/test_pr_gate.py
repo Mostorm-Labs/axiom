@@ -161,13 +161,41 @@ class GateTests(unittest.TestCase):
             self.assertFalse(check_full('success', 'success', 1, 'other', root))
             self.assertFalse(check_full('success', 'success', 2, 'abc', root))
 
-    def test_regression_proof_is_exact_latest_main_push(self):
-        good = {'databaseId': 1, 'headSha': 'abc', 'headBranch': 'main', 'event': 'push', 'status': 'completed', 'conclusion': 'success'}
-        self.assertTrue(check_regression([good], 'abc'))
-        self.assertFalse(check_regression([good], 'other'))
-        for field, value in [('event', 'workflow_dispatch'), ('headBranch', 'other'), ('status', 'in_progress'), ('conclusion', 'failure')]:
-            self.assertFalse(check_regression([{**good, field: value}], 'abc'))
-        self.assertFalse(check_regression([good, {**good, 'databaseId': 2, 'conclusion': 'failure'}], 'abc'))
+    def test_regression_proof_is_same_attempt_and_complete(self):
+        root = ROOT / '.github/workflows'
+        main = (root / 'main-regression.yml').read_text()
+        for file in ['main-regression', 'main-local-win', 'main-local-mac']:
+            triggers = (root / (file + '.yml')).read_text().split('permissions:')[0]
+            self.assertNotRegex(triggers, r'(?m)^  (push|pull_request|schedule):')
+            self.assertIn('workflow_call:' if file == 'main-regression' else 'workflow_dispatch:', triggers)
+        callers = [f.name for f in root.glob('*.yml') if 'uses: ./.github/workflows/main-regression.yml' in f.read_text()]
+        self.assertEqual(callers, ['sdk-execute.yml'])
+        sdk = (root / 'sdk-execute.yml').read_text()
+        self.assertEqual(sdk.count('uses: ./.github/workflows/main-regression.yml'), 1)
+        self.assertIn("full-regression:\n    needs: identity\n    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')", sdk)
+        self.assertIn('mac-owner:\n    needs: [identity, regression-proof]', sdk)
+        self.assertIn("needs.regression-proof.result == 'success'", sdk)
+        self.assertNotIn('listWorkflowRuns', sdk)
+        names = main.split('  gate:\n')[1].split('needs: [')[1].split(']')[0].split(', ')
+        sha = 'a' * 40
+        env = dict(GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='1', GITHUB_SHA=sha,
+                   GITHUB_REF='refs/tags/v1.2.3', CONTROL_SHA=sha)
+        for mac in ('local','hosted'):
+            for win in ('local','hosted'):
+                jobs = {k: dict(result='success') for k in names}
+                for lane, target, covered in [('route_mac', mac, ['web','apple','apple_adapter']),
+                                              ('route_win', win, ['windows'])]:
+                    jobs[lane]['outputs'] = dict(target=target)
+                    if target == 'local':
+                        for k in covered:
+                            jobs[k]['result'] = 'skipped'
+                self.assertEqual(check_regression(jobs, env), f'42:1:{sha}:refs/tags/v1.2.3')
+                for k in names:
+                    self.assertFalse(check_regression({n:v for n,v in jobs.items() if n != k}, env))
+                    for result in ('failure','cancelled'):
+                        self.assertFalse(check_regression({**jobs, k:dict(jobs[k], result=result)}, env))
+                for field in ('GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','CONTROL_SHA'):
+                    self.assertFalse(check_regression(jobs, dict(env, **{field:'2'})))
 
     def test_skia_selected_result_is_not_silently_skipped(self):
         self.assertTrue(check_skia('none', 'success', 'skipped', 'skipped'))

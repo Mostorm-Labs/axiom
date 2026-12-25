@@ -1,12 +1,26 @@
 name: Main local win
+run-name: SDK regression ${{ inputs.parent }}
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      parent:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
 permissions:
   contents: read
+  actions: read
 jobs:
   verify:
-    if: github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.ref == 'refs/heads/main' && github.sha == inputs.revision &&
+      github.actor == 'github-actions[bot]' && github.triggering_actor == github.actor && github.run_attempt == '1'
     runs-on: {group: nearcast-tx-release-service, labels: [self-hosted, Windows, X64, build, windows-ci-02]}
     timeout-minutes: 165
     env:
@@ -17,10 +31,31 @@ jobs:
       GIT_CONFIG_VALUE_0: 'true'
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: '0'
+      AXIOM_REGRESSION_SHA: ${{ inputs.revision }}
       FULL_CI: 'false'
       DELIVER: 'false'
       WEB_PREVIEW: 'false'
     steps:
+      - name: Verify active SDK regression before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const {parent, revision, tag} = context.payload.inputs
+            const request = {...context.repo, run_id: Number(parent)}
+            const {data:p} = await github.rest.actions.getWorkflowRun(request)
+            if (String(p.id) !== parent || p.repository.id !== 1306396623 || p.head_repository.id !== p.repository.id ||
+                p.path !== '.github/workflows/sdk-preview-release.yml' || p.head_sha !== context.sha ||
+                revision !== context.sha || p.head_branch !== tag || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag) ||
+                !['push','workflow_dispatch'].includes(p.event) || p.status !== 'in_progress' ||
+                p.run_attempt !== 1 || p.actor.login !== 'luckievan' || p.triggering_actor.login !== p.actor.login)
+              throw Error('Unexpected SDK parent')
+            const {data:{jobs}} = await github.rest.actions.listJobsForWorkflowRun({...request, per_page:100})
+            if (!jobs.some(j => j.name === 'sdk / identity' && j.conclusion === 'success') ||
+                !jobs.some(j => j.name === 'sdk / full-regression / route_win' && j.status === 'in_progress'))
+              throw Error('Missing SDK route')
+            const {data} = await github.rest.repos.getCommit({...context.repo, ref:'refs/tags/'+tag})
+            if (data.sha !== revision) throw Error('Tag changed')
       - name: Verify Windows desktop machine before checkout
         shell: powershell
         run: |
