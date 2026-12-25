@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>Pending work during a GPU fence</title>
+<style>#mount{width:480px;height:360px}</style><div id="mount"></div><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const results=[], errors=[];
+const check=(ok,label)=>{if(!ok)throw Error(label);results.push(label);};
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const until=async(fn,label)=>{for(let i=0;i<500;i++){if(fn())return;await wait(20);}throw Error('timeout '+label);};
+let sdk,held=false,canonicalDelayed=0,frames=0;
+const original=WebGL2RenderingContext.prototype.clientWaitSync;
+// Hold a real ready canonical fence; never manufacture a GPU completion.
+WebGL2RenderingContext.prototype.clientWaitSync=function(...args){
+  const status=original.apply(this,args);
+  if(held&&this.canvas.id.endsWith('-canonical')&&
+      (status===this.ALREADY_SIGNALED||status===this.CONDITION_SATISFIED)){
+    ++canonicalDelayed;return this.TIMEOUT_EXPIRED;
+  }
+  return status;
+};
+const pointer=(type,x,y)=>{const c=sdk.canvas,r=c.getBoundingClientRect();
+  c.dispatchEvent(new PointerEvent(type,{pointerId:31,pointerType:'mouse',clientX:r.left+x,clientY:r.top+y,
+    buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));};
+try {
+  sdk=await createRuntime({mount:document.getElementById('mount'),onError:e=>errors.push(e.code),onFrame:()=>++frames});
+  sdk.canvas.setPointerCapture=()=>{};sdk.canvas.hasPointerCapture=()=>false;
+  await until(()=>frames>0,'initial frame');await sdk.selectShape('rectangle');
+  pointer('pointerdown',40,40);pointer('pointermove',160,140);pointer('pointerup',160,140);
+  await until(()=>sdk.readState().objects===1,'seed commit');
+  await until(()=>sdk.readState().lastCommit.presentedGeneration===sdk.readState().generation,'seed presentation');
+  const seed=sdk.readState();
+  held=true;await sdk.setAppearance({selected:false,fill:[1,0,0,1]});
+  await until(()=>canonicalDelayed>0,'real held canonical fence');
+  const before=canonicalDelayed;
+  await sdk.selectShape('rectangle');
+  pointer('pointerdown',220,40);pointer('pointermove',330,140);pointer('pointerup',330,140);
+  await until(()=>sdk.readState().objects===2,'commit while canonical fence is held');
+  const committed=sdk.readState();
+  check(canonicalDelayed>before,'the canonical fence remained held across the commit');
+  check(committed.activeContacts===0&&committed.pending.intents.length===0,'input and pending intent retired');
+  check(committed.generation!==seed.generation,'the Runtime applied the ordered operation');
+  check(committed.lastCommit.presentedGeneration!==committed.generation,'the held fence did not acknowledge the new commit');
+  check(errors.length===0,'no Runtime error during held presentation');
+  held=false;
+  await until(()=>sdk.readState().lastCommit.presentedGeneration===committed.generation,'new canonical presentation');
+  check(sdk.readState().objects===2,'both canonical objects remain after presentation');
+  const buildInfo=sdk.readBuildInfo();await sdk.close();
+  document.getElementById('result').textContent=JSON.stringify({status:'PASS',results,buildInfo,canonicalDelayed});
+}catch(e){held=false;document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,error:String(e),canonicalDelayed,state:sdk?.readState(),errors});}
+finally{held=false;WebGL2RenderingContext.prototype.clientWaitSync=original;}
+</script>

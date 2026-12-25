@@ -183,6 +183,12 @@ WebFrameResult WebRuntimeAdapter::pollFrame() noexcept {
       impl_->discard();
       return WebFrameResult::kRetry;
     }
+    // A GPU receipt is only presentation evidence. Keep the existing owner
+    // queue moving while a real fence is pending, without preparing another
+    // frame or acknowledging the captured work. Pointer-created intents do
+    // not have JS terminal waiters and otherwise can remain ready forever.
+    if (impl_->core.cpuPendingStatus().pending && !impl_->core.headlessOwnerPump())
+      return rejected("pending owner opportunity");
     return WebFrameResult::kPending;
   }
   if (work.previewWork) {

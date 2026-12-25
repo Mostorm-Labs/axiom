@@ -16,7 +16,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
   await stageWebConsumer(process.argv[2], files);
   const mode = process.argv[5];
-  const framesOnly = mode === 'frames', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
+  const framesOnly = mode === 'frames', pendingFenceOnly = mode === 'pending-fence', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
   const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
   const pointerOnly = mode === 'pointer-capture', managedOnly = mode === 'managed-fonts';
   const programmaticOnly = mode === 'programmatic-ink';
@@ -31,6 +31,7 @@ try {
     fonts: './external-fonts.html',
     'managed-fonts': './managed-fonts.html',
     'cpu-worker': './cpu_worker.html',
+    'pending-fence': './pending_fence.html',
     controller: '../sdk_controller/browser.html',
     frames: './frame_handoff.html',
     'pointer-capture': './pointer_capture.html',
@@ -61,8 +62,8 @@ try {
   // Browser.close may tear down this target socket before its response arrives.
   // Prove real process termination instead of waiting for a vanished transport.
   const closeBrowser=()=>new Promise((resolve,reject)=>{
-    const done=(code,signal)=>{clearTimeout(timer);observation.browserExit={code,signal};code===0&&!signal?resolve():reject(Error(`Chrome exit: ${code}/${signal}`));};
-    const timer=setTimeout(()=>{browser.removeListener('exit',done);reject(Error('Chrome exit timeout'));},30000);
+    const done=(code,signal)=>{clearTimeout(timer);observation.browserExit={code,signal};observation.shutdown=started.diagnostics();code===0&&!signal?resolve():reject(Error(`Chrome exit: ${code}/${signal}`));};
+    const timer=setTimeout(()=>{browser.removeListener('exit',done);observation.shutdown=started.diagnostics();reject(Error('Chrome exit timeout'));},30000);
     if(browser.exitCode!==null||browser.signalCode!==null){done(browser.exitCode,browser.signalCode);return;}
     browser.once('exit',done);socket.send(JSON.stringify({id:++serial,method:'Browser.close',params:{}}));
   });
@@ -81,7 +82,7 @@ try {
   if (fontFixture) observation.fontRequests = fontFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  const minimumChecks = programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
+  const minimumChecks = pendingFenceOnly ? 6 : programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
   const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!fontsOnly&&!managedOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
@@ -101,7 +102,7 @@ try {
       ['retry/'+noto]:3, ['batch/'+noto]:2, ['controller/'+xiaolai]:1,
     }, 'Managed loads only request the needed files and reuse verified bytes');
     await closeBrowser();
-  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly){
+  }else if(fontsOnly||framesOnly||pendingFenceOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly){
     if(programmaticOnly && process.env.AXIOM_193_SCREENSHOT){
       const shot=await send('Page.captureScreenshot',{format:'png',clip:{x:8,y:8,width:400,height:300,scale:1}});
       await fs.writeFile(process.env.AXIOM_193_SCREENSHOT,Buffer.from(shot.data,'base64'));

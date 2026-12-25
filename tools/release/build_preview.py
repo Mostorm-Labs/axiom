@@ -110,6 +110,7 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_pr
         run([node, verifier, consumer, chrome, evidence/'npm-external-fonts.json', 'fonts'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-managed-fonts.json', 'managed-fonts'], env)
         run([node, verifier, consumer, chrome, evidence/'npm-cpu-worker.json', 'cpu-worker'], env)
+        run([node, verifier, consumer, chrome, evidence/'npm-pending-fence.json', 'pending-fence'], env)
         # Verify the actual Demo ZIP, without substituting any local UI or fonts.
         demo = root / 'unzipped-demo'
         with zipfile.ZipFile(demo_archive) as package:
