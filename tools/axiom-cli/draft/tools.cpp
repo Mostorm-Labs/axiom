@@ -105,9 +105,13 @@ Json Tools::invoke(const std::string& name, const Json& args) {
     return text_result({{"scene", scene_}, {"revision", revision_}});
   }
   if (name != "query_draft" && name != "patch_board" && name != "render_draft" && name != "save_as") reject("UNKNOWN_TOOL");
+  // Match MCP input validation before consulting draft state. A malformed
+  // request must not become a different business error when no board is open.
+  if (name == "query_draft" && args.contains("id") && !args["id"].is_string()) reject("INVALID_ARGUMENTS");
+  if (name == "save_as" && (!args.contains("revision") || !args["revision"].is_string())) reject("INVALID_ARGUMENTS");
+  if (name == "patch_board" && (!args.contains("revision") || !args["revision"].is_string() || !args.contains("changes") || !args["changes"].is_array() || args["changes"].size() > 4096)) reject("INVALID_ARGUMENTS");
   if (scene_.is_null()) reject("NO_OPEN_BOARD");
   if (name == "save_as") {
-    if (!args.contains("revision") || !args["revision"].is_string()) reject("INVALID_ARGUMENTS");
     if (args["revision"] != revision_) reject("STALE");
     if (!files_) reject("OUTPUT_NOT_AUTHORIZED");
     files_->create_output(scene_.dump(2) + "\n");
@@ -116,7 +120,6 @@ Json Tools::invoke(const std::string& name, const Json& args) {
   if (name == "query_draft") {
     Json result = scene_;
     if (args.contains("id")) {
-      if (!args["id"].is_string()) reject("INVALID_ARGUMENTS");
       Json filtered = Json::array();
       for (const auto& object : scene_["objects"]) if (object["id"] == args["id"]) filtered.push_back(object);
       result["objects"] = std::move(filtered);
@@ -124,7 +127,6 @@ Json Tools::invoke(const std::string& name, const Json& args) {
     return text_result({{"scene", result}, {"revision", revision_}});
   }
   if (name == "patch_board") {
-    if (!args.contains("revision") || !args["revision"].is_string() || !args.contains("changes") || !args["changes"].is_array() || args["changes"].size() > 4096) reject("INVALID_ARGUMENTS");
     if (args["revision"] != revision_) reject("STALE");
     Json candidate = scene_, results = Json::array(); bool changed = false;
     auto& objects = candidate["objects"];

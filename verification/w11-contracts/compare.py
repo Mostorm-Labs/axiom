@@ -66,6 +66,14 @@ def main():
             for name in descriptions[1]:
                 assert descriptions[0][name] == descriptions[1][name], name
             assert set(descriptions[0]) - set(descriptions[1]) == {'render_draft'}
+            for peer, label in zip(peers, ('native', 'typescript')):
+                for name, arguments in [('patch_board', {'revision': 'x', 'changes': 'bad'}),
+                                        ('save_as', {'revision': 123}), ('query_draft', {'id': 123})]:
+                    invalid = peer.call(name, arguments)
+                    assert invalid.get('isError'), invalid
+                    text = invalid['content'][0]['text']
+                    assert text == 'INVALID_ARGUMENTS' if label == 'native' else text.startswith('MCP error -32602: Input validation error:'), invalid
+                error(peer.call('patch_board', {'revision': 'x', 'changes': []}), 'NO_OPEN_BOARD')
             cli = subprocess.run([binary, 'scene', 'query', str(root / 'native/board.axiom.json'), '--json'], text=True, capture_output=True, check=True)
             cli_value = json.loads(cli.stdout)
             for peer, label in zip(peers, ('native', 'typescript')):
@@ -75,7 +83,7 @@ def main():
                 assert value(peer.call('query_draft'))['scene'] == scene
                 invalid = peer.call('patch_board', {'revision': opened['revision'], 'changes': 'bad'})
                 assert invalid.get('isError')
-                assert invalid['content'][0]['text'] == 'INVALID_ARGUMENTS' if label == 'native' else 'Input validation error' in invalid['content'][0]['text']
+                assert invalid['content'][0]['text'] == 'INVALID_ARGUMENTS' if label == 'native' else invalid['content'][0]['text'].startswith('MCP error -32602: Input validation error:')
                 error(peer.call('patch_board', {'revision': 'foreign', 'changes': []}), 'STALE')
                 same = value(peer.call('patch_board', {'revision': opened['revision'], 'changes': [{'action': 'add', 'after': scene['objects'][0]}]}))
                 assert same['results'][0]['status'] == 'alreadyApplied'

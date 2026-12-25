@@ -35,7 +35,10 @@ AXIOM_W1_WEB_SDK="$AXIOM_WEB_SDK" node --test --test-force-exit verification/web
 
 The MCP SDK validates TypeScript tool input before handler execution and emits
 its own invalid-parameters result; native uses its existing `INVALID_ARGUMENTS`
-code. Capability, route and permission checks remain per entry and per grant.
+code. Both check the shared draft arguments before requiring an open board;
+valid arguments without a board still return `NO_OPEN_BOARD`. The TypeScript
+message begins `MCP error -32602: Input validation error:`. Capability, route
+and permission checks remain per entry and per grant.
 A partial result or unknown dispatched write requires deliberate reconciliation;
 none of these tests equates admission, Runtime commit, presentation, local
 durability or cloud acknowledgement.
