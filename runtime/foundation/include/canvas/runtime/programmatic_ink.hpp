@@ -123,4 +123,19 @@ struct ProgrammaticSceneIndex final {
   std::uint64_t generation=0;
   std::vector<std::pair<foundation::ObjectId,std::uint32_t>> objects;
 };
+// Canonical identity and placement, independent of scene visibility. The
+// transform is parent-local; it is not a world-space bounds projection.
+struct ProgrammaticHierarchyObject final {
+  foundation::ObjectId objectId{};
+  std::optional<foundation::ObjectId> parentId;
+  std::uint32_t kind=0;
+  std::array<double,6> transform{};
+  bool selected=false;
+};
+struct ProgrammaticHierarchy final {
+  ProgrammaticInkError error=ProgrammaticInkError::kRejected;
+  std::uint64_t generation=0;
+  std::uint64_t selectionRevision=0;
+  std::vector<ProgrammaticHierarchyObject> objects;
+};
 }

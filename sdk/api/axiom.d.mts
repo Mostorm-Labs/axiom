@@ -63,6 +63,7 @@ export type AtomicSceneResult = {basis:SceneBasis;generation:Revision;results:{i
 export type RoundStrokeInsert = Omit<RoundStrokeSnapshot,'id'|'kind'> & {objectId:Id128};
 export type ProgrammaticObjectKind='shape'|'image'|'vectorPath'|'text'|'vectorStroke'|'dabStroke'|'connector'|'sticky'|'group'|'section'|'table';
 export interface ProgrammaticObjectQueryResult {generation:Revision;objects:{objectId:Id128;kind:ProgrammaticObjectKind;bounds:[number,number,number,number];transform:[number,number,number,number,number,number]}[];}
+export interface ObjectHierarchy {generation:Revision;selectionRevision:Revision;objects:{objectId:Id128;parentId:Id128|null;kind:ProgrammaticObjectKind;transform:[number,number,number,number,number,number];selected:boolean}[];}
 export interface SceneIndex {generation:Revision;objects:{objectId:Id128;kind:ProgrammaticObjectKind}[];}
 export type DataProgress = 0|1|2|3;
 export interface OperationMetadata {version:1;owner:string;binding:Revision;operationId:Id128;documentId:Id128;kind:number;source:0|1|2|3;beforeGeneration:Revision;afterGeneration:Revision;commit:CommitStamp;localDurable:DataProgress;cloudSynced:DataProgress;}
@@ -178,6 +179,7 @@ interface ControlMethods {
   styleObjects(input:{objectIds:Id128[];generation:Revision;patch:AppearancePatch}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   updateTableCell(input:{objectId:Id128;rowId:Id128;columnId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   queryObjects(input?:{bounds?:[number,number,number,number];kinds?:ProgrammaticObjectKind[]}):ProgrammaticObjectQueryResult;
+  readObjectHierarchy():ObjectHierarchy;
   readSceneIndex():Promise<SceneIndex>;
   readSceneBasis():Promise<SceneBasis>;
   exportSceneJson():Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;

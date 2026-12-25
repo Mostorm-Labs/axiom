@@ -1,4 +1,4 @@
-import type {RuntimeFonts,ProgrammaticStrokeInput,ProgrammaticShapeInput,ProgrammaticObjectKind,ProgrammaticObjectQueryResult,RoundStrokeSnapshot,RoundStrokeInsert,ShapeSnapshot,PlainTextSnapshot,SceneIndex,SceneJson,SceneImportResult,AtomicSceneResult,ScenePatch,SimpleConnectorSnapshot,SceneBasis} from '../api/axiom.mjs';
+import type {RuntimeFonts,ProgrammaticStrokeInput,ProgrammaticShapeInput,ProgrammaticObjectKind,ProgrammaticObjectQueryResult,ObjectHierarchy,RoundStrokeSnapshot,RoundStrokeInsert,ShapeSnapshot,PlainTextSnapshot,SceneIndex,SceneJson,SceneImportResult,AtomicSceneResult,ScenePatch,SimpleConnectorSnapshot,SceneBasis} from '../api/axiom.mjs';
 export type {ControllerFonts, DynamicFont, FontLoadOptions, FontLoadProgress, FontRestoreResult, LoadedFont, RuntimeFonts} from '../api/axiom.mjs';
 import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,BoardColorMode,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
 export * from '../api/axiom.mjs';
@@ -96,6 +96,7 @@ export interface Runtime {
   styleObjects(input:{objectIds:Id128[];generation:Revision;patch:AppearancePatch}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   updateTableCell(input:{objectId:Id128;rowId:Id128;columnId:Id128;content:string;generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   queryObjects(input?:{bounds?:[number,number,number,number];kinds?:ProgrammaticObjectKind[]}):ProgrammaticObjectQueryResult;
+  readObjectHierarchy():ObjectHierarchy;
   readSceneIndex():SceneIndex;
   readSceneBasis():Promise<SceneBasis>;
   exportSceneJson():Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;

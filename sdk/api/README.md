@@ -6,6 +6,15 @@ package is not published until the native release is qualified. The existing Web
 Every owner-dependent call returns a Promise. A command resolves after canonical
 apply, separately from platform presentation, local durability and cloud sync.
 
+`readObjectHierarchy()` returns a caller-owned, generation-fenced canonical
+identity projection including hidden and nested objects (up to 4096). Each
+entry has its parent ID or null, kind, parent-local transform, and whether it is
+directly selected; the response also carries the selection revision. Entries
+are in identity order, not stacking order, and do not contain world bounds or
+object content. It rejects when the owner cannot provide the complete result.
+Use the existing `readSceneBasis()` and `transformObjects()` generation fence
+for edits. The SDK does not infer persistence from a Runtime commit.
+
 IDs are full 128-bit hexadecimal strings, uint64 revisions are decimal strings,
 and owner-bound tokens must be returned unchanged to their originating Controller.
 Byte inputs are copied on admission. Returned bytes are caller-owned. Native
