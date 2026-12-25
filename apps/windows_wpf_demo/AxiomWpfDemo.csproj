@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net7.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputPath>../../out/windows-wpf-demo/$(Configuration)</OutputPath>
+  </PropertyGroup>
+  <Target Name="GenerateDemoArtwork" AfterTargets="Build">
+    <Exec Command="node &quot;$(MSBuildProjectDirectory)/demo-artwork.mjs&quot; &quot;$(TargetDir)DemoArtwork.json&quot;" />
+  </Target>
+  <Target Name="StageAxiomSdk" AfterTargets="Build" Condition="'$(AxiomSdkDir)' != ''">
+    <PropertyGroup>
+      <AxiomAssetDir>$(AxiomSdkDir)/bin/share/axiom</AxiomAssetDir>
+      <AxiomAssetDir Condition="!Exists('$(AxiomAssetDir)/icudtl.dat')">$(AxiomSdkDir)/assets</AxiomAssetDir>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(AxiomSdkDir)/bin/axiom.dll') Or !Exists('$(AxiomAssetDir)/icudtl.dat')"
+           Text="AxiomSdkDir must contain bin/axiom.dll and the matching ICU data." />
+    <ItemGroup>
+      <AxiomAssets Include="$(AxiomAssetDir)/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="$(AxiomSdkDir)/bin/axiom.dll;$(AxiomAssetDir)/icudtl.dat" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(AxiomAssets)" DestinationFiles="@(AxiomAssets->'$(TargetDir)share/axiom/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
