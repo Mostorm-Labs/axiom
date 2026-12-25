@@ -19,9 +19,20 @@ class HostedBundle(unittest.TestCase):
     def test_no_substitution(self):
         text = (ROOT / 'pr-apple-check.yml').read_text()
         script = text.rsplit('run: |', 1)[1]
-        env = dict(BUNDLED='true', ROLE='adapter', DECISION='skipped', NATIVE='skipped',
+        env = dict(DARWIN='skipped', BUNDLED='true', ROLE='adapter', DECISION='skipped', NATIVE='skipped',
                    ADAPTER='skipped', OUTCOME='success')
-        for key in ('DECISION', 'NATIVE', 'ADAPTER', 'OUTCOME'):
+        for key in ('DARWIN', 'DECISION', 'NATIVE', 'ADAPTER', 'OUTCOME'):
             for value in ('', 'failure', 'cancelled', 'skipped', 'success'):
                 result = subprocess.run(['/bin/bash', '-ec', script], env=env | {key: value})
                 self.assertEqual(result.returncode == 0, value == env[key])
+
+    def test_darwin_required(self):
+        script = (ROOT / 'pr-apple-check.yml').read_text().rsplit('run: |', 1)[1]
+        env = dict(ROLE='mac_host', BUNDLED='false', NATIVE='skipped', ADAPTER='skipped',
+                   DECISION='success')
+        for route in ('local', 'hosted'):
+            for darwin in ('success', 'failure', 'skipped', 'cancelled'):
+                result = subprocess.run(['/bin/bash', '-ec', script],
+                                        env=env | dict(ROUTE=route, DARWIN=darwin))
+                self.assertEqual(result.returncode == 0,
+                                 darwin == ('success' if route == 'hosted' else 'skipped'))

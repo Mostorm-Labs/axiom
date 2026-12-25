@@ -25,35 +25,38 @@ test('metadata only reuses the same successful original gate', async () => {
 const fs = require('node:fs')
 const yaml = fs.readFileSync(require.resolve('../workflows/pr-capacity.yml'),'utf8')
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor
-const recover = new AsyncFunction('context','github','core',yaml.split('          script: |\n')[1])
+const recover = new AsyncFunction('context','github','core','setTimeout',yaml.split('          script: |\n')[1])
 const notes = [
   {annotation_level:'failure',message:'The job was not acquired by Runner of type hosted even after multiple attempts'},
   {annotation_level:'notice',message:'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.'}
 ]
-async function simulate({change={},job={},pr={},annotations=notes,newer=false,race=false,extra=[]}={}) {
+async function simulate({attempt=1,change={},job={},pr={},annotations=notes,newer=false,race=false,extra=[],controller=10,manualAtEnd=false}={}) {
   const actor={login:'luckievan'}, repo={id:1306396623}
   const link={id:9,number:2,head:{repo,sha:'a',ref:'topic'},base:{repo,sha:'b',ref:'main'}}
   const source={id:1,workflow_id:464187055,path:'.github/workflows/pr-gate.yml',repository:repo,head_repository:repo,
-    actor,triggering_actor:actor,event:'pull_request',run_attempt:1,status:'completed',conclusion:'failure',
+    actor,triggering_actor:attempt===1?actor:{login:'github-actions[bot]'},event:'pull_request',run_attempt:attempt,status:'completed',conclusion:'failure',
     head_sha:'a',head_branch:'topic',pull_requests:[link],display_title:'verify #2 main b m 4 hosted',...change}
-  const context={payload:{workflow_run:source},sha:'b'}
-  const candidate={id:3,run_attempt:1,run_id:1,head_sha:'a',status:'completed',conclusion:'cancelled',
+  const context={runId:controller,payload:{workflow_run:source},sha:'b'}
+  const candidate={id:3,run_attempt:attempt,run_id:1,head_sha:'a',status:'completed',conclusion:'cancelled',
     runner_id:0,runner_name:'',steps:[],labels:['macos-15'],name:'ios_bundle / Hosted iOS verification'}
   const jobs=[{...candidate,...job},{...candidate,id:4,name:'pr-gate',conclusion:'failure'},...extra.map(x=>({...candidate,...x}))]
   const writes=[]
   let reads=0
   const actions={
-    getWorkflowRun:async()=>({data:race && ++reads===2 ? {...source,run_attempt:2} : source}),
-    listWorkflowRuns:async()=>({data:{total_count:1,workflow_runs:[newer?{...source,id:2}:source]}}),
+    getWorkflowRun:async()=>({data:++reads===2 && race ? {...source,run_attempt:2} :
+      manualAtEnd && reads===3 ? {...source,status:'queued'} : source}),
+    listWorkflowRuns:async({workflow_id})=>workflow_id==='pr-capacity.yml'
+      ? {data:{total_count:2,workflow_runs:[10,11].map(id=>({id,display_title:'Capacity 1 attempt '+attempt}))}}
+      : ({data:{total_count:1,workflow_runs:[newer?{...source,id:2}:source]}}),
     listJobsForWorkflowRunAttempt:async()=>({data:{total_count:jobs.length,jobs}})
   }
   const pulls={get:async()=>({data:{...link,user:actor,state:'open',merge_commit_sha:'m',changed_files:4,...pr}})}
   const checks={listAnnotations:async()=>({data:annotations})}
-  await recover(context,{rest:{actions,pulls,checks},request:async(url,args)=>writes.push([url,args])},{info(){}})
+  await recover(context,{rest:{actions,pulls,checks},request:async(url,args)=>writes.push([url,args])},{info(){}},(done,ms)=>{assert.equal(ms,attempt===1?30000:120000);done()})
   return writes
 }
 test('trusted controller has no PR checkout or input interpolation; one write only',async()=>{
-  assert.doesNotMatch(yaml,/checkout|workflow_dispatch|contents: write/)
+  assert.doesNotMatch(yaml,/checkout|workflow_dispatch|contents: write|AXIOM_APPLE_POOL/)
   assert.doesNotMatch(yaml.split('script: |')[1],/\$\{\{/)
   assert.match(yaml,/retries: 0/)
   const writes=await simulate()
@@ -64,7 +67,7 @@ test('trusted controller has no PR checkout or input interpolation; one write on
   assert.match(multi[0][0],/rerun-failed-jobs$/)
 })
 test('no action on manual, stale, assigned, failed, unknown or raced cases',async()=>{
-  for(const options of [{annotations:[]},{annotations:notes.slice(1)},{race:true},{newer:true},
+  for(const options of [{extra:[{id:8}]},{annotations:[...notes,notes[0]]},{annotations:[]},{annotations:notes.slice(1)},{race:true},{newer:true},
     {annotations:[...notes,{message:'Cancelled by user'}]},{pr:{state:'closed'}},{pr:{merge_commit_sha:'other'}},
     {extra:[{name:'sdk',conclusion:'failure'}]},
     ...[{workflow_id:3},{path:'other'},{event:'push'},{run_attempt:2},{head_repository:{id:5}},
@@ -72,4 +75,23 @@ test('no action on manual, stale, assigned, failed, unknown or raced cases',asyn
     ...[{runner_id:7},{steps:[{}]},{conclusion:'failure'},{labels:['self-hosted']},{run_id:2},
       {head_sha:'x'},{run_attempt:2},{name:'unrecognized'}].map(job=>({job}))])
     assert.deepEqual(await simulate(options),[])
+})
+
+test('second bot attempt only, never a third or a manual attempt',async()=>{
+  for (const name of ['mac_host','mac_host / darwin','macos / native / Native macos-arm64',
+    'ios_bundle / Hosted iOS verification']) {
+    const writes=await simulate({attempt:2,job:{name},extra:[{name:'sdk',conclusion:'success'}]})
+    assert.deepEqual(writes.map(x=>x[1].job_id),[3])
+  }
+  assert.deepEqual(await simulate({attempt:3}),[])
+  assert.deepEqual(await simulate({attempt:2,change:{triggering_actor:{login:'luckievan'}}}),[])
+})
+
+test('duplicate completion sees the old attempt, or a human retries just before POST',async()=>{
+  for (const attempt of [1,2]) {
+    const writes=await simulate({attempt,controller:10})
+    assert.equal(writes.length,1)
+    assert.deepEqual(await simulate({attempt,controller:11}),[])
+    assert.deepEqual(await simulate({attempt,manualAtEnd:true}),[])
+  }
 })

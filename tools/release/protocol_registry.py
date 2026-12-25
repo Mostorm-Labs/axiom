@@ -1,7 +1,7 @@
 """Idempotent npm publication: exact tarball integrity or explicit failure."""
 import base64,hashlib,json,os,subprocess,tempfile
 from pathlib import Path
-REGISTRY='http://npm.nearhub.cc/'
+REGISTRY='https://npm.nearhub.cc/'
 NAME='@mostorm/axiom-protocol'
 def integrity(path):
  return 'sha512-'+base64.b64encode(hashlib.sha512(Path(path).read_bytes()).digest()).decode()

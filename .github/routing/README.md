@@ -5,7 +5,7 @@ Dispatch **Axiom SDK and demo release** on main with all defaults for a full ver
 | Machine | Work |
 | --- | --- |
 | mac-ci-arm64-02 (490) | Web and Chrome, Apple device and simulator, Android arm64 and x86_64, RN packaging and release checks |
-| mac-ci-arm64-03-Gin (666) | Trusted main regression and portable release validation, including G0/G1, Web validation and standalone RN Apple/Android checks |
+| mac-ci-arm64-03-Gin (666) | Main, SDK, RN and approved release execution, with separate isolated PR capacity |
 | windows-ci-02 (463) | Windows SDK, Demo, 33 service tests, Session 1 test and both external consumers |
 | windows-ci-01 (464) | Noninteractive Windows x64 native build and RN Windows package |
 
@@ -23,9 +23,9 @@ All Linux checks, including reusable, manual and release workflows, use GitHub-h
 
 Only luckievan can request local release builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. Only tag push or explicit publication on that tag can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
 
-Public-repository PRs default to hosted machines. Only the [reviewed Apple path](../../docs/pr-apple-queue.md) can opt in to a separate isolated PR pool. Neither main Mac is a PR worker. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. On the first main push by luckievan, two read-only sibling workflows handle Web, iOS and the Apple adapter on Mac 490 or 666 and desktop SDK tests on Windows 463. Hosted controllers wait up to 180 seconds for assignment and allow 90 more seconds to confirm cancellation. Only a missing run or confirmed unassigned cancellation selects hosted checks. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. Other actors and manual main regressions use hosted jobs. Repeated PR and main checks use Build 0.
+Public-repository PRs default to hosted machines. Only the [reviewed Apple path](../../docs/pr-apple-queue.md) can opt in to a separate isolated PR pool. Neither Default registration runs PR code. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. On the first main push by luckievan, two read-only sibling workflows handle Web, iOS and the Apple adapter on either eligible Mac and desktop SDK tests on Windows 463. Hosted controllers wait up to 300 seconds for Mac or 180 seconds for Windows for assignment and allow 90 more seconds to confirm cancellation. Only a missing run or confirmed unassigned cancellation selects hosted checks. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. Other actors and manual main regressions use hosted jobs. Repeated PR and main checks use Build 0.
 
-The main Mac job requests the Default group and all three labels (self-hosted, macOS, ARM64). Before checkout it uses Actions read access to check the assignment for its own run attempt. Both the job and the hosted controller require group 1 and the exact registered pair (490, mac-ci-arm64-02) or (666, mac-ci-arm64-03-Gin). A wrong assignment fails the gate. Main and release checks use separate assignment proofs. Neither proof authorizes a PR job. Persistent locked-asset caching stays on 490.
+The main Mac pool uses Default with self-hosted, macOS and ARM64. Before checkout it uses Actions read access to check the assignment for its own run attempt. Both the job and the hosted controller require group 1 and the exact registered pair (490, mac-ci-arm64-02) or (666, mac-ci-arm64-03-Gin). A wrong assignment fails the gate. Main and release checks use separate assignment proofs. Neither proof authorizes a PR job. Persistent locked-asset caching stays on 490.
 
 Main Mac regression selects Python once before staging inputs. It checks `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3` first and uses `/opt/homebrew/opt/python@3.12/bin/python3.12` only when the first path is missing. The runner account needs native arm64 CPython 3.12 with ssl, venv, ensurepip and zlib, and a readable `/etc/ssl/cert.pem`. A failed probe or build stops the job. Both staging steps and both temporary virtual environments use the same resolved executable. Cleanup remains independent of that selection.
 
@@ -33,18 +33,68 @@ Identity and the exact-main regression proof run on hosted Ubuntu. Separate Ubun
 
 The controller uses the child job creation time, including time before the first poll. After 300 seconds queued it requests cancellation of that isolated child run only. Only confirmed unassigned cancellation permits one matching hosted run. A runner assignment, in-progress status or recorded steps latch the local execution. Failed checks, unexpected identities, missing or ambiguous children and cancellation uncertainty block the gate. Controller logs include the job URL, elapsed seconds, host and active step. Assigned jobs retain execution timeouts. Dispatch RN with the exact SHA as tag and probe enabled for a nonpublishing G0 queue drill on normal and deliberately unmatchable labels.
 
-Physical Session 1, the local Chrome diagnostic, retained protocol candidates (including explicit protocol validation), Web preview publication, all producers feeding LAN delivery even on dry runs, signing, collection, cleanup and publication still wait for trusted hardware. No validation job transfers products, encrypted or otherwise. Hosted success never supplies a local receipt. Publication still requires a successful main push for the exact revision and the RELEASE logical gate checks five hosted platform results. Physical performance, stability and compatibility evidence belongs to the separate soak process. Protocol candidates for publication and explicit validation are retained in the Mac runner work root under axiom-protocol-RUN_ID. A publication retry must match the original check annotation and source identity. Remove retained candidates after the retry window. MCP uses the local Web build and publishes only after Web npm succeeds. GitHub Actions orchestration, private checkout, existing locked SDK releases, tool downloads and the configured registries still require connectivity.
+## Mac selection and rollout
 
-## Mac release assignment
+Use administrator-controlled Actions variables. No controller polls the
+organization runner inventory. GitHub distributes a single local request
+among matching free registrations. Before rollout verify the two ARM64 Macs
+are the only eligible members in Default, including offline workers. Add
+`axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
+pin can strand later jobs. Test both labels before enabling a full build.
+Windows signing and Session 1 stay on their existing groups.
 
-The SDK and RN workflows check the exact name and numeric ID against the Actions Jobs API before checkout. They require the expected job name, run, attempt, revision, ref, Default group (ID 1) and all three platform labels. Missing, ambiguous and unexpected assignments block execution. Validation controllers independently enforce the same two registered pairs. Validation checkouts are removed only after a successful identity check. Use the official Python 3.12 framework on release workers. The main-only Python selector does not change release prerequisites.
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| AXIOM_MAC_POLICY | Main, SDK and RN verification | local-first |
+| AXIOM_PR_MAC_POLICY | Reviewed PR override | inherits AXIOM_MAC_POLICY |
+| AXIOM_RELEASE_MAC_POLICY | Formal tag, npm, protocol and preview publication | 02 |
+| AXIOM_RELEASE_MAC_TARGETS | Comma-separated approved targets, e.g. `02,03,hosted` | empty, publication blocked |
 
-Standalone RN Apple, portable Web and Protocol checks, G0, G1 and the browser probe may use either Mac. Full-run Web and RN Apple producers (including full dry runs), retained Protocol and preview packages, the LAN receiver, collection, delivery cleanup, publication and notification require 490. The two Mac runners have independent filesystems. A successful validation on 666 cannot supply a retained package, a TLS key or registry credentials.
+Choose `02`, `03`, `hosted`, `auto` or `local-first`. Auto sends a share
+directly to hosted (leading SHA nibble 0–3 for main and reviewed PRs, run ID
+modulo eligible target count for SDK). The local pool has no machine order.
+Local-first uses hosted only after 300 seconds queued and confirmed
+unassigned cancellation if hosted is approved. Explicit release choices
+never fail over. A read-only owner probe freezes one local identity or
+hosted lane before a full build. A later busy owner waits. Failures after
+assignment never select a second publisher. The hosted lane uses fresh
+macOS 15 ARM64 instances. Only its ordered jobs can advance the run.
+Never rerun a publication attempt. Inspect existing tags, drafts, receipts
+and registry state before a separately approved fresh release.
 
-For deterministic delivery, an organization administrator must assign a dedicated label such as `axiom-delivery-490` to 490 alone and check every online and offline runner in Default. Set the repository Actions variable `AXIOM_DELIVERY_MAC_LABEL` to that same single label. It supplements the existing group and platform selectors only on host-bound jobs. A runner name does not imply a label. With the variable unset the existing Default group selector can match either Mac. A delivery assignment to 666 fails before checkout, transfer, deletion or publication. An incorrect unmatched label can leave a delivery job queued. Verify the label and permissions before a full run. Never treat a successful portable check as proof of delivery readiness.
+1. Restrict Default to trusted workflows. Provision Python 3.12, Node,
+   Xcode, NDK dependencies and Chrome on eligible Macs. Verify the private
+   LAN path from both Windows workers to each approved local receiver.
+   Confirm Apple ad-hoc framework signing and strict verification, without
+   importing a private key. This workflow does not provide Developer ID signing.
+2. Protect main and release tags, restrict workflow editing and environment
+   administration. Configure `axiom-release` with required independent
+   reviewers, protected source restrictions and no bypass. Set environment
+   secrets `AXIOM_RELEASE_APPROVAL`, `AXIOM_NPM_TOKEN`, `WECOM_ROBOTS_KEY`
+   and a read-only `AXIOM_STORE_TOKEN`. Use HTTPS npm.nearhub.cc with
+   verified TLS and authenticated access from every approved lane. Restrict
+   `axiom-transfer` to trusted revisions and provide a separate transfer
+   token for create-only writes and reads. Keep `axiom-validation` free of
+   publishing credentials. Do not expose environment credentials to PRs.
+3. Configure `AXIOM_STORE_URL` as a private HTTPS object prefix accepting
+   bearer-authenticated PUT with If-None-Match: * and GET without redirects.
+   Keys are RUN/REVISION/{delivery,preview,protocol}/FILENAME. Require server
+   enforcement of immutability, narrow token scope, encryption, audit and
+   automatic expiry after the approved retry window. Hosted full builds
+   exchange only receipt-listed files. Protocol and preview candidates use
+   this store across runners. Recheck source revision, run and SHA256 on
+   restore. Never upload keys or workspace trees. Missing storage blocks
+   these paths. No public Actions artifacts are used.
+4. Start with nonpublishing checks, then full dry runs on each target.
+   Verify one probe, pinned owner, Windows receipts, all packages, strict
+   signature verification, cleanup and network access. Add only qualified
+   targets to the release list. Test the hosted path before enabling auto.
+   Roll back by disabling PR enrollment and selecting a verified release
+   target, or clear the release allowlist to block new publication.
+   Keep in-flight work on the original revision and owner.
 
-## Delivery
+### Local delivery
 
-Each producing machine keeps checked files under a unique delivery directory beside the runner temporary directory, outside checkout cleanup. The jobs exchange only run-bound receipts, public certificates and checksums through GitHub job outputs. The temporary HTTPS receiver on 490 listens only on private addresses for up to ten minutes. Both Windows clients must reach the same Mac via the LAN. No firewall changes or persistent services are required. Certificates are pinned for each side. Only three fixed Windows outputs can be sent. A missing file, different digest or mismatched identity fails verification.
+Each producing machine keeps checked files under a unique delivery directory beside the runner temporary directory, outside checkout cleanup. The jobs exchange only run-bound receipts, public certificates and checksums through GitHub job outputs. The temporary HTTPS receiver on the selected Mac listens only on private addresses for up to ten minutes. Both Windows clients must reach the same Mac via the LAN. No firewall changes or persistent services are required. Certificates are pinned for each side. Only three fixed Windows outputs can be sent. A missing file, different digest or mismatched identity fails verification.
 
 The Mac checks all nine ZIPs, five RN tarballs and the tested MCP tarball and generates the shared release record and checksums. A dry run removes the temporary delivery directories on all three machines. For publication, only the Mac retains the verified files by run ID to support publication-only retries. Each publication job checks its copy against the successful verification output. Remove the specific retained directory when publication and its retry window are complete. Interrupted runs may need per-run cleanup. GitHub Release creation, npm and notifications remain separate from read-only builds.

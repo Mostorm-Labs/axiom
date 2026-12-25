@@ -14,7 +14,7 @@ class QueueTests(TestCase):
     def watch(self, states, lane='local', role='g1'):
         self.cancels = []
         clock = [295]
-        base = dict(name=f'{lane} {role}', run_id=12, run_attempt=1, head_sha='abc', html_url='job',
+        base = dict(id=1, steps=[], name=f'{lane} {role}', run_id=12, run_attempt=1, head_sha='abc', html_url='job',
                     status='queued', conclusion=None, created_at='1970-01-01T00:00:00Z',
                     runner_name=None, runner_id=0)
         def request(path, body=None):
@@ -87,6 +87,15 @@ class QueueTests(TestCase):
             with self.assertRaises(RuntimeError):
                 self.watch([state])
             self.assertFalse(self.cancels)
+
+    def test_owner_proof_and_cancel_races(self):
+        for host in (self.mac, self.gin):
+            self.assertEqual(self.watch([host | self.success], role='owner'), str(host['runner_id']))
+        self.assertFalse(self.watch([{}, {}, self.cancelled], role='owner'))
+        for change in (self.gin, dict(id=2), dict(runner_id=None), dict(runner_group_id=1)):
+            with self.assertRaises(RuntimeError):
+                self.watch([{}, {}, self.cancelled | change], role='owner')
+        self.assertEqual(self.watch([dict(runner_id=123) | self.success], 'hosted', 'owner'), 'hosted')
 
     def test_no_second_fallback(self):
         self.assertTrue(self.watch([{}, {}, {}, dict(runner_id=9) | self.success], 'hosted'))
